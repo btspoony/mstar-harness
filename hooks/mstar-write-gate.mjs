@@ -12,7 +12,7 @@ var __esm = (fn, res, err) => () => {
   return res;
 };
 
-// packages/engine/dist/chunks/index-4n6163ym.js
+// packages/engine/dist/chunks/index-gdpmnjty.js
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,8 +24,8 @@ import { basename as basename2, dirname as dirname2, isAbsolute, join as join2, 
 import { readFileSync as readFileSync3, statSync } from "node:fs";
 import { dirname as dirname4, isAbsolute as isAbsolute2, join as join4, relative, resolve as resolve4 } from "node:path";
 import { execFileSync as execFileSync2 } from "node:child_process";
-import { existsSync as existsSync3, mkdirSync as mkdirSync2, readdirSync as readdirSync2, readFileSync as readFileSync4, realpathSync as realpathSync3, statSync as statSync2 } from "node:fs";
-import { basename as basename4, dirname as dirname5, isAbsolute as isAbsolute3, join as join6, relative as relative2, resolve as resolve5 } from "node:path";
+import { existsSync as existsSync3, mkdirSync as mkdirSync2, readdirSync, readFileSync as readFileSync4, realpathSync as realpathSync3, statSync as statSync2 } from "node:fs";
+import { basename as basename4, dirname as dirname5, isAbsolute as isAbsolute3, join as join5, relative as relative2, resolve as resolve5 } from "node:path";
 function readJson2(filePath) {
   if (!existsSync(filePath))
     return {};
@@ -558,7 +558,10 @@ function parseMstarc2(text) {
     const eq = line.indexOf("=");
     if (eq === -1)
       continue;
-    const field = CONFIG_KEYS[line.slice(0, eq).trim()];
+    const rawKey = line.slice(0, eq).trim();
+    if (rawKey === RETIRED_PROJECT_DIR_KEY)
+      throw new HarnessLayoutKeyRetiredError2(rawKey);
+    const field = CONFIG_KEYS[rawKey];
     if (field === undefined)
       continue;
     const value = line.slice(eq + 1).trim();
@@ -607,7 +610,13 @@ function loadMstarc2(startDir, boundary) {
   const file = findMstarc2(startDir, boundary);
   if (file === null)
     return null;
-  return { file, dir: dirname4(file), config: parseMstarc2(readFileSync3(file, "utf8")) };
+  try {
+    return { file, dir: dirname4(file), config: parseMstarc2(readFileSync3(file, "utf8")) };
+  } catch (error) {
+    if (error instanceof HarnessLayoutKeyRetiredError2)
+      throw new HarnessLayoutKeyRetiredError2(error.key, file);
+    throw error;
+  }
 }
 function isAtOrBelow(dir, root) {
   const rel = relative(root, dir);
@@ -3644,59 +3653,6 @@ function parseEnforcementFlagFromFrontmatter2(frontmatter, profile = "document")
   const source = entries.has("execute_as") || entries.has("delegation") || entries.has("task_category") ? "assignment" : "compass";
   return { hard: value.toLowerCase() === "hard", source };
 }
-function validateResidual2(entry) {
-  const violations = [];
-  if (!isPlainObject2(entry)) {
-    return { ok: false, violations: [contractViolation2("high", "status.residual.invalid", "residual entry must be an object")] };
-  }
-  const { id, title, severity, source, scope, decision, owner, target, tracking, detail_doc, lifecycle, closed_at } = entry;
-  validateContractNonEmptyString(violations, id, "id", "status.residual.missing-id", "status.residual.invalid-id");
-  validateContractNonEmptyString(violations, title, "title", "status.residual.missing-title", "status.residual.invalid-title");
-  validateContractNonEmptyString(violations, source, "source", "status.residual.missing-source", "status.residual.invalid-source");
-  validateContractNonEmptyString(violations, scope, "scope", "status.residual.missing-scope", "status.residual.invalid-scope");
-  validateContractNonEmptyString(violations, owner, "owner", "status.residual.missing-owner", "status.residual.invalid-owner");
-  if (severity === undefined) {
-    violations.push(contractViolation2("high", "status.residual.missing-severity", "missing required field: severity"));
-  } else if (typeof severity !== "string" || !SEVERITY_ORDER2.includes(severity) && severity !== "warning") {
-    violations.push(contractViolation2("medium", "status.residual.invalid-severity", `severity must be one of ${SEVERITY_ORDER2.join(" | ")} — got ${JSON.stringify(severity)}`));
-  } else if (severity === "warning") {
-    violations.push(contractViolation2("low", "status.residual.legacy-warning", `severity "warning" is legacy — forbidden on new entries; read paths normalize it to "low"`, `use "low" (normalizeSeverity maps 'warning' → 'low')`));
-  }
-  if (decision === undefined) {
-    violations.push(contractViolation2("high", "status.residual.missing-decision", "missing required field: decision"));
-  } else if (typeof decision !== "string" || !RESIDUAL_DECISIONS.includes(decision)) {
-    violations.push(contractViolation2("medium", "status.residual.invalid-decision", `decision must be one of ${RESIDUAL_DECISIONS.join(" | ")} — got ${JSON.stringify(decision)}`));
-  }
-  if (target === undefined) {
-    violations.push(contractViolation2("high", "status.residual.missing-target", "missing required field: target"));
-  } else if (typeof target !== "string" && target !== null) {
-    violations.push(contractViolation2("medium", "status.residual.invalid-target", "target must be a string or null"));
-  }
-  if (tracking === undefined) {
-    violations.push(contractViolation2("high", "status.residual.missing-tracking", "missing required field: tracking"));
-  } else if (typeof tracking !== "string" && tracking !== null) {
-    violations.push(contractViolation2("medium", "status.residual.invalid-tracking", "tracking must be a string or null"));
-  }
-  if (detail_doc !== undefined && typeof detail_doc !== "string" && detail_doc !== null) {
-    violations.push(contractViolation2("medium", "status.residual.invalid-detail-doc", "detail_doc must be a string or null"));
-  }
-  if (closed_at !== undefined && (typeof closed_at !== "string" || !DATE_RE.test(closed_at))) {
-    violations.push(contractViolation2("medium", "status.residual.invalid-closed-at", "closed_at must be YYYY-MM-DD"));
-  }
-  if (lifecycle !== undefined) {
-    if (typeof lifecycle !== "string" || !ISSUE_DISPOSITIONS2.includes(lifecycle)) {
-      violations.push(contractViolation2("medium", "status.residual.invalid-lifecycle", `lifecycle must be one of ${ISSUE_DISPOSITIONS2.join(" | ")} — got ${JSON.stringify(lifecycle)}`));
-    } else if (lifecycle !== "open") {
-      if (closed_at === undefined) {
-        violations.push(contractViolation2("high", "status.residual.closed-missing-closed-at", `lifecycle "${lifecycle}" requires closed_at (YYYY-MM-DD)`, 'set closed_at (e.g. "2026-08-08")'));
-      }
-      if (entry.closure_note === undefined) {
-        violations.push(contractViolation2("medium", "status.residual.closed-missing-closure-note", `lifecycle "${lifecycle}" requires closure_note (what changed; how verified)`, "add closure_note explaining the close"));
-      }
-    }
-  }
-  return { ok: violations.length === 0, violations };
-}
 function isPayloadUnion(spec) {
   return "oneOf" in spec && Array.isArray(spec.oneOf);
 }
@@ -3766,48 +3722,6 @@ function publishReferenceContains(json) {
 function vocabularyMap2(values) {
   return Object.fromEntries(values.map((value) => [value, true]));
 }
-function validateProjectRegister2(doc) {
-  const violations = [];
-  if (!isPlainObject2(doc)) {
-    return {
-      ok: false,
-      violations: [contractViolation2("high", "project.register.invalid", "project register must be an object")]
-    };
-  }
-  if (doc.entries === undefined) {
-    violations.push(contractViolation2("high", "project.register.missing-entries", "missing required field: entries"));
-  } else if (!isPlainObject2(doc.entries)) {
-    violations.push(contractViolation2("high", "project.register.invalid-entries", "entries must be an object keyed by plan id"));
-  } else {
-    for (const [key, entries] of Object.entries(doc.entries)) {
-      if (key.trim() === "") {
-        violations.push(contractViolation2("medium", "project.register.invalid-key", "entries keys must be non-empty plan ids"));
-      }
-      if (!Array.isArray(entries)) {
-        violations.push(contractViolation2("high", "project.register.invalid-entry-list", `entries[${JSON.stringify(key)}] must be an array of residual entries (one entry per residual; v1 multi-finding semantics)`));
-        continue;
-      }
-      for (const entry of entries) {
-        violations.push(...validateResidual2(entry).violations);
-        if (!isPlainObject2(entry))
-          continue;
-        validateContractNonEmptyString(violations, entry.source_plan, "source_plan", "project.register.missing-source-plan", "project.register.invalid-source-plan");
-        if (entry.registered_at === undefined) {
-          violations.push(contractViolation2("high", "project.register.missing-registered-at", "missing required field: registered_at"));
-        } else if (typeof entry.registered_at !== "string" || !DATE_RE.test(entry.registered_at)) {
-          violations.push(contractViolation2("medium", "project.register.invalid-registered-at", "registered_at must be YYYY-MM-DD"));
-        }
-        if (entry.lifecycle_id !== undefined && (typeof entry.lifecycle_id !== "string" || entry.lifecycle_id.trim() === "")) {
-          violations.push(contractViolation2("medium", "project.register.invalid-lifecycle-id", "lifecycle_id must be a non-empty string"));
-        }
-        if (typeof entry.source_plan === "string" && entry.source_plan.trim() !== "" && entry.source_plan !== key) {
-          violations.push(contractViolation2("medium", "project.register.mismatched-source-plan", `source_plan ${JSON.stringify(entry.source_plan)} does not match the entries key ${JSON.stringify(key)} — entries are keyed by plan id`));
-        }
-      }
-    }
-  }
-  return { ok: violations.length === 0, violations };
-}
 function resolveHarnessDir2(startDir = process.cwd(), opts = {}) {
   const start = canonicalizeNearestExisting2(resolve5(startDir));
   if (opts.harnessDir !== undefined)
@@ -3837,7 +3751,7 @@ function nearestExistingAncestor(target) {
   }
 }
 function resolveFixedHarnessDir2(checkout) {
-  const fixed = join6(checkout, ".mstar");
+  const fixed = join5(checkout, ".mstar");
   return isDirectory2(fixed) ? fixed : null;
 }
 function localHarnessProbe(start, workspaceRoot) {
@@ -3846,7 +3760,7 @@ function localHarnessProbe(start, workspaceRoot) {
   for (;; ) {
     if (!isAtOrBelow2(dir, boundary))
       return null;
-    const fixed = join6(dir, ".mstar");
+    const fixed = join5(dir, ".mstar");
     if (isDirectory2(fixed))
       return fixed;
     if (dir === boundary)
@@ -3897,7 +3811,7 @@ function resolveProcessHarnessDir2(cwd = process.cwd(), harnessDir) {
   for (let dir = start;; ) {
     let linked = false;
     try {
-      const marker = statSync2(join6(dir, ".git"));
+      const marker = statSync2(join5(dir, ".git"));
       if (marker.isDirectory())
         return resolveHarnessDir2(start, { localProbe: true, workspaceRoot: dir });
       linked = marker.isFile();
@@ -3907,7 +3821,7 @@ function resolveProcessHarnessDir2(cwd = process.cwd(), harnessDir) {
         throw error;
     }
     if (linked) {
-      throw new CoordinationError2("coordination.not-in-git", "`mstar harness paths`; pass its `controlHarnessDir` where the command takes a control root. The linked checkout's main worktree cannot be read.", { cwd: start, marker: join6(dir, ".git") });
+      throw new CoordinationError2("coordination.not-in-git", "`mstar harness paths`; pass its `controlHarnessDir` where the command takes a control root. The linked checkout's main worktree cannot be read.", { cwd: start, marker: join5(dir, ".git") });
     }
     const parent = dirname5(dir);
     if (parent === dir)
@@ -3920,7 +3834,7 @@ function storeDbPath2(context) {
   if (!context?.harnessDir)
     throw new StoreError2("store.corrupt", "StoreContext.harnessDir is required");
   const root = resolve5(context.harnessDir);
-  return join6(resolveProcessHarnessDir2(root, root) ?? root, "store.db");
+  return join5(resolveProcessHarnessDir2(root, root) ?? root, "store.db");
 }
 function mstarcDirOverride2(harnessDir, key) {
   const dir = resolve5(harnessDir);
@@ -3935,7 +3849,7 @@ function canonicalizeNearestExisting2(path) {
   for (;; ) {
     if (existsSync3(dir)) {
       try {
-        return join6(realpathSync3(dir), ...tail);
+        return join5(realpathSync3(dir), ...tail);
       } catch {
         return abs;
       }
@@ -3951,7 +3865,7 @@ function resolveIterationDir2(harnessDir) {
   const declared = mstarcDirOverride2(harnessDir, "iterationDir");
   if (declared !== null)
     return declared;
-  return join6(resolve5(harnessDir), "iterations");
+  return join5(resolve5(harnessDir), "iterations");
 }
 function resolveHarnessSubdir(startDir, opts, key, fallback) {
   const harness = resolveHarnessDir2(startDir, opts);
@@ -3959,13 +3873,10 @@ function resolveHarnessSubdir(startDir, opts, key, fallback) {
     throw new Error(`harness dir not found from ${resolve5(startDir)} — cannot resolve the ${fallback} dir (run \`mstar harness init\` from the repository's main worktree)`);
   }
   const declared = mstarcDirOverride2(harness, key);
-  return declared !== null ? declared : join6(resolve5(harness), fallback);
+  return declared !== null ? declared : join5(resolve5(harness), fallback);
 }
 function resolveWorkflowDir2(startDir = process.cwd(), opts = {}) {
   return resolveHarnessSubdir(startDir, opts, "workflowDir", "workflows");
-}
-function resolveProjectDir2(startDir = process.cwd(), opts = {}) {
-  return resolveHarnessSubdir(startDir, opts, "projectDir", "projects");
 }
 function isDirectory2(dir) {
   try {
@@ -3974,7 +3885,7 @@ function isDirectory2(dir) {
     return false;
   }
 }
-var SEVERITY_ORDER2, CoordinationError2, writeAuthorizations, PLAN_PROGRESS_STATUSES2, SHA256_HEX, GIT_SHA, HASH_RE, DEFAULT_PROBE_TIMEOUT_MS = 1e4, GIT_OUTPUT_MAX_BYTES, MSTARC_FILE2 = ".mstarc", MSTARC_SECTION2 = "config", LINEAR_SECTION2 = "linear", LINEAR_MAPPING_SECTION2 = "linear.mapping", COLLABORATION_SECTION2 = "collaboration", MSTARC_PLAN_DIR_KEY2 = "plan_dir", MSTARC_SDD_DIR_KEY2 = "sdd_dir", MSTARC_ITERATION_DIR_KEY2 = "iteration_dir", MSTARC_KNOWLEDGE_DIR_KEY2 = "knowledge_dir", MSTARC_SPECS_DIR_KEY2 = "specs_dir", MSTARC_ADR_DIR_KEY2 = "adr_dir", MSTARC_WORKFLOW_DIR_KEY2 = "workflow_dir", MSTARC_PROJECT_DIR_KEY2 = "project_dir", MSTARC_REVIEW_DIR_KEY2 = "review_dir", MSTARC_ENFORCEMENT_KEY2 = "enforcement", CONFIG_KEYS, DocumentFrontmatterError2, BARE_KEY, captureStackTrace, allowsEval, propertyKeyTypes, NUMBER_FORMAT_RANGES, BIGINT_FORMAT_RANGES, highSurrogate, installing, broke = false, breaker, CONSTANT_CATCH = "~constantCatch", _a, _zodDesc, _E, $ZodAsyncError, $ZodEncodeError, globalConfig, _messageDesc, _issuesDesc, _installedToString, initializer = (inst, def) => {
+var CoordinationError2, writeAuthorizations, PLAN_PROGRESS_STATUSES2, SHA256_HEX, GIT_SHA, HASH_RE, DEFAULT_PROBE_TIMEOUT_MS = 1e4, GIT_OUTPUT_MAX_BYTES, MSTARC_FILE2 = ".mstarc", MSTARC_SECTION2 = "config", LINEAR_SECTION2 = "linear", LINEAR_MAPPING_SECTION2 = "linear.mapping", COLLABORATION_SECTION2 = "collaboration", MSTARC_PLAN_DIR_KEY2 = "plan_dir", MSTARC_SDD_DIR_KEY2 = "sdd_dir", MSTARC_ITERATION_DIR_KEY2 = "iteration_dir", MSTARC_KNOWLEDGE_DIR_KEY2 = "knowledge_dir", MSTARC_SPECS_DIR_KEY2 = "specs_dir", MSTARC_ADR_DIR_KEY2 = "adr_dir", MSTARC_WORKFLOW_DIR_KEY2 = "workflow_dir", MSTARC_NOTES_DIR_KEY2 = "notes_dir", RETIRED_PROJECT_DIR_KEY = "project_dir", HarnessLayoutKeyRetiredError2, MSTARC_REVIEW_DIR_KEY2 = "review_dir", MSTARC_ENFORCEMENT_KEY2 = "enforcement", CONFIG_KEYS, DocumentFrontmatterError2, BARE_KEY, captureStackTrace, allowsEval, propertyKeyTypes, NUMBER_FORMAT_RANGES, BIGINT_FORMAT_RANGES, highSurrogate, installing, broke = false, breaker, CONSTANT_CATCH = "~constantCatch", _a, _zodDesc, _E, $ZodAsyncError, $ZodEncodeError, globalConfig, _messageDesc, _issuesDesc, _installedToString, initializer = (inst, def) => {
   inst.name = "$ZodError";
   _issuesDesc.value = def;
   Object.defineProperty(inst, "issues", _issuesDesc);
@@ -4546,12 +4457,11 @@ var SEVERITY_ORDER2, CoordinationError2, writeAuthorizations, PLAN_PROGRESS_STAT
       return this.issues.length === 0;
     }
   });
-}, ZodRealError, parse2, parseAsync, safeParse, safeParseAsync, encode, decode, encodeAsync, decodeAsync, safeEncode, safeDecode, safeEncodeAsync, safeDecodeAsync, ZodType, _ZodString, ZodString, ZodStringFormat, ZodISODateTime, ZodISODate, ZodISOTime, ZodISODuration, ZodEmail, ZodGUID, ZodUUID, ZodURL, ZodEmoji, ZodNanoID, ZodCUID, ZodCUID2, ZodULID, ZodXID, ZodKSUID, ZodIPv4, ZodIPv6, ZodCIDRv4, ZodCIDRv6, ZodBase64, ZodBase64URL, ZodE164, ZodJWT, ZodNumber, ZodNumberFormat, ZodBoolean, ZodUnknown, ZodNever, ZodArray, ZodObject, ZodUnion, ZodIntersection, ZodEnum, ZodLiteral, ZodTransform, ZodOptional, ZodExactOptional, ZodNullable, ZodDefault, ZodPrefault, ZodNonOptional, ZodCatch, ZodPipe, ZodReadonly, ZodCustom, DATE_RE, StoreError2, ExecutionError2, WORKFLOW_SNAPSHOT_FILE2 = "snapshot.json", WORKFLOW_LIFECYCLE_STATUSES2, WORKFLOW_TERMINAL_STATUSES2, WORKFLOW_LIFECYCLE_TYPES2, WORKFLOW_DELIVERY_KINDS2, WORKFLOW_COMPOUND_OUTCOMES2, WORKFLOW_OPERATION_CHECKOUT_PURPOSES2, WORKFLOW_OPERATION_CHECKOUT_STATES2, LEASE_DATE_PART, LEASE_RFC3339_Z_RE, LEASE_DATE_ONLY_RE, PLAN_STATUSES, RESIDUAL_DECISIONS, ISSUE_KINDS2, ISSUE_SEVERITIES2, TERMINAL_DISPOSITIONS2, ISSUE_DISPOSITIONS2, ISSUE_RELATIONS2, ISSUE_PROVENANCE_KINDS2, ISSUE_PAYLOAD_SCHEMAS2, ISSUE_ACTIONS2, ISSUE_ACTION_NAMES2, OBSOLETE_RECOVERY, ISSUE_BATCH_LIMIT2 = 100, revisionSchema, batchIdSchema, expectStoreSchema, addOperation, occurrenceOperation, triageOperation, reopenOperation, moveOperation, linkOperation, assignMilestoneOperation, closeOperations, operationSchemas, ISSUE_BATCH_SCHEMA2, publishedBatchDocument, ISSUE_BATCH_JSON_SCHEMA2, MOVE_COLUMNS2, TOKEN_KEY_DECODER, GITIGNORE_SNIPPET = `# Morning Star harness: the process root stays local.
+}, ZodRealError, parse2, parseAsync, safeParse, safeParseAsync, encode, decode, encodeAsync, decodeAsync, safeEncode, safeDecode, safeEncodeAsync, safeDecodeAsync, ZodType, _ZodString, ZodString, ZodStringFormat, ZodISODateTime, ZodISODate, ZodISOTime, ZodISODuration, ZodEmail, ZodGUID, ZodUUID, ZodURL, ZodEmoji, ZodNanoID, ZodCUID, ZodCUID2, ZodULID, ZodXID, ZodKSUID, ZodIPv4, ZodIPv6, ZodCIDRv4, ZodCIDRv6, ZodBase64, ZodBase64URL, ZodE164, ZodJWT, ZodNumber, ZodNumberFormat, ZodBoolean, ZodUnknown, ZodNever, ZodArray, ZodObject, ZodUnion, ZodIntersection, ZodEnum, ZodLiteral, ZodTransform, ZodOptional, ZodExactOptional, ZodNullable, ZodDefault, ZodPrefault, ZodNonOptional, ZodCatch, ZodPipe, ZodReadonly, ZodCustom, StoreError2, ExecutionError2, WORKFLOW_SNAPSHOT_FILE2 = "snapshot.json", WORKFLOW_LIFECYCLE_STATUSES2, WORKFLOW_TERMINAL_STATUSES2, WORKFLOW_LIFECYCLE_TYPES2, WORKFLOW_DELIVERY_KINDS2, WORKFLOW_COMPOUND_OUTCOMES2, WORKFLOW_OPERATION_CHECKOUT_PURPOSES2, WORKFLOW_OPERATION_CHECKOUT_STATES2, LEASE_DATE_PART, LEASE_RFC3339_Z_RE, LEASE_DATE_ONLY_RE, PLAN_STATUSES, ISSUE_KINDS2, ISSUE_SEVERITIES2, TERMINAL_DISPOSITIONS2, ISSUE_DISPOSITIONS2, ISSUE_RELATIONS2, ISSUE_PROVENANCE_KINDS2, ISSUE_PAYLOAD_SCHEMAS2, ISSUE_ACTIONS2, ISSUE_ACTION_NAMES2, OBSOLETE_RECOVERY, ISSUE_BATCH_LIMIT2 = 100, revisionSchema, batchIdSchema, expectStoreSchema, addOperation, occurrenceOperation, triageOperation, reopenOperation, linkOperation, assignMilestoneOperation, closeOperations, operationSchemas, ISSUE_BATCH_SCHEMA2, publishedBatchDocument, ISSUE_BATCH_JSON_SCHEMA2, MOVE_COLUMNS2, TOKEN_KEY_DECODER, GITIGNORE_SNIPPET = `# Morning Star harness: the process root stays local.
 # Tracked results live under .agents/ and .mstarc declares the layout.
 .mstar/
 `, GITIGNORE_PROCESS_ENTRIES;
-var init_index_4n6163ym = __esm(() => {
-  SEVERITY_ORDER2 = ["critical", "high", "medium", "low", "nit"];
+var init_index_gdpmnjty = __esm(() => {
   CoordinationError2 = class CoordinationError2 extends Error {
     code;
     details;
@@ -4568,6 +4478,16 @@ var init_index_4n6163ym = __esm(() => {
   GIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
   HASH_RE = /^sha256:[0-9a-f]{64}$/;
   GIT_OUTPUT_MAX_BYTES = 16 * 1024 * 1024;
+  HarnessLayoutKeyRetiredError2 = class HarnessLayoutKeyRetiredError2 extends Error {
+    key;
+    code = "harness.layout-key-retired";
+    recovery = "Remove project_dir from .mstarc and declare local notes with notes_dir (default .mstar/notes/). " + "Repositories still holding file-era residual registers migrate them with 5.x or 6.0.0-rc.1 " + "`mstar store migrate` before upgrading to 6.0.0-rc.2.";
+    constructor(key, file) {
+      super(`harness.layout-key-retired: ${file ?? ".mstarc"} declares the retired [config] ${key} key; ` + "the key is no longer read. Recovery: remove project_dir and use notes_dir for local dated notes " + "(default .mstar/notes/). Repositories still holding file-era residual registers migrate them with " + "5.x or 6.0.0-rc.1 `mstar store migrate` before upgrading to 6.0.0-rc.2.");
+      this.key = key;
+      this.name = "HarnessLayoutKeyRetiredError";
+    }
+  };
   CONFIG_KEYS = {
     [MSTARC_PLAN_DIR_KEY2]: "planDir",
     [MSTARC_SDD_DIR_KEY2]: "sddDir",
@@ -4576,7 +4496,7 @@ var init_index_4n6163ym = __esm(() => {
     [MSTARC_SPECS_DIR_KEY2]: "specsDir",
     [MSTARC_ADR_DIR_KEY2]: "adrDir",
     [MSTARC_WORKFLOW_DIR_KEY2]: "workflowDir",
-    [MSTARC_PROJECT_DIR_KEY2]: "projectDir",
+    [MSTARC_NOTES_DIR_KEY2]: "notesDir",
     [MSTARC_REVIEW_DIR_KEY2]: "reviewDir",
     [MSTARC_ENFORCEMENT_KEY2]: "enforcement",
     jev_mode: "jevMode",
@@ -6850,7 +6770,6 @@ var init_index_4n6163ym = __esm(() => {
     ZodType.init(inst, def);
     inst._zod.processJSONSchema = (ctx, json, params) => customProcessor(inst, ctx, json, params);
   });
-  DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
   StoreError2 = class StoreError2 extends Error {
     code;
     details;
@@ -6883,7 +6802,6 @@ var init_index_4n6163ym = __esm(() => {
   LEASE_RFC3339_Z_RE = new RegExp(String.raw`^${LEASE_DATE_PART}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$`);
   LEASE_DATE_ONLY_RE = new RegExp(String.raw`^${LEASE_DATE_PART}$`);
   PLAN_STATUSES = ["Todo", "InProgress", "InReview", "Blocked", "Done"];
-  RESIDUAL_DECISIONS = ["defer", "accept", "risk-accepted"];
   ISSUE_KINDS2 = ["bug", "risk", "improvement", "request", "decision", "review-obligation"];
   ISSUE_SEVERITIES2 = ["critical", "high", "medium", "low", "nit"];
   TERMINAL_DISPOSITIONS2 = ["resolved", "waived", "duplicate", "superseded", "obsolete"];
@@ -6892,7 +6810,6 @@ var init_index_4n6163ym = __esm(() => {
   ISSUE_PROVENANCE_KINDS2 = ["plan", "iteration", "pr", "report"];
   ISSUE_PAYLOAD_SCHEMAS2 = {
     CaptureInput: {
-      projectId: { required: true, type: "string", description: "Project identifier", nonblankWhenPresent: true },
       title: { required: true, type: "string", description: "Finding title", nonblankWhenPresent: true },
       kind: { required: true, type: "string", description: "Issue kind", values: ISSUE_KINDS2 },
       severity: { required: true, type: "string", description: "Severity", values: ISSUE_SEVERITIES2 },
@@ -6961,16 +6878,9 @@ var init_index_4n6163ym = __esm(() => {
       reason: { required: true, type: "string", description: "Reason for reopening; nonblank", nonblankWhenPresent: true }
     },
     IssueMove: {
-      projectId: {
-        required: true,
-        type: "string",
-        description: "Target project; must be a registered collaboration project",
-        nonblankWhenPresent: true
-      },
       reason: { required: true, type: "string", description: "Reason for moving the issue; nonblank", nonblankWhenPresent: true }
     },
     MilestoneAssignment: {
-      projectId: { required: true, type: "string", description: "Project that holds the issue", nonblankWhenPresent: true },
       milestoneId: { required: true, type: "string | null", description: "Milestone to assign, or null to clear", nullable: true, nonblankWhenPresent: true },
       reason: { required: true, type: "string", description: "Reason for the assignment or clearing", nonblankWhenPresent: true }
     },
@@ -7022,7 +6932,7 @@ var init_index_4n6163ym = __esm(() => {
   OBSOLETE_RECOVERY = "Run `mstar issue close --id <id> --disposition obsolete --file <closure-evidence.json> --actor project-manager " + "--expect <revision>` with a nonblank reason and at least one removal reference in references: the traceable " + "removal commit for the named subject plus the check that its symbol/path has no replacement caller at the " + "execution HEAD.";
   revisionSchema = number().int().nonnegative();
   batchIdSchema = string().min(1);
-  expectStoreSchema = revisionSchema.optional().describe("The collaboration store revision the batch was planned against. Required when the manifest contains a move or assign-milestone operation, and CAS-checked whenever supplied.");
+  expectStoreSchema = revisionSchema.optional().describe("The collaboration store revision the batch was planned against. Required when the manifest contains an assign-milestone operation, and CAS-checked whenever supplied.");
   addOperation = object({ op: literal("add"), capture: issuePayloadSchema2("CaptureInput") });
   occurrenceOperation = object({
     op: literal("occurrence"),
@@ -7038,11 +6948,6 @@ var init_index_4n6163ym = __esm(() => {
   });
   reopenOperation = issuePayloadSchema2("IssueReopen").extend({
     op: literal("reopen"),
-    id: batchIdSchema,
-    expect: revisionSchema
-  });
-  moveOperation = issuePayloadSchema2("IssueMove").extend({
-    op: literal("move"),
     id: batchIdSchema,
     expect: revisionSchema
   });
@@ -7069,7 +6974,6 @@ var init_index_4n6163ym = __esm(() => {
     occurrenceOperation,
     triageOperation,
     reopenOperation,
-    moveOperation,
     linkOperation,
     assignMilestoneOperation,
     ...closeOperations
@@ -7081,12 +6985,12 @@ var init_index_4n6163ym = __esm(() => {
   }).superRefine((manifest, ctx) => {
     if (manifest.expectStore !== undefined)
       return;
-    const requiresStore = manifest.operations.some((operation) => operation.op === "move" || operation.op === "assign-milestone");
+    const requiresStore = manifest.operations.some((operation) => operation.op === "assign-milestone");
     if (requiresStore) {
       ctx.addIssue({
         code: "custom",
         path: ["expectStore"],
-        message: "expectStore is required when the manifest moves an issue or assigns a milestone"
+        message: "expectStore is required when the manifest assigns a milestone"
       });
     }
   });
@@ -7104,7 +7008,7 @@ var init_index_4n6163ym = __esm(() => {
               contains: {
                 type: "object",
                 required: ["op"],
-                properties: { op: { enum: ["move", "assign-milestone"] } }
+                properties: { op: { enum: ["assign-milestone"] } }
               }
             }
           }
@@ -7113,57 +7017,18 @@ var init_index_4n6163ym = __esm(() => {
       }
     ]
   };
-  MOVE_COLUMNS2 = "operation_id, role, route, request_hash, issue_ref, source_issue_id, destination_issue_id, source_authority, " + "destination_authority, destination_project, actor, reason, phase, payload_json, payload_digest, staged_counts, " + "source_store_id, source_epoch, removed_sync_rows, created_at, updated_at";
+  MOVE_COLUMNS2 = "operation_id, role, route, request_hash, issue_ref, source_issue_id, destination_issue_id, source_authority, " + "destination_authority, actor, reason, phase, payload_json, payload_digest, staged_counts, " + "source_store_id, source_epoch, removed_sync_rows, created_at, updated_at";
   TOKEN_KEY_DECODER = new TextDecoder("utf-8", { fatal: true });
   GITIGNORE_PROCESS_ENTRIES = GITIGNORE_SNIPPET.split(`
 `).filter((line) => line.startsWith(".mstar/") || line.startsWith("!.mstar/")).map((line) => line.trim());
 });
 
-// packages/engine/dist/chunks/index-np82w2d7.js
-var providerId2, sha256Digest2, issueRef2, moveHandoffDocumentSchema2;
-var init_index_np82w2d7 = __esm(() => {
-  init_index_4n6163ym();
-  providerId2 = string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a lowercase UUID");
-  sha256Digest2 = string().regex(/^[0-9a-f]{64}$/, "a canonical lowercase SHA-256 digest");
-  issueRef2 = string().regex(/^mstar:issue:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a portable mstar:issue:<uuid> reference");
-  moveHandoffDocumentSchema2 = object({
-    version: literal(1),
-    phase: _enum(["request", "staged", "switch", "admission"]),
-    route: _enum(["local-local", "local-remote", "remote-local", "remote-unknown"]),
-    operationId: providerId2,
-    issueRef: issueRef2,
-    sourceAuthority: string(),
-    destinationAuthority: string(),
-    destinationProject: string(),
-    actor: string(),
-    reason: string(),
-    payloadJson: string(),
-    payloadDigest: sha256Digest2,
-    stagedCounts: string(),
-    sourceStoreId: string(),
-    sourceEpoch: number().int().positive(),
-    sourceIssueId: string().nullable(),
-    destinationIssueId: providerId2.nullable(),
-    confirmation: object({
-      operationId: providerId2,
-      providerIssueId: providerId2,
-      counts: object({
-        occurrences: number().int().nonnegative(),
-        issueTransitions: number().int().nonnegative(),
-        provenance: number().int().nonnegative(),
-        relations: number().int().nonnegative(),
-        issueProjectMoves: number().int().nonnegative()
-      }).strict()
-    }).strict().nullable()
-  }).strict();
-});
-
-// packages/engine/dist/chunks/index-3asjetqp.js
+// packages/engine/dist/chunks/index-98w7e7s7.js
 import { createRequire } from "node:module";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash as createHash2, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { closeSync as closeSync2, existsSync as existsSync2, fstatSync as fstatSync2, fsyncSync, linkSync, lstatSync, openSync as openSync2, readSync, statSync as statSync3, unlinkSync as unlinkSync3 } from "node:fs";
-import { basename as basename5, dirname as dirname6, join as join5, resolve as resolve6, sep } from "node:path";
+import { basename as basename5, dirname as dirname6, join as join6, resolve as resolve6, sep } from "node:path";
 import { execFileSync as execFileSync3 } from "node:child_process";
 import { randomUUID as randomUUID2 } from "node:crypto";
 import { existsSync as existsSync22, linkSync as linkSync2, lstatSync as lstatSync2, mkdirSync as mkdirSync3, readFileSync as readFileSync2, renameSync as renameSync2, rmSync, writeFileSync as writeFileSync2 } from "node:fs";
@@ -7400,7 +7265,7 @@ function assertRecordedGenerationBeforeWal(db) {
   validateAppliedMigrations2(applied, MIGRATIONS2, db);
 }
 function migrationChecksum2(migration) {
-  return createHash("sha256").update(migration.sql, "utf8").digest("hex");
+  return createHash2("sha256").update(migration.sql, "utf8").digest("hex");
 }
 function readAppliedMigrations2(db, tolerateMissingTable) {
   const present = db.prepare("select count(*) as n from sqlite_master where type='table' and name='schema_version'").get();
@@ -7840,48 +7705,33 @@ function positiveInteger(value, name) {
   }
   return value;
 }
-function parseSelectorProjects(raw, mode) {
-  if (!Array.isArray(raw))
-    selectorUnavailable("The selector's projects is not a list");
+function parseSelectorBinding(raw, mode) {
   if (mode !== "remote") {
-    if (raw.length !== 0)
-      selectorUnavailable(`The selector's ${mode} mode lists provider projects`);
-    return [];
+    if (raw !== null)
+      selectorUnavailable(`The selector's ${mode} mode must publish no binding`);
+    return null;
   }
-  if (raw.length === 0)
-    selectorUnavailable("The selector's remote mode selects no project");
-  const localKeys = new Set;
-  const providerKeys = new Set;
-  return raw.map((entry) => {
-    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
-      selectorUnavailable("A selected project is not an object");
-    }
-    const project = entry;
-    if (!nonEmpty(project.localProjectId))
-      selectorUnavailable("A selected project has no local project id");
-    if (project.provider !== "linear")
-      selectorUnavailable("A selected project's provider is not linear");
-    for (const key of ["workspaceId", "teamId", "projectId", "journalIssueId", "writerId"]) {
-      if (!providerId(project[key]))
-        selectorUnavailable(`A selected project's ${key} is not an immutable provider id`);
-    }
-    if (localKeys.has(project.localProjectId))
-      selectorUnavailable("The selector lists one local project twice");
-    localKeys.add(project.localProjectId);
-    const providerKey = [project.workspaceId, project.teamId, project.projectId].join("\x00");
-    if (providerKeys.has(providerKey))
-      selectorUnavailable("The selector binds one provider project twice");
-    providerKeys.add(providerKey);
-    return {
-      localProjectId: project.localProjectId,
-      provider: "linear",
-      workspaceId: project.workspaceId,
-      teamId: project.teamId,
-      projectId: project.projectId,
-      journalIssueId: project.journalIssueId,
-      writerId: project.writerId
-    };
-  });
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    selectorUnavailable("The selector's remote mode must publish exactly one binding object");
+  }
+  const binding = raw;
+  if (Object.hasOwn(binding, "projects") || Object.hasOwn(binding, "binding")) {
+    selectorUnavailable("The selector's binding repeats another binding list");
+  }
+  if (binding.provider !== "linear")
+    selectorUnavailable("The selector binding's provider is not linear");
+  for (const key of ["workspaceId", "teamId", "projectId", "journalIssueId", "writerId"]) {
+    if (!providerId(binding[key]))
+      selectorUnavailable(`The selector binding's ${key} is not an immutable provider id`);
+  }
+  return {
+    provider: "linear",
+    workspaceId: binding.workspaceId,
+    teamId: binding.teamId,
+    projectId: binding.projectId,
+    journalIssueId: binding.journalIssueId,
+    writerId: binding.writerId
+  };
 }
 function parseSelectorPrevious(raw, generation) {
   if (raw === null)
@@ -7941,8 +7791,9 @@ function parseSelector(raw, repoKey, mode, declaredMode) {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw))
     selectorUnavailable("The selector payload is not an object");
   const body = raw;
-  if (body.version !== 1)
-    selectorUnavailable("The selector payload's version is not supported");
+  if (body.version !== 2) {
+    selectorUnavailable("The selector payload version is unavailable; version 1 selectors are retired. Publish a reviewed version 2 " + "selector with mstar store collaboration remote bind, or withdraw and re-bind the repository through the " + "reviewed collaboration transition");
+  }
   if (body.repoKey !== repoKey) {
     selectorStale(`The published selector belongs to repository ${String(body.repoKey)}, not this checkout's ${repoKey}`);
   }
@@ -7957,16 +7808,16 @@ function parseSelector(raw, repoKey, mode, declaredMode) {
   if (body.phase !== "active" && body.phase !== "draining") {
     selectorUnavailable("The selector's phase is not active or draining");
   }
-  const projects = parseSelectorProjects(body.projects, selectorMode);
+  const binding = parseSelectorBinding(body.binding, selectorMode);
   const previous = parseSelectorPrevious(body.previous, generation);
   const cutover = parseSelectorCutover(body.cutover, previous, body.phase);
   return {
-    version: 1,
+    version: 2,
     repoKey,
     generation,
     mode: selectorMode,
     phase: body.phase,
-    projects,
+    binding,
     previous,
     cutover
   };
@@ -8078,7 +7929,7 @@ function resolvePublishedSelector(context, mainRoot, repoKey, mode, declaredMode
     commit,
     generation: selector.generation,
     phase: selector.phase,
-    projects: selector.projects,
+    binding: selector.binding,
     previous: selector.previous,
     cutover: selector.cutover
   };
@@ -8280,14 +8131,18 @@ function assertAdmittedTarget(dbPath) {
 }
 function assertCurrentSchema(db, dbPath) {
   assertInventory(db, dbPath, COLLABORATION_TABLES, COLLABORATION_CURRENT_COLUMNS2, true);
-  assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH);
+  assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_REPOSITORY_SCOPE);
 }
 function assertRemoteBatchSchema(db, dbPath) {
-  assertInventory(db, dbPath, COLLABORATION_TABLES, COLLABORATION_V9_COLUMNS, true);
+  assertInventory(db, dbPath, COLLABORATION_V11_TABLES, COLLABORATION_V9_COLUMNS, true);
   assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH);
 }
 function assertBatchStateSchema(db, dbPath) {
-  assertInventory(db, dbPath, COLLABORATION_TABLES, COLLABORATION_V10_COLUMNS, true);
+  assertInventory(db, dbPath, COLLABORATION_V11_TABLES, COLLABORATION_V10_COLUMNS, true);
+  assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH);
+}
+function assertCatalogFreeSchema(db, dbPath) {
+  assertInventory(db, dbPath, COLLABORATION_V11_TABLES, COLLABORATION_V11_COLUMNS2, true);
   assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH);
 }
 function assertRemoteCacheSchema(db, dbPath) {
@@ -8325,6 +8180,8 @@ function assertVersionInventory(db, dbPath, version) {
   const inventory = collaborationInventoryOf2(version);
   if (inventory === COLLABORATION_CURRENT_COLUMNS2)
     assertCurrentSchema(db, dbPath);
+  else if (inventory === COLLABORATION_V11_COLUMNS2)
+    assertCatalogFreeSchema(db, dbPath);
   else if (inventory === COLLABORATION_V10_COLUMNS)
     assertBatchStateSchema(db, dbPath);
   else if (inventory === COLLABORATION_V9_COLUMNS)
@@ -8506,19 +8363,6 @@ function admit(db, location, expected, requirement, options = {}) {
     throw asRefusal(location.dbPath, error);
   }
 }
-function handleFor(db, authority) {
-  let closed = false;
-  return {
-    db,
-    authority,
-    close() {
-      if (closed)
-        return;
-      closed = true;
-      db.close();
-    }
-  };
-}
 function isThenable(value) {
   if (value === null || typeof value !== "object" && typeof value !== "function")
     return false;
@@ -8582,19 +8426,6 @@ async function connectAt(dbPath, mode, timeout, options = {}) {
     }
   }
 }
-async function openAdmission(location, requirement, expected, timeout, options = {}) {
-  const dbPath = location.dbPath;
-  assertAdmittedTarget(dbPath);
-  if (!existsSync32(dbPath))
-    throw notInitialized(dbPath);
-  const db = await connectAt(dbPath, "read", timeout);
-  try {
-    return handleFor(db, admit(db, location, expected, requirement, options));
-  } catch (error) {
-    db.close();
-    throw error;
-  }
-}
 function laneInodeOf(dbPath) {
   try {
     return statSync22(dbPath).ino;
@@ -8623,6 +8454,8 @@ function collaborationInventoryOf2(version) {
     return COLLABORATION_V9_COLUMNS;
   if (version < COLLABORATION_CATALOG_FREE_SCHEMA.version)
     return COLLABORATION_V10_COLUMNS;
+  if (version < COLLABORATION_REPOSITORY_SCOPE_VERSION)
+    return COLLABORATION_V11_COLUMNS2;
   return COLLABORATION_CURRENT_COLUMNS2;
 }
 function bindingPath(context) {
@@ -8796,50 +8629,6 @@ async function assertControlBinding(context, location, authority, requirement) {
   }
   if (binding.repoKey !== location.repoKey || binding.mode !== location.mode || binding.storeId !== authority.storeId || binding.epoch !== authority.epoch) {
     throw new StoreError2("collaboration.stale-binding", `This control checkout was bound to repository ${binding.repoKey} (${binding.mode}) store ${binding.storeId} epoch ` + `${String(binding.epoch)}, but the lane at ${location.dbPath} is repository ${authority.repoKey} (${authority.mode}) ` + `store ${authority.storeId} epoch ${String(authority.epoch)}. A replaced authority is adopted deliberately by its own ` + `activation, restore or "store collaboration adopt", never by drift; inspect it with mstar harness paths. Nothing was modified.`);
-  }
-}
-async function openCollaborationStore2(context, mode, expected) {
-  assertStoreRuntimeSupported2();
-  const location = resolveCollaborationLocation2(context);
-  assertSelectedLane(context, location);
-  if (mode === "write" && existsSync32(location.dbPath)) {
-    try {
-      accessSync(location.dbPath, constants.W_OK);
-    } catch (error) {
-      throw unreadable(location.dbPath, `the store file is not writable (${publicationCause2(error)})`);
-    }
-  }
-  const handle = await openAdmission(location, "active", expected, busyTimeoutMs2());
-  try {
-    await assertControlBinding(context, location, handle.authority, mode);
-  } catch (error) {
-    handle.close();
-    throw error;
-  }
-  return handle;
-}
-async function readCollaborationAuthority2(context) {
-  const handle = await openCollaborationStore2(context, "read");
-  handle.close();
-  return handle.authority;
-}
-function probeRefusal(error) {
-  const code = error?.code;
-  return {
-    code: typeof code === "string" && code !== "" ? code : "collaboration.unreadable",
-    message: error instanceof Error ? error.message : String(error)
-  };
-}
-async function probeCollaborationAuthority2(context) {
-  try {
-    return { kind: "active", authority: await readCollaborationAuthority2(context) };
-  } catch (error) {
-    const refusal = probeRefusal(error);
-    if (refusal.code === "collaboration.not-initialized")
-      return { kind: "absent", ...refusal };
-    if (refusal.code === "collaboration.not-active")
-      return { kind: "staged", ...refusal };
-    return { kind: "unavailable", ...refusal };
   }
 }
 async function withCollaborationWrite2(context, apply, expected) {
@@ -9210,7 +8999,274 @@ insert into execution_meta(id, protocol_version, authority_state, revision, root
 values (1, 1, 'legacy', 1, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
 insert into projection_meta(id, generation, format_version, source_set_hash, built_at, checked_at, freshness, last_error_json)
 values (1, null, 1, null, null, strftime('%Y-%m-%dT%H:%M:%fZ','now'), 'unavailable', null);
-`, MIGRATIONS2, EXECUTION_TABLE_NAMES, OTHER_GENERATION_RECOVERY, COLLABORATION_HELD_TABLES, READ_OPEN_ATTEMPTS2 = 5, READ_OPEN_BACKOFF_MS2 = 5, dshTransactions, AUTHORITY_REF2 = "refs/heads/mstar-collaboration-authority", AUTHORITY_FILE2 = "authority.json", COLLABORATION_BINDING_FILE2 = "collaboration-binding.json", SELECTOR_OBSERVATION_FILE = "collaboration-selector-observation.json", CollaborationIdentityError2, SAFE_SEGMENT, SAFE_REPO_ID, DEFAULT_PORT, SAFE_HOST, SELECTOR_UNAVAILABLE_RECOVERY, DEFAULT_STALE_BINDING_RECOVERY, SELECTOR_OBSERVED_ABSENT_RECOVERY, SELECTOR_BINDING_ABSENT_RECOVERY, SELECTOR_OBSERVED_UNAVAILABLE_RECOVERY, SELECTOR_BINDING_UNAVAILABLE_RECOVERY, SELECTOR_SELECTION_ABSENT_RECOVERY, LINEAR_ID, CANONICAL_SHA256, GIT_OBJECT_ID, RESERVED_AUTHORITY_BASENAMES, COLLABORATION_SCHEMA_SQL = `
+`, MIGRATIONS2, EXECUTION_TABLE_NAMES, OTHER_GENERATION_RECOVERY, COLLABORATION_HELD_TABLES, READ_OPEN_ATTEMPTS2 = 5, READ_OPEN_BACKOFF_MS2 = 5, dshTransactions, AUTHORITY_REF2 = "refs/heads/mstar-collaboration-authority", AUTHORITY_FILE2 = "authority.json", COLLABORATION_BINDING_FILE2 = "collaboration-binding.json", SELECTOR_OBSERVATION_FILE = "collaboration-selector-observation.json", CollaborationIdentityError2, SAFE_SEGMENT, SAFE_REPO_ID, DEFAULT_PORT, SAFE_HOST, SELECTOR_UNAVAILABLE_RECOVERY, DEFAULT_STALE_BINDING_RECOVERY, SELECTOR_OBSERVED_ABSENT_RECOVERY, SELECTOR_BINDING_ABSENT_RECOVERY, SELECTOR_OBSERVED_UNAVAILABLE_RECOVERY, SELECTOR_BINDING_UNAVAILABLE_RECOVERY, SELECTOR_SELECTION_ABSENT_RECOVERY, LINEAR_ID, CANONICAL_SHA256, GIT_OBJECT_ID, RESERVED_AUTHORITY_BASENAMES, COLLABORATION_REPOSITORY_SCOPE_VERSION = 12, COLLABORATION_REPOSITORY_SCOPE_NAME = "collaboration-repository-scope", REMOTE_CACHE_REBUILD_ROUTE2, COLLABORATION_REPOSITORY_SCOPE_SQL = `
+drop trigger if exists issues_move_guard_update;
+drop trigger if exists issues_move_guard_delete;
+drop trigger if exists relations_move_guard_insert;
+drop trigger if exists relations_move_guard_update;
+drop trigger if exists relations_move_guard_delete;
+drop trigger if exists issue_sync_state_move_guard_insert;
+drop trigger if exists issue_sync_state_move_guard_update;
+drop trigger if exists issue_sync_state_move_guard_delete;
+drop table if exists remote_outbox_receipts;
+drop table if exists remote_outbox;
+drop table if exists remote_outbox_batches;
+drop table if exists remote_issue_identities;
+drop table if exists remote_observations;
+drop table if exists remote_bindings;
+drop table if exists issue_moves;
+drop table if exists issues;
+drop table if exists project_milestones;
+drop table if exists project_bindings;
+drop table if exists projects;
+drop table if exists issue_project_moves;
+create table repository_binding(
+  id integer primary key check (id = 1),
+  provider text not null check (provider = 'linear'),
+  workspace text not null,
+  team text not null,
+  remote_project text not null,
+  revision integer not null check (revision > 0),
+  updated_at text not null
+);
+create unique index repository_binding_remote on repository_binding(provider, workspace, remote_project);
+create table milestones(
+  milestone_id text primary key not null,
+  name text not null check (length(trim(name)) > 0),
+  effort_sessions integer check (
+    effort_sessions is null or
+    (typeof(effort_sessions) = 'integer' and effort_sessions >= 1)
+  ),
+  status text not null default 'planned'
+    check (status in ('planned','active','delivered','dropped')),
+  ordinal integer not null check (typeof(ordinal) = 'integer' and ordinal >= 0),
+  revision integer not null default 1 check (revision > 0),
+  created_at text not null,
+  updated_at text not null
+);
+create unique index milestones_ordinal on milestones(ordinal);
+create unique index milestones_name on milestones(name);
+create table issues(
+  id text primary key,
+  title text not null,
+  kind text not null check (kind in ('bug','risk','improvement','request','decision','review-obligation')),
+  severity text not null check (severity in ('critical','high','medium','low','nit')),
+  disposition text not null default 'open' check (disposition in ('open','resolved','waived','duplicate','superseded','obsolete')),
+  impact text not null,
+  acceptance text not null,
+  owner text,
+  registered_at text,
+  closed_at text,
+  closure_note text,
+  created_at text not null,
+  updated_at text not null,
+  revision integer not null default 1,
+  provider text not null default 'local',
+  external_id text,
+  url text,
+  identity_key text not null unique,
+  issue_ref text not null unique,
+  milestone_id text references milestones(milestone_id)
+);
+create unique index issues_external_identity on issues(provider, external_id) where external_id is not null;
+create index issues_disposition on issues(disposition, severity);
+create index issues_milestone_disposition
+  on issues(milestone_id, disposition)
+  where milestone_id is not null;
+create table issue_moves(
+  operation_id text not null primary key,
+  role text not null check (role in ('source','destination')),
+  request_hash text not null,
+  issue_ref text not null,
+  source_issue_id text,
+  destination_issue_id text,
+  source_authority text not null,
+  destination_authority text not null,
+  actor text not null,
+  reason text not null,
+  phase text not null check (phase in ('staged','verified','switched','published','discarded')),
+  payload_json text not null,
+  payload_digest text not null,
+  staged_counts text not null,
+  source_store_id text not null,
+  source_epoch integer not null check (typeof(source_epoch) = 'integer' and source_epoch > 0),
+  removed_sync_rows integer not null default 0 check (removed_sync_rows >= 0),
+  created_at text not null,
+  updated_at text not null,
+  route text not null check (route in ('local-remote','remote-local','remote-unknown'))
+);
+create unique index issue_moves_blocking on issue_moves(issue_ref)
+  where role = 'source' and phase in ('staged','verified','switched');
+create index issue_moves_record on issue_moves(role, issue_ref, phase);
+create table remote_bindings(
+  generation integer not null check (typeof(generation) = 'integer' and generation > 0),
+  selector_commit text not null,
+  provider text not null check (provider = 'linear'),
+  workspace_id text not null,
+  team_id text not null,
+  provider_project_id text not null,
+  journal_issue_id text not null,
+  writer_id text,
+  verified_at text not null,
+  verification_json text not null,
+  primary key (generation),
+  unique (generation, provider, workspace_id, provider_project_id)
+);
+create table remote_observations(
+  generation integer not null,
+  revision integer not null default 0 check (revision >= 0),
+  as_of text,
+  completeness text not null check (completeness in ('complete','partial','unavailable')),
+  code text,
+  snapshot_json text,
+  received_at text not null,
+  primary key (generation),
+  foreign key (generation) references remote_bindings(generation),
+  check (
+    (completeness = 'unavailable' and snapshot_json is null and as_of is null)
+    or (completeness in ('complete','partial') and snapshot_json is not null and as_of is not null)
+  )
+);
+create table remote_issue_identities(
+  generation integer not null,
+  provider_issue_id text not null,
+  issue_ref text,
+  primary key (generation, provider_issue_id),
+  foreign key (generation) references remote_observations(generation)
+);
+create unique index remote_issue_identities_provider on remote_issue_identities(generation, provider_issue_id);
+create unique index remote_issue_identities_ref on remote_issue_identities(generation, issue_ref) where issue_ref is not null;
+create table remote_outbox_batches(
+  batch_id text not null primary key,
+  attempt_id text not null unique,
+  kind text not null check (kind in ('migration')),
+  generation integer not null,
+  origin_json text not null,
+  observation_revision integer not null,
+  as_of text not null,
+  item_count integer not null check (item_count > 0),
+  from_index integer not null check (from_index >= 0),
+  admitted_at text not null,
+  state text not null default 'admitted' check (state in ('admitted','superseded')),
+  foreign key (generation) references remote_bindings(generation)
+);
+create index remote_outbox_batches_binding on remote_outbox_batches(generation, admitted_at);
+create table remote_outbox(
+  operation_id text not null primary key,
+  generation integer not null check (typeof(generation) = 'integer' and generation > 0),
+  request_hash text not null,
+  request_json text not null,
+  execution_key_json text,
+  state text not null check (state in ('enqueued','unconfirmed','confirmed','conflict','abandoned')),
+  attempt_id text unique,
+  created_at text not null,
+  updated_at text not null,
+  abandon_reason text,
+  resolves text references remote_outbox(operation_id),
+  resolved_by text references remote_outbox(operation_id),
+  batch_id text references remote_outbox_batches(batch_id),
+  migration_key text,
+  foreign key (generation) references remote_bindings(generation)
+);
+create index remote_outbox_batch on remote_outbox(batch_id, operation_id);
+create index remote_outbox_pending
+  on remote_outbox(generation, state, created_at, operation_id);
+create index remote_outbox_migration_key
+  on remote_outbox(generation, migration_key) where migration_key is not null;
+create table remote_outbox_receipts(
+  operation_id text not null,
+  receipt_hash text not null,
+  source text not null check (source in ('receipt','reconcile')),
+  outcome text not null check (outcome in ('confirmed','unconfirmed','conflict','not-sent')),
+  evidence_json text not null,
+  recorded_at text not null,
+  primary key (operation_id, receipt_hash),
+  foreign key (operation_id) references remote_outbox(operation_id)
+);
+create trigger issues_move_guard_update
+before update on issues
+when exists (
+  select 1 from issue_moves m
+  where m.role = 'source' and m.phase in ('staged','verified','switched') and m.source_issue_id = old.id
+)
+begin
+  select raise(abort, 'issue.move-in-progress');
+end;
+create trigger issues_move_guard_delete
+before delete on issues
+when exists (
+  select 1 from issue_moves m
+  where m.role = 'source' and m.phase in ('staged','verified','switched') and m.source_issue_id = old.id
+)
+begin
+  select raise(abort, 'issue.move-in-progress');
+end;
+create trigger relations_move_guard_insert
+before insert on relations
+when exists (
+  select 1 from issue_moves m
+  where m.role = 'source' and m.phase in ('staged','verified','switched')
+    and m.source_issue_id in (new.from_issue, new.to_issue)
+)
+begin
+  select raise(abort, 'issue.move-in-progress');
+end;
+create trigger relations_move_guard_update
+before update on relations
+when exists (
+  select 1 from issue_moves m
+  where m.role = 'source' and m.phase in ('staged','verified','switched')
+    and m.source_issue_id in (old.from_issue, old.to_issue, new.from_issue, new.to_issue)
+)
+and not exists (
+  select 1 from issue_moves p
+  where p.role = 'source' and p.phase = 'published' and p.source_issue_id = old.to_issue
+)
+begin
+  select raise(abort, 'issue.move-in-progress');
+end;
+create trigger relations_move_guard_delete before delete on relations
+when exists (
+  select 1 from issue_moves m
+  where m.role = 'source' and m.phase in ('staged','verified','switched')
+    and m.source_issue_id in (old.from_issue, old.to_issue)
+)
+and not exists (
+  select 1 from issue_moves p
+  where p.role = 'source' and p.phase = 'published' and p.source_issue_id = old.from_issue
+)
+begin
+  select raise(abort, 'issue.move-in-progress');
+end;
+create trigger issue_sync_state_move_guard_insert
+before insert on issue_sync_state
+when exists (
+  select 1 from issue_moves m
+  where m.role = 'source' and m.phase in ('staged','verified','switched') and m.source_issue_id = new.local_id
+)
+begin
+  select raise(abort, 'issue.move-in-progress');
+end;
+create trigger issue_sync_state_move_guard_update
+before update on issue_sync_state
+when exists (
+  select 1 from issue_moves m
+  where m.role = 'source' and m.phase in ('staged','verified','switched')
+    and m.source_issue_id in (old.local_id, new.local_id)
+)
+begin
+  select raise(abort, 'issue.move-in-progress');
+end;
+create trigger issue_sync_state_move_guard_delete before delete on issue_sync_state
+when exists (
+  select 1 from issue_moves m
+  where m.role = 'source' and m.phase in ('staged','verified','switched')
+    and m.source_issue_id = old.local_id
+)
+begin
+  select raise(abort, 'issue.move-in-progress');
+end;
+`, COLLABORATION_SCHEMA_SQL = `
 create table collaboration_meta(
   id integer primary key check (id = 1),
   repository_key text not null,
@@ -10014,9 +10070,9 @@ update remote_observations
   set revision = revision + 1, as_of = null, completeness = 'unavailable',
       code = 'remote.reobserve-required', snapshot_json = null
   where snapshot_json is not null;
-`, COLLABORATION_CATALOG_FREE_SCHEMA, COLLABORATION_MIGRATIONS2, COLLABORATION_REMOTE_TABLES, COLLABORATION_OUTBOX_TABLES, COLLABORATION_V7_TABLES, COLLABORATION_CATALOG_TABLES, COLLABORATION_V8_TABLES, COLLABORATION_TABLES, COLLABORATION_V1_COLUMNS2, COLLABORATION_COLUMNS2, COLLABORATION_V2_COLUMNS, COLLABORATION_OUTBOX_COLUMNS, COLLABORATION_MOVE_COLUMNS, COLLABORATION_ROUTE_COLUMNS, COLLABORATION_V3_COLUMNS, COLLABORATION_V4_COLUMNS, COLLABORATION_V5_ROUTE_COLUMNS, COLLABORATION_V6_COLUMNS, COLLABORATION_V7_COLUMNS, COLLABORATION_V8_COLUMNS, COLLABORATION_V9_COLUMNS, COLLABORATION_V10_COLUMNS, COLLABORATION_CURRENT_COLUMNS2, COLLABORATION_KEY_LAYOUT_V2, COLLABORATION_KEY_LAYOUT_OUTBOX, COLLABORATION_KEY_LAYOUT, COLLABORATION_KEY_LAYOUT_MOVE, COLLABORATION_KEY_LAYOUT_ROUTE, COLLABORATION_KEY_LAYOUT_CURRENT, COLLABORATION_KEY_LAYOUT_PROJECTS, COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS, COLLABORATION_KEY_LAYOUT_CATALOG_HOME, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH, COLLABORATION_MOVE_TABLES, COLLABORATION_V6_TABLES, COLLABORATION_V3_TABLES, COLLABORATION_V2_TABLES, COLLABORATION_V1_TABLES, COLLABORATION_CUTOVER_TABLES2, COLLABORATION_SOURCE_DROP_TABLES2, PASS_THROUGH_STORE_CODES, TRANSACTION_CONTROL_KEYWORDS, CARRIED_BINDING_COLUMNS, CARRIED_INTENT_COLUMNS, REMOTE_CACHE_REBUILD_ROUTE2, SELECTOR_COMMIT, REMOTE_CACHE_RECOVERY_TABLES, RECOVERY_FORBIDDEN_FORM, RECOVERY_FORBIDDEN_REPLACE;
-var init_index_3asjetqp = __esm(() => {
-  init_index_4n6163ym();
+`, COLLABORATION_CATALOG_FREE_SCHEMA, COLLABORATION_REPOSITORY_SCOPE_SCHEMA, COLLABORATION_MIGRATIONS2, COLLABORATION_REMOTE_TABLES, COLLABORATION_OUTBOX_TABLES, COLLABORATION_V7_TABLES, COLLABORATION_CATALOG_TABLES, COLLABORATION_V8_TABLES, COLLABORATION_V11_TABLES, COLLABORATION_DROPPED_TABLES, COLLABORATION_TABLES, COLLABORATION_V1_COLUMNS2, COLLABORATION_COLUMNS2, COLLABORATION_V2_COLUMNS, COLLABORATION_OUTBOX_COLUMNS, COLLABORATION_MOVE_COLUMNS, COLLABORATION_ROUTE_COLUMNS, COLLABORATION_V3_COLUMNS, COLLABORATION_V4_COLUMNS, COLLABORATION_V5_ROUTE_COLUMNS, COLLABORATION_V6_COLUMNS, COLLABORATION_V7_COLUMNS, COLLABORATION_V8_COLUMNS, COLLABORATION_V9_COLUMNS, COLLABORATION_V10_COLUMNS, COLLABORATION_V11_COLUMNS2, COLLABORATION_CURRENT_COLUMNS2, COLLABORATION_KEY_LAYOUT_V2, COLLABORATION_KEY_LAYOUT_OUTBOX, COLLABORATION_KEY_LAYOUT, COLLABORATION_KEY_LAYOUT_MOVE, COLLABORATION_KEY_LAYOUT_ROUTE, COLLABORATION_KEY_LAYOUT_CURRENT, COLLABORATION_KEY_LAYOUT_PROJECTS, COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS, COLLABORATION_KEY_LAYOUT_CATALOG_HOME, COLLABORATION_KEY_LAYOUT_REPOSITORY_SCOPE, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH, COLLABORATION_MOVE_TABLES, COLLABORATION_V6_TABLES, COLLABORATION_V3_TABLES, COLLABORATION_V2_TABLES, COLLABORATION_V1_TABLES, COLLABORATION_CUTOVER_TABLES2, COLLABORATION_SOURCE_DROP_TABLES2, PASS_THROUGH_STORE_CODES, TRANSACTION_CONTROL_KEYWORDS, CARRIED_BINDING_COLUMNS, CARRIED_INTENT_COLUMNS, SELECTOR_COMMIT, REMOTE_CACHE_RECOVERY_TABLES, RECOVERY_FORBIDDEN_FORM, RECOVERY_FORBIDDEN_REPLACE;
+var init_index_98w7e7s7 = __esm(() => {
+  init_index_gdpmnjty();
   RUNTIME_GLOBAL = globalThis;
   SCHEMA_VERSION_TABLE_SQL2 = "create table schema_version(" + "version integer primary key," + "name text not null unique," + "checksum text not null," + "applied_at text not null)";
   MIGRATIONS2 = [
@@ -10079,6 +10135,7 @@ var init_index_3asjetqp = __esm(() => {
     "collaboration.db-shm": true,
     "collaboration.db-journal": true
   };
+  REMOTE_CACHE_REBUILD_ROUTE2 = "rebuild the derived cache through the ordinary bootstrap - stop every checkout of this repository that has " + "the cache bound (the cache is user-level, not per checkout); settle every other unsettled intent that cache " + "holds through the outbox verbs its own state line names, before anything is removed, because stopping a " + "checkout proves nothing about a permitted send whose outcome is unknown at the provider, and the file holds " + "the only attempt ids, frozen requests and receipts that settling such an intent needs; for anything still " + "unsettled or unreadable, keep the cache file as evidence - move it aside under a retained name instead of " + "deleting it, since it is the only record of an effect that may already have happened at the provider and a " + "fresh bind never restores it; then confirm the checked selector and this checkout's binding satisfy a fresh " + "reviewed bind, and if they do not, correct the selector and keep the retained copy until they do, deleting " + "nothing; only then remove the name the checkout " + "reads (or confirm it is gone), run `mstar store collaboration remote status`, and perform a fresh reviewed " + "remote bind - and the pending intent's record is not preserved by the rebuild itself: the retained copy " + "preserves it, and an operator can inspect it later.";
   COLLABORATION_SCHEMA = { version: 1, name: "collaboration-core", sql: COLLABORATION_SCHEMA_SQL };
   ISSUE_COLUMN_LIST = "id, project_id, title, kind, severity, disposition, impact, acceptance, owner, registered_at, closed_at, " + "closure_note, created_at, updated_at, revision, provider, external_id, url, identity_key, milestone_id";
   COLLABORATION_REMOTE_SCHEMA = {
@@ -10133,6 +10190,11 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
     name: "collaboration-catalog-free",
     sql: COLLABORATION_CATALOG_FREE_V11_SQL
   };
+  COLLABORATION_REPOSITORY_SCOPE_SCHEMA = {
+    version: COLLABORATION_REPOSITORY_SCOPE_VERSION,
+    name: COLLABORATION_REPOSITORY_SCOPE_NAME,
+    sql: COLLABORATION_REPOSITORY_SCOPE_SQL
+  };
   COLLABORATION_MIGRATIONS2 = [
     COLLABORATION_SCHEMA,
     COLLABORATION_REMOTE_SCHEMA,
@@ -10144,7 +10206,8 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
     COLLABORATION_CATALOG_HOME_SCHEMA,
     COLLABORATION_REMOTE_BATCH_SCHEMA,
     COLLABORATION_BATCH_STATE_SCHEMA,
-    COLLABORATION_CATALOG_FREE_SCHEMA
+    COLLABORATION_CATALOG_FREE_SCHEMA,
+    COLLABORATION_REPOSITORY_SCOPE_SCHEMA
   ];
   COLLABORATION_REMOTE_TABLES = [
     "remote_bindings",
@@ -10188,7 +10251,18 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
     ...COLLABORATION_V7_TABLES.filter((table) => !COLLABORATION_CATALOG_TABLES.includes(table)),
     "projects"
   ];
-  COLLABORATION_TABLES = [...COLLABORATION_V8_TABLES, "remote_outbox_batches"];
+  COLLABORATION_V11_TABLES = [...COLLABORATION_V8_TABLES, "remote_outbox_batches"];
+  COLLABORATION_DROPPED_TABLES = [
+    "projects",
+    "project_bindings",
+    "project_milestones",
+    "issue_project_moves"
+  ];
+  COLLABORATION_TABLES = [
+    ...COLLABORATION_V11_TABLES.filter((table) => !COLLABORATION_DROPPED_TABLES.includes(table)),
+    "repository_binding",
+    "milestones"
+  ];
   COLLABORATION_V1_COLUMNS2 = {
     catalog_entities: [
       "kind",
@@ -10538,10 +10612,31 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
     ...COLLABORATION_V9_COLUMNS,
     remote_outbox_batches: [...COLLABORATION_V9_COLUMNS.remote_outbox_batches, "state"]
   };
-  COLLABORATION_CURRENT_COLUMNS2 = {
+  COLLABORATION_V11_COLUMNS2 = {
     ...COLLABORATION_V10_COLUMNS,
     collaboration_operations: COLLABORATION_V1_COLUMNS2.collaboration_operations.filter((column) => column !== "catalog_revision"),
     cutover_publications: COLLABORATION_V1_COLUMNS2.cutover_publications.filter((column) => column !== "source_catalog_revision")
+  };
+  COLLABORATION_CURRENT_COLUMNS2 = {
+    ...Object.fromEntries(Object.entries(COLLABORATION_V11_COLUMNS2).filter(([table]) => !COLLABORATION_DROPPED_TABLES.includes(table))),
+    issues: COLLABORATION_V11_COLUMNS2.issues.filter((column) => column !== "project_id"),
+    milestones: [
+      "milestone_id",
+      "name",
+      "effort_sessions",
+      "status",
+      "ordinal",
+      "revision",
+      "created_at",
+      "updated_at"
+    ],
+    repository_binding: ["id", "provider", "workspace", "team", "remote_project", "revision", "updated_at"],
+    remote_bindings: COLLABORATION_V11_COLUMNS2.remote_bindings.filter((column) => column !== "project_key"),
+    remote_observations: COLLABORATION_V11_COLUMNS2.remote_observations.filter((column) => column !== "project_key"),
+    remote_issue_identities: COLLABORATION_V11_COLUMNS2.remote_issue_identities.filter((column) => column !== "project_key"),
+    remote_outbox: COLLABORATION_V11_COLUMNS2.remote_outbox.filter((column) => column !== "project_key"),
+    remote_outbox_batches: COLLABORATION_V11_COLUMNS2.remote_outbox_batches.filter((column) => column !== "project_key"),
+    issue_moves: COLLABORATION_V11_COLUMNS2.issue_moves.filter((column) => column !== "destination_project")
   };
   COLLABORATION_KEY_LAYOUT_V2 = [
     {
@@ -10741,6 +10836,130 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
     COLLABORATION_KEY_LAYOUT_PROJECTS,
     COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS
   ];
+  COLLABORATION_KEY_LAYOUT_REPOSITORY_SCOPE = [
+    COLLABORATION_KEY_LAYOUT_V2[0],
+    {
+      table: "issues",
+      notNull: ["issue_ref"],
+      foreignKeys: [[["milestone_id", "milestones", "milestone_id"]]],
+      uniqueIndexes: [{ columns: ["issue_ref"], where: null }],
+      checks: []
+    },
+    {
+      table: "milestones",
+      notNull: ["milestone_id", "name", "status", "ordinal", "revision", "created_at", "updated_at"],
+      primaryKey: ["milestone_id"],
+      foreignKeys: [],
+      uniqueIndexes: [{ columns: ["ordinal"], where: null }, { columns: ["name"], where: null }],
+      checks: [
+        "check (length(trim(name)) > 0)",
+        "check (status in ('planned','active','delivered','dropped'))",
+        "check (typeof(ordinal) = 'integer' and ordinal >= 0)"
+      ]
+    },
+    {
+      table: "repository_binding",
+      notNull: ["provider", "workspace", "team", "remote_project", "revision", "updated_at"],
+      primaryKey: ["id"],
+      foreignKeys: [],
+      uniqueIndexes: [{ columns: ["provider", "workspace", "remote_project"], where: null }],
+      checks: ["check (id = 1)", "check (provider = 'linear')", "check (revision > 0)"]
+    },
+    {
+      table: "remote_bindings",
+      notNull: [
+        "generation",
+        "selector_commit",
+        "provider",
+        "workspace_id",
+        "team_id",
+        "provider_project_id",
+        "journal_issue_id",
+        "verified_at",
+        "verification_json"
+      ],
+      primaryKey: ["generation"],
+      foreignKeys: [],
+      uniqueIndexes: [{ columns: ["generation", "provider", "workspace_id", "provider_project_id"], where: null }],
+      checks: ["check (typeof(generation) = 'integer' and generation > 0)", "check (provider = 'linear')"]
+    },
+    {
+      table: "remote_observations",
+      notNull: ["generation", "revision", "completeness", "received_at"],
+      primaryKey: ["generation"],
+      foreignKeys: [[["generation", "remote_bindings", "generation"]]],
+      uniqueIndexes: [],
+      checks: [
+        "check (revision >= 0)",
+        "check (completeness in ('complete','partial','unavailable'))",
+        "check ( (completeness = 'unavailable' and snapshot_json is null and as_of is null) or " + "(completeness in ('complete','partial') and snapshot_json is not null and as_of is not null) )"
+      ]
+    },
+    {
+      table: "remote_issue_identities",
+      notNull: ["generation", "provider_issue_id"],
+      primaryKey: ["generation", "provider_issue_id"],
+      foreignKeys: [[["generation", "remote_observations", "generation"]]],
+      uniqueIndexes: [
+        { columns: ["generation", "issue_ref"], where: "where issue_ref is not null" },
+        { columns: ["generation", "provider_issue_id"], where: null }
+      ],
+      checks: []
+    },
+    {
+      table: "remote_outbox",
+      notNull: ["operation_id", "generation", "request_hash", "request_json", "state", "created_at", "updated_at"],
+      primaryKey: ["operation_id"],
+      foreignKeys: [
+        [["generation", "remote_bindings", "generation"]],
+        [["resolved_by", "remote_outbox", "operation_id"]],
+        [["resolves", "remote_outbox", "operation_id"]],
+        [["batch_id", "remote_outbox_batches", "batch_id"]]
+      ],
+      uniqueIndexes: [{ columns: ["attempt_id"], where: null }],
+      checks: [
+        "check (typeof(generation) = 'integer' and generation > 0)",
+        "check (state in ('enqueued','unconfirmed','confirmed','conflict','abandoned'))"
+      ]
+    },
+    COLLABORATION_KEY_LAYOUT_OUTBOX[1],
+    COLLABORATION_KEY_LAYOUT_MOVE[0],
+    {
+      ...COLLABORATION_KEY_LAYOUT_MOVE[1],
+      notNull: [
+        ...COLLABORATION_KEY_LAYOUT_MOVE[1].notNull.filter((column) => column !== "destination_project"),
+        "route"
+      ],
+      checks: [
+        ...COLLABORATION_KEY_LAYOUT_MOVE[1].checks,
+        "check (route in ('local-remote','remote-local','remote-unknown'))"
+      ]
+    },
+    {
+      table: "remote_outbox_batches",
+      notNull: [
+        "batch_id",
+        "attempt_id",
+        "kind",
+        "generation",
+        "origin_json",
+        "observation_revision",
+        "as_of",
+        "item_count",
+        "from_index",
+        "admitted_at"
+      ],
+      primaryKey: ["batch_id"],
+      foreignKeys: [[["generation", "remote_bindings", "generation"]]],
+      uniqueIndexes: [{ columns: ["attempt_id"], where: null }],
+      checks: [
+        "check (kind in ('migration'))",
+        "check (item_count > 0)",
+        "check (from_index >= 0)",
+        "check (state in ('admitted','superseded'))"
+      ]
+    }
+  ];
   COLLABORATION_KEY_LAYOUT_REMOTE_BATCH = [
     ...COLLABORATION_KEY_LAYOUT_V2,
     {
@@ -10819,9 +11038,8 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
     SAVEPOINT: true,
     RELEASE: true
   };
-  CARRIED_BINDING_COLUMNS = "generation, project_key, selector_commit, provider, workspace_id, team_id, provider_project_id, " + "journal_issue_id, writer_id, verified_at, verification_json";
-  CARRIED_INTENT_COLUMNS = "operation_id, generation, project_key, request_hash, request_json, execution_key_json, state, attempt_id, " + "created_at, updated_at, abandon_reason, resolves, resolved_by";
-  REMOTE_CACHE_REBUILD_ROUTE2 = "rebuild the derived cache through the ordinary bootstrap - stop every checkout of this repository that has " + "the cache bound (the cache is user-level, not per checkout); settle every other unsettled intent that cache " + "holds through the outbox verbs its own state line names, before anything is removed, because stopping a " + "checkout proves nothing about a permitted send whose outcome is unknown at the provider, and the file holds " + "the only attempt ids, frozen requests and receipts that settling such an intent needs; for anything still " + "unsettled or unreadable, keep the cache file as evidence - move it aside under a retained name instead of " + "deleting it, since it is the only record of an effect that may already have happened at the provider and a " + "fresh bind never restores it; then confirm the checked selector and this checkout's binding satisfy a fresh " + "reviewed bind, and if they do not, correct the selector and keep the retained copy until they do, deleting " + "nothing; only then remove the name the checkout " + "reads (or confirm it is gone), run `mstar store collaboration remote status`, and perform a fresh reviewed " + "remote bind - and the pending intent's record is not preserved by the rebuild itself: the retained copy " + "preserves it, and an operator can inspect it later.";
+  CARRIED_BINDING_COLUMNS = "generation, selector_commit, provider, workspace_id, team_id, provider_project_id, journal_issue_id, writer_id, " + "verified_at, verification_json";
+  CARRIED_INTENT_COLUMNS = "operation_id, generation, request_hash, request_json, execution_key_json, state, attempt_id, created_at, " + "updated_at, abandon_reason, resolves, resolved_by";
   SELECTOR_COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
   REMOTE_CACHE_RECOVERY_TABLES = new Set([
     ...COLLABORATION_REMOTE_TABLES,
@@ -10831,7 +11049,7 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
   RECOVERY_FORBIDDEN_REPLACE = /(?:^|;)\s*replace\s+into\b/;
 });
 
-// packages/engine/dist/chunks/index-effq6yxe.js
+// packages/engine/dist/chunks/index-e44rn3ed.js
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 function corruptExecution(detail) {
   return new StoreError2("store.corrupt", `${detail}; the execution authority cannot be verified`);
@@ -10950,9 +11168,9 @@ function createUnitOfWork2() {
   };
 }
 var ownedTransactions, unitOfWork2, STORED_COMPOSITE_KINDS;
-var init_index_effq6yxe = __esm(() => {
-  init_index_4n6163ym();
-  init_index_3asjetqp();
+var init_index_e44rn3ed = __esm(() => {
+  init_index_gdpmnjty();
+  init_index_98w7e7s7();
   ownedTransactions = new AsyncLocalStorage2;
   unitOfWork2 = createUnitOfWork2();
   STORED_COMPOSITE_KINDS = new Set([
@@ -10964,17 +11182,52 @@ var init_index_effq6yxe = __esm(() => {
   ]);
 });
 
-// packages/engine/dist/chunks/index-z69hq3wn.js
-var init_index_z69hq3wn = () => {};
+// packages/engine/dist/chunks/index-3pm1han9.js
+var providerId2, sha256Digest2, issueRef2, moveHandoffDocumentSchema2;
+var init_index_3pm1han9 = __esm(() => {
+  init_index_gdpmnjty();
+  providerId2 = string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a lowercase UUID");
+  sha256Digest2 = string().regex(/^[0-9a-f]{64}$/, "a canonical lowercase SHA-256 digest");
+  issueRef2 = string().regex(/^mstar:issue:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a portable mstar:issue:<uuid> reference");
+  moveHandoffDocumentSchema2 = object({
+    version: literal(1),
+    phase: _enum(["request", "staged", "switch", "admission"]),
+    route: _enum(["local-local", "local-remote", "remote-local", "remote-unknown"]),
+    operationId: providerId2,
+    issueRef: issueRef2,
+    sourceAuthority: string(),
+    destinationAuthority: string(),
+    destinationProject: string(),
+    actor: string(),
+    reason: string(),
+    payloadJson: string(),
+    payloadDigest: sha256Digest2,
+    stagedCounts: string(),
+    sourceStoreId: string(),
+    sourceEpoch: number().int().positive(),
+    sourceIssueId: string().nullable(),
+    destinationIssueId: providerId2.nullable(),
+    confirmation: object({
+      operationId: providerId2,
+      providerIssueId: providerId2,
+      counts: object({
+        occurrences: number().int().nonnegative(),
+        issueTransitions: number().int().nonnegative(),
+        provenance: number().int().nonnegative(),
+        relations: number().int().nonnegative(),
+        issueProjectMoves: number().int().nonnegative()
+      }).strict()
+    }).strict().nullable()
+  }).strict();
+});
 
-// packages/engine/dist/chunks/index-ffa8mp86.js
-var gitObjectId, rfc3339, providerScope, providerIssueIdentity, scopeCapabilities, scopeOutcome, scopeCheck, mstarSubjectFields, occurrenceRecord, closureEvidence, importedRecordSpellings, importedRecord, transitionRecord, relationRecord, provenanceKinds, provenanceRecord, projectMoveRecord, subjectHistory, issueSubject, portableSubject, remoteIssue, milestoneDocument, projectIdentityDocument, projectDocument, snapshotProjectDocument, remoteSnapshotSchema2, frozenEvent, remoteBindDocumentSchema2, remoteObserveDocumentSchema2, remoteAdoptionDocumentSchema2, confirmedOutcome, unconfirmedOutcome, conflictOutcome, notSentOutcome, receiptEnvelopeFields, remoteReceiptDocumentSchema2, remoteReconcileDocumentSchema2, migrationIssueDocument, remoteMigrationManifestSchema2, remoteBatchReceiptDocumentSchema2, remoteResolutionDocumentSchema2, remoteForkObservationDocumentSchema2, IMPORTED_RECORD_FIELDS, IMPORTED_RECORD_KEYS, TERMINAL, INSTANT_SECONDS_END;
-var init_index_ffa8mp86 = __esm(() => {
-  init_index_4n6163ym();
-  init_index_np82w2d7();
-  init_index_3asjetqp();
-  init_index_effq6yxe();
-  init_index_z69hq3wn();
+// packages/engine/dist/chunks/index-ssw7cfwy.js
+var gitObjectId, rfc3339, providerScope, providerIssueIdentity, scopeCapabilities, scopeOutcome, scopeCheck, mstarSubjectFields, occurrenceRecord, closureEvidence, importedRecordSpellings, importedRecord, transitionRecord, relationRecord, provenanceKinds, provenanceRecord, projectMoveRecord, subjectHistory, issueSubject, portableSubject, remoteIssue, milestoneDocument, projectDocument, snapshotProjectDocument, remoteSnapshotSchema2, frozenEvent, remoteBindDocumentSchema2, remoteObserveDocumentSchema2, remoteAdoptionDocumentSchema2, confirmedOutcome, unconfirmedOutcome, conflictOutcome, notSentOutcome, receiptEnvelopeFields, remoteReceiptDocumentSchema2, remoteReconcileDocumentSchema2, migrationIssueDocument, remoteMigrationManifestSchema2, remoteBatchReceiptDocumentSchema2, remoteResolutionDocumentSchema2, remoteForkObservationDocumentSchema2, IMPORTED_RECORD_FIELDS, IMPORTED_RECORD_KEYS, TERMINAL, INSTANT_SECONDS_END;
+var init_index_ssw7cfwy = __esm(() => {
+  init_index_gdpmnjty();
+  init_index_3pm1han9();
+  init_index_98w7e7s7();
+  init_index_e44rn3ed();
   gitObjectId = string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, "a Git object id");
   rfc3339 = string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/, "a UTC RFC 3339 instant");
   providerScope = object({
@@ -11001,7 +11254,6 @@ var init_index_ffa8mp86 = __esm(() => {
     object({ kind: _enum(["unavailable", "scope-mismatch", "denied", "revoked", "unsafe-fidelity"]) }).strict()
   ]);
   scopeCheck = object({
-    projectId: string(),
     scope: providerScope,
     journalIssueId: providerId2,
     checkedAt: rfc3339,
@@ -11141,16 +11393,10 @@ var init_index_ffa8mp86 = __esm(() => {
     createdAt: rfc3339,
     updatedAt: rfc3339
   }).strict();
-  projectIdentityDocument = object({
-    title: string(),
-    description: string().nullable(),
-    lifecycle: _enum(["active", "archived", "superseded"])
-  }).strict();
   projectDocument = object({
-    projectId: string(),
     milestones: array(milestoneDocument)
   }).strict();
-  snapshotProjectDocument = projectDocument.extend({ identity: projectIdentityDocument }).strict();
+  snapshotProjectDocument = projectDocument;
   remoteSnapshotSchema2 = object({
     asOf: rfc3339,
     coverage: union([
@@ -11168,11 +11414,10 @@ var init_index_ffa8mp86 = __esm(() => {
   frozenEvent = object({
     version: literal(1),
     repoKey: string(),
-    projectId: string(),
     operationId: providerId2,
     parents: array(sha256Digest2).describe("sorted unique content digests of the heads this event replaces"),
     change: union([
-      object({ kind: literal("project-replace"), project: projectDocument }).strict(),
+      object({ kind: literal("repository-replace"), project: projectDocument }).strict(),
       object({
         kind: _enum(["issue-create", "issue-adopt", "issue-replace"]),
         issueRef: issueRef2,
@@ -11185,7 +11430,7 @@ var init_index_ffa8mp86 = __esm(() => {
     selectorCommit: gitObjectId,
     generation: number().int().positive(),
     checks: array(scopeCheck)
-  }).strict();
+  }).strict().refine((batch) => batch.checks.length === 1, "exactly one check is required");
   remoteObserveDocumentSchema2 = object({
     version: literal(1),
     selectorCommit: gitObjectId,
@@ -11234,7 +11479,6 @@ var init_index_ffa8mp86 = __esm(() => {
     version: literal(1),
     selectorCommit: gitObjectId,
     generation: number().int().positive(),
-    projectId: string(),
     operationId: providerId2,
     attemptId: providerId2,
     requestHash: sha256Digest2,
@@ -11252,7 +11496,6 @@ var init_index_ffa8mp86 = __esm(() => {
   remoteMigrationManifestSchema2 = object({
     version: literal(1),
     migrationId: providerId2,
-    projectId: string(),
     source: object({
       repoKey: string(),
       storeId: string(),
@@ -11278,7 +11521,6 @@ var init_index_ffa8mp86 = __esm(() => {
     version: literal(1),
     selectorCommit: gitObjectId,
     generation: number().int().positive(),
-    projectId: string(),
     conflictOperationId: providerId2,
     asOf: rfc3339,
     coverage: literal("complete"),
@@ -11308,12 +11550,11 @@ var init_index_ffa8mp86 = __esm(() => {
   INSTANT_SECONDS_END = "YYYY-MM-DDTHH:MM:SS".length;
 });
 
-// packages/engine/dist/chunks/index-kwj0dzd4.js
+// packages/engine/dist/chunks/index-8vkbpxwj.js
 var DISPOSITIONS, ISSUE_KIND_MAP, ISSUE_SEVERITY_MAP, TERMINAL2, OTHER_RETIRED_DISPOSITION_SQL;
-var init_index_kwj0dzd4 = __esm(() => {
-  init_index_4n6163ym();
-  init_index_3asjetqp();
-  init_index_z69hq3wn();
+var init_index_8vkbpxwj = __esm(() => {
+  init_index_gdpmnjty();
+  init_index_98w7e7s7();
   DISPOSITIONS = vocabularyMap2(ISSUE_DISPOSITIONS2);
   ISSUE_KIND_MAP = vocabularyMap2(ISSUE_KINDS2);
   ISSUE_SEVERITY_MAP = vocabularyMap2(ISSUE_SEVERITIES2);
@@ -11321,26 +11562,31 @@ var init_index_kwj0dzd4 = __esm(() => {
   OTHER_RETIRED_DISPOSITION_SQL = TERMINAL_DISPOSITIONS2.filter((value) => value !== "resolved").map((value) => `'${value}'`).join(",");
 });
 
-// packages/engine/dist/chunks/index-7tn89ptb.js
-var init_index_7tn89ptb = __esm(() => {
-  init_index_4n6163ym();
-  init_index_3asjetqp();
-  init_index_effq6yxe();
-  init_index_ffa8mp86();
-  init_index_kwj0dzd4();
-  init_index_z69hq3wn();
+// packages/engine/dist/chunks/index-cw44ph40.js
+var init_index_cw44ph40 = __esm(() => {
+  init_index_gdpmnjty();
+  init_index_98w7e7s7();
+  init_index_e44rn3ed();
+  init_index_ssw7cfwy();
+  init_index_8vkbpxwj();
 });
 
 // hooks/src/mstar-write-gate.ts
 import { readFileSync as readFileSync6, statSync as statSync4, writeSync } from "node:fs";
 import { dirname as dirname9, isAbsolute as isAbsolute4, join as join8, relative as relative6, resolve as resolve8 } from "node:path";
 
-// packages/engine/dist/kernel/index.js
-init_index_4n6163ym();
-init_index_np82w2d7();
+// packages/engine/dist/domains/workflow/index.js
+init_index_gdpmnjty();
+init_index_98w7e7s7();
+init_index_e44rn3ed();
 
-// packages/engine/dist/chunks/index-70y3jsj0.js
-init_index_4n6163ym();
+// packages/engine/dist/chunks/index-x9r450ff.js
+init_index_gdpmnjty();
+init_index_98w7e7s7();
+init_index_e44rn3ed();
+
+// packages/engine/dist/chunks/index-598945k6.js
+init_index_gdpmnjty();
 var GOAL_CONTRACT_PARTS = ["Goal", "Target users", "Expected behavior change", "Non-goals", "Success signals", "Assumptions"];
 var GOAL_CONTRACT_PART_LIST = GOAL_CONTRACT_PARTS.map((part) => `### ${part}`).join(", ");
 var TRACE_COLUMNS = ["ID", "Contract revision", "Goal items", "Evidence type", "Prototype revision", "Definition"];
@@ -11361,228 +11607,20 @@ var TRACE_SEPARATOR_REFUSAL = {
   }
 };
 
-// packages/engine/dist/chunks/index-w8cjvefh.js
-init_index_4n6163ym();
-var MAX_DOCUMENT_BYTES2 = 1024 * 1024;
-var NO_PATHS = new Set;
+// packages/engine/dist/chunks/index-mg4tf2d9.js
+init_index_gdpmnjty();
 
-// packages/engine/dist/kernel/index.js
-init_index_3asjetqp();
-init_index_effq6yxe();
+// packages/engine/dist/chunks/index-4ppw0410.js
+init_index_gdpmnjty();
 
-// packages/engine/dist/chunks/index-h0gag5fr.js
-init_index_4n6163ym();
-
-// packages/engine/dist/chunks/index-rpnxkbgf.js
-init_index_4n6163ym();
-
-// packages/engine/dist/chunks/index-1vf16mrx.js
-init_index_4n6163ym();
-init_index_3asjetqp();
-
-// packages/engine/dist/chunks/index-mj3ctmdw.js
-init_index_4n6163ym();
-
-// packages/engine/dist/kernel/index.js
-init_index_z69hq3wn();
-var OPERATION_RISKS = ["read", "reversible-local-write", "destructive-or-privileged"];
-var GATE_RECEIPT_SURFACES = ["execution_operations", "collaboration_operations"];
-var RISK_SET = new Set(OPERATION_RISKS);
-var RECEIPT_SET = new Set(GATE_RECEIPT_SURFACES);
-function lifecycleContext(state) {
-  return { kind: "lifecycle-state", state };
-}
-function preconditionContext(name) {
-  return { kind: "precondition", name };
-}
-function stateIndependent(intent) {
-  return [{ producingContext: lifecycleContext("running"), intent, admissibleContexts: [lifecycleContext("running")] }];
-}
-function lifecycleStep(state, intent, leaves) {
-  return { producingContext: lifecycleContext(state), intent, admissibleContexts: leaves.map(lifecycleContext) };
-}
-var REPAIRABLE_STATES = ["running", "paused", "failed", "stopped"];
-var DELIVERY_SOURCE = "packages/engine/src/domains/workflow/delivery-check.ts";
-var CLEANUP_SOURCE = "packages/engine/src/domains/workflow/cleanup.ts";
-var PROCESS_SOURCE = "packages/commands/src/families/process.ts";
-var DELIVERY_VIOLATIONS = [
-  "worktree.delivery.failed",
-  "worktree.delivery.head-invalid",
-  "worktree.delivery.repo-invalid",
-  "worktree.delivery.test-command-invalid",
-  "worktree.delivery.timeout",
-  "worktree.delivery.cancelled",
-  "worktree.delivery.cleanup-failed",
-  "worktree.delivery.checkout-failed",
-  "worktree.delivery.env-unresolved",
-  "worktree.delivery.options-invalid"
-];
-function sharedGuard(code, source, name, intent, leaves = name, requires) {
-  return {
-    code,
-    family: "shared-guard",
-    sources: [source],
-    recoveries: [{
-      producingContext: preconditionContext(name),
-      intent,
-      admissibleContexts: [preconditionContext(leaves)],
-      ...requires === undefined ? {} : { requires }
-    }]
-  };
-}
-var SHARED_GUARDS = [
-  sharedGuard("store.already-exists", "packages/commands/src/families/store.ts", "store-exists", "input.correct"),
-  sharedGuard("path.harness-not-found", "packages/commands/src/families/local.ts", "harness-dir", "harness.paths"),
-  sharedGuard("dashboard.harness-unavailable", "packages/commands/src/families/dashboard.ts", "harness-dir", "harness.paths"),
-  sharedGuard("persist.write-refused", "packages/commands/src/families/persist.impl.ts", "persist-write", "persist.write"),
-  sharedGuard("plan.run-quality", "packages/commands/src/families/execution-entries.ts", "plan-quality", "plan.run"),
-  sharedGuard("execution.session-unavailable", "packages/engine/src/application/execution-workflow.ts", "session-binding", "workflow.resume-recover"),
-  sharedGuard("iteration.run.anchor-missing", "packages/commands/src/families/workflow.impl.ts", "iteration-anchor", "iteration.run"),
-  sharedGuard("project.conflict", "packages/commands/src/families/project.ts", "project-conflict", "project.update"),
-  sharedGuard("persist.delete-refused", "packages/commands/src/families/persist.impl.ts", "persist-delete", "persist.delete"),
-  sharedGuard("session.run-unbound", "packages/commands/src/families/session.ts", "session-binding", "session.run-recover"),
-  sharedGuard("audit.scaffold.refused", "packages/commands/src/families/audit.impl.ts", "audit-findings", "audit.findings-retry"),
-  sharedGuard("worktree.cleanup.refused", "packages/commands/src/families/process.ts", "cleanup-apply", "worktree.cleanup"),
-  sharedGuard("prreview.setup.rollback-incomplete", "packages/commands/src/families/process.ts", "review-setup", "review.prepare-recover"),
-  sharedGuard("store.schema-unsupported", "packages/engine/src/kernel/store-db.ts", "store-schema", "store.fresh-init"),
-  sharedGuard("workflow.discard-not-terminal", "packages/engine/src/domains/workflow/execution-discard.ts", "discard-precondition", "workflow.close-recover"),
-  sharedGuard("execution-ledgers.target-untrusted", "packages/engine/src/domains/workflow/execution-ledgers.ts", "ledger-target", "ledger.coverage-recover"),
-  sharedGuard("sdd.check-context.refused", "packages/commands/src/families/sdd.ts", "sdd-context", "sdd.check-context"),
-  sharedGuard("sdd.exec.run-origin-missing", "packages/commands/src/families/process.ts", "run-origin", "env.run-origin"),
-  sharedGuard("resume.ledger-unreadable", "packages/commands/src/families/process.ts", "ledger-read", "sdd.resume-ledger"),
-  sharedGuard("resume.ambiguous-operation", "packages/engine/src/domains/workflow/run-resume.ts", "in-flight-operation", "sdd.settle-operation"),
-  sharedGuard("review.run.unusable-range", "packages/commands/src/families/review.impl.ts", "review-range", "review.run-range"),
-  sharedGuard("plan.done-ambiguous", "packages/commands/src/families/execution-entries.ts", "plan-ownership", "plan.done-owning"),
-  sharedGuard("collaboration.backup-incomplete", "packages/commands/src/families/store.ts", "backup", "store.backup"),
-  sharedGuard("collaboration.not-initialized", "packages/commands/src/families/store.ts", "collaboration-lane", "store.restore-without-authority", "collaboration-lane", ["store_authority_absent"]),
-  sharedGuard("collaboration.cutover-conflict", "packages/commands/src/families/store.ts", "cutover", "collab.cutover-conflict"),
-  sharedGuard("collaboration.cutover-not-quiescent", "packages/commands/src/families/store.ts", "cutover", "sync.apply-run"),
-  sharedGuard("collaboration.cutover-required", "packages/commands/src/families/store.ts", "cutover", "collab.cutover-required"),
-  sharedGuard("collaboration.cutover-unconfirmed", "packages/commands/src/families/store.ts", "cutover", "collab.activate"),
-  sharedGuard("collaboration.observation-stale", "packages/commands/src/families/store-remote-outbox.ts", "observation", "remote.observe"),
-  sharedGuard("collaboration.stale-binding", "packages/commands/src/families/issue-sync.ts", "binding", "collab.adopt"),
-  sharedGuard("remote.denied", "packages/commands/src/families/store-remote-outbox.ts", "remote-authority", "remote.retry-verb"),
-  sharedGuard("remote.dispatch-refused", "packages/commands/src/families/store-remote-outbox.ts", "remote-dispatch", "remote.observe-dispatch"),
-  sharedGuard("remote.input-invalid", "packages/commands/src/families/store-remote-outbox.ts", "remote-input", "remote.retry-verb"),
-  sharedGuard("remote.intent-not-found", "packages/commands/src/families/store-remote-outbox.ts", "remote-intent", "remote.inspect-intent"),
-  sharedGuard("remote.operation-conflict", "packages/commands/src/families/store-remote-outbox.ts", "remote-operation", "remote.outbox-receipt"),
-  sharedGuard("remote.revoked", "packages/commands/src/families/store-remote-outbox.ts", "remote-operation", "remote.retry-verb"),
-  sharedGuard("remote.scope-mismatch", "packages/commands/src/families/store-remote-outbox.ts", "remote-scope", "remote.retry-verb"),
-  sharedGuard("linear.binding-incomplete", "packages/commands/src/families/issue-sync.ts", "provider-binding", "linear.fix-mstarc"),
-  sharedGuard("sync.illegal-transition", "packages/commands/src/families/issue-sync.ts", "sync-transition", "sync.apply-adopt"),
-  sharedGuard("sync.run-held", "packages/commands/src/families/issue-sync.ts", "sync-run", "sync.apply-take-run"),
-  sharedGuard("pr.merge-gate.unresolved", "packages/commands/src/families/pr.impl.ts", "merge-gate", "pr.merge-gate"),
-  sharedGuard("pr.review.post.wrong-target", "packages/commands/src/families/pr-review.impl.ts", "review-target", "pr.review.post"),
-  sharedGuard("linear.rebind-refused", "packages/engine/src/domains/collaboration/project.ts", "provider-rebind", "linear.rebind-own-project"),
-  sharedGuard("cleanup.refuse.active-lease", CLEANUP_SOURCE, "active-lease", "cleanup.terminal-guard"),
-  sharedGuard("cleanup.refuse.foreign-worktree", CLEANUP_SOURCE, "foreign-worktree", "cleanup.terminal-guard"),
-  sharedGuard("cleanup.refuse.foreign-branch", CLEANUP_SOURCE, "foreign-branch", "cleanup.terminal-guard"),
-  sharedGuard("cleanup.refuse.non-terminal", CLEANUP_SOURCE, "non-terminal", "cleanup.terminal-guard"),
-  sharedGuard("cleanup.refuse.open-pr-base", CLEANUP_SOURCE, "open-pr-base", "cleanup.terminal-guard"),
-  sharedGuard("cleanup.refuse.checked-out", CLEANUP_SOURCE, "checked-out", "cleanup.git-checkout-detach"),
-  sharedGuard("cleanup.refuse.unmerged", CLEANUP_SOURCE, "unmerged", "cleanup.git-merge"),
-  sharedGuard("cleanup.refuse.unreferenced-commit", CLEANUP_SOURCE, "unreferenced-commit", "cleanup.git-branch"),
-  sharedGuard("cleanup.refuse.operation-changed", CLEANUP_SOURCE, "operation-changed", "cleanup.git-recorded-head"),
-  {
-    code: "command.invalid-input",
-    family: "shared-guard",
-    sources: ["packages/commands/src/families/launch-workspace.ts"],
-    recoveries: [{
-      producingContext: preconditionContext("launch-directory"),
-      intent: "usage.launch-directory",
-      admissibleContexts: [preconditionContext("launch-directory")],
-      requires: ["launch_directory"]
-    }]
-  }
-];
-var REFUSAL_RECOVERIES = [
-  ...DELIVERY_VIOLATIONS.map((code) => ({
-    code,
-    family: "delivery-check",
-    sources: [DELIVERY_SOURCE],
-    recoveries: stateIndependent("worktree.verify-delivery"),
-    stateIndependent: true
-  })),
-  {
-    code: "worktree.delivery.platform-unsupported",
-    family: "delivery-check",
-    sources: [DELIVERY_SOURCE],
-    recoveries: stateIndependent("worktree.verify-terminal"),
-    stateIndependent: true
-  },
-  {
-    code: "coordination.workflow-not-running",
-    family: "checkout-lifecycle",
-    sources: ["packages/engine/src/application/execution-coordination.ts"],
-    recoveries: [
-      lifecycleStep("paused", "workflow.resume", ["running"]),
-      lifecycleStep("failed", "workflow.resume", ["running"]),
-      lifecycleStep("stopped", "workflow.resume", ["running"])
-    ]
-  },
-  {
-    code: "coordination.invalid-transition",
-    family: "checkout-lifecycle",
-    sources: ["packages/engine/src/application/execution-workflow.ts"],
-    recoveries: [{
-      producingContext: lifecycleContext("running"),
-      intent: "worktree.register-release",
-      admissibleContexts: [lifecycleContext("completed")],
-      requires: ["active_checkout_paths"]
-    }]
-  },
-  {
-    code: "cleanup.refuse.protective-path",
-    family: "checkout-lifecycle",
-    sources: [CLEANUP_SOURCE],
-    recoveries: [
-      lifecycleStep("running", "plan.unprotect-then-cleanup", ["running"]),
-      lifecycleStep("paused", "plan.unprotect-then-cleanup", ["running"])
-    ]
-  },
-  {
-    code: "cleanup.refuse.operation-active",
-    family: "checkout-lifecycle",
-    sources: [CLEANUP_SOURCE],
-    recoveries: [
-      lifecycleStep("running", "worktree.release-then-cleanup", ["running"]),
-      lifecycleStep("paused", "worktree.release-then-cleanup", ["paused"]),
-      lifecycleStep("failed", "worktree.release-then-cleanup", ["running"]),
-      lifecycleStep("stopped", "worktree.release-then-cleanup", ["running"])
-    ]
-  },
-  {
-    code: "cleanup.refuse.locked-worktree",
-    family: "checkout-lifecycle",
-    sources: [CLEANUP_SOURCE, PROCESS_SOURCE],
-    recoveries: REPAIRABLE_STATES.map((state) => lifecycleStep(state, "worktree.unlock-then-cleanup", [state]))
-  },
-  {
-    code: "cleanup.refuse.dirty-worktree",
-    family: "checkout-lifecycle",
-    sources: [CLEANUP_SOURCE, PROCESS_SOURCE],
-    recoveries: REPAIRABLE_STATES.map((state) => lifecycleStep(state, "worktree.commit-then-cleanup", [state]))
-  },
-  ...SHARED_GUARDS
-];
-var BY_CODE = new Map(REFUSAL_RECOVERIES.map((registration) => [registration.code, registration]));
-
-// packages/engine/dist/domains/workflow/index.js
-init_index_4n6163ym();
-init_index_3asjetqp();
-init_index_effq6yxe();
-
-// packages/engine/dist/chunks/index-s70jaj6p.js
-init_index_4n6163ym();
-init_index_3asjetqp();
-init_index_effq6yxe();
-import { existsSync as existsSync4, readFileSync as readFileSync5, readdirSync, realpathSync } from "node:fs";
+// packages/engine/dist/chunks/index-x9r450ff.js
+import { existsSync as existsSync4, readFileSync as readFileSync5, readdirSync as readdirSync2, realpathSync } from "node:fs";
 import { dirname as dirname7, join as join7, resolve as resolve7, sep as sep3 } from "node:path";
 import { basename as basename6, isAbsolute as isAbsolute22, join as join33, relative as relative4, resolve as resolve23, sep as sep32 } from "node:path";
 function violation(severity, code, message, fix) {
   return { ok: false, severity, code, message, fix };
 }
-var DATE_RE2 = /^\d{4}-\d{2}-\d{2}$/;
+var DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 function validateStatusV22(docOrPath, opts = {}) {
   let doc;
   let harnessDir = opts.harnessDir;
@@ -11632,7 +11670,7 @@ function validateStatusV22(docOrPath, opts = {}) {
   const violations = [];
   if (doc.updated_at === undefined) {
     violations.push(violation("high", "status.missing-updated-at", "missing required field: updated_at"));
-  } else if (typeof doc.updated_at !== "string" || !DATE_RE2.test(doc.updated_at)) {
+  } else if (typeof doc.updated_at !== "string" || !DATE_RE.test(doc.updated_at)) {
     violations.push(violation("medium", "status.invalid-updated-at", "updated_at must be YYYY-MM-DD"));
   }
   if (doc.workflows === undefined) {
@@ -11700,7 +11738,7 @@ function resolveCompassEnforcement2(harnessDir) {
     return { hard: false, source: "none" };
   let entries;
   try {
-    entries = readdirSync(iterationsDir, { withFileTypes: true });
+    entries = readdirSync2(iterationsDir, { withFileTypes: true });
   } catch {
     return { hard: false, source: "none" };
   }
@@ -12079,18 +12117,6 @@ function validateWorkflowSnapshot2(doc) {
       violations.push(violation2("medium", "workflow.snapshot.invalid-delivery-kind", `delivery_kind must be one of ${WORKFLOW_DELIVERY_KINDS2.join(" | ")} — got ${JSON.stringify(doc.delivery_kind)}`));
     }
   }
-  if (doc.project !== undefined) {
-    validateNonEmptyString(violations, doc.project, "project", "workflow.snapshot.missing-project", "workflow.snapshot.invalid-project");
-  }
-  if (doc.projects !== undefined) {
-    if (!Array.isArray(doc.projects) || doc.projects.length === 0) {
-      violations.push(violation2("medium", "workflow.snapshot.invalid-projects", "projects must be a non-empty array of project register ids"));
-    } else {
-      for (const projectId of doc.projects) {
-        validateNonEmptyString(violations, projectId, "projects[]", "workflow.snapshot.missing-project", "workflow.snapshot.invalid-project");
-      }
-    }
-  }
   if (doc.completion_policy !== undefined) {
     validateNonEmptyString(violations, doc.completion_policy, "completion_policy", "workflow.snapshot.missing-completion-policy", "workflow.snapshot.invalid-completion-policy");
   }
@@ -12123,7 +12149,6 @@ var REFLOG_DISABLED = new Set(["false", "0", "no", "off"]);
 var REFLOG_ENABLED = new Set(["true", "1", "yes", "on", "always"]);
 var STATUS_FILE = "status.json";
 var SNAPSHOT_FILE = "snapshot.json";
-var REGISTER_FILE = "residuals.json";
 function hasEntry(dir, name) {
   try {
     statSync23(join23(dir, name));
@@ -12135,10 +12160,10 @@ function hasEntry(dir, name) {
 function hasHarnessRootMarkers(dir) {
   if (!hasEntry(dir, STATUS_FILE))
     return false;
-  if (hasEntry(dir, "workflows") && hasEntry(dir, "projects"))
+  if (hasEntry(dir, "workflows"))
     return true;
   try {
-    return hasEntry(resolveWorkflowDir2(dir, { harnessDir: dir }), "") && hasEntry(resolveProjectDir2(dir, { harnessDir: dir }), "");
+    return hasEntry(resolveWorkflowDir2(dir, { harnessDir: dir }), "");
   } catch {
     return false;
   }
@@ -12165,26 +12190,20 @@ function harnessDocKindOfTarget(targetPath) {
     return null;
   const resolved = realpathNearest2(targetPath);
   const name = basename7(resolved);
-  if (name !== STATUS_FILE && name !== SNAPSHOT_FILE && name !== REGISTER_FILE)
+  if (name !== STATUS_FILE && name !== SNAPSHOT_FILE)
     return null;
   const classify = (harnessDir) => {
     const rel = relative5(harnessDir, resolved);
     if (name === STATUS_FILE && rel === STATUS_FILE)
       return { harnessDir, kind: "status" };
     let workflowDir;
-    let projectDir;
     try {
       workflowDir = resolveWorkflowDir2(harnessDir, { harnessDir });
-      projectDir = resolveProjectDir2(harnessDir, { harnessDir });
     } catch {
       workflowDir = join23(harnessDir, "workflows");
-      projectDir = join23(harnessDir, "projects");
     }
     if (name === SNAPSHOT_FILE && /^[^/]+\/snapshot\.json$/.test(relative5(workflowDir, resolved))) {
       return { harnessDir, kind: "snapshot" };
-    }
-    if (name === REGISTER_FILE && /^[^/]+\/residuals\.json$/.test(relative5(projectDir, resolved))) {
-      return { harnessDir, kind: "register" };
     }
     return null;
   };
@@ -12274,8 +12293,6 @@ function validateStatusWriteDoc(content, filePath, kind, options = {}) {
 function validateDocByKind(doc, kind) {
   if (kind === "snapshot")
     return validateWorkflowSnapshot2(doc).violations;
-  if (kind === "register")
-    return validateProjectRegister2(doc).violations;
   return validateStatus2(doc).violations;
 }
 function formatStatusWriteBlockReason(violations, skillPointer) {
@@ -12302,21 +12319,6 @@ class SymlinkResolutionError extends Error {
 }
 function isStoreAuthorityName(name) {
   return STORE_AUTHORITY_NAMES.includes(name.toLowerCase());
-}
-var CASE_FOLDED_SHAPES = {
-  status: /^status\.json$/i,
-  snapshot: /^[^/]+\/snapshot\.json$/i,
-  register: /^[^/]+\/residuals\.json$/i
-};
-function caseFoldedKindOf(name) {
-  const folded = name.toLowerCase();
-  if (folded === "status.json")
-    return "status";
-  if (folded === "snapshot.json")
-    return "snapshot";
-  if (folded === "residuals.json")
-    return "register";
-  return null;
 }
 function landedPathOf(filePath) {
   let probe = resolve33(filePath);
@@ -12358,36 +12360,6 @@ function isStoreAuthorityTarget(target) {
     return false;
   return isHarnessRootDir(dirname23(target));
 }
-function caseFoldedDocKind(candidate) {
-  const target = resolve33(candidate);
-  const name = basename23(target);
-  const kind = caseFoldedKindOf(name);
-  if (kind === null)
-    return null;
-  let dir = dirname23(target);
-  for (;; ) {
-    if (isHarnessRootDir(dir)) {
-      let base = dir;
-      if (kind !== "status") {
-        try {
-          base = kind === "snapshot" ? resolveWorkflowDir2(dir, { harnessDir: dir }) : resolveProjectDir2(dir, { harnessDir: dir });
-        } catch {
-          base = resolve33(dir, kind === "snapshot" ? "workflows" : "projects");
-        }
-      }
-      if (CASE_FOLDED_SHAPES[kind].test(relative22(base, target)))
-        return { harnessDir: dir, kind };
-    }
-    const parent = dirname23(dir);
-    if (parent === dir)
-      return null;
-    dir = parent;
-  }
-}
-function caseFoldedRegisterRoot(candidate) {
-  const doc = caseFoldedDocKind(candidate);
-  return doc?.kind === "register" ? doc.harnessDir : null;
-}
 var fsStoreInstances = new WeakSet;
 var NOTE_KEYS = ["version", "id", "workflowId", "sessionId", "kind", "ts", "text"];
 var NOTE_KEY_ORDER = [...NOTE_KEYS].sort();
@@ -12397,16 +12369,21 @@ var DROPPED_KEYS = ["bytes", "lines", "records", "historical", "unrecognized"];
 var DROPPED_KEY_ORDER = [...DROPPED_KEYS].sort();
 
 // packages/engine/dist/application/index.js
-init_index_4n6163ym();
-init_index_3asjetqp();
-init_index_effq6yxe();
-init_index_ffa8mp86();
-init_index_np82w2d7();
-init_index_kwj0dzd4();
-init_index_7tn89ptb();
+init_index_gdpmnjty();
+init_index_98w7e7s7();
+init_index_e44rn3ed();
+init_index_ssw7cfwy();
+init_index_3pm1han9();
+init_index_8vkbpxwj();
+init_index_cw44ph40();
 
-// packages/engine/dist/chunks/index-n1xp5v9n.js
-init_index_4n6163ym();
+// packages/engine/dist/chunks/index-t4g2qy8p.js
+init_index_gdpmnjty();
+var MAX_DOCUMENT_BYTES2 = 1024 * 1024;
+var NO_PATHS = new Set;
+
+// packages/engine/dist/chunks/index-t0fq4tmk.js
+init_index_gdpmnjty();
 var RULES = [
   { category: "exact-pin", re: new RegExp(String.raw`["']?([@A-Za-z][\w./-]*)["']?\s*(?:=|:)\s*["'](v?\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.]+)?)["']`, "g"), name: (match) => match[1] },
   { category: "range", re: /["']?([@A-Za-z][\w./-]*)["']?\s*(?:=|:)\s*["'][\^~]=?\s?(v?\d+\.\d+(?:\.\d+)*)["']/g, name: (match) => match[1] },
@@ -12462,12 +12439,19 @@ var SCENARIO_RESULT_FIELDS = ["Contract result", "Prototype result"];
 var SCENARIO_FIELD_NAMES = [...SCENARIO_BASELINE_FIELDS, ...SCENARIO_RESULT_FIELDS, "Artifact"];
 var SCENARIO_FIELD_KEYS = new Map(SCENARIO_FIELD_NAMES.map((name) => [name.toLowerCase(), name]));
 
-// packages/engine/dist/chunks/index-3natma7d.js
-init_index_4n6163ym();
-init_index_3asjetqp();
+// packages/engine/dist/chunks/index-qg5h4pke.js
+init_index_gdpmnjty();
+
+// packages/engine/dist/chunks/index-hzx9axdv.js
+init_index_gdpmnjty();
+init_index_98w7e7s7();
+init_index_ssw7cfwy();
+
+// packages/engine/dist/chunks/index-1fpe5pm7.js
+init_index_gdpmnjty();
+init_index_98w7e7s7();
 
 // packages/engine/dist/application/index.js
-init_index_z69hq3wn();
 var COMPASS_READ_LIMIT_BYTES = 1 << 20;
 async function resolveExecutionReadRoute(context) {
   return (await resolveCurrentAuthority2(context)).route;
@@ -12519,37 +12503,12 @@ var ENFORCEMENT_LINE = "Enforcement: hard — this repo opts in via .mstarc/comp
 var AUTHORITY_LINE = "Authority invariant (not the enforcement flag) — harness authority state is not hand-writable; disable for this session with MSTAR_WRITE_GATE=off.";
 var STORE_DIRECT_WRITE_CODE = "store.direct-write-refused";
 var STORE_AUTHORITY_UNAVAILABLE_CODE = "store.authority-unavailable";
-var REGISTER_RETIRED_CODE = "project.register.retired";
 var EXECUTION_DIRECT_WRITE_CODE = "execution.direct-write-refused";
 var PRE_ACTIVATION_CODES = ["store.not-initialized", "store.not-active"];
-var storeRuntimeProbe = { info: detectStoreRuntime2 };
 function refusalOf(error) {
   const message = error instanceof Error ? error.message : String(error);
   const code = typeof error === "object" && error !== null && "code" in error && typeof error.code === "string" ? error.code : "";
   return { code: code === "" ? "store.authority-unreadable" : code, message };
-}
-async function readAuthorityRoute(harnessDir) {
-  try {
-    assertStoreRuntimeSupported2(storeRuntimeProbe.info());
-  } catch (error) {
-    return { kind: "unavailable", ...refusalOf(error) };
-  }
-  const probe = await probeCollaborationAuthority2({ harnessDir });
-  return probe.kind === "active" ? { kind: "retired", storeRevision: probe.authority.revision } : { kind: "unavailable", code: probe.code, message: probe.message };
-}
-function aliasedRegisterDir(resolved, landed) {
-  if (landed === resolved)
-    return null;
-  const aliased = harnessDocKindOfTarget(landed);
-  return aliased?.kind === "register" ? aliased.harnessDir : null;
-}
-function landedRegisterDirOf(resolved, landed) {
-  if (landed === resolved)
-    return null;
-  const aliased = harnessDocKindOfTarget(landed);
-  if (aliased?.kind === "register")
-    return aliased.harnessDir;
-  return caseFoldedRegisterRoot(landed);
 }
 function authorityViolation(code, message) {
   return { ok: false, severity: "high", code, message };
@@ -12557,10 +12516,7 @@ function authorityViolation(code, message) {
 function storeDirectWriteRefusal(targetPath) {
   return authorityViolation(STORE_DIRECT_WRITE_CODE, `${targetPath} is the execution store database and is owned by the runtime — a direct hand write ` + "is refused (the schema and its WAL are managed in-process). Schema changes go through `mstar store " + "init|upgrade|migrate`, workflow/plan state through the public `mstar` verbs");
 }
-function registerRetiredRefusal(storeRevision) {
-  return authorityViolation(REGISTER_RETIRED_CODE, "project registers are retired migration history — the repository collaboration database (revision " + `${storeRevision === null ? "unobserved" : storeRevision}) is the only findings authority; capture and close through \`mstar plan ` + "issue-add|issue-close` (plan-scoped) or `mstar issue add|close` (unscoped). This write is refused");
-}
-function authorityUnavailableRefusal(route, authority = "the harness authority", write = "register write") {
+function authorityUnavailableRefusal(route, authority = "the harness's execution authority", write = "coordination-document write") {
   return authorityViolation(STORE_AUTHORITY_UNAVAILABLE_CODE, `${authority} could not be read ([${route.code}] ${route.message}) — the ${write} is refused ` + "rather than applied against an unreadable authority; no older-runtime or JSON fallback exists");
 }
 function executionDirectWriteRefusal(targetPath) {
@@ -12681,9 +12637,9 @@ try {
     const target = harnessDocKindOfTarget(targetPath);
     const landedTarget = landed === targetPath ? null : harnessDocKindOfTarget(landed);
     const executionDirs = [];
-    if (target !== null && target.kind !== "register")
+    if (target !== null)
       executionDirs.push(target.harnessDir);
-    if (landedTarget !== null && landedTarget.kind !== "register" && !executionDirs.includes(landedTarget.harnessDir)) {
+    if (landedTarget !== null && !executionDirs.includes(landedTarget.harnessDir)) {
       executionDirs.push(landedTarget.harnessDir);
     }
     for (const executionDir of executionDirs) {
@@ -12698,15 +12654,6 @@ try {
           authorityUnavailableRefusal(executionRoute, "the harness's execution authority", "coordination-document write")
         ]);
       }
-    }
-    const registerDir = target?.kind === "register" ? target.harnessDir : landedTarget?.kind === "register" ? landedTarget.harnessDir : aliasedRegisterDir(targetPath, landed) ?? caseFoldedRegisterRoot(targetPath) ?? (landed !== targetPath ? caseFoldedRegisterRoot(landed) : null);
-    if (target === null && registerDir === null)
-      continue;
-    if (registerDir !== null) {
-      const route = await readAuthorityRoute(landedRegisterDirOf(targetPath, landed) ?? registerDir);
-      blockAuthorityWrite(toolName, displayTarget(targetPath, registerDir), [
-        route.kind === "retired" ? registerRetiredRefusal(route.storeRevision) : authorityUnavailableRefusal(route)
-      ]);
     }
     const gated = target;
     if (gated === null)
@@ -12730,6 +12677,3 @@ try {
   }
 } catch {}
 process.exit(0);
-export {
-  storeRuntimeProbe
-};

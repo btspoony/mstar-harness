@@ -4,14 +4,13 @@
  */
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   initializeCollaborationStore,
   initializeStore,
-  probeCollaborationAuthority,
   resolveCollaborationLocation,
 } from "@mstar-harness/engine/kernel";
 import { createExecutionWorkflow, readExecutionAuthority } from "@mstar-harness/engine/workflow";
@@ -19,38 +18,18 @@ import { ensureCollaborationAuthority } from "@mstar-harness/engine/application"
 import type {
   ExecutionCaller,
   ExecutionContext,
-  StoreRuntimeInfo,
 } from "@mstar-harness/engine/kernel";
-import mstarGates, { storeRuntimeProbe as hookRuntimeProbe } from "../src/hooks/pre/mstar-gates";
+import mstarGates from "../src/hooks/pre/mstar-gates";
 
 const VALID_STATUS = JSON.stringify({ version: 2, updated_at: "2026-09-08", workflows: [] });
-const VALID_REGISTER = JSON.stringify({ entries: {} });
-
-// The declared Node floor, read from the engine manifest at runtime: no test
-// pins the floor value, and package.json stays the sole version authority.
-type EngineManifest = { engines?: { node?: string } };
-const engineManifest = JSON.parse(
-  readFileSync(join(import.meta.dir, "..", "..", "engine", "package.json"), "utf8"),
-) as EngineManifest;
-const declaredNodeFloor = (engineManifest.engines?.node ?? "").replace(/^>=\s*/, "").trim();
-const belowFloorNodeVersion = `${Number.parseInt(declaredNodeFloor.split(".")[0]!, 10) - 1}.0.0`;
 const BAD_JSON = "{ not json";
 
-/** The Bun global is not in the Node type set — one deliberate boundary read. */
-const bunGlobal = (globalThis as unknown as { Bun?: { version: string } }).Bun;
-
-/** The omp pre-hook owns its probe seam (separate module, separate bundle). */
-const realHookProbeInfo = hookRuntimeProbe.info;
 const roots: string[] = [];
 
 const FIXTURE_HOME = mkdtempSync(join(tmpdir(), "omp-g4b-home-"));
 let homeSpy: { mockRestore(): void } | undefined;
 beforeAll(() => {
   homeSpy = spyOn(nodeOs, "homedir").mockImplementation(() => FIXTURE_HOME);
-});
-
-afterEach(() => {
-  hookRuntimeProbe.info = realHookProbeInfo;
 });
 
 afterAll(() => {
@@ -63,7 +42,6 @@ interface Fixture {
   root: string;
   harness: string;
   status: string;
-  register: string;
   storeDb: string;
 }
 
@@ -77,7 +55,6 @@ function makeHarness(id: string, enforcement?: "hard" | "soft"): Fixture {
   roots.push(root);
   const harness = join(root, ".mstar");
   mkdirSync(join(harness, "workflows"), { recursive: true });
-  mkdirSync(join(harness, "projects", "_default"), { recursive: true });
   writeFileSync(join(harness, "status.json"), VALID_STATUS);
   writeFileSync(
     join(root, ".mstarc"),
@@ -87,7 +64,6 @@ function makeHarness(id: string, enforcement?: "hard" | "soft"): Fixture {
     root,
     harness,
     status: join(harness, "status.json"),
-    register: join(harness, "projects", "_default", "residuals.json"),
     storeDb: join(harness, "store.db"),
   };
 }
@@ -100,12 +76,6 @@ async function seedActiveStore(harnessDir: string): Promise<void> {
 
 async function seedStagedStore(harnessDir: string): Promise<void> {
   await initializeCollaborationStore(resolveCollaborationLocation({ harnessDir }));
-}
-
-async function corruptCollaboration(harnessDir: string): Promise<void> {
-  const dbPath = resolveCollaborationLocation({ harnessDir }).dbPath;
-  rmSync(dbPath, { force: true });
-  mkdirSync(dbPath, { recursive: true });
 }
 
 const EXECUTION_WORKFLOW = "wf-execution-authority";
@@ -193,63 +163,7 @@ function runWrite(handler: ToolCallHandler, path: string, content?: string, tool
   return handler({ toolName, toolCallId: "call-1", input: content === undefined ? { path } : { path, content } });
 }
 
-/** Count one entry's runtime-probe calls: the single store-backed route entry. */
-function countStoreRoute(probe: { info: () => StoreRuntimeInfo }): () => number {
-  let calls = 0;
-  const real = probe.info;
-  probe.info = () => {
-    calls += 1;
-    return real();
-  };
-  return () => calls;
-}
-
 describe("omp write gate — authority paths refuse, documents keep their validator (G4b)", () => {
-  test("an ACTIVE store retires the register: the direct write is refused in hard AND soft mode", async () => {
-    for (const enforcement of ["hard", "soft"] as const) {
-      const fixture = makeHarness(`active-${enforcement}`, enforcement);
-      await seedActiveStore(fixture.harness);
-      const handler = loadHandler();
-
-      // Register bytes that ARE document-valid prove the refusal is the
-      // authority route, not a shape violation.
-      const blocked = await runWrite(handler, fixture.register, VALID_REGISTER);
-      expect(blocked?.block).toBe(true);
-      expect(blocked?.reason).toContain("project.register.retired");
-      expect(blocked?.reason).toContain("store.db");
-      expect(blocked?.reason).toContain("mstar issue add|close");
-      expect(blocked?.reason).not.toContain("status.invalid-json");
-    }
-  });
-
-  test("an unreadable collaboration authority refuses fail-closed (corrupt lane), never a silent pass", async () => {
-    const fixture = makeHarness("corrupt", "soft");
-    await seedActiveStore(fixture.harness);
-    await corruptCollaboration(fixture.harness);
-    const handler = loadHandler();
-
-    const blocked = await runWrite(handler, fixture.register, VALID_REGISTER);
-    expect(blocked?.block).toBe(true);
-    expect(blocked?.reason).toContain("store.authority-unavailable");
-    expect(blocked?.reason).toContain("collaboration.unreadable");
-  });
-
-  // retired file-route subject (T7a/T21): the JSON register route is retired; a
-  // missing or staged store now fails closed through the authority instead of
-  // falling through to the document validator.
-  test("a missing or staged store fails closed: the register write refuses by authority, never by shape", async () => {
-    for (const state of ["missing", "staged"] as const) {
-      const fixture = makeHarness(state, "hard");
-      if (state === "staged") await seedStagedStore(fixture.harness);
-      const handler = loadHandler();
-
-      const blocked = await runWrite(handler, fixture.register, VALID_REGISTER);
-      expect(blocked?.block).toBe(true);
-      expect(blocked?.reason).toContain("store.authority-unavailable");
-      expect(blocked?.reason).not.toContain("status.invalid-json");
-    }
-  });
-
   test("the authority database is never hand-writable (store.db / -wal / -shm, any mode)", async () => {
     const fixture = makeHarness("store-file", "soft");
     await seedActiveStore(fixture.harness);
@@ -278,85 +192,20 @@ describe("omp write gate — authority paths refuse, documents keep their valida
     expect(blocked?.reason).toContain("store.direct-write-refused");
   });
 
-  test("a CASE-VARIANT register (RESIDUALS.json) takes the authority route (FW-3)", async () => {
-    const fixture = makeHarness("register-case", "soft");
-    await seedActiveStore(fixture.harness);
-    const handler = loadHandler();
-
-    const blocked = await runWrite(
-      handler,
-      join(fixture.harness, "projects", "_default", "RESIDUALS.json"),
-      VALID_REGISTER,
-    );
-    expect(blocked?.block).toBe(true);
-    expect(blocked?.reason).toContain("project.register.retired");
-  });
-
-  // retired file-route subject (T7a/T21): the pre-activation register
-  // fall-through is gone; the case-variant register fails closed like the exact
-  // name.
-  test("a CASE-VARIANT register on a missing or staged store refuses by authority (qc2-F-005)", async () => {
-    for (const state of ["missing", "staged"] as const) {
-      const fixture = makeHarness(state, "hard");
-      if (state === "staged") await seedStagedStore(fixture.harness);
-      const handler = loadHandler();
-      const caseVariant = join(fixture.harness, "projects", "_default", "RESIDUALS.json");
-
-      const blocked = await runWrite(handler, caseVariant, VALID_REGISTER);
-      expect(blocked?.block).toBe(true);
-      expect(blocked?.reason).toContain("store.authority-unavailable");
-    }
-  });
-
-  test("a below-floor ACTUAL runtime refuses with the declared floor", async () => {
-    const fixture = makeHarness("below-floor", "hard");
-    const handler = loadHandler();
-
-    hookRuntimeProbe.info = (): StoreRuntimeInfo => ({ isBun: false, version: belowFloorNodeVersion });
-    const node = await runWrite(handler, fixture.register, VALID_REGISTER);
-    expect(node?.reason).toContain("store.authority-unavailable");
-    expect(node?.reason).toContain("store.runtime-unsupported");
-    // The refusal names the runtime it refused; the floor value is the engine
-    // manifest's, so no floor literal is restated here.
-    expect(node?.reason).toContain("Node");
-    expect(node?.reason).toContain(declaredNodeFloor);
-    // A refused probe writes nothing.
-    expect(existsSync(fixture.storeDb)).toBe(false);
-  });
-
-  test("the runtime probe reports the ACTUAL runtime, never Bun's emulated Node version", () => {
-    const detected = hookRuntimeProbe.info();
-    expect(detected.isBun).toBe(true);
-    expect(detected.version).toBe(bunGlobal?.version ?? "");
-    // Bun emulates a DIFFERENT `process.versions.node`; a probe that read it
-    // would certify this process as Node (and, on Bun <1.4.0, would certify
-    // the wrong floor entirely instead of refusing).
-    expect(process.versions.node).not.toBe(detected.version);
-  });
-
   test("a symlink alias that resolves into the harness IS the authority it points at (S-G4b-03)", async () => {
     const fixture = makeHarness("alias", "hard");
     await seedActiveStore(fixture.harness);
-    writeFileSync(fixture.register, VALID_REGISTER);
     const handler = loadHandler();
     const aliases = join(fixture.root, "aliases");
     mkdirSync(aliases, { recursive: true });
 
-    // The authority database and a retired register, under aliases OUTSIDE the
-    // harness tree: both resolve into it, so both are refused like the files
-    // themselves (document-valid register bytes prove the route, not a shape
-    // violation).
+    // The authority database under an alias OUTSIDE the harness tree resolves
+    // into it, so it is refused like the file itself.
     const storeAlias = join(aliases, "cache.db");
     symlinkSync(fixture.storeDb, storeAlias);
     const store = await runWrite(handler, storeAlias, "not a database");
     expect(store?.block).toBe(true);
     expect(store?.reason).toContain("store.direct-write-refused");
-
-    const registerAlias = join(aliases, "carry-over.json");
-    symlinkSync(fixture.register, registerAlias);
-    const register = await runWrite(handler, registerAlias, VALID_REGISTER);
-    expect(register?.block).toBe(true);
-    expect(register?.reason).toContain("project.register.retired");
 
     // A DANGLING alias still names the authority file a write would create.
     const fresh = makeHarness("alias-dangling", "soft");
@@ -393,151 +242,30 @@ describe("omp write gate — authority paths refuse, documents keep their valida
     expect(store?.block).toBe(true);
     expect(store?.reason).toContain("store.direct-write-refused");
 
-    // A case-variant register name under the symlinked parent takes the same
-    // landed route (the folded shape walk runs on the canonicalized path); an
-    // ACTIVE store makes the landed route retire the register.
-    await seedActiveStore(fixture.harness);
-    const register = await runWrite(
-      handler,
-      join(outside, "link", "projects", "_default", "RESIDUALS.json"),
-      VALID_REGISTER,
-    );
-    expect(register?.block).toBe(true);
-    expect(register?.reason).toContain("project.register.retired");
-
-    // The shape the textual probes CANNOT see: the link points INTO the
-    // harness at a non-root directory, so no harness marker is stat-reachable
-    // on the textual path — only the canonicalized landed path classifies.
-    symlinkSync(join(fixture.harness, "projects", "_default"), join(outside, "into-link"));
-    const into = await runWrite(handler, join(outside, "into-link", "residuals.json"), VALID_REGISTER);
-    expect(into?.block).toBe(true);
-    expect(into?.reason).toContain("project.register.retired");
-
     // A plain fresh file with NO symlinked ancestor keeps the silent pass —
     // the walk only canonicalizes when an ancestor actually exists.
     expect(await runWrite(handler, join(outside, "fresh.db"), "not a database")).toBeUndefined();
   });
 
-  test("a pre-activation register whose alias lands on an ACTIVE harness's register is vetoed (stricter-wins)", async () => {
-    // RV-2: the source harness is pre-activation (legacy route), but its
-    // register is a symlink to ANOTHER harness's register whose store is
-    // active — the write lands there with only the source authority checked.
-    // The landed context's authority refusals veto the legacy fall-through.
-    const source = makeHarness("cross-src-legacy", "hard");
-    const dest = makeHarness("cross-dest-active", "soft");
-    await seedActiveStore(dest.harness);
-    writeFileSync(dest.register, VALID_REGISTER);
-    symlinkSync(dest.register, source.register);
-    const handler = loadHandler();
-
-    const vetoed = await runWrite(handler, source.register, VALID_REGISTER);
-    expect(vetoed?.block).toBe(true);
-    // why: The symlink's landed destination (the ACTIVE harness's register) is
-    // the authority candidate: the destination's ACTIVE store retires the
-    // register route outright — stricter-wins, never the source-only probe.
-    expect(vetoed?.reason).toContain("project.register.retired");
-
-    // Both contexts pre-activation (T7a/T21): the retired JSON register route
-    // is gone, so the landed register's write fails closed by authority too —
-    // never the document validator.
-    const legacyDest = makeHarness("cross-dest-legacy", "soft");
-    writeFileSync(legacyDest.register, VALID_REGISTER);
-    const legacySource = makeHarness("cross-src-legacy-2", "hard");
-    symlinkSync(legacyDest.register, legacySource.register);
-    const legacyBlocked = await runWrite(loadHandler(), legacySource.register, VALID_REGISTER);
-    expect(legacyBlocked?.block).toBe(true);
-    expect(legacyBlocked?.reason).toContain("store.authority-unavailable");
-  });
-
-  test("non-store targets never enter the store route (no eager SQLite acquisition)", async () => {
+  test("non-store targets stay silent while coordination documents fail closed under the absent authority", async () => {
     const fixture = makeHarness("lazy", "hard");
     const handler = loadHandler();
-    const storeRouteCalls = countStoreRoute(hookRuntimeProbe);
 
     expect(await runWrite(handler, join(fixture.root, "README.md"), "# notes")).toBeUndefined();
-    // retired file-route subject (T7a/T21): the coordination documents fail
-    // closed under the absent authority instead of reaching the document lint.
     const status = await runWrite(handler, fixture.status, BAD_JSON);
     expect(status?.block).toBe(true);
     expect(status?.reason).toContain("store.authority-unavailable");
     expect(await runWrite(handler, join(fixture.harness, "workflows", "wf-a", "snapshot.json"), BAD_JSON)).toMatchObject(
       { block: true },
     );
-    expect(storeRouteCalls()).toBe(0);
     expect(existsSync(fixture.storeDb)).toBe(false);
-
-    // The register target is the one path that DOES consult the authority.
-    await runWrite(handler, fixture.register, VALID_REGISTER);
-    expect(storeRouteCalls()).toBeGreaterThan(0);
-  });
-});
-
-describe("collaboration host authority — source combinations and parity", () => {
-  test("execution-only: the register is refused by the collaboration lane, never a legacy permission", async () => {
-    const fixture = makeHarness("host-execution-only", "soft");
-    const handle = await initializeStore({ harnessDir: fixture.harness });
-    handle.close();
-    expect(await probeCollaborationAuthority({ harnessDir: fixture.harness })).toMatchObject({
-      kind: "absent",
-      code: "collaboration.not-initialized",
-    });
-
-    const blocked = await runWrite(loadHandler(), fixture.register, VALID_REGISTER);
-    expect(blocked?.block).toBe(true);
-    expect(blocked?.reason).toContain("store.authority-unavailable");
-    expect(blocked?.reason).toContain("collaboration.not-initialized");
-    expect(blocked?.reason).not.toContain("status.invalid-json");
-  });
-
-  test("collaboration-only: the register is retired and no execution authority is implied", async () => {
-    const fixture = makeHarness("host-collaboration-only", "hard");
-    await ensureCollaborationAuthority({ harnessDir: fixture.harness });
-    expect(existsSync(fixture.storeDb)).toBe(false);
-
-    const blocked = await runWrite(loadHandler(), fixture.register, VALID_REGISTER);
-    expect(blocked?.block).toBe(true);
-    expect(blocked?.reason).toContain("project.register.retired");
-  });
-
-  test("a staged collaboration lane refuses the register identically in hard AND soft mode", async () => {
-    for (const enforcement of ["hard", "soft"] as const) {
-      const fixture = makeHarness(`host-staged-${enforcement}`, enforcement);
-      await seedStagedStore(fixture.harness);
-
-      const blocked = await runWrite(loadHandler(), fixture.register, VALID_REGISTER);
-      expect(blocked?.block, enforcement).toBe(true);
-      expect(blocked?.reason).toContain("store.authority-unavailable");
-      expect(blocked?.reason).toContain("collaboration.not-active");
-      expect(blocked?.reason).not.toContain("status.invalid-json");
-    }
-  });
-
-  test("a case-variant register and a symlink alias take the same collaboration route in both modes", async () => {
-    for (const enforcement of ["hard", "soft"] as const) {
-      const fixture = makeHarness(`host-path-parity-${enforcement}`, enforcement);
-      await seedActiveStore(fixture.harness);
-      const handler = loadHandler();
-
-      const caseVariant = join(fixture.harness, "projects", "_default", "RESIDUALS.json");
-      const cased = await runWrite(handler, caseVariant, VALID_REGISTER);
-      expect(cased?.block).toBe(true);
-      expect(cased?.reason).toContain("project.register.retired");
-
-      const aliases = join(fixture.root, "aliases");
-      mkdirSync(aliases, { recursive: true });
-      const registerAlias = join(aliases, "carry-over.json");
-      symlinkSync(fixture.register, registerAlias);
-      const aliased = await runWrite(handler, registerAlias, VALID_REGISTER);
-      expect(aliased?.block).toBe(true);
-      expect(aliased?.reason).toContain("project.register.retired");
-    }
   });
 });
 
 describe("omp write gate — an ACTIVE execution-authority target refuses (S3)", () => {
   const SNAPSHOT_TARGET = (harness: string) => join(harness, "workflows", EXECUTION_WORKFLOW, "snapshot.json");
 
-  test("the retired root register and workflow snapshots refuse in hard AND soft mode", async () => {
+  test("the retired root status and workflow snapshots refuse in hard AND soft mode", async () => {
     for (const enforcement of ["hard", "soft"] as const) {
       const fixture = makeHarness(`execution-${enforcement}`, enforcement);
       await seedActiveExecutionStore(fixture.harness, fixture.status);
@@ -546,11 +274,11 @@ describe("omp write gate — an ACTIVE execution-authority target refuses (S3)",
       // Document-VALID bytes prove the refusal is the execution authority's
       // route, not a shape violation — and soft mode proves it is not the
       // compass-governed document axis.
-      const register = await runWrite(handler, fixture.status, VALID_STATUS);
-      expect(register?.block).toBe(true);
-      expect(register?.reason).toContain("execution.direct-write-refused");
-      expect(register?.reason).toContain("store.db");
-      expect(register?.reason).not.toContain("status.invalid-json");
+      const status = await runWrite(handler, fixture.status, VALID_STATUS);
+      expect(status?.block).toBe(true);
+      expect(status?.reason).toContain("execution.direct-write-refused");
+      expect(status?.reason).toContain("store.db");
+      expect(status?.reason).not.toContain("status.invalid-json");
 
       const snapshot = await runWrite(handler, SNAPSHOT_TARGET(fixture.harness), JSON.stringify({ schema_version: 1 }));
       expect(snapshot?.block).toBe(true);
@@ -566,7 +294,7 @@ describe("omp write gate — an ACTIVE execution-authority target refuses (S3)",
     mkdirSync(aliases, { recursive: true });
 
     // A different basename OUTSIDE the harness tree whose realpath lands on the
-    // retired root register: the textual path is not a harness document, so
+    // retired root status: the textual path is not a harness document, so
     // only the landed classification can see it (§4.3 canonical target check).
     const statusAlias = join(aliases, "carry-over.json");
     symlinkSync(fixture.status, statusAlias);
@@ -595,10 +323,6 @@ describe("omp write gate — an ACTIVE execution-authority target refuses (S3)",
     expect(store?.block).toBe(true);
     expect(store?.reason).toContain("store.direct-write-refused");
 
-    const register = await runWrite(handler, fixture.register, VALID_REGISTER);
-    expect(register?.block).toBe(true);
-    expect(register?.reason).toContain("project.register.retired");
-
     // A non-authority document keeps its own validator: the execution refusal
     // covers the retired coordination documents, not every write.
     writeFileSync(join(fixture.root, "notes.md"), "# notes\n");
@@ -623,7 +347,7 @@ describe("omp write gate — an ACTIVE execution-authority target refuses (S3)",
     const handler = loadHandler();
 
     // Harness A: pre-activation (no store at all) whose OWN `status.json` is a
-    // symlink into B's retired register. The textual classification resolves a
+    // symlink into B's retired coordination document. The textual classification resolves a
     // pre-activation harness, so a single-root probe would let the write
     // through although the bytes land on B's retired document.
     const source = makeHarness("execution-cross-source", "soft");

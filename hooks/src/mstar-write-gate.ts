@@ -1,32 +1,22 @@
 // Morning Star harness — ZCode PreToolUse(Write|Edit) coordination-write gate.
 // Engine-backed Gate 1 for the ZCode host: blocks hard-enforced writes to the
-// three v3 harness coordination documents (root status.json, workflow
-// snapshots, project registers) through the SAME classification + validation
-// path the omp gate uses — the `gates` module of `@mstar-harness/engine`,
-// inlined into this file at build (see scripts/build-zcode-hooks.ts).
+// two v3 harness coordination documents (root status.json, workflow
+// snapshots) through the SAME classification + validation path the omp gate
+// uses — the `gates` module of `@mstar-harness/engine`, inlined into this
+// file at build (see scripts/build-zcode-hooks.ts).
 //
 // Authority paths (issue-governance cutover G4b) are decided
 // BEFORE the document path and are NOT governed by `enforcement: hard`
 // (authority invariant, not document validity — omp/OpenCode refuse the same
-// two classes unconditionally): a `{HARNESS_DIR}/store.db` (`-wal`/`-shm`)
-// write is refused (`store.direct-write-refused`), and a project register is
-// routed through the DB-aware authority check — refused as
-// `project.register.retired` while the collaboration lane is the active findings
-// authority, and refused as `store.authority-unavailable` in every other
-// lane state (below-floor runtime / missing `node:sqlite` capability /
-// corrupt / drifted / busy / staged / absent): no pre-activation register
-// permission or shape-validation-only path exists. The
-// runtime floor is read from the ACTUAL runtime (engine `detectStoreRuntime`
-// — the Bun global first, never Bun's emulated `process.versions.node`) and
-// asserted in-process: this hook is spawned as native `node`, so it needs the
-// NODE floor (>=24.18.0) while a Bun-run entrypoint needs the Bun floor —
-// never both. Nothing is acquired for a write that is not store-backed: the
-// store is only touched from the register route.
+// classes unconditionally): a `{HARNESS_DIR}/store.db` (`-wal`/`-shm`)
+// write is refused (`store.direct-write-refused`). Nothing is acquired for a
+// write that is not store-backed: the store is only touched from the
+// execution authority route.
 //
 // Both authority decisions are made on the path a write really LANDS on
 // (S-G4b-03): the caller's path first, then its canonical (symlink-resolved)
 // form, so an alias outside the harness tree that resolves to a harness-root
-// `store.db` or a retired `residuals.json` is refused like the file itself.
+// `store.db` is refused like the file itself.
 // Every authority decision is canonicalized that way (the S4 execution route
 // below included) — only the DOCUMENT classification stays textual, and every
 // non-authority target behaves exactly as before.
@@ -66,13 +56,7 @@
 import { readFileSync, statSync, writeSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
-  assertStoreRuntimeSupported,
-  detectStoreRuntime,
-  probeCollaborationAuthority,
-} from "@mstar-harness/engine/kernel";
-import {
   MAX_STATUS_CONTENT_LENGTH,
-  caseFoldedRegisterRoot,
   formatStatusWriteBlockReason,
   harnessDocKindOfTarget,
   isStoreAuthorityTarget,
@@ -83,7 +67,7 @@ import {
   violationLine,
 } from "@mstar-harness/engine/workflow";
 import { resolveExecutionReadRoute } from "@mstar-harness/engine/application";
-import type { StoreRuntimeInfo, ValidationResult } from "@mstar-harness/engine/kernel";
+import type { ValidationResult } from "@mstar-harness/engine/kernel";
 
 const SKILL_POINTER = "skill: mstar-artifacts/references/status-and-residuals.md";
 const ENFORCEMENT_LINE =
@@ -92,14 +76,13 @@ const AUTHORITY_LINE =
   "Authority invariant (not the enforcement flag) \u2014 harness authority state is not hand-writable; disable for this session with MSTAR_WRITE_GATE=off.";
 
 // ---------------------------------------------------------------------------
-// G4b — authority paths (store.db + retired registers)
+// G4b — authority paths (store.db + retired coordination documents)
 // see docs/specs/architecture/store-authority.md
 // ---------------------------------------------------------------------------
 
-/** Refusal codes, in the frozen store / `project.register.*` vocabulary. */
+/** Refusal codes, in the frozen store authority vocabulary. */
 const STORE_DIRECT_WRITE_CODE = "store.direct-write-refused";
 const STORE_AUTHORITY_UNAVAILABLE_CODE = "store.authority-unavailable";
-const REGISTER_RETIRED_CODE = "project.register.retired";
 /** §4.3/§5: a write to a coordination document the EXECUTION authority retired
  * as a persistence route (root `status.json`, `workflows/<id>/snapshot.json`)
  * while that authority is ACTIVE (plan S4).
@@ -107,22 +90,12 @@ const REGISTER_RETIRED_CODE = "project.register.retired";
 const EXECUTION_DIRECT_WRITE_CODE = "execution.direct-write-refused";
 
 /** A store whose absence positively identifies the PRE-activation state
- * (legacy register authority in force, issue contract §7): missing
- * (`store.not-initialized`) or staged (`store.not-active`). Every other
- * refusal leaves the authority state UNKNOWN and is refused (the dsh
- * store-authority gate keeps the same exclusion list, mirrored).
+ * (issue contract §7): missing (`store.not-initialized`) or staged
+ * (`store.not-active`). Every other refusal leaves the authority state
+ * UNKNOWN and is refused (the dsh store-authority gate keeps the same
+ * exclusion list, mirrored).
  * see docs/specs/architecture/collaboration-authority.md */
 const PRE_ACTIVATION_CODES: readonly string[] = ["store.not-initialized", "store.not-active"];
-
-/**
- * Actual-runtime probe seam (test-injectable): the default reads the ACTUAL
- * runtime through the engine — the Bun global first, so a Bun process is
- * never judged by Bun's EMULATED `process.versions.node` (Bun 1.4.0 reports
- * "26.3.0" there, which would pass a naive Node-floor check while the store's
- * floor is Bun >=1.4.0). Native `node` therefore gets the Node floor and a
- * Bun-run hook bundle the Bun floor — the invoked entrypoint's own runtime.
- */
-export const storeRuntimeProbe: { info: () => StoreRuntimeInfo } = { info: detectStoreRuntime };
 
 /** Stable code + message of a thrown refusal (engine `StoreError` /
  * `StoreReadError` carry `code`; anything else is reported as itself). */
@@ -133,49 +106,6 @@ function refusalOf(error: unknown): { code: string; message: string } {
       ? error.code
       : "";
   return { code: code === "" ? "store.authority-unreadable" : code, message };
-}
-
-/** What the collaboration lane says about a register target (G4b):
- * `retired` = ACTIVE lane (the register is migration history), `unavailable` =
- * missing, staged or unreadable lane (the write fails closed — a missing lane
- * is never a pre-activation permission). */
-type AuthorityRoute =
-  | { kind: "retired"; storeRevision: number | null }
-  | { kind: "unavailable"; code: string; message: string };
-
-async function readAuthorityRoute(harnessDir: string): Promise<AuthorityRoute> {
-  try {
-    assertStoreRuntimeSupported(storeRuntimeProbe.info());
-  } catch (error) {
-    return { kind: "unavailable", ...refusalOf(error) };
-  }
-  const probe = await probeCollaborationAuthority({ harnessDir });
-  return probe.kind === "active"
-    ? { kind: "retired", storeRevision: probe.authority.revision }
-    : { kind: "unavailable", code: probe.code, message: probe.message };
-}
-
-/** The harness root of a project register this write reaches ONLY through a
- * symlink alias (`landed` differs from the caller's own `resolved` path): the
- * register is an authority document, so its route is decided on the path the
- * write really lands on. `null` when the target is not an alias, or does not
- * land on a register (S-G4b-03). */
-function aliasedRegisterDir(resolved: string, landed: string): string | null {
-  if (landed === resolved) return null;
-  const aliased = harnessDocKindOfTarget(landed);
-  return aliased?.kind === "register" ? aliased.harnessDir : null;
-}
-
-/** The harness root of the register a write LANDS on through a symlink alias
- * (stricter-wins veto): the landed destination is the authority the bytes
- * belong to even when the caller's own path already classified as a register
- * elsewhere. `null` when the write is not an alias or does not land on a
- * register. */
-function landedRegisterDirOf(resolved: string, landed: string): string | null {
-  if (landed === resolved) return null;
-  const aliased = harnessDocKindOfTarget(landed);
-  if (aliased?.kind === "register") return aliased.harnessDir;
-  return caseFoldedRegisterRoot(landed);
 }
 
 /** One authority refusal as the contract's violation line (same
@@ -195,19 +125,10 @@ function storeDirectWriteRefusal(targetPath: string): ValidationResult {
   );
 }
 
-function registerRetiredRefusal(storeRevision: number | null): ValidationResult {
-  return authorityViolation(
-    REGISTER_RETIRED_CODE,
-    "project registers are retired migration history \u2014 the repository collaboration database (revision " +
-      `${storeRevision === null ? "unobserved" : storeRevision}) is the only findings authority; capture and close through \`mstar plan ` +
-      "issue-add|issue-close` (plan-scoped) or `mstar issue add|close` (unscoped). This write is refused",
-  );
-}
-
 function authorityUnavailableRefusal(
   route: { code: string; message: string },
-  authority = "the harness authority",
-  write = "register write",
+  authority = "the harness's execution authority",
+  write = "coordination-document write",
 ): ValidationResult {
   return authorityViolation(
     STORE_AUTHORITY_UNAVAILABLE_CODE,
@@ -233,10 +154,9 @@ function executionDirectWriteRefusal(targetPath: string): ValidationResult {
  * §5 (plan S4): resolve the control harness's execution authority before
  * allowing a coordination-document write. The write is vetoed only while the
  * authority is ACTIVE; a pre-activation harness (`store.not-initialized`,
- * `store.not-active`) keeps the compass-governed document lint — the same
- * exclusion list the register route mirrors (`PRE_ACTIVATION_CODES`). Any
- * other refusal leaves the authority state UNKNOWN and fails closed; no
- * file-route fallback is supported.
+ * `store.not-active`) keeps the compass-governed document lint
+ * (`PRE_ACTIVATION_CODES`). Any other refusal leaves the authority state
+ * UNKNOWN and fails closed; no file-route fallback is supported.
  */
 async function readExecutionWriteRoute(harnessDir: string): Promise<
   | { kind: "active" }
@@ -374,14 +294,14 @@ try {
 
   // Known limitations (beyond the failure-matrix rows): every AUTHORITY
   // decision is made on the canonicalized path — a symlink alias resolving to a
-  // harness-root `store.db`, a project register, or a RETIRED root
-  // status.json / workflow snapshot is refused like the file itself (S-G4b-03
-  // for the store authority, §4.3/§5 for the execution authority, which
-  // classifies the caller's path AND the path the write really lands on). What
-  // stays textual is the DOCUMENT classification: the shape/validity validator
-  // runs on the caller's own path, so a status.json / snapshot reached through
-  // an alias keeps its previous non-canonical document treatment (though a
-  // retired one is still refused by the authority route above). Edits validate
+  // harness-root `store.db` or a RETIRED root status.json / workflow snapshot
+  // is refused like the file itself (S-G4b-03 for the store authority,
+  // §4.3/§5 for the execution authority, which classifies the caller's path
+  // AND the path the write really lands on). What stays textual is the
+  // DOCUMENT classification: the shape/validity validator runs on the caller's
+  // own path, so a status.json / snapshot reached through an alias keeps its
+  // previous non-canonical document treatment (though a retired one is still
+  // refused by the authority route above). Edits validate
   // the reconstructed post-edit content when the payload is deterministic
   // (unique old_string match, or replace_all), otherwise the PRE-edit on-disk
   // state — a non-deterministic corrupting edit surfaces on the next write, and
@@ -395,12 +315,11 @@ try {
     // envelope cannot leave a textual check judging a relative path.
     const targetPath = resolve(isAbsolute(rawPath) ? rawPath : join(cwd, rawPath));
 
-    // G4b — authority paths first: the store database is never hand-writable,
-    // and a register target is decided by the DB-aware authority route rather
-    // than by its document shape. Both refuse unconditionally (the enforcement
-    // flag governs document validity, not the authority invariant).
-    // S-G4b-03: both decisions are made on the path the write really lands on,
-    // so a symlink alias is refused like the authority file itself.
+    // G4b — authority paths first: the store database is never hand-writable.
+    // It refuses unconditionally (the enforcement flag governs document
+    // validity, not the authority invariant). S-G4b-03: the decision is made
+    // on the path the write really lands on, so a symlink alias is refused
+    // like the authority file itself.
     let landed: string;
     try {
       landed = landedPathOf(targetPath);
@@ -436,12 +355,8 @@ try {
     // validity, never this authority invariant.
     const landedTarget = landed === targetPath ? null : harnessDocKindOfTarget(landed);
     const executionDirs: string[] = [];
-    if (target !== null && target.kind !== "register") executionDirs.push(target.harnessDir);
-    if (
-      landedTarget !== null &&
-      landedTarget.kind !== "register" &&
-      !executionDirs.includes(landedTarget.harnessDir)
-    ) {
+    if (target !== null) executionDirs.push(target.harnessDir);
+    if (landedTarget !== null && !executionDirs.includes(landedTarget.harnessDir)) {
       executionDirs.push(landedTarget.harnessDir);
     }
     for (const executionDir of executionDirs) {
@@ -457,32 +372,10 @@ try {
         ]);
       }
       // `pre-activation`: no store, or a staged one — the compass-governed
-      // document lint below decides (issue contract §7, mirrored from the
-      // register route's `legacy` disposition).
+      // document lint below decides (issue contract §7).
     }
-    // A case-variant register basename (FW-3) bypasses both exact-case
-    // classifications and is classified by the folded shape walk instead.
-    const registerDir =
-      target?.kind === "register"
-        ? target.harnessDir
-        : (landedTarget?.kind === "register"
-            ? landedTarget.harnessDir
-            : (aliasedRegisterDir(targetPath, landed) ??
-              caseFoldedRegisterRoot(targetPath) ??
-              (landed !== targetPath ? caseFoldedRegisterRoot(landed) : null)));
-    if (target === null && registerDir === null) continue; // not a gated coordination write — silent pass
-
-    if (registerDir !== null) {
-      const route = await readAuthorityRoute(landedRegisterDirOf(targetPath, landed) ?? registerDir);
-      blockAuthorityWrite(toolName, displayTarget(targetPath, registerDir), [
-        route.kind === "retired" ? registerRetiredRefusal(route.storeRevision) : authorityUnavailableRefusal(route),
-      ]);
-    }
-    // A register target with no register route cannot occur (registerDir is
-    // non-null for every register classification), so the document validator
-    // below only ever sees status/snapshot documents.
     const gated = target;
-    if (gated === null) continue;
+    if (gated === null) continue; // not a gated coordination write — silent pass
 
     // `content` as a string is the new document; anything else (including
     // new_string/old_string edits and ApplyPatch shapes) validates the

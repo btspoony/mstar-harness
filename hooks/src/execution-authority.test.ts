@@ -59,7 +59,6 @@ function makeHarness(
   writeFileSync(join(root, ".mstarc"), `[collaboration]\nmode=local\nrepo_id=wgate-s4-${root.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").slice(-110)}\n`);
   const harness = join(root, ".mstar");
   mkdirSync(join(harness, "workflows"), { recursive: true });
-  mkdirSync(join(harness, "projects", "_default"), { recursive: true });
   const statusPath = join(harness, "status.json");
   writeFileSync(statusPath, VALID_STATUS);
   if (enforcement !== undefined) {
@@ -161,7 +160,7 @@ function expectAuthorityBlock(run: RunResult, code: string): void {
 }
 
 describe("execution-hook-authority \u2014 the ZCode write gate refuses retired coordination documents (plan S4)", () => {
-  test("the retired root register and workflow snapshots are refused in hard AND soft mode", async () => {
+  test("the retired root status and workflow snapshots are refused in hard AND soft mode", async () => {
     for (const enforcement of ["hard", "soft"] as const) {
       const fixture = makeHarness(`execution-${enforcement}`, enforcement);
       await seedActiveExecutionAuthority(fixture.harness);
@@ -232,7 +231,7 @@ describe("execution-hook-authority \u2014 the ZCode write gate refuses retired c
     const authority = makeHarness("execution-cross-alias", "soft");
     await seedActiveExecutionAuthority(authority.harness);
     // Harness A: pre-activation (no store at all) whose OWN `status.json` is a
-    // symlink into B's retired register. The textual classification resolves a
+    // symlink into B's retired coordination document. The textual classification resolves a
     // pre-activation harness, so a single-root probe would let the write
     // through although the bytes land on B's retired document.
     const source = makeHarness("execution-cross-source", "soft");

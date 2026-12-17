@@ -17,75 +17,46 @@
  *   EXECUTION authority retired as a persistence route (root `status.json`,
  *   `workflows/<id>/snapshot.json`) while that authority is ACTIVE (§4.3): the
  *   retired bytes must not become a second authority, valid JSON or not;
- * - `project.register.retired` — a register write while an ACTIVE store
- *   answers: the register is migration history;
- * - `store.authority-unavailable` — a register write while the authority
- *   cannot be read at all (below-floor runtime / missing `node:sqlite`
- *   capability / corrupt / drifted / busy): fail-closed, never silently
- *   applied. The same code carries the execution authority's own refusal when
- *   a coordination-document write cannot be classified against it.
- *
- * A register write is authorized only by the collaboration authority's ACTIVE
- * record. A missing (`collaboration.not-initialized`), staged
- * (`collaboration.not-active`) or unreadable lane is refused fail-closed with
- * the probe's own code — never treated as a pre-activation permission, and
- * never inferred from an execution-store read.
+ * - `store.authority-unavailable` — a coordination-document write while the
+ *   execution authority cannot be read at all (below-floor runtime / missing
+ *   `node:sqlite` capability / corrupt / drifted / busy): fail-closed, never
+ *   silently applied.
  *
  * Authority classification is decided on the path a write really LANDS on
  * (S-G4b-03, omp/ZCode parity): the caller's own path first, then its
  * canonical (symlink-resolved) form — an alias outside the harness tree
- * resolving to a harness-root `store.db` or a retired `residuals.json` is
- * refused like the file itself. Only those two authority decisions are
- * canonicalized; the document lint keeps the caller's path.
+ * resolving to a harness-root `store.db` or a retired coordination document is
+ * refused like the file itself. Only authority decisions are canonicalized;
+ * the document lint keeps the caller's path.
  *
  * Authority-NAME matching is CASE-INSENSITIVE (plan QC fix wave FW-3, omp/
  * ZCode parity): on a case-insensitive volume (Darwin/APFS) a case-variant
- * basename (`Store.db`, `RESIDUALS.json`) lands on the same authority bytes
- * and must not bypass the store/register predicates `realpath` does not
- * fold. The document lint keeps its exact-case classification.
+ * basename (`Store.db`) lands on the same authority bytes and must not bypass
+ * the store predicates `realpath` does not fold. The document lint keeps its
+ * exact-case classification.
  *
  * Module boundary: no barrel and no gates-module cycle — the caller passes
  * its own direct classification (the status gate's `harnessDocKindOfTarget`
  * answer for the session's resolved harness root); this module only reaches
- * the engine's marker-probe classifier for an alias landing outside it. One
- * read envelope (`withStoreRead` + the `issues` view: no projection refresh,
- * no source I/O) is the whole store probe; nothing here re-implements a floor
- * or a refusal the engine already owns. The runtime floor is read from the
- * ACTUAL runtime (engine `detectStoreRuntime` — the Bun global first, never
- * Bun's emulated `process.versions.node`).
+ * the engine's marker-probe classifier for an alias landing outside it.
  */
 import { resolve } from 'node:path'
 import {
-  assertStoreRuntimeSupported,
-  detectStoreRuntime,
-  probeCollaborationAuthority,
-} from '@mstar-harness/engine/kernel'
-import {
-  caseFoldedRegisterRoot,
   harnessDocKindOfTarget,
   isStoreAuthorityTarget,
   landedPathOf,
   SymlinkResolutionError,
 } from '@mstar-harness/engine/workflow'
 import { resolveExecutionReadRoute } from '@mstar-harness/engine/application'
-import type { StoreRuntimeInfo, ValidationResult } from '@mstar-harness/engine/kernel'
+import type { ValidationResult } from '@mstar-harness/engine/kernel'
 
-/** Refusal codes (G4b), in the frozen store / `project.register.*` vocabulary. */
+/** Refusal codes (G4b), in the frozen store authority vocabulary. */
 export const STORE_DIRECT_WRITE_CODE = 'store.direct-write-refused'
 export const STORE_AUTHORITY_UNAVAILABLE_CODE = 'store.authority-unavailable'
-export const REGISTER_RETIRED_CODE = 'project.register.retired'
 /** §4.3/§5: a write to a coordination document the EXECUTION authority
  * retired as a persistence route (root `status.json`, `workflows/<id>/snapshot.json`)
  * while that authority is ACTIVE. */
 export const EXECUTION_DIRECT_WRITE_CODE = 'execution.direct-write-refused'
-
-/**
- * Actual-runtime probe seam (test-injectable, omp/ZCode holder pattern): the
- * default reads the ACTUAL runtime through the engine — the Bun global first,
- * so a Bun process is never judged by Bun's EMULATED
- * `process.versions.node`. The invoked entrypoint's own runtime decides.
- */
-export const storeRuntimeProbe: { info: () => StoreRuntimeInfo } = { info: detectStoreRuntime }
 
 /** Stable code + message of a thrown refusal (engine `StoreError` /
  * `StoreReadError` carry `code`; anything else is reported as itself). */
@@ -96,22 +67,6 @@ function refusalOf(error: unknown): { code: string; message: string } {
       ? error.code
       : ''
   return { code: code === '' ? 'store.authority-unreadable' : code, message }
-}
-
-type AuthorityRoute =
-  | { kind: 'retired'; storeRevision: number | null }
-  | { kind: 'unavailable'; code: string; message: string }
-
-async function readAuthorityRoute(harnessDir: string): Promise<AuthorityRoute> {
-  try {
-    assertStoreRuntimeSupported(storeRuntimeProbe.info())
-  } catch (error) {
-    return { kind: 'unavailable', ...refusalOf(error) }
-  }
-  const probe = await probeCollaborationAuthority({ harnessDir })
-  return probe.kind === 'active'
-    ? { kind: 'retired', storeRevision: probe.authority.revision }
-    : { kind: 'unavailable', code: probe.code, message: probe.message }
 }
 
 /**
@@ -135,13 +90,6 @@ async function readExecutionWriteRoute(harnessDir: string): Promise<ExecutionWri
   }
 }
 
-function landedRegisterDirOf(resolved: string, landed: string): string | null {
-  if (landed === resolved) return null
-  const aliased = harnessDocKindOfTarget(landed)
-  if (aliased?.kind === 'register') return aliased.harnessDir
-  return caseFoldedRegisterRoot(landed)
-}
-
 /** One refusal as the engine violation shape (the same
  * `[severity] code: message (fix: …)` dialect the engine validators emit). */
 function authorityViolation(code: string, message: string): ValidationResult {
@@ -154,15 +102,6 @@ function storeDirectWriteRefusal(targetPath: string): ValidationResult {
     `${targetPath} is the execution store database and is owned by the runtime — a direct ` +
       'hand write is refused (the schema and its WAL are managed in-process). Schema changes go through ' +
       '`mstar store init|upgrade|migrate`, workflow/plan state through the public `mstar` verbs',
-  )
-}
-
-function registerRetiredRefusal(storeRevision: number | null): ValidationResult {
-  return authorityViolation(
-    REGISTER_RETIRED_CODE,
-    'project registers are retired migration history — the repository collaboration database (revision ' +
-      `${storeRevision === null ? "unobserved" : storeRevision}) is the only findings authority; capture and close through \`mstar plan ` +
-      'issue-add|issue-close` (plan-scoped) or `mstar issue add|close` (unscoped). This write is refused',
   )
 }
 
@@ -198,9 +137,8 @@ export interface StoreAuthorityInput {
   /**
    * The caller's OWN direct classification of the target against the session's
    * resolved harness root (the status gate's `harnessDocKindOfTarget` answer).
-   * A `register` kind routes the write through the DB-aware authority check.
    */
-  readonly directKind: 'status' | 'snapshot' | 'register' | null
+  readonly directKind: 'status' | 'snapshot' | null
   /** The raw target path of the write/edit intent. */
   readonly rawPath: string
 }
@@ -211,18 +149,18 @@ export interface StoreAuthorityInput {
  * caller vetoes/refuses on any non-empty result in BOTH enforcement modes —
  * or `[]` when the target is not an authority path.
  *
- * THREE authority classes are decided here, in this order: the runtime-owned
- * store bytes, the EXECUTION authority's retired coordination documents (root
- * `status.json` / `workflows/<id>/snapshot.json`), and the issue-domain project
- * register. In every class the decision is made on the path the write really
- * LANDS on (S-G4b-03) — §4.3: "Maintain canonical target checks for old
- * protected artifact paths even when the new authority refuses writing them" —
- * so a symlink alias of a retired coordination document is refused like the
- * document itself.
+ * TWO authority classes are decided here, in this order: the runtime-owned
+ * store bytes and the EXECUTION authority's retired coordination documents
+ * (root `status.json` / `workflows/<id>/snapshot.json`). In every class the
+ * decision is made on the path the write really LANDS on (S-G4b-03) — §4.3:
+ * "Maintain canonical target checks for old protected artifact paths even when
+ * the new authority refuses writing them" — so a symlink alias of a retired
+ * coordination document is refused like the document itself.
  *
- * A register reached ONLY through a symlink alias (the landed path differs
- * from the caller's own and the direct classification missed) is classified
- * by the engine's marker probe on the landed path — omp/ZCode parity.
+ * A coordination document reached ONLY through a symlink alias (the landed
+ * path differs from the caller's own and the direct classification missed) is
+ * classified by the engine's marker probe on the landed path — omp/ZCode
+ * parity.
  */
 export async function storeAuthorityRefusals(input: StoreAuthorityInput): Promise<ValidationResult[]> {
   const resolved = resolve(input.rawPath)
@@ -247,18 +185,13 @@ export async function storeAuthorityRefusals(input: StoreAuthorityInput): Promis
   // second probe). The refusal is UNCONDITIONAL (an authority invariant, not
   // the hard/soft document axis) and an authority that exists and cannot be
   // read refuses fail-closed rather than falling through to the file route.
-  // The register keeps its own issue-domain route below.
   const landedAlias = landed === resolved ? null : harnessDocKindOfTarget(landed)
   const directKind = input.directKind
   const executionDirs: string[] = []
   if ((directKind === 'status' || directKind === 'snapshot') && input.resolvedHarnessDir !== null) {
     executionDirs.push(input.resolvedHarnessDir)
   }
-  if (
-    landedAlias !== null &&
-    landedAlias.kind !== 'register' &&
-    !executionDirs.includes(landedAlias.harnessDir)
-  ) {
+  if (landedAlias !== null && !executionDirs.includes(landedAlias.harnessDir)) {
     executionDirs.push(landedAlias.harnessDir)
   }
   for (const executionDir of executionDirs) {
@@ -268,21 +201,5 @@ export async function storeAuthorityRefusals(input: StoreAuthorityInput): Promis
       return [authorityUnavailableRefusal(executionRoute, "the harness's execution authority", 'coordination-document write')]
     }
   }
-
-  let registerDir: string | null = null
-  if (directKind === 'register') {
-    registerDir = input.resolvedHarnessDir
-  } else if (landedAlias?.kind === 'register') {
-    registerDir = landedAlias.harnessDir
-  }
-  if (registerDir === null) {
-    // FW-3: a case-variant register basename bypasses the exact-case
-    // classifiers above — the authority route must not.
-    registerDir = caseFoldedRegisterRoot(resolved) ?? (landed !== resolved ? caseFoldedRegisterRoot(landed) : null)
-  }
-  if (registerDir === null) return []
-
-  const route = await readAuthorityRoute(landedRegisterDirOf(resolved, landed) ?? registerDir)
-  if (route.kind === 'retired') return [registerRetiredRefusal(route.storeRevision)]
-  return [authorityUnavailableRefusal(route, 'the harness authority', 'register write')]
+  return []
 }

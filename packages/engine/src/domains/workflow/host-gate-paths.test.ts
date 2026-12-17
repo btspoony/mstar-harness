@@ -14,7 +14,6 @@ import {
   SYMLINK_RESOLUTION_REFUSED_CODE,
   SymlinkResolutionError,
   caseFoldedDocKind,
-  caseFoldedRegisterRoot,
   isStoreAuthorityName,
   isStoreAuthorityTarget,
   landedPathOf,
@@ -28,7 +27,6 @@ beforeAll(() => {
   execFileSync("git", ["init", "-q"], { cwd: root });
   harness = join(root, ".mstar");
   mkdirSync(join(harness, "workflows", "wf-1"), { recursive: true });
-  mkdirSync(join(harness, "projects", "_g"), { recursive: true });
   writeFileSync(join(harness, "status.json"), JSON.stringify({ version: 2, updated_at: "2026-10-11", workflows: [] }));
 });
 
@@ -69,10 +67,10 @@ describe("host-gate-paths.landedPathOf", () => {
   });
 
   test("resolves a fresh file through a symlinked ancestor directory", () => {
-    const alias = join(root, "alias-projects");
-    symlinkSync(join(harness, "projects", "_g"), alias);
-    const landed = landedPathOf(join(alias, "residuals.json"));
-    expect(landed).toBe(join(realpathSync(join(harness, "projects", "_g")), "residuals.json"));
+    const alias = join(root, "alias-workflows");
+    symlinkSync(join(harness, "workflows", "wf-1"), alias);
+    const landed = landedPathOf(join(alias, "snapshot.json"));
+    expect(landed).toBe(join(realpathSync(join(harness, "workflows", "wf-1")), "snapshot.json"));
   });
 
   test("refuses a cyclic symlink chain instead of allowing or hanging", () => {
@@ -154,18 +152,11 @@ describe("host-gate-paths case-folded document classification", () => {
       harnessDir: harness,
       kind: "snapshot",
     });
-    expect(caseFoldedRegisterRoot(join(harness, "projects", "_g", "RESIDUALS.json"))).toBe(harness);
   });
 
   test("ignores names that are not coordination documents or the canonical shape", () => {
     expect(caseFoldedDocKind(join(harness, "notes.md"))).toBeNull();
-    expect(caseFoldedDocKind(join(harness, "projects", "_g", "deep", "residuals.json"))).toBeNull();
-    expect(caseFoldedRegisterRoot(join(harness, "STATUS.json"))).toBeNull();
-  });
-
-  test("follows a symlinked register landing through an outside alias", () => {
-    const alias = join(root, "alias-register");
-    symlinkSync(join(harness, "projects", "_g"), alias);
-    expect(caseFoldedRegisterRoot(landedPathOf(join(alias, "residuals.json")))).toBe(realpathSync(harness));
+    expect(caseFoldedDocKind(join(harness, "workflows", "wf-1", "deep", "SNAPSHOT.json"))).toBeNull();
+    expect(caseFoldedDocKind(join(harness, "RESIDUALS.json"))).toBeNull();
   });
 });

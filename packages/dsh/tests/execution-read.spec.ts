@@ -114,7 +114,6 @@ async function seedExecutionAuthority(harnessDir: string, workflows: readonly Wo
  * marker-complete, which is what the engine's own document classifier needs to
  * resolve a target's harness root (the symlink-alias case). */
 async function seedRetiredRegister(harnessDir: string, workflowId: string, planId: string): Promise<void> {
-  await mkdir(join(harnessDir, 'projects'), { recursive: true })
   await seedHarness(harnessDir, {
     'status.json': v2Root([v2WorkflowEntry(workflowId)]),
     [`workflows/${workflowId}/snapshot.json`]: v2SnapshotWithPlans(workflowId, [
@@ -147,7 +146,6 @@ async function seedRetiredLease(
   leaseWorktree: string,
   mergeLease?: IntegrationMergeLease,
 ): Promise<void> {
-  await mkdir(join(harnessDir, 'projects'), { recursive: true })
   await seedHarness(harnessDir, {
     'status.json': v2Root([v2WorkflowEntry(workflowId)]),
     [`workflows/${workflowId}/snapshot.json`]: v2SnapshotWithPlans(
@@ -414,7 +412,6 @@ describe('execution-dsh-read — the DSh source reads the authority, never the r
     // would return NO refusal while the bytes land on the authority's document.
     const sourceHarness = join(await tempDir('execution-cross-source'), '.mstar')
     await mkdir(join(sourceHarness, 'workflows'), { recursive: true })
-    await mkdir(join(sourceHarness, 'projects', '_default'), { recursive: true })
     await symlink(join(authorityDir, 'status.json'), join(sourceHarness, 'status.json'))
     await sealStoreForReaders(authorityDir)
 
@@ -438,28 +435,7 @@ describe('execution-dsh-read — the DSh source reads the authority, never the r
     expect(unreadable[0]?.message).toContain('store.not-initialized')
   })
 
-  it('keeps the issue-domain register route, and refuses fail-closed when the authority cannot be read', async () => {
-    const { harnessDir } = await appWithRoot('execution-register')
-    await seedExecutionAuthority(harnessDir, [{ id: 'wf-db', planId: 'plan-db' }])
-
-    const register = await storeAuthorityRefusals({
-      resolvedHarnessDir: harnessDir,
-      directKind: 'register',
-      rawPath: join(harnessDir, 'projects', '_default', 'residuals.json'),
-    })
-    expect(register.map((violation) => violation.code)).toEqual(['project.register.retired'])
-
-    await corruptStore(harnessDir)
-    const unreadable = await storeAuthorityRefusals({
-      resolvedHarnessDir: harnessDir,
-      directKind: 'status',
-      rawPath: join(harnessDir, 'status.json'),
-    })
-    expect(unreadable.map((violation) => violation.code)).toEqual(['store.authority-unavailable'])
-    expect(unreadable[0]?.message).toContain('execution authority')
-  })
-
-  it('allows no-plan conversation dispatch and ignores retired register files', async () => {
+  it('allows no-plan conversation dispatch and ignores retired execution files', async () => {
     const { app, harnessDir } = await appWithRoot('execution-dispatch')
     await seedExecutionAuthority(harnessDir, [{ id: 'wf-db', planId: 'plan-db' }])
     await seedHarness(harnessDir, {

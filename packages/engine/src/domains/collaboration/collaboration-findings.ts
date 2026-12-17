@@ -112,7 +112,7 @@ function findingsGateDecision(
  * lane's issue rows. The gate returns the complete observation it decided on so
  * a consumer (completion evidence) can record the accepted scope, stamp,
  * revision and snapshot time; the legacy register is never consulted at
- * runtime (`validateProjectRegister` remains a migration-only validator).
+ * runtime.
  *
  * An unreadable, missing or staged authority refuses through
  * `observePlanFindings` — a mismatched or unavailable lane is never an empty

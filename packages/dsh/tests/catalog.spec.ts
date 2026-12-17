@@ -46,7 +46,6 @@ import {
   appendDshLedgerRow,
   readExecutionState,
 } from '@mstar-harness/engine/workflow'
-import { registerProject } from '@mstar-harness/engine/collaboration'
 import { addMilestone } from '@mstar-harness/engine/application/issue'
 import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
 import type { PreStepDecision } from '@deepseek-ai/dsh-agent'
@@ -1514,31 +1513,30 @@ describe('the project milestone rollup feeds the gate from the store', () => {
     }
   }
 
-  async function seedProjectWithMilestones(harnessDir: string, projectId: string, title: string, milestones: readonly string[]): Promise<void> {
-    await registerProject({ harnessDir }, { projectId, title, relativePath: projectId }, {
-      operationId: `seed-gate-project-${projectId}`,
-    })
-    for (const [index, name] of milestones.entries()) {
-      await addMilestone({ harnessDir }, { projectId, name, effortSessions: null, ordinal: index }, {
-        operationId: `seed-gate-milestone-${projectId}-${index}`,
+  async function seedMilestones(harnessDir: string, milestones: ReadonlyArray<{ name: string; ordinal: number }>): Promise<void> {
+    for (const [index, milestone] of milestones.entries()) {
+      await addMilestone({ harnessDir }, { name: milestone.name, effortSessions: null, ordinal: milestone.ordinal }, {
+        operationId: `seed-gate-milestone-${index}-${milestone.ordinal}`,
         expectedStoreRevision: await observedRevision(harnessDir),
       })
     }
   }
 
-
-  it('a project with stored milestones answers a present source carrying their names', async () => {
+  it('stored milestones answer a present source carrying their names', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-mstar-catalog-milestones-'))
     const harnessDir = join(root, '.mstar')
     await mkdir(harnessDir, { recursive: true })
     await seedStore(harnessDir)
-    await seedProjectWithMilestones(harnessDir, '_default', 'Default project', ['P1 foundation', 'Release the panel'])
+    await seedMilestones(harnessDir, [
+      { name: 'P1 foundation', ordinal: 0 },
+      { name: 'Release the panel', ordinal: 1 },
+    ])
     const app = booted = await bootApp({ root, harnessDir })
 
     const state = (await buildCatalogPayloadWithStore(app.ctx, harnessDir)).state
     if (state === null) throw new Error('expected a state section')
     // see packages/dsh/tests/catalog.spec.ts - // The gate reads the store milestone rollup, not a hand-built payload: the
-    // names arrive in catalog-project order and ordinal order within the project.
+    // names arrive in ordinal order within the repository.
     expect(state.project.milestones).toEqual(['P1 foundation', 'Release the panel'])
     expect(state.project.milestoneSource).toEqual({ kind: 'present', diagnostic: null })
   })
@@ -1548,11 +1546,11 @@ describe('the project milestone rollup feeds the gate from the store', () => {
     const harnessDir = join(root, '.mstar')
     await mkdir(harnessDir, { recursive: true })
     await seedStore(harnessDir)
-    await seedProjectWithMilestones(harnessDir, '_default', 'Default project', ['P1 foundation'])
-    // see packages/dsh/tests/catalog.spec.ts - // A missing milestone table is exactly the refusal class the gate must disclose: the one milestone-name read cannot answer, so it is unavailable, never the same empty success as a project that genuinely holds no milestones.
+    await seedMilestones(harnessDir, [{ name: 'P1 foundation', ordinal: 0 }])
+    // see packages/dsh/tests/catalog.spec.ts - // A missing milestone table is exactly the refusal class the gate must disclose: the one milestone-name read cannot answer, so it is unavailable, never the same empty success as a repository that genuinely holds no milestones.
     const lane = new DatabaseSync(collaborationDbPathAt(harnessDir))
     try {
-      lane.exec('drop table project_milestones')
+      lane.exec('drop table milestones')
     } finally {
       lane.close()
     }
@@ -1565,18 +1563,20 @@ describe('the project milestone rollup feeds the gate from the store', () => {
     expect(state.project.milestoneSource.diagnostic).not.toBeNull()
   })
 
-  it('two projects answer their milestone names in project-then-ordinal order from one read', async () => {
+  it('milestone names arrive in ordinal order from one read', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-mstar-catalog-milestones-two-'))
     const harnessDir = join(root, '.mstar')
     await mkdir(harnessDir, { recursive: true })
     await seedStore(harnessDir)
-    await seedProjectWithMilestones(harnessDir, '_default', 'Default project', ['P1 foundation', 'Release the panel'])
-    await seedProjectWithMilestones(harnessDir, 'second', 'A second project', ['Earlier'])
+    await seedMilestones(harnessDir, [
+      { name: 'Release the panel', ordinal: 1 },
+      { name: 'P1 foundation', ordinal: 0 },
+    ])
     const app = booted = await bootApp({ root, harnessDir })
 
     const state = (await buildCatalogPayloadWithStore(app.ctx, harnessDir)).state
     if (state === null) throw new Error('expected a state section')
-    expect(state.project.milestones).toEqual(['Earlier', 'P1 foundation', 'Release the panel'])
+    expect(state.project.milestones).toEqual(['P1 foundation', 'Release the panel'])
     expect(state.project.milestoneSource).toEqual({ kind: 'present', diagnostic: null })
   })
 })

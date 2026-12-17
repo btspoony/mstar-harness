@@ -1,13 +1,9 @@
 import { dirname, resolve } from "node:path";
 import {
-  assertStoreRuntimeSupported,
-  detectStoreRuntime,
   isReadOnlyAssignmentRole,
-  probeCollaborationAuthority,
   resolveHarnessDir,
 } from "@mstar-harness/engine/kernel";
 import {
-  caseFoldedRegisterRoot,
   eventTargetPaths,
   harnessDocKindOfTarget,
   assignmentFrontmatterEntries,
@@ -19,7 +15,7 @@ import {
   violationLine,
 } from "@mstar-harness/engine/workflow";
 import { resolveExecutionReadRoute } from "@mstar-harness/engine/application";
-import type { StoreRuntimeInfo, ValidationResult } from "@mstar-harness/engine/kernel";
+import type { ValidationResult } from "@mstar-harness/engine/kernel";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 
 const STATUS_SKILL_POINTER = "skill: mstar-artifacts/references/status-and-residuals.md";
@@ -61,20 +57,6 @@ function taskDispatchEntries(input: unknown): DispatchEntry[] {
 /** see docs/specs/architecture/store-authority.md § Read/write refusal surface for the authority refusal codes. */
 const STORE_DIRECT_WRITE_CODE = "store.direct-write-refused";
 const STORE_AUTHORITY_UNAVAILABLE_CODE = "store.authority-unavailable";
-const REGISTER_RETIRED_CODE = "project.register.retired";
-
-
-/**
- * Actual-runtime probe seam (test-injectable, same holder pattern as
- * `dispatchGateLoader`): the default reads the ACTUAL runtime through the
- * engine — the Bun global first, so a Bun process is never judged by Bun's
- * EMULATED `process.versions.node` (Bun 1.4.0 reports "26.3.0" there, which
- * would pass a naive Node-floor check while the store's floor is Bun
- * >=1.4.0). Bun-run omp therefore gets the Bun floor; a native Node runner of
- * this bundle gets the Node floor — the invoked entrypoint's own runtime,
- * never both.
- */
-export const storeRuntimeProbe: { info: () => StoreRuntimeInfo } = { info: detectStoreRuntime };
 
 /** Stable code + message of a thrown refusal (engine `StoreError` /
  * `StoreReadError` carry `code`; anything else is reported as itself). */
@@ -85,40 +67,6 @@ function refusalOf(error: unknown): { code: string; message: string } {
       ? error.code
       : "";
   return { code: code === "" ? "store.authority-unreadable" : code, message };
-}
-
-type AuthorityRoute =
-  | { kind: "retired"; storeRevision: number | null }
-  | { kind: "unavailable"; code: string; message: string };
-
-async function readAuthorityRoute(harnessDir: string): Promise<AuthorityRoute> {
-  try {
-    assertStoreRuntimeSupported(storeRuntimeProbe.info());
-  } catch (error) {
-    return { kind: "unavailable", ...refusalOf(error) };
-  }
-  const probe = await probeCollaborationAuthority({ harnessDir });
-  return probe.kind === "active"
-    ? { kind: "retired", storeRevision: probe.authority.revision }
-    : { kind: "unavailable", code: probe.code, message: probe.message };
-}
-
-/** The harness root of a project register this write reaches ONLY through a
- * symlink alias (`landed` differs from the caller's own `resolved` path): the
- * register is an authority document, so its route is decided on the path the
- * write really lands on. `null` when the target is not an alias, or does not
- * land on a register (S-G4b-03). */
-function aliasedRegisterDir(resolved: string, landed: string): string | null {
-  if (landed === resolved) return null;
-  const aliased = harnessDocKindOfTarget(landed);
-  return aliased?.kind === "register" ? aliased.harnessDir : null;
-}
-
-function landedRegisterDirOf(resolved: string, landed: string): string | null {
-  if (landed === resolved) return null;
-  const aliased = harnessDocKindOfTarget(landed);
-  if (aliased?.kind === "register") return aliased.harnessDir;
-  return caseFoldedRegisterRoot(landed);
 }
 
 /** One refusal as the hook's block-reason line (same `[severity] code:
@@ -134,15 +82,6 @@ function storeDirectWriteRefusal(rawPath: string): { block: true; reason: string
     `${resolve(rawPath)} is the collaboration/execution authority database and is owned by the runtime — a ` +
       "direct hand write is refused (the schema and its WAL are managed in-process). Schema changes go through " +
       "`mstar store init|upgrade|migrate`, findings through `mstar issue add|close`",
-  );
-}
-
-function registerRetiredRefusal(storeRevision: number | null): { block: true; reason: string } {
-  return authorityRefusal(
-    REGISTER_RETIRED_CODE,
-    "project registers are retired migration history — the issue store ({HARNESS_DIR}/store.db, revision " +
-      `${storeRevision === null ? "unobserved" : storeRevision}) is the only findings authority; capture and close through \`mstar plan ` +
-      "issue-add|issue-close` (plan-scoped) or `mstar issue add|close` (unscoped). This write is refused",
   );
 }
 
@@ -230,12 +169,8 @@ async function gateStatusWrite(eventInput: unknown): Promise<{ block: true; reas
     // caller's path and its landed symlink destination.
     const landedTarget = landed === resolved ? null : harnessDocKindOfTarget(landed);
     const executionDirs: string[] = [];
-    if (direct !== null && direct.kind !== "register") executionDirs.push(direct.harnessDir);
-    if (
-      landedTarget !== null &&
-      landedTarget.kind !== "register" &&
-      !executionDirs.includes(landedTarget.harnessDir)
-    ) {
+    if (direct !== null) executionDirs.push(direct.harnessDir);
+    if (landedTarget !== null && !executionDirs.includes(landedTarget.harnessDir)) {
       executionDirs.push(landedTarget.harnessDir);
     }
     for (const executionDir of executionDirs) {
@@ -248,18 +183,6 @@ async function gateStatusWrite(eventInput: unknown): Promise<{ block: true; reas
           "coordination-document write",
         );
       }
-    }
-    // Project-register aliases are checked against their ACTIVE DB authority.
-    const registerDir =
-      direct?.kind === "register"
-        ? direct.harnessDir
-        : (aliasedRegisterDir(resolved, landed) ??
-          caseFoldedRegisterRoot(resolved) ??
-          (landed !== resolved ? caseFoldedRegisterRoot(landed) : null));
-    if (registerDir !== null) {
-      const route = await readAuthorityRoute(landedRegisterDirOf(resolved, landed) ?? registerDir);
-      if (route.kind === "retired") return registerRetiredRefusal(route.storeRevision);
-      return authorityUnavailableRefusal(route, "the issue authority", "register write");
     }
     continue;
   }

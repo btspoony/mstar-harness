@@ -23,7 +23,6 @@ import { resolveProcessHarnessDir } from "./coordination.js";
 import {
   assertSafePathComponent,
   resolveHarnessDir,
-  resolveProjectDir,
   resolveWorkflowDir,
 } from "../../kernel/path.js";
 
@@ -203,16 +202,16 @@ function readDirEntries(dir: string): Dirent[] {
 }
 
 /** see docs/specs/architecture/store-authority.md - Refuse a `json` alias (`--json <abs path>`, symlink) whose CANONICAL
- * target is a `residuals.json` under the resolved project dir — it must not
- * recreate the legacy authority; it refuses, it never falls through to an
- * ordinary write. The retired `residuals` KIND itself is refused by
+ * target is a `residuals.json` under the harness root — it must not recreate
+ * the legacy authority; it refuses, it never falls through to an ordinary
+ * write. The retired `residuals` KIND itself is refused by
  * `assertKindAdmitted`, which every caller applies first. */
 function assertNotRetiredRegisterTarget(root: string, ref: ArtifactRef, filePath: string): void {
   if (ref.kind === "json") {
     const canonical = canonicalTarget(filePath);
     if (basename(canonical) !== "residuals.json") return;
-    const projectDir = canonicalTarget(resolveProjectDir(root, { harnessDir: root }));
-    if (canonical.startsWith(`${projectDir}${sep}`)) {
+    const harnessRoot = canonicalTarget(root);
+    if (canonical.startsWith(`${harnessRoot}${sep}`)) {
       throw new Error(
         `refusing to persist ${canonical} through a json alias \u2014 project registers are retired migration history; the collaboration issue authority is the only findings authority`,
       );

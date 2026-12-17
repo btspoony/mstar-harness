@@ -9,7 +9,7 @@ import type { ToolHooks } from "@opencode/plugin/effect/tool";
 import { Tool } from "@opencode/schema/tool";
 import { Effect } from "effect";
 
-import { applyEnforcement, probeCollaborationAuthority } from "@mstar-harness/engine/kernel";
+import { applyEnforcement } from "@mstar-harness/engine/kernel";
 import {
  caseFoldedDocKind,
  harnessDocKindOfTarget,
@@ -31,10 +31,9 @@ export const DEFAULT_WRITE_GATE_API = {
  applyEnforcement,
  caseFoldedDocKind,
  harnessDocKindOfTarget,
- isStoreAuthorityTarget,
- landedPathOf,
- probeCollaborationAuthority,
- resolveExecutionReadRoute,
+  isStoreAuthorityTarget,
+  landedPathOf,
+  resolveExecutionReadRoute,
  resolveRepoEnforcement,
  validateStatusWriteDoc,
 };
@@ -85,7 +84,6 @@ function authorityError(code: string, message: string): AuthorityRefusal {
 }
 
 async function authorityRefusalFor(api: WriteGateEngineApi, target: GatedDocument): Promise<AuthorityRefusal | null> {
- if (target.kind === "status" || target.kind === "snapshot") {
  try {
  await api.resolveExecutionReadRoute({ harnessDir: target.harnessDir });
  return authorityError("execution.direct-write-refused", "The ACTIVE execution authority retires this file as a persistence route");
@@ -93,17 +91,6 @@ async function authorityRefusalFor(api: WriteGateEngineApi, target: GatedDocumen
  const code = errorCode(error);
  if (code !== undefined && PRE_ACTIVATION_CODES.has(code)) return null;
  return authorityError("store.authority-unavailable", `The execution authority could not be read (${code ?? "unknown"}: ${error instanceof Error ? error.message : String(error)})`);
- }
- }
-
- try {
- const probe = await api.probeCollaborationAuthority({ harnessDir: target.harnessDir });
- if (probe.kind === "active") {
- return authorityError("project.register.retired", "The ACTIVE collaboration authority retires project residual registers");
- }
- return authorityError("store.authority-unavailable", `The collaboration authority is ${probe.kind} (${probe.code}: ${probe.message})`);
- } catch (error) {
- return authorityError("store.authority-unavailable", `The collaboration authority could not be read (${errorCode(error) ?? "unknown"}: ${error instanceof Error ? error.message : String(error)})`);
  }
 }
 
@@ -211,11 +198,7 @@ async function executeBefore(event: WriteBeforeEvent, services: WriteGateService
  }
  if (documents.length === 0) return;
 
- const ordered = [
- ...documents.filter((doc) => doc.kind === "register"),
- ...documents.filter((doc) => doc.kind !== "register"),
- ];
- for (const doc of ordered) {
+ for (const doc of documents) {
  const authorityRefusal = await authorityRefusalFor(api, doc);
  if (authorityRefusal !== null) throw refusal(authorityRefusal.code, authorityRefusal.message);
  }

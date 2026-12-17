@@ -3,8 +3,8 @@
  * The GOLDEN map below is the literal record of the PRE-refactor omp gate
  * behavior (captured by running the pre-extraction
  * `src/hooks/pre/mstar-gates.ts` handler over this exact matrix): matrix =
- * 5 tmp-dir harness trees x {status, snapshot,
- * register} x {valid, invalid-json, oversized, missing}. Enforcement comes
+ * 5 tmp-dir harness trees x {status, snapshot} x
+ * {valid, invalid-json, oversized, missing}. Enforcement comes
  * from the tree (hard compass / soft compass / soft-by-absence at the
  * outer root of the double tree). The post-refactor gate — Gate 1 core now
  * imported from the engine `gates` module — must produce the identical
@@ -14,14 +14,14 @@
  * resolution answers a root):
  * - hard-default: `.mstar/` full markers + hard compass.
  * - soft-default: `.mstar/` full markers + soft compass.
- * - hard-custom: `.mstarc` custom `workflow_dir`/`project_dir` + hard
- *   compass; canonical paths are the DECLARED dir names.
+ * - hard-custom: `.mstarc` custom `workflow_dir` + hard
+ *   compass; canonical paths are the DECLARED dir name.
  * - retired-legacy: a sparse `.agents/` harness (retired candidate —
  *   classification refuses `harness.root-retired`).
  * - retired-declared: root `.mstarc` `harness_dir` (retired declaration —
  *   resolution refuses `harness.root-retired`).
  *
- * Target files for snapshot/register are absent in every tree (the write
+ * Target files for snapshot are absent in every tree (the write
  * path validates the content string, not the disk); the `missing` variant
  * sends a content-less edit event to the same absent paths (fresh-scaffold
  * silent pass). The status target exists in the marker trees (marker
@@ -48,7 +48,6 @@ const VALID_SNAPSHOT = JSON.stringify({
   updated_at: "2026-09-08",
   plans: [],
 });
-const VALID_REGISTER = JSON.stringify({ entries: {} });
 const INVALID_JSON = "{ not json";
 const OVERSIZED = "x".repeat(2 * 1024 * 1024 + 1);
 
@@ -86,7 +85,6 @@ interface Tree {
   root: string;
   status: string;
   snapshot: string;
-  register: string;
 }
 
 function writeCompass(harness: string, enforcement: "hard" | "soft"): void {
@@ -102,7 +100,6 @@ function buildTree(base: string, id: string): { root: string; harness: string } 
 function buildHardDefault(base: string): Tree {
   const { root, harness } = buildTree(base, "hard-default");
   mkdirSync(join(harness, "workflows"), { recursive: true });
-  mkdirSync(join(harness, "projects"), { recursive: true });
   writeFileSync(join(harness, "status.json"), VALID_STATUS);
   writeCompass(harness, "hard");
   gitInit(root);
@@ -111,17 +108,14 @@ function buildHardDefault(base: string): Tree {
     root,
     status: join(harness, "status.json"),
     snapshot: join(harness, "workflows", "wf-g", "snapshot.json"),
-    register: join(harness, "projects", "_g", "residuals.json"),
   };
   mkdirParents(tree.snapshot);
-  mkdirParents(tree.register);
   return tree;
 }
 
 function buildSoftDefault(base: string): Tree {
   const { root, harness } = buildTree(base, "soft-default");
   mkdirSync(join(harness, "workflows"), { recursive: true });
-  mkdirSync(join(harness, "projects"), { recursive: true });
   writeFileSync(join(harness, "status.json"), VALID_STATUS);
   writeCompass(harness, "soft");
   gitInit(root);
@@ -130,22 +124,19 @@ function buildSoftDefault(base: string): Tree {
     root,
     status: join(harness, "status.json"),
     snapshot: join(harness, "workflows", "wf-g", "snapshot.json"),
-    register: join(harness, "projects", "_g", "residuals.json"),
   };
   mkdirParents(tree.snapshot);
-  mkdirParents(tree.register);
   return tree;
 }
 
 function buildHardCustom(base: string): Tree {
   const { root, harness } = buildTree(base, "hard-custom");
-  // Custom layout: coordination docs live under the DECLARED dir names,
-  // never workflows//projects/.
+  // Custom layout: coordination docs live under the DECLARED dir name,
+  // never workflows/.
   // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
   mkdirSync(join(harness, "cw-wf"), { recursive: true });
-  mkdirSync(join(harness, "cw-pj"), { recursive: true });
   writeFileSync(join(harness, "status.json"), VALID_STATUS);
-  writeFileSync(join(harness, ".mstarc"), "[config]\nworkflow_dir=cw-wf\nproject_dir=cw-pj\n");
+  writeFileSync(join(harness, ".mstarc"), "[config]\nworkflow_dir=cw-wf\n");
   writeCompass(harness, "hard");
   gitInit(root);
   const tree: Tree = {
@@ -153,10 +144,8 @@ function buildHardCustom(base: string): Tree {
     root,
     status: join(harness, "status.json"),
     snapshot: join(harness, "cw-wf", "wf-g", "snapshot.json"),
-    register: join(harness, "cw-pj", "_g", "residuals.json"),
   };
   mkdirParents(tree.snapshot);
-  mkdirParents(tree.register);
   return tree;
 }
 
@@ -172,10 +161,8 @@ function buildRetiredLegacy(base: string): Tree {
     root,
     status: join(harness, "status.json"),
     snapshot: join(harness, "workflows", "wf-g", "snapshot.json"),
-    register: join(harness, "projects", "_g", "residuals.json"),
   };
   mkdirParents(tree.snapshot);
-  mkdirParents(tree.register);
   return tree;
 }
 
@@ -193,10 +180,8 @@ function buildRetiredDeclared(base: string): Tree {
     root,
     status: join(harness, "status.json"),
     snapshot: join(harness, "workflows", "wf-g", "snapshot.json"),
-    register: join(harness, "projects", "_g", "residuals.json"),
   };
   mkdirParents(tree.snapshot);
-  mkdirParents(tree.register);
   return tree;
 }
 
@@ -237,11 +222,10 @@ describe("omp Gate-1 coordination write refusal for retired FILE-route inputs", 
       const targets: Array<[string, string]> = [
         ["status", tree.status],
         ["snapshot", tree.snapshot],
-        ["register", tree.register],
       ];
       for (const [kind, path] of targets) {
         const variants: Array<[string, string, string | undefined]> = [
-          ["valid", "write", kind === "status" ? VALID_STATUS : kind === "snapshot" ? VALID_SNAPSHOT : VALID_REGISTER],
+          ["valid", "write", kind === "status" ? VALID_STATUS : VALID_SNAPSHOT],
           ["invalid-json", "write", INVALID_JSON],
           ["oversized", "write", OVERSIZED],
           ["missing", "edit", undefined],
@@ -265,7 +249,7 @@ describe("omp Gate-1 coordination write refusal for retired FILE-route inputs", 
       const retired = key.startsWith("retired-legacy/") || key.startsWith("retired-declared/");
       return retired ? result !== "pass" : result !== "block";
     });
-    expect(Object.keys(actual)).toHaveLength(60);
+    expect(Object.keys(actual)).toHaveLength(40);
     expect(mismatches).toEqual([]);
 
     // why: Retired trees are ignored, not refused — the gate does not classify
@@ -314,7 +298,6 @@ describe("omp Gate-1 authority path resolution (issue #442)", () => {
     try {
       const harness = join(root, ".mstar");
       mkdirSync(join(harness, "workflows"), { recursive: true });
-      mkdirSync(join(harness, "projects"), { recursive: true });
       writeFileSync(join(harness, "status.json"), VALID_STATUS);
       symlinkSync(join(harness, "store.db-wal"), join(root, "chain-inner"));
       symlinkSync("chain-inner", join(root, "chain-outer"));
@@ -385,7 +368,6 @@ describe("omp Gate-2 — D14/D16 assignment source (pointer parity and legacy re
     mkdirSync(root, { recursive: true });
     harness = join(root, ".mstar");
     mkdirSync(join(harness, "workflows"), { recursive: true });
-    mkdirSync(join(harness, "projects"), { recursive: true });
     writeFileSync(join(harness, "status.json"), VALID_STATUS);
     writeCompass(harness, "soft");
     gitInit(root);

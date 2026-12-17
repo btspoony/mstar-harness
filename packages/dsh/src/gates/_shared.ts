@@ -39,9 +39,9 @@ export const STATUS_FILE = 'status.json'
 /**
  * The execution store's file name under the resolved `{HARNESS_DIR}`
  * (`<resolved harness root>/store.db`). `store.db` is the ONE execution
- * authority the host readers consult; issues, milestones and project identity
- * live in the collaboration lane, and the retired `projects/<id>/residuals.json`
- * registers and the Markdown index tables are migration history.
+ * authority the host readers consult; issues and milestones live in the
+ * collaboration lane, and legacy file-era registers and Markdown index tables
+ * are migration history.
  */
 export const STORE_DB_FILE = 'store.db'
 /** Plugin configuration. */

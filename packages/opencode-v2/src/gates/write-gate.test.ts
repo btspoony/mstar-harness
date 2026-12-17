@@ -17,7 +17,6 @@ function harness(enforcement: "hard" | "soft" = "hard") {
   roots.push(root);
   const harnessDir = join(root, ".mstar");
   mkdirSync(join(harnessDir, "workflows", "wf-1"), { recursive: true });
-  mkdirSync(join(harnessDir, "projects", "_default"), { recursive: true });
   writeFileSync(join(harnessDir, "status.json"), JSON.stringify({ version: 2, updated_at: "2026-10-10", workflows: [] }));
   writeFileSync(join(root, ".mstarc"), `[config]\nenforcement=${enforcement}\n`);
   return { root, harnessDir };
@@ -52,18 +51,6 @@ async function expectAuthorityRefusal(promise: Promise<unknown>, code: string) {
   expect((error as Tool.Error).message).toContain("mstar store upgrade --operator <name>");
   expect((error as Tool.Error).message).toContain("project maintainer");
 }
-function collaborationApi(
-  probe: { kind: "active" } | { kind: "staged" | "absent" | "unavailable"; code: string; message: string },
-): WriteGateEngineApi {
-  return {
-    ...Engine,
-    probeCollaborationAuthority: async () =>
-      probe.kind === "active"
-        ? ({ kind: "active", authority: {} } as never)
-        : (probe as never),
-  } as WriteGateEngineApi;
-}
-
 function makeBody(onAllowed: () => void = () => {}) {
   let calls = 0;
   return {
@@ -170,9 +157,7 @@ describe("OpenCode V2 structured-write gate", () => {
 
 
 
-  test("classifies case-variant store sidecars and retired registers in both modes", async () => {
-    const activeApi = collaborationApi({ kind: "active" });
-
+  test("classifies case-variant store sidecars in both modes", async () => {
     for (const mode of ["hard", "soft"] as const) {
       const { harnessDir } = harness(mode);
       for (const name of ["Store.db", "Store.db-wal", "Store.db-shm"]) {
@@ -188,73 +173,6 @@ describe("OpenCode V2 structured-write gate", () => {
         expect(readFileSync(target, "utf8")).toContain("case-folded bytes");
         expect(readFileSync(target, "utf8")).not.toContain("unauthorized");
       }
-
-      const register = join(harnessDir, "projects", "_default", "RESIDUALS.json");
-      const registerBytes = JSON.stringify({ fixture: "retired-register", retained: true });
-      writeFileSync(register, registerBytes);
-      const registerBody = makeBody(() => writeFileSync(register, "unauthorized"));
-      await expectAuthorityRefusal(
-        registerBody.run(event("write", { filePath: register, content: "unauthorized" }), activeApi),
-        "project.register.retired",
-      );
-      expect(registerBody.calls()).toBe(0);
-      expect(JSON.parse(readFileSync(register, "utf8")).retained).toBe(true);
-    }
-  });
-
-  test("collaboration source combinations refuse registers by their own cause in both modes", async () => {
-    const verdicts = [
-      { probe: { kind: "absent", code: "collaboration.not-initialized", message: "no lane" }, cause: "collaboration.not-initialized" },
-      { probe: { kind: "staged", code: "collaboration.not-active", message: "staged lane" }, cause: "collaboration.not-active" },
-      { probe: { kind: "unavailable", code: "collaboration.unreadable", message: "broken lane" }, cause: "collaboration.unreadable" },
-    ] as const;
-
-    for (const mode of ["hard", "soft"] as const) {
-      for (const verdict of verdicts) {
-        const { harnessDir } = harness(mode);
-        const register = join(harnessDir, "projects", "_default", "residuals.json");
-        writeFileSync(register, JSON.stringify({ entries: {} }));
-        const body = makeBody(() => writeFileSync(register, "unauthorized"));
-
-        await expectAuthorityRefusal(
-          body.run(event("write", { filePath: register, content: "unauthorized" }), collaborationApi(verdict.probe)),
-          "store.authority-unavailable",
-        );
-        expect(body.calls()).toBe(0);
-        const message = await body.run(
-          event("write", { filePath: register, content: "unauthorized" }),
-          collaborationApi(verdict.probe),
-        ).catch((error: Tool.Error) => error.message);
-        expect(message).toContain(verdict.cause);
-      }
-    }
-  });
-
-  test("a requested execution document that lands on a register faces the collaboration gate", async () => {
-    for (const mode of ["hard", "soft"] as const) {
-      const { harnessDir } = harness(mode);
-      const register = join(harnessDir, "projects", "_default", "residuals.json");
-      writeFileSync(register, JSON.stringify({ entries: {} }));
-      const statusPath = join(harnessDir, "status.json");
-      rmSync(statusPath);
-      symlinkSync(register, statusPath);
-
-      const unavailable = makeBody(() => writeFileSync(register, "unauthorized"));
-      await expectAuthorityRefusal(
-        unavailable.run(event("write", { filePath: statusPath, content: "unauthorized" })),
-        "store.authority-unavailable",
-      );
-      expect(unavailable.calls()).toBe(0);
-
-      const active = makeBody(() => writeFileSync(register, "unauthorized"));
-      await expectAuthorityRefusal(
-        active.run(
-          event("write", { filePath: statusPath, content: "unauthorized" }),
-          collaborationApi({ kind: "active" }),
-        ),
-        "project.register.retired",
-      );
-      expect(active.calls()).toBe(0);
     }
   });
 
@@ -283,23 +201,6 @@ describe("OpenCode V2 structured-write gate", () => {
     const allowed = makeBody(() => writeFileSync(notesAlias, "# changed\n"));
     await allowed.run(event("write", { filePath: notesAlias, content: "# changed\n" }), executionApi);
     expect(allowed.calls()).toBe(1);
-  });
-
-  test("a register reached through a symlink alias is judged by the bytes it lands on", async () => {
-    const { root, harnessDir } = harness("hard");
-    const register = join(harnessDir, "projects", "_default", "residuals.json");
-    writeFileSync(register, JSON.stringify({ entries: {} }));
-    const alias = join(root, "aliases");
-    mkdirSync(alias, { recursive: true });
-    const aliasPath = join(alias, "carry-over.json");
-    symlinkSync(register, aliasPath);
-    const body = makeBody(() => writeFileSync(register, "unauthorized"));
-
-    await expectAuthorityRefusal(
-      body.run(event("write", { filePath: aliasPath, content: "unauthorized" }), collaborationApi({ kind: "active" })),
-      "project.register.retired",
-    );
-    expect(body.calls()).toBe(0);
   });
 
   test("refuses ACTIVE status and snapshot writes in both enforcement modes", async () => {

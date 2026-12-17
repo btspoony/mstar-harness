@@ -6,7 +6,7 @@
  * ZCode, and any future host share ONE classification + validation path
  * instead of per-host hand copies (the opencode copy already drifted).
  * The engine was already the home of every rule check (validateStatus,
- * validateWorkflowSnapshot, validateProjectRegister, the layout resolvers)
+ * validateWorkflowSnapshot, the layout resolvers)
  * — this module moves the deterministic glue around them in-tree: target
  * classification (marker probe -> declared-root fallback -> W-REV-3
  * double-harness re-classification), content-vs-edit validation dispatch
@@ -24,15 +24,13 @@
 import { existsSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { realpathNearest } from "../../kernel/git-probe.js";
-import { resolveHarnessDir, resolveProjectDir, resolveWorkflowDir } from "../../kernel/path.js";
+import { resolveHarnessDir, resolveWorkflowDir } from "../../kernel/path.js";
 import { validateStatus, type StatusV2Doc } from "./status.js";
 import { readJson, type ValidationResult } from "../../kernel/core.js";
 import { validateWorkflowSnapshot } from "./workflow.js";
-import { validateProjectRegister } from "../../kernel/contracts.js";
 
 const STATUS_FILE = "status.json";
 const SNAPSHOT_FILE = "snapshot.json";
-const REGISTER_FILE = "residuals.json";
 
 /** Target paths from a write/edit event: `input.path` (string) plus `input.paths` (array). */
 export function eventTargetPaths(input: unknown): string[] {
@@ -50,11 +48,10 @@ export function eventTargetPaths(input: unknown): string[] {
 }
 
 /** Gated harness coordination documents in v3 (compass ruling 7 — hard
- * cutover): the root `status.json` (v2), workflow snapshots
- * (`workflows/<id>/snapshot.json`) and project registers
- * (`projects/<id>/residuals.json`). Each kind maps to its engine
+ * cutover): the root `status.json` (v2) and workflow snapshots
+ * (`workflows/<id>/snapshot.json`). Each kind maps to its engine
  * validator; everything else is not a gated coordination write. */
-export type HarnessDocKind = "status" | "snapshot" | "register";
+export type HarnessDocKind = "status" | "snapshot";
 
 /** see skills/mstar-harness-core/SKILL.md
  * Directory/entry check (never throws — a missing or unreadable path is
@@ -70,21 +67,17 @@ function hasEntry(dir: string, name: string): boolean {
 }
 
 /** see skills/mstar-harness-core/SKILL.md
- * True when `dir` carries the v2 coordination-document markers that make
- * it a harness root: a `status.json` root file plus BOTH layout dirs.
- * Default-layout fast path: the `workflows/` + `projects/` names. A
- * `.mstarc` custom `workflow_dir` / `project_dir` layout is recognized via
- * the resolved absolute dirs. Never throws — a missing/unreadable path is
- * not a marker.
+ * True when `dir` carries the coordination-document markers that make
+ * it a harness root: a `status.json` root file plus the workflow layout
+ * dir. Default-layout fast path: the `workflows/` name. A `.mstarc`
+ * custom `workflow_dir` layout is recognized via the resolved absolute dir.
+ * Never throws — a missing/unreadable path is not a marker.
  */
 function hasHarnessRootMarkers(dir: string): boolean {
   if (!hasEntry(dir, STATUS_FILE)) return false;
-  if (hasEntry(dir, "workflows") && hasEntry(dir, "projects")) return true;
+  if (hasEntry(dir, "workflows")) return true;
   try {
-    return (
-      hasEntry(resolveWorkflowDir(dir, { harnessDir: dir }), "") &&
-      hasEntry(resolveProjectDir(dir, { harnessDir: dir }), "")
-    );
+    return hasEntry(resolveWorkflowDir(dir, { harnessDir: dir }), "");
   } catch {
     return false;
   }
@@ -106,13 +99,13 @@ export function isHarnessRootDir(dir: string): boolean {
 }
 
 /** see skills/mstar-harness-core/SKILL.md - Resolve the harness root containing `target` by marker probe: the nearest ancestor holding the v2 coordination-document
- * markers — a `status.json` root file plus the layout directories — IS the
- * harness root. This never mistakes the NESTED `{HARNESS_DIR}/plans`
+ * markers — a `status.json` root file plus the workflow layout directory —
+ * IS the harness root. This never mistakes the NESTED `{HARNESS_DIR}/plans`
  * subdir of the default `.mstar` layout for the root, so coordination
  * docs inside a default-layout root stay gated. Returns `null` when no
  * ancestor carries the markers — callers fall back to
  * `resolveHarnessDir` for the fixed root that is not yet populated with
- * all three markers.
+ * the markers.
  */
 function resolveHarnessRootOf(target: string): string | null {
   let dir = resolve(target);
@@ -126,14 +119,12 @@ function resolveHarnessRootOf(target: string): string | null {
 
 /**
  * Classify `targetPath` as a canonical `{HARNESS_DIR}` coordination
- * document: basename is `status.json` at the harness root, `snapshot.json`
- * under `{WORKFLOW_DIR}/<id>/`, or `residuals.json` under
- * `{PROJECT_DIR}/<id>/` (harness-relative, one path component each), AND
- * the harness root resolves — marker probe first (custom-layout-aware
- * Phase-5 F1), `resolveHarnessDir` as the fixed-root fallback. The
- * snapshot/register rel is computed against the RESOLVED layout dirs
- * (`.mstarc` `workflow_dir`/`project_dir` honored, defaults
- * `workflows`/`projects`), so a custom layout classifies at the same
+ * document: basename is `status.json` at the harness root or `snapshot.json`
+ * under `{WORKFLOW_DIR}/<id>/` (harness-relative, one path component each),
+ * AND the harness root resolves — marker probe first (custom-layout-aware
+ * Phase-5 F1), `resolveHarnessDir` as the fixed-root fallback. The snapshot
+ * rel is computed against the RESOLVED layout dir (`.mstarc` `workflow_dir`
+ * honored, default `workflows`), so a custom layout classifies at the same
  * location the runtime writes. Everything else is not a gated write.
  * Returns the harness dir + doc kind when gated.
  */
@@ -142,24 +133,18 @@ export function harnessDocKindOfTarget(targetPath: string): { harnessDir: string
   if (typeof targetPath !== "string" || targetPath.trim() === "") return null;
   const resolved = realpathNearest(targetPath);
   const name = basename(resolved);
-  if (name !== STATUS_FILE && name !== SNAPSHOT_FILE && name !== REGISTER_FILE) return null;
+  if (name !== STATUS_FILE && name !== SNAPSHOT_FILE) return null;
   const classify = (harnessDir: string): { harnessDir: string; kind: HarnessDocKind } | null => {
     const rel = relative(harnessDir, resolved);
     if (name === STATUS_FILE && rel === STATUS_FILE) return { harnessDir, kind: "status" };
     let workflowDir: string;
-    let projectDir: string;
     try {
       workflowDir = resolveWorkflowDir(harnessDir, { harnessDir });
-      projectDir = resolveProjectDir(harnessDir, { harnessDir });
     } catch {
       workflowDir = join(harnessDir, "workflows");
-      projectDir = join(harnessDir, "projects");
     }
     if (name === SNAPSHOT_FILE && /^[^/]+\/snapshot\.json$/.test(relative(workflowDir, resolved))) {
       return { harnessDir, kind: "snapshot" };
-    }
-    if (name === REGISTER_FILE && /^[^/]+\/residuals\.json$/.test(relative(projectDir, resolved))) {
-      return { harnessDir, kind: "register" };
     }
     return null;
   };
@@ -290,7 +275,7 @@ export function validateStatusWriteDoc(
   try {
     doc = readJson(filePath);
   } catch (error) {
-    // see skills/mstar-harness-core/SKILL.md - Mirror the engine's unparseable-file violation for snapshot/register
+    // see skills/mstar-harness-core/SKILL.md - Mirror the engine's unparseable-file violation for snapshot
     // targets (their validators take a doc, not a path).
     return [
       {
@@ -307,7 +292,6 @@ export function validateStatusWriteDoc(
 /** see skills/mstar-harness-core/SKILL.md - Run the validator matching the gated doc kind (v3 hard cutover). */
 function validateDocByKind(doc: unknown, kind: HarnessDocKind): ValidationResult[] {
   if (kind === "snapshot") return validateWorkflowSnapshot(doc).violations;
-  if (kind === "register") return validateProjectRegister(doc).violations;
   return validateStatus(doc as StatusV2Doc).violations;
 }
 

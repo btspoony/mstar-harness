@@ -10,9 +10,8 @@
  * defensive), and when the goal is blocked (`operation: 'block'` OR
  * `goal.phase === 'blocked'`) logs ONE `mstar/goal-bridge` warn — the
  * `blockedReason.code`, a bounded objective summary, and the
- * project-register residual pointer (`projects/<id>/residuals.json` — the v3
- * residual home) — so the operator acts without reverse-engineering the
- * host. A LATER mutation while the goal is still blocked (e.g. an `edit`)
+ * open-issue store pointer (`{HARNESS_DIR}/store.db`) — so the operator acts
+ * without reverse-engineering the host. A LATER mutation while the goal is still blocked (e.g. an `edit`)
  * re-surfaces the same blocked state and warns again: one warn per
  * qualifying envelope, not one per goal lifetime.
  *
@@ -83,10 +82,8 @@ function errorMessage(error: unknown): string {
 
 /**
  * The concrete open-item authority pointer for the blocked-goal advisory: the
- * harness issue store (`{HARNESS_DIR}/store.db` — the sole issue authority
- * once the cutover lands; the retired `projects/<id>/residuals.json`
- * registers are migration history and are never located or read here). A
- * path join only — this helper never probes the filesystem, so it cannot
+ * harness issue store (`{HARNESS_DIR}/store.db` — the sole issue authority).
+ * A path join only — this helper never probes the filesystem, so it cannot
  * throw and cannot conjure a second authority.
  */
 function issueStorePointer(harnessDir: string): string {

@@ -340,7 +340,7 @@ describe("createFsStore path mapping", () => {
   test("a json alias of a legacy snapshot under a .mstarc workflow_dir override is still classified protected", async () => {
     const root = tmpRoot("store-mstarc-");
     try {
-      writeFileSync(join(root, ".mstarc"), "[config]\nworkflow_dir=wf-custom\nproject_dir=proj-custom\n");
+      writeFileSync(join(root, ".mstarc"), "[config]\nworkflow_dir=wf-custom\n");
       const store = createFsStore(root);
       // The override applies to the protected-target classification too: the
       // alias is judged against the RESOLVED workflow dir, not the default.

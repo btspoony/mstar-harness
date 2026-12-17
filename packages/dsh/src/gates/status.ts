@@ -21,10 +21,7 @@ import { type Context } from '@deepseek-ai/cordis'
 import {
   probeCollaborationAuthority,
   readJson,
-  resolveProjectDir,
   resolveWorkflowDir,
-  validateProjectRegister,
-  PROJECT_REGISTER_FILE,
   WORKFLOW_SNAPSHOT_FILE,
 } from '@mstar-harness/engine/kernel'
 import { validateStatus, validateWorkflowSnapshot } from '@mstar-harness/engine/workflow'
@@ -78,29 +75,26 @@ export interface StatusGateAdvisory {
 }
 /**
  * Canonical `{HARNESS_DIR}` coordination-document kinds the status gate
- * covers (opencode-parity vocabulary — the SAME three kinds the P2-fixed
- * opencode `harnessDocKindOfTarget` classifies): the v2 root `status.json`,
- * `workflows/<id>/snapshot.json`, and `projects/<id>/residuals.json`. Each
- * kind maps to its matching engine validator in
- * {@link validateStatusValue}.
+ * covers (opencode-parity vocabulary — the SAME kinds the P2-fixed
+ * opencode `harnessDocKindOfTarget` classifies): the v2 root `status.json`
+ * and `workflows/<id>/snapshot.json`. Each kind maps to its matching engine
+ * validator in {@link validateStatusValue}.
  */
-export type HarnessDocKind = 'status' | 'snapshot' | 'register'
+export type HarnessDocKind = 'status' | 'snapshot'
 
 /**
  * Classify one fs target as a canonical `{HARNESS_DIR}` coordination
- * document: basename ∈ {status.json, snapshot.json, residuals.json} AND the
- * harness-relative path matches the canonical home (root `status.json`,
- * `{WORKFLOW_DIR}/<id>/snapshot.json`, `{PROJECT_DIR}/<id>/residuals.json`
- * — one path component each, mirroring the P2-fixed opencode
- * `harnessDocKindOfTarget`).
+ * document: basename ∈ {status.json, snapshot.json} AND the harness-relative
+ * path matches the canonical home (root `status.json`,
+ * `{WORKFLOW_DIR}/<id>/snapshot.json` — one path component each, mirroring
+ * the P2-fixed opencode `harnessDocKindOfTarget`).
  *
- * Phase-5 F1: the snapshot/register rel is computed against the RESOLVED
- * layout dirs (`resolveWorkflowDir` / `resolveProjectDir` — a `.mstarc`
- * `[config] workflow_dir` / `project_dir` declaration wins, defaults
- * `workflows` / `projects` under the harness dir), so a custom layout
+ * Phase-5 F1: the snapshot rel is computed against the RESOLVED layout dir
+ * (`resolveWorkflowDir` — a `.mstarc` `[config] workflow_dir` declaration
+ * wins, default `workflows` under the harness dir), so a custom layout
  * classifies at the same location the runtime writes; resolver failure
  * (never expected with the explicit harness dir) falls back to the default
- * names.
+ * name.
  *
  * dsh divergence from the opencode probe (documented): opencode resolves
  * the harness root by marker probe (W-REV-1) with a declared-root fallback;
@@ -114,26 +108,16 @@ export type HarnessDocKind = 'status' | 'snapshot' | 'register'
 export function harnessDocKindOfTarget(harnessDir: string, targetPath: string): HarnessDocKind | null {
   const resolved = resolve(targetPath)
   const name = basename(resolved)
-  // The register name matches CASE-INSENSITIVELY (plan QC fix wave FW-3): on
-  // a case-insensitive volume (Darwin/APFS) a case-variant basename
-  // (`RESIDUALS.json`) IS the register file, and the document gate must see
-  // what the store-authority route sees (omp/ZCode parity). The status and
-  // snapshot names keep their exact match.
-  const isRegisterName = name.toLowerCase() === PROJECT_REGISTER_FILE
-  if (name !== STATUS_FILE && name !== WORKFLOW_SNAPSHOT_FILE && !isRegisterName) return null
+  if (name !== STATUS_FILE && name !== WORKFLOW_SNAPSHOT_FILE) return null
   const rel = relative(harnessDir, resolved)
   if (name === STATUS_FILE && rel === STATUS_FILE) return 'status'
   let workflowDir: string
-  let projectDir: string
   try {
     workflowDir = resolveWorkflowDir(harnessDir, { harnessDir })
-    projectDir = resolveProjectDir(harnessDir, { harnessDir })
   } catch {
     workflowDir = join(harnessDir, 'workflows')
-    projectDir = join(harnessDir, 'projects')
   }
   if (name === WORKFLOW_SNAPSHOT_FILE && /^[^/]+\/snapshot\.json$/.test(relative(workflowDir, resolved))) return 'snapshot'
-  if (isRegisterName && /^[^/]+\/residuals\.json$/i.test(relative(projectDir, resolved))) return 'register'
   return null
 }
 
@@ -163,8 +147,8 @@ const CLEANUP_AUTHORITY_UNAVAILABLE_CODE = 'findings.cleanup-authority-unavailab
  *
  * - the UNCONDITIONAL store-authority refusals (G4b, plan QC fix wave FW-1):
  *   a hand write of `{HARNESS_DIR}/store.db` (`store.direct-write-refused`) or
- *   of a retired/unreadable-authority register (`project.register.retired` /
- *   `store.authority-unavailable`) — an authority invariant, vetoed in BOTH
+ *   of a retired execution coordination document (`execution.direct-write-refused`
+ *   / `store.authority-unavailable`) — an authority invariant, vetoed in BOTH
  *   enforcement modes;
  * - the hard-mode cleanup-authority class (see
  *   {@link CLEANUP_AUTHORITY_UNAVAILABLE_CODE}) — the repair escape every
@@ -191,28 +175,24 @@ export class StatusVetoError extends Error {
 
 /**
  * Validate a PARSED harness coordination document through the
- * kind-matched engine validator (v2 root / workflow snapshot / project
- * register — the P2-fixed "one validator per kind" shape) plus the
- * snapshot-only `findingsCleanupGate` extension per plan row that
- * CONFIGURES a mode (the v1 per-plan-row cleanup gate relocated: plan rows
- * live on the snapshot, the plan's linked OPEN issues live in the issue
- * store). Shared by {@link validateStatusDoc} (the on-disk single-read path)
- * and the host adapter's `beforeStatusWrite` (the incoming document) — the
- * fs-intent gate, the adapter hook and the repair escape all surface the
- * SAME violation codes.
+ * kind-matched engine validator (v2 root / workflow snapshot — the
+ * P2-fixed "one validator per kind" shape) plus the snapshot-only
+ * `findingsCleanupGate` extension per plan row that CONFIGURES a mode (the
+ * v1 per-plan-row cleanup gate relocated: plan rows live on the snapshot,
+ * the plan's linked OPEN issues live in the issue store). Shared by
+ * {@link validateStatusDoc} (the on-disk single-read path) and the host
+ * adapter's `beforeStatusWrite` (the incoming document) — the fs-intent
+ * gate, the adapter hook and the repair escape all surface the SAME
+ * violation codes.
  *
  * ASYNC because the cleanup extension reads the issue authority
- * (`{HARNESS_DIR}/store.db`), the engine's async domain boundary. The
- * register kind stays SYNCHRONOUS shape validation: a project register is
- * migration history, and validating a document about to be written to that
- * retired path is not a lookup.
+ * (`{HARNESS_DIR}/store.db`), the engine's async domain boundary.
  * @param kind - the target's {@link HarnessDocKind} (matching engine validator).
  * @param harnessDir - the resolved `{HARNESS_DIR}`; required for the
  * snapshot kind's cleanup extension (it is the store context), otherwise
  * unused.
  */
 export async function validateStatusValue(doc: unknown, kind: HarnessDocKind, harnessDir?: string | null): Promise<GateResult> {
-  if (kind === 'register') return validateProjectRegister(doc)
   if (kind !== 'snapshot') return validateStatus(doc as StatusV2Doc)
   const base = validateWorkflowSnapshot(doc)
   if (!base.ok) return base
@@ -312,7 +292,7 @@ async function snapshotFindingsCleanupViolations(doc: unknown, harnessDir: strin
  * (`gateStatusIntent`, {@link DshHostAdapter.statusGate}) — first create has
  * no document to validate and passes before this function runs.
  * @param path - the canonical coordination-document path (root status.json
- * / workflow snapshot / project register — the caller classifies it).
+ * / workflow snapshot — the caller classifies it).
  * @param kind - the target's {@link HarnessDocKind}.
  * @param harnessDir - the resolved `{HARNESS_DIR}` (the store context of the
  * snapshot kind's cleanup extension).
@@ -337,8 +317,8 @@ export async function validateStatusDoc(path: string, kind: HarnessDocKind, harn
 
 /**
  * Gate one fs intent on a canonical `{HARNESS_DIR}` coordination document
- * (root `status.json` / `workflows/<id>/snapshot.json` /
- * `projects/<id>/residuals.json` — the v3 write-intent target set). The gate
+ * (root `status.json` / `workflows/<id>/snapshot.json` — the v3
+ * write-intent target set). The gate
  * throws only {@link StatusVetoError} (the authority refusal veto); it
  * never throws anything else. Warn mode logs + advisory emit + delegates; hard
  * mode with an ALREADY-invalid document logs an error-level REPAIR advisory
