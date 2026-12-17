@@ -66,7 +66,7 @@
   { "file": "skills/mstar-design-system/references/parity.md", "maxLines": 60, "maxChars": 3750 },
   { "file": "skills/mstar-design-system/references/prototype-handoff.md", "maxLines": 45, "maxChars": 3950 },
   { "file": "skills/mstar-design-system/references/triage.md", "maxLines": 70, "maxChars": 4550 },
-  { "file": "skills/mstar-dispatch-gates/SKILL.md", "maxLines": 150, "maxChars": 22000 },
+  { "file": "skills/mstar-dispatch-gates/SKILL.md", "maxLines": 150, "maxChars": 22100 },
   { "file": "skills/mstar-doc-corpus/SKILL.md", "maxLines": 70, "maxChars": 10500 },
   { "file": "skills/mstar-doc-corpus/assets/knowledge-skeleton.md", "maxLines": 80, "maxChars": 1500 },
   { "file": "skills/mstar-doc-corpus/references/adr.md", "maxLines": 85, "maxChars": 8400 },

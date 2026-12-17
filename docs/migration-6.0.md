@@ -15,7 +15,7 @@ This page is the operator path from the 5.0 line to 6.0: the breaking and behavi
 | omp extension surface | omp ships three extensions; Phase-2 orchestration and model-handoff state are gone; only the `prepareSlow` plugin setting remains. | [omp extension slimming and goal-verification](#omp-extension-slimming-and-goal-verification) |
 | Goal Contract, prototype baseline, blind review | Plans freeze a confirmed Goal Contract and prototype revision; evidence records both baselines; independent blind product review uses a three-input packet. | [Goal Contract, prototype baseline, and blind product review](#goal-contract-prototype-baseline-and-blind-product-review) |
 | Repository collaboration scope | The collaboration lane upgrades to schema v12: project rows and selectors are removed, milestones become repository-scoped, and at most one Linear binding remains. | [Repository scope and the v12 collaboration upgrade](#repository-scope-and-the-v12-collaboration-upgrade) |
-| OpenCode plugin package | The legacy `@mstar-harness/opencode` v1 package and `--opencode-generation` flag are removed; current OpenCode uses `@mstar-harness/opencode-v2`. | [OpenCode v2 only](#opencode-v2-only) |
+| OpenCode plugin package | The legacy `@mstar-harness/opencode` v1 package is removed; current OpenCode uses `@mstar-harness/opencode-v2`. | [OpenCode v2 only](#opencode-v2-only) |
 | Skill entries | `mstar-project-governance`, `mstar-issue-mirror` and `mstar-remote-collaboration` merge into `mstar-collaboration`; `orche` declares the `orchestration` Mode. | [Skill consolidation and orchestration](#skill-consolidation-and-orchestration) |
 
 ## Repository scope and the v12 collaboration upgrade
@@ -54,7 +54,7 @@ Only then upgrade to 6.0 and run its `mstar store upgrade --operator <name>`. On
 
 ## OpenCode v2 only
 
-Morning Star ships one OpenCode plugin package, `@mstar-harness/opencode-v2` (package name unchanged). The former v1 package `@mstar-harness/opencode` and the `--opencode-generation` CLI flag are removed with no compatibility shim: `mstar init --target opencode` instantiates the v2 plugin entry, and an older v1 install stays on the previous major npm package line for older OpenCode hosts. Host id remains `opencode`; the v2 plugin enforces real `Tool.Error` refusals on `write` / `edit` / `subagent` (excluding `patch`, `shell` and Code Mode).
+Morning Star ships one OpenCode plugin package, `@mstar-harness/opencode-v2` (package name unchanged). The former v1 package `@mstar-harness/opencode` is removed with no compatibility shim: `mstar init --target opencode` instantiates the v2 plugin entry, and an older v1 install stays on the previous major npm package line for older OpenCode hosts. Host id remains `opencode`; the v2 plugin enforces real `Tool.Error` refusals on `write` / `edit` / `subagent` (excluding `patch`, `shell` and Code Mode).
 
 ## Skill consolidation and orchestration
 

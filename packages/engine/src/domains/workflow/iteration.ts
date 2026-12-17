@@ -291,8 +291,7 @@ function registeredPlanIds(compassDoc: CompassDoc): string[] {
 
 /** see skills/mstar-iteration/SKILL.md
  * Locate the snapshot plans[] row for a plan id. Reads accept `id` or
- * `plan_id` (`docs/migration-6.0.md`
- * § "Plan-key compatibility": read accepts both, write prefers `id`).
+ * `plan_id`; writes prefer `id`.
  */
 function findPlanRow(snapshotDoc: SnapshotDoc, planId: string): Record<string, unknown> | null {
   if (!Array.isArray(snapshotDoc.plans)) return null;
