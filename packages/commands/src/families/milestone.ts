@@ -52,7 +52,21 @@ export function failure(id: string, error: unknown): CommandEnvelope<never> {
       : state === "unconfirmed"
         ? "The write is durably pending in the remote outbox and its send is uncertain: reconcile the attempt with `mstar store collaboration remote outbox-reconcile --harness <abs> --input <file|->`, then reissue the same command with the same --operation once it confirms."
         : "The write is durably pending in the remote outbox: inspect it with `mstar store collaboration remote outbox-show --harness <abs> --operation <id>`, dispatch it with `mstar store collaboration remote outbox-dispatch --harness <abs> --operation <id>`, then record the provider answer with `mstar store collaboration remote outbox-receipt --harness <abs> --input <file|->`; reissue the same command with the same --operation once it is settled."
-    : code === "milestone.invalid-input" ? invalidInputRecovery : fallbackRecovery;
+    : code === "milestone.invalid-input" ? invalidInputRecovery
+    : code === "store.busy" ? "Wait for the competing store writer to finish, then retry the original milestone command; inspect the store with mstar milestone list."
+    : code === "store.not-initialized" ? "Create the collaboration store with mstar harness init then mstar store init, then retry the original milestone command; inspect existing milestones with mstar milestone list."
+    : code === "store.not-active" ? "Activate the collaboration lane with mstar store activate --manifest <migration.json> --operator <name> or finish an interrupted discard with mstar store init --discard-legacy, then retry the original milestone command."
+    : code === "store.operation-conflict" ? "Replay the original milestone request with the same --operation unchanged to receive its recorded receipt, or rerun it with a fresh --operation; inspect existing milestones with mstar milestone list."
+    : code === "coordination.scope-mismatch" ? "Retry the original milestone command against the recorded harness and repository scope; inspect existing milestones with mstar milestone list --harness <root>, then retry with the matching harness."
+    : code === "coordination.invalid-input" ? "Correct the milestone flags and values named by the refusal, then retry the original milestone command; inspect existing milestones with mstar milestone list."
+    : code === "milestone.not-found" ? "List existing milestones with mstar milestone list, then retry the original milestone command with an observed milestone id."
+    : code === "milestone.terminal" ? "Inspect the milestone state with mstar milestone status --id <milestone-id>, then set the required status with mstar milestone update --id <milestone-id> --status active --expect-store <store-revision> --operation <operation-id>."
+    : code === "milestone.revision-conflict" ? "Read the current milestone and store revision with mstar milestone status --id <milestone-id>, then rerun the original milestone command with the current store revision."
+    : code === "milestone.open-issues" ? "Close or unassign the milestone's open issues with mstar issue list and mstar milestone assign --issue <issue-id> --clear --reason <reason> --expect-issue <issue-revision> --expect-store <store-revision> --operation <operation-id> --actor project-manager, then retry the status update."
+    : code === "milestone.invalid-transition" ? "Review the milestone lifecycle and set its status with mstar milestone update --id <milestone-id> --status planned --expect-store <store-revision> --operation <operation-id>, then retry the requested transition."
+    : code === "issue.scope-refused" ? "Retry the original milestone command as the project-manager seat; inspect existing milestones with mstar milestone list."
+    : code === "issue.not-found" ? "List repository issues with mstar issue list, then retry the original milestone command with an observed issue id."
+    : fallbackRecovery;
   return refusalEnvelope({ command: id, status: "refused", code: code ?? `${id}.internal-error`, exitCode: 1, message, details: { operation: id, ...details }, recovery });
 }
 function boundedMilestoneRead(read: ReadEnvelope<{ milestones: readonly unknown[]; issues: readonly { id: string }[]; unassignedIssues: number }>): Record<string, unknown> {

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
 import { initializeStore, openCollaborationStore, withCollaborationWrite } from "@mstar-harness/engine/kernel";
 import { executeCommand } from "../src/index.js";
-import { getMilestoneCommandDefinitions, MILESTONE_ISSUE_ROLLUP_LIMIT } from "../src/families/milestone.js";
+import { failure, getMilestoneCommandDefinitions, MILESTONE_ISSUE_ROLLUP_LIMIT } from "../src/families/milestone.js";
 import type { InvocationContext } from "../src/types.js";
 
 const HOME_ROOT = mkdtempSync(join(tmpdir(), "commands-milestone-home-"));
@@ -30,6 +30,23 @@ async function laneFixture(cwd: string, harness: string): Promise<void> {
   await ensureCollaborationAuthority({ harnessDir: harness });
   (await initializeStore({ harnessDir: harness })).close();
 }
+test("milestone failure recovery names executable commands for store and coordination codes", () => {
+ const cases: Array<{ code: string; detail: string; expected: string[] }> = [
+  { code: "store.not-initialized", detail: "missing store", expected: ["mstar harness init then mstar store init", "mstar milestone list"] },
+  { code: "store.busy", detail: "competing writer", expected: ["mstar milestone list", "competing store writer"] },
+  { code: "coordination.scope-mismatch", detail: "scope mismatch", expected: ["mstar milestone list --harness <root>", "recorded harness"] },
+ ];
+ for (const entry of cases) {
+  const error = Object.assign(new Error(entry.detail), { code: entry.code });
+  const envelope = failure("milestone.list", error);
+  expect(envelope.status).toBe("refused");
+  expect(envelope.code).toBe(entry.code);
+  const details = "details" in envelope && typeof envelope.details === "object" && envelope.details !== null ? envelope.details : undefined;
+  const recovery = details !== undefined && "recovery" in details && typeof details.recovery === "string" ? details.recovery : "";
+  expect(recovery).not.toBe("");
+  for (const expected of entry.expected) expect(recovery).toContain(expected);
+ }
+});
 test("milestone commands use store revision CAS with replay", async () => {
  const cwd=join(root,"fixture"), harness=join(cwd,".mstar");
  mkdirSync(cwd,{recursive:true}); await laneFixture(cwd,harness);

@@ -7,8 +7,11 @@ import {
   parseAssignmentFieldsFromFrontmatter,
   readAssignmentSource,
   resolveRepoEnforcement,
+  PRE_ACTIVATION_CODES,
   STORE_DIRECT_WRITE_CODE,
   violationLine,
+  type HostWriteGateEdit,
+  type HostWriteGateLog,
 } from "@mstar-harness/engine/workflow";
 import {
   isReadOnlyAssignmentRole,
@@ -108,6 +111,16 @@ async function readExecutionWriteRoute(harnessDir: string): Promise<ExecutionWri
 // Gate 1 — coordination-document writes (engine gates module)
 // ---------------------------------------------------------------------------
 
+/** Extract the omp edit replacement payload (snake_case schema plus camelCase aliases).
+ * see docs/specs/architecture/store-authority.md */
+function editPayloadOf(input: Record<string, unknown>): HostWriteGateEdit | undefined {
+  const oldString = input.old_string ?? input.oldString;
+  const newString = input.new_string ?? input.newString;
+  const replaceAll = input.replace_all ?? input.replaceAll;
+  if (oldString === undefined && newString === undefined && replaceAll === undefined) return undefined;
+  return { oldString, newString, replaceAll };
+}
+
 /**
  * Refuse writes to ACTIVE-owned authority paths unconditionally, resolve
  * execution-document targets through the ACTIVE DB route, then apply the
@@ -116,13 +129,34 @@ async function readExecutionWriteRoute(harnessDir: string): Promise<ExecutionWri
 async function gateStatusWrite(
   eventInput: unknown,
   toolName: string,
+  log: (entry: HostWriteGateLog) => void,
 ): Promise<{ block: true; reason: string } | undefined> {
   const input = eventInput as Record<string, unknown>;
+  const edit = toolName === "edit" ? editPayloadOf(input) : undefined;
+  // see docs/specs/architecture/store-authority.md — a deterministic replacement carries a post-state document, so the shared gate validates the synthesized state on a pre-activation harness instead of failing closed on the missing store.
+  const synthesizesPostState =
+    edit !== undefined &&
+    typeof edit.oldString === "string" &&
+    edit.oldString !== "" &&
+    typeof edit.newString === "string";
   for (const rawPath of eventTargetPaths(input)) {
     const decision = await evaluateHostWriteGate(
-      { tool: toolName, targets: [{ path: resolve(rawPath), content: input.content }] },
-      { resolveExecutionWriteRoute: readExecutionWriteRoute },
+      {
+        tool: toolName,
+        targets: [{ path: resolve(rawPath), content: input.content }],
+        ...(edit === undefined ? {} : { edit }),
+      },
+      {
+        resolveExecutionWriteRoute: async (harnessDir) => {
+          const route = await readExecutionWriteRoute(harnessDir);
+          if (synthesizesPostState && route.kind === "unavailable" && PRE_ACTIVATION_CODES.includes(route.code)) {
+            throw Object.assign(new Error(route.message), { code: route.code });
+          }
+          return route;
+        },
+      },
     );
+    for (const entry of decision.logs) log(entry);
     if (!decision.blocked) continue;
     if (decision.code === STORE_DIRECT_WRITE_CODE) return storeDirectWriteRefusal(rawPath);
     return authorityRefusal(decision.code, decision.violations[0]?.message ?? decision.message);
@@ -255,6 +289,19 @@ async function gateTaskDispatch(
 // ---------------------------------------------------------------------------
 
 export default function mstarGates(pi: ExtensionAPI): void {
+  const logSafely = (level: "warn" | "error", line: string): void => {
+    try {
+      const logger = pi.logger as
+        | {
+            warn?: (message: string, context?: Record<string, unknown>) => void;
+            error?: (message: string, context?: Record<string, unknown>) => void;
+          }
+        | undefined;
+      (level === "error" ? logger?.error : logger?.warn)?.call(logger, line);
+    } catch {
+      // see docs/specs/architecture/store-authority.md — the log channel must never throw into the fail-closed host path
+    }
+  };
   const runGate = async (
     name: string,
     gate: () => Promise<{ block: true; reason: string } | undefined>,
@@ -278,20 +325,14 @@ export default function mstarGates(pi: ExtensionAPI): void {
   pi.on("tool_call", async (event) => {
     const toolName = event?.toolName ?? "";
     if (toolName === "write" || toolName === "edit") {
-      return runGate("status-write", () => gateStatusWrite(event?.input, toolName));
+      return runGate("status-write", () =>
+        gateStatusWrite(event?.input, toolName, (entry) => logSafely(entry.level, entry.message)),
+      );
     }
     if (toolName === "task") {
-      return runGate("task-dispatch", () => gateTaskDispatch(event?.input, (line) => {
-        try {
-          (
-            pi.logger as
-              | { warn?: (message: string, context?: Record<string, unknown>) => void }
-              | undefined
-          )?.warn?.(line);
-        } catch {
-          // the warn channel must never throw into the fail-closed host path
-        }
-      }));
+      return runGate("task-dispatch", () =>
+        gateTaskDispatch(event?.input, (line) => logSafely("warn", line)),
+      );
     }
     return undefined;
   });

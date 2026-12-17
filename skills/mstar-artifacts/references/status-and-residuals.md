@@ -25,7 +25,7 @@ Execution state is active-only: recognized v1/v2 execution sources are never imp
 
 - **谁捕获**：确认该结论的席位 —— PM 席位（dispatch/consolidation、QC tri、iteration close）与 PR-review 轮次 Stage 3 的 main agent。Leaf audit/QC 席位**只回证据，不写 store**。
 - **open 侧映射**：residual **open** 登记 → issue capture（计划内 `mstar plan issue-add`，计划外 `mstar issue add`）；同一 finding 再次出现 → `mstar issue occurrence` 追加 occurrence，**不**新开第二个 issue。本文 § Residual findings 的 `severity` 枚举就是 issue 的 `severity` 枚举。
-- **close 侧映射**：residual 关闭（`resolved` / `waived` / `duplicate` / `superseded`）→ issue 终态处置，由契约 §4 的关闭权威执行；`findings cleanup` 的 open 项是该 plan 的 **linked open issues**（`mstar status findings-cleanup <plan-id>`）。
+- **close 侧映射**：residual 关闭（`resolved` / `waived` / `duplicate` / `superseded`）→ issue 终态处置，由契约 §4 的关闭权威执行；`findings cleanup` 的 open 项是该 plan 的 **linked open issues**（`mstar plan findings-cleanup <plan-id>`）。
 - **激活边界**：collaboration lane 的 issue store 接受普通捕获/查询、并作为唯一权威，以 issue-store contract §7 的 activation 完成为准（staged 时 `store.not-active`）；live 切换归 cutover plan 的授权 ops 任务。register 是迁移历史，不再作为写入目标。
 
 ## Workflow Close Out and delivery
@@ -143,7 +143,7 @@ Non-blocking open issues — `severity` below `critical` on the §3 axis — may
 1. **Capture before InReview exit**: every remaining open finding is captured as an issue **linked to this plan** with machine-enum `severity` before the plan leaves InReview (→ § Issue capture above).
 2. **Disclose on every decision surface**: every consolidated QC decision, Completion Report, and Status Update states the open-item situation — the list, each issue's `severity`, and its tracking location (issue id). Silence about open findings is a gate violation, not a style issue; when nothing is open, say `N/A — none open`.
 3. **Critical still blocks**: an unresolved `critical` blocks `Approve`; `medium` / `low` / `nit` may be captured and carried (fix-now remains preferred when cheap).
-4. **Close-time disclosure**: close-time artifacts carry the same open-item list with `id` + `severity` + tracking location + blocker-defer flag — each plan's durable `## Review Gate Summary` (main plan), the iteration compass `## Quality Gate Summary`, and the PR delivery body (`N/A — none open` when empty). A close without these disclosures is not a close. Disclosure does not override critical-blocking, explicit `zero-residual` requirements, or the §4 closure authority: terminalizing a workflow never silently closes its open findings. `mstar status tech-debt` remains the cross-iteration visibility rollup.
+4. **Close-time disclosure**: close-time artifacts carry the same open-item list with `id` + `severity` + tracking location + blocker-defer flag — each plan's durable `## Review Gate Summary` (main plan), the iteration compass `## Quality Gate Summary`, and the PR delivery body (`N/A — none open` when empty). A close without these disclosures is not a close. Disclosure does not override critical-blocking, explicit `zero-residual` requirements, or the §4 closure authority: terminalizing a workflow never silently closes its open findings. `mstar issue tech-debt` remains the cross-iteration visibility rollup.
 
 > **Engine check:** run `mstar plan findings-cleanup <plan-id> [--mode zero-residual|allow-residual]` (engine `findingsCleanupGate`) to enforce the mode above against the **open issues linked to the plan** in the collaboration lane. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
@@ -277,8 +277,8 @@ Live items use authorized issue verbs only.
 # Engine-check (read-only): store open items, ACTIVE authority and cleanup gate
 mstar issue list                              # open issues in the collaboration lane
 mstar status validate                         # ACTIVE authority + CAS tokens; a path argument is refused
-mstar status tech-debt                        # open-issue rollup
-mstar status findings-cleanup <plan-id>       # mode gate over the plan's linked open issues
+mstar issue tech-debt                        # open-issue rollup
+mstar plan findings-cleanup <plan-id>       # mode gate over the plan's linked open issues
 ```
 
 ---
@@ -300,7 +300,7 @@ Plain append-only JSON-lines notes for merge closure, batch close and correction
 
 ---
 
-## `mstar status tech-debt` (open-issue rollup)
+## `mstar issue tech-debt` (open-issue rollup)
 
 **Role:** Cross-iteration aggregate over the **open issues** in the collaboration lane. Does **not** replace the lane as the per-item SSOT. A missing, corrupt or staged lane **refuses** (exit 1) — never an empty rollup.
 
@@ -308,7 +308,7 @@ Plain append-only JSON-lines notes for merge closure, batch close and correction
 
 ```bash
 # Engine-check (when available): the CLI prints total_open / by_severity (informational exit 0)
-mstar status tech-debt
+mstar issue tech-debt
 ```
 
 - Current rollup uses `readIssueRollup`: `total_open` / `by_severity`.
@@ -332,7 +332,7 @@ Before merge/PR, **`@project-manager`** (or delegate) should verify: plan status
 # Engine-check (recommended): read the ACTIVE authority / the store rollup
 mstar status validate                                     # ACTIVE authority + CAS tokens
 mstar plan status <plan-id>                                 # ACTIVE plan row; scope/options from help
-mstar status tech-debt                                    # open-issue rollup
+mstar issue tech-debt                                    # open-issue rollup
 ```
 
 ## Migration sources
