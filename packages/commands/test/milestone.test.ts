@@ -36,6 +36,9 @@ test("milestone failure recovery names executable commands for store and coordin
   { code: "store.busy", detail: "competing writer", expected: ["mstar milestone list", "competing store writer"] },
   { code: "coordination.scope-mismatch", detail: "scope mismatch", expected: ["mstar milestone list --harness <root>", "recorded harness"] },
  ];
+ const invalidTransition = failure("milestone.update", Object.assign(new Error("transition refused"), { code: "milestone.invalid-transition" }));
+ const transitionRecovery = "details" in invalidTransition && typeof invalidTransition.details === "object" && invalidTransition.details !== null && "recovery" in invalidTransition.details && typeof invalidTransition.details.recovery === "string" ? invalidTransition.details.recovery : "";
+ expect(transitionRecovery).toContain("--status active"); expect(transitionRecovery).not.toContain("--status planned");
  for (const entry of cases) {
   const error = Object.assign(new Error(entry.detail), { code: entry.code });
   const envelope = failure("milestone.list", error);
@@ -56,6 +59,8 @@ test("milestone commands use store revision CAS with replay", async () => {
  const receipt=added.data as {milestoneId:string;storeRevision:number}; expect(receipt.storeRevision).toBe(1);
  const replay=await call("milestone.add",base); expect(replay.data).toEqual(added.data);
  const stale=await call("milestone.add",{...base,name:"Second",operation:"add-2"}); expect(stale.status).toBe("refused"); expect(stale.code).toBe("milestone.revision-conflict");
+ const staleRecovery=(stale.details as {recovery?:string}|undefined)?.recovery ?? "";
+ expect(staleRecovery).toContain("mstar milestone list"); expect(staleRecovery).toContain("mstar milestone add"); expect(staleRecovery).not.toContain("status --id");
  const list=await call("milestone.list",{}); expect(list.status).toBe("ok"); expect((list.data as {milestones:Array<{name:string}>}).milestones.map(row=>row.name)).toEqual(["First"]);
  const bad=await call("milestone.update",{id:receipt.milestoneId,expectStore:1,operation:"bad"}); expect(bad.exitCode).toBe(2);
  for (const definition of getMilestoneCommandDefinitions()) {
