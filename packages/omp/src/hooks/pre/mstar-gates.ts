@@ -208,6 +208,7 @@ async function gateStatusWrite(eventInput: unknown): Promise<{ block: true; reas
  * NEVER red line stays prompt-level on this host. Returns the entry's
  * violations and its OWN header enforcement flag (an example
  * `**Enforcement**: hard` line in the task body never hardens).
+ * see docs/knowledge/architecture-patterns/assignment-file-carrier.md
  */
 function validateDispatchEntry(
   entry: DispatchEntry,
@@ -296,7 +297,6 @@ async function gateTaskDispatch(
     if (violations.length === 0) continue;
     const label = entry.name !== "" ? `"${entry.name}"` : entry.agent !== "" ? `agent "${entry.agent}"` : "(unnamed)";
     if (!hard && !repoHard) {
- // Soft mode: never block, but surface the violations.
       for (const violation of violations) {
         logSoft(`task dispatch entry ${label}: ${violationLine(violation)} (${DISPATCH_SKILL_POINTER})`);
       }

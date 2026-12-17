@@ -37,7 +37,6 @@ export type ProbeCommandRunner = (
 /** Optional write-set opts for the opencode config-mode adapter. */
 export type MutateConfigForInitOptions = {
   pluginVersion?: string;
-  /** `--dry-run`: the presence probe never runs — pure preview. */
   dryRun?: boolean;
   /** Test seam overriding executable-PATH lookup; absent in production. */
   presenceRunner?: ProbeCommandRunner;

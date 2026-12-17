@@ -760,6 +760,7 @@ function harnessStateSource(
  * empty aggregates — never a root v1 read, never a silent null state. The
  * milestone rollup still shows the workspace-level open-issue counts (the
  * rollup is read once per refresh and passed in).
+ * see packages/dsh/tests/catalog.spec.ts
  *
  * No selected lifecycle ⇒ no compass: direction is null rather than borrowed
  * from whichever iteration happens to be steering.

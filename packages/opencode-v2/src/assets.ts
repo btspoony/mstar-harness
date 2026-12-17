@@ -10,8 +10,8 @@
  *
  * Package-local resolution: every loader takes an explicit directory anchored
  * at this package's root (see `packageRoot`), never `process.cwd()` — the
- * OpenCode project cwd must not influence which assets load (same rule as V1
- * `packages/opencode/src/mstar.ts`).
+ * OpenCode project cwd must not influence which assets load (same rule as the
+ * V2 entry `packages/opencode-v2/src/entry.ts`).
  *
  * Projection semantics (shared contract §Q2, pinned from upstream tag `v2.5.1`:
  * https://github.com/anomalyco/opencode/blob/v2.5.1/packages/schema/src/config/agent.ts

@@ -103,6 +103,7 @@ export class DshMstar extends Service {
    * / `store.not-active` / `store.corrupt` / `store.runtime-unsupported`, …)
    * — never an empty "no findings" gate. The retired project register is
    * migration history and is not consulted.
+   * see docs/specs/architecture/collaboration-authority.md
    * @param context - the store context (the resolved `{HARNESS_DIR}`).
    * @param planId - the plan whose open linked issues are checked.
    * @param opts - explicit cleanup-mode override.

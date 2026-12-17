@@ -72,6 +72,7 @@ interface DefaultCacheEntry {
  * embeds the mirror root — distinct mirrors never collide), re-extracted on
  * an mtime change (no staleness). Unbounded by design: the mirror holds 13
  * shells, and each entry is one small string.
+ * see packages/dsh/tests/agent-personas.spec.ts
  */
 const defaultCache = new Map<string, DefaultCacheEntry>()
 

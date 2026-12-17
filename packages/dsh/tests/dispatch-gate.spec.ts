@@ -1067,6 +1067,7 @@ task_category: logic
 execution_mode: sdd
 working_branch: ${branch}
 worktree_path: ${worktreePath}
+main_worktree_branch: main
 plan_path: /proj/plans/${LEASE_PLAN_ID}.md
 task_budget: S — one focused implementer round
 ---

@@ -150,6 +150,7 @@ function blockedAdvisoryOf(envelope: unknown): BlockedGoalAdvisory | undefined {
  * Advisory-only: ZERO harness writes (ACTIVE execution state remains in store.db) and ZERO goal
  * writes. Never throws (the sink is a no-op before bind; `log` itself is a
  * plain call).
+ * see docs/knowledge/architecture-patterns/dsh-goal-planmode-bridges.md
  */
 function warnBlockedGoal(harnessDir: string, advisory: BlockedGoalAdvisory): void {
   const code = truncateLedgerField(advisory.code, GOAL_ADVISORY_CODE_CAP)

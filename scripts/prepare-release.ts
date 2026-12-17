@@ -542,9 +542,7 @@ async function main(): Promise<void> {
     await Bun.write(path, pinMcpLauncher(await Bun.file(path).text(), version));
   }
 
-  // Hosted installs consume the root manifest, and published plugins declare
-  // their engine peer range; every recorded range must use a registry-resolvable
-  // semver range.
+  // see scripts/release-surfaces.ts (ENGINE_RANGE_SURFACES)
   for (const surface of ENGINE_RANGE_SURFACES) {
     const text = await Bun.file(surface.path).text();
     await Bun.write(

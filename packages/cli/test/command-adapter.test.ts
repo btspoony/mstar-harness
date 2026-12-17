@@ -1089,6 +1089,7 @@ describe("generated CLI adapter — minted identity transport", () => {
  * CLI-level wiring cases spawn the real entry with a stub/absent `opencode`
  * on PATH. Product-behaviour assertions only: refusals name their recovery,
  * writes stay idempotent and preserving, previews never probe.
+ * see packages/cli/src/adapters/opencode.ts
  */
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1384,8 +1385,7 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
 
   test("REAL init refuses a V1-flat mcp row without touching the config", () => {
     const root = tempProject();
-    // A legacy flat row cannot be represented by the V2 MCP dialect, so init
-    // refuses with executable recovery instead of rewriting the file.
+    // see packages/cli/src/adapters/opencode.ts
     const original = JSON.stringify({
       "$schema": "https://opencode.ai/config.json",
       "mcp": { "context7": { "type": "remote", "url": "https://mcp.context7.com/mcp" } },

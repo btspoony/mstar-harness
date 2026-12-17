@@ -72,10 +72,7 @@ for (const { label, path, versionPath } of VERSION_SURFACES) {
   }
 }
 
-// Engine range records must use the plain semver range `^<version>` — never
-// `workspace:*`, which is unresolvable outside the declaring workspace. The
-// engine version itself is a VERSION_SURFACES entry checked above, so every
-// recorded range must track the release tag.
+// see scripts/release-surfaces.ts (ENGINE_RANGE_SURFACES)
 const expectedSpec = `^${version}`;
 for (const surface of ENGINE_RANGE_SURFACES) {
   const file = Bun.file(surface.path);

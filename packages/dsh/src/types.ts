@@ -294,9 +294,9 @@ export interface MstarHarnessState {
   readonly plans: readonly HarnessPlanView[]
   /** Open issue counts by severity (non-zero only) — the issue authority's own rollup. */
   readonly residuals: readonly HarnessResidualView[]
-  /** Store-authoritative milestone names in deterministic catalog order, ordinal order within each milestone. Always-present (lossless). */
+  /** see packages/dsh/src/gates/catalog.ts - Store-authoritative milestone names in deterministic catalog order, ordinal order within each milestone. Always-present (lossless). */
   readonly milestones: readonly string[]
-  /** Whether the store-backed milestone rollup answered or could not be read. Always-present (lossless), including the explicit verdict. */
+  /** see packages/dsh/src/gates/catalog.ts - Whether the store-backed milestone rollup answered or could not be read. Always-present (lossless), including the explicit verdict. */
   readonly milestoneSource: MilestoneSourceView
   /**
    * Open issue detail (issue id + severity + title), in the issue authority's

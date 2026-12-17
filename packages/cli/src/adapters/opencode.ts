@@ -54,6 +54,7 @@ function resolveOpencodeConfigPath(scope: Scope, outputPath?: string) {
  * npm string/object forms, legacy V1 npm string/object forms, legacy git
  * entries) is removed and the single canonical V2 entry appended. Unrelated
  * entries keep their positions and shapes byte-faithfully (objects by reference).
+ * see packages/opencode-v2/README.md
  */
 function updateV2PluginList(config: Record<string, unknown>, version: string) {
  const next = ensureObject(config);
@@ -97,6 +98,7 @@ function applyV2Assignments(config: Record<string, unknown>, assignments: Record
  * A single config file cannot carry both dialects: the V2 write refuses a
  * legacy flat row instead of silently rewriting a config the V1 host may
  * still load.
+ * see packages/opencode-v2/README.md
  */
 const V2_MCP_TOP_LEVEL_KEYS = new Set(["timeout", "servers"]);
 
@@ -127,6 +129,7 @@ function mergeV2McpServer(config: Record<string, unknown>, version: string) {
  * (`OPENCODE_V2_CONFIG_SCHEMA` is null by the contracted fallback), so the V2
  * pass preserves any existing `$schema` and never invents one — intentionally
  * no write here.
+ * see packages/opencode-v2/README.md
  */
 function applyV2Init(config: Record<string, unknown>, assignments: Record<string, string>, version: string) {
  return mergeV2McpServer(applyV2Assignments(updateV2PluginList(config, version), assignments), version);
@@ -135,11 +138,10 @@ function applyV2Init(config: Record<string, unknown>, assignments: Record<string
 export const opencodeAdapter: AgentAdapter = {
  target: "opencode",
  mode: "config",
- // No getAvailableModels — default init never calls `opencode models` (that command can hang with no feedback).
+ // see packages/opencode-v2/README.md
  resolveConfigPath: (scope, outputPath) => resolveOpencodeConfigPath(scope, outputPath),
  mutateConfigForInit: async (config, assignments, opts = {}) => {
- // Resolve the executable's PATH entry before any config write. Under
- // `--dry-run` the presence check does not run.
+ // see packages/opencode-v2/INSTALL.md
  if (opts.dryRun !== true) await ensureHostPresent("opencode", opts.presenceRunner);
  const version = opts.pluginVersion ?? readHarnessVersion();
  return applyV2Init(config, assignments, version);

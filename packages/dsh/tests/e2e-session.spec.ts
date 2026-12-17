@@ -169,6 +169,7 @@ execution_mode: sdd
 plan_path: plans/${LEASE_PLAN_ID}.md
 worktree_path: ${worktreePath}
 working_branch: ${LEASE_BRANCH}
+main_worktree_branch: main
 task_budget: S — one focused implementer round
 ---
 
