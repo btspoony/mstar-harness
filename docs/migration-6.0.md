@@ -14,6 +14,41 @@ This page is the operator path from the 5.0 line to 6.0: the breaking and behavi
 | dsh audit validation moved | The native `mstar_audit_validate` tool is removed; use the shared `mstar audit validate <report>` command or folded `mstar_audit` action `validate`. | [dsh audit validation uses the shared command](#dsh-audit-validation-uses-the-shared-command) |
 | omp extension surface | omp ships three extensions; Phase-2 orchestration and model-handoff state are gone; only the `prepareSlow` plugin setting remains. | [omp extension slimming and goal-verification](#omp-extension-slimming-and-goal-verification) |
 | Goal Contract, prototype baseline, blind review | Plans freeze a confirmed Goal Contract and prototype revision; evidence records both baselines; independent blind product review uses a three-input packet. | [Goal Contract, prototype baseline, and blind product review](#goal-contract-prototype-baseline-and-blind-product-review) |
+| Repository collaboration scope | The collaboration lane upgrades to schema v12: project rows and selectors are removed, milestones become repository-scoped, and at most one Linear binding remains. | [Repository scope and the v12 collaboration upgrade](#repository-scope-and-the-v12-collaboration-upgrade) |
+
+## Repository scope and the v12 collaboration upgrade
+
+The repository is the only collaboration scope. The v12 `collaboration-repository-scope` migration removes the project tier: `projects`, `project_bindings`, `project_milestones` and `issue_project_moves` leave the live schema; `milestones` and the singleton `repository_binding` replace them; issues lose `project_id`; and remote cache tables hold one selected provider scope per generation. The `mstar project` family, dashboard project selectors and project detail route are removed. Milestone and issue commands address the repository directly. An unbound repository remains fully usable in `local`/`mirror` mode.
+
+Take a verified collaboration backup and stop every checkout before upgrading. Run:
+
+```bash
+mstar store upgrade --operator <name> --harness <absolute-control-root>
+```
+
+The upgrade is one transaction. Its `collaboration_operations` receipt records `repositoryScope`, including the identity map, milestone map, name collisions, renamed milestones, archived project rows and bindings, and the remote-cache decision. The deterministic rules are:
+
+- Milestones retain their ids, effort, status, timestamps and issue assignments. New ordinals follow `(project_id, old ordinal, milestone_id)` order. When NFC-trimmed case-folded names collide (including `ß`/`SS`), the first `(project_id, milestone_id)` keeps its name; later milestones become `<name> [<milestone-id>]`, with `-2`, `-3`, … only when that candidate also collides.
+- Repository identity is recomputed from each issue's earliest occurrence. If the canonical triple repeats, the first issue by `(issue_ref, id)` keeps it; every other issue receives the collision key derived from its `IssueRef` and the normalized occurrence triple. No issue is merged or deleted.
+- At most one effective Linear project binding may exist. Zero bindings become zero repository bindings; one becomes the singleton row. More than one refuses before any DDL and names the rc.1 unbind route. A different remote project cannot be bound afterward; use a repository configured for that provider project.
+- Non-terminal cross-authority moves, duplicate sync ledgers, missing occurrences and malformed references refuse before any DDL. Terminal `local-local` move history is retained only in the upgrade receipt. The resulting foreign keys, semantic row counts and uniqueness constraints are checked before commit.
+- A remote cache with sent or unsettled work is never rewritten in place. The upgrade refuses `remote.effect-pending` and the retained-cache rebuild route: stop all bound checkouts, settle other intents through their named outbox verbs, move any still-unsettled or unreadable cache aside under a retained name as evidence, then perform a fresh reviewed `remote bind`. A rebuild never restores pending-intent records; only the retained copy preserves them.
+
+The schema v1 selector is retired. Version 2 carries one `binding` object with `provider: "linear"` and immutable `workspaceId`, `teamId`, `projectId`, `journalIssueId` and `writerId`; it has no `projects` array. Publish the successor through the reviewed `remote bind` route.
+
+### File-era residual registers: use the supported pre-upgrade bridge
+
+Version 6.0.0-rc.2 has no live reader or auto-discovery for 4.x `projects/<id>/residuals.json`. If a repository still holds those registers, first use the supported 5.x or 6.0.0-rc.1 bridge while the old layout is still supported:
+
+```bash
+# On 5.x or 6.0.0-rc.1, from the repository's control root:
+mstar store migrate --harness <absolute-control-root> --out <absolute-manifest>
+# Review the manifest, then apply it on the same bridge build:
+mstar store migrate --harness <absolute-control-root> --apply --manifest <absolute-manifest>
+# Complete the bridge's activation/retirement ladder before installing 6.0.0-rc.2.
+```
+
+Only then upgrade to 6.0.0-rc.2 and run its `mstar store upgrade --operator <name>`. On rc.2, `mstar store migrate` refuses auto-discovery with `store.migration-retired` and repeats this bridge; an already reviewed manifest can still be applied with `mstar store migrate --apply --manifest <path>`. `mstar store init --discard-legacy` does not read or move residual registers. This is a clean cut, not a permanent block: the older published build is the supported recovery for file-era inputs.
 
 ## Before you start
 
@@ -36,9 +71,9 @@ If one of those reads refuses, stop there, capture the refusal with `mstar repor
 
 ## Object-first CLI and command surface
 
-The command catalogue is object-first: a command id is `<object>.<action>`, such as `plan run`, `plan done`, `workflow resume` and `iteration run`. Cross-object reads keep their own top-level families (`status`, `lint`, `doctor`, `schema`, `dashboard`, `report`), and collaboration verbs (`issue`, `milestone`, `project`, `issue-sync`, and the collaboration subset of `store`) keep their ids and data contracts. Execution entries are one-shot and expose ids, state, evidence handles and executable `next[]` navigation; none of the eight daily Plan/Workflow entries (`plan run`, `plan status`, `plan progress`, `plan done`, `workflow status`, `workflow resume`, `workflow close`, `workflow cleanup`) merges or writes `Done` outside `plan done`.
+The command catalogue is object-first: a command id is `<object>.<action>`, such as `plan run`, `plan done`, `workflow resume` and `iteration run`. Cross-object reads keep their own top-level families (`status`, `lint`, `doctor`, `schema`, `dashboard`, `report`), and collaboration verbs (`issue`, `milestone`, `issue-sync`, and the collaboration subset of `store`) expose repository-scoped contracts. The `project` family is removed; repository Linear binding is managed by `mstar store collaboration bind` and inspected with `mstar store collaboration show`. Execution entries are one-shot and expose ids, state, evidence handles and executable `next[]` navigation; none of the eight daily Plan/Workflow entries (`plan run`, `plan status`, `plan progress`, `plan done`, `workflow status`, `workflow resume`, `workflow close`, `workflow cleanup`) merges or writes `Done` outside `plan done`.
 
-The command ids superseded by the cutover are removed. An old invocation is refused as an unknown command with exit `2` and `command.invalid-input`; no alias keeps it working, and the retired `status` backlog and archive routes have no replacement verb (issues, milestones and projects use the `issue`, `milestone` and `project` families). The `pr-review` family, `path resolve|check`, `worktree check`, `harness scaffold`, `audit scaffold|secret-scan|supply-chain`, `migrate`, and the succeeded workflow/iteration/plan/session/status ids are gone from CLI help, MCP discovery, `schema`, skills and recovery text. Read the retired-to-current table in [Upgrading from 5.0](../INSTALL.md#upgrading-from-5x) and the current entry point map in [commands.md](commands.md) before updating scripts or host overrides.
+The command ids superseded by the cutover are removed. An old invocation is refused as an unknown command with exit `2` and `command.invalid-input`; no alias keeps it working, and the retired `status` backlog and archive routes have no replacement verb (issues and milestones use the repository-scoped `issue` and `milestone` families; the `project` family is removed). The `pr-review` family, `path resolve|check`, `worktree check`, `harness scaffold`, `audit scaffold|secret-scan|supply-chain`, `migrate`, and the succeeded workflow/iteration/plan/session/status ids are gone from CLI help, MCP discovery, `schema`, skills and recovery text. Read the retired-to-current table in [Upgrading from 5.0](../INSTALL.md#upgrading-from-5x) and the current entry point map in [commands.md](commands.md) before updating scripts or host overrides.
 
 Per-action admission is strict: each action publishes and accepts only the fields it consumes, and a foreign or unselected-mode field is refused rather than stripped. `mstar schema --family <name>` prints a family's actions and `mstar schema --command <id>` prints one action's shape. The catalogue, seat split and transport rules are owned by the [object-first command surface spec](specs/architecture/object-first-command-surface.md) and its [ADR](adr/implemented/architecture/2026-12-10-object-first-command-surface.md).
 
@@ -55,7 +90,7 @@ The default is `runtime`, the executing surface every leaf or coordinator unit c
 
 A call naming one of the three withheld actions inside a family tool the runtime profile still publishes — `mstar_roles` (`roles.validate`) and `mstar_status` (`status.findings-cleanup`, `status.tech-debt`) — refuses with `<id>.profile-hidden` (exit `1`) and recovery to reconnect the server with `mstar mcp --profile full`. The other seven withheld actions belong to families whose every action is maintenance (`mstar_issue_sync` 3, `mstar_planboard` 1, `mstar_design_md` 1, `mstar_skill` 1, `mstar_plugin` 1), which publish no runtime tool, so `tools/call` answers with the transport's unknown-tool error and correction hint rather than `<id>.profile-hidden`. Discover their members with `mstar schema --family <family>`, which lists them with the full-profile requirement.
 
-`store.*` remains CLI-only on both profiles. Its actions stay listed on `mstar_store`, and each call refuses with `<id>.cli-only` naming the command's own shell route. The profile lists are declared in `packages/commands/src/tool-profiles.ts`; the flag and refusal contract are in `packages/cli/src/mcp/command.ts` and `packages/cli/src/mcp/register.ts`.
+`store.*` remains CLI-only on both profiles. Its actions stay listed on `mstar_store`, and each call refuses with `<id>.cli-only` naming the command's own shell route. Repository-scoped collaboration and milestone commands use the same repository identity as the CLI; they take no project selector. The profile lists are declared in `packages/commands/src/tool-profiles.ts`; the flag and refusal contract are in `packages/cli/src/mcp/command.ts` and `packages/cli/src/mcp/register.ts`.
 
 ## Lead, direct entries, and task packs
 

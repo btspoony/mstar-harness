@@ -1,0 +1,17 @@
+---
+category: Breaking
+packages: root,engine,commands,cli,dsh,omp,opencode,opencode-v2
+---
+
+- **The repository is now the only collaboration scope.** The `mstar project` command family, project rows, dashboard `--project <projectId>` option, project query parameters and project detail route are removed with no alias. Use repository-scoped `mstar issue` and `mstar milestone` commands.
+- **Collaboration schema v12 is a deterministic, receipted upgrade.** Run `mstar store upgrade --operator <name> --harness <absolute-control-root>` after taking a verified collaboration backup. The upgrade flattens project milestones into repository `milestones`, keeps at most one optional Linear binding, removes `issues.project_id` and `issue_moves.destination_project`, and records collision maps, renames and archived project rows in its receipt. Multiple effective bindings, non-terminal moves, duplicate sync ledgers, missing occurrences/references, and unsafe remote-cache rewrites refuse before DDL with named recovery.
+- **Linear mirroring is optional and limited to one project per repository.** Bind or inspect it with `mstar store collaboration bind` and `mstar store collaboration show`; an absent binding leaves local/mirror issues and milestones fully usable. Rebinding an existing repository to a different remote project is refused. Remote selectors must use version 2's single `binding` object; version 1 and `projects` arrays are retired.
+- **Local research moves to dated notes.** Use `{NOTES_DIR}/YYYY-MM-DD/<slug>.md` (default `{HARNESS_DIR}/notes/`, override with `.mstarc` `notes_dir`) instead of `{PROJECT_DIR}/<id>/references/`. Notes remain Git-ignored, create-only and outside all database/schema/gate authority.
+- **File-era residual registers have a supported pre-upgrade bridge.** Version 6.0.0-rc.2 has no live `projects/<id>/residuals.json` reader or auto-discovery. Repositories still holding those files must first run the 5.x / 6.0.0-rc.1 `mstar store migrate` flow before upgrading. On rc.2, an already reviewed manifest can still be applied with `mstar store migrate --apply --manifest <path>`.
+
+<!-- CN -->
+- **仓库成为唯一的 collaboration scope。** 删除 `mstar project` 命令族、project 行、看板 `--project <projectId>` 选项、project 查询参数与 project 详情路由，且不提供别名。请改用仓库级 `mstar issue` 与 `mstar milestone` 命令。
+- **Collaboration schema v12 采用可审计的确定性升级。** 备份并验证 collaboration 数据后，运行 `mstar store upgrade --operator <name> --harness <absolute-control-root>`。升级把 project milestone 合并为仓库级 `milestones`，最多保留一个可选的 Linear binding，删除 `issues.project_id` 与 `issue_moves.destination_project`，并在 receipt 中记录碰撞映射、重命名与归档 project 行。多个有效 binding、未终结 move、重复 sync ledger、缺失 occurrence/reference 或不安全的 remote cache 重写都会在 DDL 前拒绝，并给出具名恢复路径。
+- **Linear 镜像可选，且每个仓库最多绑定一个项目。** 使用 `mstar store collaboration bind` 绑定、`mstar store collaboration show` 查看；没有 binding 时 local/mirror issue 与 milestone 仍可正常使用。已有 binding 的仓库不能改绑到另一个 remote project。remote selector 必须使用 version 2 的单个 `binding` 对象；version 1 与 `projects` 数组已退役。
+- **本地研究改用 dated notes。** 使用 `{NOTES_DIR}/YYYY-MM-DD/<slug>.md`（默认 `{HARNESS_DIR}/notes/`，可通过 `.mstarc` `notes_dir` 覆盖），不再使用 `{PROJECT_DIR}/<id>/references/`。notes 仍为 Git 忽略、create-only，且不属于任何数据库、schema 或 gate 权威。
+- **file-era residual register 有受支持的升级前桥梁。** 6.0.0-rc.2 不再提供 `projects/<id>/residuals.json` 的 live reader 或自动发现。仍持有这些文件的仓库必须先运行 5.x / 6.0.0-rc.1 的 `mstar store migrate` 流程再升级。rc.2 仍可用 `mstar store migrate --apply --manifest <path>` 应用已审查的 manifest。

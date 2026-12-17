@@ -1,6 +1,8 @@
 # ADR: Bootstrap produces an ignored process root and tracked result corpora
 
 Status: implemented — shipped with the scaffold bootstrap change (PR #709), which made the recommended layout the default instead of leaving every consumer repository to discover it.
+Archived: 2026-12-17 — superseded by the repository-scoped collaboration and local-notes decision.
+Superseded-by: docs/adr/implemented/architecture/2026-12-17-repository-is-the-project.md
 
 Date: 2026-11-11
 

@@ -4,7 +4,7 @@ Status: implemented — the store, the command contract and every surface change
 
 Date: 2026-11-24
 
-Scope: project milestones on the combined store and the collaboration lane; the compass table's own date column is another record and is out of scope.
+Scope: repository milestones on the collaboration lane; the compass table's own date column is another record and is out of scope.
 
 ## Problem
 
@@ -12,7 +12,7 @@ The stored unit and the effort convention disagreed. `project_milestones.target`
 
 ## Decision
 
-A milestone's planned effort is a count of standard sessions, the unit the effort convention defines once ([skills/mstar-conventions/references/effort-estimation.md](../../../../skills/mstar-conventions/references/effort-estimation.md), § 推荐写法：T 恤尺码 + agent 标准会话带); this record does not restate that definition. The column `project_milestones.effort_sessions` is null ("unestimated") or an integer of at least 1. The count compares milestones within one project; it does not promise a date.
+A milestone's planned effort is a count of standard sessions, the unit the effort convention defines once ([skills/mstar-conventions/references/effort-estimation.md](../../../../skills/mstar-conventions/references/effort-estimation.md), § 推荐写法：T 恤尺码 + agent 标准会话带); this record does not restate that definition. The column `milestones.effort_sessions` is null ("unestimated") or an integer of at least 1. The count compares milestones within one repository; it does not promise a date.
 
 ## Alternatives considered
 
@@ -23,4 +23,4 @@ A milestone's planned effort is a count of standard sessions, the unit the effor
 
 ## Consequences
 
-Existing targets become unestimated on upgrade and are not recoverable from the new column; migration keeps no conversion. The milestone timeline orders by `ordinal`. No surface can state a calendar target for a project milestone. A later change can set the count beside measured sessions; this one does not attempt that.
+Existing targets become unestimated on upgrade and are not recoverable from the new column; migration keeps no conversion. The milestone timeline orders by `ordinal`. No surface can state a calendar target for a repository milestone. A later change can set the count beside measured sessions; this one does not attempt that.
