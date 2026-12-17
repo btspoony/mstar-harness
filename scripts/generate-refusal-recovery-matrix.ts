@@ -599,7 +599,7 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
   "session.run-unbound": {
     "session-binding": async (state) => {
       const carrier = cli(
-        ["session", "run", "--workflow", state.workflowId, "--role", "coordinator", "--session-id", "matrix-intruder", "--harness", state.harness, "--", "echo", "hi"],
+        ["session", "run", "--workflow", state.workflowId, "--session-id", "matrix-intruder", "--harness", state.harness, "--", "echo", "hi"],
         state.root, { MSTAR_HOST_SESSION_ID: "matrix-intruder" },
       );
       const attestation = join(state.scratch, "session-recovery-attestation.json");
@@ -617,7 +617,7 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
         },
         env: { MSTAR_HOST_SESSION_ID: "matrix-recovered" },
         cleared: () => cli(
-          ["session", "run", "--workflow", state.workflowId, "--role", "coordinator", "--session-id", "matrix-recovered", "--harness", state.harness, "--", "true"],
+          ["session", "run", "--workflow", state.workflowId, "--session-id", "matrix-recovered", "--harness", state.harness, "--", "true"],
           state.root, { MSTAR_HOST_SESSION_ID: "matrix-recovered" },
         ).status === "ok",
       };
