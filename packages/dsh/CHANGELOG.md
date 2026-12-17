@@ -6,6 +6,26 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [6.0.0-rc.2] - 2026-12-17
+
+### Breaking
+
+- **The repository is now the only collaboration scope.** The `mstar project` command family, project rows, dashboard `--project <projectId>` option, project query parameters and project detail route are removed with no alias. Use repository-scoped `mstar issue` and `mstar milestone` commands.
+- **Collaboration schema v12 is a deterministic, receipted upgrade.** Run `mstar store upgrade --operator <name> --harness <absolute-control-root>` after taking a verified collaboration backup. The upgrade flattens project milestones into repository `milestones`, keeps at most one optional Linear binding, removes `issues.project_id` and `issue_moves.destination_project`, and records collision maps, renames and archived project rows in its receipt. Multiple effective bindings, non-terminal moves, duplicate sync ledgers, missing occurrences/references, and unsafe remote-cache rewrites refuse before DDL with named recovery.
+- **Linear mirroring is optional and limited to one project per repository.** Bind or inspect it with `mstar store collaboration bind` and `mstar store collaboration show`; an absent binding leaves local/mirror issues and milestones fully usable. Rebinding an existing repository to a different remote project is refused. Remote selectors must use version 2's single `binding` object; version 1 and `projects` arrays are retired.
+- **Local research moves to dated notes.** Use `{NOTES_DIR}/YYYY-MM-DD/<slug>.md` (default `{HARNESS_DIR}/notes/`, override with `.mstarc` `notes_dir`) instead of `{PROJECT_DIR}/<id>/references/`. Notes remain Git-ignored, create-only and outside all database/schema/gate authority.
+- **File-era residual registers have a supported pre-upgrade bridge.** Version 6.0.0-rc.2 has no live `projects/<id>/residuals.json` reader or auto-discovery. Repositories still holding those files must first run the 5.x / 6.0.0-rc.1 `mstar store migrate` flow before upgrading. On rc.2, an already reviewed manifest can still be applied with `mstar store migrate --apply --manifest <path>`.
+
+### Changed
+
+- Upgraded the `@deepseek-ai/dsh-*` peer and devDependency corridor from `0.3.0-rc.2` to `0.3.0-rc.3`, and the root `@deepseek-ai/dsh-client-ui-plugin-manager` override to `0.3.0-rc.3`. Cordis moves to the rc.3 cohort's `~4.2.1` peer range and schemastery to `^3.20.1`, matching the `dsh-*@0.3.0-rc.3` declarations.
+- Kept both `dsh-llm-fallbacks` pins — `packages/dsh` devDependency and the CLI `mstar.dshLlmFallbacks` — at `0.9.0`; its published peer range `^0.3.0-rc.1` accepts `0.3.0-rc.3`. The newer `0.9.1` release exists and is also compatible; the pins are unchanged.
+- The rc.3 user-question timeout, optional working-directory/tool-registry config, Chat preset tool narrowing, and CUA default changes do not reach this package; no source or test-composition adaptation was required. The corridor knowledge pages record the rc.3 hop.
+
+- Version alignment with harness **6.0.0-rc.2**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.0.0-rc.2**.
+
 ## [6.0.0-rc.1] - 2026-12-16
 
 ### Breaking
