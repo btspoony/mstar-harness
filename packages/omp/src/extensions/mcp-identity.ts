@@ -59,7 +59,6 @@ export const MSTAR_TOOL_PREFIX = "mcp__morning_star_mstar_";
  */
 export const MSTAR_SELECTORS_KEYWORD = "x-mstar-selectors";
 
-/** The plain-object input record of one tool call; narrows for keyed access. */
 function isInputRecord(input: unknown): input is Record<string, unknown> {
   return input !== null && typeof input === "object" && !Array.isArray(input);
 }
@@ -100,14 +99,9 @@ export function mcpIdentityInjection(
   const input: unknown = event.input;
   if (!isInputRecord(input)) return undefined;
   if (!declaresSessionId) return undefined;
-  // The caller's value, if any, is overwritten on purpose: see the header.
   return { input: { ...input, sessionId } };
 }
 
-/**
- * Whether the host's tool registry declares `sessionId` for this exact tool AND
- * this selected action.
- */
 function registryActionDeclaresSessionId(pi: ExtensionAPI, toolName: string, action: unknown): boolean {
   try {
     return pi.getAllTools().some((tool) => tool.name === toolName && actionDeclaresSessionId(tool.parameters, action));
@@ -118,16 +112,9 @@ function registryActionDeclaresSessionId(pi: ExtensionAPI, toolName: string, act
 
 export default function mcpIdentity(pi: ExtensionAPI): void {
   pi.on("tool_call", (event: ToolCallEvent, ctx: ExtensionContext) => {
-    // Prefilter first: only Morning Star MCP tool names can ever be eligible.
     if (!event.toolName.startsWith(MSTAR_TOOL_PREFIX)) return undefined;
-    // Read as the plain record it is at runtime: the event union carries
-    // per-tool input types that do not all name `action`.
     const input: unknown = event.input;
     if (!isInputRecord(input)) return undefined;
-    // Action-scoped eligibility from the host's own tool metadata: a family
-    // publishes its selector once, so only the requested action can say whether
-    // this call may carry one. A registry the host cannot resolve (or cannot
-    // read) is never eligible.
     if (!registryActionDeclaresSessionId(pi, event.toolName, input.action)) return undefined;
     return mcpIdentityInjection(event, ctx.sessionManager.getSessionId(), true);
   });

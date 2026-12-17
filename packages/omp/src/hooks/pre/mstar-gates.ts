@@ -23,14 +23,8 @@ import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 const STATUS_SKILL_POINTER = "skill: mstar-artifacts/references/status-and-residuals.md";
 const DISPATCH_SKILL_POINTER = "skill: mstar-dispatch-gates";
 
-// ---------------------------------------------------------------------------
-// Dispatch wire shapes (spike Q3): flat `{name?, agent?, task?, …}` AND batch
-// `{context, tasks: [{name?, agent?, task?, …}]}` — both handled.
-// ---------------------------------------------------------------------------
-
 type DispatchEntry = { name: string; agent: string; task: string };
 
-/** Extract dispatch entries from a `task` tool event input (both wire shapes). */
 function taskDispatchEntries(input: unknown): DispatchEntry[] {
   if (typeof input !== "object" || input === null) return [];
   const record = input as Record<string, unknown>;
@@ -51,7 +45,6 @@ function taskDispatchEntries(input: unknown): DispatchEntry[] {
     }
     return entries;
   }
- // Flat form: the input itself is the entry (`input.task` single string).
   const flat = toEntry(record);
   return flat !== null && flat.task !== "" ? [flat] : [];
 }
@@ -71,8 +64,6 @@ function refusalOf(error: unknown): { code: string; message: string } {
   return { code: code === "" ? "store.authority-unreadable" : code, message };
 }
 
-/** One refusal as the hook's block-reason line (same `[severity] code:
- * message (fix: …)` + skill-pointer dialect the document violations use). */
 function authorityRefusal(code: string, message: string): { block: true; reason: string } {
   const violation: ValidationResult = { ok: false, severity: "high", code, message };
   return { block: true, reason: `${violationLine(violation)} (${STATUS_SKILL_POINTER})` };
@@ -99,17 +90,8 @@ function authorityUnavailableRefusal(
   );
 }
 
-// ---------------------------------------------------------------------------
-// Gate 1c — execution authority: retired coordination documents (source
-// readiness, plan S3)
-// ---------------------------------------------------------------------------
-
-/** §4.3/§5: a write to a coordination document that the EXECUTION authority
- * retired as a persistence route (`root status.json`, `workflows/<id>/snapshot.json`)
- * while that authority is ACTIVE. */
 const EXECUTION_DIRECT_WRITE_CODE = "execution.direct-write-refused";
 
-/** ACTIVE DB route of a coordination-document write; all other routes refuse. */
 type ExecutionWriteRoute =
   | { kind: "active" }
   | { kind: "unavailable"; code: string; message: string };
@@ -140,10 +122,6 @@ function executionDirectWriteRefusal(target: string): { block: true; reason: str
   );
 }
 
-// ---------------------------------------------------------------------------
-// Gate 1 — coordination-document writes (engine gates module)
-// ---------------------------------------------------------------------------
-
 /**
  * Refuse writes to ACTIVE-owned authority paths unconditionally, resolve
  * execution-document targets through the ACTIVE DB route, then apply the
@@ -164,7 +142,7 @@ async function gateStatusWrite(eventInput: unknown): Promise<{ block: true; reas
       throw error;
     }
     const storeTarget = isStoreAuthorityTarget(resolved) ? resolved : isStoreAuthorityTarget(landed) ? landed : null;
-    if (storeTarget !== null) return storeDirectWriteRefusal(storeTarget); // authority bytes — never writable
+    if (storeTarget !== null) return storeDirectWriteRefusal(storeTarget);
     const direct = harnessDocKindOfTarget(resolved);
     // Execution-owned document writes are refused under ACTIVE authority and
     // fail closed when the authority is absent or unreadable. Check both the
@@ -190,10 +168,6 @@ async function gateStatusWrite(eventInput: unknown): Promise<{ block: true; reas
   }
   return undefined;
 }
-
-// ---------------------------------------------------------------------------
-// Gate 2 — task dispatch
-// ---------------------------------------------------------------------------
 
 /**
  * Validate one dispatch entry via the engine's single shared composition
@@ -249,7 +223,6 @@ function validateDispatchEntry(
   // parse (the composition also owns the D16 refusal).
   // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
   const entries = assignmentFrontmatterEntries(text);
- // Read-only roles (scout/explore) skip the branch-form/default-branch gates.
   const writable = isReadOnlyAssignmentRole(parseAssignmentFieldsFromFrontmatter(entries).executeAs ?? "") ? false : undefined;
   const composed = composeDispatchGate(text, {
     writable,
@@ -310,10 +283,6 @@ async function gateTaskDispatch(
   if (blocked === undefined) return undefined;
   return { block: true, reason: blocked.join("\n") };
 }
-
-// ---------------------------------------------------------------------------
-// Factory: one module, one handler
-// ---------------------------------------------------------------------------
 
 export default function mstarGates(pi: ExtensionAPI): void {
   const runGate = async (
