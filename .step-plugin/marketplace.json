@@ -8,7 +8,7 @@
   "plugins": [
     {
       "name": "morning-star-harness",
-      "version": "6.0.0-rc.1",
+      "version": "6.0.0-rc.2",
       "source": ".",
       "displayName": "Morning Star Harness",
       "displayName_i18n": { "zh-CN": "晨星工作流" },

@@ -6,6 +6,39 @@
 
 ## [Unreleased]
 
+## [6.0.0-rc.2] - 2026-12-17
+
+### Breaking
+
+- **四层正交技能 OS 与四身份执行层级。** 新增 `mgr` 中层 Lead 负责持久多 `drt` 非交付编排，将 `orche` 重写为顶层跨会话总控，把 `pm` / `pm-iteration` 收窄到软件交付生命周期，`drt` 保持单席位叶执行。`mstar-dispatch-gates` 以单张四行身份 × 权限矩阵取代 "Shadow Orchestrator" 例外与 PM-only 补丁。
+- **单一跨会话通道契约。** 将重复的 `herdr-core` / `herdr` / `omp` / `dsh` 载体手册合并为 `orche/references/channel.md`；退役 `orche-with-wish`（`wish`/`handoff` 阶段并入 `orche/references/wish-handoff.md`）；内联 `On dsh:` 补丁收回 `mstar-host`；`grill-me` 显式归类为随包辅助 skill。
+- **统一验证声明。** 以 `verification_surface`（`visual` | `behavioral` | `none`）× `verification_cadence`（`final` | `sync-checkpoint` | `async-sidecar` | `external-e2e`）取代 `ui_verification_mode`、`## Evidence Surface` 与 `## Goal Checkpoints`；调度术语改名为 `Rescheduling trigger`，验证术语统一为 `Verification Checkpoint`；`mstar-e2e` 承担 `external-e2e` 方法，异步 sidecar 编排归 `mgr`。
+- **纯领域方法按层规则识别。** 生命周期无关 skill 声明 `Lifecycle-independent (Layer 3 pure domain method)`；engine 加载顺序 lint 识别该标记而非硬编码四名豁免表。移除 `mstar-audit` / `mstar-e2e` 的 lead-vs-direct 权限 carve-out，skill description 总长度缩减超过 25%，`mstar-branch-worktree` / `mstar-knowledge` 细则下沉 references。`mstar-coding-behavior` 行上限仅因 Layer 3 Load Order 声明从 76 提高到 80。
+- **仓库成为唯一的 collaboration scope。** 删除 `mstar project` 命令族、project 行、看板 `--project <projectId>` 选项、project 查询参数与 project 详情路由，且不提供别名。请改用仓库级 `mstar issue` 与 `mstar milestone` 命令。
+- **Collaboration schema v12 采用可审计的确定性升级。** 备份并验证 collaboration 数据后，运行 `mstar store upgrade --operator <name> --harness <absolute-control-root>`。升级把 project milestone 合并为仓库级 `milestones`，最多保留一个可选的 Linear binding，删除 `issues.project_id` 与 `issue_moves.destination_project`，并在 receipt 中记录碰撞映射、重命名与归档 project 行。多个有效 binding、未终结 move、重复 sync ledger、缺失 occurrence/reference 或不安全的 remote cache 重写都会在 DDL 前拒绝，并给出具名恢复路径。
+- **Linear 镜像可选，且每个仓库最多绑定一个项目。** 使用 `mstar store collaboration bind` 绑定、`mstar store collaboration show` 查看；没有 binding 时 local/mirror issue 与 milestone 仍可正常使用。已有 binding 的仓库不能改绑到另一个 remote project。remote selector 必须使用 version 2 的单个 `binding` 对象；version 1 与 `projects` 数组已退役。
+- **本地研究改用 dated notes。** 使用 `{NOTES_DIR}/YYYY-MM-DD/<slug>.md`（默认 `{HARNESS_DIR}/notes/`，可通过 `.mstarc` `notes_dir` 覆盖），不再使用 `{PROJECT_DIR}/<id>/references/`。notes 仍为 Git 忽略、create-only，且不属于任何数据库、schema 或 gate 权威。
+- **file-era residual register 有受支持的升级前桥梁。** 6.0.0-rc.2 不再提供 `projects/<id>/residuals.json` 的 live reader 或自动发现。仍持有这些文件的仓库必须先运行 5.x / 6.0.0-rc.1 的 `mstar store migrate` 流程再升级。rc.2 仍可用 `mstar store migrate --apply --manifest <path>` 应用已审查的 manifest。
+
+### Added
+
+- 在 `skills/mstar-verification/references/shared/async-sidecar.md` 新增 **async shadow-worktree 验证 sidecar 契约**，定义 Primary PM / `mgr` / Collector / 只读 Verifier 的权限边界、锁 plan 前的 `verification_cadence: async-sidecar` 与 `## Async Verification` 声明、自持 validation worktree 与证据根生命周期、四输入盲 diff 验证、Steering Memo disposition 门禁、Owner digest 以及可选只读巡逻。
+- 新增 `mgr` 中层 Lead 工作负载 `skills/mgr/references/async-shadow-verification.md`（由 `skills/mgr/SKILL.md` 管理），包含新 immutable Base/CP 触发采集、完成后刷新摘要、异常退出先只读检查再恢复或报告的规则；四层切分后不再存在独立的 orchestrator 入口文件。
+- 在 `mstar-artifacts/templates/plan.main.md`、`plan-quality-bar.md`、`mstar-prepare` 与 `mstar-phase-gates` 中加入 `async-sidecar` cadence 的 plan 门禁，并在 `mstar-verification`、共享证据契约、PM 路由与验收、verifier 指南及 `worktree-cleanup` 中加入指针。
+- 在 verifier 与验收指南中加入 Steering Memo 的 PM disposition 拒绝门禁（`fixed-and-reverified` | `plan-reopened` | `owner-waived`）、四输入盲 diff 包与四种返回状态，并在 `worktree-cleanup` 中增加 validation 检出生命周期行。
+- 更新 `scripts/skill-budgets.manifest.json` 登记新增参考文件；Layer 0 四身份矩阵直接授权 `mgr` 派发 product-read-only Collector 与全新只读 Verifier，无需遗留例外；捕获 attempt 仍按 `cp_sha` + `attempt_id` 不可变、仅追加。
+
+### Changed
+
+- 将 `@deepseek-ai/dsh-*` peer 与 devDependency 通道从 `0.3.0-rc.2` 升到 `0.3.0-rc.3`，根 `package.json` 的 `@deepseek-ai/dsh-client-ui-plugin-manager` override 同步到 `0.3.0-rc.3`；cordis 迁到 rc.3 cohort 的 `~4.2.1` peer 范围，schemastery 迁到 `^3.20.1`，与 `dsh-*@0.3.0-rc.3` 的声明一致。
+- `dsh-llm-fallbacks` 两处 pin（`packages/dsh` devDependency 与 CLI `mstar.dshLlmFallbacks`）保持 `0.9.0`，其已发布 peer 范围 `^0.3.0-rc.1` 接受 `0.3.0-rc.3`；更新的 `0.9.1` 已发布且同样兼容，pin 不变。
+- rc.3 的 user-question 超时、working-directory/tool-registry 可选配置、Chat preset 工具收窄与 CUA 默认值均不触达本包，无需源码或测试组合适配；走廊知识页记录了 rc.3 这一跳。
+- **Wish 到 `orche` 的交接指引。** `/amazing-wish` 返回报告与可复用 Wish Prompt 后，`mstar-wish`、可复用 wish prompt、`orche` 与 `/amazing-wish` 现在都给出去向指引：跨会话交给 `orche`（`handoff` 阶段：保存 lead design 并拉起/巡检独立 `pm` 或 `mgr` 会话），本会话直接实施交给 `pm`（单 plan/热修）或 `pm-iteration`（多 plan 迭代）。`orche` 的 description 也已补入 `wish` 与 `handoff` 触发语义。
+
+### 版本对齐
+
+- 提升 monorepo 根、`@mstar-harness/opencode`、`@mstar-harness/opencode-v2`、`@mstar-harness/cli`、`@mstar-harness/engine`、`@mstar-harness/dsh`、Cursor/Codex/Kimi/ZCode/omp/Claude/StepCode 插件清单、便携式 Agent Plugins 清单及三份 marketplace 清单：**→ 6.0.0-rc.2**。
+
 ## [6.0.0-rc.1] - 2026-12-16
 
 ### Breaking
