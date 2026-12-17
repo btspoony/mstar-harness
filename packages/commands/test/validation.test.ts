@@ -140,7 +140,7 @@ describe("validation command family", () => {
       snapshot: {
         schema_version: 1, id: "workflow-synthetic", type: "plan", status: "running",
         started_at: "2026-09-26T00:00:00Z", updated_at: "2026-09-26T00:00:00Z",
-        branch: { source: "feature/synthetic", target: "main" },
+        branch: { work: "feature/synthetic", target: "main" },
         plans: [
           { id: "plan-synthetic", title: "Synthetic plan", file: realpathSync(path.join(harness, "plans", "plan-synthetic.md")), status: "InProgress" },
           { id: "plan-synthetic-secondary", title: "Synthetic secondary plan", file: realpathSync(path.join(harness, "plans", "plan-synthetic-secondary.md")), status: "Todo" },

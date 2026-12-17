@@ -156,7 +156,7 @@ describe("live outcome inventory", () => {
 
   test("terminal registry actions publish typed details.navigation with producer recovery_authoritative", () => {
     const envelope = refusalEnvelope({
-      command: "store.collaboration.apply",
+      command: "store.collaboration.withdraw",
       status: "refused",
       code: "collaboration.cutover-conflict",
       exitCode: 1,
@@ -167,7 +167,7 @@ describe("live outcome inventory", () => {
     expect(envelope.next).toBeUndefined();
     expect(envelope.details?.navigation).toEqual({
       reason: "caller-decides",
-      detail: "store.collaboration.apply: the next step depends on the outcome facts the caller reads",
+      detail: "store.collaboration.withdraw: the next step depends on the outcome facts the caller reads",
       action: { kind: "terminal", reason: "cutover-manifest-foreign" },
     });
     const wrapped = withClassifiedNavigation(envelope, { cwd: process.cwd() });
@@ -175,7 +175,7 @@ describe("live outcome inventory", () => {
     expect(wrapped.details?.navigation).toEqual(envelope.details?.navigation);
     const providerlessEnvelope: CommandEnvelope = {
       version: 1,
-      command: "store.collaboration.apply",
+      command: "store.collaboration.withdraw",
       status: "refused",
       code: "collaboration.cutover-conflict",
       exitCode: 1,

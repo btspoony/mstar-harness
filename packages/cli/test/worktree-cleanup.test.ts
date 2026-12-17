@@ -1398,7 +1398,7 @@ describe("mstar worktree cleanup — apply executes exactly the current remove r
         status: "running",
         started_at: "2026-09-12",
         updated_at: "2026-09-12",
-        branch: { source: "feature/done-a", target: fx.mainBranch },
+        branch: { work: "feature/done-a", target: fx.mainBranch },
         plans: [row("other-plan", "Todo", { metadata: { working_branch: "feature/done-a", worktree_path: fx.doneWt } })],
       });
       patchStoredPlan(fx.root, "wf-other", "other-plan", { status: "Done", completion: storedCompletion(handoff) });

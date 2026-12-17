@@ -966,9 +966,6 @@ const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
   "store.activate": "root",
   "store.retire": "root",
   "store.composite-abandon": "root",
-  "store.collaboration.plan": "none",
-  "store.collaboration.apply": "none",
-  "store.collaboration.activate": "none",
   "store.collaboration.restore": "none",
   "store.collaboration.adopt": "none",
   "store.collaboration.bind": "none",
@@ -1057,9 +1054,6 @@ const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
  */
 const LAUNCH_CWD_DEFAULT: Readonly<Record<string, null | { readonly args: Record<string, unknown>; readonly subject: string }>> = {
   "iteration.push-check": { args: { iteration: "iter-1", pr: 1 }, subject: "the repository that resolves the pull request (via gh)" },
-  "store.collaboration.plan": null,
-  "store.collaboration.apply": null,
-  "store.collaboration.activate": null,
   "store.collaboration.restore": null,
   "store.collaboration.adopt": null,
   "store.collaboration.bind": null,

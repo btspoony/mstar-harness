@@ -140,7 +140,7 @@ async function activeFixture(label: string): Promise<Fixture> {
         updated_at: TS,
         plans: [{ id: PLAN_ID, title: "Execution read plan", file: `plans/${PLAN_ID}.md`, status: "Todo" }],
         delivery_kind: "development",
-        branch: { source: `feature/${WORKFLOW_ID}`, target: "main" },
+        branch: { work: `feature/${WORKFLOW_ID}`, target: "main" },
       },
       expected: initialized.token,
       operationId: `create-${WORKFLOW_ID}`,

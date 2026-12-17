@@ -3150,7 +3150,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       snapshot: {
         ...stateBeforeSibling.data.workflows[0]!.state,
         id: siblingId,
-        branch: { base: "main", source: "feature/sibling", target: "main" },
+        branch: { base: "main", work: "feature/sibling", target: "main" },
         plans: [{ id: siblingPlanId, title: "sibling plan", file: `plans/${siblingPlanId}.md`, status: "Todo",
           metadata: { working_branch: "feature/sibling" } }],
       } as WorkflowSnapshot,
@@ -3888,7 +3888,7 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
       snapshot: {
         ...state.data.workflows[0]!.state,
         id: siblingId,
-        branch: { base: "main", source: "feature/ownerless", target: "main" },
+        branch: { base: "main", work: "feature/ownerless", target: "main" },
         plans: [{ id: `${PLAN_ID}-ownerless`, title: "ownerless plan", file: `plans/${PLAN_ID}-ownerless.md`, status: "Todo",
           metadata: { working_branch: "feature/ownerless" } }],
       } as WorkflowSnapshot,
@@ -4583,7 +4583,7 @@ describe("execution-coordinator-recovery: \u00A72.3/\u00A74.2 the named recovery
       entry: { id: otherId, type: "plan", started_at: TS, dir: `workflows/${otherId}` } as WorkflowEntry,
       snapshot: {
         ...current.data.workflows[0]!.state, id: otherId,
-        branch: { base: "main", source: "feature/other", target: "main" },
+        branch: { base: "main", work: "feature/other", target: "main" },
         plans: [{ id: PLAN_ID, title: "other plan", file: `plans/${PLAN_ID}.md`, status: "InProgress",
           metadata: { working_branch: "feature/other" } }],
       } as WorkflowSnapshot,
@@ -5446,72 +5446,9 @@ describe("execution-workflow: \u00A73 the delivery-anchor repair", () => {
     });
   });
 
-  test("the deprecated source spelling of the delivery branch still reads, and a named work replaces it", async () => {
-    // The compatibility contract: a row registered BEFORE the rename carries
-    // `branch.source`, and every consumer must resolve it exactly as it resolves
-    // `branch.work`. The helper is the one resolver.
-    const fixture = await workflowFixture("delivery-anchors-legacy");
-    withRaw(fixture.context, (db) => {
-      const row = db.prepare("select state_json from execution_workflows where workflow_id = ?").get(WORKFLOW_ID) as { state_json: string };
-      const state = JSON.parse(row.state_json) as Record<string, unknown>;
-      state.branch = { source: SOURCE_BRANCH, target: "main" };
-      db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(state), WORKFLOW_ID);
-    });
-    const legacy = (await readExecutionState(fixture.context)).data.workflows[0]!.state as unknown as Record<string, unknown>;
-    expect(deliveryBranchOf(legacy.branch)).toBe(SOURCE_BRANCH);
-
-    // A correction that names `work` replaces the deprecated key: one row never
-    // carries both spellings of the delivery branch.
-    const repaired = await workflowMutation(fixture, "op-anchors-legacy", {
-      kind: "delivery-anchors",
-      branch: { work: "fix/renamed" },
-      reason: "record the delivery branch under its current name",
-    });
-    const state = repaired.data.workflows[0]!.state as unknown as Record<string, unknown>;
-    expect(state.branch).toEqual({ work: "fix/renamed", target: "main" });
-    expect(deliveryBranchOf(state.branch)).toBe("fix/renamed");
-  });
-
-  test("a row registered before the rename resolves the same delivery and still completes", async () => {
-    // The compatibility contract, exercised end to end: a workflow registered
-    // BEFORE the rename stored `branch.source` instead of `branch.work`, and such
-    // a row must still resolve the same delivery branch and still close. The
-    // header is rewritten to the pre-rename shape this test's fixture would have
-    // had.
-    const fixture = await workflowFixture("delivery-anchors-legacy-close");
-    withRaw(fixture.context, (db) => {
-      const row = db.prepare("select state_json from execution_workflows where workflow_id = ?").get(WORKFLOW_ID) as { state_json: string };
-      const state = JSON.parse(row.state_json) as Record<string, unknown>;
-      state.branch = { source: SOURCE_BRANCH, target: "main" };
-      db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(state), WORKFLOW_ID);
-    });
-    setRowStatus(fixture.context, PLAN_ID, "Done");
-
-    // (1) The delivery tail records the same evidence as any current row: the
-    // legacy spelling is a read-compatibility concern only.
-    const recorded = await workflowMutation(fixture, "op-legacy-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
-    expect(recorded.data.workflows[0]!.state.delivery).toMatchObject({ compound: { outcome: "created" } });
-
-    // (2) The close. `applyLifecycleTransition` runs `verifyDeliveryEvidence`
-    // over the stored header, which resolves the delivery branch through the
-    // same `deliveryBranchOf` helper - so the legacy row proves its merge and
-    // completes with no missing-evidence refusal.
-    const closed = await workflowMutation(fixture, "op-legacy-close", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "the pre-rename delivery was verified",
-    });
-    const [stored] = rows(
-      fixture.context,
-      `select json_extract(state_json, '$.status') as status, json_extract(state_json, '$.branch') as branch, ` +
-        `(select count(*) as n from execution_registry where workflow_id = '${WORKFLOW_ID}') as registered ` +
-        `from execution_workflows where workflow_id = '${WORKFLOW_ID}'`,
-    );
-    expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
-    expect(stored!.registered).toBe(0);
-    expect(stored!.status).toBe("completed");
-    // The close never rewrites how the row was registered.
-    expect(JSON.parse(String(stored!.branch))).toEqual({ source: SOURCE_BRANCH, target: "main" });
+  test("the retired source spelling is not a delivery-branch read alias", () => {
+    expect(deliveryBranchOf({ source: SOURCE_BRANCH, target: "main" })).toBeUndefined();
+    expect(deliveryBranchOf({ work: SOURCE_BRANCH, target: "main" })).toBe(SOURCE_BRANCH);
   });
 
   test("an iteration workflow's base and target anchors survive a single-anchor correction", async () => {

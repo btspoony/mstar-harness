@@ -299,7 +299,7 @@ function phaseGateFor(
   probes: { deliveryHead?: string; target?: string } = {},
 ): { gate: PhaseGateResult; layerViolations: ReturnType<typeof lintIterationCompass>["violations"] } {
   const storedDonePlanIds = snapshot.plans.flatMap((row) => {
-    const storedId = typeof row.id === "string" ? row.id : row.plan_id;
+    const storedId = typeof row.id === "string" ? row.id : undefined;
     return row.status === "Done" && typeof storedId === "string" && storedId !== "" ? [storedId] : [];
   });
   const layerViolations = snapshot.type === "iteration"

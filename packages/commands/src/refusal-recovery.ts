@@ -249,30 +249,25 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     action: { kind: "terminal", reason: "collaboration-authority-absent" },
     prose: "No collaboration authority exists in this checkout, so no backup can be taken and the refused restore cannot be retried as-is. Restore the recorded repository backup with mstar store collaboration restore --harness <abs> --backup <abs-manifest> --operator <name> --attestation <abs-json> from the release that published it, or initialize a fresh lane with mstar store upgrade --operator <name> --harness <abs> when the recorded backup is intentionally abandoned.",
   }),
-  // A manifest this build refuses is not repaired by planning another one: `plan`
-  // re-reads the same combined source and the `apply` retry lands on the same
-  // conflict. The cause is a manifest written by another release, so the repair is
-  // to re-plan with the release that wrote it.
-  // see packages/engine/src/domains/collaboration/collaboration-cutover.ts
+  // A cutover publication owned by another release is not repaired here: the
+  // reviewed cutover lives on the 5.x release line documented in docs/migration-6.0.md.
   "collab.cutover-conflict": () => ({
     action: { kind: "terminal", reason: "cutover-manifest-foreign" },
-    prose: "The supplied cutover manifest was not written by this build, so re-planning it here reproduces the same conflict. Run mstar store collaboration plan --harness <abs> --out <abs-manifest> with the release that wrote the combined source, review its output, then apply and activate that manifest.",
+    prose: "This store or staged lane already holds a cutover publication from another release, so nothing here overwrites it. Complete the reviewed collaboration cutover with the release that wrote the combined source, as described in docs/migration-6.0.md, then upgrade on this build. Nothing was written.",
   }),
   "sync.apply-run": () => ({
     argv: [["mstar", "issue-sync", "apply", "--results", "<results-file>", "--run", "<run-id>", "--harness", "<harness>"]],
     prose: "Apply the settled sync run so the cutover is quiescent, then retry the refused command.",
   }),
-  // The combined store carries no project identity, so `plan` refuses with this SAME
-  // code: emitting plan/apply/activate would teach a loop. Identity is fixed by the
-  // release that wrote the store, never by re-planning it here.
-  // see packages/engine/src/domains/collaboration/collaboration-cutover.ts (readSourceProjects)
+  // The combined store carries no project identity, which only the release that
+  // wrote it can stage; the reviewed cutover runs on that 5.x release line.
   "collab.cutover-required": () => ({
     action: { kind: "terminal", reason: "cutover-source-incomplete" },
-    prose: "This combined store carries no project identity, which only the release that wrote it can stage: run the cutover (mstar store collaboration plan, then apply, then activate) with that release, then re-plan here. Nothing was written, and this build never upgrades an earlier combined source.",
+    prose: "This combined store carries no project identity, which only the release that wrote it can stage: complete the reviewed collaboration cutover with that release on the 5.x release line described in docs/migration-6.0.md, then upgrade with mstar store upgrade --operator <name>. Nothing was written, and this build never upgrades an earlier combined source.",
   }),
   "collab.activate": () => ({
-    argv: [["mstar", "store", "collaboration", "activate", "--harness", "<harness>", "--manifest", "<manifest>", "--operator", "<operator>", "--attestation", "<attestation>"]],
-    prose: "Complete the reviewed activation with its manifest, operator and attestation, then rerun the refused command.",
+    action: { kind: "terminal", reason: "cutover-unconfirmed" },
+    prose: "Do not retry blindly and do not treat the source as unchanged: inspect the persisted fence record, the retained pre-fence image and the source's schema and tables, then recover from that verified evidence with the release that performed the cutover as described in docs/migration-6.0.md.",
   }),
   // Re-submitting the observation the refusal reports as stale cannot clear it: the
   // operator has to bring back a NEW traversal of the selector.
@@ -577,7 +572,7 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     prose: "Finish the reviewed activation with its manifest and operator, then rerun the refused command.",
   }),
   "collaboration.bind": ({ details }) => ({
-    argv: [["mstar", "store", "collaboration", "plan", "--harness", text(details?.harness, "<harness>")]],
+    argv: [["mstar", "store", "collaboration", "bind", "--harness", text(details?.harness, "<harness>")]],
     prose: "Bring this store's collaboration lane to the state the refusal names, then rerun the refused command.",
   }),
   "persist.delete": ({ details }) => ({

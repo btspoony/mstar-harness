@@ -673,7 +673,7 @@ async function sddExecFixture() {
     snapshot: {
       schema_version: 1, id: "wf-smoke", type: "plan", status: "running",
       started_at: "2026-09-27T00:00:00.000Z", updated_at: "2026-09-27T00:00:00.000Z",
-      branch: { base: "main", source: "feature/smoke", target: "main" },
+      branch: { base: "main", work: "feature/smoke", target: "main" },
       plans: [{ id: "smoke", title: "Smoke", file: "plans/smoke.md", status: "InProgress", metadata: { worktree_path: path.join(control.cwd, "feature"), working_branch: "feature/smoke" } }],
     } as never,
     expected: (await readExecutionState(controlStore)).token,

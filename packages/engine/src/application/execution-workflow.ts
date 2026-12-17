@@ -171,9 +171,8 @@ import { validateWorkflowEntry, type PlanRow } from "../domains/workflow/status.
  * other member — so a competing writer still loses the revision race and a
  * re-read always sees a whole header. A registered workflow is REPAIRABLE rather
  * than re-registrable: without it a mistyped anchor could only be corrected by
- * abandoning the lifecycle. The deprecated `branch.source` spelling of the
- * delivery branch is a READ alias: it is never an operation member, and a
- * `work` this operation records replaces it (see `applyWorkflowOperation`).
+ * abandoning the lifecycle. The delivery branch is written only as
+ * `branch.work`; the retired `source` spelling is never an operation member.
  *
  * `compass-ref` is the same repairability for the OTHER registered pointer that
  * a live checkpoint compares: the lifecycle's reviewed delivery compass. It is
@@ -1656,7 +1655,7 @@ async function readDeliverySnapshotEvidence(
   const notDone = workflow.plans
     .map((candidate) => candidate.plan)
     .filter((row) => rowStatusOf(row) !== "Done")
-    .map((row) => String(row.id ?? row.plan_id));
+    .map((row) => String(row.id));
   if (notDone.length > 0) {
     // reachability: manual — the message interpolates the runtime workflow id and carries the unfinished ids in details.not_done_plan_ids; the operator finishes those plans, then retries mstar workflow delivery-snapshot
     throw invalidWorkflowTransition(
@@ -1808,7 +1807,7 @@ async function readDeliveryCloseEvidence(
   const notDone = workflow.plans
     .map((candidate) => candidate.plan)
     .filter((row) => rowStatusOf(row) !== "Done")
-    .map((row) => String(row.id ?? row.plan_id));
+    .map((row) => String(row.id));
   if (notDone.length > 0) {
     // reachability: manual — the message interpolates the runtime workflow id; the unfinished plan ids are in details.not_done_plan_ids; the operator finishes those plans, then resubmits mstar workflow evidence
     throw invalidWorkflowTransition(
@@ -2484,7 +2483,7 @@ function assertCheckoutClaimAvailable(input: {
       { workflow_id: workflowId, path },
     );
   }
-  const own = input.rows.map((row) => ({ planId: String(row.id ?? row.plan_id), status: rowStatusOf(row), metadata: row.metadata, workflowId }));
+  const own = input.rows.map((row) => ({ planId: String(row.id), status: rowStatusOf(row), metadata: row.metadata, workflowId }));
   const graph = readExecutionStateGraph(tx).data;
   const siblings = graph.workflows
     .filter((sibling) => String(sibling.state.id) !== workflowId)
@@ -2510,7 +2509,7 @@ function assertCheckoutClaimAvailable(input: {
         );
       }
       return sibling.plans.map((plan) => ({
-        planId: String(plan.plan.id ?? plan.plan.plan_id),
+        planId: String(plan.plan.id),
         status: rowStatusOf(plan.plan),
         metadata: plan.plan.metadata,
         workflowId: siblingId,
@@ -2788,7 +2787,7 @@ function applyWorkflowOperation(input: {
         if (close === undefined) {
           throw invalidWorkflowInput("An iteration advances its delivery line with a delivery_close block; retry mstar workflow evidence with the verified close delta.");
         }
-        const unfinished = rows.filter((row) => rowStatusOf(row) !== "Done").map((row) => String(row.id ?? row.plan_id));
+        const unfinished = rows.filter((row) => rowStatusOf(row) !== "Done").map((row) => String(row.id));
         if (unfinished.length > 0) {
           // reachability: manual — the message interpolates the runtime workflow id; the unfinished plan ids are in details.not_done_plan_ids; the operator finishes those plans, then resubmits mstar workflow evidence
           throw invalidWorkflowTransition(
@@ -2842,7 +2841,7 @@ function applyWorkflowOperation(input: {
           { workflow_id: workflowId, type: header.type, status: header.status },
         );
       }
-      const unfinished = rows.filter((row) => rowStatusOf(row) !== "Done").map((row) => String(row.id ?? row.plan_id));
+      const unfinished = rows.filter((row) => rowStatusOf(row) !== "Done").map((row) => String(row.id));
       if (unfinished.length > 0) {
         // reachability: manual — the message interpolates the runtime plan ids into details.not_done_plan_ids; the operator finishes those plans and retries mstar workflow delivery-snapshot
         throw invalidWorkflowTransition(
@@ -2971,11 +2970,6 @@ function applyWorkflowOperation(input: {
         );
       }
       const registered: Record<string, unknown> = isPlainObject(header.branch) ? { ...header.branch } : {};
-      // see docs/specs/architecture/store-authority.md - `source` is the pre-rename spelling of `work`: a `work` this operation
-      // records REPLACES it, so one row never carries both spellings of the
-      // delivery branch. An unnamed `source` on a row this operation does not
-      // re-point is left as registered.
-      if (isNonEmptyString(operation.branch.work)) delete registered.source;
       header.branch = {
         ...registered,
         ...(isNonEmptyString(operation.branch.base) ? { base: operation.branch.base } : {}),

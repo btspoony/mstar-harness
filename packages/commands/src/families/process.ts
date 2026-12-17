@@ -781,7 +781,7 @@ function cleanupClaims(
     // see packages/commands/src/families/process.ts (cleanupOwner) — the protective claim is recorded for every lifecycle,
     // including a closed one whose row can no longer be released, so ownership alone decides that it never authorizes removal.
     const protective = field === "path" && Array.isArray(meta?.cleanup_protective_worktree_paths) && meta.cleanup_protective_worktree_paths.some((candidate) => typeof candidate === "string" && pathKey(candidate) === pathKey(value));
-    const planId = typeof row.id === "string" ? row.id : typeof row.plan_id === "string" ? row.plan_id : undefined;
+    const planId = typeof row.id === "string" ? row.id : undefined;
     const rowClaim = { workflowId: snapshot.id, ...(planId ? { planId } : {}) };
     if (branch) claims.push({ ...rowClaim, kind: "branch" });
     if (worktree) claims.push({ ...rowClaim, kind: "worktree" });
@@ -1009,7 +1009,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
     for (const row of snapshot.plans as unknown as Record<string, unknown>[]) {
       const meta = isPlainObject(row.metadata) ? row.metadata : undefined;
       const protective = Array.isArray(meta?.cleanup_protective_worktree_paths) ? meta.cleanup_protective_worktree_paths : [];
-      const planId = typeof row.id === "string" ? row.id : typeof row.plan_id === "string" ? row.plan_id : undefined;
+      const planId = typeof row.id === "string" ? row.id : undefined;
       for (const candidate of protective) {
         if (typeof candidate !== "string") continue;
         const key = pathKey(candidate);

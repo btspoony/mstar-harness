@@ -33,7 +33,7 @@ async function fixture(label: string): Promise<StoreContext> {
   const snapshot = {
     schema_version: 1, id: workflowId, type: "plan", status: "running", started_at: TS, updated_at: TS,
     plans: [{ id: planId, title: planId, file: `plans/${planId}.md`, status: "Todo", metadata: { worktree_path: `/tmp/${workflowId}`, working_branch: `feature/${workflowId}` } }],
-    delivery_kind: "development", branch: { source: `feature/${workflowId}`, target: "main" },
+    delivery_kind: "development", branch: { work: `feature/${workflowId}`, target: "main" },
   } as unknown as WorkflowSnapshot;
   await createExecutionWorkflow(
     { ...context, caller: { sessionId: `creator-${label}`, role: "coordinator", workflowId } },
@@ -156,7 +156,7 @@ describe("execution-cleanup-read", () => {
     const snapshot = {
       schema_version: 1, id: secondWorkflow, type: "plan", status: "running", started_at: TS, updated_at: TS,
       plans: [{ id: secondPlan, title: secondPlan, file: `plans/${secondPlan}.md`, status: "Todo" }],
-      delivery_kind: "development", branch: { source: `feature/${secondWorkflow}`, target: "main" },
+      delivery_kind: "development", branch: { work: `feature/${secondWorkflow}`, target: "main" },
     } as unknown as WorkflowSnapshot;
     await createExecutionWorkflow(
       { ...context, caller: { sessionId: "creator-retained-pair-second", role: "coordinator", workflowId: secondWorkflow } },

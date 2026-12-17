@@ -6,8 +6,7 @@ import path from "node:path";
 import { activateStore, activationReceiptFor, appliedReceiptFor, applyStoreMigration, backupRepositoryStores, ensureCollaborationAuthority, assertDiscardLegacyApplicable, planLegacyRetirement, readLegacyRetirement, retireLegacyInputs, planStoreMigration, restoreCollaborationBackup, retireStoreSources } from "@mstar-harness/engine/application";
 import type { LegacyRetirementRow, MigrationManifest, RepositoryBackupReceipt } from "@mstar-harness/engine/application";
 import { abandonCompositeReservation } from "@mstar-harness/engine/application/issue";
-import { activateCollaborationCutover, applyCollaborationCutover, planCollaborationCutover, admitRemoteBatchDocument, dispatchRemoteBatch, exportRemoteMigration, recordRemoteBatchReceipt, bindRemoteAuthority, ingestRemoteObservation, prepareRemoteAdoption, readRemoteStatus, bindRepositoryBinding, readRepositoryBinding } from "@mstar-harness/engine/collaboration";
-import type { CutoverManifest } from "@mstar-harness/engine/collaboration";
+import { admitRemoteBatchDocument, dispatchRemoteBatch, exportRemoteMigration, recordRemoteBatchReceipt, bindRemoteAuthority, ingestRemoteObservation, prepareRemoteAdoption, readRemoteStatus, bindRepositoryBinding, readRepositoryBinding } from "@mstar-harness/engine/collaboration";
 import { classifyUnexpectedCommandError, StoreError, assertCollaborationUpgradeReady, clearSelectorObservation, initializeStore, openStore, storeDbPath, resolveProcessHarnessDir, adoptCollaborationBinding, upgradeExistingCollaborationStore, readRepoLinearBinding, resolveCollaborationLocation, resolveRepoRoot } from "@mstar-harness/engine/kernel";
 import type { ActivationAttestation, StoreContext } from "@mstar-harness/engine/kernel";
 import { SddScriptError } from "@mstar-harness/engine/kernel";
@@ -50,7 +49,7 @@ const inputSchema = z.object({
 });
 type StoreInput = z.infer<typeof inputSchema>;
 const verbs = ["init", "upgrade", "migrate", "backup", "activate", "retire", "composite-abandon"] as const;
-const collaborationVerbs = ["plan", "apply", "activate", "restore", "adopt", "bind", "show", "migrate-export", "withdraw"] as const;
+const collaborationVerbs = ["restore", "adopt", "bind", "show", "migrate-export", "withdraw"] as const;
 const remoteVerbs = ["status", "bind", "observe", "adopt-issue", "migrate-admit", "migrate-dispatch", "migrate-receipt"] as const;
 
 const optionFlags: Record<keyof StoreInput, string> = {
@@ -130,13 +129,13 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
         // The generated-attestation refusal: Bun is never an admissible attested
         // consumer, and the supported route is the installed Node CLI (or an
         // explicit document that overrides the generated one).
-        ? "Rerun the same verb through the installed Node CLI: mstar store activate --manifest <path> --operator <name> for an activation, or mstar store collaboration activate --harness <abs> --manifest <path> --operator <name> --attestation <absolute-json> for a cutover activation."
+        ? "Rerun the same verb through the installed Node CLI: mstar store activate --manifest <path> --operator <name> for a reviewed activation; a pre-5.0 combined-store cutover is completed on the 5.x release line described in docs/migration-6.0.md."
         : code === "collaboration.mode-unavailable"
           ? "This checkout selects remote collaboration, where the provider is the authority: use the remote boundary (mstar store collaboration remote status|bind|observe) instead of this local-domain store verb."
           : code === "collaboration.repo-identity-unresolved" || code === "collaboration.mode-required" || code === "collaboration.mode-invalid"
             ? "Set the repository identity in the checkout's .mstarc — [collaboration] mode=local|mirror|remote (an absent mode selects local), plus repo_id=<lower-case-id> for a genuinely origin-less repository — then rerun the same store verb."
             : code === "collaboration.cutover-required" || code === "collaboration.cutover-conflict"
-            ? "Run mstar store collaboration plan --harness <abs> --out <abs-manifest>, have the manifest reviewed, then apply and activate it with mstar store collaboration apply --harness <abs> --manifest <abs-manifest> and mstar store collaboration activate --harness <abs> --manifest <abs-manifest>. A source or target another activation owns is preserved, never overwritten."
+            ? "Complete the reviewed collaboration cutover on the 5.x release line described in docs/migration-6.0.md, then upgrade with mstar store upgrade --operator <name>. A source or target another activation owns is preserved, never overwritten."
             : code === "collaboration.cutover-not-quiescent"
               ? "Settle the pending mirror batches or composite reservations the refusal names with their own verbs, stop the remaining writers, then retry the same reviewed manifest."
               : code === "collaboration.cutover-unconfirmed"
@@ -144,7 +143,7 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
                 : code === "collaboration.backup-incomplete"
                   ? "Take a new recovery point against an ACTIVE collaboration authority: mstar store backup --out <abs-manifest>. Settle any pending composite operation with its own verb first, because an image taken over an unsettled lane is not a backup."
                   : code === "collaboration.not-active"
-                    ? "The collaboration authority is staged, not published: run mstar store collaboration activate --harness <abs> --manifest <abs> --operator <name> --attestation <abs-json> for its reviewed activation."
+                    ? "The collaboration authority is staged, not published: publish a file-era register import with mstar store activate --manifest <path> --operator <name>, or complete a pre-5.0 combined-store cutover on the 5.x release line described in docs/migration-6.0.md."
                     : code === "collaboration.not-initialized"
                       ? "This checkout has no collaboration authority yet: run mstar store init for a fresh scope, mstar store init --discard-legacy --harness <abs> to retire file-era inputs, or mstar store collaboration restore --backup <abs-manifest> for a verified backup."
                       : code === "collaboration.unreadable" || code === "collaboration.stale-binding"
@@ -693,28 +692,6 @@ async function executeCollaboration(id: string, input: StoreInput, invocation: I
         ...(expectedStoreRevision === undefined ? {} : { expectedStoreRevision }),
       }));
     }
-    if (verb === "plan") {
-      const manifest = await planCollaborationCutover(context);
-      const report = writeReceipt(manifest);
-      return ok(id, { ...manifest, manifestFile: report.out, reportError: report.reportError });
-    }
-    if (verb === "apply") {
-      const manifest = jsonFile<CutoverManifest>(required(input.manifest, "--manifest"), "--manifest");
-      const receipt = await applyCollaborationCutover(context, manifest);
-      const report = writeReceipt(receipt);
-      return ok(id, { ...receipt, receiptFile: report.out, reportError: report.reportError });
-    }
-    if (verb === "activate") {
-      requireInputs(input, ["manifest", "operator", "attestation"]);
-      const manifest = jsonFile<CutoverManifest>(input.manifest!, "--manifest");
-      const attestation = jsonFile<ActivationAttestation>(input.attestation!, "--attestation");
-      const receipt = await activateCollaborationCutover(context, manifest, {
-        operator: required(input.operator, "--operator"),
-        attestation,
-      });
-      const report = writeReceipt(receipt);
-      return ok(id, { ...receipt, receiptFile: report.out, reportError: report.reportError });
-    }
     if (verb === "adopt") {
       const adoption = await adoptCollaborationBinding(context, {
         ...(input.expectStore === undefined
@@ -762,9 +739,6 @@ async function executeCollaboration(id: string, input: StoreInput, invocation: I
 function collaborationDefinition(verb: (typeof collaborationVerbs)[number]): CommandDefinition<StoreInput, unknown> {
   const id = `store.collaboration.${verb}`;
   const optionsByVerb: Record<(typeof collaborationVerbs)[number], (keyof StoreInput)[]> = {
-    plan: ["harness", "out"],
-    apply: ["harness", "manifest", "out"],
-    activate: ["harness", "manifest", "operator", "attestation", "out"],
     restore: ["harness", "backup", "operator", "attestation", "out"],
     adopt: ["harness", "expectStore", "out"],
     bind: ["harness", "provider", "remoteProject", "operation", "expectStore"],
@@ -776,15 +750,12 @@ function collaborationDefinition(verb: (typeof collaborationVerbs)[number]): Com
   const shape = Object.fromEntries(optionKeys.map((key) => [key, true])) as { [Key in keyof StoreInput]?: true };
   const optionHelp: Partial<Record<keyof StoreInput, string>> = {
     harness: "absolute path to this checkout's harness (the operation target, never discovered from the working directory)",
-    manifest: verb === "apply"
-      ? "absolute path to the reviewed cutover manifest `store collaboration plan` wrote"
-      : "absolute path to the reviewed cutover manifest this activation addresses",
     backup: "absolute path to the repository backup manifest `store backup` published (both verified images must still match it)",
     operator: verb === "withdraw"
       ? "the operator performing this withdrawal, recorded in its receipt as the approving actor"
       : "the invoking operator, recorded as the approving actor of this activation or restore",
     reason: "why this checkout no longer belongs to the selector it observed; recorded verbatim in the withdrawal receipt",
-    attestation: "absolute path to the operator's full ActivationAttestation JSON (a collaboration fence additionally requires its cutover block)",
+    attestation: "absolute path to the operator's full ActivationAttestation JSON",
     out: verb === "migrate-export"
       ? "absolute path for the migration manifest this export writes; the document is create-only and never overwrites an existing file"
       : verb === "withdraw"
@@ -813,9 +784,6 @@ function collaborationDefinition(verb: (typeof collaborationVerbs)[number]): Com
     ...(optionHelp[key] === undefined ? {} : { help: optionHelp[key] }),
   }));
   const descriptions: Record<(typeof collaborationVerbs)[number], string> = {
-    plan: "Inspect the combined source read-only and write a reviewable cutover manifest. Reports unsupported or ambiguous legacy facts; it guesses no adoption.",
-    apply: "Stage and verify the reviewed manifest in the canonical collaboration target. An identical staged receipt is reused; a target that progressed past verification is never restaged.",
-    activate: "Publish the verified target for this exact manifest after the operator's stop evidence: this resumes its own durable fence or replays its already committed activation, and never republishes another source's authority.",
     restore: "Restore the collaboration image of a verified pair into an ABSENT canonical target, create-only, with a bumped collaboration epoch and a recorded restore receipt. Never overwrites, quarantines or deletes an existing authority.",
     adopt: "Bind THIS checkout to an already published authority whose recorded lineage proves the exact live store and epoch. Mutates no collaboration data; refuses a missing, ambiguous or mismatched lineage and never overwrites a binding.",
     bind: "Record which external Linear project this repository mirrors; workspace and team come from the repository's .mstarc [linear] block, and a different remote project is refused.",

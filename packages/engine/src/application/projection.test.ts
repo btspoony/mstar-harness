@@ -112,7 +112,7 @@ function snapshotDoc(id: string, overrides: Record<string, unknown> = {}): strin
       started_at: STARTED_AT,
       updated_at: STARTED_AT,
       phase: "phase-2-execute",
-      branch: { base: "main", source: `feature/${id}`, target: "main" },
+      branch: { base: "main", work: `feature/${id}`, target: "main" },
       plans: [
         {
           id: `plan-${id}`,
@@ -332,7 +332,7 @@ async function activeWorkflowFixture(name: string, workflowId: string, planId: s
     entry: { id: workflowId, type: "plan", started_at: STARTED_AT, dir: `workflows/${workflowId}` },
     snapshot: {
       schema_version: 1, id: workflowId, type: "plan", status: "running", started_at: STARTED_AT,
-      updated_at: STARTED_AT, phase: "phase-2-execute", branch: { base: "main", source: "feature/active-test", target: "main" },
+      updated_at: STARTED_AT, phase: "phase-2-execute", branch: { base: "main", work: "feature/active-test", target: "main" },
       plans: [{ id: planId, title: "Plan", file: `${planId}.md`, status: "InProgress" }],
       delivery_kind: "development",
     } as unknown as WorkflowSnapshot,
@@ -361,7 +361,7 @@ async function activeWorkflowFixture(name: string, workflowId: string, planId: s
         schema_version: 1, id: workflowId, type: "plan", status: "running", started_at: STARTED_AT,
         updated_at: STARTED_AT, phase: "phase-2-execute",
         plans: [{ id: planId, title: "Active plan", file: `${planId}.md`, status: "InProgress" }],
-        delivery_kind: "development", branch: { base: "main", source: "feature/active", target: "main" },
+        delivery_kind: "development", branch: { base: "main", work: "feature/active", target: "main" },
       } as unknown as WorkflowSnapshot,
       expected: initialized.token,
       operationId: "active-create",
@@ -382,7 +382,7 @@ async function activeWorkflowFixture(name: string, workflowId: string, planId: s
       items: [expect.objectContaining({
         id: workflowId,
         phase: "phase-2-execute",
-        branch: { base: "main", source: "feature/active", target: "main" },
+        branch: { base: "main", work: "feature/active", target: "main" },
         plans: [expect.objectContaining({ planId, progress: "active progress", phase: "phase-2-execute" })],
       })],
     });
@@ -802,7 +802,7 @@ async function activeWorkflowFixture(name: string, workflowId: string, planId: s
     const caller: ExecutionCaller = { sessionId: "coord-plan-moved", role: "coordinator", workflowId };
     await createExecutionWorkflow({ ...f.context, caller }, {
       entry: { id: workflowId, type: "plan", started_at: STARTED_AT, dir: `workflows/${workflowId}` },
-      snapshot: { schema_version: 1, id: workflowId, type: "plan", status: "running", started_at: STARTED_AT, updated_at: STARTED_AT, plans: [{ id: planId, title: "Plan", file: `${planId}.md`, status: "Todo" }], delivery_kind: "development", branch: { source: "feature/moved", target: "main" } } as unknown as WorkflowSnapshot,
+      snapshot: { schema_version: 1, id: workflowId, type: "plan", status: "running", started_at: STARTED_AT, updated_at: STARTED_AT, plans: [{ id: planId, title: "Plan", file: `${planId}.md`, status: "Todo" }], delivery_kind: "development", branch: { work: "feature/moved", target: "main" } } as unknown as WorkflowSnapshot,
       expected: initialized.token, operationId: "create-plan-moved",
     });
     const initial = await refreshProjections(f.context);
@@ -843,7 +843,7 @@ async function activeWorkflowFixture(name: string, workflowId: string, planId: s
     const caller: ExecutionCaller = { sessionId: "coord-row-moved", role: "coordinator", workflowId };
     await createExecutionWorkflow({ ...f.context, caller }, {
       entry: { id: workflowId, type: "plan", started_at: STARTED_AT, dir: `workflows/${workflowId}` },
-      snapshot: { schema_version: 1, id: workflowId, type: "plan", status: "running", started_at: STARTED_AT, updated_at: STARTED_AT, plans: [{ id: planId, title: "Plan", file: `${planId}.md`, status: "Todo" }], delivery_kind: "development", branch: { source: "feature/row-moved", target: "main" } } as unknown as WorkflowSnapshot,
+      snapshot: { schema_version: 1, id: workflowId, type: "plan", status: "running", started_at: STARTED_AT, updated_at: STARTED_AT, plans: [{ id: planId, title: "Plan", file: `${planId}.md`, status: "Todo" }], delivery_kind: "development", branch: { work: "feature/row-moved", target: "main" } } as unknown as WorkflowSnapshot,
       expected: initialized.token, operationId: "create-row-moved",
     });
     const initial = await refreshProjections(f.context);

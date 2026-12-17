@@ -112,7 +112,7 @@ describe("store and execution command surface", () => {
     expect(getStoreCommandDefinitions().map(({ id }) => id)).toEqual([
       "store.init", "store.upgrade", "store.migrate", "store.backup", "store.activate", "store.retire",
       "store.composite-abandon",
-      "store.collaboration.plan", "store.collaboration.apply", "store.collaboration.activate", "store.collaboration.restore",
+      "store.collaboration.restore",
       "store.collaboration.adopt",
       "store.collaboration.bind", "store.collaboration.show",
       "store.collaboration.migrate-export", "store.collaboration.withdraw",
@@ -129,9 +129,9 @@ describe("store and execution command surface", () => {
 
   test("a collaboration verb refuses an omitted or relative target before any store is touched", async () => {
     const root = fixture("collab-target");
-    const missing = await invoke(definition("store.collaboration.plan"), {}, root);
+    const missing = await invoke(definition("store.collaboration.show"), {}, root);
     expect(missing).toMatchObject({ status: "usage", code: "usage", exitCode: 2 });
-    const relative = await invoke(definition("store.collaboration.plan"), { harness: ".mstar" }, root);
+    const relative = await invoke(definition("store.collaboration.show"), { harness: ".mstar" }, root);
     expect(relative).toMatchObject({ status: "usage", code: "usage", exitCode: 2 });
     const noBackup = await invoke(definition("store.collaboration.restore"), { harness: join(root, ".mstar"), operator: "ops" }, root);
     expect(noBackup).toMatchObject({ status: "usage", code: "usage", exitCode: 2 });

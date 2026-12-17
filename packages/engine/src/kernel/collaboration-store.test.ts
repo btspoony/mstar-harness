@@ -6681,7 +6681,7 @@ async function remoteExecutionWorkflow(cache: {
       updated_at: "2026-11-20T00:00:00.000Z",
       plans: [{ id: "p-remote", title: "Remote plan", file: "plans/p-remote.md", status: "Todo" }],
       delivery_kind: "development",
-      branch: { source: "feature/wf-remote", target: "main" },
+      branch: { work: "feature/wf-remote", target: "main" },
     } as unknown as WorkflowSnapshot,
     expected: state.token,
     operationId: "create-wf-remote",

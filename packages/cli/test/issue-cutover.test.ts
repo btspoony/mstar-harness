@@ -115,7 +115,7 @@ await createExecutionWorkflow({ harnessDir: ${JSON.stringify(harness)}, caller }
     schema_version: 1, id: ${JSON.stringify(WORKFLOW_ID)}, type: "plan", status: "running",
     started_at: "2026-09-18T00:00:00Z", updated_at: "2026-09-18T00:00:00Z",
     plans: [${JSON.stringify(planRow())}], delivery_kind: "development",
-    branch: { source: "feature/plan-issues", target: "main" },
+    branch: { work: "feature/plan-issues", target: "main" },
   },
   expected: initialized.token, operationId: "create-issues-workflow",
 });`;
@@ -165,7 +165,7 @@ async function makeFixture(): Promise<Fixture> {
     updated_at: "2026-09-18T00:00:00Z",
     plans: [planRow()],
     delivery_kind: "development",
-    branch: { source: "feature/plan-issues", target: "main" },
+    branch: { work: "feature/plan-issues", target: "main" },
   });
 
   const coordinatorSessionId = "fixture-coordinator";

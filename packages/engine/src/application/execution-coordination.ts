@@ -1881,7 +1881,7 @@ function assertEarlierLayersPublished(context: ExecutionContext, snapshot: Workf
   if (text === undefined) return;
   const earlierPlanIds: string[] = [];
   for (const row of snapshot.plans) {
-    const id = typeof row.id === "string" ? row.id : row.plan_id;
+    const id = row.id;
     if (id === planId) break;
     if (typeof id === "string" && id !== "" && row.status === "Done") earlierPlanIds.push(id);
   }

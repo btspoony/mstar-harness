@@ -985,8 +985,8 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
               }
             }
             const rows = (retained?.plans ?? [])
-              .filter((row) => input.plan === undefined || (typeof row.id === "string" ? row.id : row.plan_id) === input.plan)
-              .map((row) => ({ id: typeof row.id === "string" ? row.id : row.plan_id, title: row.title, file: row.file, status: row.status, deliveryRoute: null }));
+              .filter((row) => input.plan === undefined || row.id === input.plan)
+              .map((row) => ({ id: row.id, title: row.title, file: row.file, status: row.status, deliveryRoute: null }));
             if (input.plan !== undefined && rows.length === 0) {
               return refused(id, "coordination.plan-not-found", `plan ${input.plan} is not a row of terminal workflow ${input.workflow}`, "Read the workflow's rows with mstar workflow status --workflow <workflow-id>, or select the owning workflow.", { workflow_id: input.workflow, plan_id: input.plan });
             }

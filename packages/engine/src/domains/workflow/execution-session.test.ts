@@ -224,7 +224,7 @@ async function sessionFixture(label: string): Promise<Fixture> {
       project: "harness",
       compass_ref: "iterations/iter-20260101-fixture/delivery-compass.md",
       delivery_kind: "development",
-      branch: { base: "main", source: `feature/${PLAN_ID}`, target: "main" },
+      branch: { base: "main", work: `feature/${PLAN_ID}`, target: "main" },
       delivery_worktree_path: join(harnessDir, "wt-delivery"),
       execution_policy: { plan_parallelism: "serial", worktree_mode: "required" },
       plans: [

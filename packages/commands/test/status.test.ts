@@ -88,7 +88,7 @@ describe("status command family", () => {
         started_at: "2026-08-01",
         updated_at: "2026-08-19",
         delivery_kind: "development",
-        branch: { source: "feature/plan-a", target: "main" },
+        branch: { work: "feature/plan-a", target: "main" },
         delivery: {
           compound: { outcome: "created" },
           pr: { repo: "example/project", head: "feature/plan-a", target: "main" },

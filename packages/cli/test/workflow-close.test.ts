@@ -488,7 +488,7 @@ describe("mstar workflow close — prerequisite refusals", () => {
     writeJson(snapshotPath, {
       schema_version: 1, id: WORKFLOW_ID, type: "plan", status: "running",
       started_at: "2026-09-01", updated_at: "2026-09-15", delivery_kind: "development",
-      branch: { source: "feature/close", target: "main" },
+      branch: { work: "feature/close", target: "main" },
       delivery: {
         compound: { outcome: "created" },
       },

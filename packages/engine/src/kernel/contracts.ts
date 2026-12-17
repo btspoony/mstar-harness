@@ -377,15 +377,13 @@ export type WorkflowExecutionPolicy = {
 export type WorkflowBranchAnchors = {
   base?: string;
   work?: string;
-  source?: string;
   target?: string;
 };
 
-/** Resolve the delivery branch recorded by a `branch` object (`work` or legacy `source`). */
+/** Resolve the delivery branch recorded by a `branch` object (`work`). */
 export function deliveryBranchOf(branch: unknown): string | undefined {
   if (!isPlainObject(branch)) return undefined;
-  if (isNonEmptyString(branch.work)) return branch.work;
-  return isNonEmptyString(branch.source) ? branch.source : undefined;
+  return isNonEmptyString(branch.work) ? branch.work : undefined;
 }
 
 export const PREPARE_PHASE = "phase-1-prepare";
@@ -518,7 +516,6 @@ export type ResidualEntry = {
 /** Plan row as parsed from status.json. */
 export type PlanRow = {
   id?: unknown;
-  plan_id?: unknown;
   title?: unknown;
   file?: unknown;
   status?: unknown;
@@ -652,17 +649,13 @@ export function assertDeliveryRegistrationCoherence(
   }
 }
 
-/** Every plan id a `plans[]` row can be addressed by (`id`, else legacy `plan_id`). */
+/** Every plan id a `plans[]` row can be addressed by (canonical `id`). */
 export function rowPlanIds(row: unknown): string[] {
   if (!isPlainObject(row)) return [];
-  const ids: string[] = [];
-  for (const value of [row.id, row.plan_id]) {
-    if (isNonEmptyString(value)) ids.push(value);
-  }
-  return [...new Set(ids)];
+  return isNonEmptyString(row.id) ? [row.id] : [];
 }
 
-/** The canonical single plan id of a row — `id`, else legacy `plan_id`. */
+/** The canonical single plan id of a row (`id`). */
 export function rowPlanId(row: unknown): string | undefined {
   return rowPlanIds(row)[0];
 }
@@ -689,32 +682,12 @@ export function validatePlanRow(row: unknown): GateResult {
   if (!isPlainObject(row)) {
     return { ok: false, violations: [contractViolation("high", "status.plan-row.invalid", "plan row must be an object")] };
   }
-  const { id, plan_id: planId, title, file, status, metadata } = row;
+  const { id, title, file, status, metadata } = row;
 
-  if (id === undefined && planId === undefined) {
-    violations.push(contractViolation("high", "status.plan-row.missing-id", "missing required field: id (or legacy plan_id)"));
+  if (id === undefined) {
+    violations.push(contractViolation("high", "status.plan-row.missing-id", "missing required field: id"));
   } else {
-    if (id !== undefined) {
-      validateContractNonEmptyString(violations, id, "id", "status.plan-row.missing-id", "status.plan-row.invalid-id");
-    }
-    if (planId !== undefined) {
-      validateContractNonEmptyString(
-        violations,
-        planId,
-        "plan_id",
-        "status.plan-row.missing-plan-id",
-        "status.plan-row.invalid-plan-id",
-      );
-    }
-    if (id !== undefined && planId !== undefined && id !== planId) {
-      violations.push(
-        contractViolation(
-          "medium",
-          "status.plan-row.dual-id",
-          "row has both id and plan_id with different values \u2014 write one canonical key (prefer id)",
-        ),
-      );
-    }
+    validateContractNonEmptyString(violations, id, "id", "status.plan-row.missing-id", "status.plan-row.invalid-id");
   }
 
   validateContractNonEmptyString(violations, title, "title", "status.plan-row.missing-title", "status.plan-row.invalid-title");

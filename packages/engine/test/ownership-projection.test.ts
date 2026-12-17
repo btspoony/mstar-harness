@@ -45,7 +45,7 @@ describe("ACTIVE execution ownership projection", () => {
         project: "harness",
         compass_ref: "iterations/iter-20260918-fixture/delivery-compass.md",
         delivery_kind: "development",
-        branch: { base: "main", source: "feature/fixture", target: "main" },
+        branch: { base: "main", work: "feature/fixture", target: "main" },
         delivery_worktree_path: join(harnessDir, "delivery"),
         execution_policy: { plan_parallelism: "serial", worktree_mode: "required" },
         plans: [{ id: "fixture-plan", title: "Fixture plan", file: "plans/fixture-plan.md", status: "Todo" }],

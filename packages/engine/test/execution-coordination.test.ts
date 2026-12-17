@@ -195,7 +195,7 @@ async function seededWorkflow(
         status: "Todo",
       })),
       delivery_kind: options.deliveryKind ?? "development",
-      branch: { source: `feature/${WORKFLOW_ID}`, target: "main" },
+      branch: { work: `feature/${WORKFLOW_ID}`, target: "main" },
     } as unknown as WorkflowSnapshot,
     expected: initialized.token,
     operationId: `create-${label}`,
@@ -1278,7 +1278,7 @@ async function realStandaloneFixture(
     const state = JSON.parse(String(row.state_json)) as Record<string, unknown>;
     state.type = "plan";
     state.delivery_kind = deliveryKind;
-    state.branch = { source: registeredSource, target: "main" };
+    state.branch = { work: registeredSource, target: "main" };
     if (deliveryKind === "verification/report-only") {
       state.completion_policy = "acceptance report";
     }
