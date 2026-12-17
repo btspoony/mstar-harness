@@ -88,13 +88,11 @@ const FLOW: IssueFlow = {
   incompleteHistory: false,
 }
 
-/** see packages/dsh/src/client/panel/read-envelope.ts - `overviewPayload` rewrites exactly these four members when a gap is disclosed. */
+/** see packages/dsh/src/client/panel/read-envelope.ts - `overviewPayload` rewrites exactly these three members when a gap is disclosed. */
 function overviewDTO(): OverviewDTO {
   return {
-    projectId: 'p-1',
-    projects: { state: 'read', data: { items: [], total: 0 } },
     residuals: { state: 'read', data: { open: 2, bySeverity: { critical: 0, high: 1, medium: 1, low: 0, nit: 0 } } },
-    milestones: { state: 'read', data: { projectId: 'p-1', milestones: [], issues: [], unassignedIssues: 0 } },
+    milestones: { state: 'read', data: { milestones: [], issues: [], unassignedIssues: 0 } },
     issueFlow: { state: 'read', data: FLOW },
   }
 }
@@ -186,7 +184,7 @@ describe('refusalState - a settled read with a gap is a refusal', () => {
 describe('overviewPayload - the collaboration members degrade together', () => {
   it('marks every readable collaboration member unavailable under one gap', () => {
     const payload = overviewPayload(envelopeOf(overviewDTO(), 'partial'))
-    for (const member of [payload.projects, payload.residuals, payload.milestones, payload.issueFlow]) {
+    for (const member of [payload.residuals, payload.milestones, payload.issueFlow]) {
       expect(member.state).toBe('unavailable')
     }
     const reason = (payload.issueFlow as { reason: string }).reason
@@ -196,14 +194,14 @@ describe('overviewPayload - the collaboration members degrade together', () => {
 
   it('leaves a member that already answered its own arm alone', () => {
     // see packages/dsh/src/client/panel/read-envelope.ts - `overviewPayload` degrades
-    // only a member the collaboration gap could withhold; a `not-applicable` milestone
-    // member is the store's answer about its subject, not such a row.
+    // only a readable member the collaboration gap could withhold; an unavailable
+    // milestone member already carries its own reason.
     const payload = overviewPayload(envelopeOf(
-      { ...overviewDTO(), milestones: { state: 'not-applicable' as const, reason: 'no project resolved' } },
+      { ...overviewDTO(), milestones: { state: 'unavailable' as const, reason: 'milestone read failed' } },
       'partial',
     ))
-    expect(payload.milestones).toEqual({ state: 'not-applicable', reason: 'no project resolved' })
-    expect(payload.projects.state).toBe('unavailable')
+    expect(payload.milestones).toEqual({ state: 'unavailable', reason: 'milestone read failed' })
+    expect(payload.residuals.state).toBe('unavailable')
   })
 
   it('hands a complete or undisclosed observation back untouched', () => {
@@ -229,11 +227,10 @@ describe('issueFlowSeriesOf - the trend stands behind a disclosed observation on
 })
 
 describe('overviewMemberOf - Focus takes the downgraded payload', () => {
-  it('degrades the project panels under the same gap the Overview destination uses', () => {
+  it('degrades the repository panels under the same gap the Overview destination uses', () => {
     const { member, phase } = overviewMemberOf(readOf(envelopeOf(overviewDTO(), 'partial')))
     expect(phase).toBe('loaded')
     if (member.state !== 'read') throw new Error(`expected a read member, got ${member.state}`)
-    expect(member.data.projects.state).toBe('unavailable')
     expect(member.data.residuals.state).toBe('unavailable')
     expect(member.data.milestones.state).toBe('unavailable')
     expect(member.data.issueFlow.state).toBe('unavailable')
@@ -242,7 +239,6 @@ describe('overviewMemberOf - Focus takes the downgraded payload', () => {
   it('keeps a complete observation readable', () => {
     const { member } = overviewMemberOf(readOf(envelopeOf(overviewDTO(), 'complete')))
     if (member.state !== 'read') throw new Error(`expected a read member, got ${member.state}`)
-    expect(member.data.projects.state).toBe('read')
     expect(member.data.residuals.state).toBe('read')
     expect(member.data.issueFlow.state).toBe('read')
   })

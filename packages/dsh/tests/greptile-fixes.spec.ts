@@ -26,14 +26,12 @@ describe('P1 — a project opens the read that exists', () => {
     expect(String(refused)).toContain('unknown dashboard view')
   })
 
-  it('a project open reads its milestone body through the overview view, scoped to the project', async () => {
-    // see packages/dsh/src/client/panel/panel-shell.tsx - detailReadTarget maps the project page onto a served view, so the engine read below proves it.
-    const target = detailReadTarget('project-detail', 'proj-1')
+  it('the milestones destination reads the served milestones view directly', async () => {
+    expect(detailReadTarget('workflow-detail', 'wf-1')).toEqual({ view: 'workflow-detail', id: 'wf-1' })
+    expect(destinationReadView('milestones', null)).toBe('milestones')
     const read = await readDashboardView({
       context: { harnessDir: join(PKG_DIR, '..', '..', '.does-not-exist') },
-      view: target.view as never,
-      params: target.params,
-      ...(target.id === undefined ? {} : { id: target.id }),
+      view: 'milestones',
     }).catch((error: unknown) => error)
     // see packages/engine/src/application/dashboard-view.ts - an absent store refuses on the store, never on an unknown view name.
     expect(String(read)).not.toContain('unknown dashboard view')
@@ -47,7 +45,7 @@ describe('P1 — the Iterations destination answers without a binding', () => {
     expect(destinationReadView('runtime', 'workflows')).toBe('workflows')
     expect(destinationReadView('runtime', null)).toBe('runtime')
     expect(destinationReadView('overview', null)).toBe('overview')
-    expect(destinationReadView('projects', null)).toBe('projects')
+    expect(destinationReadView('milestones', null)).toBe('milestones')
     // Only the session landing asks for nothing.
     expect(destinationReadView('focus', null)).toBeNull()
   })

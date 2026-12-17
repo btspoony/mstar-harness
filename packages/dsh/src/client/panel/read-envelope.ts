@@ -63,7 +63,6 @@ export function overviewPayload(envelope: ReadEnvelope<OverviewDTO>): OverviewDT
     member.state === 'read' ? { state: 'unavailable', reason } : member
   return {
     ...envelope.data,
-    projects: undisclosed(envelope.data.projects),
     residuals: undisclosed(envelope.data.residuals),
     milestones: undisclosed(envelope.data.milestones),
     issueFlow: undisclosed(envelope.data.issueFlow),

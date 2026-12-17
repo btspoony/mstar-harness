@@ -14,10 +14,10 @@
 import { defineStore } from '@deepseek-ai/dsh-client-store'
 
 /** The four product destinations plus this host's session landing. */
-export type PanelDestination = 'focus' | 'overview' | 'issues' | 'projects' | 'runtime'
+export type PanelDestination = 'focus' | 'overview' | 'issues' | 'milestones' | 'runtime'
 
 /** Legal destinations, in nav order. */
-const DESTINATIONS: readonly PanelDestination[] = ['focus', 'overview', 'issues', 'projects', 'runtime']
+const DESTINATIONS: readonly PanelDestination[] = ['focus', 'overview', 'issues', 'milestones', 'runtime']
 
 /** The two list browsers nested under Runtime, in navigation order. */
 export const RUNTIME_BROWSERS = ['workflows', 'iterations'] as const

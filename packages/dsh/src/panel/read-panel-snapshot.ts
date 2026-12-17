@@ -196,8 +196,6 @@ export async function readPanelSnapshot(input: {
   workflowId?: string
   /** A client-asserted iteration id; the harness catalog resolves one when absent. */
   iterationId?: string
-  /** A client-asserted project id; the harness catalog resolves one when absent. */
-  projectId?: string
   /** The validated session the catalog cache is keyed by (absent ⇒ no retained read). */
   sessionId?: string
   /** The validated session workspace, the cache key's second half. */
