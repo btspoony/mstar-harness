@@ -65,7 +65,7 @@ Raw bundle files may disappear after the working context is gone. Before Done, P
   - compact per-goal/AC provenance (goal item → AC → task → evidence record) with declared evidence type, result, applicable revisions and coverage/gaps; disputed outcomes kept against their original revisions; independent-review coverage recorded with its reason — unresolved as `missing`, `truncated`, `abstained` without a human rating or `cross-family-unavailable` (a reviewer limit reported as `cross-family: unavailable`), covered as `human-rated`, with a reference to that rating, where a human rating exists on the same evidence; exact report pointer (`pm-acceptance.md` → `{SDD_DIR}/review/pm-acceptance.md`)
   - evidence reused versus newly executed bounded checks, with provenance preserved and the accepted decision unchanged by reuse; what each coverage state means, what it leaves unsupported and how it recovers stay owned by `mstar-roles/references/project-manager/acceptance.md` § Coverage and stopping
   - related issue dispositions and verification evidence
-- `{HARNESS_DIR}/store.db` linked issues: open-item machine SSOT (`mstar issue list` / `mstar issue show`); `{PROJECT_DIR}/<id>/residuals.json` is migration history only.
+- `{HARNESS_DIR}/store.db` linked issues: open-item machine SSOT (`mstar issue list` / `mstar issue show`); 4.x `projects/<id>/residuals.json` registers are migration history only (no reader in 6.0.0-rc.2; migrate with 5.x / 6.0.0-rc.1 before upgrading).
 
 The durable summary is not a paste of raw reports. It is a small gate record sufficient for handoff after `{SDD_DIR}` is unavailable. The `Compound disposition` line is the one post-`Done` append: it records the authored outcome on a development plan without amending the engine completion payload.
 
@@ -73,7 +73,7 @@ Decision rationale that must outlive the plan is not a durable-summary body: it 
 
 ## Residual findings（R#）：权威在哪、和主 plan 谁先谁后？
 
-- **Open 条目的单一事实来源（SSOT）**是 **`{HARNESS_DIR}/store.db` 的 plan-linked issues**（canonical → `mstar-artifacts` SKILL.md；字段 → `references/status-and-residuals.md`）。会话 handoff、关闭流程以 issue 状态为准；project register 数组仅作迁移历史，任何 authority 状态下都不是写目标。**跨 clone** 须持久的 finding 须提升入 tracked `{KNOWLEDGE_DIR}/` / `{SPECS_DIR}/` 等。
+- **Open 条目的单一事实来源（SSOT）**是 **`{HARNESS_DIR}/store.db` 的 plan-linked issues**（canonical → `mstar-artifacts` SKILL.md；字段 → `references/status-and-residuals.md`）。会话 handoff、关闭流程以 issue 状态为准；历史 project register 仅作迁移历史，任何 authority 状态下都不是写目标。**跨 clone** 须持久的 finding 须提升入 tracked `{KNOWLEDGE_DIR}/` / `{SPECS_DIR}/` 等。
 - **推荐操作顺序**（避免报告与 store 两套身份漂移）：
   1. PM 读完 review bundle 并完成去重合并；已有 issue 复用身份，重复出现追加 occurrence。
   2. **立即**经 `mstar plan issue-add`（计划内）或 `mstar issue add` 捕获，保留 reviewer seat、bundle basename、finding id 与 review range 等来源证据；以回执 issue id 追踪，不写 register。
@@ -98,8 +98,7 @@ Decision rationale that must outlive the plan is not a durable-summary body: it 
 
 **QC 落盘与宿主权限**：`qc-specialist` / `qc-specialist-2` / `qc-specialist-3` 在支持路径白名单的宿主上，默认 **仅可** 写入或编辑 Assignment 指定的 **`{SDD_DIR}/review/`** 下 **`.md`**。权限范围应按 Assignment 的绝对报告路径配置；worktree 默认根为 `<parent-of-repo-root>/{repo-basename}.worktrees/`（repo root 为 Git top-level 的 realpath），不据此假定任何相对权限 glob 的解析基准或覆盖范围。报告文件**必须**以 YAML **frontmatter** 开头（键见各 QC agent 提示词）。
 
-**QC 报告与 Git**：默认 raw QC/PM Acceptance bundle **不**执行 `git add` / `git commit`。PM 将 durable gate summary 写入主 plan（authored artifact；默认 gitignored），并在当轮捕获/关闭 store 中的 plan-linked issues。**跨 clone 须持久的** finding 或决策须提升入 tracked `{KNOWLEDGE_DIR}/` / `{SPECS_DIR}/` 或 `{HARNESS_DIR}/AGENTS.md` — **勿**默认 `git add` `status.json` / `workflows/` / `projects/` / `plans/`。若项目显式 opt-in 跟踪审计报告，在 Assignment 写 `Review archive mode: tracked reports` 并使用项目 allow rules。
-PM 提交显式 opt-in 的 tracked reports 时仅用已配置身份；身份缺失或失败则 **Blocked**，不得编造或逐次提交覆盖身份 → `mstar-roles/references/_shared/leaf-executor-core.md`「Git NEVER (repo writes)」。
+**QC 报告与 Git**：默认 raw QC/PM Acceptance bundle **不**执行 `git add` / `git commit`。PM 将 durable gate summary 写入主 plan（authored artifact；默认 gitignored），并在当轮捕获/关闭 store 中的 plan-linked issues。**跨 clone 须持久的** finding 或决策须提升入 tracked `{KNOWLEDGE_DIR}/` / `{SPECS_DIR}/` 或 `{HARNESS_DIR}/AGENTS.md` — **勿**默认 `git add` `status.json` / `workflows/` / `notes/` / `plans/`。若项目显式 opt-in 跟踪审计报告，在 Assignment 写 `Review archive mode: tracked reports` 并使用项目 allow rules。PM 提交显式 opt-in 的 tracked reports 时仅用已配置身份；身份缺失或失败则 **Blocked**，不得编造或逐次提交覆盖身份 → `mstar-roles/references/_shared/leaf-executor-core.md`「Git NEVER (repo writes)」。
 
 ## 主 plan 内任务清单（Markdown checkbox）
 

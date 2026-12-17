@@ -11,13 +11,13 @@ Execution state is active-only: recognized v1/v2 execution sources are never imp
 - **ACTIVE root register** — `{HARNESS_DIR}/store.db` (`execution_registry` + `execution_meta.root_updated_at`), read through `mstar status validate` (no path). PM close caller: `mstar workflow close --workflow <id>` — one store transaction writes the terminal workflow state and unregisters the workflow (procedure → `mstar-roles/references/project-manager/workflow-close.md`「Terminal write」+「Unregister」; route → lifecycle contract §4g).
 - **ACTIVE workflow / plan state** — store `execution_*` tables, read through `mstar plan status` / `mstar status validate`. Rows hold source metadata, configuration, progress and completion. Workflow-wide delivery merge exclusion is `execution_integration_leases`. Per-row execution leases are removed. `<id>` is the plan or iteration workflow id.
 - **Persist surface** — user-facing `mstar persist` and engine `ArtifactKind` accept `review` and `json` only. No internal status/snapshot writer remains. `mstar harness init` does not write `status.json`.
-- **Project files** — residual registers are migration history; open items live in collaboration issues, with project-less flows assigned to `_default`. Project structure rules → `mstar-project-governance`.
+- **Legacy project registers** — 4.x `projects/<id>/residuals.json` files are migration history only; 6.0.0-rc.2 has no reader, so migrate them with 5.x / 6.0.0-rc.1 `mstar store migrate` before upgrading; open items live in repository-scoped collaboration issues. Governance rules → `mstar-project-governance`.
 
-**Migration sources:** root `status.json` and the workflow snapshot are retained history. The DB execution domain is the SSOT. **open item 的 SSOT 是 collaboration lane 的 issue**（→ § Issue capture below）；project register 是**迁移历史**。Canonical residual definitions → **`mstar-artifacts` SKILL.md** ("Execution authority, migration sources, and open residual (summary)"); this reference covers **ACTIVE fields, severity, issue lifecycle and engine-check commands**.
+**Migration sources:** root `status.json` and the workflow snapshot are retained history. The DB execution domain is the SSOT. **open item 的 SSOT 是 collaboration lane 的 issue**（→ § Issue capture below）；历史 project register 是**迁移历史**（6.0.0-rc.2 无 reader，升级前用 5.x / 6.0.0-rc.1 迁移）。Canonical residual definitions → **`mstar-artifacts` SKILL.md** ("Execution authority, migration sources, and open residual (summary)"); this reference covers **ACTIVE fields, severity, issue lifecycle and engine-check commands**.
 
 **Why this matters:** The issue store is the working copy's local risk/decision SSOT. Chat-only or ephemeral findings without a store update cannot be inherited reliably. PM captures confirmed items after review and closes only after evidence-backed PM Acceptance; capture and closure authority → **`mstar-project-governance` § Issue capture**.
 
-**Cross-clone handoff** (default git policy): tracked `{HARNESS_DIR}/AGENTS.md`, `{KNOWLEDGE_DIR}/**`, `{SPECS_DIR}/**`, and root `CONCEPTS.md` / `STRATEGY.md` when used. Residuals that must survive clone must be **promoted** (compound) or written into those tracked results — do not treat `status.json` / `workflows/` / `projects/` / `plans/` as the default clone handoff surface.
+**Cross-clone handoff** (default git policy): tracked `{HARNESS_DIR}/AGENTS.md`, `{KNOWLEDGE_DIR}/**`, `{SPECS_DIR}/**`, and root `CONCEPTS.md` / `STRATEGY.md` when used. Residuals that must survive clone must be **promoted** (compound) or written into those tracked results — do not treat `status.json` / `workflows/` / `notes/` / `plans/` as the default clone handoff surface.
 
 ## Issue capture and open items（capture duty pointer）
 
@@ -307,11 +307,11 @@ Plain append-only JSON-lines notes for merge closure, batch close and correction
 **Compute (canonical):** CLI / engine (do **not** hand-count):
 
 ```bash
-# Engine-check (when available): the CLI prints total_open / by_severity / by_project (informational exit 0)
+# Engine-check (when available): the CLI prints total_open / by_severity (informational exit 0)
 mstar status tech-debt
 ```
 
-- Current rollup uses `readIssueRollup`: `total_open` / `by_severity` / `by_project`.
+- Current rollup uses `readIssueRollup`: `total_open` / `by_severity`.
 - The rollup **does not write** anything.
 
 ---

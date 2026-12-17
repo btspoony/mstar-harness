@@ -20,14 +20,14 @@ When the request says `dry-run`, stop after Discover and the AC list: report the
 Find each value from the invocation, Wish Prompt and workspace first; ask once only for what stays missing or ambiguous.
 
 - **Lead choice** — the invocation context, Wish Prompt or user's words. Never guess when none is named: ask which agent to launch, using `hc templates` or the installed CLI list as context.
-- **Project reference directory** — the project id under the harness projects root (default `.mstar/projects/<id>/references/`; honor `.mstarc` and the CLI path resolver). Use the existing matching project directory; ask when several match or none can be inferred. Create it when absent.
-- **Design file name** — `<wish-slug>-lead-design.md` in that directory; never overwrite an existing file without asking.
+- **Notes directory** — `{NOTES_DIR}` (default `.mstar/notes/`; honor `.mstarc notes_dir` and `mstar harness paths`). Use `{NOTES_DIR}/YYYY-MM-DD/` for today's date, creating it when absent; no project id.
+- **Design file name** — `<wish-slug>-lead-design.md` under that dated directory; create-only, never overwrite an existing file without asking.
 - **Repository cwd and session name** — the current repository root and a short non-colliding channel name (read live sessions first); derive when clear.
 - **Channel** — the active host's carrier from `references/channel.md`.
 
 ### Save the lead design
 
-Before launching or sending, write the lead-design reference: the Wish Prompt's lead approach (title, mechanism, feasibility/cost/risk and validation), hard constraints, metric, guardrails, falsifier and the full Wish Prompt verbatim. Use only the Wish report's facts; add project id, date and source note. Publish this write's AC list before editing and keep the write inside the references directory.
+Before launching or sending, write the lead-design reference: the Wish Prompt's lead approach (title, mechanism, feasibility/cost/risk and validation), hard constraints, metric, guardrails, falsifier and the full Wish Prompt verbatim. Use only the Wish report's facts; add date and source note. Publish this write's AC list before editing and keep the write in the dated `{NOTES_DIR}` directory; no DB row, schema or gate applies.
 
 ### Launch and hand off
 
