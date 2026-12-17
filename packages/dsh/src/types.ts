@@ -218,15 +218,6 @@ export interface MilestoneSourceView {
   readonly diagnostic: string | null
 }
 
-/** The additive project rollup, sourced from store authority and open issues. */
-export interface MstarHarnessProject {
-  /** see packages/dsh/src/types.ts - Milestone names in deterministic catalog-project order, ordinal order within each project. */
-  readonly milestones: readonly string[]
-  readonly milestoneSource: MilestoneSourceView
-  /** Open-issue counts by severity across the harness (non-zero severities only — same rollup as `state.residuals`). */
-  readonly openResiduals: readonly HarnessResidualView[]
-}
-
 /**
  * The catalog's workflow selection result (compass v3.0.0 § Catalog
  * selection rule): the lifecycle the state section aggregates, resolved by
@@ -270,7 +261,7 @@ export type WorkflowSelectionView =
 /**
  * The workspace-state digest section of the unified engine-status row: the
  * plan registry, open residual counts and detail, branch/policy anchors and
- * row scopes, the project rollup, the knowledge document digest, the steering
+ * row scopes, the milestone rollup, the knowledge document digest, the steering
  * compass direction one-liner and the agent-flow ledger view. All fields come
  * from the same per-workspace cached build as the rest of the row (one ACTIVE
  * execution graph / compass / document-listing read per cache refresh — the
@@ -303,8 +294,10 @@ export interface MstarHarnessState {
   readonly plans: readonly HarnessPlanView[]
   /** Open issue counts by severity (non-zero only) — the issue authority's own rollup. */
   readonly residuals: readonly HarnessResidualView[]
-  /** see packages/dsh/src/types.ts - The additive project rollup (compass v3.0.0 AC-4 — the panel's fifth zone): store-authoritative milestones plus open-issue counts. Always-present (lossless), including an explicit milestone-source verdict. */
-  readonly project: MstarHarnessProject
+  /** Store-authoritative milestone names in deterministic catalog order, ordinal order within each milestone. Always-present (lossless). */
+  readonly milestones: readonly string[]
+  /** Whether the store-backed milestone rollup answered or could not be read. Always-present (lossless), including the explicit verdict. */
+  readonly milestoneSource: MilestoneSourceView
   /**
    * Open issue detail (issue id + severity + title), in the issue authority's
    * own order (severity rank desc → last real activity desc → id asc) and

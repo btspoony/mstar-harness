@@ -708,7 +708,7 @@ describe('compact engine-status delta — the model-row comparison key', () => {
       ['row scopes', (mutated) => { if (mutated.state !== null) (mutated.state as { rowScopes: unknown }).rowScopes = [] }],
       ['branch policy', (mutated) => { if (mutated.state !== null) (mutated.state as { pushPolicy: unknown }).pushPolicy = null }],
       ['delivery head ref', (mutated) => { if (mutated.state !== null) (mutated.state as { deliveryHeadRef: unknown }).deliveryHeadRef = null }],
-      ['project milestones', (mutated) => { if (mutated.state !== null) (mutated.state.project as { milestones: unknown }).milestones = [] }],
+      ['milestone rollup', (mutated) => { if (mutated.state !== null) (mutated.state as { milestones: unknown }).milestones = [] }],
       ['store diagnostic', (mutated) => { if (mutated.state !== null && mutated.state.storeFacts !== undefined) (mutated.state.storeFacts as { diagnostic: unknown }).diagnostic = null }],
       ['workflow type/status (digest facts)', (mutated) => { if (mutated.state !== null) { (mutated.state as { workflowType: unknown }).workflowType = 'plan'; (mutated.state as { workflowStatus: unknown }).workflowStatus = 'paused' } }],
     ]
@@ -1537,8 +1537,8 @@ describe('the project milestone rollup feeds the gate from the store', () => {
     if (state === null) throw new Error('expected a state section')
     // see packages/dsh/tests/catalog.spec.ts - // The gate reads the store milestone rollup, not a hand-built payload: the
     // names arrive in ordinal order within the repository.
-    expect(state.project.milestones).toEqual(['P1 foundation', 'Release the panel'])
-    expect(state.project.milestoneSource).toEqual({ kind: 'present', diagnostic: null })
+    expect(state.milestones).toEqual(['P1 foundation', 'Release the panel'])
+    expect(state.milestoneSource).toEqual({ kind: 'present', diagnostic: null })
   })
 
   it('a failed milestone read answers the explicit unavailable source, never an empty success', async () => {
@@ -1558,9 +1558,9 @@ describe('the project milestone rollup feeds the gate from the store', () => {
 
     const state = (await buildCatalogPayloadWithStore(app.ctx, harnessDir)).state
     if (state === null) throw new Error('expected a state section')
-    expect(state.project.milestones).toEqual([])
-    expect(state.project.milestoneSource.kind).toBe('unavailable')
-    expect(state.project.milestoneSource.diagnostic).not.toBeNull()
+    expect(state.milestones).toEqual([])
+    expect(state.milestoneSource.kind).toBe('unavailable')
+    expect(state.milestoneSource.diagnostic).not.toBeNull()
   })
 
   it('milestone names arrive in ordinal order from one read', async () => {
@@ -1576,8 +1576,8 @@ describe('the project milestone rollup feeds the gate from the store', () => {
 
     const state = (await buildCatalogPayloadWithStore(app.ctx, harnessDir)).state
     if (state === null) throw new Error('expected a state section')
-    expect(state.project.milestones).toEqual(['P1 foundation', 'Release the panel'])
-    expect(state.project.milestoneSource).toEqual({ kind: 'present', diagnostic: null })
+    expect(state.milestones).toEqual(['P1 foundation', 'Release the panel'])
+    expect(state.milestoneSource).toEqual({ kind: 'present', diagnostic: null })
   })
 })
 

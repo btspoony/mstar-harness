@@ -69,7 +69,6 @@ const CODE_ROOTS = [
   "packages/cli/src",
   "packages/dsh/src",
   "packages/omp/src",
-  "packages/opencode/src",
   "packages/opencode-v2/src",
   "commands",
   "hooks",

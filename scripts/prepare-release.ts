@@ -21,7 +21,7 @@
  * Fragment format (`.changes/unreleased/<slug>.md`):
  *   ---
  *   category: Changed        # optional; one of Breaking | Added | Changed | Fixed | Removed | Security
- *   packages: root           # optional; comma list of root | cli | opencode | engine
+ *   packages: root           # optional; comma list of root | cli | opencode-v2 | engine | commands | dsh | omp
  *   ---
  *   - English bullet.
  *   - Another English bullet.
@@ -38,6 +38,8 @@ import { buildZcodeHooks } from "./build-zcode-hooks.ts";
 import {
   CHANGELOGS,
   DEFAULT_VERSION_PATH,
+  ENGINE_RANGE_SURFACES,
+  type EngineRangeSurface,
   RELEASE_VERSION_RE,
   RELEASED_WORKSPACES,
   ROOT_VERSIONED_DEPENDENCIES,
@@ -68,7 +70,6 @@ const ARCHIVE_DIR = `${CHANGES_DIR}/archive`;
 const FRAGMENT_PACKAGES = [
   "root",
   "cli",
-  "opencode",
   "opencode-v2",
   "engine",
   "commands",
@@ -316,14 +317,14 @@ export function buildSectionBody(target: (typeof CHANGELOGS)[number], frags: Fra
       lines.push(
         "### 版本对齐",
         "",
-        `- 提升 monorepo 根、\`@mstar-harness/opencode\`、\`@mstar-harness/opencode-v2\`、\`@mstar-harness/cli\`、\`@mstar-harness/engine\`、\`@mstar-harness/dsh\`、Cursor/Codex/Kimi/ZCode/omp/Claude/StepCode 插件清单、便携式 Agent Plugins 清单及三份 marketplace 清单：**→ ${version}**。`,
+        `- 提升 monorepo 根、\`@mstar-harness/opencode-v2\`、\`@mstar-harness/cli\`、\`@mstar-harness/engine\`、\`@mstar-harness/dsh\`、Cursor/Codex/Kimi/ZCode/omp/Claude/StepCode 插件清单、便携式 Agent Plugins 清单及三份 marketplace 清单：**→ ${version}**。`,
         "",
       );
     } else {
       lines.push(
         "### Version alignment",
         "",
-        `- Bump monorepo root, \`@mstar-harness/opencode\`, \`@mstar-harness/opencode-v2\`, \`@mstar-harness/cli\`, \`@mstar-harness/engine\`, \`@mstar-harness/dsh\`, Cursor/Codex/Kimi/ZCode/omp/Claude/StepCode plugin manifests, the portable Agent Plugins manifest, and all three marketplace manifests: **→ ${version}**.`,
+        `- Bump monorepo root, \`@mstar-harness/opencode-v2\`, \`@mstar-harness/cli\`, \`@mstar-harness/engine\`, \`@mstar-harness/dsh\`, Cursor/Codex/Kimi/ZCode/omp/Claude/StepCode plugin manifests, the portable Agent Plugins manifest, and all three marketplace manifests: **→ ${version}**`,
         "",
       );
     }
@@ -331,11 +332,7 @@ export function buildSectionBody(target: (typeof CHANGELOGS)[number], frags: Fra
     for (const g of groups) {
       lines.push(`### ${g.category}`, "", ...g.bullets, "");
     }
-    const note =
-      target.pkg === "opencode"
-        ? `- Version alignment with harness **${version}** (no OpenCode package API change).`
-        : `- Version alignment with harness **${version}**.`;
-    lines.push(note, "", `See root [CHANGELOG.md](../../CHANGELOG.md) **${version}**.`, "");
+    lines.push(`- Version alignment with harness **${version}**.`, "", `See root [CHANGELOG.md](../../CHANGELOG.md) **${version}**.`, "");
   }
   return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
@@ -382,13 +379,23 @@ export async function bumpJsonVersion(
  * this release (the shared `ROOT_VERSIONED_DEPENDENCIES` list): each shipped range
  * must stay resolvable outside the workspace.
  */
+export function syncDependencySectionSpec(
+  text: string,
+  path: string,
+  section: EngineRangeSurface["section"],
+  name: string,
+  spec: string,
+): string {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`("${section}"\\s*:\\s*\\{[^{}]*?"${escaped}"\\s*:\\s*")[^"]*(")`);
+  if (!re.test(text)) throw new Error(`${path}: could not find ${section}["${name}"]`);
+  return text.replace(re, `$1${spec}$2`);
+}
+
 export function syncRootDependencySpecs(text: string, version: string): string {
   let synced = text;
   for (const name of ROOT_VERSIONED_DEPENDENCIES) {
-    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const re = new RegExp(`("dependencies"\\s*:\\s*\\{[^{}]*?"${escaped}"\\s*:\\s*")[^"]*(")`);
-    if (!re.test(synced)) throw new Error(`package.json: could not find dependencies["${name}"]`);
-    synced = synced.replace(re, `$1^${version}$2`);
+    synced = syncDependencySectionSpec(synced, "package.json", "dependencies", name, `^${version}`);
   }
   return synced;
 }
@@ -535,13 +542,16 @@ async function main(): Promise<void> {
     await Bun.write(path, pinMcpLauncher(await Bun.file(path).text(), version));
   }
 
-  // Hosted installs consume the root manifest, so every package dependency
-  // published in this release must use a registry-resolvable semver range.
-  {
-    const rootPath = "package.json";
-    const text = await Bun.file(rootPath).text();
-    await Bun.write(rootPath, syncRootDependencySpecs(text, version));
-    console.log(`sync: ${rootPath} runtime workspace dependencies -> ^${version}`);
+  // Hosted installs consume the root manifest, and published plugins declare
+  // their engine peer range; every recorded range must use a registry-resolvable
+  // semver range.
+  for (const surface of ENGINE_RANGE_SURFACES) {
+    const text = await Bun.file(surface.path).text();
+    await Bun.write(
+      surface.path,
+      syncDependencySectionSpec(text, surface.path, surface.section, surface.name, `^${version}`),
+    );
+    console.log(`sync: ${surface.path} ${surface.section}["${surface.name}"] -> ^${version}`);
   }
 
   archiveFragments(version, frags);

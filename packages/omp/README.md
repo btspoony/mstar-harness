@@ -2,7 +2,7 @@
 
 Morning Star harness plugin for [omp (Oh My Pi)](https://omp.sh).
 
-Install this package with `omp plugin install` — it bundles the engine **inline** (zero runtime `@mstar-harness/engine` dependency), plus `mstar-*` skills, role agents, the `pm` / `pm-iteration` entries, and the omp runtime gates (status/dispatch/lease validation), so multi-role workflows (PM routing, SDD implement, QC tri-review, iteration lifecycle) work the same way as in the OpenCode, Cursor, and Codex plugins.
+Install this package with `omp plugin install` — it bundles the engine **inline** (zero runtime `@mstar-harness/engine` dependency), plus `mstar-*` skills, role agents, the `pm` / `pm-iteration` entries, and the omp runtime gates (status-write and task-dispatch enforcement), so multi-role workflows (PM routing, SDD implement, QC tri-review, iteration lifecycle) work the same way as in the other host plugins.
 
 ## Install
 
@@ -24,7 +24,7 @@ Maintainers / local checkouts: `omp plugin link /path/to/mstar-harness/packages/
 
 | Path in package | Contents |
 |-----------------|----------|
-| `hooks/pre/mstar-gates.js` | `tool_call` pre-hook — blocking enforcement gate for harness coordination-document writes and task dispatches. Its issue-authority refusals are **unconditional** in every enforcement mode: a direct write to `{HARNESS_DIR}/store.db` (`-wal`/`-shm` included), a write to a retired project register while the store is the active authority, and an unreadable authority (below-floor runtime, missing `node:sqlite`, corrupt or busy store — fails closed) |
+| `hooks/pre/mstar-gates.js` | `tool_call` pre-hook — blocking enforcement gate for harness coordination-document writes and task dispatches. Its authority refusals are **unconditional** in every enforcement mode: a direct write to `{HARNESS_DIR}/store.db` (`-wal`/`-shm` included), a write to a retired coordination document while the execution authority is ACTIVE, and an unreadable authority (below-floor runtime, missing `node:sqlite`, corrupt or busy store — fails closed) |
 | `extensions/coordinator.js` | Coordinator identity extension: host-derived `mstar_coordinator` tool (`bind` / `show-recovery` / `recover`) and shell identity injection (`MSTAR_HOST_SESSION_ID`, `MSTAR_LEAF_SEAT`) |
 | `extensions/goal-verification.js` | Opt-in Goal + Verification routing hints: a `before_subagent_spawn` `note` for `verifier` spawns reporting configured candidate model-family status (different family or `cross-family unavailable`). Because omp 19.6 retains a spawn `note` when `model` is present, the handler echoes the already-configured `event.patterns` unchanged as `model`; it never selects a different model, returns `block`/`reason`, or overrides native configuration. The native plugin setting `prepareSlow` (default `false`) switches a top-level session to `@slow` while `mstar-prepare` runs and restores the prior model once a plan Goal Contract is owner-confirmed (`goal_contract_confirmation: owner-confirmed` with equal non-empty revisions). No notices, advisories, or automatic continuation turns; pending state is in-memory and a reload keeps the current model until `/model` |
 | `extensions/mcp-identity.js` | Injects the host session id into eligible Morning Star MCP calls (see the `mcp.json` row) |
@@ -61,7 +61,7 @@ From the repository root:
 
 ```bash
 bun install
-bun run omp:build   # bundle-assets + dist bundles + root discovery mirrors
+bun run omp:build   # bundle-assets + hooks/extensions bundles
 ```
 
 Plugin sources: `packages/omp/src/hooks/pre/mstar-gates.ts`, `packages/omp/src/extensions/coordinator.ts` (coordinator identity + shell identity injection), `packages/omp/src/extensions/goal-verification.ts` (verifier family note + opt-in `prepareSlow` handoff), and `packages/omp/src/extensions/mcp-identity.ts`.

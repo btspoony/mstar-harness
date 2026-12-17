@@ -13,9 +13,9 @@
  * OpenCode project cwd must not influence which assets load (same rule as V1
  * `packages/opencode/src/mstar.ts`).
  *
- * Projection semantics (shared contract §Q2, pinned from upstream tag `v2.4.2`:
- * https://github.com/anomalyco/opencode/blob/v2.4.2/packages/schema/src/config/agent.ts
- * and https://github.com/anomalyco/opencode/blob/v2.4.2/packages/schema/src/permission.ts):
+ * Projection semantics (shared contract §Q2, pinned from upstream tag `v2.5.1`:
+ * https://github.com/anomalyco/opencode/blob/v2.5.1/packages/schema/src/config/agent.ts
+ * and https://github.com/anomalyco/opencode/blob/v2.5.1/packages/schema/src/permission.ts):
  * - agent frontmatter `prompt` (the markdown body) → V2 `system`;
  * - legacy `tools` and `permission.*` actions are projected to ordered V2 permission
  *   rules (`{action, resource, effect}`, last-match-wins); legacy `bash` and `task`
@@ -34,18 +34,18 @@ import { fileURLToPath } from "node:url";
 import { extractFrontmatterAndBody, parseSimpleFrontmatter } from "@mstar-harness/engine/kernel";
 import type { JsonObject } from "@mstar-harness/engine/kernel";
 
-/** V2 agent-mode literals at v2.4.2
- * (installed: `@opencode/schema@2.4.2` `dist/config/agent.d.ts:26`):
+/** V2 agent-mode literals at v2.5.1
+ * (installed: `@opencode/schema@2.5.1` `dist/config/agent.d.ts:26`):
  * `mode: Schema.Literals(["subagent", "primary", "all"])`.
- * https://github.com/anomalyco/opencode/blob/v2.4.2/packages/schema/src/config/agent.ts */
+ * https://github.com/anomalyco/opencode/blob/v2.5.1/packages/schema/src/config/agent.ts */
 const V2_AGENT_MODES = ["subagent", "primary", "all"] as const;
 export type V2AgentMode = (typeof V2_AGENT_MODES)[number];
 
-/** V2 permission rule at v2.4.2
- * (installed: `@opencode/schema@2.4.2` `dist/permission.d.ts:288-302`):
+/** V2 permission rule at v2.5.1
+ * (installed: `@opencode/schema@2.5.1` `dist/permission.d.ts:288-302`):
  * `Rule = { action: string, resource: string, effect: "allow"|"deny"|"ask" }`,
  * `Ruleset = Rule[]` (ordered, last-match-wins).
- * https://github.com/anomalyco/opencode/blob/v2.4.2/packages/schema/src/permission.ts */
+ * https://github.com/anomalyco/opencode/blob/v2.5.1/packages/schema/src/permission.ts */
 export type PermissionRule = {
   action: string;
   resource: string;
@@ -128,13 +128,11 @@ export function loadAgentsFromDir(agentsDirPath: string): Record<string, JsonObj
   return result;
 }
 
-/** Seat a command runs as, read from its own `## Entry` block: a lead entry
- * binds `project-manager`, a direct pack binds its declared View (a
- * coordination or `none` View binds no seat).
+/** Seat a command runs as, read from its own `## Entry` block: a direct pack
+ * binds its declared View (a coordination or `none` View binds no seat).
  * see skills/mstar-harness-core/references/entry-contract.md */
 const entrySeat = (body: string): string | undefined => {
   const entry = body.split(/^## /m).find((part) => /^Entry\b/.test(part)) ?? "";
-  if (/^- Work mode: `lead`/m.test(entry)) return "project-manager";
   const mode = entry.match(/^- Mode: `([^`]+)`/m)?.[1];
   if (mode === undefined || !/^direct · (?:read-only|writable|verification)$/.test(mode)) return undefined;
   const view = entry.match(/View: `([^`]+)`/)?.[1];
@@ -226,7 +224,7 @@ const isPermissionEffect = (value: unknown): value is PermissionRule["effect"] =
   value === "allow" || value === "deny" || value === "ask";
 
 // Legacy harness actions map to V2 permission actions declared at
-// https://github.com/anomalyco/opencode/blob/v2.4.2/packages/schema/src/permission.ts.
+// https://github.com/anomalyco/opencode/blob/v2.5.1/packages/schema/src/permission.ts.
 // The legacy `edit` action covers BOTH V2 file-mutation tools: the V2 plugin
 // grants reviewer/QC roles `write:* = allow`, so an `edit`-only restriction
 // would leave ordinary repository files writable outside the role's declared

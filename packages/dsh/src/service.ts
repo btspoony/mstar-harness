@@ -96,8 +96,8 @@ export class DshMstar extends Service {
 
   /**
    * Findings cleanup gate for one plan (status-and-residuals.md § Findings
-   * cleanup modes; issue-governance cutover — the input is the issue store
-   * `{HARNESS_DIR}/store.db`, and the plan's OPEN issues are the ones linked
+   * cleanup modes; issue-governance cutover — the input is the collaboration
+   * issue authority, and the plan's OPEN issues are the ones linked
    * to it through `provenance(kind='plan', target=<plan-id>)`). A missing,
    * staged, corrupt or unreadable authority refuses (`store.not-initialized`
    * / `store.not-active` / `store.corrupt` / `store.runtime-unsupported`, …)

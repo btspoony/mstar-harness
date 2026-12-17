@@ -2,7 +2,7 @@ name: Release
 
 # PR-driven release. Merging a `release vX.Y.Z` PR runs the whole release inline
 # on the pull_request event: validate -> build -> npm publish (provenance) of
-# @mstar-harness/engine + @mstar-harness/cli + @mstar-harness/opencode +
+# @mstar-harness/engine + @mstar-harness/cli +
 # @mstar-harness/opencode-v2 + @mstar-harness/dsh + @mstar-harness/omp
 # (dependency order).
 #
@@ -94,7 +94,6 @@ jobs:
         run: |
           bun run --cwd packages/commands build
           bun run cli:build
-          bun run opencode:build
           bun run opencode-v2:build
           bun run dsh:build
           bun run omp:build
@@ -131,13 +130,6 @@ jobs:
           case " ${{ steps.preflight.outputs.skip }} " in
             *" @mstar-harness/cli "*) echo "@mstar-harness/cli ${{ steps.ver.outputs.version }} is already on the registry; skipping." ;;
             *) npm publish --workspace @mstar-harness/cli --access public --tag ${{ steps.disttag.outputs.tag }} ;;
-          esac
-
-      - name: Publish @mstar-harness/opencode
-        run: |
-          case " ${{ steps.preflight.outputs.skip }} " in
-            *" @mstar-harness/opencode "*) echo "@mstar-harness/opencode ${{ steps.ver.outputs.version }} is already on the registry; skipping." ;;
-            *) npm publish --workspace @mstar-harness/opencode --access public --tag ${{ steps.disttag.outputs.tag }} ;;
           esac
 
       - name: Publish @mstar-harness/opencode-v2

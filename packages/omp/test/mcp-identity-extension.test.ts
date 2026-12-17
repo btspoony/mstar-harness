@@ -73,7 +73,7 @@ function familySchema(actions: readonly string[], selectorActions: readonly stri
 const MIXED = "mcp__morning_star_mstar_workflow";
 const UNIFORM = "mcp__morning_star_mstar_plan";
 const UNINDEXED = "mcp__morning_star_mstar_issue";
-const FOREIGN = "mcp__other_server__mstar_plan_bind";
+const FOREIGN = "mcp__other_server__mstar_workflow";
 
 /** One fixture registry: a mixed family, a uniform one, an unindexed one, a foreign tool. */
 function fixtureTools(): Array<{ name: string; description: string; parameters: unknown }> {
@@ -319,7 +319,7 @@ describe("mcp-identity pure decision and per-action schema probe", () => {
 
   test("the pure decision refuses non-object input and non-prefixed names", () => {
     expect(mcpIdentityInjection({ toolName: MIXED, input: "not-an-object" }, "s", true)).toBeUndefined();
-    expect(mcpIdentityInjection({ toolName: "mstar_plan_bind", input: {} }, "s", true)).toBeUndefined();
+    expect(mcpIdentityInjection({ toolName: "mstar_workflow", input: {} }, "s", true)).toBeUndefined();
     expect(mcpIdentityInjection({ toolName: MIXED, input: { action: "status" } }, "s", false)).toBeUndefined();
   });
 });

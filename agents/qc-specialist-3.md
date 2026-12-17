@@ -8,12 +8,6 @@ permission:
     "*": deny
     ".mstar/sdd/*.md": allow
     ".mstar/sdd/**/*.md": allow
-    ".agents/sdd/*.md": allow
-    ".agents/sdd/**/*.md": allow
-    ".worktrees/**/.mstar/sdd/*.md": allow
-    ".worktrees/**/.mstar/sdd/**/*.md": allow
-    ".worktrees/**/.agents/sdd/*.md": allow
-    ".worktrees/**/.agents/sdd/**/*.md": allow
   bash:
     "*": deny
     "mstar roles direct*": allow

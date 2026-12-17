@@ -4,12 +4,14 @@ import {
   resolveHarnessDir,
 } from "@mstar-harness/engine/kernel";
 import {
+  composeDispatchGate,
   eventTargetPaths,
   harnessDocKindOfTarget,
   assignmentFrontmatterEntries,
   isStoreAuthorityTarget,
   landedPathOf,
   parseAssignmentFieldsFromFrontmatter,
+  readAssignmentSource,
   resolveRepoEnforcement,
   SymlinkResolutionError,
   violationLine,
@@ -194,120 +196,10 @@ async function gateStatusWrite(eventInput: unknown): Promise<{ block: true; reas
 // ---------------------------------------------------------------------------
 
 /**
- * Engine-version compat: `composeDispatchGate` postdates the engine release
- * containing it (published floor `^2.0.2` lacks it) — a static named import
- * would fail at module link on older engines and drop the WHOLE hook (both
- * gates), so it is loaded lazily and cached (module-level cached dynamic
- * import). The loader returns a DISCRIMINATED result so
- * a missing export (`missing`) is never conflated with a real import
- * failure (`error`): Gate 2 skips itself either way (see `gateTaskDispatch`),
- * but the two produce different one-time warnings.
- */
-type DispatchGateFn = (text: string, options?: {
-  caller?: string;
-  callerRequired?: boolean;
-  writable?: boolean;
-  fileCarrier?: boolean;
-  cwd?: string;
-  assignmentDir?: string;
-  entries?: ReturnType<typeof assignmentFrontmatterEntries>;
-}) => {
-  ok: boolean;
-  shaped: boolean;
-  enforcement: { hard: boolean };
-  violations: ValidationResult[];
-};
-
-type ReadAssignmentSourceFn = (
-  text: string,
-  opts: { harnessDir: string | null },
-) =>
-  | { ok: true; text: string; path?: string }
-  | { ok: false; severity: string; code: string; message: string; fix?: string; terminal?: boolean };
-
-/** The engine exports Gate 2 calls: one composition and one resolver (D16
- * recognition and its refusal are the composition's — hosts keep no local
- * copy of the retired grammar).
- * see docs/knowledge/architecture-patterns/assignment-file-carrier.md
- */
-type DispatchEngineGates = {
-  gate: DispatchGateFn;
-  readSource: ReadAssignmentSourceFn;
-};
-
-type ComposeDispatchGateLoad =
-  | ({ status: "ok" } & DispatchEngineGates)
-  | { status: "missing" }
-  | { status: "error"; error: unknown };
-
-let cachedDispatchGate: Promise<ComposeDispatchGateLoad> | null = null;
-
-export function loadComposeDispatchGate(): Promise<ComposeDispatchGateLoad> {
-  cachedDispatchGate ??= import("@mstar-harness/engine/workflow")
-    .then((mod) =>
-      typeof mod.composeDispatchGate === "function" &&
-      typeof mod.readAssignmentSource === "function" &&
-      typeof mod.assignmentFrontmatterEntries === "function"
-        ? ({
-            status: "ok",
-            gate: mod.composeDispatchGate as DispatchGateFn,
-            readSource: mod.readAssignmentSource as ReadAssignmentSourceFn,
-          } as const)
-        : ({ status: "missing" } as const),
-    )
-    .catch((error: unknown) => ({ status: "error", error } as const));
-  return cachedDispatchGate;
-}
-
-/**
- * Test seam for the degradation path: smoke scripts replace `load` to
- * simulate an engine build without `composeDispatchGate` (missing) or a
- * broken engine import (error) — ESM namespace bindings are read-only, so
- * the holder indirection is what makes the degrade cases stub-able.
- * Runtime default is the cached loader.
- */
-export const dispatchGateLoader: { load: () => Promise<ComposeDispatchGateLoad> } = {
-  load: loadComposeDispatchGate,
-};
-
-/** One-time degradation warnings (module-level flags): emitted via the
- * extension logger on the first task event while Gate 2 is unavailable —
- * one message for a missing `composeDispatchGate` export (upgrade hint), a
- * DIFFERENT one for a real engine import failure (no upgrade claim — the
- * module itself is broken). Defensive — the logger may be absent, and the
- * degrade path must never throw (optional chaining + local try/catch). */
-let dispatchGateWarned = false;
-let dispatchGateImportErrorWarned = false;
-
-function warnDispatchGateDegraded(logger: unknown, reason: "missing" | "error", error?: unknown): void {
-  if (reason === "missing") {
-    if (dispatchGateWarned) return;
-    dispatchGateWarned = true;
-  } else {
-    if (dispatchGateImportErrorWarned) return;
-    dispatchGateImportErrorWarned = true;
-  }
-  const message =
-    reason === "missing"
-      ? "mstar-gates: installed engine lacks composeDispatchGate or the shared Assignment parsers — task dispatch gate (Gate 2) disabled; status gate unaffected; upgrade the engine (next release)"
-      : `mstar-gates: task dispatch gate (Gate 2) disabled: engine import failed — ${error instanceof Error ? error.message : String(error)}; status gate unaffected`;
-  try {
-    (
-      logger as
-        | { warn?: (message: string, context?: Record<string, unknown>) => void }
-        | undefined
-    )?.warn?.(message);
-  } catch {
- // degrade path must never throw
-  }
-}
-
-/**
  * Validate one dispatch entry via the engine's single shared composition
- * `dispatch.composeDispatchGate` (the same composition
- * opencode `validateDispatchAssignment` uses,
- * incl. the `$MSTAR_WORKING_BRANCH` env fallback /
- * ): field validation with `writable: false` for read-only roles,
+ * `dispatch.composeDispatchGate` (the same composition every host gate uses,
+ * incl. the `$MSTAR_WORKING_BRANCH` env fallback):
+ * field validation with `writable: false` for read-only roles,
  * and the default-branch gate for writable roles. NO anti-recursion leg on
  * omp (issue #156): `entry.agent` is the spawn TARGET, and omp's
  * `tool_call` event carries no caller identity (ToolCallEvent =
@@ -319,7 +211,6 @@ function warnDispatchGateDegraded(logger: unknown, reason: "missing" | "error", 
  */
 function validateDispatchEntry(
   entry: DispatchEntry,
-  engine: DispatchEngineGates,
   harnessDir: string | null,
 ): { violations: ValidationResult[]; hard: boolean } {
 // compass D14 — resolve the Assignment source ONCE through the engine
@@ -333,7 +224,7 @@ function validateDispatchEntry(
 // so it is hard independently of document or repo enforcement — the
 // call fails closed on every compass setting.
 // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
-  const source = engine.readSource(entry.task, { harnessDir });
+  const source = readAssignmentSource(entry.task, { harnessDir });
   if (!source.ok) {
     return {
       violations: [{
@@ -359,7 +250,7 @@ function validateDispatchEntry(
   const entries = assignmentFrontmatterEntries(text);
  // Read-only roles (scout/explore) skip the branch-form/default-branch gates.
   const writable = isReadOnlyAssignmentRole(parseAssignmentFieldsFromFrontmatter(entries).executeAs ?? "") ? false : undefined;
-  const composed = engine.gate(text, {
+  const composed = composeDispatchGate(text, {
     writable,
     entries,
     fileCarrier: carrier !== undefined,
@@ -387,36 +278,25 @@ function validateDispatchEntry(
  * `resolveRepoEnforcement`, resolved once per event from the session cwd —
  * Gate 1 and dsh `resolveDispatchHard` parity; the pre-#156 header-only
  * read let a hard compass leave Gate 2 unhardened). Soft-governed
- * violations never block but ARE warn-logged through `logSoft` (opencode
- * warn-channel parity — silent drops hide gate/model drift).
- *
- * When the engine build lacks `composeDispatchGate` and the shared D16
- * recognizer (predating those exports) or the engine import itself fails,
- * Gate 2 is SKIPPED entirely — no blocking, no violations — with a one-time
- * warning; Gate 1 (status) keeps working (engine-version compatibility).
+ * violations never block but ARE warn-logged through `logSoft`
+ * (warn-channel parity — silent drops hide gate/model drift).
  * see docs/knowledge/architecture-patterns/assignment-file-carrier.md
  */
 async function gateTaskDispatch(
   eventInput: unknown,
-  warnDegraded: (reason: "missing" | "error", error?: unknown) => void,
   logSoft: (line: string) => void,
 ): Promise<{ block: true; reason: string } | undefined> {
-  const load = await dispatchGateLoader.load();
-  if (load.status !== "ok") {
-    warnDegraded(load.status, load.status === "error" ? load.error : undefined);
-    return undefined;
-  }
   const harnessDir = resolveHarnessDir();
   const repoHard = harnessDir !== null && resolveRepoEnforcement(harnessDir).hard;
   // Allocated on the first blocked entry: the clean path allocates nothing.
   // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
   let blocked: string[] | undefined;
   for (const entry of taskDispatchEntries(eventInput)) {
-    const { violations, hard } = validateDispatchEntry(entry, load, harnessDir);
+    const { violations, hard } = validateDispatchEntry(entry, harnessDir);
     if (violations.length === 0) continue;
     const label = entry.name !== "" ? `"${entry.name}"` : entry.agent !== "" ? `agent "${entry.agent}"` : "(unnamed)";
     if (!hard && !repoHard) {
- // Soft mode: never block, but surface the violations (opencode parity).
+ // Soft mode: never block, but surface the violations.
       for (const violation of violations) {
         logSoft(`task dispatch entry ${label}: ${violationLine(violation)} (${DISPATCH_SKILL_POINTER})`);
       }
@@ -436,8 +316,6 @@ async function gateTaskDispatch(
 // ---------------------------------------------------------------------------
 
 export default function mstarGates(pi: ExtensionAPI): void {
-  const warnDegraded = (reason: "missing" | "error", error?: unknown): void =>
-    warnDispatchGateDegraded(pi.logger, reason, error);
   const runGate = async (
     name: string,
     gate: () => Promise<{ block: true; reason: string } | undefined>,
@@ -464,7 +342,7 @@ export default function mstarGates(pi: ExtensionAPI): void {
       return runGate("status-write", () => gateStatusWrite(event?.input));
     }
     if (toolName === "task") {
-      return runGate("task-dispatch", () => gateTaskDispatch(event?.input, warnDegraded, (line) => {
+      return runGate("task-dispatch", () => gateTaskDispatch(event?.input, (line) => {
         try {
           (
             pi.logger as

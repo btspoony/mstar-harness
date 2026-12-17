@@ -140,7 +140,8 @@ describe("agy/agents shell corpus", () => {
       expect(parsed.subagent).toBe(true);
       expect(parsed.mainAgent).toBe(false);
       expect(parsed.model).toBe("inherit");
-      expect(parsed.tools).toEqual(isReadOnlyAssignmentRole(roleName) ? ["read_file"] : ["read_file", "write_file", "edit_file", "run_command"]);
+      const readOnlySeat = isReadOnlyAssignmentRole(roleName) || ["code-reviewer", "qc-specialist", "qc-specialist-2", "qc-specialist-3"].includes(roleName);
+      expect(parsed.tools).toEqual(readOnlySeat ? ["read_file"] : ["read_file", "write_file", "edit_file", "run_command"]);
       expect(parsed.inheritMcp).toBeUndefined();
       expect(parsed.commandExecutionPolicy).toBeUndefined();
       expect(Array.isArray(parsed.tools) && parsed.tools.includes("send_message")).toBe(false);

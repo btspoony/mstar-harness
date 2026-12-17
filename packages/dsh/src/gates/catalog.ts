@@ -22,7 +22,6 @@ import type {
   IterationGateView,
   MstarEngineStatusPayload,
   MstarEngineStatusSource,
-  MstarHarnessProject,
   MstarHarnessState,
   MstarIterationGateView,
   ResidualFindingView,
@@ -726,7 +725,8 @@ function harnessStateSource(
       plans,
       residuals,
       residualFindings,
-      project: projectRollupSource(facts.milestones, facts.residuals),
+      milestones: facts.milestones.names,
+      milestoneSource: facts.milestones.source,
       iterationBaseBranch: str(branch?.base) ?? str(compassFields?.iteration_base_branch) ?? null,
       targetBranch: str(branch?.target) ?? str(compassFields?.target_branch) ?? null,
       deliveryHeadRef: str(delivery?.head_ref),
@@ -758,7 +758,7 @@ function harnessStateSource(
  * The shared empty-aggregate state for a selection failure (S-d :
  * the state section stays PRESENT with the operator-visible reason and
  * empty aggregates — never a root v1 read, never a silent null state. The
- * project rollup zone still shows the workspace-level open-issue counts (the
+ * milestone rollup still shows the workspace-level open-issue counts (the
  * rollup is read once per refresh and passed in).
  *
  * No selected lifecycle ⇒ no compass: direction is null rather than borrowed
@@ -779,7 +779,8 @@ function selectionErrorState(
     // open-item facts.
     residuals: facts.residuals,
     residualFindings: facts.residualFindings,
-    project: projectRollupSource(facts.milestones, facts.residuals),
+    milestones: facts.milestones.names,
+    milestoneSource: facts.milestones.source,
     iterationBaseBranch: null,
     targetBranch: null,
     deliveryHeadRef: null,
@@ -791,15 +792,6 @@ function selectionErrorState(
     storeFacts: facts.source,
     direction: null,
     agentFlow: null,
-  }
-}
-
-/** see packages/engine/src/application/store-read.ts - the rollup uses only store-read milestone records. */
-function projectRollupSource(milestones: ProjectMilestoneFacts, residuals: readonly HarnessResidualView[]): MstarHarnessProject {
-  return {
-    milestones: milestones.names,
-    milestoneSource: milestones.source,
-    openResiduals: residuals,
   }
 }
 

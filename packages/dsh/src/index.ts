@@ -830,7 +830,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.on('tools/pre-execute', (exec, next) => preExecuteListener(ctx, resolver, config, adapter, exec, next), { prepend: true })
 
   // Leaf-seat tool boundary — the folded MCP surface's coordinator actions
-  // (`plan.bind`, `plan.complete`, `session.recover`) refused for a known leaf
+  // (`workflow.resume`, `plan.done`, `session.run`) refused for a known leaf
   // seat before the MCP client child executes, on every connection INCLUDING
   // the profile-wide generic `mstar-mcp` row: that row is launched from the
   // bundle patch and carries no `--seat`, so the server-side restriction cannot

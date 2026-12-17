@@ -407,7 +407,7 @@ Restart OpenCode.
 
 The OpenCode plugin resolves **skills and agents only inside `@mstar-harness/opencode`** (not `process.cwd()`). Published builds ship `harness-skills/` and `harness-agents/`. If you work from a **git checkout** of this repo, install at the repo root and run the root scripts **`opencode:bundle-assets`** and **`dsh:bundle-assets`** once to populate those directories under `packages/opencode/` (and the dsh mirrors); the repository's development toolchain for those scripts is named in [`AGENTS.md`](AGENTS.md).
 
-Detailed OpenCode setup, migration, and troubleshooting: [`packages/opencode/INSTALL.md`](packages/opencode/INSTALL.md).
+Detailed OpenCode setup, migration, and troubleshooting: [`packages/opencode-v2/INSTALL.md`](packages/opencode-v2/INSTALL.md).
 
 ### Cursor
 
@@ -730,6 +730,6 @@ Redaction uses a finite pattern set; its count is distinct matched line/type fin
 ## Further reading
 
 - CLI reference: the **`mstar-use-cli`** skill (`skill://mstar-use-cli`)
-- OpenCode package install: [`packages/opencode/INSTALL.md`](packages/opencode/INSTALL.md)
+- OpenCode package install: [`packages/opencode-v2/INSTALL.md`](packages/opencode-v2/INSTALL.md)
 - User guide (narrative): [`README.md`](README.md) / [`README_CN.md`](README_CN.md)
 - Migration guide (5.x → 6.0): [`docs/migration-6.0.md`](docs/migration-6.0.md)
