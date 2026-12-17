@@ -6,8 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 const ROOT = join(import.meta.dir, "..");
-const DIST = join(ROOT, "dist");
-const HOOK_BUNDLE = join(DIST, "hooks", "pre", "mstar-gates.js");
+const HOOK_BUNDLE = join(ROOT, "hooks", "pre", "mstar-gates.js");
 const EXTENSIONS = ["coordinator.js", "goal-verification.js", "mcp-identity.js"] as const;
 
 const PLUGIN_NAME = "@mstar-harness/omp";
@@ -209,22 +208,23 @@ console.log(${JSON.stringify(RESULT_MARKER)} + JSON.stringify(report));
 }
 
 describe("@mstar-harness/omp bundle smoke", () => {
-  test("dist/hooks/pre/mstar-gates.js exists (run `bun run build` first)", () => {
+  test("hooks/pre/mstar-gates.js exists (run `bun run build` first)", () => {
     expect(existsSync(HOOK_BUNDLE)).toBe(true);
   });
 
-  test("dist/extensions contains exactly coordinator.js, goal-verification.js and mcp-identity.js", () => {
-    expect(readdirSync(join(DIST, "extensions")).sort()).toEqual([...EXTENSIONS]);
+  test("extensions contains exactly coordinator.js, goal-verification.js and mcp-identity.js", () => {
+    expect(readdirSync(join(ROOT, "extensions")).sort()).toEqual([...EXTENSIONS]);
   });
 
   test("standalone validator tool bundles are not emitted", () => {
-    expect(existsSync(join(DIST, "tools"))).toBe(false);
+    expect(existsSync(join(ROOT, "dist"))).toBe(false);
+    expect(existsSync(join(ROOT, "tools"))).toBe(false);
   });
 
-  test("omp discovery mirrors exist at the package root (hooks/pre/ + extensions/)", () => {
-    expect(existsSync(join(ROOT, "hooks", "pre", "mstar-gates.js"))).toBe(true);
-    expect(existsSync(join(ROOT, "tools"))).toBe(false);
-    expect(readdirSync(join(ROOT, "extensions")).sort()).toEqual([...EXTENSIONS]);
+  test("no duplicate harness-* asset mirrors are emitted", () => {
+    for (const dir of ["harness-skills", "harness-commands", "harness-agents"]) {
+      expect(existsSync(join(ROOT, dir))).toBe(false);
+    }
   });
 });
 
@@ -266,15 +266,14 @@ describe("@mstar-harness/omp packed artifact", () => {
       try {
         expect(existsSync(join(pkgRoot, "plugin.json"))).toBe(true);
         expect(readdirSync(join(pkgRoot, "assets")).length).toBeGreaterThan(0);
-        expect(existsSync(join(pkgRoot, "dist", "hooks", "pre", "mstar-gates.js"))).toBe(true);
         expect(existsSync(join(pkgRoot, "hooks", "pre", "mstar-gates.js"))).toBe(true);
-        expect(readdirSync(join(pkgRoot, "dist", "extensions")).sort()).toEqual([...EXTENSIONS]);
         expect(readdirSync(join(pkgRoot, "extensions")).sort()).toEqual([...EXTENSIONS]);
         expect(existsSync(join(pkgRoot, "tools"))).toBe(false);
-        for (const dir of ["skills", "harness-skills"]) {
-          expect(existsSync(join(pkgRoot, dir, "mstar-harness-core", "SKILL.md"))).toBe(true);
-          expect(existsSync(join(pkgRoot, dir, "pm", "SKILL.md"))).toBe(true);
-          expect(existsSync(join(pkgRoot, dir, "pm-iteration", "SKILL.md"))).toBe(true);
+        for (const dir of ["dist", "harness-skills", "harness-commands", "harness-agents"]) {
+          expect(existsSync(join(pkgRoot, dir))).toBe(false);
+        }
+        for (const skill of ["mstar-harness-core", "pm", "pm-iteration"]) {
+          expect(existsSync(join(pkgRoot, "skills", skill, "SKILL.md"))).toBe(true);
         }
         for (const cmd of ["amazing-audit", "amazing-e2e-check", "codebase-comment-cleanup"]) {
           expect(existsSync(join(pkgRoot, "commands", `${cmd}.md`))).toBe(true);

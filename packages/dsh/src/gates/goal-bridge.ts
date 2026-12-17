@@ -10,7 +10,7 @@
  * defensive), and when the goal is blocked (`operation: 'block'` OR
  * `goal.phase === 'blocked'`) logs ONE `mstar/goal-bridge` warn — the
  * `blockedReason.code`, a bounded objective summary, and the
- * open-issue store pointer (`{HARNESS_DIR}/store.db`) — so the operator acts
+ * open-issue authority pointer the advisory reports — so the operator acts
  * without reverse-engineering the host. A LATER mutation while the goal is still blocked (e.g. an `edit`)
  * re-surfaces the same blocked state and warns again: one warn per
  * qualifying envelope, not one per goal lifetime.
@@ -81,8 +81,8 @@ function errorMessage(error: unknown): string {
 }
 
 /**
- * The concrete open-item authority pointer for the blocked-goal advisory: the
- * harness issue store (`{HARNESS_DIR}/store.db` — the sole issue authority). see docs/knowledge/architecture-patterns/dsh-goal-planmode-bridges.md
+ * The concrete store pointer the blocked-goal advisory prints so the operator
+ * can inspect open items with `mstar issue list`. see docs/knowledge/architecture-patterns/dsh-goal-planmode-bridges.md
  * A path join only — this helper never probes the filesystem, so it cannot
  * throw and cannot conjure a second authority.
  */
@@ -145,11 +145,12 @@ function blockedAdvisoryOf(envelope: unknown): BlockedGoalAdvisory | undefined {
  * Log ONE blocked-advisory warn: the stable `blockedReason.code`, the
  * sanitized (ASCII control chars stripped) + bounded reason message, a
  * bounded objective summary, and the open-item authority pointer
- * (`{HARNESS_DIR}/store.db` — the sole issue authority; `mstar issue list`
- * reads it) — the operator acts without reverse-engineering the host.
+ * (`mstar issue list` reads the issue authority) — the operator acts without
+ * reverse-engineering the host.
  * Advisory-only: ZERO harness writes (ACTIVE execution state remains in store.db) and ZERO goal
  * writes. Never throws (the sink is a no-op before bind; `log` itself is a
  * plain call).
+ * see docs/knowledge/architecture-patterns/dsh-goal-planmode-bridges.md
  */
 function warnBlockedGoal(harnessDir: string, advisory: BlockedGoalAdvisory): void {
   const code = truncateLedgerField(advisory.code, GOAL_ADVISORY_CODE_CAP)

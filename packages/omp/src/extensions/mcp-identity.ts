@@ -7,10 +7,10 @@
  * only on a connection the launcher explicitly trusted
  * (`mcp.json` passes `--trust-caller-session-id`: this host owns the trust that
  * maps its session manager to the caller). The parameter IS the caller identity
- * the engine sees. omp never filled it, so a
- * standalone plan workflow registered from an omp primary session could not
- * carry its creator's identity through `workflow register -> coordinator bind
- * -> plan prepare -> plan progress`. This extension closes that gap
+ * the engine sees. omp never filled it, so a standalone lifecycle operation
+ * started from an omp primary session could not carry its creator's identity
+ * through coordinator acquisition (`workflow resume`) or the following
+ * `plan prepare` / `plan progress` calls. This extension closes that gap
  * host-side: every eligible `mcp__morning_star_mstar_*` call is revised to
  * carry the calling session's own native id.
  *
@@ -46,7 +46,7 @@ import type { ExtensionAPI, ExtensionContext, ToolCallEvent, ToolCallEventResult
 /**
  * Sanitized MCP tool prefix minted by the host's `createMCPToolName` for the
  * shipped `morning-star` server (`mcp__<sanitized server>_<tool>`); the MCP
- * tool itself is `mstar_<command id>` (e.g. `mcp__morning_star_mstar_plan_bind`).
+ * tool itself is a folded command family such as `mcp__morning_star_mstar_workflow`.
  * Exported so tests can pin the host's own minter against this exact prefix.
  */
 export const MSTAR_TOOL_PREFIX = "mcp__morning_star_mstar_";

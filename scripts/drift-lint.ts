@@ -205,7 +205,7 @@ const EXCLUDED_PREFIXES = [
   "packages/omp/skills/", "packages/omp/commands/", "packages/omp/agents/", "packages/omp/assets/",
   "packages/omp/harness-skills/", "packages/omp/harness-commands/", "packages/omp/harness-agents/",
   "packages/dsh/harness-skills/", "packages/dsh/harness-commands/", "packages/dsh/harness-agents/",
-  "packages/opencode/harness-skills/", "packages/opencode/harness-commands/", "packages/opencode/harness-agents/",
+  "packages/opencode-v2/harness-skills/", "packages/opencode-v2/harness-commands/", "packages/opencode-v2/harness-agents/",
 ];
 function excludedMarkdown(path: string): boolean {
   return EXCLUDED_PREFIXES.some((prefix) => path.startsWith(prefix)) ||

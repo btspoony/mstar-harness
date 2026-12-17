@@ -145,7 +145,7 @@
     "@deepseek-ai/dsh-util-workspace-path": "^0.3.0-rc.3",
     "@deepseek-ai/dsh-workspace": "^0.3.0-rc.3",
     "@deepseek-ai/schemastery": "^3.20.1",
-    "@mstar-harness/engine": "^5.4.2"
+    "@mstar-harness/engine": "^6.0.0-rc.2"
   },
   "publishConfig": {
     "access": "public"

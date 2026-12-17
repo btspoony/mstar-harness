@@ -6,8 +6,9 @@
  * 1. it is the PRODUCER of a dsh-local durable record the MCP route cannot
  *    write — `mstar_plan_bind` writes the `executionBinding` slot and the
  *    in-process adoption receipt that the ledger's attribution resolver and
- *    `mstar_execution_clear` read. The MCP `mstar_plan` action `bind` binds the
- *    engine row only; it cannot reach the dsh plugin's own store slot;
+ *    `mstar_execution_clear` read. The shared `workflow.resume` command
+ *    (folded `mstar_workflow` MCP action `resume`) binds the engine coordinator
+ *    row only; it cannot reach the dsh plugin's own store slot;
  * 2. it is a capability the MCP surface does not publish at all —
  *    `mstar_execution_clear` (there is no shared `execution.clear` command).
  *    Review-report validation is the shared `audit.validate` command on the
@@ -26,9 +27,9 @@
  * binding; ADR `dsh-native-identity-channels`). Without the flag the selector
  * stays unpublished and a call that sends one is refused. This native surface
  * remains the HOST-PROVEN route, and the only one that reaches plugin-local
- * state: `mstar_plan_bind` calls the shared `@mstar-harness/commands`
- * implementation through its programmatic entry (`executeCommand` — the same
- * admission + execution path the CLI uses) and injects `sessionId` from
+ * state: `mstar_plan_bind` calls the shared `workflow.resume` command through
+ * its programmatic entry (`executeCommand` — the same admission + execution
+ * path the CLI uses) and injects `sessionId` from
  * `exec.agent.id` (ADR `dsh-native-identity-channels` constraints 1–2:
  * `Agent.id` IS the session id). A session id in the tool arguments is
  * STRIPPED before admission — identity is never model-choosable on this

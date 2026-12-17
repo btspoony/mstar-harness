@@ -1,6 +1,6 @@
 # Installing Morning Star for OpenCode 2.x
 
-This package (`@mstar-harness/opencode-v2`) is the OpenCode 2.x entry. OpenCode 1.x hosts install [`@mstar-harness/opencode`](../opencode/INSTALL.md) instead; the generation-aware CLI picks the right one for you (see below).
+This package (`@mstar-harness/opencode-v2`) is the OpenCode 2.x entry.
 
 ## Prerequisites
 
@@ -9,18 +9,16 @@ This package (`@mstar-harness/opencode-v2`) is the OpenCode 2.x entry. OpenCode 
 
 ## Installation
 
-Run the generation-aware installer:
+Run the installer:
 
 ```bash
-npx @mstar-harness/cli init --target opencode --opencode-generation v2
+npx @mstar-harness/cli init --target opencode
 ```
 
-`--opencode-generation v2` states the generation explicitly and always wins. Without it, the installer probes `opencode --version` and selects this package when the host major is 2 or later; probe failure refuses with the failure mode and this flag as the recovery — there is no silent fallback.
-
-The command edits `opencode.json` (global or project scope; `init` defaults to `--scope project`), then installs the matching `@mstar-harness/cli` globally unless `--no-global-cli` is passed. Preview the write set without touching the config or the host binary:
+The command edits `opencode.json` (global or project scope; `init` defaults to `--scope project`), then installs the matching `@mstar-harness/cli` globally unless `--no-global-cli` is passed. Preview the write set without touching the config or probing the host binary:
 
 ```bash
-npx @mstar-harness/cli init --target opencode --opencode-generation v2 --dry-run
+npx @mstar-harness/cli init --target opencode --dry-run
 ```
 
 Alternatively, add the plugin entry by hand — the same key the installer writes:
@@ -35,7 +33,7 @@ Restart OpenCode. The plugin installs from npm and registers Morning Star runtim
 
 ## What the installer writes
 
-One `init` pass for the V2 generation produces, in the resolved `opencode.json` (the `agents` block appears only when you supplied model overrides):
+One `init` pass produces, in the resolved `opencode.json` (the `agents` block appears only when you supplied model overrides):
 
 ```json
 {
@@ -47,7 +45,7 @@ One `init` pass for the V2 generation produces, in the resolved `opencode.json` 
     "servers": {
       "morning-star": {
         "type": "local",
-        "command": ["npx", "@mstar-harness/cli", "mcp"]
+        "command": ["npx", "-y", "@mstar-harness/cli@<version>", "mcp"]
       }
     }
   }
@@ -56,18 +54,18 @@ One `init` pass for the V2 generation produces, in the resolved `opencode.json` 
 
 - `plugins` — the owned `@mstar-harness/opencode-v2@latest` slot is appended after dedupe; every unrelated entry keeps its position and shape.
 - `agents.<role>.model` — written **only** for overrides you supplied (`--pm-model`, `--strategic-models`, `--dev-models`, `--qc-models`, `--other-models`); without them the key is left to OpenCode's default model.
-- `mcp.servers["morning-star"]` — merged non-destructively; an existing morning-star entry is never rewritten, and other servers and `mcp` keys survive.
-- `$schema` — preserved if your config already has one and never invented (the pinned `2.4.2` schema tag publishes no V2 `$schema` id).
+- `mcp.servers["morning-star"]` — the installer adds or refreshes the managed command `["npx","-y","@mstar-harness/cli@<version>","mcp"]` to match the selected release (a custom launcher tail and other fields are kept); unrelated servers and other `mcp` keys survive.
+- `$schema` — preserved if your config already has one and never invented (the pinned schema tag publishes no V2 `$schema` id).
 
-Repeat runs are idempotent, and the other generation's key (`plugin`, singular) is never deleted or rewritten — see coexistence below.
+Repeat runs are idempotent.
 
 Verify the result:
 
 ```bash
-npx @mstar-harness/cli doctor --target opencode --opencode-generation v2
+npx @mstar-harness/cli doctor --target opencode
 ```
 
-`doctor` validates the plural-key contract, reports MCP configuration as `aligned` / `mismatch` / `unavailable`, and checks Node >=24.18.0. Without the flag it resolves the generation the same way `init` does (probe, or both keys validated on a dual-host config).
+`doctor` validates the plural-key contract, reports MCP configuration as `aligned` / `mismatch` / `unavailable`, and checks Node >=24.18.0.
 
 ## Usage
 
@@ -106,22 +104,13 @@ Change the plugin specifier to pick a new dist tag, for example:
 
 Or re-run the installer CLI. Restart OpenCode after edits: the running plugin keeps serving its installed build until that restart, and a harness **source** edit is not an install.
 
-## Coexistence with the V1 package
-
-The two generations use different config keys, so one `opencode.json` can carry both:
-
-- **V2** — plural `plugins`, owned slot `@mstar-harness/opencode-v2@latest`, MCP nested under `mcp.servers`.
-- **V1** — singular `plugin`, owned slot `@mstar-harness/opencode@latest` (or the legacy `morning-star@git+…` entry), MCP at `mcp["morning-star"]`.
-
-The installer writes only the generation it selected and never rewrites the other key. Running both host generations against one config path is a supported state: `doctor` without an explicit generation validates both and reports per-generation results, and passing `--opencode-generation <v1|v2>` scopes it to one generation. A config whose markers disagree with the resolved generation only produces a warning — markers are a consistency guard, not the selection path.
-
 ## Troubleshooting
 
 ### Plugin not loading
 
 1. Check logs: `opencode run --print-logs "hello" 2>&1 | grep -i mstar`
-2. Verify the `plugins` line in your `opencode.json` (plural key — the singular `plugin` key is the V1 surface and is not read by this package)
-3. Make sure you're running OpenCode **2.x**; on 1.x install [`@mstar-harness/opencode`](../opencode/INSTALL.md) instead
+2. Verify the `plugins` line in your `opencode.json` (plural key)
+3. Make sure you're running OpenCode **2.x**
 
 ### Skills not found
 
@@ -131,4 +120,4 @@ The installer writes only the generation it selected and never rewrites the othe
 
 ### Installer refuses the install
 
-A real install requires the `opencode` binary on `PATH` and a resolvable generation. Both refusals name their own recovery: install OpenCode for the presence refusal, and pass `--opencode-generation <v1|v2>` when `opencode --version` cannot be probed. `--dry-run` skips both probes and always previews.
+A real install requires the `opencode` binary on `PATH`; the refusal names the OpenCode install. `--dry-run` skips the presence check and always previews.

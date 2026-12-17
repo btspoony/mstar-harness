@@ -13,8 +13,8 @@ import { CANONICAL_ROLE_IDS, LEAD_ROLE_ID } from "../packages/engine/src/domains
 
 const ROOT = join(import.meta.dir, "..");
 const LEAF_ROLE_IDS = CANONICAL_ROLE_IDS.filter((roleId) => roleId !== LEAD_ROLE_ID).sort();
-const DIRECT_OVERLAYS = ["packages/opencode/agents/drt.md", "packages/opencode-v2/agents/drt.md"] as const;
-const LEAD_OVERLAYS = ["packages/opencode/agents/project-manager.md", "packages/opencode-v2/agents/project-manager.md"] as const;
+const DIRECT_OVERLAYS = ["packages/opencode-v2/agents/drt.md"] as const;
+const LEAD_OVERLAYS = ["packages/opencode-v2/agents/project-manager.md"] as const;
 
 const ROUTING_PROCEDURE =
   /Boot|Mandatory First Steps|references\/|mstar-harness-core|mstar-host|Completion Report|Do not spawn|Morning Star Role Binding/;
@@ -45,8 +45,6 @@ function namedRoleIds(text: string): string[] {
 function namedLeadIdentity(body: string): string | undefined {
   return /\byou\s+are\s+`?([a-z0-9]+(?:-[a-z0-9]+)*)`?/i.exec(body)?.[1];
 }
-
-const LEAD_LOAD_ORDER = ["mstar-harness-core", "mstar-roles", `references/${LEAD_ROLE_ID}.md`];
 
 /** Every `k=v` the lead shell publishes, across its parameter lines: the
  * complete projection, so a dropped or changed parameter (role_id, mode, …) is
@@ -287,11 +285,6 @@ describe("Antigravity custom agent definitions", () => {
 describe("OpenCode primary direct overlays", () => {
   const shells = DIRECT_OVERLAYS.map((file) => ({ file, ...readShell(file) }));
 
-  test("the two surfaces project the same direct-entry metadata", () => {
-    const [first, second] = shells;
-    expect(second!.frontmatter).toEqual(first!.frontmatter);
-  });
-
   for (const { file, frontmatter, body } of shells) {
     test(`${file}: direct identity and permission, no direct procedure`, () => {
       expect(frontmatter.name).toBe("drt");
@@ -309,41 +302,31 @@ describe("OpenCode primary direct overlays", () => {
 describe("OpenCode primary lead overlays", () => {
   const shells = LEAD_OVERLAYS.map((file) => ({ file, ...readShell(file) }));
 
-  test("the two surfaces project the same lead metadata", () => {
-    const [first, second] = shells;
-    expect(second!.frontmatter).toEqual(first!.frontmatter);
-  });
-
   for (const { file, frontmatter, body } of shells) {
-    test(`${file}: lead identity, delegation profile and startup load order`, () => {
+    test(`${file}: lead identity, delegation profile and one-line entry binding`, () => {
       expect(frontmatter.name).toBe(LEAD_ROLE_ID);
       expect(frontmatter.mode).toBe("primary");
+      expect(frontmatter.tools).toEqual({ write: true, edit: true, bash: true });
       expect(record(frontmatter.permission, file).task).toEqual({ "*": "allow" });
-      expect(leadBinding(body)).toEqual({
-        identity: LEAD_ROLE_ID,
-        reference: `references/${LEAD_ROLE_ID}.md`,
-        parameters: { role_id: LEAD_ROLE_ID, mode: "primary" },
-        loadOrder: LEAD_LOAD_ORDER,
-      });
-      expect(namedRoleIds(body)).toEqual([LEAD_ROLE_ID]);
+      const line = operativeLine(body, file);
+      expect(line).toBe("Use the pm skill.");
+      expect(namedRoleIds(line)).toEqual([]);
+      expect(line).not.toMatch(ROUTING_PROCEDURE);
     });
   }
 });
 
 const MIRRORS = [
-  "packages/omp/harness-agents",
   "packages/omp/agents",
   "packages/dsh/harness-agents",
-  "packages/opencode/harness-agents",
   "packages/opencode-v2/harness-agents",
 ] as const;
 
-/** Each OpenCode surface merges its own package overlays, so parity compares a
- * mirror against the overlay that generates it — never another host's.
+/** The OpenCode V2 surface merges its own package overlays, so parity compares
+ * its mirror against the overlay that generates it.
  * see packages/opencode-v2/scripts/bundle-harness-assets.ts */
 const MIRROR_OVERLAYS: Readonly<Record<string, { drt: string; lead: string }>> = {
-  "packages/opencode/harness-agents": { drt: DIRECT_OVERLAYS[0], lead: LEAD_OVERLAYS[0] },
-  "packages/opencode-v2/harness-agents": { drt: DIRECT_OVERLAYS[1], lead: LEAD_OVERLAYS[1] },
+  "packages/opencode-v2/harness-agents": { drt: DIRECT_OVERLAYS[0], lead: LEAD_OVERLAYS[0] },
 };
 
 function generatedFailure(mirror: string, packageName: string, error: unknown): never {
