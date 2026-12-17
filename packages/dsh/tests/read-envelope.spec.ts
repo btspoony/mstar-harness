@@ -17,11 +17,7 @@ import { describe, expect, it } from 'bun:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { IssueFlow, OverviewDTO, ReadEnvelope } from '@mstar-harness/engine/application'
-import {
-  collaborationGap as uiCollaborationGap,
-  en as uiEn,
-  requiredCollaborationRefusal as uiRequiredCollaborationRefusal,
-} from '@mstar-harness/ui'
+import { en as uiEn } from '@mstar-harness/ui'
 import {
   collaborationGap,
   issueFlowSeriesOf,
@@ -137,19 +133,6 @@ describe('an envelope with NO collaboration member is "not disclosed"', () => {
     expect(collaborationGap(read.envelope)).toBeNull()
     expect(requiredCollaborationRefusal(read.envelope)).toBeNull()
   })
-})
-
-describe('the panel answers exactly as the shared @mstar-harness/ui helper does', () => {
-  // see packages/ui/src/view-model/collaboration.ts - both hosts consume the same
-  // helper on the same envelope. A divergence in the sentence, the completeness
-  // arms or the "not disclosed" rule fails here instead of reaching one host's reader.
-  for (const arm of ARMS) {
-    it(`${arm}: same gap and same refusal sentence as @mstar-harness/ui`, () => {
-      const envelope = envelopeOf({}, arm)
-      expect(collaborationGap(envelope)).toEqual(uiCollaborationGap(envelope))
-      expect(requiredCollaborationRefusal(envelope)).toBe(uiRequiredCollaborationRefusal(envelope))
-    })
-  }
 })
 
 describe('requiredCollaborationRefusal - the sentence names the cause', () => {

@@ -18,9 +18,9 @@
  *    `Bun.build` emits one CSS asset for the shared package's stylesheet imports;
  *    the generator finds it by extension. A second, hand-edited sheet is how two
  *    sources of truth for one token set appear.
- *  - **No version constant is embedded.** The dashboard's identity line carries the
- *    package name and version read from the CLI manifest at build time; the page's
- *    only validity fact is the projection state, which arrives at runtime.
+ *  - **No hand-written version constant is embedded.** The dashboard's identity line
+ *    carries the package name and version read from the CLI manifest at build time;
+ *    the page's only validity fact is the projection state, which arrives at runtime.
  *
  * **Order matters.** After this generator runs, the commands package must be
  * rebuilt before `bun test packages/cli`: the server serves the generated module
