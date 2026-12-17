@@ -1883,7 +1883,6 @@ describe("cross-authority relations", () => {
       actor: "project-manager",
       sourceIssueId: moving.issueId,
       destinationAuthority: hopOne,
-      destinationProject: "p-dest",
       reason: "to the other authority",
     });
 
@@ -1915,7 +1914,6 @@ describe("cross-authority relations", () => {
       actor: "project-manager",
       sourceIssueId: admittedId,
       destinationAuthority: resolveCollaborationLocation(context).repoKey,
-      destinationProject: "proj-a",
       reason: "back to the first authority",
     });
 

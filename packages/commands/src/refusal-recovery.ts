@@ -259,7 +259,7 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     prose: "The supplied cutover manifest was not written by this build, so re-planning it here reproduces the same conflict. Run mstar store collaboration plan --harness <abs> --out <abs-manifest> with the release that wrote the combined source, review its output, then apply and activate that manifest.",
   }),
   "sync.apply-run": () => ({
-    argv: [["mstar", "issue-sync", "apply", "--project", "<project-id>", "--results", "<results-file>", "--run", "<run-id>", "--harness", "<harness>"]],
+    argv: [["mstar", "issue-sync", "apply", "--results", "<results-file>", "--run", "<run-id>", "--harness", "<harness>"]],
     prose: "Apply the settled sync run so the cutover is quiescent, then retry the refused command.",
   }),
   // The combined store carries no project identity, so `plan` refuses with this SAME
@@ -482,11 +482,11 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     prose: "Repair the repository .mstarc provider binding, then rerun the refused command.",
   }),
   "sync.apply-adopt": () => ({
-    argv: [["mstar", "issue-sync", "apply", "--project", "<project-id>", "--results", "<results-file>", "--adopt", "<adopt-pair>", "--harness", "<harness>"]],
+    argv: [["mstar", "issue-sync", "apply", "--results", "<results-file>", "--adopt", "<adopt-pair>", "--harness", "<harness>"]],
     prose: "Adopt the matching external issue identity, then rerun the refused command.",
   }),
   "sync.apply-take-run": () => ({
-    argv: [["mstar", "issue-sync", "apply", "--project", "<project-id>", "--results", "<results-file>", "--take-run", "--harness", "<harness>"]],
+    argv: [["mstar", "issue-sync", "apply", "--results", "<results-file>", "--take-run", "--harness", "<harness>"]],
     prose: "Take the held sync run, then rerun the refused command.",
   }),
   // Re-running the gate with the same unresolved threads reproduces the refusal;

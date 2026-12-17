@@ -967,8 +967,8 @@ describe("execution-input-pin: prepare freezes Git facts", () => {
  * W3 — `residual-add` / `residual-close` (issue authority)
  * ------------------------------------------------------------------------ */
 
-/** The core `CaptureInput` minus `projectId`, as the scoped list takes it. */
-function finding(overrides: Partial<Omit<CaptureInput, "projectId">> = {}): Omit<CaptureInput, "projectId"> {
+/** One scoped finding payload. */
+function finding(overrides: Partial<CaptureInput> = {}): CaptureInput {
   return {
     title: "Finding",
     kind: "review-obligation",
@@ -2043,7 +2043,7 @@ describe("execution-issue-authority: the store is the capture authority", () => 
     const fixture = await seededWorkflow("issue-authority-cross");
     const { context } = fixture;
     await preparePlan(fixture, OWN_PLAN, "prepare-issue", undefined);
-    const captured = await captureIssue(context, { ...finding({ occurrenceKey: "occ-direct" }), projectId: "_default" }, {
+    const captured = await captureIssue(context, finding({ occurrenceKey: "occ-direct" }), {
       operationId: "direct-capture",
       actor: "project-manager",
     });
@@ -2054,36 +2054,11 @@ describe("execution-issue-authority: the store is the capture authority", () => 
     expect(detail.provenance.some((entry) => entry.kind === "plan" && entry.target === OWN_PLAN)).toBe(true);
   });
 
-  test("a residual capture lands in the ADDRESSED ROW's project bucket, not the workflow header or a sibling row's", async () => {
+  test("a residual capture links to the ADDRESSED ROW only, never a sibling row", async () => {
     const fixture = await seededWorkflow("issue-authority-row-bucket", { plans: [OWN_PLAN, PEER_PLAN] });
     const { context } = fixture;
     await preparePlan(fixture, OWN_PLAN, "prepare-bucket-own", undefined);
     await preparePlan(fixture, PEER_PLAN, "prepare-bucket-peer", undefined);
-    // Give each row a DIFFERENT own project id, and the WORKFLOW HEADER a third
-    // (project B), so a header-derived bucket would be distinguishable.
-    withRaw(context, (db) => {
-      for (const [planId, projectId] of [
-        [OWN_PLAN, "proj-row-a"],
-        [PEER_PLAN, "proj-row-b"],
-      ] as const) {
-        const [row] = db
-          .prepare("select state_json from execution_plans where workflow_id = ? and plan_id = ?")
-          .all(WORKFLOW_ID, planId) as Array<{ state_json?: unknown }>;
-        const state = JSON.parse(String(row!.state_json)) as Record<string, unknown>;
-        state.metadata = { ...(state.metadata as Record<string, unknown>), project_id: projectId };
-        db.prepare("update execution_plans set state_json = ? where workflow_id = ? and plan_id = ?").run(
-          JSON.stringify(state),
-          WORKFLOW_ID,
-          planId,
-        );
-      }
-      const [workflow] = db
-        .prepare("select state_json from execution_workflows where workflow_id = ?")
-        .all(WORKFLOW_ID) as Array<{ state_json?: unknown }>;
-      const header = JSON.parse(String(workflow!.state_json)) as Record<string, unknown>;
-      header.project = "proj-header-b";
-      db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(header), WORKFLOW_ID);
-    });
 
     const token = await planTokenOf(fixture, OWN_PLAN);
     await residualAddExecutionPlan(domainContext(context, fixture.coordinatorCaller), {
@@ -2096,9 +2071,7 @@ describe("execution-issue-authority: the store is the capture authority", () => 
     const [issue] = await linkedPlanIssues(context, OWN_PLAN);
     expect(issue).toBeDefined();
     const detail = await getIssue(context, issue!.id);
-    // The issue carries the ADDRESSED row's own project, never the sibling's or
-    // the conflicting header's project B.
-    expect(detail.projectId).toBe("proj-row-a");
+    expect(detail).not.toHaveProperty("projectId");
     expect(detail.provenance.some((entry) => entry.kind === "plan" && entry.target === OWN_PLAN)).toBe(true);
     expect(detail.provenance.some((entry) => entry.target === PEER_PLAN)).toBe(false);
 
@@ -2121,7 +2094,7 @@ describe("execution-issue-authority: the store is the capture authority", () => 
     expect(closed.replayed).toBe(false);
     const after = await getIssue(context, issue!.id);
     expect(after.disposition).toBe("resolved");
-    expect(after.projectId).toBe("proj-row-a");
+    expect(after).not.toHaveProperty("projectId");
     expect(after.provenance.some((entry) => entry.kind === "plan" && entry.target === OWN_PLAN)).toBe(true);
   }, 30000);
 });

@@ -797,7 +797,6 @@ describe("folded MCP command families", () => {
 
       const admitted = envelope(await call(client, "mstar_milestone", {
         action: "assign",
-        project: "selector-free-project",
         issue: "I-SELECTOR-FREE",
         id: "m-selector-free",
         reason: "selector-free admission",
@@ -930,8 +929,8 @@ describe("folded MCP command families", () => {
     const root = mkdtempSync(join(tmpdir(), "mstar-mcp-issue-reject-"));
     const harness = join(root, ".mstar");
     const cases: ReadonlyArray<{ action: string; input: Record<string, unknown>; field: string; accepted: readonly string[] }> = [
-      { action: "show", input: { id: "I-000001", query: "x", harness }, field: "query", accepted: ["harness", "id", "project"] },
-      { action: "list", input: { discard: true, harness }, field: "discard", accepted: ["disposition", "harness", "kind", "limit", "offset", "project", "query", "severity"] },
+      { action: "show", input: { id: "I-000001", query: "x", harness }, field: "query", accepted: ["harness", "id"] },
+      { action: "list", input: { discard: true, harness }, field: "discard", accepted: ["disposition", "harness", "kind", "limit", "offset", "query", "severity"] },
       { action: "add", input: { actor: "project-manager", payload: {}, offset: 1, harness }, field: "offset", accepted: ["actor", "file", "harness", "operationId", "payload"] },
     ];
     try {

@@ -84,7 +84,7 @@ describe("repository-scoped issue move", () => {
   test("refuses an intra-repository move before writing", async () => {
     const issue = await captureIssue(context, capture("occ-same"), { actor: "project-manager", operationId: "capture-same" });
     const before = revision();
-    await expect(moveIssue(context, issue.issueId, { reason: "same repository" }, {
+    await expect(moveIssue(context, issue.issueId, { reason: "same repository", toAuthority: resolveCollaborationLocation(context).repoKey }, {
       actor: "project-manager", operationId: "move-same", expectedRevision: issue.revision, expectedStoreRevision: before,
     })).rejects.toMatchObject({ code: "issue.scope-refused" });
     expect(revision()).toBe(before);

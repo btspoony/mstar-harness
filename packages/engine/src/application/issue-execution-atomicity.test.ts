@@ -241,7 +241,6 @@ async function executionPlanFixture(
 
 function baseInput(overrides: Partial<CaptureInput> = {}): CaptureInput {
   return {
-    projectId: "_default",
     title: "residual finding",
     kind: "bug",
     severity: "high",

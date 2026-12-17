@@ -552,13 +552,13 @@ export type RemoteIssueRead =
 
 /** Resolve an IssueRef or exact provider UUID within the repository's observed scope. */
 export function remoteIssueRead(view: RemoteReadView, id: string): RemoteIssueRead {
-  const evidence = requireRemoteEvidence(view);
   if (!ISSUE_REF_PATTERN.test(id) && !PROVIDER_ISSUE_ID.test(id)) {
     throw new IssueError(
       "issue.scope-refused",
       `Issue detail addresses an 'mstar:issue:<uuid>' reference or exact provider UUID, not ${JSON.stringify(id)}.`,
     );
   }
+  const evidence = requireRemoteEvidence(view);
   const issue = (evidence.snapshot?.issues ?? []).find((entry) =>
     ISSUE_REF_PATTERN.test(id) ? entry.mstar?.issueRef === id : entry.identity.issueId === id,
   );
@@ -619,14 +619,6 @@ function mstarDetail(issue: RemoteIssue, view: RemoteReadView): IssueDetail {
     legacyJson: row.legacyRecord === null || row.legacyRecord === undefined ? null : JSON.stringify(row.legacyRecord),
     importedAt: typeof row.importedAt === "string" ? row.importedAt : null,
   }));
-  const projectMoves = subject.projectMoves.map((row) => ({
-    fromProject: String(row.fromProject),
-    toProject: String(row.toProject),
-    actor: String(row.actor),
-    reason: String(row.reason),
-    occurredAt: String(row.occurredAt),
-    issueRevision: typeof row.issueRevision === "number" ? row.issueRevision : 0,
-  }));
   return {
     id: issueRef,
     issueRef,
@@ -652,7 +644,6 @@ function mstarDetail(issue: RemoteIssue, view: RemoteReadView): IssueDetail {
     transitions,
     relations,
     provenance,
-    projectMoves,
     nativeTitle: issue.nativeTitle,
     nativeStatus: issue.nativeStatus,
     providerIdentity: issue.identity,

@@ -280,7 +280,7 @@ function useAssignableIssues(
     const controller = new AbortController();
     let current = true;
     setRead({ kind: "loading" });
-    void readAssignableIssues(fetch, "", controller.signal).then((result) => {
+    void readAssignableIssues(fetch, controller.signal).then((result) => {
       if (!current) return;
       setRead(
         result.status === "ready"
@@ -354,7 +354,7 @@ function IssueListScreen(props: {
     const controller = new AbortController();
     let current = true;
     setTrend(null);
-    void readIssueFlow(fetch, null, controller.signal).then((result) => {
+    void readIssueFlow(fetch, controller.signal).then((result) => {
       if (!current || result.status !== "ready") return;
       setTrend(issueFlowSeries(result.envelope));
     });

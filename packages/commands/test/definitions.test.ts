@@ -543,8 +543,8 @@ describe("family handler failures", () => {
 
   const typedRefusals = [
     ["store.collaboration.show", "collaboration.repo-identity-unresolved", (repo: string) => ({ harness: path.join(repo, ".mstar") })],
-    ["milestone.list", "collaboration.repo-identity-unresolved", () => ({ project: "missing" })],
-    ["issue-sync.pending", "linear.binding-absent", () => ({ project: "missing" })],
+    ["milestone.list", "collaboration.repo-identity-unresolved", () => ({})],
+    ["issue-sync.pending", "linear.binding-absent", () => ({})],
   ] as const;
 
   for (const [id, code, input] of typedRefusals) {

@@ -1636,7 +1636,6 @@ export async function residualAddExecutionPlan(
           const operationId = remoteCompositeEntryOperationId(intent.key, index);
           const frozen = frozenIntent(
             await prepareRemoteIssueWrite(context, {
-              projectId: input.projectId,
               operationId,
               kind: "issue-create",
               executionKey: { ...intent.key, operationId },
@@ -1752,7 +1751,6 @@ export async function residualCloseExecutionPlan(
             if (fields.disposition !== "open") {
               throw terminalTransitionRefusal(String(fields.disposition), operation.disposition, {
                 issueId: operation.issueId,
-                projectId: observed.projectId,
               });
             }
             const canonicalRef = resolveObservedCanonicalTarget(

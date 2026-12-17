@@ -1796,7 +1796,7 @@ describe("cross-authority move phase engine", () => {
     {
       const { context, db } = await sourceCheckout();
       try {
-        const issueId = await seededRecord(context, db, "p-source", "-never");
+        const issueId = await seededRecord(context, db, "-never");
         const request = requestFor(`move-discard-never-${String(engineSequence)}`, issueId, "absent-authority");
         const refused = await refusalOf(discardAcrossAuthorities(context, request));
         expect(refused?.code).toBe("collaboration.move-phase-invalid");

@@ -2303,7 +2303,7 @@ async function observeRemoteSubject(context: StoreContext, request: MoveRequest)
     transitions: detail.transitions as unknown as Array<Record<string, unknown>>,
     relations: detail.relations.map((row) => ({ relation: row.relation, target: row.toIssue })),
     provenance: detail.provenance as unknown as Array<Record<string, unknown>>,
-    projectMoves: detail.projectMoves as unknown as Array<Record<string, unknown>>,
+    projectMoves: [],
   };
 }
 

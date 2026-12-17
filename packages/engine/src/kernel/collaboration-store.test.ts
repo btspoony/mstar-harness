@@ -123,7 +123,8 @@ import type { CaptureInput } from "../domains/workflow/coordination.js";
 import { appendOccurrence, assignIssueMilestone, captureIssue, closeIssue, getIssue, moveIssue } from "../application/issue-use-cases.js";
 import { discardAcrossAuthorities, moveAcrossByDocument, recordIssueMove, remoteMoveOperationId, setMoveGapForTest } from "../application/cross-authority-move.js";
 import { addMilestone, removeMilestone, updateMilestone } from "../application/issue-use-cases.js";
-import { applyStoreMigration, planStoreMigration } from "../application/store-migrate.js";
+import { applyStoreMigration } from "../application/store-migrate.js";
+import { reviewedManifestFixture } from "../application/store-migrate.fixture.js";
 import { ensureCollaborationAuthority, restoreCollaborationBackup, type RepositoryBackupReceipt, type ActivationAttestation } from "../application/store-activation.js";
 import { planFrontMatter } from "../plan-frontmatter.test-support.js";
 
@@ -3748,11 +3749,15 @@ describe("remote observation cache", () => {
     const context = contextAt(repo);
     const register = join(context.harnessDir, "projects", "_default", "residuals.json");
     mkdirSync(dirname(register), { recursive: true });
-    writeFileSync(register, JSON.stringify({ entries: { "plan-import": entries } }));
+    const buckets = { "plan-import": entries };
+    writeFileSync(register, JSON.stringify({ entries: buckets }));
     (await initializeStore(context)).close();
     const location = resolveCollaborationLocation(context);
     if (!existsSync(location.dbPath)) await initializeCollaborationStore(location);
-    await applyStoreMigration(context, await planStoreMigration(context));
+    await applyStoreMigration(
+      context,
+      reviewedManifestFixture(context.harnessDir, { project: "_default", relativePath: "_default/residuals.json", buckets }),
+    );
     return locationAt(repo);
   }
 

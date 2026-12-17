@@ -8,7 +8,8 @@ import { DatabaseSync } from "node:sqlite";
 import { readDeclaredNodeFloor } from "../kernel/core.js";
 import { resolveCollaborationLocation } from "../kernel/collaboration-identity.js";
 import { initializeCollaborationStore, mintIssueRef, readCollaborationStage, withCollaborationWrite, writeCollaborationStage } from "../kernel/collaboration-store.js";
-import { applyStoreMigration, planStoreMigration } from "./store-migrate.js";
+import { applyStoreMigration } from "./store-migrate.js";
+import { reviewedManifestFixture } from "./store-migrate.fixture.js";
 import {
   ACTIVATION_PROTOCOL_VERSION,
   activateStore,
@@ -211,32 +212,31 @@ async function activationFixture(name: string): Promise<ActivationFixture> {
   const harness = join(checkout, ".mstar");
   const context: StoreContext = { harnessDir: harness, checkoutRoot: checkout };
   mkdirSync(join(harness, "projects", "_default"), { recursive: true });
-  writeFileSync(
-    join(harness, "projects", "_default", "residuals.json"),
-    JSON.stringify({
-      entries: {
-        "plan-legacy": [
-          {
-            id: "R1",
-            title: "Activated residual",
-            severity: "high",
-            source: "qc1.md",
-            scope: "plan-scope",
-            decision: "defer",
-            owner: "pm",
-            target: "next-iteration",
-            tracking: "issue",
-            source_plan: "plan-legacy",
-            registered_at: "2026-09-01",
-          },
-        ],
+  const buckets = {
+    "plan-legacy": [
+      {
+        id: "R1",
+        title: "Activated residual",
+        severity: "high",
+        source: "qc1.md",
+        scope: "plan-scope",
+        decision: "defer",
+        owner: "pm",
+        target: "next-iteration",
+        tracking: "issue",
+        source_plan: "plan-legacy",
+        registered_at: "2026-09-01",
       },
-    }),
-  );
+    ],
+  };
+  writeFileSync(join(harness, "projects", "_default", "residuals.json"), JSON.stringify({ entries: buckets }));
   await fresh(context);
   const location = resolveCollaborationLocation(context);
   await initializeCollaborationStore(location);
-  const applied = await applyStoreMigration(context, await planStoreMigration(context));
+  const applied = await applyStoreMigration(
+    context,
+    reviewedManifestFixture(harness, { project: "_default", relativePath: "_default/residuals.json", buckets }),
+  );
   return { context, location, applied };
 }
 

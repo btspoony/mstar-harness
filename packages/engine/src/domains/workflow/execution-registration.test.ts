@@ -166,7 +166,6 @@ function planRequest(options: {
         deliveryKind: "development",
         branchWork: `feature/${workflowId}`,
         branchTarget: "main",
-        project: "_default",
         ...(options.omitStartedAt === true ? {} : { startedAt: TS }),
       },
     },
