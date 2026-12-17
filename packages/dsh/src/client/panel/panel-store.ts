@@ -70,5 +70,3 @@ export function createPanelStore() {
     },
   })
 }
-
-export type PanelStore = ReturnType<typeof createPanelStore>
