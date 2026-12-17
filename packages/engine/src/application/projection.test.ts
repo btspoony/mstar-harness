@@ -382,7 +382,7 @@ async function activeWorkflowFixture(name: string, workflowId: string, planId: s
       items: [expect.objectContaining({
         id: workflowId,
         phase: "phase-2-execute",
-        branch: { base: "main", work: "feature/active", target: "main" },
+        branch: { base: "main", source: "feature/active", target: "main" },
         plans: [expect.objectContaining({ planId, progress: "active progress", phase: "phase-2-execute" })],
       })],
     });
