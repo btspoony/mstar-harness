@@ -177,7 +177,6 @@ function withCanonicalTarget(snapshot: RemoteSnapshot): RemoteSnapshot {
           transitions: [],
           relations: [],
           provenance: [],
-          projectMoves: [],
         },
       },
       ...(second === undefined ? [] : [second]),
@@ -232,7 +231,6 @@ function withAdoptedOccurrence(snapshot: RemoteSnapshot, overrides: Partial<Capt
               transitions: [],
               relations: [],
               provenance: [],
-              projectMoves: [],
             },
           }
         : issue,

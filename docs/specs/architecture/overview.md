@@ -13,11 +13,11 @@ The monorepo root carries the shared TypeScript packages, the host plugins built
 - `packages/engine/` — `@mstar-harness/engine`, the deterministic workflow-enforcement library: `.mstarc` and path resolution, the SQLite store and its migrations, execution authority, issues (including the `issue-sync/` subtree), milestones, projection, and the workflow gates. Host state and gate path glue live here too.
 - `packages/commands/` — `@mstar-harness/commands`, the canonical command contracts (definitions, payload schemas, effects, envelopes) shared by every surface.
 - `packages/cli/` — `@mstar-harness/cli`, publishing the `mstar` / `mstar-harness` binaries: installer bootstrap (`global-cli.ts`), the command adapter that projects command contracts onto the engine (`command-adapter.ts`), and the stdio MCP server (`mcp/server.ts`, `mcp/stdio.ts`).
-- Host plugins — `packages/dsh/` (`@mstar-harness/dsh`), `packages/omp/` (`@mstar-harness/omp`), `packages/opencode/` (`@mstar-harness/opencode`), `packages/opencode-v2/` (`@mstar-harness/opencode-v2`), `packages/ui/` (`@mstar-harness/ui`), `packages/judgment/` (`@mstar-harness/judgment`).
+- Host plugins — `packages/dsh/` (`@mstar-harness/dsh`), `packages/omp/` (`@mstar-harness/omp`), `packages/opencode/` (`@mstar-harness/opencode`), `packages/opencode-v2/` (`@mstar-harness/opencode-v2`), `packages/ui/` (`@mstar-harness/ui`).
 - `skills/` — runtime skills (`mstar-*` topics plus the bundled auxiliary `grill-me`, and the Layer 0 identity entries `orche` / `mgr` / `pm` / `pm-iteration` / `drt`), with role behavior in `skills/mstar-roles/references/`.
 - `agents/` and `codex/agents/` — per-host agent shells (`.md` role shells; Codex `.toml` definitions).
 - `commands/` — the eight direct user-facing slash commands (`amazing-audit`, `amazing-wish`, `amazing-pr-review`, `amazing-test-audit`, `amazing-e2e-check`, `codebase-comment-cleanup`, `codebase-arch-governance`, `codebase-skills-improve`), indexed by `docs/commands.md`. Lead work has no slash command: `pm` covers one request/hotfix and `pm-iteration` covers an iteration.
-- `docs/` — human documentation: `commands.md`, `runtime-reference.md`, `judgment.md`, and the tracked corpora `docs/adr/`, `docs/knowledge/`, `docs/specs/`.
+- `docs/` — human documentation: `commands.md`, `runtime-reference.md`, and the tracked corpora `docs/adr/`, `docs/knowledge/`, `docs/specs/`.
 
 ### Layers and data flow
 

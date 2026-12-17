@@ -219,7 +219,7 @@ async function createStagedApplyFixture(name: string): Promise<Fixture & { manif
 }
 
 describe("store-migrate retirement", () => {
-  test("planStoreMigration refuses named retirement with the rc.1 bridge recovery and reads no register", async () => {
+  test("planStoreMigration refuses named retirement with the version-neutral bridge recovery and reads no register", async () => {
     const { context, harness } = freshWorkspace("retired-");
     writeRegister(harness, "_default", { entries: { "plan-alpha": [entry({ id: "R1" })] } });
     const before = readFileSync(join(harness, "projects", "_default", "residuals.json"), "utf8");
@@ -232,9 +232,8 @@ describe("store-migrate retirement", () => {
       const failure = error as StoreMigrationError;
       expect(failure.code).toBe("store.migration-retired");
       expect(failure.message).toContain("no legacy register was read or changed");
-      expect(failure.recovery).toContain("5.x or 6.0.0-rc.1");
+      expect(failure.recovery).toContain("docs/migration-6.0.md");
       expect(failure.recovery).toContain("mstar store migrate");
-      expect(failure.recovery).toContain("6.0.0-rc.2");
     }
     expect(readFileSync(join(harness, "projects", "_default", "residuals.json"), "utf8")).toBe(before);
     expect(dbFilesUnder(harness)).toEqual([]);

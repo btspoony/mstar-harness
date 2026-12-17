@@ -686,8 +686,7 @@ describe("resolveWorkflowDir / resolveNotesDir (v3 workflow lifecycle layout and
       expect(caught).toBeInstanceOf(HarnessLayoutKeyRetiredError);
       expect((caught as HarnessLayoutKeyRetiredError).code).toBe("harness.layout-key-retired");
       expect((caught as Error).message).toContain("notes_dir");
-      expect((caught as Error).message).toContain("6.0.0-rc.1");
-      expect((caught as Error).message).toContain("6.0.0-rc.2");
+      expect((caught as Error).message).toContain("docs/migration-6.0.md");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

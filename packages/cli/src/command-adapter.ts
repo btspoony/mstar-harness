@@ -66,10 +66,9 @@ export function usageEnvelope(command: string, message: string, details?: Record
   });
 }
 
-export function writeEnvelope(envelope: CommandEnvelope, signal?: NodeJS.Signals): void {
-  const exitCode = envelope.code === "judgment.cancelled" && signal === "SIGTERM" ? 143 : envelope.exitCode;
-  console.log(JSON.stringify({ ...envelope, exitCode }));
-  process.exitCode = exitCode;
+export function writeEnvelope(envelope: CommandEnvelope, _signal?: NodeJS.Signals): void {
+  console.log(JSON.stringify(envelope));
+  process.exitCode = envelope.exitCode;
 }
 
 /**

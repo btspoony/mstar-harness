@@ -36,7 +36,7 @@ export {
   type MilestonePatch,
   type MilestoneRead,
   type MilestoneReceipt,
-  type ProjectMilestoneDTO,
+  type RepositoryMilestoneDTO,
   type ProjectMilestoneStatus,
 } from "./milestone-store.js";
 export * from "./issue-sync.js";

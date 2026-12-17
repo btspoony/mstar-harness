@@ -75,10 +75,10 @@ export type BackupReceipt = {
   schemaVersion: number;
   execution: BackupExecutionMeta | null;
   counts: {
-    issues: number;
-    occurrences: number;
-    transitions: number;
-    migrationReceipts: number;
+    workflows: number;
+    plans: number;
+    operations: number;
+    sessions: number;
   };
   walPending: boolean;
   bytes: number;
@@ -146,10 +146,10 @@ export function backupCountsOf(db: StoreDb): BackupReceipt["counts"] {
   const tables = tableNamesOn(db);
   const countOf = (table: string): number => (tables.has(table) ? scalarCount(db, `select count(*) as n from ${table}`) : 0);
   return {
-    issues: countOf("issues"),
-    occurrences: countOf("occurrences"),
-    transitions: countOf("issue_transitions"),
-    migrationReceipts: countOf("migration_receipts"),
+    workflows: countOf("execution_workflows"),
+    plans: countOf("execution_plans"),
+    operations: countOf("execution_operations"),
+    sessions: countOf("execution_sessions"),
   };
 }
 
@@ -163,7 +163,7 @@ function readExecutionMetaOfCopy(db: StoreDb): BackupExecutionMeta {
   if (
     !row ||
     typeof row.protocol_version !== "number" ||
-    (row.authority_state !== "legacy" && row.authority_state !== "staged" && row.authority_state !== "active") ||
+    (row.authority_state !== "staged" && row.authority_state !== "active") ||
     typeof row.revision !== "number" ||
     typeof row.root_updated_at !== "string" ||
     (row.manifest_id !== null && row.manifest_id !== undefined && typeof row.manifest_id !== "string") ||

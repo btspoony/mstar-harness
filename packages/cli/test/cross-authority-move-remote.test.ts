@@ -83,7 +83,6 @@ function markedRecord() {
           importedAt: AT,
         },
       ],
-      projectMoves: [],
     },
   } as const;
 }
@@ -513,13 +512,12 @@ describe("cross-authority move through two checkouts", () => {
       expect(dispatch.exitCode).toBe(0);
       const permit = dispatch.data.permit as unknown as {
         frozenRequest: {
-          event: { change: { kind: string; issueRef: string; mstar: { fields: { revision: number }; projectMoves: unknown[] } } };
+          event: { change: { kind: string; issueRef: string; mstar: { fields: { revision: number } } } };
         };
       };
       expect(permit.frozenRequest.event.change.kind).toBe("issue-create");
       expect(permit.frozenRequest.event.change.issueRef).toBe(localRef);
       expect(permit.frozenRequest.event.change.mstar.fields.revision).toBe(2);
-      expect(permit.frozenRequest.event.change.mstar.projectMoves).toEqual([]);
       const receipt = fixture.send(permit as never);
       const recorded = destination.runJson([
         ...REMOTE, "outbox-receipt", "--harness", destination.harness,

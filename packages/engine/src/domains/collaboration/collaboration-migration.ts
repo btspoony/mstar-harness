@@ -31,7 +31,6 @@ export type RemoteMigrationIssue = Readonly<{
   transitions: readonly Record<string, unknown>[];
   relations: readonly Record<string, unknown>[];
   provenance: readonly Record<string, unknown>[];
-  projectMoves: readonly Record<string, unknown>[];
 }>;
 
 /**
@@ -60,7 +59,7 @@ function historyOf(db: StoreDb): Map<string, Omit<MoveCopy, "issue">> {
     const id = String(issueId);
     const current = byIssue.get(id);
     if (current !== undefined) return current;
-    const created: Omit<MoveCopy, "issue"> = { occurrences: [], transitions: [], provenance: [], projectMoves: [], relations: [] };
+    const created: Omit<MoveCopy, "issue"> = { occurrences: [], transitions: [], provenance: [], relations: [] };
     byIssue.set(id, created);
     return created;
   };
@@ -183,7 +182,6 @@ export async function exportRemoteMigration(
           occurrences: carried?.occurrences ?? [],
           transitions: carried?.transitions ?? [],
           provenance: carried?.provenance ?? [],
-          projectMoves: carried?.projectMoves ?? [],
           relations: carried?.relations ?? [],
         };
         return {
@@ -191,7 +189,6 @@ export async function exportRemoteMigration(
           ...(portableSubjectOfCopy(copy, {
             revision: "preserve",
             milestoneId: "source",
-            appendProjectMove: false,
           }) as Omit<RemoteMigrationIssue, "issueRef">),
         };
       });

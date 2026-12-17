@@ -1152,21 +1152,16 @@ export async function resolveSddExecutionContext(input: SddExecutionContext): Pr
   if (match !== undefined && (iterationRow || match.row.status === "InProgress" || rowWorktreePath !== "" || rowWorkingBranch !== "")) {
     const state = match.state;
     const main = readMainWorktree(canonicalControlHarnessRoot);
-    const snapshotBase =
-      isPlainObject(state.branch) && typeof state.branch.base === "string" && state.branch.base.trim() !== ""
-        ? state.branch.base
-        : "";
-    // Recorded plan front matter is the declaration surface (a body label
-    // declares nothing); a missing record falls back conservatively to the
-    // governing snapshot's explicit `branch.base`, never to the branch
-    // observed at check time. A DocumentFrontmatterError (malformed or
-    // duplicate declaration) or a PlanPathError (an invalid non-scalar
-    // declaration or an unterminated fence) propagates with its diagnostic —
-    // an invalid declaration is never read as an absent one, so a corrupted
-    // plan can never silently fall back to `branch.base`. Values are the raw
-    // written scalars, so a numeric-looking branch keeps its spelling.
+    // Recorded plan front matter is the only declaration surface (a body label
+    // declares nothing). A missing declaration refuses in the L1 check instead
+    // of falling back to the snapshot's `branch.base` or the observed branch. A
+    // DocumentFrontmatterError (malformed or duplicate declaration) or a
+    // PlanPathError (an invalid non-scalar declaration or an unterminated fence)
+    // propagates with its diagnostic so a corrupted plan never reads as absent.
+    // Values are the raw written scalars, so a numeric-looking branch keeps its
+    // spelling.
     // see docs/knowledge/conventions/plan-frontmatter-declarations.md
-    const expectedMainBranch = planDeclaredHeaders(input.planFile).get("main worktree branch") ?? snapshotBase;
+    const expectedMainBranch = planDeclaredHeaders(input.planFile).get("main worktree branch") ?? "";
     const l1 = l1PreDispatchCheck({
       workflowType: state.type === "iteration" ? "iteration" : "plan",
       deliveryWorktreePath:

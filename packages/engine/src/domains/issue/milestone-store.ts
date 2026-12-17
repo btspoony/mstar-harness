@@ -12,7 +12,7 @@ import {
   type MilestonePatch,
   type MilestoneRead,
   type MilestoneReceipt,
-  type ProjectMilestoneDTO,
+  type RepositoryMilestoneDTO,
   type ProjectMilestoneStatus,
   type StoreContext,
   type StoreDb,
@@ -28,7 +28,7 @@ export {
   type MilestonePatch,
   type MilestoneRead,
   type MilestoneReceipt,
-  type ProjectMilestoneDTO,
+  type RepositoryMilestoneDTO,
   type ProjectMilestoneStatus,
 } from "../../kernel/contracts.js";
 
@@ -331,7 +331,7 @@ export function readMilestonesOn(db: StoreDb, milestoneId?: string): MilestoneRe
       `select m.milestone_id,m.name,m.effort_sessions,m.status,m.ordinal,m.revision,m.created_at,m.updated_at,count(i.id) total_issues,sum(case when i.disposition='open' then 1 else 0 end) open_issues,sum(case when i.disposition='resolved' then 1 else 0 end) resolved_issues,sum(case when i.disposition in (${OTHER_RETIRED_DISPOSITION_SQL}) then 1 else 0 end) other_retired_issues from milestones m left join issues i on i.milestone_id=m.milestone_id${filter} group by m.milestone_id order by m.ordinal,m.milestone_id`,
     )
     .all(...(milestoneId === undefined ? [] : [milestoneId])) as Array<Record<string, unknown>>;
-  const milestones: ProjectMilestoneDTO[] = rows.map((r) => {
+  const milestones: RepositoryMilestoneDTO[] = rows.map((r) => {
     const resolvedIssues = Number(r.resolved_issues) || 0;
     const otherRetiredIssues = Number(r.other_retired_issues) || 0;
     const openIssues = Number(r.open_issues) || 0;

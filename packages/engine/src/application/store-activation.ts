@@ -2137,8 +2137,8 @@ export async function assertBackupDescribesStore(
     if (meta.authorityState !== receipt.authorityState || !sameCounts(counts, receipt.counts)) {
       stale(
         `the recovery point ${receipt.backupPath} no longer describes the live execution store ` +
-          `(${meta.authorityState}, ${counts.issues} legacy issue row(s) live). ` +
-          `Legacy issue rows committed after the point would be silently outside its coverage; take a fresh backup.`,
+          `(${meta.authorityState}, ${counts.plans} plan row(s) live). ` +
+          `Execution rows committed after the point would be silently outside its coverage; take a fresh backup.`,
       );
     }
   } finally {

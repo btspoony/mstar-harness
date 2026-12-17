@@ -1653,7 +1653,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expect(gate.violations).toEqual([]);
   });
 
-  test("a store holding the retired delivery.proof validates and gates clean", async () => {
+  test("a store holding the retired delivery.proof is refused by snapshot validation", async () => {
     const fixture = await workflowFixture("merge-legacy-proof-store");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     await workflowMutation(fixture, "op-proof-store-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
@@ -1675,9 +1675,8 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     });
 
     const gate = await evaluatePostMergeCloseFromExecutionAuthority(fixture.context, WORKFLOW_ID);
-    // `ok` is derived from the violation list, so it carries the whole verdict:
-    // a snapshot-validation failure surfaces here as PHASE6_INVALID_SNAPSHOT.
-    expect(gate.ok).toBe(true);
+    expect(gate.ok).toBe(false);
+    expect(JSON.stringify(gate.violations)).toContain("PHASE6_INVALID_SNAPSHOT");
   });
 
   test("a delivery whose diff exceeds the old 1 MiB buffer still proves itself", async () => {
@@ -3049,41 +3048,6 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
   });
 });
 
-  test("a report-only close reads a stored legacy fulfilment block as history and needs no rewrite", async () => {
-    const fixture = await workflowFixture("close-report-only");
-    // A pre-existing report-only header that recorded the retired
-    // `delivery.completion` member. A stored block is history: the close reads
-    // it as absent and completes on the registered completion policy alone.
-    withRaw(fixture.context, (db) => {
-      const row = db.prepare("select state_json from execution_workflows where workflow_id = ?").get(WORKFLOW_ID) as { state_json: string };
-      const state = JSON.parse(row.state_json) as Record<string, unknown>;
-      state.delivery_kind = "verification/report-only";
-      state.completion_policy = "acceptance report";
-      delete state.branch;
-      state.delivery = { completion: { policy: "acceptance report", evidence: "acceptance.md" } };
-      db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(state), WORKFLOW_ID);
-    });
-    setRowStatus(fixture.context, PLAN_ID, "Done");
-    const receipt = await workflowMutation(fixture, "op-close-report-only", {
-      kind: "lifecycle",
-      status: "completed",
-      reason: "acceptance report verified",
-    });
-    expect(receipt.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
-    const [stored] = rows(
-      fixture.context,
-      `select (select count(*) as n from execution_registry where workflow_id = '${WORKFLOW_ID}') as registered, ` +
-        `(select json_extract(state_json, '$.status') from execution_workflows where workflow_id = '${WORKFLOW_ID}') as status, ` +
-        `(select json_extract(state_json, '$.delivery') from execution_workflows where workflow_id = '${WORKFLOW_ID}') as delivery`,
-    );
-    expect(stored!.registered).toBe(0);
-    expect(stored!.status).toBe("completed");
-    // The tolerated block is never rewritten by the close.
-    expect(JSON.parse(String(stored!.delivery))).toEqual({
-      completion: { policy: "acceptance report", evidence: "acceptance.md" },
-    });
-  });
-
   test("a report-only close completes with no fulfilment record and never synthesizes one from QA", async () => {
     const fixture = await workflowFixture("close-report-only-no-fulfilment");
     withRaw(fixture.context, (db) => {
@@ -3140,7 +3104,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expect(storedCompletion(fixture.context)).toEqual(completionBefore);
   });
 
-  test("recording a report-only fulfilment is refused as an unused member, while a stored legacy block stays readable", async () => {
+  test("recording a report-only fulfilment is refused as an unused member", async () => {
     const fixture = await workflowFixture("close-report-only-refused-member");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     withRaw(fixture.context, (db) => {
@@ -3149,9 +3113,6 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       state.delivery_kind = "verification/report-only";
       state.completion_policy = "acceptance report";
       delete state.branch;
-      // A stored legacy fulfilment naming a DIFFERENT policy is history: the
-      // consultation reads only the registered policy.
-      state.delivery = { completion: { policy: "a stale policy", evidence: "old.md" } };
       db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(state), WORKFLOW_ID);
     });
     const before = await workflowFootprint(fixture.context);
@@ -3168,21 +3129,12 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expect(refused.message).toContain("records no delivery evidence");
     expect(await workflowFootprint(fixture.context)).toEqual(before);
 
-    // The stored legacy block is read as history, so the close completes on the
-    // registered policy alone and never rewrites it.
     const closed = await workflowMutation(fixture, "op-report-only-close", {
       kind: "lifecycle",
       status: "completed",
       reason: "acceptance report verified",
     });
     expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
-    const [stored] = rows(
-      fixture.context,
-      `select json_extract(state_json, '$.delivery') as delivery from execution_workflows where workflow_id = '${WORKFLOW_ID}'`,
-    );
-    expect(JSON.parse(String(stored!.delivery))).toEqual({
-      completion: { policy: "a stale policy", evidence: "old.md" },
-    });
   });
 
   test("the terminal close removes routing and keeps history in ONE commit", async () => {

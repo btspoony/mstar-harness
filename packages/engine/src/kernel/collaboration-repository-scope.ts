@@ -732,14 +732,23 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+function stripRetiredSubjectFields(subject: Record<string, unknown>): Record<string, unknown> {
+  const copy: Record<string, unknown> = { ...subject };
+  delete copy.projectMoves;
+  if (isRecord(copy.mstar)) copy.mstar = { ...copy.mstar, ...stripRetiredSubjectFields(copy.mstar) };
+  return copy;
+}
+
 function stripOriginProjectFields(request: Record<string, unknown>): Record<string, unknown> {
   const copy: Record<string, unknown> = { ...request };
   delete copy.projectId;
   delete copy.destinationProject;
+  delete copy.projectMoves;
   if (isRecord(copy.input)) {
     const input: Record<string, unknown> = { ...copy.input };
     delete input.projectId;
     delete input.destinationProject;
+    delete input.projectMoves;
     copy.input = input;
   }
   return copy;
@@ -806,10 +815,18 @@ function rewriteOutboxRequest(row: RemoteOutboxRow): RewrittenOutboxRow {
     if (isRecord(event.change)) {
       const change: Record<string, unknown> = { ...event.change };
       if (change.kind === "project-replace") change.kind = "repository-replace";
-      if (isRecord(change.project)) {
-        const project: Record<string, unknown> = { ...change.project };
-        delete project.projectId;
-        change.project = project;
+      if (change.kind === "repository-replace") {
+        const project = isRecord(change.project) ? change.project : null;
+        const milestones = Array.isArray(change.milestones)
+          ? change.milestones
+          : project !== null && Array.isArray(project.milestones)
+            ? project.milestones
+            : [];
+        delete change.project;
+        change.milestones = milestones;
+      }
+      if (change.kind !== "repository-replace" && isRecord(change.mstar)) {
+        change.mstar = stripRetiredSubjectFields(change.mstar);
       }
       event.change = change;
     }

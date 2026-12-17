@@ -204,7 +204,8 @@ async function legacyStore(label: string): Promise<StoreContext> {
   const handle = await initializeStore(context);
   // `initializeStore` creates the authority ACTIVE; record the legacy state
   // explicitly for the case that proves a non-ACTIVE store is refused.
-  handle.db.prepare("update execution_meta set authority_state = 'legacy' where id = 1").run();
+  handle.db.prepare("update execution_meta set authority_state = 'staged' where id = 1").run();
+  handle.db.prepare("update store_meta set authority_state = 'staged' where id = 1").run();
   handle.close();
   return context;
 }

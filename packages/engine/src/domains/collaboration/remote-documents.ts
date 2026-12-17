@@ -162,23 +162,11 @@ const provenanceRecord = z.object({
   importedAt: rfc3339.nullish(),
 }).strict();
 
-const projectMoveRecord = z.object({
-  eventId: providerId.describe("the history row's stable event UUID"),
-  fromProject: z.string(),
-  toProject: z.string(),
-  actor: z.string(),
-  reason: z.string(),
-  occurredAt: rfc3339,
-  recordedAt: rfc3339.nullish().describe("null only for a row a 5.0.1 build froze without it"),
-  issueRevision: z.number().int().nonnegative(),
-}).strict();
-
 const subjectHistory = {
   occurrences: z.array(occurrenceRecord),
   transitions: z.array(transitionRecord),
   relations: z.array(relationRecord),
   provenance: z.array(provenanceRecord),
-  projectMoves: z.array(projectMoveRecord),
 };
 
 const issueSubject = z.object({ fields: mstarSubjectFields, ...subjectHistory }).strict();
@@ -211,11 +199,9 @@ const milestoneDocument = z.object({
 
 
 
-const projectDocument = z.object({
+const snapshotProjectDocument = z.object({
   milestones: z.array(milestoneDocument),
 }).strict();
-
-const snapshotProjectDocument = projectDocument;
 
 /** One repository observation snapshot: the shape every stored observation must still satisfy. */
 export const remoteSnapshotSchema = z
@@ -242,7 +228,7 @@ const frozenEvent = z
     operationId: providerId,
     parents: z.array(sha256Digest).describe("sorted unique content digests of the heads this event replaces"),
     change: z.union([
-      z.object({ kind: z.literal("repository-replace"), project: projectDocument }).strict(),
+      z.object({ kind: z.literal("repository-replace"), milestones: z.array(milestoneDocument) }).strict(),
       z
         .object({
           kind: z.enum(["issue-create", "issue-adopt", "issue-replace"]),

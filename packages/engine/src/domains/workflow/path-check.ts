@@ -178,7 +178,7 @@ export function probePathOwnership(
       code: "path.process-outside-control",
       severity: "high",
       message: `${target.path} is Git-ignored in the checkout ${checkoutRoot ?? "unknown"}, but ignored harness files belong to the control checkout ${processRoot ?? "unreadable"}`,
-      fix: `Keep ignored harness files in the control checkout: run mstar harness paths --check from ${processRoot ?? "the main worktree"}, or declare harness_dir in .mstarc.`,
+      fix: `Keep ignored harness files in the control checkout: run mstar harness paths --check from ${processRoot ?? "the main worktree"}; ignored harness state always lives under the control checkout.`,
     };
   }
   if (!ignored && callerCheckoutRoot !== null && checkoutRoot !== null && checkoutRoot !== callerCheckoutRoot) {
