@@ -52,7 +52,6 @@ A merge that landed without authorization is fixed forward in a follow-up PR —
 | Workflow engine | `packages/engine/` |
 | CLI and install/link adapters | `packages/cli/`; follow its local `AGENTS.md` |
 | Host plugins | `packages/opencode/`, `packages/opencode-v2/`, `packages/dsh/`, `packages/omp/`; follow their local `AGENTS.md` files |
-| Judgment runtime | `packages/judgment/` |
 | UI and design system | `packages/ui/`; the design is `design-system/prototype.html`, and root `DESIGN.md` summarizes it |
 | Host hooks and rules | `hooks/` (runtime hooks), `rules/` (Cursor entry rules) |
 | Plugin metadata | Host plugin/marketplace manifests; release surfaces are listed in `scripts/release-surfaces.ts` |

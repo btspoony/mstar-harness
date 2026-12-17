@@ -3292,9 +3292,7 @@ function applyDeliveryEvidence(input: {
       violations: shape.map((entry) => entry.message),
     });
   }
-  // see docs/specs/architecture/store-authority.md - A stored block that predates §4f is history: clean its retired members on
-  // the way into a new write, so the "every write path refuses them" claim holds
-  // for the merged block and not only for the incoming patch.
+  // see docs/specs/architecture/store-authority.md - A stored block that predates §4f is history; merged snapshots carrying retired delivery members are refused by snapshot validation rather than rewritten.
   const stored = isPlainObject(header.delivery) ? header.delivery : {};
   return { ...(isPlainObject(stored) ? stored : {}), ...delivery } as WorkflowDeliveryEvidence;
 }
