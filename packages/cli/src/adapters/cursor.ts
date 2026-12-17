@@ -1,10 +1,9 @@
-import { diagnoseCursorHost, globalInstallPath, projectInstallPath } from "@mstar-harness/commands/lazy";
+import { globalInstallPath, projectInstallPath } from "@mstar-harness/commands/lazy";
 import type { AgentAdapter } from "../types";
 import {
   REPO_URL,
   ensureLocalHarnessRepo,
   ensureGitCheckout,
-  validateLocalHarnessRepo,
 } from "./shared-install";
 import { ensureHostPresent } from "./host-presence";
 
@@ -25,17 +24,6 @@ function projectInit(dryRun: boolean) {
   notes.push(...ensureCursorPluginCheckout(location, dryRun));
   return { location, notes };
 }
-
-function globalDoctor() {
-  const diagnostic = diagnoseCursorHost("global");
-  return { ...diagnostic, errors: [...validateLocalHarnessRepo(), ...diagnostic.errors] };
-}
-
-function projectDoctor() {
-  const diagnostic = diagnoseCursorHost("project");
-  return { ...diagnostic, errors: [...validateLocalHarnessRepo(), ...diagnostic.errors] };
-}
-
 
 export const cursorAdapter: AgentAdapter = {
   target: "cursor",

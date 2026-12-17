@@ -498,7 +498,7 @@ describe("canonical CLI command inventory", () => {
     const { cliCommands, failures } = buildCanonicalCommandInventory(REPO_ROOT);
     expect(failures).toEqual([]);
     for (const path of [
-      "compound validate",
+      "status validate",
       "lint",
       "iteration next",
       "review seats",
@@ -506,7 +506,7 @@ describe("canonical CLI command inventory", () => {
       "persist get",
     ]) expect(cliCommands.has(path)).toBe(true);
 
-    for (const path of ["compound validate", "lint", "iteration next", "review seats"]) {
+    for (const path of ["status validate", "lint", "iteration next", "review seats"]) {
       const { failures: citationFailures } = checkCliCitationsInText(
         "fixture.md",
         `run \`mstar ${path}\``,

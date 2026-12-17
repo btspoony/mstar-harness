@@ -5,7 +5,6 @@ import {
   DSH_INSTALL_HINT,
   DSH_PROFILE,
   DSH_PROFILE_FLAG,
-  diagnoseDshHost,
   dshLoaderName,
   readInstalledPluginVersion,
   fallbacksVersionDrifted,
@@ -220,11 +219,6 @@ function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFlags) {
     notes,
     ...(mstarInstalledVersion === undefined ? {} : { pluginVersion: mstarInstalledVersion }),
   };
-}
-
-function runDoctor(scope: Scope): { location: string; errors: string[]; notes: string[] } {
-  void scope;
-  return diagnoseDshHost((args) => runDsh(args, false, DSH_LOCAL_TIMEOUT_MS));
 }
 
 export const dshAdapter: AgentAdapter = {

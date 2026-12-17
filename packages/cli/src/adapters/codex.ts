@@ -3,11 +3,10 @@ import path from "node:path";
 import {
   CODEX_INSTALL_HINT,
   CODEX_MARKETPLACE_NAME as MARKETPLACE_NAME,
-  diagnoseCodexHost,
   detectCodexPluginVersion as detectCodexPluginVersionFromHealth,
   parseCodexMarketplaceNames,
 } from "@mstar-harness/commands/lazy";
-import { ensureCodexAgentFile, retireCodexProductAgent, retireCodexQaAgent, validateCodexAgentFile, validateRetiredCodexProductAgent, validateRetiredCodexQaAgent } from "./codex-agent-files";
+import { ensureCodexAgentFile, retireCodexProductAgent, retireCodexQaAgent } from "./codex-agent-files";
 import type { AgentAdapter, Scope } from "../types";
 import { resolveProjectRoot } from "../utils";
 import { runCliCommand } from "../exec";
@@ -18,8 +17,6 @@ import {
   REPO_URL,
   ensureLocalHarnessRepo,
   ensureProjectCommandSkillLinks,
-  validateLocalHarnessRepo,
-  validateProjectCommandSkillLinks,
 } from "./shared-install";
 
 /**
@@ -122,24 +119,8 @@ function ensureAgentFiles(scope: Scope, dryRun: boolean) {
   return notes;
 }
 
-function validateAgentFiles(scope: Scope) {
-  const errors: string[] = [];
-  for (const agentName of CODEX_AGENT_NAMES) {
-    const source = agentSourcePath(agentName);
-    const filePath = scope === "global" ? globalAgentFilePath(agentName) : projectAgentFilePath(agentName);
-    errors.push(...validateCodexAgentFile(source, filePath, scope));
-  }
-  errors.push(...validateRetiredCodexQaAgent(scope === "global" ? globalAgentFilePath("qa-engineer") : projectAgentFilePath("qa-engineer"), scope));
-  errors.push(...validateRetiredCodexProductAgent(scope === "global" ? globalAgentFilePath("product-manager") : projectAgentFilePath("product-manager"), scope));
-  return errors;
-}
-
 function ensureIterationSkillLinks(dryRun: boolean) {
   return ensureProjectCommandSkillLinks("codex", "Codex", dryRun);
-}
-
-function validateIterationSkillLinks() {
-  return validateProjectCommandSkillLinks();
 }
 
 function runInit(scope: Scope, dryRun: boolean) {
@@ -185,19 +166,6 @@ function runInit(scope: Scope, dryRun: boolean) {
     location: `${CODEX_BIN} marketplaces (config.toml)`,
     notes,
   };
-}
-
-function runDoctor(scope: Scope) {
-  const diagnostic = diagnoseCodexHost(
-    (args) => runCodex(args, false, CODEX_LOCAL_TIMEOUT_MS),
-    path.join(os.homedir(), ".agents", "plugins", "marketplace.json"),
-  );
-  const errors = [...validateLocalHarnessRepo(), ...validateAgentFiles(scope), ...diagnostic.errors];
-  const notes = [...diagnostic.notes];
-  if (scope === "project") {
-    errors.push(...validateIterationSkillLinks());
-  }
-  return { location: diagnostic.location, errors, notes };
 }
 
 export const codexAdapter: AgentAdapter = {
