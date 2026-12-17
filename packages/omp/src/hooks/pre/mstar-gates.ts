@@ -1,21 +1,19 @@
 import { dirname, resolve } from "node:path";
 import {
-  isReadOnlyAssignmentRole,
-  resolveHarnessDir,
-} from "@mstar-harness/engine/kernel";
-import {
   composeDispatchGate,
+  evaluateHostWriteGate,
   eventTargetPaths,
-  harnessDocKindOfTarget,
   assignmentFrontmatterEntries,
-  isStoreAuthorityTarget,
-  landedPathOf,
   parseAssignmentFieldsFromFrontmatter,
   readAssignmentSource,
   resolveRepoEnforcement,
-  SymlinkResolutionError,
+  STORE_DIRECT_WRITE_CODE,
   violationLine,
 } from "@mstar-harness/engine/workflow";
+import {
+  isReadOnlyAssignmentRole,
+  resolveHarnessDir,
+} from "@mstar-harness/engine/kernel";
 import { resolveExecutionReadRoute } from "@mstar-harness/engine/application";
 import type { ValidationResult } from "@mstar-harness/engine/kernel";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
@@ -51,14 +49,10 @@ function taskDispatchEntries(input: unknown): DispatchEntry[] {
     }
     return entries;
   }
- // Flat form: the input itself is the entry (`input.task` single string).
+// Flat form: the input itself is the entry (`input.task` single string).
   const flat = toEntry(record);
   return flat !== null && flat.task !== "" ? [flat] : [];
 }
-
-/** see docs/specs/architecture/store-authority.md § Read/write refusal surface for the authority refusal codes. */
-const STORE_DIRECT_WRITE_CODE = "store.direct-write-refused";
-const STORE_AUTHORITY_UNAVAILABLE_CODE = "store.authority-unavailable";
 
 /** Stable code + message of a thrown refusal (engine `StoreError` /
  * `StoreReadError` carry `code`; anything else is reported as itself). */
@@ -87,57 +81,26 @@ function storeDirectWriteRefusal(rawPath: string): { block: true; reason: string
   );
 }
 
-function authorityUnavailableRefusal(
-  route: { code: string; message: string },
-  authority: string,
-  write: string,
-): { block: true; reason: string } {
-  return authorityRefusal(
-    STORE_AUTHORITY_UNAVAILABLE_CODE,
-    `${authority} could not be read ([${route.code}] ${route.message}) — the ${write} is refused ` +
-      "rather than applied against an unreadable authority; no older-runtime or JSON fallback exists",
-  );
-}
-
 // ---------------------------------------------------------------------------
 // Gate 1c — execution authority: retired coordination documents (source
 // readiness, plan S3)
 // ---------------------------------------------------------------------------
 
-/** §4.3/§5: a write to a coordination document that the EXECUTION authority
- * retired as a persistence route (`root status.json`, `workflows/<id>/snapshot.json`)
- * while that authority is ACTIVE. */
-const EXECUTION_DIRECT_WRITE_CODE = "execution.direct-write-refused";
-
-/** ACTIVE DB route of a coordination-document write; all other routes refuse. */
+/** The ACTIVE execution authority's effect on a coordination-document write.
+ * An absent or non-active store is not an execution file route: these files
+ * are not read as execution authority. The distinct inactive state only means
+ * that this gate has no ACTIVE-authority veto to apply. */
 type ExecutionWriteRoute =
   | { kind: "active" }
   | { kind: "unavailable"; code: string; message: string };
 
 async function readExecutionWriteRoute(harnessDir: string): Promise<ExecutionWriteRoute> {
   try {
-    if ((await resolveExecutionReadRoute({ harnessDir })) === "execution") return { kind: "active" };
-    return {
-      kind: "unavailable",
-      code: "execution.not-active",
-      message: "this write requires the ACTIVE execution DB authority",
-    };
+    await resolveExecutionReadRoute({ harnessDir });
+    return { kind: "active" };
   } catch (error) {
     return { kind: "unavailable", ...refusalOf(error) };
   }
-}
-
-/** §4.3: root status and workflow snapshots are no longer a persistence route
- * once the execution authority is ACTIVE — persisting them would create a
- * second authority, so the write is refused even when its bytes are valid. */
-function executionDirectWriteRefusal(target: string): { block: true; reason: string } {
-  return authorityRefusal(
-    EXECUTION_DIRECT_WRITE_CODE,
-    `${resolve(target)} is retired as a persistence route while the control harness's execution authority is ACTIVE — ` +
-      "the root status and the workflow snapshots live in the execution store ({HARNESS_DIR}/store.db, owned by the " +
-      "runtime). Nothing was written: use the execution DB route (the coordination verbs), not a file writer. This " +
-      "write is refused",
-  );
 }
 
 // ---------------------------------------------------------------------------
@@ -149,44 +112,19 @@ function executionDirectWriteRefusal(target: string): { block: true; reason: str
  * execution-document targets through the ACTIVE DB route, then apply the
  * shared content validator only to eligible coordination documents.
  */
-async function gateStatusWrite(eventInput: unknown): Promise<{ block: true; reason: string } | undefined> {
+async function gateStatusWrite(
+  eventInput: unknown,
+  toolName: string,
+): Promise<{ block: true; reason: string } | undefined> {
   const input = eventInput as Record<string, unknown>;
   for (const rawPath of eventTargetPaths(input)) {
-    const resolved = resolve(rawPath);
-    // S-G4b-03: the AUTHORITY decision is made on the path the write really
-    // lands on, so a symlink alias is refused like the authority file itself.
-    let landed: string;
-    try {
-      landed = landedPathOf(resolved);
-    } catch (error) {
-      // A symlink cycle/overflow refuses fail-closed with the engine's code.
-      if (error instanceof SymlinkResolutionError) return authorityRefusal(error.code, error.message);
-      throw error;
-    }
-    const storeTarget = isStoreAuthorityTarget(resolved) ? resolved : isStoreAuthorityTarget(landed) ? landed : null;
-    if (storeTarget !== null) return storeDirectWriteRefusal(storeTarget); // authority bytes — never writable
-    const direct = harnessDocKindOfTarget(resolved);
-    // Execution-owned document writes are refused under ACTIVE authority and
-    // fail closed when the authority is absent or unreadable. Check both the
-    // caller's path and its landed symlink destination.
-    const landedTarget = landed === resolved ? null : harnessDocKindOfTarget(landed);
-    const executionDirs: string[] = [];
-    if (direct !== null) executionDirs.push(direct.harnessDir);
-    if (landedTarget !== null && !executionDirs.includes(landedTarget.harnessDir)) {
-      executionDirs.push(landedTarget.harnessDir);
-    }
-    for (const executionDir of executionDirs) {
-      const executionRoute = await readExecutionWriteRoute(executionDir);
-      if (executionRoute.kind === "active") return executionDirectWriteRefusal(resolved);
-      if (executionRoute.kind === "unavailable") {
-        return authorityUnavailableRefusal(
-          executionRoute,
-          "the harness's execution authority",
-          "coordination-document write",
-        );
-      }
-    }
-    continue;
+    const decision = await evaluateHostWriteGate(
+      { tool: toolName, targets: [{ path: resolve(rawPath), content: input.content }] },
+      { resolveExecutionWriteRoute: readExecutionWriteRoute },
+    );
+    if (!decision.blocked) continue;
+    if (decision.code === STORE_DIRECT_WRITE_CODE) return storeDirectWriteRefusal(rawPath);
+    return authorityRefusal(decision.code, decision.violations[0]?.message ?? decision.message);
   }
   return undefined;
 }
@@ -249,7 +187,7 @@ function validateDispatchEntry(
   // parse (the composition also owns the D16 refusal).
   // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
   const entries = assignmentFrontmatterEntries(text);
- // Read-only roles (scout/explore) skip the branch-form/default-branch gates.
+// Read-only roles (scout/explore) skip the branch-form/default-branch gates.
   const writable = isReadOnlyAssignmentRole(parseAssignmentFieldsFromFrontmatter(entries).executeAs ?? "") ? false : undefined;
   const composed = composeDispatchGate(text, {
     writable,
@@ -339,7 +277,7 @@ export default function mstarGates(pi: ExtensionAPI): void {
   pi.on("tool_call", async (event) => {
     const toolName = event?.toolName ?? "";
     if (toolName === "write" || toolName === "edit") {
-      return runGate("status-write", () => gateStatusWrite(event?.input));
+      return runGate("status-write", () => gateStatusWrite(event?.input, toolName));
     }
     if (toolName === "task") {
       return runGate("task-dispatch", () => gateTaskDispatch(event?.input, (line) => {
