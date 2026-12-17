@@ -332,7 +332,7 @@ describe("generated CLI adapter", () => {
         token: "BADPOS",
         code: "commander.excessArguments",
         message: error.message,
-        usage: "Usage: mstar issue show --id <id> --project <id> --harness <path>",
+        usage: "Usage: mstar issue show --id <id> --harness <path>",
         helpRoute: "mstar issue show --help",
       }],
     });

@@ -31,7 +31,6 @@ import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { addMilestone, captureIssue, listIssues, queryMilestones } from "@mstar-harness/engine/application/issue";
 import { ensureCollaborationAuthority, withStoreRead } from "@mstar-harness/engine/application";
 import { initializeStore, listDocuments, openStore, readCollaborationAuthority, type StoreContext } from "@mstar-harness/engine/kernel";
-import { readProjectIdentity, registerProject } from "@mstar-harness/engine/collaboration";
 import { FIXTURE_ISSUE_ID, REMOTE_PROJECT, RemoteCollaborationFixture } from "./support/remote-collaboration-fixture";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
@@ -252,21 +251,15 @@ describe("collaboration authority — ADR acceptance", () => {
       (await initializeStore(first)).close();
       const published = await ensureCollaborationAuthority(first);
       expect(published.repoKey).toBe("github.com/acme/acceptance-reclone");
-      const project = await registerProject(
-        first,
-        { projectId: "p-one", title: "Acceptance reclone" },
-        { operationId: "acceptance-reclone-project" },
-      );
       const milestone = await addMilestone(
         first,
-        { projectId: "p-one", name: "Recovered milestone", effortSessions: 2, ordinal: 0 },
-        { operationId: "acceptance-reclone-milestone", expectedStoreRevision: project.storeRevision },
+        { name: "Recovered milestone", effortSessions: 2, ordinal: 0 },
+        { operationId: "acceptance-reclone-milestone", expectedStoreRevision: 0 },
       );
-      expect(milestone).toMatchObject({ projectId: "p-one", changed: true });
+      expect(milestone).toMatchObject({ changed: true });
       await captureIssue(
         first,
         {
-          projectId: "p-one",
           title: "Reclone finding",
           kind: "bug",
           severity: "high",
@@ -301,17 +294,10 @@ describe("collaboration authority — ADR acceptance", () => {
       });
       const recovered = await listIssues(second, {});
       expect(recovered.items.map((issue) => issue.title)).toEqual(["Reclone finding"]);
-      expect(await readProjectIdentity(second, "p-one")).toMatchObject({
-        projectId: "p-one",
-        title: "Acceptance reclone",
-        lifecycle: "active",
-        revision: 1,
-      });
-      const milestones = await withStoreRead(second, queryMilestones("p-one"));
+      const milestones = await withStoreRead(second, queryMilestones());
       expect(
-        milestones.data.milestones.map(({ milestoneId, projectId, name, status, ordinal }) => ({
+        milestones.data.milestones.map(({ milestoneId, name, status, ordinal }) => ({
           milestoneId,
-          projectId,
           name,
           status,
           ordinal,
@@ -319,7 +305,6 @@ describe("collaboration authority — ADR acceptance", () => {
       ).toEqual([
         {
           milestoneId: milestone.milestoneId,
-          projectId: "p-one",
           name: "Recovered milestone",
           status: "planned",
           ordinal: 0,
@@ -362,7 +347,7 @@ describe("collaboration authority — ADR acceptance", () => {
     expectOwners("7. Cross-authority moves and relations");
   }, 240_000);
 
-  test("criterion 7 boundary only — a remote project move refuses collaboration.mode-unavailable", () => {
+  test("criterion 7 boundary only — a remote-to-remote issue move refuses collaboration.mode-unavailable", () => {
     const fixture = new RemoteCollaborationFixture("acceptance-move-boundary");
     const moveOperation = "11111111-1111-4111-8111-1111111111aa";
     try {
@@ -376,24 +361,25 @@ describe("collaboration authority — ADR acceptance", () => {
         sandbox.runJson([
           "issue", "show",
           "--id", FIXTURE_ISSUE_ID,
-          "--project", REMOTE_PROJECT.localProjectId,
           "--harness", sandbox.harness,
         ]);
       const issueBefore = readIssue();
       expect(issueBefore.exitCode).toBe(0);
-      expect(issueBefore.data).toMatchObject({ kind: "provider-only", issueRef: null, projectId: REMOTE_PROJECT.localProjectId });
+      expect(issueBefore.data).toMatchObject({ kind: "provider-only", issueRef: null, identity: { issueId: FIXTURE_ISSUE_ID } });
       const statusBefore = sandbox.status();
       expect(statusBefore.data.binding, statusBefore.result.stderr).toMatchObject({ state: "bound", generation: 1 });
 
       const moved = sandbox.runJson([
         "issue", "move",
         "--id", FIXTURE_ISSUE_ID,
+        "--to-authority", fixture.repoKey,
         "--expect", "1",
         "--expect-store", "0",
         "--actor", "project-manager",
         "--operation-id", moveOperation,
         "--harness", sandbox.harness,
-        "--payload", JSON.stringify({ projectId: REMOTE_PROJECT.localProjectId, reason: "elsewhere" }),
+        "--payload", JSON.stringify({ reason: "elsewhere" }),
+        "--out", sandbox.outPath("move.json"),
       ]);
       expect(moved.exitCode).toBe(1);
       expect(moved.code).toBe("collaboration.mode-unavailable");
@@ -410,10 +396,10 @@ describe("collaboration authority — ADR acceptance", () => {
       expect(recorded.code).toBe("remote.intent-not-found");
       const pending = sandbox.runJson([
         "store", "collaboration", "remote", "outbox-pending",
-        "--harness", sandbox.harness, "--project", REMOTE_PROJECT.localProjectId,
+        "--harness", sandbox.harness,
       ]);
       expect(pending.exitCode).toBe(0);
-      expect(pending.data).toMatchObject({ generation: 1, intents: [] });
+      expect(pending.data).toMatchObject({ intents: [] });
     } finally {
       fixture.dispose();
     }

@@ -116,7 +116,6 @@ const PROJECT_DOCUMENT = {
       updatedAt: AT,
     },
   ],
-  identity: { title: "Fixture project", description: null, lifecycle: "active" },
 } as const;
 
 function adoptionDocument(operation: string): Record<string, unknown> {
@@ -155,10 +154,11 @@ function prepareHost(fixture: RemoteCollaborationFixture): RemoteSandbox {
 
 function revisionOf(sandbox: RemoteSandbox): number {
   const status = sandbox.status();
-  const projects = status.data.projects as Array<Record<string, unknown>>;
-  const revision = projects[0]?.revision;
-  if (typeof revision !== "number") throw new Error(`roundtrip: status reported no revision: ${status.result.stderr}`);
-  return revision;
+  const project = status.data.project;
+  if (typeof project !== "object" || project === null || !("revision" in project) || typeof project.revision !== "number") {
+    throw new Error(`roundtrip: status reported no revision: ${status.result.stderr}`);
+  }
+  return project.revision;
 }
 
 function observeAt(fixture: RemoteCollaborationFixture, sandbox: RemoteSandbox, revision: number): SandboxCommand {
@@ -178,7 +178,6 @@ function adopt(
   return sandbox.runJson([
     ...REMOTE, "adopt-issue",
     "--harness", sandbox.harness,
-    "--project", REMOTE_PROJECT.localProjectId,
     "--issue", issueId,
     "--operation", operation,
     "--input", sandbox.writeJson("adopt", document),
@@ -221,11 +220,11 @@ describe("remote host round trip", () => {
 
     // see packages/cli/test/remote-host-roundtrip.test.ts - // note: The fresh observation materialized the provider's milestone and issue history; the
     // retired roadmap family is an unknown command.
-    const retired = cli(["roadmap", "show", "--harness", sandbox.harness, "--project", REMOTE_PROJECT.localProjectId]);
+    const retired = cli(["roadmap", "show", "--harness", sandbox.harness]);
     expect(retired.exitCode).toBe(2);
     expect(retired.code).toBe("command.invalid-input");
 
-    const milestones = cli(["milestone", "list", "--harness", sandbox.harness, "--project", REMOTE_PROJECT.localProjectId]);
+    const milestones = cli(["milestone", "list", "--harness", sandbox.harness]);
     expect(milestones.exitCode).toBe(0);
     const milestoneRead = milestones.data.data as Record<string, unknown>;
     expect(milestoneRead).toMatchObject({
@@ -258,12 +257,12 @@ describe("remote host round trip", () => {
     expect(provenance[0]).toMatchObject({ kind: "plan", target: "20261123-remote-host-lane" });
 
     const listed = cli(["issue", "list", "--harness", sandbox.harness]);
-    expect(listed.data).toMatchObject({ total: 1, projectCount: 1 });
+    expect(listed.data).toMatchObject({ total: 1, storeRevision: 1 });
     expect((listed.data.items as Array<Record<string, unknown>>).map((item) => item.issueRef)).toEqual([MARKED_ISSUE_REF]);
     expect(listed.data.providerIssues).toMatchObject([
       { kind: "provider-only", issueRef: null, title: SHARED_TITLE, identity: { issueId: FIXTURE_ISSUE_ID } },
     ]);
-    const native = cli(["issue", "show", "--id", FIXTURE_ISSUE_ID, "--project", REMOTE_PROJECT.localProjectId, "--harness", sandbox.harness]);
+    const native = cli(["issue", "show", "--id", FIXTURE_ISSUE_ID, "--harness", sandbox.harness]);
     expect(native.exitCode).toBe(0);
     expect(native.data).toMatchObject({ kind: "provider-only", issueRef: null, title: SHARED_TITLE });
 
@@ -272,7 +271,6 @@ describe("remote host round trip", () => {
     const missing = cli([
       ...REMOTE, "adopt-issue",
       "--harness", sandbox.harness,
-      "--project", REMOTE_PROJECT.localProjectId,
       "--issue", FIXTURE_ISSUE_ID,
       "--operation", REFUSED_OPERATION,
     ]);
@@ -299,13 +297,13 @@ describe("remote host round trip", () => {
       expect(shown.exitCode).toBe(1);
       expect(shown.code).toBe("remote.intent-not-found");
     }
-    expect(cli([...REMOTE, "outbox-pending", "--harness", sandbox.harness, "--project", REMOTE_PROJECT.localProjectId]).data).toMatchObject({ intents: [] });
+    expect(cli([...REMOTE, "outbox-pending", "--harness", sandbox.harness]).data).toMatchObject({ intents: [] });
     const afterRefusals = cli(["issue", "list", "--harness", sandbox.harness]);
     expect(afterRefusals.data).toMatchObject({ total: 1 });
     expect(afterRefusals.data.providerIssues).toMatchObject([
       { issueRef: null, title: SHARED_TITLE, identity: { issueId: FIXTURE_ISSUE_ID } },
     ]);
-    const stillNative = cli(["issue", "show", "--id", FIXTURE_ISSUE_ID, "--project", REMOTE_PROJECT.localProjectId, "--harness", sandbox.harness]);
+    const stillNative = cli(["issue", "show", "--id", FIXTURE_ISSUE_ID, "--harness", sandbox.harness]);
     expect(stillNative.exitCode).toBe(0);
     expect(stillNative.data).toMatchObject({ kind: "provider-only", issueRef: null });
     expect(stillNative.data.disposition).toBeUndefined();
@@ -315,7 +313,7 @@ describe("remote host round trip", () => {
     const adopted = adopt(sandbox, ADOPT_OPERATION, FIXTURE_ISSUE_ID);
     expect(adopted.exitCode).toBe(0);
     expect(adopted.data).toMatchObject({ state: "enqueued", operationId: ADOPT_OPERATION, target: FIXTURE_ISSUE_ID });
-    const pending = cli([...REMOTE, "outbox-pending", "--harness", sandbox.harness, "--project", REMOTE_PROJECT.localProjectId]);
+    const pending = cli([...REMOTE, "outbox-pending", "--harness", sandbox.harness]);
     expect(pending.data.intents).toEqual([
       expect.objectContaining({ operationId: ADOPT_OPERATION, state: "enqueued", kind: "issue-adopt", target: FIXTURE_ISSUE_ID }),
     ]);
@@ -326,7 +324,7 @@ describe("remote host round trip", () => {
     expect(dispatched.exitCode).toBe(0);
     expect(dispatched.data.kind).toBe("permit");
     const permit = dispatched.data.permit as unknown as OutboxPermit;
-    expect(permit).toMatchObject({ operationId: ADOPT_OPERATION, binding: { generation: 1, projectKey: REMOTE_PROJECT.localProjectId } });
+    expect(permit).toMatchObject({ operationId: ADOPT_OPERATION, binding: { generation: 1, provider: "linear", projectId: REMOTE_PROJECT.projectId } });
     expect(permit.frozenRequest.target).toBe(FIXTURE_ISSUE_ID);
     expect(typeof permit.attemptId).toBe("string");
     expect(typeof permit.requestHash).toBe("string");
@@ -342,7 +340,7 @@ describe("remote host round trip", () => {
 
     expect(cli([...REMOTE, "status", "--harness", sandbox.harness]).data).toMatchObject({
       available: false,
-      projects: [expect.objectContaining({ completeness: "unavailable", code: "remote.effect-confirmed" })],
+      project: expect.objectContaining({ completeness: "unavailable", code: "remote.effect-confirmed" }),
     });
     const invalidated = cli(["issue", "list", "--harness", sandbox.harness]);
     expect(invalidated.exitCode).toBe(1);
@@ -362,7 +360,6 @@ describe("remote host round trip", () => {
       issueRef,
       externalId: FIXTURE_ISSUE_ID,
       providerIdentity: { issueId: FIXTURE_ISSUE_ID },
-      projectId: REMOTE_PROJECT.localProjectId,
       title: SHARED_TITLE,
       disposition: "open",
       revision: 1,
@@ -492,7 +489,6 @@ describe("remote host round trip", () => {
       version: 1,
       selectorCommit: permit.binding.selectorCommit,
       generation: permit.binding.generation,
-      projectId: REMOTE_PROJECT.localProjectId,
       operationId: CONFLICT_OPERATION,
       attemptId: permit.attemptId,
       requestHash: permit.requestHash,
@@ -562,13 +558,13 @@ describe("remote host round trip", () => {
 
     // see packages/cli/test/remote-host-roundtrip.test.ts - // invariant: The refused base wrote nothing: the cached revision, the admitted milestone, the
     // marked finding and the visible unmarked issue all stay as the previous observation left them.
-    const milestones = sandbox.runJson(["milestone", "list", "--harness", sandbox.harness, "--project", REMOTE_PROJECT.localProjectId]);
+    const milestones = sandbox.runJson(["milestone", "list", "--harness", sandbox.harness]);
     expect(milestones.exitCode).toBe(0);
     const admitted = milestones.data.data as { milestones: Array<{ name: string }> };
     expect(admitted.milestones[0]?.name).toBe("Round-trip delivery");
     expect(admitted.milestones[0]?.name).not.toBe(refusedName);
     const status = sandbox.status();
-    expect(status.data).toMatchObject({ available: true, projects: [expect.objectContaining({ revision: 1, completeness: "complete" })] });
+    expect(status.data).toMatchObject({ available: true, project: expect.objectContaining({ revision: 1, completeness: "complete" }) });
     const listed = sandbox.runJson(["issue", "list", "--harness", sandbox.harness]);
     expect(listed.data).toMatchObject({ total: 1 });
     expect(listed.data.providerIssues).toMatchObject([

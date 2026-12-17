@@ -216,10 +216,8 @@ async function makeFixture(): Promise<Fixture> {
   return { root, harness, registerPath, snapshotPath, coordinatorRef, coordinatorSessionId };
 }
 
-/** One captured issue entry with its owning project. */
 function issueEntryOf(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
-    projectId: PROJECT_ID,
     title: "Stale rollup after the cutover",
     kind: "bug",
     severity: "high",
@@ -489,7 +487,7 @@ describe("mstar status — the issue authority is never read as an empty rollup 
     expect(jsonOf(rollup).code).toBe("remote.selector-unavailable");
     expect(jsonOf(rollup).data).toBeUndefined();
 
-    const sync = runCli(["issue-sync", "pending", "--project", PROJECT_ID, "--harness", harness], root);
+    const sync = runCli(["issue-sync", "pending", "--harness", harness], root);
     expect(sync.exitCode).toBe(1);
     expect(jsonOf(sync).code).toBe("remote.selector-unavailable");
   });
@@ -613,22 +611,19 @@ describe("remote collaboration CLI", () => {
         execFileSync("git", ["config", "user.name", "Selector"], { cwd: publisher });
         execFileSync("git", ["config", "user.email", "selector@example.test"], { cwd: publisher });
         const payload = {
-          version: 1,
+          version: 2,
           repoKey: "github.com/remote-cli/fixture",
           generation: 3,
           mode: "remote",
           phase: "active",
-          projects: [
-            {
-              localProjectId: remoteIds.projectId,
-              provider: "linear",
-              workspaceId: remoteIds.workspaceId,
-              teamId: remoteIds.teamId,
-              projectId: remoteIds.providerProjectId,
-              journalIssueId: remoteIds.journalIssueId,
-              writerId: remoteIds.writerId,
-            },
-          ],
+          binding: {
+            provider: "linear",
+            workspaceId: remoteIds.workspaceId,
+            teamId: remoteIds.teamId,
+            projectId: remoteIds.providerProjectId,
+            journalIssueId: remoteIds.journalIssueId,
+            writerId: remoteIds.writerId,
+          },
           previous: null,
           cutover: null,
         };
@@ -655,7 +650,6 @@ describe("remote collaboration CLI", () => {
       projectId: remoteIds.providerProjectId,
     };
     const check = {
-      projectId: remoteIds.projectId,
       scope,
       journalIssueId: remoteIds.journalIssueId,
       checkedAt: at,
@@ -670,11 +664,9 @@ describe("remote collaboration CLI", () => {
       asOf: new Date(Date.now() - 5_000).toISOString(),
       coverage: { kind: "complete" },
       project: {
-        projectId: remoteIds.projectId,
         head: ["1".repeat(64)],
         binding: scope,
         milestones: [],
-        identity: { title: "Fixture", description: null, lifecycle: "active" },
       },
       issues: [
         {
@@ -713,14 +705,19 @@ describe("remote collaboration CLI", () => {
       env,
     );
     expect(ingested.exitCode).toBe(0);
-    expect(jsonOf(ingested)).toMatchObject({ projectId: remoteIds.projectId, revision: 1, completeness: "complete" });
+    expect(jsonOf(ingested)).toMatchObject({ revision: 1, completeness: "complete" });
 
     const status = runCli(["store", "collaboration", "remote", "status", "--harness", fixture.harness], fixture.repo, env);
     expect(status.exitCode).toBe(0);
     expect(jsonOf(status)).toMatchObject({
       available: true,
       binding: { state: "bound", generation: 3 },
-      projects: [expect.objectContaining({ projectId: remoteIds.projectId, completeness: "complete", freshness: "fresh" })],
+      project: expect.objectContaining({
+        scope: expect.objectContaining({ provider: "linear", projectId: remoteIds.providerProjectId }),
+        revision: 1,
+        completeness: "complete",
+        freshness: "fresh",
+      }),
     });
 
     const listed = runCli(["issue", "list", "--harness", fixture.harness], fixture.repo, env);
@@ -730,15 +727,15 @@ describe("remote collaboration CLI", () => {
     expect(page.providerIssues).toHaveLength(1);
 
     const shown = runCli(
-      ["issue", "show", "--id", remoteIds.providerIssueId, "--project", remoteIds.projectId, "--harness", fixture.harness],
+      ["issue", "show", "--id", remoteIds.providerIssueId, "--harness", fixture.harness],
       fixture.repo,
       env,
     );
     expect(shown.exitCode).toBe(0);
     expect(jsonOf(shown)).toMatchObject({ kind: "provider-only", issueRef: null, nativeStatus: "Done" });
-    const guessed = runCli(["issue", "show", "--id", remoteIds.providerIssueId, "--harness", fixture.harness], fixture.repo, env);
-    expect(guessed.exitCode).toBe(1);
-    expect(jsonOf(guessed).code).toBe("issue.scope-refused");
+    const malformed = runCli(["issue", "show", "--id", "not-an-issue-ref", "--harness", fixture.harness], fixture.repo, env);
+    expect(malformed.exitCode).toBe(1);
+    expect(jsonOf(malformed).code).toBe("issue.scope-refused");
 
     const closed = runCli(
       [
@@ -781,7 +778,6 @@ describe("remote collaboration CLI", () => {
     const adopted = runCli(
       [
         ...remote, "adopt-issue",
-        "--project", remoteIds.projectId,
         "--issue", remoteIds.providerIssueId,
         "--operation", operation,
         "--input", adoptInput,
@@ -793,9 +789,14 @@ describe("remote collaboration CLI", () => {
     expect(adopted.exitCode).toBe(0);
     expect(jsonOf(adopted)).toMatchObject({ operationId: operation, state: "enqueued", replayed: false });
 
-    const pending = runCli([...remote, "outbox-pending", "--harness", fixture.harness, "--project", remoteIds.projectId], fixture.repo, env);
+    const pending = runCli([...remote, "outbox-pending", "--harness", fixture.harness], fixture.repo, env);
     expect(pending.exitCode).toBe(0);
-    expect(jsonOf(pending).intents).toEqual([expect.objectContaining({ operationId: operation, projectId: remoteIds.projectId })]);
+    expect(jsonOf(pending).intents).toEqual([expect.objectContaining({
+      operationId: operation,
+      state: "enqueued",
+      kind: "issue-adopt",
+      target: remoteIds.providerIssueId,
+    })]);
 
     const dispatched = runCli([...remote, "outbox-dispatch", "--harness", fixture.harness, "--operation", operation], fixture.repo, env);
     expect(dispatched.exitCode).toBe(0);
@@ -809,7 +810,6 @@ describe("remote collaboration CLI", () => {
       version: 1,
       selectorCommit: commit,
       generation: 3,
-      projectId: remoteIds.projectId,
       operationId: operation,
       attemptId: permit.attemptId,
       requestHash: permit.requestHash,
@@ -824,7 +824,7 @@ describe("remote collaboration CLI", () => {
     expect(jsonOf(shownIntent)).toMatchObject({ state: "unconfirmed", attemptId: permit.attemptId, disclosure: "full" });
 
     const after = runCli(["store", "collaboration", "remote", "status", "--harness", fixture.harness], fixture.repo, env);
-    expect(jsonOf(after).projects).toEqual([expect.objectContaining({ projectId: remoteIds.projectId, revision: 1, completeness: "complete" })]);
+    expect(jsonOf(after).project).toEqual(expect.objectContaining({ revision: 1, completeness: "complete" }));
     const relisted = runCli(["issue", "list", "--harness", fixture.harness], fixture.repo, env);
     const afterPage = jsonOf(relisted);
     expect(afterPage.total).toBe(0);

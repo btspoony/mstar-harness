@@ -16,10 +16,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { addMilestone, captureIssue, closeIssue, listIssues, updateMilestone } from "@mstar-harness/engine/application/issue";
+import { addMilestone, captureIssue, closeIssue, listIssues, queryMilestones, updateMilestone } from "@mstar-harness/engine/application/issue";
 import { createExecutionWorkflow, readExecutionAuthority } from "@mstar-harness/engine/workflow";
 import { initializeCollaborationStore, initializeStore, openStore, resolveCollaborationLocation, writeCollaborationBinding, type CaptureInput, type StoreContext } from "@mstar-harness/engine/kernel";
-import { refreshProjections } from "@mstar-harness/engine/application";
+import { refreshProjections, withStoreRead } from "@mstar-harness/engine/application";
 import { startDashboard, type RunningDashboard } from "@mstar-harness/commands/dashboard";
 import { dashboardCss, dashboardHtml, dashboardJs } from "../../commands/src/dashboard/assets.generated";
 
@@ -620,6 +620,88 @@ describe("the milestone write route", () => {
     });
     expect(updated.status).toBe(200);
     expect((JSON.parse(updated.body) as { data: { revision: number } }).data.revision).toBe(2);
+  });
+
+  test("refuses every retired project selector before mutating the repository store", async () => {
+    const { dir, context } = await workspace("milestone-retired-selector-");
+    await seedIssue(context, "Selector refusal issue", "low");
+    const initialRevision = await observedRevision(context);
+    const created = await addMilestone(
+      context,
+      { name: "Baseline", effortSessions: null, ordinal: 0 },
+      { operationId: "op-retired-baseline", expectedStoreRevision: initialRevision },
+    );
+    const issues = await listIssues(context, { disposition: "open", limit: 50, offset: 0 });
+    const issue = issues.items.find((item) => item.title === "Selector refusal issue");
+    if (issue === undefined) throw new Error("the seeded issue must exist");
+    const beforeRevision = await observedRevision(context);
+    const milestonesBefore = (await withStoreRead(context, queryMilestones())).data;
+    const issuesBefore = await listIssues(context, { disposition: "open", limit: 50, offset: 0 });
+    const retiredBodies = [
+      {
+        verb: "create",
+        projectId: "project-retired",
+        input: { name: "Refused", effortSessions: null, ordinal: 1 },
+        operationId: "op-retired-create",
+        expectedStoreRevision: beforeRevision,
+      },
+      {
+        verb: "create",
+        project: "project-retired",
+        input: { name: "Refused", effortSessions: null, ordinal: 1 },
+        operationId: "op-retired-create-project",
+        expectedStoreRevision: beforeRevision,
+      },
+      {
+        verb: "update",
+        projectId: "project-retired",
+        milestoneId: created.milestoneId,
+        patch: { name: "Renamed" },
+        operationId: "op-retired-update",
+        expectedStoreRevision: beforeRevision,
+      },
+      {
+        verb: "remove",
+        projectId: "project-retired",
+        milestoneId: created.milestoneId,
+        operationId: "op-retired-remove",
+        expectedStoreRevision: beforeRevision,
+      },
+      {
+        verb: "assign",
+        projectId: "project-retired",
+        issueId: issue.id,
+        milestoneId: created.milestoneId,
+        issueRevision: issue.revision,
+        operationId: "op-retired-assign",
+        expectedStoreRevision: beforeRevision,
+      },
+    ];
+    for (const body of retiredBodies) {
+      const response = await post(dir, body);
+      expect(response.status).toBe(400);
+      const parsed: unknown = JSON.parse(response.body);
+      if (typeof parsed !== "object" || parsed === null || !("error" in parsed)) throw new Error("expected an error envelope");
+      const failure = parsed.error;
+      if (typeof failure !== "object" || failure === null || !("code" in failure) || !("message" in failure)) {
+        throw new Error("expected a structured error envelope");
+      }
+      expect(failure.code).toBe("usage");
+      expect(typeof failure.message === "string" && failure.message.includes("omit")).toBe(true);
+      expect(typeof failure.message === "string" && failure.message.includes("repository-scoped")).toBe(true);
+    }
+    expect(await observedRevision(context)).toBe(beforeRevision);
+    expect((await withStoreRead(context, queryMilestones())).data).toEqual(milestonesBefore);
+    expect((await listIssues(context, { disposition: "open", limit: 50, offset: 0 })).items).toEqual(issuesBefore.items);
+
+    const accepted = await post(dir, {
+      verb: "create",
+      input: { name: "Repository scoped", effortSessions: null, ordinal: 1 },
+      operationId: "op-selector-free",
+      expectedStoreRevision: beforeRevision,
+    });
+    expect(accepted.status).toBe(200);
+    expect(await observedRevision(context)).toBe(beforeRevision + 1);
   });
 
   test("a milestone write survives an unreadable corpus without a project selector", async () => {

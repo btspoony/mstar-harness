@@ -155,11 +155,26 @@ function requireField<T>(body: Record<string, unknown>, field: string, test: (va
 const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
 const isCount = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
+/** see packages/commands/src/dashboard/server.ts - retired project-scope selectors are refused before mutation; writes are repository-scoped. */
+const RETIRED_PROJECT_SELECTORS = ["projectId", "project"] as const;
+
+function rejectRetiredProjectSelectors(body: Record<string, unknown>): void {
+  for (const field of RETIRED_PROJECT_SELECTORS) {
+    if (Object.hasOwn(body, field)) {
+      throw new SddScriptError(
+        `the ${field} selector is retired: omit it; dashboard milestone writes are repository-scoped`,
+        2,
+      );
+    }
+  }
+}
+
 /** see packages/engine/src/domains/issue/milestone-store.ts - the route is a transport; the engine owns validation. */
 async function writeMilestoneRequest(
   context: StoreContext,
   body: Record<string, unknown>,
 ): Promise<MilestoneReceipt | IssueReceipt> {
+  rejectRetiredProjectSelectors(body);
   const verb = requireField(
     body,
     "verb",

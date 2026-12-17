@@ -1,5 +1,5 @@
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
-import { initializeStore } from "@mstar-harness/engine/kernel";
+import { initializeStore, resolveCollaborationLocation } from "@mstar-harness/engine/kernel";
 import { readExecutionAuthority, createExecutionWorkflow, executionContextFor } from "@mstar-harness/engine/workflow";
 
 import { executeCommand } from "../../../commands/src/definitions.js";
@@ -10,7 +10,7 @@ import type { CommandEnvelope, InvocationContext } from "../../../commands/src/t
 import { planFrontMatter } from "../../../engine/src/plan-frontmatter.test-support.js";
 
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -109,14 +109,9 @@ export async function boundWorkflow(f: Fixture, opts: { status?: string; type?: 
   if (bound.status !== "ok") throw new Error(`fixture bind failed: ${JSON.stringify(bound)}`);
   return { workflow, planId, ctx: { ...ctx, controlRoot: f.harness } };
 }
-export const addProject = async (f: Fixture, id = "proj-a", title = "Project A") => {
-  const r = await run(f, "project.register", { project: id, title, operation: `op-project-${id}`, harness: f.harness });
-  if (r.status !== "ok") throw new Error(`project.register fixture failed: ${JSON.stringify(r)}`);
-  return r;
-};
 export const addIssue = async (f: Fixture, overrides: Record<string, unknown> = {}, op = `op-issue-${Math.random().toString(36).slice(2)}`) => {
   const payload = {
-    projectId: "proj-a", title: "Finding", kind: "bug", severity: "high", impact: "impact", acceptance: "acceptance",
+    title: "Finding", kind: "bug", severity: "high", impact: "impact", acceptance: "acceptance",
     sourceIdentity: "review/1", rootCauseKey: "root-1", acceptanceKey: "accept-1", occurrenceKey: `occ-${op}`,
     sourceKind: "qc", location: "src/example.ts", observedBehavior: "fails", evidence: ["repro"], discoveredAt: "2026-09-26T10:00:00Z",
     ...overrides,
@@ -267,54 +262,44 @@ PROBES["iteration.push-check"] = {
   ok: (f) => ok(run(f, "iteration.push-check", { iteration: f.planId })),
   refused: (f) => refused(run(f, "iteration.push-check", { iteration: f.planId, ciRunning: true })),
 };
-PROBES["project.register"] = {
-  ok: (f) => ok(run(f, "project.register", { project: "p-reg", title: "Reg", operation: "reg-1", harness: f.harness })),
-  refused: (f) => refused(run(f, "project.register", { project: "p-reg", title: "Reg", operation: "reg-1", harness: join(f.root, "missing-harness") })),
-};
-PROBES["project.show"] = {
-  ok: async (f) => { await addProject(f); return ok(run(f, "project.show", { project: "proj-a", harness: f.harness })); },
-  refused: (f) => refused(run(f, "project.show", { project: "proj-a", harness: f.scratch })),
-};
-PROBES["project.bind"] = {
-  ok: async (f) => {
-    const existing = readFileSync(join(f.root, ".mstarc"), "utf8");
-    writeFileSync(join(f.root, ".mstarc"), "[linear]\nenabled=true\nmode=mirror\nworkspace=acme\nteam=eng\n" + existing);
-    await addProject(f);
-    return ok(run(f, "project.bind", { project: "proj-a", provider: "linear", remoteProject: "Team", operation: "bind-1", harness: f.harness }));
-  },
-  refused: async (f) => { await addProject(f); return refused(run(f, "project.bind", { project: "proj-a", provider: "linear", remoteProject: "Team", operation: "bind-1", harness: f.harness })); },
-};
-PROBES["project.update"] = {
-  ok: async (f) => { await addProject(f); return ok(run(f, "project.update", { project: "proj-a", title: "Updated", expect: 1, operation: "upd-1", harness: f.harness })); },
-  refused: (f) => refused(run(f, "project.update", { project: "missing", title: "Updated", expect: 1, operation: "upd-2", harness: f.harness })),
-};
 PROBES["milestone.add"] = {
-  ok: async (f) => { await addProject(f); return ok(run(f, "milestone.add", { project: "proj-a", name: "First", ordinal: 0, expectStore: 1, operation: "ms-add-1", harness: f.harness })); },
-  refused: async (f) => { await addProject(f); return refused(run(f, "milestone.add", { project: "missing", name: "First", ordinal: 0, expectStore: 1, operation: "ms-add-2", harness: f.harness })); },
+  ok: (f) => ok(run(f, "milestone.add", { name: "First", ordinal: 0, expectStore: 0, operation: "ms-add-1", harness: f.harness })),
+  refused: async (f) => {
+    await ok(run(f, "milestone.add", { name: "First", ordinal: 0, expectStore: 0, operation: "ms-add-1", harness: f.harness }));
+    return refused(run(f, "milestone.add", { name: "Second", ordinal: 1, expectStore: 0, operation: "ms-add-2", harness: f.harness }));
+  },
 };
 PROBES["milestone.update"] = {
-  ok: async (f) => { await addProject(f); const r = await ok(run(f, "milestone.add", { project: "proj-a", name: "First", ordinal: 0, expectStore: 1, operation: "ms-add-1", harness: f.harness })); const m = r.data as { milestoneId: string; storeRevision: number }; return ok(run(f, "milestone.update", { project: "proj-a", id: m.milestoneId, name: "Second", expectStore: m.storeRevision, operation: "ms-upd-1", harness: f.harness })); },
-  refused: async (f) => { await addProject(f); return refused(run(f, "milestone.update", { project: "proj-a", id: "missing", name: "Second", expectStore: 1, operation: "ms-upd-2", harness: f.harness })); },
+  ok: async (f) => {
+    const r = await ok(run(f, "milestone.add", { name: "First", ordinal: 0, expectStore: 0, operation: "ms-add-1", harness: f.harness }));
+    const m = r.data as { milestoneId: string; storeRevision: number };
+    return ok(run(f, "milestone.update", { id: m.milestoneId, name: "Second", expectStore: m.storeRevision, operation: "ms-upd-1", harness: f.harness }));
+  },
+  refused: (f) => refused(run(f, "milestone.update", { id: "missing", name: "Second", expectStore: 0, operation: "ms-upd-2", harness: f.harness })),
 };
 PROBES["milestone.list"] = {
-  ok: async (f) => { await addProject(f); return ok(run(f, "milestone.list", { project: "proj-a", harness: f.harness })); },
-  refused: (f) => refused(run(f, "milestone.list", { project: "missing", harness: f.harness })),
+  ok: (f) => ok(run(f, "milestone.list", { harness: f.harness })),
+  refused: (f) => refused(run(f, "milestone.list", { harness: f.scratch })),
 };
 PROBES["milestone.status"] = {
-  ok: async (f) => { await addProject(f); const m = await ok(run(f, "milestone.add", { project: "proj-a", name: "First", ordinal: 0, expectStore: 1, operation: "ms-add-1", harness: f.harness })); const { milestoneId } = m.data as { milestoneId: string }; return ok(run(f, "milestone.status", { project: "proj-a", id: milestoneId, harness: f.harness })); },
-  refused: async (f) => { await addProject(f); return refused(run(f, "milestone.status", { project: "proj-a", id: "missing", harness: f.harness })); },
+  ok: async (f) => {
+    const m = await ok(run(f, "milestone.add", { name: "First", ordinal: 0, expectStore: 0, operation: "ms-add-1", harness: f.harness }));
+    const { milestoneId } = m.data as { milestoneId: string };
+    return ok(run(f, "milestone.status", { id: milestoneId, harness: f.harness }));
+  },
+  refused: (f) => refused(run(f, "milestone.status", { id: "missing", harness: f.harness })),
 };
 PROBES["milestone.assign"] = {
   ok: async (f) => {
-    await addProject(f); const m = await ok(run(f, "milestone.add", { project: "proj-a", name: "First", ordinal: 0, expectStore: 1, operation: "ms-add-1", harness: f.harness }));
+    const m = await ok(run(f, "milestone.add", { name: "First", ordinal: 0, expectStore: 0, operation: "ms-add-1", harness: f.harness }));
     const { milestoneId } = m.data as { milestoneId: string };
     const issue = await addIssue(f);
-    return ok(run(f, "milestone.assign", { project: "proj-a", issue: issue.issueId, id: milestoneId, reason: "assign", expectIssue: issue.revision, expectStore: issue.storeRevision, operation: "ms-assign-1", actor: "project-manager", harness: f.harness }));
+    return ok(run(f, "milestone.assign", { issue: issue.issueId, id: milestoneId, reason: "assign", expectIssue: issue.revision, expectStore: issue.storeRevision, operation: "ms-assign-1", actor: "project-manager", harness: f.harness }));
   },
   refused: async (f) => {
-    await addProject(f); const m = await ok(run(f, "milestone.add", { project: "proj-a", name: "First", ordinal: 0, expectStore: 1, operation: "ms-add-1", harness: f.harness }));
+    const m = await ok(run(f, "milestone.add", { name: "First", ordinal: 0, expectStore: 0, operation: "ms-add-1", harness: f.harness }));
     const { storeRevision } = m.data as { storeRevision: number };
-    return refused(run(f, "milestone.assign", { project: "proj-a", issue: "I-999999", clear: true, reason: "assign", expectIssue: 0, expectStore: storeRevision, operation: "ms-assign-2", actor: "project-manager", harness: f.harness }));
+    return refused(run(f, "milestone.assign", { issue: "I-999999", clear: true, reason: "assign", expectIssue: 0, expectStore: storeRevision, operation: "ms-assign-2", actor: "project-manager", harness: f.harness }));
   },
 };
 PROBES["planboard.check"] = {
@@ -354,7 +339,7 @@ export async function reportOnlyWorld(f: Fixture, status: "Todo" | "Done") {
 }
 
 const capturePayload = (overrides: Record<string, unknown> = {}) => ({
-  projectId: "proj-a", title: "Finding", kind: "bug", severity: "high", impact: "impact", acceptance: "acceptance",
+  title: "Finding", kind: "bug", severity: "high", impact: "impact", acceptance: "acceptance",
   sourceIdentity: "review/1", rootCauseKey: "root-1", acceptanceKey: "accept-1", occurrenceKey: `occ-${Math.random().toString(36).slice(2)}`,
   sourceKind: "qc", location: "src/example.ts", observedBehavior: "fails", evidence: ["repro"], discoveredAt: "2026-09-26T10:00:00Z", ...overrides,
 });
@@ -400,14 +385,44 @@ PROBES["issue.reopen"] = {
   },
   refused: async (f) => { const i = await addIssue(f); return refused(run(f, "issue.reopen", { id: i.issueId, payload: { reason: "still open" }, operationId: "op-reopen-r", actor: "project-manager", expect: i.revision })); },
 };
+async function newMoveDestination(f: Fixture): Promise<string> {
+  const dir = join(f.scratch, "move-destination");
+  mkdirSync(dir, { recursive: true });
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: dir });
+  execFileSync("git", ["config", "user.email", "fixture@example.test"], { cwd: dir });
+  execFileSync("git", ["config", "user.name", "Fixture"], { cwd: dir });
+  writeFixtureRepoId(dir);
+  const harnessDir = join(dir, ".mstar");
+  mkdirSync(harnessDir, { recursive: true });
+  (await initializeStore({ harnessDir })).close();
+  await ensureCollaborationAuthority({ harnessDir });
+  return resolveCollaborationLocation({ harnessDir, checkoutRoot: dir }).repoKey;
+}
 PROBES["issue.move"] = {
   ok: async (f) => {
-    await addProject(f, "proj-a"); await addProject(f, "proj-b"); const i = await addIssue(f);
-    return ok(run(f, "issue.move", { id: i.issueId, expect: i.revision, expectStore: i.storeRevision, actor: "project-manager", operationId: "op-move", payload: { projectId: "proj-b", reason: "belongs" } }));
+    const destination = await newMoveDestination(f);
+    const i = await addIssue(f);
+    return ok(run(f, "issue.move", {
+      id: i.issueId,
+      toAuthority: destination,
+      expect: i.revision,
+      expectStore: i.storeRevision,
+      actor: "project-manager",
+      operationId: "op-move",
+      payload: { reason: "belongs elsewhere" },
+    }));
   },
   refused: async (f) => {
-    await addProject(f, "proj-a"); const i = await addIssue(f);
-    return refused(run(f, "issue.move", { id: i.issueId, expect: i.revision, expectStore: i.storeRevision, actor: "project-manager", operationId: "op-move-r", payload: { projectId: "proj-absent", reason: "typo" } }));
+    const i = await addIssue(f);
+    return refused(run(f, "issue.move", {
+      id: i.issueId,
+      toAuthority: "github.com/fixture/missing-authority",
+      expect: i.revision,
+      expectStore: i.storeRevision,
+      actor: "project-manager",
+      operationId: "op-move-r",
+      payload: { reason: "missing destination" },
+    }));
   },
 };
 const closureWith = async (f: Fixture, disposition: string, payloadOf: (canonical?: string) => Record<string, unknown>, target = false) => {
