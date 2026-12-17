@@ -1,14 +1,14 @@
 /**
- * see packages/cli/web/read-envelope.ts (`collaborationGap`) and
+ * see packages/ui/src/view-model/collaboration.ts (`collaborationGap`) and
  * packages/ui/src/view-model/overview.ts (`flowModel`) — the two refusals that leave
  * this panel absent: an explicitly incomplete collaboration observation, and a history
  * too short to be a trend.
  */
 import type { IssueFlow, ReadEnvelope } from "@mstar-harness/engine/application";
 
-import { UNREACHABLE, asEnvelope, collaborationGap, refusalMessage } from "./read-envelope";
+import { UNREACHABLE, asEnvelope, refusalMessage } from "./read-envelope";
 
-import { flowModel, type IssueFlowSeries } from "@mstar-harness/ui";
+import { collaborationGap, flowModel, type IssueFlowSeries } from "@mstar-harness/ui";
 
 /** Where the dated history answers. */
 export const ISSUE_FLOW_PATH = "/api/issue-flow";

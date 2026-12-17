@@ -3,21 +3,25 @@
  * answers it derives: the Overview downgrade, the list refusal, the Workflows
  * catalog disclosure and the absent Issues trend.
  *
- * The rule has TWO HOMES. The CLI host owns the same decisions
- * (`packages/cli/web/read-envelope.ts`), and this panel's client bundle cannot
- * import that module, so the panel keeps a copy. This suite pins the copy's
- * behaviour AND locks it to the CLI's on the same envelopes, so the two copies
- * cannot answer one observation differently without a red test.
+ * The gap helpers are shared with the dashboard through `@mstar-harness/ui`, so
+ * both hosts answer one observation the same way; this suite pins the shared
+ * answers and the panel's own derivations.
  *
  * A `null` gap means "not disclosed", never "healthy" — every arm below keeps
  * that distinction.
+ *
+ * see packages/ui/src/view-model/collaboration.ts
  */
 
 import { describe, expect, it } from 'bun:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { IssueFlow, OverviewDTO, ReadEnvelope } from '@mstar-harness/engine/application'
-import { en as uiEn } from '@mstar-harness/ui'
+import {
+  collaborationGap as uiCollaborationGap,
+  en as uiEn,
+  requiredCollaborationRefusal as uiRequiredCollaborationRefusal,
+} from '@mstar-harness/ui'
 import {
   collaborationGap,
   issueFlowSeriesOf,
@@ -28,10 +32,6 @@ import {
 import { overviewMemberOf, PanelShell } from '../src/client/panel/panel-shell.tsx'
 import { parseDashboardViewRead } from '../src/client/panel/panel-snapshot-client.ts'
 import type { MstarDashboardViewState } from '../src/client/panel/use-mstar-dashboard-view.ts'
-import {
-  collaborationGap as cliCollaborationGap,
-  requiredCollaborationRefusal as cliRequiredCollaborationRefusal,
-} from '../../cli/web/read-envelope.ts'
 
 /** see packages/dsh/src/client/panel/read-envelope.ts - the gap carries the store's own `code`, so these two are synthetic and no assertion depends on a real catalog entry. */
 const PARTIAL_CODE = 'test.partial-catalog'
@@ -139,16 +139,15 @@ describe('an envelope with NO collaboration member is "not disclosed"', () => {
   })
 })
 
-describe('the panel copy answers exactly as the CLI host does', () => {
-  // see packages/cli/web/read-envelope.ts - both implementations are asked the same
-  // question on the same envelope. A divergence in either (the sentence, the
-  // completeness arms, the "not disclosed" rule) fails here instead of reaching one
-  // host's reader.
+describe('the panel answers exactly as the shared @mstar-harness/ui helper does', () => {
+  // see packages/ui/src/view-model/collaboration.ts - both hosts consume the same
+  // helper on the same envelope. A divergence in the sentence, the completeness
+  // arms or the "not disclosed" rule fails here instead of reaching one host's reader.
   for (const arm of ARMS) {
-    it(`${arm}: same gap and same refusal sentence as packages/cli/web/read-envelope.ts`, () => {
+    it(`${arm}: same gap and same refusal sentence as @mstar-harness/ui`, () => {
       const envelope = envelopeOf({}, arm)
-      expect(collaborationGap(envelope)).toEqual(cliCollaborationGap(envelope))
-      expect(requiredCollaborationRefusal(envelope)).toBe(cliRequiredCollaborationRefusal(envelope))
+      expect(collaborationGap(envelope)).toEqual(uiCollaborationGap(envelope))
+      expect(requiredCollaborationRefusal(envelope)).toBe(uiRequiredCollaborationRefusal(envelope))
     })
   }
 })

@@ -26,7 +26,6 @@ import { Pager, hasNext, hasPrevious, pageRange } from "./Pager.tsx";
 import { ProgressBar, progressPercent } from "./ProgressBar.tsx";
 import { Row } from "./Row.tsx";
 import { StatusDot } from "./StatusDot.tsx";
-import { Tabs } from "./Tabs.tsx";
 import { TruncatedText } from "./TruncatedText.tsx";
 
 // The product's component styles are the prototype's own sheet, generated into
@@ -437,7 +436,7 @@ describe("TruncatedText — the one truncation affordance (D24)", () => {
   });
 });
 
-describe("Nav and Tabs — the active state is text plus a marker", () => {
+describe("Nav — the active state is text plus a marker", () => {
   test("only the active destination carries aria-current", () => {
     const html = render(
       <Nav
@@ -460,23 +459,6 @@ describe("Nav and Tabs — the active state is text plus a marker", () => {
     expect(html).not.toContain("aria-current");
   });
 
-  test("a tab strip is a tablist with one selected tab", () => {
-    const html = render(
-      <Tabs
-        tabs={[
-          { id: "roadmap", label: "Roadmap" },
-          { id: "issues", label: "Issues", count: 14 },
-        ]}
-        activeId="issues"
-        onSelect={() => {}}
-        label="Project features"
-      />,
-    );
-    expect(html).toContain('role="tablist"');
-    expect(html.match(/aria-selected="true"/g)?.length).toBe(1);
-    expect(html).toContain("aria-controls=\"ms-tabpanel-issues\"");
-    expect(html).toContain(">14<");
-  });
 });
 
 describe("ProgressBar — a measured fraction, never a series", () => {

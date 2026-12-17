@@ -17,10 +17,11 @@
  */
 import type { ReadEnvelope, WorkflowDTO, WorkflowListDTO } from "@mstar-harness/engine/application";
 
-import { UNREACHABLE, asEnvelope, collaborationGap, readAllListPages, refusalMessage } from "./read-envelope";
+import { UNREACHABLE, asEnvelope, readAllListPages, refusalMessage } from "./read-envelope";
 
 import { ABSENT_PROJECTION } from "./absent-projection";
 import {
+  collaborationGap,
   workflowDetailModel,
   workflowListModel,
   type Copy,

@@ -463,50 +463,12 @@
 
 .ms-container .compass-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 2px 28px; align-items: start; }
 
-@media (max-width: 900px) {
-.ms-container .compass-body { grid-template-columns: minmax(0, 1fr); }
-
-}
-
 .ms-container .detail-top { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 12px 16px; align-items: start; margin-bottom: 12px; }
 
 .ms-container .panel .fields { padding: 2px 0; }
 
-.ms-container .rm-project-row { display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 12px; border-bottom: 1px solid var(--ms-border-hairline); cursor: pointer; }
-
-.ms-container .rm-project-row:last-child { border-bottom: 0; }
-
-.ms-container .rm-project-row:hover { background: var(--ms-bg-hover); }
-
-/* A row the host cannot open states no affordance. The prototype's rows are all links,
-   so its cursor and hover wash live on the row itself; here the same markup also draws
-   a read-only row, and those two cues would promise a control that does nothing. */
-.ms-container .rm-project-row.is-static { cursor: default; }
-
-.ms-container .rm-project-row.is-static:hover { background: transparent; }
-
-.ms-container .rm-project-row .dot { flex: none; }
-
-.ms-container .rm-project-name { font-size: var(--ms-fs-13); font-weight: 500; flex: none; }
-
-.ms-container .rm-project-row .rm-project-desc { flex: 1 1 auto; }
-
-@container (max-width: 619px) {
-.ms-container .rm-project-row { height: auto; padding-top: 6px; padding-bottom: 6px; flex-wrap: wrap; row-gap: 1px; }
-
-.ms-container .rm-project-row .rm-project-desc { flex: 1 1 100%; padding-left: 12px; }
-
-}
-
-.ms-container .rm-project-id { font-family: var(--ms-font-mono); font-size: var(--ms-fs-11); color: var(--ms-text-muted); }
-
-.ms-container .rm-project-open { margin-left: auto; font-family: var(--ms-font-mono); font-size: var(--ms-fs-12); color: var(--ms-text-secondary); }
-
-.ms-container .rm-project-go { color: var(--ms-text-muted); font-size: 11px; width: 14px; text-align: right; }
-
-/* Milestone timeline (the project screen's milestone body, plan 20261029-dashboard-alignment Task 6):
-   the declarations mirror the prototype's one-for-one, so `check:declarations`
-   compares identical values and the visual is the prototype's. */
+/* Milestone timeline: the declarations mirror the prototype's one-for-one, so
+   `check:declarations` compares identical values and the visual is the prototype's. */
 .ms-container .timeline { display: flex; gap: 10px; position: relative; margin: 6px 0 4px; padding: 4px 0 16px; }
 .ms-container .timeline::before { content: ""; position: absolute; left: 0; right: 0; top: 22px; height: 2px; background: var(--ms-border-hairline); }
 .ms-container .tl-node { position: relative; flex: 1 1 0; min-width: 0; padding-top: 26px; }
@@ -687,8 +649,6 @@
   padding: 6px 0 8px; border-bottom: 1px solid var(--ms-border-hairline);
   font-size: var(--ms-fs-11); color: var(--ms-text-muted);
 }
-
-.ms-container .rm-project-desc { color: var(--ms-text-muted); font-size: var(--ms-fs-11); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 
 .ms-container .tk-wrap { padding: 16px 20px 32px; max-width: 1180px; margin: 0 auto; }
 
@@ -895,14 +855,14 @@
 
 }
 
-@media (max-width: 860px) {
+@container (max-width: 479px) {
 .ms-container .app-header { padding: 0 12px; gap: 8px; }
 
 .ms-container .brand-ver, .ms-container .header-right .seg, .ms-container .header-right select.ctl { display: none; }
 
 /* The prototype's `.dash-main` gutter, which our screen frame owns: 12px on every side
-   below 860, not the 14/20/24 the wide layout uses. Without it every narrow screen is
-  16px tighter than the prototype's and its meta line truncates earlier. */
+   below the stack floor, not the 14/20/24 the wide layout uses. Without it every narrow
+   screen is 16px tighter than the prototype's and its meta line truncates earlier. */
 .ms-container [data-ms-screen] { padding: 12px; }
 
 }
