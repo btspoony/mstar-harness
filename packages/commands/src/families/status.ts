@@ -318,8 +318,6 @@ export function getStatusCommandDefinitions(): readonly CommandDefinition[] {
   ];
 }
 
-export type StatusCommandId = "status.validate" | "status.findings-cleanup" | "status.tech-debt";
-
 /** see packages/commands/src/families/execution-entries.ts (workflow close) -- the terminal close seam, kept internal after workflow.close retired. */
 export async function executeStatusWorkflowClose(input: unknown, context: InvocationContext): Promise<CommandEnvelope> {
         const schema = z.object({
