@@ -1,21 +1,22 @@
 import { dirname, resolve } from "node:path";
 import {
-  isReadOnlyAssignmentRole,
-  resolveHarnessDir,
-} from "@mstar-harness/engine/kernel";
-import {
   composeDispatchGate,
+  evaluateHostWriteGate,
   eventTargetPaths,
-  harnessDocKindOfTarget,
   assignmentFrontmatterEntries,
-  isStoreAuthorityTarget,
-  landedPathOf,
   parseAssignmentFieldsFromFrontmatter,
   readAssignmentSource,
   resolveRepoEnforcement,
-  SymlinkResolutionError,
+  PRE_ACTIVATION_CODES,
+  STORE_DIRECT_WRITE_CODE,
   violationLine,
+  type HostWriteGateEdit,
+  type HostWriteGateLog,
 } from "@mstar-harness/engine/workflow";
+import {
+  isReadOnlyAssignmentRole,
+  resolveHarnessDir,
+} from "@mstar-harness/engine/kernel";
 import { resolveExecutionReadRoute } from "@mstar-harness/engine/application";
 import type { ValidationResult } from "@mstar-harness/engine/kernel";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
@@ -45,13 +46,10 @@ function taskDispatchEntries(input: unknown): DispatchEntry[] {
     }
     return entries;
   }
+// Flat form: the input itself is the entry (`input.task` single string); see docs/adr/implemented/architecture/2026-12-06-capability-first-host-adapter.md.
   const flat = toEntry(record);
   return flat !== null && flat.task !== "" ? [flat] : [];
 }
-
-/** see docs/specs/architecture/store-authority.md § Read/write refusal surface for the authority refusal codes. */
-const STORE_DIRECT_WRITE_CODE = "store.direct-write-refused";
-const STORE_AUTHORITY_UNAVAILABLE_CODE = "store.authority-unavailable";
 
 /** Stable code + message of a thrown refusal (engine `StoreError` /
  * `StoreReadError` carry `code`; anything else is reported as itself). */
@@ -78,48 +76,32 @@ function storeDirectWriteRefusal(rawPath: string): { block: true; reason: string
   );
 }
 
-function authorityUnavailableRefusal(
-  route: { code: string; message: string },
-  authority: string,
-  write: string,
-): { block: true; reason: string } {
-  return authorityRefusal(
-    STORE_AUTHORITY_UNAVAILABLE_CODE,
-    `${authority} could not be read ([${route.code}] ${route.message}) — the ${write} is refused ` +
-      "rather than applied against an unreadable authority; no older-runtime or JSON fallback exists",
-  );
-}
-
-const EXECUTION_DIRECT_WRITE_CODE = "execution.direct-write-refused";
-
+/** The ACTIVE execution authority's effect on a coordination-document write.
+ * An absent or non-active store is not an execution file route: these files
+ * are not read as execution authority. The distinct inactive state only means
+ * that this gate has no ACTIVE-authority veto to apply.
+ * see docs/specs/architecture/store-authority.md */
 type ExecutionWriteRoute =
   | { kind: "active" }
   | { kind: "unavailable"; code: string; message: string };
 
 async function readExecutionWriteRoute(harnessDir: string): Promise<ExecutionWriteRoute> {
   try {
-    if ((await resolveExecutionReadRoute({ harnessDir })) === "execution") return { kind: "active" };
-    return {
-      kind: "unavailable",
-      code: "execution.not-active",
-      message: "this write requires the ACTIVE execution DB authority",
-    };
+    await resolveExecutionReadRoute({ harnessDir });
+    return { kind: "active" };
   } catch (error) {
     return { kind: "unavailable", ...refusalOf(error) };
   }
 }
 
-/** §4.3: root status and workflow snapshots are no longer a persistence route
- * once the execution authority is ACTIVE — persisting them would create a
- * second authority, so the write is refused even when its bytes are valid. */
-function executionDirectWriteRefusal(target: string): { block: true; reason: string } {
-  return authorityRefusal(
-    EXECUTION_DIRECT_WRITE_CODE,
-    `${resolve(target)} is retired as a persistence route while the control harness's execution authority is ACTIVE — ` +
-      "the root status and the workflow snapshots live in the execution store ({HARNESS_DIR}/store.db, owned by the " +
-      "runtime). Nothing was written: use the execution DB route (the coordination verbs), not a file writer. This " +
-      "write is refused",
-  );
+/** Extract the omp edit replacement payload (snake_case schema plus camelCase aliases).
+ * see docs/specs/architecture/store-authority.md */
+function editPayloadOf(input: Record<string, unknown>): HostWriteGateEdit | undefined {
+  const oldString = input.old_string ?? input.oldString;
+  const newString = input.new_string ?? input.newString;
+  const replaceAll = input.replace_all ?? input.replaceAll;
+  if (oldString === undefined && newString === undefined && replaceAll === undefined) return undefined;
+  return { oldString, newString, replaceAll };
 }
 
 /**
@@ -127,44 +109,40 @@ function executionDirectWriteRefusal(target: string): { block: true; reason: str
  * execution-document targets through the ACTIVE DB route, then apply the
  * shared content validator only to eligible coordination documents.
  */
-async function gateStatusWrite(eventInput: unknown): Promise<{ block: true; reason: string } | undefined> {
+async function gateStatusWrite(
+  eventInput: unknown,
+  toolName: string,
+  log: (entry: HostWriteGateLog) => void,
+): Promise<{ block: true; reason: string } | undefined> {
   const input = eventInput as Record<string, unknown>;
+  const edit = toolName === "edit" ? editPayloadOf(input) : undefined;
+  // see docs/specs/architecture/store-authority.md — a deterministic replacement carries a post-state document, so the shared gate validates the synthesized state on a pre-activation harness instead of failing closed on the missing store.
+  const synthesizesPostState =
+    edit !== undefined &&
+    typeof edit.oldString === "string" &&
+    edit.oldString !== "" &&
+    typeof edit.newString === "string";
   for (const rawPath of eventTargetPaths(input)) {
-    const resolved = resolve(rawPath);
-    // S-G4b-03: the AUTHORITY decision is made on the path the write really
-    // lands on, so a symlink alias is refused like the authority file itself.
-    let landed: string;
-    try {
-      landed = landedPathOf(resolved);
-    } catch (error) {
-      // A symlink cycle/overflow refuses fail-closed with the engine's code.
-      if (error instanceof SymlinkResolutionError) return authorityRefusal(error.code, error.message);
-      throw error;
-    }
-    const storeTarget = isStoreAuthorityTarget(resolved) ? resolved : isStoreAuthorityTarget(landed) ? landed : null;
-    if (storeTarget !== null) return storeDirectWriteRefusal(storeTarget);
-    const direct = harnessDocKindOfTarget(resolved);
-    // Execution-owned document writes are refused under ACTIVE authority and
-    // fail closed when the authority is absent or unreadable. Check both the
-    // caller's path and its landed symlink destination.
-    const landedTarget = landed === resolved ? null : harnessDocKindOfTarget(landed);
-    const executionDirs: string[] = [];
-    if (direct !== null) executionDirs.push(direct.harnessDir);
-    if (landedTarget !== null && !executionDirs.includes(landedTarget.harnessDir)) {
-      executionDirs.push(landedTarget.harnessDir);
-    }
-    for (const executionDir of executionDirs) {
-      const executionRoute = await readExecutionWriteRoute(executionDir);
-      if (executionRoute.kind === "active") return executionDirectWriteRefusal(resolved);
-      if (executionRoute.kind === "unavailable") {
-        return authorityUnavailableRefusal(
-          executionRoute,
-          "the harness's execution authority",
-          "coordination-document write",
-        );
-      }
-    }
-    continue;
+    const decision = await evaluateHostWriteGate(
+      {
+        tool: toolName,
+        targets: [{ path: resolve(rawPath), content: input.content }],
+        ...(edit === undefined ? {} : { edit }),
+      },
+      {
+        resolveExecutionWriteRoute: async (harnessDir) => {
+          const route = await readExecutionWriteRoute(harnessDir);
+          if (synthesizesPostState && route.kind === "unavailable" && PRE_ACTIVATION_CODES.includes(route.code)) {
+            throw Object.assign(new Error(route.message), { code: route.code });
+          }
+          return route;
+        },
+      },
+    );
+    for (const entry of decision.logs) log(entry);
+    if (!decision.blocked) continue;
+    if (decision.code === STORE_DIRECT_WRITE_CODE) return storeDirectWriteRefusal(rawPath);
+    return authorityRefusal(decision.code, decision.violations[0]?.message ?? decision.message);
   }
   return undefined;
 }
@@ -223,6 +201,7 @@ function validateDispatchEntry(
   // parse (the composition also owns the D16 refusal).
   // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
   const entries = assignmentFrontmatterEntries(text);
+// Read-only roles (scout/explore) skip the branch-form/default-branch gates; see skills/mstar-dispatch-gates/SKILL.md.
   const writable = isReadOnlyAssignmentRole(parseAssignmentFieldsFromFrontmatter(entries).executeAs ?? "") ? false : undefined;
   const composed = composeDispatchGate(text, {
     writable,
@@ -285,6 +264,19 @@ async function gateTaskDispatch(
 }
 
 export default function mstarGates(pi: ExtensionAPI): void {
+  const logSafely = (level: "warn" | "error", line: string): void => {
+    try {
+      const logger = pi.logger as
+        | {
+            warn?: (message: string, context?: Record<string, unknown>) => void;
+            error?: (message: string, context?: Record<string, unknown>) => void;
+          }
+        | undefined;
+      (level === "error" ? logger?.error : logger?.warn)?.call(logger, line);
+    } catch {
+      // see docs/specs/architecture/store-authority.md — the log channel must never throw into the fail-closed host path
+    }
+  };
   const runGate = async (
     name: string,
     gate: () => Promise<{ block: true; reason: string } | undefined>,
@@ -308,20 +300,14 @@ export default function mstarGates(pi: ExtensionAPI): void {
   pi.on("tool_call", async (event) => {
     const toolName = event?.toolName ?? "";
     if (toolName === "write" || toolName === "edit") {
-      return runGate("status-write", () => gateStatusWrite(event?.input));
+      return runGate("status-write", () =>
+        gateStatusWrite(event?.input, toolName, (entry) => logSafely(entry.level, entry.message)),
+      );
     }
     if (toolName === "task") {
-      return runGate("task-dispatch", () => gateTaskDispatch(event?.input, (line) => {
-        try {
-          (
-            pi.logger as
-              | { warn?: (message: string, context?: Record<string, unknown>) => void }
-              | undefined
-          )?.warn?.(line);
-        } catch {
-          // the warn channel must never throw into the fail-closed host path
-        }
-      }));
+      return runGate("task-dispatch", () =>
+        gateTaskDispatch(event?.input, (line) => logSafely("warn", line)),
+      );
     }
     return undefined;
   });
