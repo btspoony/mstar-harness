@@ -17,7 +17,6 @@ status: active
 
 # dsh right-sidebar seat migration
 
-<!-- version-pin-exempt: observed-environment -->
 
 ## Context
 

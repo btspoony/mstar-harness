@@ -28,7 +28,6 @@ plan_id: <plan-id>
 
 # dsh-llm-fallbacks seeds: full-replacement registry, merge-preserve, and apply-window convergence
 
-<!-- version-pin-exempt: observed-environment -->
 
 ## Context
 

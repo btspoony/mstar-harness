@@ -19,7 +19,6 @@ tags:
 
 # Codex repo-bundled marketplace (discovery semantics, git-source registration, release ordering)
 
-<!-- version-pin-exempt: observed-environment -->
 
 ## Context
 

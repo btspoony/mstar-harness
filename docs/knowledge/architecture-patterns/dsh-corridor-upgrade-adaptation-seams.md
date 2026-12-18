@@ -30,7 +30,6 @@ applies_when:
 
 # dsh corridor upgrade adaptation seams (tool execution, augmentation visibility, cordis family)
 
-<!-- version-pin-exempt: observed-environment -->
 
 ## Context
 

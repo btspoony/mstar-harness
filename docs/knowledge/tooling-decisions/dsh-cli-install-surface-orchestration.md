@@ -21,7 +21,6 @@ tags:
 
 # dsh CLI install-surface orchestration (two-command contract, probe facts, fail-loud)
 
-<!-- version-pin-exempt: observed-environment -->
 
 ## Context
 

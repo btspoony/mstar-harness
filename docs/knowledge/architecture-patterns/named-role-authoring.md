@@ -23,7 +23,6 @@ last_updated: 2026-11-09
 
 # Adding a named role to the Morning Star role system (review/audit seats)
 
-<!-- version-pin-exempt: observed-environment -->
 
 ## Context
 

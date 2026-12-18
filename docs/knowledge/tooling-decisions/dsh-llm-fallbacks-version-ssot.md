@@ -23,7 +23,6 @@ last_updated: 2026-11-09
 
 # dsh-llm-fallbacks pin: two literals, everything else imports
 
-<!-- version-pin-exempt: observed-environment -->
 
 ## Context
 

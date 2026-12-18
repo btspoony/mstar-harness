@@ -18,7 +18,6 @@ applies_when:
 
 # GLOBAL `mstar:engine-status` is version + active workflow only
 
-<!-- version-pin-exempt: observed-environment -->
 
 ## Context
 

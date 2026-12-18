@@ -4,7 +4,7 @@
 
 ## Prerequisites
 
-- **Node.js at the floor declared in `package.json#engines`** — the published `mstar-harness` binary is a Node script (`#!/usr/bin/env node`), so every launch form — plain `mstar-harness`, `npx @mstar-harness/cli …`, and the explicit `node node_modules/@mstar-harness/cli/dist/mstar-harness.js …` — executes that same entrypoint on the Node runtime on PATH. A package runner is **not** a runtime: it fetches the package and then executes the bin with the Node already installed. That Node must provide the native `node:sqlite` module (at or above the declared `package.json#engines` floor); no fallback driver exists. Host plugins (dsh, omp, OpenCode) run inside their own host process, not in the CLI. A **Bun**-hosted plugin process is not version-gated by the store — the `engines.bun` fields in the workspace manifests declare the development toolchain, and the only runtime requirement a Bun host must satisfy is the native `node:sqlite` capability.
+- **Node.js at the floor declared in `packages/cli/package.json#engines`** — the published `mstar-harness` binary is a Node script (`#!/usr/bin/env node`), so every launch form — plain `mstar-harness`, `npx @mstar-harness/cli …`, and the explicit `node node_modules/@mstar-harness/cli/dist/mstar-harness.js …` — executes that same entrypoint on the Node runtime on PATH. A package runner is **not** a runtime: it fetches the package and then executes the bin with the Node already installed. That Node must provide the native `node:sqlite` module (at or above the declared `packages/cli/package.json#engines` floor); no fallback driver exists. Host plugins (dsh, omp, OpenCode) run inside their own host process, not in the CLI. A **Bun**-hosted plugin process is not version-gated by the store — the `engines.bun` fields in the workspace manifests declare the development toolchain, and the only runtime requirement a Bun host must satisfy is the native `node:sqlite` capability.
 - Target host installed:
   - [OpenCode](https://opencode.ai)
   - [Cursor](https://cursor.com)
@@ -26,7 +26,7 @@ Package: `@mstar-harness/cli` (command: `mstar-harness`).
 npx @mstar-harness/cli init
 ```
 
-`npx` fetches the package and then executes the published bin through its `#!/usr/bin/env node` shebang, so **Node at the floor declared in `package.json#engines` must already be on PATH** — the runner fetches the package, it does not supply the runtime. The equivalent explicit form replaces every `npx @mstar-harness/cli …` command in this document, with identical verbs and flags:
+`npx` fetches the package and then executes the published bin through its `#!/usr/bin/env node` shebang, so **Node at the floor declared in `packages/cli/package.json#engines` must already be on PATH** — the runner fetches the package, it does not supply the runtime. The equivalent explicit form replaces every `npx @mstar-harness/cli …` command in this document, with identical verbs and flags:
 
 ```bash
 npm install @mstar-harness/cli
@@ -291,7 +291,7 @@ qoder plugins install /path/to/extracted-plugin
 # In the Qoder CLI session: /plugins reload
 ```
 
-The ZIP contains Qoder's manifest, hooks, MCP configuration, shared skills, commands, and agents, but not other hosts' plugin packages. Node at the declared `package.json#engines` floor and `npx` must be on PATH. Install the CLI matching the ZIP's version with `npm install -g @mstar-harness/cli@<version>` (replace `<version>` with the version without `v`); coordinated workflows use `mstar` on PATH. The ZIP's MCP launch uses the same version and may need network access to npm. Select `/morning-star-harness:pm` after installation; named roles are registered as `morning-star-harness:<role-id>`. Qoder uses native installation only: `mstar-harness init` and `doctor` have no Qoder target. Plugin discovery does not prove hook or MCP execution.
+The ZIP contains Qoder's manifest, hooks, MCP configuration, shared skills, commands, and agents, but not other hosts' plugin packages. Node at the declared `packages/cli/package.json#engines` floor and `npx` must be on PATH. Install the CLI matching the ZIP's version with `npm install -g @mstar-harness/cli@<version>` (replace `<version>` with the version without `v`); coordinated workflows use `mstar` on PATH. The ZIP's MCP launch uses the same version and may need network access to npm. Select `/morning-star-harness:pm` after installation; named roles are registered as `morning-star-harness:<role-id>`. Qoder uses native installation only: `mstar-harness init` and `doctor` have no Qoder target. Plugin discovery does not prove hook or MCP execution.
 
 Maintainers can build the ZIP from a checkout with Bun, Git, and `zip` installed:
 
@@ -351,7 +351,7 @@ Or re-run `npx @mstar-harness/cli init --target cursor --scope global`.
 
 ## Installing the MCP tools
 
-Managed MCP launchers use the plugin release, `npx -y @mstar-harness/cli@<version> mcp`: host-native configs (Devin declares its map inline in the plugin manifest; OpenCode's installer writes `mcp.servers["morning-star"]` into `opencode.json`) or DSH's shipped Cordis profile row (see the dsh row below). The published bin is a Node-shebang entry, so the runner executes it on the Node already on PATH and needs **the Node floor declared in `package.json#engines`** ([Prerequisites](#prerequisites)).
+Managed MCP launchers use the plugin release, `npx -y @mstar-harness/cli@<version> mcp`: host-native configs (Devin declares its map inline in the plugin manifest; OpenCode's installer writes `mcp.servers["morning-star"]` into `opencode.json`) or DSH's shipped Cordis profile row (see the dsh row below). The published bin is a Node-shebang entry, so the runner executes it on the Node already on PATH and needs **the Node floor declared in `packages/cli/package.json#engines`** ([Prerequisites](#prerequisites)).
 
 | Host | Native install | MCP configuration |
 |------|----------------|-------------------|

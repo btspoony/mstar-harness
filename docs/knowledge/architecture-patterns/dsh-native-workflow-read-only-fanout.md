@@ -23,7 +23,6 @@ last_updated: 2026-11-26
 
 # Native `workflow` tool for read-only fan-out: authoring rules
 
-<!-- version-pin-exempt: observed-environment -->
 
 ## Context
 

@@ -23,7 +23,6 @@ applies_when:
 
 # bun run cwd/env reality: INIT_CWD never exists, PWD is rewritten — resolve by workspace-marker walk-up
 
-<!-- version-pin-exempt: observed-environment -->
 
 ## Context
 

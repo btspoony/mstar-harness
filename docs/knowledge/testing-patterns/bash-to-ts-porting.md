@@ -21,7 +21,6 @@ tags:
 
 # Bash-to-TS porting: byte parity before deletion, golden fixtures after
 
-<!-- version-pin-exempt: observed-environment -->
 
 ## Context
 

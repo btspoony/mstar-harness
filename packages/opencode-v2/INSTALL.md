@@ -5,7 +5,7 @@ This package (`@mstar-harness/opencode-v2`) is the OpenCode v2 entry.
 ## Prerequisites
 
 - [OpenCode.ai](https://opencode.ai) **v2** installed — the `opencode` CLI must be on `PATH` for a real (non-`--dry-run`) install: the installer refuses a real install when the host binary is missing, naming the OpenCode install, before any config is written.
-- **Runtime:** the published plugin runs in OpenCode's Node process and needs **the Node floor declared in `package.json#engines`** (`node:sqlite`). The installer CLI is the same Node entrypoint with the same floor, including when it is invoked through `npx`; no second runtime is involved for either entry. Building this monorepo from source is development work with its own documented setup.
+- **Runtime:** the published plugin runs in OpenCode's Node process and needs **the Node floor declared in `packages/opencode-v2/package.json#engines`** (`node:sqlite`; the CLI manifest `packages/cli/package.json#engines` matches). The installer CLI is the same Node entrypoint with the same floor, including when it is invoked through `npx`; no second runtime is involved for either entry. Building this monorepo from source is development work with its own documented setup.
 
 ## Installation
 
@@ -65,7 +65,7 @@ Verify the result:
 npx @mstar-harness/cli doctor --target opencode
 ```
 
-`doctor` validates the plural-key contract, reports MCP configuration as `aligned` / `mismatch` / `unavailable`, and checks the Node floor declared in `package.json#engines`.
+`doctor` validates the plural-key contract, reports MCP configuration as `aligned` / `mismatch` / `unavailable`, and checks the Node floor declared in `packages/cli/package.json#engines`.
 
 ## Usage
 

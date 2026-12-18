@@ -19,7 +19,6 @@ tags:
 
 # Proving a bundled CLI is usable where a package it normally resolves from is absent
 
-<!-- version-pin-exempt: observed-environment -->
 
 ## Context
 

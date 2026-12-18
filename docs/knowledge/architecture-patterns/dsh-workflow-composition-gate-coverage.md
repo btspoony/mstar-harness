@@ -24,7 +24,6 @@ applies_when:
   - needing human mid-call approval from a plugin
 ---
 
-<!-- version-pin-exempt: observed-environment -->
 
 ## Context
 

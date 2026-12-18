@@ -14,7 +14,6 @@ tags:
 
 # Committed bundles for checkout-root plugins
 
-<!-- version-pin-exempt: observed-environment -->
 
 ## Problem
 

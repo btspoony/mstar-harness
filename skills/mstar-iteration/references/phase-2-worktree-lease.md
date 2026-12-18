@@ -30,7 +30,7 @@ This Phase owns the complete per-plan dispatch loop: entry checks, progress trac
 1. ACTIVE `execution_plans` 至少一条 plan `status` ≠ `Done`，且 `execution_registry` 含该 iteration（经 `mstar status validate` / `mstar plan status` 读取）
 2. **Pre-implement gate = GO**：plan 已 locked、tasks ready（见 `mstar-phase-gates`）
 3. 用户意图为 **continue Autonomous Execute**（推进迭代 Execute、继续 per-plan 循环等）
-4. **Branch metadata gate:** verify the `--entry` branch-metadata fact (workflow `branch.base` / `branch.target` registered, and no ACTIVE plan row carrying the retired `metadata.spec_integration_branch` / `metadata.merge_target`); resolve missing facts through §2.3. Missing → **STOP**; never default to `main` / `master` (default-branch prohibition → **`mstar-branch-worktree`** § Git 功能分支门禁（业务仓库）).
+4. **Branch metadata gate:** verify the `--entry` branch-metadata fact (workflow `branch.base` / `branch.target` registered, and no ACTIVE plan row carrying the retired `metadata.spec_integration_branch` / `metadata.merge_target`); resolve missing facts through §2.3. Missing → **STOP**; never default to `main` / `master` (default-branch prohibition → **`mstar-branch-worktree/references/branch-authorization-and-policy.md`** § Git 功能分支门禁（业务仓库）).
 5. **Worktree and concurrent-write safety:** establish a separate delivery checkout and distinct feature checkouts before writable dispatch; verify the `--entry` main-residency and recorded-delivery-checkout facts. Record missing or corrected source branch/worktree through ordinary prepare. Execution state is read/written through public verbs against control `{HARNESS_DIR}/store.db`; authored plans, Assignments, iteration package, SDD and append-only `notes.jsonl` use absolute control paths. Leaf Assignments include absolute feature `worktree_path`, `working_branch`, control `plan_path` and `sdd_dir`. Shared coordination writes use the control DB transaction/CAS authority; independent writable tasks use L1/L2 isolation. Missing gitignored plans in a feature checkout never justify waiver. Serial scheduling does not waive checkout isolation; delivery merges always remain serial.
 
 > **Engine-check pointer:** `mstar worktree verify --workflow <id> --entry` owns the workflow-entry facts (branch metadata, main residency, recorded delivery checkout, merge-lease state — the engine-enforced subset only); per-plan L1 uses `mstar worktree verify --workflow <id> --plan <plan-id>`. `mstar-branch-worktree` owns the L1/L2 isolation callout. These checks do not confer row authority.
@@ -59,7 +59,7 @@ SSOT = ACTIVE `store.db` 执行行 + `{PLAN_DIR}/` authored plans + `{SDD_DIR}/p
 
 本节的 delivery-worktree checklist **也被 Phase 1 路线复用**（`pm-iteration` Phase 1 的 delivery-worktree 步骤），且在该路线上**不**触发 `phase-2-entry`。
 
-**Branch anchors 解析顺序**（任一环节缺失则 STOP，**禁止**默认 `main`/`master`；门禁与例外 → **`mstar-branch-worktree`** § Git 功能分支门禁（业务仓库））：
+**Branch anchors 解析顺序**（任一环节缺失则 STOP，**禁止**默认 `main`/`master`；门禁与例外 → **`mstar-branch-worktree/references/branch-authorization-and-policy.md`** § Git 功能分支门禁（业务仓库））：
 
 1. ACTIVE workflow 执行行 → `branch.base` / `branch.target`；首次 accepted layer 之后还有 `delivery.head_ref` 与 `delivery_worktree_path`（plan 行只携带 `metadata.iteration_refs`）
 2. 若缺字段 → 读当前 compass frontmatter 的 `iteration_base_branch` / `target_branch`：优先 `{ITERATION_DIR}/<iteration-id>/delivery-compass.md`，否则 legacy flat compass

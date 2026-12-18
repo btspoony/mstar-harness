@@ -28,7 +28,6 @@ related_components:
 
 # bun bundle 会误码代码字面量里的原始多字节 UTF-8 —— 两层修复 + 双守门
 
-<!-- version-pin-exempt: observed-environment -->
 
 ## Context（事故与定界）
 

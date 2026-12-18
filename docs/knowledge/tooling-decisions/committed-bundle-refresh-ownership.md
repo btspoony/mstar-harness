@@ -20,7 +20,6 @@ tags:
 
 # The committed bundle is refreshed by release preparation, not by the source change
 
-<!-- version-pin-exempt: observed-environment -->
 
 ## Context
 

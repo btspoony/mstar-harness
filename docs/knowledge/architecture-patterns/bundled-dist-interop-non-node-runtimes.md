@@ -23,7 +23,6 @@ tags:
 
 # A bundled dist for Node still has to start on non-Node runtimes (bun CJS interop)
 
-<!-- version-pin-exempt: observed-environment -->
 
 ## Problem
 

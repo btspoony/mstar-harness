@@ -21,7 +21,6 @@ tags:
 
 # A generator inlines the dependency it resolves, so pin the resolution to this checkout
 
-<!-- version-pin-exempt: observed-environment -->
 
 ## Context
 

@@ -22,7 +22,6 @@ last_updated: 2026-11-09
 
 # dsh system-prompt section text: `{{variable}}` interpolation hazard
 
-<!-- version-pin-exempt: observed-environment -->
 
 ## Context
 

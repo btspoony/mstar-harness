@@ -28,7 +28,6 @@ related_components:
 
 # bun.lock workspace version stamps 是锁内快照 —— bun 1.2.x 不刷新，1.4.x 由 release:prepare 刷新
 
-<!-- version-pin-exempt: observed-environment -->
 
 ## Context（实证矩阵）
 

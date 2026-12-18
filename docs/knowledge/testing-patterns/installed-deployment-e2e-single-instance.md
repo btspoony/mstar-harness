@@ -23,7 +23,6 @@ tags:
 
 # Installed-deployment e2e — real install loop with single cordis instance
 
-<!-- version-pin-exempt: observed-environment -->
 
 ## Context
 

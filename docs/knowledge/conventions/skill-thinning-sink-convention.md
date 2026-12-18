@@ -21,7 +21,6 @@ tags:
 
 # Skill-corpus thinning convention (conditional sink + pointer-ization)
 
-<!-- version-pin-exempt: observed-environment -->
 
 > **Applicability clarification (2026-09-07):** This records v3 thinning, not measured efficacy on current models. Engine installation alone does not establish enforcement: evaluate each rule, host and action, including observed inputs and refusal channel. Preserve fallback where enforcement is absent or insufficient; planned trigger refinements require implementation and evidence. Repository AGENTS.md bilingual policy supersedes the historical equal-line-count rule.
 

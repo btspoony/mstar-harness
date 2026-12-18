@@ -19,7 +19,6 @@ tags:
 
 # In-loop browser harness verification for dsh client plugin bundles
 
-<!-- version-pin-exempt: observed-environment -->
 
 ## Context
 

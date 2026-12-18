@@ -18,7 +18,6 @@ tags:
 
 # dsh peer cohort upgrades: lock regeneration + upstream phantom runtime imports
 
-<!-- version-pin-exempt: observed-environment -->
 
 ## Context
 

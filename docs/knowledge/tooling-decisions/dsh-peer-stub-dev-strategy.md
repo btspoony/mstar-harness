@@ -19,7 +19,6 @@ tags:
 
 # Dev-time link-farm strategy for external dsh consumers (dsh-advisor pattern)
 
-<!-- version-pin-exempt: observed-environment -->
 
 > **SUPERSEDED (2026-08-20)** — this document records the peer-stubs → link-farm
 > history only. Since `0.0.1-rc.5` the `@deepseek-ai/dsh-*` seams resolve from the

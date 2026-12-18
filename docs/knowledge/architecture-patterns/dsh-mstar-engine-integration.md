@@ -16,7 +16,6 @@ last_updated: 2026-11-09
 
 # dsh × mstar-engine cordis plugin integration
 
-<!-- version-pin-exempt: observed-environment -->
 
 ## Context
 

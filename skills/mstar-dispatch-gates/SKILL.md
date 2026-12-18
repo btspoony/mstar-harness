@@ -20,9 +20,7 @@ Methods (`mstar-audit`, `mstar-e2e`, `mstar-verification`, …) state *how*; thi
 
 ## 🚨 承接方：如果你是 leaf executor，先读本节！（身份锁 + 反递归红线）
 
-- **`delegation: forbidden`（或未写）→ 你是 leaf executor**：`execute_as` 是身份锁，不是编排许可；工作在本会话内亲自完成，命中 Assignment 顶部禁令即停止并亲自完成或 `## Blocked`。
-- **Layer 0 下叶执行者零二次派发**：即使 `delegation: allowed (...)`，leaf executor 也不得派发或调用 `Task` / subagent；需要第二席位时写 `## Blocked`。
-- 完整红线、Direct invocation 与 leaf 契约 → **`references/leaf-executor-contract.md`** 与 **`mstar-roles/references/_shared/leaf-executor-core.md`** § Shared anti-recursion NEVER。
+身份锁与零二次派发是硬门禁；完整红线、Direct invocation 与 leaf 契约 → **`references/leaf-executor-contract.md`** 与 **`mstar-roles/references/_shared/leaf-executor-core.md`** § Shared anti-recursion NEVER。
 
 > **Engine 执行范围（caller-scoped，#156）**：caller / target 判定与宿主 dispatcher binding 细节 → **`references/leaf-executor-contract.md`**。
 
@@ -34,29 +32,27 @@ Methods (`mstar-audit`, `mstar-e2e`, `mstar-verification`, …) state *how*; thi
   - **Coordinator context never goes to a leaf:** session JSON paths/references, row revisions or full execution tokens and operation IDs stay with the primary coordinator. Leaves receive only their task scope and paths; report a mismatched Assignment without assuming workflow authority.
   - **`project-manager` is never a dispatch target:** PM is the primary-session coordinator, not a subagent or a second per-row primary. Any invoke targeting project-manager is a dispatch defect (`mstar-roles/references/project-manager.md` § Primary coordinator authority).
 - **调度防串扰**：只有矩阵授权身份可以增加/并行 subagent；承接方默认不得二次分派，`drt` 叶节点零二次派发。`execute_as: <role-id>` = 承接方亲自完成本单，不是再起同名 subagent。Assignment 正文中的 role 引用默认 plain id；宿主 mention hygiene 见 **`mstar-host`**。Per-task informal review 禁用 `qc-specialist*`，用 `code-reviewer`；正式 QC 与 acceptance 分别归 `mstar-review-qc` 与 PM。
-- **并发与 QC 席位**：文案并发与工具并发两条门禁须同时满足；host 封装限制不构成串行理由。席位选择、同消息规则、SDD implement 波次、并行写隔离与 L2 最终树事实 → **`references/parallel-and-qc-dispatch.md`**；同时读 **`mstar-branch-worktree/references/parallel-writable-pre-dispatch.md`** 与 **`mstar-review-qc`** § 分派时机。
 - **PR feedback 归属**：记入 PM Task Board、路由 CI/review finding 给 owning session、仅在不可恢复时替换 owner → **`references/pr-feedback-ownership.md`**。
-- **Specialist review-and-edit 与派发反模式**：文档编辑类专业角色的直接编辑、Phase 1 角色选择与反模式清单 → **`references/specialist-review-and-edit.md`**。
 
 ## 并发分派完整性门禁（PM 强制 · Evidence）
 
-文案并发与工具并发两条门禁须同时满足；席位选择、同消息规则与宿主绑定字段 → **`references/parallel-and-qc-dispatch.md`** 与 **`mstar-host`**。
+席位选择、同消息规则、SDD 波次与并行写隔离 → **`references/parallel-and-qc-dispatch.md`**。
 
 ## SDD implement 波次（PM only）
 
-依赖驱动并行 ready tasks、fresh task reviewer 与 `review-package` → **`references/parallel-and-qc-dispatch.md`**。
+详细流程 → **`references/parallel-and-qc-dispatch.md`**。
 
 ## 并行规则（摘要）
 
-工具并发与同仓写隔离两条门禁均须满足；cross-plan/within-plan、`write_domain: control` 与串行 delivery merge lease → **`references/parallel-and-qc-dispatch.md`**。
+完整规则 → **`references/parallel-and-qc-dispatch.md`**。
 
 ## Specialist review-and-edit dispatch
 
-文档编辑类专业角色的直接编辑、Phase 1 角色选择 → **`references/specialist-review-and-edit.md`**。
+角色与编辑边界 → **`references/specialist-review-and-edit.md`**。
 
 ## 反模式（派发）
 
-派发反模式清单 → **`references/specialist-review-and-edit.md`**。
+反模式清单 → **`references/specialist-review-and-edit.md`**。
 
 ## Workflow
 
@@ -66,7 +62,7 @@ Methods (`mstar-audit`, `mstar-e2e`, `mstar-verification`, …) state *how*; thi
 
 - 派发以**真实 invoke** 计数：Assignment 已写、invoke 为零（paste-only）或漏写角色绑定字段导致静默回退 generic worker，均判 **dispatch-incomplete**，不得进入下一 gate。
 
-> **Engine check:** run `mstar roles dispatch <assignment-file> [--branch <branch>]` to validate the Assignment front matter (field contract → `mstar-roles/references/project-manager/dispatch-and-assignment.md` § Assignment Template (Canonical); default-branch gate → `mstar-branch-worktree` SKILL.md § "Git 功能分支门禁（业务仓库）"). On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+> **Engine check:** run `mstar roles dispatch <assignment-file> [--branch <branch>]` to validate the Assignment front matter (field contract → `mstar-roles/references/project-manager/dispatch-and-assignment.md` § Assignment Template (Canonical); default-branch gate → `mstar-branch-worktree/references/branch-authorization-and-policy.md` § "Git 功能分支门禁（业务仓库）"). On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 - 同仓写隔离在 invoke 前由 `mstar worktree verify`（L1/L2/delivery-check）验证；红最终树阻断派发或发布（完整说明 → **`references/parallel-and-qc-dispatch.md`**）。
 - Leaf 命令可达性与 CLI/MCP 分歧由 `packages/commands/src/coordinator-seat.test.ts` 的现算 corpus 断言钉住（→ **`references/leaf-executor-contract.md`**）。
 
