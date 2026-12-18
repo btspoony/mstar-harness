@@ -26,9 +26,7 @@ function versionFromJsonFile(filePath: string): string | null {
   try {
     const version = (JSON.parse(raw) as { version?: unknown }).version;
     if (typeof version === "string" && PLUGIN_VERSION_SHAPE_RE.test(version.trim())) return version.trim();
-  } catch {
-    // Malformed JSON is an absent candidate.
-  }
+  } catch {}
   return null;
 }
 

@@ -181,9 +181,7 @@ function packageJsonNamed(startDir: string, name: string): string | null {
     try {
       const pkg = JSON.parse(fs.readFileSync(candidate, "utf8")) as { name?: unknown };
       if (pkg.name === name) return candidate;
-    } catch {
-      // keep walking
-    }
+    } catch {}
     const parent = path.dirname(dir);
     if (parent === dir) return null;
     dir = parent;
@@ -198,9 +196,7 @@ function dshBinRealPath(): string | null {
     try {
       fs.accessSync(candidate, fs.constants.X_OK);
       return fs.realpathSync(candidate);
-    } catch {
-      // try the next PATH prefix
-    }
+    } catch {}
   }
   return null;
 }
