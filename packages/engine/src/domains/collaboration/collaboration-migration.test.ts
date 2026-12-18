@@ -1,4 +1,4 @@
-/** see skills/mstar-remote-collaboration/references/batch-migration.md for the remote migration lane. */
+/** see skills/mstar-collaboration/references/remote-provider.md for the remote migration lane. */
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";

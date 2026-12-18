@@ -560,7 +560,7 @@ Read the three documents as one story. The `manifestId` is identical in all thre
 
 ## Remote binding and first observation
 
-`remote` mode selects the provider project set named by the protected Git selector, and this checkout's database becomes a verified observation cache plus an intent ledger — never authority. This section covers binding during a migration; the day-to-day procedure, the outbox verbs, and the refusal map belong to the remote collaboration guidance ([skills/mstar-remote-collaboration/SKILL.md](../skills/mstar-remote-collaboration/SKILL.md), with `references/host-lane.md` § Refusal recovery).
+`remote` mode selects the provider project set named by the protected Git selector, and this checkout's database becomes a verified observation cache plus an intent ledger — never authority. This section covers binding during a migration; the day-to-day procedure, the outbox verbs, and the refusal map belong to the remote collaboration guidance ([skills/mstar-collaboration/references/remote-provider.md](../skills/mstar-collaboration/references/remote-provider.md), § Refusal recovery).
 
 Declare it in the control checkout's `.mstarc`:
 
@@ -628,7 +628,7 @@ mstar store collaboration remote adopt-issue --harness <abs> --project <local-pr
 
 Use the exact observed unmarked provider UUID, never a display id or title. Exit 0 returns `state: "enqueued"` — one durable intent, not an adoption and not provider success. An already marked issue, or a reference already bound to another provider issue, refuses `remote.scope-mismatch`.
 
-Remote writes are durable intents, and the CLI performs no provider call. The outbox verbs (`outbox-pending`, `outbox-show`, `outbox-dispatch`, `outbox-receipt`, `outbox-reconcile`, `outbox-resolve`, `outbox-abandon`), their flags, and their state machine are owned elsewhere: the [remote collaboration guidance](../skills/mstar-remote-collaboration/SKILL.md) for the procedure and `mstar schema --command store.collaboration.remote.<verb>` for each input document. Two qualifications matter during a migration:
+Remote writes are durable intents, and the CLI performs no provider call. The outbox verbs (`outbox-pending`, `outbox-show`, `outbox-dispatch`, `outbox-receipt`, `outbox-reconcile`, `outbox-resolve`, `outbox-abandon`), their flags, and their state machine are owned elsewhere: the [remote collaboration guidance](../skills/mstar-collaboration/references/remote-provider.md) for the procedure and `mstar schema --command store.collaboration.remote.<verb>` for each input document. Two qualifications matter during a migration:
 
 - **No durable intent, no write.** A write is reported only after its intent is committed to the outbox. When the intent cannot be persisted — no bound lane, or a cache whose outbox tables are absent or incomplete — the verb refuses (`collaboration.stale-binding` for the unbound lane, `collaboration.unreadable` for the damaged cache), creates no table and no intent, and issues no send permit. Repair the scope and the binding (`mstar path resolve`, then `remote bind` or `adopt`) and submit the write again; never retry it into a different lane.
 - **`outbox-show` discloses metadata once access is stale.** It returns the frozen request only while the addressed project's verified access check is current; afterwards it reports the intent with `disclosure: "metadata"`. A withheld request is therefore not evidence that the intent was lost — re-verify and re-observe that project before concluding anything about the attempt.
@@ -731,7 +731,7 @@ The attestation for a restore is the same document without the `cutover` block: 
 
 ## Recovering from each refusal class
 
-Exit 1 is a domain refusal with a code, a message naming the disagreed fact, and a `Recovery:` line. Exit 2 is usage: the document or flag was malformed and nothing was mutated. The rows below cover the refusals this page's own flows return, not every code the build can emit: the host lane's full map is `references/host-lane.md` § Refusal recovery in the [remote collaboration guidance](../skills/mstar-remote-collaboration/SKILL.md), and the tracked contract is the [collaboration authority spec](specs/architecture/collaboration-authority.md).
+Exit 1 is a domain refusal with a code, a message naming the disagreed fact, and a `Recovery:` line. Exit 2 is usage: the document or flag was malformed and nothing was mutated. The rows below cover the refusals this page's own flows return, not every code the build can emit: the remote lane's full map is § Refusal recovery in the [remote collaboration guidance](../skills/mstar-collaboration/references/remote-provider.md), and the tracked contract is the [collaboration authority spec](specs/architecture/collaboration-authority.md).
 
 | Code | Meaning | Recovery |
 | --- | --- | --- |

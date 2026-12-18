@@ -99,7 +99,7 @@ plugin but no loaded tools is connected, and the mirror loads them first. A
 headless profile does not activate the connector (it needs the `mcpManager`
 service), so the mirror is unavailable there without a UI to authorize it.
 
-See `mstar-issue-mirror/references/linear-mcp.md` for the mirror-side
+See `mstar-collaboration/references/linear-mirror.md` for the mirror-side
 recovery.
 
 ## MCP mount contract

@@ -35,4 +35,4 @@ The track follows `problem_type` (`references/category-mapping.md`): **bug** doc
 
 ## What this file does not cover
 
-Capture judgement (whether a candidate is worth writing — the Q1–Q8 self-check, its decision matrix, overlap detection) and maintenance verdicts (Keep / Update / Consolidate / Replace / Delete) are the capture and maintenance workflows' business, owned by **`mstar-knowledge`**; this page only fixes the shape of what those workflows produce. Frontmatter validity is checkable with the optional `mstar compound validate <doc>`.
+Capture judgement (whether a candidate is worth writing — the Q1–Q8 self-check, its decision matrix, overlap detection) and maintenance verdicts (Keep / Update / Consolidate / Replace / Delete) are the capture and maintenance workflows' business, owned by **`mstar-knowledge`**; this page only fixes the shape of what those workflows produce. Frontmatter validity is checkable with the optional `mstar lint --type compound <doc>`.

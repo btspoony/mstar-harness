@@ -692,10 +692,10 @@ describe("validation command family", () => {
     mkdirSync(path.join(skillsRoot, "mstar-harness-core", "references"), { recursive: true });
     writeFileSync(
       path.join(skillsRoot, "mstar-harness-core", "references", "entry-inventory.md"),
-      "# Entry inventory\n\n| Entry | Mode | View | Closure |\n|-------|------|------|---------|\n| `orche` skill (standalone pack) | `direct · coordination` | `none` | `pack` |\n",
+      "# Entry inventory\n\n| Entry | Mode | View | Closure |\n|-------|------|------|---------|\n| `orche` skill (standalone pack) | `orchestration` | `none` | `pack` |\n",
     );
     const orche =
-      "---\nname: orche\n---\n# Orche\n\n## Entry\n\n- Mode: `direct · coordination`; View: none.\n\n## Load Order\n\n" +
+      "---\nname: orche\n---\n# Orche\n\n## Entry\n\n- Mode: `orchestration`; View: none.\n\n## Load Order\n\n" +
       "- Standalone task pack: stop and hand off to the lead entry on lifecycle or authorization needs.\n" +
       "- Closure: `skill=orche; unconditional=SKILL.md; excluded=mstar-harness-core+mstar-roles+mstar-host`\n";
     const orcheFile = path.join(skillsRoot, "orche", "SKILL.md");

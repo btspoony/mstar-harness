@@ -28,12 +28,13 @@ Detect from **explicit session host identity, live tool schemas, and available c
 | `task` tool with `agent` / `tasks[]` batch, `ask`, or `hub` | `omp` | `references/host-quirks.md` § omp |
 | `subagent` + `goal` without `team_task_create` | ambiguous | Resolve from live schemas; never guess between StepCode and dsh |
 | `subagent` delegation tool, or `team_task_create` Agent Teams board tool | `dsh` | `references/host-quirks.md` § dsh |
+| Explicit Claude Code identity (`claude`), or Claude Code plugin surface with `Agent` / `AskUserQuestion` / `EnterPlanMode` and no zcode/Kimi signal | `claude` | `references/host-quirks.md` § claude |
 | `Agent` / `AskUserQuestion` / `EnterPlanMode` + `AgentSwarm` (Kimi-only) | `kimi` | `references/host-quirks.md` § kimi |
-| `Agent` / `AskUserQuestion` / `EnterPlanMode` / `TodoWrite`, no `AgentSwarm` | `zcode` | `references/host-quirks.md` § zcode |
+| `Agent` / `AskUserQuestion` / `EnterPlanMode` / `TodoWrite`, no `AgentSwarm`, no explicit Claude Code identity | `zcode` | `references/host-quirks.md` § zcode |
 | `/plan`, `/goal`, Goal tools, `functions.*` / `codex_app.*`, or `tool_search` | `codex` | `references/host-quirks.md` § codex |
 | Still ambiguous | — | Match live tools against `references/host-quirks.md` sections; `mstar-harness-core` wins on conflict |
 
-Order matters (`stepcode` → `qoder` → `devin` → `agy` → `cursor` → `opencode` → `omp` → `subagent` + `goal` collision → `dsh` → `kimi` → `zcode` → `codex`) because explicit host identity and the Devin/Antigravity signals precede generic namespaces, the `subagent` + `goal` collision must stay ambiguous unless `team_task_create` proves dsh, and Task-shaped tokens otherwise split cleanly (`subagent_type` vs `task_subagent` vs `agent`/`tasks[]` vs `subagent`).
+Order matters (`stepcode` → `qoder` → `devin` → `agy` → `cursor` → `opencode` → `omp` → `subagent` + `goal` collision → `dsh` → explicit `claude` identity → `kimi` → `zcode` → `codex`) because explicit host identity and the Devin/Antigravity signals precede generic namespaces, the `subagent` + `goal` collision must stay ambiguous unless `team_task_create` proves dsh, and Task-shaped tokens otherwise split cleanly (`subagent_type` vs `task_subagent` vs `agent`/`tasks[]` vs `subagent`).
 
 > **Engine check:** run `mstar host detect --signals <comma-list>` (engine `detectHost`) to resolve the detection table above from session tool shapes (prints the host id, or `ambiguous` to fall back on the table + judgment). On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 

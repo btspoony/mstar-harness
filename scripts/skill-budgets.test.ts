@@ -1,8 +1,8 @@
 /**
- * scripts/skill-budgets.ts — Guard 9 semantics. Pins the per-file ceiling
- * contract over the shipped skill Markdown corpus: a file is over budget
- * only above its ceiling, and both directions of manifest drift fail — a
- * stale entry hides a deletion, a missing entry hides growth.
+ * scripts/skill-budgets.ts — Guard 9 semantics. Pins the per-file line and
+ * character ceiling contract over the shipped skill Markdown corpus: a file
+ * is over budget only above its ceiling, and both directions of manifest drift
+ * fail — a stale entry hides a deletion, a missing entry hides growth.
  */
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -36,12 +36,12 @@ function fixture(
 }
 
 describe("skill budgets", () => {
-  test("a file at exactly its ceiling passes", () => {
+  test("a file at exactly its line ceiling passes", () => {
     const repo = fixture(
       { "skills/at-ceiling/SKILL.md": body(10), "skills/under/SKILL.md": body(5) },
       [
-        { file: "skills/at-ceiling/SKILL.md", maxLines: 10 },
-        { file: "skills/under/SKILL.md", maxLines: 20 },
+        { file: "skills/at-ceiling/SKILL.md", maxLines: 10, maxChars: 500 },
+        { file: "skills/under/SKILL.md", maxLines: 20, maxChars: 500 },
       ],
     );
     try {
@@ -57,16 +57,58 @@ describe("skill budgets", () => {
     const repo = fixture(
       { "skills/over/SKILL.md": body(11), "skills/at-ceiling/SKILL.md": body(10) },
       [
-        { file: "skills/over/SKILL.md", maxLines: 10 },
-        { file: "skills/at-ceiling/SKILL.md", maxLines: 10 },
+        { file: "skills/over/SKILL.md", maxLines: 10, maxChars: 500 },
+        { file: "skills/at-ceiling/SKILL.md", maxLines: 10, maxChars: 500 },
       ],
     );
     try {
       const result = checkSkillBudgets(repo.root, readSkillBudgets(repo.root));
       expect(result.failures).toEqual([
-        { kind: "over-budget", file: "skills/over/SKILL.md", lines: 11, maxLines: 10 },
+        { kind: "over-budget", file: "skills/over/SKILL.md", lines: 11, maxLines: 10, chars: 79, maxChars: 500 },
       ]);
       expect(result.filesChecked).toBe(2);
+    } finally {
+      repo.close();
+    }
+  });
+
+  test("a file at exactly its character ceiling passes", () => {
+    const repo = fixture(
+      { "skills/chars/SKILL.md": "abcdef" },
+      [{ file: "skills/chars/SKILL.md", maxLines: 10, maxChars: 6 }],
+    );
+    try {
+      const result = checkSkillBudgets(repo.root, readSkillBudgets(repo.root));
+      expect(result.failures).toEqual([]);
+    } finally {
+      repo.close();
+    }
+  });
+
+  test("a file one character over its ceiling fails with file, chars and maxChars", () => {
+    const repo = fixture(
+      { "skills/chars/SKILL.md": "abcdefg" },
+      [{ file: "skills/chars/SKILL.md", maxLines: 10, maxChars: 6 }],
+    );
+    try {
+      const result = checkSkillBudgets(repo.root, readSkillBudgets(repo.root));
+      expect(result.failures).toEqual([
+        { kind: "over-chars", file: "skills/chars/SKILL.md", lines: 1, maxLines: 10, chars: 7, maxChars: 6 },
+      ]);
+    } finally {
+      repo.close();
+    }
+  });
+
+  // see scripts/skill-budgets.ts — character ceilings count Unicode code points.
+  test("character ceilings count Unicode code points", () => {
+    const repo = fixture(
+      { "skills/chars/SKILL.md": "😀" },
+      [{ file: "skills/chars/SKILL.md", maxLines: 10, maxChars: 1 }],
+    );
+    try {
+      const result = checkSkillBudgets(repo.root, readSkillBudgets(repo.root));
+      expect(result.failures).toEqual([]);
     } finally {
       repo.close();
     }
@@ -76,14 +118,14 @@ describe("skill budgets", () => {
     const repo = fixture(
       { "skills/budgeted/SKILL.md": body(5) },
       [
-        { file: "skills/budgeted/SKILL.md", maxLines: 20 },
-        { file: "skills/gone/SKILL.md", maxLines: 10 },
+        { file: "skills/budgeted/SKILL.md", maxLines: 20, maxChars: 500 },
+        { file: "skills/gone/SKILL.md", maxLines: 10, maxChars: 200 },
       ],
     );
     try {
       const result = checkSkillBudgets(repo.root, readSkillBudgets(repo.root));
       expect(result.failures).toEqual([
-        { kind: "manifest-stale", file: "skills/gone/SKILL.md", lines: null, maxLines: 10 },
+        { kind: "manifest-stale", file: "skills/gone/SKILL.md", lines: null, maxLines: 10, chars: null, maxChars: 200 },
       ]);
       expect(result.filesChecked).toBe(1);
     } finally {
@@ -94,14 +136,26 @@ describe("skill budgets", () => {
   test("a shipped skill file absent from the manifest fails as budget-missing", () => {
     const repo = fixture(
       { "skills/budgeted/SKILL.md": body(5), "skills/unbudgeted/SKILL.md": body(3) },
-      [{ file: "skills/budgeted/SKILL.md", maxLines: 20 }],
+      [{ file: "skills/budgeted/SKILL.md", maxLines: 20, maxChars: 500 }],
     );
     try {
       const result = checkSkillBudgets(repo.root, readSkillBudgets(repo.root));
       expect(result.failures).toEqual([
-        { kind: "budget-missing", file: "skills/unbudgeted/SKILL.md", lines: 3, maxLines: null },
+        { kind: "budget-missing", file: "skills/unbudgeted/SKILL.md", lines: 3, maxLines: null, chars: 21, maxChars: null },
       ]);
       expect(result.filesChecked).toBe(2);
+    } finally {
+      repo.close();
+    }
+  });
+
+  test("a manifest entry without maxChars is rejected", () => {
+    const repo = fixture(
+      { "skills/a/SKILL.md": body(5) },
+      [{ file: "skills/a/SKILL.md", maxLines: 20 } as unknown as SkillBudget],
+    );
+    try {
+      expect(() => readSkillBudgets(repo.root)).toThrow(/maxChars/);
     } finally {
       repo.close();
     }
@@ -114,7 +168,7 @@ describe("skill budgets", () => {
     const outside = mkdtempSync(join(tmpdir(), "skill-budgets-outside-"));
     try {
       writeFileSync(join(outside, "external.md"), body(500));
-      const repo = fixture({ "skills/a/SKILL.md": body(10) }, [{ file: "skills/a/SKILL.md", maxLines: 20 }]);
+      const repo = fixture({ "skills/a/SKILL.md": body(10) }, [{ file: "skills/a/SKILL.md", maxLines: 20, maxChars: 500 }]);
       try {
         symlinkSync(join(outside, "external.md"), join(repo.root, "skills", "a", "linked.md"));
         symlinkSync(join(outside, "missing.md"), join(repo.root, "skills", "a", "dangling.md"));
@@ -138,14 +192,14 @@ describe("skill budgets", () => {
         "skills/bare-cr/SKILL.md": "line 1\rline 2\rline 3",
       },
       [
-        { file: "skills/bare-cr/SKILL.md", maxLines: 2 },
-        { file: "skills/crlf/SKILL.md", maxLines: 2 },
+        { file: "skills/bare-cr/SKILL.md", maxLines: 2, maxChars: 100 },
+        { file: "skills/crlf/SKILL.md", maxLines: 2, maxChars: 100 },
       ],
     );
     try {
       const result = checkSkillBudgets(repo.root, readSkillBudgets(repo.root));
       expect(result.failures).toEqual([
-        { kind: "over-budget", file: "skills/bare-cr/SKILL.md", lines: 3, maxLines: 2 },
+        { kind: "over-budget", file: "skills/bare-cr/SKILL.md", lines: 3, maxLines: 2, chars: 20, maxChars: 100 },
       ]);
     } finally {
       repo.close();
@@ -159,12 +213,12 @@ describe("skill budgets", () => {
   test("a file with no trailing newline counts one line more than wc -l", () => {
     const repo = fixture(
       { "skills/no-final-newline/SKILL.md": "line 1\nline 2\nline 3" },
-      [{ file: "skills/no-final-newline/SKILL.md", maxLines: 2 }],
+      [{ file: "skills/no-final-newline/SKILL.md", maxLines: 2, maxChars: 100 }],
     );
     try {
       const result = checkSkillBudgets(repo.root, readSkillBudgets(repo.root));
       expect(result.failures).toEqual([
-        { kind: "over-budget", file: "skills/no-final-newline/SKILL.md", lines: 3, maxLines: 2 },
+        { kind: "over-budget", file: "skills/no-final-newline/SKILL.md", lines: 3, maxLines: 2, chars: 20, maxChars: 100 },
       ]);
     } finally {
       repo.close();

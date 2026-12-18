@@ -1,6 +1,6 @@
 # Plan harness file templates
 
-Templates in this directory are authored plan shapes, not execution-authority seeds. Path symbols (`{HARNESS_DIR}`, `{PLAN_DIR}`, …) → **`mstar-conventions`**. Field semantics and residual lifecycle → **`mstar-artifacts/references/status-and-residuals.md`**. Optional rollup: `mstar status tech-debt` (read-only open-issue rollup over the issue store; see that reference).
+Templates in this directory are authored plan shapes, not execution-authority seeds. Path symbols (`{HARNESS_DIR}`, `{PLAN_DIR}`, …) → **`mstar-conventions`**. Field semantics and residual lifecycle → **`mstar-artifacts/references/status-and-residuals.md`**. Optional rollup: `mstar issue tech-debt` (read-only open-issue rollup over the issue store; see that reference).
 
 Bootstrap is `mstar harness init` then `mstar store init`. Scaffold does not write a root `status.json`. Historical v1/v2 execution files are never imported: execution state is active-only, so a workspace holding them retires them with `mstar store init --discard-legacy` or discards them. There is no empty status template.
 

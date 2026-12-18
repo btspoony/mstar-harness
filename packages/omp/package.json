@@ -32,7 +32,7 @@
   },
   "omp": {
     "name": "morning-star-harness",
-    "description": "Morning Star multi-agent harness skills and iteration commands for omp.",
+    "description": "Morning Star harness skills, commands and host integration for omp.",
     "extensions": [
       "./extensions/coordinator.js",
       "./extensions/goal-verification.js",

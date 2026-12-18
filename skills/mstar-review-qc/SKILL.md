@@ -5,7 +5,7 @@ description: "QC orchestration: review-seat selection, seat identity gate, conso
 
 ## Load order（必读顺序）
 
-Read `mstar-harness-core` first on `lead`/`standard` startup; a `direct` unit takes Mode/Authority/Evidence from `drt` § Direct protocol. Checkout/dispatch → `mstar-branch-worktree` + `mstar-dispatch-gates`; layer boundaries → `references/review-responsibility-boundaries.md`; leaf QC → `mstar-roles/references/qc-specialist/`; L4 → `mstar-roles/references/project-manager/acceptance.md`.
+Read `mstar-harness-core` first on a `lead` startup or a `standard`-preset load; a `direct` unit takes Mode/Authority/Evidence from `drt` § Direct protocol. Checkout/dispatch → `mstar-branch-worktree` + `mstar-dispatch-gates`; layer boundaries → `references/review-responsibility-boundaries.md`; leaf QC → `mstar-roles/references/qc-specialist/`; L4 → `mstar-roles/references/project-manager/acceptance.md`.
 
 # Morning Star QC Orchestration（PM · 编排层）
 
@@ -38,8 +38,8 @@ Tri override 的 **initial wave**：三个角色 ID 须为 `qc-specialist`、`qc
 ## Findings 留档门禁（PM）
 
 - Use the effective coordinator acceptance/cleanup configuration; absent cleanup is allow-residual. Leaf Assignments mirror it for evidence duties. Configuration remains revisable through ordinary prepare, never sealed by Assignment bytes → mstar-artifacts/references/status-and-residuals.md.
-- **捕获契约（唯一权威）→ `mstar-project-governance`「Issue capture」**：QC 的 must-fix / 保留 findings 由**确认其结论的席位**落为 `{HARNESS_DIR}/store.db` 的 issue —— 计划内 `mstar plan issue-add`，计划外 `mstar issue add`；同一 finding 再次出现用 `mstar issue occurrence` 追加 occurrence，**不**新开第二个 issue。PM 席位在 consolidated 决策后捕获；leaf QC 席位**只回证据，不写 store**（本 skill 不复述捕获契约）。
-- **`Findings cleanup: zero-residual`**（显式 opt-in）：可修的 **Warning / Suggestion / Critical** → **fix-now + targeted re-review**，**禁止**把可修项留为 open issue 后用 `Approve with residuals` 收口；**`nit`** 当场修或丢弃（不捕获）。仅**真 blocker-defer**（外部依赖 / 须下轮产品决策 / 用户本轮显式 defer + Durable Roadmap）可留 open，且**不含 `critical`**（不安全后果本次 merge 可达，见「Findings cleanup modes」）；`critical` 当场修复，或走显式 risk acceptance 并按 §4 关闭，**不得**作为批准遗留项。
+- **捕获契约（唯一权威）→ `mstar-collaboration`「Issue capture」**：QC 的 must-fix / 保留 findings 由**确认其结论的席位**落为仓库 collaboration issue store 的 issue —— 计划内 `mstar plan issue-add`，计划外 `mstar issue add`；同一 finding 再次出现用 `mstar issue occurrence` 追加 occurrence，**不**新开第二个 issue。PM 席位在 consolidated 决策后捕获；leaf QC 席位**只回证据，不写 store**（本 skill 不复述捕获契约）。
+- **`Findings cleanup: zero-residual`**（显式 opt-in）：可修的 **Warning / Suggestion / Critical** → **fix-now + targeted re-review**，**禁止**把可修项留为 open issue 后用 `Approve with residuals` 收口；**`nit`** 当场修或丢弃（不捕获）。仅**真 blocker-defer**（外部依赖 / 须下轮产品决策 / 用户本轮显式 defer + tracked follow-up）可留 open，且**不含 `critical`**（不安全后果本次 merge 可达，见「Findings cleanup modes」）；`critical` 当场修复，或走显式 risk acceptance 并按 §4 关闭，**不得**作为批准遗留项。
 - **`Findings cleanup: allow-residual`**（iteration Phase 2 / standalone / hotfix / inline 默认）：阻断项修复后仍有 **Warning / Suggestion** 或技术债 → 必须在离 InReview 前捕获为该 plan 的 **linked open issues**；**`Approve with residuals`** 仅当无 open **Critical**；PM 汇总结论与各报告面须披露 open 清单 —— 每条含 issue id + severity + 跟踪位置（close 面另含 blocker-defer 标记；无 open 时 `N/A — none open`）。
 - **`severity`** 仅允许 `mstar-artifacts/references/status-and-residuals.md` 枚举。
 - **关闭是独立授权动作**：只由 issue-store contract §4 的关闭权威执行（`resolved` / `waived` / `duplicate` / `superseded`；计划内 `mstar plan issue-close`）——捕获席位**不**自授关闭权，PM 不得把「已捕获」当作「已关闭」。
@@ -53,7 +53,7 @@ Tri override 的 **initial wave**：三个角色 ID 须为 `qc-specialist`、`qc
 
 ## PM consolidated 门禁（摘要）
 
-Leaf reviewers apply verdict per **`mstar-roles/references/qc-specialist/report-template.md`**. PM **the current wave's consolidated report under `{SDD_DIR}/review/`** (naming → **`mstar-artifacts/references/plan-files-and-reports.md`** § Review bundle) synthesizes the selected seats' reports into one gate decision for implement fix waves and PM Acceptance gate, then records the durable summary in the main plan / store.db-backed plan row through public plan verbs. The consolidated decision also discloses the open-findings situation — the issue list + each severity + tracking location (`N/A — none open` when none) — per the **`Findings cleanup`** duties (`mstar-artifacts`「Findings cleanup modes」); capture itself follows **`mstar-project-governance`「Issue capture」**. Findings are advisory until that triage: seat findings are evidence, PM decides accept / reject / defer, and a candidate the default bar excludes (`references/review-responsibility-boundaries.md` § Default finding bar) is rejected without a fix wave.
+Leaf reviewers apply verdict per **`mstar-roles/references/qc-specialist/report-template.md`**. PM **the current wave's consolidated report under `{SDD_DIR}/review/`** (naming → **`mstar-artifacts/references/plan-files-and-reports.md`** § Review bundle) synthesizes the selected seats' reports into one gate decision for implement fix waves and PM Acceptance gate, then records the durable summary in the main plan / store.db-backed plan row through public plan verbs. The consolidated decision also discloses the open-findings situation — the issue list + each severity + tracking location (`N/A — none open` when none) — per the **`Findings cleanup`** duties (`mstar-artifacts`「Findings cleanup modes」); capture itself follows **`mstar-collaboration`「Issue capture」**. Findings are advisory until that triage: seat findings are evidence, PM decides accept / reject / defer, and a candidate the default bar excludes (`references/review-responsibility-boundaries.md` § Default finding bar) is rejected without a fix wave.
 
 ### 覆盖语义（未提及 = 未审查）
 
@@ -82,6 +82,6 @@ QC 编排主链：plan 全部 task 完成后 → PM 按 `mstar review seats` 的
 ## References
 
 - Leaf QC 执行（checklist / 报告模板 / 透镜）→ **`mstar-roles/references/qc-specialist/`**：本席执行 QC 检查、取报告模板或选透镜时打开
-- 捕获契约（唯一权威）→ **`mstar-project-governance`「Issue capture」**
+- 捕获契约（唯一权威）→ **`mstar-collaboration`「Issue capture」**
 - Per-task review（L2，implement 波次内）→ **`mstar-sdd`**
 - Review bundle 命名与 QC 触发时机 → **`mstar-artifacts/references/plan-files-and-reports.md`**：排 QC 波次或给 review 报告命名时打开

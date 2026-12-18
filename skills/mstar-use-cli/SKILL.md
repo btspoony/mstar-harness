@@ -11,7 +11,7 @@ It is deliberately silent in one direction. Command help is generated from the s
 
 ## Load Order
 
-On `lead`/`standard` startup read `mstar-harness-core`, then the owning topical skill, then this CLI transport contract; a `direct` unit loads the owning topical skill from the selected closure, then this contract, taking Mode/Authority/Evidence from `drt` § Direct protocol. Add `mstar-host` only when host tool shapes decide launch behavior; without a CLI there is no execution route to follow — managed execution requires a reachable engine, so install or bootstrap it and re-run the refused verb instead of reconstructing the write by hand.
+On a `lead` startup or a `standard`-preset load read `mstar-harness-core`, then the owning topical skill, then this CLI transport contract; a `direct` unit loads the owning topical skill from the selected closure, then this contract, taking Mode/Authority/Evidence from `drt` § Direct protocol. Add `mstar-host` only when host tool shapes decide launch behavior; without a CLI there is no execution route to follow — managed execution requires a reachable engine, so install or bootstrap it and re-run the refused verb instead of reconstructing the write by hand.
 
 ## Scope
 

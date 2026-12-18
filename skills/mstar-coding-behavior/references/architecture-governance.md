@@ -38,7 +38,7 @@ Each property has a question that decides it and an owner file that answers it; 
 ## A batch is closed only when
 
 - **A behaviour baseline exists before the move**, per the behavior-preservation verification gates in `mstar-audit/references/codebase-audit.md` § Write the report.
-- **Every old implementation is migrated and deleted in the same batch.** Adding a new abstraction, directory or interface without migrating its callers is an open parallel path, not a batch. A live caller the batch cannot migrate rejects the whole move: capture it per `mstar-project-governance` § Issue capture, and leave the old path as the only path until a batch can carry the caller too.
+- **Every old implementation is migrated and deleted in the same batch.** Adding a new abstraction, directory or interface without migrating its callers is an open parallel path, not a batch. A live caller the batch cannot migrate rejects the whole move: capture it per `mstar-collaboration` § Issue capture, and leave the old path as the only path until a batch can carry the caller too.
 - **The batch reports its own complexity, not its line count.** State what the move removed (call sites, parallel paths, layers) and what it added (interface surface, indirection). A net deletion with a wider interface is usually a regression wearing a smaller diff.
 - **The settled rule lands on the strongest available constraint** (`constraint-ladder.md`) or is recorded as a residual.
 
@@ -64,7 +64,7 @@ The round ends when any of these holds, and the report names which one:
 - The recon cannot be completed: no batch is selected, and the missing evidence is named.
 - No candidate survives the rejection list with an evidence-backed net complexity reduction.
 - The round's budget is spent — the `rounds N` the invocation states, one batch when it states none, with a value that is not a positive integer refused before the first batch and both retries named. `rounds` bounds consecutive batches inside one invocation; under an iteration each batch is one of its business plans, so the iteration's own plan budget can end the work earlier. Report the completed batches and the remaining pool, not a partial batch.
-- The next move needs a product decision, an architecture decision, or a destructive migration: capture it per `mstar-project-governance` § Issue capture and end the round. A later run needs that decision and the captured issue; the captured decision is not authority to act on it.
+- The next move needs a product decision, an architecture decision, or a destructive migration: capture it per `mstar-collaboration` § Issue capture and end the round. A later run needs that decision and the captured issue; the captured decision is not authority to act on it.
 
 A candidate whose behaviour baseline cannot be established is not a round stop: skip it, keep it in the optimisation pool, name the missing evidence, and continue with the other candidates. The round then ends under one of the conditions above.
 

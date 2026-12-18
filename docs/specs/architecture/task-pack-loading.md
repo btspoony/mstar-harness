@@ -35,7 +35,7 @@ The compact machine-readable `Closure:` line is the sole authoritative loading i
 | `skill=<name>` | Exactly one, first; the owning skill directory. For a command-form pack the router's `skill=<name>` declaration is authoritative (the command name need not match the skill directory); for a skill-form pack the directory name and closure owner must match. |
 | `unconditional=<path>` | Exactly one: the task card, relative to the skill root. A skill-form pack uses `SKILL.md`. |
 | `excluded=<n>+<n>` | Exactly `mstar-harness-core+mstar-roles+mstar-host`, in that order. |
-| `memory=relevant-only` | Optional, once; host-owned orchestrator memory read on demand — not a repo file and not counted. Allowed only for a `direct · coordination` pack. |
+| `memory=relevant-only` | Optional, once; host-owned orchestrator memory read on demand — not a repo file and not counted. Allowed only for an `orchestration` pack. |
 | `<relpath>=<token>[+<token>]` | Triggered reference; tokens `[a-z0-9-]+`; one token opens exactly one reference in a pack. |
 | anything else | `taskpack.closure.malformed`. |
 
@@ -46,8 +46,8 @@ No separate Boot chain or prose load instruction may bypass this declaration. Th
 Budgets are UTF-8 bytes (`Buffer.byteLength`), exported as `CLOSURE_LIMITS`: router ≤ 1,024; task card ≤ 3,072; each reference ≤ 4,096; unconditional closure (router + card) ≤ 2 files and ≤ 4,096 bytes; every scenario closure (router + card + the references one trigger token opens) ≤ 4 files and ≤ 12,288 bytes. `lintTaskPacks` is pure over texts (`inventory`, `commands`, `skills`, `files`) and reports:
 
 - `taskpack.inventory.missing|stale|duplicate|malformed|untracked` — a Closure-bearing file without a `pack` row, a `pack` row without its declaration, two rows or two closure lines (including a card copy that differs from its router), a `Closure` value outside the registry vocabulary, a direct row that is neither `pack` nor `tracked exception`;
-- `taskpack.closure.malformed|excluded-set|memory-mode|cross-skill` — the grammar, the fixed excluded set, memory outside `direct · coordination`, a path resolving outside `skill=`;
-- `taskpack.card.constraint` — the card carries its Mode's critical tokens before its procedure (`direct · read-only`: `read-only`; `direct · writable`: `dry-run` and `before the first edit`; `direct · verification`: `authorized`; `direct · coordination`: `Cross-session orchestration only`) and an escalation naming `pm` or `pm-iteration`;
+- `taskpack.closure.malformed|excluded-set|memory-mode|cross-skill` — the grammar, the fixed excluded set, memory outside `orchestration`, a path resolving outside `skill=`;
+- `taskpack.card.constraint` — the card carries its Mode's critical tokens before its procedure (`orchestration`: `Cross-session orchestration only`; `direct · read-only`: `read-only`; `direct · writable`: `dry-run` and `before the first edit`; `direct · verification`: `authorized`) and an escalation naming `pm` or `pm-iteration`;
 - `taskpack.budget.router|card|reference|files|bytes` — the ceilings above; a scenario overrun reports `taskpack.budget.files` when the file ceiling is exceeded and `taskpack.budget.bytes` for a byte-only overrun, so when both trip the file code wins deterministically;
 - `taskpack.exception.source` — a `tracked exception` row whose owning skill's `SKILL.md` does not name `capability-declarations.json` as its dynamic closure source.
 
@@ -62,7 +62,7 @@ Also-Read tables, `→` pointers, "Optional by action" lists, `excluded=` segmen
 
 ### Registered packs
 
-The registered `pack` rows are `/amazing-wish`, `/amazing-audit`, `/amazing-test-audit`, `/amazing-pr-review`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve` and `orche`. `/amazing-wish` is a command-form pack whose card is `skills/mstar-wish/SKILL.md`; `orche` is a skill-form pack whose own `SKILL.md` is the card, routing its one cross-session channel contract (`references/channel.md`, host tokens `host-herdr-core` / `host-herdr` / `host-omp` / `host-dsh`), its communication report (`references/report.md`, token `report`) and its folded wish/handoff workflow (`references/wish-handoff.md`, tokens `wish` / `handoff`). `orche-with-wish` is retired with no alias.
+The registered `pack` rows are `/amazing-wish`, `/amazing-audit`, `/amazing-test-audit`, `/amazing-pr-review`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve` and `orche`. `/amazing-wish` is a command-form pack whose card is `skills/mstar-wish/SKILL.md`; `orche` is a skill-form pack whose own `SKILL.md` is the card, routing its one cross-session channel contract (`references/channel.md`, host tokens `host-herdr-core` / `host-herdr` / `host-omp` / `host-dsh`), its communication report (`references/report.md`, token `report`), its folded wish/handoff workflow (`references/wish-handoff.md`, tokens `wish` / `handoff`) and its multi-PM / verification-cadence guidance (`references/dispatch.md`, token `dispatch`). `orche-with-wish` is retired with no alias.
 
 `drt` is the one `tracked exception`: its closure is selected at run time from `mstar-roles/references/capability-declarations.json`, so it ships no `Closure:` line and no bounded file set. Its owning `skills/drt/SKILL.md` names that source, checked by `taskpack.exception.source`; the dynamic selection itself is validated by the role-capability asset checks. `mgr`, `pm` and `pm-iteration` are non-pack lead entries (`Closure: lead` in the inventory); `grill-me` is a bundled auxiliary skill with no Mode/View/Closure, not a runtime entry.
 

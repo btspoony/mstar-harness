@@ -35,14 +35,14 @@ The CLI publishes each command's owning skill itself: a refusal envelope carries
 | SDD helpers: workspace, brief, branch diff package, bound launch | `mstar sdd workspace`, `mstar sdd task-brief`, `mstar sdd review-package`, `mstar sdd check-context`, `mstar sdd exec` |
 | Evaluate a phase-transition gate; probe push cadence | `mstar iteration next`, `mstar iteration push-check` |
 | Resolve the harness / plan / SDD / workflow / project / specs / knowledge / adr dirs; check that resolved result paths are committable and process state stays in the control root | `mstar harness paths`, `mstar harness paths --check` |
-| Read/export or mutate issues in `{HARNESS_DIR}/store.db` (`add` / `list` / `show` / `occurrence` / `triage` / `close` / `move` / `waive` / `duplicate` / `supersede` / `link` / `export`) | `mstar issue …` |
+| Read/export or mutate issues in the repository collaboration issue store (`add` / `list` / `show` / `occurrence` / `triage` / `close` / `move` / `waive` / `duplicate` / `supersede` / `link` / `export`) | `mstar issue …` |
 | Serve the read-only local dashboard (issues, execution views, issue-flow chart) on `127.0.0.1` | `mstar dashboard` |
 | Create, update, or assign project milestones (structured project goals); read milestone rollups | the `milestone` group (`add` / `update` / `assign` / `list` / `status`) |
 | Detect the active host; resolve a loaded skill root | `mstar host detect`, `mstar host skill-root` |
 | Lint harness artifacts by content type | `mstar lint` |
 | Lint a skill's frontmatter and five-question body | `mstar lint --type skill` |
 | Validate the role mapping and load-order corpus | `mstar roles validate` |
-| Validate a knowledge doc's frontmatter and scope; the knowledge index-row assert is retired (`compound.index.retired`), documents are discovered from Git | `mstar lint --type compound` |
+| Validate a knowledge doc's frontmatter; the knowledge index-row assert is retired (`compound.index.retired`), documents are discovered from Git | `mstar lint --type compound`, `mstar lint --type knowledge` |
 | Validate DESIGN.md tokens and parity | `mstar lint --type design-md` |
 | Scaffold the audit review report; run static security checks | `mstar audit report`, `mstar audit scan secret-scan`, `mstar audit scan supply-chain` |
 | PR-review arithmetic, report path (`--reviews-dir`, default the resolved `{REVIEW_DIR}`), saved-report validation, worktree setup | `mstar review tally`, `mstar review report-path`, `mstar review verify`, `mstar review prepare` |

@@ -30,9 +30,9 @@ If any item below matches, fix the dispatch/plan state or mark `Blocked`—do **
 
 - **NEVER** finish a dispatch turn with Assignment Markdown visible but **without** the matching host invokes when assignments were meant to start work (`dispatch incomplete` / paste-only failure).
 - **NEVER** split a required **parallel batch** of **N >= 2** invokes across multiple assistant messages when the host requires a single dispatch turn with all **N** calls.
-- **NEVER** leave a confirmed finding inside the plan narrative while skipping its capture as an **issue** (`mstar plan issue-add` plan-scoped, `mstar issue add` unscoped) when the plan's `Findings cleanup` mode requires it — chat-only findings are not a tracking location (`mstar-project-governance`「Issue capture」).
+- **NEVER** leave a confirmed finding inside the plan narrative while skipping its capture as an **issue** (`mstar plan issue-add` plan-scoped, `mstar issue add` unscoped) when the plan's `Findings cleanup` mode requires it — chat-only findings are not a tracking location (`mstar-collaboration`「Issue capture」).
 - **NEVER** write a non-canonical `severity` on a captured issue — use only the machine enum from `mstar-artifacts`.
-- **NEVER** under `Findings cleanup: zero-residual`, park fixable Critical/Warning/Suggestion as open issues or use `Approve with residuals` for them — fix-now + re-review; an open issue only for true blocker-defer + Durable Roadmap (`mstar-artifacts` Findings cleanup modes).
+- **NEVER** under `Findings cleanup: zero-residual`, park fixable Critical/Warning/Suggestion as open issues or use `Approve with residuals` for them — fix-now + re-review; an open issue only for true blocker-defer + tracked follow-up (`mstar-artifacts` Findings cleanup modes).
 - **NEVER** use `Task category: quick` to skip mandatory Prepare (`specify → clarify → plan`) for substantive work (`mstar-harness-core` hard rule).
 - **NEVER** dispatch same-repo **≥2 concurrent writable implement** tracks without **`mstar-branch-worktree/references/parallel-writable-pre-dispatch.md`**（per-track worktree + absolute **`Worktree path`**；**N invokes ≠ isolation** — also `mstar-dispatch-gates` dual-gate table).
 - **NEVER** point QC at a single dev worktree/`Review cwd` that cannot contain **all** claimed changes from parallel tracks until Git integration lands on one `Working branch` `HEAD` (`mstar-branch-worktree` QC/PM Acceptance alignment).
@@ -101,7 +101,7 @@ Before the first implement dispatch of a non-trivial plan, these conditions must
 Hard block when:
 
 - Harness-active non-hotfix flow lacks the on-disk main plan or its status registration
-- Dispatch spans more than one batch, or carries deferred/temporary scope, with no durable tracking location (`mstar-harness-core` § Durable Roadmap Gate)
+- Dispatch spans more than one batch, or carries deferred/temporary scope, with no durable tracking location (`mstar-harness-core` § Tracked Follow-up Gate)
 - `Task category: quick` is used on non-trivial work, or `Task category` contradicts the selected route
 - `Execute as` does not name the specialist role the route assigns
 - The parallelism decision is not explicit, or contradicts the branch/worktree policy (**`mstar-branch-worktree`**)

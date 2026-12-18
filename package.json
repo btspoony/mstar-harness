@@ -66,7 +66,7 @@
   },
   "omp": {
     "name": "morning-star-harness",
-    "description": "Morning Star multi-agent harness skills and iteration commands for omp."
+    "description": "Morning Star harness skills, commands and host integration for omp."
   },
   "overrides": {
     "@deepseek-ai/dsh-client-ui-plugin-manager": "0.3.0-rc.3"
