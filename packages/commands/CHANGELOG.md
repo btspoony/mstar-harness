@@ -6,6 +6,24 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [6.0.0-rc.3] - 2026-12-18
+
+### Breaking
+
+- **Converged the 6.0.0 command catalogue to object-first ids and removed retired flags.** `workflow-note.append` folded into `workflow.note`, delivery anchors and compass repair folded into `workflow.config`, `status.findings-cleanup` into `plan.findings-cleanup`, `status.tech-debt` into `issue.tech-debt`, `run.origin` into `session.origin`, `planboard.check` into `iteration.planboard`, `dispatch.validate` into `roles.dispatch`, `qc.validate-report` into `review.validate-qc-report`, `plugin.validate` into `host.plugin`, `report` into `harness.report`, and `compound.validate` / `design-md.validate` / `skill.lint` into `lint --type compound|design-md|skill`; `--branch-source`, `status.validate --path`, `plan.prepare --acceptance-gate` and `session.run --role` are gone, and `status.validate` publishes no CAS tokens.
+- **Cleaned the CLI/MCP transport surface.** MCP no longer publishes `mstar_store`, single-action folded tools accept their fields without an `action` field, generic refusals no longer name `mstar_plan_bind`, dead `defaultHarness` / stale `FAMILY_PURPOSE` / `ROOT_FREE_COMMANDS` entries and the retired `mstar project` shim are removed, `doctor` accepts only OpenCode V2 config, `init --yes` is refused as unknown, `milestone list` returns one data level with bounded resolved issues, and `issue.list` recoveries name the read route.
+- **Finished the engine deferral cleanup.** The pre-5.0 collaboration cutover commands and machinery, `withCatalogRelocationLaneHeld`, the `"projects"` store root, retired move-handoff fields and historical read tolerances are removed (retaining only the ADR 2026-11-11 acknowledgements), with recovery text updated to supported routes and `projection_*` untouched.
+- **Unified the live host write gates.** OpenCode V2, ZCode hooks, omp and dsh now call the shared `evaluateHostWriteGate` from `@mstar-harness/engine/workflow`, preserving each host's refusal channel and messages.
+- **Emptied the refusal/help lint allowlists.** Refusal-quality and help-reachability lint diagnostics are fixed at their source and both allowlists are empty; the changed-lines comment ratchet and the ascii/hash/dsh/gate-registry/engine-deps/drift gates pass.
+- **`orche` now has a dedicated `orchestration` Mode.** The former `direct · coordination` pack mode is removed with no alias. `orche` gains an explicit multi-PM parallel multi-worktree dispatch strategy and a goal-driven Checkpoint & Sidecar Manager (`mgr`) recommendation matrix (`final` / `sync-checkpoint` / `async-sidecar` / `external-e2e`) in `skills/orche/references/dispatch.md`; `entry-contract.md`, `entry-inventory.md`, task-pack validation and `docs/commands.md` follow the new mode.
+- **Repository collaboration skills are consolidated into `mstar-collaboration`.** `mstar-project-governance`, `mstar-issue-mirror` and `mstar-remote-collaboration` merge into one skill with `references/linear-mirror.md` and `references/remote-provider.md`; the dead `migration-source-shapes.md` is deleted and the owning-skill table follows the new name.
+- **Docs and skills converge on the 6.0 contracts.** Stale `store.db`-for-issues claims, hardcoded release-candidate strings, `Durable Roadmap` wording, OpenCode v1 references, provenance leaks and stale package paths are scrubbed; `mstar-host` documents the `claude` plugin surface; the retired dashboard-projects ADR is archived; specs, migration guide and command reference align with the repository-scoped model.
+- **Skill budgets enforce per-file character ceilings alongside line ceilings.** `scripts/skill-budgets.ts` / `skill-budgets.manifest.json` add `maxChars` checks with Guard 9 `over-chars` reporting and tests, preventing content cramming into existing lines.
+
+- Version alignment with harness **6.0.0-rc.3**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.0.0-rc.3**.
+
 ## [6.0.0-rc.2] - 2026-12-17
 
 ### Breaking

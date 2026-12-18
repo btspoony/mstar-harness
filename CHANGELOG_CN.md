@@ -6,6 +6,44 @@
 
 ## [Unreleased]
 
+## [6.0.0-rc.3] - 2026-12-18
+
+### Breaking
+
+- **将 6.0.0 命令目录收敛为对象优先 id 并移除退役参数。** `workflow-note.append` 合并为 `workflow.note`，delivery anchors 与 compass 修复合并为 `workflow.config`，`status.findings-cleanup` 合并为 `plan.findings-cleanup`，`status.tech-debt` 合并为 `issue.tech-debt`，`run.origin` 合并为 `session.origin`，`planboard.check` 合并为 `iteration.planboard`，`dispatch.validate` 合并为 `roles.dispatch`，`qc.validate-report` 合并为 `review.validate-qc-report`，`plugin.validate` 合并为 `host.plugin`，`report` 合并为 `harness.report`，`compound.validate` / `design-md.validate` / `skill.lint` 合并为 `lint --type compound|design-md|skill`；`--branch-source`、`status.validate --path`、`plan.prepare --acceptance-gate` 与 `session.run --role` 已删除，`status.validate` 不再输出 CAS token。
+- **清理 CLI/MCP 传输面。** MCP 不再发布 `mstar_store`，单动作折叠工具无需 `action` 字段即可直接接收字段，通用拒绝文案不再提及 `mstar_plan_bind`，删除失效的 `defaultHarness`、过时的 `FAMILY_PURPOSE` / `ROOT_FREE_COMMANDS` 条目以及已退役的 `mstar project` 兼容分支；`doctor` 仅接受 OpenCode V2 配置，`init --yes` 作为未知参数被拒绝，`milestone list` 返回单层 data 并限制已解决 issue 数量，`issue.list` 的恢复提示指向读取路由。
+- **完成引擎历史兼容清理。** 移除 5.0 之前的 collaboration cutover 命令与机制、`withCatalogRelocationLaneHeld`、`"projects"` 存储根、已退役的移动交接字段与历史读取容忍（仅保留 ADR 2026-11-11 明确承认的兼容项），恢复文案改为受支持路由，`projection_*` 保持不变。
+- **统一各宿主写入门禁。** OpenCode V2、ZCode hooks、omp 与 dsh 现均调用 `@mstar-harness/engine/workflow` 共享的 `evaluateHostWriteGate`，同时保留各宿主的拒绝通道与文案。
+- **清空拒绝/帮助 lint 豁免表。** 拒绝质量与帮助可达性 lint 的问题均已从源头修复，两份 allowlist 均为空；变更行注释棘轮以及 ascii/hash/dsh/gate-registry/engine-deps/drift 门禁全部通过。
+- **彻底移除已退役的 `packages/judgment`**：源码、测试、`docs/judgment.md`、CLI judgment 测试、`mstarc` 的 `jev_mode`/`jev_transport` 解析、`judgment.cancelled` 分支、CI 构建/测试任务与根脚本均已删除。
+- **清理引擎运行时 SQLite/存储兼容层**：`collaboration-remote` 不再通过 `pragma_table_info` 探测旧列，也不再输出 `normalizedFromLegacy`；v12 远程/移动/迁移线契约移除 `projectMoves`，将 `repository-replace.project` 改为里程碑列表；执行态快照拒绝退役的 `control_worktree_path`/`legacy_metadata` 成员而不再静默归一化。
+- **简化 `store.db` DDL 与备份计数**：基础 schema 移除退役的 `legacy` 初始 authority 状态、`dsh_ledger_events.legacy_*` 列与 `roadmap`/`projects` projection 来源值；`store-backup` 改为统计真实执行表而非不存在的协作表。
+- **新 6.0 协作库直接使用干净的 v12 基线 DDL**，不再重放 v1→v12 的建删阶梯；v11→v12 升级路径仍将保留的 outbox 请求改写为当前事件形态。
+- **从 `@mstar-harness/engine/workflow` 导出统一 `evaluateHostWriteGate`**，集中处理写入/编辑的 authority 与协调文档校验决策；SDD 上下文门禁要求 plan front matter 声明 `main_worktree_branch`。
+- **修复恢复提示**：status/execution-store/path-check/store-migrate 的指引改为指向受支持的 `store init --discard-legacy` 或 `docs/migration-6.0.md` 的版本中立桥接流程，不再指引已退役的 `store migrate --out`/`harness_dir`/rc 固定版本。
+- **移除 OpenCode V1（`packages/opencode`）与 `--opencode-generation`。** `mstar init --target opencode` / `doctor` 不再接受代际参数；OpenCode 适配器只写入 V2 配置面（`plugins`、`agents.<role>.model`、`mcp.servers`）。`@mstar-harness/opencode-v2` 包名保持不变，其 SDK 引用对齐到 `2.5.1`；`project-manager` shell 精简为一行 `Use the pm skill.` 并通过 `entry-contract.md` 启动，同时删除失效的 `Work mode: lead` 资产加载分支。
+- **dsh 的引擎 peer 依赖随发布版本同步。** `packages/dsh/package.json` 的 `peerDependencies["@mstar-harness/engine"]` 与根依赖一同纳入发布版本校验和提升。
+- **Qoder 插件打包自包含。** 以 `mstar workflow resume --workflow <id>` 替换已退役的 `mstar plan bind` 投影；`.qoder-plugin/mcp.json` 改为 `npx -y @mstar-harness/cli@<version> mcp` 并纳入发布 surface 校验；不再打包孤立的 `skills/orche/references/channel.md`（各技能投影内联 Qoder 的通道边界）。
+- **dsh 与 omp 接缝清理。** dsh PR 席位提示改为 `mstar review budget`，派发驻留校验只认 `Main worktree branch`、不再回退 `branch.base`，engine-status catalog 移除陈旧的 `MstarHarnessProject` 包装，工具准入记录更新为当前 `workflow.resume` 主接口，并修正过时注释与清单措辞。omp 删除 108 行 §2.0.2 懒加载 dispatch 门禁兼容层、重复的 `harness-*` 镜像与 `dist/` 副本，以及已退役工具引用。
+- **Agent 与规则权限对齐 6.0 入口契约。** `agents/code-reviewer.md` 增加 `.mstar/reviews/**` 写权限，`agents/qc-specialist*.md` 与 `agents/code-reviewer.md` 移除退役的 `.agents/`、`.worktrees/` 路径，agy 只读席位仅保留 `read_file`，Cursor 规则移除 `/pm`、`store upgrade` 导入与一律 core-first 加载，`hooks/hooks.json` 描述现行权威拒绝语义。
+- **`orche` 拥有独立的 `orchestration` 顶层 Mode。** 原 `direct · coordination` pack mode 无别名移除。`orche` 新增多 PM 并行多 worktree 派发策略与目标驱动的 Checkpoint & Sidecar Manager（`mgr`）推荐矩阵（`final` / `sync-checkpoint` / `async-sidecar` / `external-e2e`），落于 `skills/orche/references/dispatch.md`；`entry-contract.md`、`entry-inventory.md`、task-pack 校验与 `docs/commands.md` 同步新 Mode。
+- **仓库协作技能合并为 `mstar-collaboration`。** `mstar-project-governance`、`mstar-issue-mirror` 与 `mstar-remote-collaboration` 合并为一个技能，细节归入 `references/linear-mirror.md` 与 `references/remote-provider.md`；删除无效的 `migration-source-shapes.md`，并同步 owning-skill 映射。
+- **文档与技能全面对齐 6.0 契约。** 清理过时的 `store.db` 承载 issue 说法、硬编码 release candidate 字符串、`Durable Roadmap` 措辞、OpenCode v1 引用、本地溯源泄露与失效包路径；`mstar-host` 增加 `claude` 插件面说明；归档退役的 dashboard-projects ADR；同步 specs、迁移指南与命令参考至仓库级协作模型。
+- **skill budgets 在行数上限之外新增逐文件字符上限。** `scripts/skill-budgets.ts` 与 `scripts/skill-budgets.manifest.json` 增加 `maxChars` 检查，并在 Guard 9 中报告 `over-chars` 且补充测试，防止把新内容硬塞进既有行。
+
+### Changed
+
+- 将 omp 宿主基线升至 @oh-my-pi/pi-coding-agent 19.8.0（根与 @mstar-harness/omp 开发依赖），并把可选 omp peer 升至 ^19.8.0。bun.lock 将 @oh-my-pi/* 栈重新解析到 19.8.0，每个包只有一份。无需适配层改动。
+- 将两处 dsh-llm-fallbacks 字面量（packages/dsh 开发依赖与 CLI 的 mstar.dshLlmFallbacks）从 0.9.0 升至 0.9.2。0.9.1 与 0.9.2 仅把插件的 @deepseek-ai/dsh-* peer 面升到 0.3.0-rc.2 与 0.3.0-rc.3，与本仓库的 rc.3 线一致，无源码改动。
+- **恢复设计系统单一事实。** `DESIGN.md` 的颜色角色与 `radius-full` 现已与 `packages/ui/src/styles/tokens.css` 一致，Rule 1 的表述不再与已记录的色阶例外相矛盾；删除了约 2,400 行日志式与旧 project 时代叙述，只保留规范性的 token、布局与无障碍契约。
+- **产品布局容器化。** `packages/ui/src/styles/product.css` 将产品布局的视口查询替换为原型的不具名 `@container` 断点，窗口头部 chrome 断点按 `DESIGN.md` 保留为视口查询；删除死代码 `Tabs` 组件、遗留 `.rm-project-*` 规则与原型中残留的 Projects 列，并由原型重新生成 `design-system/snapshot.json`。
+- **两宿主共用一套 collaboration 缺口辅助函数。** `collaborationGap` 与 `requiredCollaborationRefusal` 迁入 `@mstar-harness/ui`，CLI 与 dsh 面板共用同一实现；移除 dashboard 的旧版 envelope 归一化与已退役的 project 选择器拒绝垫片。
+- **Dashboard 资产生成器归属 `@mstar-harness/commands`。** `build-web` 生成器、辅助模块与测试迁入 `packages/commands/src/dashboard/`，CLI 脚本改为委托该包，不再由 commands 反向调用 CLI 脚本；清理了源码中残留的本地计划 ID 与旧 project 时代注释。
+
+### 版本对齐
+
+- 提升 monorepo 根、`@mstar-harness/opencode-v2`、`@mstar-harness/cli`、`@mstar-harness/engine`、`@mstar-harness/dsh`、Cursor/Codex/Kimi/ZCode/omp/Claude/StepCode 插件清单、便携式 Agent Plugins 清单及三份 marketplace 清单：**→ 6.0.0-rc.3**。
+
 ## [6.0.0-rc.2] - 2026-12-17
 
 ### Breaking
