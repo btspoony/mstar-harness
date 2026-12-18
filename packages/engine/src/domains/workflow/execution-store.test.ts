@@ -624,7 +624,7 @@ describe("execution-initialize: \u00A73 create-only empty execution authority", 
     } finally {
       writer.close();
     }
-    await expect(initializeExecutionAuthority(context)).rejects.toThrow(/mstar store activate --manifest/);
+    await expect(initializeExecutionAuthority(context)).rejects.toThrow(/docs\/migration-6\.0\.md/);
 
     const raw = rawDb(storePath(context));
     try {

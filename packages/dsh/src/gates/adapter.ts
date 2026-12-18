@@ -423,7 +423,7 @@ export class DshHostAdapter extends Service implements HostAdapter {
    * `store.authority-unavailable`) is an authority invariant, not a document
    * judgment. Other non-coordination paths (unclassifiable) still pass.
    * Never throws; a failing gate maps to its FIRST violation
-   * (severity/code/message/fix/aliases preserved — failing gates always
+   * (severity/code/message/fix preserved — failing gates always
    * carry ≥1 violation), a passing gate to
    * `host.beforeStatusWrite.ok` (the engine test convention for this hook).
    * @param path - the coordination-document target path.
@@ -441,7 +441,7 @@ export class DshHostAdapter extends Service implements HostAdapter {
     })
     if (authorityRefusals.length > 0) {
       const first = authorityRefusals[0]!
-      return { ok: false, severity: first.severity, code: first.code, message: first.message, fix: first.fix, aliases: first.aliases }
+      return { ok: false, severity: first.severity, code: first.code, message: first.message, fix: first.fix }
     }
     if (kind === null) {
       // Not a canonical harness coordination document — nothing to gate.
@@ -450,7 +450,7 @@ export class DshHostAdapter extends Service implements HostAdapter {
     const gate = doc !== undefined ? await validateStatusValue(doc, kind, harnessDir) : await this.statusGate(path, kind, harnessDir)
     if (!gate.ok) {
       const first = gate.violations[0]!
-      return { ok: false, severity: first.severity, code: first.code, message: first.message, fix: first.fix, aliases: first.aliases }
+      return { ok: false, severity: first.severity, code: first.code, message: first.message, fix: first.fix }
     }
     return { ok: true, severity: 'low', code: 'host.beforeStatusWrite.ok', message: `status write to ${path} validated` }
   }

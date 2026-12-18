@@ -385,7 +385,7 @@ describe("execution-authority-read \u2014 one exact read of the committed author
     // bootstrap recovery instead of serving leftover JSON.
     const absentRefusal = await refusalOf(() => resolveExecutionReadRoute(absent));
     expect(absentRefusal.code).toBe("store.not-initialized");
-    await expect(readExecutionSource(absent, { workflowId: WORKFLOW_A })).rejects.toThrow(/mstar store init --discard-legacy/);
+    await expect(readExecutionSource(absent, { workflowId: WORKFLOW_A })).rejects.toThrow(/docs\/migration-6\.0\.md/);
 
     // A malformed address is refused before any route verdict can answer it.
     expect(await refusalOf(() => readExecutionSource(active, { planId: PLAN_A1 }))).toEqual({

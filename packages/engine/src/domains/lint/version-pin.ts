@@ -146,8 +146,9 @@ const FRONTMATTER_VERSION_LINE = /^\s*version\s*:\s*["']?[^"']*["']?\s*$/;
 /** see skills/mstar-doc-corpus/SKILL.md - the four deliberate non-claim contexts.
  *
  * Each is narrowed to the shape it was added for: a `§`-introduced section or
- * clause reference; a standard designation in front of a cohort line or a bare
- * resolved patch; a manually numbered heading's leading bare `d.d.d` number; and
+ * clause reference (for example `RFC 9110 §10.1.5`); a standard designation in
+ * front of a cohort line or a bare resolved patch; a manually numbered heading's
+ * leading bare `d.d.d` number; and
  * the document's own schema `version` field, which only an actual frontmatter
  * declaration line can claim. Ordinary prose (`Supported Node version: 24.18.0`,
  * `nsh-core version = "0.8"`, a `| version | … |` table row) is still a pin, and a
@@ -273,17 +274,14 @@ export function scanVersionPins(text: string, context: VersionPinContext = {}): 
   let observedEnvironment = false;
   // see skills/mstar-design-md/references/design-md-spec.md - a leading `---` block is the
   // document's own frontmatter, tracked in this walk so no second pass is added.
-  let frontmatterDelimiterSeen = false;
   let inFrontmatter = false;
 
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index]!;
     if (/^---\s*$/.test(line) && (index === 0 || inFrontmatter)) {
       inFrontmatter = !inFrontmatter;
-      frontmatterDelimiterSeen = true;
       continue;
     }
-    if (!frontmatterDelimiterSeen && index > 0 && line.trim() !== "") frontmatterDelimiterSeen = true;
     const toggle = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
     if (fence === null) {
       if (toggle !== null) {

@@ -728,7 +728,7 @@ function recordedBinding(context: StoreContext, repoKey: string): RecordedBindin
   } catch {
     withdrawalRefused(
       `The collaboration binding at ${path} is not readable JSON, so this withdrawal cannot prove what it retires`,
-      "Recover the binding with the supported authority verb (store init / store activate), or move it aside, then re-run the same store collaboration withdraw command",
+      "Recover the binding with the supported authority verb (store init / store collaboration adopt), or move it aside, then re-run the same store collaboration withdraw command",
     );
   }
   const body = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
@@ -755,7 +755,7 @@ function recordedBinding(context: StoreContext, repoKey: string): RecordedBindin
   if (!validV2 && !validV3) {
     withdrawalRefused(
       `The collaboration binding at ${path} is malformed, so this withdrawal cannot prove what it retires`,
-      "Re-record the binding with the supported authority verb (store init / store activate), or move it aside, then re-run the same store collaboration withdraw command",
+      "Re-record the binding with the supported authority verb (store init / store collaboration adopt), or move it aside, then re-run the same store collaboration withdraw command",
     );
   }
   const binding = body as Record<string, unknown> & { version: 2 | 3; repoKey: string; mode: "local" | "mirror" | "remote"; storeId: string; epoch: number };

@@ -393,10 +393,6 @@ describe('workflow gate — non-workflow tools unaffected', () => {
     expect(advisories).toHaveLength(1)
     expect(advisories[0]!.tool).toBe('subagent')
     expect(violationCodes(advisories[0])).toContain('assignment.field.execute-as')
-    // The retired Slice-2 alias survives on the same violation row.
-    // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
-    expect(advisories[0]!.result.violations.find((v) => v.code === 'assignment.field.execute-as')?.aliases)
-      .toContain('assignment.presence.missing-execute-as')
   })
 
   it('(c) valid subagent Assignment → clean pass, silent (no workflow advisory)', async () => {

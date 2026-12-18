@@ -67,7 +67,7 @@ describe("host-state store domain", () => {
       handle.db.prepare("update execution_meta set authority_state='staged' where id=1").run();
       expect(readDshSessionBinding(context, "s", "/cwd")).toMatchObject({
         kind: "unavailable",
-        reason: expect.stringContaining("reviewed activation"),
+        reason: expect.stringContaining("docs/migration-6.0.md"),
       });
       // The recorded-cwd detail is specific to `cwd-mismatch`: every other
       // unavailable reason (staged authority here) carries no such fact.
@@ -75,7 +75,7 @@ describe("host-state store domain", () => {
       expect("recordedCwd" in staged).toBe(false);
       expect(readDshStatusEmission(context, "s", "/cwd")).toMatchObject({
         kind: "unavailable",
-        reason: expect.stringContaining("reviewed activation"),
+        reason: expect.stringContaining("docs/migration-6.0.md"),
       });
     } finally {
       handle.close();

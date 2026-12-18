@@ -125,12 +125,9 @@ export function validateStatusV2(
   if (!isPlainObject(doc)) {
     return { ok: false, violations: [violation("high", "status.invalid-doc", "status document must be an object")] };
   }
-  const harnessArg = harnessDir === undefined ? "<control-root>" : `'${harnessDir.replace(/'/g, "'\\''")}'`;
-  const discardLegacy = `mstar store init --discard-legacy --harness ${harnessArg}`;
-  const registerLadder =
-    `the supported pre-upgrade bridge in docs/migration-6.0.md (run \`mstar store migrate\` on the preceding ` +
-    `supported release, then \`mstar store migrate --harness ${harnessArg} --apply --manifest <path>\` and ` +
-    `\`mstar store activate --harness ${harnessArg} --manifest <path> --operator <name>\`), `;
+  const migrationRecovery =
+    "use the published 5.x release line pre-upgrade bridge described in docs/migration-6.0.md to retire the file-era " +
+    "inputs and upgrade, then initialize a fresh execution store with mstar harness init and mstar store init";
 
 
  // see skills/mstar-artifacts/SKILL.md - Hard cutover (): a root file with `version !== 2` is the
@@ -144,8 +141,8 @@ export function validateStatusV2(
         violation(
           "high",
           "status.migration-required",
-          `status.json schema version 2 required \u2014 got ${JSON.stringify(doc.version)} (v1 or unknown version); retire execution-only history directly with \`${discardLegacy}\` (it publishes a fresh collaboration lane); inputs that also hold a project register or an iterations README are collaboration-bearing and need the reviewed register migration first: ` + registerLadder + `, then \`${discardLegacy}\``,
-          `run ` + registerLadder + `then \`${discardLegacy}\` when a project register or an iterations README is present; execution-only history is retired directly by \`${discardLegacy}\` and needs no migration`,
+          `status.json schema version 2 required \u2014 got ${JSON.stringify(doc.version)} (v1 or unknown version); ${migrationRecovery}`,
+          `run the 5.x release line bridge described in docs/migration-6.0.md, then mstar harness init and mstar store init; execution state is never imported`,
         ),
       ],
     };
@@ -157,8 +154,8 @@ export function validateStatusV2(
         violation(
           "high",
           "status.migration-required",
-          `v1-shaped status.json (root plans[]) is not a v2 document \u2014 retire execution-only history directly with \`${discardLegacy}\` (it publishes a fresh collaboration lane); inputs that also hold a project register or an iterations README are collaboration-bearing and need the reviewed register migration first: ` + registerLadder + `, then \`${discardLegacy}\``,
-          `run ` + registerLadder + `then \`${discardLegacy}\` when a project register or an iterations README is present; execution-only history is retired directly by \`${discardLegacy}\` and needs no migration`,
+          `v1-shaped status.json (root plans[]) is not a v2 document \u2014 ${migrationRecovery}`,
+          `run the 5.x release line bridge described in docs/migration-6.0.md, then mstar harness init and mstar store init; execution state is never imported`,
         ),
       ],
     };
@@ -175,8 +172,8 @@ export function validateStatusV2(
         violation(
           "high",
           "status.migration-required",
-          `v1-shaped status.json (root residual_findings) is not a v2 document \u2014 retire execution-only history directly with \`${discardLegacy}\` (it publishes a fresh collaboration lane); inputs that also hold a project register or an iterations README are collaboration-bearing and need the reviewed register migration first: ` + registerLadder + `, then \`${discardLegacy}\``,
-          `run ` + registerLadder + `then \`${discardLegacy}\` when a project register or an iterations README is present; execution-only history is retired directly by \`${discardLegacy}\` and needs no migration`,
+          `v1-shaped status.json (root residual_findings) is not a v2 document \u2014 ${migrationRecovery}`,
+          `run the 5.x release line bridge described in docs/migration-6.0.md, then mstar harness init and mstar store init; execution state is never imported`,
         ),
       ],
     };

@@ -82,7 +82,7 @@ export function scanSource(src: string, dialect: SourceDialect = "c"): Uint8Arra
       const quote = state === "sq" ? "'" : '"';
       if (c === "\\") {
         if (next !== "") scan[i + 1] = SOURCE_LITERAL;
-        i += 2; // skip escape + escaped char
+        i += 2;
         continue;
       }
       // A quote literal never spans a line: an unterminated one (an apostrophe

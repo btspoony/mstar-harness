@@ -41,14 +41,6 @@ export type ValidationResult = {
    */
   file?: string;
   /**
-   * see packages/engine/src/domains/workflow/dispatch.ts — backward-compat alias codes for the
-   * same violation, emitted by the engine's single parser (e.g. the Slice-2
-   * `assignment.presence.*` namespace kept as aliases on the three core
-   * Assignment field violations — see `dispatch.requireField`). Consumers keyed
-   * off either namespace see exactly ONE violation per missing field.
-   */
-  aliases?: readonly string[];
-  /**
    * see packages/commands/src/families/validation.ts `Violation` — 1-based line
    * of a line-level finding; a whole-document or tree-level finding carries none,
    * and a caller never invents one.
@@ -292,7 +284,6 @@ export function declaredNodeFloorFrom(moduleDir: string): string | null {
       name !== "@mstar-harness/cli" &&
       name !== "@mstar-harness/omp" &&
       name !== "@mstar-harness/dsh" &&
-      name !== "@mstar-harness/opencode" &&
       name !== "@mstar-harness/opencode-v2"
     ) {
       continue;

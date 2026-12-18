@@ -201,12 +201,6 @@ function iterationOf(path: string): string {
 // Derived rows (shared validators/parsers, no forks)
 // ---------------------------------------------------------------------------
 
-/**
- * Snapshot read acceptance mirrors the canonical reader's one permitted
- * migration diagnostic: a v1 `control_worktree_path` alias is accepted while
- * every other violation refuses the source.
- * see docs/specs/architecture/store-authority.md
- */
 /** see docs/knowledge/architecture-patterns/active-authority-projection-capture.md - Body text of a `## <heading>` section (up to the next `##` heading). */
 function sectionText(body: string, heading: string): string | null {
   const lines = body.split(/\r?\n/);

@@ -17,7 +17,7 @@ import type { DashboardFilters, DashboardView, DashboardViewData, ReadEnvelope }
 /** Longest accepted literal search (dashboard D2). */
 export const MAX_DASHBOARD_SEARCH_LENGTH = 200;
 
-/** see docs/adr/implemented/feature/2026-10-06-dashboard-projects-view.md - Accepted query fields per view; anything else is a usage refusal. */
+/** see docs/adr/archived/feature/2026-10-06-dashboard-projects-view.md - Accepted query fields per view; anything else is a usage refusal. */
 const VIEW_QUERY_FIELDS: Record<DashboardView, readonly string[]> = {
   issues: ["disposition", "kind", "severity", "q", "limit", "offset"],
   "issue-detail": [],
@@ -47,7 +47,7 @@ function requireSafeId(label: string, value: string): string {
   return value;
 }
 
-// see docs/adr/implemented/feature/2026-10-06-dashboard-projects-view.md - The URL route table in `@mstar-harness/commands` still resolves a pathname to
+// see docs/adr/archived/feature/2026-10-06-dashboard-projects-view.md - The URL route table in `@mstar-harness/commands` still resolves a pathname to
 // a detail id, so it needs the same refusal convention -- exported rather than
 // copied, so both transports refuse with one message source.
 export { refuse, requireSafeId };

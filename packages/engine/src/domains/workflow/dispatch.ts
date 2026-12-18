@@ -480,30 +480,26 @@ export function parseEnforcementFlag(text: string): EnforcementFlag {
 
 /** see skills/mstar-dispatch-gates/SKILL.md
  * Presence-shape helper: absent → `missing-<code>`, empty → `invalid-<code>`.
- *
- * The three core field violations carry `assignment.presence.*` ALIAS codes:
- * the Slice-2 opencode presence namespace is kept as engine aliases) — same single parser, one violation per missing field, both
- * namespaces observable on that one violation.
  */
 function requireField(violations: ValidationResult[], value: string | undefined, label: string, code: string): void {
   if (value === undefined) {
-    const v = violation(
-      "high",
-      `assignment.field.${code}`,
-      `missing required Assignment field: ${label}`,
-      `add "${label}: <value>" to the Assignment front matter`,
+    violations.push(
+      violation(
+        "high",
+        `assignment.field.${code}`,
+        `missing required Assignment field: ${label}`,
+        `add "${label}: <value>" to the Assignment front matter`,
+      ),
     );
-    v.aliases = [`assignment.presence.missing-${code}`];
-    violations.push(v);
   } else if (value === "") {
-    const v = violation(
-      "high",
-      `assignment.field.${code}`,
-      `${label} must be non-empty`,
-      `fill in "${label}: <value>" in the Assignment front matter`,
+    violations.push(
+      violation(
+        "high",
+        `assignment.field.${code}`,
+        `${label} must be non-empty`,
+        `fill in "${label}: <value>" in the Assignment front matter`,
+      ),
     );
-    v.aliases = [`assignment.presence.missing-${code}`];
-    violations.push(v);
   }
 }
 
@@ -645,6 +641,21 @@ export function parseBranchPolicyDirectOnBranch(assignmentText: string): string 
 // see packages/engine/src/kernel/contracts.ts — isReadOnlyAssignmentRole re-exported above
 
 /**
+ * True when an Assignment declares write intent: a non-empty write domain, any
+ * branch form, or at least one control write path.
+ * see docs/knowledge/architecture-patterns/assignment-file-carrier.md
+ */
+export function declaresWriteIntent(fields: AssignmentFields): boolean {
+  return (
+    (fields.writeDomain !== undefined && fields.writeDomain.trim() !== "") ||
+    (fields.workingBranch !== undefined && fields.workingBranch.trim() !== "") ||
+    (fields.workingBranches?.some((branch) => branch.trim() !== "") ?? false) ||
+    (fields.branchPolicy !== undefined && fields.branchPolicy.trim() !== "") ||
+    (fields.controlWritePaths?.length ?? 0) > 0
+  );
+}
+
+/**
  * Validate an Assignment's header fields (mstar-dispatch-gates Assignment
  * field contract + mstar-branch-worktree branch-form contract).
  *
@@ -659,8 +670,7 @@ export function parseBranchPolicyDirectOnBranch(assignmentText: string): string 
  * carry EXACTLY ONE branch form; `create <new>`
  * from <base>` without `<base>` (incl. the dangling `create <new> from`
  * / `create from <base>` typos) and `Branch policy` without branch/reason
- * are flagged. The three core-field violations carry the legacy
- * `assignment.presence.*` codes as aliases.
+ * are flagged.
  *
  * Every read is scoped to the document FRONT MATTER — the scope is
  * applied by the field parsers themselves ({@link parseAssignmentFields} /
@@ -980,17 +990,9 @@ export function validateAssignmentFields(assignmentText: string, opts: ValidateA
         [fields.delegationUnit, fields.planId, opts.unit]
           .map((value) => value?.trim())
           .find((value) => value !== undefined && value !== "") ?? "assignment";
-      const hasBranchForm =
-        (fields.workingBranch !== undefined && fields.workingBranch.trim() !== "") ||
-        (fields.workingBranches?.some((branch) => branch.trim() !== "") ?? false) ||
-        (fields.branchPolicy !== undefined && fields.branchPolicy.trim() !== "");
-      const declaresWriteIntent =
-        (fields.writeDomain !== undefined && fields.writeDomain.trim() !== "") ||
-        hasBranchForm ||
-        (fields.controlWritePaths?.length ?? 0) > 0;
       const result = decideDelegation({
         unit,
-        writable: writable && declaresWriteIntent,
+        writable: writable && declaresWriteIntent(fields),
         factsInContext: !hasReason("separate-context"),
         isolationNeeded: hasReason("parallel-work"),
         isolated,

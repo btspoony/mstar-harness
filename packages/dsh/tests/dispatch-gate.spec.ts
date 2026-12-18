@@ -875,16 +875,6 @@ describe('dispatch gate — parity with the opencode validated field set', () =>
     expect(advisories[0]!.result.violations.every((v) => v.severity === 'high')).toBe(true)
   })
 
-  it('missing Execute as carries the legacy assignment.presence alias (engine alias parity)', async () => {
-    const app = booted = await bootApp()
-    const advisories = captureAdvisories(app.ctx)
-
-    await app.ctx.waterfall('tools/pre-execute', subagentExec(MISSING_EXECUTE_AS), defaultAllow)
-
-    const violation = advisories[0]!.result.violations.find((v) => v.code === 'assignment.field.execute-as')
-    expect(violation?.aliases).toContain('assignment.presence.missing-execute-as')
-  })
-
   it('$MSTAR_WORKING_BRANCH env fallback feeds the default-branch gate (opencode parity)', async () => {
     process.env.MSTAR_WORKING_BRANCH = 'main'
     try {

@@ -25,11 +25,10 @@
  * `readExecutionState` primitive every other state read uses — no second
  * transaction, no second authority): the metadata and epoch are re-read INSIDE
  * that transaction, so the data, the token and the store identity always
- * describe one committed snapshot. A missing store, an execution schema that
- * predates migration 4, a `legacy`/`staged` authority, a corrupt, drifted or
- * busy store and an unsupported runtime are all refusals — never an empty
- * success and never a fallback to files, projections or newest-workflow
- * guessing (§2.1/§5).
+ * describe one committed snapshot. A missing store, a staged authority, a
+ * corrupt, drifted or busy store and an unsupported runtime are all refusals —
+ * never an empty success and never a fallback to files, projections or
+ * newest-workflow guessing (§2.1/§5).
  *
  * Scope of the scoped read. The returned state carries the root register AS
  * READ — registry membership is the root's own content and the root token

@@ -15,7 +15,7 @@ import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { RemoteCollaborationFixture, REMOTE_PROJECT, TRACKED_BRANCH } from "./support/remote-collaboration-fixture";
-import { MIGRATION_MANIFEST_VERSION, MIGRATION_VOCABULARY, activateStore, applyStoreMigration, ensureCollaborationAuthority, refreshProjections, withStoreRead, type IssueFlow, type IterationListDTO, type MigrationEntryMapping, type MigrationManifest, type WorkflowListDTO } from "@mstar-harness/engine/application";
+import { ensureCollaborationAuthority, refreshProjections, withStoreRead, type IssueFlow, type IterationListDTO, type WorkflowListDTO } from "@mstar-harness/engine/application";
 import { captureIssue, closeIssue, getIssue, listIssues } from "@mstar-harness/engine/application/issue";
 import { ACTIVATION_PROTOCOL_VERSION, initializeCollaborationStore, initializeStore, openCollaborationStore, openStore, resolveCollaborationLocation, type ActivationAttestation, type CaptureInput, type IssueDetail, type IssuePage, type StoreContext } from "@mstar-harness/engine/kernel";
 import { readExecutionAuthority } from "@mstar-harness/engine/workflow";
@@ -315,61 +315,33 @@ describe("dashboard views over a real store", () => {
   });
 
   test("issue-flow returns the dated buckets, the unknown-date counts and the current open total", async () => {
-    const { context, harness } = await workspace("flow-", true, false);
-    await initializeCollaborationStore(resolveCollaborationLocation(context));
-    const relativePath = "proj-a/residuals.json";
-    const projectDir = join(harness, "projects", "proj-a");
-    mkdirSync(projectDir, { recursive: true });
-    const entry = (overrides: Record<string, unknown>) => ({
-      source: "fixture", scope: "plan-scope", decision: "defer", owner: "pm",
-      target: "next-iteration", tracking: "issue", source_plan: "plan-fixture",
-      ...overrides,
-    });
-    const entries = [
-      entry({ id: "R1", title: "dated", severity: "high", registered_at: "2026-09-01" }),
-      entry({ id: "R2", title: "undated", severity: "high" }),
-      entry({ id: "R3", title: "retired", severity: "low", lifecycle: "wont-fix", registered_at: "2026-09-02", closed_at: "2026-09-03" }),
-    ];
-    writeFileSync(join(projectDir, "residuals.json"), JSON.stringify({ entries: { "plan-fixture": entries } }));
-    const manifest: MigrationManifest = {
-      version: MIGRATION_MANIFEST_VERSION,
-      controlRoot: harness,
-      sources: [{
-        project: "proj-a",
-        relativePath,
-        sha256: "synthetic-source-input",
-        bytes: Buffer.byteLength(JSON.stringify(entries), "utf8"),
-        entryCount: entries.length,
-        openCount: 2,
-        closedCount: 1,
-      }],
-      sourceSetDigest: "synthetic-source-set-input",
-      mappings: entries.map((raw, index) => {
-        const lifecycle = typeof raw.lifecycle === "string" ? raw.lifecycle : "open";
-        return {
-          source: { registerPath: relativePath, project: "proj-a", bucket: "plan-fixture", entryId: String(raw.id) },
-          classification: "issue",
-          rationale: null,
-          disposition: MIGRATION_VOCABULARY.lifecycle[lifecycle] ?? "open",
-          severity: MIGRATION_VOCABULARY.severity[String(raw.severity)] ?? "medium",
-          kind: MIGRATION_VOCABULARY.kind,
-          proposedIssueId: `I-${String(index + 1).padStart(6, "0")}`,
-          legacy: {
-            lifecycle: typeof raw.lifecycle === "string" ? raw.lifecycle : null,
-            decision: typeof raw.decision === "string" ? raw.decision : null,
-            severity: typeof raw.severity === "string" ? raw.severity : null,
-            closedAt: typeof raw.closed_at === "string" ? raw.closed_at : null,
-          },
-          legacyJson: JSON.stringify(raw),
-        } satisfies MigrationEntryMapping;
-      }),
-      unresolved: [],
-      vocabulary: MIGRATION_VOCABULARY,
-      retirement: { registers: [{ project: "proj-a", relativePath, sha256: "synthetic-source-input" }] },
-      blocksApply: false,
-    };
-    const applied = await applyStoreMigration(context, manifest);
-    await activateStore(context, applied, activationAttestation());
+    const { context } = await workspace("flow-");
+    const seed = (title: string, severity: "high" | "low") =>
+      captureIssue(context, {
+        title, severity, kind: "bug",
+        impact: "Dashboard consumer observes this issue", acceptance: "Dashboard returns its stored disposition",
+        sourceIdentity: `flow:${title}`, rootCauseKey: `flow.${title}`, acceptanceKey: `flow.${title}`,
+        occurrenceKey: `flow-${title}`, sourceKind: "test", location: "store-read.test.ts",
+        observedBehavior: title, evidence: ["isolated fixture"], discoveredAt: RECORDED_AT,
+      }, { actor: "project-manager", operationId: `flow-capture-${title}` });
+    const dated = await seed("dated", "high");
+    const undated = await seed("undated", "high");
+    const retired = await seed("retired", "low");
+    await closeIssue(context, retired.issueId, "resolved", {
+      reason: "Fixture acceptance met", references: ["fixture"], alignmentRef: "QA gate: Approve — fixture",
+    }, { actor: "project-manager", operationId: "flow-close-retired", expectedRevision: retired.revision });
+    const db = new DatabaseSync(resolveCollaborationLocation(context).dbPath);
+    try {
+      db.prepare("update issues set registered_at = ? where id = ?").run("2026-09-01", dated.issueId);
+      db.prepare("update issues set registered_at = null where id = ?").run(undated.issueId);
+      db.prepare("update issues set registered_at = ?, closed_at = ? where id = ?").run("2026-09-02", "2026-09-03", retired.issueId);
+      for (const issueId of [dated.issueId, undated.issueId, retired.issueId]) {
+        db.prepare("update occurrences set imported = 1 where issue_id = ?").run(issueId);
+        db.prepare("update issue_transitions set imported = 1 where issue_id = ?").run(issueId);
+      }
+    } finally {
+      db.close();
+    }
 
     const envelope = await readDashboardView({ context, view: "issue-flow" });
     const flow = envelope.data as IssueFlow;
