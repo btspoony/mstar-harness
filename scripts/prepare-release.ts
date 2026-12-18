@@ -479,8 +479,8 @@ export async function syncLockfile(
       `bun.lock still records ${stale}: bun declined to rewrite it (see oven-sh/bun#18906)\nRun \`bun install --lockfile-only --force\` in the repo root; if that still lags, upgrade bun (oven-sh/bun#41302) and re-run \`bun install --lockfile-only\`, then commit bun.lock.`,
     );
   }
-  // Only the bumped workspaces are proven; a private, never-released workspace
-  // (`packages/judgment`) is not part of the count.
+  // see scripts/release-surfaces.ts — only the bumped workspaces are proven;
+  // private workspaces outside the version surface list are not part of the count.
   const rangesProven = ROOT_VERSIONED_DEPENDENCIES.map((n) => `${n} ^${version}`).join(", ");
   return {
     status: "synced",

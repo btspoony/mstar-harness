@@ -18,6 +18,8 @@ applies_when:
 
 # GLOBAL `mstar:engine-status` is version + active workflow only
 
+<!-- version-pin-exempt: observed-environment -->
+
 ## Context
 
 v3.1.0 capped plan/lease joins (8/4) but the digest was still a repo-wide summary. Idle sessions looked busy because `buildCatalogSources` / `resolveReadWorkflow` falls back to the latest **terminal** snapshot by mtime. Product need: inject **plugin version** plus the **active** workflow (`status.json` `workflows[]`), nothing else.

@@ -22,6 +22,8 @@ last_updated: 2026-11-09
 
 # dsh system-prompt section text: `{{variable}}` interpolation hazard
 
+<!-- version-pin-exempt: observed-environment -->
+
 ## Context
 
 While integrating `dsh-llm-fallbacks`-driven role personas into `@mstar-harness/dsh` (plan <plan-id>, QC W-001), a strict renderer constraint surfaced: `ctx.systemPrompt.section({ text })` text is NOT plain text — dsh's prompt renderer applies **strict `{{variable}}` interpolation** at assembly. A section whose text contains a `{{` paired with a later `}}` throws at child prompt assembly, which would break EVERY role-matched dispatch that carries such a persona. The failure mode was found by QC (logic/security seat) reading the system-prompt package, not by tests.

@@ -15,7 +15,7 @@ If `ego-browser` is unavailable or refuses the surface, use `agent-browser` or h
 
 Use an independent Playwright Chromium context for the entire flow. That context drives the first action, acknowledges screencast frames and encodes the clip. Do not pre-drive the scenario in `ego-browser`, attach Playwright to its bridge, or combine captures from different sessions into one flow.
 
-The investigated `ego-browser` 2.2.1 runtime exposes no stable continuous-recording API and its restricted CDP bridge does not route screencast acknowledgements. Treat it as a stills and interaction helper. A declared flow video has no alternate automated recorder: repair the recording capability or block the scenario. A screenshot never stands in for it.
+The investigated `ego-browser` 2.2 runtime exposes no stable continuous-recording API and its restricted CDP bridge does not route screencast acknowledgements. Treat it as a stills and interaction helper. A declared flow video has no alternate automated recorder: repair the recording capability or block the scenario. A screenshot never stands in for it.
 
 Recordly may be used by a human operator to polish an already captured flow; it is not an agent-invoked fallback.
 

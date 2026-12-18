@@ -23,6 +23,8 @@ last_updated: 2026-11-09
 
 # dsh-llm-fallbacks pin: two literals, everything else imports
 
+<!-- version-pin-exempt: observed-environment -->
+
 ## Context
 
 The fallbacks version was hand-copied in five tracked places (`packages/dsh/package.json`, `fallbacks-probe.spec.ts`, `install-doctor-e2e.spec.ts`, `packages/cli/src/adapters/dsh.ts` `DSH_FALLBACKS_VERSION`, `packages/cli/test/dsh-adapter.test.ts`). A bump that missed one produced split pins: dev tests on the new version, `mstar init --target dsh` still installing the old one — whose peers no longer match the repo's `@deepseek-ai/dsh-*` line (0.4.1 peers `^0.1.2-rc.1`; the repo line is `^0.1.5-rc.2`; mismatched rc lines break installed-artifact boot).

@@ -21,6 +21,8 @@ tags:
 
 # Skill-corpus thinning convention (conditional sink + pointer-ization)
 
+<!-- version-pin-exempt: observed-environment -->
+
 > **Applicability clarification (2026-09-07):** This records v3 thinning, not measured efficacy on current models. Engine installation alone does not establish enforcement: evaluate each rule, host and action, including observed inputs and refusal channel. Preserve fallback where enforcement is absent or insufficient; planned trigger refinements require implementation and evidence. Repository AGENTS.md bilingual policy supersedes the historical equal-line-count rule.
 
 > **Superseded (2026-12-14):** the conditional `mstar-engine-legacy` sink described below is retired — managed execution requires a reachable engine, so the archive skill, its load-condition note and the engine-free fallback no longer exist. Decision and migration boundary → `docs/adr/implemented/architecture/2026-12-14-engine-required-legacy-retirement.md`. The rest of this record stands as the v3 thinning history it documents.

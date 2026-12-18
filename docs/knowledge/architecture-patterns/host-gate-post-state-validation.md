@@ -1,5 +1,5 @@
 ---
-module: packages/opencode + packages/dsh gates
+module: packages/opencode-v2 + packages/dsh + engine host-write-gate
 date: 2026-08-22
 problem_type: architecture_pattern
 category: architecture-patterns
@@ -24,7 +24,7 @@ tags:
 
 Morning Star runs engine-backed gates on multiple hosts. Three audit-2026-08-21 findings (f8/f9/f12) were one design pattern in three surfaces: a gate validated the **pre-state** of the artifact it guards, so a single operation that corrupted a coordination doc (or a cache that outlived the file) escaped detection until later, or a repair-escape was indistinguishable from a degraded failure.
 
-- **f8** (`packages/opencode/src/mstar.ts`): the `tool.execute.before` `edit` branch validated the on-disk `status.json` **before** the edit applied — an edit that turned a valid doc invalid was only caught by the next write.
+- **f8** (`packages/opencode-v2/src/gates/write.ts` + `packages/engine/src/domains/workflow/host-write-gate.ts`): the `tool.execute.before` write/edit gate passes `edit` old/new strings into `evaluateHostWriteGate`, which validates the synthesized post-state; before that split the on-disk `status.json` was validated **before** the edit applied — an edit that turned a valid doc invalid was only caught by the next write.
 - **f9** (`packages/dsh/src/gates/status.ts`): the hard-mode repair-escape allowed writes to an already-invalid doc (legal — veto would deadlock the repair), but the error-envelope degraded advisory hardcoded `hard: false` — a hard-deployment dead control was indistinguishable from a warn-only pass.
 - **f12** (`packages/dsh/src/gates/workflow-selection.ts`): `terminalStatusCache` evicted only on cap overflow, never on file deletion — a deleted workflow kept a stale terminal entry.
 
@@ -48,7 +48,7 @@ Gates are only as strong as the state they validate. A pre-state gate turns "the
 
 ## Examples
 
-### f8: post-patch synthesis (opencode)
+### f8: post-patch synthesis (opencode-v2)
 
 ```ts
 // edit branch: classify first (cached loader), skip non-coordination targets
@@ -66,5 +66,5 @@ const gate = await validateStatusWrite(filePath, { doc: patchedDoc });
 
 ## Verification
 
-- Regressions: `packages/opencode/test/status-write-hook.test.ts` (ACTIVE-only authority) and `packages/opencode/test/store-cutover.test.ts` (the `edit` branch synthesizes the patched doc from a literal `oldString`/`newString` pair and refuses a retired-target edit); the dsh three-state matrix lives in `packages/dsh/tests/misc-seams.spec.ts` (hard + broken on-disk → allow with `hard: true, repair: true`; valid doc has no `repair`), `packages/dsh/tests/dispatch-gate.spec.ts` (internal failure → `degraded: true`), and `packages/dsh/tests/store-cutover.spec.ts` (authority-class refusal gets neither `repair` nor `degraded`). `packages/dsh/tests/workflow-selection.spec.ts` covers only the retired file-route selection branches; the terminal-status cache eviction in `workflow-selection.ts` has no direct regression.
+- Regressions: `packages/opencode-v2/src/gates/write-gate.test.ts` (post-state synthesis rejects an edit that corrupts an otherwise valid doc; literal replacement tokens; unique-match default) and `packages/engine/src/domains/workflow/host-write-gate.test.ts`; the dsh three-state matrix lives in `packages/dsh/tests/misc-seams.spec.ts` (hard + broken on-disk → allow with `hard: true, repair: true`; valid doc has no `repair`), `packages/dsh/tests/dispatch-gate.spec.ts` (internal failure → `degraded: true`), and `packages/dsh/tests/store-cutover.spec.ts` (authority-class refusal gets neither `repair` nor `degraded`). `packages/dsh/tests/workflow-selection.spec.ts` covers only the retired file-route selection branches; the terminal-status cache eviction in `workflow-selection.ts` has no direct regression.
 - All three landed in `iter-<plan-id>` plan `<plan-id>` (commits 11156ef, dbbca8b, 9cae4c7, 04ccd84), QC Approve 3/3, QA Pass.

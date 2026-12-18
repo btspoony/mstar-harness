@@ -26,6 +26,8 @@ tags:
 
 # Problem
 
+<!-- version-pin-exempt: observed-environment -->
+
 `slice4-cli` backlog date assertions failed in the full suite during PR #243 CI-adjacent runs and locally near the +8 midnight boundary, while passing in isolation — first misdiagnosed as test order dependence. `sdd-evidence.test.ts` carried four more cases of the same class (register residual R5 of plan <plan-id>). Both files are gone today (`mstar sdd evidence capture|verify` was deleted; the CLI suites consolidated onto `packages/cli/test/harness.ts`), so read this as the mechanism, not a live file list.
 
 # What Didn't Work

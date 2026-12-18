@@ -1,0 +1,25 @@
+# Prepare gates: specify → clarify → plan
+
+正式 `development`（独立 plan 或迭代）在首次准备或实质变更时，由 PM 执行 **`mstar-prepare`**。下列门禁检验同一轮工作的产物，不再做一轮访谈。`verification/report-only` 保持原有门禁；热修先按 § Hotfix 例外分流，仅压缩通道免走完整准备，仍须界定影响范围并验证相关行为没有回归。
+
+- **`specify`** — 问题陈述、用户价值、范围/非目标、DoD 草案。
+- **`clarify`** — 关键歧义清单与结论；高影响歧义必须收敛，否则 `Blocked`。
+  - **意图核对（Intent gate）**：区分**用户字面表述**与**待解决的真正问题**；手段与目标混淆须在此收敛。
+  - **结构化澄清**：宿主提供 `question` 工具时优先使用；否则用结构化正文选项。宿主细节在各自的 `mstar-host` skill。
+  - **`clarify` 核心纪律（Prepare）**：对 plan/方案的**每个方面**持续核对，直到与用户达成**共享理解**；沿**设计决策树**下行，**每轮问满当前 frontier**——前置条件已定且彼此无依赖的问题 **本轮**一并提出（逐条编号，每条带推荐答案），答案依赖本轮尚未收敛问题的则顺延到 **下一轮**（即依赖链上仍**一次只收敛一个决策点**及其依赖）；无依赖批量问、有依赖串行问，避免每多一问就多一个往返。
+    1. **能查库则查库**：若问题可通过探索代码库（实现、配置、`{SPECS_DIR}`、`{KNOWLEDGE_DIR}`、`{ITERATION_DIR}` 等）得到答案，**先探索、不向用户提问**。
+    2. **每问带推荐**：每个仍需用户确认的问题，须给出**推荐答案**（及简短理由），便于快速对齐。
+    3. **收口摘要 + ADR 候选**：`clarify` 结束前列出：已决事项、仍 open 的假设、对 `plan` 的约束；对每个已决事项判定是否满足 ADR 准入（`mstar-doc-corpus/references/adr.md` § When a record is required），满足的标 `ADR-candidate: <topic>`（多条逐条列），都不满足写 `ADR: none`。**此处只判定、不落盘**：本轮是否实施要等 `plan` 裁剪范围才确定，`proposed/` 与 `implemented/` 的分野依赖那个结果。
+  - **批量边界（风格/惯例分叉）**：**风格或惯例分叉**——现有实践中接近对半的分歧，或核心维度上的语义分叉——**不是** frontier 问题：单独提问并等答复，期间不与其后任何问题合并成批；批量只用于前置条件已定的设计树问题，从不用于裁决惯例冲突。
+  - **方案呈现（owner-facing solutions）**：向 owner 提出待实施的方案、或判断某个已定方向是否须重开时，契约唯一权威在 **`mstar-solution-options`**，按其触发条件与「问题实际有意义的一至三档」契约执行；本 skill 只保留这一指针，不保留契约副本。
+- **`plan`** — 技术方案、长期目标状态、模块边界/接口契约、风险与回滚点、验证计划。
+  - **意图门禁**：锁 plan 前须能书面写清**真实目标 / 成功判据 / 非目标**三项；否则 Prepare 未通过。
+  - **Goal Contract（锁 plan 前）**：正文一个 `## Goal Contract` 覆盖 Goal / Target users / Expected behavior change / Non-goals / Success signals / Assumptions 六部分且每部分有可见内容；front matter 写 `goal_contract_revision`、owner 确认的 `goal_contract_confirmed_revision`、`goal_contract_confirmation: owner-confirmed` 与 `goal_contract_confirmed_at`。只有五个部分归 owner 确认——Goal / Target users / Expected behavior change / Non-goals / Success signals：其一变化推进 revision 并须重新取得 owner 确认；Assumptions 是作者推断，仅改它不推进 revision、也不需要重新确认。两个 revision 不等即 stale、锁前拒绝；判据 → **`mstar-artifacts/references/plan-quality-bar.md`** item 1。
+  - **Criterion/任务 trace（锁 plan 前）**：正文 `## Acceptance Criteria` 必须是六列表格 `ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition`；每行重复 `goal_contract_revision`、至少关联一个在 Expected behavior change 或 Success signals 中以 `- G<N>: …` 列出的 goal item，并只声明一个 evidence type（`test`、`trace`、`screenshot/video`、`manual checklist`）；每个 task 在 Files 之后写 `Satisfies: <criterion ids>`。未溯源的 criterion、无 criterion 覆盖的 goal item、缺失或非法 evidence type、无 `Satisfies` 的 task 均拒绝锁 plan，报出受影响 id 与修正；判据 → **`mstar-artifacts/references/plan-quality-bar.md`** item 1。
+  - **Verification declaration（锁 plan 前）**：front matter 声明正交两轴 `verification_surface`（`visual` | `behavioral` | `none`）与 `verification_cadence`（`final` | `sync-checkpoint` | `async-sidecar`；`external-e2e` 仅由独立授权的 `mstar-e2e` workflow 声明，开发 plan 不得声明）；`visual`/`behavioral` 须 owner-confirmed，只有 `visual` 须带 confirmed `prototype_revision`（`behavioral` 可无原型基线）。`sync-checkpoint` 在正文声明 `## Verification Checkpoints`（仅高风险转折边界）；`async-sidecar` 在正文声明 `## Async Verification`（`base_sha` 指向 `branch.base` / `delivery.base_sha`、`bootstrap`、`probe`、`scenarios`、`redaction`）；`final`/`none` 省略两节。`none` 仅可配 `final`，`external-e2e` 在开发 plan 拒绝，缺章或非法组合拒绝锁 plan。矩阵与边界 → **`references/verification.md`**；契约 → **`mstar-verification/references/shared/evidence-contract.md`** § Verification checkpoints · **`mstar-verification/references/shared/async-sidecar.md`** § Async Verification。
+  - **长期方案优先**：默认先设计目标状态，再裁剪本轮可交付切片；不得以“临时方案 / 混合方案 / 以后再说”替代目标设计。
+  - **Tracked Follow-up Gate**：若本轮只做部分范围，plan 必须写明 roadmap（批次、依赖、暂缓项、owner/触发条件、最终完成定义）。只有一句“后续再做 / next plan”视为未通过 plan gate。
+  - **Recall receipt（锁 plan 前）**：记录相关 knowledge/research 输入——复用与被否决策一并注明；无适用输入时**如实记空**。不做全库扫描、不发明知识；收据缺失不进入 plan lock。语义 → `mstar-artifacts/references/plan-workflow-lifecycle-contract.md`。
+  - **ADR 落地（锁 plan 前）**：裁决 `clarify` 的每个 `ADR-candidate`——本轮不实施、须跨本轮存活 → 按 `proposed/TEMPLATE.md` 创建 `{ADR_DIR}/proposed/<class>/` 记录（写入承载本次交付的检出，`mstar harness paths --check` 语义），plan 引用路径；本轮实施 → 不在此落盘，`Done` 前经 `## Review Gate Summary` 的 `ADR: <path>` 行指向 `implemented/`（唯一 carrier → `mstar-artifacts/references/plan-files-and-reports.md`）；实施既有 `proposed/` 记录的变更在同一变更内按 lifecycle 提升为 `implemented/` 并让该行改指路径；被裁掉的候选不再记录。判据 → `mstar-doc-corpus/references/adr.md` § Proposed or implemented。
+- **开发 AC 审查**：锁 plan 前逐项退回把 live API/provider receipt、具名或已认证 host/account、安装后的 plugin/artifact、真机/已部署环境作为开发任务/验收门禁的条目；同轮改写为隔离 fixtures、单元/组件/集成测试或本地构建 CLI/MCP 的对应证明（前端 plan 的本地 `verification_surface: visual` 取证不属此类）。另行显式授权的独立 operational/E2E workflow 可有自身真实场景，不倒灌开发 plan。此项为语义审查，不用关键词扫描充当机器 gate。
+- **Verification confirmation**：声明 `visual` 或 `behavioral` 的 plan 在 front matter 必须带 owner 在 Prepare 确认的 `verification_surface` 与 `verification_confirmation: owner-confirmed`；`visual` 另带确认的 `prototype_revision`，`behavioral` 无需原型基线，无取证也无行为探针义务时写 `none` + `final`。缺失不得锁 plan；只有 `visual` + `final` 欠本地最终取证 task 与 Phase 2 发布；声明与边界 → **`references/verification.md`**。

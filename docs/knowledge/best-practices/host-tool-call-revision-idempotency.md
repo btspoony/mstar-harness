@@ -22,6 +22,8 @@ related:
 
 # Make host tool-call input revisions idempotent; carry identity in the command prefix
 
+<!-- version-pin-exempt: observed-environment -->
+
 ## Context
 
 The omp `coordinator` extension revises every shell tool call of its session so

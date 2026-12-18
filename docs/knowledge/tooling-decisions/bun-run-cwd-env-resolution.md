@@ -23,6 +23,8 @@ applies_when:
 
 # bun run cwd/env reality: INIT_CWD never exists, PWD is rewritten — resolve by workspace-marker walk-up
 
+<!-- version-pin-exempt: observed-environment -->
+
 ## Context
 
 Plan 002's architect-pass contract resolved CLI relative args via an env chain (`MSTAR_CLI_PROJECT_ROOT` → `INIT_CWD` → `PWD` → engine walk-up) — modeled on npm conventions. The implementer's empirical probe (instrumented CLI + env dump, bun 1.2.17) disproved the middle of the chain:

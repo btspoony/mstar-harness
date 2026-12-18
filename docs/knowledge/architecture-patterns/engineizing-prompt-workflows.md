@@ -21,6 +21,8 @@ tags:
 
 # Engine-izing prompt workflows: the programmatic split
 
+<!-- version-pin-exempt: observed-environment -->
+
 > **Applicability clarification (2026-09-07):** This records the v2 split. The no-content-moves condition in §1 and full-prose retention in §2 are superseded by the later [conditional sink convention](../conventions/skill-thinning-sink-convention.md). Preserve standalone access to the full contract, not duplicate full text in every runtime body. Its inventory, drift and refusal-channel lessons remain applicable. The v1 status examples below are historical shapes, not current schemas.
 
 ## Context

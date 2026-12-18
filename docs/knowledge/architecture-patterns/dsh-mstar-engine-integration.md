@@ -16,13 +16,15 @@ last_updated: 2026-11-09
 
 # dsh × mstar-engine cordis plugin integration
 
+<!-- version-pin-exempt: observed-environment -->
+
 ## Context
 
 mstar-harness v2.0.0 shipped `@mstar-harness/engine` (zero-dep ESM bundle, 15 modules) making deterministic workflow rules machine-checkable. Its compass deferred pi/dsh host adapters until "those host plugin APIs exist". dsh (DeepSeek Harness SDK, vendored-Cordis plugin harness) has a plugin API, so the deferral matured into an integration: a cordis plugin (`@mstar-harness/dsh`) adopting the engine, developed on the mstar-workflow private mirror (`dev-dsh`).
 
 ## Guidance
 
-**Placement** — the plugin lives with the engine's repo (mstar-workflow → upstreamable to mstar-harness as a permanent host-adapter package, mirroring `packages/opencode`). dsh-side distribution is an out-of-tree profile bundle (`dsh plugin --profile mstar add <package>`), NOT a package inside dsh-private.
+**Placement** — the plugin lives with the engine's repo (mstar-workflow → upstreamable to mstar-harness as a permanent host-adapter package, mirroring `packages/opencode-v2`). dsh-side distribution is an out-of-tree profile bundle (`dsh plugin --profile mstar add <package>`), NOT a package inside dsh-private.
 
 **Dependency model (three slots)**:
 - `dependencies`: pure external libs only (today `zod`) — the engine is NOT a runtime dependency. NEVER any `@deepseek-ai/dsh-*` (double-instance/type-split risk).

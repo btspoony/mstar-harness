@@ -1,5 +1,5 @@
 ---
-module: git worktree + cross-package build (engine dist → CLI/dsh/judgment suites)
+module: git worktree + cross-package build (engine dist → CLI/dsh/commands suites)
 date: 2026-09-15
 last_updated: 2026-09-25
 problem_type: tooling_decision
@@ -41,7 +41,7 @@ A later iteration measured the same mechanism in the **opposite direction**: a c
 
 1. **Make worktree readiness an executed step, in this order, in *your own* worktree** — and record the observed output in the round report:
    - `test -d node_modules || bun install --frozen-lockfile`
-   - `bun run --cwd packages/engine build` — plus **every other package whose `dist` the run path resolves** (the cross-package batches here resolve `engine`, `judgment` and `cli`), not only the package a plan names as the dependency
+   - `bun run --cwd packages/engine build` — plus **every other package whose `dist` the run path resolves** (the cross-package batches here resolve `engine`, `commands` and `cli`), not only the package a plan names as the dependency
    - the package typecheck (`bunx tsc --noEmit -p packages/<pkg>/tsconfig.json`) → exit 0
    - only then the selected test selectors
 2. **Name the build every number ran against.** Capture the dependency `dist` fingerprint (sha256 + mtime) or state "rebuilt this round from `<commit>`" next to the counts. A suite reported green without the build identity is not evidence.
@@ -71,7 +71,7 @@ The same staleness in the false-alarm direction costs a round differently: the f
 - *Readiness block that worked:* a plan's global constraint required every implementer round to run `test -d node_modules || bun install --frozen-lockfile` → `bun run --cwd packages/engine build` → package typecheck → selectors in its own worktree, recording exit codes; the round that followed it reported the install (414 packages, ~1.6 s), the build exit 0, typecheck exit 0, and an unmodified lockfile.
 - *Fresh-build re-measurement:* the two packages react differently, which is exactly why the rule is per-consumer — the engine package tests its own source, so the stale `dist` cannot move it (its counts changed only when cases were added: `1532` when the cross-package re-measurement ran, `1534` after two hardening fixtures, `1538` at the plan tip), while the CLI package consumes the engine `dist` and moved `768/0` → `764/4` on the pre-fix fixture and back to `768/0` on the post-fix fixture — all measured against one fingerprinted engine `dist`.
 - *Cross-package freshness as a plan constraint:* the plan carried a mandatory note that a suite passing against a stale `dist` is not evidence, that the depended-on package must be rebuilt before any CLI run, and that every merged-state claim must be re-measured after a fresh build. Review dispatches repeated the rule ("report green without naming the build it ran against" was listed as a forbidden action).
-- *Stale `dist` producing a false alarm:* a combined 12-file batch in the integration worktree reported 2 failures while the worktree's package builds predated that round's fix wave; rebuilding the resolved packages (`engine`, `judgment`, `cli`) made the same batch 564 pass / 0 fail. The integration record keeps both numbers side by side so the pre-rebuild result is read as an environment artifact rather than as a regression the fix wave introduced.
+- *Stale `dist` producing a false alarm:* a combined 12-file batch in the integration worktree reported 2 failures while the worktree's package builds predated that round's fix wave; rebuilding the resolved packages (`engine`, `commands`, `cli`) made the same batch 564 pass / 0 fail. The integration record keeps both numbers side by side so the pre-rebuild result is read as an environment artifact rather than as a regression the fix wave introduced.
 
 ## Consolidation note
 

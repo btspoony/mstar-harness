@@ -19,6 +19,8 @@ tags:
 
 # Codex repo-bundled marketplace (discovery semantics, git-source registration, release ordering)
 
+<!-- version-pin-exempt: observed-environment -->
+
 ## Context
 
 The harness repo ships a portable Agent Plugins package at its root (`.codex-plugin/plugin.json` + `skills/`). The CLI's codex install flow previously wrote a **personal marketplace** entry into `~/.agents/plugins/marketplace.json` (name `personal`, `source: local`, path pointing at a CLI-maintained `~/{HARNESS_DIR}/harness` checkout). The user asked whether the repo could instead ship its own marketplace catalog at `.agents/plugins/marketplace.json` so the CLI stops maintaining personal JSON. Verified on codex-cli 0.144.1 (2026-08-31) and cut over (PR #172).

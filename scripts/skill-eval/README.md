@@ -1,5 +1,7 @@
 # skill-eval baseline (Spec A1)
 
+<!-- version-pin-exempt: observed-environment -->
+
 Maintenance-only evaluation harness for reproducible skill comparisons. This
 directory delivers the full Spec A1 pipeline: **prepare** (frozen case set +
 immutable manifest v2), **run** (argv-array subprocess execution with evidence

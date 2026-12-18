@@ -1,8 +1,8 @@
 # @mstar-harness/opencode-v2
 
-Morning Star harness plugin for [OpenCode](https://opencode.ai) 2.x, authored on the OpenCode V2 plugin SDK (the `@opencode/plugin` release is pinned by `packages/opencode-v2/package.json`).
+Morning Star harness plugin for [OpenCode](https://opencode.ai) v2, authored on the OpenCode V2 plugin SDK (the `@opencode/plugin` release is pinned by `packages/opencode-v2/package.json`).
 
-The published plugin is a `--target node` bundle for the OpenCode 2.x host process — a Node entry with a **Node >=24.18.0** floor (`node:sqlite`). The installer CLI is the same Node entrypoint with the same floor, including when it is invoked through `npx`: there is no second runtime to install for either entry.
+The published plugin is a `--target node` bundle for the OpenCode v2 host process — a Node entry with a **Node floor declared in `package.json#engines`** (`node:sqlite`). The installer CLI is the same Node entrypoint with the same floor, including when it is invoked through `npx`: there is no second runtime to install for either entry.
 
 ## Install
 
@@ -22,7 +22,7 @@ Or use the installer CLI:
 npx @mstar-harness/cli init --target opencode
 ```
 
-That command executes the CLI's Node-shebang bin, so it needs **Node >=24.18.0** on PATH — `npx` fetches the package but does not supply the runtime. The equivalent explicit form is `node node_modules/@mstar-harness/cli/dist/mstar-harness.js init --target opencode`.
+That command executes the CLI's Node-shebang bin, so it needs **the Node floor declared in `package.json#engines`** on PATH — `npx` fetches the package but does not supply the runtime. The equivalent explicit form is `node node_modules/@mstar-harness/cli/dist/mstar-harness.js init --target opencode`.
 
 See [`INSTALL.md`](./INSTALL.md) for the full setup flow and the installer's write set.
 
@@ -65,12 +65,12 @@ Explicit **non-claims**: **`patch`** (its input shape at the pinned SDK tag is n
 
 ## Runtime floors
 
-- **Node >=24.18.0** — both entries on this host: the OpenCode 2.x process runs the plugin bundle, and the installer CLI is the same Node entrypoint. The engine store API uses in-process `node:sqlite` and is loaded lazily, so an engine without that surface still mounts the plugin while a store-backed check refuses with upgrade guidance.
+- **Node floor declared in `package.json#engines`** — both entries on this host: the OpenCode v2 process runs the plugin bundle, and the installer CLI is the same Node entrypoint. The engine store API uses in-process `node:sqlite` and is loaded lazily, so an engine without that surface still mounts the plugin while a store-backed check refuses with upgrade guidance.
 - **Development only**: the monorepo's own build and `bundle-assets` scripts run under the repository's development toolchain; installing or running the published plugin does not need it.
 
 ## Verification status
 
-These claims are declaration- and source-grounded at the pinned SDK tag declared in `packages/opencode-v2/package.json`, and the packaged artifact is exercised by a reproducible smoke (`npm pack` → temp-prefix install → a real Node child imports the installed entry and asserts the plugin id, the Effect lifecycle, the bundled agent/command/skill assets, a nested skill reference, and the engine metadata). **Installed-host behavior is not verified**: no OpenCode 2.x host run is claimed here.
+These claims are declaration- and source-grounded at the pinned SDK tag declared in `packages/opencode-v2/package.json`, and the packaged artifact is exercised by a reproducible smoke (`npm pack` → temp-prefix install → a real Node child imports the installed entry and asserts the plugin id, the Effect lifecycle, the bundled agent/command/skill assets, a nested skill reference, and the engine metadata). **Installed-host behavior is not verified**: no OpenCode v2 host run is claimed here.
 
 ## Docs
 

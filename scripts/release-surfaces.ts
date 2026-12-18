@@ -120,25 +120,23 @@ export function locateVersionSpan(text: string, versionPath: string): [number, n
   for (let s = 0; s < segs.length; s++) {
     const last = s === segs.length - 1;
     if (/^\d+$/.test(segs[s])) {
-      // array index segment
       if (text[i] !== "[") return undefined;
       i = skipWs(text, i + 1);
       const want = parseInt(segs[s], 10);
       for (let k = 0; k < want; k++) {
-        if (text[i] === "]") return undefined; // fewer elements than the index
+        if (text[i] === "]") return undefined;
         const after = skipValue(text, i);
         if (after === -1) return undefined;
         i = skipWs(text, after);
         if (text[i] !== ",") return undefined;
         i = skipWs(text, i + 1);
       }
-      if (text[i] === "]") return undefined; // index out of range
+      if (text[i] === "]") return undefined;
     } else {
-      // object key segment
       if (text[i] !== "{") return undefined;
       i = skipWs(text, i + 1);
       for (;;) {
-        if (text[i] === "}") return undefined; // key absent
+        if (text[i] === "}") return undefined;
         if (text[i] !== '"') return undefined;
         const keyEnd = skipString(text, i);
         if (keyEnd === -1) return undefined;
@@ -295,9 +293,9 @@ export const ROOT_VERSIONED_DEPENDENCIES: readonly string[] = ENGINE_RANGE_SURFA
 
 /**
  * Workspaces a release bumps, as lockfile workspace keys: one per `packages/*`
- * version surface. Private workspaces outside the surface list (`packages/judgment`
- * stays at `0.0.0`) are deliberately excluded — they are never bumped, so their
- * recorded version is not drift.
+ * version surface. Workspaces outside the surface list are private and
+ * deliberately excluded — they are never bumped, so their recorded version is
+ * not drift.
  */
 export const RELEASED_WORKSPACES: readonly string[] = VERSION_SURFACES.filter(
   (s) => s.path.startsWith("packages/") && s.path.endsWith("/package.json") && !s.versionPath,

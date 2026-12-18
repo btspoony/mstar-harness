@@ -21,6 +21,8 @@ tags:
 
 # Bash-to-TS porting: byte parity before deletion, golden fixtures after
 
+<!-- version-pin-exempt: observed-environment -->
+
 ## Context
 
 The v2.0.0 iteration ported four bash scripts (`sdd-workspace`, `task-brief`, `review-package`, `tech-debt-rollup.sh`) into `@mstar-harness/engine` TypeScript modules. The contract was **byte parity**: the TS output had to match the bash output exactly on the same inputs. The scripts were deleted only in the closing slice, after parity was proven and the TS surface became the documented default. Two classes of traps dominated the work: **shell semantics that look obvious but aren't** (jq, awk), and **ordering decisions** (fail-closed before override; parity before deletion).

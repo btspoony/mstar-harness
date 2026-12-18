@@ -44,8 +44,9 @@ const ENGINE_REF = /@mstar-harness\/(?:engine|cli)/;
 
 /**
  * Harness skills that must load standalone BEYOND the `mstar-*` corpus.
- * The expected set itself is DERIVED from readdir (S-d): every
- * `skills/mstar-*` dir is by definition a harness skill that must load, so
+ * The expected set itself is DERIVED from readdir (S-d): every mstar-* dir
+ * under `skills/` is by definition a harness skill that must load — see
+ * scripts/drift-lint.ts Guard 4 — so
  * adding a new mstar-* skill without a loadable SKILL.md fails loudly
  * instead of silently becoming "optional". `pm` is the only non-mstar-*
  * harness skill.
@@ -152,7 +153,6 @@ for (const file of collectMarkdown("skills")) {
   callouts += scan.callouts;
   failures.push(...scan.failures);
 
-  // Blockquote runs: consecutive lines starting with `>`.
   const runs = blockquoteRuns(lines);
 
   for (let i = 0; i < lines.length; i++) {

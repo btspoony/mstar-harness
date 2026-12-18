@@ -19,6 +19,8 @@ tags:
 
 # In-loop browser harness verification for dsh client plugin bundles
 
+<!-- version-pin-exempt: observed-environment -->
+
 ## Context
 
 dsh client plugin bundles (closure-factory CJS, served at `/plugins/<id>/client.js`, loaded as classic scripts via `window.__ModuleLoader__.load({ id, factory })`) were historically verified by node-vm materialization shims and "style tag injected" assertions — which repeatedly missed real rendering failures. Real defects that slipped through: digit-leading CSS-module hashes (all styles dropped, see `docs/knowledge/ui-bugs/mstar-panel-css-module-hash-selectors.md`) and ReactFlow v12 silently dropping edges whose endpoint nodes expose no `<Handle>` (SSR tests cannot see either). The panel has since moved from react-flow to an **HTML/CSS zone dashboard** (iteration/tasks/agents zones + footer + agent-event dock, dual-theme) — the harness remains the acceptance path for CSSOM-level, computed-style, animation, and layout-invariant failures. The environment often cannot restart the user's live dsh web, so an explicitly requested independent E2E run may verify the **rebuilt bundle** in a **real browser engine** without touching the running GUI. This does not authorize in-loop browser work.

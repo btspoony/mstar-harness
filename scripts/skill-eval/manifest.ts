@@ -52,9 +52,9 @@ export type SandboxMode = (typeof SANDBOX_MODES)[number];
 /** Per-route case counts: every route carries 4 dev + 2 heldout cases. */
 export const DEV_CASES_PER_ROUTE = 4;
 export const HELDOUT_CASES_PER_ROUTE = 2;
-export const TOTAL_CASES = ROUTES.length * (DEV_CASES_PER_ROUTE + HELDOUT_CASES_PER_ROUTE); // 30
-export const TOTAL_DEV_CASES = ROUTES.length * DEV_CASES_PER_ROUTE; // 20
-export const TOTAL_HELDOUT_CASES = ROUTES.length * HELDOUT_CASES_PER_ROUTE; // 10
+export const TOTAL_CASES = ROUTES.length * (DEV_CASES_PER_ROUTE + HELDOUT_CASES_PER_ROUTE);
+export const TOTAL_DEV_CASES = ROUTES.length * DEV_CASES_PER_ROUTE;
+export const TOTAL_HELDOUT_CASES = ROUTES.length * HELDOUT_CASES_PER_ROUTE;
 /** Smoke = exactly 3 existing dev cases with these three coverage tags. */
 export const SMOKE_CASE_COUNT = 3;
 export const SMOKE_REQUIRED_TAGS = [

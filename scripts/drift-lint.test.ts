@@ -975,9 +975,9 @@ describe("citesKnowledgeConventions — anchored exemption (W-2)", () => {
 describe("checkFiveQuestionCorpus — Guard 5 five-question runtime smoke", () => {
   const SKILLS_ROOT = join(import.meta.dir, "..", "skills");
 
-  /** The real shipped corpus as the guard sees it: every
- * `skills/mstar-*` SKILL.md, with the repo-relative `rel` the guard
- * filters on. */
+  /** The real shipped corpus as the guard sees it: every mstar-* SKILL.md
+ * under `skills/`, with the repo-relative `rel` the guard filters on —
+ * see scripts/drift-lint.ts Guard 5. */
   const realCorpus = () =>
     readdirSync(SKILLS_ROOT, { withFileTypes: true })
       .filter((entry) => entry.isDirectory() && entry.name.startsWith("mstar-"))

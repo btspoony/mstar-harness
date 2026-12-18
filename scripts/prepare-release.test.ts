@@ -178,7 +178,7 @@ describe("workspaceVersionsFromLockfile (lockfile workspace facts)", () => {
   "workspaces": {
     "packages/engine": { "version": "1.0.1" },
     "packages/cli": { "version": "1.0.2" },
-    "packages/judgment": { "version": "0.0.0" },
+    "packages/private-fixture": { "version": "0.0.0" },
   },
 }
 `;
@@ -187,7 +187,7 @@ describe("workspaceVersionsFromLockfile (lockfile workspace facts)", () => {
     // never the private workspace that no release bumps.
     expect(drift).not.toContain("packages/cli");
     expect(drift).toContain("packages/engine");
-    expect(drift).not.toContain("packages/judgment");
+    expect(drift).not.toContain("packages/private-fixture");
     expect(drift).toEqual(RELEASED_WORKSPACES.filter((p) => p !== "packages/cli"));
   });
 
@@ -195,13 +195,13 @@ describe("workspaceVersionsFromLockfile (lockfile workspace facts)", () => {
     const lock = (at: (path: string) => string, range: string) => `{
   "workspaces": {
     "": { "name": "root", "dependencies": { "@mstar-harness/engine": ${JSON.stringify(range)} } },
-${[...RELEASED_WORKSPACES, "packages/judgment"]
+${[...RELEASED_WORKSPACES, "packages/private-fixture"]
   .map((path) => `    "${path}": { "version": ${JSON.stringify(at(path))} },`)
   .join("\n")}
   },
 }
 `;
-    const all = (version: string) => (path: string) => (path === "packages/judgment" ? "0.0.0" : version);
+    const all = (version: string) => (path: string) => (path === "packages/private-fixture" ? "0.0.0" : version);
 
     expect(lockfileReleaseGate(undefined, "1.0.2", "v1.0.2")).toEqual({
       status: "skipped",
@@ -231,7 +231,7 @@ ${[...RELEASED_WORKSPACES, "packages/judgment"]
     expect(workspaceDrift.lines).toContain(
       "MISMATCH bun.lock workspace version (packages/engine): tag v1.0.2 => 1.0.2, lockfile has 1.0.1",
     );
-    expect(workspaceDrift.lines.join("\n")).not.toContain("packages/judgment");
+    expect(workspaceDrift.lines.join("\n")).not.toContain("packages/private-fixture");
 
     const rangeDrift = lockfileReleaseGate(lock(all("1.0.2"), "^1.0.1"), "1.0.2", "v1.0.2");
     expect(rangeDrift).toEqual({
@@ -251,14 +251,14 @@ describe("syncLockfile (workspace versions)", () => {
   const lockfile = (at: (path: string) => string, range: string) =>
     `{\n  "lockfileVersion": 2,\n  "configVersion": 1,\n  "workspaces": {\n    "": {\n      "name": "root",\n      "dependencies": {\n        "@mstar-harness/engine": ${JSON.stringify(range)},\n      },\n    },\n${[
       ...RELEASED_WORKSPACES,
-      "packages/judgment",
+      "packages/private-fixture",
     ]
       .map(
         (path) =>
           `    "${path}": {\n      "name": "@mstar-harness/${path.split("/").pop()}",\n      "version": ${JSON.stringify(at(path))},\n    },\n`,
       )
       .join("")}  },\n}\n`;
-  const atVersion = (version: string) => (path: string) => (path === "packages/judgment" ? "0.0.0" : version);
+  const atVersion = (version: string) => (path: string) => (path === "packages/private-fixture" ? "0.0.0" : version);
   /** Injected runner: no spawn, no network — it only decides what the sync sees. */
   const runner =
     (outcome: Partial<{ exitCode: number | null; signalCode: string | null; stdout: string; stderr: string }>) =>
@@ -281,7 +281,7 @@ describe("syncLockfile (workspace versions)", () => {
       });
       const written = readFileSync(join(tmp, "bun.lock"), "utf8");
       expect(
-        workspaceVersionsFromLockfile(written).every((e) => e.version === "1.0.2" || e.path === "packages/judgment"),
+        workspaceVersionsFromLockfile(written).every((e) => e.version === "1.0.2" || e.path === "packages/private-fixture"),
       ).toBe(true);
       expect(lockfileRootRangeDrift(written, { "@mstar-harness/engine": "^1.0.2" })).toEqual([]);
     } finally {
@@ -380,11 +380,11 @@ describe("syncLockfile (workspace versions)", () => {
       });
     const write = (version: string) => {
       writeFileSync(join(tmp, "package.json"), root(version));
-      for (const path of [...RELEASED_WORKSPACES, "packages/judgment"]) {
+      for (const path of [...RELEASED_WORKSPACES, "packages/private-fixture"]) {
         mkdirSync(join(tmp, path), { recursive: true });
         writeFileSync(
           join(tmp, path, "package.json"),
-          JSON.stringify({ name: `@mstar-harness/${path.split("/").pop()}`, version: path === "packages/judgment" ? "0.0.0" : version }),
+          JSON.stringify({ name: `@mstar-harness/${path.split("/").pop()}`, version: path === "packages/private-fixture" ? "0.0.0" : version }),
         );
       }
     };

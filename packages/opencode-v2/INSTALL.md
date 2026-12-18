@@ -1,11 +1,11 @@
-# Installing Morning Star for OpenCode 2.x
+# Installing Morning Star for OpenCode v2
 
-This package (`@mstar-harness/opencode-v2`) is the OpenCode 2.x entry.
+This package (`@mstar-harness/opencode-v2`) is the OpenCode v2 entry.
 
 ## Prerequisites
 
-- [OpenCode.ai](https://opencode.ai) **2.x** installed — the `opencode` CLI must be on `PATH` for a real (non-`--dry-run`) install: the installer refuses a real install when the host binary is missing, naming the OpenCode install, before any config is written.
-- **Runtime:** the published plugin runs in OpenCode's Node process and needs **Node >=24.18.0** (`node:sqlite`). The installer CLI is the same Node entrypoint with the same floor, including when it is invoked through `npx`; no second runtime is involved for either entry. Building this monorepo from source is development work with its own documented setup.
+- [OpenCode.ai](https://opencode.ai) **v2** installed — the `opencode` CLI must be on `PATH` for a real (non-`--dry-run`) install: the installer refuses a real install when the host binary is missing, naming the OpenCode install, before any config is written.
+- **Runtime:** the published plugin runs in OpenCode's Node process and needs **the Node floor declared in `package.json#engines`** (`node:sqlite`). The installer CLI is the same Node entrypoint with the same floor, including when it is invoked through `npx`; no second runtime is involved for either entry. Building this monorepo from source is development work with its own documented setup.
 
 ## Installation
 
@@ -65,7 +65,7 @@ Verify the result:
 npx @mstar-harness/cli doctor --target opencode
 ```
 
-`doctor` validates the plural-key contract, reports MCP configuration as `aligned` / `mismatch` / `unavailable`, and checks Node >=24.18.0.
+`doctor` validates the plural-key contract, reports MCP configuration as `aligned` / `mismatch` / `unavailable`, and checks the Node floor declared in `package.json#engines`.
 
 ## Usage
 
@@ -76,7 +76,7 @@ npx @mstar-harness/cli doctor --target opencode
   - **`harness-commands/`** — copy of repo `commands/`.
 - It does **not** read `<cwd>/skills` or `<cwd>/agents`, so OpenCode's `process.cwd()` (your app project root) does not affect harness resolution.
 - Bootstrap prompt entry is injected once with `<IMPORTANT_FOR_HARNESS>` on the first user message; `system` content is never touched.
-- **Capability boundary:** the runtime gates claim exactly `write` / `edit` / `subagent` coverage — `patch`, `shell`, and Code Mode (`execute`/`opencode`/`browser`) are explicit non-claims. **Installed-host behavior is unverified**: the packaged artifact is smoke-tested under Node, but no OpenCode 2.x host run is claimed (see [`README.md`](./README.md)).
+- **Capability boundary:** the runtime gates claim exactly `write` / `edit` / `subagent` coverage — `patch`, `shell`, and Code Mode (`execute`/`opencode`/`browser`) are explicit non-claims. **Installed-host behavior is unverified**: the packaged artifact is smoke-tested under Node, but no OpenCode v2 host run is claimed (see [`README.md`](./README.md)).
 
 ## Monorepo / git checkout of this repository
 
@@ -110,7 +110,7 @@ Or re-run the installer CLI. Restart OpenCode after edits: the running plugin ke
 
 1. Check logs: `opencode run --print-logs "hello" 2>&1 | grep -i mstar`
 2. Verify the `plugins` line in your `opencode.json` (plural key)
-3. Make sure you're running OpenCode **2.x**
+3. Make sure you're running OpenCode **v2**
 
 ### Skills not found
 

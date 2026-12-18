@@ -29,116 +29,33 @@ If you were dispatched as an SDD implementer or task reviewer, skip PM orchestra
 
 **Continuous execution:** do not check in with the human between tasks. Stop only for BLOCKED, genuine ambiguity, or all tasks complete. When a plan declares `verification_cadence: sync-checkpoint` (`## Verification Checkpoints`), a planned Verification Checkpoint pulse gates only its dependent downstream tasks; unrelated ready work continues in parallel, and `on-track` proceeds with zero human interruption (contract and recovery → `mstar-verification/references/shared/evidence-contract.md` § Verification checkpoints).
 
-## Pre-flight plan scan
+## Decision Rules
 
-Before Task 1, scan plan once for:
+- **Pre-flight scan**: before Task 1, scan the plan once for tasks contradicting Global Constraints or plan-mandated items a review rubric would flag; batch all findings for the human in one message, else proceed silently.
+- **Ready-task scheduling (PM only)**: dispatch independent ready tasks concurrently after L2 worktree isolation; the primary coordinator alone updates `context.json`/`progress.md` and records row state through public plan verbs against the ACTIVE store.db-backed authority; each writable track has its own worktree/branch and unique absolute brief/report/diff paths; peers consume supplied paths directly; serialize only actual dependencies, overlapping ownership, a sticky session or delivery merge. Rescheduling trigger list → `mstar-iteration/references/phase-2-worktree-lease.md` §2.4. Scope/credential boundary and dependent-task readiness (`merge-base --is-ancestor` gate) → **`references/ready-task-scheduling.md`**.
+- **Red flags (NEVER)**: never share a worktree/ownership/session across parallel implementers; never paste plan/diff/history into dispatch prompts; never dispatch a reviewer without a diff file or use `HEAD~1` as review BASE; never pre-judge a reviewer, skip a selected task review, accept a missing verdict, or mark complete while a selected L2 review scope is uncovered; never re-dispatch a ledger-complete task; never let PM implement outside the bounded-lead rule; never sticky-resume a task reviewer or resume an implementer without `host_agent_id`. Full list → **`references/red-flags-and-cli.md`**.
+- **Fix rounds**: unverified rounds count; PM retains the complete ledger and scoped dispatch; round ≥2 attaches only relevant prior findings; honest non-convergence → re-feed or transfer to residual tracking, never silently close. Detail → **`references/after-all-tasks.md`**.
 
-- tasks contradicting Global Constraints
-- plan-mandated items that review rubric would flag as defects
+## Workflow
 
-Batch all findings for the human in one message. If clean, proceed silently.
+**Per-task loop (PM only)**: record `BASE_SHA` → `mstar sdd workspace` → `mstar sdd task-brief` → dispatch implementer with `task_budget` in Assignment front matter (fresh default; sticky after writing `{SDD_DIR}/implementer-session.json` with `host_agent_id`) → on `DONE` run `mstar sdd review-package BASE HEAD` → if selected (`--handoffs` or protected risk) dispatch a **fresh** `code-reviewer` L2 with `review_package_path` + `review_report_path = {SDD_DIR}/task-N-review.md`, else `taskReview: none` → fix loop → append one progress row then record via ordinary `mstar plan progress` → release dependents only after prerequisite commits are in their assigned base. Full step detail, implementer statuses, reviewer ⚠️ items and engine checks → **`references/per-task-loop.md`**.
 
-## Ready-task scheduling (PM only · Decision Rules)
+**After all tasks**: branch `mstar sdd review-package MERGE_BASE HEAD` → `{SDD_DIR}/review/` → dispatch **plan QC (L3)** with seats from `mstar review seats` and consolidated decision → fix Critical/Important findings by ownership/dependency, targeted re-review → PM Acceptance and direct complete per declared route proof. Full procedure → **`references/after-all-tasks.md`**; layer ownership → **`mstar-review-qc/references/review-responsibility-boundaries.md`**; Done rules → `mstar-harness-core` and `mstar-roles/references/project-manager/acceptance.md`.
 
-Dispatch independent ready tasks concurrently after L2 worktree isolation. Keep one canonical per-plan SDD root; the primary coordinator alone updates its context.json and progress.md and records row state through public plan verbs against the ACTIVE store.db-backed authority, never raw state edits. Prepare context-dependent helper outputs serially. Each writable track has its own worktree/branch and immutable task-specific absolute brief/report/diff paths. Subdirectories are artifact namespaces, not another SDD root. Parallel leaves consume supplied paths directly, never shared-context helpers or mutable checkout selectors; do not share a writable session or implementer-session.json. Use fresh parallel implementers. Serialize only actual dependencies, overlapping ownership, a sticky session or delivery merge, naming the dependency. A reviewer may run alongside unrelated ready implementation. Only the coordinator reconciles returned evidence into the shared ledger and the addressed row.
-
-**Rescheduling trigger:** a running background task is never a reason to stop scheduling. Re-run this ready-task check at the Phase-2 rescheduling triggers named in **`mstar-iteration/references/phase-2-worktree-lease.md` §2.4** — that file is the single authoritative home for the five trigger names and their reason vocabulary, and they are deliberately not re-listed here — and start every authorized independent ready task before waiting for an unrelated running task or plan. Waiting is valid only when nothing useful is ready: state the wait reason once and do not re-check or remind on unchanged facts.
-
-**Scope and credential boundary:** each brief carries the inherited plan id and absolute SDD/brief/report/diff paths. Leaf implementers/reviewers receive no coordinator session file/reference, token/revision, operation id or lifecycle authority. The single primary coordinator explicitly addresses the row for ordinary progress and, after QC/PM Acceptance and declared-route proof, direct complete; own current context may be derived and explicit constraints remain checked. Neither the leaf nor the coordinator invents a per-row identity, claim, transfer or preparation ceremony to advance valid recorded source/defaults.
-
-**Dependent-task readiness:** review approval alone does not make a prerequisite available. PM serially integrates the reviewed prerequisite commits, then creates or updates the idle dependent worktree from that integrated state before recording its `BASE_SHA` and dispatching. For each required reviewed commit, record `git -C "$FEATURE_CWD" merge-base --is-ancestor <prerequisite-sha> <BASE_SHA>` with exit 0; a missing commit blocks only that dependent task. Do not move an active task's base; independent ready tasks continue concurrently.
-
-## Per-task loop (PM only · Workflow)
-
-1. Record `BASE_SHA` (never use `HEAD~1` later)
-2. `mstar sdd workspace <plan-id>` → `SDD_DIR`（iteration L1 从 feature cwd 调用时：`MSTAR_CONTROL_ROOT=<main-repo-root>`（= **Git 派生的主 worktree 根**；Git 主 worktree 发现失败（`readMainWorktree` 返回 null）时 fail closed）或 `mstar sdd workspace <plan-id> <main-repo-root>`；显式 Git root 必须与派生主根 canonicalize 一致，delivery checkout/外来检出被拒而非静默重定向；probe 仅查 `status.json` 或任一 workflow snapshot 文件存在性，不校验 `workflows[]`（这是当前发现探针，不是 ACTIVE 状态读写路由）；无文件命中则使用主根下的固定 `.mstar`（`.agents/` 回退已退役），不因 linked worktree 缺文件而拒绝）
-3. `mstar sdd task-brief <plan> N` → brief file
-4. Dispatch implementer:
-    - Copy the plan task's budget into the Assignment front matter key **`task_budget`** (shape → `mstar-roles/references/project-manager/dispatch-and-assignment.md` § Assignment Template (Canonical); one-round capacity criterion → `mstar-artifacts/references/plan-quality-bar.md` item 7) — front matter is the only field contract, so a budget stated in the body declares nothing
-    - **`sdd_implementer_session: fresh`** (default) — new subagent; templates: `references/implementer-prompt.md`
-    - **`sdd_implementer_session: sticky`** — first task: same as fresh + write `{SDD_DIR}/implementer-session.json` with `host_agent_id`; later tasks: host **resume** + `references/implementer-continuation-prompt.md` (see **`references/sticky-implementer-session.md`**)
-5. On `DONE`: `mstar sdd review-package BASE HEAD` → diff file
-6. If the round's selection includes a task review (declared `--handoffs`, or a protected risk in `--risks`): dispatch **fresh** task reviewer — role **`code-reviewer`** (L2; **not** `qc-specialist*`; host fallback generic + C5b → `mstar-host` C5) — brief, implementer report, diff, Global Constraints, and the reviewer's own output **`REPORT_FILE`** = `{SDD_DIR}/task-N-review.md`; the Assignment carries `review_package_path` (the diff input) plus **`review_report_path`** = the same `{SDD_DIR}/task-N-review.md` — `references/task-reviewer-prompt.md` — **never** sticky resume for reviewers. Otherwise the selection is `taskReview: none`: skip to step 8 and record the unit with `review mode: none`
-7. Fix loop for Critical/Important findings from a selected task review; re-review until approved. PM reads `{SDD_DIR}/task-N-review.md` — the L2 report, never the implementer's `task-N-report.md` — before appending step 8: the earned `Task quality` and partial findings stand for the reviewed scope, but assigned review scope left uncovered blocks task-complete and dependent release, so PM routes the remaining scope through a fresh/tightened reviewer dispatch; it never overwrites an `Approved` earned for checked scope or invents `Needs fixes` because the budget ended
-8. Append progress.md with exactly one row per completed task — `review clean, review: task-N-review.md` after a selected L2 returned `Approved`, or `review mode: none` when the round's selection was `taskReview: none` (no L2 verdict exists to await); the clause follows that round's selection, while resume's `--task-review` defaults to **per-round**: omitted, each ledger row verifies its unit by its own clause, and explicit `selected`/`none` narrows it (§ Progress ledger) — then record the task with ordinary mstar plan progress under the workflow's primary coordinator and explicit plan address. Inspect the applied/replay receipt and resolve only a genuine conflict; retain applied components where the verb documents partial semantics. Keep sticky implementer-session.json last_task in sync. Never add raw snapshot writes, token copying, per-row bind or ownership transfer. Row scope/configuration/ledger semantics → mstar-artifacts/references/status-and-residuals.md; task/row integration → mstar-iteration/references/phase-2-worktree-lease.md; public parameters/recovery → mstar-use-cli/references/plan-and-workflow.md.
-9. Release dependent tasks only after reviewed prerequisite commits are present in their assigned base, per Dependent-task readiness above; independent ready tasks need not wait
-
-**Never** dispatch parallel writers without isolated worktrees and disjoint ownership. Merge their outputs serially before producing the plan review-package.
-Serial delivery merge commits use the already-configured identity; missing/failing identity is Blocked, never fabricate or use per-commit identity overrides → `mstar-roles/references/_shared/leaf-executor-core.md` § Git NEVER (repo writes).
-
-Detail: **`references/file-handoffs.md`**.
-
-> **Engine check:** run `mstar sdd workspace <plan-id>` / `mstar sdd task-brief <plan-file> <task-number>` / `mstar sdd review-package <base> <head>` (engine `assertBaseSha`, `sddWorkspace`, `taskBrief`, `reviewPackage`) to drive the loop steps above. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
-
-> **Dispatch channel:** implementer, selected-reviewer and plan-QC dispatches follow the active host's mounted delegation channel; channel choice, sticky-session support and read-only fan-out belong to the active `mstar-host` reference and `mstar-host/references/host-quirks.md` § `<host>`, with sticky continuation → `references/sticky-implementer-session.md` § Host mapping.
-
-## Implementer statuses
-
-| Status | PM action |
-|--------|-----------|
-| DONE | review-package → selected task review, or direct ledger append when none was selected |
-| DONE_WITH_CONCERNS | read concerns; fix scope issues before review |
-| NEEDS_CONTEXT | provide context; re-dispatch. Budget overrun (the declared round cannot close its Files and gates) → split the task per `mstar-artifacts/references/plan-quality-bar.md` item 7 and re-dispatch with a fresh budget |
-| BLOCKED | more context, split task, or escalate human — **never** same-model blind retry. Budget overrun → split the task per `mstar-artifacts/references/plan-quality-bar.md` item 7 and re-dispatch with a fresh budget |
-
-## Reviewer ⚠️ items
-
-`⚠️ Cannot verify from diff` does not block other findings. PM must resolve each before task complete.
-
-## After all tasks
-
-1. `mstar sdd review-package MERGE_BASE HEAD` → branch diff in `{SDD_DIR}/review/`
-2. PM dispatches **plan QC (L3)** over the integrated deliverable — seats from `mstar review seats` (`--risks`; `--handoffs` selects a task review; `--tri "<owner>: <reason>"` is the only tri override) — with branch review-package path and report paths under `{SDD_DIR}/review/`; every selection writes `qc-consolidated.md`. Layer SSOT → **`mstar-review-qc/references/review-responsibility-boundaries.md`**. PM writes `{SDD_DIR}/review/qc-consolidated.md` and durable main-plan gate summary.
-3. Critical/Important QC findings → fix assignments partitioned by ownership/dependency, then targeted re-review. Independent fixes run concurrently; PM retains the complete findings ledger. Fix rounds run on four mechanics — the per-task fix loop applies the same (`references/file-handoffs.md`):
-    - **Unverified rounds count**: a fix round without verification evidence (reviewer not confirmed / report not on disk) is **not clean** — re-check and count the round; never enter the convergence branch.
-    - **Complete ledger, scoped dispatch**: PM retains every open finding, including unverified items; each fix assignment carries only its owned findings and relevant fix delta. Unrelated findings do not expand a leaf task.
-    - **Capped cross-round excerpt**: from round ≥2, the fix dispatch attaches only relevant prior findings and dispositions (advisory caps: ~500 words per round, ~1500 total — suggested values, not hard limits).
-    - **Honest non-convergence**: open findings at wave close → list them in detail and state the disposition — re-feed to the next fix round **or** transfer to residual tracking — never silently close.
-4. PM Acceptance → `mstar-harness-core` Done rules and `mstar-roles/references/project-manager/acceptance.md`. The primary coordinator then uses direct complete with independent QC, acceptance and declared-route proof: iteration verifies the real serial merge; standalone development verifies registered source; report-only needs QC/PM Acceptance under the policy declared at registration without invented Git. Task ledger completion is not row Done, and row Done does not discharge workflow delivery → `mstar-artifacts/references/plan-workflow-lifecycle-contract.md`.
+**CLI**: `mstar sdd workspace|task-brief|review-package|check-context|exec`（引擎 CLI，`MSTAR_CONTROL_ROOT` / `SDD_DIR` honored，`MSTAR_HARNESS_DIR` retired）；usage and evidence rule → **`references/red-flags-and-cli.md`**。
 
 ## Progress ledger（Evidence）
 
-PM at start: `cat {SDD_DIR}/progress.md`. Tasks marked complete are DONE — do not re-dispatch after compaction.
-
-PM appends exactly one row per completed task, under one of two conditions: a selected L2 returned `Approved` → `Task N: complete (<base>..<head>, review clean, review: task-N-review.md)`; the round's selection was `taskReview: none` → `Task N: complete (<base>..<head>, review mode: none)`, with no L2 verdict to await. The `complete` line alone marks a verified unit; a task review report is an evidence pointer, never the only verification input. The row clause follows that round's selection; `mstar sdd resume --task-review <selected|none>` defaults to **per-round**: omitted, each ledger row verifies its unit by its own clause, while explicit `selected` accepts only `review clean, review:` rows and explicit `none` only `review mode: none` rows (a mixed ledger reads completely under the omitted default; explicit policies stay strict).
-
-Minor findings → `## Minor (for plan QC)` section in same file.
-
-> **Engine check:** engine `readProgressLedger` to read the ledger above (no CLI form yet). On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
-
-## Red flags (NEVER)
-
-- Parallel implementers sharing a worktree, ownership, or session
-- Paste plan, diffs, or task history into dispatch prompts
-- Dispatch reviewer without diff file
-- `HEAD~1` as review BASE
-- Pre-judge reviewer ("do not flag", "at most Minor")
-- Skip a selected task review or accept missing verdict
-- Accept the L2 verdict from the message alone, or write L2 output to the implementer's `task-N-report.md` (the report is `{SDD_DIR}/task-N-review.md`)
-- Mark a task complete or release dependents while a selected L2 review's scope is uncovered
-- Re-dispatch tasks listed complete in ledger
-- PM thread implements outside the bounded-lead rule (`mstar-roles/references/project-manager.md` § PM Execution Boundary)
-- Sticky **resume** for task reviewers
-- Resume implementer without `host_agent_id` in `implementer-session.json`
-
-## CLI
-
-The SDD helpers are engine-backed commands under **`mstar sdd`**（引擎 CLI；原 bash 脚本已移除，行为语义不变）。Run the `mstar` binary from any checkout; `MSTAR_CONTROL_ROOT` / `SDD_DIR` remain honored, while `MSTAR_HARNESS_DIR` is retired (the value is read and ignored, no `unset` required).
-
-| Command | Usage |
-|--------|--------|
-| `mstar sdd workspace` | `PLAN_ID [CONTROL_ROOT]` → creates `{SDD_DIR}` under the verified main-worktree control harness (`MSTAR_CONTROL_ROOT` or 2nd arg when supplied); fail closed on Git main-worktree discovery failure or a supplied Git control root that is not main. `status.json` / snapshot existence is only a discovery probe, with directory / `.mstar` fallback; explicit non-Git standalone roots remain supported |
-| `mstar sdd task-brief` | `PLAN_FILE TASK_N [OUTFILE]` |
-| `mstar sdd review-package` | `BASE HEAD [OUTFILE]` |
-| `mstar sdd check-context` | Action-seam gate against resolved SDD context; arguments and refusal recovery → command `--help` |
-
-Developer check evidence: the task report's command plus its observed result; a retained log is optional. Route and citation rule → **`references/file-handoffs.md`** § Optional retained output. `mstar sdd exec` stays PM-only.
+PM at start: `cat {SDD_DIR}/progress.md`; tasks marked complete are DONE — never re-dispatch after compaction. PM appends exactly one row per completed task: `review clean, review: task-N-review.md` after a selected L2 `Approved`, or `review mode: none` when the round's selection was `taskReview: none`. `mstar sdd resume --task-review` defaults to per-round (mixed ledger passes omitted; explicit policies strict). Minor findings → `## Minor (for plan QC)`. Full ledger and resume contract → **`references/progress-ledger.md`**.
 
 ## References
 
-- `references/file-handoffs.md` — open when passing PM↔implementer artifacts as files, writing `context.json` / `progress.md`, or recording fix-loop evidence; paths and fix-loop evidence
-- `references/sticky-implementer-session.md` — open when choosing `fresh` vs `sticky` for a multi-task plan or resuming an implementer on another host; `fresh` vs `sticky`, ledger, host resume, micro-batch fallback
-- `references/implementer-prompt.md` — open when dispatching an SDD implementer on a fresh session (first task or `sdd_implementer_session: fresh`)
-- `references/implementer-continuation-prompt.md` — open when continuing the same implementer session for Task N>1 (`sdd_implementer_session: sticky`)
-- `references/task-reviewer-prompt.md` — open when a selected task review is dispatched (spec compliance + code quality)
-- `mstar-artifacts/references/plan-quality-bar.md` — open when dispatching SDD work, to check the plan meets the required self-containment standard; plan self-containment standard (plans must meet this before SDD dispatch)
+- Open **`references/ready-task-scheduling.md`** when scanning the plan before Task 1, scheduling ready tasks, or checking scope/credential/dependent-task readiness.
+- Open **`references/per-task-loop.md`** when running per-task loop steps 1–9, handling implementer statuses, or reading reviewer ⚠️ items and engine checks.
+- Open **`references/after-all-tasks.md`** when dispatching plan QC, running the fix loop, or recording PM Acceptance.
+- Open **`references/progress-ledger.md`** when appending progress ledger rows, recording minor findings, or checking resume policy.
+- Open **`references/red-flags-and-cli.md`** when checking the red flags (NEVER) or `mstar sdd` CLI usage.
+- Open **`references/file-handoffs.md`** when passing PM↔implementer artifacts as files, writing `context.json` / `progress.md`, or recording fix-loop evidence.
+- Open **`references/sticky-implementer-session.md`** when choosing fresh vs sticky, checking the ledger, host resume, or micro-batch fallback.
+- Open **`references/implementer-prompt.md`**, **`references/implementer-continuation-prompt.md`**, or **`references/task-reviewer-prompt.md`** when dispatching the matching role.
+- Open **`mstar-artifacts/references/plan-quality-bar.md`** when checking plan self-containment and task capacity before dispatch.

@@ -14,6 +14,8 @@ tags:
 
 # Committed bundles for checkout-root plugins
 
+<!-- version-pin-exempt: observed-environment -->
+
 ## Problem
 
 Hosts whose plugin root IS the repo checkout (zcode, and by convention cursor/codex/kimi in this repo) have no plugin build step: a config referencing a build output that lives only in a gitignored tree resolves to a nonexistent file after install. Conversely, tracking build outputs invites the question of how a stale copy is noticed — and the answer must not be a byte comparison, which measures the bundler version that produced the artifact rather than the source it was built from. (The original instance was `packages/mcp/dist/plugins/<target>/`; `packages/mcp` and its per-host bundles were deleted in favor of the `mstar mcp` CLI subcommand — `29c97f16` — so `mcp/bundles/` and `mcp:build` no longer exist. The pattern and its lessons below survive on the `hooks/` artifact and on the generated dashboard assets.)
@@ -24,7 +26,7 @@ Commit generated bundles into the plugin-root-visible path, mark them `@generate
 
 ## Process lessons (same iteration)
 
-1. **Registry union regressions recurred three times** (C6b dropped pr-review, C6c dropped process, C6d dropped judgment) because per-task scoped proofs never exercised the composition. Fix: every family round's proof must include the registry/definitions test (whole-directory preferred), not just its own file.
+1. **Registry union regressions recurred three times** (each round dropped a different registry family) because per-task scoped proofs never exercised the composition. Fix: every family round's proof must include the registry/definitions test (whole-directory preferred), not just its own file.
 2. **Smoke must not self-substitute host variables**: the first packaging smoke expanded `${ZCODE_PLUGIN_ROOT}` itself against a synthetic root, hiding the missing-bundle failure. Assemble the layout the manifest declares, assert the resolved executable exists, then launch.
 3. **Environment isolation claims need implementation receipts**: "PATH excludes mstar" was asserted before the smoke actually constructed a sanitized PATH (temp bin dir with only node/bun symlinks + a pre-spawn `mstar` non-resolution assertion).
 

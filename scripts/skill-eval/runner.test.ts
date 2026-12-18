@@ -341,7 +341,6 @@ describe("prepare — frozen baseline manifest (Task 1)", () => {
   test("prepare versions heldout hashes before tuning: heldoutDigest reacts only to heldout changes", async () => {
     const spy = makeSubprocessSpy();
 
- // Baseline run.
     const base = await prepareManifest(prepareArgs(setupMemory(), spy));
     expect(base.exit).toBe(0);
 
@@ -1238,7 +1237,6 @@ describe("Task 2: event adapter (synthetic events)", () => {
     );
     expect(findToolReadRecord(arrayCommand, "skills/demo/SKILL.md", 1)).toEqual({ turn: 1, line: 1, eventId: "item_9" });
 
- // No read-shaped record -> no hit.
     expect(findToolReadRecord(parseEventLines(claim + errorMention), "skills/demo/SKILL.md", 1)).toBeNull();
   });
 });

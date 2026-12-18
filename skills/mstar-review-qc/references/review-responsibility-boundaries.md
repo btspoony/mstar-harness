@@ -1,4 +1,4 @@
-# Review responsibility boundaries (1.0.0+)
+# Review responsibility boundaries (versioned contract)
 
 ## Four layers (orthogonal — do not collapse)
 
