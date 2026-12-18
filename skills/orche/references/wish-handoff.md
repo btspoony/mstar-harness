@@ -1,39 +1,40 @@
 # Wish and handoff stages
 
-`orche` owns both stages, never plans/implements/accepts work. `wish` writes nothing; `handoff` writes only the lead-design reference.
+`orche` owns both stages; never plans/implements/accepts. `wish` writes nothing; `handoff` only Lead Design.
 
-## `wish` — no Wish Prompt exists yet
+## `wish`
 
-1. Take the user's goal and fixed constraints as the subject. If empty, ask once; resolve subject, constraints or baseline from the repository/conversation instead of asking.
-2. Run the `mstar-wish` method (`SKILL.md` § Workflow, § Evidence): evidence/assumptions, constraints, problem-existence challenge, one user-value target, delusional + ambitious/conservative alternatives, metric/falsifier package, reusable Wish Prompt. Label claims evidence or hypothesis; never invent a baseline — write `unknown` with its first measurement. Keep every hard constraint intact.
-3. Return the report with its Wish Prompt; write nothing, start no agent, commit nothing. Tell the user to call `orche` with the Wish Prompt for `handoff` (or use `pm`/`pm-iteration`). Stop.
+1. Take goal + fixed constraints; ask once only if empty (else resolve from repo/chat).
+2. Run `mstar-wish` method: never invent baseline (`unknown` + first measurement); keep hard constraints. Return decision-ready Wish Report: Evidence, Constraints, Problem-existence challenge, three Approaches (Delusional lead), Metric/Falsifier package, Candidate Track Split preview (what decouples for concurrent `pm`s vs serialize), Open Decisions; omit monolithic Wish Prompt by default.
+3. Write nothing, start no agent, commit nothing. Tell the user to call `orche` for `handoff` (or `pm`/`pm-iteration`). Stop.
 
-## `handoff` — save and launch a self-contained Wish Prompt
+## `handoff`
 
 ### Dry-run
-
-On `dry-run`, stop after Discover and the AC list: report reference path, design file name, lead choice or question, session name, cwd, carrier and intended first message. Write no file, launch/send nothing; never claim a handoff.
+On `dry-run`, stop after Discover + AC list: report reference path, design file, lead choice/question, session, cwd, carrier, first message. Write/launch/send nothing; never claim handoff.
 
 ### Discover before asking
+Resolve from invocation/report/workspace; ask once only if missing/ambiguous.
+- **Lead choice** — invocation/report/user; never guess unnamed (carrier templates/CLI list as context).
+- **Notes dir** — `{NOTES_DIR}` (default `.mstar/notes/`; honor `.mstarc notes_dir`, `mstar harness paths`), dated `{NOTES_DIR}/YYYY-MM-DD/`; create if absent; no project id.
+- **Design artifacts** — N=1: `{NOTES_DIR}/YYYY-MM-DD/<slug>-lead-design.md`; N>=2: `{NOTES_DIR}/YYYY-MM-DD/<slug>/` with `00-overview.md` + one `track-<id>-<slug>.md` per track; create-only, never overwrite without asking.
+- **Repo cwd/session** — repo root, short unique channel name (read live sessions first); derive when clear. **Channel** — host carrier (`references/channel.md`).
 
-Find values from the invocation, Wish Prompt and workspace; ask once only for what stays missing or ambiguous.
+### Save artifacts
+Write Wish facts + date/source note before launch; AC list before editing; dated folder; no DB row, schema or gate.
+- **N=1** — `<slug>-lead-design.md`: lead approach (mechanism, feasibility/cost/risk, validation), hard constraints, metric/guardrails/falsifier, AC list.
+- **N>=2** — `00-overview.md`: goal, Owner rulings, hard constraints, metric/falsifier, Parallel Track Matrix, dependency/merge order, cadence/`mgr` recommendation (`references/dispatch.md`), Handoff AC list; each `track-<id>-<slug>.md` self-contained: scope, owned/forbidden paths, checkpoints, verification; no unrelated noise.
 
-- **Lead choice** — from invocation, Wish Prompt or user's words; never guess when unnamed (use `hc templates` or CLI list as context).
-- **Notes directory** — `{NOTES_DIR}` (default `.mstar/notes/`; honor `.mstarc notes_dir` and `mstar harness paths`), dated `{NOTES_DIR}/YYYY-MM-DD/`; create when absent; no project id.
-- **Design file** — `<wish-slug>-lead-design.md` under that date; create-only, never overwrite without asking.
-- **Repository cwd and session name** — current repository root and a short non-colliding channel name (read live sessions first); derive when clear.
-- **Channel** — active host's carrier from `references/channel.md`.
+### Launch
+1. Follow `references/channel.md`: read carrier skill + `--help`; never invent flags.
+2. Launch selected lead (delivery `pm`; non-delivery `mgr`) via interactive form; or one `pm` per decoupled track in isolated sibling worktrees/branches; `async-sidecar`: co-launch `pm`+`mgr` per `references/dispatch.md`; include track row + merge order.
+3. User-supplied address: use after confirmation, never duplicate. Observe only exposed facts; timeout/unconfirmed is not failure—inspect before retry, never blind-resend. Missing channel/choice: report recovery; ask Owner, never invent carrier. Leave sessions running; never kill/take over/operate them. Report path, leads, addresses, worktrees/branches, cadence, message, states, questions, `AC | Evidence | Result` table.
 
-### Save the lead design
+### Launch Prompt Template
+Host-resolved trigger: exact skill-load spelling (positional token expands vs explicit skill read) is owned by active host page. Fill angle fields; shell-safe (no quotes/backticks):
 
-Before launch, write the lead-design reference: lead approach (title, mechanism, feasibility/cost/risk, validation), hard constraints, metric, guardrails, falsifier and full Wish Prompt verbatim. When decoupled tracks can advance concurrently, add the parallel track matrix and goal-driven verification cadence / `mgr` sidecar recommendation (`final`, `sync-checkpoint`, `async-sidecar`, `external-e2e`) from `references/dispatch.md`. Use only Wish facts; add date/source note; publish the AC list before editing; keep the file in `{NOTES_DIR}/YYYY-MM-DD/`; no DB row, schema or gate applies.
-
-### Launch and hand off
-
-1. Follow `references/channel.md`; read the carrier's skill and `--help` before acting; never invent flags.
-2. Launch the selected lead (delivery → `pm`; persistent non-delivery orchestration → `mgr`) with the carrier's interactive-agent form; put the first task in the launch message. It names the role, the absolute lead-design path and the Wish Prompt verbatim.
-3. For a parallel Lead Design, launch one `pm` per decoupled track in separate sessions with isolated sibling worktrees (never shared worktrees/branches); for `async-sidecar`, co-launch `pm` + `mgr` per `references/dispatch.md`. Put each track row and merge order in the first message.
-4. An existing user-supplied address is addressed directly after confirmation, never duplicated.
-5. Observe only exposed facts: session identity, first-message acceptance, replies. Timeout/unconfirmed is not failure; inspect before retry; never blind-resend. Missing channel/choice reports exact recovery; ask the Owner, never invent a carrier.
-6. Leave each launched session running; never kill, take over or operate it. This stage plans no work and launches only what the track/cadence matrix directs.
-7. Report reference path, lead(s), addresses, worktrees/branches, cadence recommendation, message sent, observed states, open questions and the `AC | Evidence | Result` table.
+- <host-resolved pm skill trigger>; complete the pm Boot chain before planning or editing.
+- Middle-layer lead <pm or mgr>, track <id>, worktree <abs-worktree>, branch <branch>: delegate implementation/testing/QC via subagents (1 Assignment => 1 invoke); never edit product code in-thread.
+- Absolute pointers: <abs lead-design.md (N=1)> or <abs 00-overview.md> + <abs track-<id>.md (N>=2)>.
+- Guardrails: worktree-only edits; never touch the primary checkout; never self-merge without explicit orchestrator authorization naming PR + exact head SHA; report checkpoints, blockers, PR readiness via <channel> send <orche-id>.
+- Include the track row and merge order: <track-row + merge-order>.

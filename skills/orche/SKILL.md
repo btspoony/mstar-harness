@@ -24,7 +24,7 @@ description: "Cross-session orchestrator: launches/patrols `pm`/`mgr`/`drt` sess
 4. **Send.** State purpose, context gap, expected answer; claim `sent` only on acceptance.
 5. **Observe and patrol.** Timeout is not failure; classify from evidence. Patrol read-only on event or bounded schedule; inspect before retry; never blind-resend.
 6. **Steer or aggregate.** Steer on confirmed drift with lead and evidence; keep Owner digest; report through `report`.
-7. **Wish handoff.** No Wish Prompt → `wish`; else `handoff`.
+7. **Wish handoff.** No lead design → `wish`; else `handoff`.
 
 ## Decision Rules
 
