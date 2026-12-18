@@ -1304,7 +1304,7 @@ describe("the independent-review regressions", () => {
     const staged = await executeCommand("plan.status", { plan: PLAN, harness: world.harness }, { ...context(), cwd: world.base });
     expect(staged).toMatchObject({ status: "refused", code: "execution.not-active" });
     if (staged.status === "refused") {
-      expect(String((staged.details as { recovery?: unknown } | undefined)?.recovery ?? "")).toContain("mstar store activate");
+      expect(String((staged.details as { recovery?: unknown } | undefined)?.recovery ?? "")).toContain("docs/migration-6.0.md");
     }
   });
 

@@ -1172,12 +1172,6 @@ function renderFindings(findings: readonly MstarReviewFinding[]): string | null 
  * envelope's own order (the seats rank by impact-if-shipped; a class re-sort
  * would override that ranking).
  *
- * `opts` (and its `surface`) is optional and **layout-neutral**: it exists only
- * for caller compatibility with the two-surface signature callers already
- * write. It cannot select a layout, because § Local report archive requires the
- * archived body to be the posted body verbatim — a per-surface layout would
- * break that contract. Omit it freely.
- *
  * Envelope-dependent facts: the ` · Score <n>% (<band>)` segment on the verdict
  * head and the tally table appear only when the envelope carries a `tally`;
  * the `cause:` / `unscanned:` pair only for `incomplete`; `### Findings` only

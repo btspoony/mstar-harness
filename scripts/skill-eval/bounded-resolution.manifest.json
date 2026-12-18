@@ -1407,17 +1407,8 @@
       "store.upgrade": {
         "excluded": "minimal import behavior is covered by targeted command and engine tests, not the bounded interaction runner"
       },
-      "store.migrate": {
-        "excluded": "requires a reviewed issue/catalog migration manifest; independent of execution upgrade"
-      },
       "store.backup": {
         "excluded": "requires an initialized store fixture; no bounded interaction scenario is represented"
-      },
-      "store.activate": {
-        "excluded": "requires an applied issue/catalog migration manifest and attestation"
-      },
-      "store.retire": {
-        "excluded": "requires an activated issue/catalog migration"
       },
       "sdd.workspace": {
         "excluded": "spawns processes or needs a report corpus; explicit unverified route"

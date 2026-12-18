@@ -265,7 +265,9 @@ test("legacy authority refusal names the supported status recovery", async () =>
   expectAdoptionRefusal(
     refused,
     "[execution.not-active] the execution authority is staged; terminal adoption requires an active authority. " +
-      "Finish the reviewed activation with `mstar store activate --manifest <migration.json> --operator <name>`.",
+      "This staged execution store comes from a retired legacy-input discard: finish or abandon that discard on the 5.x release line " +
+      "described in docs/migration-6.0.md, move the staged store and its sidecars aside, then initialize a fresh execution store " +
+      "(`mstar harness init` then `mstar store init`).",
     "Run mstar status validate against the harness named in details.harness when present.",
   );
 });

@@ -68,7 +68,6 @@ function journalMode(db: DatabaseSync): string | undefined {
 /** see docs/specs/architecture/store-authority.md - every table the active-only base schema creates besides `schema_version`. */
 const KEPT_TABLES = [
   "store_meta",
-  "legacy_input_retirement",
   "execution_meta",
   "execution_workflows",
   "execution_registry",
@@ -127,21 +126,12 @@ describe("fresh execution base schema", () => {
     await freshStore(context);
     const db = openDb(context);
     try {
-      expect(columnNames(db, "store_meta")).toContain("legacy_input_retirement");
-      expect(tableNames(db)).toContain("legacy_input_retirement");
-
       const intents = db.prepare("select sql from sqlite_master where name = 'execution_collaboration_intents'").get() as {
         sql: string;
       };
       for (const kind of ["residual-add", "residual-close", "issue-move"]) expect(intents.sql).toContain(`'${kind}'`);
       expect(intents.sql).not.toContain("execution-register");
       expect(intents.sql).not.toContain("execution-import");
-
-      // see docs/specs/architecture/store-authority.md
-      // The discard ledger is the only retention contract the base schema keeps.
-      expect(columnNames(db, "legacy_input_retirement")).toEqual(
-        expect.arrayContaining(["from_path", "kind", "to_path", "sha256", "state", "cause", "moved_at"]),
-      );
     } finally {
       db.close();
     }

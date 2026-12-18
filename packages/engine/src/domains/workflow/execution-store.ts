@@ -90,7 +90,6 @@ import {
 } from "../../kernel/attestation.js";
 import { provisionRecoveryDocument } from "../../kernel/activation-provisioning.js";
 import {
-  legacyRetirementStarted,
   MIGRATIONS,
   readStoreAuthority,
   StoreError,
@@ -908,13 +907,6 @@ export async function readOperationReceipt(
   });
 }
 
-/**
- * §3 consistent state read: one read-only transaction over the whole graph,
- * returning the root register with its active lifecycles and the root token the
- * caller passes back as CAS. Refuses `execution.not-active` unless the execution
- * authority is active — a migrated or staged store is never read as empty
- * authority, and this reader mints no store.
- */
 /** The newest workflow-level receipt whose operation id carries one of `suffixes`, or null — read-only. */
 export async function readLatestTransitionReceipt(
   context: StoreContext,
@@ -1250,10 +1242,10 @@ function assertNoLegacyExecutionSources(context: StoreContext): void {
   if (sources.length > 0) {
     throw new ExecutionError(
       "execution.not-empty",
-      `the control harness at ${harnessDir} still holds live execution sources: ${sources.join(", ")}. ` +
-        `Execution state is never imported: retire them through \`mstar store init --discard-legacy\`; repositories ` +
-        `still holding file-era residual registers use the supported pre-upgrade bridge described in ` +
-        `docs/migration-6.0.md first. Nothing was created or modified.`,
+      `the control harness at ${harnessDir} still holds live file-era execution sources: ${sources.join(", ")}. ` +
+        `Execution state is never imported: use the 5.x release line bridge described in docs/migration-6.0.md to ` +
+        `retire the inputs and upgrade, or move them aside deliberately; then rerun mstar store init. ` +
+        `Nothing was created or modified.`,
     );
   }
 }
@@ -1268,12 +1260,11 @@ function assertActiveStoreAuthority(db: StoreDb): void {
       "store.not-active",
       `the execution store is ${authority}; ` +
         (authority === "staged"
-          ? legacyRetirementStarted(db)
-            ? "this staged store belongs to `mstar store init --discard-legacy`, so finish or retry that discard " +
-              "(`mstar store init --discard-legacy --harness <abs>`)"
-            : "finish the reviewed activation with `mstar store activate --manifest <migration.json> --operator <name>`"
+          ? "this staged execution store comes from a retired legacy-input discard: finish or abandon that discard on the " +
+            "5.x release line described in docs/migration-6.0.md, move the staged store and its sidecars aside, then " +
+            "initialize a fresh execution store with mstar store init"
           : "a store written by another build is never upgraded - recover work items from Git and collaboration and " +
-            "initialize a fresh execution store") +
+            "initialize a fresh execution store with mstar store init") +
         "; nothing was modified.",
     );
   }
@@ -1284,8 +1275,8 @@ function assertExecutionDomainEmpty(db: StoreDb, meta: ExecutionMeta): void {
   if (meta.authorityState === "staged") {
     throw new ExecutionError(
       "execution.not-active",
-      "the execution authority is staged. Finish the reviewed activation with " +
-        "`mstar store activate --manifest <migration.json> --operator <name>`; nothing was modified.",
+      "the execution authority is staged from a retired legacy-input discard. Finish or abandon it on the 5.x release line " +
+        "described in docs/migration-6.0.md, then initialize a fresh execution store with mstar store init; nothing was modified.",
     );
   }
   if (meta.authorityState === "active") {
@@ -2053,8 +2044,7 @@ export async function createExecutionWorkflow(
   const replay = await withExecutionTransaction(context, (tx) => {
     assertActiveExecutionAuthority(
       tx,
-      `the execution authority is ${tx.execution.authorityState}; domain creation requires an active authority. ` +
-        `A staged store is inspectable only through migration diagnostics.`,
+      `the execution authority is ${tx.execution.authorityState}; domain creation requires an active authority.`,
     );
     const recorded = readCommittedOperation(tx.db, tx.epoch, operationId);
     if (recorded === null) return null;
@@ -2076,8 +2066,7 @@ export async function createExecutionWorkflow(
   return withExecutionTransaction(context, (tx) => {
     assertActiveExecutionAuthority(
       tx,
-      `the execution authority is ${tx.execution.authorityState}; domain creation requires an active authority. ` +
-        `A staged store is inspectable only through migration diagnostics.`,
+      `the execution authority is ${tx.execution.authorityState}; domain creation requires an active authority.`,
     );
     // see docs/specs/architecture/store-authority.md - Idempotent replay: only the CURRENT epoch's committed receipt replays, and
     // only for the identical request. A different payload on the same id is a
@@ -3113,8 +3102,7 @@ export async function bindExecutionSession(
   return withExecutionTransaction(context, (tx) => {
     assertActiveExecutionAuthority(
       tx,
-      `the execution authority is ${tx.execution.authorityState}; binding a session requires an active authority. ` +
-        `A staged store is inspectable only through migration diagnostics.`,
+      `the execution authority is ${tx.execution.authorityState}; binding a session requires an active authority.`,
     );
     const recorded = readCommittedOperation(tx.db, tx.epoch, bind.operationId);
     if (recorded !== null) {

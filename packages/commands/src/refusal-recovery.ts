@@ -568,10 +568,6 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     argv: [["mstar", "store", "init", "--harness", text(details?.harness, "<harness>")]],
     prose: "Initialize the execution authority this checkout is missing, then rerun the refused command.",
   }),
-  "store.activate": ({ details }) => ({
-    argv: [["mstar", "store", "activate", "--manifest", text(details?.manifest, "<manifest>"), "--operator", text(details?.operator, "<operator>")]],
-    prose: "Finish the reviewed activation with its manifest and operator, then rerun the refused command.",
-  }),
   "collaboration.bind": ({ details }) => ({
     argv: [["mstar", "store", "collaboration", "bind", "--harness", text(details?.harness, "<harness>")]],
     prose: "Bring this store's collaboration lane to the state the refusal names, then rerun the refused command.",

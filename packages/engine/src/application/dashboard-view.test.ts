@@ -1054,7 +1054,7 @@ describe("runtime read model", () => {
     expect(typed.message).toContain("mstar store init");
   });
 
-  test("a non-ACTIVE execution authority refuses naming its activation recovery", async () => {
+  test("a non-ACTIVE execution authority refuses naming its recovery", async () => {
     const context = await workspace("runtime-staged-");
     await createPlanWorkflow(context, "p-runtime-staged", "Todo");
     const handle = await openStore(context, "write");
@@ -1066,12 +1066,9 @@ describe("runtime read model", () => {
 
     const failure = await readDashboardView({ context, view: "runtime" }).catch((error: unknown) => error);
     const typed = dashboardFailure(failure);
-    // see docs/specs/architecture/store-authority.md - The envelope reads the execution observation before the view body runs, so a
-    // staged authority refuses with the store's frozen `store.not-active` code --
-    // the one every execution-required view publishes -- and still names the
-    // reviewed activation as the recovery.
+    // see docs/specs/architecture/store-authority.md - staged authority refuses with the frozen store.not-active code and names the docs/migration-6.0.md 5.x bridge recovery.
     expect(typed.code).toBe("store.not-active");
-    expect(typed.message).toContain("mstar store activate");
+    expect(typed.message).toContain("docs/migration-6.0.md");
   });
 });
 

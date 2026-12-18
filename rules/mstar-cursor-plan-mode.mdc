@@ -11,13 +11,13 @@ When the Morning Star harness plugin or the `pm` entry is active and Cursor **Pl
 
 - Under ACTIVE, execution authority is `{HARNESS_DIR}/store.db` (fixed `.mstar/`). The main plan `{PLAN_DIR}/<plan-id>-<name>.md` remains an authored artifact; specs under `{SPECS_DIR}` when used. Read state via `mstar status validate` / `mstar plan status`; mutate only through public workflow/plan verbs. `.agents/` holds tracked corpora only and is never a harness root.
 - **CreatePlan** is a **session mirror** only; do not treat the Cursor plan file URI as the only plan record.
-- A control root with no ACTIVE store has no execution authority: bootstrap it with `mstar harness init` + `mstar store init` (or `mstar store init --discard-legacy` to retire execution-era file inputs), or track the work in conversation (no-plan mode). Root `status.json`, workflow snapshots, and session envelopes are read-only migration inputs — the retired file route refuses reads and writes (`execution.consumer-not-ready` / `execution.direct-write-refused`).
+- A control root with no ACTIVE store has no execution authority: bootstrap it with `mstar harness init` + `mstar store init` (for file-era inputs, use the published 5.x release line bridge in `docs/migration-6.0.md` first), or track the work in conversation (no-plan mode). Root `status.json`, workflow snapshots, and session envelopes are read-only migration inputs — the retired file route refuses reads and writes (`execution.consumer-not-ready` / `execution.direct-write-refused`).
 
 ## CreatePlan plan steps (mandatory prefix)
 
 Before any implementation step, `CreatePlan` **must** list these three bootstrap plan steps (in order) and complete them on disk/store; track execution progress in Morning Star's own `{HARNESS_DIR}/store.db`, `{PLAN_DIR}`, and `{SDD_DIR}/progress.md` without invoking host Todo tools:
 
-1. **`harness-init`** — `{HARNESS_DIR}/`, `{PLAN_DIR}/`, process-artifact gitignore via `mstar harness init`, then `mstar store init` for the ACTIVE store (or `mstar store init --discard-legacy` when execution-era files remain at the harness root)
+1. **`harness-init`** — `{HARNESS_DIR}/`, `{PLAN_DIR}/`, process-artifact gitignore via `mstar harness init`, then `mstar store init` for the ACTIVE store (for file-era inputs, use the published 5.x release line bridge in `docs/migration-6.0.md` first)
 2. **`mirror-plan`** — write the SSOT main plan markdown under `.mstar/plans/` (or resolved `{PLAN_DIR}`)
 3. **`spec-register`** — ACTIVE registry/workflow/plan rows via `mstar plan run`; prepared inputs via `mstar plan prepare`
 

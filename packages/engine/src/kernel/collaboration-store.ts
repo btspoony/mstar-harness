@@ -2617,16 +2617,6 @@ export function conflictRepairSettled(
   return false;
 }
 
-/**
- * note: The one published route out of a cache whose bytes an in-place settlement cannot honor.
- * A single text because three refusals publish it (the damaged-link branch, the laundering
- * branch and the receipt guard in collaboration-remote.ts), and because the cache can hold OTHER
- * unsettled intents - including a permitted send whose provider outcome is unknown. Stopping a
- * checkout proves nothing about those effects, so nothing may be deleted before they are settled
- * and the bytes recording them are retained: a fresh bind never restores an attempt id, a frozen
- * request or a receipt.
- */
-
 async function replaceDerivedLaneBelow(
   location: CollaborationLocation,
   below: number,
@@ -3611,7 +3601,7 @@ function malformedBinding(context: StoreContext): never {
   throw new StoreError(
     "collaboration.stale-binding",
     `The collaboration binding at ${bindingPath(context)} is malformed, so this checkout cannot be proven to belong to the ` +
-      `authority it would use. Re-record it deliberately with the supported authority verb (store init / store activate) ` +
+      `authority it would use. Re-record it deliberately with the supported authority verb (store init / store collaboration adopt) ` +
       `or restore the recorded binding; nothing was read or modified.`,
   );
 }

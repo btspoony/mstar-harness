@@ -2346,8 +2346,7 @@ export async function mutateExecutionWorkflow(
   return withExecutionTransaction(context, (tx) => {
     assertActiveExecutionAuthority(
       tx,
-      `the execution authority is ${tx.execution.authorityState}; a workflow transition requires an active authority. ` +
-        `A staged store is inspectable only through migration diagnostics.`,
+      `the execution authority is ${tx.execution.authorityState}; a workflow transition requires an active authority.`,
     );
     // see docs/specs/architecture/store-authority.md - §2.1/§4.1 (A26) the generation fences run FIRST: a reference or token from
     // a superseded epoch is re-resolved, never answered from a receipt recorded
@@ -3480,8 +3479,7 @@ export async function recoverExecutionCoordinator(
   return withExecutionTransaction(context, (tx) => {
     assertActiveExecutionAuthority(
       tx,
-      `the execution authority is ${tx.execution.authorityState}; recovering a coordinator requires an active authority. ` +
-        `A staged store is inspectable only through migration diagnostics.`,
+      `the execution authority is ${tx.execution.authorityState}; recovering a coordinator requires an active authority.`,
     );
     const header = requireWorkflowState(tx, workflowId);
     // see docs/specs/architecture/store-authority.md - The omitted expectation is the current revision's token, resolved under
@@ -3810,8 +3808,7 @@ export async function reopenExecutionWorkflow(
   return withExecutionTransaction(context, (tx) => {
     assertActiveExecutionAuthority(
       tx,
-      `the execution authority is ${tx.execution.authorityState}; reopening a workflow requires an active authority. ` +
-        `A staged store is inspectable only through migration diagnostics.`,
+      `the execution authority is ${tx.execution.authorityState}; reopening a workflow requires an active authority.`,
     );
     // see docs/specs/architecture/store-authority.md - `coordination.workflow-not-found` for a header this store does not hold.
     const header = requireWorkflowState(tx, workflowId);

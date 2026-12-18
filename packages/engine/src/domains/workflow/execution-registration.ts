@@ -193,7 +193,8 @@ export async function commitExecutionRegistration(
     assertActiveExecutionAuthority(
       tx,
       `state: ${tx.execution.authorityState}; registration requires the active execution authority. ` +
-        `Finish the reviewed activation with \`mstar store activate --manifest <migration.json> --operator <name>\`.`,
+        `Initialize a fresh execution store with mstar store init, or complete or abandon a staged 5.x legacy-input ` +
+        `discard as described in docs/migration-6.0.md, then retry.`,
     );
     const replayed = readOperationReplay<RegistrationReceipt>(tx, {
       operationId: identity.operationId,
