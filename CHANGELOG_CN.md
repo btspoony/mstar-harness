@@ -6,6 +6,32 @@
 
 ## [Unreleased]
 
+## [6.0.0-rc.4] - 2026-12-18
+
+### Changed
+
+- **Wish Report 默认输出：** `wish` 默认返回决策就绪的 Wish Report（证据、约束、问题存在性挑战、三种方案、指标/证伪包、候选轨道切分预览与待决事项），单体重用型 Wish Prompt 仅通过既有 closure token 按需生成。
+- **中心辐射式 handoff：** `handoff` 对单轨道输出 `<slug>-lead-design.md`，多轨道输出日期目录 `<slug>/` 下的 `00-overview.md` 与自包含 `track-<id>-<slug>.md`，并提供 shell 安全的 Launch Prompt Template，内含宿主解析的技能加载方式、委派边界、绝对路径指针与护栏。
+- **已核实的 `omp` 入口文档：** `mstar-host/references/host-quirks.md` 记录 `/skill:pm` / `/skill:pm-iteration`、位置参数自动展开及纯文本 `skill://pm` 回退，并区分源码/二进制证据与未执行的真实模型回合。
+- **对齐的 `pm`/`mgr` 触发描述：** 两个技能的描述改为明确的 `Use when...` 触发契约，覆盖 `orche` 的 `wish`/`handoff` 启动与仅委派的中层行为。
+- **CLI/commands 预发布前清理：** OpenCode adapter 现改用 V2 doctor warning（`getOpencodeDoctorWarningsV2`），并删除已无引用的 V1 OpenCode host-health 模块。
+- 从 `CliSyntax`、命令准入、CLI 注册及全部命令定义中移除空的 `cli.aliases` 管道。
+- 移除 `packages/cli/src`、`packages/commands/src`、`packages/opencode-v2/src` 中已删除包/roadmap 的过期文本以及真正同义反复或过期的注释，并修复失效的 `fixture-navigation` 注释指针。
+- **清理 DSH 与共享 UI 的过时注释及已退役路线图示例。** 移除 `packages/dsh/src` 中复述代码的辅助注释，修正旧文件时代措辞与引擎状态目录中已退役的 `store migrate` 恢复提示，删除未使用的详情 `id` 属性；在 `packages/ui/design-system/prototype.html` 中将路线图示例替换为里程碑看板示例并移除过时的路线图文案键，修正 IssueDetail/进度条/图表等过时注释，同时重新生成原型快照并保持 `DESIGN.md` 同步。
+- 将七个超大的 `mstar-*` `SKILL.md`（`mstar-dispatch-gates`、`mstar-branch-worktree`、`mstar-iteration`、`mstar-phase-gates`、`mstar-knowledge`、`mstar-audit`、`mstar-sdd`）通过把详细矩阵与流程移入 `references/` 压缩到每个 10 KB 以下，并同步降低 `scripts/skill-budgets.manifest.json` 中对应上限。
+- 修复 `scripts/` 中未解析的注释指针及过时的 `packages/judgment` / OpenCode v1 引用，保留历史知识记录的显式基线行并缩减 `scripts/version-pin-baseline.json` 中的活跃文档行，同时保留不可变 ADR 与 migration-5.0 历史。
+- 将 `docs/commands.md`、`docs/runtime-reference.md`、store/collaboration authority specs 及相关 `mstar-*` skill references 对齐到 6.0 store/CLI clean cut（移除 file-era migration、activation、retirement 与 `--discard-legacy` 动词），并增加 version-pin baseline 行的缺失文件检查。
+
+### Removed
+
+- **移除 5.0 前的文件时代 store 迁移机制：** 删除遗留 register 迁移模块、文件时代的 `store migrate` / `store activate` / `store retire` / `store init --discard-legacy` 命令及其恢复/拒绝路径；保留在线的 store 初始化、升级、备份和协作流程，文件时代输入按 `docs/migration-6.0.md` 迁移到已发布的 5.x 桥接版本。
+- **移除退役兼容接缝：** 删除 `@mstar-harness/opencode` v1 插件检测、`assignment.presence.*` 违规别名、无生产方的 `plan-path.conflicting-declaration` 拒绝码，并通过共享的 `declaresWriteIntent` 引擎导出对写意图校验去重。
+- **清理过期注释与恢复文案：** 修正归档 ADR 指针，移除引擎与 hooks 中的孤立和同义反复注释，修复版本钉扫描器的死标志与文档示例，并重建打包 hooks。
+
+### 版本对齐
+
+- 提升 monorepo 根、`@mstar-harness/opencode-v2`、`@mstar-harness/cli`、`@mstar-harness/engine`、`@mstar-harness/dsh`、Cursor/Codex/Kimi/ZCode/omp/Claude/StepCode 插件清单、便携式 Agent Plugins 清单及三份 marketplace 清单：**→ 6.0.0-rc.4**。
+
 ## [6.0.0-rc.3] - 2026-12-18
 
 ### Breaking

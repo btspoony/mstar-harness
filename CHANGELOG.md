@@ -8,6 +8,32 @@ Package-specific histories: [`packages/cli/CHANGELOG.md`](packages/cli/CHANGELOG
 
 ## [Unreleased]
 
+## [6.0.0-rc.4] - 2026-12-18
+
+### Changed
+
+- **Wish Report default:** `wish` now returns a decision-ready Wish Report (evidence, constraints, problem-existence challenge, three approaches, metric/falsifier package, Candidate Track Split preview and open decisions) and keeps the monolithic reusable Wish Prompt optional via the existing closure token.
+- **Hub-and-spoke handoff:** `handoff` writes a single `<slug>-lead-design.md` for one track or a dated `<slug>/` folder with `00-overview.md` plus self-contained `track-<id>-<slug>.md` briefs, and ships a shell-safe Launch Prompt Template carrying the host-resolved skill load, delegation boundary, absolute pointers and guardrails.
+- **Verified `omp` entry docs:** `mstar-host/references/host-quirks.md` documents `/skill:pm` / `/skill:pm-iteration`, positional auto-expansion and the `skill://pm` prose fallback with source-versus-live-probe provenance.
+- **Matched `pm`/`mgr` triggers:** both skill descriptions are explicit `Use when...` contracts covering `orche` `wish`/`handoff` launches and delegation-only middle-layer behavior.
+- **CLI/commands pre-GA cleanup:** the OpenCode adapter now reads V2 doctor warnings (`getOpencodeDoctorWarningsV2`) and the dead V1 OpenCode host-health module is removed.
+- Removed the empty `cli.aliases` plumbing from `CliSyntax`, command admission, CLI registration, and every command definition.
+- Removed stale deleted-package/roadmap text and genuinely tautological or stale comments in `packages/cli/src`, `packages/commands/src`, and `packages/opencode-v2/src`, and fixed the unresolved `fixture-navigation` comment pointer.
+- **Cleaned stale DSH and shared-UI comments and the retired roadmap fixtures.** Removed tautological helper comments in `packages/dsh/src`, corrected stale file-era wording and the retired `store migrate` recovery hint in the engine-status catalog, removed the unused detail `id` prop, replaced roadmap fixtures with milestone-board fixtures in `packages/ui/design-system/prototype.html` (dropping stale roadmap copy keys), corrected stale IssueDetail/progress/chart comments, and regenerated the prototype snapshot while keeping `DESIGN.md` in step.
+- Slimmed the seven oversized `mstar-*` `SKILL.md` files (`mstar-dispatch-gates`, `mstar-branch-worktree`, `mstar-iteration`, `mstar-phase-gates`, `mstar-knowledge`, `mstar-audit`, `mstar-sdd`) to under 10 KB each by moving detailed matrices and procedures into `references/`, and lowered their `scripts/skill-budgets.manifest.json` ceilings.
+- Repaired unresolved script comment pointers and stale `packages/judgment` / OpenCode v1 references in `scripts/`, kept explicit baseline rows for historical knowledge records while trimming active-doc rows from `scripts/version-pin-baseline.json`, and preserved immutable ADR and migration-5.0 history.
+- Aligned `docs/commands.md`, `docs/runtime-reference.md`, the store and collaboration authority specs, and affected `mstar-*` skill references to the 6.0 store/CLI clean cut (no file-era migration, activation, retirement or `--discard-legacy` verbs), and added a missing-file check for version-pin baseline rows.
+
+### Removed
+
+- **Retired pre-5.0 file-era store migration machinery:** removed legacy register migration modules, file-era `store migrate` / `store activate` / `store retire` / `store init --discard-legacy` verbs, and their recovery/refusal paths; live store init, upgrade, backup and collaboration flows remain, with file-era inputs directed to the published 5.x bridge in `docs/migration-6.0.md`.
+- **Removed retired compatibility seams:** dropped `@mstar-harness/opencode` v1 plugin detection, `assignment.presence.*` violation aliases, the dead `plan-path.conflicting-declaration` refusal code, and deduplicated write-intent validation through the shared `declaresWriteIntent` engine export.
+- **Cleaned stale comments and recovery text:** corrected archived ADR pointers, removed orphan and tautological comments in the engine and hooks, fixed the version-pin scanner dead flag and docstring example, and rebuilt bundled hooks.
+
+### Version alignment
+
+- Bump monorepo root, `@mstar-harness/opencode-v2`, `@mstar-harness/cli`, `@mstar-harness/engine`, `@mstar-harness/dsh`, Cursor/Codex/Kimi/ZCode/omp/Claude/StepCode plugin manifests, the portable Agent Plugins manifest, and all three marketplace manifests: **→ 6.0.0-rc.4**
+
 ## [6.0.0-rc.3] - 2026-12-18
 
 ### Breaking
