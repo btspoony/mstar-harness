@@ -1,5 +1,5 @@
 ---
-iteration_id: v2.1.0
+iteration_id: iter-fixture-delivery
 # boot-time steering compass (comment lines are skipped)
 start_date: 2026-08-08
 
@@ -13,7 +13,7 @@ plans:
   - plan-00000808-other
 ---
 
-# v2.1.0 Delivery Compass
+# iter-fixture-delivery Delivery Compass
 
 Golden fixture for the flat-frontmatter parsers: scalar keys (dates, bare
 strings, quoted values), blank/comment lines, and the `plans:` block list

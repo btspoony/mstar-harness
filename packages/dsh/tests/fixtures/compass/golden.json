@@ -1,6 +1,6 @@
 {
   "delivery-compass.md": {
-    "iteration_id": "v2.1.0",
+    "iteration_id": "iter-fixture-delivery",
     "start_date": "2026-08-08",
     "end_date": "2026-08-14",
     "status": "active",
@@ -10,7 +10,7 @@
     "plans": ["plan-00000808-dsh-seams-bundle", "plan-00000808-other"]
   },
   "flow-plans.md": {
-    "iteration_id": "v9.9.9",
+    "iteration_id": "iter-fixture-flow",
     "start_date": "2026-08-01",
     "status": "locked",
     "iteration_base_branch": "dev-dsh",
@@ -18,7 +18,7 @@
     "plans": ["plan-a", "plan b"]
   },
   "empty-plans.md": {
-    "iteration_id": "v9.9.8",
+    "iteration_id": "iter-fixture-empty",
     "start_date": "2026-07-01",
     "status": "active",
     "iteration_base_branch": "main",
