@@ -325,7 +325,6 @@ export function getSchemaCommandDefinitions(
     id,
     cli: {
       path: ["schema"],
-      aliases: [],
       arguments: [{ key: "type", required: false, variadic: false }],
       options: [
         { key: "command", flags: "--command <id>", required: false },

@@ -10,10 +10,7 @@ import type { CommandDefinition, CommandEnvelope, CommandRequirement } from "../
  *
  * Each action publishes exactly the fields it consumes: `run` reads a compass
  * (path or id) and optional anchor overrides, the two reads name one iteration,
- * and `push-check` names the iteration plus the CI/review-wave facts. The
- * superseded ids (`iteration.register`, `iteration.gate`,
- * `iteration.push-cadence`) stay published until the P4 cutover and are not
- * aliases of these entries.
+ * and `push-check` names the iteration plus the CI/review-wave facts.
  *
  * The execution half is loaded only when a verb runs: `run` composes the
  * existing registration/transition seams in `./workflow.impl.js`, while the
@@ -25,7 +22,7 @@ export function getIterationCommandDefinitions(): readonly CommandDefinition[] {
     {
       id: "iteration.run",
       cli: {
-        path: ["iteration", "run"], aliases: [], arguments: [],
+        path: ["iteration", "run"], arguments: [],
         options: [
           { key: "compass", flags: "--compass <path>", required: true },
           { key: "branchBase", flags: "--branch-base <branch>", required: false },
@@ -64,7 +61,7 @@ export function getIterationCommandDefinitions(): readonly CommandDefinition[] {
     {
       id: "iteration.status",
       cli: {
-        path: ["iteration", "status"], aliases: [], arguments: [],
+        path: ["iteration", "status"], arguments: [],
         options: [
           { key: "iteration", flags: "--iteration <id>", required: true },
           { key: "harness", flags: "--harness <path>", required: false },
@@ -85,7 +82,7 @@ export function getIterationCommandDefinitions(): readonly CommandDefinition[] {
     {
       id: "iteration.next",
       cli: {
-        path: ["iteration", "next"], aliases: [], arguments: [],
+        path: ["iteration", "next"], arguments: [],
         options: [
           { key: "iteration", flags: "--iteration <id>", required: true },
           { key: "target", flags: "--target <branch>", required: false },
@@ -109,7 +106,7 @@ export function getIterationCommandDefinitions(): readonly CommandDefinition[] {
     {
       id: "iteration.push-check",
       cli: {
-        path: ["iteration", "push-check"], aliases: [], arguments: [],
+        path: ["iteration", "push-check"], arguments: [],
         options: [
           { key: "iteration", flags: "--iteration <id>", required: true },
           { key: "ciRunning", flags: "--ci-running", required: false },
@@ -142,7 +139,7 @@ export function getIterationCommandDefinitions(): readonly CommandDefinition[] {
     },
     {
       id: "iteration.planboard",
-      cli: { path: ["iteration", "planboard"], aliases: [], arguments: [], options: [{ key: "harness", flags: "--harness <abs>", required: false }] },
+      cli: { path: ["iteration", "planboard"], arguments: [], options: [{ key: "harness", flags: "--harness <abs>", required: false }] },
       input: z.object({ harness: z.string().optional() }),
       output,
       effects: ["read"],

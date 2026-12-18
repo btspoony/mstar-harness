@@ -68,7 +68,7 @@ export function makeAuditDefinition(
   });
   return {
     id,
-    cli: { path: published?.path ?? ["audit", verb], aliases: [], arguments: contract.args, options },
+    cli: { path: published?.path ?? ["audit", verb], arguments: contract.args, options },
     input, output: commandEnvelopeSchema, effects: contract.effects, description: contract.description,
     requirements,
     async execute(raw, context) {
@@ -96,7 +96,7 @@ function makeScanDefinition(): CommandDefinition<ScanInput, unknown> {
   return {
     id,
     cli: {
-      path: ["audit", "scan"], aliases: [],
+      path: ["audit", "scan"],
       arguments: [
         { key: "kind", required: true, variadic: false, choices: ["secret-scan", "supply-chain"] },
         { key: "path", required: false, variadic: false },
@@ -135,7 +135,7 @@ function makeValidateDefinition(): CommandDefinition<ValidateInput, unknown> {
   return {
     id,
     cli: {
-      path: ["audit", "validate"], aliases: [],
+      path: ["audit", "validate"],
       arguments: [{ key: "report", required: true, variadic: false }],
       options: [
         { key: "list", flags: "--list <violations|secrets>", required: false, help: "Which list to page; omit to return the first page of both lists." },

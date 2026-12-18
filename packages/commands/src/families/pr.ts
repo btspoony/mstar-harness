@@ -42,7 +42,7 @@ const reviewPostInput = reviewInput.pick({ pr: true, bodyFile: true, findings: t
 export function getPrCommandDefinitions(): readonly CommandDefinition[] {
   return [{
     id: "pr.review.post",
-    cli: { path: ["pr", "review", "post"], aliases: [], arguments: [], options: reviewPostContract.options },
+    cli: { path: ["pr", "review", "post"], arguments: [], options: reviewPostContract.options },
     input: reviewPostInput,
     output: commandEnvelopeSchema,
     requirements: reviewRequirements("post"),
@@ -64,7 +64,7 @@ export function getPrCommandDefinitions(): readonly CommandDefinition[] {
     },
   }, {
     id,
-    cli: { path: ["pr", "merge-gate"], aliases: [], arguments: [], options },
+    cli: { path: ["pr", "merge-gate"], arguments: [], options },
     input: inputSchema,
     output: commandEnvelopeSchema,
     requirements: [

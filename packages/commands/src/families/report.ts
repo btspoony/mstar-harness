@@ -12,7 +12,6 @@ export function getReportCommandDefinitions(): readonly CommandDefinition<Report
     id: "harness.report",
     cli: {
       path: ["harness", "report"],
-      aliases: [],
       arguments: [],
       options: cliOptions.map((key) => ({
         key,

@@ -23,8 +23,8 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-// see packages/cli/src/fixture-navigation.test-support.ts — one fixture seam for
-// every navigation suite; the scenarios below are unchanged by the move.
+// see packages/cli/test/support/fixture-navigation.ts — one fixture seam for
+// every navigation suite.
 import {
   cleanupFixture, envelope, fillHoles, fixtureStore, readTokens, registerFixtureWorkflow, runCli, sessionRef,
 } from "../test/support/fixture-navigation.js";

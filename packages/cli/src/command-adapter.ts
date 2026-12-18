@@ -828,9 +828,6 @@ function ensureCommand(program: Command, pathParts: readonly string[]): Command 
 function configureLeaf(command: Command, definition: CommandDefinition): void {
   const descriptor = getCommandSchemas([definition])[0]!;
   if (command.description() === "") command.description(renderCommandContract(definition, "cli", descriptor));
-  for (const alias of definition.cli.aliases) {
-    if (!alias.includes(" ")) command.alias(alias);
-  }
   if (command.registeredArguments.length === 0) {
     for (const argument of definition.cli.arguments) {
       const token = argument.variadic ? `[${argument.key}...]` : `[${argument.key}]`;
@@ -842,7 +839,8 @@ function configureLeaf(command: Command, definition: CommandDefinition): void {
     for (const option of definition.cli.options) {
       const flags = cliOptionFlags(definition, option);
       // The option's own help line: the declared supply disclosure when one
-      // exists, else the bare key name (the previous contract).
+      // exists, else the bare key name.
+      // see packages/commands/src/families/schema.ts
       const tokenKinds = requirements
         .filter((entry) => entry.name === option.key || entry.name.startsWith(`${option.key} (`))
         .flatMap((entry) => entry.tokenKind === undefined ? [] : [`token kind: ${entry.tokenKind}${entry.name === option.key ? "" : ` ${entry.help ?? ""}`}`]);

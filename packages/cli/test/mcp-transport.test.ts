@@ -124,7 +124,7 @@ const evaluate: CommandDefinition = {
   description: "Sum numeric payloads or normalize a label with caller attribution.",
   effects: ["validate"],
   cli: {
-    path: ["fixture", "evaluate"], aliases: [], arguments: [],
+    path: ["fixture", "evaluate"], arguments: [],
     options: [
       { key: "mode", flags: "--mode <mode>", required: false, defaultValue: "sum" },
       { key: "base", flags: "--base <number>", required: false, defaultValue: 10 },

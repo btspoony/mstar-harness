@@ -135,7 +135,7 @@ export function getStatusCommandDefinitions(): readonly CommandDefinition[] {
   return [
     command({
       id: "status.validate",
-      cli: { path: ["status", "validate"], aliases: [], arguments: [], options: [
+      cli: { path: ["status", "validate"], arguments: [], options: [
         { key: "harness", flags: "--harness <path>", required: false, help: "read this control root's ACTIVE authority instead of the root discovered from the working directory; a foreign root cannot be reached any other way" },
         // The read reports the caller, so it takes the same identity transport as the write verbs.
         // see packages/cli/src/command-adapter.ts (resolveCliSessionIdentity)

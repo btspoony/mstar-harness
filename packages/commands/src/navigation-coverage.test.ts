@@ -136,7 +136,7 @@ describe("live outcome inventory", () => {
     const synthetic = {
       ...base,
       id: "synthetic.family",
-      cli: { ...base.cli, path: ["synthetic", "family"] as const, aliases: [] },
+      cli: { ...base.cli, path: ["synthetic", "family"] as const },
     };
     expect(() => validateOutcomeClassification([...definitions, synthetic as typeof base])).toThrow(/synthetic\.family/);
     expect(() => validateOutcomeClassification(definitions, {

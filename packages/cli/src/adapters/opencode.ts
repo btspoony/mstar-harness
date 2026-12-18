@@ -1,9 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 import {
- getOpencodeDoctorWarnings,
- isAnyMstarHarnessOpencodeSlot,
- isMstarHarnessOpencodePlugin,
+ getOpencodeDoctorWarningsV2,
  isMstarHarnessOpencodeV2Slot,
  validateOpencodeConfigV2,
 } from "@mstar-harness/commands/lazy";
@@ -69,11 +67,22 @@ function updateV2PluginList(config: Record<string, unknown>, version: string) {
  return next;
 }
 
+/** Legacy V1 harness slots (npm and historical git forms) still stripped on upgrade.
+ * see packages/opencode-v2/README.md */
+function isLegacyV1OwnedSlot(raw: string): boolean {
+ const plugin = raw.trim();
+ if (plugin === "@mstar-harness/opencode" || plugin.startsWith("@mstar-harness/opencode@")) return true;
+ const match = /^morning-star@git\+(.+)$/i.exec(plugin);
+ if (!match) return false;
+ const spec = match[1].split("#")[0].trim();
+ return /^(?:https?:\/\/github\.com\/btspoony\/mstar-harness(?:\.git)?(?:\/.*)?|ssh:\/\/git@github\.com\/btspoony\/mstar-harness(?:\.git)?(?:\/.*)?|git@github\.com:btspoony\/mstar-harness(?:\.git)?)$/i.test(spec);
+}
+
 function isOwnedOpencodeSlot(item: unknown): boolean {
  if (isMstarHarnessOpencodeV2Slot(item)) return true;
- if (typeof item === "string") return isAnyMstarHarnessOpencodeSlot(item.trim());
+ if (typeof item === "string") return isLegacyV1OwnedSlot(item);
  if (item !== null && typeof item === "object" && !Array.isArray(item) && "package" in item) {
- return typeof item.package === "string" && isMstarHarnessOpencodePlugin(item.package.trim());
+ return typeof item.package === "string" && isLegacyV1OwnedSlot(item.package);
  }
  return false;
 }
@@ -148,7 +157,7 @@ export const opencodeAdapter: AgentAdapter = {
  return applyV2Init(config, assignments, version);
  },
  validateConfig: (config) => validateOpencodeConfigV2(config),
- getDoctorWarnings: (config) => getOpencodeDoctorWarnings(config, ALL_ROLES),
+ getDoctorWarnings: (config) => getOpencodeDoctorWarningsV2(config, ALL_ROLES),
  printPostSetupSummary: (config) => {
  const v2 = Array.isArray(config.plugins) ? config.plugins.find(isMstarHarnessOpencodeV2Slot) : undefined;
  if (v2 === undefined) {

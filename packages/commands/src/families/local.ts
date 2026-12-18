@@ -631,7 +631,7 @@ async function checkHarnessPaths(commandId: string, input: { path?: string }, co
 export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
   return [
     command("harness.init", {
-      cli: { path: ["harness", "init"], aliases: [], arguments: [{ key: "path", required: false, variadic: false }], options: [] },
+      cli: { path: ["harness", "init"], arguments: [{ key: "path", required: false, variadic: false }], options: [] },
       input: z.object({ path: z.string().min(1).optional() }),
       effects: ["write"],
       description: "Create the harness directories and local notes directory; then run mstar store init to activate execution authority.",
@@ -641,7 +641,7 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
     }),
     command("harness.paths", {
       cli: {
-        path: ["harness", "paths"], aliases: [], arguments: [{ key: "path", required: false, variadic: false }],
+        path: ["harness", "paths"], arguments: [{ key: "path", required: false, variadic: false }],
         options: [{ key: "check", flags: "--check", required: false, help: "Verify ownership instead of resolving: Git-ignored files must live in the control checkout and committable results in the caller's checkout." }],
       },
       input: z.object({ path: z.string().min(1).optional(), check: z.boolean().optional() }),
@@ -655,7 +655,7 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
     }),
     command("doctor", {
       cli: {
-        path: ["doctor"], aliases: [], arguments: [],
+        path: ["doctor"], arguments: [],
         options: [
           { key: "target", flags: "--target <target>", required: false, defaultValue: "opencode" },
           { key: "scope", flags: "--scope <scope>", required: false, defaultValue: "project" },
@@ -761,7 +761,7 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
       },
     }),
     command("host.plugin", {
-      cli: { path: ["host", "plugin"], aliases: [], arguments: [], options: [{ key: "root", flags: "--root <path>", required: false }] },
+      cli: { path: ["host", "plugin"], arguments: [], options: [{ key: "root", flags: "--root <path>", required: false }] },
       input: z.object({ root: z.string().optional() }),
       effects: ["validate"],
       description: "Validate a plugin package against Agent Plugins v1.0.0.",
@@ -782,7 +782,7 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
       },
     }),
     command("host.detect", {
-      cli: { path: ["host", "detect"], aliases: [], arguments: [], options: [{ key: "signals", flags: "--signals <list>", required: true }] },
+      cli: { path: ["host", "detect"], arguments: [], options: [{ key: "signals", flags: "--signals <list>", required: true }] },
       input: z.object({ signals: z.string().min(1) }),
       effects: ["read"],
       description: "Detect the active host from explicit identity or comma-separated tool-shape signals.",
@@ -796,7 +796,7 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
     }),
     command("host.skill-root", {
       cli: {
-        path: ["host", "skill-root"], aliases: [], arguments: [],
+        path: ["host", "skill-root"], arguments: [],
         options: [
           { key: "host", flags: "--host <id>", required: true },
           { key: "skill", flags: "--skill <name>", required: true },

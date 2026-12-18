@@ -38,7 +38,7 @@ export function mergeTree(label: string, from: string, to: string) {
 
 // Run only when executed directly (`bun run bundle-assets`): the sync only
 // runs under `import.meta.main`, so tests can import this module side-effect
-// free (same seam as the packages/opencode and packages/dsh bundle-assets scripts).
+// free (same seam as the packages/dsh bundle-assets script).
 if (import.meta.main) {
   copyTree("skills", sourceSkills, destSkills);
   copyTree("agents", sourceAgents, destAgents);

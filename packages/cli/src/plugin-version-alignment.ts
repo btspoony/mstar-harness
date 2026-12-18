@@ -57,8 +57,8 @@ function detectOmpPluginVersion(
 ): string | null {
   // The requested scope decides WHICH install the note describes: an older
   // global entry must not recommend an update while the project-scoped plugin
-  // is current (greptile P2). When NO entry matches the requested scope, the
-  // previous first-match behavior stands unchanged.
+  // is current.
+  // see packages/cli/src/adapters/omp.ts
   const morningStar = plugins.filter(isMorningStarPluginEntry);
   const scoped = ompEntriesInScope(morningStar, scope, projectRoot);
   const candidates = scoped.length > 0 ? scoped : morningStar;

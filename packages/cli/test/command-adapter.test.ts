@@ -1288,6 +1288,29 @@ describe("opencode adapter — V2-only config write set", () => {
     expect(updated.plugins).toContain(`@mstar-harness/opencode-v2@${readHarnessVersion()}`);
   });
 
+  test("doctor warnings follow the V2 plural agents surface", () => {
+    const warnings = opencodeAdapter.getDoctorWarnings!({ plugins: ["@mstar-harness/opencode-v2@latest"], agents: {} });
+    expect(warnings.join("\n")).toContain("agents.<role>.model");
+    expect(warnings.join("\n")).not.toContain("agent.<role>.model");
+  });
+
+  test("plural plugins drops legacy V1 harness slots on upgrade while keeping unrelated entries", async () => {
+    const updated = await mutate({
+      plugins: [
+        "keep-before",
+        "morning-star@git+https://github.com/btspoony/mstar-harness.git#abc",
+        "@mstar-harness/opencode@0.8.0",
+        { package: "@mstar-harness/opencode@0.9.0" },
+        "keep-after",
+      ],
+    }, {}, { dryRun: false });
+    expect(updated.plugins).toEqual([
+      "keep-before",
+      "keep-after",
+      `@mstar-harness/opencode-v2@${readHarnessVersion()}`,
+    ]);
+  });
+
   test("plural agents.<role>.model assignments apply only when caller-supplied", async () => {
     const assigned = await mutate({}, { "project-manager": "model-x" }, { dryRun: false });
     expect(recordValue(recordValue(recordValue(assigned, "agents"), "project-manager"), "model")).toBe("model-x");

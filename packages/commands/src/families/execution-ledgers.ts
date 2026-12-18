@@ -206,7 +206,6 @@ export function getExecutionLedgerCommandDefinitions(): readonly CommandDefiniti
       id: APPEND_ID,
       cli: {
         path: ["workflow", "note"],
-        aliases: [],
         arguments: [],
         options: [
           { key: "workflow", flags: "--workflow <id>", required: true },
