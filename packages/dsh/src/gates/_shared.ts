@@ -699,7 +699,7 @@ export class HarnessResolver {
     if (cwd === undefined || cwd.trim() === '') return null
     // Normalize a possibly-relative session cwd to an absolute path BEFORE
     // probing: inside `resolveHarnessDir` the `workspaceRoot` option is
-    // resolved against the probe start, so a relative cwd (e.g. `packages/app`
+    // resolved against the probe start, so a relative cwd (e.g. `packages/dsh`
     // when the dsh process cwd sits above the workspace) would anchor the
     // boundary BELOW the probe start and null out even a workspace-local
     // harness. The absolute path is also the canonical memoize key — two

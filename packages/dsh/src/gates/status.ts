@@ -131,11 +131,12 @@ export function harnessDocKindOfTarget(harnessDir: string, targetPath: string): 
  *
  * The fs-intent repair escape is unsound for this class: the violation says the
  * authority could not be READ, so the write that would "repair" it is a store
- * command (`mstar store init|upgrade|migrate`), never a write to the document —
+ * command (`mstar store init|upgrade`), never a write to the document —
  * every document write admissible under the escape is instead an evasion of the
  * very plan row the closure gate is asking about (dropping its
  * `metadata.findings_cleanup` mode while no authority can re-derive the
  * violation).
+ * see docs/specs/architecture/store-authority.md
  */
 const CLEANUP_AUTHORITY_UNAVAILABLE_CODE = 'findings.cleanup-authority-unavailable'
 

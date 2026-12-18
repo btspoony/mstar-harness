@@ -82,7 +82,7 @@ function processDefinition(action: (typeof PROCESS_ACTIONS)[number]["action"], v
   const id = idFor(action);
   return {
     id,
-    cli: { path: ["review", action], aliases: [], arguments: contract.args, options: contract.options },
+    cli: { path: ["review", action], arguments: contract.args, options: contract.options },
     input: reviewActionInput(action),
     output: commandEnvelopeSchema,
     requirements: requirementsFor(verb),
@@ -97,7 +97,7 @@ export function getReviewCommandDefinitions(): readonly CommandDefinition[] {
   return [
     {
       id: idFor("run"),
-      cli: { path: ["review", "run"], aliases: [], arguments: [], options: RUN_OPTIONS },
+      cli: { path: ["review", "run"], arguments: [], options: RUN_OPTIONS },
       input: runInput,
       output: commandEnvelopeSchema,
       requirements: RUN_REQUIREMENTS,
@@ -108,7 +108,7 @@ export function getReviewCommandDefinitions(): readonly CommandDefinition[] {
     },
     {
       id: idFor("prepare"),
-      cli: { path: ["review", "prepare"], aliases: [], arguments: [], options: PREPARE_OPTIONS },
+      cli: { path: ["review", "prepare"], arguments: [], options: PREPARE_OPTIONS },
       input: prepareInput,
       output: commandEnvelopeSchema,
       requirements: (["cli", "mcp"] as const).flatMap((route) => [

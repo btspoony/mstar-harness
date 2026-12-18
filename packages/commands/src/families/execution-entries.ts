@@ -48,8 +48,7 @@ function leafRefusal(id: string, action: string): CommandEnvelope<never> {
  * The execution group's owner-approved entries. Every entry COMPOSES an existing
  * domain operation: registration, preparation, completion, the read projection,
  * binding/recovery/reopen/adoption, the terminal close and the discard. No
- * second state machine or store is introduced, and the superseded ids stay
- * published until the separate cutover.
+ * second state machine or store is introduced.
  * see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md
  */
 
@@ -351,7 +350,6 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
       id: "plan.run",
       cli: {
         path: ["plan", "run"],
-        aliases: [],
         arguments: [],
         options: [...stableOptions(Object.keys(planRunInput.shape)), { key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" as const }],
       },
@@ -613,7 +611,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
     },
     {
       id: "plan.status",
-      cli: { path: ["plan", "status"], aliases: [], arguments: [], options: stableOptions(Object.keys(planStatusInput.shape)) },
+      cli: { path: ["plan", "status"], arguments: [], options: stableOptions(Object.keys(planStatusInput.shape)) },
       input: planStatusInput,
       output: commandEnvelopeSchema,
       effects: ["read"],
@@ -719,7 +717,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
     },
     {
       id: "plan.done",
-      cli: { path: ["plan", "done"], aliases: [], arguments: [], options: [...stableOptions(Object.keys(planDoneInput.shape)), { key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" as const }] },
+      cli: { path: ["plan", "done"], arguments: [], options: [...stableOptions(Object.keys(planDoneInput.shape)), { key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" as const }] },
       input: planDoneInput,
       output: commandEnvelopeSchema,
       effects: ["write"],
@@ -930,7 +928,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
     },
     {
       id: "workflow.status",
-      cli: { path: ["workflow", "status"], aliases: [], arguments: [], options: stableOptions(Object.keys(workflowStatusInput.shape)) },
+      cli: { path: ["workflow", "status"], arguments: [], options: stableOptions(Object.keys(workflowStatusInput.shape)) },
       input: workflowStatusInput,
       output: commandEnvelopeSchema,
       effects: ["read"],
@@ -1026,7 +1024,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
     },
     {
       id: "workflow.resume",
-      cli: { path: ["workflow", "resume"], aliases: [], arguments: [], options: [...stableOptions(Object.keys(workflowResumeInput.shape)), { key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" as const }] },
+      cli: { path: ["workflow", "resume"], arguments: [], options: [...stableOptions(Object.keys(workflowResumeInput.shape)), { key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" as const }] },
       input: workflowResumeInput,
       output: commandEnvelopeSchema,
       effects: ["write"],
@@ -1209,7 +1207,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
     },
     {
       id: "workflow.close",
-      cli: { path: ["workflow", "close"], aliases: [], arguments: [], options: [...stableOptions(Object.keys(workflowCloseInput.shape)), { key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" as const }] },
+      cli: { path: ["workflow", "close"], arguments: [], options: [...stableOptions(Object.keys(workflowCloseInput.shape)), { key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" as const }] },
       input: workflowCloseInput,
       output: commandEnvelopeSchema,
       effects: ["write"],
@@ -1260,7 +1258,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
     },
     {
       id: "workflow.cleanup",
-      cli: { path: ["workflow", "cleanup"], aliases: [], arguments: [], options: [...stableOptions(Object.keys(workflowCleanupInput.shape)), { key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" as const }] },
+      cli: { path: ["workflow", "cleanup"], arguments: [], options: [...stableOptions(Object.keys(workflowCleanupInput.shape)), { key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" as const }] },
       input: workflowCleanupInput,
       output: commandEnvelopeSchema,
       effects: ["write"],

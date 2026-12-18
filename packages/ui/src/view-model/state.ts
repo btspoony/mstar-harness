@@ -196,8 +196,8 @@ export type RecordResolveOptions = {
  * the store's reason; the engine guarantees that arm, so `null` cannot also mean
  * "could not read". An earlier revision of this function read `null` as
  * `unavailable`, which left the package answering the same fact two ways
- * (`roadmapFeatureArm` said absent, this said unavailable) with both answers
- * pinned by tests — the correction is what makes one fact have one answer.
+ * (`absent` and `unavailable`) with both answers pinned by tests — the
+ * correction is what makes one fact have one answer.
  *
  * The failure arms that remain are the projection with no generation and a
  * transport error, both of which resolve to `unavailable` *before* the payload is

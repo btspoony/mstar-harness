@@ -120,7 +120,7 @@ function definition(verb: (typeof verbs)[number]): CommandDefinition<Input, unkn
   };
   return {
     id,
-    cli: { path: item.path, aliases: [], arguments: item.args, options: item.options.map((option) => ({ ...option, required: false })) },
+    cli: { path: item.path, arguments: item.args, options: item.options.map((option) => ({ ...option, required: false })) },
     input: schemas[verb],
     output: commandEnvelopeSchema,
     effects: item.effects,

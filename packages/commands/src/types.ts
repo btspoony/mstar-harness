@@ -136,7 +136,6 @@ export interface InvocationContext {
 
 export type CliSyntax = Readonly<{
   path: readonly string[];
-  aliases: readonly string[];
   arguments: readonly { key: string; required: boolean; variadic: boolean; choices?: readonly string[] }[];
   options: readonly { key: string; flags: string; required: boolean; defaultValue?: unknown; context?: "sessionId"; variadic?: boolean; help?: string }[];
 }>;

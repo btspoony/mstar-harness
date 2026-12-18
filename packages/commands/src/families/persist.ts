@@ -44,7 +44,7 @@ export function getPersistCommandDefinitions(): readonly CommandDefinition[] {
     command({
       id: "persist.write",
       cli: {
-        path: ["persist", "write"], aliases: [], arguments: [{ key: "kind", required: true, variadic: false, choices: kinds }],
+        path: ["persist", "write"], arguments: [{ key: "kind", required: true, variadic: false, choices: kinds }],
         options: [
           { key: "key", flags: "--key <key>", required: true },
           { key: "input", flags: "--input <json>", required: false, help: documentHelp },
@@ -61,7 +61,7 @@ export function getPersistCommandDefinitions(): readonly CommandDefinition[] {
     }),
     command({
       id: "persist.get",
-      cli: { path: ["persist", "get"], aliases: [], arguments: [{ key: "kind", required: true, variadic: false, choices: kinds }], options: [{ key: "key", flags: "--key <key>", required: true }, { key: "validate", flags: "--validate", required: false }, { key: "versioned", flags: "--versioned", required: false }, { key: "store", flags: "--store <module>", required: false }, { key: "harness", flags: "--harness <path>", required: false }] },
+      cli: { path: ["persist", "get"], arguments: [{ key: "kind", required: true, variadic: false, choices: kinds }], options: [{ key: "key", flags: "--key <key>", required: true }, { key: "validate", flags: "--validate", required: false }, { key: "versioned", flags: "--versioned", required: false }, { key: "store", flags: "--store <module>", required: false }, { key: "harness", flags: "--harness <path>", required: false }] },
       input: z.object({ kind: kindSchema, key: z.string().min(1), validate: z.boolean().optional(), versioned: z.boolean().optional(), store: z.string().optional(), harness: z.string().optional() }),
       output, effects: ["read"], description: "Read one persisted document.",
       requirements: (["cli", "mcp"] as const).flatMap((route) => [
@@ -71,13 +71,13 @@ export function getPersistCommandDefinitions(): readonly CommandDefinition[] {
     }),
     command({
       id: "persist.list",
-      cli: { path: ["persist", "list"], aliases: [], arguments: [{ key: "kind", required: true, variadic: false, choices: kinds }], options: [{ key: "store", flags: "--store <module>", required: false }, { key: "harness", flags: "--harness <path>", required: false }] },
+      cli: { path: ["persist", "list"], arguments: [{ key: "kind", required: true, variadic: false, choices: kinds }], options: [{ key: "store", flags: "--store <module>", required: false }, { key: "harness", flags: "--harness <path>", required: false }] },
       input: z.object({ kind: kindSchema, store: z.string().optional(), harness: z.string().optional() }), output, effects: ["read"], description: "List persisted keys.",
       execute: (input, context) => executePersist("persist.list", input, context),
     }),
     command({
       id: "persist.delete",
-      cli: { path: ["persist", "delete"], aliases: [], arguments: [{ key: "kind", required: true, variadic: false, choices: kinds }], options: [{ key: "key", flags: "--key <key>", required: true }, { key: "store", flags: "--store <module>", required: false }, { key: "harness", flags: "--harness <path>", required: false }] },
+      cli: { path: ["persist", "delete"], arguments: [{ key: "kind", required: true, variadic: false, choices: kinds }], options: [{ key: "key", flags: "--key <key>", required: true }, { key: "store", flags: "--store <module>", required: false }, { key: "harness", flags: "--harness <path>", required: false }] },
       input: z.object({ kind: kindSchema, key: z.string().min(1), store: z.string().optional(), harness: z.string().optional() }), output, effects: ["write"], description: "Delete one persisted document.",
       execute: (input, context) => executePersist("persist.delete", input, context),
     }),

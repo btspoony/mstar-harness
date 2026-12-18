@@ -146,7 +146,7 @@ export function getMilestoneCommandDefinitions(): readonly CommandDefinition[] {
     return {
       id,
       cli: {
-        path: ["milestone", verb], aliases: [], arguments: [],
+        path: ["milestone", verb], arguments: [],
         options: [
           ...opts.map((key) => ({
             key, flags: flags[key], required: required[verb].includes(key),

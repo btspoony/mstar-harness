@@ -9,7 +9,6 @@ import {
   dshFallbacksVersion,
   diagnoseZcodeHost,
   HARNESS_MARKERS,
-  diagnoseOpencodeHost,
   diagnoseCodexHost,
   diagnoseCursorHost,
   diagnoseDshHost,
@@ -778,32 +777,6 @@ describe("cursor host health", () => {
     expect(diagnoseCursorHost("global", { global: pluginRoot }).errors).toEqual([
       `Missing marker file: ${path.join(pluginRoot, ".cursor-plugin/plugin.json")}`,
     ]);
-  });
-});
-describe("opencode host health", () => {
-  test("discovers and validates a synthetic OpenCode config root", () => {
-    const root = fixture();
-    writeJson(root, "opencode.json", {
-      $schema: "https://opencode.ai/config.json",
-      // Synthetic slot version; the detector only matches the owned spec shape.
-      plugin: ["@mstar-harness/opencode@0.0.0-synthetic"],
-    });
-
-    expect(diagnoseOpencodeHost(root, [])).toEqual({
-      location: path.join(root, "opencode.json"),
-      errors: [],
-      warnings: [],
-    });
-  });
-
-  test("reports a missing OpenCode config artifact from a synthetic root", () => {
-    const root = fixture();
-
-    expect(diagnoseOpencodeHost(root, [])).toEqual({
-      location: path.join(root, "opencode.json"),
-      errors: [`Missing config file: ${path.join(root, "opencode.json")}`],
-      warnings: [],
-    });
   });
 });
 describe("doctor OpenCode scope", () => {

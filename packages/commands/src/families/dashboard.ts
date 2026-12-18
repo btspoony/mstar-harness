@@ -153,7 +153,6 @@ export function getDashboardCommandDefinitions(): readonly CommandDefinition[] {
     id,
     cli: {
       path: ["dashboard"],
-      aliases: [],
       arguments: [],
       options: [
         { key: "port", flags: "--port <port>", required: false, defaultValue: 0, help: "Bind port 0 to request an available local port; values 0–65535 are accepted." },

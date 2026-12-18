@@ -3,12 +3,6 @@ import engineManifest from "../../engine/package.json" with { type: "json" };
 
 export { joinWithinRoot, resolveCliPath, resolveProjectRoot } from "@mstar-harness/commands/lazy";
 
-// Moved to `@mstar-harness/engine` core (roadmap §8.2 / §8.5 C6) — re-exported
-// unchanged so existing adapter callers keep working:
-// - readHarnessVersion: single source for the harness version (root morning-star
-//   package.json); zcode.ts marketplace entry generation depends on it.
-// - readJson / writeJson: same contract as the previous local helpers; writeJson
-//   now writes atomically (temp + rename).
 export { readHarnessVersion, readJson, writeJson } from "@mstar-harness/engine/kernel";
 
 export function parseCsv(raw?: string) {

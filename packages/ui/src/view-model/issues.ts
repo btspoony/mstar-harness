@@ -8,11 +8,12 @@
  * emitted in a fixed field order so a URL is stable.
  *
  * IA §8.2 fixes the fact sets: a row carries id, title, severity, disposition,
- * kind, milestone and last activity; the detail page carries one fact block
- * plus the two long-text fields. Occurrences, disposition history, provenance,
- * relations, external links and revision metadata are **not** produced here —
- * the DTO still carries them (carried-but-never-drawn) and a screen must not
- * resurrect them.
+ * kind, milestone and last activity; the detail page carries the fact block,
+ * the Source panel, the two long-text fields and the prototype's Occurrences,
+ * Disposition history, Provenance, Relations and Identity keys sections.
+ * Churn timestamps (`createdAt` / `updatedAt`) and project moves stay out of
+ * the model; tracker `provider`, `identityKey` and the record `revision` are
+ * carried for the Identity keys panel and meta line.
  */
 import type { IssueDetail, IssuePage } from "@mstar-harness/engine/kernel";
 
@@ -206,14 +207,14 @@ export function issueListModel(
 }
 
 /**
- * One issue's fact block. IA §8.2: id, title, milestone, kind, severity,
- * disposition, owner, the occurrence **count**, registered date, closed date —
- * then the two long-text fields, and the closure note only when closed.
+ * One issue's detail record: the fact block (id, title, milestone, kind,
+ * severity, disposition, owner, occurrence count, registered date, closed
+ * date), the two long-text fields, the closure note when closed, and the
+ * prototype's Source, Occurrences, Disposition history, Provenance, Relations
+ * and Identity keys facts.
  *
- * The occurrence count is one integer; the occurrence rows themselves are not
- * returned (IA §8.1). `registeredAt` / `closedAt` survive where `createdAt` /
- * `updatedAt` / `revision` do not, because those two are the dates that mean
- * something to a reader.
+ * `registeredAt` / `closedAt` and the record `revision` are carried;
+ * `createdAt` / `updatedAt` and project moves are not.
  */
 export type IssueDetailModel = {
   id: string;
@@ -226,7 +227,7 @@ export type IssueDetailModel = {
   disposition: string;
   dispositionTone: Tone;
   owner: string | null;
-  /** How many times this issue has been seen. One integer, never a list. */
+  /** How many times this issue has been seen. see packages/ui/design-system/prototype.html */
   occurrenceCount: number;
   registeredAt: string;
   closedAt: string | null;

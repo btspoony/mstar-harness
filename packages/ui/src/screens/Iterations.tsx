@@ -22,7 +22,6 @@ export type IterationsCopy = {
   activeMeta: (n: number) => string;
   headNote: string;
   tableCaption: string;
-  /** The filter card's own head. */
   /** The prototype's footer: where "active" and the execution column come from. */
   membershipNote: string;
   filters: {
