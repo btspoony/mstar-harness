@@ -303,7 +303,7 @@ export function getSessionCommandDefinitions(): readonly CommandDefinition[] {
   return [
     command({
       id: "session.run",
-      cli: { path: ["session", "run"], aliases: [], arguments: [{ key: "argv", required: true, variadic: true }], options: [
+      cli: { path: ["session", "run"], arguments: [{ key: "argv", required: true, variadic: true }], options: [
         { key: "workflow", flags: "--workflow <id>", required: true },
         { key: "harness", flags: "--harness <path>", required: false },
         { key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" },
@@ -492,7 +492,6 @@ export function getSessionCommandDefinitions(): readonly CommandDefinition[] {
       id: "session.origin",
       cli: {
         path: ["session", "origin"],
-        aliases: [],
         arguments: [],
         options: [{ key: "shell", flags: "--shell", required: false, help: `Print only the export ${RUN_ORIGIN_ENV} line, exactly as a shell should run it, instead of the JSON envelope.` }],
       },

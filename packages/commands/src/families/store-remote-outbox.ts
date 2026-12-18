@@ -297,7 +297,7 @@ function outboxDefinition(verb: OutboxVerb): CommandDefinition<OutboxInput, unkn
   }));
   return {
     id,
-    cli: { path: ["store", "collaboration", "remote", verb], aliases: [], arguments: [], options },
+    cli: { path: ["store", "collaboration", "remote", verb], arguments: [], options },
     input: inputSchema.pick(shape),
     ...(outboxInputDocuments[verb] === undefined ? {} : { payloads: { inputDocument: { schema: outboxInputDocuments[verb] } } }),
     rootInputs: [],

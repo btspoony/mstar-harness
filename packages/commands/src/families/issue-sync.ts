@@ -884,7 +884,6 @@ export function getIssueSyncCommandDefinitions(): readonly CommandDefinition[] {
       id,
       cli: {
         path: ["issue-sync", verb],
-        aliases: [],
         arguments: [],
         options: options[verb].map((key) => ({
           key,

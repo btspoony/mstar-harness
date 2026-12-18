@@ -31,7 +31,7 @@ function context(): InvocationContext {
 function definition(id: string, cliPath: string[], overrides: Partial<CommandDefinition> = {}): CommandDefinition {
   return {
     id,
-    cli: { path: cliPath, aliases: [], arguments: [], options: [] },
+    cli: { path: cliPath, arguments: [], options: [] },
     input: z.object({}),
     output: commandEnvelopeSchema,
     effects: ["read"],
@@ -147,7 +147,7 @@ describe("command discovery", () => {
 
   test("explicit requirements override route-derived hints without weakening engine validation", () => {
     const overridden = definition("route.demo", ["route", "demo"], {
-      cli: { path: ["route", "demo"], aliases: [], arguments: [{ key: "name", required: true, variadic: false }], options: [] },
+      cli: { path: ["route", "demo"], arguments: [{ key: "name", required: true, variadic: false }], options: [] },
       input: z.object({ name: z.string().min(1), note: z.string().optional() }),
       requirements: [{ name: "name", ownership: "derivable", route: "cli", help: "supplied by the route adapter" }],
     });
@@ -157,7 +157,7 @@ describe("command discovery", () => {
       { name: "name", ownership: "derivable", route: "cli", help: "supplied by the route adapter" },
     ]);
     const hinted = definition("route.hint", ["route", "hint"], {
-      cli: { path: ["route", "hint"], aliases: [], arguments: [{ key: "name", required: true, variadic: false }], options: [] },
+      cli: { path: ["route", "hint"], arguments: [{ key: "name", required: true, variadic: false }], options: [] },
       input: z.object({ name: z.string().min(1) }),
     });
     const hint = selectCommandSchema({ command: "route.hint" }, [hinted]);
@@ -172,7 +172,6 @@ describe("command discovery", () => {
     const routed = definition("plan.note", ["plan", "note"], {
       cli: {
         path: ["plan", "note"],
-        aliases: [],
         arguments: [{ key: "name", required: true, variadic: false }],
         options: [
           { key: "session", flags: "--session <id>", required: false, context: "sessionId" },

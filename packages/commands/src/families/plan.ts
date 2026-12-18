@@ -827,7 +827,7 @@ export function getPlanCommandDefinitions(): readonly CommandDefinition[] {
   const findingsCleanup = command<PlanInput, unknown>({
     id: "plan.findings-cleanup",
     cli: {
-      path: ["plan", "findings-cleanup"], aliases: [],
+      path: ["plan", "findings-cleanup"],
       arguments: [{ key: "planId", required: true, variadic: false }],
       options: [
         { key: "harness", flags: "--harness <path>", required: false },
@@ -883,7 +883,6 @@ export function getPlanCommandDefinitions(): readonly CommandDefinition[] {
       id,
       cli: {
         path: ["plan", verb],
-        aliases: [],
         arguments: [],
         options: [
           ...verbKeys.map((key) => {

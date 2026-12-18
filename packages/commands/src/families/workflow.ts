@@ -86,7 +86,6 @@ export function makeDefinition(
     } : {}),
     cli: {
       path: id.split("."),
-      aliases: [],
       arguments: [],
       options: optionNames.map((key) => {
         const field = input.shape[key as keyof typeof input.shape];
@@ -243,7 +242,7 @@ export function getWorkflowCommandDefinitions(): readonly CommandDefinition[] {
   defs.push({
     id: "worktree.register",
     cli: {
-      path: ["worktree", "register"], aliases: [], arguments: [],
+      path: ["worktree", "register"], arguments: [],
       options: [
         { key: "workflow", flags: "--workflow <id>", required: true, help: "the workflow that owns the checkout" },
         { key: "path", flags: "--path <path>", required: true, help: "the linked checkout of this repository" },

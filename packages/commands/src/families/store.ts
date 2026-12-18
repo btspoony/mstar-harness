@@ -804,7 +804,7 @@ function collaborationDefinition(verb: (typeof collaborationVerbs)[number]): Com
   };
   return {
     id,
-    cli: { path: ["store", "collaboration", verb], aliases: [], arguments: [], options },
+    cli: { path: ["store", "collaboration", verb], arguments: [], options },
     input: inputSchema.pick(shape),
     rootInputs: [],
     output: commandEnvelopeSchema,
@@ -979,7 +979,7 @@ function remoteDefinition(verb: (typeof remoteVerbs)[number]): CommandDefinition
   }));
   return {
     id,
-    cli: { path: ["store", "collaboration", "remote", verb], aliases: [], arguments: [], options },
+    cli: { path: ["store", "collaboration", "remote", verb], arguments: [], options },
     input: inputSchema.pick(shape),
     ...(remoteInputDocuments[verb] === undefined ? {} : { payloads: { inputDocument: { schema: remoteInputDocuments[verb] } } }),
     rootInputs: [],
@@ -1023,7 +1023,7 @@ function cliDefinition(id: string): CommandDefinition<StoreInput, unknown> {
   }));
   return {
     id,
-    cli: { path: ["store", verb], aliases: [], arguments: [], options },
+    cli: { path: ["store", verb], arguments: [], options },
     input: inputSchema.pick(shape),
     output: commandEnvelopeSchema,
     effects: ({

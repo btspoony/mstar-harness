@@ -616,7 +616,7 @@ function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
       : [];
   return {
     id,
-    cli: { path: ["issue", verb], aliases: [], arguments: [], options },
+    cli: { path: ["issue", verb], arguments: [], options },
     input: commandInput,
     ...(mcpInputOverrides === undefined ? {} : { mcpInputOverrides }),
     description: isBatch
@@ -649,7 +649,7 @@ export function getIssueCommandDefinitions(): readonly CommandDefinition[] {
     cliDefinition("issue.batch"),
     {
       id: "issue.tech-debt",
-      cli: { path: ["issue", "tech-debt"], aliases: [], arguments: [], options: [{ key: "harness", flags: "--harness <path>", required: false }] },
+      cli: { path: ["issue", "tech-debt"], arguments: [], options: [{ key: "harness", flags: "--harness <path>", required: false }] },
       input: techDebtInput,
       output: commandEnvelopeSchema,
       effects: ["read"],

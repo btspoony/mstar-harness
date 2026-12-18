@@ -76,8 +76,8 @@ export const bundledAgentsDir = path.join(packageRoot, "harness-agents");
 export const bundledCommandsDir = path.join(packageRoot, "harness-commands");
 
 /** Join a readdir-derived entry name under the bundled directory it was listed
- * from; refuses a result that resolves outside that directory (same guard as
- * V1 mstar.ts). */
+ * from; refuses a result that resolves outside that directory.
+ * see packages/opencode-v2/README.md */
 const joinBundledEntry = (dir: string, name: string): string => {
   const base = path.resolve(dir);
   const resolved = path.resolve(base, name);

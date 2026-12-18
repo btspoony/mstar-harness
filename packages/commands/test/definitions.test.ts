@@ -40,7 +40,7 @@ function context(): InvocationContext {
 function definition(id: string, cliPath: string[]): CommandDefinition<{ name: string }, { greeting: string }> {
   return {
     id,
-    cli: { path: cliPath, aliases: [], arguments: [{ key: "name", required: true, variadic: false }], options: [] },
+    cli: { path: cliPath, arguments: [{ key: "name", required: true, variadic: false }], options: [] },
     input: z.object({ name: z.string().min(1) }),
     output: commandEnvelopeSchema,
     effects: ["read"],
@@ -147,7 +147,7 @@ describe("admitted execution capability", () => {
     return {
       id,
       cli: {
-        path: [id], aliases: [], arguments: [{ key: "name", required: true, variadic: false }],
+        path: [id], arguments: [{ key: "name", required: true, variadic: false }],
         options: [{ key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" }],
       },
       input: z.object({ name: z.string().min(minName), sessionId: z.string().optional() }),
@@ -203,7 +203,7 @@ describe("admitted execution capability", () => {
     const composed: CommandDefinition = {
       id: "fixture.composed",
       cli: {
-        path: ["fixture", "composed"], aliases: [],
+        path: ["fixture", "composed"],
         arguments: [{ key: "name", required: true, variadic: false }],
         options: [{ key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" }],
       },
@@ -258,7 +258,7 @@ describe("admitted execution capability", () => {
     const observed: Array<{ name: string; total: number }> = [];
     const fixture: CommandDefinition<{ name: string; payload?: { numbers: number[] } }, { greeting: string; total: number }> = {
       id: "fixture.private-data",
-      cli: { path: ["fixture", "private-data"], aliases: [], arguments: [{ key: "name", required: true, variadic: false }], options: [] },
+      cli: { path: ["fixture", "private-data"], arguments: [{ key: "name", required: true, variadic: false }], options: [] },
       input: z.object({
         name: z.string().min(1),
         payload: z.object({ numbers: z.array(z.number().int().min(0)).min(1) }).optional(),
@@ -308,7 +308,7 @@ describe("admitted execution capability", () => {
     const fixture: CommandDefinition<{ name: string; sessionId?: string; payload?: { numbers: number[] } }, { keys: string[]; total: number }> = {
       id: "fixture.projected",
       cli: {
-        path: ["fixture", "projected"], aliases: [], arguments: [{ key: "name", required: true, variadic: false }],
+        path: ["fixture", "projected"], arguments: [{ key: "name", required: true, variadic: false }],
         options: [{ key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" }],
       },
       input: z.object({
@@ -368,7 +368,7 @@ describe("admitted execution capability", () => {
   test("retains the definition's output validation, cancellation and thrown-error outcomes", async () => {
     const fixture: CommandDefinition<{ name: string }, unknown> = {
       id: "fixture.outcomes",
-      cli: { path: ["fixture", "outcomes"], aliases: [], arguments: [{ key: "name", required: true, variadic: false }], options: [] },
+      cli: { path: ["fixture", "outcomes"], arguments: [{ key: "name", required: true, variadic: false }], options: [] },
       input: z.object({ name: z.string().min(1) }),
       output: commandEnvelopeSchema,
       effects: ["read"],

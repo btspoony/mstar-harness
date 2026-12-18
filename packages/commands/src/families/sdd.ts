@@ -250,7 +250,7 @@ function cliDefinition(verb: (typeof verbs)[number]): CommandDefinition<SddInput
   const requirements = requirementsByVerb[verb];
   return {
     id,
-    cli: { path: shape.path, aliases: [], arguments: shape.arguments, options: shape.options },
+    cli: { path: shape.path, arguments: shape.arguments, options: shape.options },
     input: inputSchemas[verb],
     // why: `workspace` resolves its own root from `controlRoot`, not from a
     // `harness` field: name the real selector so the per-call root governs it.

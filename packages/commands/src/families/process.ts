@@ -167,7 +167,7 @@ function resumeRefusalRecovery(code: ResumeRefusalCode): string {
 function definitions(): readonly CommandDefinition[] {
   const make = (id: string, input: z.ZodType<Input>, args: CommandDefinition["cli"]["arguments"], options: CommandDefinition["cli"]["options"], effects: CommandDefinition["effects"], description: string, execute: (input: Input, context: InvocationContext) => Promise<CommandEnvelope>, requirements?: readonly CommandRequirement[]): CommandDefinition<Input, unknown> => ({
     id,
-    cli: { path: id.split(".").map((part) => part.replace("-", " ")).flatMap((part) => part.split(" ")), aliases: [], arguments: args, options },
+    cli: { path: id.split(".").map((part) => part.replace("-", " ")).flatMap((part) => part.split(" ")), arguments: args, options },
     input,
     ...(id === "sdd.exec"
       ? { payloads: { argv: { schema: execArgvSchema } } }

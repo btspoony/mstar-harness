@@ -96,11 +96,9 @@ export function validateCommandDefinitions(definitions: readonly CommandDefiniti
     if (ids.has(definition.id)) throw new CommandDefinitionError(`Duplicate command id: ${definition.id}`);
     ids.add(definition.id);
 
-    const spellings = [definition.cli.path.join("."), ...definition.cli.aliases];
-    for (const spelling of spellings) {
-      if (cliSpellings.has(spelling)) throw new CommandDefinitionError(`Duplicate CLI spelling: ${spelling}`);
-      cliSpellings.add(spelling);
-    }
+    const spelling = definition.cli.path.join(".");
+    if (cliSpellings.has(spelling)) throw new CommandDefinitionError(`Duplicate CLI spelling: ${spelling}`);
+    cliSpellings.add(spelling);
 
     // see packages/cli/src/mcp/fold.ts — one tool is published per CLI family,
     // selected by the action the id names after its first segment. Two ids that
