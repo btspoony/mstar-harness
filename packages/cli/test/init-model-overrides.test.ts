@@ -18,7 +18,7 @@ function runInit(root: string, extra: string[]) {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) if (value !== undefined) env[key] = value;
   env.MSTAR_CLI_PROJECT_ROOT = root;
-  const args = ["init", "--dry-run", "--yes", "--no-global-cli", ...extra];
+  const args = ["init", "--dry-run", "--no-global-cli", ...extra];
   const result = Bun.spawnSync([process.execPath, CLI_DIST, ...args], { cwd: root, env, stdout: "pipe", stderr: "pipe" });
   return {
     exitCode: result.exitCode,

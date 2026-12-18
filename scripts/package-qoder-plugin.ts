@@ -89,13 +89,11 @@ export function qoderSkillDocument(file: string, source: string): string {
     );
   } else if (file === "skills/mstar-audit/references/codebase-audit.md") {
     result = replaceRequired(result, /^- For the security category .*$/m, "- For the security category (or a security cluster), also give the **absolute path** to `references/security-review.md` alongside the playbook path. Include short **must check** and **not evidence** lists derived from those references.");
-  } else if (file === "skills/mstar-issue-mirror/SKILL.md") {
-    result = replaceRequired(result, /^- No Linear tools → DSH:.*$/m, "- No Linear tools → configure the host's Linear MCP server and its authorization. Details → References.");
-    result = replaceRequired(result, /^- Open when the host's Linear tool set.*$/m, "- Open when the host's Linear tool set must be configured or a mirror run reports no `mcp__linear__*` tools: `references/linear-mcp.md`");
-  } else if (file === "skills/mstar-issue-mirror/references/linear-mcp.md") {
-    result = replaceRequired(result, /\n## DSH specifics\n[\s\S]*$/, "\n");
-  } else if (file === "skills/mstar-remote-collaboration/SKILL.md") {
-    result = result.replace("or the DSH `@deepseek-ai/dsh-linear` connector and its authorization must be configured (enable it, then Connect Linear on the Plugins page)", "or the Linear server and its authorization must be configured");
+  } else if (file === "skills/mstar-collaboration/SKILL.md") {
+    result = replaceRequired(result, /^- `references\/linear-mirror\.md` — .*$/m, "- `references/linear-mirror.md` — 运行 `mstar issue-sync pending|apply|ingest` 或配置宿主 Linear MCP 连接器时打开");
+  } else if (file === "skills/mstar-collaboration/references/linear-mirror.md") {
+    result = replaceRequired(result, /^- No Linear tools → DSH:.*$/m, "- No Linear tools → configure the host's Linear MCP server and its authorization. Details → § Linear MCP setup.");
+    result = replaceRequired(result, /\n### DSH specifics\n[\s\S]*$/, "\n");
   } else if (file === "skills/mgr/references/async-shadow-verification.md") {
     result = result.replace("Load `orche/references/channel.md` for launch, send, read, timeout/retry, patrol and cleanup.", "For launch, send, read, timeout/retry, patrol and cleanup on Qoder, use only an exposed in-session agent interface; there is no mapped external channel — otherwise hand off to the owning lead or Owner.");
   } else if (file === "skills/mstar-pr-loop/references/external-review-seat.md") {
@@ -125,8 +123,6 @@ export function qoderSkillDocument(file: string, source: string): string {
     result = result.replace("OpenCode / Cursor 等", "Qoder");
   } else if (file === "skills/mstar-artifacts/references/status-and-residuals.md") {
     result = result.replace("dsh-derived findings map their keys per the engine-residual validation verification spec §5; dsh keys never enter the schema.", "Imported findings map their keys per the engine-residual validation verification spec §5; source-specific keys never enter the schema.");
-  } else if (file === "skills/mstar-project-governance/references/migration-source-shapes.md") {
-    result = result.replace("dsh-derived finding keys were mapped before validation; they never entered the schema.", "Imported finding keys were mapped before validation; source-specific keys never entered the schema.");
   } else if (file === "skills/drt/SKILL.md") {
     result = replaceRequired(result, /--host omp\|opencode\|dsh\|cursor\|agy\|codex\|qoder/, "--host qoder");
     result = replaceRequired(

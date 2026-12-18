@@ -115,7 +115,7 @@ await createExecutionWorkflow({ harnessDir: ${JSON.stringify(harness)}, caller }
     schema_version: 1, id: ${JSON.stringify(WORKFLOW_ID)}, type: "plan", status: "running",
     started_at: "2026-09-18T00:00:00Z", updated_at: "2026-09-18T00:00:00Z",
     plans: [${JSON.stringify(planRow())}], delivery_kind: "development",
-    branch: { source: "feature/plan-issues", target: "main" },
+    branch: { work: "feature/plan-issues", target: "main" },
   },
   expected: initialized.token, operationId: "create-issues-workflow",
 });`;
@@ -165,7 +165,7 @@ async function makeFixture(): Promise<Fixture> {
     updated_at: "2026-09-18T00:00:00Z",
     plans: [planRow()],
     delivery_kind: "development",
-    branch: { source: "feature/plan-issues", target: "main" },
+    branch: { work: "feature/plan-issues", target: "main" },
   });
 
   const coordinatorSessionId = "fixture-coordinator";
@@ -330,10 +330,10 @@ describe("mstar plan issue-add|issue-close — DB-only scoped findings (G2b)", (
 
     expect(listedIssues(fixture)).toHaveLength(0);
     expect(listedIssues(fixture, ["--disposition", "resolved"])).toHaveLength(1);
-    const emptyRollup = runCli(["status", "tech-debt", "--harness", fixture.harness], fixture.root);
+    const emptyRollup = runCli(["issue", "tech-debt", "--harness", fixture.harness], fixture.root);
     expect(jsonOf(emptyRollup).total_open).toBe(0);
     const released = runCli(
-      ["status", "findings-cleanup", PLAN_ID, "--harness", fixture.harness, "--mode", "zero-residual"],
+      ["plan", "findings-cleanup", PLAN_ID, "--harness", fixture.harness, "--mode", "zero-residual"],
       fixture.root,
     );
     expect(released.exitCode, released.stdout).toBe(0);
@@ -460,12 +460,12 @@ describe("mstar status — the issue authority is never read as an empty rollup 
     const harness = join(root, ".mstar");
     mkdirSync(harness, { recursive: true });
 
-    const rollup = runCli(["status", "tech-debt", "--harness", harness], root);
+    const rollup = runCli(["issue", "tech-debt", "--harness", harness], root);
     expect(rollup.exitCode).toBe(1);
     expect(jsonOf(rollup).code).toBe("collaboration.not-initialized");
     expect(jsonOf(rollup).data).toBeUndefined();
 
-    const gate = runCli(["status", "findings-cleanup", PLAN_ID, "--harness", harness], root);
+    const gate = runCli(["plan", "findings-cleanup", PLAN_ID, "--harness", harness], root);
     expect(gate.exitCode).toBe(1);
     expect(jsonOf(gate).code).toBe("collaboration.not-initialized");
     expect(jsonOf(gate).data).toBeUndefined();
@@ -482,7 +482,7 @@ describe("mstar status — the issue authority is never read as an empty rollup 
     const harness = join(root, ".mstar");
     mkdirSync(harness, { recursive: true });
 
-    const rollup = runCli(["status", "tech-debt", "--harness", harness], root);
+    const rollup = runCli(["issue", "tech-debt", "--harness", harness], root);
     expect(rollup.exitCode).toBe(1);
     expect(jsonOf(rollup).code).toBe("remote.selector-unavailable");
     expect(jsonOf(rollup).data).toBeUndefined();
@@ -504,7 +504,7 @@ describe("mstar status — the issue authority is never read as an empty rollup 
     handle.close();
     await initializeCollaborationStore(resolveCollaborationLocation(context));
     writeText(resolveCollaborationLocation(context).dbPath, "this is not a SQLite database");
-    const rollup = runCli(["status", "tech-debt", "--harness", harness], root);
+    const rollup = runCli(["issue", "tech-debt", "--harness", harness], root);
     expect(rollup.exitCode).toBe(1);
     expect(jsonOf(rollup).code).toBe("collaboration.unreadable");
     expect(jsonOf(rollup).data).toBeUndefined();
@@ -531,12 +531,12 @@ describe("mstar status — the issue authority is never read as an empty rollup 
       expect(jsonOf(result).code).toBe("collaboration.not-active");
       expect(jsonOf(result).data).toBeUndefined();
     }
-    const rollup = runCli(["status", "tech-debt", "--harness", harness], root);
+    const rollup = runCli(["issue", "tech-debt", "--harness", harness], root);
     expect(rollup.exitCode).toBe(1);
     expect(jsonOf(rollup).code).toBe("collaboration.not-active");
     expect(jsonOf(rollup).data).toBeUndefined();
 
-    const gate = runCli(["status", "findings-cleanup", PLAN_ID, "--harness", harness], root);
+    const gate = runCli(["plan", "findings-cleanup", PLAN_ID, "--harness", harness], root);
     expect(gate.exitCode).toBe(1);
     expect(jsonOf(gate).code).toBe("collaboration.not-active");
   });
@@ -564,7 +564,7 @@ describe("mstar status — the issue authority is never read as an empty rollup 
       ],
       fixture.root,
     );
-    runCli(["status", "tech-debt", "--harness", fixture.harness], fixture.root);
+    runCli(["issue", "tech-debt", "--harness", fixture.harness], fixture.root);
 
     // Not just the canonical path: no file named residuals.json anywhere under
     // the harness, whatever directory a retired command might have chosen.

@@ -54,9 +54,9 @@ function suppliedTextFields(input: ReportInput): [string, string][] {
 
 type ReportInputTooLarge = {
   version: 1;
-  command: "report";
+  command: "harness.report";
   status: "refused";
-  code: "report.input-too-large";
+  code: "harness.report.input-too-large";
   exitCode: number;
   message: string;
   details: { field: string; fields: string[]; limits: { field: string; limit: number }[]; limit: number };
@@ -67,13 +67,13 @@ function failure(issues: { field: string; limit: number }[]): ReportInputTooLarg
   const field = fields.length === 1 ? fields[0]! : "multiple";
   const limit = issues[0]!.limit;
   return refusalEnvelope({
-    command: "report",
+    command: "harness.report",
     status: "refused",
-    code: "report.input-too-large",
+    code: "harness.report.input-too-large",
     exitCode: 1,
     message: `input fields ${issues.map(({ field, limit }) => `${field} (${limit} bytes)`).join(", ")} exceed their UTF-8 byte limits`,
     details: { field, fields, limits: issues, limit },
-   recovery: "Shorten each listed UTF-8 field below its byte limit. Run mstar report."}) as ReportInputTooLarge;
+   recovery: "Shorten each listed UTF-8 field below its byte limit. Run mstar harness report."}) as ReportInputTooLarge;
 }
  
 

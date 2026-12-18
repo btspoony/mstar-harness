@@ -24,12 +24,11 @@ export const moveHandoffDocumentSchema = z
   .object({
     version: z.literal(1),
     phase: z.enum(["request", "staged", "switch", "admission"]),
-    route: z.enum(["local-local", "local-remote", "remote-local", "remote-unknown"]),
+    route: z.enum(["local-remote", "remote-local", "remote-unknown"]),
     operationId: providerId,
     issueRef,
     sourceAuthority: z.string(),
     destinationAuthority: z.string(),
-    destinationProject: z.string(),
     actor: z.string(),
     reason: z.string(),
     payloadJson: z.string(),
@@ -49,7 +48,6 @@ export const moveHandoffDocumentSchema = z
             issueTransitions: z.number().int().nonnegative(),
             provenance: z.number().int().nonnegative(),
             relations: z.number().int().nonnegative(),
-            issueProjectMoves: z.number().int().nonnegative(),
           })
           .strict(),
       })

@@ -1,6 +1,6 @@
 # Routing and long-task discipline
 
-Load this section only for route selection, dispatch, long-horizon scope decisions, or Durable Roadmap Gate checks. This file owns the task taxonomy and category→倾向角色 mapping, Prepare/registration hard rule, Explore boundary and Durable Roadmap Gate. Route conflict priority, size heuristics and developer-allocation rules → **`mstar-roles/references/project-manager/routing-and-dev-allocation.md`**.
+Load this section only for route selection, dispatch, long-horizon scope decisions, or Tracked Follow-up Gate checks. This file owns the task taxonomy and category→倾向角色 mapping, Prepare/registration hard rule, Explore boundary and Tracked Follow-up Gate. Route conflict priority, size heuristics and developer-allocation rules → **`mstar-roles/references/project-manager/routing-and-dev-allocation.md`**.
 
 ## Task category
 
@@ -28,4 +28,4 @@ PM 在 Assignment 写 **`Task category`**（主类 + 可选 `secondary`）：
 
 可追踪清单（plan `tasks` 或 Todo）；偏离时 PM 拉回；完成前须可核对证据（实现方（`fullstack-dev*` / `frontend-dev` / `ops-engineer`）自检见 **`mstar-coding-behavior`**；门禁证据见 **`mstar-phase-gates`** / **`mstar-review-qc`**）。
 
-**Durable Roadmap Gate**：凡声明“分批 / 后续 / next plan / later / temporary workaround”的非热修任务，必须在可追踪载体写清后续路线（批次、依赖、owner/触发条件、完成定义）。可接受载体：`{PLAN_DIR}` 主 plan、CreatePlan mirror、store.db issue、PM Task Board，或 `{HARNESS_DIR}/store.db` 的 milestone —— milestone ID + 关联 issue 的 acceptance/owner/dependency/trigger 证据（`mstar milestone` 家族写入与只读 rollup；规则唯一权威 → **`mstar-project-governance`「Milestone」**，本 skill 不复述）。只在对话或 Completion Report 里说“以后做”不算可追踪，不能进入 implement GO 或 Done。
+**Tracked Follow-up Gate**：凡声明“分批 / 后续 / next plan / later / temporary workaround”的非热修任务，必须在可追踪载体写清后续路线（批次、依赖、owner/触发条件、完成定义）。可接受载体：`{PLAN_DIR}` 主 plan、CreatePlan mirror、collaboration issue、PM Task Board，或 repository milestone —— milestone ID + 关联 issue 的 acceptance/owner/dependency/trigger 证据（`mstar milestone` 家族写入与只读 rollup；规则唯一权威 → **`mstar-collaboration`「Milestone」**，本 skill 不复述）。只在对话或 Completion Report 里说“以后做”不算可追踪，不能进入 implement GO 或 Done。

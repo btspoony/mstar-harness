@@ -92,47 +92,29 @@ function refused(code: string, message: string, recovery?: string, details?: Rec
  * none of them tells the operator to hand-edit a credential file.
  * why: a refusal without its recovery line is a hard block, which the contract forbids.
  */
-const RECOVERY: Record<string, string> = {
-  "linear.provider-disabled":
-    "The Linear mirror is not enabled for this repository. Set enabled=true in the .mstarc [linear] block (with workspace and team), then re-run `mstar issue-sync pending`.",
-  "linear.binding-absent":
-    "This repository mirrors no Linear project yet. Bind one first: `mstar store collaboration bind --provider linear --remote-project <name-or-id> --operation <id>`, or declare the [linear] block in the repository's .mstarc, then re-run.",
-  "linear.binding-invalid":
-    "A [linear] value in .mstarc cannot be read. Read the cause, fix that key in .mstarc, and re-run. Nothing was written.",
-  "linear.binding-incomplete":
-    "The [linear] block is missing a required value. Set workspace and team (and enabled=true), then re-run. Nothing was written.",
-  "linear.mode-refused":
-    "The only supported [linear] mode is mirror. Set mode=mirror in .mstarc, then re-run. Nothing was written.",
-  "linear.repo-unresolved":
-    "The correlation marker needs a repository identity. Add one with `git remote add origin <url>`, or declare `[linear] repo=<owner/name>` in .mstarc, then re-run. Nothing was written.",
-  "linear.author-unresolved":
-    "The correlation marker needs this checkout's git author. Set it with `git config user.name \"Your Name\"` and `git config user.email \"you@example.com\"`, then re-run. Nothing was written.",
-  "sync.run-held":
-    "Another issue-sync run holds this binding; its start time, pid and host are in the message. Wait for that agent to run `mstar issue-sync apply --results <file|->`, which ends the run. If you confirmed that holder is dead, take the run over with `mstar issue-sync apply --results <file|-> --take-run` (send `[]` when you have no results to record).",
-  "sync.run-taken":
-    "This run was taken over while it was working, so it wrote nothing further and stopped. Its earlier writes stand, and a create it had already sent may still land: re-run `mstar issue-sync ingest --records <file|->` with a listing that shows the current remote issues, so an unconfirmed create is associated by its marker before anything creates again.",
-  "sync.identity-conflict":
-    "This item already points at a remote issue and `--adopt` named a different one. Replacing an established identity is not an ordinary edit: re-run with `--force-adopt <localId>` beside that `--adopt <localId>=<issueUrl>` entry only if the new reference is the right one. Nothing was written.",
-  "sync.operator-conflict":
-    "The run's own flags contradict each other: one local item cannot be adopted and released in the same run, `--adopt` names one identity per local id, and a `--force-adopt` id must also appear in `--adopt`. Re-run with one verb per item. Nothing was written.",
-  "sync.illegal-transition":
-    "Read the cause, which names the row it refused. `--release` clears only a pending create with no remote id: when the ledger already records a remote issue for that item (an `ingest` associated it), its recovery is `--adopt <localId>=<issueUrl|externalId>` or a normal `pending`/`apply` update. Nothing was written.",
-  "sync.not-found":
-    "This local id has no push ledger row, so this run never planned it. Run `mstar issue-sync pending` first and apply the results that run produced.",
-  "sync.local-issue-missing":
-    "This local id is not an issue in this store. Capture it first, then re-run `mstar issue-sync pending`.",
-  "linear.write-refused":
-    "The remote refused this item; the cause is the tool's own words. Nothing was recorded as applied, so the item stays retryable: address the cause in Linear (a missing label, state or permission) and re-run `mstar issue-sync pending`.",
-  "collaboration.mode-unavailable":
-    "This verb delivers to Linear, and the repository holds local authority only. Set mode=mirror in the repository's .mstarc [collaboration] block, initialize/activate that collaboration store through the reviewed cutover, then re-run. Nothing was written.",
-  "collaboration.stale-binding":
-    "The repository binding or the repository's .mstarc changed after this command read it, or the run it names was opened under a different binding. Nothing was written. Re-run the same issue-sync verb: `pending` opens a run under the binding in force. A run a rebind superseded is retired with `mstar issue-sync apply --results <file|-> --take-run` and an empty result list.",
-  "store.not-active":
-    "Activate the store first: `mstar harness init` then `mstar store init` (add `--discard-legacy` to retire file-era inputs), then re-run.",
-  "store.not-initialized":
-    "Create the store first: `mstar harness init` then `mstar store init`; retrying cannot create it.",
-  usage: "Run `mstar issue-sync <verb> --help` for the accepted flags and payload shapes.",
-};
+function recoveryTextFor(code: string): string {
+  if (code === "linear.provider-disabled") return "The Linear mirror is not enabled for this repository. Set enabled=true in the .mstarc [linear] block (with workspace and team), then re-run `mstar issue-sync pending`.";
+  if (code === "linear.binding-absent") return "This repository mirrors no Linear project yet. Bind one first: `mstar store collaboration bind --provider linear --remote-project <name-or-id> --operation <id> --harness <abs>`, or declare the [linear] block in the repository's .mstarc, then re-run.";
+  if (code === "linear.binding-invalid") return "A [linear] value in .mstarc cannot be read. Read the cause, fix that key in .mstarc, and re-run. Nothing was written. Run `mstar issue-sync pending`.";
+  if (code === "linear.binding-incomplete") return "The [linear] block is missing a required value. Set workspace and team (and enabled=true), then re-run. Nothing was written. Run `mstar issue-sync pending`.";
+  if (code === "linear.mode-refused") return "The only supported [linear] mode is mirror. Set mode=mirror in .mstarc, then re-run. Nothing was written. Run `mstar issue-sync pending`.";
+  if (code === "linear.repo-unresolved") return "The correlation marker needs a repository identity. Add one with `git remote add origin <url>`, or declare `[linear] repo=<owner/name>` in .mstarc, then re-run. Nothing was written. Run `mstar issue-sync pending`.";
+  if (code === "linear.author-unresolved") return "The correlation marker needs this checkout's git author. Set it with `git config user.name \"Your Name\"` and `git config user.email \"you@example.com\"`, then re-run. Nothing was written. Run `mstar issue-sync pending`.";
+  if (code === "sync.run-held") return "Another issue-sync run holds this binding; its start time, pid and host are in the message. Wait for that agent to run `mstar issue-sync apply --results <file|->`, which ends the run. If you confirmed that holder is dead, take the run over with `mstar issue-sync apply --results <file|-> --take-run` (send `[]` when you have no results to record).";
+  if (code === "sync.run-taken") return "This run was taken over while it was working, so it wrote nothing further and stopped. Its earlier writes stand, and a create it had already sent may still land: re-run `mstar issue-sync ingest --records <file|->` with a listing that shows the current remote issues, so an unconfirmed create is associated by its marker before anything creates again.";
+  if (code === "sync.identity-conflict") return "This item already points at a remote issue and `--adopt` named a different one. Replacing an established identity is not an ordinary edit: re-run with `--force-adopt <localId>` beside that `--adopt <localId>=<issueUrl>` entry only if the new reference is the right one. Nothing was written. Run `mstar issue-sync apply --results <file|->`.";
+  if (code === "sync.operator-conflict") return "The run's own flags contradict each other: one local item cannot be adopted and released in the same run, `--adopt` names one identity per local id, and a `--force-adopt` id must also appear in `--adopt`. Re-run with one verb per item. Nothing was written. Run `mstar issue-sync apply --results <file|->`.";
+  if (code === "sync.illegal-transition") return "Read the cause, which names the row it refused. `--release` clears only a pending create with no remote id: when the ledger already records a remote issue for that item (an `ingest` associated it), its recovery is `--adopt <localId>=<issueUrl|externalId>` or a normal `pending`/`apply` update. Nothing was written. Run `mstar issue-sync pending`.";
+  if (code === "sync.not-found") return "This local id has no push ledger row, so this run never planned it. Run `mstar issue-sync pending` first and apply the results that run produced.";
+  if (code === "sync.local-issue-missing") return "This local id is not an issue in this store. Capture it first, then re-run `mstar issue-sync pending`.";
+  if (code === "linear.write-refused") return "The remote refused this item; the cause is the tool's own words. Nothing was recorded as applied, so the item stays retryable: address the cause in Linear (a missing label, state or permission) and re-run `mstar issue-sync pending`.";
+  if (code === "collaboration.mode-unavailable") return "This verb delivers to Linear, and the repository holds local authority only. Set mode=mirror in the repository's .mstarc [collaboration] block, initialize/activate that collaboration store through the reviewed cutover, then re-run. Nothing was written. Run `mstar store init --harness <abs>`.";
+  if (code === "collaboration.stale-binding") return "The repository binding or the repository's .mstarc changed after this command read it, or the run it names was opened under a different binding. Nothing was written. Re-run the same issue-sync verb: `pending` opens a run under the binding in force. A run a rebind superseded is retired with `mstar issue-sync apply --results <file|-> --take-run` and an empty result list.";
+  if (code === "store.not-active") return "Activate the store first: `mstar harness init` then `mstar store init` (add `--discard-legacy` to retire file-era inputs), then re-run.";
+  if (code === "store.not-initialized") return "Create the store first: `mstar harness init` then `mstar store init`; retrying cannot create it.";
+  if (code === "usage") return "Run `mstar issue-sync pending --help` for the accepted flags and payload shapes.";
+  return "Read the cause, resolve it, then re-run the same issue-sync verb: `mstar issue-sync pending` plans the work, `apply` records results, and `ingest` associates a listing.";
+}
 
 function refusalFor(id: string, code: string, message: string, details?: Record<string, unknown>): CommandEnvelope<never> {
   return refusalEnvelope({
@@ -142,10 +124,7 @@ function refusalFor(id: string, code: string, message: string, details?: Record<
     exitCode: 1,
     message: "[" + code + "] " + message,
     details: { operation: id, ...details },
-    // why: A literal, not a composed verb: the help-reachability prover must be able to read
-    // the command this refusal advertises (the per-code map above stays unprovable 
-    // behind its element access, which is the refusal-quality exemption, not this one).
-    recovery: RECOVERY[code] ?? "Read the cause, resolve it, then re-run the same issue-sync verb: `mstar issue-sync pending` plans the work, `apply` records results, and `ingest` associates a listing.",
+    recovery: recoveryTextFor(code),
   });
 }
 
@@ -158,35 +137,32 @@ function failure(id: string, error: unknown): CommandEnvelope<never> {
       exitCode: 2,
       message: error.message,
       details: { operation: id },
-      recovery: RECOVERY.usage,
+      recovery: recoveryTextFor("usage"),
     });
   }
-  // This family owns the precise per-cause text (the engine's own string, then its
-  // per-code map), so the shared registry must not pre-empt it.
   // see packages/commands/src/families/family-refusal.ts (engineErrorFacts)
-  const facts = engineErrorFacts(error, { registryFallback: false });
+  const facts = engineErrorFacts(error);
   const code = facts.code ?? id + ".internal-error";
+  const message = error instanceof Error ? error.message : String(error);
   if (facts.code === undefined) {
     return {
       version: 1, command: id, status: "error", code, exitCode: 1,
-      message: error instanceof Error ? error.message : String(error),
+      message,
       details: { operation: id, ...facts.details },
       ...classifyUnexpectedCommandError({ command: id, error }),
     };
   }
-  // shortcut: the recovery below is chosen at runtime (the engine's own text, then
-  // this family's per-code RECOVERY map); the refusal prover evaluates only literal,
-  // conditional, `??`/`||` over provable arms, const bindings and declared helpers, so
-  // the exemption is refreshed under I-000872. upgrade: when the prover can read element
-  // and property access, drop the exemption.
+  const recovery = code === "sync.run-held" && message.includes("earlier run")
+    ? "Record the identity this result is about, then re-run the apply. `mstar issue-sync apply --results <file|-> --adopt <localId>=<issueUrl|externalId>` names it in the same invocation, and `mstar issue-sync ingest --records <file|->` associates the issue by its marker first. `--take-run` is not the repair here: it would bypass the ownership check that refused this batch."
+    : recoveryTextFor(code);
   return refusalEnvelope({
     command: id,
     status: "refused",
     code,
     exitCode: 1,
-    message: error instanceof Error ? error.message : String(error),
+    message,
     details: { operation: id, ...facts.details },
-    recovery: facts.recovery ?? RECOVERY[code] ?? "Read the cause, resolve it, then re-run the same issue-sync verb: `mstar issue-sync pending` plans the work, `apply` records results, and `ingest` associates a listing.",
+    recovery,
   });
 }
 
@@ -929,9 +905,6 @@ export function getIssueSyncCommandDefinitions(): readonly CommandDefinition[] {
           if (verb === "apply") return await runApply(id, value, invocation);
           return await runIngest(id, value, invocation);
         } catch (error) {
-          // shortcut: the wrapper picks the recovery from its per-code RECOVERY map, so a
-          // wrapper call site has no provable recovery argument; exemption under I-000872.
-          // upgrade: when the prover resolves a wrapper's own map lookup, drop the exemption.
           if (error instanceof SyncError) return refusalFor(id, error.code, stripCode(error.message));
           // see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
           return !(error instanceof UsageError) && engineErrorFacts(error).code === undefined

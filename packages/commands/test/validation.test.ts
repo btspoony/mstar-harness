@@ -61,19 +61,18 @@ const realSpawn: CommandEffects["spawn"] = async ({ argv, cwd }) => {
 };
 
 describe("validation command family", () => {
-  test("registers the ten inventory identities with their effect classes", () => {
+  test("registers the inventory identities with their effect classes", () => {
     const commands = getCommandDefinitions().filter(({ id }) => [
-      "dispatch.validate", "worktree.verify", "worktree.qc-alignment", "review.seats", "lint",
-      "design-md.validate", "compound.validate", "skill.lint", "roles.validate", "qc.validate-report",
+      "roles.dispatch", "worktree.verify", "worktree.qc-alignment", "review.seats", "lint",
+      "roles.validate", "review.validate-qc-report",
     ].includes(id));
     expect(commands.map(({ id }) => id)).toEqual([
-      "dispatch.validate", "worktree.verify", "worktree.qc-alignment", "review.seats", "lint",
-      "design-md.validate", "compound.validate", "skill.lint", "roles.validate", "qc.validate-report",
+      "roles.dispatch", "worktree.verify", "worktree.qc-alignment", "review.seats", "lint",
+      "roles.validate", "review.validate-qc-report",
     ]);
     expect(commands.map(({ effects }) => effects)).toEqual([
       ["read", "validate"], ["read", "validate", "process"], ["read", "validate"], ["read", "validate"],
-      ["read", "validate", "process"], ["read", "validate"], ["read", "validate"], ["read", "validate"],
-      ["read", "validate"], ["read", "validate"],
+      ["read", "validate", "process"], ["read", "validate"], ["read", "validate"],
     ]);
   });
 
@@ -81,7 +80,7 @@ describe("validation command family", () => {
     const cwd = tempRoot();
     const file = path.join(cwd, "assignment.md");
     writeFileSync(file, "---\ntask_category: logic\n---\n\n# Assignment\n\nNo required fields here.\n");
-    const result = await definition("dispatch.validate").execute({ assignmentFile: file }, context(cwd));
+    const result = await definition("roles.dispatch").execute({ assignmentFile: file }, context(cwd));
     const violations = violationsOf(result);
     expect(violations.length > 0).toBe(true);
     expect(violations[0]!.code).toMatch(/^assignment\./);
@@ -140,7 +139,7 @@ describe("validation command family", () => {
       snapshot: {
         schema_version: 1, id: "workflow-synthetic", type: "plan", status: "running",
         started_at: "2026-09-26T00:00:00Z", updated_at: "2026-09-26T00:00:00Z",
-        branch: { source: "feature/synthetic", target: "main" },
+        branch: { work: "feature/synthetic", target: "main" },
         plans: [
           { id: "plan-synthetic", title: "Synthetic plan", file: realpathSync(path.join(harness, "plans", "plan-synthetic.md")), status: "InProgress" },
           { id: "plan-synthetic-secondary", title: "Synthetic secondary plan", file: realpathSync(path.join(harness, "plans", "plan-synthetic-secondary.md")), status: "Todo" },
@@ -231,9 +230,9 @@ describe("validation command family", () => {
       "",
       "Body prose.",
     ].join("\n"));
-    const derived = await definition("dispatch.validate").execute({ assignmentFile: file }, context(cwd));
+    const derived = await definition("roles.dispatch").execute({ assignmentFile: file }, context(cwd));
     expect(derived).toMatchObject({ status: "refused", code: "dispatch.default-branch.protected" });
-    const conflict = await definition("dispatch.validate").execute({ assignmentFile: file, branch: "feature/other" }, context(cwd));
+    const conflict = await definition("roles.dispatch").execute({ assignmentFile: file, branch: "feature/other" }, context(cwd));
     expect(conflict).toMatchObject({ status: "refused", code: "dispatch.branch.conflict" });
   });
 
@@ -374,7 +373,7 @@ describe("validation command family", () => {
     const cwd = tempRoot();
     const file = path.join(cwd, "qc-report.md");
     writeFileSync(file, "# Not a valid QC report\n");
-    const result = await definition("qc.validate-report").execute({ reportFile: file }, context(cwd));
+    const result = await definition("review.validate-qc-report").execute({ reportFile: file }, context(cwd));
     const violations = violationsOf(result);
     expect(violations.length > 0).toBe(true);
     expect(result.code).toBe(violations[0]!.code);
@@ -629,16 +628,16 @@ describe("validation command family", () => {
     const skillDir = path.join(cwd, "fixture-skill");
     mkdirSync(skillDir);
     writeFileSync(path.join(skillDir, "SKILL.md"), "---\nname: Bad Name\n---\nBody\n");
-    expect((await definition("skill.lint").execute({ skillDir }, context(cwd))).status).toBe("refused");
+    expect((await definition("lint").execute({ target: skillDir, type: "skill" }, context(cwd))).status).toBe("refused");
 
     const designDir = path.join(cwd, "design");
     mkdirSync(designDir);
     writeFileSync(path.join(designDir, "DESIGN.md"), "# Design\n\nNo tokens.\n");
-    expect((await definition("design-md.validate").execute({ dir: designDir }, context(cwd))).status).toBe("refused");
+    expect((await definition("lint").execute({ target: designDir, type: "design-md" }, context(cwd))).status).toBe("refused");
 
     const compound = path.join(cwd, "knowledge.md");
     writeFileSync(compound, "No frontmatter.\n");
-    expect((await definition("compound.validate").execute({ docPath: compound }, context(cwd))).status).toBe("refused");
+    expect((await definition("lint").execute({ target: compound, type: "compound" }, context(cwd))).status).toBe("refused");
 
     const rolesDir = path.join(cwd, "roles");
     mkdirSync(rolesDir);
@@ -693,10 +692,10 @@ describe("validation command family", () => {
     mkdirSync(path.join(skillsRoot, "mstar-harness-core", "references"), { recursive: true });
     writeFileSync(
       path.join(skillsRoot, "mstar-harness-core", "references", "entry-inventory.md"),
-      "# Entry inventory\n\n| Entry | Mode | View | Closure |\n|-------|------|------|---------|\n| `orche` skill (standalone pack) | `direct · coordination` | `none` | `pack` |\n",
+      "# Entry inventory\n\n| Entry | Mode | View | Closure |\n|-------|------|------|---------|\n| `orche` skill (standalone pack) | `orchestration` | `none` | `pack` |\n",
     );
     const orche =
-      "---\nname: orche\n---\n# Orche\n\n## Entry\n\n- Mode: `direct · coordination`; View: none.\n\n## Load Order\n\n" +
+      "---\nname: orche\n---\n# Orche\n\n## Entry\n\n- Mode: `orchestration`; View: none.\n\n## Load Order\n\n" +
       "- Standalone task pack: stop and hand off to the lead entry on lifecycle or authorization needs.\n" +
       "- Closure: `skill=orche; unconditional=SKILL.md; excluded=mstar-harness-core+mstar-roles+mstar-host`\n";
     const orcheFile = path.join(skillsRoot, "orche", "SKILL.md");
@@ -761,7 +760,7 @@ describe("validation command family", () => {
   });
 });
 
-describe("dispatch validate — delegation decision and review selection (D12/D13)", () => {
+describe("roles dispatch — delegation decision and review selection (D12/D13)", () => {
   type FixtureValue = string | string[] | undefined;
   function assignmentText(overrides: Record<string, FixtureValue> = {}): string {
     const base: Record<string, FixtureValue> = {
@@ -796,7 +795,7 @@ describe("dispatch validate — delegation decision and review selection (D12/D1
   }
   async function validate(overrides: Record<string, FixtureValue> = {}) {
     const { cwd, file } = writeAssignment(assignmentText(overrides));
-    return definition("dispatch.validate").execute({ assignmentFile: file }, context(cwd));
+    return definition("roles.dispatch").execute({ assignmentFile: file }, context(cwd));
   }
 
   test("F1-1 blank delegation_reason is refused with delegation.reason.missing", async () => {
@@ -973,7 +972,7 @@ describe("dispatch validate — delegation decision and review selection (D12/D1
       taskReview: "selected",
       seats: ["qc-specialist", "qc-specialist-2"],
     });
-    const validated = await definition("dispatch.validate").execute({ assignmentFile: file }, context(cwd));
+    const validated = await definition("roles.dispatch").execute({ assignmentFile: file }, context(cwd));
     expect(validated.status).toBe("ok");
     if (validated.status !== "ok") return;
     expect(validated.data).toMatchObject({

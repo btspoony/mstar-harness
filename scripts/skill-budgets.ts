@@ -1,10 +1,12 @@
 /**
- * skill-budgets.ts — Guard 9: per-file line ceilings for the shipped skill
- * Markdown corpus. `scripts/skill-budgets.manifest.json` freezes every file's
- * ceiling at its current size (line count rounded up to a multiple of 10,
- * floor 20). A file that grows past its ceiling fails, and manifest drift
+ * skill-budgets.ts — Guard 9: per-file line and character ceilings for the
+ * shipped skill Markdown corpus. `scripts/skill-budgets.manifest.json` freezes
+ * every file's ceilings at its current size (line count rounded up to a
+ * multiple of 10, floor 20; character count rounded up to a multiple of 50,
+ * floor 200). A file that grows past either ceiling fails, and manifest drift
  * fails in both directions: a stale entry hides a deletion, a missing entry
- * hides growth.
+ * hides growth. The character ceiling prevents cramming new content into
+ * existing lines without changing the line count.
  *
  * The ceiling is a guardrail, not a reduction target: a file at or below its
  * ceiling never has to shrink, and raising a ceiling is legal when the PR
@@ -15,15 +17,15 @@ import { join, relative, sep } from "node:path";
 
 export const SKILL_BUDGETS_MANIFEST = "scripts/skill-budgets.manifest.json";
 
-export type SkillBudget = { file: string; maxLines: number };
+export type SkillBudget = { file: string; maxLines: number; maxChars: number };
 
 export type SkillBudgetFailure = {
-  kind: "over-budget" | "manifest-stale" | "budget-missing";
+  kind: "over-budget" | "over-chars" | "manifest-stale" | "budget-missing";
   file: string;
-  /** Line count on disk; null when the file does not exist. */
   lines: number | null;
-  /** Declared ceiling; null when the file has no manifest entry. */
   maxLines: number | null;
+  chars: number | null;
+  maxChars: number | null;
 };
 
 export type SkillBudgetResult = {
@@ -32,7 +34,7 @@ export type SkillBudgetResult = {
 };
 
 /**
- * Read the manifest (`[{ "file": "skills/<skill>/<path>", "maxLines": N }]`,
+ * Read the manifest (`[{ "file": "skills/<skill>/<path>", "maxLines": N, "maxChars": M }]`,
  * sorted by path so each skill directory's files stay adjacent). The manifest
  * is SSOT, so an unreadable or malformed one throws instead of yielding an
  * empty budget set.
@@ -40,25 +42,28 @@ export type SkillBudgetResult = {
 export function readSkillBudgets(root: string): SkillBudget[] {
   const raw: unknown = JSON.parse(readFileSync(join(root, SKILL_BUDGETS_MANIFEST), "utf8"));
   if (!Array.isArray(raw)) {
-    throw new Error(`${SKILL_BUDGETS_MANIFEST} must be an array of { file, maxLines } entries`);
+    throw new Error(`${SKILL_BUDGETS_MANIFEST} must be an array of { file, maxLines, maxChars } entries`);
   }
   return raw
     .map((entry) => {
-      const { file, maxLines } = (entry ?? {}) as { file?: unknown; maxLines?: unknown };
+      const { file, maxLines, maxChars } = (entry ?? {}) as { file?: unknown; maxLines?: unknown; maxChars?: unknown };
       if (typeof file !== "string" || !file.startsWith("skills/")) {
         throw new Error(`${SKILL_BUDGETS_MANIFEST}: every entry needs a repo-relative "skills/..." file`);
       }
       if (typeof maxLines !== "number" || !Number.isInteger(maxLines) || maxLines <= 0) {
         throw new Error(`${SKILL_BUDGETS_MANIFEST}: "${file}" needs a positive integer maxLines`);
       }
-      return { file, maxLines };
+      if (typeof maxChars !== "number" || !Number.isInteger(maxChars) || maxChars <= 0) {
+        throw new Error(`${SKILL_BUDGETS_MANIFEST}: "${file}" needs a positive integer maxChars`);
+      }
+      return { file, maxLines, maxChars };
     })
     .sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
 }
 
-/** Compare every shipped skill Markdown file against its ceiling. */
+/** Compare every shipped skill Markdown file against its line and character ceilings. */
 export function checkSkillBudgets(root: string, budgets: SkillBudget[]): SkillBudgetResult {
-  const ceilings = new Map(budgets.map((budget) => [budget.file, budget.maxLines]));
+  const ceilings = new Map(budgets.map((budget) => [budget.file, budget]));
   const skillsDir = join(root, "skills");
   // A symlink is not a shipped skill file: skip non-regular entries, matching
   // the shared corpus collector, so external or dangling Markdown is never read.
@@ -69,18 +74,47 @@ export function checkSkillBudgets(root: string, budgets: SkillBudget[]): SkillBu
 
   const failures: SkillBudgetFailure[] = [];
   for (const file of files) {
-    const lines = countLines(readFileSync(join(root, file), "utf8"));
-    const maxLines = ceilings.get(file);
-    if (maxLines === undefined) {
-      failures.push({ kind: "budget-missing", file, lines, maxLines: null });
+    const text = readFileSync(join(root, file), "utf8");
+    const lines = countLines(text);
+    const chars = [...text].length;
+    const ceiling = ceilings.get(file);
+    if (ceiling === undefined) {
+      failures.push({ kind: "budget-missing", file, lines, maxLines: null, chars, maxChars: null });
       continue;
     }
     ceilings.delete(file);
-    if (lines > maxLines) failures.push({ kind: "over-budget", file, lines, maxLines });
+    if (lines > ceiling.maxLines) {
+      failures.push({
+        kind: "over-budget",
+        file,
+        lines,
+        maxLines: ceiling.maxLines,
+        chars,
+        maxChars: ceiling.maxChars,
+      });
+    }
+    if (chars > ceiling.maxChars) {
+      failures.push({
+        kind: "over-chars",
+        file,
+        lines,
+        maxLines: ceiling.maxLines,
+        chars,
+        maxChars: ceiling.maxChars,
+      });
+    }
   }
 
   for (const file of [...ceilings.keys()].sort()) {
-    failures.push({ kind: "manifest-stale", file, lines: null, maxLines: ceilings.get(file)! });
+    const ceiling = ceilings.get(file)!;
+    failures.push({
+      kind: "manifest-stale",
+      file,
+      lines: null,
+      maxLines: ceiling.maxLines,
+      chars: null,
+      maxChars: ceiling.maxChars,
+    });
   }
 
   return { filesChecked: files.length, failures };

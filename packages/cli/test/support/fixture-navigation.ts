@@ -15,6 +15,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { readExecutionState } from "@mstar-harness/engine/workflow";
 import { writeFixtureRepoId } from "../harness";
 // see docs/specs/architecture/agent-navigation.md — The one shared plan renderer is a plain .mjs used by the bun-test suites; this
 // module is inside the CLI's tsc project, which types no test support.
@@ -115,18 +116,14 @@ export interface Tokens {
   plan: string;
 }
 
-/** see packages/commands/src/families/status.ts (status.validate): the root token
- * and each workflow token are published at data.token and data.workflows[].token,
- * each plan token at data.authority.workflows[].planTokens[<planId>]. */
-export function readTokens(fixture: Fixture): Tokens {
-  const read = envelope(runCli(["status", "validate"], fixture.root).stdout);
-  if (read.status !== "ok") throw new Error(`fixture status read refused: ${read.code}`);
-  const workflows = read.data.workflows as Array<{ id: string; token: string }>;
-  const workflow = workflows.find((entry) => entry.id === fixture.workflowId)?.token;
-  const authority = read.data.authority as { workflows: Array<{ planTokens: Record<string, string> }> };
-  const plan = authority.workflows[0]?.planTokens[fixture.workflowId];
-  if (workflow === undefined || plan === undefined) throw new Error("the fixture store published no workflow/plan token");
-  return { root: read.data.token as string, workflow, plan };
+/** Token reads come from the engine state directly: `status validate` no
+ * longer publishes CAS tokens. */
+export async function readTokens(fixture: Fixture): Promise<Tokens> {
+  const read = await readExecutionState({ harnessDir: fixture.harness });
+  const entry = read.data.workflows.find((workflow) => workflow.state.id === fixture.workflowId);
+  const plan = entry?.planTokens[fixture.workflowId];
+  if (entry === undefined || plan === undefined) throw new Error("the fixture store published no workflow/plan token");
+  return { root: read.token, workflow: entry.workflowToken, plan };
 }
 
 /** see docs/specs/architecture/agent-navigation.md — The placeholders every published command in this plan uses, plus one written attestation. */

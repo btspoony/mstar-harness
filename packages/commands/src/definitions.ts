@@ -12,7 +12,6 @@ import { getWorkflowCommandDefinitions } from "./families/workflow.js";
 import { getStoreCommandDefinitions } from "./families/store.js";
 import { getIssueCommandDefinitions } from "./families/issue.js";
 import { getMilestoneCommandDefinitions } from "./families/milestone.js";
-import { getPlanboardCommandDefinitions } from "./families/planboard.js";
 import { getIssueSyncCommandDefinitions } from "./families/issue-sync.js";
 import { getSddCommandDefinitions } from "./families/sdd.js";
 import { getValidationCommandDefinitions } from "./families/validation.js";
@@ -20,7 +19,6 @@ import { getAuditCommandDefinitions } from "./families/audit.js";
 import { getReviewCommandDefinitions } from "./families/review.js";
 import { getPrCommandDefinitions } from "./families/pr.js";
 import { getProcessCommandDefinitions } from "./families/process.js";
-import { getRunCommandDefinitions } from "./families/run.js";
 import { getExecutionLedgerCommandDefinitions } from "./families/execution-ledgers.js";
 import { getDashboardCommandDefinitions } from "./families/dashboard.js";
 import { getLocalCommandDefinitions } from "./families/local.js";
@@ -56,7 +54,6 @@ const catalogWithoutSchema: CommandDefinition[] = [
   ...getWorkflowCommandDefinitions(),
   ...getIssueCommandDefinitions(),
   ...getMilestoneCommandDefinitions(),
-  ...getPlanboardCommandDefinitions(),
   ...getIssueSyncCommandDefinitions(),
   ...getStoreCommandDefinitions(),
   ...getExecutionLedgerCommandDefinitions(),
@@ -66,7 +63,6 @@ const catalogWithoutSchema: CommandDefinition[] = [
   ...getReviewCommandDefinitions(),
   ...getPrCommandDefinitions(),
   ...getProcessCommandDefinitions(),
-  ...getRunCommandDefinitions(),
   ...getLocalCommandDefinitions(),
   ...getDashboardCommandDefinitions(),
   ...getReportCommandDefinitions(),

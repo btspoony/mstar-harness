@@ -90,9 +90,9 @@ export const SESSION_SELECTOR_VERBS: Readonly<Record<string, true>> = {
   "plan issue-add": true, "plan issue-close": true,
   "plan run": true, "plan done": true,
   "workflow resume": true, "workflow close": true, "workflow cleanup": true,
-  "workflow evidence": true, "workflow delivery-anchors": true, "workflow delivery-snapshot": true, "workflow compass-ref": true,
+  "workflow evidence": true, "workflow config": true, "workflow delivery-snapshot": true,
   "session run": true, "iteration run": true,
-  "worktree register": true, "workflow-note append": true,
+  "worktree register": true, "workflow note": true,
 };
 
 // see packages/cli/src/command-adapter.ts (resolveCliSessionIdentity): a flag-supplied identity does not survive into the next process.

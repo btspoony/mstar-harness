@@ -673,7 +673,7 @@ async function sddExecFixture() {
     snapshot: {
       schema_version: 1, id: "wf-smoke", type: "plan", status: "running",
       started_at: "2026-09-27T00:00:00.000Z", updated_at: "2026-09-27T00:00:00.000Z",
-      branch: { base: "main", source: "feature/smoke", target: "main" },
+      branch: { base: "main", work: "feature/smoke", target: "main" },
       plans: [{ id: "smoke", title: "Smoke", file: "plans/smoke.md", status: "InProgress", metadata: { worktree_path: path.join(control.cwd, "feature"), working_branch: "feature/smoke" } }],
     } as never,
     expected: (await readExecutionState(controlStore)).token,
@@ -834,7 +834,7 @@ describe("process command family", () => {
       expect(refused.message).toContain("MSTAR_RUN_ORIGIN");
       const recovery = refused.details?.recovery;
       expect(recovery).toContain("Publish a run origin in the launcher environment");
-      expect(recovery).toContain("mstar run origin --shell");
+      expect(recovery).toContain("mstar session origin --shell");
       expect(recovery).toContain("rerun the SDD launch");
 
       process.env.MSTAR_RUN_ORIGIN = JSON.stringify(LEAD_RUN_ORIGIN);
@@ -895,7 +895,7 @@ describe("process command family", () => {
         exitCode: 1,
         details: { recovery: expect.stringContaining("unset MSTAR_RUN_ORIGIN") },
       });
-      expect(recovery).toContain("mstar run origin --shell");
+      expect(recovery).toContain("mstar session origin --shell");
       expect(recovery).toContain("restart the standalone launcher");
       expect(recovery).toContain("new run");
       expect(recovery).toContain("elapsed time");
@@ -972,7 +972,7 @@ describe("process command family", () => {
       JSON.stringify({ ...PUBLISHED_CAPACITY, unit: "minutes" }),
       "{ not json",
     ];
-    const recovery = "Replace MSTAR_RUN_CAPACITY in the launcher's environment with the JSON {limitId, remaining, unit, measurementSource} the host published, or unset it to run without a measured capacity (the run then reports capacity unsupported). Then rerun mstar sdd exec --context <absolute-json> -- <executable> [args].";
+    const recovery = "Replace MSTAR_RUN_CAPACITY in the launcher's environment with the JSON {limitId, remaining, unit, measurementSource} the host published, or unset it to execute without a measured capacity (the command then reports capacity unsupported). Then rerun mstar sdd exec --context <absolute-json> -- <executable> [args].";
     const restoreOrigin = inheritLeadOrigin();
     try {
       for (const [index, value] of invalidValues.entries()) {
@@ -3476,7 +3476,7 @@ describe("process command family", () => {
 
   test("the worktree and setup adapters classify uncoded throws with the abort fact", () => {
     const ctx = context();
-    for (const id of ["worktree.cleanup", "pr-review.worktree-setup"] as const) {
+    for (const id of ["worktree.cleanup", "review.cleanup"] as const) {
       // see packages/commands/src/families/process.ts (failure)
       expect(failure(id, new Error("boom"), ctx)).toMatchObject({
         status: "error", code: "command.internal",

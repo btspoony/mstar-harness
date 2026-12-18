@@ -1,7 +1,7 @@
 ---
 module: packages/dsh
 date: 2026-10-19
-last_updated: 2026-11-15
+last_updated: 2026-12-17
 severity: medium
 track: knowledge
 problem_type: architecture_pattern
@@ -18,6 +18,7 @@ related_components:
   - skills/mstar-host/references/dsh-agent-teams.md
   - packages/dsh/src/gates/dispatch.ts
   - packages/dsh/src/gates/agent-flow.ts
+  - packages/dsh/src/gates/system-prompt.ts
   - "@deepseek-ai/dsh-agent-team"
   - "@deepseek-ai/dsh-tool-agent-team"
   - "@deepseek-ai/dsh-tool-subagent-control"
@@ -121,6 +122,12 @@ is the tempting simplification and is wrong: two sessions in one workspace can h
 (one picked an explicit per-call harness), so the unbound session would inherit the other's root and mis-attribute
 or mis-clear. The consumer never lacks the session id — the ledger row and the native clear both carry it — so the
 pair is exactly as discoverable as the slot it points at.
+
+## Prompt-carried delegation contract and its recorded cost
+
+`mstar:harness-rules` (`packages/dsh/src/gates/system-prompt.ts`) appends the delegation contract only when the Agent Teams service is mounted — without it the `team_task_*` board does not exist, so the contract's first line would name a board the session cannot write to. The mount check is read per assembly, not at apply, because the service may land after this plugin's apply on some compositions. The contract carries the two facts that are otherwise reachable only through `mstar-host` → `skills/mstar-host/references/host-quirks.md` (§ `dsh`), which a coordinator that is mid-task on something else does not open; a session that never reads it dispatches writable work without a board row and hand-writes header-less `workflow agent()` prompts, and neither the dispatch gate (no pre-start seam on `workflow`) nor the role gate (reads only `execute_as`) can correct that after the fact.
+
+Recorded cost of that gate: on a NON-Team composition, where `subagent` is the delegation channel, the contract's dispatch-header rule is withheld. Under `hard` enforcement the dispatch/role gates still deny a header-less `subagent` prompt (`DEFAULT_DISPATCH_TOOLS`, declared in the `dispatch.ts` carrier leaf), but the default deployment is soft/warn-only, so there the rule is simply uncovered. Shipping the header rule unconditionally would close it; that is a separate behaviour change.
 
 ## Examples
 

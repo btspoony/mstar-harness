@@ -413,24 +413,18 @@ describe("execution-tokens: \u00A73.1 canonical value form and version tokens", 
     ).toThrow(/execution\.stale-token/);
   });
 
-  test("the wrong-kind refusal names where the expected kind is read from", () => {
+  test("the wrong-kind refusal names the omitted-token recovery", () => {
     const workflow = executionToken("workflow", TOKEN_STORE, 5, ["wf-1"], 2);
     const plan = executionToken("plan", TOKEN_STORE, 5, ["wf-1", "p-1"], 2);
-    // Root expectation: names the status validate root field.
     expect(() => assertExecutionToken(workflow, { kind: "root", storeId: TOKEN_STORE, epoch: 5, key: [] })).toThrow(
-      /Read the current root token with `mstar status validate` \(output field data\.token\)\.$/,
+      /Omit the expected token to derive the current root token internally\.$/,
     );
-    // Workflow expectation: names the entry for the addressed workflow.
     expect(() => assertExecutionToken(plan, { kind: "workflow", storeId: TOKEN_STORE, epoch: 5, key: ["wf-1"] })).toThrow(
-      /Read the current workflow token with `mstar status validate` \(the data\.workflows\[\] entry for workflow "wf-1" \u2192 token\)\.$/,
+      /Omit the expected token to derive workflow "wf-1"'s current token internally\.$/,
     );
-    // Plan expectation: names the planTokens entry for the addressed plan.
     expect(() =>
       assertExecutionToken(workflow, { kind: "plan", storeId: TOKEN_STORE, epoch: 5, key: ["wf-1", "p-1"] }),
-    ).toThrow(/planTokens\["p-1"\]\)\.$/);
-    expect(() =>
-      assertExecutionToken(workflow, { kind: "plan", storeId: TOKEN_STORE, epoch: 5, key: ["wf-1", "p-1"] }),
-    ).toThrow(/data\.authority\.workflows\[\] entry for workflow "wf-1"/);
+    ).toThrow(/Omit the expected token to derive plan "p-1" of workflow "wf-1"'s current token internally\.$/);
     // A session-token expectation has no CLI read path: the message stays pointer-free.
     expect(() =>
       assertExecutionToken(workflow, { kind: "session", storeId: TOKEN_STORE, epoch: 5, key: ["wf-1", "coordinator", "s-1"] }),
@@ -1005,7 +999,7 @@ function creationInput(
       updated_at: TS,
       plans,
       delivery_kind: "development",
-      branch: { source: `feature/${workflowId}`, target: "main" },
+      branch: { work: `feature/${workflowId}`, target: "main" },
       ...overrides,
     } as unknown as WorkflowSnapshot,
   };
@@ -1084,7 +1078,7 @@ describe("execution-domain: \u00A73 workflow creation, sealed input and authorit
       started_at: TS,
       updated_at: TS,
       delivery_kind: "development",
-      branch: { source: "feature/wf-1", target: "main" },
+      branch: { work: "feature/wf-1", target: "main" },
     });
     expect(workflow.coordinator).toBeNull();
     expect(workflow.integrationLease).toBeNull();
@@ -1631,7 +1625,7 @@ describe("execution-receipts: \u00A73.1 a running workflow keeps old and new ret
     // overwriting the anchor.
     await expect(
       createExecutionWorkflow(domainContext(context, domainCaller("wf-1")), {
-        ...creationInput("wf-1", [planRow("p-1")], { branch: { source: "feature/another-intent", target: "main" } }),
+        ...creationInput("wf-1", [planRow("p-1")], { branch: { work: "feature/another-intent", target: "main" } }),
         expected: initialized.token,
         operationId: first.operation_id,
       }),
@@ -1816,7 +1810,7 @@ describe("execution-session: \u00A72.3 coordinator binding and the plan read", (
       started_at: TS,
       updated_at: TS,
       delivery_kind: "development",
-      branch: { source: "feature/wf-1", target: "main" },
+      branch: { work: "feature/wf-1", target: "main" },
     });
     expect(read.data.coordination).toBeNull();
     expect(read.data.integrationLease).toBeNull();
@@ -2701,7 +2695,7 @@ async function completedLegacyPlan(label: string, options: { omitReviewBase?: bo
       updated_at: LEGACY_TS,
       plans: [{ id: LEGACY_PLAN, title: `${LEGACY_PLAN} title`, file: `plans/${LEGACY_PLAN}.md`, status: "Todo" }],
       delivery_kind: "development",
-      branch: { base: "main", source: `feature/${LEGACY_PLAN}`, target: "main" },
+      branch: { base: "main", work: `feature/${LEGACY_PLAN}`, target: "main" },
     } as unknown as WorkflowSnapshot,
     expected: initialized.token,
     operationId: `create-${label}`,

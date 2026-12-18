@@ -103,7 +103,7 @@ describe("mstar planboard check", () => {
       await initializeStore({ harnessDir: harness }).then((handle) => handle.close());
       await ensureCollaborationAuthority({ harnessDir: harness });
       const before = harnessState(harness);
-      const result = runCli(["planboard", "check"], { cwd: root, env: { HOME } });
+      const result = runCli(["iteration", "planboard"], { cwd: root, env: { HOME } });
       expect(result.exitCode).toBe(0);
       const reported = report(result.stdout);
       expect(reported.status).toBe("ok");
@@ -149,7 +149,7 @@ describe("mstar planboard check", () => {
         writeFileSync(join(harness, "planboard.md"), one.board);
         const before = harnessState(harness);
         const revision = storeRevision(root);
-        const result = runCli(["planboard", "check"], { cwd: root, env: { HOME } });
+        const result = runCli(["iteration", "planboard"], { cwd: root, env: { HOME } });
         expect(result.exitCode).toBe(0);
         expect(report(result.stdout).data.findings).toEqual([{ code: one.code, line: one.line }]);
         expect(harnessState(harness)).toBe(before);
@@ -175,7 +175,7 @@ describe("mstar planboard check", () => {
       );
       const before = harnessState(harness);
       const revision = storeRevision(root);
-      const result = runCli(["planboard", "check"], { cwd: root, env: { HOME } });
+      const result = runCli(["iteration", "planboard"], { cwd: root, env: { HOME } });
       expect(result.exitCode).toBe(0);
       const combined = report(result.stdout).data;
       expect(combined.findings).toEqual([
@@ -232,7 +232,7 @@ describe("mstar planboard check", () => {
       const before = harnessState(harness);
       // see packages/cli/test/planboard-cli.test.ts - // The bind wrote this selection's cache, so the remote lane has a revision.
       const revision = storeRevision(fixture.context());
-      const result = runCli(["planboard", "check"], { cwd: root, env: { HOME } });
+      const result = runCli(["iteration", "planboard"], { cwd: root, env: { HOME } });
       expect(result.exitCode).toBe(0);
       const reported = report(result.stdout).data;
       expect(reported.findings.map(({ code, line }) => ({ code, line }))).toEqual([
@@ -268,7 +268,7 @@ describe("mstar planboard check", () => {
       );
       const before = harnessState(harness);
       const revision = storeRevision(root);
-      const result = runCli(["planboard", "check"], { cwd: root, env: { HOME } });
+      const result = runCli(["iteration", "planboard"], { cwd: root, env: { HOME } });
       expect(result.exitCode).toBe(0);
       const reported = report(result.stdout).data;
       expect(reported.findings.map(({ code, line }) => ({ code, line }))).toEqual([
@@ -296,7 +296,7 @@ describe("mstar planboard check", () => {
     try {
       writeFileSync(join(root, "planboard.md"), "review_after: 2099-01-01\n## Captured\n- I-000001 \u2014 stray\n");
       const before = readFileSync(join(root, "planboard.md"), "utf8");
-      const result = runCli(["planboard", "check"], { cwd: root, env: { HOME } });
+      const result = runCli(["iteration", "planboard"], { cwd: root, env: { HOME } });
       expect(result.exitCode).toBe(1);
       const refused = usageSchema.parse(JSON.parse(result.stdout));
       expect(refused).toMatchObject({ status: "refused", code: "planboard.harness-unresolved", exitCode: 1 });
@@ -311,7 +311,7 @@ describe("mstar planboard check", () => {
   test("a malformed invocation keeps the CLI usage exit", () => {
     const root = fixtureRoot("mstar-planboard-cli-usage-");
     try {
-      for (const args of [["planboard", "verify"], ["planboard", "check", "--unknown", "x"]]) {
+      for (const args of [["iteration", "planboard", "verify"], ["iteration", "planboard", "--unknown", "x"]]) {
         const result = runCli(args, { cwd: root, env: { HOME } });
         expect(result.exitCode).toBe(2);
         expect(usageSchema.parse(JSON.parse(result.stdout)).status).toBe("usage");

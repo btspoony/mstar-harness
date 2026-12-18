@@ -13,7 +13,6 @@ import { refusalEnvelope } from "../envelope.js";
 import { renderRecovery } from "../refusal-recovery.js";
 import type { ProcessResult } from "../effects/process.js";
 import { unexpectedThrowFailure } from "./family-refusal.js";
-import { executeReviewVerb } from "./pr-review.impl.js";
 import type { ReviewCommand } from "./pr-review.js";
 
 type Input = { context?: string; argv?: string[]; task?: string; operation?: string; taskReview?: "selected" | "none"; workflow?: string; harness?: string; apply?: boolean; remote?: boolean; allWorkflows?: boolean; worktree?: string[]; verbose?: boolean; path?: string; reportSaved?: boolean; pr?: string; branch?: string; diff?: boolean; workingTree?: boolean; commit?: string; targetPath?: string };
@@ -38,13 +37,12 @@ const execRequirements: readonly CommandRequirement[] = (["cli", "mcp"] as const
   { name: "task", ownership: "caller" as const, route, required: true, condition: { field: "taskReview", present: true } },
   { name: "operation", ownership: "caller" as const, route, required: true, condition: { field: "taskReview", present: true } },
 ]);
-const cleanupInput = z.object({ workflow: z.string().optional(), path: z.string().optional(), branch: z.string().optional(), reportSaved: z.boolean().optional(), harness: z.string().optional(), apply: z.boolean().optional(), remote: z.boolean().optional(), worktree: cleanupWorktreeSchema.optional(), allWorkflows: z.boolean().optional(), verbose: z.boolean().optional() }) as z.ZodType<Input>;
+const cleanupInput = z.object({ workflow: z.string().min(1), harness: z.string().optional(), apply: z.boolean().optional(), remote: z.boolean().optional(), worktree: cleanupWorktreeSchema.optional(), allWorkflows: z.boolean().optional(), verbose: z.boolean().optional() }) as z.ZodType<Input>;
 const prepareObject = z.object({ pr: z.string().optional(), branch: z.string().optional(), diff: z.boolean().optional(), workingTree: z.boolean().optional(), commit: z.string().optional(), targetPath: z.string().optional() });
 /**
  * see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md
- * The worktree-preparation contract published by both `pr-review.worktree-setup`
- * and `review.prepare`: one declaration keeps their fields, help and effects
- * identical while each publishes its own id.
+ * The review worktree-preparation contract published by `review.prepare`;
+ * one declaration keeps its fields, help and effects in one place.
  */
 export const reviewPrepareDefinition = {
   input: prepareObject,
@@ -65,7 +63,6 @@ export function failure(id: string, error: unknown, context?: InvocationContext)
   if (error instanceof SddScriptError && error.exitCode === 2) return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message, ...(details === undefined ? {} : { details }) });
   if (error instanceof SddScriptError) {
     // see packages/engine/src/domains/workflow/sdd.ts (ProgressLedgerReadError) - the operator can restore the named ledger, so the generic script-error branch must not flatten this refusal.
-    // reachability: manual — the runnable retry is mstar sdd exec with a variadic argv the help grammar cannot prove; packages/commands/test/process.test.ts pins the refusal code and the recovery that names progress.md.
     if ("code" in error && error.code === "resume.ledger-unreadable") return refusalEnvelope({
       command: id,
       status: "refused",
@@ -73,7 +70,7 @@ export function failure(id: string, error: unknown, context?: InvocationContext)
       exitCode: 1,
       message,
       ...(details === undefined ? {} : { details }),
-      recovery: "Restore read access to the progress.md named in the message (it exists but cannot be read), then rerun mstar sdd exec --context <absolute-json> -- <executable> [args...]; the saved checkpoint is preserved and no child was started.",
+      recovery: "Run mstar sdd exec --context <absolute-json> -- <executable> [args...] first. Restore read access to the progress.md named in the message (it exists but cannot be read); the saved checkpoint is preserved and no child was started.",
     });
     return { version: 1, command: id, status: "error", code: `${id}.refused`, exitCode: error.exitCode, message, ...(details === undefined ? {} : { details }) };
   }
@@ -87,13 +84,12 @@ export function failure(id: string, error: unknown, context?: InvocationContext)
   // so an uncoded cleanup throw is an unexpected fault here.
   // see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
   if (code === undefined && context !== undefined) return unexpectedThrowFailure(id, error, context);
-      // reachability: manual — the standalone restart route names `mstar run origin`, whose leading verb token is the action word the candidate scan splits on, so the static argv reader cannot prove it; packages/cli/test/sdd-cli.test.ts executes the printed export line.
       return refusalEnvelope({ command: id, status: "refused", code: code ?? `${id}.refused`, exitCode: 1, message, ...(details === undefined ? {} : { details }) , recovery: code === "sdd.exec.run-origin-missing"
-        ? "No operation can add an origin to an already-running lead. Managed lead: restart it through mstar session run --workflow <id> --role coordinator <argv>, which publishes MSTAR_RUN_ORIGIN. Standalone lead: mstar run origin --shell prints exactly the one export line to run; run it in the launcher's environment and restart the standalone launcher, which begins a new run, and the old process's elapsed time cannot be carried over. Then rerun mstar sdd exec --context <absolute-json> -- <executable> [args...]."
+        ? "No operation can add an origin to an already-running lead. Managed lead: restart it through mstar session run --workflow <id> <argv>, which publishes MSTAR_RUN_ORIGIN. Standalone lead: mstar session origin --shell, which prints exactly the one export line to run; execute it in the launcher's environment and restart the standalone launcher, which begins a new run, and the old process's elapsed time cannot be carried over. Then rerun mstar sdd exec --context <absolute-json> -- <executable> [args...]."
           : code === "sdd.exec.run-origin-invalid"
-            ? "Replace MSTAR_RUN_ORIGIN in the launcher's environment with the JSON {runId, startedAt} the lead published (no operation can change a running lead's environment). If no valid value is recoverable: standalone lead, mstar run origin --shell prints exactly the one export line to run; run it in the launcher's environment and restart the standalone launcher, which begins a new run, and the old process's elapsed time is not preserved. Managed lead, unset MSTAR_RUN_ORIGIN and start the lead through mstar session run --workflow <id> --role coordinator <argv>. Then rerun mstar sdd exec --context <absolute-json> -- <executable> [args...]."
+            ? "Replace MSTAR_RUN_ORIGIN in the launcher's environment with the JSON {runId, startedAt} the lead published (no operation can change a running lead's environment). If no valid value is recoverable: standalone lead, mstar session origin --shell, which prints exactly the one export line to run; execute it in the launcher's environment and restart the standalone launcher, which begins a new run, and the old process's elapsed time is not preserved. Managed lead, unset MSTAR_RUN_ORIGIN and start the lead through mstar session run --workflow <id> <argv>. Then rerun mstar sdd exec --context <absolute-json> -- <executable> [args...]."
             : code === "sdd.exec.run-capacity-invalid"
-              ? "Replace MSTAR_RUN_CAPACITY in the launcher's environment with the JSON {limitId, remaining, unit, measurementSource} the host published, or unset it to run without a measured capacity (the run then reports capacity unsupported). Then rerun mstar sdd exec --context <absolute-json> -- <executable> [args]."
+              ? "Replace MSTAR_RUN_CAPACITY in the launcher's environment with the JSON {limitId, remaining, unit, measurementSource} the host published, or unset it to execute without a measured capacity (the command then reports capacity unsupported). Then rerun mstar sdd exec --context <absolute-json> -- <executable> [args]."
               : id === "sdd.exec"
         ? "Verify the admitted executable, feature-worktree context, working directory, and child environment. Run mstar sdd exec <command> <args...>."
         : code === "prreview.setup.probe-signaled"
@@ -171,7 +167,7 @@ function resumeRefusalRecovery(code: ResumeRefusalCode): string {
 function definitions(): readonly CommandDefinition[] {
   const make = (id: string, input: z.ZodType<Input>, args: CommandDefinition["cli"]["arguments"], options: CommandDefinition["cli"]["options"], effects: CommandDefinition["effects"], description: string, execute: (input: Input, context: InvocationContext) => Promise<CommandEnvelope>, requirements?: readonly CommandRequirement[]): CommandDefinition<Input, unknown> => ({
     id,
-    cli: { path: id === "pr-review.worktree-setup" ? ["pr-review", "worktree-setup"] : id.split(".").map((part) => part.replace("-", " ")).flatMap((part) => part.split(" ")), aliases: [], arguments: args, options },
+    cli: { path: id.split(".").map((part) => part.replace("-", " ")).flatMap((part) => part.split(" ")), aliases: [], arguments: args, options },
     input,
     ...(id === "sdd.exec"
       ? { payloads: { argv: { schema: execArgvSchema } } }
@@ -185,7 +181,7 @@ function definitions(): readonly CommandDefinition[] {
     execute,
   });
   return [
-    make("sdd.exec", execInput, [{ key: "argv", required: true, variadic: true }], [{ key: "context", flags: "--context <path>", required: false }, { key: "task", flags: "--task <number>", required: false, help: "With --operation, record this unit's attempt in the resume checkpoint before spawning and settle it after; one plan records one in-flight unit at a time, and an interrupted launch stays started for reconciliation." }, { key: "operation", flags: "--operation <id>", required: false, help: "The attempt id recorded with --task, and the id mstar sdd resume and --phase settled name." }, { key: "taskReview", flags: "--task-review <selected|none>", required: false, help: taskReviewHelp }], ["read", "validate", "process"], "Run an admitted literal argv child in the SDD feature worktree. The launch requires the run origin its lead published in MSTAR_RUN_ORIGIN: mstar session run establishes it for a managed lead's restart, and a standalone launcher runs the single export line mstar run origin --shell prints before starting (without --shell, run origin prints the JSON envelope). No operation changes an already-running lead's environment, so either route is a restart that begins a new run and does not preserve the old process's elapsed time. A missing or invalid origin is refused before the child starts. --task with --operation makes the launch resumable: the attempt is recorded before any effect, a normal exit settles it, and a cancel or a signal-terminated child leaves it to reconcile. The result reports the same run context and its resume handle, the observed signal or exit status, and whether the supervisor could report a cap or timeout.", async (input, invocation) => {
+    make("sdd.exec", execInput, [{ key: "argv", required: true, variadic: true }], [{ key: "context", flags: "--context <path>", required: false }, { key: "task", flags: "--task <number>", required: false, help: "With --operation, record this unit's attempt in the resume checkpoint before spawning and settle it after; one plan records one in-flight unit at a time, and an interrupted launch stays started for reconciliation." }, { key: "operation", flags: "--operation <id>", required: false, help: "The attempt id recorded with --task, and the id mstar sdd resume and --phase settled name." }, { key: "taskReview", flags: "--task-review <selected|none>", required: false, help: taskReviewHelp }], ["read", "validate", "process"], "Run an admitted literal argv child in the SDD feature worktree. The launch requires the run origin its lead published in MSTAR_RUN_ORIGIN: mstar session run establishes it for a managed lead's restart, and a standalone launcher runs the single export line mstar session origin --shell prints before starting (without --shell, session origin prints the JSON envelope). No operation changes an already-running lead's environment, so either route is a restart that begins a new run and does not preserve the old process's elapsed time. A missing or invalid origin is refused before the child starts. --task with --operation makes the launch resumable: the attempt is recorded before any effect, a normal exit settles it, and a cancel or a signal-terminated child leaves it to reconcile. The result reports the same run context and its resume handle, the observed signal or exit status, and whether the supervisor could report a cap or timeout.", async (input, invocation) => {
       try {
         if (!input.context || !path.isAbsolute(input.context)) throw new SddScriptError("usage: sdd exec --context <absolute.json> -- <executable> [args...]", 2);
         if (!input.argv?.length) throw new SddScriptError("argv after -- must include the child executable", 2);
@@ -276,16 +272,8 @@ function definitions(): readonly CommandDefinition[] {
         return failure("sdd.exec", error, invocation);
       }
     }, execRequirements),
-    make("worktree.cleanup", cleanupInput, [], [{ key: "workflow", flags: "--workflow <id>", required: false }, { key: "harness", flags: "--harness <path>", required: false }, { key: "apply", flags: "--apply", required: false }, { key: "remote", flags: "--remote", required: false }, { key: "worktree", flags: "--worktree <path...>", required: false, variadic: true }, { key: "allWorkflows", flags: "--all-workflows", required: false }, { key: "verbose", flags: "--verbose", required: false }, { key: "path", flags: "--path <dir>", required: false }, { key: "branch", flags: "--branch <name>", required: false }, { key: "reportSaved", flags: "--report-saved", required: false }], ["read", "write", "process"], "Plan and optionally execute guarded worktree/branch cleanup. Dry-run by default; apply uses ownership, merge-evidence, active-lease, checked-out, foreign, dirty, locked, and non-terminal protections.", async (input, invocation) => {
+    make("worktree.cleanup", cleanupInput, [], [{ key: "workflow", flags: "--workflow <id>", required: true }, { key: "harness", flags: "--harness <path>", required: false }, { key: "apply", flags: "--apply", required: false }, { key: "remote", flags: "--remote", required: false }, { key: "worktree", flags: "--worktree <path...>", required: false, variadic: true }, { key: "allWorkflows", flags: "--all-workflows", required: false }, { key: "verbose", flags: "--verbose", required: false }], ["read", "write", "process"], "Plan and optionally execute guarded worktree/branch cleanup. Dry-run by default; apply uses ownership, merge-evidence, active-lease, checked-out, foreign, dirty, locked, and non-terminal protections.", async (input, invocation) => {
       try {
-        if (input.path !== undefined) {
-          return await executeReviewVerb("worktree-cleanup", {
-            worktreePath: input.path,
-            branch: input.branch,
-            ...(input.reportSaved === undefined ? {} : { reportSaved: input.reportSaved }),
-            ...(input.harness === undefined ? {} : { harness: input.harness }),
-          }, invocation, { id: "worktree.cleanup", cli: "mstar worktree cleanup" });
-        }
         if (!input.workflow) throw new SddScriptError("usage: worktree cleanup --workflow <id>", 2);
         return await cleanupWorktrees(input, invocation);
       } catch (error) {
@@ -781,7 +769,7 @@ function cleanupClaims(
     // see packages/commands/src/families/process.ts (cleanupOwner) — the protective claim is recorded for every lifecycle,
     // including a closed one whose row can no longer be released, so ownership alone decides that it never authorizes removal.
     const protective = field === "path" && Array.isArray(meta?.cleanup_protective_worktree_paths) && meta.cleanup_protective_worktree_paths.some((candidate) => typeof candidate === "string" && pathKey(candidate) === pathKey(value));
-    const planId = typeof row.id === "string" ? row.id : typeof row.plan_id === "string" ? row.plan_id : undefined;
+    const planId = typeof row.id === "string" ? row.id : undefined;
     const rowClaim = { workflowId: snapshot.id, ...(planId ? { planId } : {}) };
     if (branch) claims.push({ ...rowClaim, kind: "branch" });
     if (worktree) claims.push({ ...rowClaim, kind: "worktree" });
@@ -807,7 +795,7 @@ function protectiveReleaseCommand(workflowId: string, planId: string | undefined
   const at = shellQuote(checkout);
   const workflow = shellQuote(workflowId);
   return planId === undefined
-    ? `read the row ids with mstar status validate (data.authority.workflows[].planTokens), then release that claim with mstar plan prepare --workflow ${workflow} --plan <plan-id> --unprotect-worktree-path ${at}${harnessArgument}`
+    ? `read the row ids with mstar status validate (data.authority.workflows[].plans[].id), then release that claim with mstar plan prepare --workflow ${workflow} --plan <plan-id> --unprotect-worktree-path ${at}${harnessArgument}`
     : `release that claim with mstar plan prepare --workflow ${workflow} --plan ${shellQuote(planId)} --unprotect-worktree-path ${at}${harnessArgument}`;
 }
 
@@ -1009,7 +997,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
     for (const row of snapshot.plans as unknown as Record<string, unknown>[]) {
       const meta = isPlainObject(row.metadata) ? row.metadata : undefined;
       const protective = Array.isArray(meta?.cleanup_protective_worktree_paths) ? meta.cleanup_protective_worktree_paths : [];
-      const planId = typeof row.id === "string" ? row.id : typeof row.plan_id === "string" ? row.plan_id : undefined;
+      const planId = typeof row.id === "string" ? row.id : undefined;
       for (const candidate of protective) {
         if (typeof candidate !== "string") continue;
         const key = pathKey(candidate);

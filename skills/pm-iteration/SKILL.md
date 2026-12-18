@@ -43,4 +43,4 @@ Iteration id, mode (resume / autonomous Phase 1 / interactive Phase 1), directio
 
 ## References
 
-Mode details → `skills/pm-iteration/references/entry-modes.md`; lifecycle routes → `mstar-iteration`; host entry and routing → the active `mstar-host` reference.
+Mode details → `references/entry-modes.md`; lifecycle routes → `mstar-iteration`; host entry and routing → the active `mstar-host` reference.

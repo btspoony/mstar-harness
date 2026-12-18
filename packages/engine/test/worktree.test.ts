@@ -1633,7 +1633,7 @@ describe("workflowEntryPreDispatchCheck", () => {
       const result = workflowEntryPreDispatchCheck({
         workflowId: "wf-plan",
         workflowType: "plan",
-        branch: { source: "feature/plan", target: main.branch },
+        branch: { work: "feature/plan", target: main.branch },
         expectedMainBranch: main.branch,
         mainWorktree: main,
         lifecycleBranches: [],
@@ -1772,7 +1772,7 @@ describe("workflowEntryPreDispatchCheck", () => {
     const withExpectation = workflowEntryPreDispatchCheck({
       workflowId: "wf-plan",
       workflowType: "plan",
-      branch: { source: "feature/plan", target: "release" },
+      branch: { work: "feature/plan", target: "release" },
       expectedMainBranch: "main",
       mainWorktree: main,
       lifecycleBranches: [],
@@ -1781,7 +1781,7 @@ describe("workflowEntryPreDispatchCheck", () => {
     const withoutExpectation = workflowEntryPreDispatchCheck({
       workflowId: "wf-plan",
       workflowType: "plan",
-      branch: { source: "feature/plan", target: "release" },
+      branch: { work: "feature/plan", target: "release" },
       mainWorktree: main,
       lifecycleBranches: [],
     });

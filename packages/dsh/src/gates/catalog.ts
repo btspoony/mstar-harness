@@ -689,7 +689,7 @@ function harnessStateSource(
     if (Array.isArray(snapshot.plans)) {
       for (const row of snapshot.plans.map(asRecord)) {
         if (row === undefined) continue
-        const id = typeof row.plan_id === 'string' ? row.plan_id : typeof row.id === 'string' ? row.id : undefined
+        const id = typeof row.id === 'string' ? row.id : undefined
         if (id === undefined) continue
         const metadata = asRecord(row.metadata)
         plans.push({

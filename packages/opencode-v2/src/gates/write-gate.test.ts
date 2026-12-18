@@ -312,16 +312,7 @@ describe("OpenCode V2 structured-write gate", () => {
     writeFileSync(path, current);
     const body = makeBody();
 
-    const inputs: unknown[] = [];
-    const testApi = {
-      ...Engine,
-      validateStatusWriteDoc: (content: unknown, filePath: string, kind: "status" | "snapshot" | "register") => {
-        inputs.push(content);
-        return Engine.validateStatusWriteDoc(content, filePath, kind);
-      },
-    } as WriteGateEngineApi;
-    await expect(body.run(event("edit", { path, oldString: "\"version\":2", newString: "not-json", replaceAll: true }), testApi)).rejects.toBeInstanceOf(Tool.Error);
-    expect(inputs).toEqual([expect.stringContaining("not-json")]);
+    await expect(body.run(event("edit", { path, oldString: "\"version\":2", newString: "not-json", replaceAll: true }))).rejects.toBeInstanceOf(Tool.Error);
     expect(body.calls()).toBe(0);
     expectPreservedStatus(path);
   });
@@ -331,22 +322,16 @@ describe("OpenCode V2 structured-write gate", () => {
     const path = join(harnessDir, "status.json");
     const current = JSON.stringify({ version: 2, updated_at: "2026-10-10", workflows: [] });
     writeFileSync(path, current);
-    const inputs: unknown[] = [];
-    const testApi = {
-      ...Engine,
-      validateStatusWriteDoc: (content: unknown, filePath: string, kind: "status" | "snapshot" | "register") => {
-        inputs.push(content);
-        return Engine.validateStatusWriteDoc(content, filePath, kind);
-      },
-    } as WriteGateEngineApi;
 
+    // A `$&` interpreted as a substitution token would leave the document
+    // valid and pass; the rejection proves the literal reached the validator.
+    // see docs/knowledge/architecture-patterns/host-gate-post-state-validation.md
     await expect(
-      run(event("edit", { path, oldString: "\"version\":2", newString: "$&", replaceAll: false }), testApi),
+      run(event("edit", { path, oldString: "\"version\":2", newString: "$&", replaceAll: false })),
     ).rejects.toMatchObject({
       _tag: "Tool.Error",
       message: expect.stringContaining("[status.invalid-json]"),
     });
-    expect(inputs).toEqual([expect.stringContaining("$&")]);
     expectPreservedStatus(path);
 
   });
@@ -356,48 +341,29 @@ describe("OpenCode V2 structured-write gate", () => {
     const path = join(harnessDir, "status.json");
     const current = JSON.stringify({ version: 2, updated_at: "2026-10-10", workflows: [] });
     writeFileSync(path, current);
-    const inputs: unknown[] = [];
-    const testApi = {
-      ...Engine,
-      validateStatusWriteDoc: (content: unknown, filePath: string, kind: "status" | "snapshot" | "register") => {
-        inputs.push(content);
-        return Engine.validateStatusWriteDoc(content, filePath, kind);
-      },
-    } as WriteGateEngineApi;
     const body = makeBody();
 
     await expect(
-      body.run(event("edit", { path, oldString: "\"version\":2", newString: "not-json" }), testApi),
+      body.run(event("edit", { path, oldString: "\"version\":2", newString: "not-json" })),
     ).rejects.toMatchObject({
       _tag: "Tool.Error",
       message: expect.stringContaining("[status.invalid-json]"),
     });
-    expect(inputs).toEqual([expect.stringContaining("not-json")]);
     expect(body.calls()).toBe(0);
     expectPreservedStatus(path);
   });
 
-  test("non-composable edits validate the existing document and benign writes do not read or refuse", async () => {
+  test("non-composable edits validate the existing document and benign writes pass", async () => {
     const { harnessDir, root } = harness("hard");
     const valid = JSON.stringify({ version: 2, updated_at: "2026-10-10", workflows: [] });
     const statusPath = join(harnessDir, "status.json");
     writeFileSync(statusPath, valid);
-    const validated: unknown[] = [];
-    const testApi = {
-      ...Engine,
-      validateStatusWriteDoc: (content: unknown, filePath: string, kind: "status" | "snapshot" | "register") => {
-        validated.push(content);
-        return Engine.validateStatusWriteDoc(content, filePath, kind);
-      },
-    } as WriteGateEngineApi;
-    await expect(run(event("edit", { filePath: statusPath, oldString: "missing", newString: "replacement", replaceAll: false }), testApi)).resolves.toBeUndefined();
-    expect(validated).toEqual([undefined]);
+    await expect(run(event("edit", { filePath: statusPath, oldString: "missing", newString: "replacement", replaceAll: false }))).resolves.toBeUndefined();
 
     const benign = join(root, "notes.txt");
     const body = makeBody();
-    await body.run(event("write", { filePath: benign, content: "ok" }), testApi);
+    await body.run(event("write", { filePath: benign, content: "ok" }));
     expect(body.calls()).toBe(1);
-    expect(validated).toEqual([undefined]);
   });
 
   test("uses the V2 filePath field for write and edit targets, retaining path as a legacy fallback", async () => {

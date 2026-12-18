@@ -132,7 +132,7 @@ async function runInit(options: InitOptions) {
   const scope = options.scope ?? adapter.defaultScope ?? "project";
   if (!options.scope && adapter.defaultScope !== undefined && adapter.defaultScope !== "project") {
     console.log(pc.dim(`This target installs host-wide; using --scope ${adapter.defaultScope}.`));
-  } else if (!options.scope && !options.yes) {
+  } else if (!options.scope) {
     console.log(pc.dim("Scope not provided; defaulting to project."));
   }
   if (adapter.mode === "install") {
@@ -241,7 +241,6 @@ program.addHelpText(
 program
   .command("init")
   .description("Target-aware setup for agent bootstrap")
-  .option("-y, --yes", "Accepted for compatibility; only suppresses the scope-default notice")
   .addOption(new Option("--target <target>", "Install target").choices([...SUPPORTED_TARGETS]).default("opencode"))
   .addOption(new Option("--scope <scope>", "Config scope (default: project, or the target's single supported scope)").choices(["global", "project"]))
   .option("--output <path>", "Config file path override, relative to project root")

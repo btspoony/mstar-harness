@@ -11,7 +11,7 @@ At decision time the catalogue exposed 132 commands and 913 options through `get
 The cost was not only command count. The surface mixed four different things:
 
 1. **Execution bookkeeping**: workflow registration, plan binding, progress, phase transitions, terminal discard.
-2. **Persistent collaboration functions**: issues, relations, milestones, projects, migration, backup and provider reconciliation.
+2. **Persistent collaboration functions**: issues, relations, milestones, repository identity, migration, backup and provider reconciliation.
 3. **Deterministic acceptance**: lint, worktree checks, review-report validation and merge-thread checks.
 4. **CLI-unique tools**: scaffolding and structured external effects such as submitting a PR review.
 
@@ -43,7 +43,7 @@ Every model-visible command serves at least one of these values:
 
 A command serving none of the three leaves the default model surface. It is not deleted from the codebase when an internal caller, host protocol or maintenance consumer still needs it.
 
-A fourth class, **CLI-unique capability**, is admitted when a generic shell or file operation cannot preserve the required contract: a fixed external payload, an environment scaffold, a destructive-effect guard or a durable host protocol. It still declares its input, result and recovery. `harness init`, `report`, `pr review post` and guarded `worktree cleanup` are the current examples.
+A fourth class, **CLI-unique capability**, is admitted when a generic shell or file operation cannot preserve the required contract: a fixed external payload, an environment scaffold, a destructive-effect guard or a durable host protocol. It still declares its input, result and recovery. `harness init`, `harness report`, `pr review post` and guarded `worktree cleanup` are the current examples.
 
 The test applies to the user-facing capability, not to whether its implementation is a separate process. Several capabilities may share one entry point; one capability may require several internal operations.
 
@@ -55,17 +55,17 @@ The boundary is authority, not the word `store` in a command name.
 
 **Execution authority** is the disposable working set in `{HARNESS_DIR}/store.db`: workflows, plan rows, sessions, leases, frozen inputs and operation receipts. The engine derives and mutates these facts; models do not copy CAS tokens, operation ids or session refs between commands to satisfy transport bookkeeping. Where a token is still accepted it is optional, and the transaction resolves it internally.
 
-**Collaboration authority** is persistent business data in the collaboration lane or bound provider: issues, occurrences, relations, transitions, project identity, milestones, bindings, observations and outbox intents. Its commands stay model-visible because they express user decisions and data transformations that cannot be inferred from execution state.
+**Collaboration authority** is persistent business data in the collaboration lane or bound provider: issues, occurrences, relations, transitions, repository identity, milestones, bindings, observations and outbox intents. Its commands stay model-visible because they express user decisions and data transformations that cannot be inferred from execution state.
 
-Two additional state classes are neither. The `planboard.md` lane is a short-lived pointer queue with no lifecycle authority, checked by `planboard check`. Host-local bindings, such as dsh `executionBinding` or omp model-handoff state, belong to their host adapter; they are neither copied into the execution store nor exposed as a second generic command family.
+Two additional state classes are neither. The `planboard.md` lane is a short-lived pointer queue with no lifecycle authority, checked by `iteration planboard`. Host-local bindings, such as dsh `executionBinding` or omp model-handoff state, belong to their host adapter; they are neither copied into the execution store nor exposed as a second generic command family.
 
-Consequences of the boundary: `store` operations keep describing collaboration data lifecycle, not execution history; `store backup` backs up collaboration data, and `store init` / `store upgrade` do not import or upgrade execution history. Store-level operations stay CLI-only by an explicit per-command transport declaration (currently all 27 store actions), not by a blanket payload claim: `store backup` covers the collaboration lane, and a remote status read returns selector, binding and project diagnostics. The transport policy is separate from what an individual command reads or writes, and MCP still lists each action with its own named CLI refusal.
+Consequences of the boundary: `store` operations keep describing collaboration data lifecycle, not execution history; `store backup` backs up collaboration data, and `store init` / `store upgrade` do not import or upgrade execution history. Store-level operations stay CLI-only by an explicit per-command transport declaration (currently all 27 store actions), not by a blanket payload claim: `store backup` covers the collaboration lane, and a remote status read returns selector, binding and repository diagnostics. The transport policy is separate from what an individual command reads or writes, and MCP omits the CLI-only `store` family entirely (no `mstar_store` tool); `mstar schema --family store` lists them and their shell routes.
 
 ### 3. Name commands by object first and action second
 
 The object prefix answers "what am I operating on?"; the action answers "what am I doing?". This preserves the discoverability of the `plan`, `workflow`, `issue` and `store` families while reducing actions within each family.
 
-Only genuinely cross-object capabilities are top-level: `status`-scoped reads, `lint`, `doctor`, `schema`, `dashboard` and `report`. A flat `run`, `done` or `verify` is not the taxonomy because it hides whether the target is a plan, task, workflow or review. Execution entries therefore read `plan run`, `plan done`, `workflow resume` and `iteration run`.
+Only genuinely cross-object capabilities are top-level: `status`-scoped reads, `lint`, `doctor`, `schema`, `dashboard` and `harness`. A flat `run`, `done` or `verify` is not the taxonomy because it hides whether the target is a plan, task, workflow or review. Execution entries therefore read `plan run`, `plan done`, `workflow resume` and `iteration run`.
 
 ### 4. Compose execution bookkeeping without inventing a resident runtime
 
@@ -79,7 +79,7 @@ The classification is mandatory:
 - **Internal transport**: launches a child process or binds a host protocol and is not useful as a standalone model action.
 - **Execution bookkeeping**: a low-level write an execution intent composes, while keeping an explicit diagnostic or recovery route.
 
-A capability is composed only when the same invocation consumes its result. If the model must query, supply or correct a fact between invocations, that capability keeps a model-visible entry. `plan prepare`, `plan progress`, `workflow evidence`, `dispatch validate`, `worktree qc-alignment` and `iteration push-check` are therefore independently callable at their decision points, even where a combined entry also records the same fact.
+A capability is composed only when the same invocation consumes its result. If the model must query, supply or correct a fact between invocations, that capability keeps a model-visible entry. `plan prepare`, `plan progress`, `workflow evidence`, `roles dispatch`, `worktree qc-alignment` and `iteration push-check` are therefore independently callable at their decision points, even where a combined entry also records the same fact.
 
 Delivered mappings are behavioral changes, not renames:
 
@@ -94,13 +94,13 @@ Delivered mappings are behavioral changes, not renames:
 
 Automation preserves one transaction for registration, frozen inputs and the replay receipt; caller and owner checks with refusal of live foreign-holder takeover; CAS or equivalent conflict detection inside the authoritative transaction; re-validation of completion and delivery evidence; separation of plan `Done`, workflow closure and actual merge; and explicit authorization for merge, publish, deletion and other destructive effects.
 
-The model-facing result omits transport tokens — the retained `status.validate` is the documented exception, publishing root and workflow CAS tokens until the token-free convergence gate is met — and exposes stable ids, state, evidence handles, violations and executable top-level `next[]`. The navigation invariants remain normative in [the agent navigation spec](../../../specs/architecture/agent-navigation.md): one CLI/MCP envelope, state-derived grammar-valid `next[]` on `ok` and `refused`, no empty navigation array, and preserved failure facts.
+The model-facing result omits transport tokens — including `status.validate`, which publishes state and workflow summaries with CAS tokens removed — and exposes stable ids, state, evidence handles, violations and executable top-level `next[]`. The navigation invariants remain normative in [the agent navigation spec](../../../specs/architecture/agent-navigation.md): one CLI/MCP envelope, state-derived grammar-valid `next[]` on `ok` and `refused`, no empty navigation array, and preserved failure facts.
 
 ### 5. Hold one seat classification, stated in the command layer
 
 The command layer is the single seat-classification owner. An entry declares whether it establishes a coordinator seat, acts through an existing binding, or is read-only. Both leaf guards derive from that declaration: the MCP `--seat leaf` check and the dsh `pre-execute` mirror, pinned to each other over the whole catalogue by a regression suite.
 
-Inside the `workflow` seat family the rule is default deny: every workflow action is coordinator-only except the read-only `workflow.status`. `plan run`, `plan done`, `iteration run`, `session run`, `worktree register` and `workflow-note append` join the coordinator set; `plan prepare` and `plan progress` act through an existing binding and stay leaf-reachable; `plan status` is read-only and stays leaf-reachable without any binding. Read-only entries such as `iteration status`, `iteration next`, the `review` inspection actions, `worktree verify`, `worktree qc-alignment` and `schema` stay leaf-reachable.
+Inside the `workflow` seat family the rule is default deny: every workflow action is coordinator-only except the read-only `workflow.status`. `plan run`, `plan done`, `iteration run`, `session run` and `worktree register` join the coordinator set (and the whole `workflow` family besides `workflow.status` is coordinator-only); `plan prepare` and `plan progress` act through an existing binding and stay leaf-reachable; `plan status` is read-only and stays leaf-reachable without any binding. Read-only entries such as `iteration status`, `iteration next`, the `review` inspection actions, `worktree verify`, `worktree qc-alignment` and `schema` stay leaf-reachable.
 
 Identity is transport-specific:
 
@@ -112,7 +112,7 @@ Identity is transport-specific:
 | Generic stdio MCP | Publishes a caller selector only under `--trust-caller-session-id`; otherwise identity-dependent actions refuse and name the CLI or native route |
 | Unpinned MCP root | Requires an explicit root selector; launch cwd never supplies an implicit workspace |
 
-`mstar_plan_bind`, `mstar_execution_clear` and `mstar_audit_validate` remain the dsh routes that own plugin-local state. A plugin and CLI that disagree on a command id refuse by name with a supported upgrade or CLI recovery; a missing definition must not throw during native-tool registration. Live foreign-holder takeover stays forbidden; recovery requires operator authorization, a reason and the existing audited recovery or attestation route.
+`mstar_plan_bind` and `mstar_execution_clear` remain the dsh routes that own plugin-local state; `mstar_audit_validate` is removed in favor of the shared `mstar audit validate` command. A plugin and CLI that disagree on a command id refuse by name with a supported upgrade or CLI recovery; a missing definition must not throw during native-tool registration. Live foreign-holder takeover stays forbidden; recovery requires operator authorization, a reason and the existing audited recovery or attestation route.
 
 ### 6. Preserve collaboration semantics
 
@@ -141,17 +141,17 @@ Fixed review-seat arithmetic is not an acceptance criterion. Independent review 
 
 Command definitions are the grammar authority. CLI help, MCP tool discovery, `schema`, runtime skills and host adapters consume the same catalogue; there is no second command registry and no alias layer.
 
-CLI and MCP share command semantics, input schemas, execution operations and refusals. Their discovery shapes differ: the CLI exposes command paths, while MCP publishes folded family tools over the same definitions. MCP tool count is bounded by object families, not command actions: one object family publishes one tool, such as `mstar_review` or `mstar_issue`, and `size`, `seat-prompt`, `budget`, `report-path`, `tally` and `verify` are `mstar_review` values; `review.post` and `merge-gate` are values of the `mstar_pr` tool's `action` parameter.
+CLI and MCP share command semantics, input schemas, execution operations and refusals. Their discovery shapes differ: the CLI exposes command paths, while MCP publishes folded family tools over the same definitions. MCP tool count is bounded by object families, not command actions: one object family publishes one tool, such as `mstar_review` or `mstar_issue`, and `size`, `seat-prompt`, `budget`, `report-path`, `tally` and `verify` are `mstar_review` values; `pr review post` and `pr merge-gate` are values of the `mstar_pr` tool's `action` parameter.
 
 Each family schema publishes `action` and a bounded field union. Admission selects the action's own schema before execution and rejects fields belonging to another action; silently stripping them is forbidden. Large action-specific payloads stay behind `schema` rather than being duplicated into every tool description. `tools/list` carries concise purpose, supported actions and the retrieval handle, not the full workflow manual.
 
-A transport-specific exclusion is an explicit per-command declaration with a documented reason, never a second implementation or a hidden semantic fork. The store lifecycle commands are declared CLI-only one by one — the declaration currently covers all 27 store actions — because they are operator-only maintenance (some create the execution authority; others operate on the collaboration lane or its provider state), not because any one of them exposes execution session rows; their actions are still published on the `store` family tool and each refuses with its own verbatim CLI route. Silence is forbidden. A rename that changes a prefix must not silently change transport eligibility.
+A transport-specific exclusion is an explicit per-command declaration with a documented reason, never a second implementation or a hidden semantic fork. The store lifecycle commands are declared CLI-only one by one — the declaration currently covers all 27 store actions — because they are operator-only maintenance (some create the execution authority; others operate on the collaboration lane or its provider state), not because any one of them exposes execution session rows; they are omitted from MCP tool publication (no `mstar_store` tool) and each keeps its own verbatim CLI route in `mstar schema --family store`. Silence is forbidden. A rename that changes a prefix must not silently change transport eligibility.
 
 Every removed public command disappears from CLI help, MCP discovery, schemas, skill instructions and stale refusal text in the same cutover. Internal implementation may remain, but no legacy alias preserves the old model contract.
 
 ### What shipped
 
-The delivered surface is 123 definitions in 33 families and 778 options, folded to 33 published MCP tools. The eight daily Plan/Workflow entries are `plan run`, `plan status`, `plan progress`, `plan done`, `workflow status`, `workflow resume`, `workflow close` and `workflow cleanup`, with `plan prepare`, `workflow evidence` and the other retained entries independently callable. `review *` owns preparation and inspection; `pr review post` and `pr merge-gate` own PR state and effects. `iteration run|status|next|push-check`, `session run` and `worktree register|verify|qc-alignment|cleanup` complete the execution group. Scaffolds and acceptance renames landed as `harness init|paths` and `audit report|scan`, and the six deterministic validators keep their ids.
+The delivered surface is 118 definitions in 22 families; the CLI-only `store` family publishes no MCP tool, and every other family folds to one `mstar_<family>` tool. The eight daily Plan/Workflow entries are `plan run`, `plan status`, `plan progress`, `plan done`, `workflow status`, `workflow resume`, `workflow close` and `workflow cleanup`, with `plan prepare`, `workflow evidence`, `workflow config`, `workflow delivery-snapshot`, `workflow note`, `plan findings-cleanup`, `iteration planboard`, `session origin`, `roles dispatch`, `host plugin`, `harness report` and `review validate-qc-report` independently callable. `review *` owns preparation and inspection; `pr review post` and `pr merge-gate` own PR state and effects. `iteration run|status|next|push-check|planboard`, `session run|origin` and `worktree register|verify|qc-alignment|cleanup` complete the execution group. Scaffolds and acceptance checks landed as `harness init|paths|report`, `audit report|scan|validate`, `host plugin`, `review validate-qc-report` and `lint --type compound|design-md|skill`.
 
 The cutover removed every superseded non-collaboration id from the published surface, including the `pr-review` family, `path resolve|check`, `worktree check` and the `migrate` stub.
 
@@ -183,10 +183,10 @@ The cutover removed every superseded non-collaboration id from the published sur
 
 **What is deferred, and why it is visible rather than silent.**
 
-- `status.validate` and `status.findings-cleanup` remain published. Their convergence into a token-free `status` waits until every execution entry proves transaction-internal CAS derivation; the cutover gate refuses their removal before then.
-- `workflow.delivery-anchors`, `workflow.compass-ref` and `workflow-note.append` remain published. Their convergence into `workflow config` and `workflow note` is a follow-up, and the daily surface having eight entries is not permission to delete the predecessors early.
+- The 6.0 command fold resolved the deferred convergence recorded at decision time: `status.validate` publishes no CAS tokens; `status.findings-cleanup` is `plan.findings-cleanup`, `status.tech-debt` is `issue.tech-debt`, `planboard.check` is `iteration.planboard`, `dispatch.validate` is `roles.dispatch`, `qc.validate-report` is `review.validate-qc-report`, `plugin.validate` is `host.plugin`, `run.origin` is `session.origin`, `report` is `harness.report`, `workflow.delivery-anchors` and `workflow.compass-ref` are `workflow.config`, `workflow-note.append` is `workflow.note`, and `compound.validate` / `design-md.validate` / `skill.lint` are `lint --type compound|design-md|skill`.
+- Collaboration convergence removed the project tier: `mstar-project-governance`, `mstar-issue-mirror` and `mstar-remote-collaboration` are one `mstar-collaboration` skill, and collaboration commands address the repository directly (`issue tech-debt` owns the rollup).
 - `review seats` remains until the risk-selected review policy record replaces it.
-- Collaboration convergence, including the `issue export` alias and the `status tech-debt` rollup, is untouched: Collaboration was excluded from the migration, and its ids, semantics and data contracts stay as they were.
+- `issue export` keeps its current alias behavior under the repository-scoped collaboration contracts.
 
 **Efficiency is unmeasured.**
 

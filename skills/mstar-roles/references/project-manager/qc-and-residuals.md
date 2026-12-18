@@ -2,7 +2,7 @@
 
 Use this reference when PM is dispatching QC, consolidating review verdicts, or running the findings lifecycle (capture the confirmed ones as issues; close with a disposition).
 
-**Layer SSOT (L1–L4):** `mstar-review-qc/references/review-responsibility-boundaries.md`. Dispatch mechanics → **`mstar-dispatch-gates`**; leaf QC execution → **`references/qc-specialist/`**; PM tri / findings → **`mstar-review-qc`**; capture contract → **`mstar-project-governance`「Issue capture」**.
+**Layer SSOT (L1–L4):** `mstar-review-qc/references/review-responsibility-boundaries.md`. Dispatch mechanics → **`mstar-dispatch-gates`**; leaf QC execution → **`references/qc-specialist/`**; PM tri / findings → **`mstar-review-qc`**; capture contract → **`mstar-collaboration`「Issue capture」**.
 
 **L3 reminder:** QC is independent diff/lens review, never test/build/lint execution in the shared `Review cwd`. Missing runtime evidence goes to PM Acceptance / L1 for scoped disposition, not extra QC commands.
 
@@ -63,7 +63,7 @@ Use this reference when PM is dispatching QC, consolidating review verdicts, or 
 
 ## Findings (Mandatory)
 
-Read Assignment **`Findings cleanup`** first (`mstar-artifacts` — Findings cleanup modes). Capture contract and authorization → **`mstar-project-governance`「Issue capture」**.
+Read Assignment **`Findings cleanup`** first (`mstar-artifacts` — Findings cleanup modes). Capture contract and authorization → **`mstar-collaboration`「Issue capture」**.
 
 ### PM operational duties
 
@@ -71,7 +71,7 @@ Mode semantics (fix-now / defer / blocking rules; default versus explicit opt-in
 
 - Capture confirmed findings as **issues linked to this plan** before leaving InReview — `mstar plan issue-add`, or unscoped `mstar issue add`.
 - Severity on each captured issue must follow `mstar-artifacts` SSOT.
-- Where the findings live: issues in `{HARNESS_DIR}/store.db`, linked to this plan; the project `residuals.json` register is migration history with no write path.
+- Where the findings live: issues in the repository collaboration issue store, linked to this plan; the project `residuals.json` register is migration history with no write path.
 - Required durable gate summary in main plan should list issue ids and decisions, but never replace the store as the SSOT.
 - Every consolidated QC decision, Completion Report, and Status Update discloses the open-finding situation — the list, each issue's severity, and its tracking location (`N/A — none open` when none). Silence about open findings is a gate violation.
 - Close-time artifacts (main plan `## Review Gate Summary`, compass `## Quality Gate Summary`, PR body) carry the same list plus a blocker-defer flag; a close without these disclosures is not a close. Disclosure never closes an issue and never overrides critical blocking or explicit `zero-residual` rules.

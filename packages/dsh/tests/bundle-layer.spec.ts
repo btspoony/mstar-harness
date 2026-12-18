@@ -298,14 +298,14 @@ describe('the shipped mstar-mcp row, launched', () => {
 
       // A root-free call answers on the very connection that refuses below: the
       // refusal is about the missing root, not a dead child.
-      const discovery = await server.request('tools/call', { name: 'mstar_schema', arguments: { action: 'schema', family: 'plan' } })
+      const discovery = await server.request('tools/call', { name: 'mstar_schema', arguments: { family: 'plan' } })
       expect(discovery.result?.isError).toBe(false)
 
       // `status.validate` takes an optional root; a rootless call is refused with
       // the cause, and the recovery names the supported root routes without naming
       // the selector field.
       // see packages/cli/src/mcp/stdio.ts (unresolvedControlRootMessage)
-      const refused = await server.request('tools/call', { name: 'mstar_status', arguments: { action: 'validate' } })
+      const refused = await server.request('tools/call', { name: 'mstar_status', arguments: {} })
       expect(refused.result?.isError).toBe(true)
       const text = (refused.result?.content ?? []).map((block) => block.text ?? '').join('\n')
       expect(text).toContain('mcp.control-root-unresolved')

@@ -113,7 +113,7 @@ skill body 自身的经济性归本 skill 判断；其散文是否在 HEAD 可�
 
 ## Engine checks
 
-> **Engine check:** run `mstar skill lint <skill-dir>` to lint the frontmatter contract and the five-question body contract; engine `lintFrontmatter` and `lintFiveQuestion` own those checks, while `resolveAssetPath` only formats a skill-relative path and does not validate the prose guidance above. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+> **Engine check:** run `mstar lint --type skill <skill-dir>` to lint the frontmatter contract and the five-question body contract; engine `lintFrontmatter` and `lintFiveQuestion` own those checks, while `resolveAssetPath` only formats a skill-relative path and does not validate the prose guidance above. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 ## 验证门控（Evidence，原则 4 + 6）
 

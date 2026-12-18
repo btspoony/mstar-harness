@@ -9,9 +9,9 @@ const cliOptions = [
 
 export function getReportCommandDefinitions(): readonly CommandDefinition<ReportInput, ReportData>[] {
   return [{
-    id: "report",
+    id: "harness.report",
     cli: {
-      path: ["report"],
+      path: ["harness", "report"],
       aliases: [],
       arguments: [],
       options: cliOptions.map((key) => ({
@@ -55,12 +55,12 @@ export function getReportCommandDefinitions(): readonly CommandDefinition<Report
     description: "Create an offline, redacted issue-report draft.",
     async execute(input, context) {
       if (context.signal.aborted) {
-        return { version: 1, command: "report", status: "error", code: "command.cancelled", exitCode: 1, message: "cancelled" };
+        return { version: 1, command: "harness.report", status: "error", code: "command.cancelled", exitCode: 1, message: "cancelled" };
       }
       try {
-        return { version: 1, command: "report", status: "ok", code: "report.ok", exitCode: 0, data: createReport(input, context.versions) };
+        return { version: 1, command: "harness.report", status: "ok", code: "harness.report.ok", exitCode: 0, data: createReport(input, context.versions) };
       } catch (error) {
-        if (typeof error === "object" && error !== null && "code" in error && error.code === "report.input-too-large") {
+        if (typeof error === "object" && error !== null && "code" in error && error.code === "harness.report.input-too-large") {
           return error as CommandEnvelope<ReportData>;
         }
         throw error;

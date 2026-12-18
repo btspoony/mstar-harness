@@ -166,7 +166,7 @@ function longTermReads(home: string, checkout: string): LongTermReads {
   ).items as Array<Record<string, unknown>>;
   const milestones = dataOf(
     runCli(["milestone", "list", "--harness", harness], { cwd: checkout, env, timeout: 60_000 }),
-  ).data as { milestones: Array<Record<string, unknown>> };
+  ) as { milestones: Array<Record<string, unknown>> };
   return {
     documents: listDocuments(context, { rootKinds: [...DOCUMENT_ROOT_KINDS] }).map(({ rootKind, path, commit, title }) => ({
       rootKind,
@@ -284,7 +284,7 @@ test(
         join(seedHarness, "planboard.md"),
         `review_after: 2026-12-31\n\n## Captured\n\n- ${capturedIssue.id} \u2014 the fixture pointer\n\n## Candidates\n`,
       );
-      const planboard = dataOf(cli(["planboard", "check", "--harness", seedHarness]));
+      const planboard = dataOf(cli(["iteration", "planboard", "--harness", seedHarness]));
       expect(planboard.findings).toEqual([]);
       expect(planboard.captured).toEqual([{ line: 5, issueId: capturedIssue.id, reason: "the fixture pointer" }]);
 
@@ -338,7 +338,7 @@ test(
         cli(
           [
             "plan", "prepare", "--plan", PLAN_ID, "--worktree-path", worktree,
-            "--working-branch", WORKING_BRANCH, "--acceptance-gate", "pm-acceptance",
+            "--working-branch", WORKING_BRANCH,
             "--findings-cleanup", "allow-residual", "--harness", seedHarness,
           ],
           { identity },

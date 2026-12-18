@@ -203,7 +203,6 @@ async function driveToDone(fixture: Fixture, sourceSha: string = fixture.sourceS
     "--plan", PLAN_ID,
     "--worktree-path", fixture.worktree,
     "--working-branch", "feature/close",
-    "--acceptance-gate", "pm-acceptance",
     "--findings-cleanup", "allow-residual",
     "--harness", fixture.harness,
   ], { cwd: fixture.root, env: identityEnv() });
@@ -488,7 +487,7 @@ describe("mstar workflow close — prerequisite refusals", () => {
     writeJson(snapshotPath, {
       schema_version: 1, id: WORKFLOW_ID, type: "plan", status: "running",
       started_at: "2026-09-01", updated_at: "2026-09-15", delivery_kind: "development",
-      branch: { source: "feature/close", target: "main" },
+      branch: { work: "feature/close", target: "main" },
       delivery: {
         compound: { outcome: "created" },
       },
@@ -614,14 +613,14 @@ test("historical mandatory completion replays only its exact receipt", async () 
 }, 30_000);
 
 describe("mstar plan done — a refusal names the verb that actually advances it", () => {
-  test("retired prepare input refuses with a usable PM acceptance retry", async () => {
+  test("the retired --acceptance-gate flag is refused as unknown and prepare defaults to PM acceptance", async () => {
     const fixture = await activeFixture("mstar-retired-gate");
     await registerAndBind(fixture);
-    const args = ["plan", "prepare", "--workflow", WORKFLOW_ID, "--plan", PLAN_ID, "--harness", fixture.harness, "--acceptance-gate"];
-    const refused = runCli([...args, "mandatory"], { cwd: fixture.root, env: identityEnv() });
-    expect(refused.exitCode).not.toBe(0);
-    expect(message(refused)).toContain("--acceptance-gate pm-acceptance");
-    const retried = runCli([...args, "pm-acceptance"], { cwd: fixture.root, env: identityEnv() });
+    const args = ["plan", "prepare", "--workflow", WORKFLOW_ID, "--plan", PLAN_ID, "--harness", fixture.harness];
+    const refused = runCli([...args, "--acceptance-gate", "mandatory"], { cwd: fixture.root, env: identityEnv() });
+    expect(refused.exitCode).toBe(2);
+    expect(message(refused)).toContain("--acceptance-gate");
+    const retried = runCli(args, { cwd: fixture.root, env: identityEnv() });
     expect(retried.exitCode, retried.stdout).toBe(0);
   }, 30_000);
 

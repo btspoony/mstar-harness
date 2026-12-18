@@ -1023,7 +1023,8 @@ describe("execution-registration \u2014 recovery-first registration", () => {
       }),
     );
     expect(staleRoot.code).toBe("execution.stale-token");
-    expect(staleRoot.message).toContain("mstar status validate");
+    expect(staleRoot.message).toContain("Omit the expected token to derive the current root token internally");
+    expect(staleRoot.message).not.toContain("mstar status validate");
 
     const current = await readExecutionState(fixture.context);
     const accepted = await registerShippedExecution(secondContext, {

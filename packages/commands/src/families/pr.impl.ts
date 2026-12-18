@@ -41,7 +41,7 @@ const failure = (error: unknown): CommandEnvelope<never> => {
       ...(error.recovery === undefined ? {} : { recovery: error.recovery }),
     });
   }
-  const { code, details, recovery } = engineErrorFacts(error);
+  const { code, details } = engineErrorFacts(error);
   // see docs/adr/implemented/architecture/2026-09-28-recovery-first-operations.md
   // why: the shared fallback only says "correct and rerun"; a missing provider
   // executable is repaired by installing the tool that binary belongs to, and
@@ -51,13 +51,10 @@ const failure = (error: unknown): CommandEnvelope<never> => {
   if (code === "process.not-found") {
     const declared = error !== null && typeof error === "object" ? (error as Record<string, unknown>).executable : undefined;
     const executable = typeof declared === "string" ? declared : /executable not found in \$PATH: (\S+)/.exec(message)?.[1];
-    const install = executable === "gh" ? "the GitHub CLI" : `${executable ?? "the provider"} executable`;
-    // see docs/knowledge/best-practices/frozen-invariant-lints-need-ci-at-landing.md
-    // reachability: manual — the recovery interpolates the missing executable's own name into one fixed `mstar pr merge-gate --pr <n>` instruction, and every substitution the linter cannot prove is a binary name, not a command path.
     return refusalEnvelope({
       command: id, status: "refused", code, exitCode: 1, message,
       details: details ?? {},
-      recovery: `Install ${install} and authenticate it, then rerun the gate. Run mstar pr merge-gate --pr <n>.`,
+      recovery: missingExecutableRecovery(executable),
     });
   }
   if (code === "process.cwd-not-found") {
@@ -90,9 +87,15 @@ const failure = (error: unknown): CommandEnvelope<never> => {
   return refusalEnvelope({
     command: id, status: "refused", code, exitCode: 1, message,
     details: details ?? {},
-    recovery: recovery ?? "Correct the reported condition, then rerun the gate. Run mstar pr merge-gate --pr <n>.",
+    recovery: "Correct the reported condition, then rerun the gate. Run mstar pr merge-gate --pr <n>.",
   });
 };
+
+function missingExecutableRecovery(executable: string | undefined): string {
+  if (executable === "gh") return "Install the GitHub CLI and authenticate it, then rerun the gate. Run mstar pr merge-gate --pr <n>.";
+  if (executable === "glab") return "Install glab and authenticate it, then rerun the gate. Run mstar pr merge-gate --pr <n>.";
+  return "Install the missing provider executable and authenticate it, then rerun the gate. Run mstar pr merge-gate --pr <n>.";
+}
 
 const abs = (cwd: string, file: string) => resolveCliPath(file, cwd);
 const need = (value: string | undefined, name: string): string => {
@@ -162,8 +165,6 @@ async function mergeGate(input: Input, context: InvocationContext): Promise<Comm
   const providerId = input.provider ?? "github";
   const provider = mergeGateProviders.get(providerId);
   if (provider === undefined) {
-    // see docs/knowledge/best-practices/frozen-invariant-lints-need-ci-at-landing.md
-    // reachability: manual — the interpolation lists registered provider ids (names, not command paths); the runnable retry is the literal `mstar pr merge-gate --pr <n>` this recovery names.
     return refusalEnvelope({
       command: id, status: "refused", code: `${id}.unsupported-provider`, exitCode: 1,
       message: `merge-gate provider ${providerId} is not registered`,
@@ -173,7 +174,7 @@ async function mergeGate(input: Input, context: InvocationContext): Promise<Comm
       // registered adapter can only inspect its own forge's PR, so the
       // recovery must route an unsupported forge to the documented
       // project-tooling path instead of naming a GitHub adapter for a GitLab MR.
-      recovery: `If ${providerId} is a typo, rerun with a registered provider id (${[...mergeGateProviders.keys()].join(", ")}): Run mstar pr merge-gate --pr <n>. A registered id may be selected only when it matches the target forge's provider. For a forge no registered adapter serves, enumerate the threads with the project's own tooling per skills/mstar-roles/references/project-manager/pr-delivery.md (same owner-approval and waiver rules); when no documented equivalent exists, STOP — never merge.`,
+      recovery: "If the provider id is a typo, rerun with a registered provider id: Run mstar pr merge-gate --pr <n>. A registered id may be selected only when it matches the target forge's provider. For a forge no registered adapter serves, enumerate the threads with the project's own tooling per skills/mstar-roles/references/project-manager/pr-delivery.md (same owner-approval and waiver rules); when no documented equivalent exists, STOP — never merge.",
     });
   }
   // see docs/adr/implemented/architecture/2026-09-28-recovery-first-operations.md

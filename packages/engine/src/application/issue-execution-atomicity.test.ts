@@ -215,7 +215,7 @@ async function executionPlanFixture(
       compass_ref: compassRef,
       updated_at: "2026-10-08T00:00:00.000Z",
       delivery_kind: "development",
-      branch: { base: "main", source: "feature/issue-batch", target: "main" },
+      branch: { base: "main", work: "feature/issue-batch", target: "main" },
       delivery_worktree_path: deliveryPath,
       execution_policy: { plan_parallelism: "serial", worktree_mode: "required" },
       plans: planIds.map((id) => ({
@@ -1496,7 +1496,7 @@ async function completionFixture(
       phase: "phase-2-execute",
       project: "harness",
       delivery_kind: "development",
-      branch: { base: "main", source: `feature/${COMPLETION_PLAN}`, target: "main" },
+      branch: { base: "main", work: `feature/${COMPLETION_PLAN}`, target: "main" },
       execution_policy: { plan_parallelism: "serial", worktree_mode: "required" },
       plans: [{ id: COMPLETION_PLAN, title: `Plan ${COMPLETION_PLAN}`, file: `plans/${COMPLETION_PLAN}.md`, status: "Todo" }],
     } as unknown as WorkflowSnapshot,

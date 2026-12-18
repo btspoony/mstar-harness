@@ -380,7 +380,7 @@ describe("cross-authority move through two checkouts", () => {
         ...destination.readOut(stagedPath),
         phase: "switch",
         stagedCounts: JSON.stringify({
-          occurrences: 9, issueTransitions: 0, provenance: 1, relations: 0, issueProjectMoves: 0, relationsLeftBehind: 0,
+          occurrences: 9, issueTransitions: 0, provenance: 1, relations: 0, relationsLeftBehind: 0,
         }),
       });
       const refused = destination.runJson([
@@ -1300,7 +1300,7 @@ describe("cross-authority move through two checkouts", () => {
       const schemas = descriptor.payloadSchemas;
       expect(Object.keys(schemas)).toContain("inputDocument");
       expect(schemas.inputDocument?.properties?.route?.enum).toEqual([
-        "local-local", "local-remote", "remote-local", "remote-unknown",
+        "local-remote", "remote-local", "remote-unknown",
       ]);
     } finally {
       for (const created of fixtures.splice(0)) created.dispose();

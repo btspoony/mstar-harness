@@ -6,7 +6,7 @@ Extension of `references/qc-specialist-shared.md`. Frontmatter and path rules re
 
 Write under the Assignment-provided **`{SDD_DIR}/review/qc#.md`** (`qc1`…`qc3` or `qc.md`). YAML frontmatter first (see `qc-specialist-shared.md`), then:
 
-**Machine-checked lines** (`mstar qc validate-report <report.md>`): the frontmatter fields `report_kind` / `reviewer` / `reviewer_index` / `plan_id` / `verdict` / `generated_at`; the body `**Verdict**:` line must agree with the frontmatter `verdict` (trailing prose is fine); each `## Summary` count must equal the top-level entries under the matching `## Findings` severity section — `## Summary` and `## Findings` are the report's SINGLE current state, so an in-place revalidation refreshes both instead of appending a second tally (`qc-specialist-shared.md` § Targeted re-review); `Approve` is refused while Critical/Warning counts are non-zero; `Unconfirmed` is refused while the report declares `Truncated coverage:`. A cap stop is not a channel failure — keep the earned verdict and write the truncation line.
+**Machine-checked lines** (`mstar review validate-qc-report <report.md>`): the frontmatter fields `report_kind` / `reviewer` / `reviewer_index` / `plan_id` / `verdict` / `generated_at`; the body `**Verdict**:` line must agree with the frontmatter `verdict` (trailing prose is fine); each `## Summary` count must equal the top-level entries under the matching `## Findings` severity section — `## Summary` and `## Findings` are the report's SINGLE current state, so an in-place revalidation refreshes both instead of appending a second tally (`qc-specialist-shared.md` § Targeted re-review); `Approve` is refused while Critical/Warning counts are non-zero; `Unconfirmed` is refused while the report declares `Truncated coverage:`. A cap stop is not a channel failure — keep the earned verdict and write the truncation line.
 
 ```markdown
 # Code Review Report
@@ -69,7 +69,7 @@ Write under the Assignment-provided **`{SDD_DIR}/review/qc#.md`** (`qc1`…`qc3`
 
 The body conclusion `**Verdict**: Approve with residuals — <leftovers>` is an `Approve`: the validator takes the phrase by its longest enum prefix (`qcreview.ts` `bodyVerdictPhrase`), so it agrees with the frontmatter token. It does not relax rule 10 — `Approve` still requires Critical = 0 and Warning = 0 in `## Summary`; a leftover still open at those severities is not approved, and registered non-blocking residuals ride the plan-linked issue capture instead (`qc-specialist-shared.md` § Verdict Rules).
 
-Report **Critical / Warning / Suggestion** sections are human-readable; PM maps them to the machine **`severity`** of the issue it captures for the finding in `{HARNESS_DIR}/store.db`, per `mstar-artifacts/references/status-and-residuals.md`.
+Report **Critical / Warning / Suggestion** sections are human-readable; PM maps them to the machine **`severity`** of the issue it captures for the finding in the repository collaboration issue store, per `mstar-artifacts/references/status-and-residuals.md`.
 
 ## Verdict rules (reviewer applies)
 

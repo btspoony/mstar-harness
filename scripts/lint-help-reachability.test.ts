@@ -136,7 +136,7 @@ describe("help reachability lint", () => {
     // see scripts/lint-help-reachability.ts (nextArgvEntries): an argv value may literally be `for`, so an
     // array is never rejoined into prose where that value would end the scan.
     const findings = scanRecoveryText(
-      source('["mstar", "status", "findings-cleanup", "for", "--bogus"]'),
+      source('["mstar", "plan", "findings-cleanup", "for", "--bogus"]'),
       "packages/commands/src/fixture.ts",
       surface,
     );
@@ -148,10 +148,10 @@ describe("help reachability lint", () => {
     const surface = extractCliGrammar();
     const source = (next: string) => `refusalEnvelope({ command: "x", status: "refused", code: "NO_STATE", exitCode: 1, message: "Cannot continue", recovery: "Run mstar status validate", next: [${next}] });`;
     // see scripts/lint-refusal-quality.ts (commandFailure): a terminator alone does not satisfy `session run`'s required variadic positional.
-    const bare = scanRecoveryText(source('["mstar", "session", "run", "--workflow", "wf", "--role", "coordinator", "--"]'), "packages/commands/src/fixture.ts", surface);
+    const bare = scanRecoveryText(source('["mstar", "session", "run", "--workflow", "wf", "--"]'), "packages/commands/src/fixture.ts", surface);
     expect(bare.map(({ reason }) => reason)).toEqual([expect.stringMatching(/missing a required positional argument/)]);
     // see scripts/lint-refusal-quality.ts (commandFailure): after the terminator an option-looking token is an operand value.
-    expect(scanRecoveryText(source('["mstar", "session", "run", "--workflow", "wf", "--role", "coordinator", "--", "--bogus"]'), "packages/commands/src/fixture.ts", surface)).toEqual([]);
+    expect(scanRecoveryText(source('["mstar", "session", "run", "--workflow", "wf", "--", "--bogus"]'), "packages/commands/src/fixture.ts", surface)).toEqual([]);
   });
 
   test("the repository gate rejects an invalid next argv entry", () => {

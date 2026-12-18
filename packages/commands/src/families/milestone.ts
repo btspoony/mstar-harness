@@ -1,12 +1,20 @@
 import { engineErrorFacts } from "./family-refusal.js";
 import { refusalEnvelope } from "../envelope.js";
-import { withStoreRead } from "@mstar-harness/engine/application";
+import { withStoreRead, type ReadEnvelope } from "@mstar-harness/engine/application";
 import { addMilestone, assignIssueMilestone, queryMilestones, updateMilestone } from "@mstar-harness/engine/application/issue";
 import { classifyUnexpectedCommandError, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import type { MilestonePatch, MutationContext, StoreContext } from "@mstar-harness/engine/kernel";
 import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
+
+/**
+ * The home of the bounded issue rollup `milestone list` and `milestone status`
+ * publish: at most this many deduplicated issue rows, so a milestone carrying a
+ * long historical resolved set never dumps an unbounded issue list. The
+ * milestone DTO counts remain the complete totals.
+ */
+export const MILESTONE_ISSUE_ROLLUP_LIMIT = 100;
 
 const schema = z.object({ id: z.string().optional(), name: z.string().optional(), ordinal: z.number().int().nonnegative().optional(), effortSessions: z.number().int().min(1).optional(), clearEffortSessions: z.boolean().optional(), status: z.enum(["planned", "active", "delivered", "dropped"]).optional(), issue: z.string().optional(), reason: z.string().optional(), expectIssue: z.number().int().nonnegative().optional(), expectStore: z.number().int().nonnegative().optional(), operation: z.string().optional(), actor: z.string().optional(), harness: z.string().optional(), clear: z.boolean().optional() });
 type Input = z.infer<typeof schema>;
@@ -20,8 +28,8 @@ function context(input: Input, invocation: InvocationContext): StoreContext { co
 function envelope(id: string, data: unknown): CommandEnvelope { return { version:1, command:id, status:"ok", code:`${id}.ok`, exitCode:0, data }; }
 export function failure(id: string, error: unknown): CommandEnvelope<never> {
   const message = error instanceof Error ? error.message : String(error);
-  const { code, details, recovery } = engineErrorFacts(error);
-  const invalidInputRecovery = "Pass --effort-sessions <n>, a count of standard sessions of at least 1, or --clear-effort-sessions to mark the milestone unestimated.";
+  const { code, details } = engineErrorFacts(error);
+  const invalidInputRecovery = "Pass --effort-sessions <n>, a count of standard sessions of at least 1, or --clear-effort-sessions to mark the milestone unestimated. Run mstar milestone update --id milestone-id --effort-sessions <n> --expect-store 0 --operation retry-id.";
   const fallbackRecovery = id === "milestone.add"
     ? "Set a unique milestone name and repository ordinal. Run mstar milestone add --name milestone-name --ordinal 1 --expect-store 0 --operation retry-id."
     : id === "milestone.update"
@@ -37,13 +45,58 @@ export function failure(id: string, error: unknown): CommandEnvelope<never> {
       ...classifyUnexpectedCommandError({ command: id, error }),
     };
   }
-  const engineRecovery = code === "milestone.invalid-input" && recovery === undefined ? invalidInputRecovery : recovery;
-  return refusalEnvelope({ command: id, status: "refused", code: code ?? `${id}.internal-error`, exitCode: 1, message, details: { operation: id, ...details }, recovery: engineRecovery ?? fallbackRecovery });
+  const state = typeof details?.state === "string" && details.state !== "" ? details.state : undefined;
+  const recovery = code === "remote.effect-pending"
+    ? state === "conflict"
+      ? "The write is blocked by a conflicted remote outbox intent: inspect it with `mstar store collaboration remote outbox-show --harness <abs> --operation <id>`, record a reviewed replacement with `mstar store collaboration remote outbox-resolve --harness <abs> --operation <id> --input <file|->`, then reissue the same command with the same --operation once the replacement confirms."
+      : state === "unconfirmed"
+        ? "The write is durably pending in the remote outbox and its send is uncertain: reconcile the attempt with `mstar store collaboration remote outbox-reconcile --harness <abs> --input <file|->`, then reissue the same command with the same --operation once it confirms."
+        : "The write is durably pending in the remote outbox: inspect it with `mstar store collaboration remote outbox-show --harness <abs> --operation <id>`, dispatch it with `mstar store collaboration remote outbox-dispatch --harness <abs> --operation <id>`, then record the provider answer with `mstar store collaboration remote outbox-receipt --harness <abs> --input <file|->`; reissue the same command with the same --operation once it is settled."
+    : code === "milestone.invalid-input" ? invalidInputRecovery
+    : code === "store.busy" ? "Wait for the competing store writer to finish, then retry the original milestone command; inspect the store with mstar milestone list."
+    : code === "store.not-initialized" ? "Create the collaboration store with mstar harness init then mstar store init, then retry the original milestone command; inspect existing milestones with mstar milestone list."
+    : code === "store.not-active" ? "Activate the collaboration lane with mstar store activate --manifest <migration.json> --operator <name> or finish an interrupted discard with mstar store init --discard-legacy, then retry the original milestone command."
+    : code === "store.operation-conflict" ? "Replay the original milestone request with the same --operation unchanged to receive its recorded receipt, or rerun it with a fresh --operation; inspect existing milestones with mstar milestone list."
+    : code === "coordination.scope-mismatch" ? "Retry the original milestone command against the recorded harness and repository scope; inspect existing milestones with mstar milestone list --harness <root>, then retry with the matching harness."
+    : code === "coordination.invalid-input" ? "Correct the milestone flags and values named by the refusal, then retry the original milestone command; inspect existing milestones with mstar milestone list."
+    : code === "milestone.not-found" ? "List existing milestones with mstar milestone list, then retry the original milestone command with an observed milestone id."
+    : code === "milestone.terminal" ? "Inspect the milestone state with mstar milestone status --id <milestone-id>, then set the required status with mstar milestone update --id <milestone-id> --status active --expect-store <store-revision> --operation <operation-id>."
+    : code === "milestone.revision-conflict" ? id === "milestone.add"
+      ? "Read the current store revision with mstar milestone list, then rerun the add with mstar milestone add --name <name> --ordinal <n> --expect-store <store-revision> --operation <operation-id>."
+      : "Read the current milestone and store revision with mstar milestone status --id <milestone-id>, then rerun the original milestone command with the current store revision."
+    : code === "milestone.open-issues" ? "Close or unassign the milestone's open issues with mstar issue list and mstar milestone assign --issue <issue-id> --clear --reason <reason> --expect-issue <issue-revision> --expect-store <store-revision> --operation <operation-id> --actor project-manager, then retry the status update."
+    : code === "milestone.invalid-transition" ? "Inspect the milestone state with mstar milestone status --id <milestone-id>, then move it to active first with mstar milestone update --id <milestone-id> --status active --expect-store <store-revision> --operation <operation-id>, then retry the requested transition."
+    : code === "issue.scope-refused" ? "Retry the original milestone command as the project-manager seat; inspect existing milestones with mstar milestone list."
+    : code === "issue.not-found" ? "List repository issues with mstar issue list, then retry the original milestone command with an observed issue id."
+    : fallbackRecovery;
+  return refusalEnvelope({ command: id, status: "refused", code: code ?? `${id}.internal-error`, exitCode: 1, message, details: { operation: id, ...details }, recovery });
 }
+function boundedMilestoneRead(read: ReadEnvelope<{ milestones: readonly unknown[]; issues: readonly { id: string }[]; unassignedIssues: number }>): Record<string, unknown> {
+  const seen = new Set<string>();
+  const unique = read.data.issues.filter((issue) => {
+    if (seen.has(issue.id)) return false;
+    seen.add(issue.id);
+    return true;
+  });
+  const issues = unique.slice(0, MILESTONE_ISSUE_ROLLUP_LIMIT);
+  return {
+    milestones: read.data.milestones,
+    issues,
+    resolvedIssuesTruncated: unique.length > issues.length,
+    issueRollupLimit: MILESTONE_ISSUE_ROLLUP_LIMIT,
+    unassignedIssues: read.data.unassignedIssues,
+    projection: read.projection,
+    storeRevision: read.storeRevision,
+    ...(read.documentToken === undefined ? {} : { documentToken: read.documentToken }),
+    collaboration: read.collaboration,
+    execution: read.execution,
+  };
+}
+
 async function run(id: string, input: Input, invocation: InvocationContext): Promise<CommandEnvelope> {
  try {
   const verb = id.slice("milestone.".length) as typeof verbs[number]; const store = context(input,invocation);
-  if (verb === "list" || verb === "status") return envelope(id,await withStoreRead(store,queryMilestones(verb === "status" ? requireValue(input.id,"--id") : undefined)));
+  if (verb === "list" || verb === "status") return envelope(id, boundedMilestoneRead(await withStoreRead(store, queryMilestones(verb === "status" ? requireValue(input.id,"--id") : undefined))));
   if (input.expectStore === undefined) throw new UsageError("--expect-store is required");
   const operationId = requireValue(input.operation,"--operation");
   if (verb === "add") { if (input.name === undefined || input.ordinal === undefined) throw new UsageError("--name and --ordinal are required"); return envelope(id,await addMilestone(store,{name:input.name,ordinal:input.ordinal,effortSessions:input.effortSessions ?? null},{operationId,expectedStoreRevision:input.expectStore})); }

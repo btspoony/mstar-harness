@@ -18,13 +18,13 @@ import {
   REMOTE_IDS,
   submission,
 } from "../../../packages/engine/src/remote-scope.fixture.js";
-import { readHarnessVersion } from "../../../packages/engine/src/kernel/core.js";
+import { ACTIVATION_PROTOCOL_VERSION, readHarnessVersion } from "../../../packages/engine/src/kernel/core.js";
 import { initializeStore, openStore } from "../../../packages/engine/src/kernel/store-db.js";
 import { acquireRun, releaseRun } from "../../../packages/engine/src/domains/issue/issue-sync.js";
 import { REFUSAL_RECOVERIES } from "../../../packages/engine/src/kernel/refusal-recovery.js";
 import { remoteEventHead } from "../../../packages/engine/src/domains/collaboration/index.js";
 import { recoveryAction, recoveryArgv } from "../../../packages/commands/src/refusal-recovery.js";
-import { clearDeferredFenceBlocker, createHistoricalCombinedSourceSchema } from "./combined-source.fixture.js";
+import { createHistoricalCombinedSourceSchema } from "./combined-source.fixture.js";
 
 type Envelope = {
   status: string;
@@ -395,15 +395,11 @@ async function combinedWorkspace(
   return { ...space, storeId };
 }
 
-async function cutoverAttestation(
-  space: CombinedWorkspace,
-  manifest: Record<string, unknown>,
-): Promise<string> {
-  const source = manifest.source as Record<string, unknown>;
-  return writeJson(space.base, "cutover-attestation", {
-    version: 1,
+function restoreAttestation(operator: string): Record<string, unknown> {
+  return {
+    version: ACTIVATION_PROTOCOL_VERSION,
     attestedAt: "2026-11-21T00:00:00.000Z",
-    operator: { actor: "ops-engineer", authorizationRef: "fixture cutover recovery" },
+    operator: { actor: operator, authorizationRef: "fixture restore recovery" },
     consumers: [{
       entryId: "coordinator-fixture",
       kind: "coordinator",
@@ -415,17 +411,7 @@ async function cutoverAttestation(
       disposition: "reloaded",
     }],
     stoppedSessions: [],
-    cutover: {
-      repoKey: String(manifest.repoKey ?? space.repoKey),
-      mode: "local",
-      controlRoot: space.harness,
-      sourceStoreId: source.storeId,
-      sourceEpoch: source.epoch,
-      schemaVersion: source.schemaVersion,
-      stoppedHandles: [{ kind: "process", id: "mstar-cli" }],
-      allHandlesStopped: true,
-    },
-  });
+  };
 }
 
 // see docs/specs/architecture/agent-navigation.md — drivers fixture section
@@ -810,18 +796,19 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
     },
     "collaboration.cutover-conflict": {
       cutover: async (state) => {
-        const space = await combinedWorkspace(state.scratch, "cutover-conflict");
-        const planned = cli(space.repo, ["store", "collaboration", "plan", "--harness", space.harness], space.env);
-        if (planned.status !== "ok") throw new Error(`fixture: cutover plan refused: ${planned.code} ${planned.message ?? ""}`);
-        const manifest = planned.data as Record<string, unknown>;
-        const counts = { ...(manifest.counts as Record<string, unknown>), retired: 3 };
-        const bad = writeJson(space.base, "bad-manifest", { ...manifest, counts });
-        const carrier = cli(space.repo, ["store", "collaboration", "apply", "--harness", space.harness, "--manifest", bad], space.env);
-        const fresh = join(space.base, "fresh-manifest.json");
+        const space = initializedWorkspace(state.scratch, "cutover-conflict", "local");
+        const backup = join(space.base, "backup.json");
+        const created = cli(space.repo, ["store", "backup", "--out", backup, "--harness", space.harness], space.env);
+        if (created.status !== "ok") throw new Error(`fixture: cutover backup refused: ${created.code} ${created.message ?? ""}`);
+        const attestation = writeJson(space.base, "restore-attestation", restoreAttestation("ops-engineer"));
+        const carrier = cli(space.repo, [
+          "store", "collaboration", "restore", "--backup", backup, "--operator", "ops-engineer",
+          "--attestation", attestation, "--harness", space.harness,
+        ], space.env);
         return {
           carrier,
           seen: carrier.status === "refused" && carrier.code === "collaboration.cutover-conflict",
-          facts: { "<manifest>": fresh, "<harness>": space.harness },
+          facts: { "<harness>": space.harness },
           env: { HOME: space.home },
         };
       },
@@ -894,9 +881,6 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
         } finally {
           planning.close();
         }
-        const planned = cli(space.repo, ["store", "collaboration", "plan", "--harness", space.harness], space.env);
-        if (planned.status !== "ok") throw new Error(`fixture: cutover plan refused: ${planned.code} ${planned.message ?? ""}`);
-        const attestation = await cutoverAttestation(space, planned.data as Record<string, unknown>);
         const carrier = cli(space.repo, ["store", "upgrade", "--operator", "ops-engineer", "--harness", space.harness], space.env);
         const settling = await openStore({ harnessDir: space.harness, checkoutRoot: space.repo }, "write");
         try {
@@ -904,51 +888,11 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
         } finally {
           settling.close();
         }
-        const manifest = join(space.base, "cutover-manifest.json");
         return {
           carrier,
           seen: carrier.status === "refused" && carrier.code === "collaboration.cutover-required",
-          facts: {
-            "<manifest>": manifest,
-            "<operator>": "ops-engineer",
-            "<attestation>": attestation,
-            "<harness>": space.harness,
-          },
+          facts: { "<harness>": space.harness },
           env: { HOME: space.home },
-        };
-      },
-    },
-    "collaboration.cutover-unconfirmed": {
-      cutover: async (state) => {
-        const space = await combinedWorkspace(state.scratch, "cutover-unconfirmed", { deferredFenceBlocker: true });
-        const planned = cli(space.repo, ["store", "collaboration", "plan", "--harness", space.harness, "--out", join(space.base, "manifest.json")], space.env);
-        if (planned.status !== "ok") throw new Error(`fixture: cutover plan refused: ${planned.code} ${planned.message ?? ""}`);
-        const manifestPath = join(space.base, "manifest.json");
-        const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as Record<string, unknown>;
-        const attestation = await cutoverAttestation(space, manifest);
-        const applied = cli(space.repo, ["store", "collaboration", "apply", "--harness", space.harness, "--manifest", manifestPath], space.env);
-        if (applied.status !== "ok") throw new Error(`fixture: cutover apply refused: ${applied.code} ${applied.message ?? ""}`);
-        const carrier = cli(space.repo, [
-          "store", "collaboration", "activate", "--harness", space.harness, "--manifest", manifestPath,
-          "--operator", "ops-engineer", "--attestation", attestation,
-        ], space.env);
-        const removal = await openStore({ harnessDir: space.harness, checkoutRoot: space.repo }, "write");
-        try {
-          clearDeferredFenceBlocker(removal.db);
-        } finally {
-          removal.close();
-        }
-        return {
-          carrier,
-          seen: carrier.status === "refused" && carrier.code === "collaboration.cutover-unconfirmed",
-          facts: {
-            "<manifest>": manifestPath,
-            "<operator>": "ops-engineer",
-            "<attestation>": attestation,
-            "<harness>": space.harness,
-          },
-          env: { HOME: space.home },
-          cleared: () => cli(space.repo, ["issue", "list", "--harness", space.harness], space.env).status === "ok",
         };
       },
     },
@@ -1188,7 +1132,7 @@ export async function runSelfCheck(only?: readonly string[]): Promise<number> {
     // Derived from the registry: the provider/collaboration families this table covers. see docs/specs/architecture/agent-navigation.md
     // Store-init's own refusal is driven by the store fixture row, not this table;
     // every other code raised from a provider-family source is driven here.
-    const elsewhere = new Set(["store.already-exists"]);
+    const elsewhere = new Set(["store.already-exists", "collaboration.cutover-unconfirmed"]);
     const expected = REFUSAL_RECOVERIES.filter((registration) =>
       !elsewhere.has(registration.code) &&
       registration.sources.some((source) =>

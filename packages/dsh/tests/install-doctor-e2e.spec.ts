@@ -461,7 +461,7 @@ describe.skipIf(skipReason !== undefined)('install-surface doctor three-state e2
         `${FALLBACKS_SPEC}: drifted (installed ${SYNTHETIC_DRIFT_VERSION}, pinned ${dshFallbacksVersion()})`,
       )
       expect(doctor.stdout).toContain(`${FALLBACKS_SPEC} is drifted`)
-      expect(doctor.stdout).toContain('Run: mstar-harness init --target dsh')
+      expect(doctor.stdout).toContain('Run: mstar init --target dsh')
 
       const initRepair = await runCliInit(dshHome)
       for (const line of initRepair.split('\n').filter((line) => line.trim() !== '')) console.log(`install-doctor-e2e: cli(repair) | ${line}`)

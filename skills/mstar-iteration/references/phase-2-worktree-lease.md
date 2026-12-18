@@ -177,7 +177,7 @@ PR tracker 返回的结果是 `result-settled` 输入之一：只消费一次，
 
 对每个本轮要推进的 active `plan_id`（**可交错 / 并行**是默认读法：非强制 plan A 全 Done 再 plan B，plan 编号或 task 编号本身都不是串行理由）：
 
-1. **Configure/source facts:** show the selected workflow/plan, verify its feature checkout/branch (`mstar worktree verify --workflow <id> --plan <plan-id>`), and correct missing facts through ordinary prepare. Defaults are PM Acceptance / `allow-residual`; no ceremonial prepare is needed for valid metadata/defaults. A legacy active `mandatory` row uses ordinary prepare with `--acceptance-gate pm-acceptance` before completion → `mstar-roles/references/project-manager/acceptance.md`.
+1. **Configure/source facts:** show the selected workflow/plan, verify its feature checkout/branch (`mstar worktree verify --workflow <id> --plan <plan-id>`), and correct missing facts through ordinary prepare. Defaults are PM Acceptance / `allow-residual`; no ceremonial prepare is needed for valid metadata/defaults. A legacy active `mandatory` row uses ordinary prepare (which records `pm-acceptance`; there is no gate option) before completion → `mstar-roles/references/project-manager/acceptance.md`.
 2. **Start:** record `Todo → InProgress` through ordinary `progress` before writable dispatch. Leaf Assignments carry front matter `worktree_path`, `working_branch` and control-root `plan_path` / `sdd_dir`; parallel tracks additionally satisfy L2 isolation.
 3. **Implement → InReview** (product edits in the feature worktree; authored plans, iteration package and SDD use absolute control paths; execution state uses public domain verbs):
    - **默认 `execution_mode: sdd`**（多 task plan；hotfix 可 `inline`）。

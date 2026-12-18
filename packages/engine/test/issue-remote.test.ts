@@ -395,7 +395,7 @@ async function remotePlanFixture(
       compass_ref: compassRef,
       updated_at: "2026-11-21T00:00:00.000Z",
       delivery_kind: "development",
-      branch: { base: "main", source: "feature/issue-remote", target: "main" },
+      branch: { base: "main", work: "feature/issue-remote", target: "main" },
       delivery_worktree_path: deliveryPath,
       execution_policy: { plan_parallelism: "serial", worktree_mode: "required" },
       plans: [{ id: RESIDUAL_PLAN_ID, title: "Residual plan", file: `plans/${RESIDUAL_PLAN_ID}.md`, status: "Todo", metadata: { working_branch: "feature/issue-remote" } }],

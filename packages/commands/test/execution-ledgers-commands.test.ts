@@ -113,7 +113,7 @@ async function installUncodedAppendProbe(): Promise<void> {
   uncodedAppendProbeInstalled = true;
 }
 
-describe("workflow-note public routes", () => {
+describe("workflow.note public routes", () => {
   test("append writes the record, appends again on an identical retry, and never echoes a foreign scope", async () => {
     const fx = await activeFixture();
     const ctx = context(fx.root);
@@ -122,7 +122,7 @@ describe("workflow-note public routes", () => {
     // the actual consumer path rather than the handler alone.
     const input = { workflow: WORKFLOW, sessionRef: fx.sessionRef, id: "note-1", text: "first note", ts: "2026-10-08T01:00:00.000Z", harness: fx.harnessDir, sessionId: COORDINATOR };
 
-    const first = await executeCommand("workflow-note.append", input, ctx);
+    const first = await executeCommand("workflow.note", input, ctx);
     expect(first).toMatchObject({ status: "ok", data: { id: "note-1" } });
     // The receipt is the record id alone: the ledger never reports a replay.
     expect(first.status === "ok" ? Object.keys(first.data as object).sort() : []).toEqual(["id"]);
@@ -131,21 +131,21 @@ describe("workflow-note public routes", () => {
     expect(ledger).toContain('"text":"first note"');
 
     // An identical retry is an ordinary append: two records, not a replay.
-    const retried = await executeCommand("workflow-note.append", input, ctx);
+    const retried = await executeCommand("workflow.note", input, ctx);
     expect(retried).toMatchObject({ status: "ok", data: { id: "note-1" } });
     expect(readFileSync(ledgerPathOf(fx.harnessDir), "utf8").match(/"id":"note-1"/g)).toHaveLength(2);
 
     // A sessionRef addressing another workflow is a usage refusal naming the
     // seat, never a write into that other workflow.
     const foreign = encodeExecutionSessionRef({ storeId: "00000000-0000-4000-8000-000000000000", epoch: 1, workflowId: "wf-other", role: "coordinator", sessionId: "other" });
-    const refused = await executeCommand("workflow-note.append", { ...input, sessionRef: foreign }, ctx);
+    const refused = await executeCommand("workflow.note", { ...input, sessionRef: foreign }, ctx);
     expect(refused).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
   });
 
   test("append without an acquired identity refuses with its owner and supply, not a generic block", async () => {
     const fx = await activeFixture();
     const result = await executeCommand(
-      "workflow-note.append",
+      "workflow.note",
       { workflow: WORKFLOW, sessionRef: fx.sessionRef, id: "note-2", text: "x", harness: fx.harnessDir },
       context(fx.root),
     );
@@ -159,15 +159,24 @@ describe("workflow-note public routes", () => {
     const fx = await activeFixture();
     const input = { workflow: WORKFLOW, sessionRef: fx.sessionRef, id: "note-context", text: "context identity", harness: fx.harnessDir };
     const acquired = context(fx.root, COORDINATOR);
-    const accepted = await executeCommand("workflow-note.append", input, acquired);
+    const accepted = await executeCommand("workflow.note", input, acquired);
     expect(accepted).toMatchObject({ status: "ok", data: { id: "note-context" } });
 
     const before = readFileSync(ledgerPathOf(fx.harnessDir));
     const malformedExplicit = await executeCommand(
-      "workflow-note.append", { ...input, id: "note-malformed", sessionId: "   " }, acquired,
+      "workflow.note", { ...input, id: "note-malformed", sessionId: "   " }, acquired,
     );
     expect(malformedExplicit).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
     expect(readFileSync(ledgerPathOf(fx.harnessDir))).toEqual(before);
+  });
+
+  test("append omits sessionRef and derives the active coordinator session from the acquired identity", async () => {
+    const fx = await activeFixture();
+    const result = await executeCommand("workflow.note", {
+      workflow: WORKFLOW, id: "note-derived", text: "derived session", harness: fx.harnessDir, sessionId: COORDINATOR,
+    }, context(fx.root, COORDINATOR));
+    expect(result).toMatchObject({ status: "ok", data: { id: "note-derived" } });
+    expect(readFileSync(ledgerPathOf(fx.harnessDir), "utf8")).toContain('"id":"note-derived"');
   });
 
   test("coverage projects absent, then the appended records, as distinct facts", async () => {
@@ -182,7 +191,7 @@ describe("workflow-note public routes", () => {
 
     for (const id of ["note-3", "note-3"]) {
       await executeCommand(
-        "workflow-note.append",
+        "workflow.note",
         { workflow: WORKFLOW, sessionRef: fx.sessionRef, id, text: "coverage note", ts: "2026-10-08T02:00:00.000Z", harness: fx.harnessDir, sessionId: COORDINATOR },
         ctx,
       );
@@ -218,7 +227,7 @@ describe("workflow-note public routes", () => {
   test("invalid append input returns shared input-aware diagnostics", async () => {
     const fx = await activeFixture();
     const result = await executeCommand(
-      "workflow-note.append",
+      "workflow.note",
       { workflow: WORKFLOW, sessionRef: fx.sessionRef, id: "bad-note", text: 42, harness: fx.harnessDir, sessionId: COORDINATOR },
       context(fx.root),
     );
@@ -232,14 +241,14 @@ describe("workflow-note public routes", () => {
     const fx = await activeFixture();
     const ledgerPath = ledgerPathOf(fx.harnessDir);
     const accepted = await executeCommand(
-      "workflow-note.append",
+      "workflow.note",
       { workflow: WORKFLOW, sessionRef: fx.sessionRef, id: "note-owner", text: "retained", ts: "2026-10-08T03:00:00.000Z", harness: fx.harnessDir, sessionId: COORDINATOR },
       context(fx.root),
     );
     expect(accepted.status).toBe("ok");
     const before = readFileSync(ledgerPath);
     const refused = await executeCommand(
-      "workflow-note.append",
+      "workflow.note",
       { workflow: WORKFLOW, sessionRef: fx.sessionRef, id: "note-foreign", text: "must not append", harness: fx.harnessDir, sessionId: "foreign-session" },
       context(fx.root),
     );
@@ -282,7 +291,7 @@ describe("workflow-note public routes", () => {
     uncodedAppendFlag = true;
     let envelope;
     try {
-      envelope = await executeCommand("workflow-note.append", {
+      envelope = await executeCommand("workflow.note", {
         workflow: WORKFLOW, sessionRef: fixture.sessionRef, id: "note-uncoded", text: "first note", harness: fixture.harnessDir, sessionId: COORDINATOR,
       }, ctx);
     } finally {
@@ -303,7 +312,7 @@ describe("workflow-note public routes", () => {
     uncodedAppendFlag = true;
     let envelope;
     try {
-      envelope = await executeCommand("workflow-note.append", {
+      envelope = await executeCommand("workflow.note", {
         workflow: WORKFLOW, sessionRef: fixture.sessionRef, id: "note-aborted", text: "first note", harness: fixture.harnessDir, sessionId: COORDINATOR,
       }, { ...ctx, signal: AbortSignal.abort() });
     } finally {

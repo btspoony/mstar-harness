@@ -445,7 +445,7 @@ async function createPlanWorkflow(context: StoreContext, planId: string, planSta
         started_at: STARTED_AT,
         updated_at: STARTED_AT,
         phase: "phase-2-execute",
-        branch: { base: "main", source: `feature/${planId}`, target: "main" },
+        branch: { base: "main", work: `feature/${planId}`, target: "main" },
         plans: [{ id: planId, title: planId, file: `plans/${planId}.md`, status: planStatus }],
         delivery_kind: "development",
       } as never,

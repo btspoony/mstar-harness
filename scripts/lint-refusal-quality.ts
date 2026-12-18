@@ -569,7 +569,7 @@ export function findRefusalWrappers(source: ts.SourceFile): Map<string, RefusalW
  * `holderList` (packages/commands/src/families/workflow.ts). Adding a name is a decision,
  * not a convenience: an interpolated identifier outside this set fails closed.
  */
-export const DECLARED_SAFE_INTERPOLATIONS: Readonly<Record<string, true>> = { workflow: true, holderList: true, controlRoot: true, quotedControlRoot: true, statusValidateCommand: true };
+export const DECLARED_SAFE_INTERPOLATIONS: Readonly<Record<string, true>> = { workflow: true, holderList: true, controlRoot: true, quotedControlRoot: true, statusValidateCommand: true, issueRecoveryIssueId: true, remoteEffectOperationId: true };
 /**
  * Interpolation identifiers whose closed value set this repository declares: every value is
  * substituted and the resulting recovery must stay reachable for each. Unlike a safe

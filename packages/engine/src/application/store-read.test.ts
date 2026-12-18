@@ -322,7 +322,7 @@ async function projectedWorkspace(name: string): Promise<
     snapshot: {
       schema_version: 1, id: "wf-read", type: "plan", status: "running", started_at: STARTED_AT,
       updated_at: STARTED_AT, phase: "phase-2-execute",
-      branch: { base: "main", source: "feature/wf-read", target: "main" },
+      branch: { base: "main", work: "feature/wf-read", target: "main" },
       plans: [{
         id: "wf-read", title: "Plan wf-read", file: "plans/wf-read.md", status: "InProgress",
         metadata: { worktree_path: "/wt/wf-read", working_branch: "feature/wf-read" },
@@ -1237,7 +1237,7 @@ describe("projection views", () => {
       snapshot: {
         schema_version: 1, id: "wf-read", type: "plan", status: "running", started_at: STARTED_AT,
         updated_at: STARTED_AT, phase: "phase-2-execute",
-        branch: { base: "main", source: "feature/wf-read", target: "main" },
+        branch: { base: "main", work: "feature/wf-read", target: "main" },
         plans: [{ id: "wf-read", title: "Plan wf-read", file: "plans/wf-read.md", status: "InProgress" }],
         delivery_kind: "development",
       } as never,
@@ -1459,7 +1459,7 @@ describe("projection views", () => {
         snapshot: {
           schema_version: 1, id: "wf-dup", type: "plan", status: "running", started_at: STARTED_AT,
           updated_at: STARTED_AT, phase: "phase-2-execute",
-          branch: { base: "main", source: "feature/wf-dup", target: "main" },
+          branch: { base: "main", work: "feature/wf-dup", target: "main" },
           plans: [{
             id: "wf-dup", title: "Plan wf-dup", file: "plans/wf-dup.md", status: "InProgress",
             metadata: { worktree_path: "/wt/wf-dup", working_branch: "feature/wf-dup" },
@@ -1478,7 +1478,7 @@ describe("projection views", () => {
         snapshot: {
           schema_version: 1, id: "iter-dup", type: "iteration", status: "running", started_at: STARTED_AT,
           updated_at: STARTED_AT, phase: "phase-3-close",
-          branch: { base: "main", source: "feature/wf-dup", target: "main" },
+          branch: { base: "main", work: "feature/wf-dup", target: "main" },
           plans: [{
             id: "wf-dup", title: "Plan wf-dup", file: "plans/wf-dup.md", status: "Blocked",
             metadata: { worktree_path: "/wt/iter-dup", working_branch: "integrate/iter-dup" },

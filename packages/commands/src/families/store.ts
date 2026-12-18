@@ -6,8 +6,7 @@ import path from "node:path";
 import { activateStore, activationReceiptFor, appliedReceiptFor, applyStoreMigration, backupRepositoryStores, ensureCollaborationAuthority, assertDiscardLegacyApplicable, planLegacyRetirement, readLegacyRetirement, retireLegacyInputs, planStoreMigration, restoreCollaborationBackup, retireStoreSources } from "@mstar-harness/engine/application";
 import type { LegacyRetirementRow, MigrationManifest, RepositoryBackupReceipt } from "@mstar-harness/engine/application";
 import { abandonCompositeReservation } from "@mstar-harness/engine/application/issue";
-import { activateCollaborationCutover, applyCollaborationCutover, planCollaborationCutover, admitRemoteBatchDocument, dispatchRemoteBatch, exportRemoteMigration, recordRemoteBatchReceipt, bindRemoteAuthority, ingestRemoteObservation, prepareRemoteAdoption, readRemoteStatus, bindRepositoryBinding, readRepositoryBinding } from "@mstar-harness/engine/collaboration";
-import type { CutoverManifest } from "@mstar-harness/engine/collaboration";
+import { admitRemoteBatchDocument, dispatchRemoteBatch, exportRemoteMigration, recordRemoteBatchReceipt, bindRemoteAuthority, ingestRemoteObservation, prepareRemoteAdoption, readRemoteStatus, bindRepositoryBinding, readRepositoryBinding } from "@mstar-harness/engine/collaboration";
 import { classifyUnexpectedCommandError, StoreError, assertCollaborationUpgradeReady, clearSelectorObservation, initializeStore, openStore, storeDbPath, resolveProcessHarnessDir, adoptCollaborationBinding, upgradeExistingCollaborationStore, readRepoLinearBinding, resolveCollaborationLocation, resolveRepoRoot } from "@mstar-harness/engine/kernel";
 import type { ActivationAttestation, StoreContext } from "@mstar-harness/engine/kernel";
 import { SddScriptError } from "@mstar-harness/engine/kernel";
@@ -50,7 +49,7 @@ const inputSchema = z.object({
 });
 type StoreInput = z.infer<typeof inputSchema>;
 const verbs = ["init", "upgrade", "migrate", "backup", "activate", "retire", "composite-abandon"] as const;
-const collaborationVerbs = ["plan", "apply", "activate", "restore", "adopt", "bind", "show", "migrate-export", "withdraw"] as const;
+const collaborationVerbs = ["restore", "adopt", "bind", "show", "migrate-export", "withdraw"] as const;
 const remoteVerbs = ["status", "bind", "observe", "adopt-issue", "migrate-admit", "migrate-dispatch", "migrate-receipt"] as const;
 
 const optionFlags: Record<keyof StoreInput, string> = {
@@ -81,7 +80,7 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
     : `${id}.internal-error`;
   // This family owns the precise per-cause text below, so the shared registry see docs/specs/architecture/agent-navigation.md
   // must not pre-empt it with the aggregate step's sentence.
-  const facts = engineErrorFacts(error, { registryFallback: false });
+  const facts = engineErrorFacts(error);
   const authorityAbsent = code === "collaboration.not-initialized" && (id === "store.backup" || id === "store.collaboration.restore");
   const routingDetails = {
     ...(facts.details ?? {}),
@@ -110,7 +109,7 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
       code,
       exitCode: 1,
       message,
-      recovery: facts.recovery ?? (code === "linear.rebind-refused"
+      recovery: (code === "linear.rebind-refused"
         ? "This repository already mirrors a different Linear project. Inspect the recorded binding with mstar store collaboration show --harness <abs>; bind the intended remote project in a repository configured for it instead. Nothing was changed."
         : code === "linear.revision-conflict"
           ? "The store moved since the revision you observed. Read it with mstar store collaboration show --harness <abs>, pass the current collaboration revision as --expect-store, and retry with a fresh --operation."
@@ -125,18 +124,22 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
                   : id === "store.init" && code === "remote.unavailable"
         ? "Store init never creates a remote cache: access to the canonical origin and the protected selector ref is the prerequisite, and the checkout is inspected with mstar harness paths. Then check mstar store collaboration remote status --harness <abs>, have the Host Agent verify the selected scope, complete the reviewed bind with mstar store collaboration remote bind --harness <abs> --input <file|->, and retry mstar store init --harness <abs>."
         : id === "store.init" && code === "collaboration.stale-binding"
-        ? "Store init never creates or adopts an authority this checkout is not bound to: inspect the checkout with mstar harness paths and correct its origin or .mstarc mode. A remote checkout whose selector moved or whose binding is stale re-establishes its cache with mstar store collaboration remote bind --harness <abs> --input <file|->, then retries mstar store init --harness <abs>. A local or mirror checkout that holds no finalized binding for its own published authority adopts it with mstar store collaboration adopt --harness <abs> --expect-store <store-id>; a checkout that now resolves to another repository starts a new checkout instead."
+        ? (message.includes("Re-publish the reviewed")
+          ? "Re-publish the reviewed collaboration authority ref at the canonical origin, then rerun mstar store init --harness <abs>; this checkout keeps the observation it recorded, so a mode change alone does not clear the fence."
+          : message.includes("Declare 'mode=")
+            ? "Declare the published selector mode in [collaboration] in .mstarc (for example mode=mirror or mode=local) to follow the selector, then rerun mstar store init --harness <abs>; never override it with a local-mode bind."
+            : "Store init never creates or adopts an authority this checkout is not bound to: inspect the checkout with mstar harness paths and correct its origin or .mstarc mode. A remote checkout whose selector moved or whose binding is stale re-establishes its cache with mstar store collaboration remote bind --harness <abs> --input <file|->, then retries mstar store init --harness <abs>. A local or mirror checkout that holds no finalized binding for its own published authority adopts it with mstar store collaboration adopt --harness <abs> --expect-store <store-id>; a checkout that now resolves to another repository starts a new checkout instead.")
         : code === "store.attestation-invalid"
         // The generated-attestation refusal: Bun is never an admissible attested
         // consumer, and the supported route is the installed Node CLI (or an
         // explicit document that overrides the generated one).
-        ? "Rerun the same verb through the installed Node CLI: mstar store activate --manifest <path> --operator <name> for an activation, or mstar store collaboration activate --harness <abs> --manifest <path> --operator <name> --attestation <absolute-json> for a cutover activation."
+        ? "Rerun the same verb through the installed Node CLI: mstar store activate --manifest <path> --operator <name> for a reviewed activation; a pre-5.0 combined-store cutover is completed on the 5.x release line described in docs/migration-6.0.md."
         : code === "collaboration.mode-unavailable"
           ? "This checkout selects remote collaboration, where the provider is the authority: use the remote boundary (mstar store collaboration remote status|bind|observe) instead of this local-domain store verb."
           : code === "collaboration.repo-identity-unresolved" || code === "collaboration.mode-required" || code === "collaboration.mode-invalid"
             ? "Set the repository identity in the checkout's .mstarc — [collaboration] mode=local|mirror|remote (an absent mode selects local), plus repo_id=<lower-case-id> for a genuinely origin-less repository — then rerun the same store verb."
             : code === "collaboration.cutover-required" || code === "collaboration.cutover-conflict"
-            ? "Run mstar store collaboration plan --harness <abs> --out <abs-manifest>, have the manifest reviewed, then apply and activate it with mstar store collaboration apply --harness <abs> --manifest <abs-manifest> and mstar store collaboration activate --harness <abs> --manifest <abs-manifest>. A source or target another activation owns is preserved, never overwritten."
+            ? "Complete the reviewed collaboration cutover on the 5.x release line described in docs/migration-6.0.md, then upgrade with mstar store upgrade --operator <name>. A source or target another activation owns is preserved, never overwritten."
             : code === "collaboration.cutover-not-quiescent"
               ? "Settle the pending mirror batches or composite reservations the refusal names with their own verbs, stop the remaining writers, then retry the same reviewed manifest."
               : code === "collaboration.cutover-unconfirmed"
@@ -144,7 +147,7 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
                 : code === "collaboration.backup-incomplete"
                   ? "Take a new recovery point against an ACTIVE collaboration authority: mstar store backup --out <abs-manifest>. Settle any pending composite operation with its own verb first, because an image taken over an unsettled lane is not a backup."
                   : code === "collaboration.not-active"
-                    ? "The collaboration authority is staged, not published: run mstar store collaboration activate --harness <abs> --manifest <abs> --operator <name> --attestation <abs-json> for its reviewed activation."
+                    ? "The collaboration authority is staged, not published: publish a file-era register import with mstar store activate --manifest <path> --operator <name>, or complete a pre-5.0 combined-store cutover on the 5.x release line described in docs/migration-6.0.md."
                     : code === "collaboration.not-initialized"
                       ? "This checkout has no collaboration authority yet: run mstar store init for a fresh scope, mstar store init --discard-legacy --harness <abs> to retire file-era inputs, or mstar store collaboration restore --backup <abs-manifest> for a verified backup."
                       : code === "collaboration.unreadable" || code === "collaboration.stale-binding"
@@ -169,23 +172,29 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
           // see packages/engine/src/kernel/store-db.ts — the engine names the generation and whether the store still holds
           // collaboration rows; this fallback runs only without a recovery sidecar, so it prescribes the
           // disposable-execution route rather than an impossible upgrade.
-          ? "Preserve the store file. When the refusal says it still holds collaboration rows, publish them with the release that wrote the store and verify that handoff, then initialize a fresh execution store and recover work items from Git and collaboration; use a newer mstar release only when the refusal names this build as older than the store."
+          ? "Preserve the store file. When collaboration rows exist only in this file, publish them with the release that wrote the store and verify that handoff, then initialize a fresh execution store and recover work items from Git and collaboration; use a newer mstar release only when the refusal names this build as older than the store. Run mstar store init --harness <abs> for the fresh execution store."
           : id === "store.init" && (message.includes("legacy execution state exists at ") || message.includes("legacy issue data exists at "))
-          ? "Run mstar store init --discard-legacy --harness <control-root> for execution-only history; a tree holding an iterations README first needs the reviewed legacy-input retirement steps this diagnostic lists, each targeting the selected control root, then the same discard. File-era residual registers are not read or moved here: migrate them with 5.x or 6.0.0-rc.1 `mstar store migrate` before upgrading to 6.0.0-rc.2."
+          ? "Run mstar store init --discard-legacy --harness <control-root> for execution-only history; a tree holding an iterations README first needs the reviewed legacy-input retirement steps this diagnostic lists, each targeting the selected control root, then the same discard. File-era residual registers are not read or moved here: use the supported pre-upgrade bridge described in docs/migration-6.0.md before upgrading."
           : code === "store.already-exists"
             ? "Inspect the existing execution authority with mstar status validate; do not initialize an existing store and do not migrate it."
             : code === "store.created-handle-failed"
-              ? "The named store is created, active and retained. Once the named condition clears, inspect it with mstar status validate; initialization is create-only."
+              ? (message.includes("STAGED")
+                ? "Retry the same discard with `mstar store init --discard-legacy --harness <control-root>`; it resumes the staged store and its recorded retirement."
+                : "The named store is created, active and retained. Once the named condition clears, inspect it with mstar status validate; initialization is create-only.")
               : code === "store.publication-barrier-failed"
-                ? "The named store is published and retained, but this call could not synchronize its directory entry. Resolve the named platform/filesystem condition; the store stays published, and initialization is create-only."
+                ? (message.includes("STAGED")
+                  ? "Retry the same discard with `mstar store init --discard-legacy --harness <control-root>`; it resumes the staged store and its recorded retirement."
+                  : "The named store is published and retained, but this call could not synchronize its directory entry. Resolve the named platform/filesystem condition; the store stays published, and initialization is create-only.")
               : code === "store.publication-failed"
                 ? "No store was created at the named path. Resolve the named filesystem condition (permissions, space or hard-link support), then run mstar store init --harness <control-root>. Select a hard-link-capable filesystem before the attempt."
-                : id === "store.init"
-                  ? "Choose an empty harness root and run mstar store init."
+                : id === "store.init" && code === "store.upgrade-state-changed" && facts.details?.reason === "discard-legacy-not-applicable"
+                  ? "The execution store is missing and the collaboration lane is ACTIVE; when no file-era inputs remain, initialize the fresh execution store with mstar store init --harness <abs>; otherwise repair the state the diagnostic names and rerun mstar store init --discard-legacy --harness <abs>."
+                  : id === "store.init"
+                    ? "Choose an empty harness root and run mstar store init."
                     : id === "store.upgrade"
                       ? "Correct the collaboration-lane state named by the upgrade diagnostic, then run mstar store upgrade --operator <name>."
                       : id === "store.migrate"
-                        ? "File-era residual register auto-discovery is retired in 6.0: migrate them with 5.x or 6.0.0-rc.1 `mstar store migrate` before upgrading to 6.0.0-rc.2. Correct an already reviewed manifest named by the diagnostic, then run mstar store migrate --apply --manifest <path>."
+                        ? "File-era residual register auto-discovery is retired in 6.0: use the supported pre-upgrade bridge described in docs/migration-6.0.md before upgrading. Correct an already reviewed manifest named by the diagnostic, then run mstar store migrate --apply --manifest <path>."
                         : id === "store.backup"
                           ? "Choose a writable backup destination and confirm the active store is readable. Run mstar store backup."
                           : id === "store.activate"
@@ -238,7 +247,7 @@ function findLegacyWorkspaceFact(harnessDir: string): string | null {
   // see packages/commands/src/families/status.ts
   const harness = `'${harnessDir.replace(/'/g, "'\\''")}'`;
   const ladder =
-    `"mstar store migrate --harness ${harness} --out <path>", review the manifest, then ` +
+    `use the supported pre-upgrade bridge described in docs/migration-6.0.md to review a manifest from a prior release, then ` +
     `"mstar store migrate --harness ${harness} --apply --manifest <path>", then ` +
     `"mstar store activate --harness ${harness} --manifest <path> --operator <name>"`;
   return (
@@ -246,8 +255,7 @@ function findLegacyWorkspaceFact(harnessDir: string): string | null {
     `"mstar harness init" then "mstar store init --harness ${harness}". Execution state is never imported: ` +
     `execution-only history is retired by "mstar store init --discard-legacy --harness ${harness}", and a tree that ` +
     `also holds an iterations README first needs the reviewed legacy-input retirement (${ladder}), ` +
-    `then the same discard. File-era residual registers are migrated with 5.x or 6.0.0-rc.1 "mstar store migrate" ` +
-    `before upgrading to 6.0.0-rc.2.`
+    `then the same discard. File-era residual registers use the supported pre-upgrade bridge described in docs/migration-6.0.md before upgrading.`
   );
 }
 
@@ -261,7 +269,7 @@ function legacyPreflightRefusal(detail: string, cause: unknown): StoreError {
     ),
     {
       recovery:
-        "repair the legacy input layout (a readable workflows/ or iterations/ directory and readable input files), then rerun mstar store init --discard-legacy --harness <abs>. File-era residual registers are left untouched here; migrate them with 5.x or 6.0.0-rc.1 `mstar store migrate` before upgrading to 6.0.0-rc.2.",
+        "repair the legacy input layout (a readable workflows/ or iterations/ directory and readable input files), then rerun mstar store init --discard-legacy --harness <abs>. File-era residual registers are left untouched here; use the supported pre-upgrade bridge described in docs/migration-6.0.md before upgrading.",
     },
   );
 }
@@ -693,28 +701,6 @@ async function executeCollaboration(id: string, input: StoreInput, invocation: I
         ...(expectedStoreRevision === undefined ? {} : { expectedStoreRevision }),
       }));
     }
-    if (verb === "plan") {
-      const manifest = await planCollaborationCutover(context);
-      const report = writeReceipt(manifest);
-      return ok(id, { ...manifest, manifestFile: report.out, reportError: report.reportError });
-    }
-    if (verb === "apply") {
-      const manifest = jsonFile<CutoverManifest>(required(input.manifest, "--manifest"), "--manifest");
-      const receipt = await applyCollaborationCutover(context, manifest);
-      const report = writeReceipt(receipt);
-      return ok(id, { ...receipt, receiptFile: report.out, reportError: report.reportError });
-    }
-    if (verb === "activate") {
-      requireInputs(input, ["manifest", "operator", "attestation"]);
-      const manifest = jsonFile<CutoverManifest>(input.manifest!, "--manifest");
-      const attestation = jsonFile<ActivationAttestation>(input.attestation!, "--attestation");
-      const receipt = await activateCollaborationCutover(context, manifest, {
-        operator: required(input.operator, "--operator"),
-        attestation,
-      });
-      const report = writeReceipt(receipt);
-      return ok(id, { ...receipt, receiptFile: report.out, reportError: report.reportError });
-    }
     if (verb === "adopt") {
       const adoption = await adoptCollaborationBinding(context, {
         ...(input.expectStore === undefined
@@ -762,9 +748,6 @@ async function executeCollaboration(id: string, input: StoreInput, invocation: I
 function collaborationDefinition(verb: (typeof collaborationVerbs)[number]): CommandDefinition<StoreInput, unknown> {
   const id = `store.collaboration.${verb}`;
   const optionsByVerb: Record<(typeof collaborationVerbs)[number], (keyof StoreInput)[]> = {
-    plan: ["harness", "out"],
-    apply: ["harness", "manifest", "out"],
-    activate: ["harness", "manifest", "operator", "attestation", "out"],
     restore: ["harness", "backup", "operator", "attestation", "out"],
     adopt: ["harness", "expectStore", "out"],
     bind: ["harness", "provider", "remoteProject", "operation", "expectStore"],
@@ -776,15 +759,12 @@ function collaborationDefinition(verb: (typeof collaborationVerbs)[number]): Com
   const shape = Object.fromEntries(optionKeys.map((key) => [key, true])) as { [Key in keyof StoreInput]?: true };
   const optionHelp: Partial<Record<keyof StoreInput, string>> = {
     harness: "absolute path to this checkout's harness (the operation target, never discovered from the working directory)",
-    manifest: verb === "apply"
-      ? "absolute path to the reviewed cutover manifest `store collaboration plan` wrote"
-      : "absolute path to the reviewed cutover manifest this activation addresses",
     backup: "absolute path to the repository backup manifest `store backup` published (both verified images must still match it)",
     operator: verb === "withdraw"
       ? "the operator performing this withdrawal, recorded in its receipt as the approving actor"
       : "the invoking operator, recorded as the approving actor of this activation or restore",
     reason: "why this checkout no longer belongs to the selector it observed; recorded verbatim in the withdrawal receipt",
-    attestation: "absolute path to the operator's full ActivationAttestation JSON (a collaboration fence additionally requires its cutover block)",
+    attestation: "absolute path to the operator's full ActivationAttestation JSON",
     out: verb === "migrate-export"
       ? "absolute path for the migration manifest this export writes; the document is create-only and never overwrites an existing file"
       : verb === "withdraw"
@@ -813,9 +793,6 @@ function collaborationDefinition(verb: (typeof collaborationVerbs)[number]): Com
     ...(optionHelp[key] === undefined ? {} : { help: optionHelp[key] }),
   }));
   const descriptions: Record<(typeof collaborationVerbs)[number], string> = {
-    plan: "Inspect the combined source read-only and write a reviewable cutover manifest. Reports unsupported or ambiguous legacy facts; it guesses no adoption.",
-    apply: "Stage and verify the reviewed manifest in the canonical collaboration target. An identical staged receipt is reused; a target that progressed past verification is never restaged.",
-    activate: "Publish the verified target for this exact manifest after the operator's stop evidence: this resumes its own durable fence or replays its already committed activation, and never republishes another source's authority.",
     restore: "Restore the collaboration image of a verified pair into an ABSENT canonical target, create-only, with a bumped collaboration epoch and a recorded restore receipt. Never overwrites, quarantines or deletes an existing authority.",
     adopt: "Bind THIS checkout to an already published authority whose recorded lineage proves the exact live store and epoch. Mutates no collaboration data; refuses a missing, ambiguous or mismatched lineage and never overwrites a binding.",
     bind: "Record which external Linear project this repository mirrors; workspace and team come from the repository's .mstarc [linear] block, and a different remote project is refused.",

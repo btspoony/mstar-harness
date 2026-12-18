@@ -11,7 +11,7 @@ description: "Maintainer regression card for entry routing and gates. Use when c
 | --- | --- | --- |
 | lead | `pm`, `pm-iteration` | View `project-manager`; `pm` owns one plan/hotfix; iteration scope stops, naming `pm-iteration` |
 | direct | `drt` with request-selected View; standalone packs `/amazing-*` (read-only/verification), `/codebase-*` (writable) | one bounded unit, then report or `AC \| Evidence \| Result` |
-| coordination | `orche` standalone pack | one bounded message; no planning, implementation or approval |
+| orchestration | `orche` standalone pack | launches/patrols/steers/relays over the channel; no planning, implementation or approval |
 
 `pm-iteration` routes by state: active locked iteration resumes; explicit autonomous opt-in or declared scale `S`/`M`/`L`/`XL` (default `M`) selects autonomous Phase 1; otherwise interactive Phase 1. After lock user chooses continue/stop; stop resumes via this entry. No pause/scale CLI flags.
 

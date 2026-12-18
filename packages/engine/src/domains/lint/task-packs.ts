@@ -317,17 +317,17 @@ function stripEscalationBullet(text: string): string {
 
 function cardMode(text: string): string | null {
   const line = /^\s*-\s*Mode:\s*(.+)$/m.exec(text)?.[1] ?? "";
-  const quoted = /`(direct \u00b7 [a-z]+)`/.exec(line)?.[1];
+  const quoted = /`((?:orchestration|direct \u00b7 [a-z]+))`/.exec(line)?.[1];
   if (quoted !== undefined) return quoted;
-  return ["direct \u00b7 read-only", "direct \u00b7 writable", "direct \u00b7 verification", "direct \u00b7 coordination"].find((mode) => line.includes(mode)) ?? null;
+  return ["orchestration", "direct \u00b7 read-only", "direct \u00b7 writable", "direct \u00b7 verification"].find((mode) => line.includes(mode)) ?? null;
 }
 
 /** see docs/specs/architecture/task-pack-loading.md — the card carries its Mode's critical tokens before its procedure. */
 const MODE_CONSTRAINTS: Record<string, string[]> = {
+  orchestration: ["Cross-session orchestration only"],
   "direct \u00b7 read-only": ["read-only"],
   "direct \u00b7 writable": ["dry-run", "before the first edit"],
   "direct \u00b7 verification": ["authorized"],
-  "direct \u00b7 coordination": ["Cross-session orchestration only"],
 };
 
 const PROCEDURE_HEADING_RE = /^##\s+[^\r\n]*(?:workflow|procedure|method|steps|protocol)[^\r\n]*$/im;
@@ -552,13 +552,13 @@ export function lintTaskPacks(input: TaskPackInput): GateResult {
         );
       }
     }
-    if (pack.closure.memory && cardMode(cardText) !== "direct \u00b7 coordination") {
+    if (pack.closure.memory && cardMode(cardText) !== "orchestration") {
       violations.push(
         violation(
           "medium",
           "taskpack.closure.memory-mode",
-          `${label}: memory=relevant-only is allowed only for a direct \u00b7 coordination pack`,
-          "drop memory= or register the pack as direct \u00b7 coordination",
+          `${label}: memory=relevant-only is allowed only for an orchestration pack`,
+          "drop memory= or register the pack as orchestration",
         ),
       );
     }
@@ -660,7 +660,7 @@ export function lintTaskPacks(input: TaskPackInput): GateResult {
           "medium",
           "taskpack.card.constraint",
           `${pack.card}: no declared Mode with a known constraint set`,
-          "declare Mode in the Entry block as direct \u00b7 read-only | writable | verification | coordination",
+          "declare Mode in the Entry block as orchestration | direct \u00b7 read-only | writable | verification",
         ),
       );
     } else {
