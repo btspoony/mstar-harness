@@ -1,6 +1,6 @@
 ---
 name: pm
-description: "Use when starting a single-plan/hotfix delivery lead via `project-manager`, including `orche` `wish`/`handoff` cross-session launches; delegates via subagents; does not implement/edit directly in-thread. Multi-plan iteration stops and names `pm-iteration`; bounded direct work belongs to `drt`."
+description: "Use when starting a single-plan/hotfix delivery lead via `project-manager`, including `orche` `handoff` cross-session launches (optionally after a `wish` report); delegates via subagents; does not implement/edit directly in-thread. Multi-plan iteration stops and names `pm-iteration`; bounded direct work belongs to `drt`."
 ---
 
 # PM (entry shim)
@@ -26,9 +26,9 @@ Entry spelling differs per host; the **active `mstar-host` reference** owns it �
 
 | Entry surface | Use |
 |------|-----|
-| Host exposes this **`pm`** skill | → **`project-manager`** for the session (single-plan, hotfix, QC waves, dispatch) |
+| Host exposes this **`pm`** skill | → **`project-manager`** (single-plan, hotfix, QC waves, dispatch) |
 | Host with no skill entry | Same route via `mstar-roles` → `mstar-roles/references/project-manager.md` |
-| Iteration or multi-plan lifecycle request | Stop and name the **`pm-iteration`** skill — never silently enter Phase 1; semantics → **`mstar-iteration`** |
+| Iteration or multi-plan lifecycle request | Stop and name the **`pm-iteration`** skill — never enter Phase 1; semantics → **`mstar-iteration`** |
 
 **Direct work is not PM work.** The `/amazing-*` and `/codebase-*` commands and `drt` run their own View; PM neither owns their exit nor dispatches for them.
 
