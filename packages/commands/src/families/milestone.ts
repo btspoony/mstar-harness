@@ -55,7 +55,7 @@ export function failure(id: string, error: unknown): CommandEnvelope<never> {
     : code === "milestone.invalid-input" ? invalidInputRecovery
     : code === "store.busy" ? "Wait for the competing store writer to finish, then retry the original milestone command; inspect the store with mstar milestone list."
     : code === "store.not-initialized" ? "Create the collaboration store with mstar harness init then mstar store init, then retry the original milestone command; inspect existing milestones with mstar milestone list."
-    : code === "store.not-active" ? "Activate the collaboration lane with mstar store activate --manifest <migration.json> --operator <name> or finish an interrupted discard with mstar store init --discard-legacy, then retry the original milestone command."
+    : code === "store.not-active" ? "Complete a staged file-era collaboration lane on the 5.x release line described in docs/migration-6.0.md, or initialize a fresh lane with mstar store init, then retry the original milestone command."
     : code === "store.operation-conflict" ? "Replay the original milestone request with the same --operation unchanged to receive its recorded receipt, or rerun it with a fresh --operation; inspect existing milestones with mstar milestone list."
     : code === "coordination.scope-mismatch" ? "Retry the original milestone command against the recorded harness and repository scope; inspect existing milestones with mstar milestone list --harness <root>, then retry with the matching harness."
     : code === "coordination.invalid-input" ? "Correct the milestone flags and values named by the refusal, then retry the original milestone command; inspect existing milestones with mstar milestone list."

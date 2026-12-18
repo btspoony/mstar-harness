@@ -12,7 +12,7 @@ var __esm = (fn, res, err) => () => {
   return res;
 };
 
-// packages/engine/dist/chunks/index-cmghs1ps.js
+// packages/engine/dist/chunks/index-kv4vkfps.js
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -90,7 +90,7 @@ function declaredNodeFloorFrom2(moduleDir) {
       continue;
     const manifest = parsed;
     const name = manifest["name"];
-    if (name !== "morning-star" && name !== "@mstar-harness/engine" && name !== "@mstar-harness/cli" && name !== "@mstar-harness/omp" && name !== "@mstar-harness/dsh" && name !== "@mstar-harness/opencode" && name !== "@mstar-harness/opencode-v2") {
+    if (name !== "morning-star" && name !== "@mstar-harness/engine" && name !== "@mstar-harness/cli" && name !== "@mstar-harness/omp" && name !== "@mstar-harness/dsh" && name !== "@mstar-harness/opencode-v2") {
       continue;
     }
     const engines = manifest["engines"];
@@ -4447,7 +4447,7 @@ var CoordinationError2, writeAuthorizations, PLAN_PROGRESS_STATUSES2, SHA256_HEX
 # Tracked results live under .agents/ and .mstarc declares the layout.
 .mstar/
 `, GITIGNORE_PROCESS_ENTRIES;
-var init_index_cmghs1ps = __esm(() => {
+var init_index_kv4vkfps = __esm(() => {
   CoordinationError2 = class CoordinationError2 extends Error {
     code;
     details;
@@ -4467,9 +4467,9 @@ var init_index_cmghs1ps = __esm(() => {
   HarnessLayoutKeyRetiredError2 = class HarnessLayoutKeyRetiredError2 extends Error {
     key;
     code = "harness.layout-key-retired";
-    recovery = "Remove project_dir from .mstarc and declare local notes with notes_dir (default .mstar/notes/). " + "Repositories still holding file-era residual registers run `mstar store migrate` on the preceding " + "supported release as described in docs/migration-6.0.md before upgrading.";
+    recovery = "Remove project_dir from .mstarc and declare local notes with notes_dir (default .mstar/notes/). " + "Repositories still holding file-era residual registers use the published 5.x release line pre-upgrade bridge " + "described in docs/migration-6.0.md before upgrading.";
     constructor(key, file) {
-      super(`harness.layout-key-retired: ${file ?? ".mstarc"} declares the retired [config] ${key} key; ` + "the key is no longer read. Recovery: remove project_dir and use notes_dir for local dated notes " + "(default .mstar/notes/). Repositories still holding file-era residual registers run `mstar store migrate` " + "on the preceding supported release as described in docs/migration-6.0.md before upgrading.");
+      super(`harness.layout-key-retired: ${file ?? ".mstarc"} declares the retired [config] ${key} key; ` + "the key is no longer read. Recovery: remove project_dir and use notes_dir for local dated notes " + "(default .mstar/notes/). Repositories still holding file-era residual registers use the published 5.x " + "release line pre-upgrade bridge described in docs/migration-6.0.md before upgrading.");
       this.key = key;
       this.name = "HarnessLayoutKeyRetiredError";
     }
@@ -7007,7 +7007,7 @@ var init_index_cmghs1ps = __esm(() => {
 `).filter((line) => line.startsWith(".mstar/") || line.startsWith("!.mstar/")).map((line) => line.trim());
 });
 
-// packages/engine/dist/chunks/index-d6btz2k4.js
+// packages/engine/dist/chunks/index-e28ngn16.js
 import { createRequire } from "node:module";
 import { createHash as createHash2, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -7339,14 +7339,6 @@ function validateAppliedMigrations2(applied, migrations = MIGRATIONS2, db) {
   }
   return max;
 }
-function legacyRetirementStarted2(db) {
-  try {
-    const row = db.prepare("select legacy_input_retirement from store_meta where id = 1").get();
-    return row?.legacy_input_retirement === "started";
-  } catch {
-    return false;
-  }
-}
 function heldCollaborationTables2(db, onHeld) {
   return heldTablesAmong(db, COLLABORATION_HELD_TABLES, onHeld);
 }
@@ -7448,7 +7440,7 @@ async function openStore2(context, mode, options = {}) {
   const timeout = busyTimeoutMs2(options.busyTimeoutMs);
   assertAbsentOrRegularStoreFile2(dbPath);
   if (!existsSync2(dbPath)) {
-    throw new StoreError2("store.not-initialized", `No execution store exists at ${dbPath}, and the pre-activation file route is retired. For a genuinely ` + `empty workspace, run "mstar harness init" then "mstar store init" to create and activate the store; ` + `for a workspace holding historical file state, run ` + `"mstar store init --discard-legacy --harness ${JSON.stringify(resolve6(context.harnessDir))}" to ` + `retire those inputs and create the store. Nothing was created.`);
+    throw new StoreError2("store.not-initialized", `No execution store exists at ${dbPath}, and the pre-activation file route is retired. For a genuinely ` + `empty workspace, run "mstar harness init" then "mstar store init" to create the active execution store; ` + "a workspace holding historical file-era inputs uses the 5.x release line bridge described in " + "docs/migration-6.0.md first. Nothing was created.");
   }
   const attempts = mode === "read" ? READ_OPEN_ATTEMPTS2 : 1;
   for (let attempt = 1;; attempt++) {
@@ -8446,7 +8438,7 @@ function bindingPath(context) {
   return join32(context.harnessDir, COLLABORATION_BINDING_FILE2);
 }
 function malformedBinding(context) {
-  throw new StoreError2("collaboration.stale-binding", `The collaboration binding at ${bindingPath(context)} is malformed, so this checkout cannot be proven to belong to the ` + `authority it would use. Re-record it deliberately with the supported authority verb (store init / store activate) ` + `or restore the recorded binding; nothing was read or modified.`);
+  throw new StoreError2("collaboration.stale-binding", `The collaboration binding at ${bindingPath(context)} is malformed, so this checkout cannot be proven to belong to the ` + `authority it would use. Re-record it deliberately with the supported authority verb (store init / store collaboration adopt) ` + `or restore the recorded binding; nothing was read or modified.`);
 }
 function readCollaborationBinding2(context) {
   let text;
@@ -8748,8 +8740,7 @@ create table store_meta(
   authority_epoch integer not null,
   revision integer not null,
   created_at text not null,
-  activated_at text,
-  legacy_input_retirement text check (legacy_input_retirement in ('started','complete'))
+  activated_at text
 );
 create table projection_meta(
   id integer primary key check (id = 1),
@@ -8954,16 +8945,6 @@ create table execution_collaboration_intents(
 create unique index execution_collaboration_intents_pending_plan
   on execution_collaboration_intents(execution_epoch, workflow_id, plan_id)
   where phase = 'prepared' and plan_id is not null;
-create table legacy_input_retirement(
-  from_path text primary key,
-  kind text not null check (kind in ('project-register','status','workflow-snapshot','iteration-index')),
-  to_path text not null,
-  sha256 text not null check (length(sha256) = 64),
-  state text not null check (state in ('pending','moved')),
-  cause text,
-  moved_at text
-);
-create index legacy_input_retirement_state on legacy_input_retirement(state);
 insert into store_meta(id, store_id, authority_state, authority_epoch, revision, created_at)
 values (
   1,
@@ -10050,8 +10031,8 @@ update remote_observations
       code = 'remote.reobserve-required', snapshot_json = null
   where snapshot_json is not null;
 `, COLLABORATION_CATALOG_FREE_SCHEMA, COLLABORATION_REPOSITORY_SCOPE_SCHEMA, COLLABORATION_MIGRATIONS2, COLLABORATION_REMOTE_TABLES, COLLABORATION_OUTBOX_TABLES, COLLABORATION_V7_TABLES, COLLABORATION_CATALOG_TABLES, COLLABORATION_V8_TABLES, COLLABORATION_V11_TABLES, COLLABORATION_DROPPED_TABLES, COLLABORATION_TABLES, COLLABORATION_V1_COLUMNS2, COLLABORATION_COLUMNS2, COLLABORATION_V2_COLUMNS, COLLABORATION_OUTBOX_COLUMNS, COLLABORATION_MOVE_COLUMNS, COLLABORATION_ROUTE_COLUMNS, COLLABORATION_V3_COLUMNS, COLLABORATION_V4_COLUMNS, COLLABORATION_V5_ROUTE_COLUMNS, COLLABORATION_V6_COLUMNS, COLLABORATION_V7_COLUMNS, COLLABORATION_V8_COLUMNS, COLLABORATION_V9_COLUMNS, COLLABORATION_V10_COLUMNS, COLLABORATION_V11_COLUMNS2, COLLABORATION_CURRENT_COLUMNS2, COLLABORATION_KEY_LAYOUT_V2, COLLABORATION_KEY_LAYOUT_OUTBOX, COLLABORATION_KEY_LAYOUT, COLLABORATION_KEY_LAYOUT_MOVE, COLLABORATION_KEY_LAYOUT_ROUTE, COLLABORATION_KEY_LAYOUT_CURRENT, COLLABORATION_KEY_LAYOUT_PROJECTS, COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS, COLLABORATION_KEY_LAYOUT_CATALOG_HOME, COLLABORATION_KEY_LAYOUT_REPOSITORY_SCOPE, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH, COLLABORATION_MOVE_TABLES, COLLABORATION_V6_TABLES, COLLABORATION_V3_TABLES, COLLABORATION_V2_TABLES, COLLABORATION_V1_TABLES, PASS_THROUGH_STORE_CODES, TRANSACTION_CONTROL_KEYWORDS, CARRIED_BINDING_COLUMNS, CARRIED_INTENT_COLUMNS, SELECTOR_COMMIT, REMOTE_CACHE_RECOVERY_TABLES, RECOVERY_FORBIDDEN_FORM, RECOVERY_FORBIDDEN_REPLACE;
-var init_index_d6btz2k4 = __esm(() => {
-  init_index_cmghs1ps();
+var init_index_e28ngn16 = __esm(() => {
+  init_index_kv4vkfps();
   RUNTIME_GLOBAL = globalThis;
   SCHEMA_VERSION_TABLE_SQL2 = "create table schema_version(" + "version integer primary key," + "name text not null unique," + "checksum text not null," + "applied_at text not null)";
   MIGRATIONS2 = [
@@ -11008,7 +10989,7 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
   RECOVERY_FORBIDDEN_REPLACE = /(?:^|;)\s*replace\s+into\b/;
 });
 
-// packages/engine/dist/chunks/index-56s8v6t3.js
+// packages/engine/dist/chunks/index-0n6kf4t9.js
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 function corruptExecution(detail) {
   return new StoreError2("store.corrupt", `${detail}; the execution authority cannot be verified`);
@@ -11034,17 +11015,17 @@ function readExecutionMetaRow2(db) {
     activatedAt: row.activated_at ?? null
   };
 }
-function authorityActivationPointer(db, authorityState) {
+function authorityActivationPointer(authorityState) {
   if (authorityState !== "staged") {
     return " Execution state is never imported: recover work items from Git and collaboration, then initialize a fresh " + "execution store (`mstar harness init` then `mstar store init`); a store written by another build is " + "refused, never upgraded.";
   }
-  return legacyRetirementStarted2(db) ? " This staged store belongs to `mstar store init --discard-legacy`: finish or retry that discard with " + "`mstar store init --discard-legacy --harness <abs>`." : " Finish the reviewed activation with `mstar store activate --manifest <migration.json> --operator <name>`.";
+  return " This staged execution store comes from a retired legacy-input discard: finish or abandon that discard on the " + "5.x release line described in docs/migration-6.0.md, move the staged store and its sidecars aside, then initialize " + "a fresh execution store (`mstar harness init` then `mstar store init`).";
 }
 async function resolveCurrentAuthority2(context) {
   const handle = await openStore2(context, "read");
   try {
-    if (handle.execution === null || handle.execution.authorityState !== "active") {
-      throw new ExecutionError2("execution.not-active", `The control harness at ${context.harnessDir} records no ACTIVE execution authority ` + `(recorded state: ${handle.execution === null ? "absent — the schema predates the execution domain" : handle.execution.authorityState}). ` + "The pre-activation file route is retired, so there is no second authority to fall back to: " + (handle.execution?.authorityState === "staged" && legacyRetirementStarted2(handle.db) ? "this staged store belongs to `mstar store init --discard-legacy`, so finish or retry that discard, then retry." : "finish the reviewed activation with `mstar store activate --manifest <migration.json> --operator <name>` for a " + "staged store, or retire the file-era inputs and initialize a fresh execution store, then retry."));
+    if (handle.execution.authorityState !== "active") {
+      throw new ExecutionError2("execution.not-active", `The control harness at ${context.harnessDir} records no ACTIVE execution authority ` + `(recorded state: ${handle.execution.authorityState}). The pre-activation file route is retired, so there is no ` + "second authority to fall back to: " + (handle.execution.authorityState === "staged" ? "finish or abandon the staged legacy-input discard on the 5.x release line described in docs/migration-6.0.md, " + "move the staged store and its sidecars aside, then initialize a fresh execution store with mstar store init, then retry." : "initialize a fresh execution store with mstar store init, then retry."));
     }
     return { route: "execution", handle: { storeId: handle.storeId, epoch: handle.epoch } };
   } finally {
@@ -11060,9 +11041,6 @@ function runExecution2(context, transition) {
   return ownedTransactions.run(new Set([...held ?? [], dbPath]), async () => {
     const handle = await openStore2(context, "write");
     try {
-      if (handle.execution === null) {
-        throw new ExecutionError2("execution.not-active", `the store at ${dbPath} predates the execution schema (migration ${handle.schemaVersion} applied). ` + `There is no execution authority to transact against — a store written by another build is never upgraded: ` + `recover work items from Git and collaboration and initialize a fresh execution store before writing ` + `execution state; nothing was written.`);
-      }
       handle.db.exec("begin immediate");
       const execution = readExecutionMetaRow2(handle.db);
       const identity = readStoreIdentity2(handle.db);
@@ -11092,15 +11070,12 @@ function runExecution2(context, transition) {
 async function readExecution2(context, body, requires = "ordinary execution reads require an active authority") {
   const handle = await openStore2(context, "read");
   try {
-    if (handle.execution === null) {
-      throw new ExecutionError2("execution.not-active", "this store predates the execution schema, so it has no execution authority. Upgrade the store and " + "initialize the execution domain before reading execution state.");
-    }
     const db = handle.db;
     db.exec("begin");
     try {
       const meta = readExecutionMetaRow2(db);
       if (meta.authorityState !== "active") {
-        throw new ExecutionError2("execution.not-active", `the execution authority is ${meta.authorityState}; ${requires}. ` + `A staged store is inspectable only through migration diagnostics.${authorityActivationPointer(db, meta.authorityState)}`);
+        throw new ExecutionError2("execution.not-active", `the execution authority is ${meta.authorityState}; ${requires}.${authorityActivationPointer(meta.authorityState)}`);
       }
       const store = readStoreIdentity2(db);
       const result = body({ db, storeId: store.storeId, epoch: store.epoch, execution: meta });
@@ -11127,9 +11102,9 @@ function createUnitOfWork2() {
   };
 }
 var ownedTransactions, unitOfWork2, STORED_COMPOSITE_KINDS;
-var init_index_56s8v6t3 = __esm(() => {
-  init_index_cmghs1ps();
-  init_index_d6btz2k4();
+var init_index_0n6kf4t9 = __esm(() => {
+  init_index_kv4vkfps();
+  init_index_e28ngn16();
   ownedTransactions = new AsyncLocalStorage2;
   unitOfWork2 = createUnitOfWork2();
   STORED_COMPOSITE_KINDS = new Set([
@@ -11139,10 +11114,10 @@ var init_index_56s8v6t3 = __esm(() => {
   ]);
 });
 
-// packages/engine/dist/chunks/index-z0gbph2r.js
+// packages/engine/dist/chunks/index-k0cbdp46.js
 var providerId2, sha256Digest2, issueRef2, moveHandoffDocumentSchema2;
-var init_index_z0gbph2r = __esm(() => {
-  init_index_cmghs1ps();
+var init_index_k0cbdp46 = __esm(() => {
+  init_index_kv4vkfps();
   providerId2 = string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a lowercase UUID");
   sha256Digest2 = string().regex(/^[0-9a-f]{64}$/, "a canonical lowercase SHA-256 digest");
   issueRef2 = string().regex(/^mstar:issue:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a portable mstar:issue:<uuid> reference");
@@ -11176,13 +11151,13 @@ var init_index_z0gbph2r = __esm(() => {
   }).strict();
 });
 
-// packages/engine/dist/chunks/index-43gwsk56.js
+// packages/engine/dist/chunks/index-9es1d4qn.js
 var gitObjectId, rfc3339, providerScope, providerIssueIdentity, scopeCapabilities, scopeOutcome, scopeCheck, mstarSubjectFields, occurrenceRecord, closureEvidence, importedRecordSpellings, importedRecord, transitionRecord, relationRecord, provenanceKinds, provenanceRecord, subjectHistory, issueSubject, portableSubject, remoteIssue, milestoneDocument, snapshotProjectDocument, remoteSnapshotSchema2, frozenEvent, remoteBindDocumentSchema2, remoteObserveDocumentSchema2, remoteAdoptionDocumentSchema2, confirmedOutcome, unconfirmedOutcome, conflictOutcome, notSentOutcome, receiptEnvelopeFields, remoteReceiptDocumentSchema2, remoteReconcileDocumentSchema2, migrationIssueDocument, remoteMigrationManifestSchema2, remoteBatchReceiptDocumentSchema2, remoteResolutionDocumentSchema2, remoteForkObservationDocumentSchema2, IMPORTED_RECORD_FIELDS, IMPORTED_RECORD_KEYS, TERMINAL, INSTANT_SECONDS_END;
-var init_index_43gwsk56 = __esm(() => {
-  init_index_cmghs1ps();
-  init_index_z0gbph2r();
-  init_index_d6btz2k4();
-  init_index_56s8v6t3();
+var init_index_9es1d4qn = __esm(() => {
+  init_index_kv4vkfps();
+  init_index_k0cbdp46();
+  init_index_e28ngn16();
+  init_index_0n6kf4t9();
   gitObjectId = string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, "a Git object id");
   rfc3339 = string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/, "a UTC RFC 3339 instant");
   providerScope = object({
@@ -11493,11 +11468,11 @@ var init_index_43gwsk56 = __esm(() => {
   INSTANT_SECONDS_END = "YYYY-MM-DDTHH:MM:SS".length;
 });
 
-// packages/engine/dist/chunks/index-694bxmv4.js
+// packages/engine/dist/chunks/index-bp7sye3m.js
 var DISPOSITIONS, ISSUE_KIND_MAP, ISSUE_SEVERITY_MAP, TERMINAL2, OTHER_RETIRED_DISPOSITION_SQL;
-var init_index_694bxmv4 = __esm(() => {
-  init_index_cmghs1ps();
-  init_index_d6btz2k4();
+var init_index_bp7sye3m = __esm(() => {
+  init_index_kv4vkfps();
+  init_index_e28ngn16();
   DISPOSITIONS = vocabularyMap2(ISSUE_DISPOSITIONS2);
   ISSUE_KIND_MAP = vocabularyMap2(ISSUE_KINDS2);
   ISSUE_SEVERITY_MAP = vocabularyMap2(ISSUE_SEVERITIES2);
@@ -11505,13 +11480,13 @@ var init_index_694bxmv4 = __esm(() => {
   OTHER_RETIRED_DISPOSITION_SQL = TERMINAL_DISPOSITIONS2.filter((value) => value !== "resolved").map((value) => `'${value}'`).join(",");
 });
 
-// packages/engine/dist/chunks/index-8aeg05ma.js
-var init_index_8aeg05ma = __esm(() => {
-  init_index_cmghs1ps();
-  init_index_d6btz2k4();
-  init_index_56s8v6t3();
-  init_index_43gwsk56();
-  init_index_694bxmv4();
+// packages/engine/dist/chunks/index-k8107vqe.js
+var init_index_k8107vqe = __esm(() => {
+  init_index_kv4vkfps();
+  init_index_e28ngn16();
+  init_index_0n6kf4t9();
+  init_index_9es1d4qn();
+  init_index_bp7sye3m();
 });
 
 // hooks/src/mstar-write-gate.ts
@@ -11519,17 +11494,17 @@ import { readFileSync as readFileSync6, statSync as statSync4, writeSync } from 
 import { dirname as dirname9, isAbsolute as isAbsolute4, join as join8, relative as relative6, resolve as resolve8 } from "node:path";
 
 // packages/engine/dist/domains/workflow/index.js
-init_index_cmghs1ps();
-init_index_d6btz2k4();
-init_index_56s8v6t3();
+init_index_kv4vkfps();
+init_index_e28ngn16();
+init_index_0n6kf4t9();
 
-// packages/engine/dist/chunks/index-4evq2yt0.js
-init_index_cmghs1ps();
-init_index_d6btz2k4();
-init_index_56s8v6t3();
+// packages/engine/dist/chunks/index-1x0rv98b.js
+init_index_kv4vkfps();
+init_index_e28ngn16();
+init_index_0n6kf4t9();
 
-// packages/engine/dist/chunks/index-qzq072fv.js
-init_index_cmghs1ps();
+// packages/engine/dist/chunks/index-sd5hav3f.js
+init_index_kv4vkfps();
 var GOAL_CONTRACT_PARTS = ["Goal", "Target users", "Expected behavior change", "Non-goals", "Success signals", "Assumptions"];
 var GOAL_CONTRACT_PART_LIST = GOAL_CONTRACT_PARTS.map((part) => `### ${part}`).join(", ");
 var TRACE_COLUMNS = ["ID", "Contract revision", "Goal items", "Evidence type", "Prototype revision", "Definition"];
@@ -11550,10 +11525,10 @@ var TRACE_SEPARATOR_REFUSAL = {
   }
 };
 
-// packages/engine/dist/chunks/index-9mfhv8np.js
-init_index_cmghs1ps();
+// packages/engine/dist/chunks/index-rv7ap6fm.js
+init_index_kv4vkfps();
 
-// packages/engine/dist/chunks/index-4evq2yt0.js
+// packages/engine/dist/chunks/index-1x0rv98b.js
 import { existsSync as existsSync4, readFileSync as readFileSync5, readdirSync as readdirSync2, realpathSync } from "node:fs";
 import { dirname as dirname7, join as join7, resolve as resolve7, sep as sep3 } from "node:path";
 import { basename as basename6, isAbsolute as isAbsolute22, join as join33, relative as relative4, resolve as resolve23, sep as sep32 } from "node:path";
@@ -11580,14 +11555,12 @@ function validateStatusV22(docOrPath, opts = {}) {
   if (!isPlainObject2(doc)) {
     return { ok: false, violations: [violation("high", "status.invalid-doc", "status document must be an object")] };
   }
-  const harnessArg = harnessDir === undefined ? "<control-root>" : `'${harnessDir.replace(/'/g, "'\\''")}'`;
-  const discardLegacy = `mstar store init --discard-legacy --harness ${harnessArg}`;
-  const registerLadder = `the supported pre-upgrade bridge in docs/migration-6.0.md (run \`mstar store migrate\` on the preceding ` + `supported release, then \`mstar store migrate --harness ${harnessArg} --apply --manifest <path>\` and ` + `\`mstar store activate --harness ${harnessArg} --manifest <path> --operator <name>\`), `;
+  const migrationRecovery = "use the published 5.x release line pre-upgrade bridge described in docs/migration-6.0.md to retire the file-era " + "inputs and upgrade, then initialize a fresh execution store with mstar harness init and mstar store init";
   if (doc.version !== 2) {
     return {
       ok: false,
       violations: [
-        violation("high", "status.migration-required", `status.json schema version 2 required — got ${JSON.stringify(doc.version)} (v1 or unknown version); retire execution-only history directly with \`${discardLegacy}\` (it publishes a fresh collaboration lane); inputs that also hold a project register or an iterations README are collaboration-bearing and need the reviewed register migration first: ` + registerLadder + `, then \`${discardLegacy}\``, `run ` + registerLadder + `then \`${discardLegacy}\` when a project register or an iterations README is present; execution-only history is retired directly by \`${discardLegacy}\` and needs no migration`)
+        violation("high", "status.migration-required", `status.json schema version 2 required — got ${JSON.stringify(doc.version)} (v1 or unknown version); ${migrationRecovery}`, `run the 5.x release line bridge described in docs/migration-6.0.md, then mstar harness init and mstar store init; execution state is never imported`)
       ]
     };
   }
@@ -11595,7 +11568,7 @@ function validateStatusV22(docOrPath, opts = {}) {
     return {
       ok: false,
       violations: [
-        violation("high", "status.migration-required", `v1-shaped status.json (root plans[]) is not a v2 document — retire execution-only history directly with \`${discardLegacy}\` (it publishes a fresh collaboration lane); inputs that also hold a project register or an iterations README are collaboration-bearing and need the reviewed register migration first: ` + registerLadder + `, then \`${discardLegacy}\``, `run ` + registerLadder + `then \`${discardLegacy}\` when a project register or an iterations README is present; execution-only history is retired directly by \`${discardLegacy}\` and needs no migration`)
+        violation("high", "status.migration-required", `v1-shaped status.json (root plans[]) is not a v2 document — ${migrationRecovery}`, `run the 5.x release line bridge described in docs/migration-6.0.md, then mstar harness init and mstar store init; execution state is never imported`)
       ]
     };
   }
@@ -11603,7 +11576,7 @@ function validateStatusV22(docOrPath, opts = {}) {
     return {
       ok: false,
       violations: [
-        violation("high", "status.migration-required", `v1-shaped status.json (root residual_findings) is not a v2 document — retire execution-only history directly with \`${discardLegacy}\` (it publishes a fresh collaboration lane); inputs that also hold a project register or an iterations README are collaboration-bearing and need the reviewed register migration first: ` + registerLadder + `, then \`${discardLegacy}\``, `run ` + registerLadder + `then \`${discardLegacy}\` when a project register or an iterations README is present; execution-only history is retired directly by \`${discardLegacy}\` and needs no migration`)
+        violation("high", "status.migration-required", `v1-shaped status.json (root residual_findings) is not a v2 document — ${migrationRecovery}`, `run the 5.x release line bridge described in docs/migration-6.0.md, then mstar harness init and mstar store init; execution state is never imported`)
       ]
     };
   }
@@ -12453,21 +12426,21 @@ var DROPPED_KEYS = ["bytes", "lines", "records", "historical", "unrecognized"];
 var DROPPED_KEY_ORDER = [...DROPPED_KEYS].sort();
 
 // packages/engine/dist/application/index.js
-init_index_cmghs1ps();
-init_index_d6btz2k4();
-init_index_56s8v6t3();
-init_index_43gwsk56();
-init_index_z0gbph2r();
-init_index_694bxmv4();
-init_index_8aeg05ma();
+init_index_kv4vkfps();
+init_index_e28ngn16();
+init_index_0n6kf4t9();
+init_index_9es1d4qn();
+init_index_k0cbdp46();
+init_index_bp7sye3m();
+init_index_k8107vqe();
 
-// packages/engine/dist/chunks/index-x1kzbjb2.js
-init_index_cmghs1ps();
+// packages/engine/dist/chunks/index-mx0snzjg.js
+init_index_kv4vkfps();
 var MAX_DOCUMENT_BYTES2 = 1024 * 1024;
 var NO_PATHS = new Set;
 
-// packages/engine/dist/chunks/index-rxxwwvs9.js
-init_index_cmghs1ps();
+// packages/engine/dist/chunks/index-jjtmmhgc.js
+init_index_kv4vkfps();
 var RULES = [
   { category: "exact-pin", re: new RegExp(String.raw`["']?([@A-Za-z][\w./-]*)["']?\s*(?:=|:)\s*["'](v?\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.]+)?)["']`, "g"), name: (match) => match[1] },
   { category: "range", re: /["']?([@A-Za-z][\w./-]*)["']?\s*(?:=|:)\s*["'][\^~]=?\s?(v?\d+\.\d+(?:\.\d+)*)["']/g, name: (match) => match[1] },
@@ -12523,14 +12496,14 @@ var SCENARIO_RESULT_FIELDS = ["Contract result", "Prototype result"];
 var SCENARIO_FIELD_NAMES = [...SCENARIO_BASELINE_FIELDS, ...SCENARIO_RESULT_FIELDS, "Artifact"];
 var SCENARIO_FIELD_KEYS = new Map(SCENARIO_FIELD_NAMES.map((name) => [name.toLowerCase(), name]));
 
-// packages/engine/dist/chunks/index-t8yzfyx8.js
-init_index_cmghs1ps();
-init_index_d6btz2k4();
+// packages/engine/dist/chunks/index-gjxerg6q.js
+init_index_kv4vkfps();
+init_index_e28ngn16();
 
-// packages/engine/dist/chunks/index-161chdjq.js
-init_index_cmghs1ps();
-init_index_d6btz2k4();
-init_index_43gwsk56();
+// packages/engine/dist/chunks/index-45rjve31.js
+init_index_kv4vkfps();
+init_index_e28ngn16();
+init_index_9es1d4qn();
 
 // packages/engine/dist/application/index.js
 var COMPASS_READ_LIMIT_BYTES = 1 << 20;
@@ -12597,7 +12570,7 @@ function authorityViolation(code, message) {
   return { ok: false, severity: "high", code, message };
 }
 function storeDirectWriteRefusal(targetPath) {
-  return authorityViolation(STORE_DIRECT_WRITE_CODE, `${targetPath} is the execution store database and is owned by the runtime — a direct hand write ` + "is refused (the schema and its WAL are managed in-process). Schema changes go through `mstar store " + "init|upgrade|migrate`, workflow/plan state through the public `mstar` verbs");
+  return authorityViolation(STORE_DIRECT_WRITE_CODE, `${targetPath} is the execution store database and is owned by the runtime — a direct hand write ` + "is refused (the schema and its WAL are managed in-process). Schema changes go through `mstar store " + "init|upgrade`, workflow/plan state through the public `mstar` verbs");
 }
 async function readExecutionWriteRoute(harnessDir) {
   try {

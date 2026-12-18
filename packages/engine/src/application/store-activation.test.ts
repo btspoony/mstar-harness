@@ -8,12 +8,8 @@ import { DatabaseSync } from "node:sqlite";
 import { readDeclaredNodeFloor } from "../kernel/core.js";
 import { resolveCollaborationLocation } from "../kernel/collaboration-identity.js";
 import { initializeCollaborationStore, mintIssueRef, readCollaborationStage, withCollaborationWrite, writeCollaborationStage } from "../kernel/collaboration-store.js";
-import { applyStoreMigration } from "./store-migrate.js";
-import { reviewedManifestFixture } from "./store-migrate.fixture.js";
 import {
   ACTIVATION_PROTOCOL_VERSION,
-  activateStore,
-  assertBackupDescribesStore,
   backupRepositoryStores,
   backupStore,
   ensureCollaborationAuthority,
@@ -23,7 +19,7 @@ import {
   inspectBackupCopy,
   type BackupReceipt,
 } from "./store-activation.js";
-import { initializeStore, openStore, type StoreContext } from "../kernel/store-db.js";
+import { initializeStore, type StoreContext } from "../kernel/store-db.js";
 
 const roots: string[] = [];
 
@@ -40,19 +36,6 @@ function harness(): StoreContext {
 async function fresh(context: StoreContext): Promise<void> {
   const handle = await initializeStore(context);
   handle.close();
-}
-
-function storePath(context: StoreContext): string {
-  return join(context.harnessDir, "store.db");
-}
-
-function editStore(context: StoreContext, body: (db: DatabaseSync) => void): void {
-  const db = new DatabaseSync(storePath(context));
-  try {
-    body(db);
-  } finally {
-    db.close();
-  }
 }
 
 function backupPath(context: StoreContext, name = "point.db"): string {
@@ -107,68 +90,6 @@ describe("execution recovery points on the base schema", () => {
   }, 10_000);
 });
 
-describe("a receipt is evidence only for the store it describes", () => {
-  test("the reviewed authority must match identity, epoch and schema", async () => {
-    const context = harness();
-    await fresh(context);
-    const receipt = await receiptOf(context);
-    await expect(
-      assertBackupDescribesStore(context, receipt, {
-        storeId: receipt.storeId,
-        epoch: receipt.epoch,
-        schemaVersion: receipt.schemaVersion,
-      }),
-    ).resolves.toBeUndefined();
-
-    await expect(
-      assertBackupDescribesStore(context, receipt, {
-        storeId: receipt.storeId,
-        epoch: receipt.epoch + 1,
-        schemaVersion: receipt.schemaVersion,
-      }),
-    ).rejects.toMatchObject({ code: "store.activation-stale" });
-
-    await expect(
-      assertBackupDescribesStore(context, receipt, {
-        storeId: receipt.storeId,
-        epoch: receipt.epoch,
-        schemaVersion: receipt.schemaVersion + 1,
-      }),
-    ).rejects.toMatchObject({ code: "store.activation-stale" });
-  });
-
-  test("execution work committed after the point invalidates its row coverage", async () => {
-    const context = harness();
-    await fresh(context);
-    const receipt = await receiptOf(context);
-    editStore(context, (db) => {
-      db.exec(`
-insert into execution_workflows(workflow_id, revision, created_at, updated_at, state_json)
-  values ('wf-after-the-point', 1, '2026-12-17T00:00:00.000Z', '2026-12-17T00:00:00.000Z', '{}');
-`);
-    });
-    await expect(
-      assertBackupDescribesStore(context, receipt, {
-        storeId: receipt.storeId,
-        epoch: receipt.epoch,
-        schemaVersion: receipt.schemaVersion,
-      }),
-    ).rejects.toMatchObject({ code: "store.activation-stale" });
-  });
-
-  test("the live store still opens with its execution authority", async () => {
-    const context = harness();
-    await fresh(context);
-    const handle = await openStore(context, "read");
-    try {
-      expect(handle.schemaVersion).toBe(1);
-      expect(handle.execution?.authorityState).toBe("active");
-    } finally {
-      handle.close();
-    }
-  });
-});
-
 const FIXTURE_ROOT = mkdtempSync(join(tmpdir(), "mstar-activation-flow-"));
 const LANE_HOME = join(FIXTURE_ROOT, "lane-home");
 mkdirSync(LANE_HOME, { recursive: true });
@@ -182,48 +103,6 @@ afterAll(() => {
 });
 
 let repoSequence = 0;
-
-type ActivationFixture = {
-  context: StoreContext;
-  location: ReturnType<typeof resolveCollaborationLocation>;
-  applied: Awaited<ReturnType<typeof applyStoreMigration>>;
-};
-
-async function activationFixture(name: string): Promise<ActivationFixture> {
-  const checkout = mkdtempSync(join(FIXTURE_ROOT, name));
-  roots.push(checkout);
-  execFileSync("git", ["init", "-q"], { cwd: checkout, stdio: ["ignore", "pipe", "pipe"] });
-  writeFileSync(join(checkout, ".mstarc"), `[collaboration]\nmode=local\nrepo_id=activation-${repoSequence++}\n`);
-  const harness = join(checkout, ".mstar");
-  const context: StoreContext = { harnessDir: harness, checkoutRoot: checkout };
-  mkdirSync(join(harness, "projects", "_default"), { recursive: true });
-  const buckets = {
-    "plan-legacy": [
-      {
-        id: "R1",
-        title: "Activated residual",
-        severity: "high",
-        source: "qc1.md",
-        scope: "plan-scope",
-        decision: "defer",
-        owner: "pm",
-        target: "next-iteration",
-        tracking: "issue",
-        source_plan: "plan-legacy",
-        registered_at: "2026-09-01",
-      },
-    ],
-  };
-  writeFileSync(join(harness, "projects", "_default", "residuals.json"), JSON.stringify({ entries: buckets }));
-  await fresh(context);
-  const location = resolveCollaborationLocation(context);
-  await initializeCollaborationStore(location);
-  const applied = await applyStoreMigration(
-    context,
-    reviewedManifestFixture(harness, { project: "_default", relativePath: "_default/residuals.json", buckets }),
-  );
-  return { context, location, applied };
-}
 
 function consumerAttestation(overrides: Record<string, unknown> = {}): ActivationAttestation {
   const floor = readDeclaredNodeFloor() ?? "0.0.0";
@@ -247,85 +126,6 @@ function consumerAttestation(overrides: Record<string, unknown> = {}): Activatio
     ...overrides,
   } as ActivationAttestation;
 }
-
-async function laneMeta(context: StoreContext) {
-  const location = resolveCollaborationLocation(context);
-  return readCollaborationStage(location, ({ db }) => ({
-    state: (db.prepare("select authority_state from collaboration_meta where id = 1").get() as { authority_state: string })
-      .authority_state,
-    epoch: (db.prepare("select authority_epoch from collaboration_meta where id = 1").get() as { authority_epoch: number })
-      .authority_epoch,
-    revision: (db.prepare("select revision from collaboration_meta where id = 1").get() as { revision: number }).revision,
-    activated: (db.prepare("select count(*) as n from collaboration_operations where operation_id like 'migration:activated:%'").get() as {
-      n: number;
-    }).n,
-  }));
-}
-
-describe("activation of a reviewed import", () => {
-  test("stages the applied import, publishes the lane and keeps its issues", async () => {
-    const { context, location, applied } = await activationFixture("activation-happy-");
-    expect(applied.counts.issues).toBe(1);
-
-    const receipt = await activateStore(context, applied, consumerAttestation(), {}, { operator: "fixture-operator" });
-
-    expect(receipt.phase).toBe("activated");
-    expect(receipt.replayed).toBe(false);
-    expect(receipt.backup.authority.state).toBe("staged");
-    const lane = await readCollaborationStage(location, ({ db, authority }) => ({
-      state: authority.state,
-      issues: db.prepare("select title from issues order by id").all(),
-    }));
-    expect(lane.state).toBe("active");
-    expect(lane.issues).toEqual([{ title: "Activated residual" }]);
-  }, 60_000);
-
-  test("an attestation without an installed consumer refuses and leaves the lane staged", async () => {
-    const { context, applied } = await activationFixture("activation-refusal-");
-    const before = await laneMeta(context);
-    await expect(
-      activateStore(context, applied, consumerAttestation({ consumers: [] }), {}, { operator: "fixture-operator" }),
-    ).rejects.toMatchObject({ code: "store.activation-blocked" });
-    const after = await laneMeta(context);
-    expect(after.state).toBe("staged");
-    expect(after.epoch).toBe(before.epoch);
-    expect(after.activated).toBe(0);
-  }, 60_000);
-
-  test("the epoch flip is atomic, single and idempotent on replay", async () => {
-    const { context, applied } = await activationFixture("activation-flip-");
-    const staged = await laneMeta(context);
-
-    const induced = await activateStore(context, applied, consumerAttestation(), {
-      afterStage: (stage) => {
-        if (stage === "flip") throw new Error("induced activation failure");
-      },
-    }, { operator: "fixture-operator" }).catch((error: unknown) => error);
-    expect(induced).toBeInstanceOf(Error);
-    const afterCrash = await laneMeta(context);
-    expect(afterCrash).toMatchObject({ state: "staged", epoch: staged.epoch, revision: staged.revision, activated: 0 });
-
-    const activation = await activateStore(context, applied, consumerAttestation(), {}, { operator: "fixture-operator" });
-    expect(activation.replayed).toBe(false);
-    expect(activation.previousEpoch).toBe(staged.epoch);
-    expect(activation.epoch).toBe(staged.epoch + 1);
-    expect(activation.revision).toBe(staged.revision + 1);
-    expect(activation.backup.counts.issues).toBe(applied.counts.issues);
-    expect(await laneMeta(context)).toMatchObject({ state: "active", epoch: staged.epoch + 1, activated: 1 });
-
-    const replay = await activateStore(context, applied, consumerAttestation(), {}, { operator: "fixture-operator" });
-    expect(replay).toMatchObject({ replayed: true, activationHash: activation.activationHash, epoch: activation.epoch });
-    const changed = await activateStore(
-      context,
-      applied,
-      consumerAttestation({ stoppedSessions: [{ sessionId: "sess-old-2", host: "omp", state: "stopped" }] }),
-      {},
-      { operator: "fixture-operator" },
-    );
-    expect(changed).toMatchObject({ replayed: true, activationHash: activation.activationHash });
-    expect((await laneMeta(context)).epoch).toBe(staged.epoch + 1);
-  }, 60_000);
-});
 
 async function stagedLane(name: string): Promise<{ context: StoreContext; location: ReturnType<typeof resolveCollaborationLocation> }> {
   const checkout = mkdtempSync(join(FIXTURE_ROOT, name));

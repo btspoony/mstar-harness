@@ -460,10 +460,6 @@ describe('beforeDispatch — dispatch gate validation path (same codes as tools/
         'assignment.field.execute-as',
       ]),
     )
-    // The retired Slice-2 alias survives on the same violation row.
-    // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
-    expect(bare.violations.find((v) => v.code === 'assignment.field.execute-as')?.aliases)
-      .toContain('assignment.presence.missing-execute-as')
   })
 
   it('a body-label Assignment is refused with dispatch.assignment.legacy-format (the only legacy fixture)', async () => {

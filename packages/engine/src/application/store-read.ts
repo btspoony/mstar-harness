@@ -31,11 +31,10 @@ import {
 } from "../kernel/documents.js";
 import { ProjectionError, refreshProjections, type ProjectionFreshness, type SourceDiagnostic } from "./projection.js";
 import { SddScriptError } from "../domains/workflow/sdd.js";
-import { legacyRetirementStarted, openStore, StoreError, type StoreContext, type StoreDb, type StoreHandle } from "../kernel/store-db.js";
+import { openStore, StoreError, type StoreContext, type StoreDb, type StoreHandle } from "../kernel/store-db.js";
 import { isAbsolute, join } from "node:path";
 import type { Severity } from "../kernel/core.js";
 import {
-  ExecutionError,
   ISSUE_DISPOSITIONS,
   ISSUE_KINDS,
   ISSUE_SEVERITIES,
@@ -671,11 +670,11 @@ function readExecutionObservation(handle: StoreHandle): ExecutionObservation {
     throw new StoreReadError(
       "store.not-active",
       `The execution authority is ${state}; a non-active execution store is not read authority. ` +
-        (state === "staged" && legacyRetirementStarted(handle.db)
-          ? "This staged store belongs to `mstar store init --discard-legacy`: finish or retry that discard " +
-            "(`mstar store init --discard-legacy --harness <abs>`), then retry."
-          : "Finish the reviewed activation with `mstar store activate --manifest <migration.json> --operator <name>`, " +
-            "or initialize a fresh execution store and recover work items from Git and collaboration; then retry."),
+        (state === "staged"
+          ? "This staged execution store comes from a retired legacy-input discard: finish or abandon that discard on the " +
+            "5.x release line described in docs/migration-6.0.md, move the staged store and its -wal/-shm sidecars aside, " +
+            "then initialize a fresh execution store with mstar harness init and mstar store init; then retry."
+          : "Initialize a fresh execution store with mstar harness init and mstar store init and recover work items from Git and collaboration; then retry."),
     );
   }
   const row = handle.db.prepare("select revision from store_meta where id = 1").get() as { revision?: unknown } | undefined;
@@ -2143,14 +2142,6 @@ function readRuntime(sources: StoreReadSources, filters: DashboardFilters): Runt
     throw new StoreError(
       "store.not-initialized",
       "The runtime view reads the current execution graph, which requires the execution authority this read did not open.",
-    );
-  }
-  if (handle.execution === null) {
-    throw new ExecutionError(
-      "execution.not-active",
-      `the store at this harness predates the execution schema (migration ${handle.schemaVersion} applied), so there is no ` +
-        "execution graph to read. A store written by another build is never upgraded: recover work items from Git and " +
-        "collaboration, then initialize a fresh execution store with `mstar harness init` and `mstar store init`.",
     );
   }
   const tx: ExecutionTransaction = {

@@ -39,8 +39,8 @@ export class HarnessLayoutKeyRetiredError extends Error {
   readonly code = "harness.layout-key-retired";
   readonly recovery =
     "Remove project_dir from .mstarc and declare local notes with notes_dir (default .mstar/notes/). " +
-    "Repositories still holding file-era residual registers run `mstar store migrate` on the preceding " +
-    "supported release as described in docs/migration-6.0.md before upgrading.";
+    "Repositories still holding file-era residual registers use the published 5.x release line pre-upgrade bridge " +
+    "described in docs/migration-6.0.md before upgrading.";
   constructor(
     readonly key: string,
     file?: string,
@@ -48,8 +48,8 @@ export class HarnessLayoutKeyRetiredError extends Error {
     super(
       `harness.layout-key-retired: ${file ?? ".mstarc"} declares the retired [config] ${key} key; ` +
         "the key is no longer read. Recovery: remove project_dir and use notes_dir for local dated notes " +
-        "(default .mstar/notes/). Repositories still holding file-era residual registers run `mstar store migrate` " +
-        "on the preceding supported release as described in docs/migration-6.0.md before upgrading.",
+        "(default .mstar/notes/). Repositories still holding file-era residual registers use the published 5.x " +
+        "release line pre-upgrade bridge described in docs/migration-6.0.md before upgrading.",
     );
     this.name = "HarnessLayoutKeyRetiredError";
   }

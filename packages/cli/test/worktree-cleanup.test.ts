@@ -2443,7 +2443,7 @@ describe("mstar worktree cleanup — ACTIVE execution authority", () => {
       expect(envelope(dry).status).toBe("refused");
       expect(envelope(dry).code).toBe("store.not-initialized");
       expect(message(dry)).toContain("pre-activation file route is retired");
-      expect(message(dry)).toContain("mstar store init --discard-legacy");
+      expect(message(dry)).toContain("docs/migration-6.0.md");
       // The retired JSON never authorized a removal: Git state is untouched.
       expect(refInventory(fx.root)).toBe(beforeRefs);
       expect(existsSync(wtLegacy)).toBe(true);

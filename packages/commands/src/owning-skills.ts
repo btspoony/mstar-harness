@@ -56,7 +56,6 @@ const COMMAND_OWNING_SKILL: Readonly<Record<string, string>> = {
   // see skills/mstar-collaboration/SKILL.md — leaving remote collaboration is that skill's own documented exit procedure.
   "store.collaboration.withdraw": "mstar-collaboration",
   "store.composite-abandon": "mstar-artifacts",
-  "store.migrate": "mstar-collaboration",
 };
 
 /** Exact id override, then the longest dotted family prefix, then nothing — no invented owner. */

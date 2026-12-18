@@ -1888,7 +1888,7 @@ describe("resolveSddExecutionContext — A3 declared-context resolution", () => 
       expect(rejection.code).toBe("store.not-initialized");
       expect(rejection.message).toContain("mstar harness init");
       expect(rejection.message).toContain("mstar store init");
-      expect(rejection.message).toContain("mstar store init --discard-legacy");
+      expect(rejection.message).toContain("docs/migration-6.0.md");
       // see docs/specs/architecture/store-authority.md
       // The retired upgrade route is never a bootstrap recovery.
       expect(rejection.message).not.toContain("mstar store upgrade");

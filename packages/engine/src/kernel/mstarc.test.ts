@@ -119,7 +119,7 @@ describe("parseLinearBinding", () => {
     expect(error.message).toContain("project_dir");
     expect(error.message).toContain("notes_dir");
     expect(error.message).toContain("docs/migration-6.0.md");
-    expect(error.recovery).toContain("mstar store migrate");
+    expect(error.recovery).toContain("5.x release line pre-upgrade bridge");
     expect(error.recovery).toContain("docs/migration-6.0.md");
     expect(error.recovery).toContain("notes_dir");
   });

@@ -25,7 +25,6 @@ export * from "./host-write-gate.js";
 export * from "./host-state-store.js";
 export * from "./store.js";
 export * from "./store-file-probe.js";
-export * from "./legacy-index.js";
 export * from "./execution-store.js";
 export * from "./execution-session.js";
 export * from "./execution-read.js";

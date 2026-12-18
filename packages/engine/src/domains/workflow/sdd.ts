@@ -77,12 +77,8 @@ const SDD_CONTEXT_SEMANTICS = [
   "sddDir",
 ] satisfies SemanticSelection;
 
-/**
- * Error carrying the ported script exit code so the CLI can map validation
- * failures to identical non-zero exits.
- */
-/** see skills/mstar-sdd/SKILL.md — Owned by the kernel (`kernel/sdd-script-error.ts`); re-exported here so the workflow domain's public surface keeps it. */
 import { SddScriptError } from "../../kernel/sdd-script-error.js";
+/** see skills/mstar-sdd/SKILL.md — Owned by the kernel (`kernel/sdd-script-error.ts`); re-exported here so the workflow domain's public surface keeps it. */
 export { SddScriptError };
 
 /**

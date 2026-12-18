@@ -1,4 +1,3 @@
-/** Pure coordinator intent and delivery rules shared by FILE and ACTIVE routes. */
 import type { ValidationResult } from "../../kernel/core.js";
 import {
   CoordinationError,

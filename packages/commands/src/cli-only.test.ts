@@ -33,8 +33,6 @@ describe("CLI-only declaration", () => {
    */
   const EXECUTOR_REQUIRED: Readonly<Record<string, readonly string[]>> = {
     "store.upgrade": ["--operator"],
-    "store.activate": ["--manifest", "--operator"],
-    "store.retire": ["--manifest"],
     "store.composite-abandon": ["--operation", "--operator", "--reason"],
     "store.collaboration.apply": ["--harness", "--manifest"],
     "store.collaboration.activate": ["--harness", "--manifest", "--operator", "--attestation"],

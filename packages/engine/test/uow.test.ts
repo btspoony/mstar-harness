@@ -78,7 +78,9 @@ describe("kernel/uow — UnitOfWork port, atomicity, re-entrancy, and composite 
     const env = setupHarnessRepo();
     try {
       const uow = createUnitOfWork();
-      const stagedHandle = await initializeStore(env.context, { authorityState: "staged" });
+      const stagedHandle = await initializeStore(env.context);
+      stagedHandle.db.prepare("update execution_meta set authority_state = 'staged' where id = 1").run();
+      stagedHandle.db.prepare("update store_meta set authority_state = 'staged' where id = 1").run();
       stagedHandle.close();
 
       let callbackRan = false;
@@ -153,7 +155,7 @@ describe("kernel/uow — UnitOfWork port, atomicity, re-entrancy, and composite 
   test("runExecution commits atomically, rolls back on throw, and refuses nested re-entry", async () => {
     const env = setupHarnessRepo();
     try {
-      const handle = await initializeStore(env.context, { authorityState: "active" });
+      const handle = await initializeStore(env.context);
       handle.close();
 
       await expect(
@@ -205,7 +207,7 @@ describe("kernel/uow — UnitOfWork port, atomicity, re-entrancy, and composite 
   test("runCollaboration enforces CollaborationStamp CAS and composite intent reservation primitives", async () => {
     const env = setupHarnessRepo();
     try {
-      const storeHandle = await initializeStore(env.context, { authorityState: "active" });
+      const storeHandle = await initializeStore(env.context);
       storeHandle.close();
 
       await withTempHome(env.home, async () => {
