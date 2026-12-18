@@ -12,7 +12,7 @@ import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIO
 import type { AssignmentDispatch } from "@mstar-harness/engine/lint";
 import type { DirectMode, PresetDecision, UnitIntent } from "@mstar-harness/engine/lint";
 import { validateFindingDoc, validateQcReport } from "@mstar-harness/engine/review-qc";
-import { assertDefaultBranchProtected, assertQcAlignment, assertTriIdentity, assignmentRunLimits, activeLifecyclePlanId, declaredAssignmentBranches, executionModeToN, workflowEntryPreDispatchCheck, assertControlClean, deliveryTreeCheck, hasHarnessRoot, l1PreDispatchCheck, l2PreDispatchCheck, legacyAssignmentShape, legacyFormatViolation, probeCheckoutRoot, parseAssignmentBranchForms, parseAssignmentFields, parseBranchPolicyDirectOnBranch, SddScriptError, readAssignmentSource, validateAssignmentFields, validateControlWriteAssignment, planDeclaredHeaders, PlanPathError } from "@mstar-harness/engine/workflow";
+import { assertDefaultBranchProtected, assertQcAlignment, assertTriIdentity, assignmentRunLimits, activeLifecyclePlanId, declaredAssignmentBranches, executionModeToN, workflowEntryPreDispatchCheck, assertControlClean, deliveryTreeCheck, hasHarnessRoot, l1PreDispatchCheck, l2PreDispatchCheck, legacyAssignmentShape, legacyFormatViolation, probeCheckoutRoot, parseAssignmentBranchForms, parseAssignmentFields, parseBranchPolicyDirectOnBranch, SddScriptError, readAssignmentSource, validateAssignmentFields, validateControlWriteAssignment, planDeclaredHeaders, PlanPathError, declaresWriteIntent } from "@mstar-harness/engine/workflow";
 import type { AssignmentSourceResult, ActiveLifecycleBranch, QcAlignmentAssignment, ExecutionState } from "@mstar-harness/engine/workflow";
 import { refusalEnvelope } from "../envelope.js";
 import { resolveCliPath } from "../host-health.js";
@@ -1171,19 +1171,13 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         if (legacy) violations.push(legacyFormatViolation());
         const fields = parseAssignmentFields(text);
         const readOnly = isReadOnlyAssignmentRole(fields.executeAs ?? "");
-        const declaresWriteIntent =
-          (fields.writeDomain !== undefined && fields.writeDomain.trim() !== "") ||
-          (fields.workingBranch !== undefined && fields.workingBranch.trim() !== "") ||
-          (fields.workingBranches?.some((branch) => branch.trim() !== "") ?? false) ||
-          (fields.branchPolicy !== undefined && fields.branchPolicy.trim() !== "") ||
-          (fields.controlWritePaths?.length ?? 0) > 0;
         const declaredDelegation =
           fields.delegationReasons !== undefined ||
           fields.delegationReason !== undefined ||
           fields.delegationIsolated !== undefined ||
           fields.delegationUnit !== undefined;
         const validated = validateAssignmentFields(text, {
-          writable: readOnly && !(declaredDelegation && declaresWriteIntent) ? false : undefined,
+          writable: readOnly && !(declaredDelegation && declaresWriteIntent(fields)) ? false : undefined,
           reviewSelection: true,
           unit: path.basename(source.path ?? file),
         });

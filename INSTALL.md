@@ -4,7 +4,7 @@
 
 ## Prerequisites
 
-- **Node.js >=24.18.0** — the published `mstar-harness` binary is a Node script (`#!/usr/bin/env node`), so every launch form — plain `mstar-harness`, `npx @mstar-harness/cli …`, and the explicit `node node_modules/@mstar-harness/cli/dist/mstar-harness.js …` — executes that same entrypoint on the Node runtime on PATH. A package runner is **not** a runtime: it fetches the package and then executes the bin with the Node already installed. That Node must provide the native `node:sqlite` module (>=24.18.0); no fallback driver exists. Host plugins (dsh, omp, OpenCode) run inside their own host process, not in the CLI. A **Bun**-hosted plugin process is not version-gated by the store — the `engines.bun` fields in the workspace manifests declare the development toolchain, and the only runtime requirement a Bun host must satisfy is the native `node:sqlite` capability.
+- **Node.js at the floor declared in `packages/cli/package.json#engines`** — the published `mstar-harness` binary is a Node script (`#!/usr/bin/env node`), so every launch form — plain `mstar-harness`, `npx @mstar-harness/cli …`, and the explicit `node node_modules/@mstar-harness/cli/dist/mstar-harness.js …` — executes that same entrypoint on the Node runtime on PATH. A package runner is **not** a runtime: it fetches the package and then executes the bin with the Node already installed. That Node must provide the native `node:sqlite` module (at or above the declared `packages/cli/package.json#engines` floor); no fallback driver exists. Host plugins (dsh, omp, OpenCode) run inside their own host process, not in the CLI. A **Bun**-hosted plugin process is not version-gated by the store — the `engines.bun` fields in the workspace manifests declare the development toolchain, and the only runtime requirement a Bun host must satisfy is the native `node:sqlite` capability.
 - Target host installed:
   - [OpenCode](https://opencode.ai)
   - [Cursor](https://cursor.com)
@@ -26,7 +26,7 @@ Package: `@mstar-harness/cli` (command: `mstar-harness`).
 npx @mstar-harness/cli init
 ```
 
-`npx` fetches the package and then executes the published bin through its `#!/usr/bin/env node` shebang, so **Node >=24.18.0 must already be on PATH** — the runner fetches the package, it does not supply the runtime. The equivalent explicit form replaces every `npx @mstar-harness/cli …` command in this document, with identical verbs and flags:
+`npx` fetches the package and then executes the published bin through its `#!/usr/bin/env node` shebang, so **Node at the floor declared in `packages/cli/package.json#engines` must already be on PATH** — the runner fetches the package, it does not supply the runtime. The equivalent explicit form replaces every `npx @mstar-harness/cli …` command in this document, with identical verbs and flags:
 
 ```bash
 npm install @mstar-harness/cli
@@ -216,7 +216,7 @@ StepCode uses its native plugin market; there is no `mstar-harness init --target
 /plugin install morning-star-harness
 ```
 
-Restart StepCode after installation, then run `/mcp` and verify the `morning-star` server. The MCP launch uses `npx @mstar-harness/cli mcp`, so the [Node.js >=24.18.0 prerequisite](#prerequisites) still applies.
+Restart StepCode after installation, then run `/mcp` and verify the `morning-star` server. The MCP launch uses `npx @mstar-harness/cli mcp`, so the [Node.js floor prerequisite](#prerequisites) still applies.
 
 - Enter with `/skill:mstar-harness-core`, then `/skill:pm` or `/skill:drt`.
 - `step.plugin.json` declares `skills/`, `agents/`, `commands/`, and the MCP server; `.step-plugin/marketplace.json` points at the repository root.
@@ -291,7 +291,7 @@ qoder plugins install /path/to/extracted-plugin
 # In the Qoder CLI session: /plugins reload
 ```
 
-The ZIP contains Qoder's manifest, hooks, MCP configuration, shared skills, commands, and agents, but not other hosts' plugin packages. Node >=24.18.0 and `npx` must be on PATH. Install the CLI matching the ZIP's version with `npm install -g @mstar-harness/cli@<version>` (replace `<version>` with the version without `v`); coordinated workflows use `mstar` on PATH. The ZIP's MCP launch uses the same version and may need network access to npm. Select `/morning-star-harness:pm` after installation; named roles are registered as `morning-star-harness:<role-id>`. Qoder uses native installation only: `mstar-harness init` and `doctor` have no Qoder target. Plugin discovery does not prove hook or MCP execution.
+The ZIP contains Qoder's manifest, hooks, MCP configuration, shared skills, commands, and agents, but not other hosts' plugin packages. Node at the declared `packages/cli/package.json#engines` floor and `npx` must be on PATH. Install the CLI matching the ZIP's version with `npm install -g @mstar-harness/cli@<version>` (replace `<version>` with the version without `v`); coordinated workflows use `mstar` on PATH. The ZIP's MCP launch uses the same version and may need network access to npm. Select `/morning-star-harness:pm` after installation; named roles are registered as `morning-star-harness:<role-id>`. Qoder uses native installation only: `mstar-harness init` and `doctor` have no Qoder target. Plugin discovery does not prove hook or MCP execution.
 
 Maintainers can build the ZIP from a checkout with Bun, Git, and `zip` installed:
 
@@ -351,7 +351,7 @@ Or re-run `npx @mstar-harness/cli init --target cursor --scope global`.
 
 ## Installing the MCP tools
 
-Managed MCP launchers use the plugin release, `npx -y @mstar-harness/cli@<version> mcp`: host-native configs (Devin declares its map inline in the plugin manifest; OpenCode's installer writes `mcp.servers["morning-star"]` into `opencode.json`) or DSH's shipped Cordis profile row (see the dsh row below). The published bin is a Node-shebang entry, so the runner executes it on the Node already on PATH and needs **Node >=24.18.0** ([Prerequisites](#prerequisites)).
+Managed MCP launchers use the plugin release, `npx -y @mstar-harness/cli@<version> mcp`: host-native configs (Devin declares its map inline in the plugin manifest; OpenCode's installer writes `mcp.servers["morning-star"]` into `opencode.json`) or DSH's shipped Cordis profile row (see the dsh row below). The published bin is a Node-shebang entry, so the runner executes it on the Node already on PATH and needs **the Node floor declared in `packages/cli/package.json#engines`** ([Prerequisites](#prerequisites)).
 
 | Host | Native install | MCP configuration |
 |------|----------------|-------------------|
@@ -579,13 +579,13 @@ omp plugin source in this repository:
 
 ### Agent Plugins (generic)
 
-Install this repo as a portable [Agent Plugins v1.0.0](https://agent-plugins.org) package (no host-specific glue):
+Install this repo as a portable [Agent Plugins v1](https://agent-plugins.org) package (no host-specific glue):
 
 ```bash
 git clone https://github.com/btspoony/mstar-harness.git ~/.mstar/harness
 ```
 
-Point any Agent Plugins v1.0.0 conformant client at that directory: root `plugin.json` is the portable manifest and `skills/` is the Agent Skills component. Validate:
+Point any Agent Plugins v1 conformant client at that directory: root `plugin.json` is the portable manifest and `skills/` is the Agent Skills component. Validate:
 
 ```bash
 npx @mstar-harness/cli plugin validate --root ~/.mstar/harness
@@ -614,52 +614,55 @@ npx @mstar-harness/cli plugin validate --root ~/.mstar/harness
 
 ## Plugin newer than CLI
 
-If `doctor` reports a newer plugin, compare the installed version with the published CLI versions. `latest` can point to a different release, especially during alpha testing. Before crossing a major version, stop writers and take a verified recovery copy: follow the [combined-store preflight](docs/migration-5.0.md#before-you-start) for 3.x or 4.x, or [Upgrading from 5.x](#upgrading-from-5x) for 5.x.
+If `doctor` reports a newer plugin, compare the installed version with the published CLI versions. `latest` can point to a different release, especially during alpha testing. Before crossing a major version, stop writers and take a verified recovery copy: follow the [combined-store preflight](docs/migration-5.0.md#before-you-start) for 3-series or 4-series, or [Upgrading from 5-series](#upgrading-from-5x) for 5-series.
 
 - **Published version:** set `VERSION` to the exact plugin version and run `npm view "@mstar-harness/cli@$VERSION" version`. If it matches, run `npm i -g "@mstar-harness/cli@$VERSION"` or use `npx -y "@mstar-harness/cli@$VERSION"` without changing the global install.
 - **Unpublished checkout:** from that same source tree, run `bun install --frozen-lockfile`, then `bun run engine:build && bun run ui:build && bun run cli:build`. Use `node packages/cli/dist/mstar-harness.js` for local CLI commands. This does not publish a package for `npx` or change the host's MCP launcher. To use the packaged launcher, install both halves at one published version using the host instructions above; for omp, set `VERSION` to that release and run `npx -y "@mstar-harness/cli@$VERSION" init --target omp --scope global --no-global-cli`.
 
 Restart the host and run `doctor --target <host>` with the matching CLI and the installed scope.
 
-## Upgrading from 3.x
+<a id="upgrading-from-3x"></a>
+## Upgrading from the 3-series
 
-4.x removes the **plan-PM product route** and replaces it with the ordinary workflow-coordinator route. Two operator habits change:
+4-series removes the **plan-PM product route** and replaces it with the ordinary workflow-coordinator route. Two operator habits change:
 
 - **One workflow coordinator drives every row.** The selected workflow's primary coordinator advances each row through the ordinary `prepare`, `progress`, `issue-add` / `issue-close` and direct `complete` operations. Per-plan PM sessions, roles, claims and bindings, sealed Assignment admission, and the handoff / accept / return / integration-start / integration-accept / reconcile / repair / release protocols are gone — there is no alias and no relocated transfer sequence. Coordinator bootstrap/resume and explicit recovery of a stopped workflow coordinator remain.
 - **Resuming an iteration is a skill entry, not a command.** `pm-iteration` resumes an active locked iteration through execute, close and the delivery chain; there is no `/iteration-drive` alias and no whole-iteration argument form. Select the workflow explicitly when the context is ambiguous.
 
-**Re-install both halves — the CLI and each host plugin upgrade independently, and version drift is the known failure mode.** `init` is an *installer*, not an upgrader: it reuses the shared checkout at `~/.mstar/harness` when it is valid and skips a marketplace that is already configured, so a 3.x plugin source stays installed until you move it explicitly. Update the CLI, then move each host's own copy:
+**Re-install both halves — the CLI and each host plugin upgrade independently, and version drift is the known failure mode.** `init` is an *installer*, not an upgrader: it reuses the shared checkout at `~/.mstar/harness` when it is valid and skips a marketplace that is already configured, so a 3-series plugin source stays installed until you move it explicitly. Update the CLI, then move each host's own copy:
 
-| Host | What still holds the 3.x copy | Refresh |
+| Host | What still holds the 3-series copy | Refresh |
 | --- | --- | --- |
 | CLI | the global npm install | `npm i -g @mstar-harness/cli@latest` (or keep using `npx`, which resolves the registry on every run but may serve a cached older resolution — `init` reports that skew, and `@latest` forces the current release) |
 | CLI (version `init` leaves) | — | `init` installs `@mstar-harness/cli` globally at the version the run targeted: the published `latest` when it is newer than the running CLI, otherwise the running version |
 | Cursor | the plugin checkout at `~/.cursor/plugins/local/morning-star-harness` (global) or `.cursor/plugins/morning-star-harness` (project) | re-run `npx @mstar-harness/cli init --target cursor --scope <global\|project>` — its adapter `git pull --ff-only`s that checkout — or pull it yourself: `git -C <checkout> pull --ff-only` |
 | Codex | the shared `~/.mstar/harness` checkout (the agent `.toml` source, which `init` does **not** pull) and codex's own marketplace snapshot | `git -C ~/.mstar/harness pull --ff-only`, then `codex plugin marketplace upgrade`, then `codex plugin add morning-star-harness@mstar-repo`, then re-run `npx @mstar-harness/cli init --target codex --scope <global\|project>` to re-copy the agent files — re-running `init` alone keeps the old sources ([Codex: agent files](#codex-agent-files)) |
-| ZCode | the plugin copy installed from the `mstar-local` marketplace (a 3.x snapshot) | re-run `npx @mstar-harness/cli init --target zcode` to rewrite the marketplace catalogs, then reinstall **morning-star-harness** in ZCode (**Settings → Plugin Management → Discover**); ZCode refreshes a `github`-source marketplace itself |
+| ZCode | the plugin copy installed from the `mstar-local` marketplace (a 3-series snapshot) | re-run `npx @mstar-harness/cli init --target zcode` to rewrite the marketplace catalogs, then reinstall **morning-star-harness** in ZCode (**Settings → Plugin Management → Discover**); ZCode refreshes a `github`-source marketplace itself |
 | omp | published `@mstar-harness/omp` package (replaces a maintainer link) | run `npx -y @mstar-harness/cli@latest init --target omp --scope global`, then restart omp |
 | OpenCode | versioned plugin entry and managed MCP command | run `npx -y @mstar-harness/cli@latest init --target opencode` in the installed scope, then restart OpenCode |
-| dsh | the profile row installed at the 3.x version | re-run `npx @mstar-harness/cli init --target dsh`: the adapter now pins both rows to the version the run selected and re-adds a row whose installed version differs, so the 3.x row is realigned instead of reported `skipped-existing`. To do it by hand: `dsh plugin --profile web add @mstar-harness/dsh@<selected version>`, and the same for `dsh-llm-fallbacks@<pinned>` if that row has drifted |
+| dsh | the profile row installed at the 3-series version | re-run `npx @mstar-harness/cli init --target dsh`: the adapter now pins both rows to the version the run selected and re-adds a row whose installed version differs, so the 3-series row is realigned instead of reported `skipped-existing`. To do it by hand: `dsh plugin --profile web add @mstar-harness/dsh@<selected version>`, and the same for `dsh-llm-fallbacks@<pinned>` if that row has drifted |
 | Kimi | the managed copy under `$KIMI_CODE_HOME/plugins/managed/` | in the Kimi TUI: `/plugins install https://github.com/btspoony/mstar-harness`, then `/plugins reload` |
 | Antigravity CLI (`agy`) | `~/.gemini/config/plugins/morning-star-harness` | `npx @mstar-harness/cli init --target agy --scope <global\|project>` (or `agy plugin install https://github.com/btspoony/mstar-harness`), then start a new `agy` session |
 
 Check the result with `npx @mstar-harness/cli doctor --target <host>` (per-host scope flags in the sections above), then restart or reload the host — a running host keeps the code it loaded.
 
-An existing `{HARNESS_DIR}/store.db` from 3.x or 4.x does not come forward through `store upgrade`: on the current CLI that verb is the collaboration lane's schema ladder, and it never imports, restores or upgrades execution state — the 4.x import it once performed is gone. The store's issues, milestones and projects are handed on by the reviewed cutover below, and a store the current CLI refuses with `store.schema-unsupported` (an earlier generation, such as schema 18) needs the published bridge line first: [Bridge from a legacy combined store](docs/migration-5.0.md#bridge-from-a-legacy-combined-store) names the compatible releases, the preflight, and the order of adopt, upgrade, move-aside and `store init`. Execution state is not carried; recover work items from Git and collaboration ([Commands reference](docs/commands.md)).
+An existing `{HARNESS_DIR}/store.db` from 3-series or 4-series does not come forward through `store upgrade`: on the current CLI that verb is the collaboration lane's schema ladder, and it never imports, restores or upgrades execution state — the 4-series import it once performed is gone. The store's issues, milestones and projects are handed on by the reviewed cutover below, and a store the current CLI refuses with `store.schema-unsupported` (an earlier generation, such as schema 18) needs the published bridge line first: [Bridge from a legacy combined store](docs/migration-5.0.md#bridge-from-a-legacy-combined-store) names the compatible releases, the preflight, and the order of adopt, upgrade, move-aside and `store init`. Execution state is not carried; recover work items from Git and collaboration ([Commands reference](docs/commands.md)).
 
-The complete list of 4.x entry changes is the release's entry in [CHANGELOG.md](CHANGELOG.md) (Chinese summary: [CHANGELOG_CN.md](CHANGELOG_CN.md)).
+The complete list of 4-series entry changes is the release's entry in [CHANGELOG.md](CHANGELOG.md) (Chinese summary: [CHANGELOG_CN.md](CHANGELOG_CN.md)).
 
-## Upgrading from 4.x
+<a id="upgrading-from-4x"></a>
+## Upgrading from the 4-series
 
-5.0 moves issues, findings, projects, roadmaps, milestones, and portable catalog identity out of `{HARNESS_DIR}/store.db` into one user-level database per repository, and adds `[collaboration]` mode selection in `.mstarc` (an absent mode selects `local`; `mirror` and `remote` are declared). The move is a reviewed cutover — `store upgrade`, then `store collaboration plan`, `apply`, and `activate` with the operator's stop attestation — not an ordinary upgrade, and a combined store refuses runtime collaboration traffic until it runs. The last released 4.9.x CLI cannot read a cut-over repository's collaboration data: install and reload the 5.0 CLI before you activate.
+5.0 moves issues, findings, projects, roadmaps, milestones, and portable catalog identity out of `{HARNESS_DIR}/store.db` into one user-level database per repository, and adds `[collaboration]` mode selection in `.mstarc` (an absent mode selects `local`; `mirror` and `remote` are declared). The move is a reviewed cutover — `store upgrade`, then `store collaboration plan`, `apply`, and `activate` with the operator's stop attestation — not an ordinary upgrade, and a combined store refuses runtime collaboration traffic until it runs. The last released 4.9-series CLI cannot read a cut-over repository's collaboration data: install and reload the 5.0 CLI before you activate.
 
-A combined store at an earlier generation (the last 4.9.x CLI refuses it only after the fence; the current CLI refuses it before) is not published by this build at all. Use the bridge line — published `5.0.0`, `5.0.1` or `5.1.0` — for the upgrade and the cutover, then this build to adopt and upgrade the lane, and finish with `store init` — plain when no file-era input remains, otherwise `store init --discard-legacy`, which retires the remaining inputs beside the published lane: [the versioned runbook](docs/migration-5.0.md#bridge-from-a-legacy-combined-store).
+A combined store at an earlier generation (the last 4.9-series CLI refuses it only after the fence; the current CLI refuses it before) is not published by this build at all. Use the published bridge line named in [the migration record](docs/migration-5.0.md) for the upgrade and the cutover, then this build to adopt and upgrade the lane, and finish with `store init` — plain when no file-era input remains, otherwise `store init --discard-legacy`, which retires the remaining inputs beside the published lane: [the versioned runbook](docs/migration-5.0.md#bridge-from-a-legacy-combined-store).
 
 Step-by-step guide, including remote binding, rebind, backup and restore, and the recovery path for the refusal classes the migration can produce: [docs/migration-5.0.md](docs/migration-5.0.md).
 
-## Upgrading from 5.x
+<a id="upgrading-from-5x"></a>
+## Upgrading from the 5-series
 
-The 5.x → 6.0 breaking and behavioral changes and the upgrade path are consolidated in [`docs/migration-6.0.md`](docs/migration-6.0.md).
+The 5-series → 6.0 breaking and behavioral changes and the upgrade path are consolidated in [`docs/migration-6.0.md`](docs/migration-6.0.md).
 
 For a prerelease, use **one exact published version** instead of `latest` for the CLI and each plugin. After completing the shutdown and backup below, set `VERSION` to the desired release. For example, for omp:
 
@@ -668,11 +671,11 @@ npx -y "@mstar-harness/cli@$VERSION" init --target omp --scope global --no-globa
 npx -y "@mstar-harness/cli@$VERSION" doctor --target omp
 ```
 
-Restart the host. `--no-global-cli` leaves the global CLI untouched: keep using the explicit version for subsequent commands. For OpenCode, select the installed scope and generation, and update any custom MCP override yourself. Do not use a 5.x installer to select a prerelease.
+Restart the host. `--no-global-cli` leaves the global CLI untouched: keep using the explicit version for subsequent commands. For OpenCode, select the installed scope and generation, and update any custom MCP override yourself. Do not use a 5-series installer to select a prerelease.
 
-6.0 removes the command ids the object-first cutover superseded; an old invocation is refused as an unknown command (exit `2`, `command.invalid-input`), and no alias keeps it working. Finish in-flight plans, iterations and sessions on the 5.x CLI before you update — continuing a row across the update is not verified by this release. Then stop every host session and take your own recovery copy of the control checkout's `{HARNESS_DIR}/store.db`: the consistent-copy rules, and the narrower scope of `store backup --out` (the verified image of one `ACTIVE` collaboration lane) with its `store collaboration restore`, are in [Backup and restore](docs/migration-5.0.md#backup-and-restore). Update the CLI, move each host's plugin copy with the per-host refresh in [Upgrading from 3.x](#upgrading-from-3x), then start the host again.
+6.0 removes the command ids the object-first cutover superseded; an old invocation is refused as an unknown command (exit `2`, `command.invalid-input`), and no alias keeps it working. Finish in-flight plans, iterations and sessions on the 5-series CLI before you update — continuing a row across the update is not verified by this release. Then stop every host session and take your own recovery copy of the control checkout's `{HARNESS_DIR}/store.db`: the consistent-copy rules, and the narrower scope of `store backup --out` (the verified image of one `ACTIVE` collaboration lane) with its `store collaboration restore`, are in [Backup and restore](docs/migration-5.0.md#backup-and-restore). Update the CLI, move each host's plugin copy with the per-host refresh in [Upgrading from 3-series](#upgrading-from-3x), then start the host again.
 
-| Retired (5.x) | Current (6.x) |
+| Retired (5-series) | Current (6-series) |
 | --- | --- |
 | `harness scaffold` | `harness init` |
 | `path resolve` / `path check` | `harness paths` / `harness paths --check` |
@@ -727,4 +730,4 @@ Redaction uses a finite pattern set; its count is distinct matched line/type fin
 - CLI reference: the **`mstar-use-cli`** skill (`skill://mstar-use-cli`)
 - OpenCode package install: [`packages/opencode-v2/INSTALL.md`](packages/opencode-v2/INSTALL.md)
 - User guide (narrative): [`README.md`](README.md) / [`README_CN.md`](README_CN.md)
-- Migration guide (5.x → 6.0): [`docs/migration-6.0.md`](docs/migration-6.0.md)
+- Migration guide (5-series → 6.0): [`docs/migration-6.0.md`](docs/migration-6.0.md)

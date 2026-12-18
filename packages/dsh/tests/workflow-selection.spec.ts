@@ -68,7 +68,7 @@ describe('retired file-route selection refusals', () => {
       // names the supported bootstraps and states that the file route is gone.
       expect(source.code).toBe('store.not-initialized')
       expect(source.message).toContain('mstar store init')
-      expect(source.message).toContain('mstar store init --discard-legacy')
+      expect(source.message).toContain('docs/migration-6.0.md')
       expect(source.message).toContain('pre-activation file route is retired')
     }
   })

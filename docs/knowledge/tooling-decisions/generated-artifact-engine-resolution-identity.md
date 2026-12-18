@@ -21,6 +21,7 @@ tags:
 
 # A generator inlines the dependency it resolves, so pin the resolution to this checkout
 
+
 ## Context
 
 The ZCode write-gate hook is a committed build product: `scripts/build-zcode-hooks.ts` bundles `hooks/src/mstar-write-gate.ts` **plus the engine glue resolved at generation time** into `hooks/mstar-write-gate.mjs` (733 KB at 4.3.0; ~190 KB when the incident was recorded). Nothing at runtime resolves `@mstar-harness/engine` — the engine generation is frozen into the artifact's bytes.

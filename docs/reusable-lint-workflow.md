@@ -42,7 +42,7 @@ The authoritative input and command contract is
 
 ## Complete caller workflow
 
-This example runs on pull requests and pushes. It uses `5.0.2`, the version in
+This example runs on pull requests and pushes. It uses the CLI version shown in
 the repository's current documented example. Before copying it, confirm the
 exact release currently pointed to by `v5` and use that version if `v5` has
 moved.

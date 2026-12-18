@@ -2,7 +2,8 @@
  * Dist literal escaper — `bun scripts/escape-dist-literals.ts <file...>`.
  *
  * Escapes every non-ASCII character outside comments in a BUILD OUTPUT file
- * (e.g. `packages/cli/dist/mstar-harness.js`) to a `\uXXXX` escape, in place.
+ * (for example the CLI bundle emitted by `bun run --cwd packages/cli build`) to
+ * a `\uXXXX` escape, in place.
  *
  * Why: `bun build` re-prints string literals and normalizes `\uXXXX` escapes
  * back to raw multi-byte UTF-8 (verified empirically), and bun 1.2.17

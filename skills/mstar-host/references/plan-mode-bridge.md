@@ -10,7 +10,7 @@ Priority order: (1) user explicit instructions this turn > (2) project `AGENTS.m
 
 ## Bootstrap init and plan steps
 
-Before the first formal plan: discover `{HARNESS_DIR}` / `{PLAN_DIR}` per `mstar-conventions`, initialize directories and gitignore via `mstar harness init`, and activate the store via `mstar store init` (or `mstar store init --discard-legacy` when execution-era files remain at the harness root).
+Before the first formal plan: discover `{HARNESS_DIR}` / `{PLAN_DIR}` per `mstar-conventions`, initialize directories and gitignore via `mstar harness init`, and activate the store via `mstar store init` (a checkout holding execution-era files first follows the published prior release line bridge in `docs/migration-6.0.md`).
 
 Include these three bootstrap steps first in the Plan-mode plan (such as `CreatePlan` or the session plan outline), in order, and complete all three on disk/store before marking any implementation task `InProgress`:
 

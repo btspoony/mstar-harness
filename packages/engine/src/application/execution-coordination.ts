@@ -404,8 +404,7 @@ export async function withExecutionPlanAuthority<T>(
   return withExecutionTransaction(context, (tx) => {
     assertActiveExecutionAuthority(
       tx,
-      `the execution authority is ${tx.execution.authorityState}; a plan operation requires an active authority. ` +
-        `A staged store is inspectable only through migration diagnostics.`,
+      `the execution authority is ${tx.execution.authorityState}; a plan operation requires an active authority.`,
     );
     const witness = readExecutionPlanWitness(tx, resolvePlanRead(context.caller, session, planId));
     assertExecutionToken(call.expected ?? witness.token, {
@@ -687,8 +686,7 @@ function withExecutionPlanOperation<T>(
   return withExecutionTransaction(context, (tx) => {
     assertActiveExecutionAuthority(
       tx,
-      `the execution authority is ${tx.execution.authorityState}; a plan operation requires an active authority. ` +
-        `A staged store is inspectable only through migration diagnostics.`,
+      `the execution authority is ${tx.execution.authorityState}; a plan operation requires an active authority.`,
     );
     const witness = readExecutionPlanWitness(tx, read);
     // see docs/specs/architecture/store-authority.md - §4.1/§4.2 (R6/A09) a committed receipt is served BEFORE any external proof

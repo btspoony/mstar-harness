@@ -28,6 +28,7 @@ plan_id: <plan-id>
 
 # dsh-llm-fallbacks seeds: full-replacement registry, merge-preserve, and apply-window convergence
 
+
 ## Context
 
 `dsh-llm-fallbacks` 0.1.5 grew a seeds surface for companion plugins: `declareSeeds([{id, persona}])`, `getEffectiveRoles()`, `revertSeededPersona(id)` — service 6→9 keys. The B4 adoption (plan `<plan-id>`) had to declare mstar's subagent roles **without** clobbering the upstream preset roles. Neither count is a constant to trust: the mstar side is the `mode`-eligible shell set under `packages/dsh/harness-agents/` (`subagentRoleIds`) and the preset side is the installed `presetRoles` export (5 ids as of `dsh-llm-fallbacks` 0.7.0). Source verification (upstream `src/seeds.ts`, `dist/index.js`) surfaced the three load-bearing semantics:

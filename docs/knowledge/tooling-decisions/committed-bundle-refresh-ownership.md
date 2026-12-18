@@ -20,6 +20,7 @@ tags:
 
 # The committed bundle is refreshed by release preparation, not by the source change
 
+
 ## Context
 
 Two tracked artifacts are build outputs that inline `packages/engine` sources: `hooks/mstar-write-gate.mjs` and `hooks/session-context.mjs`. Their contents depend on the bundler version as well as on the source. The dashboard module `packages/commands/src/dashboard/assets.generated.ts` is not tracked for this reason: no host config names it by path (it is inlined into the CLI bundle), so it is a gitignored build output that `packages/commands` regenerates before building.

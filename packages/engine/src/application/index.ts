@@ -5,6 +5,5 @@ export * from "./execution-workflow.js";
 export * from "./projection.js";
 export * from "./store-read.js";
 export * from "./dashboard-view.js";
-export * from "./store-migrate.js";
 export * from "./store-activation.js";
 export * from "./planboard.js";

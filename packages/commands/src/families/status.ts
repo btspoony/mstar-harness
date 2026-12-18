@@ -44,7 +44,7 @@ export function authorityRecoveryHint(code: string): string {
   if (code === "store.runtime-unsupported") return "Run this command with a runtime that provides native node:sqlite: the published CLI entrypoint needs Node.js >=24.18.0 on PATH, and a retry that does not change the executing runtime reproduces this refusal.";
   if (code === "store.schema-unsupported") return "The store's schema belongs to an execution generation this build cannot upgrade: preserve the file, and when the refusal says the store still holds collaboration rows, publish them with the release that wrote the store and verify that handoff, then initialize a fresh execution store and recover work items from Git and collaboration. Use a newer harness build only when the refusal names this build as older than the store.";
   if (code === "store.schema-drift") return "Use the harness build that owns the applied schema and retry `status validate`.";
-  if (code === "execution.not-active") return "Create the ACTIVE execution authority with `mstar harness init` then `mstar store init` (add `--discard-legacy` when file-era inputs must be retired), then retry `status validate`. Execution state is never imported.";
+  if (code === "execution.not-active") return "Create the ACTIVE execution authority with `mstar harness init` then `mstar store init` (use the 5.x bridge in docs/migration-6.0.md to retire file-era inputs first), then retry `status validate`. Execution state is never imported.";
   return "Restore the store file, schema, or runtime capability indicated by the cause, then retry `status validate`.";
 }
 
@@ -86,7 +86,7 @@ export function workflowCloseRecovery(code: string, details: Record<string, unkn
     return "Fetch the target branch, and refs/heads/<delivery branch> when the delivery ref is missing, into the recorded checkout and retry the close; if the delivery landed as a squash or as several, record them with mstar workflow evidence --workflow <workflow-id> --file <absolute-json> — {\"merge\":{\"commit\":\"<commit>\"}} for one landing, or {\"merge\":{\"commits\":[\"<first>\",\"<last>\"]}} in landing order for several, where the last one carries every path the delivery changed. A squash that resolved conflicts differently has no local proof, so record that outcome with mstar workflow close --workflow <workflow-id> --outcome stopped --reason <why>." + snapshotRepair;
   }
   if (code === "execution.not-active" || code === "store.not-initialized" || code === "store.not-active") {
-    return "Select the control root that holds the workflow's ACTIVE execution authority, or create one with mstar harness init then mstar store init (or mstar store init --discard-legacy to retire file-era inputs); the file close route is retired and never falls back.";
+    return "Select the control root that holds the workflow's ACTIVE execution authority, or create one with mstar harness init then mstar store init (use the 5.x bridge in docs/migration-6.0.md to retire file-era inputs first); the file close route is retired and never falls back.";
   }
   if (code === "coordination.git-scratch-unavailable") {
     return "Point TMPDIR at a writable directory so the delivery-diff scratch file can be written, then rerun mstar workflow close.";
@@ -124,7 +124,7 @@ function executionHarness(context: InvocationContext, override?: string): string
 /** The one recovery sentence every retired-file-input refusal carries. */
 const ACTIVE_CLOSE_RECOVERY =
   "Close through the ACTIVE execution authority: bind the workflow's coordinator (mstar workflow resume --workflow <id>), " +
-  "then run mstar workflow close --workflow <id> --reason <text>. A control root with no ACTIVE authority is created with mstar harness init then mstar store init (or mstar store init --discard-legacy to retire file-era inputs).";
+  "then run mstar workflow close --workflow <id> --reason <text>. A control root with no ACTIVE authority is created with mstar harness init then mstar store init (use the 5.x bridge in docs/migration-6.0.md to retire file-era inputs first).";
 
 function command<I, O>(definition: CommandDefinition<I, O>): CommandDefinition<I, O> {
   return definition;

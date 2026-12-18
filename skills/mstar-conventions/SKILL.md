@@ -74,7 +74,7 @@ README 与目录索引不是登记面；文档 identity/kind/lifecycle 由路径
 2. per-plan SDD 子目录 → **`mstar-sdd`** → `mstar sdd workspace <plan-id>`；`workflows/` 由 domain writers 按需创建。
 3. gitignore 与 AGENTS 分层 → **`references/git-tracking-and-gitignore.md`** + **`references/harness-bootstrap-and-agents-layering.md`**；无 ACTIVE store 时执行被拒绝（`store.not-initialized`），先按上面的 bootstrap 运行 `mstar store init`，门禁照常。
 
-程序化初始化、幂等性、store activate 边界与跨 clone handoff 细节 → **`references/harness-bootstrap-and-agents-layering.md`**。
+程序化初始化、幂等性、store 初始化/升级边界与跨 clone handoff 细节 → **`references/harness-bootstrap-and-agents-layering.md`**。
 
 ## Git 跟踪策略（进程 vs 结果）
 

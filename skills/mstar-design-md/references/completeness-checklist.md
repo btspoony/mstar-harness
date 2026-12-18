@@ -22,7 +22,7 @@ Definition and gate → `references/design-md-spec.md` §7.
 ### Checklist
 
 - [ ] **Frontmatter exists** — YAML frontmatter block with `---` delimiters present and parseable
-- [ ] **Frontmatter `version`** — `version: 0.1.0` declared
+- [ ] **Frontmatter `version`** — `version` declared (the format version)
 - [ ] **Frontmatter `name` and `description`** — design system name and description filled (non-placeholder)
 - [ ] **Overview** — design system name and aesthetic principles stated in body
 - [ ] **Colors — Background** — frontmatter has `colors.background-100` with a concrete hex value

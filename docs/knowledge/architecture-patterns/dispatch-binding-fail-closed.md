@@ -23,7 +23,7 @@ tags:
 
 The anti-recursion red line (`mstar-dispatch-gates` § 承接方反递归红线) forbids a leaf executor from re-invoking its own role. The engine enforces it via `composeDispatchGate` → `antiRecursionPrecheck(subagentType, executeAs)`, which compares the **host-reported calling role** against the Assignment's `Execute as`.
 
-Hosts report a binding through different fields, and the CURRENT contract distinguishes two kinds (issue #156): a **caller** binding names the DISPATCHING agent (`composeDispatchGate`'s `caller` + `callerRequired`), while a **spawn-target** field names the role being spawned (omp `args.subagent`, OpenCode `args.subagent`/`args.subagent_type`). Only dsh carries a caller binding (`Config.dispatchBinding`, `callerRequired: true`, derived by `dispatchCallerOf`); the target-only hosts skip the leg because target == `Execute as` is the compliant pattern, so comparing it would self-flag every correct dispatch. Any binding can be **absent**. HEAD (before `684266a`) treated an empty binding as "no self-recursion" and, worse, `composeDispatchGate` had an `if (agent !== "")` skip so the precheck never ran on an empty/omitted binding. Result: a dispatch with no role binding silently passed the anti-recursion gate — fail **open**.
+Hosts report a binding through different fields, and the CURRENT contract distinguishes two kinds (issue #156): a **caller** binding names the DISPATCHING agent (`composeDispatchGate`'s `caller` + `callerRequired`), while a **spawn-target** field names the role being spawned (omp `args.subagent`, `input.agent`). dsh carries a caller binding (`Config.dispatchBinding`, `callerRequired: true`, derived by `dispatchCallerOf`), and OpenCode v2 carries the host-reported `event.agent` (`packages/opencode-v2/src/gates/dispatch.ts`, `callerRequired: true`); target-only hosts skip the leg because target == `Execute as` is the compliant pattern, so comparing it would self-flag every correct dispatch. Any binding can be **absent**. HEAD (before `684266a`) treated an empty binding as "no self-recursion" and, worse, `composeDispatchGate` had an `if (agent !== "")` skip so the precheck never ran on an empty/omitted binding. Result: a dispatch with no role binding silently passed the anti-recursion gate — fail **open**.
 
 ## Guidance
 
@@ -49,7 +49,7 @@ if (caller.trim() !== "" || opts.callerRequired === true) {
 // callerRequired (dsh) + empty caller → critical dispatch.anti-recursion.empty-binding
 ```
 
-3. **A target-only host is not a fail-open hole — it is a scoped absence of the leg.** omp/OpenCode/cursor report the spawn TARGET, which cannot soundly prove non-recursion; the red line there stays prompt-level. Do not "fix" this by feeding the target field into `caller`: that self-flags every compliant dispatch (issue #156).
+3. **A target-only host is not a fail-open hole — it is a scoped absence of the leg.** omp/cursor report the spawn TARGET, which cannot soundly prove non-recursion; the red line there stays prompt-level. Do not "fix" this by feeding the target field into `caller`: that self-flags every compliant dispatch (issue #156).
 
 A **set** binding + **empty `Execute as`** stays `ok` on the anti-recursion leg — missing Execute-as is a field-presence problem (`validateAssignmentFields`), not a host-introspection failure.
 
@@ -97,9 +97,9 @@ export function antiRecursionPrecheck(subagentType: string, executeAs: string): 
 ...composeDispatchGate(header, { caller: dispatchCallerOf(config, callerAgent), callerRequired: true, writable }).violations
 ```
 
-### OpenCode (`packages/opencode/src/mstar.ts`)
+### OpenCode v2 (`packages/opencode-v2/src/gates/dispatch.ts`)
 
-No caller leg: `validateDispatchAssignment` (`packages/opencode/src/mstar.ts:1062`) composes the gate without a `caller`, because `args.subagent`/`args.subagent_type` name the spawn TARGET, not the dispatching agent. The field/branch gates and `applyEnforcement` still apply.
+`execute.before` receives `event.agent` as the caller; `dispatch.ts` passes `caller: typeof event.agent === "string" ? event.agent : ""` with `callerRequired: true` into `composeDispatchGate`, while `input.agent` stays the spawn TARGET. The field/branch gates and `applyEnforcement` still apply; the gate tests live in `packages/opencode-v2/src/gates/dispatch-gate.test.ts`.
 
 ## Related
 

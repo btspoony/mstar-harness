@@ -73,11 +73,6 @@ function definition(id: string): CommandDefinition {
   return found;
 }
 
-function writeJson(path: string, value: unknown): void {
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
-}
-
 function dataOf(result: CommandEnvelope): Record<string, unknown> {
   if (result.status !== "ok" || result.data === null || typeof result.data !== "object" || Array.isArray(result.data)) {
     throw new Error(`expected successful object result, got ${JSON.stringify(result)}`);
@@ -110,7 +105,7 @@ async function storeSnapshot(harnessDir: string): Promise<{ revision: number; ep
 describe("store and execution command surface", () => {
   test("registers the store, collaboration and remote operator verbs", () => {
     expect(getStoreCommandDefinitions().map(({ id }) => id)).toEqual([
-      "store.init", "store.upgrade", "store.migrate", "store.backup", "store.activate", "store.retire",
+      "store.init", "store.upgrade", "store.backup",
       "store.composite-abandon",
       "store.collaboration.restore",
       "store.collaboration.adopt",
@@ -157,7 +152,7 @@ describe("store and execution command surface", () => {
     expect(refused.next).toBeUndefined();
   });
 
-  test("initializes despite symlinked project residuals, refuses the retired migration preview and backs up an explicitly named fixture store", async () => {
+  test("initializes despite symlinked project residuals and backs up an explicitly named fixture store", async () => {
     const root = fixture("store-lifecycle");
     const harness = join(root, ".mstar");
     mkdirSync(harness, { recursive: true });
@@ -171,10 +166,6 @@ describe("store and execution command surface", () => {
     if (initialized.status !== "ok") throw new Error(JSON.stringify(initialized));
     expect(dataOf(initialized).authorityState).toBe("active");
     expect(existsSync(join(harness, "store.db"))).toBe(true);
-
-    const migrate = await invoke(definition("store.migrate"), { harness }, root);
-    expect(migrate).toMatchObject({ status: "refused", code: "store.migration-retired" });
-    expect(migrate.status === "refused" ? String(migrate.details?.recovery) : "").toContain("docs/migration-6.0.md");
 
     const manifest = join(root, "recovery.json");
     const backup = await invoke(definition("store.backup"), { harness, out: manifest }, root);
@@ -249,37 +240,6 @@ describe("store and execution command surface", () => {
     expect(result.status).toBe("refused");
     expect(result.code).toBe("store.already-exists");
     expect(existsSync(join(harness, "store.db"))).toBe(false);
-  });
-
-  test("refuses activation of an unapplied migration at the control-root store", async () => {
-    const root = fixture("store-barriers");
-    const control = join(root, "control");
-    mkdirSync(control, { recursive: true });
-    const init = await invoke(definition("store.init"), { harness: control }, root);
-    expect(init.status).toBe("ok");
-    const before = await storeSnapshot(control);
-
-    const manifestPath = join(root, "manifest.json");
-    writeJson(manifestPath, {
-      version: 1,
-      controlRoot: control,
-      sources: [],
-      sourceSetDigest: "synthetic-source-set",
-      mappings: [],
-      unresolved: [],
-      vocabulary: { lifecycle: {}, severity: {}, kind: "review-obligation" },
-      retirement: { registers: [] },
-      blocksApply: false,
-    });
-    const attestationPath = join(root, "attestation.json");
-    writeJson(attestationPath, { attestedAt: "2026-09-26T00:00:00.000Z", operator: "fixture-operator", consumers: [], stoppedSessions: [] });
-    // `--operator` is required since the attestation is generated (I-000297):
-    // the barrier's precondition failure this test pins is the engine's stale
-    // refusal, reached with a complete input.
-    const activation = await invoke(definition("store.activate"), { harness: control, manifest: manifestPath, operator: "fixture-operator", attestation: attestationPath }, root, control);
-    expect(activation.status).toBe("refused");
-    if (activation.status === "refused") expect(activation.code).toBe("store.activation-stale");
-    expect(await storeSnapshot(control)).toEqual(before);
   });
 
 });

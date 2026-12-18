@@ -53,7 +53,7 @@
  *   (preset-exempt, never gated by `Skill presets:`).
  * - Phase transitions → `evaluatePhaseGate` (engine) and the close-state probe
  *   suites (`packages/engine/src/domains/workflow/execution-store.test.ts`,
- *   `packages/commands/test/coordination-checks.test.ts`,
+ *   `packages/commands/test/iteration-commands.test.ts`,
  *   `packages/cli/test/execution-session.test.ts`); this suite asserts none
  *   of them.
  *
@@ -222,7 +222,6 @@ function buildGraph(rootDir: string): ClosureReport {
  // plus this role-owned boundary is the whole closure. There is therefore
  // NO leaf→core edge in the unconditional graph anymore.
 
- // Anchor checks.
   const missingAnchors: string[] = [];
   for (const { file, heading, why } of LOAD_BEARING_ANCHORS) {
     const abs = join(rootDir, file);

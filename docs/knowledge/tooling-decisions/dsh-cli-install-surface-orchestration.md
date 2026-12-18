@@ -21,6 +21,7 @@ tags:
 
 # dsh CLI install-surface orchestration (two-command contract, probe facts, fail-loud)
 
+
 ## Context
 
 `@mstar-harness/dsh` installs as a dsh plugin via the **two-command contract** (roadmap §8.3, `architecture-patterns/dsh-plugin-dependency-activation.md` F2/F4): `dsh plugin --profile web add @mstar-harness/dsh` **then** `dsh plugin --profile web add dsh-llm-fallbacks`. Folding a fallbacks row into the mstar bundle patch is falsified (duplicate loader entry id boot failure / dual plugin instance). The CLI needed a one-shot surface (`init --target dsh`) that automates the contract without violating it.

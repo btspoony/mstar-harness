@@ -19,7 +19,7 @@ related_components:
   - packages/engine/src/domains/workflow/iteration.ts
   - packages/commands/src/families/coordination-checks.impl.ts
   - packages/engine/test/iteration.test.ts
-  - packages/commands/test/coordination-checks.test.ts
+  - packages/commands/test/iteration-commands.test.ts
 ---
 
 # One evaluator owns the verdict; callers supply facts, never arithmetic

@@ -47,7 +47,6 @@ export type PlanPathRefusalCode =
   | "plan-path.invalid-pointer"
   | "plan-path.not-a-file"
   | "plan-path.unreadable"
-  | "plan-path.conflicting-declaration"
   | "plan-path.identity-mismatch";
 
 /** The typed refusal every rejection of this module uses. */

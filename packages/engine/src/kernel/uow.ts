@@ -27,7 +27,7 @@ import {
 } from "./contracts.js";
 import { CoordinationError, isPlainObject } from "./coordination-primitives.js";
 import { storeDbPath } from "./path.js";
-import { legacyRetirementStarted, openStore } from "./store-db.js";
+import { openStore } from "./store-db.js";
 
 /** UnitOfWork port unifying execution, collaboration, and remote-cache SQLite lanes. */
 export interface UnitOfWork {
@@ -102,7 +102,7 @@ export function readExecutionMetaRow(db: StoreDb): ExecutionMeta {
   };
 }
 
-function authorityActivationPointer(db: StoreDb, authorityState: string): string {
+function authorityActivationPointer(authorityState: string): string {
   if (authorityState !== "staged") {
     return (
       " Execution state is never imported: recover work items from Git and collaboration, then initialize a fresh " +
@@ -110,26 +110,27 @@ function authorityActivationPointer(db: StoreDb, authorityState: string): string
       "refused, never upgraded."
     );
   }
-  return legacyRetirementStarted(db)
-    ? " This staged store belongs to `mstar store init --discard-legacy`: finish or retry that discard with " +
-        "`mstar store init --discard-legacy --harness <abs>`."
-    : " Finish the reviewed activation with `mstar store activate --manifest <migration.json> --operator <name>`.";
+  return (
+    " This staged execution store comes from a retired legacy-input discard: finish or abandon that discard on the " +
+    "5.x release line described in docs/migration-6.0.md, move the staged store and its sidecars aside, then initialize " +
+    "a fresh execution store (`mstar harness init` then `mstar store init`)."
+  );
 }
 
 /** Resolve the current ACTIVE execution authority verdict of one trusted control root. */
 export async function resolveCurrentAuthority(context: StoreContext): Promise<AuthorityVerdict> {
   const handle = await openStore(context, "read");
   try {
-    if (handle.execution === null || handle.execution.authorityState !== "active") {
+    if (handle.execution.authorityState !== "active") {
       throw new ExecutionError(
         "execution.not-active",
         `The control harness at ${context.harnessDir} records no ACTIVE execution authority ` +
-          `(recorded state: ${handle.execution === null ? "absent \u2014 the schema predates the execution domain" : handle.execution.authorityState}). ` +
-          "The pre-activation file route is retired, so there is no second authority to fall back to: " +
-          (handle.execution?.authorityState === "staged" && legacyRetirementStarted(handle.db)
-            ? "this staged store belongs to `mstar store init --discard-legacy`, so finish or retry that discard, then retry."
-            : "finish the reviewed activation with `mstar store activate --manifest <migration.json> --operator <name>` for a " +
-              "staged store, or retire the file-era inputs and initialize a fresh execution store, then retry."),
+          `(recorded state: ${handle.execution.authorityState}). The pre-activation file route is retired, so there is no ` +
+          "second authority to fall back to: " +
+          (handle.execution.authorityState === "staged"
+            ? "finish or abandon the staged legacy-input discard on the 5.x release line described in docs/migration-6.0.md, " +
+              "move the staged store and its sidecars aside, then initialize a fresh execution store with mstar store init, then retry."
+            : "initialize a fresh execution store with mstar store init, then retry."),
       );
     }
     return { route: "execution", handle: { storeId: handle.storeId, epoch: handle.epoch } };
@@ -141,7 +142,7 @@ export async function resolveCurrentAuthority(context: StoreContext): Promise<Au
 /** Require an active execution authority inside an open execution transaction. */
 export function assertActiveExecutionAuthority(tx: ExecutionTransaction, message: string): void {
   if (tx.execution.authorityState !== "active") {
-    throw new ExecutionError("execution.not-active", `${message}${authorityActivationPointer(tx.db, tx.execution.authorityState)}`);
+    throw new ExecutionError("execution.not-active", `${message}${authorityActivationPointer(tx.execution.authorityState)}`);
   }
 }
 
@@ -182,15 +183,6 @@ export function runExecution<T>(
   return ownedTransactions.run(new Set([...(held ?? []), dbPath]), async () => {
     const handle = await openStore(context, "write");
     try {
-      if (handle.execution === null) {
-        throw new ExecutionError(
-          "execution.not-active",
-          `the store at ${dbPath} predates the execution schema (migration ${handle.schemaVersion} applied). ` +
-            `There is no execution authority to transact against \u2014 a store written by another build is never upgraded: ` +
-            `recover work items from Git and collaboration and initialize a fresh execution store before writing ` +
-            `execution state; nothing was written.`,
-        );
-      }
       handle.db.exec("begin immediate");
       const execution = readExecutionMetaRow(handle.db);
       const identity = readStoreIdentity(handle.db);
@@ -233,13 +225,6 @@ export async function readExecution<T>(
 ): Promise<T> {
   const handle = await openStore(context, "read");
   try {
-    if (handle.execution === null) {
-      throw new ExecutionError(
-        "execution.not-active",
-        "this store predates the execution schema, so it has no execution authority. Upgrade the store and " +
-          "initialize the execution domain before reading execution state.",
-      );
-    }
     const db = handle.db;
     db.exec("begin");
     try {
@@ -247,8 +232,7 @@ export async function readExecution<T>(
       if (meta.authorityState !== "active") {
         throw new ExecutionError(
           "execution.not-active",
-          `the execution authority is ${meta.authorityState}; ${requires}. ` +
-            `A staged store is inspectable only through migration diagnostics.${authorityActivationPointer(db, meta.authorityState)}`,
+          `the execution authority is ${meta.authorityState}; ${requires}.${authorityActivationPointer(meta.authorityState)}`,
         );
       }
       const store = readStoreIdentity(db);

@@ -30,6 +30,7 @@ applies_when:
 
 # dsh corridor upgrade adaptation seams (tool execution, augmentation visibility, cordis family)
 
+
 ## Context
 
 The dsh `0.2.1-rc.5 → 0.2.2-rc.1` corridor bump (plan `<plan-id>.2.2-rc1-upgrade`) rewrote the tool-execution layer, stopped merging one Cordis `Context` augmentation into consumer types, and moved the `@deepseek-ai/cordis` family. Each change surfaced at a different gate (runtime test failure, `typecheck:src`, silent peer-resolution drift), so no single check catches them all. This page records the seven seams a future dsh corridor bump must re-check, using the verified facts of the `0.2.2-rc.1`, `0.2.3-alpha.4`, `0.3.0-rc.1`, `0.3.0-rc.2` and rc.3 hops as the reference instances. Lock regeneration, phantom-import compensation, and baseline-first attribution for corridor bumps generally are owned by `tooling-decisions/dsh-peer-corridor-lock-regen-and-phantom-deps.md` — read both pages for a corridor bump.

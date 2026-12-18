@@ -281,3 +281,23 @@ describe("checkAdrTree — an unterminated fence", () => {
     expect(failure.recovery).toContain("closing fence");
   });
 });
+
+describe("checkAdrTree — baseline row files", () => {
+  test("adr.version-pin-baseline-missing-file: a row whose named file is gone fails and names its recovery", () => {
+    const result = withTree(
+      { "implemented/architecture/2026-01-01-example.md": record("implemented", IMPLEMENTED_SECTIONS) },
+      (root) => {
+        mkdirSync(join(root, "scripts"), { recursive: true });
+        writeFileSync(
+          join(root, "scripts", "version-pin-baseline.json"),
+          JSON.stringify([{ file: "docs/gone.md", line: 1, claim: "1.2.3", category: "resolved-patch" }]),
+        );
+        return checkAdrTree(root);
+      },
+    );
+    expect(result.failures.map((f) => f.code)).toEqual(["adr.version-pin-baseline-missing-file"]);
+    const [failure] = result.failures;
+    expect(failure.message).toContain("docs/gone.md");
+    expect(failure.recovery).toContain("delete that row");
+  });
+});

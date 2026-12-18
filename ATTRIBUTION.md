@@ -1,4 +1,6 @@
-# Attributions
+# Attribution
+
+<!-- version-pin-exempt: observed-environment -->
 
 Third-party provenance for Morning Star harness assets. Runtime skill files stay link-free; this file is the single place for external-source attribution.
 

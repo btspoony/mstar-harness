@@ -3,7 +3,7 @@
 `workflow.html`, `workflow.svg`, `workflow.zh.html` and `workflow.zh.svg` are generated. Edit the
 candidates — `workflow.archify.json` and `workflow.zh.archify.json` — never the rendered files.
 
-The generator is the external Archify CLI (v3.2.0 at the last render), not a repository script, so
+The generator is the external Archify CLI (the recorded release at the last render), not a repository script, so
 this page is the only regeneration path and it is manual:
 
 ```bash

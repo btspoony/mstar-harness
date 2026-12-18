@@ -46,7 +46,7 @@ Install through the host's native plugin manager, or this CLI's `init` flow wher
   - Native: `omp plugin install @mstar-harness/omp`
 - **OpenCode**
   - CLI: `npx @mstar-harness/cli init --target opencode`
-  - Native: `@mstar-harness/opencode` for OpenCode 1.x, `@mstar-harness/opencode-v2` for OpenCode 2.x — add it to the plugin list in [`opencode.json`](INSTALL.md#opencode), then restart OpenCode
+  - Native: `@mstar-harness/opencode-v2` — add it to the plugin list in [`opencode.json`](INSTALL.md#opencode), then restart OpenCode
 - **Cursor** — needs `git`
   - CLI: `npx @mstar-harness/cli init --target cursor`
   - Native: `git clone https://github.com/btspoony/mstar-harness.git ~/.cursor/plugins/local/morning-star-harness`, then **Developer: Reload Window**
@@ -69,7 +69,7 @@ Install through the host's native plugin manager, or this CLI's `init` flow wher
   - CLI: `npx @mstar-harness/cli init --target agy --scope project`
   - Native: `agy plugin install https://github.com/btspoony/mstar-harness`
 
-Upgrading an existing 4.x install is a reviewed cutover, not an installer step; follow [`docs/migration-5.0.md`](docs/migration-5.0.md). A 5.x install upgrades by finishing in-flight work first; the old-to-new command map and the checks around the update are in [Upgrading from 5.x](INSTALL.md#upgrading-from-5x). The 5.x → 6.0 breaking and behavioral changes and the upgrade path are in [`docs/migration-6.0.md`](docs/migration-6.0.md).
+Upgrading an existing pre-5.0 install is a reviewed cutover, not an installer step; follow [`docs/migration-5.0.md`](docs/migration-5.0.md). A 5.0-line install upgrades by finishing in-flight work first; the old-to-new command map and the checks around the update are in [Upgrading from 5.0](INSTALL.md#upgrading-from-5x). The 5.0 → 6.0 breaking and behavioral changes and the upgrade path are in [`docs/migration-6.0.md`](docs/migration-6.0.md).
 
 ## Use
 
@@ -263,8 +263,8 @@ Host wiring, the issue and roadmap command families, and the details behind thes
 - [`docs/runtime-reference.md`](docs/runtime-reference.md) — components, storage layout, four-layer architecture, roles and skills, CLI and MCP reference.
 - [`INSTALL.md`](INSTALL.md) — install and verification per host, plus the `report` command in detail.
 - [`docs/commands.md`](docs/commands.md) — the eight direct slash commands (`amazing-*`, `codebase-*`) and skill entries (`orche`, `mgr`, `pm`, `pm-iteration`, `drt`): arguments, when to use, owning skill.
-- [`docs/migration-5.0.md`](docs/migration-5.0.md) — upgrading from 4.9.x to 5.0: breaking changes, cutover ladder and refusal recovery.
-- [`docs/migration-6.0.md`](docs/migration-6.0.md) — upgrading from 5.x to 6.0: breaking and behavioral changes, upgrade path and recovery.
+- [`docs/migration-5.0.md`](docs/migration-5.0.md) — upgrading from the 4.9 line to 5.0: breaking changes, cutover ladder and refusal recovery.
+- [`docs/migration-6.0.md`](docs/migration-6.0.md) — upgrading from 5.0 to 6.0: breaking and behavioral changes, upgrade path and recovery.
 - [`CONCEPTS.md`](CONCEPTS.md) — the vocabulary the harness uses across skills and docs.
 - Release notes: [`CHANGELOG.md`](CHANGELOG.md) / [`CHANGELOG_CN.md`](CHANGELOG_CN.md). CLI flags: the **`mstar-use-cli`** skill.
 - Maintainers: [`AGENTS.md`](AGENTS.md).

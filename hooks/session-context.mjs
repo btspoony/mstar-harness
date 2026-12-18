@@ -12,7 +12,7 @@ var __esm = (fn, res, err) => () => {
   return res;
 };
 
-// packages/engine/dist/chunks/index-cmghs1ps.js
+// packages/engine/dist/chunks/index-kv4vkfps.js
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -73,7 +73,7 @@ function declaredNodeFloorFrom2(moduleDir) {
       continue;
     const manifest = parsed;
     const name = manifest["name"];
-    if (name !== "morning-star" && name !== "@mstar-harness/engine" && name !== "@mstar-harness/cli" && name !== "@mstar-harness/omp" && name !== "@mstar-harness/dsh" && name !== "@mstar-harness/opencode" && name !== "@mstar-harness/opencode-v2") {
+    if (name !== "morning-star" && name !== "@mstar-harness/engine" && name !== "@mstar-harness/cli" && name !== "@mstar-harness/omp" && name !== "@mstar-harness/dsh" && name !== "@mstar-harness/opencode-v2") {
       continue;
     }
     const engines = manifest["engines"];
@@ -4122,7 +4122,7 @@ var CoordinationError2, writeAuthorizations, PLAN_PROGRESS_STATUSES2, SHA256_HEX
 # Tracked results live under .agents/ and .mstarc declares the layout.
 .mstar/
 `, GITIGNORE_PROCESS_ENTRIES;
-var init_index_cmghs1ps = __esm(() => {
+var init_index_kv4vkfps = __esm(() => {
   CoordinationError2 = class CoordinationError2 extends Error {
     code;
     details;
@@ -4142,9 +4142,9 @@ var init_index_cmghs1ps = __esm(() => {
   HarnessLayoutKeyRetiredError2 = class HarnessLayoutKeyRetiredError2 extends Error {
     key;
     code = "harness.layout-key-retired";
-    recovery = "Remove project_dir from .mstarc and declare local notes with notes_dir (default .mstar/notes/). " + "Repositories still holding file-era residual registers run `mstar store migrate` on the preceding " + "supported release as described in docs/migration-6.0.md before upgrading.";
+    recovery = "Remove project_dir from .mstarc and declare local notes with notes_dir (default .mstar/notes/). " + "Repositories still holding file-era residual registers use the published 5.x release line pre-upgrade bridge " + "described in docs/migration-6.0.md before upgrading.";
     constructor(key, file) {
-      super(`harness.layout-key-retired: ${file ?? ".mstarc"} declares the retired [config] ${key} key; ` + "the key is no longer read. Recovery: remove project_dir and use notes_dir for local dated notes " + "(default .mstar/notes/). Repositories still holding file-era residual registers run `mstar store migrate` " + "on the preceding supported release as described in docs/migration-6.0.md before upgrading.");
+      super(`harness.layout-key-retired: ${file ?? ".mstarc"} declares the retired [config] ${key} key; ` + "the key is no longer read. Recovery: remove project_dir and use notes_dir for local dated notes " + "(default .mstar/notes/). Repositories still holding file-era residual registers use the published 5.x " + "release line pre-upgrade bridge described in docs/migration-6.0.md before upgrading.");
       this.key = key;
       this.name = "HarnessLayoutKeyRetiredError";
     }
@@ -6650,7 +6650,7 @@ var init_index_cmghs1ps = __esm(() => {
 `).filter((line) => line.startsWith(".mstar/") || line.startsWith("!.mstar/")).map((line) => line.trim());
 });
 
-// packages/engine/dist/chunks/index-d6btz2k4.js
+// packages/engine/dist/chunks/index-e28ngn16.js
 import { createRequire } from "node:module";
 import { createHash as createHash2, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -6982,14 +6982,6 @@ function validateAppliedMigrations2(applied, migrations = MIGRATIONS2, db) {
   }
   return max;
 }
-function legacyRetirementStarted2(db) {
-  try {
-    const row = db.prepare("select legacy_input_retirement from store_meta where id = 1").get();
-    return row?.legacy_input_retirement === "started";
-  } catch {
-    return false;
-  }
-}
 function heldCollaborationTables2(db, onHeld) {
   return heldTablesAmong(db, COLLABORATION_HELD_TABLES, onHeld);
 }
@@ -7091,7 +7083,7 @@ async function openStore2(context, mode, options = {}) {
   const timeout = busyTimeoutMs2(options.busyTimeoutMs);
   assertAbsentOrRegularStoreFile2(dbPath);
   if (!existsSync2(dbPath)) {
-    throw new StoreError2("store.not-initialized", `No execution store exists at ${dbPath}, and the pre-activation file route is retired. For a genuinely ` + `empty workspace, run "mstar harness init" then "mstar store init" to create and activate the store; ` + `for a workspace holding historical file state, run ` + `"mstar store init --discard-legacy --harness ${JSON.stringify(resolve4(context.harnessDir))}" to ` + `retire those inputs and create the store. Nothing was created.`);
+    throw new StoreError2("store.not-initialized", `No execution store exists at ${dbPath}, and the pre-activation file route is retired. For a genuinely ` + `empty workspace, run "mstar harness init" then "mstar store init" to create the active execution store; ` + "a workspace holding historical file-era inputs uses the 5.x release line bridge described in " + "docs/migration-6.0.md first. Nothing was created.");
   }
   const attempts = mode === "read" ? READ_OPEN_ATTEMPTS2 : 1;
   for (let attempt = 1;; attempt++) {
@@ -8089,7 +8081,7 @@ function bindingPath(context) {
   return join32(context.harnessDir, COLLABORATION_BINDING_FILE2);
 }
 function malformedBinding(context) {
-  throw new StoreError2("collaboration.stale-binding", `The collaboration binding at ${bindingPath(context)} is malformed, so this checkout cannot be proven to belong to the ` + `authority it would use. Re-record it deliberately with the supported authority verb (store init / store activate) ` + `or restore the recorded binding; nothing was read or modified.`);
+  throw new StoreError2("collaboration.stale-binding", `The collaboration binding at ${bindingPath(context)} is malformed, so this checkout cannot be proven to belong to the ` + `authority it would use. Re-record it deliberately with the supported authority verb (store init / store collaboration adopt) ` + `or restore the recorded binding; nothing was read or modified.`);
 }
 function readCollaborationBinding2(context) {
   let text;
@@ -8391,8 +8383,7 @@ create table store_meta(
   authority_epoch integer not null,
   revision integer not null,
   created_at text not null,
-  activated_at text,
-  legacy_input_retirement text check (legacy_input_retirement in ('started','complete'))
+  activated_at text
 );
 create table projection_meta(
   id integer primary key check (id = 1),
@@ -8597,16 +8588,6 @@ create table execution_collaboration_intents(
 create unique index execution_collaboration_intents_pending_plan
   on execution_collaboration_intents(execution_epoch, workflow_id, plan_id)
   where phase = 'prepared' and plan_id is not null;
-create table legacy_input_retirement(
-  from_path text primary key,
-  kind text not null check (kind in ('project-register','status','workflow-snapshot','iteration-index')),
-  to_path text not null,
-  sha256 text not null check (length(sha256) = 64),
-  state text not null check (state in ('pending','moved')),
-  cause text,
-  moved_at text
-);
-create index legacy_input_retirement_state on legacy_input_retirement(state);
 insert into store_meta(id, store_id, authority_state, authority_epoch, revision, created_at)
 values (
   1,
@@ -9693,8 +9674,8 @@ update remote_observations
       code = 'remote.reobserve-required', snapshot_json = null
   where snapshot_json is not null;
 `, COLLABORATION_CATALOG_FREE_SCHEMA, COLLABORATION_REPOSITORY_SCOPE_SCHEMA, COLLABORATION_MIGRATIONS2, COLLABORATION_REMOTE_TABLES, COLLABORATION_OUTBOX_TABLES, COLLABORATION_V7_TABLES, COLLABORATION_CATALOG_TABLES, COLLABORATION_V8_TABLES, COLLABORATION_V11_TABLES, COLLABORATION_DROPPED_TABLES, COLLABORATION_TABLES, COLLABORATION_V1_COLUMNS2, COLLABORATION_COLUMNS2, COLLABORATION_V2_COLUMNS, COLLABORATION_OUTBOX_COLUMNS, COLLABORATION_MOVE_COLUMNS, COLLABORATION_ROUTE_COLUMNS, COLLABORATION_V3_COLUMNS, COLLABORATION_V4_COLUMNS, COLLABORATION_V5_ROUTE_COLUMNS, COLLABORATION_V6_COLUMNS, COLLABORATION_V7_COLUMNS, COLLABORATION_V8_COLUMNS, COLLABORATION_V9_COLUMNS, COLLABORATION_V10_COLUMNS, COLLABORATION_V11_COLUMNS2, COLLABORATION_CURRENT_COLUMNS2, COLLABORATION_KEY_LAYOUT_V2, COLLABORATION_KEY_LAYOUT_OUTBOX, COLLABORATION_KEY_LAYOUT, COLLABORATION_KEY_LAYOUT_MOVE, COLLABORATION_KEY_LAYOUT_ROUTE, COLLABORATION_KEY_LAYOUT_CURRENT, COLLABORATION_KEY_LAYOUT_PROJECTS, COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS, COLLABORATION_KEY_LAYOUT_CATALOG_HOME, COLLABORATION_KEY_LAYOUT_REPOSITORY_SCOPE, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH, COLLABORATION_MOVE_TABLES, COLLABORATION_V6_TABLES, COLLABORATION_V3_TABLES, COLLABORATION_V2_TABLES, COLLABORATION_V1_TABLES, PASS_THROUGH_STORE_CODES, TRANSACTION_CONTROL_KEYWORDS, CARRIED_BINDING_COLUMNS, CARRIED_INTENT_COLUMNS, SELECTOR_COMMIT, REMOTE_CACHE_RECOVERY_TABLES, RECOVERY_FORBIDDEN_FORM, RECOVERY_FORBIDDEN_REPLACE;
-var init_index_d6btz2k4 = __esm(() => {
-  init_index_cmghs1ps();
+var init_index_e28ngn16 = __esm(() => {
+  init_index_kv4vkfps();
   RUNTIME_GLOBAL = globalThis;
   SCHEMA_VERSION_TABLE_SQL2 = "create table schema_version(" + "version integer primary key," + "name text not null unique," + "checksum text not null," + "applied_at text not null)";
   MIGRATIONS2 = [
@@ -10651,7 +10632,7 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
   RECOVERY_FORBIDDEN_REPLACE = /(?:^|;)\s*replace\s+into\b/;
 });
 
-// packages/engine/dist/chunks/index-56s8v6t3.js
+// packages/engine/dist/chunks/index-0n6kf4t9.js
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 function corruptExecution(detail) {
   return new StoreError2("store.corrupt", `${detail}; the execution authority cannot be verified`);
@@ -10677,11 +10658,11 @@ function readExecutionMetaRow2(db) {
     activatedAt: row.activated_at ?? null
   };
 }
-function authorityActivationPointer(db, authorityState) {
+function authorityActivationPointer(authorityState) {
   if (authorityState !== "staged") {
     return " Execution state is never imported: recover work items from Git and collaboration, then initialize a fresh " + "execution store (`mstar harness init` then `mstar store init`); a store written by another build is " + "refused, never upgraded.";
   }
-  return legacyRetirementStarted2(db) ? " This staged store belongs to `mstar store init --discard-legacy`: finish or retry that discard with " + "`mstar store init --discard-legacy --harness <abs>`." : " Finish the reviewed activation with `mstar store activate --manifest <migration.json> --operator <name>`.";
+  return " This staged execution store comes from a retired legacy-input discard: finish or abandon that discard on the " + "5.x release line described in docs/migration-6.0.md, move the staged store and its sidecars aside, then initialize " + "a fresh execution store (`mstar harness init` then `mstar store init`).";
 }
 function runExecution2(context, transition) {
   const dbPath = storeDbPath2(context);
@@ -10692,9 +10673,6 @@ function runExecution2(context, transition) {
   return ownedTransactions.run(new Set([...held ?? [], dbPath]), async () => {
     const handle = await openStore2(context, "write");
     try {
-      if (handle.execution === null) {
-        throw new ExecutionError2("execution.not-active", `the store at ${dbPath} predates the execution schema (migration ${handle.schemaVersion} applied). ` + `There is no execution authority to transact against — a store written by another build is never upgraded: ` + `recover work items from Git and collaboration and initialize a fresh execution store before writing ` + `execution state; nothing was written.`);
-      }
       handle.db.exec("begin immediate");
       const execution = readExecutionMetaRow2(handle.db);
       const identity = readStoreIdentity2(handle.db);
@@ -10724,15 +10702,12 @@ function runExecution2(context, transition) {
 async function readExecution2(context, body, requires = "ordinary execution reads require an active authority") {
   const handle = await openStore2(context, "read");
   try {
-    if (handle.execution === null) {
-      throw new ExecutionError2("execution.not-active", "this store predates the execution schema, so it has no execution authority. Upgrade the store and " + "initialize the execution domain before reading execution state.");
-    }
     const db = handle.db;
     db.exec("begin");
     try {
       const meta = readExecutionMetaRow2(db);
       if (meta.authorityState !== "active") {
-        throw new ExecutionError2("execution.not-active", `the execution authority is ${meta.authorityState}; ${requires}. ` + `A staged store is inspectable only through migration diagnostics.${authorityActivationPointer(db, meta.authorityState)}`);
+        throw new ExecutionError2("execution.not-active", `the execution authority is ${meta.authorityState}; ${requires}.${authorityActivationPointer(meta.authorityState)}`);
       }
       const store = readStoreIdentity2(db);
       const result = body({ db, storeId: store.storeId, epoch: store.epoch, execution: meta });
@@ -10759,9 +10734,9 @@ function createUnitOfWork2() {
   };
 }
 var ownedTransactions, unitOfWork2, STORED_COMPOSITE_KINDS;
-var init_index_56s8v6t3 = __esm(() => {
-  init_index_cmghs1ps();
-  init_index_d6btz2k4();
+var init_index_0n6kf4t9 = __esm(() => {
+  init_index_kv4vkfps();
+  init_index_e28ngn16();
   ownedTransactions = new AsyncLocalStorage2;
   unitOfWork2 = createUnitOfWork2();
   STORED_COMPOSITE_KINDS = new Set([
@@ -10771,10 +10746,10 @@ var init_index_56s8v6t3 = __esm(() => {
   ]);
 });
 
-// packages/engine/dist/chunks/index-qzq072fv.js
+// packages/engine/dist/chunks/index-sd5hav3f.js
 var GOAL_CONTRACT_PARTS, GOAL_CONTRACT_PART_LIST, TRACE_COLUMNS, TRACE_COLUMN_LIST, TRACE_SEPARATOR_ROW, TRACE_SEPARATOR_REFUSAL;
-var init_index_qzq072fv = __esm(() => {
-  init_index_cmghs1ps();
+var init_index_sd5hav3f = __esm(() => {
+  init_index_kv4vkfps();
   GOAL_CONTRACT_PARTS = ["Goal", "Target users", "Expected behavior change", "Non-goals", "Success signals", "Assumptions"];
   GOAL_CONTRACT_PART_LIST = GOAL_CONTRACT_PARTS.map((part) => `### ${part}`).join(", ");
   TRACE_COLUMNS = ["ID", "Contract revision", "Goal items", "Evidence type", "Prototype revision", "Definition"];
@@ -10796,12 +10771,12 @@ var init_index_qzq072fv = __esm(() => {
   };
 });
 
-// packages/engine/dist/chunks/index-9mfhv8np.js
-var init_index_9mfhv8np = __esm(() => {
-  init_index_cmghs1ps();
+// packages/engine/dist/chunks/index-rv7ap6fm.js
+var init_index_rv7ap6fm = __esm(() => {
+  init_index_kv4vkfps();
 });
 
-// packages/engine/dist/chunks/index-4evq2yt0.js
+// packages/engine/dist/chunks/index-1x0rv98b.js
 import { basename as basename6, isAbsolute as isAbsolute2, join as join33, relative as relative3, resolve as resolve23, sep as sep3 } from "node:path";
 function violation2(severity, code, message, fix) {
   return { ok: false, severity, code, message, fix };
@@ -11460,12 +11435,12 @@ async function readExecutionAuthority2(context, selection = {}) {
   return { data: view, token, storeId: state.storeId, epoch: state.epoch };
 }
 var OPERATION_CHECKOUT_KEYS, DELIVERY_COMMIT_RE, GitInputPinError2, COMMIT_PATTERN, SHA256_PATTERN, SESSION_DECODER, GIT_CAPTURE_MAX_BYTES2;
-var init_index_4evq2yt0 = __esm(() => {
-  init_index_cmghs1ps();
-  init_index_d6btz2k4();
-  init_index_56s8v6t3();
-  init_index_qzq072fv();
-  init_index_9mfhv8np();
+var init_index_1x0rv98b = __esm(() => {
+  init_index_kv4vkfps();
+  init_index_e28ngn16();
+  init_index_0n6kf4t9();
+  init_index_sd5hav3f();
+  init_index_rv7ap6fm();
   OPERATION_CHECKOUT_KEYS = [
     "path",
     "purpose",
@@ -11495,12 +11470,12 @@ var init_index_4evq2yt0 = __esm(() => {
 import { AsyncLocalStorage as AsyncLocalStorage3 } from "node:async_hooks";
 var invocation, MAX_OUTPUT_BYTES, REFLOG_DISABLED, REFLOG_ENABLED, MAX_STATUS_CONTENT_LENGTH, STORE_AUTHORITY_FILES, STORE_AUTHORITY_NAMES, fsStoreInstances, NOTE_KEYS, NOTE_KEY_ORDER, MARKER_KEYS, MARKER_KEY_ORDER, DROPPED_KEYS, DROPPED_KEY_ORDER;
 var init_workflow = __esm(() => {
-  init_index_cmghs1ps();
-  init_index_d6btz2k4();
-  init_index_56s8v6t3();
-  init_index_4evq2yt0();
-  init_index_qzq072fv();
-  init_index_9mfhv8np();
+  init_index_kv4vkfps();
+  init_index_e28ngn16();
+  init_index_0n6kf4t9();
+  init_index_1x0rv98b();
+  init_index_sd5hav3f();
+  init_index_rv7ap6fm();
   invocation = new AsyncLocalStorage3;
   MAX_OUTPUT_BYTES = 1024 * 1024;
   REFLOG_DISABLED = new Set(["false", "0", "no", "off"]);

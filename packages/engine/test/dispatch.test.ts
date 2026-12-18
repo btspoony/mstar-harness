@@ -162,17 +162,11 @@ describe("validateAssignmentFields — required field matrix", () => {
     expect(r.violations.some((v) => v.code === "assignment.field.task-category")).toBe(false);
   });
 
-  test("missing core fields carry the legacy presence codes as aliases (single parser)", () => {
+  test("missing core fields report exactly one assignment.field violation", () => {
     const r = validateAssignmentFields(assignment({ execute_as: undefined }));
     const executeAs = r.violations.find((v) => v.code === "assignment.field.execute-as");
     expect(executeAs).toBeDefined();
- // Exactly ONE violation for the missing field — the presence namespace is
- // an alias on it, not a second stacked violation.
     expect(r.violations.filter((v) => v.message.includes("execute_as"))).toHaveLength(1);
-    expect(executeAs!.aliases).toContain("assignment.presence.missing-execute-as");
- // Branch-form violations carry no presence alias.
-    const branchMissing = r.violations.find((v) => v.code === "assignment.field.branch-missing");
-    expect(branchMissing?.aliases).toBeUndefined();
   });
 
   test("missing delegation → assignment.field.delegation", () => {

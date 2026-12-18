@@ -47,7 +47,7 @@ Morning Star 为你在用的 AI 编程工具带来一套交付流程 —— 支�
   - 原生：`omp plugin install @mstar-harness/omp`
 - **OpenCode**
   - CLI：`npx @mstar-harness/cli init --target opencode`
-  - 原生：OpenCode 1.x 用 `@mstar-harness/opencode`，2.x 用 `@mstar-harness/opencode-v2`；写入 [`opencode.json`](INSTALL.md#opencode) 的插件列表后重启 OpenCode
+  - 原生：`@mstar-harness/opencode-v2`；写入 [`opencode.json`](INSTALL.md#opencode) 的插件列表后重启 OpenCode
 - **Cursor** —— 需要 `git`
   - CLI：`npx @mstar-harness/cli init --target cursor`
   - 原生：`git clone https://github.com/btspoony/mstar-harness.git ~/.cursor/plugins/local/morning-star-harness`，然后 **Developer: Reload Window**
@@ -70,7 +70,7 @@ Morning Star 为你在用的 AI 编程工具带来一套交付流程 —— 支�
   - CLI：`npx @mstar-harness/cli init --target agy --scope project`
   - 原生：`agy plugin install https://github.com/btspoony/mstar-harness`
 
-从既有的 4.x 安装升级是一次经审查的 cutover，而不是安装器的一步；请遵循 [`docs/migration-5.0.md`](docs/migration-5.0.md)。5.x 安装的升级方式：先完成在途工作，旧命令对照与升级前后的检查见 [从 5.x 升级](INSTALL.md#upgrading-from-5x)。从 5.x 升级到 6.0 的破坏性变更、行为变化与升级路径见 [`docs/migration-6.0.md`](docs/migration-6.0.md)。
+从既有的 pre-5.0 安装升级是一次经审查的 cutover，而不是安装器的一步；请遵循 [`docs/migration-5.0.md`](docs/migration-5.0.md)。5.0 线安装的升级方式：先完成在途工作，旧命令对照与升级前后的检查见 [从 5.0 升级](INSTALL.md#upgrading-from-5x)。从 5.0 升级到 6.0 的破坏性变更、行为变化与升级路径见 [`docs/migration-6.0.md`](docs/migration-6.0.md)。
 
 ## 使用
 
@@ -264,8 +264,8 @@ mstar-harness schema --command issue.close  # 同一份契约的机器可读 JSO
 - [`docs/runtime-reference.md`](docs/runtime-reference.md) —— 组件、存储布局、四层架构、角色与技能、CLI 与 MCP 参考。
 - [`INSTALL.md`](INSTALL.md) —— 各宿主的安装与校验，以及 `report` 命令的完整说明。
 - [`docs/commands.md`](docs/commands.md) —— 八个直接斜杠命令（`amazing-*`、`codebase-*`）与 skill 入口（`orche`、`mgr`、`pm`、`pm-iteration`、`drt`）：参数、适用场景、归属 skill。
-- [`docs/migration-5.0.md`](docs/migration-5.0.md) —— 从 4.9.x 升级到 5.0：破坏性变更、cutover 阶梯与拒绝恢复。
-- [`docs/migration-6.0.md`](docs/migration-6.0.md) —— 从 5.x 升级到 6.0：破坏性与行为变更、升级路径与恢复。
+- [`docs/migration-5.0.md`](docs/migration-5.0.md) —— 从 4.9 线升级到 5.0：破坏性变更、cutover 阶梯与拒绝恢复。
+- [`docs/migration-6.0.md`](docs/migration-6.0.md) —— 从 5.0 升级到 6.0：破坏性与行为变更、升级路径与恢复。
 - [`CONCEPTS.md`](CONCEPTS.md) —— harness 在 skills 与文档中使用的术语表。
 - 更新说明：[`CHANGELOG.md`](CHANGELOG.md) / [`CHANGELOG_CN.md`](CHANGELOG_CN.md)。CLI 参数：**`mstar-use-cli`** skill。
 - 维护者：[`AGENTS.md`](AGENTS.md)。

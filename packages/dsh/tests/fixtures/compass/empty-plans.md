@@ -1,5 +1,5 @@
 ---
-iteration_id: v9.9.8
+iteration_id: iter-fixture-empty
 start_date: 2026-07-01
 status: active
 iteration_base_branch: main

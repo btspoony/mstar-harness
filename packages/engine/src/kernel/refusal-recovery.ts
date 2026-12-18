@@ -42,7 +42,6 @@ export const RECOVERY_INTENTS = [
   "cleanup.git-recorded-head",
   "input.correct",
   "store.initialize",
-  "store.activate",
   "collaboration.bind",
   "collaboration.repository-binding",
   "persist.delete",

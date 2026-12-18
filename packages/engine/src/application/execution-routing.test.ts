@@ -9,13 +9,14 @@
  *
  * - an ACTIVE store answers `resolveExecutionReadRoute` / `resolveCurrentAuthority`
  *   / `readExecutionSource` from the execution DB;
- * - a store that is ABSENT refuses `store.not-initialized` with the TWO-path
- *   bootstrap recovery (`mstar harness init` + `mstar store init` for a
- *   genuinely empty workspace, or `mstar store init --discard-legacy` for a
- *   workspace holding historical file state) — never leftover JSON;
+ * - a store that is ABSENT refuses `store.not-initialized` with the bootstrap
+ *   recovery (`mstar harness init` + `mstar store init` for a genuinely empty
+ *   workspace, and the docs/migration-6.0.md 5.x bridge for a workspace holding
+ *   historical file state) — never leftover JSON;
  * - a store that is PRESENT but not ACTIVE (`legacy`/`staged`) refuses
- *   `execution.not-active`: a staged authority names its reviewed activation,
- *   and a legacy one names Git/collaboration recovery plus a fresh store;
+ *   `execution.not-active`: a staged authority names the 5.x bridge and fresh
+ *   store recovery, and a legacy one names Git/collaboration recovery plus a
+ *   fresh store;
  * - a store that EXISTS and cannot be read refuses through its own frozen
  *   `store.*` code (`store.corrupt` / `store.busy`) instead of degrading;
  * - the read-only MIGRATION importer entry points stay reachable, so a workspace
@@ -135,7 +136,7 @@ describe("execution-route \u2014 every non-ACTIVE store is a typed refusal with 
       expect(refusal.code).toBe("store.not-initialized");
       expect(refusal.message).toContain("mstar harness init");
       expect(refusal.message).toContain("mstar store init");
-      expect(refusal.message).toContain("mstar store init --discard-legacy");
+      expect(refusal.message).toContain("docs/migration-6.0.md");
       expect(refusal.message).toContain("pre-activation file route is retired");
     }
   });
@@ -154,25 +155,10 @@ describe("execution-route \u2014 every non-ACTIVE store is a typed refusal with 
         const refusal = await refusalOf(run);
         expect(refusal.code).toBe("execution.not-active");
         expect(refusal.message).toContain(state);
-        expect(refusal.message).toContain(state === "staged" ? "mstar store activate --manifest" : "fresh execution store");
-        expect(refusal.message).toContain("pre-activation file route is retired");
+        expect(refusal.message).toContain("docs/migration-6.0.md");
       }
       // The DB adapter keeps its own authority-state vocabulary.
       expect(await refusalOf(() => readExecutionAuthority(fx.context))).toMatchObject({ code: "execution.not-active" });
-    }
-  });
-
-  test("a staged store from --discard-legacy names the discard retry, never the register activation", async () => {
-    const fx = tracked(workspace("exec-route-staged-discard-"));
-    (await initializeStore(fx.context, { authorityState: "staged", legacyInputRetirement: "started" })).close();
-    for (const { run, code } of [
-      { run: () => resolveCurrentAuthority(fx.context), code: "execution.not-active" },
-      { run: () => readExecutionSource(fx.context), code: "execution.not-active" },
-    ]) {
-      const refusal = await refusalOf(run);
-      expect(refusal.code).toBe(code);
-      expect(refusal.message).toContain("mstar store init --discard-legacy");
-      expect(refusal.message).not.toContain("mstar store activate --manifest");
     }
   });
 

@@ -675,7 +675,7 @@ export function citesKnowledgeConventions(text: string, index: number): boolean 
  * declarations plus the role-mapping verdict over `rolesDir`, with one
  * failure row per violation. */
 export type RolesCorpusResult = {
- /** `skills/mstar-*` SKILL.md texts fed to lintLoadOrder (mstar-harness-core is exempt inside the engine) */
+ /** mstar-* SKILL.md texts under `skills/` fed to lintLoadOrder — see packages/engine/src/domains/lint/roles.ts (mstar-harness-core is exempt inside the engine) */
   skillsChecked: number;
  /** violations reported by lintLoadOrder on the collected skill texts */
   loadOrderViolations: number;
@@ -689,7 +689,7 @@ export type RolesCorpusResult = {
 };
 
 /** Guard 4 — roles/load-order corpus smoke over the shipped `mstar-*`
- * corpus: every `skills/mstar-*` SKILL.md text must declare
+ * corpus: every mstar-* SKILL.md text under `skills/` must declare
  * `mstar-harness-core` in a Load Order / First action section
  * (`lintLoadOrder`; core itself is exempt by design) and the mstar-roles
  * mapping / parameter tables must resolve against the on-disk
@@ -751,7 +751,7 @@ export function checkRolesCorpus(
 
 /** Guard 4 corpus read — guard-or-clear-error (engine corpus test
  * pattern): every skill Markdown file (`SKILL.md` + `references/*.md`)
- * under `skills/mstar-*` is read with a
+ * under `skills/` is read with a
  * try/catch so an unreadable file (EISDIR/EPERM) becomes an explicit
  * `roles: read` failure row instead of crashing drift-lint with a raw
  * stack. The dsh seam and CLI skip unreadable siblings best-effort; the CI
@@ -1262,7 +1262,7 @@ export function readSkillIndexTable(coreText: string): { indexed: string[]; fail
   return { indexed, failures: [] };
 }
 
-/** Guard 13 corpus read: shipped names from the `skills/mstar-*` skill
+/** Guard 13 corpus read: shipped names from the mstar-* skill
  * directories, indexed names from the core table. */
 export function readSkillIndexCoverage(repoRoot: string): {
   shipped: string[];

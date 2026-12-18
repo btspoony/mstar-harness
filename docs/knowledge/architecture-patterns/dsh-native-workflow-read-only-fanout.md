@@ -23,6 +23,7 @@ last_updated: 2026-11-26
 
 # Native `workflow` tool for read-only fan-out: authoring rules
 
+
 ## Context
 
 mstar orchestration on dsh wanted its parallel read-only seats (QC tri, audit categories, PR-review seats) to run as dsh native workflows so the conversation shows a `workflow-run` node. The engine gives no per-child role/agentType — `agentType` is deferred and **rejects loudly** — and durable `tool-workflow/*` events (which `ui-workflow-run` replays) exist only for top-level calls through the `workflow` tool; a plugin calling `ctx.workflowEngine.start` directly gets no conversation node.

@@ -1,10 +1,10 @@
 #!/usr/bin/env bun
 /**
- * `@mstar-harness/opencode` and `@mstar-harness/opencode-v2` dep trees must
+ * The `@mstar-harness/opencode-v2` dep tree must
  * never contain `commander` or `inquirer` — including the scoped `@inquirer/*`
  * family (`@inquirer/prompts`, `@inquirer/core`, `@inquirer/type` — the roadmap
  * names exactly `commander` + `@inquirer/prompts` as the anti-pattern).
- * Reads either package's `npm ls --workspace <name> --omit=dev` output on
+ * Reads the `npm ls --workspace <name> --omit=dev` output on
  * stdin and exits 1 when a forbidden package appears. `--omit=dev` prunes
  * the engine devDependency edge (`workspace:*` — npm ls cannot validate
  * workspace: edges against a bun-installed tree), leaving the runtime dep
@@ -18,8 +18,8 @@
  * - `commanderjs` / `inquirer-core` style bare tokens do NOT false-positive.
  *
  * Single source of truth for the CI step: the workflow pipes npm ls output
- * here (`bun run ci:dep-guard -- <package-name>`), and the test file
- * guards the pattern semantics with positive + negative samples.
+ * here (`bun run ci:dep-guard -- <package-name>`); see scripts/ci-dep-guard.test.ts
+ * for the positive + negative samples that guard the pattern semantics.
 
  */
 const FORBIDDEN_DEP_RE = /(^|\s)@?(commander|inquirer)([@/\s]|$)/;
