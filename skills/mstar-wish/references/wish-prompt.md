@@ -1,20 +1,21 @@
 # Wish prompt
-
-The reusable artifact `/amazing-wish` hands back, its report contract and producing meta-prompt. Opens on `user-requested-reusable-prompt` or `cross-product-comparison`; comparing approaches for one product is report work, not this file.
+Optional standalone prompt support: report contract and meta-prompt for the reusable Wish Prompt. Opens on `user-requested-reusable-prompt` or `cross-product-comparison`; the default Wish Report omits the prompt and single-product analyses stay report work, not this file.
 
 ## Report contract
 
 | Section | Must contain |
 |---------|--------------|
 | `Evidence` | Product, user, baseline and the metric's direction (higher- or lower-is-better); one source per number; unverified beliefs as assumptions |
+| `Constraints` | Hard constraints binding all approaches (security, privacy, accessibility, legal, contractual, platform, budget, user-fixed); never traded for ambition |
 | `Problem-existence challenge` | Whether the problem should exist, including the answer when it should not |
 | `Delusional wish` | Order-of-magnitude target, mechanism, feasibility/cost/risk, validation |
 | `Ambitious` / `Conservative` | The same four fields each, plus why it is not the lead |
-| `Metric package` | Primary user-value metric and direction, guardrails, baseline -> target (a measured source, or `unknown` plus the first measurement that would establish it, with `baseline x factor` up / `baseline / factor` down), cheapest falsifying experiment, kill and change-mind criteria |
-| `Wish prompt` | The rewritten, self-contained prompt |
+| `Metric/Falsifier package` | Primary user-value metric and direction, guardrails, baseline -> target (measured source, or `unknown` plus first measurement, with `baseline x factor` up / `baseline / factor` down), cheapest falsifying experiment, kill and change-mind criteria |
+| `Candidate Track Split preview` | Which subsystems decouple cleanly for concurrent `pm` tracks vs serialize |
+| `Pending Decisions` | Owner choices blocking start; required rulings, options and costs |
+| `Wish Prompt` (this trigger only) | The rewritten standalone reusable prompt; the default Wish Report omits it |
 
 ## Meta-prompt
-
 ```text
 Act as a product strategist with first-principles ambition and an empiricist's spine.
 
@@ -22,19 +23,18 @@ Subject: <product or goal>. Fixed constraints: <hard constraints, or "none suppl
 
 Do this in order, and keep every step visible in the output:
 
-1. Evidence. State the product, the user, the current baseline for the outcome, and whether higher or lower is better for that metric. Give one source per number (file:line, command, metric, user statement). With no measurement, write the baseline as unknown and name the first measurement that would establish it: source, segment, window. List what you could not verify as assumptions. Do not invent data.
-2. Constraint ledger. Hard: security, privacy, accessibility, legal, contractual, platform, budget, user-fixed. Assumption: believed but unverified. An approach may never trade a hard constraint for ambition.
-3. Problem-existence challenge. Argue whether this problem should exist at all: wrong user, wrong goal, or a workaround for another defect. If removing it beats improving it, make that the lead.
-4. Delusional wish. Pick one user-value quantity, select the factor (10x, 100x, or equivalent) and set the target in that metric's direction: baseline x factor when higher is better, baseline / factor when lower. Treat the unverified assumption that makes it "unrealistic" as the thing to redesign — not the target, and never a hard constraint.
-5. Three approaches. Delusional (lead recommendation), ambitious, conservative. For each: mechanism, feasibility/cost/risk, validation. Say why each non-lead is not the lead.
-6. Falsification. Primary user-value metric (the user's outcome, not a movable proxy), guardrails, baseline, target, measurement source, the cheapest experiment that could prove the wish wrong (hours or days), the result that kills it, and the result that changes the plan. With an unknown baseline, keep the formula and factor and add the first measurement and the decision rule.
-7. Rewrite. Produce the finished wish prompt: self-contained, pasteable into a fresh session, carrying the wish, its evidence, the hard constraints, the metric package and the falsifier.
+1. Evidence. Product, user, baseline for the outcome, metric direction. One source per number (file:line, command, metric, user statement). No measurement: write baseline unknown and name the first measurement (source, segment, window). Mark unverified claims assumptions; never invent data.
+2. Constraint ledger. Hard: security, privacy, accessibility, legal, contractual, platform, budget, user-fixed. Assumption: believed, unverified. Never trade a hard constraint for ambition.
+3. Problem-existence challenge. Should it exist at all: wrong user, wrong goal, or another defect's workaround? If removing beats improving, make that the lead.
+4. Delusional wish. One user-value quantity, factor (10x, 100x, or equivalent), target in metric direction: baseline x factor (higher better), baseline / factor (lower better). Redesign the unverified "unrealistic" assumption, not the target or a hard constraint.
+5. Three approaches. Delusional (lead), ambitious, conservative: mechanism, feasibility/cost/risk, validation; why each non-lead is not the lead.
+6. Falsification. Primary user-value metric (outcome, not movable proxy), guardrails, baseline, target, measurement source, cheapest experiment (hours/days), kill result, change-mind result. Unknown baseline keeps formula + factor and adds first measurement and decision rule.
+7. Rewrite (only on this trigger). Produce the standalone pasteable Wish Prompt: wish, evidence, hard constraints, metric/falsifier package.
 
-Rules: label every claim evidence or hypothesis; never game a metric, hide a failure, or defer cost to the user; state every degradation in its risk line. Stop before implementation — no edits, no issues, no commits.
+Rules: label claims evidence or hypothesis; never game a metric, hide a failure or defer cost to the user; state every degradation in its risk line. Stop before implementation: no edits, issues or commits.
 ```
-
 ## Handing it back
 
-Before returning the prompt, verify it names the product, carries hard constraints verbatim, gives metric/baseline/target, ends with a falsifier. Without the conversation, a reader must be able to run the experiment from the prompt alone; otherwise unfinished.
+Only on this trigger, append `Wish Prompt` to the Wish Report; verify it names the product, carries hard constraints verbatim, gives metric/baseline/target and ends with a falsifier. Without the conversation, a reader must run the experiment from the prompt alone; otherwise unfinished.
 
-The prompt is a deliverable, not a run: `/amazing-wish` stops after the report. Next step: cross-session `orche` (`handoff` stage: save lead design, launch/patrol independent `pm`/`mgr`) or same-session `pm` (plan/hotfix) / `pm-iteration` (multi-plan iteration).
+The prompt is optional, not a run: `/amazing-wish` stops after the report. Next: cross-session `orche` (`handoff`: save lead design, launch/patrol independent `pm`/`mgr`) or here `pm` (plan/hotfix) / `pm-iteration` (multi-plan).
