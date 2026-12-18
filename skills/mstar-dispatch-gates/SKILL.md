@@ -18,6 +18,14 @@ Read `mstar-harness-core` first. Same-repo worktree and QC/PM Acceptance checkou
 
 Methods (`mstar-audit`, `mstar-e2e`, `mstar-verification`, …) state *how*; this matrix decides *who* may fan out seats, post a PR review, capture an issue or write lifecycle rows. `project-manager` is never a dispatch target; a `drt` seat needing a second seat returns `Blocked` to its dispatcher.
 
+## 🚨 承接方：如果你是 leaf executor，先读本节！（身份锁 + 反递归红线）
+
+- **`delegation: forbidden`（或未写）→ 你是 leaf executor**：`execute_as` 是身份锁，不是编排许可；工作在本会话内亲自完成，命中 Assignment 顶部禁令即停止并亲自完成或 `## Blocked`。
+- **Layer 0 下叶执行者零二次派发**：即使 `delegation: allowed (...)`，leaf executor 也不得派发或调用 `Task` / subagent；需要第二席位时写 `## Blocked`。
+- 完整红线、Direct invocation 与 leaf 契约 → **`references/leaf-executor-contract.md`** 与 **`mstar-roles/references/_shared/leaf-executor-core.md`** § Shared anti-recursion NEVER。
+
+> **Engine 执行范围（caller-scoped，#156）**：caller / target 判定与宿主 dispatcher binding 细节 → **`references/leaf-executor-contract.md`**。
+
 ## Decision Rules（派发硬门禁）
 
 - **Leaf identity lock（承接方）**：`delegation: forbidden` 或未写即 leaf executor；`execute_as` 是身份锁，零二次派发，需要第二席位写 `## Blocked`。完整红线、leaf 可执行命令契约、direct owner boundary 与 caller-scoped engine 执行范围 → **`references/leaf-executor-contract.md`**；共享清单 → **`mstar-roles/references/_shared/leaf-executor-core.md`**。
@@ -30,6 +38,26 @@ Methods (`mstar-audit`, `mstar-e2e`, `mstar-verification`, …) state *how*; thi
 - **PR feedback 归属**：记入 PM Task Board、路由 CI/review finding 给 owning session、仅在不可恢复时替换 owner → **`references/pr-feedback-ownership.md`**。
 - **Specialist review-and-edit 与派发反模式**：文档编辑类专业角色的直接编辑、Phase 1 角色选择与反模式清单 → **`references/specialist-review-and-edit.md`**。
 
+## 并发分派完整性门禁（PM 强制 · Evidence）
+
+文案并发与工具并发两条门禁须同时满足；席位选择、同消息规则与宿主绑定字段 → **`references/parallel-and-qc-dispatch.md`** 与 **`mstar-host`**。
+
+## SDD implement 波次（PM only）
+
+依赖驱动并行 ready tasks、fresh task reviewer 与 `review-package` → **`references/parallel-and-qc-dispatch.md`**。
+
+## 并行规则（摘要）
+
+工具并发与同仓写隔离两条门禁均须满足；cross-plan/within-plan、`write_domain: control` 与串行 delivery merge lease → **`references/parallel-and-qc-dispatch.md`**。
+
+## Specialist review-and-edit dispatch
+
+文档编辑类专业角色的直接编辑、Phase 1 角色选择 → **`references/specialist-review-and-edit.md`**。
+
+## 反模式（派发）
+
+派发反模式清单 → **`references/specialist-review-and-edit.md`**。
+
 ## Workflow
 
 派发检查顺序：承接方先读 Assignment 顶部 **IDENTITY / 反模式块**确认 leaf 身份（反递归红线）→ PM 核对字段契约（`execute_as` / `delegation` / 角色绑定字段；**先自检字段再发送**）→ 同一条消息**一次性发满 N 次** invoke（工具并发；N = `mstar review seats` 选出的席位数）→ 派发前完成同仓写隔离（L1/L2 worktree）→ SDD 按 ready-task 依赖并行 implement + fresh reviewer（被选中时）→ task 全完成后 `{SDD_DIR}/review/` review-package → **按选择派 plan QC**（默认单席；tri 显式 override；`inline` 单席例外；席位 → **`mstar-review-qc`** § 分派时机）。准备用 read/bash 不计入 N，且与派发回合分离（**未齐不发**）。
@@ -37,7 +65,8 @@ Methods (`mstar-audit`, `mstar-e2e`, `mstar-verification`, …) state *how*; thi
 ## Evidence
 
 - 派发以**真实 invoke** 计数：Assignment 已写、invoke 为零（paste-only）或漏写角色绑定字段导致静默回退 generic worker，均判 **dispatch-incomplete**，不得进入下一 gate。
-- **Engine check:** run `mstar roles dispatch <assignment-file> [--branch <branch>]` to validate the Assignment front matter (field contract → `mstar-roles/references/project-manager/dispatch-and-assignment.md` § Assignment Template (Canonical); default-branch gate → `mstar-branch-worktree` SKILL.md § "Git 功能分支门禁（业务仓库）"). On `fail`, do not proceed — fix and re-run.
+
+> **Engine check:** run `mstar roles dispatch <assignment-file> [--branch <branch>]` to validate the Assignment front matter (field contract → `mstar-roles/references/project-manager/dispatch-and-assignment.md` § Assignment Template (Canonical); default-branch gate → `mstar-branch-worktree` SKILL.md § "Git 功能分支门禁（业务仓库）"). On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 - 同仓写隔离在 invoke 前由 `mstar worktree verify`（L1/L2/delivery-check）验证；红最终树阻断派发或发布（完整说明 → **`references/parallel-and-qc-dispatch.md`**）。
 - Leaf 命令可达性与 CLI/MCP 分歧由 `packages/commands/src/coordinator-seat.test.ts` 的现算 corpus 断言钉住（→ **`references/leaf-executor-contract.md`**）。
 

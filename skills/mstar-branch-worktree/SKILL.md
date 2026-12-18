@@ -37,6 +37,6 @@ Correct result: reviewed changes converge on one `working_branch` HEAD with text
 - Open **`references/worktree-isolation-layers.md`** when distinguishing L1 vs L2, checking the three write-domain SSOT, naming/residency of control/delivery/feature worktrees, or reading `mstar worktree verify` scope.
 - Open **`references/parallel-writable-pre-dispatch.md`** when dispatching multiple writable tracks in one plan or checking the pre-dispatch checklist and anti-patterns.
 - Open **`references/worktree-concurrency-and-qc-alignment.md`** when aligning concurrent writable tracks, QC / PM Acceptance checkout fields, or a single pending snapshot.
-- Open **`references/l1-refusal-diagnostics.md`** when diagnosing L1 refusal codes across CLI / dsh / omp and the engine/host seam.
+- Open **`references/l1-refusal-diagnostics.md`** when diagnosing L1 refusal codes across CLI/dsh/omp; engine vs host seam.
 - Open **`references/worktree-cleanup.md`** when reclaiming worktrees/branches after merge.
 - Open **`mstar-dispatch-gates`** when checking dispatch and anti-recursion red lines; **`mstar-sdd`** when dispatching an SDD implement wave; **`mstar-iteration/references/phase-2-worktree-lease.md`** when preparing or verifying the Phase 2 delivery worktree and lease.

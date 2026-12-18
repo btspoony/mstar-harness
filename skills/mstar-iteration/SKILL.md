@@ -27,15 +27,26 @@ The primary coordinator owns all rows of the selected iteration and dispatches o
 | **Workflow Close Out**（整链证明后关闭 lifecycle） | **`mstar-roles/references/project-manager/workflow-close.md`**（Entry（whole-chain proof）→ Terminal write → Unregister → Projection reconciliation → Cleanup handoff：`mstar worktree cleanup`，dry-run 默认，`--apply` 才变更） |
 | **PR helper discovery**（仅 entry 层按需） | **`references/pr-helper-discovery.md`**（babysit / greploop 发现） |
 
-一次只加载当前 route 一行；phase 切换按 **Decision Rules** 中的 Phase transition gates 走。
+一次只加载当前 route 一行；phase 切换按 **Phase transition gates** 走。
+
+## Phase transition gates（HARD — 防跳步）
+
+| 边界 | 门禁 / 必须 / 禁止（细则 → `references/phase-transition-gates.md`） |
+|------|-------------------------------------------------------------------|
+| **→ Phase 2** | §2.0 五道闸全过；继续 Autonomous Execute；不把 lifecycle 分支切到主 checkout |
+| **→ Phase 3** | 全部 plan `Done` 且 pending publication 对账；按 `references/phase-3-iteration-close.md` §3.0→§3.5 在 delivery worktree 收口 |
+| **close → delivery chain** | 仅约束 close-delta layer（§3.5 exit checklist + `status: completed` + `end_date`）；逐层按 `mstar-roles/references/project-manager/pr-delivery.md` |
+| **→ Workflow Close Out** | 整链证明已记录（`PR stack` + final accepted content 在 `branch.target`）；按 `mstar-roles/references/project-manager/workflow-close.md` 执行 |
+| **→ 迭代交付完成** | Workflow Close Out 完成（workflow `completed` + `ended_at`、DB 根 register 注销、投影一致） |
+| **start → delivery worktree** | §1.2.5 prototype checkpoint + §1.6 Review & Edit + `pr_merge_policy` + `status: locked` |
+
+## 2.6 Continuous execution + push 纪律（execute → whole-chain close 通用 SSOT）
+
+execute 全程不做例行 yes/no check-in；autonomous stop point 是每层「Merge authorization」之后的 merge；下一条必须是 dispatch 或下一 gate 动作；未知先读 `mstar-*`，仅 `Blocked` / secrets / 不可逆范围缺口 / branch metadata 缺失 / 多轮无法 merge-ready 才升级用户；本地可提前修，禁止在该 PR 的 CI / AI review 波次未结束时 push。完整 STOP 清单、allow-residual / zero-residual 与 dispatch channel 规则 → **`references/continuous-execution-and-push.md`**；共享 preflight → **`references/command-shared-invariants.md`**。
 
 ## Decision Rules
 
 **关键定位**（完整生命周期图与说明 → **`references/lifecycle-overview.md`**）：一次迭代 = 一条有序 PR 链；PR delivery 与执行并行；开 layer PR 或 merge-ready ≠ 迭代交付完成；iteration-close 只在 delivery worktree 的 `delivery.head_ref` 收口 specs/ADR；`delivered` 投影只在整链证明后由 Workflow Close Out 的投影对齐写入；close 之后终态行由 promotion 前置校验的 `mstar workflow cleanup` 删除（只删 execution 行，不替代物理 cleanup）。
-
-**Phase transition gates（HARD — 防跳步）**：进入 Phase 2 须过 §2.0 五道闸；→ Phase 3 须全部 plan `Done` 且 pending publication 对账；close → delivery chain 只约束 close-delta layer；→ Workflow Close Out 须整链证明已记录（`branch.target` 上落地），否则 `PHASE6_DELIVERY_MERGE_UNPROVEN`；start → delivery worktree 须 §1.2.5 prototype checkpoint + §1.6 Review & Edit + `pr_merge_policy` 记录与 compass `status: locked`。每行 gate 的触发、必须、禁止与 `mstar iteration next` / `coordination.layer-unpublished` / SSOT 细节 → **`references/phase-transition-gates.md`**。
-
-**Continuous execution + push 纪律**：execute 入口经 whole-chain proof 与 Workflow Close Out 全程不做例行 yes/no check-in；autonomous stop point 是每层「Merge authorization」之后的 merge；下一条必须是 dispatch 或下一 gate 动作；未知先读 `mstar-*`，仅 `Blocked` / secrets / 不可逆范围缺口 / branch metadata 缺失 / 多轮无法 merge-ready 才升级用户；本地可提前修，禁止在该 PR 的 CI / AI review 波次未结束时 push。完整 STOP 清单、allow-residual / zero-residual 与 dispatch channel 规则 → **`references/continuous-execution-and-push.md`**；共享 preflight → **`references/command-shared-invariants.md`**。
 
 **NOT to do**：不要把开 layer PR / 单层 merge-ready / 单层 merge 当作迭代交付完成或生命周期终点；不要在缺「Merge authorization」时 merge；未解决的 review thread 须先清零或逐条 waive；不要在 delivery worktree 或主 checkout 上直接编辑产品代码；不要缺 `iteration_base_branch` / `target_branch` 时默认 `main`/`master`；不要在 plan Done 后跳过 compound disposition。完整清单 → **`references/iteration-not-to-do.md`**。
 
@@ -59,7 +70,9 @@ lifecycle 总览见 **`references/lifecycle-overview.md`**。执行时按 **Phas
 - Open **`references/phase-transition-gates.md`** when crossing a phase boundary, checking the gates table, `mstar iteration next`, `coordination.layer-unpublished`, or per-plan / branch state SSOT.
 - Open **`references/continuous-execution-and-push.md`** when running the execution path, checking the STOP list, or deciding push cadence in a PR wave.
 - Open **`references/iteration-not-to-do.md`** when reviewing iteration-level traps and forbidden shortcuts.
-- Open **`references/phase-1-prepare.md`** when running start / Review & Edit; **`references/phase-2-worktree-lease.md`** when entering execute / lease; **`references/phase-3-iteration-close.md`** when running iteration-close.
+- Open **`references/phase-1-prepare.md`** when running start / Review & Edit.
+- Open **`references/phase-2-worktree-lease.md`** when entering execute / lease.
+- Open **`references/phase-3-iteration-close.md`** when running iteration-close.
 - Open **`references/pr-stack.md`** when splitting/stacking layer PRs, tracking, landing/propagation, or whole-chain proof; **`references/pr-helper-discovery.md`** when discovering PR helpers at the entry layer.
 - Open **`references/autonomous-direction-lock.md`** when running §1.2 autonomous direction lock; **`references/iteration-artifact-boundaries.md`** for Phase 1 specs/iteration package/knowledge boundaries; **`references/iteration-corpus-hygiene.md`** for §1.6 writing-specialist specs hygiene; **`references/command-shared-invariants.md`** for entry-shared PM invariants/preflight.
 - Open **`mstar-knowledge`** when triggering knowledge capture after a plan `Done`; **`mstar-roles/references/_shared/leaf-executor-core.md`** when checking shared anti-recursion red lines.
