@@ -50,7 +50,7 @@ mstar store migrate --harness <absolute-control-root> --apply --manifest <absolu
 # Complete the bridge's activation/retirement ladder before installing the current 6.0 build.
 ```
 
-Only then upgrade to 6.0 and run its `mstar store upgrade --operator <name>`. The 6.0 build removes every file-era migration verb (`store migrate`, `store activate`, `store retire` and `store init --discard-legacy`): each is an unknown command on 6.0, and a checkout that still holds file-era residual registers or execution inputs must use the published 5.x build as the supported recovery before upgrading. This is a clean cut, not a permanent block: the older published build is the supported recovery for file-era inputs.
+Only then upgrade to 6.0 and run its `mstar store upgrade --operator <name>`. The 6.0 build removes every file-era migration verb (`store migrate`, `store activate`, `store retire` and `store init --discard-legacy`): each is an unknown command on 6.0, and a checkout that still holds file-era residual registers or execution inputs must use the published prior release line as the supported recovery before upgrading. This is a clean cut, not a permanent block: the older published build is the supported recovery for file-era inputs.
 
 ## OpenCode v2 only
 

@@ -20,7 +20,7 @@ The CLI publishes each command's owning skill itself: a refusal envelope carries
 | Return a `failed`/`stopped` lifecycle to `running` on the same id under explicit operator authorization (`completed` is never reopened) | `mstar workflow resume` |
 | Validate a coordination document before trusting or replacing it | `mstar status validate` |
 | Read the open-issue rollup; enforce a plan's findings-cleanup mode over the issues linked to it | `mstar issue tech-debt`, `mstar plan findings-cleanup` |
-| Initialize a fresh execution store; advance the collaboration schema; or run a collaboration backup/restore (file-era inputs use the published 5.x bridge in `docs/migration-6.0.md`) | `mstar store init`, `mstar store upgrade`, `mstar store backup`, `mstar store collaboration restore` |
+| Initialize a fresh execution store; advance the collaboration schema; or run a collaboration backup/restore (file-era inputs use the published prior release line bridge in `docs/migration-6.0.md`) | `mstar store init`, `mstar store upgrade`, `mstar store backup`, `mstar store collaboration restore` |
 | Recover from a discarded execution store | `mstar store init` (execution state is never imported, exported or restored) |
 | Recover from an unsupported or unreadable execution store | preserve its bytes and evidence, then a fresh same-repository clone: create `<clone>/.mstar`, `mstar store collaboration adopt --expect-store <id>`, `mstar harness init <clone>`, `mstar store init --harness <clone>/.mstar` |
 | Read/write/list/delete retained persisted documents (`review` / unrelated `json`); the `residuals` kind refuses and the root/snapshot kinds are outside this surface | `mstar persist get`, `mstar persist write`, `mstar persist list`, `mstar persist delete` |
@@ -47,8 +47,8 @@ The CLI publishes each command's owning skill itself: a refusal envelope carries
 | Scaffold the audit review report; run static security checks | `mstar audit report`, `mstar audit scan secret-scan`, `mstar audit scan supply-chain` |
 | PR-review arithmetic, report path (`--reviews-dir`, default the resolved `{REVIEW_DIR}`), saved-report validation, worktree setup | `mstar review tally`, `mstar review report-path`, `mstar review verify`, `mstar review prepare` |
 | Bootstrap a harness directory | `mstar harness init` |
-| Recover a workspace whose only historical inputs are execution-era (`status.json`, workflow snapshots) | `mstar store init --discard-legacy` (retire the inputs, then create the fresh store) |
-| Recover a workspace holding a project register or `iterations/` index | complete the published 5.x release line bridge in `docs/migration-6.0.md` before upgrading; execution state is never imported |
+| Recover a workspace whose only historical inputs are execution-era (`status.json`, workflow snapshots) | use the published prior release line bridge in `docs/migration-6.0.md` before upgrading, then a fresh `mstar store init` |
+| Recover a workspace holding a project register or `iterations/` index | complete the published prior release line bridge in `docs/migration-6.0.md` before upgrading; execution state is never imported |
 | Discard a terminal workflow's execution rows after its close proved promotion | `mstar workflow cleanup` |
 | Discover one command or payload contract | `mstar schema` |
 | Draft an offline redacted issue report | `mstar harness report` |
