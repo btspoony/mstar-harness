@@ -15,7 +15,7 @@ Read `mstar-harness-core` first on a `lead` startup or a `standard`-preset load;
 - **L2（同 plan 内 ≥2 可写并发）**：派发 **前** 完成 **`references/parallel-writable-pre-dispatch.md`**（含 `git worktree`、绝对 **`worktree_path`**；**N 次并行 invoke ≠ 已隔离**）。单 plan 多轨时 **L1 不替代 L2**。
 - **Before QC / PM Acceptance:** integrate reviewed changes into one `working_branch` HEAD; QC and acceptance use text-identical `review_cwd`, `plan_id`, `review_range` / `diff_basis` and branch fields.
 
-## Decision Rules（门禁摘要）
+## 门禁摘要
 
 - **Branch gate（业务仓库）**：不得在默认保护分支（`main` / `master` 或项目默认分支）直接实现功能改动；例外须写 `branch_policy: direct on <branch> — <reason>`。唯一分支决策者是 `project-manager`；已存在非默认开发分支时先与用户确认，缺 `<base>` 的新建分支必须停下问，不得猜测默认 base。控制域写入（`write_domain: control` + `control_write_paths`）、叠分支 `<base>`、Assignment 要求与可写角色首次写入前的 checkout/branch 校验 → **`references/branch-authorization-and-policy.md`**。
 - **L1 vs L2 worktree isolation**：L1 跨 plan（主检出为 process SSOT 控制根、delivery worktree 为 detached 串行 merge cwd、每 plan 独立 feature worktree）；同 plan ≥2 并发可写轨必须再做 L2（每轨独立 `worktree_path` / `working_branch` 与独立产物路径）。`write_domain: control` 不能绕过宿主 hard enforcement；gitignored harness 路径的 process SSOT 只在控制根，feature worktree 的 `.mstar/` 不是 SSOT，也不得在 worktree 启动第二份 process SSOT。`Worktree mode: waived` 不能用来跳过隔离，缺共享协调安全时只按 `Plan parallelism: serial` 串行。命名、三写域、主检出 residency 与 engine 校验（`mstar worktree verify` 的 `--entry` / `--plan` / `--l2` / `--delivery-check` / `--control-clean`）→ **`references/worktree-isolation-layers.md`**。
