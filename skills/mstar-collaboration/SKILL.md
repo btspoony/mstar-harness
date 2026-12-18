@@ -66,7 +66,7 @@ Live capture and closure use § Issue capture and contract §4 closure authority
 2. 路线目标：结构化目标建 milestone 并显式关联 issue（§ Milestone），不用文件 stub 表达状态。
 3. 捕获 finding：单条走 § Issue capture 的 issue 动词（计划内 `mstar plan issue-add`，计划外 `mstar issue add`）；同一原子事务的多条变更（含 add → link/triage/close 组合）走 `mstar issue batch`；register 是迁移历史，**不再**是写入目标。
 4. 关闭：由契约 §4 的关闭权威执行（`mstar issue close | waive | duplicate | supersede`，计划内 `mstar plan issue-close`）；批量退役/删除走 `close` + `disposition: obsolete`，从不删除行。
-5. 汇总：`mstar status tech-debt` 打印 collaboration lane 的 open-issue rollup（`total_open` / `by_severity`）。
+5. 汇总：`mstar issue tech-debt` 打印 collaboration lane 的 open-issue rollup（`total_open` / `by_severity`）。
 
 ## Decision Rules
 
@@ -78,7 +78,7 @@ Live capture and closure use § Issue capture and contract §4 closure authority
 
 ## Evidence
 
-正确结果 = milestone 写入返回 receipt（同请求 replay 幂等、冲突/stale 拒绝且无变更），`mstar milestone list | status` 的 rollup 与 store 一致；`mstar status findings-cleanup <plan-id>` 按 Assignment mode 绿、`mstar status tech-debt` 输出与仓库 open issues 一致。拒绝「仅对话声称」。
+正确结果 = milestone 写入返回 receipt（同请求 replay 幂等、冲突/stale 拒绝且无变更），`mstar milestone list | status` 的 rollup 与 store 一致；`mstar plan findings-cleanup <plan-id>` 按 Assignment mode 绿、`mstar issue tech-debt` 输出与仓库 open issues 一致。拒绝「仅对话声称」。
 
 ## References
 

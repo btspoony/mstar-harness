@@ -30,7 +30,7 @@ Read `mstar-harness-core` first on a `lead` startup or a `standard`-preset load;
 | `{NOTES_DIR}` | `{HARNESS_DIR}/notes/`（`.mstarc` `notes_dir`；gitignored，无 DB、无 schema、无 gate） |
 | `{REVIEW_DIR}` | `{HARNESS_DIR}/reviews/` |
 | `{HARNESS_DIR}/store.db` | execution authority；document/issue/milestone 分界 → `mstar-artifacts` / `mstar-collaboration` |
-| `{HARNESS_DIR}/planboard.md` | 本地指针板；语法与读写 → `mstar-iteration` Phase 1 §1.1 / Phase 3 §3.3；漂移 → `mstar planboard check` |
+| `{HARNESS_DIR}/planboard.md` | 本地指针板；语法与读写 → `mstar-iteration` Phase 1 §1.1 / Phase 3 §3.3；漂移 → `mstar iteration planboard` |
 
 > **Engine check:** engine `resolveHarnessDir` / `resolvePlanDir` / `resolveSddDir` / `resolveIterationDir` / `resolveKnowledgeDir` / `resolveSpecsDir` / `resolveAdrDir` / `resolveWorkflowDir` / `resolveNotesDir` / `resolveReviewDir` — or run `mstar harness paths [path]`, whose JSON envelope prints the resolved dirs (including `specsDir`, `knowledgeDir`, `adrDir`) — to confirm the resolution below. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 

@@ -30,8 +30,8 @@ Execution state is active-only: recognized v1/v2 execution sources are never imp
 
 ## Workflow Close Out and delivery
 
-- **Completed close (Workflow Close Out)** runs `mstar workflow close --workflow <id> [--session-ref <wire>] [--expect <full-execution-token>] [--operation <id>] [--reason <text>] [--harness <absolute-path>] [--json]`. It is one ACTIVE store transaction: terminal workflow state and root unregister together. It refuses a dangling delivery merge exclusion or a non-`Done` row (fail-loud, store unchanged). An already-terminal `failed` / `stopped` workflow keeps its actual status (close never fabricates `completed`). The caller does not supply a terminal timestamp or a session path.
-- Active callers with an unambiguous acquired coordinator identity may omit `--session-ref`, `--expect`, and `--operation`; the current workflow token and a fresh operation id are resolved for that invocation. Any supplied reference/token remains a checked constraint, and the caller's own `coordinator` role is still required.
+- **Completed close (Workflow Close Out)** runs `mstar workflow close --workflow <id> [--session-ref <wire>] [--operation <id>] [--reason <text>] [--harness <absolute-path>]`. It is one ACTIVE store transaction: terminal workflow state and root unregister together. It refuses a dangling delivery merge exclusion or a non-`Done` row (fail-loud, store unchanged). An already-terminal `failed` / `stopped` workflow keeps its actual status (close never fabricates `completed`). The caller does not supply a terminal timestamp or a session path.
+- Active callers with an unambiguous acquired coordinator identity may omit `--session-ref` and `--operation`; the current workflow token and a fresh operation id are resolved for that invocation. Any supplied reference remains a checked constraint, and the caller's own `coordinator` role is still required.
 - **Delivery-evidence consultation before the close (seam S3):** the registered delivery kind is consulted before a `completed` close (`failed`/`stopped` closes are never demanded delivery evidence, §5). An incomplete `development` delivery (no compound disposition or merge unproven under §4f) refuses with the `PHASE6_DELIVERY_*` codes and leaves the workflow registered and resumable. Record compound disposition or optional `merge.commit` with `mstar workflow evidence --workflow <id> --file <absolute-json>` under an acquired coordinator identity (`--session-ref` / `--expect` / `--operation` are optional checked constraints when identity is unambiguous). The PR identity derives from registered branch anchors; no PR payload is recorded. Evidence writes are idempotent and stage-by-stage mergeable; compound and merge remain updatable. Writes refuse an already-terminal lifecycle. The read-only `mstar workflow status --workflow <id> --close-check` checks local close-state facts only (terminal shape, root unregister, no dangling lease, completed plan rows) and does not consult delivery evidence.
 - **Delivery kind is declared by live registration producers** (§1/§4a): `mstar plan run` declares it explicitly, never infer or default it. The shared rule pairs `development` with `--branch-work`/`--branch-target` and `verification/report-only` with `--completion-policy`. Execution state is never imported: a legacy execution fact has no import route and is re-declared through ordinary registration when its work is recovered.
 - **Discard after close:** once a `completed` close has proved the promotion its kind requires, delete the terminal execution rows with `mstar workflow cleanup --workflow <id> --reason <text>`; it re-reads the stored promotion facts and leaves Git documents and collaboration work items untouched. A `failed`/`stopped` lifecycle needs no promotion.
@@ -213,7 +213,7 @@ ACTIVE actions acquire caller identity independently and revalidate identity/roo
 | Row | `coordination.progress` | `{status, summary, evidence_paths[], track_branches?}`; source/track ownership and plan-area evidence checks remain |
 | Row | `coordination.completion` | Source branch/SHA/worktree, review base/head, hashed QC/PM Acceptance evidence, optional verified delivery result, completed_by/completed_at |
 
-Source facts live in `metadata.working_branch` / `metadata.worktree_path`, not a prepared Assignment. Acceptance uses `pm-acceptance`; cleanup defaults to `allow-residual` only for a new row without a recorded value. Ordinary reprepare preserves recorded cleanup when `findingsCleanup` is omitted and revises it when explicit, without resetting progress/status or locking prose; valid metadata/defaults need no ceremony. Legacy active `mandatory` configuration recovers through ordinary prepare with `--acceptance-gate pm-acceptance`, preserving prior records; procedure → `mstar-roles/references/project-manager/acceptance.md`.
+Source facts live in `metadata.working_branch` / `metadata.worktree_path`, not a prepared Assignment. Acceptance uses `pm-acceptance`; cleanup defaults to `allow-residual` only for a new row without a recorded value. Ordinary reprepare preserves recorded cleanup when `findingsCleanup` is omitted and revises it when explicit, without resetting progress/status or locking prose; valid metadata/defaults need no ceremony. Legacy active `mandatory` configuration recovers through ordinary prepare (which records `pm-acceptance`), preserving prior records; procedure → `mstar-roles/references/project-manager/acceptance.md`.
 
 Session references, tokens and operation IDs never travel to leaf implementers/reviewers. Public recovery output includes workflow/public session ids, receipt/replay and token/version facts; never credential material.
 
@@ -276,7 +276,7 @@ Live items use authorized issue verbs only.
 ```bash
 # Engine-check (read-only): store open items, ACTIVE authority and cleanup gate
 mstar issue list                              # open issues in the collaboration lane
-mstar status validate                         # ACTIVE authority + CAS tokens; a path argument is refused
+mstar status validate                         # ACTIVE authority (read-only; no path option)
 mstar issue tech-debt                        # open-issue rollup
 mstar plan findings-cleanup <plan-id>       # mode gate over the plan's linked open issues
 ```
@@ -330,7 +330,7 @@ Before merge/PR, **`@project-manager`** (or delegate) should verify: plan status
 
 ```bash
 # Engine-check (recommended): read the ACTIVE authority / the store rollup
-mstar status validate                                     # ACTIVE authority + CAS tokens
+mstar status validate                                     # ACTIVE authority (read-only)
 mstar plan status <plan-id>                                 # ACTIVE plan row; scope/options from help
 mstar issue tech-debt                                    # open-issue rollup
 ```

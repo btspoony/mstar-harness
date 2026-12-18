@@ -33,7 +33,7 @@ PM 在迭代内全部 plan Done 后执行。**本 Phase 在 delivery worktree（
 **STOP**: 打印下方 checklist，且全部为 `[x]` 后，才可进入 §3.2 Corpus promotion。
 
 - [ ] compass 登记的全部 plan 在 ACTIVE `execution_plans` 均为 `Done`（经 `mstar status validate` / `mstar plan status`）
-- [ ] 各 plan 经 `mstar status findings-cleanup <plan-id>` 对 store linked open issues 按 Assignment mode 收口；`allow-residual` 下已捕获且披露的非阻断 issue 可保持 open，`zero-residual` 仅允许 blocker-defer + Tracked Follow-up Gate；关闭经 `mstar issue close|waive|duplicate|supersede`，不改退役 project register；unresolved `critical` 阻断（规则 → `mstar-artifacts` Findings cleanup modes）
+- [ ] 各 plan 经 `mstar plan findings-cleanup <plan-id>` 对 store linked open issues 按 Assignment mode 收口；`allow-residual` 下已捕获且披露的非阻断 issue 可保持 open，`zero-residual` 仅允许 blocker-defer + Tracked Follow-up Gate；关闭经 `mstar issue close|waive|duplicate|supersede`，不改退役 project register；unresolved `critical` 阻断（规则 → `mstar-artifacts` Findings cleanup modes）
 - [ ] compass `## Plans` 表状态与当前权威执行行同步
 - [ ] 每个 plan 的 compound disposition（`created` / `updated` / reasoned `skipped`）已记录在该 plan 的 `## Review Gate Summary`（`Compound disposition`）
 - [ ] 迭代 `## Acceptance Criteria` 已达成或显式豁免（compass 或对话记录原因）
@@ -53,7 +53,7 @@ PM **必须**在对话中打印本 checklist；不得默认同过。
 ## 3.3 记录 next iteration 投影候选
 
 1. 更新 compass **`## Roadmap Position`**（§3.0.5 已确保本节存在）：记录匹配 milestone 的状态候选及其关联 issue 证据，与 next iteration 即将开始的内容、触发条件和 owner；**不**在此写 `delivered`。compass 是执行叙事，不是项目目标权威。
-2. **planboard 编辑取代旧的 roadmap 投影候选**：先 `mstar planboard check` 取漂移报告，再直接读 `{HARNESS_DIR}/planboard.md` 本身，然后按报告与正文编辑：
+2. **planboard 编辑取代旧的 roadmap 投影候选**：先 `mstar iteration planboard` 取漂移报告，再直接读 `{HARNESS_DIR}/planboard.md` 本身，然后按报告与正文编辑：
    - 删除全部 `stale` / `missing` 行；
    - **每一个** `overdue` 候选必须显式处置后才能重写 `review_after`：用 `mstar issue add` 捕获成 issue，或判定不再推进并删除该行。把 overdue 行原样留下、只把 `review_after` 往后推，等于把未处置的漂移藏到新期限之后，属未完成收口；
    - 捕获成功后的改写：**删除**原候选行（`## Candidates` 不接受 issue 行）；要保留指针就在 `## Captured` 下**新增**一行 `- <id> — <ordering reason>`，id 按 `.mstarc` 的 `mode` 取 `I-xxxxxx`（`local` / `mirror`）或 `mstar:issue:<uuid>`（`remote`）。详见 Phase 1 §1.1；

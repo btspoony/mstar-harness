@@ -129,7 +129,7 @@ This table tracks **iteration delivery nodes**, not store `milestones` records. 
 Notes:
 
 - Raw review bundle: `{SDD_DIR}/review/` (ephemeral; do not rely on it after Done).
-- Open findings: store issue IDs + issue severity + tracking location; gate via `mstar status findings-cleanup <plan-id>`. Project `residuals.json` is migration history, never a live register.
+- Open findings: store issue IDs + issue severity + tracking location; gate via `mstar plan findings-cleanup <plan-id>`. Project `residuals.json` is migration history, never a live register.
 
 ## Corpus Promotion Summary
 

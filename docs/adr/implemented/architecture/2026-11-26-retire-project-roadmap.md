@@ -4,7 +4,7 @@ Status: implemented — the roadmap domain is removed from the engine, the comma
 Date: 2026-11-26
 Supersedes: 2026-10-02-roadmap-content-authority.md
 
-Scope: the roadmap domain — `project_roadmaps` and its Markdown content authority, the `mstar roadmap` family, the dashboard `roadmap` view and the surfaces that read it, the remote snapshot's `project.roadmap` member, the `roadmap.*` codes and the `roadmap` catalog document kind — and its replacement, `{HARNESS_DIR}/planboard.md` with `mstar planboard check`. Milestones, issues, the iteration compass and the `mstar milestone` family keep their authority.
+Scope: the roadmap domain — `project_roadmaps` and its Markdown content authority, the `mstar roadmap` family, the dashboard `roadmap` view and the surfaces that read it, the remote snapshot's `project.roadmap` member, the `roadmap.*` codes and the `roadmap` catalog document kind — and its replacement, `{HARNESS_DIR}/planboard.md` with `mstar iteration planboard`. Milestones, issues, the iteration compass and the `mstar milestone` family keep their authority.
 
 ## Problem
 
@@ -40,7 +40,7 @@ This record supersedes the [2026-10-02 record](../../archived/architecture/2026-
 - **Commands.** `mstar roadmap show | import | replace | export` with its definitions, index, owning-skill and MCP summaries; the `/api/roadmap` route; the `roadmap.*` codes: `corrupt`, `engine-refused`, `invalid-content`, `operation-conflict`, `project-mismatch`, `project-not-found`, `revision-conflict`, `schema-outdated`, `source-missing`, `store-not-active`.
 - **Surfaces.** The dashboard `roadmap` view, its navigation entry and its `#roadmap` destination in `packages/cli/web`; the Roadmap feature of the project screen in `packages/ui` and of the dsh panel; the dsh catalog gate's `RoadmapSourceView` and its roadmap-based project rollup.
 - **Remote protocol.** `RemoteRoadmap`, `submission.snapshot.project.roadmap`, the `roadmap` member of the project document in `remote-documents.ts`, and the roadmap carrier of the `project-replace` freeze.
-- **Contracts that describe it.** The roadmap chapter of `mstar-project-governance`, the read and write points named below, the projection reconciliation in `workflow-close.md`, the artifact path table, the collaboration and store specs, `docs/commands.md`, `docs/runtime-reference.md`, `docs/migration-5.0.md` and the `.mstarc` comment.
+- **Contracts that describe it.** The roadmap chapter of `mstar-collaboration`, the read and write points named below, the projection reconciliation in `workflow-close.md`, the artifact path table, the collaboration and store specs, `docs/commands.md`, `docs/runtime-reference.md`, `docs/migration-5.0.md` and the `.mstarc` comment.
 
 **Not in it.** Milestones and the `mstar milestone` family; the compass `## Roadmap Position`; the `roadmap §…` citations in engine comments, which refer to a design document.
 
@@ -71,9 +71,9 @@ review_after: 2026-12-10
 - No checkbox, status, delivery history or milestone name. Nothing in the file is true or false; it says only where to look and in what order.
 - A board line is never the tracking location for deferred work. The Durable Roadmap Gate still requires a store issue or a milestone, and an `I-` line can only point at an issue that was already captured.
 
-### `mstar planboard check`
+### `mstar iteration planboard`
 
-`mstar planboard check` is the one new verb. It reads the board and the issue store, writes nothing, never fails on what it finds and is not a gate. It reports:
+`mstar iteration planboard` is the one new verb. It reads the board and the issue store, writes nothing, never fails on what it finds and is not a gate. It reports:
 
 - `stale` — an issue line whose issue is not open;
 - `missing` — an issue line whose id is not in the issue store;
@@ -85,7 +85,7 @@ The verb exits 0 whatever it reports; a malformed invocation keeps the CLI's usa
 
 ### Where the read and write points move
 
-- **Iteration start** (`mstar-iteration` §1.1 step 4) reads the board through `mstar planboard check` beside `mstar milestone list` and the open-issue list, in place of `mstar roadmap show`. The PM then edits the board: stale and missing lines are removed, overdue candidates are captured with `mstar issue add` or dropped, and `review_after` is reset.
+- **Iteration start** (`mstar-iteration` §1.1 step 4) reads the board through `mstar iteration planboard` beside `mstar milestone list` and the open-issue list, in place of `mstar roadmap show`. The PM then edits the board: stale and missing lines are removed, overdue candidates are captured with `mstar issue add` or dropped, and `review_after` is reset.
 - **Iteration close** (§3.3) replaces the roadmap projection candidate with the same edit.
 - **Workflow Close Out** keeps the milestone half of its projection reconciliation — `mstar milestone update` once the whole chain is proven — and loses the roadmap replacement.
 
@@ -115,7 +115,7 @@ When this decision was taken, the [collaboration authority design](../../impleme
 - **Deprecate in 5.0 and remove in 6.0.** A deprecation window costs one more major of the surface, the cutover and the remote fidelity work, to spare users a break that 5.0 already makes: the collaboration cutover has no dual-write window and no rollback, and a 4.x build cannot open the store afterwards.
 - **Remove the roadmap and add nothing.** This is the smallest change. The issue list orders by severity and project and a milestone orders goals, so "what the PM takes next, in which order" would return to conversation or to a compass section that belongs to one iteration — the untracked place the Durable Roadmap Gate exists to forbid.
 - **Store the ordering in the collaboration authority.** An ordinal on issues would survive clones and machines, and would also have to enter the cutover, the mirror, the remote fidelity contract, the revision guards and a migration. That is the path by which a local planning judgement became the roadmap document. A gitignored file that holds only pointers needs none of it; what it loses with a machine is an order, not a state.
-- **Make `planboard check` a gate.** A stale line is the normal state of a board between iterations, not a failure. A gate would be passed by keeping the board empty, which removes the ordering without removing the verb.
+- **Make `iteration planboard` a gate.** A stale line is the normal state of a board between iterations, not a failure. A gate would be passed by keeping the board empty, which removes the ordering without removing the verb.
 - **Keep the dashboard view under its old name.** A `roadmap` view that holds no roadmap keeps a retired concept alive in a route, a view name and an error namespace, and invites the document back. The milestone board takes a name that says what it is.
 - **Bump the remote documents to `version: 2`.** A version bump separates two released shapes. Here there is no released shape that carries a roadmap, so the bump would only leave a version 1 that no build shipped in that form.
 
@@ -127,7 +127,7 @@ This record is implemented; the following hold.
 - **No table remains.** After the migration neither database admits a lane or store that carries `project_roadmaps`, and no cutover manifest reports a roadmap count.
 - **The catalog kind is gone.** A catalog write with `documentKind: "roadmap"` is refused, no row carries the value, and it is absent from every published enum. A lane that held such rows migrates each one to `other` with its registration intact.
 - **The migration page states the route.** `docs/migration-5.0.md` says that 4.x is the last line that can run `mstar roadmap export`, that the 5.0 `mstar store upgrade` removes the domain, and that after it nothing can read or write a roadmap.
-- **`mstar planboard check` reports and does nothing else.** Against fixture boards it reports each of `stale`, `missing`, `overdue`, `malformed` and `unverified` with its line, exits 0 for each, and leaves the store revision, the board's bytes and the file list of `{HARNESS_DIR}` unchanged.
+- **`mstar iteration planboard` reports and does nothing else.** Against fixture boards it reports each of `stale`, `missing`, `overdue`, `malformed` and `unverified` with its line, exits 0 for each, and leaves the store revision, the board's bytes and the file list of `{HARNESS_DIR}` unchanged.
 - **The grammar is closed.** A checkbox, a second issue id, a candidate without evidence, a 21st entry in a section, an unknown line and a line under the wrong heading are each `malformed`; an absent file and a file with no pointer line report nothing.
 - **A refused store is not read as open.** With the issue store refusing, every issue line is `unverified` and carries the store's code, and no line is reported `stale` or `missing`.
 - **Milestones still work end to end.** The dashboard project screen and the dsh panel still create, edit, assign and retire milestones after the `roadmap` view is gone, under no tab, route or label named roadmap; `mstar milestone status | list` rollups are unchanged, and Workflow Close Out still marks a milestone `delivered` once its chain is proven.

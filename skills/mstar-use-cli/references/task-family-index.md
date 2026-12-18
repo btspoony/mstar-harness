@@ -42,7 +42,7 @@ The CLI publishes each command's owning skill itself: a refusal envelope carries
 | Lint harness artifacts by content type | `mstar lint` |
 | Lint a skill's frontmatter and five-question body | `mstar lint --type skill` |
 | Validate the role mapping and load-order corpus | `mstar roles validate` |
-| Validate a knowledge doc's frontmatter and scope; the knowledge index-row assert is retired (`compound.index.retired`), documents are discovered from Git | `mstar lint --type compound` |
+| Validate a knowledge doc's frontmatter; the knowledge index-row assert is retired (`compound.index.retired`), documents are discovered from Git | `mstar lint --type compound`, `mstar lint --type knowledge` |
 | Validate DESIGN.md tokens and parity | `mstar lint --type design-md` |
 | Scaffold the audit review report; run static security checks | `mstar audit report`, `mstar audit scan secret-scan`, `mstar audit scan supply-chain` |
 | PR-review arithmetic, report path (`--reviews-dir`, default the resolved `{REVIEW_DIR}`), saved-report validation, worktree setup | `mstar review tally`, `mstar review report-path`, `mstar review verify`, `mstar review prepare` |
