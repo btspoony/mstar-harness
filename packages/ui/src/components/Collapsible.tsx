@@ -1,5 +1,5 @@
 /**
- * A disclosure for text a reader asks for: roadmap direction, stored markdown.
+ * A disclosure for text a reader asks for: an issue's closure note, the trend table alternative.
  *
  * A native `<details>`, deliberately: it is keyboard-operable, findable and
  * announced without a line of JavaScript, and the product does not need a
@@ -9,6 +9,7 @@
  * The class is `.disc` — the prototype's own name for this disclosure. It used to
  * wear `.chart-note`, which is the trend chart's label row and carries `display: flex`;
  * borrowing it made every disclosure's body a flex row.
+ * see packages/ui/design-system/prototype.html
  */
 import type { ReactNode } from "react";
 

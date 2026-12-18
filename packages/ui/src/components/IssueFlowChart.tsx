@@ -10,10 +10,10 @@
  * and the legend spells both out. Hue is never the only difference.
  *
  * The numbers the lines encode exist as text beside the chart (the legend's two open
- * counts, the gap note, the dated-history table), so the figure is `role="img"` with its
- * date range as the label — an assistive reader gets the same facts without it. The
- * cumulative totals are deliberately not printed anywhere: the table's last row is
- * where they are stated.
+ * counts and the gap note), so the figure is `role="img"` with its date range as the
+ * label — an assistive reader gets the same facts without it. The cumulative totals
+ * are deliberately not printed.
+ * see packages/ui/design-system/prototype.html
  */
 import type { IssueFlowPoint } from "../view-model/overview.ts";
 

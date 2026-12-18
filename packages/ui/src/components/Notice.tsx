@@ -12,7 +12,7 @@ import type { ReactNode } from "react";
 export type NoticeProps = {
   /** The reason, verbatim from the store or the transport. */
   reason: string;
-  /** A caller-supplied lead (for example "Could not read the roadmap"). */
+  /** A caller-supplied lead (for example "Could not read the milestone board"). see packages/ui/design-system/prototype.html */
   lead?: string;
   tone?: "warning" | "danger";
   children?: ReactNode;

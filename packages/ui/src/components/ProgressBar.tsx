@@ -1,13 +1,12 @@
 /**
- * A measured fraction, never a series.
- *
- * The issue-flow trend was removed with the surface it existed for (compass
- * D30), so there is no sparkline primitive: what survives is a bar for
- * `done/total` on a milestone, a plan or a plan board column.
+ * A measured fraction, never a series: `done/total` on a milestone, a plan or a
+ * plan board column. The issue-flow series has its own chart component
+ * (`IssueFlowChart`); this primitive never draws a series.
  *
  * The bar is decoration on top of the text: `aria-valuenow`/`aria-valuemax`
  * carry the same numbers for a screen reader, and the caller renders the
  * `3/6` label beside it (the product never shows a bar alone).
+ * see packages/ui/design-system/prototype.html
  */
 
 export type ProgressBarProps = {

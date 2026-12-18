@@ -1,21 +1,16 @@
 /**
- * `IssueDetail` — where the contraction cut deepest (IA §8.1, §8.2). see packages/ui/design-system/prototype.html
+ * `IssueDetail` — one issue's record (IA §8.2). see packages/ui/design-system/prototype.html
  *
- * The whole page is: one fact block (id, title, milestone, kind, severity,
- * disposition, owner, **the occurrence count**, registered date, closed date),
- * two long-text fields (impact, acceptance), and — only when the issue is
- * closed — its closure note.
+ * Renders the fact block (id, title, milestone, kind, severity, disposition,
+ * owner, the occurrence count, registered and closed dates) and its revision;
+ * the Source panel (the latest occurrence's account); the two long-text fields
+ * (impact, acceptance); the Occurrences log, Disposition history, Provenance
+ * table, Relations table and Identity keys panel when the record carries them;
+ * and the closure note when the issue is closed.
  *
- * It does **not** render occurrence rows, disposition transitions, provenance,
- * relations, `externalUrl` / `externalId` / `provider` / `identityKey`, or
- * `revision` / `createdAt` / `updatedAt`. The DTO still carries every one of
- * them: §8.1 removes *drawing*, not data. The occurrence **count** stays, because
- * "this keeps coming back" is a property of the problem while when and from where
- * it came back is the log.
- *
- * The component cannot reach those facts by accident — `IssueDetailModel` does not
- * carry them — and the test asserts the absence anyway, so a future field added
- * to the model fails here instead of shipping.
+ * Churn bookkeeping (`createdAt` / `updatedAt`, project moves) stays out of the
+ * model and the page. The DTO still carries those fields; the screen draws the
+ * prototype's fact set, not the transport's raw row.
  */
 import { Collapsible } from "../components/Collapsible.tsx";
 import { EmptyState } from "../components/EmptyState.tsx";
@@ -52,7 +47,6 @@ export type IssueDetailCopy = {
   impactHeading: string;
   acceptanceHeading: string;
   closureNoteHeading: string;
-  /** The `Identity keys` panel's heading and its two row labels. */
   /** The `Source` panel's heading and its five row labels. */
   sourceHeading: string;
   sourceKindLabel: string;
@@ -60,17 +54,16 @@ export type IssueDetailCopy = {
   sourceLocationLabel: string;
   sourceRootCauseLabel: string;
   sourceAcceptanceLabel: string;
-  /** The `Relations` table's heading and its three column labels. */
-  /** The `Provenance` table's heading and its five column labels. */
-  /** The `Disposition history` table's heading, its five labels and its footer note. */
   /** The `Occurrences` panel's heading and its three row labels. */
   occurrencesHeading: string;
   occurrenceObservedAt: string;
   occurrenceLocation: string;
   occurrenceRecorded: string;
+  /** The `Disposition history` table's heading, its five labels and its footer note. see packages/ui/design-system/prototype.html */
   historyHeading: string;
   historyColumns: { from: string; to: string; reason: string; actor: string; recorded: string };
   historyNote: string;
+  /** The `Provenance` table's heading and its five column labels. see packages/ui/design-system/prototype.html */
   provenanceHeading: string;
   provenanceColumns: {
     kind: string;
@@ -79,8 +72,10 @@ export type IssueDetailCopy = {
     origin: string;
     importedAt: string;
   };
+  /** The `Relations` table's heading and its three column labels. see packages/ui/design-system/prototype.html */
   relationsHeading: string;
   relationsColumns: { relation: string; issue: string; title: string };
+  /** The `Identity keys` panel's heading and its two row labels. see packages/ui/design-system/prototype.html */
   identityKeysHeading: string;
   identityKeyLabel: string;
   providerLabel: string;
@@ -94,7 +89,8 @@ export type IssueDetailProps = {
   /**
    * The record read. `null` means **absent** — the issue declares nothing here —
    * and a failed read arrives as a projection with no generation, which resolves
-   * to `unavailable` (the package-wide ruling; README item 9).
+   * to `unavailable` (the package-wide ruling; README item 10).
+   * see packages/ui/README.md
    */
   read: { data: IssueDetailModel | null; projection: ReadProjection };
   copy: IssueDetailCopy;
@@ -178,7 +174,7 @@ export function IssueDetail(props: IssueDetailProps) {
             <Field label={copy.fields.owner} mono>
               {record.value.owner ?? copy.fields.noOwner}
             </Field>
-            {/* The count is the surviving fact: one integer, no rows. */}
+            {/* The count stays in the fact block; the occurrence rows render below. see packages/ui/design-system/prototype.html */}
             <Field label={copy.fields.occurrences} mono>
               <span data-ms-occurrence-count={record.value.occurrenceCount}>
                 {copy.occurrenceCount(record.value.occurrenceCount)}
@@ -244,7 +240,7 @@ export function IssueDetail(props: IssueDetailProps) {
 
 
           {/* The prototype's `Occurrences`: one block per event, each with its own quote,
-              location and citations. This is the log §8.1 removed; the prototype keeps it. */}
+              location and citations. see packages/ui/design-system/prototype.html */}
           {record.value.occurrences.length === 0 ? null : (
             <section className={"sec"} data-ms-issue-occurrences="" aria-labelledby="ms-issue-occurrences">
               <h2 id="ms-issue-occurrences">{copy.occurrencesHeading}</h2>

@@ -424,10 +424,11 @@ async function catalogPayloadFor(
  * the store-backed open-item facts, plus the catalog-registration verdict for
  * the SELECTED workflow. A workflow whose catalog registration is still
  * pending is never displayed as a healthy active lifecycle — the state's
- * selection is replaced by the structured refusal (the same channel a v1 root
- * or an unbound multi-active set uses), with the reconcile command in the
+ * selection is replaced by the structured refusal (the same channel an
+ * unbound multi-active set uses), with the reconcile command in the
  * message, so the model sees the half-registered workspace before it
  * dispatches into it (where the dispatch gate refuses outright).
+ * see docs/specs/architecture/store-authority.md
  */
 async function readBuildFacts(harnessDir: string | null, hint: SessionHint | undefined): Promise<StoreFacts | undefined> {
   if (harnessDir === null) return undefined
@@ -535,10 +536,11 @@ export function renderEngineStatusCatalog(
   const state = source.state
   if (state !== null) {
     if (state.selection.kind === 'error') {
-      // Clear selection error (v1/unmigrated root, no snapshots): the reason
-      // replaces the data line for the panel/CLI readers — the aggregates are
-      // empty by construction and must not read as "no plans". The pre-step
-      // listener withholds this line from the model row (non-active selection).
+      // Clear selection error: the reason replaces the data line for the
+      // panel/CLI readers — the aggregates are empty by construction and must
+      // not read as "no plans". The pre-step listener withholds this line from
+      // the model row (non-active selection).
+      // see docs/specs/architecture/store-authority.md
       lines.push(`workflow selection: ERROR (${state.selection.code}) ${state.selection.message}`)
     } else {
       const segments = [`workflow: ${state.selection.workflowId} (${state.selection.kind})`]
@@ -593,7 +595,7 @@ function issueAuthorityFailureDisclosure(facts: StoreFactsView | undefined): str
   // Operator- and tool-controlled text: screened like every other embedded
   // value, so a `{{…}}` in a path or a driver message can never throw here.
   const cause = facts.diagnostic === null ? 'no diagnostic recorded' : stripInterpolationHazard(facts.diagnostic)
-  return `issues: unavailable (${cause}) — the open-issue rollup was NOT read; repair the store (mstar store init|upgrade|migrate), then read the live rollup with mstar status tech-debt`
+  return `issues: unavailable (${cause}) — the open-issue rollup was NOT read; repair the store (mstar store init|upgrade), then read the live rollup with mstar status tech-debt`
 }
 
 /**
@@ -739,7 +741,8 @@ function harnessStateSource(
       direction: compass !== undefined ? compassDirection(compass.compassPath) : null,
       // Read the selected workflow's native event window through the store.
       // `null` means no authoritative window is available; it is not an empty
-      // success and no retired JSONL path is consulted.
+      // success.
+      // see docs/knowledge/architecture-patterns/dsh-agent-flow-ledger.md
       agentFlow: readAgentFlow(join(harnessDir, selection.dir), selection.workflowId, AGENT_FLOW_DEFAULT_LIMIT, harnessDir),
     }
   } catch {
@@ -776,8 +779,8 @@ function selectionErrorState(
     plans: [],
     // The open-item rollup is NOT selection-scoped: issues are plan- and
     // workflow-independent (issue contract §6), and a selection failure (an
-    // unbound multi-active set, a v1 root) must not blank the workspace's
-    // open-item facts.
+    // unbound multi-active set) must not blank the workspace's open-item facts.
+    // see docs/specs/architecture/store-authority.md
     residuals: facts.residuals,
     residualFindings: facts.residualFindings,
     milestones: facts.milestones.names,
