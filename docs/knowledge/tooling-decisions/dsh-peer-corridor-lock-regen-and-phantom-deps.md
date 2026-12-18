@@ -18,6 +18,7 @@ tags:
 
 # dsh peer cohort upgrades: lock regeneration + upstream phantom runtime imports
 
+
 ## Context
 
 Every dsh corridor upgrade (`^0.1.5-rc.2 → ^0.1.7-rc.1 → ^0.1.7-rc.2`, measured in iteration `iter-<plan-id>`) hits the same two hazards, both caused by upstream dsh's prerelease publishing model: (a) a peer-range bump that is only **partially** reflected in `bun.lock` leaves a stale, self-pinning resolution graph that a plain `bun install` cannot heal; (b) upstream client packages runtime-import packages they declare only in their own `devDependencies`, so external consumers must compensate or their test/runtime module graph fails to load.

@@ -20,6 +20,7 @@ tags:
 
 # A tolerant version compare turns a malformed version into a "below the floor" refusal
 
+
 ## Context
 
 The engine's dotted-version compare is deliberately tolerant about *shape*:

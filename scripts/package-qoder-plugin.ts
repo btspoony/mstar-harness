@@ -109,11 +109,11 @@ export function qoderSkillDocument(file: string, source: string): string {
     result = replaceRequired(result, /^\| `greploop`（optional） \|.*$/m, "| `greploop`（optional） | Discover by name through the Qoder session; only adopt when the repo uses Greptile / has greploop. |");
   } else if (file === "skills/mstar-branch-worktree/references/l1-refusal-diagnostics.md") {
     result = result.replace("CLI / dsh / omp", "CLI").replace("CLI, dsh, and omp share", "The CLI reports").replace("They fail closed", "These checks fail closed");
-  } else if (file === "skills/mstar-branch-worktree/SKILL.md") {
+  } else if (file === "skills/mstar-branch-worktree/SKILL.md" || file === "skills/mstar-branch-worktree/references/branch-authorization-and-policy.md") {
     result = result.replace("**不**用于约束 `~/.config/opencode/` 全局配置目录（该目录对 agent 只读；落盘仅由用户执行）。", "宿主全局配置不属于业务仓库写入范围。");
     result = result.replace("同一个控制域写入 validator 也在共享宿主 dispatch 门禁（`composeDispatchGate`，OpenCode v2 / dsh / omp 的 hard enforcement）内运行", "当前宿主若提供 dispatch 门禁，同一个控制域写入 validator 也可由该门禁执行");
     result = result.replace("across CLI/dsh/omp; engine vs host seam", "CLI; engine vs host seam");
-  } else if (file === "skills/mstar-dispatch-gates/SKILL.md") {
+  } else if (file === "skills/mstar-dispatch-gates/SKILL.md" || file === "skills/mstar-dispatch-gates/references/parallel-and-qc-dispatch.md") {
     result = result.replace("同一核验在共享宿主 dispatch 门禁（OpenCode v2 / dsh / omp 的 hard enforcement）内运行", "当前宿主若提供 dispatch 门禁，同一核验也可由该门禁执行");
   } else if (file === "skills/mstar-skill-authoring/SKILL.md") {
     result = result.replace("（omp / Cursor / Codex / Claude Code 等）", "（Qoder）").replace("（slot 5；omp `skill://`、各宿主插件挂载等）", "（slot 5；Qoder 插件挂载）");

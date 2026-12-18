@@ -23,6 +23,7 @@ tags:
 
 # A bundled dist for Node still has to start on non-Node runtimes (bun CJS interop)
 
+
 ## Problem
 
 `@mstar-harness/engine@4.0.0`'s published `dist/engine.js` was built with `bun build src/index.ts --target node`. It contained the module-scope preamble

@@ -145,9 +145,9 @@ Mode qualifies collaboration authority, never execution authority:
 - **Fence before publication.** Activation requires an operator attestation for the exact repository,
   mode, control root, source generation and stopped handles. An unprovable outcome refuses; never
   retry blindly or claim the source is unchanged.
-- **File-era inputs use a published bridge.** Pre-5.2 combined stores cross through the supported 5.0 release
-  line. Legacy file-era residual registers use the `mstar store migrate` bridge on the 5.0 release line or the 6.0 release candidate rc.1 before
-  the 6.0 release candidate rc.2, which has no live register reader.
+- **File-era inputs use a published bridge.** Pre-5.2 combined stores cross through the supported prior release
+  line documented in [Migrating to Morning Star 6.0](../../migration-6.0.md); this build reads no legacy file-era residual registers
+  and exposes no file-era migration or discard verbs.
 - **A backup is one verified collaboration image.** Execution state is disposable and has no backup,
   export or restore. Restore is create-only into an absent target with fresh epoch and lineage.
 - **Replacement clones adopt explicitly.** Adoption proves canonical repository/mode and the exact

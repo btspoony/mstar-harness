@@ -24,7 +24,7 @@ PM runs **`mstar-prepare`** once for the shared outcome: §1.1 supplies research
 
    仓库缺少 milestone 时明确记录 absence；该命令只回答 `unverified` 时先分辨原因：`storeCode` 指向 store/lane 打不开（`collaboration.*` / `store.*`）就是本机 issue store 未作答，不读作 open；`issue.scope-refused` 则表示该行 id 形态与当前模式不符（见上），不是快照过期。上一迭代 compass 缺失或无 `## Roadmap Position` 同样明确记录 absence，不从 milestone 数据推断 handoff；绝不从本地 notes 或 README 索引行回退读取路线内容。`iteration planboard` 在控制 harness 无法解析时以 `planboard.harness-unresolved` 拒绝，而不是读 cwd 下的同名文件。issue/milestone 读写规则 → **`mstar-collaboration`**。
 5. 读 ADR proposals：先用 `mstar harness paths` 解析 `{ADR_DIR}`，按记录层列出 `{ADR_DIR}/proposed/*/*.md`（`proposed/TEMPLATE.md` 骨架不是候选），逐份读 `Problem` / `Proposal` / `Acceptance criteria` 作为范围与验收种子。只有 `proposed/` 供给候选；ADR 不经任何登记行或索引读取（树内禁建索引）；无记录（`proposed/` 缺失、为空或只剩骨架）明确记录 absence。方向锁定后（§1.2），入选但不在本迭代实施的大改动**写回** `{ADR_DIR}/proposed/<class>/`（已存在则复用，不建第二份），供后续迭代读取。桶语义与记录形态 → **`{ADR_DIR}/README.md`**，不复述。
-6. 读 open issues：`mstar issue tech-debt` 取汇总，`mstar issue list --disposition open` 取条目 —— 这些是 collaboration lane 的 open-issue SSOT（`local` / `mirror` 读 `collaboration.db`，`remote` 读 bound provider 的已校验 observation cache），按 severity 排序纳入候选。列表默认分页 50 行（上限 200），更晚的 issue 须用 `--limit` / `--offset` 翻页，或用 `--severity` / `--query` 收窄，不把首页读作全集。lane 未初始化 / 未激活时查询拒绝 —— `collaboration.not-initialized` / `collaboration.not-active`，**不**读作「没有 open issue」。契约 → **`mstar-collaboration`**「Issue capture」，不复述；历史 project register 不是来源（当前 6.0 构建无 reader，升级前用 5.0 版本线 的 `mstar store migrate` 迁移）。
+6. 读 open issues：`mstar issue tech-debt` 取汇总，`mstar issue list --disposition open` 取条目 —— 这些是 collaboration lane 的 open-issue SSOT（`local` / `mirror` 读 `collaboration.db`，`remote` 读 bound provider 的已校验 observation cache），按 severity 排序纳入候选。列表默认分页 50 行（上限 200），更晚的 issue 须用 `--limit` / `--offset` 翻页，或用 `--severity` / `--query` 收窄，不把首页读作全集。lane 未初始化 / 未激活时查询拒绝 —— `collaboration.not-initialized` / `collaboration.not-active`，**不**读作「没有 open issue」。契约 → **`mstar-collaboration`**「Issue capture」，不复述；历史 project register 不是来源（当前 6.0 构建无 reader/writer，升级前用 `docs/migration-6.0.md` 的前代版本线 bridge）。
 
 **Direct skill entry** uses interactive direction lock by default; explicit caller opt-in may select autonomous mode without a command. Command-only helpers are not runtime dependencies.
 
@@ -57,7 +57,7 @@ compass/plans 初稿落盘前，必须锁定**单一**迭代方向、成功标�
 **宿主 Plan UX（interactive）**：若宿主提供 Plan 会话（先写 session plan、后点 Build 才进入执行）：
 
 - Where the host permits it, scaffold only the session-plan outline and preparation steps (without invoking host Todo tools), then update that same session plan from user feedback. Do not author the formal compass, guides, plans or specs before §1.2.5; an empty outline is not design approval.
-- Branch policy：在 plan 中写推荐值 + rationale（不得静默 `main`/`master`，门禁 → **`mstar-branch-worktree`** § Git 功能分支门禁（业务仓库））；用户可用反馈改正；仅在用户明确结束反馈后仍缺字段时再追问。
+- Branch policy：在 plan 中写推荐值 + rationale（不得静默 `main`/`master`，门禁 → **`mstar-branch-worktree/references/branch-authorization-and-policy.md`** § Git 功能分支门禁（业务仓库））；用户可用反馈改正；仅在用户明确结束反馈后仍缺字段时再追问。
 - 访谈式收敛 **仅**在反馈结束后仍有阻塞缺口时可选发起。
 - **禁止**为更新内容再开第二份 session plan。
 
@@ -65,7 +65,7 @@ The prototype checkpoint in §1.2.5 applies with or without a Plan session. Obey
 
 **禁止**：在未显式 opt-in 时自行切换到 `autonomous`（例如仅因读了本 reference 或存在 compass 记录的 next iteration 内容）。
 
-**Branch policy gate（interactive — 默认路径）**：若用户、既有迭代记录、或项目约定未明确 `iteration_base_branch` / `target_branch`，PM 必须检查当前分支并向用户确认（**Plan 会话**走上方「推荐写入 plan + 反馈改正」；非 Plan 仍须确认）。**不得**因为存在 `main` / `master` 就默认从默认分支开 iteration 或向默认分支提 PR（默认分支门禁与 `Branch policy: direct on <branch>` 例外写法 → **`mstar-branch-worktree`** § Git 功能分支门禁（业务仓库））。
+**Branch policy gate（interactive — 默认路径）**：若用户、既有迭代记录、或项目约定未明确 `iteration_base_branch` / `target_branch`，PM 必须检查当前分支并向用户确认（**Plan 会话**走上方「推荐写入 plan + 反馈改正」；非 Plan 仍须确认）。**不得**因为存在 `main` / `master` 就默认从默认分支开 iteration 或向默认分支提 PR（默认分支门禁与 `Branch policy: direct on <branch>` 例外写法 → **`mstar-branch-worktree/references/branch-authorization-and-policy.md`** § Git 功能分支门禁（业务仓库））。
 
 **Autonomous policy resolve**：仅 `autonomous` 模式。branch 的解析顺序与缺失时的 STOP → `references/autonomous-direction-lock.md`「Autonomous policy resolve」；`pr_merge_policy` 按同节证据顺序推荐，无 STOP（无 bot 证据时落到 `reviewed-auto`）。勿把这套顺序套用到 interactive 以跳过用户确认。
 

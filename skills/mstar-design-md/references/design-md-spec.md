@@ -15,7 +15,7 @@ The frontmatter is a YAML map. `colors`, `typography`, `spacing` and `rounded` a
 
 | Field | Contract |
 |-------|----------|
-| `version` | Format version string; current value `0.1.0`. |
+| `version` | Format version string; current value is the schema version. |
 | `name`, `description` | Concrete strings; the description notes the light/dark relationship. |
 | `colors` | Flat map of token names to values (§2.2). No sub-grouping by family. |
 | `typography` | Map of token names to the five-property object below. |

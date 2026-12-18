@@ -49,7 +49,7 @@ Direct-write protection lives at the host seam because the engine cannot see a r
 
 ## When to Apply
 
-Any host gate change in `packages/dsh/src/gates/`, `packages/omp/src/hooks/`, `packages/opencode/src/mstar.ts`, `hooks/src/mstar-write-gate.ts`; any new host adapter; the future one-home consolidation of the authority route into the engine.
+Any host gate change in `packages/dsh/src/gates/`, `packages/omp/src/hooks/`, `packages/opencode-v2/src/gates/write.ts`, `hooks/src/mstar-write-gate.ts`; any new host adapter; the future one-home consolidation of the authority route into the engine.
 
 ## Examples
 

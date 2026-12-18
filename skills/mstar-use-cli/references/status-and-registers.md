@@ -94,14 +94,14 @@ The header keeps its identity anchors, plan rows, session rows and retained oper
 
 ## Open items: the collaboration issue lane
 
-Open findings are issues in the repository's collaboration lane (`collaboration.db`, or the verified observation cache under `remote`); legacy project registers are migration history only (the current 6.0 build has no reader; migrate on the 5.0 release line before upgrading). The capture contract, its authorization and the migration mapping live in **`mstar-collaboration`「Issue capture」** — this file only names the transport.
+Open findings are issues in the repository's collaboration lane (`collaboration.db`, or the verified observation cache under `remote`); legacy project registers are migration history only (the current 6.0 build has no reader or writer; use the published prior release line bridge in `docs/migration-6.0.md` before upgrading). The capture contract, its authorization and the migration mapping live in **`mstar-collaboration`「Issue capture」** — this file only names the transport.
 
 - **Capture** is plan-scoped (`mstar plan issue-add`; `--session-ref`/`--operation` under the caller's independently acquired `--session-id`/`sessionId`, the execution token supplied only as an explicit constraint — on plan operations an omitted one is derived by the engine from the plan's own read; the report names the DB-assigned issue ids and revisions) or unscoped (`mstar issue add`). A recurrence appends an occurrence to the existing issue instead of opening a second one.
 - **Close** is a separate authorized act with a terminal disposition: `mstar plan issue-close` on the plan's own linked issue (`--issue`, `--disposition`, `--expect-issue`), or `mstar issue close|waive|duplicate|supersede` unscoped. Each mutation is CAS-guarded by the issue revision.
 - **Removed plan aliases:** residual-add/residual-close are absent, not a compatibility/refusal path. Use issue-add/issue-close under the coordinator; no second findings store. The retired backlog verbs retain their independently documented refusal surface.
 - **Reading is not a rollup of the registers.** `mstar issue tech-debt` prints the collaboration lane's open-issue rollup and `mstar plan findings-cleanup <plan-id>` enforces the plan's mode over its **linked open issues**; a missing, corrupt or staged lane refuses (exit 1) instead of reporting an empty rollup.
 
-## Store lifecycle: migration, activation, retirement
+## Store lifecycle: bootstrap, collaboration upgrade, backup and recovery
 
 `store init` creates a fresh active execution store and establishes the repository's collaboration authority. `store upgrade --operator <name>` advances an admitted older collaboration lane's schema ladder, or establishes the lane for this scope when none exists; it never imports or upgrades execution state. `store backup --out <path>` copies the ACTIVE collaboration lane into a verified image beside its manifest. File-era execution inputs and residual registers use the published prior release line bridge in `docs/migration-6.0.md` before upgrading. Initialization semantics → `mstar-conventions`.
 

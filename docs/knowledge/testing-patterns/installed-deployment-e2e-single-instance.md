@@ -23,6 +23,7 @@ tags:
 
 # Installed-deployment e2e — real install loop with single cordis instance
 
+
 ## Context
 
 AC-3 required proof that "install the mstar dsh plugin + llm-fallbacks ⇒ 13 mstar roles exist zero-config in the fallbacks effective taxonomy". Existing composition specs booted the plugin from **src** (`bootApp` hardcodes `import * as plugin from '../src/index.ts'`), not from the installed artifact — the user path (real `dsh plugin add`) was unproven.

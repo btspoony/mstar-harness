@@ -17,6 +17,7 @@ status: active
 
 # dsh right-sidebar seat migration
 
+
 ## Context
 
 `@deepseek-ai/dsh-client-ui-sidebar-right` (first published `0.1.5-rc.1`) gives dsh client plugins a

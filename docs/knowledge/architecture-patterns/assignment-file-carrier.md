@@ -36,5 +36,5 @@ An Assignment used to be prompt prose whose fields a gate reconstructed with a h
 ## Consequences
 
 - A gate decision is a pure function of a single parsed document, so the record and the verdict cannot disagree.
-- Host capability differences are explicit; a test can assert a refusal on dsh/omp/v2 and an advisory line on opencode v1.
+- Host capability differences are explicit; a test can assert a refusal on dsh/omp/v2 and an advisory line on a host that lacks a refusal channel.
 - The cost is that the pointer is positional: a prompt that prefixes a greeting before the pointer parses as inline and fails, so the hand-off wording must state "first non-blank line".

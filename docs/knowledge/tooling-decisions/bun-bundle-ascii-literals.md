@@ -28,6 +28,7 @@ related_components:
 
 # bun bundle 会误码代码字面量里的原始多字节 UTF-8 —— 两层修复 + 双守门
 
+
 ## Context（事故与定界）
 
 2026-08-16 用户报告：`mstar-harness dispatch validate` 对合法的 `Branch policy: direct on main — <reason>`（UTF-8 em-dash，文件字节已 hexdump 确认 `e2 80 94`）误报双 violation（`branch-policy-missing-reason` + `default-branch.protected`），且 CLI 的 fix 提示把 `—` 渲染成 `â`（latin-1 误读再编码的典型 mojibake）。

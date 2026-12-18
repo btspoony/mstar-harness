@@ -2,7 +2,7 @@
 
 Method for reviewing **untrusted external artifacts** that could alter agent behavior — a skill or MCP server to install, a third-party repo to clone or install, or a fetched URL or document. Product-code security review stays in **`references/security-review.md`**; this file covers the install and ingest surface that file does not. All findings follow **`references/finding-format.md`** and the exploitability bar, dispositions, and severity anchors in **`references/security-review.md`** §§2/12 (`informational` … `critical`). Do not rate with the upstream four-level LOW/MEDIUM/HIGH/REJECT scale — that scale is provenance only (see root `ATTRIBUTION.md`).
 
-Concepts are distilled from SlowMist Agent Security (MIT, v0.1.2), with MCP coexistence and re-review lenses from the SlowMist MCP Security Checklist and OpenClaw Security Practice Guide (both MIT), and rewritten in Morning Star voice. Upstream report templates, marketplace-specific or host-specific install paths, nightly-audit playbooks, and rating labels are not ours. Full provenance is in root `ATTRIBUTION.md`.
+Concepts are distilled from SlowMist Agent Security (MIT), with MCP coexistence and re-review lenses from the SlowMist MCP Security Checklist and OpenClaw Security Practice Guide (both MIT), and rewritten in Morning Star voice. Upstream report templates, marketplace-specific or host-specific install paths, nightly-audit playbooks, and rating labels are not ours. Full provenance is in root `ATTRIBUTION.md`.
 
 ---
 

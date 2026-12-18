@@ -24,6 +24,7 @@ applies_when:
   - needing human mid-call approval from a plugin
 ---
 
+
 ## Context
 
 dsh ships an official dynamic-workflow family (`ctx.workflowEngine` + `workflow`/`ralph` tools). Two composition facts were initially misread (host-plane `disabled: true` ≠ unavailable) and one enforcement gap was confirmed structural (fan-out children bypass tool gates entirely). This captures the verified composition model, the exact coverage boundary, and the data/decision channels that DO work — the basis for any gate-plugin design over fan-out tools.
