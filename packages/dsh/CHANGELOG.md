@@ -6,6 +6,22 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [6.0.0-rc.4] - 2026-12-18
+
+### Changed
+
+- **Cleaned stale DSH and shared-UI comments and the retired roadmap fixtures.** Removed tautological helper comments in `packages/dsh/src`, corrected stale file-era wording and the retired `store migrate` recovery hint in the engine-status catalog, removed the unused detail `id` prop, replaced roadmap fixtures with milestone-board fixtures in `packages/ui/design-system/prototype.html` (dropping stale roadmap copy keys), corrected stale IssueDetail/progress/chart comments, and regenerated the prototype snapshot while keeping `DESIGN.md` in step.
+
+### Removed
+
+- **Retired pre-5.0 file-era store migration machinery:** removed legacy register migration modules, file-era `store migrate` / `store activate` / `store retire` / `store init --discard-legacy` verbs, and their recovery/refusal paths; live store init, upgrade, backup and collaboration flows remain, with file-era inputs directed to the published 5.x bridge in `docs/migration-6.0.md`.
+- **Removed retired compatibility seams:** dropped `@mstar-harness/opencode` v1 plugin detection, `assignment.presence.*` violation aliases, the dead `plan-path.conflicting-declaration` refusal code, and deduplicated write-intent validation through the shared `declaresWriteIntent` engine export.
+- **Cleaned stale comments and recovery text:** corrected archived ADR pointers, removed orphan and tautological comments in the engine and hooks, fixed the version-pin scanner dead flag and docstring example, and rebuilt bundled hooks.
+
+- Version alignment with harness **6.0.0-rc.4**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.0.0-rc.4**.
+
 ## [6.0.0-rc.3] - 2026-12-18
 
 ### Breaking

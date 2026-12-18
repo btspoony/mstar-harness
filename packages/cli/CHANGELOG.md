@@ -6,6 +6,24 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [6.0.0-rc.4] - 2026-12-18
+
+### Changed
+
+- **CLI/commands pre-GA cleanup:** the OpenCode adapter now reads V2 doctor warnings (`getOpencodeDoctorWarningsV2`) and the dead V1 OpenCode host-health module is removed.
+- Removed the empty `cli.aliases` plumbing from `CliSyntax`, command admission, CLI registration, and every command definition.
+- Removed stale deleted-package/roadmap text and genuinely tautological or stale comments in `packages/cli/src`, `packages/commands/src`, and `packages/opencode-v2/src`, and fixed the unresolved `fixture-navigation` comment pointer.
+
+### Removed
+
+- **Retired pre-5.0 file-era store migration machinery:** removed legacy register migration modules, file-era `store migrate` / `store activate` / `store retire` / `store init --discard-legacy` verbs, and their recovery/refusal paths; live store init, upgrade, backup and collaboration flows remain, with file-era inputs directed to the published 5.x bridge in `docs/migration-6.0.md`.
+- **Removed retired compatibility seams:** dropped `@mstar-harness/opencode` v1 plugin detection, `assignment.presence.*` violation aliases, the dead `plan-path.conflicting-declaration` refusal code, and deduplicated write-intent validation through the shared `declaresWriteIntent` engine export.
+- **Cleaned stale comments and recovery text:** corrected archived ADR pointers, removed orphan and tautological comments in the engine and hooks, fixed the version-pin scanner dead flag and docstring example, and rebuilt bundled hooks.
+
+- Version alignment with harness **6.0.0-rc.4**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.0.0-rc.4**.
+
 ## [6.0.0-rc.3] - 2026-12-18
 
 ### Breaking
