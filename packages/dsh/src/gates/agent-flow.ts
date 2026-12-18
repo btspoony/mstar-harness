@@ -649,12 +649,10 @@ export function setAgentFlowLogger(sink: AgentFlowLogSink | undefined): AgentFlo
   return prior
 }
 
-/** Log one ledger message through the bound sink (no-op before bind). */
 function log(level: 'info' | 'warn' | 'error', message: string): void {
   logSink?.(level, message)
 }
 
-/** Best-effort human-readable message from an arbitrary thrown value. */
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
@@ -694,20 +692,17 @@ function agentOfExec(exec: unknown): string | undefined {
   return sessionIdOf(exec as ToolExecution)
 }
 
-/** Derive the gate verdict (spec §2.1.3): no violations → ok; hard + violations → denied; else advisory. */
 function verdictOf(violations: readonly unknown[], hard: boolean): DispatchVerdict {
   if (violations.length === 0) return 'ok'
   return hard ? 'denied' : 'advisory'
 }
 
-/** The tool-call pairing key of an exec, when the seam exposes one (structural read). */
 function callIdOf(exec: unknown): string | undefined {
   const rec = asRecord(exec)
   const callId = rec?.callId
   return typeof callId === 'string' && callId !== '' ? callId : undefined
 }
 
-/** The tool NAME of an exec, when the seam exposes one (structural read). */
 function execToolName(exec: unknown): string | undefined {
   const name = asRecord(exec)?.name
   return typeof name === 'string' && name !== '' ? name : undefined
@@ -801,7 +796,6 @@ export function callIdentity(kind: AgentFlowLedgerEvent['kind'], sessionId: stri
   return { eventId: `${CALL_EVENT_ID_PREFIX}:${sessionId}:${callId}:${kind}` }
 }
 
-/** Validate one source position: non-empty ids and an integer seq in `[0, 2^31)`. */
 function validEventSource(source: AgentFlowEventSource): boolean {
   return (
     typeof source.sessionId === 'string' &&
@@ -814,7 +808,6 @@ function validEventSource(source: AgentFlowEventSource): boolean {
   )
 }
 
-/** JSON representation of one event and its optional native identity metadata. */
 function ledgerLineOf(event: AgentFlowLedgerEvent, identity?: AgentFlowRecordIdentity): string {
   const row = identity === undefined ? event : { ...event, eventId: identity.eventId, ...(identity.source !== undefined ? { source: identity.source } : {}) }
   return JSON.stringify(row)
@@ -824,9 +817,6 @@ function ledgerLineOf(event: AgentFlowLedgerEvent, identity?: AgentFlowRecordIde
 export function digestOfLedgerLine(line: string): string {
   return createHash('sha256').update(line).digest('hex').slice(0, 32)
 }
-
-/** The `eventId` carried by one raw ledger line, when it parses and carries one. */
-
 
 /**
  * Append one live Dsh record under the originally selected authority generation.
