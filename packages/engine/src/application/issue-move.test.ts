@@ -74,7 +74,6 @@ describe("repository-scoped issue move", () => {
     const identityKey = issueRow(issue.issueId)?.identity_key;
     const receipt = await moveIssue(context, issue.issueId, request, mutation);
     expect(receipt).toMatchObject({ operationId: "move-moved", phase: "published", destinationAuthority: repoKey, destinationIssueId: "I-000001", resumedFrom: null });
-    expect(receipt).not.toHaveProperty("destinationProject");
     expect(db.prepare("select count(*) as n from issues where id = ?").get(issue.issueId)).toEqual({ n: 0 });
     const landed = await readCollaborationStage(location, ({ db: lane }) => lane.prepare("select id, identity_key, issue_ref from issues").all());
     expect(landed).toEqual([{ id: "I-000001", identity_key: identityKey, issue_ref: receipt.issueRef }]);

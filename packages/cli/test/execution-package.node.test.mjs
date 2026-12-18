@@ -373,8 +373,6 @@ test("built CLI runs bind/resume/read/write on a populated execution store (DB-o
         worktreePath,
         "--working-branch",
         BRANCH,
-        "--acceptance-gate",
-        "pm-acceptance",
         "--findings-cleanup",
         "allow-residual",
         "--operation",

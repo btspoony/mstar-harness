@@ -29,7 +29,7 @@ Per-plan：`specify → clarify → plan` → `plan(locked) → tasks → implem
 
 Iteration：`start → [per-plan × N]`；layer PR 与执行并行 → `iteration-close` → 非空 close-delta → 整链证明 → Workflow Close Out。merge 按 `pr_merge_policy` 独立授权，缺失即停回 Phase 1；未解决 thread 清零或逐条 waive + 两次确认。权威 → **`mstar-roles/references/project-manager/pr-delivery.md`**。
 
-Lead 捕获 confirmed finding 为 issue；捕获只记证据、处置独立授权，open issue 是 residual SSOT；read-only 只报告。权威 → **`mstar-project-governance`「Issue capture」**。
+Lead 捕获 confirmed finding 为 issue；捕获只记证据、处置独立授权，open issue 是 residual SSOT；read-only 只报告。权威 → **`mstar-collaboration`「Issue capture」**。
 
 ## 加载约定（强制）
 
@@ -46,7 +46,7 @@ ACTIVE 字段、四 authority lane、discard / legacy → **`references/executio
 
 ## Task category（路由摘要）
 
-路由、派发、长任务与 Durable Roadmap Gate → **`references/routing-and-long-task.md`**。
+路由、派发、长任务与 Tracked Follow-up Gate → **`references/routing-and-long-task.md`**。
 
 ## `@explore` 边界
 
@@ -54,7 +54,7 @@ Explore 替代、只读辅助与转包 → **`references/routing-and-long-task.m
 
 ## 长任务纪律
 
-可追踪清单与 Durable Roadmap Gate → **`references/routing-and-long-task.md` § Long-task discipline**。
+可追踪清单与 Tracked Follow-up Gate → **`references/routing-and-long-task.md` § Long-task discipline**。
 
 ## 专题 skill 索引
 
@@ -72,7 +72,7 @@ Explore 替代、只读辅助与转包 → **`references/routing-and-long-task.m
 | `mstar-branch-worktree` | 分支、worktree |
 | `mstar-conventions` | 路径、产物 |
 | `mstar-artifacts` | plan、review、store |
-| `mstar-project-governance` | issue、milestone |
+| `mstar-collaboration` | issue、milestone |
 | `mstar-design-md` | DESIGN.md |
 | `mstar-design-system` | prototype handoff and baseline parity |
 | `mstar-verification` | evidence collection and independent product judgment |
@@ -86,8 +86,8 @@ Explore 替代、只读辅助与转包 → **`references/routing-and-long-task.m
 | `mstar-wish` | product wish |
 | `mstar-pr-loop` | PR review→fix |
 | `mstar-e2e` | 独立 E2E |
-| `mstar-issue-mirror` | Linear mirror |
-| `mstar-remote-collaboration` | remote provider |
+| `mstar-collaboration` | Linear mirror |
+| `mstar-collaboration` | remote provider |
 | `mstar-roles` | 角色、preset |
 | `mstar-host` | 宿主检测与适配 |
 

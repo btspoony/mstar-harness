@@ -29,7 +29,7 @@ type DashboardSlot = {
 const dashboards = new WeakMap<CommandEffects, Map<string, DashboardSlot>>();
 
 export function failure(code: string, error: unknown): CommandEnvelope<never> {
-  const { details, recovery } = engineErrorFacts(error);
+  const { details } = engineErrorFacts(error);
   const message = error instanceof Error ? error.message : String(error);
   return refusalEnvelope({
     command: id,
@@ -38,7 +38,7 @@ export function failure(code: string, error: unknown): CommandEnvelope<never> {
     exitCode: 1,
     message,
     details: { operation: id, ...details },
-    recovery: recovery ?? "Resolve the reported dashboard startup issue, then rerun mstar dashboard.",
+    recovery: "Resolve the reported dashboard startup issue, then rerun mstar dashboard.",
   });
 }
 

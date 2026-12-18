@@ -469,8 +469,8 @@ create table projection_meta(
 create table projection_sources(
   generation integer not null,
   source_key text not null,
-  kind text not null check (kind in ('root','workflow','compass','roadmap')),
-  root_kind text not null check (root_kind in ('repository','harness','plans','iterations','specs','knowledge','projects')),
+  kind text not null check (kind in ('root','workflow','compass')),
+  root_kind text not null check (root_kind in ('repository','harness','plans','iterations','specs','knowledge')),
   relative_path text not null,
   sha256 text,
   state text not null check (state in ('ok','missing','invalid','inaccessible')),
@@ -528,7 +528,7 @@ create table projection_compasses(
 create table execution_meta(
   id integer primary key check (id = 1),
   protocol_version integer not null check (protocol_version = 1),
-  authority_state text not null check (authority_state in ('legacy','staged','active')),
+  authority_state text not null check (authority_state in ('staged','active')),
   revision integer not null check (revision > 0),
   root_updated_at text not null,
   manifest_id text,
@@ -600,14 +600,9 @@ create table dsh_ledger_events(
   workflow_id text not null,
   event_id text,
   event_json text not null,
-  recorded_at text not null,
-  legacy_source_digest text,
-  legacy_line integer
+  recorded_at text not null
 );
 create index dsh_ledger_events_workflow on dsh_ledger_events(workflow_id, seq_rowid);
-create unique index dsh_ledger_events_legacy_line
-  on dsh_ledger_events(workflow_id, legacy_source_digest, legacy_line)
-  where legacy_source_digest is not null;
 create table dsh_accepted_identities(
   workflow_id text not null,
   event_id text not null,
@@ -685,7 +680,7 @@ values (
   strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
 );
 insert into execution_meta(id, protocol_version, authority_state, revision, root_updated_at)
-values (1, 1, 'legacy', 1, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+values (1, 1, 'staged', 1, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
 insert into projection_meta(id, generation, format_version, source_set_hash, built_at, checked_at, freshness, last_error_json)
 values (1, null, 1, null, null, strftime('%Y-%m-%dT%H:%M:%fZ','now'), 'unavailable', null);
 `;
@@ -1268,7 +1263,7 @@ function readExecutionMeta(db: StoreDb): ExecutionMeta {
   if (
     !row ||
     typeof row.protocol_version !== "number" ||
-    (row.authority_state !== "legacy" && row.authority_state !== "staged" && row.authority_state !== "active") ||
+    (row.authority_state !== "staged" && row.authority_state !== "active") ||
     typeof row.revision !== "number" ||
     typeof row.root_updated_at !== "string" ||
     (row.manifest_id !== null && row.manifest_id !== undefined && typeof row.manifest_id !== "string") ||

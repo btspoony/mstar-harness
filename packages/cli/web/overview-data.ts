@@ -1,7 +1,8 @@
 import type { OverviewDTO, OverviewMember, ReadEnvelope, ReadProjection } from "@mstar-harness/engine/application";
 
-import { asEnvelope, collaborationGap, refusalMessage } from "./read-envelope";
+import { asEnvelope, refusalMessage } from "./read-envelope";
 import {
+  collaborationGap,
   overviewModel,
   type Copy,
   type OverviewCopy,

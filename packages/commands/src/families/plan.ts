@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { mutateExecutionPlan } from "@mstar-harness/engine/application";
+import { findingsCleanupGate } from "@mstar-harness/engine/collaboration";
 import { resolveProcessHarnessDir, TERMINAL_DISPOSITIONS, issuePayloadSchema } from "@mstar-harness/engine/kernel";
 import type { ExecutionIdentity, ExecutionToken, PlanCoordinationOperation } from "@mstar-harness/engine/kernel";
 import { bindExecutionSession, createFsStore, readExecutionAuthority, decodeExecutionSessionRef, executionContextFor, readExecutionPlan, resumeExecutionSession, setArtifactStore } from "@mstar-harness/engine/workflow";
@@ -11,7 +12,7 @@ import { commandEnvelopeSchema } from "../envelope.js";
 import { IDENTITY_SUPPLIES, SESSION_REF_SUPPLIES, TOKEN_SUPPLIES, withLeafSeat } from "../identity-supplies.js";
 import { actsThroughBinding } from "../coordinator-seat.js";
 import { closedReplacementFacts, replacementRegistrationArgv, type ReplacementFacts } from "../replacement-registration.js";
-import { unexpectedThrowFailure } from "./family-refusal.js";
+import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 import { bindArgv, issueCloseArgvs, recoverArgv, scopedNext, statusRead, type NavigationScope } from "./navigation.js";
 
@@ -36,7 +37,6 @@ const inputSchema = z.object({
   operation: z.string().min(1).optional(),
   worktreePath: z.string().min(1).optional(),
   workingBranch: z.string().min(1).optional(),
-  acceptanceGate: z.string().min(1).optional().describe("Only pm-acceptance is accepted; retry retired mandatory input with --acceptance-gate pm-acceptance."),
   findingsCleanup: z.enum(["zero-residual", "allow-residual"]).optional(),
   protectWorktreePath: z.string().min(1).optional().describe("Add one absolute worktree path to this row's metadata.cleanup_protective_worktree_paths keep-claim; this is its own prepare call, and it never travels with the configuration members."),
   unprotectWorktreePath: z.string().min(1).optional().describe("Remove one absolute worktree path from this row's metadata.cleanup_protective_worktree_paths keep-claim, releasing the cleanup retention it causes; this is its own prepare call, and it never travels with the configuration members."),
@@ -273,7 +273,7 @@ function planRefusedNext(
   // see packages/engine/src/application/execution-coordination.ts (planScopeOf)
   if (code === "coordination.scope-mismatch") {
     return details !== undefined && "expected" in details && "actual" in details
-      ? scopedNext([["mstar", "workflow", "delivery-anchors", "--workflow", workflow, "--branch-work", "<branch>", "--reason", "<text>"]], scope)
+      ? scopedNext([["mstar", "workflow", "config", "--workflow", workflow, "--branch-work", "<branch>", "--reason", "<text>"]], scope)
       : scopedNext([["mstar", "plan", "prepare", "--workflow", workflow, "--plan", plan,
         "--worktree-path", "<absolute-path>", "--working-branch", "<branch>"]], scope);
   }
@@ -289,7 +289,7 @@ function planRefusedNext(
   if (id === "plan.done.record" && code === "coordination.invalid-transition") {
     if (typeof details?.required === "string") {
       return scopedNext([["mstar", "plan", "prepare", "--workflow", workflow, "--plan", plan,
-        "--worktree-path", "<absolute-path>", "--working-branch", "<branch>", "--acceptance-gate", "pm-acceptance"]], scope);
+        "--worktree-path", "<absolute-path>", "--working-branch", "<branch>"]], scope);
     }
     return undefined;
   }
@@ -411,7 +411,7 @@ async function failure(id: string, error: unknown, call: Call): Promise<CommandE
         // fulfilment payload, so no acceptance evidence substitutes for it.
         ? "Record the missing delivery evidence named by the refusal — a development workflow needs its compound disposition — with mstar workflow evidence --workflow <workflow-id> --file <absolute-json>, then retry plan done. A missing report-only completion policy cannot be added after registration; close that workflow as failed and register a replacement with --completion-policy."
         : id === "plan.done.record" && code === "coordination.invalid-transition" && typeof details?.required === "string"
-          ? "The plan retains a retired mandatory gate. Run mstar plan prepare --workflow <workflow-id> --plan <plan-id> --acceptance-gate pm-acceptance, then retry plan done with PM acceptance evidence."
+          ? "The plan retains a retired mandatory gate. Run mstar plan prepare --workflow <workflow-id> --plan <plan-id>, which records pm-acceptance, then retry plan done with PM acceptance evidence."
           : (id === "plan.done.record" || id === "plan.progress") && isEvidencePathField(details?.field)
             // The refusal names which payload field carried the bad VALUE; the
             // plan's own area is what that value must sit inside. A Git object id
@@ -419,7 +419,7 @@ async function failure(id: string, error: unknown, call: Call): Promise<CommandE
             ? "Correct the evidence values named by the refusal's field details: each must be an absolute path to an existing file inside the plan area. Read the plan's area with mstar plan status, then retry."
             : id === "plan.done.record" && code === "coordination.scope-mismatch"
               ? details !== undefined && "expected" in details && "actual" in details
-                ? "The recorded working branch does not match the workflow's registered delivery source. Correct the registered anchor with mstar workflow delivery-anchors --workflow <workflow-id> --reason <text>, or re-record the row scope with mstar plan prepare."
+                ? "The recorded working branch does not match the workflow's registered delivery source. Correct the registered anchor with mstar workflow config --workflow <workflow-id> --branch-work <branch> --reason <text>, or re-record the row scope with mstar plan prepare."
                 // No recorded scope at all: there is no anchor to compare, so the repair
                 // is to record the row's worktree and branch, not to re-register one.
                 : "The plan records no worktree/branch scope. Record the plan worktree and feature branch with mstar plan prepare --workflow <workflow-id> --plan <plan-id> --worktree-path <absolute-path> --working-branch <branch>, then retry."
@@ -476,7 +476,7 @@ async function failure(id: string, error: unknown, call: Call): Promise<CommandE
                 : id === "plan.status.read"
                   ? "Select a registered workflow and plan id from the execution authority. Run mstar plan status --workflow <workflow-id> --plan <plan-id>."
                   : id === "plan.prepare"
-                    ? "Correct the source checkout and branch, then retry mstar plan prepare --workflow <workflow-id> --plan <plan-id> --worktree-path <absolute-path> --working-branch <branch> --acceptance-gate pm-acceptance."
+                    ? "Correct the source checkout and branch, then retry mstar plan prepare --workflow <workflow-id> --plan <plan-id> --worktree-path <absolute-path> --working-branch <branch>."
                     : id === "plan.progress"
                       ? PROGRESS_RECOVERY
                       : (id === "plan.issue-add" || id === "plan.issue-close") && code === "collaboration.not-active"
@@ -521,15 +521,12 @@ function prepareConfig(input: PlanInput): PlanCoordinationOperation {
   const config: {
     worktreePath?: string;
     workingBranch?: string;
-    acceptanceGate?: "mandatory" | "pm-acceptance";
     findingsCleanup?: "zero-residual" | "allow-residual";
     protectWorktreePath?: string;
     unprotectWorktreePath?: string;
   } = {};
   if (input.worktreePath !== undefined) config.worktreePath = input.worktreePath;
   if (input.workingBranch !== undefined) config.workingBranch = input.workingBranch;
-  if (input.acceptanceGate !== undefined && input.acceptanceGate !== "pm-acceptance") throw new PlanInputError("The acceptance gate must be pm-acceptance. Retry mstar plan prepare --workflow <workflow-id> --plan <plan-id> --acceptance-gate pm-acceptance.");
-  if (input.acceptanceGate !== undefined) config.acceptanceGate = input.acceptanceGate;
   if (input.findingsCleanup !== undefined) config.findingsCleanup = input.findingsCleanup;
   if (input.protectWorktreePath !== undefined) config.protectWorktreePath = input.protectWorktreePath;
   if (input.unprotectWorktreePath !== undefined) config.unprotectWorktreePath = input.unprotectWorktreePath;
@@ -784,10 +781,9 @@ const payloadSchemaFor = (field: keyof typeof inputSchema.shape) => inputSchema.
 const PLAN_EXPECT_HELP = `CAS expectation: ${TOKEN_SUPPLIES.plan}`;
 function optionHelpFor(verb: PlanVerb): Partial<Record<string, string>> {
   if (verb === "prepare") return {
-    acceptanceGate: "Only pm-acceptance is accepted; use --acceptance-gate pm-acceptance to recover a retired mandatory gate.",
     // see packages/commands/src/families/process.ts (cleanupWorktrees) — the keep-claim and its clear path are one pair:
     // a protective-path retention in `mstar worktree cleanup` names this flag, and repeating it is a no-op.
-    protectWorktreePath: "Absolute worktree path to keep even when ownership would release it; write it as its own prepare call, separate from --worktree-path, --working-branch, --acceptance-gate and --findings-cleanup.",
+    protectWorktreePath: "Absolute worktree path to keep even when ownership would release it; write it as its own prepare call, separate from --worktree-path, --working-branch and --findings-cleanup.",
     unprotectWorktreePath: "Absolute worktree path to stop keeping; this is the recovery for a cleanup that retained that checkout for this row's protection. Its own prepare call, and repeating it is already-satisfied.",
     expect: PLAN_EXPECT_HELP,
     sessionRef: `optional session transport: ${SESSION_REF_SUPPLIES}`,
@@ -814,7 +810,7 @@ export function getPlanCommandDefinitions(): readonly CommandDefinition[] {
   // consumes. A sibling's field is refused by admission, never stripped.
   // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md
   const prepareSchema = inputSchema.pick({
-    workflow: true, plan: true, worktreePath: true, workingBranch: true, acceptanceGate: true,
+    workflow: true, plan: true, worktreePath: true, workingBranch: true,
     findingsCleanup: true, protectWorktreePath: true, unprotectWorktreePath: true,
     expect: true, operation: true, harness: true, sessionRef: true,
   });
@@ -828,7 +824,55 @@ export function getPlanCommandDefinitions(): readonly CommandDefinition[] {
     workflow: true, plan: true, issue: true, disposition: true, expectIssue: true, evidence: true, file: true, expect: true,
     operation: true, sessionRef: true, harness: true,
   });
-  return commandNames.map((verb) => {
+  const findingsCleanup = command<PlanInput, unknown>({
+    id: "plan.findings-cleanup",
+    cli: {
+      path: ["plan", "findings-cleanup"], aliases: [],
+      arguments: [{ key: "planId", required: true, variadic: false }],
+      options: [
+        { key: "harness", flags: "--harness <path>", required: false },
+        { key: "mode", flags: "--mode <mode>", required: false },
+      ],
+    },
+    input: z.object({ planId: z.string().min(1), harness: z.string().optional(), mode: z.enum(["zero-residual", "allow-residual"]).optional() }),
+    output: commandEnvelopeSchema,
+    effects: ["read", "validate"],
+    description: "Enforce the findings-cleanup gate against the issue store.",
+    async execute(input, context) {
+      const parsed = z.object({ planId: z.string().min(1), harness: z.string().optional(), mode: z.enum(["zero-residual", "allow-residual"]).optional() }).safeParse(input);
+      if (!parsed.success) {
+        return refusalEnvelope({ command: "plan.findings-cleanup", status: "usage", code: "command.invalid-input", exitCode: 2, message: "Invalid input.", diagnostics: parsed.error.issues.map((issue) => ({ path: issue.path.join("."), code: issue.code, message: issue.message })) });
+      }
+      try {
+        const harnessDir = resolveProcessHarnessDir(context.cwd, parsed.data.harness) ?? context.cwd;
+        const gate = await findingsCleanupGate({ harnessDir }, parsed.data.planId, parsed.data.mode ? { mode: parsed.data.mode } : undefined);
+        return gate.ok
+          ? ok("plan.findings-cleanup", { planId: parsed.data.planId, violations: [], collaboration: gate.collaboration })
+          : refusalEnvelope({
+              command: "plan.findings-cleanup",
+              status: "refused",
+              code: gate.violations[0]?.code ?? "findings.cleanup-refused",
+              exitCode: 1,
+              message: "Findings cleanup gate failed",
+              details: { violations: gate.violations, collaboration: gate.collaboration },
+              recovery: "Resolve each reported findings-cleanup violation, then rerun mstar plan findings-cleanup <plan-id>.",
+            });
+      } catch (error) {
+        const facts = engineErrorFacts(error);
+        if (facts.code === undefined) return unexpectedThrowFailure("plan.findings-cleanup", error, context);
+        return refusalEnvelope({
+          command: "plan.findings-cleanup",
+          status: "refused",
+          code: facts.code,
+          exitCode: 1,
+          message: error instanceof Error ? error.message : String(error),
+          details: facts.details ?? {},
+          recovery: "Correct the reported findings-cleanup problem, then rerun mstar plan findings-cleanup <plan-id>.",
+        });
+      }
+    },
+  });
+  return [...commandNames.map((verb) => {
     const id = `plan.${verb}`;
     const help = optionHelpFor(verb);
     const verbSchema = verb === "prepare" ? prepareSchema
@@ -871,5 +915,5 @@ export function getPlanCommandDefinitions(): readonly CommandDefinition[] {
         : `Coordinator plan ${verb} operation; the engine enforces workflow/plan addressing, state and concurrency guards.`,
       execute: (input, context) => executePlan(id, input, context),
     });
-  });
+  }), findingsCleanup];
 }

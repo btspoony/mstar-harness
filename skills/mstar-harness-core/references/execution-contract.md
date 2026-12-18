@@ -14,7 +14,7 @@ ACTIVE 状态字段权威在 store.db 的 root register / workflow / plan 行；
 
 ## Routing and long-task discipline
 
-Task category、`@explore` 边界、可追踪清单与 Durable Roadmap Gate → **`references/routing-and-long-task.md`**。只在路由、派发或长期范围决策时读取。
+Task category、`@explore` 边界、可追踪清单与 Tracked Follow-up Gate → **`references/routing-and-long-task.md`**。只在路由、派发或长期范围决策时读取。
 
 ## Version alignment
 

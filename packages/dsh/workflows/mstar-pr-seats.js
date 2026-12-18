@@ -3,7 +3,7 @@ const missing = ['worktree', 'target', 'diffBase', 'auditRef', 'budgetLine']
   .filter((key) => typeof a[key] !== 'string' || a[key].length === 0)
 if (missing.length > 0) {
   throw new Error('mstar-pr-seats missing args: ' + missing.join(', ') +
-    ' — budgetLine is the seat budget head (tier + shared soft wall-clock cap + minutes left of it): take it from `mstar pr-review budget` and the review clock (mstar-audit references/pr-review.md § Seat supervision)')
+    ' — budgetLine is the seat budget head (tier + shared soft wall-clock cap + minutes left of it): take it from `mstar review budget` and the review clock (mstar-audit references/pr-review.md § Seat supervision)')
 }
 
 const domains = Array.isArray(a.domains) ? a.domains : []

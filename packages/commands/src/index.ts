@@ -27,7 +27,6 @@ export { getSessionCommandDefinitions } from "./families/session.js";
 export { getWorkflowCommandDefinitions } from "./families/workflow.js";
 export { getIssueCommandDefinitions } from "./families/issue.js";
 export { getIssueSyncCommandDefinitions } from "./families/issue-sync.js";
-export { getPlanboardCommandDefinitions } from "./families/planboard.js";
 export { getStoreCommandDefinitions } from "./families/store.js";
 export { getSddCommandDefinitions } from "./families/sdd.js";
 export { getCommandSchemas, getPayloadSchema, getSchemaCommandDefinitions } from "./families/schema.js";
@@ -40,7 +39,6 @@ export { getExecutionLedgerCommandDefinitions } from "./families/execution-ledge
 export type { RunningDashboard, StartDashboardOptions } from "./dashboard/index.js";
 export { startDashboard } from "./dashboard-start.js";
 export { getProcessCommandDefinitions } from "./families/process.js";
-export { getRunCommandDefinitions } from "./families/run.js";
 export { getLocalCommandDefinitions } from "./families/local.js";
 export { spawnFailure, spawnProcess } from "./effects/process.js";
 export type { CommandSchemaDescriptor, PayloadSchemaQuery } from "./families/schema.js";

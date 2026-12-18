@@ -54,13 +54,9 @@ Dry-run preview:
 npx @mstar-harness/cli init --target opencode --dry-run --yes
 ```
 
-Without the CLI — add the published plugin package to `opencode.json` yourself, keyed by the slot that generation reads:
+Without the CLI — add the published plugin package to `opencode.json` yourself:
 
-```jsonc
-// singular `plugin` slot
-{ "plugin": ["@mstar-harness/opencode"] }
-
-// plural `plugins` slot
+```json
 { "plugins": ["@mstar-harness/opencode-v2"] }
 ```
 
@@ -355,12 +351,12 @@ Or re-run `npx @mstar-harness/cli init --target cursor --scope global`.
 
 ## Installing the MCP tools
 
-Managed MCP launchers use the plugin release, `npx -y @mstar-harness/cli@<version> mcp`: host-native configs (Devin declares its map inline in the plugin manifest; OpenCode injects it through the plugin `config` hook) or DSH's shipped Cordis profile row (see the dsh row below). The published bin is a Node-shebang entry, so the runner executes it on the Node already on PATH and needs **Node >=24.18.0** ([Prerequisites](#prerequisites)).
+Managed MCP launchers use the plugin release, `npx -y @mstar-harness/cli@<version> mcp`: host-native configs (Devin declares its map inline in the plugin manifest; OpenCode's installer writes `mcp.servers["morning-star"]` into `opencode.json`) or DSH's shipped Cordis profile row (see the dsh row below). The published bin is a Node-shebang entry, so the runner executes it on the Node already on PATH and needs **Node >=24.18.0** ([Prerequisites](#prerequisites)).
 
 | Host | Native install | MCP configuration |
 |------|----------------|-------------------|
 | omp | `omp plugin install @mstar-harness/omp` (or `npx @mstar-harness/cli init --target omp --scope global`) | Plugin `mcp.json` runs `command: "npx"` with args `["-y", "@mstar-harness/cli@<version>", "mcp", "--trust-caller-session-id"]`. |
-| OpenCode | Install `@mstar-harness/opencode` using the OpenCode plugin entry in `opencode.json` (see [OpenCode manual install](#opencode)). | The plugin dynamically injects the official `mcp` config from its `config` hook; `packages/opencode/mcp.json` is the matching template, not a separate static config requirement. A `mcp.morning-star.command` array you already extended after `mcp` is preserved across restarts and upgrades (only the pinned version spec is refreshed). Supported `@opencode-ai/plugin` pin: **1.19.6**. |
+| OpenCode | Install `@mstar-harness/opencode-v2` using the OpenCode plugin entry in `opencode.json` (see [OpenCode manual install](#opencode)). | The installer writes `mcp.servers["morning-star"]` with args `["npx","-y","@mstar-harness/cli@<version>","mcp"]`; `packages/opencode-v2/mcp.json` is the reference template. Custom launchers, unrelated servers and other `mcp` keys are preserved. |
 | dsh | `dsh plugin --profile web add @mstar-harness/dsh` (or `npx @mstar-harness/cli init --target dsh`). The optional `dsh-llm-fallbacks` plugin is separate. | DSH ships a Cordis profile row (`mstar-mcp`, server name `mstar`) that launches `npx -y @mstar-harness/cli@<version> mcp` through the `@deepseek-ai/dsh-mcp-client` bridge plugin; the row is inert unless that plugin is installed in the profile (`dsh plugin --profile web add @deepseek-ai/dsh-mcp-client`). |
 | Cursor | Install the Morning Star plugin (see [Cursor](#cursor)). | `.cursor-plugin/mcp.json` runs `command: "npx"` with args `["-y", "@mstar-harness/cli@<version>", "mcp"]`. |
 | Codex | `codex plugin marketplace add btspoony/mstar-harness --ref main`, then `codex plugin add morning-star-harness@mstar-repo` (or use `init --target codex`). | `.codex-plugin/mcp.json` runs `command: "npx"` with args `["-y", "@mstar-harness/cli@<version>", "mcp"]`. |
@@ -373,14 +369,14 @@ Managed MCP launchers use the plugin release, `npx -y @mstar-harness/cli@<versio
 
 There is no separate MCP package, committed per-host stdio bundle, or native bridge.
 
-**Tool profiles.** Every launcher above starts `mcp` with the default `runtime` tool profile, which publishes the executing surface a leaf or coordinator unit calls — `status.validate` and `lint` included. Append `--profile full` to the args array (`"mcp", "--profile", "full"`) to publish the ten maintenance commands as well: `status.findings-cleanup`, `status.tech-debt`, `planboard.check`, `issue-sync.pending` / `apply` / `ingest`, `design-md.validate`, `skill.lint`, `roles.validate`, `plugin.validate`. A maintenance action inside a tool the runtime profile still publishes (`roles.validate`, `status.findings-cleanup`, `status.tech-debt`) refuses as `<id>.profile-hidden`; a family whose every action is maintenance publishes no tool, so `mstar schema --family <family>` (or the MCP call `mstar_schema` with `{"action":"schema","family":"<family>"}`) is how you discover it before reconnecting. For OpenCode, edit `mcp.morning-star.command` in `opencode.json` — the plugin keeps that tail, so the reconnect survives a plugin upgrade. Nothing else changes: the shipped host manifests launch without the flag and inherit `runtime`, the `store.*` commands stay CLI-only on both profiles, and a host's own native tools are unaffected by this flag.
+**Tool profiles.** Every launcher above starts `mcp` with the default `runtime` tool profile, which publishes the executing surface a leaf or coordinator unit calls — `status.validate` and `lint` included. Append `--profile full` to the args array (`"mcp", "--profile", "full"`) to publish the ten maintenance commands as well: `status.findings-cleanup`, `status.tech-debt`, `planboard.check`, `issue-sync.pending` / `apply` / `ingest`, `design-md.validate`, `skill.lint`, `roles.validate`, `plugin.validate`. A maintenance action inside a tool the runtime profile still publishes (`roles.validate`, `status.findings-cleanup`, `status.tech-debt`) refuses as `<id>.profile-hidden`; a family whose every action is maintenance publishes no tool, so `mstar schema --family <family>` (or the MCP call `mstar_schema` with `{"action":"schema","family":"<family>"}`) is how you discover it before reconnecting. For OpenCode, edit `mcp.servers["morning-star"].command` in `opencode.json` — rerunning `mstar init --target opencode` refreshes only the pinned CLI spec and keeps any appended tail, so the reconnect survives a plugin upgrade. Nothing else changes: the shipped host manifests launch without the flag and inherit `runtime`, the `store.*` commands stay CLI-only on both profiles, and a host's own native tools are unaffected by this flag.
 
 The MCP context contract is host-neutral: optional `host` selects context validated against existing supported-host definitions; it is not a role or authority grant. `sessionId` denotes the main conversation session. The interface neither requires nor provides per-call child-agent attribution; existing shared-handler workflow ownership, path, state-transition, and CAS checks remain authoritative.
 
 Use `npx @mstar-harness/cli doctor --target <opencode|cursor|codex|zcode|omp|dsh|kimi|agy>` to inspect the selected target (Codex and `agy` also support `--scope <global|project>`). **Aligned** means the host's MCP config launches the CLI subcommand with the expected arguments; **mismatch** means those launch settings or the detected runtime (Node.js floor) differ; **unavailable** means the MCP config is missing or unreadable. Doctor does not spawn the MCP server, open `store.db`, refresh an installed plugin, or prove that the host loaded it.
-OpenCode's package plugin injects the server definition at runtime; DSH's row ships in its bundle patch and loads through the `@deepseek-ai/dsh-mcp-client` bridge plugin. JSON-backed configs and the OpenCode dynamic hook use host-native shapes.
+OpenCode's installer writes the server definition into `opencode.json` (`mcp.servers`); DSH's row ships in its bundle patch and loads through the `@deepseek-ai/dsh-mcp-client` bridge plugin. JSON-backed host configs use host-native shapes.
 
-The `drt` **direct entry** is skill-only, so its per-host surface is the same plugin/agent install listed above. Assert it with `npx @mstar-harness/cli roles direct --role <id> --host <host>` (resolves that host's corpus and closure) and `npx @mstar-harness/cli host skill-root --host <host> --skill drt` (resolves the skill root). Host runtime floors are not repeated here: the Node floor is the [prerequisite](#prerequisites), and each host plugin's own minimum host version lives in its manifest — `packages/omp/package.json` (`peerDependencies` for `@oh-my-pi/pi-coding-agent`), `packages/opencode/package.json` and `packages/opencode-v2/package.json` (the `@opencode-ai/plugin` / `@opencode/plugin` pins), `packages/dsh/package.json` (`peerDependencies` for the `@deepseek-ai/*` hosts). A non-interactive session (`omp -p`, `opencode run`, `codex exec`) loads that same installed surface; these commands assert the installed bytes and resolvers, not the host's print-mode runtime.
+The `drt` **direct entry** is skill-only, so its per-host surface is the same plugin/agent install listed above. Assert it with `npx @mstar-harness/cli roles direct --role <id> --host <host>` (resolves that host's corpus and closure) and `npx @mstar-harness/cli host skill-root --host <host> --skill drt` (resolves the skill root). Host runtime floors are not repeated here: the Node floor is the [prerequisite](#prerequisites), and each host plugin's own minimum host version lives in its manifest — `packages/omp/package.json` (`peerDependencies` for `@oh-my-pi/pi-coding-agent`), `packages/opencode-v2/package.json` (the `@opencode/plugin` pin), `packages/dsh/package.json` (`peerDependencies` for the `@deepseek-ai/*` hosts). A non-interactive session (`omp -p`, `opencode run`, `codex exec`) loads that same installed surface; these commands assert the installed bytes and resolvers, not the host's print-mode runtime.
 
 Development evidence is the targeted unit/component/integration evidence for the CLI server and host config. Installed-host, browser, device, and live-service verification is a separate authorized activity, not a development acceptance gate; these instructions do not claim such a run.
 
@@ -396,18 +392,17 @@ Add to `opencode.json` (global or project):
 
 ```json
 {
-  "$schema": "https://opencode.ai/config.json",
-  "plugin": [
-    "@mstar-harness/opencode@latest"
+  "plugins": [
+    "@mstar-harness/opencode-v2@latest"
   ]
 }
 ```
 
 Restart OpenCode.
 
-The OpenCode plugin resolves **skills and agents only inside `@mstar-harness/opencode`** (not `process.cwd()`). Published builds ship `harness-skills/` and `harness-agents/`. If you work from a **git checkout** of this repo, install at the repo root and run the root scripts **`opencode:bundle-assets`** and **`dsh:bundle-assets`** once to populate those directories under `packages/opencode/` (and the dsh mirrors); the repository's development toolchain for those scripts is named in [`AGENTS.md`](AGENTS.md).
+The OpenCode plugin resolves **skills and agents only inside `@mstar-harness/opencode-v2`** (not `process.cwd()`). Published builds ship `harness-skills/`, `harness-agents/`, and `harness-commands/`. If you work from a **git checkout** of this repo, install at the repo root and run the root scripts **`opencode-v2:bundle-assets`** and **`dsh:bundle-assets`** once to populate those directories under `packages/opencode-v2/` (and the dsh mirrors); the repository's development toolchain for those scripts is named in [`AGENTS.md`](AGENTS.md).
 
-Detailed OpenCode setup, migration, and troubleshooting: [`packages/opencode/INSTALL.md`](packages/opencode/INSTALL.md).
+Detailed OpenCode setup, migration, and troubleshooting: [`packages/opencode-v2/INSTALL.md`](packages/opencode-v2/INSTALL.md).
 
 ### Cursor
 
@@ -599,7 +594,7 @@ npx @mstar-harness/cli plugin validate --root ~/.mstar/harness
 ## Post-install
 
 1. **Enter PM orchestration**
-   - OpenCode: start with the `Project Manager` role (`packages/opencode/agents/project-manager.md`, typically `agent.project-manager` in `opencode.json`; OpenCode-only — other hosts use the `pm` skill).
+   - OpenCode: start with the `Project Manager` role (`packages/opencode-v2/agents/project-manager.md`, typically `agents.project-manager` in `opencode.json`; OpenCode-only — other hosts use the `pm` skill).
    - Cursor / Codex: use `/pm`.
    - Kimi: use `/skill:pm`.
    - Devin: use `/morning-star-harness:pm`.
@@ -622,7 +617,7 @@ npx @mstar-harness/cli plugin validate --root ~/.mstar/harness
 If `doctor` reports a newer plugin, compare the installed version with the published CLI versions. `latest` can point to a different release, especially during alpha testing. Before crossing a major version, stop writers and take a verified recovery copy: follow the [combined-store preflight](docs/migration-5.0.md#before-you-start) for 3.x or 4.x, or [Upgrading from 5.x](#upgrading-from-5x) for 5.x.
 
 - **Published version:** set `VERSION` to the exact plugin version and run `npm view "@mstar-harness/cli@$VERSION" version`. If it matches, run `npm i -g "@mstar-harness/cli@$VERSION"` or use `npx -y "@mstar-harness/cli@$VERSION"` without changing the global install.
-- **Unpublished checkout:** from that same source tree, run `bun install --frozen-lockfile`, then `bun run engine:build && bun run judgment:build && bun run ui:build && bun run cli:build`. Use `node packages/cli/dist/mstar-harness.js` for local CLI commands. This does not publish a package for `npx` or change the host's MCP launcher. To use the packaged launcher, install both halves at one published version using the host instructions above; for omp, set `VERSION` to that release and run `npx -y "@mstar-harness/cli@$VERSION" init --target omp --scope global --no-global-cli`.
+- **Unpublished checkout:** from that same source tree, run `bun install --frozen-lockfile`, then `bun run engine:build && bun run ui:build && bun run cli:build`. Use `node packages/cli/dist/mstar-harness.js` for local CLI commands. This does not publish a package for `npx` or change the host's MCP launcher. To use the packaged launcher, install both halves at one published version using the host instructions above; for omp, set `VERSION` to that release and run `npx -y "@mstar-harness/cli@$VERSION" init --target omp --scope global --no-global-cli`.
 
 Restart the host and run `doctor --target <host>` with the matching CLI and the installed scope.
 
@@ -730,6 +725,6 @@ Redaction uses a finite pattern set; its count is distinct matched line/type fin
 ## Further reading
 
 - CLI reference: the **`mstar-use-cli`** skill (`skill://mstar-use-cli`)
-- OpenCode package install: [`packages/opencode/INSTALL.md`](packages/opencode/INSTALL.md)
+- OpenCode package install: [`packages/opencode-v2/INSTALL.md`](packages/opencode-v2/INSTALL.md)
 - User guide (narrative): [`README.md`](README.md) / [`README_CN.md`](README_CN.md)
 - Migration guide (5.x → 6.0): [`docs/migration-6.0.md`](docs/migration-6.0.md)

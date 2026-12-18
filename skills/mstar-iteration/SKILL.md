@@ -7,7 +7,7 @@ description: "Iteration lifecycle semantics — direction lock, autonomous execu
 
 ## Load order
 
-Read `mstar-harness-core` first. Load only the current phase: paths → `mstar-conventions`; gates → `mstar-phase-gates`; implement → `mstar-sdd` + `mstar-dispatch-gates`; QC → `mstar-review-qc`; Git/worktree → `mstar-branch-worktree`; roadmap/milestone → `mstar-project-governance`; compound → `mstar-knowledge`; Phase 1 invoke preflight → `references/command-shared-invariants.md`.
+Read `mstar-harness-core` first. Load only the current phase: paths → `mstar-conventions`; gates → `mstar-phase-gates`; implement → `mstar-sdd` + `mstar-dispatch-gates`; QC → `mstar-review-qc`; Git/worktree → `mstar-branch-worktree`; roadmap/milestone → `mstar-collaboration`; compound → `mstar-knowledge`; Phase 1 invoke preflight → `references/command-shared-invariants.md`.
 
 Phase detail follows the **Phase route map**; never preload every phase reference.
 
@@ -98,7 +98,7 @@ Workflow Close Out (Terminal write → Unregister → Projection reconciliation 
 - Actual Git differs from recorded source scope → same-round ordinary correction through `mstar plan prepare` / `mstar plan progress` with real facts, updating the current authoritative row, applicable working-branch information and plan projections; never hand-edit state or recreate a per-row claim.
 - **跨 plan implement 并行安全闸**与 **delivery merge 串行** → `references/phase-2-worktree-lease.md` §2.0 #5 /「Multi-plan parallelism」（**无论** `Worktree mode: waived`）
 - plan 内 SDD 独立 ready tasks **并行**，真实依赖与共享写目标串行 — phase-2 reference §2.4、§2.5、`mstar-sdd` Ready-task scheduling
-- **allow-residual（默认）**：open finding 先经 `mstar plan issue-add`（计划外 `mstar issue add`）捕获为 store issue，且各决策面披露（id + issue severity + 跟踪位置；close 面另含 blocker-defer 标记）；unresolved `critical` 仍阻断 Approve；`zero-residual` 为显式 opt-in（可修当轮清干净，仅真 blocker-defer + Durable Roadmap）— 捕获与披露职责 → **`mstar-artifacts`** Findings cleanup modes
+- **allow-residual（默认）**：open finding 先经 `mstar plan issue-add`（计划外 `mstar issue add`）捕获为 store issue，且各决策面披露（id + issue severity + 跟踪位置；close 面另含 blocker-defer 标记）；unresolved `critical` 仍阻断 Approve；`zero-residual` 为显式 opt-in（可修当轮清干净，仅真 blocker-defer + tracked follow-up）— 捕获与披露职责 → **`mstar-artifacts`** Findings cleanup modes
 - iteration entry 共享的 PM invariants / preflight / 进度里程碑 / STOP → **`references/command-shared-invariants.md`**
 
 **Push cadence（HARD）**：逐层 PR 各自适用——本地可提前修，**禁止**在该 PR 的 CI / AI review 波次（含该 PR 最近 commits 的 `mstar-inspector*` check-runs）未结束时 `git push` — 细则 → `mstar-roles/references/project-manager/pr-delivery.md`「Push cadence」。

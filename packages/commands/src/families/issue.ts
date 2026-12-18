@@ -70,6 +70,64 @@ const consumedFields: Record<IssueAction | "batch", readonly IssueInputField[]> 
 function ok<T>(id: string, data: T): CommandEnvelope<T> {
   return { version: 1, command: id, status: "ok", code: `${id}.ok`, exitCode: 0, data };
 }
+function schemaHintFor(id: string): string {
+  if (id === "issue.add") return "mstar schema --command issue.add";
+  if (id === "issue.list") return "mstar schema --command issue.list";
+  if (id === "issue.show") return "mstar schema --command issue.show";
+  if (id === "issue.occurrence") return "mstar schema --command issue.occurrence";
+  if (id === "issue.triage") return "mstar schema --command issue.triage";
+  if (id === "issue.close") return "mstar schema --command issue.close";
+  if (id === "issue.reopen") return "mstar schema --command issue.reopen";
+  if (id === "issue.move") return "mstar schema --command issue.move";
+  if (id === "issue.waive") return "mstar schema --command issue.waive";
+  if (id === "issue.duplicate") return "mstar schema --command issue.duplicate";
+  if (id === "issue.supersede") return "mstar schema --command issue.supersede";
+  if (id === "issue.link") return "mstar schema --command issue.link";
+  if (id === "issue.export") return "mstar schema --command issue.export";
+  if (id === "issue.batch") return "mstar schema --command issue.batch";
+  return "mstar schema --command issue.tech-debt";
+}
+
+export function issueRecoveryFor(id: string, code: string, message: string, issueRecoveryIssueId: string, remoteEffectOperationId: string, remoteEffectState?: string): string {
+  return code === "remote.effect-pending"
+    ? id === "issue.move"
+      ? remoteEffectState === "conflict"
+        ? `The move is blocked by a conflicted remote outbox intent: record the reviewed resolution with \`mstar store collaboration remote outbox-resolve --harness <abs> --operation ${remoteEffectOperationId} --input <file>\`, then reissue this move with the same --operation-id once it is settled.`
+        : remoteEffectState === "unconfirmed"
+          ? `The move is durably pending in the remote outbox and its send is uncertain: reconcile the attempt with \`mstar store collaboration remote outbox-reconcile --harness <abs> --input <file|->\`, then reissue this move with the same --operation-id once it is settled.`
+          : `The move is durably pending in the remote outbox: when nothing was sent, abandon it with \`mstar store collaboration remote outbox-abandon --harness <abs> --operation ${remoteEffectOperationId} --reason <text>\`, otherwise settle it with \`mstar store collaboration remote outbox-dispatch --harness <abs> --operation ${remoteEffectOperationId}\`, then record the provider answer with \`mstar store collaboration remote outbox-receipt --harness <abs> --input <file|->\`; reissue this move with the same --operation-id once it is settled.`
+      : remoteEffectState === "conflict"
+        ? `The write is blocked by a conflicted remote outbox intent: inspect it with \`mstar store collaboration remote outbox-show --harness <abs> --operation ${remoteEffectOperationId}\`, record a reviewed replacement with \`mstar store collaboration remote outbox-resolve --harness <abs> --operation ${remoteEffectOperationId} --input <file|->\`, then reissue this same command with the same --operation-id once the replacement confirms.`
+        : remoteEffectState === "unconfirmed"
+          ? `The write is durably pending in the remote outbox and its send is uncertain: reconcile the attempt with \`mstar store collaboration remote outbox-reconcile --harness <abs> --input <file|->\`, then reissue this same command with the same --operation-id once it confirms.`
+          : `The write is durably pending in the remote outbox: inspect it with \`mstar store collaboration remote outbox-show --harness <abs> --operation ${remoteEffectOperationId}\`, dispatch it with \`mstar store collaboration remote outbox-dispatch --harness <abs> --operation ${remoteEffectOperationId}\`, then record the provider answer with \`mstar store collaboration remote outbox-receipt --harness <abs> --input <file|->\`; reissue this same command with the same --operation-id once it is settled.`
+    : code === "issue.revision-conflict"
+    ? `Run \`mstar issue show --id ${issueRecoveryIssueId}\` against the same harness selection if one was supplied, then rerun the original command with \`--expect <current-revision>\` added or replacing the stale value, keeping \`--operation-id\`, \`--actor\`, and the original payload unchanged.`
+    : id === "issue.move" && code === "issue.scope-refused"
+      ? "Use the staged cross-authority move route: run `mstar issue move --id <id> --to-authority <repo-key> --expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor project-manager --payload <json>`."
+      : id === "issue.move" && code === "issue.invalid-payload" && message.startsWith("expect is required for a move")
+        ? "Read the issue revision with `mstar issue show --id <id>`, then retry `mstar issue move --id <id> --to-authority <repo-key> --expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor project-manager --payload <json>`."
+        : id === "issue.move" && code === "collaboration.not-initialized"
+          ? "Initialize the destination authority first: run `mstar store init --harness <abs>` (with `mstar harness init` first when no harness root exists), then retry `mstar issue move --id <id> --to-authority <repo-key> --expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor project-manager --payload <json>`."
+          : id !== "issue.reopen"
+            ? code === "issue.scope-refused"
+              ? "As an authorized actor, retry the same command after acquiring the required scope. Read its contract with " + schemaHintFor(id) + "."
+              : code === "issue.invalid-payload" && message.startsWith("invalid payload:")
+                ? "Correct the payload field(s) named in this refusal, then retry the same command. Read its schema with " + schemaHintFor(id) + "."
+                : code === "issue.invalid-payload" && message.includes("not valid JSON")
+                  ? "Ensure the payload parses as a JSON object, then retry the same command. Read its schema with " + schemaHintFor(id) + "."
+                  : "Correct the issue input, then read the command contract with " + schemaHintFor(id) + "."
+            : code === "store.operation-conflict"
+              ? "Replay the original request that reserved this operation id unchanged to receive its recorded receipt, or run this operation with a fresh `--operation-id`."
+              : code === "issue.invalid-disposition"
+                ? `Run \`mstar issue show --id ${issueRecoveryIssueId}\`; only a terminal issue can reopen, and open issues stay open.`
+                : code === "issue.scope-refused"
+                  ? `Retry \`mstar issue reopen --id ${issueRecoveryIssueId}\` with \`--actor project-manager\`; \`--operation-id\` is optional and a fresh replay id is generated when omitted.`
+                  : code === "issue.invalid-payload"
+                    ? `Retry \`mstar issue reopen --id ${issueRecoveryIssueId}\` with a non-empty \`payload.reason\`.`
+                    : `Run \`mstar issue show --id ${issueRecoveryIssueId}\` to verify the issue before retrying reopen.`;
+}
+
 function refused(id: string, error: unknown, input?: IssueInput, context?: InvocationContext): CommandEnvelope<never> {
   const message = error instanceof Error ? error.message : String(error);
   const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : `${id}.internal-error`;
@@ -79,31 +137,12 @@ function refused(id: string, error: unknown, input?: IssueInput, context?: Invoc
   const paths = error !== null && typeof error === "object" && "paths" in error && Array.isArray(error.paths)
     ? error.paths as string[]
     : [];
-  const { details: engineDetails, recovery: engineRecovery } = engineErrorFacts(error);
+  const { details: engineDetails } = engineErrorFacts(error);
   const issueId = input?.id?.trim() || "<id>";
-  const schemaHint = id === "issue.batch" ? "mstar schema --command issue.batch" : "mstar schema --command issue.add";
+  const remoteEffectOperationId = typeof engineDetails?.operationId === "string" && engineDetails.operationId !== "" ? engineDetails.operationId : "<id>";
+  const remoteEffectState = typeof engineDetails?.state === "string" && engineDetails.state !== "" ? engineDetails.state : undefined;
   const hasPaths = paths.length > 0;
-  const recovery = engineRecovery ?? (
-    code === "issue.revision-conflict"
-      ? `Run \`mstar issue show --id ${issueId}\` against the same harness selection if one was supplied, then rerun the original command with \`--expect <current-revision>\` added or replacing the stale value, keeping \`--operation-id\`, \`--actor\`, and the original payload unchanged.`
-      : id !== "issue.reopen"
-        ? code === "issue.scope-refused"
-          ? "As an authorized actor, retry the same command after acquiring the required scope. Read its contract with " + schemaHint + "."
-          : code === "issue.invalid-payload" && message.startsWith("invalid payload:")
-            ? "Correct the payload field(s) named in this refusal, then retry the same command. Read its schema with " + schemaHint + "."
-            : code === "issue.invalid-payload" && message.includes("not valid JSON")
-              ? "Ensure the payload parses as a JSON object, then retry the same command. Read its schema with " + schemaHint + "."
-              : "Correct the issue input, then read the command contract with " + schemaHint + "."
-        : code === "store.operation-conflict"
-          ? `Replay the original request that reserved this operation id unchanged to receive its recorded receipt, or run this operation with a fresh \`--operation-id\`.`
-          : code === "issue.invalid-disposition"
-            ? `Run \`mstar issue show --id ${issueId}\`; only ${TERMINAL_DISPOSITIONS.join("|")} issues can reopen, and open issues stay open.`
-            : code === "issue.scope-refused"
-              ? `Retry \`mstar issue reopen --id ${issueId}\` with \`--actor project-manager\`; \`--operation-id\` is optional and a fresh replay id is generated when omitted.`
-              : code === "issue.invalid-payload"
-                ? `Retry \`mstar issue reopen --id ${issueId}\` with a non-empty \`payload.reason\`.`
-                : `Run \`mstar issue show --id ${issueId}\` to verify the issue before retrying reopen.`
-  );
+  const recovery = issueRecoveryFor(id, code, message, issueId, remoteEffectOperationId, remoteEffectState);
   // Engine-authored details (e.g. `causes`) are never replaced by the family's
   // own diagnostic paths: whichever facts the thrown error carries are all
   // reported, so a structured capture failure keeps both its per-cause facts
@@ -602,6 +641,45 @@ function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
     execute: (input, context) => execute(id, input, context),
   };
 }
+const techDebtInput = z.object({ harness: z.string().optional() }).strict();
+
 export function getIssueCommandDefinitions(): readonly CommandDefinition[] {
-  return [...verbs.map((verb) => cliDefinition(`issue.${verb}`)), cliDefinition("issue.batch")];
+  return [
+    ...verbs.map((verb) => cliDefinition(`issue.${verb}`)),
+    cliDefinition("issue.batch"),
+    {
+      id: "issue.tech-debt",
+      cli: { path: ["issue", "tech-debt"], aliases: [], arguments: [], options: [{ key: "harness", flags: "--harness <path>", required: false }] },
+      input: techDebtInput,
+      output: commandEnvelopeSchema,
+      effects: ["read"],
+      description: "Read the open issue rollup from the issue store.",
+      async execute(input, context) {
+        const parsed = techDebtInput.safeParse(input);
+        if (!parsed.success) return refused("issue.tech-debt", parsed.error, input as IssueInput, context);
+        try {
+          const { queryOpenIssueRollup, withStoreRead } = await import("@mstar-harness/engine/application");
+          const harnessDir = storeContext(parsed.data, context).harnessDir;
+          const envelope = await withStoreRead({ harnessDir }, queryOpenIssueRollup());
+          return ok("issue.tech-debt", {
+            total_open: envelope.data.totalOpen,
+            by_severity: envelope.data.bySeverity,
+            collaboration: envelope.collaboration,
+          });
+        } catch (error) {
+          const facts = engineErrorFacts(error);
+          if (facts.code === undefined) return unexpectedThrowFailure("issue.tech-debt", error, context);
+          return refusalEnvelope({
+            command: "issue.tech-debt",
+            status: "refused",
+            code: facts.code,
+            exitCode: 1,
+            message: error instanceof Error ? error.message : String(error),
+            details: facts.details ?? {},
+            recovery: "Correct the reported issue-store problem, then run mstar issue tech-debt.",
+          });
+        }
+      },
+    },
+  ];
 }

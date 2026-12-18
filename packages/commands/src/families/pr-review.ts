@@ -36,8 +36,8 @@ export const idFor = (verb: Verb) => `pr-review.${verb}`;
 /**
  * The identity one shared review action publishes under: the command id and
  * its runnable CLI spelling. A shared implementation names neither itself, so
- * `review prepare` and `pr-review.worktree-setup` can both call it and still
- * publish their own `command`, `code` and recovery text.
+ * `review prepare` and the shared review-action implementations can call it
+ * and still publish their own `command`, `code` and recovery text.
  */
 export type ReviewCommand = Readonly<{ id: string; cli: string }>;
 

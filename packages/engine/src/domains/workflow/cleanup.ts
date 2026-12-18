@@ -159,9 +159,9 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** see skills/mstar-branch-worktree/SKILL.md - Plan rows match their id the same way the SDD lookup does (`id` or `plan_id`). */
+/** see skills/mstar-branch-worktree/SKILL.md - Plan rows match their canonical id. */
 function rowMatchesPlanId(row: unknown, planId: string): row is Record<string, unknown> {
-  return isPlainObject(row) && (row.id === planId || row.plan_id === planId);
+  return isPlainObject(row) && row.id === planId;
 }
 
 /** see skills/mstar-branch-worktree/SKILL.md

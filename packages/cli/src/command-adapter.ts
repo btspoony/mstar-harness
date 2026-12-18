@@ -17,7 +17,6 @@ import { openBrowserBounded } from "./browser-opener.js";
 import { detectInstalledPluginVersion } from "./plugin-version-alignment";
 import type { Scope, Target } from "./types";
 
-const ASSIGNMENT_RECOVERY_COMMAND = "mstar plan recover-assignment --decision re-review";
 // see packages/commands/src/lazy.ts (commandFamilyLoaders) — the workflow domain
 // loads on the first canonical session reference. A load failure is a real error
 // and must reach the caller; it is never read as a malformed reference.
@@ -25,29 +24,6 @@ let workflowDecoderLoad: Promise<typeof import("@mstar-harness/engine/workflow")
 function loadWorkflowDecoder(): Promise<typeof import("@mstar-harness/engine/workflow")> {
   workflowDecoderLoad ??= import("@mstar-harness/engine/workflow");
   return workflowDecoderLoad;
-}
-
-const ASSIGNMENT_RECOVERY_RESTORE_COMMAND = "mstar plan recover-assignment --decision restore";
-
-export function surfaceAssignmentRecovery(
-  commandId: string,
-  envelope: CommandEnvelope,
-): CommandEnvelope {
-  if (commandId !== "workflow.resume" || envelope.status !== "refused" ||
-    envelope.code !== "coordination.assignment-stale") {
-    return envelope;
-  }
-  const needed = typeof envelope.details?.needed === "string" ? envelope.details.needed : undefined;
-  const recovery = `${ASSIGNMENT_RECOVERY_COMMAND} or ${ASSIGNMENT_RECOVERY_RESTORE_COMMAND}${needed === undefined ? "" : `. ${needed}`}`;
-  return {
-    ...envelope,
-    message: `${envelope.message}\nRecovery: ${recovery}`,
-    details: {
-      ...envelope.details,
-      recoveryCommand: ASSIGNMENT_RECOVERY_COMMAND,
-      recoveryDecisions: ["re-review", "restore"],
-    },
-  };
 }
 
 export function usageEnvelope(command: string, message: string, details?: Record<string, unknown>, recovery?: string): CommandEnvelope {
@@ -66,10 +42,9 @@ export function usageEnvelope(command: string, message: string, details?: Record
   });
 }
 
-export function writeEnvelope(envelope: CommandEnvelope, signal?: NodeJS.Signals): void {
-  const exitCode = envelope.code === "judgment.cancelled" && signal === "SIGTERM" ? 143 : envelope.exitCode;
-  console.log(JSON.stringify({ ...envelope, exitCode }));
-  process.exitCode = exitCode;
+export function writeEnvelope(envelope: CommandEnvelope, _signal?: NodeJS.Signals): void {
+  console.log(JSON.stringify(envelope));
+  process.exitCode = envelope.exitCode;
 }
 
 /**
@@ -106,24 +81,9 @@ export function commandIdFromArgv(argv: readonly string[], definitions: readonly
   return commandTokens.length === 0 ? "mstar" : commandTokens.join(".");
 }
 
-const RETIRED_FAMILY_RECOVERY: Readonly<Record<string, string>> = {
-  project:
-    "The `mstar project` family was removed: bind this repository's Linear Project with " +
-    "`mstar store collaboration bind --harness <abs> --provider linear --remote-project <name-or-id> --operation <id>`, " +
-    "or inspect the current binding with `mstar store collaboration show --harness <abs>`.",
-};
-
-function retiredFamilyRecovery(argv: readonly string[], definitions: readonly CommandDefinition[]): string | undefined {
-  const token = invokedCommandToken(argv);
-  if (token === undefined || !Object.hasOwn(RETIRED_FAMILY_RECOVERY, token)) return undefined;
-  if (definitions.some((definition) => definition.cli.path[0] === token)) return undefined;
-  return RETIRED_FAMILY_RECOVERY[token];
-}
-
 export function mapParserError(error: unknown, argv: readonly string[], definitions: readonly CommandDefinition[]): CommandEnvelope | null {
   if (!(error instanceof CommanderError) || error.exitCode === 0) return null;
   const command = commandIdFromArgv(argv, definitions);
-  const retiredRecovery = error.code === "commander.unknownCommand" ? retiredFamilyRecovery(argv, definitions) : undefined;
   // why: a parse refusal carries the same `defaults` an executed refusal does,
   // so a caller reading only this envelope still sees the safe default.
   // see packages/commands/src/families/schema.ts `commandSchemaDescriptor`
@@ -183,7 +143,7 @@ export function mapParserError(error: unknown, argv: readonly string[], definiti
   return usageEnvelope(command, error.message, {
     diagnostics: [diagnostic],
     ...defaultsDetails,
-  }, retiredRecovery);
+  });
 }
 
 /**
@@ -766,10 +726,9 @@ const COORDINATOR_SEAT_ROUTES: Record<string, true> = {
   "workflow.close": true,
   "workflow.cleanup": true,
   "workflow.evidence": true,
-  "workflow.compass-ref": true,
-  "workflow.delivery-anchors": true,
+  "workflow.config": true,
   "workflow.delivery-snapshot": true,
-  "workflow-note.append": true,
+  "workflow.note": true,
   "plan.run": true,
   "plan.done": true,
   "session.run": true,
@@ -1137,7 +1096,7 @@ export function registerCliCommands(
           process.exitCode = envelope.exitCode;
           return;
         }
-        writeEnvelope(surfaceAssignmentRecovery(definition.id, envelope), received);
+        writeEnvelope(envelope, received);
         if (definition.effects.includes("service") && envelope.status === "ok") {
           // The service runs until it is stopped: the signal that stopped it — not
           // the start receipt — is the process's own exit status (128+n).

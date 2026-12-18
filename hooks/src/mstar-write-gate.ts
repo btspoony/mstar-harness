@@ -1,9 +1,9 @@
 // Morning Star harness — ZCode PreToolUse(Write|Edit) coordination-write gate.
 // Engine-backed Gate 1 for the ZCode host: blocks hard-enforced writes to the
 // two v3 harness coordination documents (root status.json, workflow
-// snapshots) through the SAME classification + validation path the omp gate
-// uses — the `gates` module of `@mstar-harness/engine`, inlined into this
-// file at build (see scripts/build-zcode-hooks.ts).
+// snapshots) through the shared `evaluateHostWriteGate` from
+// `@mstar-harness/engine/workflow`, inlined into this file at build (see
+// scripts/build-zcode-hooks.ts).
 //
 // Authority paths (issue-governance cutover G4b) are decided
 // BEFORE the document path and are NOT governed by `enforcement: hard`
@@ -56,15 +56,20 @@
 import { readFileSync, statSync, writeSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
+  EXECUTION_DIRECT_WRITE_CODE,
   MAX_STATUS_CONTENT_LENGTH,
+  PRE_ACTIVATION_CODES,
+  STORE_AUTHORITY_UNAVAILABLE_CODE,
+  STORE_DIRECT_WRITE_CODE,
+  caseFoldedDocKind,
+  evaluateHostWriteGate,
   formatStatusWriteBlockReason,
   harnessDocKindOfTarget,
-  isStoreAuthorityTarget,
-  landedPathOf,
   resolveRepoEnforcement,
-  SymlinkResolutionError,
   validateStatusWriteDoc,
   violationLine,
+  type ExecutionWriteRoute,
+  type HostWriteGateDecision,
 } from "@mstar-harness/engine/workflow";
 import { resolveExecutionReadRoute } from "@mstar-harness/engine/application";
 import type { ValidationResult } from "@mstar-harness/engine/kernel";
@@ -80,22 +85,15 @@ const AUTHORITY_LINE =
 // see docs/specs/architecture/store-authority.md
 // ---------------------------------------------------------------------------
 
-/** Refusal codes, in the frozen store authority vocabulary. */
-const STORE_DIRECT_WRITE_CODE = "store.direct-write-refused";
-const STORE_AUTHORITY_UNAVAILABLE_CODE = "store.authority-unavailable";
-/** §4.3/§5: a write to a coordination document the EXECUTION authority retired
- * as a persistence route (root `status.json`, `workflows/<id>/snapshot.json`)
- * while that authority is ACTIVE (plan S4).
+/** The refusal codes that keep the authority-invariant stderr dialect even
+ * when the shared gate found them on a landed (non-textual) document.
  * see docs/specs/architecture/store-authority.md */
-const EXECUTION_DIRECT_WRITE_CODE = "execution.direct-write-refused";
-
-/** A store whose absence positively identifies the PRE-activation state
- * (issue contract §7): missing (`store.not-initialized`) or staged
- * (`store.not-active`). Every other refusal leaves the authority state
- * UNKNOWN and is refused (the dsh store-authority gate keeps the same
- * exclusion list, mirrored).
- * see docs/specs/architecture/collaboration-authority.md */
-const PRE_ACTIVATION_CODES: readonly string[] = ["store.not-initialized", "store.not-active"];
+const AUTHORITY_DECISION_CODES = new Set([
+  STORE_DIRECT_WRITE_CODE,
+  EXECUTION_DIRECT_WRITE_CODE,
+  STORE_AUTHORITY_UNAVAILABLE_CODE,
+  "write.symlink-resolution-refused",
+]);
 
 /** Stable code + message of a thrown refusal (engine `StoreError` /
  * `StoreReadError` carry `code`; anything else is reported as itself). */
@@ -125,31 +123,6 @@ function storeDirectWriteRefusal(targetPath: string): ValidationResult {
   );
 }
 
-function authorityUnavailableRefusal(
-  route: { code: string; message: string },
-  authority = "the harness's execution authority",
-  write = "coordination-document write",
-): ValidationResult {
-  return authorityViolation(
-    STORE_AUTHORITY_UNAVAILABLE_CODE,
-    `${authority} could not be read ([${route.code}] ${route.message}) \u2014 the ${write} is refused ` +
-      "rather than applied against an unreadable authority; no older-runtime or JSON fallback exists",
-  );
-}
-
-/** Root status and workflow snapshots are not a persistence route: execution
- * state is authoritative, and direct file writes must never create a second
- * authority. */
-function executionDirectWriteRefusal(targetPath: string): ValidationResult {
-  return authorityViolation(
-    EXECUTION_DIRECT_WRITE_CODE,
-    `${targetPath} is retired as a persistence route while the control harness's execution authority is ACTIVE \u2014 ` +
-      "the root status and the workflow snapshots live in the execution store ({HARNESS_DIR}/store.db, owned by " +
-      "the runtime). Nothing was written: use the execution DB route (the coordination verbs), not a file writer. " +
-      "This write is refused",
-  );
-}
-
 /**
  * §5 (plan S4): resolve the control harness's execution authority before
  * allowing a coordination-document write. The write is vetoed only while the
@@ -158,11 +131,7 @@ function executionDirectWriteRefusal(targetPath: string): ValidationResult {
  * (`PRE_ACTIVATION_CODES`). Any other refusal leaves the authority state
  * UNKNOWN and fails closed; no file-route fallback is supported.
  */
-async function readExecutionWriteRoute(harnessDir: string): Promise<
-  | { kind: "active" }
-  | { kind: "pre-activation" }
-  | { kind: "unavailable"; code: string; message: string }
-> {
+async function readExecutionWriteRoute(harnessDir: string): Promise<ExecutionWriteRoute> {
   try {
     await resolveExecutionReadRoute({ harnessDir });
     return { kind: "active" };
@@ -185,6 +154,48 @@ function blockAuthorityWrite(
   }
   writeSync(2, `${AUTHORITY_LINE}\n`);
   process.exit(2);
+}
+
+function blockDocumentWrite(
+  toolName: string,
+  display: string,
+  violations: ValidationResult[],
+): never {
+  writeSync(2, `[Morning Star write gate] blocked ${toolName} to ${display}\n`);
+  writeSync(2, `${formatStatusWriteBlockReason(violations, SKILL_POINTER)}\n`);
+  writeSync(2, `${ENFORCEMENT_LINE}\n`);
+  process.exit(2);
+}
+
+/** The document the caller's own path names, for the display header and the
+ * host's oversized divergence. The shared gate owns the authority decision.
+ * see docs/specs/architecture/store-authority.md */
+function gatedDocOf(targetPath: string): { harnessDir: string; kind: "status" | "snapshot" } | null {
+  return harnessDocKindOfTarget(targetPath) ?? caseFoldedDocKind(targetPath);
+}
+
+function oversizedContent(content: string | undefined, targetPath: string): boolean {
+  if (content !== undefined) return content.length > MAX_STATUS_CONTENT_LENGTH;
+  try {
+    return statSync(targetPath).size > MAX_STATUS_CONTENT_LENGTH;
+  } catch {
+    return false;
+  }
+}
+
+function blockDecision(
+  toolName: string,
+  targetPath: string,
+  displayDir: string,
+  decision: Extract<HostWriteGateDecision, { blocked: true }>,
+): never {
+  if (decision.code === STORE_DIRECT_WRITE_CODE) {
+    blockAuthorityWrite(toolName, displayTarget(targetPath, displayDir), [storeDirectWriteRefusal(targetPath)]);
+  }
+  if (AUTHORITY_DECISION_CODES.has(decision.code)) {
+    blockAuthorityWrite(toolName, displayTarget(targetPath, displayDir), [...decision.violations]);
+  }
+  blockDocumentWrite(toolName, displayTarget(targetPath, displayDir), [...decision.violations]);
 }
 
 // Bounds (failure matrix row 7): per-target cost is bounded by local reads +
@@ -310,100 +321,39 @@ try {
   // this host — repair out of band or for this session with MSTAR_WRITE_GATE=off.
   // see docs/knowledge/architecture-patterns/host-write-gate-store-authority-route.md
   for (const rawPath of writeTargetPaths(tool)) {
-    // Absolute from here on: the authority predicate below resolves nothing
-    // itself (it tests the path it is given), so a relative `cwd` in the
-    // envelope cannot leave a textual check judging a relative path.
+    // Absolute from here on: the shared gate's authority predicate resolves
+    // the path it is given, so a relative `cwd` in the envelope cannot leave a
+    // textual check judging a relative path.
+    // see docs/knowledge/architecture-patterns/host-write-gate-store-authority-route.md
     const targetPath = resolve(isAbsolute(rawPath) ? rawPath : join(cwd, rawPath));
-
-    // G4b — authority paths first: the store database is never hand-writable.
-    // It refuses unconditionally (the enforcement flag governs document
-    // validity, not the authority invariant). S-G4b-03: the decision is made
-    // on the path the write really lands on, so a symlink alias is refused
-    // like the authority file itself.
-    let landed: string;
-    try {
-      landed = landedPathOf(targetPath);
-    } catch (error) {
-      // A symlink cycle/overflow refuses fail-closed with the engine's code —
-      // never the fail-open catch-all.
-      if (error instanceof SymlinkResolutionError) {
-        blockAuthorityWrite(toolName, displayTarget(targetPath, dirname(targetPath)), [
-          authorityViolation(error.code, error.message),
-        ]);
-      }
-      throw error;
-    }
-    const storeTarget = isStoreAuthorityTarget(targetPath) ? targetPath : isStoreAuthorityTarget(landed) ? landed : null;
-    if (storeTarget !== null) {
-      blockAuthorityWrite(toolName, displayTarget(targetPath, dirname(storeTarget)), [
-        storeDirectWriteRefusal(storeTarget),
-      ]);
-    }
-
-    const target = harnessDocKindOfTarget(targetPath);
-    // §4.3/§5 (plan S4) the EXECUTION authority's retired persistence route:
-    // root status and workflow snapshots are refused while that authority is
-    // ACTIVE, and refused fail-closed when it exists and cannot be read. The
-    // classification covers the caller's own path AND the path the write
-    // really lands on (S-G4b-03) — and it covers BOTH harness roots: a
-    // status/snapshot symlinked into ANOTHER harness's tree lands on THAT
-    // harness's document, so EITHER root's verdict (ACTIVE or UNAVAILABLE)
-    // vetoes the write. A single-root probe would let a pre-activation
-    // harness's alias bypass the authority the bytes really belong to. An
-    // identical landed root costs no second probe (the common case);
-    // unconditional either way: the enforcement flag governs document
-    // validity, never this authority invariant.
-    const landedTarget = landed === targetPath ? null : harnessDocKindOfTarget(landed);
-    const executionDirs: string[] = [];
-    if (target !== null) executionDirs.push(target.harnessDir);
-    if (landedTarget !== null && !executionDirs.includes(landedTarget.harnessDir)) {
-      executionDirs.push(landedTarget.harnessDir);
-    }
-    for (const executionDir of executionDirs) {
-      const executionRoute = await readExecutionWriteRoute(executionDir);
-      if (executionRoute.kind === "active") {
-        blockAuthorityWrite(toolName, displayTarget(targetPath, executionDir), [
-          executionDirectWriteRefusal(targetPath),
-        ]);
-      }
-      if (executionRoute.kind === "unavailable") {
-        blockAuthorityWrite(toolName, displayTarget(targetPath, executionDir), [
-          authorityUnavailableRefusal(executionRoute, "the harness's execution authority", "coordination-document write"),
-        ]);
-      }
-      // `pre-activation`: no store, or a staged one — the compass-governed
-      // document lint below decides (issue contract §7).
-    }
-    const gated = target;
-    if (gated === null) continue; // not a gated coordination write — silent pass
-
-    // `content` as a string is the new document; anything else (including
-    // new_string/old_string edits and ApplyPatch shapes) validates the
-    // on-disk file — a nonexistent target passes (fresh-scaffold parity).
-    // Deterministic edits (unique old_string match, or replace_all) validate
-    // the RECONSTRUCTED post-edit content; ambiguous or erroring
-    // reconstruction falls back to the pre-edit on-disk state.
+    const requestedDoc = gatedDocOf(targetPath);
     const rawContent = typeof tool.content === "string" ? tool.content : undefined;
-    const content = rawContent !== undefined ? rawContent : reconstructEditContent(tool, targetPath);
-    // Oversized writes are a violation on this host (exit-2 under hard,
-    // silent under soft) instead of a permission — omp keeps the default
-    // silent pass.
-    const violations = validateStatusWriteDoc(content, targetPath, gated.kind, { oversized: "violate" });
+    const content = rawContent ?? (requestedDoc === null ? undefined : reconstructEditContent(tool, targetPath));
+
+    const decision = await evaluateHostWriteGate(
+      {
+        tool: toolName === "Write" ? "write" : "edit",
+        targets: [{ path: targetPath, content }],
+      },
+      { resolveExecutionWriteRoute: readExecutionWriteRoute },
+    );
+
+    if (decision.blocked) {
+      // The document validator stays textual on this host: an alias whose own
+      // path is not a coordination document keeps its non-canonical document
+      // treatment. Authority refusals stay path-canonical and still veto.
+      // see docs/knowledge/architecture-patterns/host-write-gate-store-authority-route.md
+      if (requestedDoc === null && !AUTHORITY_DECISION_CODES.has(decision.code)) continue;
+      blockDecision(toolName, targetPath, requestedDoc?.harnessDir ?? dirname(targetPath), decision);
+    }
+
+    // Host divergence (Amendment B): oversized writes violate on this host; see docs/knowledge/architecture-patterns/host-write-gate-store-authority-route.md.
+    if (requestedDoc === null) continue;
+    if (!oversizedContent(content, targetPath)) continue;
+    if (!resolveRepoEnforcement(requestedDoc.harnessDir).hard) continue; // soft mode — silent pass (omp Gate-1 parity); see docs/knowledge/architecture-patterns/host-write-gate-store-authority-route.md
+    const violations = validateStatusWriteDoc(content, targetPath, requestedDoc.kind, { oversized: "violate" });
     if (violations.length === 0) continue;
-
-    // The enforcement axis belongs to the caller's path (the source of a
-    // symlink alias), not the landed destination the document is classified
-    // against.
-    const enforcement = resolveRepoEnforcement(gated.harnessDir);
-    if (!enforcement.hard) continue; // soft mode — silent pass (omp Gate-1 parity)
-
-    const display = displayTarget(targetPath, gated.harnessDir);
-    // writeSync on fd 2: the block reason MUST survive process.exit —
-    // process.stderr.write buffers asynchronously on some platforms.
-    writeSync(2, `[Morning Star write gate] blocked ${toolName} to ${display}\n`);
-    writeSync(2, `${formatStatusWriteBlockReason(violations, SKILL_POINTER)}\n`);
-    writeSync(2, `${ENFORCEMENT_LINE}\n`);
-    process.exit(2);
+    blockDocumentWrite(toolName, displayTarget(targetPath, requestedDoc.harnessDir), violations);
   }
 } catch {
   // internal error — pass silently; the gate never manufactures a block

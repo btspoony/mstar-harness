@@ -288,7 +288,7 @@ describe("built CLI domain initialization", () => {
     // family imports the application surface and no domain entry, so the
     // workflow implementation is recorded only if the probe follows that path.
     const trace = tracePath();
-    const run = runCli(["planboard", "check"], fixtureRoot, trace);
+    const run = runCli(["iteration", "planboard"], fixtureRoot, trace);
     expect(run.exitCode, `stderr: ${run.stderr}`).toBe(0);
     const envelope = JSON.parse(run.stdout.trim()) as { status: string; code: string };
     expect({ status: envelope.status, code: envelope.code }).toEqual({ status: "ok", code: "planboard.ok" });

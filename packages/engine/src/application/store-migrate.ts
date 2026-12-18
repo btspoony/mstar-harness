@@ -5,7 +5,6 @@ import { resolveCollaborationLocation } from "../kernel/collaboration-identity.j
 import { initializeCollaborationStore, mintIssueRef, readCollaborationStage, writeCollaborationStage } from "../kernel/collaboration-store.js";
 import { heldCollaborationSourceTables, openStore, readCollaborationFence, storeDbPath, StoreError, type StoreContext, type StoreDb } from "../kernel/store-db.js";
 import { computeIdentityKey, type Disposition, type IssueKind, type Severity } from "./issue-use-cases.js";
-import { isOpenResidual, normalizeSeverity } from "../domains/workflow/status.js";
 
 /** Transport version of a `MigrationManifest` (§7). */
 export const MIGRATION_MANIFEST_VERSION = 1;
@@ -39,7 +38,7 @@ export class StoreMigrationError extends Error {
 export type MigrationVocabulary = {
   /** see docs/specs/architecture/store-authority.md - `lifecycle=open` or absent maps to open; wont-fix is the explicit waived mapping. */
   lifecycle: Record<string, Disposition>;
-  /** see docs/specs/architecture/store-authority.md - Legacy absent/empty → medium, `warning` → low (existing normalizeSeverity rules); `nit` stays `nit`. */
+  /** see docs/specs/architecture/store-authority.md - Legacy severity names preserved by the reviewed manifest; unknown values stay unmapped. */
   severity: Record<string, Severity>;
   /** see docs/specs/architecture/store-authority.md - Legacy rows carry no kind; the constant proposed kind is declared here. */
   kind: IssueKind;
@@ -59,7 +58,6 @@ export const MIGRATION_VOCABULARY: MigrationVocabulary = {
     high: "high",
     medium: "medium",
     low: "low",
-    warning: "low",
     nit: "nit",
   },
   kind: LEGACY_ISSUE_KIND,
@@ -161,7 +159,7 @@ function sha256Bytes(bytes: Buffer): string {
 }
 
 const MIGRATION_RETIRED_RECOVERY =
-  "Migrate file-era residual registers with 5.x or 6.0.0-rc.1 by running `mstar store migrate` before upgrading to 6.0.0-rc.2. To apply an already reviewed manifest on this build, run `mstar store migrate --apply --manifest <path>`.";
+  "File-era residual registers use the supported pre-upgrade bridge described in docs/migration-6.0.md: run `mstar store migrate` on the preceding supported release before upgrading. To apply an already reviewed manifest on this build, run `mstar store migrate --apply --manifest <path>`.";
 
 /**
  * `planStoreMigration(context)` -- file-era residual-register auto-discovery is
@@ -372,7 +370,7 @@ async function assertSourcesUnchanged(_context: StoreContext, manifest: Migratio
       "store.migration-source-changed",
       `the reviewed manifest source set and its retirement set disagree ` +
         `(sources: ${manifestPaths.length}, retirement: ${retiredPaths.length}); ` +
-        "re-run the preview on 5.x or 6.0.0-rc.1 and have the manifest reviewed. Nothing was written.",
+        "re-run the preview on the preceding supported release described in docs/migration-6.0.md and have the manifest reviewed. Nothing was written.",
     );
   }
 }

@@ -84,7 +84,7 @@ export function readExecutionMetaRow(db: StoreDb): ExecutionMeta {
   if (
     !row ||
     typeof row.protocol_version !== "number" ||
-    (row.authority_state !== "legacy" && row.authority_state !== "staged" && row.authority_state !== "active") ||
+    (row.authority_state !== "staged" && row.authority_state !== "active") ||
     typeof row.revision !== "number" ||
     typeof row.root_updated_at !== "string" ||
     (row.manifest_id !== null && row.manifest_id !== undefined && typeof row.manifest_id !== "string") ||
@@ -314,8 +314,6 @@ const STORED_COMPOSITE_KINDS: ReadonlySet<string> = new Set<StoredCompositeKind>
   "residual-add",
   "residual-close",
   "issue-move",
-  "execution-register",
-  "execution-import",
 ]);
 
 function corruptComposite(detail: string): StoreError {

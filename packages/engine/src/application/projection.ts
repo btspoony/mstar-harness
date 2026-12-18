@@ -10,7 +10,6 @@ import { rowPlanId, validatePlanRow, validateWorkflowEntry } from "../domains/wo
 import { resolveCurrentAuthority } from "../kernel/uow.js";
 import {
   deliveryBranchOf,
-  LEGACY_WORKTREE_PATH_CODE,
   validateIntegrationMergeLease,
   validateWorkflowSnapshot,
   WORKFLOW_LIFECYCLE_STATUSES,
@@ -387,8 +386,7 @@ async function captureExecutionProjectionSources(context: StoreContext): Promise
     // document; a field the header lacks is optional in the schema and stays absent.
     // see docs/specs/architecture/store-authority.md
     const headerViolations = (state: Record<string, unknown>) =>
-      validateWorkflowSnapshot({ ...state, plans: [] }).violations
-        .filter((violation) => violation.code !== LEGACY_WORKTREE_PATH_CODE);
+      validateWorkflowSnapshot({ ...state, plans: [] }).violations;
     for (const item of registry) {
       if (!workflowIds.has(item.workflow_id)) {
         const sourceKey = sourceKeyOf("root", "harness", "execution/registry");

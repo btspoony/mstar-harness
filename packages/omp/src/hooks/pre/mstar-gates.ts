@@ -1,19 +1,22 @@
 import { dirname, resolve } from "node:path";
 import {
+  composeDispatchGate,
+  evaluateHostWriteGate,
+  eventTargetPaths,
+  assignmentFrontmatterEntries,
+  parseAssignmentFieldsFromFrontmatter,
+  readAssignmentSource,
+  resolveRepoEnforcement,
+  PRE_ACTIVATION_CODES,
+  STORE_DIRECT_WRITE_CODE,
+  violationLine,
+  type HostWriteGateEdit,
+  type HostWriteGateLog,
+} from "@mstar-harness/engine/workflow";
+import {
   isReadOnlyAssignmentRole,
   resolveHarnessDir,
 } from "@mstar-harness/engine/kernel";
-import {
-  eventTargetPaths,
-  harnessDocKindOfTarget,
-  assignmentFrontmatterEntries,
-  isStoreAuthorityTarget,
-  landedPathOf,
-  parseAssignmentFieldsFromFrontmatter,
-  resolveRepoEnforcement,
-  SymlinkResolutionError,
-  violationLine,
-} from "@mstar-harness/engine/workflow";
 import { resolveExecutionReadRoute } from "@mstar-harness/engine/application";
 import type { ValidationResult } from "@mstar-harness/engine/kernel";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
@@ -49,14 +52,10 @@ function taskDispatchEntries(input: unknown): DispatchEntry[] {
     }
     return entries;
   }
- // Flat form: the input itself is the entry (`input.task` single string).
+// Flat form: the input itself is the entry (`input.task` single string); see docs/adr/implemented/architecture/2026-12-06-capability-first-host-adapter.md.
   const flat = toEntry(record);
   return flat !== null && flat.task !== "" ? [flat] : [];
 }
-
-/** see docs/specs/architecture/store-authority.md § Read/write refusal surface for the authority refusal codes. */
-const STORE_DIRECT_WRITE_CODE = "store.direct-write-refused";
-const STORE_AUTHORITY_UNAVAILABLE_CODE = "store.authority-unavailable";
 
 /** Stable code + message of a thrown refusal (engine `StoreError` /
  * `StoreReadError` carry `code`; anything else is reported as itself). */
@@ -85,106 +84,82 @@ function storeDirectWriteRefusal(rawPath: string): { block: true; reason: string
   );
 }
 
-function authorityUnavailableRefusal(
-  route: { code: string; message: string },
-  authority: string,
-  write: string,
-): { block: true; reason: string } {
-  return authorityRefusal(
-    STORE_AUTHORITY_UNAVAILABLE_CODE,
-    `${authority} could not be read ([${route.code}] ${route.message}) — the ${write} is refused ` +
-      "rather than applied against an unreadable authority; no older-runtime or JSON fallback exists",
-  );
-}
-
 // ---------------------------------------------------------------------------
 // Gate 1c — execution authority: retired coordination documents (source
 // readiness, plan S3)
 // ---------------------------------------------------------------------------
 
-/** §4.3/§5: a write to a coordination document that the EXECUTION authority
- * retired as a persistence route (`root status.json`, `workflows/<id>/snapshot.json`)
- * while that authority is ACTIVE. */
-const EXECUTION_DIRECT_WRITE_CODE = "execution.direct-write-refused";
-
-/** ACTIVE DB route of a coordination-document write; all other routes refuse. */
+/** The ACTIVE execution authority's effect on a coordination-document write.
+ * An absent or non-active store is not an execution file route: these files
+ * are not read as execution authority. The distinct inactive state only means
+ * that this gate has no ACTIVE-authority veto to apply.
+ * see docs/specs/architecture/store-authority.md */
 type ExecutionWriteRoute =
   | { kind: "active" }
   | { kind: "unavailable"; code: string; message: string };
 
 async function readExecutionWriteRoute(harnessDir: string): Promise<ExecutionWriteRoute> {
   try {
-    if ((await resolveExecutionReadRoute({ harnessDir })) === "execution") return { kind: "active" };
-    return {
-      kind: "unavailable",
-      code: "execution.not-active",
-      message: "this write requires the ACTIVE execution DB authority",
-    };
+    await resolveExecutionReadRoute({ harnessDir });
+    return { kind: "active" };
   } catch (error) {
     return { kind: "unavailable", ...refusalOf(error) };
   }
-}
-
-/** §4.3: root status and workflow snapshots are no longer a persistence route
- * once the execution authority is ACTIVE — persisting them would create a
- * second authority, so the write is refused even when its bytes are valid. */
-function executionDirectWriteRefusal(target: string): { block: true; reason: string } {
-  return authorityRefusal(
-    EXECUTION_DIRECT_WRITE_CODE,
-    `${resolve(target)} is retired as a persistence route while the control harness's execution authority is ACTIVE — ` +
-      "the root status and the workflow snapshots live in the execution store ({HARNESS_DIR}/store.db, owned by the " +
-      "runtime). Nothing was written: use the execution DB route (the coordination verbs), not a file writer. This " +
-      "write is refused",
-  );
 }
 
 // ---------------------------------------------------------------------------
 // Gate 1 — coordination-document writes (engine gates module)
 // ---------------------------------------------------------------------------
 
+/** Extract the omp edit replacement payload (snake_case schema plus camelCase aliases).
+ * see docs/specs/architecture/store-authority.md */
+function editPayloadOf(input: Record<string, unknown>): HostWriteGateEdit | undefined {
+  const oldString = input.old_string ?? input.oldString;
+  const newString = input.new_string ?? input.newString;
+  const replaceAll = input.replace_all ?? input.replaceAll;
+  if (oldString === undefined && newString === undefined && replaceAll === undefined) return undefined;
+  return { oldString, newString, replaceAll };
+}
+
 /**
  * Refuse writes to ACTIVE-owned authority paths unconditionally, resolve
  * execution-document targets through the ACTIVE DB route, then apply the
  * shared content validator only to eligible coordination documents.
  */
-async function gateStatusWrite(eventInput: unknown): Promise<{ block: true; reason: string } | undefined> {
+async function gateStatusWrite(
+  eventInput: unknown,
+  toolName: string,
+  log: (entry: HostWriteGateLog) => void,
+): Promise<{ block: true; reason: string } | undefined> {
   const input = eventInput as Record<string, unknown>;
+  const edit = toolName === "edit" ? editPayloadOf(input) : undefined;
+  // see docs/specs/architecture/store-authority.md — a deterministic replacement carries a post-state document, so the shared gate validates the synthesized state on a pre-activation harness instead of failing closed on the missing store.
+  const synthesizesPostState =
+    edit !== undefined &&
+    typeof edit.oldString === "string" &&
+    edit.oldString !== "" &&
+    typeof edit.newString === "string";
   for (const rawPath of eventTargetPaths(input)) {
-    const resolved = resolve(rawPath);
-    // S-G4b-03: the AUTHORITY decision is made on the path the write really
-    // lands on, so a symlink alias is refused like the authority file itself.
-    let landed: string;
-    try {
-      landed = landedPathOf(resolved);
-    } catch (error) {
-      // A symlink cycle/overflow refuses fail-closed with the engine's code.
-      if (error instanceof SymlinkResolutionError) return authorityRefusal(error.code, error.message);
-      throw error;
-    }
-    const storeTarget = isStoreAuthorityTarget(resolved) ? resolved : isStoreAuthorityTarget(landed) ? landed : null;
-    if (storeTarget !== null) return storeDirectWriteRefusal(storeTarget); // authority bytes — never writable
-    const direct = harnessDocKindOfTarget(resolved);
-    // Execution-owned document writes are refused under ACTIVE authority and
-    // fail closed when the authority is absent or unreadable. Check both the
-    // caller's path and its landed symlink destination.
-    const landedTarget = landed === resolved ? null : harnessDocKindOfTarget(landed);
-    const executionDirs: string[] = [];
-    if (direct !== null) executionDirs.push(direct.harnessDir);
-    if (landedTarget !== null && !executionDirs.includes(landedTarget.harnessDir)) {
-      executionDirs.push(landedTarget.harnessDir);
-    }
-    for (const executionDir of executionDirs) {
-      const executionRoute = await readExecutionWriteRoute(executionDir);
-      if (executionRoute.kind === "active") return executionDirectWriteRefusal(resolved);
-      if (executionRoute.kind === "unavailable") {
-        return authorityUnavailableRefusal(
-          executionRoute,
-          "the harness's execution authority",
-          "coordination-document write",
-        );
-      }
-    }
-    continue;
+    const decision = await evaluateHostWriteGate(
+      {
+        tool: toolName,
+        targets: [{ path: resolve(rawPath), content: input.content }],
+        ...(edit === undefined ? {} : { edit }),
+      },
+      {
+        resolveExecutionWriteRoute: async (harnessDir) => {
+          const route = await readExecutionWriteRoute(harnessDir);
+          if (synthesizesPostState && route.kind === "unavailable" && PRE_ACTIVATION_CODES.includes(route.code)) {
+            throw Object.assign(new Error(route.message), { code: route.code });
+          }
+          return route;
+        },
+      },
+    );
+    for (const entry of decision.logs) log(entry);
+    if (!decision.blocked) continue;
+    if (decision.code === STORE_DIRECT_WRITE_CODE) return storeDirectWriteRefusal(rawPath);
+    return authorityRefusal(decision.code, decision.violations[0]?.message ?? decision.message);
   }
   return undefined;
 }
@@ -194,120 +169,10 @@ async function gateStatusWrite(eventInput: unknown): Promise<{ block: true; reas
 // ---------------------------------------------------------------------------
 
 /**
- * Engine-version compat: `composeDispatchGate` postdates the engine release
- * containing it (published floor `^2.0.2` lacks it) — a static named import
- * would fail at module link on older engines and drop the WHOLE hook (both
- * gates), so it is loaded lazily and cached (module-level cached dynamic
- * import). The loader returns a DISCRIMINATED result so
- * a missing export (`missing`) is never conflated with a real import
- * failure (`error`): Gate 2 skips itself either way (see `gateTaskDispatch`),
- * but the two produce different one-time warnings.
- */
-type DispatchGateFn = (text: string, options?: {
-  caller?: string;
-  callerRequired?: boolean;
-  writable?: boolean;
-  fileCarrier?: boolean;
-  cwd?: string;
-  assignmentDir?: string;
-  entries?: ReturnType<typeof assignmentFrontmatterEntries>;
-}) => {
-  ok: boolean;
-  shaped: boolean;
-  enforcement: { hard: boolean };
-  violations: ValidationResult[];
-};
-
-type ReadAssignmentSourceFn = (
-  text: string,
-  opts: { harnessDir: string | null },
-) =>
-  | { ok: true; text: string; path?: string }
-  | { ok: false; severity: string; code: string; message: string; fix?: string; terminal?: boolean };
-
-/** The engine exports Gate 2 calls: one composition and one resolver (D16
- * recognition and its refusal are the composition's — hosts keep no local
- * copy of the retired grammar).
- * see docs/knowledge/architecture-patterns/assignment-file-carrier.md
- */
-type DispatchEngineGates = {
-  gate: DispatchGateFn;
-  readSource: ReadAssignmentSourceFn;
-};
-
-type ComposeDispatchGateLoad =
-  | ({ status: "ok" } & DispatchEngineGates)
-  | { status: "missing" }
-  | { status: "error"; error: unknown };
-
-let cachedDispatchGate: Promise<ComposeDispatchGateLoad> | null = null;
-
-export function loadComposeDispatchGate(): Promise<ComposeDispatchGateLoad> {
-  cachedDispatchGate ??= import("@mstar-harness/engine/workflow")
-    .then((mod) =>
-      typeof mod.composeDispatchGate === "function" &&
-      typeof mod.readAssignmentSource === "function" &&
-      typeof mod.assignmentFrontmatterEntries === "function"
-        ? ({
-            status: "ok",
-            gate: mod.composeDispatchGate as DispatchGateFn,
-            readSource: mod.readAssignmentSource as ReadAssignmentSourceFn,
-          } as const)
-        : ({ status: "missing" } as const),
-    )
-    .catch((error: unknown) => ({ status: "error", error } as const));
-  return cachedDispatchGate;
-}
-
-/**
- * Test seam for the degradation path: smoke scripts replace `load` to
- * simulate an engine build without `composeDispatchGate` (missing) or a
- * broken engine import (error) — ESM namespace bindings are read-only, so
- * the holder indirection is what makes the degrade cases stub-able.
- * Runtime default is the cached loader.
- */
-export const dispatchGateLoader: { load: () => Promise<ComposeDispatchGateLoad> } = {
-  load: loadComposeDispatchGate,
-};
-
-/** One-time degradation warnings (module-level flags): emitted via the
- * extension logger on the first task event while Gate 2 is unavailable —
- * one message for a missing `composeDispatchGate` export (upgrade hint), a
- * DIFFERENT one for a real engine import failure (no upgrade claim — the
- * module itself is broken). Defensive — the logger may be absent, and the
- * degrade path must never throw (optional chaining + local try/catch). */
-let dispatchGateWarned = false;
-let dispatchGateImportErrorWarned = false;
-
-function warnDispatchGateDegraded(logger: unknown, reason: "missing" | "error", error?: unknown): void {
-  if (reason === "missing") {
-    if (dispatchGateWarned) return;
-    dispatchGateWarned = true;
-  } else {
-    if (dispatchGateImportErrorWarned) return;
-    dispatchGateImportErrorWarned = true;
-  }
-  const message =
-    reason === "missing"
-      ? "mstar-gates: installed engine lacks composeDispatchGate or the shared Assignment parsers — task dispatch gate (Gate 2) disabled; status gate unaffected; upgrade the engine (next release)"
-      : `mstar-gates: task dispatch gate (Gate 2) disabled: engine import failed — ${error instanceof Error ? error.message : String(error)}; status gate unaffected`;
-  try {
-    (
-      logger as
-        | { warn?: (message: string, context?: Record<string, unknown>) => void }
-        | undefined
-    )?.warn?.(message);
-  } catch {
- // degrade path must never throw
-  }
-}
-
-/**
  * Validate one dispatch entry via the engine's single shared composition
- * `dispatch.composeDispatchGate` (the same composition
- * opencode `validateDispatchAssignment` uses,
- * incl. the `$MSTAR_WORKING_BRANCH` env fallback /
- * ): field validation with `writable: false` for read-only roles,
+ * `dispatch.composeDispatchGate` (the same composition every host gate uses,
+ * incl. the `$MSTAR_WORKING_BRANCH` env fallback):
+ * field validation with `writable: false` for read-only roles,
  * and the default-branch gate for writable roles. NO anti-recursion leg on
  * omp (issue #156): `entry.agent` is the spawn TARGET, and omp's
  * `tool_call` event carries no caller identity (ToolCallEvent =
@@ -316,10 +181,10 @@ function warnDispatchGateDegraded(logger: unknown, reason: "missing" | "error", 
  * NEVER red line stays prompt-level on this host. Returns the entry's
  * violations and its OWN header enforcement flag (an example
  * `**Enforcement**: hard` line in the task body never hardens).
+ * see docs/knowledge/architecture-patterns/assignment-file-carrier.md
  */
 function validateDispatchEntry(
   entry: DispatchEntry,
-  engine: DispatchEngineGates,
   harnessDir: string | null,
 ): { violations: ValidationResult[]; hard: boolean } {
 // compass D14 — resolve the Assignment source ONCE through the engine
@@ -333,7 +198,7 @@ function validateDispatchEntry(
 // so it is hard independently of document or repo enforcement — the
 // call fails closed on every compass setting.
 // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
-  const source = engine.readSource(entry.task, { harnessDir });
+  const source = readAssignmentSource(entry.task, { harnessDir });
   if (!source.ok) {
     return {
       violations: [{
@@ -357,9 +222,9 @@ function validateDispatchEntry(
   // parse (the composition also owns the D16 refusal).
   // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
   const entries = assignmentFrontmatterEntries(text);
- // Read-only roles (scout/explore) skip the branch-form/default-branch gates.
+// Read-only roles (scout/explore) skip the branch-form/default-branch gates; see skills/mstar-dispatch-gates/SKILL.md.
   const writable = isReadOnlyAssignmentRole(parseAssignmentFieldsFromFrontmatter(entries).executeAs ?? "") ? false : undefined;
-  const composed = engine.gate(text, {
+  const composed = composeDispatchGate(text, {
     writable,
     entries,
     fileCarrier: carrier !== undefined,
@@ -387,36 +252,24 @@ function validateDispatchEntry(
  * `resolveRepoEnforcement`, resolved once per event from the session cwd —
  * Gate 1 and dsh `resolveDispatchHard` parity; the pre-#156 header-only
  * read let a hard compass leave Gate 2 unhardened). Soft-governed
- * violations never block but ARE warn-logged through `logSoft` (opencode
- * warn-channel parity — silent drops hide gate/model drift).
- *
- * When the engine build lacks `composeDispatchGate` and the shared D16
- * recognizer (predating those exports) or the engine import itself fails,
- * Gate 2 is SKIPPED entirely — no blocking, no violations — with a one-time
- * warning; Gate 1 (status) keeps working (engine-version compatibility).
+ * violations never block but ARE warn-logged through `logSoft`
+ * (warn-channel parity — silent drops hide gate/model drift).
  * see docs/knowledge/architecture-patterns/assignment-file-carrier.md
  */
 async function gateTaskDispatch(
   eventInput: unknown,
-  warnDegraded: (reason: "missing" | "error", error?: unknown) => void,
   logSoft: (line: string) => void,
 ): Promise<{ block: true; reason: string } | undefined> {
-  const load = await dispatchGateLoader.load();
-  if (load.status !== "ok") {
-    warnDegraded(load.status, load.status === "error" ? load.error : undefined);
-    return undefined;
-  }
   const harnessDir = resolveHarnessDir();
   const repoHard = harnessDir !== null && resolveRepoEnforcement(harnessDir).hard;
   // Allocated on the first blocked entry: the clean path allocates nothing.
   // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
   let blocked: string[] | undefined;
   for (const entry of taskDispatchEntries(eventInput)) {
-    const { violations, hard } = validateDispatchEntry(entry, load, harnessDir);
+    const { violations, hard } = validateDispatchEntry(entry, harnessDir);
     if (violations.length === 0) continue;
     const label = entry.name !== "" ? `"${entry.name}"` : entry.agent !== "" ? `agent "${entry.agent}"` : "(unnamed)";
     if (!hard && !repoHard) {
- // Soft mode: never block, but surface the violations (opencode parity).
       for (const violation of violations) {
         logSoft(`task dispatch entry ${label}: ${violationLine(violation)} (${DISPATCH_SKILL_POINTER})`);
       }
@@ -436,8 +289,19 @@ async function gateTaskDispatch(
 // ---------------------------------------------------------------------------
 
 export default function mstarGates(pi: ExtensionAPI): void {
-  const warnDegraded = (reason: "missing" | "error", error?: unknown): void =>
-    warnDispatchGateDegraded(pi.logger, reason, error);
+  const logSafely = (level: "warn" | "error", line: string): void => {
+    try {
+      const logger = pi.logger as
+        | {
+            warn?: (message: string, context?: Record<string, unknown>) => void;
+            error?: (message: string, context?: Record<string, unknown>) => void;
+          }
+        | undefined;
+      (level === "error" ? logger?.error : logger?.warn)?.call(logger, line);
+    } catch {
+      // see docs/specs/architecture/store-authority.md — the log channel must never throw into the fail-closed host path
+    }
+  };
   const runGate = async (
     name: string,
     gate: () => Promise<{ block: true; reason: string } | undefined>,
@@ -461,20 +325,14 @@ export default function mstarGates(pi: ExtensionAPI): void {
   pi.on("tool_call", async (event) => {
     const toolName = event?.toolName ?? "";
     if (toolName === "write" || toolName === "edit") {
-      return runGate("status-write", () => gateStatusWrite(event?.input));
+      return runGate("status-write", () =>
+        gateStatusWrite(event?.input, toolName, (entry) => logSafely(entry.level, entry.message)),
+      );
     }
     if (toolName === "task") {
-      return runGate("task-dispatch", () => gateTaskDispatch(event?.input, warnDegraded, (line) => {
-        try {
-          (
-            pi.logger as
-              | { warn?: (message: string, context?: Record<string, unknown>) => void }
-              | undefined
-          )?.warn?.(line);
-        } catch {
-          // the warn channel must never throw into the fail-closed host path
-        }
-      }));
+      return runGate("task-dispatch", () =>
+        gateTaskDispatch(event?.input, (line) => logSafely("warn", line)),
+      );
     }
     return undefined;
   });

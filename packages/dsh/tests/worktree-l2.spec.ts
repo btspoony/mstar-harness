@@ -26,7 +26,7 @@
  * the gate assembles the FULL engine `l1PreDispatchInput` — Git-derived main
  * worktree, the snapshot's canonical `delivery_worktree_path` +
  * `delivery.head_ref`, the recorded residency expectation (Assignment
- * `main_worktree_branch` else `branch.base`), and lifecycle-owned
+ * `Main worktree branch` only — no `branch.base` fallback), and lifecycle-owned
  * branches collected from all active workflow snapshots (CLI parity,
  * fail-closed on unreadable sibling state) — and verifies the topology.
  * Violations flow through the existing enforcement path: advisory + allow
@@ -658,6 +658,7 @@ execution_mode: sdd
 plan_path: plans/l1-plan.md
 worktree_path: ${worktree}
 working_branch: feature/a
+main_worktree_branch: main
 task_budget: S — one focused implementer round
 ---
 

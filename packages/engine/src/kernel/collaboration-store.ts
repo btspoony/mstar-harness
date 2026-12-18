@@ -45,6 +45,7 @@ import {
   applyCollaborationRepositoryScope,
   type CollaborationRepositoryScopeReceipt,
 } from "./collaboration-repository-scope.js";
+import { COLLABORATION_BASELINE_SQL } from "./collaboration-baseline.js";
 import {
   READ_OPEN_ATTEMPTS,
   READ_OPEN_BACKOFF_MS,
@@ -1662,43 +1663,6 @@ const COLLABORATION_V1_TABLES: readonly string[] = COLLABORATION_V6_TABLES.filte
     !COLLABORATION_MOVE_TABLES.includes(table),
 );
 
-/**
- * see packages/engine/src/domains/collaboration/collaboration-cutover.ts - The legacy collaboration tables a combined
- * source holds, in dependency order (parents before children). The cutover projects these rows into the v12
- * repository-scoped target and the source fence drops exactly these tables in reverse order. `projects` is the one
- * source-identity member: a combined store has no project table, so its identity is read from the historical
- * `catalog_project_identity_legacy` rows or the catalog's project rows and converted by the v12 transform. The
- * lane-only names (`collaboration_meta`, `collaboration_operations`, `cutover_publications`, `schema_version`) have no
- * combined-store counterpart and are created by the staged initializer.
- */
-export const COLLABORATION_CUTOVER_TABLES: readonly string[] = [
-  "projects",
-  "project_milestones",
-  "issues",
-  "occurrences",
-  "relations",
-  "provenance",
-  "issue_transitions",
-  "issue_project_moves",
-  "issue_sync_state",
-  "sync_cursor",
-  "sync_runs",
-  "project_bindings",
-  "issue_counter",
-];
-
-/**
- * invariant: The tables the source fence DROPS, parents-first. It is the copied set minus `projects`,
- * which a combined source never holds (its identity was converted into the lane), plus the retired
- * roadmap table: immutable execution-store migration 6 creates it, the lane has no counterpart, and
- * its content is not carried forward, so the fence removes it.
- */
-export const COLLABORATION_SOURCE_DROP_TABLES: readonly string[] = [
-  ...COLLABORATION_CUTOVER_TABLES.slice(1, 2),
-  COLLABORATION_ROADMAP_TABLE,
-  ...COLLABORATION_CUTOVER_TABLES.slice(2),
-];
-
 /** The exact trusted generation a caller may act on. */
 export type { CollaborationStamp };
 
@@ -2972,14 +2936,8 @@ async function stageCompleteStore(
     try {
       const at = nowRfc3339();
       db.exec(SCHEMA_VERSION_TABLE_SQL);
+      db.exec(COLLABORATION_BASELINE_SQL);
       for (const migration of COLLABORATION_MIGRATIONS) {
-        if (migration.version === COLLABORATION_REMOTE_SCHEMA.version) {
-          applyRemoteCacheSchema(db);
-        } else if (migration.version === COLLABORATION_REPOSITORY_SCOPE_VERSION) {
-          applyCollaborationRepositoryScope(db, dbPath);
-        } else {
-          db.exec(migration.sql);
-        }
         db.prepare("insert into schema_version(version, name, checksum, applied_at) values (?, ?, ?, ?)").run(
           migration.version,
           migration.name,
@@ -4039,8 +3997,8 @@ function executionProbeRefusal(dbPath: string, error: unknown): StoreError {
     "collaboration.unreadable",
     `The execution store at ${dbPath} exists but cannot be inspected, so it cannot be proven to hold no legacy ` +
       `collaboration rows: ${error instanceof Error ? error.message : String(error)} Repair that store ` +
-      `(mstar store upgrade) or move its authority with the reviewed cutover before using the repository lane. ` +
-      `Nothing was read or modified.`,
+      `(mstar store upgrade) or complete the reviewed collaboration cutover on the 5.x release line described in ` +
+      `docs/migration-6.0.md before using the repository lane. Nothing was read or modified.`,
   );
 }
 
@@ -4057,8 +4015,8 @@ function legacyOwnerRefusal(held: readonly string[], cause?: string): StoreError
   return new StoreError(
     "collaboration.cutover-required",
     `This checkout still owns a combined store with collaboration rows (${held.join(", ")}), so it is not the ` +
-      `authority's owner: move that authority with the reviewed cutover (mstar store collaboration plan, apply, then ` +
-      `activate) before using the repository lane.` +
+      `authority's owner: complete the reviewed collaboration cutover on the 5.x release line described in ` +
+      `docs/migration-6.0.md before using the repository lane.` +
       (cause === undefined ? " Nothing was read or modified." : ` The remaining inspection then failed (${cause}); nothing was modified.`),
   );
 }
@@ -4753,68 +4711,6 @@ export async function withRemoteCacheWriteHeld<T>(
   admission: RemoteCacheAdmission = {},
 ): Promise<T> {
   return withWriteLane(context, apply, undefined, "remote-cache", admission, true);
-}
-
-/**
- * The domain lane's held write transaction for the catalog relocation: it opens
- * the lane at its CURRENT (possibly pre-v8) schema, validates the recorded
- * binding, and keeps `BEGIN IMMEDIATE` open across the callback so the caller
- * can advance the execution schema, stage the catalog, and apply the v8/v9
- * switch under one continuous lane lock. Ordinary writers block for the whole
- * span; the ordinary admission (current-schema only) is deliberately bypassed
- * because the relocation is the one verb that advances an old lane.
- */
-export async function withCatalogRelocationLaneHeld<T>(
-  context: StoreContext,
-  apply: (lane: Readonly<{ db: StoreDb; location: CollaborationLocation; meta: CollaborationMeta }>) => T | Promise<T>,
-): Promise<T> {
-  assertStoreRuntimeSupported();
-  const location = resolveCollaborationLocation(context);
-  if (location.mode === "remote") remoteLaneRefusal();
-  assertSelectedLane(context, location);
-  const dbPath = location.dbPath;
-  const timeout = busyTimeoutMs();
-  assertAdmittedTarget(dbPath);
-  if (!existsSync(dbPath)) throw notInitialized(dbPath);
-  await assertControlCheckoutScope(context, location);
-  const binding = readCollaborationBinding(context);
-  const db = await connectAt(dbPath, "write", timeout, { noCreate: true, keepJournalMode: true });
-  try {
-    db.exec("begin immediate");
-    try {
-      const meta = readMeta(db);
-      if (meta.repoKey !== location.repoKey || meta.mode !== location.mode) {
-        throw staleBinding(dbPath, meta, `this checkout's ${location.repoKey} (${location.mode})`);
-      }
-      const owned =
-        binding !== null &&
-        binding.state === "active" &&
-        binding.repoKey === meta.repoKey &&
-        binding.mode === meta.mode &&
-        binding.storeId === meta.storeId &&
-        binding.epoch === meta.epoch;
-      if (!owned) {
-        throw staleBinding(
-          dbPath,
-          meta,
-          binding === null || binding.state !== "active"
-            ? "a finalized binding this checkout does not hold"
-            : `${binding.repoKey} (${binding.mode}) store ${binding.storeId} epoch ${String(binding.epoch)}`,
-        );
-      }
-      const result = await apply({ db, location, meta });
-      db.exec("commit");
-      return result;
-    } catch (error) {
-      try {
-        db.exec("rollback");
-      } catch {
-      }
-      throw error;
-    }
-  } finally {
-    db.close();
-  }
 }
 
 export async function withRemoteCacheRecoveryWrite<T>(

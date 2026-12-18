@@ -119,7 +119,7 @@ export type CommandSchemaSelection =
  */
 const EXPECT_TOKEN_KINDS: Readonly<Record<string, CommandRequirement["tokenKind"]>> = {
   "workflow.evidence": "workflow",
-  "workflow.compass-ref": "workflow",
+  "workflow.config": "workflow",
   "issue.reopen": "revision",
   "plan.prepare": "plan",
 };

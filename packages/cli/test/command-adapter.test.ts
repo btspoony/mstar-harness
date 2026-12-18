@@ -249,7 +249,7 @@ describe("generated CLI adapter", () => {
     expect(envelope.details?.recovery).toContain("JSON progress object");
     expect(envelope.details?.recovery).not.toContain("--progress <status>");
   });
-  test("registered workflow-note append accepts acquired CLI context identities and rejects unsafe selectors", async () => {
+  test("registered workflow note accepts acquired CLI context identities and rejects unsafe selectors", async () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "cli-note-identity-"));
     const harnessDir = path.join(root, ".mstar");
     mkdirSync(harnessDir, { recursive: true });
@@ -281,7 +281,7 @@ describe("generated CLI adapter", () => {
     const priorMinted = process.env.MSTAR_EXECUTION_IDENTITY;
     const priorDsh = process.env.DSH_SESSION_ID;
     const append = (id: string, flags: string[] = []) => run([
-      "workflow-note", "append", "--workflow", workflow, "--session-ref", sessionRef,
+      "workflow", "note", "--workflow", workflow, "--session-ref", sessionRef,
       "--id", id, "--text", id, "--harness", harnessDir, ...flags,
     ]);
     try {
@@ -518,49 +518,49 @@ describe("generated CLI adapter", () => {
   });
 
   test("report accepts empty input and invokes the bounded canonical handler", async () => {
-    const empty = await run(["report"]);
+    const empty = await run(["harness", "report"]);
     expect(empty.status).toBe(0);
     expect(JSON.parse(empty.stdout)).toMatchObject({
-      command: "report",
+      command: "harness.report",
       status: "ok",
-      code: "report.ok",
+      code: "harness.report.ok",
       data: { issueUrl: expect.stringContaining("issues/new"), prompt: expect.stringContaining("Title: \"absent\"") },
     });
 
-    const titled = await run(["report", "--title", "CLI report", "--exit-status", "2", "--version-overrides", "{\"cli\":\"override\"}"]);
+    const titled = await run(["harness", "report", "--title", "CLI report", "--exit-status", "2", "--version-overrides", "{\"cli\":\"override\"}"]);
     expect(titled.status).toBe(0);
     expect(JSON.parse(titled.stdout).data.prompt).toContain("Caller-supplied version overrides:");
-    const oversized = await run(["report", "--title", "x".repeat(8193)]);
+    const oversized = await run(["harness", "report", "--title", "x".repeat(8193)]);
     expect(oversized.status).toBe(1);
     expect(JSON.parse(oversized.stdout)).toMatchObject({
-      command: "report",
+      command: "harness.report",
       status: "refused",
-      code: "report.input-too-large",
+      code: "harness.report.input-too-large",
       details: { field: "title", limit: 8192 },
     });
     expect(JSON.parse(titled.stdout).data.prompt).toContain("Title: \"CLI report\"");
   });
-  test("report decodes CLI JSON arguments into the bounded array handler", async () => {
-    const result = await run(["report", "--arguments", '["first","second"]']);
+  test("harness report decodes CLI JSON arguments into the bounded array handler", async () => {
+    const result = await run(["harness", "report", "--arguments", '["first","second"]']);
     expect(result.status).toBe(0);
     const envelope = JSON.parse(result.stdout);
-    expect(envelope).toMatchObject({ command: "report", status: "ok", code: "report.ok" });
+    expect(envelope).toMatchObject({ command: "harness.report", status: "ok", code: "harness.report.ok" });
     expect(envelope.data.prompt).toContain('Arguments: ["first","second"]');
-    const mcp = await executeCommand("report", { arguments: ["first", "second"] }, context());
+    const mcp = await executeCommand("harness.report", { arguments: ["first", "second"] }, context());
     expect(envelope.data.prompt).toBe(mcp.data.prompt);
 
-    const tooLarge = await run(["report", "--arguments", JSON.stringify(["x".repeat(8193)])]);
+    const tooLarge = await run(["harness", "report", "--arguments", JSON.stringify(["x".repeat(8193)])]);
     expect(JSON.parse(tooLarge.stdout)).toMatchObject({
-      command: "report",
+      command: "harness.report",
       status: "refused",
-      code: "report.input-too-large",
+      code: "harness.report.input-too-large",
       details: { field: "arguments", limit: 8192 },
     });
 
-    const invalid = await run(["report", "--arguments", "[not-json"]);
+    const invalid = await run(["harness", "report", "--arguments", "[not-json"]);
     expect(invalid.status).toBe(2);
     expect(JSON.parse(invalid.stdout)).toMatchObject({
-      command: "report",
+      command: "harness.report",
       status: "usage",
       code: "command.invalid-input",
       exitCode: 2,
@@ -568,18 +568,18 @@ describe("generated CLI adapter", () => {
   });
 
   test("report rejects an empty exit status", async () => {
-    const result = await run(["report", "--exit-status", ""]);
+    const result = await run(["harness", "report", "--exit-status", ""]);
     expect(result.status).toBe(2);
-    expect(JSON.parse(result.stdout)).toMatchObject({ command: "report", status: "usage", code: "command.invalid-input" });
+    expect(JSON.parse(result.stdout)).toMatchObject({ command: "harness.report", status: "usage", code: "command.invalid-input" });
   });
 
 
 
   test("report rejects unknown and file options as invalid input", async () => {
     for (const option of ["--unknown", "--file"]) {
-      const result = await run(["report", option]);
+      const result = await run(["harness", "report", option]);
       expect(JSON.parse(result.stdout)).toMatchObject({
-        command: "report",
+        command: "harness.report",
         status: "usage",
         code: "command.invalid-input",
         exitCode: 2,
@@ -964,10 +964,10 @@ describe("payload option decoding", () => {
 });
 
 test("payload decoding reports malformed JSON as usage without executing the command", async () => {
-  const result = await run(["report", "--arguments", "[not-json"]);
+  const result = await run(["harness", "report", "--arguments", "[not-json"]);
   expect(result.status).toBe(2);
   expect(JSON.parse(result.stdout)).toMatchObject({
-    command: "report",
+    command: "harness.report",
     status: "usage",
     code: "command.invalid-input",
     exitCode: 2,
@@ -975,8 +975,8 @@ test("payload decoding reports malformed JSON as usage without executing the com
 });
 
 test("sparse input reaches the command resolver without transport defaulting", async () => {
-  const result = await run(["report"]);
-  expect(JSON.parse(result.stdout)).toMatchObject({ command: "report", status: "ok" });
+  const result = await run(["harness", "report"]);
+  expect(JSON.parse(result.stdout)).toMatchObject({ command: "harness.report", status: "ok" });
 });
 test("plan payload decode returns indexed field paths in the usage envelope", async () => {
   const result = await run(["plan", "issue-add", "--entries", "[{},5]"]);
@@ -1084,28 +1084,22 @@ describe("generated CLI adapter — minted identity transport", () => {
 });
 
 /**
- * Opencode generation selection (plan task 3). Adapter/probe-level cases run
- * through the injectable runner seam (no real host binary); the CLI-level
- * wiring cases spawn the real entry with a stub/absent `opencode` on PATH.
- * Product-behaviour assertions only: refusals name their recovery, writes
- * stay idempotent and preserving, previews never probe.
+ * OpenCode V2 config write set + init CLI wiring. Adapter-level cases run
+ * through the injectable presence-runner seam (no real host binary); the
+ * CLI-level wiring cases spawn the real entry with a stub/absent `opencode`
+ * on PATH. Product-behaviour assertions only: refusals name their recovery,
+ * writes stay idempotent and preserving, previews never probe.
+ * see packages/cli/src/adapters/opencode.ts
  */
-import { spawn } from "node:child_process";
-import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spyOn } from "bun:test";
 import { opencodeAdapter } from "../src/adapters/opencode";
 import { HOST_PRESENCE_BINARIES, ensureHostPresent, HostPresenceRefusal } from "../src/adapters/host-presence";
-import { OpencodeVersionProbeRefusal, probeOpencodeGeneration } from "../src/adapters/opencode-version-probe";
 import type { MutateConfigForInitOptions, ProbeCommandRunner } from "../src/types";
 import { CLI_ROOT, cliEnv, runCli } from "./harness";
 import { planFrontMatter } from "./support/plan-frontmatter.mjs";
-
-const runnerV2: ProbeCommandRunner = async () => "opencode v2.0.24";
-const runnerV1: ProbeCommandRunner = async () => "opencode v1.0.0";
-const runnerPlainV1: ProbeCommandRunner = async () => "1.14.40";
 
 // Declared Node floor, read at runtime from the manifest that owns it
 // (`packages/opencode-v2/package.json`, the same authority the adapter's
@@ -1122,20 +1116,7 @@ const belowFloorNodeVersion = `${floorMajor - 1}.0.0`;
 const runnerMissing: ProbeCommandRunner = async () => {
   throw Object.assign(new Error("spawn opencode ENOENT"), { code: "ENOENT" });
 };
-const runnerFailed: ProbeCommandRunner = async () => {
-  throw Object.assign(new Error("opencode --version exited with status 1"), { code: 1 });
-};
-
 const runnerPresent: ProbeCommandRunner = async () => "/resolved/opencode";
-
-const runnerTimedOut: ProbeCommandRunner = async () => {
-  throw Object.assign(new Error("spawn opencode ETIMEDOUT"), { killed: true, signal: "SIGTERM" });
-};
-
-const runnerNever: ProbeCommandRunner = () => new Promise<string>(() => {});
-
-const UNRESOLVED_ANNOTATION =
-  "generation: unresolved (no --opencode-generation flag; no config markers; probes are skipped under --dry-run)";
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -1157,115 +1138,6 @@ afterEach(() => {
   for (const root of tempRoots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-describe("opencode version probe (injectable runner)", () => {
-  test("maps prefixed and plain semantic-version outputs", async () => {
-    expect(await probeOpencodeGeneration(runnerV2)).toBe("v2");
-    expect(await probeOpencodeGeneration(runnerV1)).toBe("v1");
-    expect(await probeOpencodeGeneration(runnerPlainV1)).toBe("v1");
-  });
-
-  test("unparseable output refuses naming the failure mode and the flag recovery", async () => {
-    try {
-      await probeOpencodeGeneration(async () => "hello world");
-      expect.unreachable();
-    } catch (error) {
-      expect(error).toBeInstanceOf(OpencodeVersionProbeRefusal);
-      expect(errorMessage(error)).toContain("unparseable");
-      expect(errorMessage(error)).toContain("--opencode-generation <v1|v2>");
-    }
-  });
-
-  test("a never-settling runner is aborted by the probe timeout and names the flag recovery", async () => {
-    try {
-      await probeOpencodeGeneration(runnerNever, 50);
-      expect.unreachable();
-    } catch (error) {
-      expect(error).toBeInstanceOf(OpencodeVersionProbeRefusal);
-      expect(errorMessage(error)).toContain("timed out");
-      expect(errorMessage(error)).toContain("--opencode-generation <v1|v2>");
-    }
-  });
-
-  // This integration test uses the OS clock/signals because fake timers cannot
-  // prove that a real child process is terminated.
-  test("terminates a real child that ignores SIGTERM when the probe times out", async () => {
-    const child = spawn("node", [
-      "-e",
-      "process.on('SIGTERM', () => {}); process.stdout.write('ready'); setInterval(() => {}, 1000);",
-    ], { stdio: ["ignore", "pipe", "ignore"] });
-    const ready = Promise.withResolvers<void>();
-    child.stdout?.once("data", ready.resolve);
-    const closed = once(child, "close");
-    const childResult = Promise.withResolvers<string>();
-    child.once("close", (_code, signal) => {
-      childResult.reject(Object.assign(new Error("probe child closed"), { code: "ETIMEDOUT", signal }));
-    });
-    let escalationTimer: ReturnType<typeof setTimeout> | undefined;
-    let safetyTimer: ReturnType<typeof setTimeout> | undefined;
-    const runner: ProbeCommandRunner = () => Object.assign(childResult.promise, {
-      abort: () => {
-        if (child.exitCode !== null || child.signalCode !== null) return;
-        child.kill("SIGTERM");
-        escalationTimer = setTimeout(() => {
-          if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-        }, 100);
-      },
-    });
-
-    try {
-      await ready.promise;
-      const started = Date.now();
-      const probe = probeOpencodeGeneration(runner, 250).then(
-        () => null,
-        (error: unknown) => error,
-      );
-      // This safety kill uses the real OS clock only to avoid leaking the test
-      // child if the regression returns; deterministic timers cannot signal it.
-      safetyTimer = setTimeout(() => {
-        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-      }, 1500);
-      const error = await probe;
-      expect(error).toBeInstanceOf(OpencodeVersionProbeRefusal);
-      expect(errorMessage(error)).toContain("timed out");
-      const [, signal] = await closed;
-      expect(signal).toBe("SIGKILL");
-      expect(Date.now() - started).toBeLessThan(1200);
-    } finally {
-      clearTimeout(escalationTimer);
-      clearTimeout(safetyTimer);
-      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-    }
-  });
-  test("a killed runner surfaces as a timeout refusal naming the flag recovery", async () => {
-    try {
-      await probeOpencodeGeneration(runnerTimedOut);
-      expect.unreachable();
-    } catch (error) {
-      expect(error instanceof OpencodeVersionProbeRefusal ? error.mode : undefined).toBe("timeout");
-      expect(errorMessage(error)).toContain("--opencode-generation <v1|v2>");
-    }
-  });
-
-  test("a missing binary still fails closed if the probe is ever reached without the presence gate", async () => {
-    try {
-      await probeOpencodeGeneration(runnerMissing);
-      expect.unreachable();
-    } catch (error) {
-      expect(error instanceof OpencodeVersionProbeRefusal ? error.mode : undefined).toBe("binary-missing");
-    }
-  });
-
-  test("only `--version` is ever probed — the runner never sees another opencode subcommand", async () => {
-    const commands: string[][] = [];
-    const recording: ProbeCommandRunner = async (command) => {
-      commands.push([...command]);
-      return "opencode v2.0.24";
-    };
-    await probeOpencodeGeneration(recording);
-    expect(commands).toEqual([["opencode", "--version"]]);
-  });
-});
-
 describe("host-presence helper", () => {
   test("the binary map seeds the evidenced CLI targets; cursor/kimi land in Task 5; zcode is absent by design", () => {
     expect(HOST_PRESENCE_BINARIES.opencode).toBe("opencode");
@@ -1278,7 +1150,7 @@ describe("host-presence helper", () => {
   });
 
   test("a present binary resolves; a missing one refuses naming the target and its install command", async () => {
-    await expect(ensureHostPresent("opencode", runnerV2)).resolves.toBe("opencode");
+    await expect(ensureHostPresent("opencode", runnerPresent)).resolves.toBe("opencode");
     try {
       await ensureHostPresent("opencode", runnerMissing);
       expect.unreachable();
@@ -1290,124 +1162,52 @@ describe("host-presence helper", () => {
   });
 });
 
-describe("opencode adapter — generation selection", () => {
+describe("opencode adapter — V2-only config write set", () => {
   const mutateAdapter = opencodeAdapter.mutateConfigForInit!.bind(opencodeAdapter);
   const mutate = (config: Record<string, unknown>, assignments: Record<string, string>, opts: MutateConfigForInitOptions = {}) =>
     mutateAdapter(config, assignments, { presenceRunner: runnerPresent, ...opts });
 
-  test("REAL install with a missing opencode binary refuses with the install command before any generation logic (flag present and absent)", async () => {
-    for (const generation of [undefined, "v2"] as const) {
-      let refused = false;
-      try {
-        await mutate({}, {}, { dryRun: false, generation, presenceRunner: runnerMissing, probeRunner: runnerMissing });
-        expect.unreachable();
-      } catch (error) {
-        refused = true;
-        expect(errorMessage(error)).toContain("opencode CLI not found on PATH");
-        expect(errorMessage(error)).toContain("https://opencode.ai");
-      }
-      expect(refused).toBe(true);
-    }
-  });
-
-  test("a present binary passes through to generation logic (probe default, no flag)", async () => {
-    const logSpy = spyOn(console, "log");
+  test("REAL install with a missing opencode binary refuses with the install command before any config write", async () => {
     try {
-      const updated = await mutate({}, {}, { dryRun: false, probeRunner: runnerV2 });
-      expect(updated.plugins).toContain(`@mstar-harness/opencode-v2@${readHarnessVersion()}`);
-      expect(logSpy.mock.calls.map((call) => call.join(" ")).some((line) => line.includes("Generation: v2") && line.includes("probe"))).toBe(true);
-    } finally {
-      logSpy.mockRestore();
-    }
-  });
-
-  test("a present opencode with a failing --version reaches generation refusal and names the flag recovery", async () => {
-    try {
-      await mutate({}, {}, { dryRun: false, presenceRunner: runnerPresent, probeRunner: runnerFailed });
+      await mutate({}, {}, { dryRun: false, presenceRunner: runnerMissing });
       expect.unreachable();
     } catch (error) {
-      expect(error).toBeInstanceOf(OpencodeVersionProbeRefusal);
-      expect(errorMessage(error)).toContain("--opencode-generation <v1|v2>");
-      expect(errorMessage(error)).not.toContain("CLI not found on PATH");
+      expect(errorMessage(error)).toContain("opencode CLI not found on PATH");
+      expect(errorMessage(error)).toContain("https://opencode.ai");
     }
   });
 
-  test("explicit flag wins over the probe (flag v1 while the probe says v2) and marker disagreement warns only", async () => {
-    const warnSpy = spyOn(console, "warn");
-    try {
-      const existing = { plugins: ["@mstar-harness/opencode-v2@latest"] };
-      const updated = await mutate(structuredClone(existing), {}, { dryRun: false, generation: "v1", probeRunner: runnerV2 });
-      expect(updated.plugin).toContain(`@mstar-harness/opencode@${readHarnessVersion()}`);
-      expect(updated.plugins).toEqual(["@mstar-harness/opencode-v2@latest"]);
-      expect(warnSpy.mock.calls.map((call) => call.join(" ")).some((line) => line.includes("v2") && line.includes("v1"))).toBe(true);
-    } finally {
-      warnSpy.mockRestore();
-    }
+  test("a present binary writes the V2 plugin and MCP row without a version probe", async () => {
+    const updated = await mutate({}, {}, { dryRun: false });
+    expect(updated.plugins).toContain(`@mstar-harness/opencode-v2@${readHarnessVersion()}`);
+    expect(updated.plugin).toBeUndefined();
+    const servers = recordValue(recordValue(updated, "mcp"), "servers");
+    expect(recordValue(servers, "morning-star")).toEqual({ type: "local", command: ["npx", "-y", `@mstar-harness/cli@${readHarnessVersion()}`, "mcp"] });
   });
 
-  test("dry-run with a missing binary is a pure preview: no probe invoked, no refusal, no default", async () => {
+  test("dry-run with a missing binary is a pure preview: no presence probe, no refusal", async () => {
     let calls = 0;
     const recording: ProbeCommandRunner = async () => {
       calls += 1;
       throw Object.assign(new Error("spawn opencode ENOENT"), { code: "ENOENT" });
     };
-    const updated = await mutate({}, {}, { dryRun: true, probeRunner: recording });
+    const updated = await mutate({}, {}, { dryRun: true, presenceRunner: recording });
     expect(calls).toBe(0);
-    expect(updated).toEqual({});
+    expect(updated.plugins).toContain(`@mstar-harness/opencode-v2@${readHarnessVersion()}`);
+    expect(updated.plugin).toBeUndefined();
   });
 
-  test("dry-run with an EMPTY config and no flag annotates every generation-dependent preview line with the exact unresolved annotation", async () => {
-    const logSpy = spyOn(console, "log");
-    try {
-      const updated = await mutate({}, {}, { dryRun: true });
-      expect(updated).toEqual({});
-      const mutationLines = logSpy.mock.calls.map((call) => call.join(" "));
-      expect(mutationLines.some((line) => line.includes(UNRESOLVED_ANNOTATION))).toBe(true);
-      const before = logSpy.mock.calls.length;
-      opencodeAdapter.printPostSetupSummary!(updated);
-      const summaryLines = logSpy.mock.calls.map((call) => call.join(" ")).slice(before);
-      expect(summaryLines.length).toBeGreaterThanOrEqual(3);
-      for (const line of summaryLines) expect(line.includes(UNRESOLVED_ANNOTATION)).toBe(true);
-    } finally {
-      logSpy.mockRestore();
-    }
+  test("validateConfig follows the V2 surface", () => {
+    expect(opencodeAdapter.validateConfig!({ plugins: ["@mstar-harness/opencode-v2@latest"] })).toEqual([]);
+    expect(opencodeAdapter.validateConfig!({}).length).toBeGreaterThan(0);
+    expect(opencodeAdapter.validateConfig!({ $schema: "https://opencode.ai/config.json", plugin: ["@mstar-harness/opencode@latest"] }).length).toBeGreaterThan(0);
   });
 
-  test("dry-run resolves the preview generation from config markers and names the source", async () => {
-    const logSpy = spyOn(console, "log");
-    try {
-      const updated = await mutate({ plugin: ["@mstar-harness/opencode@latest"] }, {}, { dryRun: true });
-      expect(updated.plugin).toContain(`@mstar-harness/opencode@${readHarnessVersion()}`);
-      expect(updated.plugins).toBeUndefined(); // the other generation's key is never touched, even in preview
-      const lines = logSpy.mock.calls.map((call) => call.join(" "));
-      expect(lines.some((line) => line.includes("Generation: v1") && line.includes("config markers"))).toBe(true);
-    } finally {
-      logSpy.mockRestore();
-    }
-  });
-
-  test("validateConfig follows the resolved generation; an unresolved preview validates nothing", () => {
-    expect(opencodeAdapter.validateConfig!({ plugins: ["@mstar-harness/opencode-v2@latest"] }, { generation: "v2" })).toEqual([]);
-    expect(opencodeAdapter.validateConfig!({ $schema: "https://opencode.ai/config.json", plugin: ["@mstar-harness/opencode@latest"] }, { generation: "v1" })).toEqual([]);
-    expect(opencodeAdapter.validateConfig!({}, {})).toEqual([]);
-    expect(opencodeAdapter.validateConfig!({}, { generation: "v2" }).length).toBeGreaterThan(0);
-  });
-
-  test("a dual-key write validates the generation it resolved instead of skipping on marker derivation", async () => {
-    const opts: MutateConfigForInitOptions = { presenceRunner: runnerPresent, probeRunner: runnerV2 };
-    const written = await mutateAdapter({ plugin: ["@mstar-harness/opencode@latest"], plugins: ["unrelated"] }, {}, opts);
-    expect(opencodeAdapter.validateConfig!(written, opts)).toEqual([]);
-    // Both marker keys present: a re-derivation answers null, this answers the v2 surface.
-    const brokenV2Surface = { plugin: ["@mstar-harness/opencode@latest"], plugins: ["unrelated"] };
-    expect(opencodeAdapter.validateConfig!(brokenV2Surface, opts).length).toBeGreaterThan(0);
-  });
-
-  test.each(["v1", "v2"] as const)("%s upgrades an unversioned server to the selected plugin release", async (generation) => {
+  test("upgrades an unversioned server to the selected plugin release", async () => {
     const pluginVersion = "8.0.0-alpha.3";
     const server = { type: "local", command: ["npx", "@mstar-harness/cli", "mcp"], enabled: false };
-    const rows = { "morning-star": server };
-    const written = await mutate({ mcp: generation === "v1" ? rows : { servers: rows } }, {}, { generation, pluginVersion });
-    expect(written[generation === "v1" ? "plugin" : "plugins"]).toContain(`@mstar-harness/opencode${generation === "v1" ? "" : "-v2"}@${pluginVersion}`);
+    const written = await mutate({ mcp: { servers: { "morning-star": server } } }, {}, { pluginVersion });
+    expect(written.plugins).toContain(`@mstar-harness/opencode-v2@${pluginVersion}`);
     expect(server.command).toContain(`@mstar-harness/cli@${pluginVersion}`);
     expect(server.enabled).toBe(false);
   });
@@ -1416,20 +1216,18 @@ describe("opencode adapter — generation selection", () => {
   // only own the version spec and the `mcp` subcommand: a `--profile full` tail
   // an operator added is the same keep-tail rule the plugin applies.
   test.each([["--profile", "full"], ["--profile=full"]])(
-    "init keeps an existing launcher tail (%s) under both generations",
+    "init keeps an existing launcher tail (%s)",
     async (...tail: string[]) => {
-      for (const generation of ["v1", "v2"] as const) {
-        const server = { type: "local", command: ["npx", "-y", "@mstar-harness/cli@0.0.0", "mcp", ...tail] };
-        const rows = { "morning-star": server };
-        const written = await mutate({ mcp: generation === "v1" ? rows : { servers: rows } }, {}, { generation });
-        expect(server.command).toEqual(["npx", "-y", `@mstar-harness/cli@${readHarnessVersion()}`, "mcp", ...tail]);
-      }
+      const server = { type: "local", command: ["npx", "-y", "@mstar-harness/cli@0.0.0", "mcp", ...tail] };
+      const written = await mutate({ mcp: { servers: { "morning-star": server } } }, {});
+      expect(server.command).toEqual(["npx", "-y", `@mstar-harness/cli@${readHarnessVersion()}`, "mcp", ...tail]);
+      expect(written.plugins).toContain(`@mstar-harness/opencode-v2@${readHarnessVersion()}`);
     },
   );
 
   test("the seeded MCP server command is a copy: mutating a written entry leaves later writes intact", async () => {
     const readSeededCommand = async (): Promise<unknown> => {
-      const written = await mutate({}, {}, { dryRun: false, generation: "v2", probeRunner: runnerV2 });
+      const written = await mutate({}, {}, { dryRun: false });
       const servers = recordValue(written, "mcp") as Record<string, unknown>;
       const morningStar = recordValue(servers, "servers") as Record<string, unknown>;
       return recordValue(morningStar["morning-star"], "command");
@@ -1439,16 +1237,7 @@ describe("opencode adapter — generation selection", () => {
     expect(await readSeededCommand()).toEqual(["npx", "-y", `@mstar-harness/cli@${readHarnessVersion()}`, "mcp"]);
   });
 
-  test("an invalid --opencode-generation value refuses naming the flag before any probe", async () => {
-    try {
-      await mutate({}, {}, { dryRun: true, generation: "v3" as never });
-      expect.unreachable();
-    } catch (error) {
-      expect(errorMessage(error)).toContain("--opencode-generation <v1|v2>");
-    }
-  });
-
-  test("repeat v2 init is idempotent; unrelated entries/order/object shapes and user values survive byte-faithfully", async () => {
+  test("repeat V2 init is idempotent; unrelated entries/order/object shapes and user values survive byte-faithfully", async () => {
     const existing = {
       plugins: [
         "first-unrelated",
@@ -1466,7 +1255,7 @@ describe("opencode adapter — generation selection", () => {
       },
       $schema: "https://example.invalid/user-pinned.json",
     };
-    const opts = { dryRun: false, generation: "v2" as const, probeRunner: runnerV2 };
+    const opts = { dryRun: false };
     const once = await mutate(structuredClone(existing), {}, opts);
     const twice = await mutate(structuredClone(once), {}, opts);
     expect(JSON.parse(JSON.stringify(twice))).toEqual(JSON.parse(JSON.stringify(once)));
@@ -1485,74 +1274,56 @@ describe("opencode adapter — generation selection", () => {
     expect(recordValue(servers, "other-server")).toEqual({ type: "local", command: ["other"] });
     expect(recordValue(recordValue(once, "agents"), "custom-role")).toEqual({ model: "custom-model", extra: 1 });
   });
-  test("V1 init preserves unrelated plugin values and ordering exactly", async () => {
+
+  test("legacy singular keys and unrelated plugin values are preserved untouched", async () => {
     const existing = {
-      plugin: [
-        " unrelated ",
-        "repeat",
-        "repeat",
-        { package: "@some/pkg", options: { enabled: true } },
-        "@mstar-harness/opencode@0.8.0",
-        "tail ",
-      ],
-    };
-    const updated = await mutate(structuredClone(existing), {}, {
-      dryRun: false,
-      generation: "v1",
-      probeRunner: runnerV1,
-    });
-    expect(updated.plugin).toEqual([
-      " unrelated ",
-      "repeat",
-      "repeat",
-      { package: "@some/pkg", options: { enabled: true } },
-      "tail ",
-      `@mstar-harness/opencode@${readHarnessVersion()}`,
-    ]);
-  });
-
-  test("the other generation's keys are never touched (plugin/agent vs plugins/agents)", async () => {
-    const v1Config = {
       $schema: "https://opencode.ai/config.json",
-      plugin: ["unrelated-v1", "@mstar-harness/opencode@latest"],
+      plugin: ["unrelated-v1", "@mstar-harness/opencode@0.8.0"],
       agent: { pm: { model: "keep-me" } },
+      mcp: { servers: { "morning-star": { type: "local", command: ["npx", "@mstar-harness/cli", "mcp"] } } },
     };
-    const updated = await mutate(structuredClone(v1Config), {}, { dryRun: false, generation: "v2", probeRunner: runnerV2 });
-    expect(updated.plugin).toEqual(v1Config.plugin);
-    expect(updated.agent).toEqual(v1Config.agent);
+    const updated = await mutate(structuredClone(existing), {}, { dryRun: false });
+    expect(updated.plugin).toEqual(existing.plugin);
+    expect(updated.agent).toEqual(existing.agent);
     expect(updated.plugins).toContain(`@mstar-harness/opencode-v2@${readHarnessVersion()}`);
-
-    const v2Config = { plugins: ["@mstar-harness/opencode-v2@latest"], agents: { pm: { model: "keep" } } };
-    const back = await mutate(structuredClone(v2Config), {}, { dryRun: false, generation: "v1", probeRunner: runnerV1 });
-    expect(back.plugins).toEqual(v2Config.plugins);
-    expect(back.agents).toEqual(v2Config.agents);
-    expect(back.plugin).toContain(`@mstar-harness/opencode@${readHarnessVersion()}`);
   });
 
   test("plural agents.<role>.model assignments apply only when caller-supplied", async () => {
-    const assigned = await mutate({}, { "project-manager": "model-x" }, { dryRun: false, generation: "v2", probeRunner: runnerV2 });
+    const assigned = await mutate({}, { "project-manager": "model-x" }, { dryRun: false });
     expect(recordValue(recordValue(recordValue(assigned, "agents"), "project-manager"), "model")).toBe("model-x");
-    const untouched = await mutate({}, {}, { dryRun: false, generation: "v2", probeRunner: runnerV2 });
+    const untouched = await mutate({}, {}, { dryRun: false });
     expect(untouched.agents).toBeUndefined();
   });
 
-  test("a dual-host config summarizes per generation instead of degrading to the unresolved annotation", () => {
+  test("a V1-flat MCP row refuses with executable migration recovery and preserves the config", async () => {
+    const existing = { mcp: { context7: { type: "remote", url: "https://mcp.context7.com/mcp" } } };
+    const before = JSON.stringify(existing);
+    try {
+      await mutate(structuredClone(existing), {}, { dryRun: false });
+      expect.unreachable();
+    } catch (error) {
+      expect(errorMessage(error)).toContain("V1-flat MCP rows");
+      expect(errorMessage(error)).toContain("mcp.context7");
+      expect(errorMessage(error)).toContain("mcp.servers");
+    }
+    expect(JSON.stringify(existing)).toBe(before);
+  });
+
+  test("summary names the V2 plugin and schema preservation, never a V1 slot", () => {
     const logSpy = spyOn(console, "log");
     try {
-      const v1 = "@mstar-harness/opencode@8.0.0-alpha.3";
       const v2 = "@mstar-harness/opencode-v2@latest";
-      opencodeAdapter.printPostSetupSummary!({ plugin: [{ package: "@mstar-harness/opencode@latest" }, v1], plugins: [{ package: v2 }] });
+      opencodeAdapter.printPostSetupSummary!({ plugins: [{ package: v2 }] });
       const lines = logSpy.mock.calls.map((call) => call.join(" "));
-      expect(lines.some((line) => line.startsWith("[v1] Schema:"))).toBe(true);
-      expect(lines).toContain(`[v1] Plugin: ${v1}`);
-      expect(lines).toContain(`[v2] Plugin: ${v2}`);
+      expect(lines).toContain(`Plugin: ${v2}`);
+      expect(lines.some((line) => line.includes("Schema: preserved as-is"))).toBe(true);
+      expect(lines.some((line) => line.startsWith("[v1]"))).toBe(false);
       expect(lines.some((line) => line.includes("unresolved"))).toBe(false);
     } finally {
       logSpy.mockRestore();
     }
   });
 });
-
 describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)", () => {
   const ISOLATED_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
 
@@ -1593,7 +1364,7 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
 
   test("REAL init without opencode on PATH refuses naming the install command and writes nothing (flag absent)", () => {
     const root = tempProject();
-    const result = runInit(["--target", "opencode", "--yes", "--scope", "project", "--no-global-cli"], ISOLATED_PATH, root);
+    const result = runInit(["--target", "opencode", "--scope", "project", "--no-global-cli"], ISOLATED_PATH, root);
     const output = `${result.stdout}\n${result.stderr}`;
     expect(output).toContain("opencode CLI not found on PATH");
     expect(output).toContain("https://opencode.ai");
@@ -1602,40 +1373,29 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
     expect(existsSync(join(root, "opencode.json"))).toBe(false);
   });
 
-  test("REAL init without opencode on PATH refuses identically with the flag present", () => {
+  test("the retired --opencode-generation flag is refused at parse time without writing config", () => {
     const root = tempProject();
-    const result = runInit(["--target", "opencode", "--yes", "--scope", "project", "--no-global-cli", "--opencode-generation", "v2"], ISOLATED_PATH, root);
+    const result = runInit(["--target", "opencode", "--scope", "project", "--no-global-cli", "--opencode-generation", "v2"], ISOLATED_PATH, root);
     const output = `${result.stdout}\n${result.stderr}`;
-    expect(output).toContain("opencode CLI not found on PATH");
     expect(result.exitCode).not.toBe(0);
+    expect(output).toContain("--opencode-generation");
+    expect(output).toMatch(/unknown option/i);
+    expect(existsSync(join(root, "opencode.json"))).toBe(false);
   });
 
-  test("REAL init v1 refuses a V2-nested mcp row without touching the dual-host config (mirror refusal)", () => {
+  test("the retired --yes flag is refused at parse time without writing config", () => {
     const root = tempProject();
-    const original = JSON.stringify({
-      "$schema": "https://opencode.ai/config.json",
-      "plugins": ["@mstar-harness/opencode-v2@latest"],
-      "mcp": { "servers": { "context7": { "type": "remote", "url": "https://mcp.context7.com/mcp" } } },
-    }, null, 2);
-    writeFileSync(join(root, "opencode.json"), original, "utf8");
-    const binDir = stubOpencode("opencode v2.0.24");
-    const result = runInit(
-      ["--target", "opencode", "--yes", "--scope", "project", "--no-global-cli", "--opencode-generation", "v1"],
-      `${binDir}:${ISOLATED_PATH}`,
-      root,
-    );
-    expect(result.exitCode).not.toBe(0);
+    const result = runInit(["--target", "opencode", "--yes", "--scope", "project", "--no-global-cli"], ISOLATED_PATH, root);
     const output = `${result.stdout}\n${result.stderr}`;
-    expect(output).toContain("V2-nested MCP rows");
-    expect(output).toContain("mcp.servers.context7");
-    expect(output).toContain("--opencode-generation v1");
+    expect(result.exitCode).not.toBe(0);
+    expect(output).toContain("--yes");
+    expect(output).toMatch(/unknown option/i);
+    expect(existsSync(join(root, "opencode.json"))).toBe(false);
   });
 
-  test("REAL init v2 refuses a V1-flat mcp row without touching the dual-host config", () => {
+  test("REAL init refuses a V1-flat mcp row without touching the config", () => {
     const root = tempProject();
-    // Pre-seed a V1-flat mcp row: one file cannot serve both MCP dialects
-    // (V1 decodes flat `mcp.<server>`, V2 only `mcp.servers`), so a v2 init
-    // must refuse with recovery instead of rewriting either side.
+    // see packages/cli/src/adapters/opencode.ts
     const original = JSON.stringify({
       "$schema": "https://opencode.ai/config.json",
       "mcp": { "context7": { "type": "remote", "url": "https://mcp.context7.com/mcp" } },
@@ -1643,7 +1403,7 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
     writeFileSync(join(root, "opencode.json"), original, "utf8");
     const binDir = stubOpencode("opencode v2.0.24");
     const result = runInit(
-      ["--target", "opencode", "--yes", "--scope", "project", "--no-global-cli", "--opencode-generation", "v2"],
+      ["--target", "opencode", "--scope", "project", "--no-global-cli"],
       `${binDir}:${ISOLATED_PATH}`,
       root,
     );
@@ -1651,9 +1411,8 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
     const output = `${result.stdout}\n${result.stderr}`;
     expect(output).toContain("V1-flat MCP rows");
     expect(output).toContain("mcp.context7");
-    expect(output).toContain("--opencode-generation v2");
-    // The incompatible config is preserved byte-for-byte: nothing migrated,
-    // nothing added.
+    expect(output).toContain("mcp.servers");
+    expect(readFileSync(join(root, "opencode.json"), "utf8")).toBe(original);
   });
 
   test("the scope-split recovery is real for doctor: the other scope's config validates clean while this file keeps the flat row", async () => {
@@ -1677,7 +1436,7 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
     const nodeDir = stubNode(aboveFloorNodeVersion);
 
     const flatProject = runDoctorCli(
-      ["doctor", "--target", "opencode", "--scope", "project", "--opencode-generation", "v2"],
+      ["doctor", "--target", "opencode", "--scope", "project"],
       `${binDir}:${nodeDir}:${ISOLATED_PATH}`,
       home,
       projectRoot,
@@ -1686,7 +1445,7 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
     expect(`${flatProject.stdout}\n${flatProject.stderr}`).toContain("legacy flat");
 
     const globalDoctor = runDoctorCli(
-      ["doctor", "--target", "opencode", "--scope", "global", "--opencode-generation", "v2"],
+      ["doctor", "--target", "opencode", "--scope", "global"],
       `${binDir}:${nodeDir}:${ISOLATED_PATH}`,
       home,
       projectRoot,
@@ -1712,7 +1471,7 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
     const nodeDir = stubNode(belowFloorNodeVersion);
 
     const result = runDoctorCli(
-      ["doctor", "--target", "opencode", "--scope", "global", "--opencode-generation", "v2"],
+      ["doctor", "--target", "opencode", "--scope", "global"],
       `${binDir}:${nodeDir}:${ISOLATED_PATH}`,
       home,
       projectRoot,
@@ -1733,7 +1492,7 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
     // Project file keeps serving the V1 host; the v2 init runs against the
     // global fixture config (a different file), so no conflict is read.
     const result = runInit(
-      ["--target", "opencode", "--yes", "--scope", "global", "--no-global-cli", "--opencode-generation", "v2"],
+      ["--target", "opencode", "--scope", "global", "--no-global-cli"],
       `${binDir}:${ISOLATED_PATH}`,
       root,
       { HOME: tempProject() },
@@ -1743,11 +1502,11 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
     expect(readFileSync(join(root, "opencode.json"), "utf8")).toContain("context7");
   });
 
-  test("REAL init with a stub opencode applies the explicit v2 write set; JSON readback passes", () => {
+  test("REAL init with a stub opencode applies the V2 write set; JSON readback passes", () => {
     const root = tempProject();
     const binDir = stubOpencode("opencode v2.0.24");
     const result = runInit(
-      ["--target", "opencode", "--yes", "--scope", "project", "--no-global-cli", "--opencode-generation", "v2"],
+      ["--target", "opencode", "--scope", "project", "--no-global-cli"],
       `${binDir}:${ISOLATED_PATH}`,
       root,
     );
@@ -1760,11 +1519,12 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
     expect(config.plugin).toBeUndefined();
   });
 
-  test("dry-run without opencode on PATH previews without probes or refusal", () => {
+  test("dry-run without opencode on PATH previews the V2 write set without presence probe or refusal", () => {
     const root = tempProject();
-    const result = runInit(["--target", "opencode", "--yes", "--scope", "project", "--no-global-cli", "--dry-run"], ISOLATED_PATH, root);
+    const result = runInit(["--target", "opencode", "--scope", "project", "--no-global-cli", "--dry-run"], ISOLATED_PATH, root);
     expect(result.exitCode).toBe(0);
-    expect(result.stdout).toContain(UNRESOLVED_ANNOTATION);
+    expect(result.stdout).toContain(`Plugin: @mstar-harness/opencode-v2@${readHarnessVersion()}`);
+    expect(result.stdout).toContain("Schema: preserved as-is");
     expect(existsSync(join(root, "opencode.json"))).toBe(false);
   });
 
@@ -1772,7 +1532,7 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
     const root = tempProject();
     const binDir = stubOpencode("opencode v2.0.24");
     const ok = runInit(
-      ["--target", "opencode", "--yes", "--scope", "project", "--no-global-cli", "--opencode-generation", "v2", "--output", "nested/custom.json"],
+      ["--target", "opencode", "--scope", "project", "--no-global-cli", "--output", "nested/custom.json"],
       `${binDir}:${ISOLATED_PATH}`,
       root,
     );
@@ -1780,7 +1540,7 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
     expect(existsSync(join(root, "nested/custom.json"))).toBe(true);
 
     const escape = runInit(
-      ["--target", "opencode", "--yes", "--scope", "project", "--no-global-cli", "--opencode-generation", "v2", "--output", "../escape.json"],
+      ["--target", "opencode", "--scope", "project", "--no-global-cli", "--output", "../escape.json"],
       `${binDir}:${ISOLATED_PATH}`,
       root,
     );
@@ -1788,17 +1548,6 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
     expect(`${escape.stdout}\n${escape.stderr}`).toContain('.." segments');
   });
 
-  test("an invalid --opencode-generation value is refused at parse time", () => {
-    const root = tempProject();
-    const binDir = stubOpencode("opencode v2.0.24");
-    const result = runInit(
-      ["--target", "opencode", "--yes", "--scope", "project", "--no-global-cli", "--opencode-generation", "v3"],
-      `${binDir}:${ISOLATED_PATH}`,
-      root,
-    );
-    expect(result.exitCode).not.toBe(0);
-    expect(`${result.stdout}\n${result.stderr}`).toContain("--opencode-generation");
-  });
 });
 
 describe("owning-skill pointer renderings", () => {

@@ -106,7 +106,7 @@ async function buildFixture(label: string): Promise<{
     project: "harness",
     compass_ref: COMPASS_REF,
     delivery_kind: "development",
-    branch: { base: "main", source: SOURCE_BRANCH, target: "main" },
+    branch: { base: "main", work: SOURCE_BRANCH, target: "main" },
     delivery_worktree_path: integrationPath,
     execution_policy: { plan_parallelism: "serial", worktree_mode: "required" },
     plans: [

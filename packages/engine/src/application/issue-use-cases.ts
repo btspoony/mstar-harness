@@ -96,7 +96,7 @@ export {
   type MilestonePatch,
   type MilestoneRead,
   type MilestoneReceipt,
-  type ProjectMilestoneDTO,
+  type RepositoryMilestoneDTO,
   type ProjectMilestoneStatus,
 } from "../domains/issue/milestone-store.js";
 

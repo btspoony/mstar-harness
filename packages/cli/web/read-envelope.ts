@@ -4,16 +4,18 @@
  * Every destination's read meets the same two questions — "is this body an
  * envelope?" and "what did the refusal say?" — and four copies of the answers had
  * accumulated, one per ported pair. One implementation, so a stricter check lands
- * in one place instead of five.
+ * in one place instead of five. The collaboration observation's answers are
+ * shared with the dsh panel through `@mstar-harness/ui`.
+ *
+ * see packages/ui/src/view-model/collaboration.ts
  */
 import type { CollaborationScope } from "@mstar-harness/engine/kernel";
 import type { ReadEnvelope } from "@mstar-harness/engine/application";
 
 /**
- * The envelope a JSON body is, or `null` when it is not one. The source
- * observations are normalized at this boundary: an absent `collaboration` /
- * `execution` member means "not disclosed", which is `null`, and a projection
- * without the `observed` flag was read (the pre-split transport always read it).
+ * The envelope a JSON body is, or `null` when it is not one. Every field the
+ * read contract declares is required: an absent observation member, or a
+ * projection without its `observed` flag, is not an envelope.
  */
 export function asEnvelope<T>(body: unknown): ReadEnvelope<T> | null {
   if (body === null || typeof body !== "object") return null;
@@ -22,13 +24,9 @@ export function asEnvelope<T>(body: unknown): ReadEnvelope<T> | null {
   const projection = candidate.projection as { generation?: unknown; freshness?: unknown; observed?: unknown };
   if (typeof projection.generation !== "number" && projection.generation !== null) return null;
   if (typeof projection.freshness !== "string") return null;
-  const envelope = body as ReadEnvelope<T>;
-  return {
-    ...envelope,
-    projection: { ...envelope.projection, observed: typeof projection.observed === "boolean" ? projection.observed : true },
-    collaboration: candidate.collaboration ?? null,
-    execution: candidate.execution ?? null,
-  };
+  if (typeof projection.observed !== "boolean") return null;
+  if (candidate.collaboration === undefined || candidate.execution === undefined) return null;
+  return body as ReadEnvelope<T>;
 }
 
 /** A refusal's message, or the generic one when the body carries none. */
@@ -43,31 +41,6 @@ export function refusalMessage(body: unknown, status: number): string {
 /** The message for a read that never reached the server. */
 export const UNREACHABLE =
   "The dashboard could not reach its local server. Check that the dashboard is running, then reload.";
-
-/**
- * The named gap of an EXPLICITLY incomplete collaboration observation, or `null`
- * when the observation is complete or the envelope discloses none (a legacy
- * transport). `null` is "not disclosed", never "healthy".
- */
-export function collaborationGap(
-  envelope: ReadEnvelope<unknown>,
-): { completeness: "partial" | "unavailable"; code: string } | null {
-  const collaboration: ReadEnvelope<unknown>["collaboration"] | undefined = envelope.collaboration;
-  if (collaboration === null || collaboration === undefined || collaboration.completeness === "complete") return null;
-  return { completeness: collaboration.completeness, code: collaboration.code };
-}
-
-/**
- * A read whose rows require collaboration must fail closed on an explicit gap:
- * the transport established a complete observation or these rows are not
- * authoritative, so they are never presented as a successful list.
- */
-export function requiredCollaborationRefusal(envelope: ReadEnvelope<unknown>): string | null {
-  const gap = collaborationGap(envelope);
-  return gap === null
-    ? null
-    : `The collaboration authority answered ${gap.completeness} (${gap.code}), so this read is not authoritative. Reload to read it again.`;
-}
 
 /** A list view's payload: rows in a page window, plus the store's unpaged count. */
 type ListPayload = { items: unknown[]; total: number };

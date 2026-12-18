@@ -105,9 +105,9 @@ describe("mstar status tech-debt — open-issue rollup over the issue store", ()
   test("rolls up the store's OPEN issues by severity, exit 0", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
       seedIssueStore(dir);
-      const result = runCli(["status", "tech-debt", "--harness", dir]);
+      const result = runCli(["issue", "tech-debt", "--harness", dir]);
       expect(result.exitCode).toBe(0);
-      const data = cliEnvelope(result, "ok", "status.ok").data;
+      const data = cliEnvelope(result, "ok", "issue.tech-debt.ok").data;
       expect(data).toMatchObject({
         total_open: 1,
         by_severity: { critical: 0, high: 1, medium: 0, low: 0, nit: 0 },
@@ -120,7 +120,7 @@ describe("mstar status tech-debt — open-issue rollup over the issue store", ()
   test("a missing store refuses instead of printing an empty rollup (exit 1)", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
       seedCheckout(dir);
-      const result = runCli(["status", "tech-debt", "--harness", dir]);
+      const result = runCli(["issue", "tech-debt", "--harness", dir]);
       expect(result.exitCode).toBe(1);
       expect(cliEnvelope(result, "refused", "collaboration.not-initialized").data).toBeUndefined();
     });
@@ -138,7 +138,7 @@ describe("mstar status tech-debt — open-issue rollup over the issue store", ()
       const seal = await openStore({ harnessDir: dir }, "read");
       seal.close();
 
-      const result = runCli(["status", "tech-debt", "--harness", dir]);
+      const result = runCli(["issue", "tech-debt", "--harness", dir]);
       expect(result.exitCode).toBe(1);
       expect(cliEnvelope(result, "refused", "collaboration.not-active").data).toBeUndefined();
     } finally {
@@ -151,9 +151,9 @@ describe("mstar status findings-cleanup — issue-linkage gate over the issue st
   test("an OPEN issue that is not linked to the plan does not block it (exit 0)", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
       seedIssueStore(dir, "critical");
-      const result = runCli(["status", "findings-cleanup", "p1", "--harness", dir, "--mode", "zero-residual"]);
+      const result = runCli(["plan", "findings-cleanup", "p1", "--harness", dir, "--mode", "zero-residual"]);
       expect(result.exitCode).toBe(0);
-      expect(cliEnvelope(result, "ok", "status.ok").data).toMatchObject({
+      expect(cliEnvelope(result, "ok", "plan.findings-cleanup.ok").data).toMatchObject({
         planId: "p1",
         violations: [],
         collaboration: { completeness: "complete", scope: { kind: "plan", key: "p1" } },
@@ -163,14 +163,14 @@ describe("mstar status findings-cleanup — issue-linkage gate over the issue st
   test("a missing store fails closed instead of passing as no findings (exit 1)", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
       seedCheckout(dir);
-      const result = runCli(["status", "findings-cleanup", "p1", "--harness", dir]);
+      const result = runCli(["plan", "findings-cleanup", "p1", "--harness", dir]);
       expect(result.exitCode).toBe(1);
       expect(cliEnvelope(result, "refused", "collaboration.not-initialized").data).toBeUndefined();
     });
   });
   test("invalid --mode is a usage error before store access (exit 2)", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
-      const result = runCli(["status", "findings-cleanup", "p1", "--harness", dir, "--mode", "bogus"]);
+      const result = runCli(["plan", "findings-cleanup", "p1", "--harness", dir, "--mode", "bogus"]);
       expect(result.exitCode).toBe(2);
       expect(cliEnvelope(result, "usage", "command.invalid-input").message).toContain("zero-residual");
     });

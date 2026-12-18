@@ -83,7 +83,6 @@ function markedRecord() {
           importedAt: AT,
         },
       ],
-      projectMoves: [],
     },
   } as const;
 }
@@ -381,7 +380,7 @@ describe("cross-authority move through two checkouts", () => {
         ...destination.readOut(stagedPath),
         phase: "switch",
         stagedCounts: JSON.stringify({
-          occurrences: 9, issueTransitions: 0, provenance: 1, relations: 0, issueProjectMoves: 0, relationsLeftBehind: 0,
+          occurrences: 9, issueTransitions: 0, provenance: 1, relations: 0, relationsLeftBehind: 0,
         }),
       });
       const refused = destination.runJson([
@@ -513,13 +512,12 @@ describe("cross-authority move through two checkouts", () => {
       expect(dispatch.exitCode).toBe(0);
       const permit = dispatch.data.permit as unknown as {
         frozenRequest: {
-          event: { change: { kind: string; issueRef: string; mstar: { fields: { revision: number }; projectMoves: unknown[] } } };
+          event: { change: { kind: string; issueRef: string; mstar: { fields: { revision: number } } } };
         };
       };
       expect(permit.frozenRequest.event.change.kind).toBe("issue-create");
       expect(permit.frozenRequest.event.change.issueRef).toBe(localRef);
       expect(permit.frozenRequest.event.change.mstar.fields.revision).toBe(2);
-      expect(permit.frozenRequest.event.change.mstar.projectMoves).toEqual([]);
       const receipt = fixture.send(permit as never);
       const recorded = destination.runJson([
         ...REMOTE, "outbox-receipt", "--harness", destination.harness,
@@ -1302,7 +1300,7 @@ describe("cross-authority move through two checkouts", () => {
       const schemas = descriptor.payloadSchemas;
       expect(Object.keys(schemas)).toContain("inputDocument");
       expect(schemas.inputDocument?.properties?.route?.enum).toEqual([
-        "local-local", "local-remote", "remote-local", "remote-unknown",
+        "local-remote", "remote-local", "remote-unknown",
       ]);
     } finally {
       for (const created of fixtures.splice(0)) created.dispose();

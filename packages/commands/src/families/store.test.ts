@@ -74,7 +74,7 @@ function legacyWorkspace(harness: string): void {
     updated_at: "2026-10-04",
     delivery_kind: "development",
     project: "_default",
-    branch: { source: "feature/upgrade-fixture", target: "main" },
+    branch: { work: "feature/upgrade-fixture", target: "main" },
     plans: [{ id: `${workflowId}-plan`, title: "Upgrade fixture", file: "plan.md", status: "Todo", metadata: {} }],
   }));
 }
@@ -1261,9 +1261,10 @@ test("store.upgrade refuses a combined source at the cutover gate without advanc
     expect(refused).toMatchObject({ status: "refused", code: "collaboration.cutover-required", exitCode: 1 });
     if (refused.status !== "refused") throw new Error("expected the cutover refusal");
     // see docs/specs/architecture/store-authority.md — a combined source is
-    // redirected to the reviewed cutover, and nothing is written.
-    expect(refused.message).toContain("store collaboration plan");
+    // redirected to the reviewed 5.x cutover bridge, and nothing is written.
+    expect(refused.message).toContain("docs/migration-6.0.md");
     expect(refused.details?.recovery).toContain("only the release that wrote it can stage");
+    expect(refused.details?.recovery).toContain("docs/migration-6.0.md");
     expect(refused.details?.recovery).not.toContain("mstar store collaboration plan --harness");
     expect(refused.next).toBeUndefined();
     expect(refused.details?.navigation).toMatchObject({
@@ -1355,7 +1356,7 @@ test("store.upgrade keeps a non-combined store's execution rows and demands no a
       "insert into execution_workflows(workflow_id, revision, state_json, created_at, updated_at) values (?, 1, ?, ?, ?)",
     ).run(workflowId, JSON.stringify({
       schema_version: 1, id: workflowId, type: "plan", status: "running", started_at: "2026-10-04", updated_at: "2026-10-04",
-      delivery_kind: "development", branch: { source: "feature/retained", target: "main" },
+      delivery_kind: "development", branch: { work: "feature/retained", target: "main" },
     }), "2026-10-04", "2026-10-04");
     initialized.db.prepare(
       "insert into execution_sessions(workflow_id, role, session_id, epoch, revision, state, bound_at) " +

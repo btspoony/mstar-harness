@@ -302,20 +302,19 @@ export function assertExecutionToken(value: unknown, expected: ExecutionTokenExp
  * inferred, normalized or guessed. Epoch and revision stay with the caller,
  * so the two comparisons below share exactly this gate.
  *
- * The wrong-kind refusal names where the EXPECTED kind is read from (`mstar
- * status validate` and its JSON path, the CLI emitter of these tokens) for the
- * three kinds a CLI `--expect` carries; internal kinds have no CLI read path
- * and stay pointer-free.
+ * The wrong-kind refusal names the omitted-token recovery for the three kinds
+ * a CLI `--expect` carries: omitting `--expect` derives the current token
+ * internally; internal kinds have no CLI read path and stay pointer-free.
  */
 function tokenKindReadPointer(expected: Omit<ExecutionTokenExpectation, "revision">): string {
   if (expected.kind === "root") {
-    return " Read the current root token with `mstar status validate` (output field data.token).";
+    return " Omit the expected token to derive the current root token internally.";
   }
   if (expected.kind === "workflow") {
-    return ` Read the current workflow token with \`mstar status validate\` (the data.workflows[] entry for workflow ${JSON.stringify(expected.key[0] ?? "")} \u2192 token).`;
+    return ` Omit the expected token to derive workflow ${JSON.stringify(expected.key[0] ?? "")}'s current token internally.`;
   }
   if (expected.kind === "plan") {
-    return ` Read the current plan token with \`mstar status validate\` (the data.authority.workflows[] entry for workflow ${JSON.stringify(expected.key[0] ?? "")} \u2192 planTokens[${JSON.stringify(expected.key[1] ?? "")}]).`;
+    return ` Omit the expected token to derive plan ${JSON.stringify(expected.key[1] ?? "")} of workflow ${JSON.stringify(expected.key[0] ?? "")}'s current token internally.`;
   }
   return "";
 }
@@ -1252,9 +1251,9 @@ function assertNoLegacyExecutionSources(context: StoreContext): void {
     throw new ExecutionError(
       "execution.not-empty",
       `the control harness at ${harnessDir} still holds live execution sources: ${sources.join(", ")}. ` +
-        `Execution state is never imported: retire them through the reviewed register migration (\`mstar store migrate\`, ` +
-        `then \`mstar store activate --manifest <path> --operator <name>\`) and \`mstar store init --discard-legacy\`. ` +
-        `Nothing was created or modified.`,
+        `Execution state is never imported: retire them through \`mstar store init --discard-legacy\`; repositories ` +
+        `still holding file-era residual registers use the supported pre-upgrade bridge described in ` +
+        `docs/migration-6.0.md first. Nothing was created or modified.`,
     );
   }
 }
@@ -2839,14 +2838,6 @@ export function readOperationReplay<T>(
   input: {
     operationId: string;
     requestHash: string;
-    /** see docs/specs/architecture/store-authority.md
-     * The previous release's fingerprint of the SAME intent, when one exists:
-     * a receipt recorded before the identity form changed still replays for an
-     * unchanged retry instead of conflicting with its own operation id (PR
-     * #578). Absent when this call has no compatible older form. More than one
-     * older form is allowed when successive releases each moved the identity.
-     */
-    legacyRequestHash?: string | ReadonlyArray<string | null> | null;
     workflowId: string;
     planId: string | null;
     token: { kind: ExecutionKind; key: readonly string[] };
@@ -2854,10 +2845,7 @@ export function readOperationReplay<T>(
 ): ExecutionReceipt<T> | null {
   const recorded = readCommittedOperation(tx.db, tx.epoch, input.operationId);
   if (recorded === null) return null;
-  const legacyHashes = input.legacyRequestHash === undefined || input.legacyRequestHash === null
-    ? []
-    : Array.isArray(input.legacyRequestHash) ? input.legacyRequestHash : [input.legacyRequestHash];
-  if (recorded.requestHash !== input.requestHash && !legacyHashes.includes(recorded.requestHash)) {
+  if (recorded.requestHash !== input.requestHash) {
     // see docs/specs/architecture/store-authority.md - §4.1 (A13) the operation id is already committed for a DIFFERENT semantic
     // intent: the receipt is not restored and the requested effect is withheld,
     // and the typed cause names both so the caller sees the mismatch instead of

@@ -169,7 +169,8 @@ async function legacyControlRoot(label: string): Promise<string> {
   gitInit(root);
   mkdirSync(join(root, ".mstar"), { recursive: true });
   const handle = await initializeStore({ harnessDir: join(root, ".mstar") });
-  handle.db.prepare("update execution_meta set authority_state = 'legacy' where id = 1").run();
+  handle.db.prepare("update execution_meta set authority_state = 'staged' where id = 1").run();
+  handle.db.prepare("update store_meta set authority_state = 'staged' where id = 1").run();
   handle.close();
   return root;
 }

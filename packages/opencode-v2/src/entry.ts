@@ -1,5 +1,5 @@
 /**
- * Native OpenCode V2 entry point (`@opencode/plugin@2.4.2`, pinned by the
+ * Native OpenCode V2 entry point (`@opencode/plugin@2.5.1`, pinned by the
  * package manifest). The installed declarations resolve the effect API as:
  * - `dist/effect/index.d.ts:1`: `Plugin` namespace export;
  * - `dist/effect/plugin.d.ts:62-66`: `Plugin` has `id` and `effect`, and
@@ -11,8 +11,8 @@
  * - `dist/effect/skill.d.ts:5-14`: `ctx.skill.transform(editor => ...)`, with
  *   `SkillEditor.add(info)`.
  * The tag cross-check is
- * https://github.com/anomalyco/opencode/blob/v2.4.2/packages/plugin/src/effect/plugin.ts.
- * These editor transform calls are the exact 2.4.2 registration surface.
+ * https://github.com/anomalyco/opencode/blob/v2.5.1/packages/plugin/src/effect/plugin.ts.
+ * These editor transform calls are the exact 2.5.1 registration surface.
  */
 import fs from "node:fs";
 import { Plugin as NativePlugin, Skill } from "@opencode/plugin/effect";

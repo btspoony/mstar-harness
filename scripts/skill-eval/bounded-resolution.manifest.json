@@ -1278,10 +1278,10 @@
       "workflow.close": {
         "excluded": "composed terminal close; needs an isolated delivery-evidence fixture"
       },
-      "status.findings-cleanup": {
+      "plan.findings-cleanup": {
         "excluded": "status corpus/authority mutation; only the retired-route scenario is represented concretely"
       },
-      "status.tech-debt": {
+      "issue.tech-debt": {
         "excluded": "status corpus/authority mutation; only the retired-route scenario is represented concretely"
       },
       "persist.write": {
@@ -1335,14 +1335,11 @@
       "workflow.cleanup": {
         "excluded": "composed discard of terminal execution rows; needs an isolated terminal workflow fixture"
       },
-      "workflow.delivery-anchors": {
-        "excluded": "repairs a RUNNING workflow's delivery anchors under its CAS token; requires a live coordinator session/workflow fixture; explicit unverified route"
+      "workflow.config": {
+        "excluded": "repairs a RUNNING workflow's delivery anchors and/or compass pointer under its CAS token; requires a live coordinator session/workflow fixture; explicit unverified route"
       },
       "workflow.delivery-snapshot": {
         "excluded": "repairs a RUNNING iteration's accepted close floor under its CAS token and proves the replacement in a live checkout; requires a live coordinator session/workflow fixture; explicit unverified route"
-      },
-      "workflow.compass-ref": {
-        "excluded": "repairs a RUNNING iteration workflow's registered compass pointer under its CAS token; requires a live coordinator session/workflow fixture; explicit unverified route"
       },
       "workflow.evidence": {
         "excluded": "requires a live coordinator session/workflow fixture; explicit unverified route"
@@ -1440,7 +1437,7 @@
       "audit.scan": {
         "excluded": "spawns processes or needs a report corpus; explicit unverified route"
       },
-      "dispatch.validate": {
+      "roles.dispatch": {
         "excluded": "spawns processes or needs a report corpus; explicit unverified route"
       },
       "worktree.verify": {
@@ -1455,22 +1452,13 @@
       "lint": {
         "excluded": "no concrete instruction input/output pair authored for this route; explicit unverified disposition"
       },
-      "design-md.validate": {
-        "excluded": "spawns processes or needs a report corpus; explicit unverified route"
-      },
-      "compound.validate": {
-        "excluded": "spawns processes or needs a report corpus; explicit unverified route"
-      },
-      "skill.lint": {
-        "excluded": "spawns processes or needs a report corpus; explicit unverified route"
-      },
       "roles.direct": {
         "excluded": "deterministic route: an explicit role or request kind resolves exactly one closure, so there is no model-bound interaction to grade; its contract is asserted by packages/cli/test/roles-cli.test.ts and packages/engine/test/drt-startup-contract.test.ts"
       },
       "roles.validate": {
         "excluded": "spawns processes or needs a report corpus; explicit unverified route"
       },
-      "qc.validate-report": {
+      "review.validate-qc-report": {
         "excluded": "spawns processes or needs a report corpus; explicit unverified route"
       },
       "review.tally": {
@@ -1512,7 +1500,7 @@
       "doctor": {
         "excluded": "host-environment dependent or destructive corpus route; explicit unverified route"
       },
-      "plugin.validate": {
+      "host.plugin": {
         "excluded": "host-environment dependent or destructive corpus route; explicit unverified route"
       },
       "harness.paths": {
@@ -1527,7 +1515,7 @@
       "schema": {
         "scenario": "bounded-res-schema-read"
       },
-      "report": {
+      "harness.report": {
         "excluded": "host-environment dependent or destructive corpus route; explicit unverified route"
       },
       "issue.reopen": {
@@ -1536,13 +1524,16 @@
       "issue.move": {
         "excluded": "Deferred: move is a store-backed mutation guarded by the same issue CAS surface as reopen; its identity-collision and revision refusals are asserted by packages/commands/test/issue.test.ts and packages/engine/src/issue-move.test.ts."
       },
-      "workflow-note.append": {
+      "workflow.note": {
         "excluded": "Deferred: append-only ledger writes are asserted by engine store tests; bounded-res duplication would mirror engine coverage."
       },
       "issue.batch": {
         "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
       },
-      "planboard.check": {
+      "iteration.planboard": {
+        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
+      },
+      "review.cleanup": {
         "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
       },
       "store.collaboration.bind": {
@@ -1561,15 +1552,6 @@
         "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
       },
       "store.composite-abandon": {
-        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
-      },
-      "store.collaboration.plan": {
-        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
-      },
-      "store.collaboration.apply": {
-        "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
-      },
-      "store.collaboration.activate": {
         "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
       },
       "store.collaboration.restore": {
@@ -1629,7 +1611,7 @@
       "pr.merge-gate": {
         "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
       },
-      "run.origin": {
+      "session.origin": {
         "scenario": "bounded-res-run-origin"
       },
       "sdd.checkpoint": {

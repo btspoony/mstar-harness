@@ -121,7 +121,7 @@ export async function leaseGateViolations(
       'initialize or upgrade the ACTIVE store, then register the workflow and prepare the plan before dispatch',
     )]
   }
-  const row = activeRowsOf(source.snapshot).find((candidate) => candidate?.id === planId || candidate?.plan_id === planId)
+  const row = activeRowsOf(source.snapshot).find((candidate) => candidate?.id === planId)
   if (row === undefined) return sdd ? [leaseViolation('lease.dispatch.plan-not-found', `plan ${planId} is not registered in ACTIVE workflow ${source.workflowId}`, 'register the plan row in the workflow and run `mstar plan prepare` before writable dispatch')] : []
   if (!sdd && row.status !== 'InProgress') return []
   const metadata = asRecord(row.metadata)

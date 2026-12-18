@@ -740,7 +740,7 @@ describe("remote outbox commands", () => {
       .flatMap((arm) => listOf(atPath(arm, "properties", "event", "properties", "change", "anyOf")))
       .find((arm) => atPath(arm, "properties", "mstar") !== undefined);
     expect(issueChange).toBeDefined();
-    for (const member of ["fields", "occurrences", "transitions", "relations", "provenance", "projectMoves"]) {
+    for (const member of ["fields", "occurrences", "transitions", "relations", "provenance"]) {
       expect(atPath(issueChange, "properties", "mstar", "properties", member), member).toBeDefined();
     }
     expect(atPath(issueChange, "properties", "mstar", "additionalProperties")).toBe(false);
@@ -881,7 +881,6 @@ describe("remote outbox commands", () => {
               transitions: [],
               relations: [],
               provenance: [],
-              projectMoves: [],
             },
           },
         ],
@@ -1000,7 +999,6 @@ describe("remote outbox commands", () => {
               transitions: [],
               relations: [],
               provenance: [],
-              projectMoves: [],
             },
           },
         },

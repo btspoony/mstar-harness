@@ -69,7 +69,6 @@ const CODE_ROOTS = [
   "packages/cli/src",
   "packages/dsh/src",
   "packages/omp/src",
-  "packages/opencode/src",
   "packages/opencode-v2/src",
   "commands",
   "hooks",
@@ -236,11 +235,29 @@ describe("object-first cutover: migrate stub", () => {
 });
 
 describe("object-first cutover: cutover-gated ids", () => {
-  test("status.validate stays published until the token-free proof", () => {
+  test("status.validate stays published without CAS tokens", () => {
     expect(publishedIds.has("status.validate")).toBe(true);
   });
-  test("status.findings-cleanup stays until plan status and plan done consume its checks", () => {
-    expect(publishedIds.has("status.findings-cleanup")).toBe(true);
+  test("folded and retired ids are absent from the catalogue", () => {
+    for (const id of [
+      "status.findings-cleanup",
+      "status.tech-debt",
+      "workflow-note.append",
+      "workflow.delivery-anchors",
+      "workflow.compass-ref",
+      "run.origin",
+      "planboard.check",
+      "dispatch.validate",
+      "compound.validate",
+      "design-md.validate",
+      "skill.lint",
+      "qc.validate-report",
+      "plugin.validate",
+      "report",
+      "project",
+    ]) {
+      expect([id, publishedIds.has(id)]).toEqual([id, false]);
+    }
   });
 });
 

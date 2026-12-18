@@ -3,7 +3,7 @@
 Status: implemented — the v12 collaboration schema, repository-scoped commands and selectors, dashboard, notes boundary and host adapters shipped together.
 Date: 2026-12-17
 Scope: repository collaboration identity, schema v12, optional Linear binding, repository milestones and issues, remote selector/cache, dashboard and local dated notes.
-Supersedes: docs/adr/archived/architecture/2026-11-11-scaffold-result-layout.md
+Supersedes: docs/adr/archived/architecture/2026-11-11-scaffold-result-layout.md, docs/adr/archived/feature/2026-10-06-dashboard-projects-view.md
 
 ## Problem
 
@@ -27,12 +27,12 @@ A repository-scoped model needs one deliberate binding cardinality, a determinis
 - `projects`, `project_bindings`, `project_milestones` and `issue_project_moves` leave the live schema. `milestones` and singleton `repository_binding` replace the project-tier tables; issues lose `project_id`; `issue_moves` loses `destination_project` and the `local-local` route.
 - Milestone ordinals follow `(project_id, old ordinal, milestone_id)`. NFC-trimmed case-folded names (including `ß`/`SS`) collide deterministically: the first `(project_id, milestone_id)` keeps its name; later rows become `<name> [<milestone-id>]`, adding `-2`, `-3`, … only when the candidate also collides.
 - Each issue identity is recomputed from its earliest occurrence. For a repeated canonical triple, the first `(issue_ref, id)` keeps the canonical key; later issues receive the collision key derived from `IssueRef` and the normalized triple. No issue is merged or deleted.
-- Zero effective project bindings become zero repository bindings; one becomes the singleton. More than one refuses before DDL and names the rc.1 unbind recovery. A v11 remote cache with sent or unsettled work refuses `remote.effect-pending`; it is retained and rebuilt through a fresh reviewed bind rather than rewritten in place.
+- Zero effective project bindings become zero repository bindings; one becomes the singleton. More than one refuses before DDL and names the pre-upgrade unbind recovery. A v11 remote cache with sent or unsettled work refuses `remote.effect-pending`; it is retained and rebuilt through a fresh reviewed bind rather than rewritten in place.
 - The upgrade receipt records identity and milestone maps, collisions, renames, archived project rows and bindings, intra-repository move history, terminal `local-local` moves and the remote-cache decision. Foreign keys, semantic row counts and uniqueness are proved before commit.
 
 **Local notes are not collaboration authority.** `{NOTES_DIR}/YYYY-MM-DD/<slug>.md` is the home for research, surveys and handoff notes. It is Git-ignored, create-only, and has no database table, frontmatter schema or engine gate. The engine neither reads nor lists it. `mstar harness paths --check` proves only that its directory is Git-ignored.
 
-**File-era residual registers are a clean cut.** The current release has no live `projects/<id>/residuals.json` reader or auto-discovery. The supported bridge is to run the preceding stable or release-candidate `mstar store migrate` flow before upgrading; the exact supported versions and commands are owned by `docs/migration-6.0.md`. An already reviewed manifest remains applicable on rc.2, but no old file is silently read or moved by `store init --discard-legacy`.
+**File-era residual registers are a clean cut.** The current release has no live `projects/<id>/residuals.json` reader or auto-discovery. The supported bridge is to run the preceding stable or release-candidate `mstar store migrate` flow before upgrading; the exact supported versions and commands are owned by `docs/migration-6.0.md`. An already reviewed manifest remains applicable on the current build, but no old file is silently read or moved by `store init --discard-legacy`.
 
 ## Alternatives considered
 

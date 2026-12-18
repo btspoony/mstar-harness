@@ -260,6 +260,47 @@ describe("omp Gate-1 coordination write refusal for retired FILE-route inputs", 
   }, 60_000);
 });
 
+describe("omp Gate-1 edit post-state synthesis parity", () => {
+  test("a corrupting deterministic edit blocks under hard and warns under soft", async () => {
+    const corruptingEdit = (path: string) => ({
+      toolName: "edit",
+      input: { path, old_string: '"workflows":[]', new_string: '"workflows":[' },
+    });
+    const load = () => {
+      const logs: Array<{ level: string; message: string }> = [];
+      let handler: ((event: unknown) => Promise<unknown>) | undefined;
+      mstarGates({
+        on: (_event: string, fn: (event: unknown) => Promise<unknown>) => {
+          handler = fn;
+        },
+        logger: {
+          warn: (message: string) => logs.push({ level: "warn", message }),
+          error: (message: string) => logs.push({ level: "error", message }),
+        },
+      } as never);
+      if (handler === undefined) throw new Error("mstar-gates registered no tool_call handler");
+      return { handler, logs };
+    };
+
+    const hard = trees.find((tree) => tree.id === "hard-default");
+    const soft = trees.find((tree) => tree.id === "soft-default");
+    expect(hard).toBeDefined();
+    expect(soft).toBeDefined();
+
+    const hardRun = load();
+    const blocked = (await hardRun.handler(corruptingEdit(hard!.status))) as
+      | { block: boolean; reason: string }
+      | undefined;
+    expect(blocked?.block).toBe(true);
+    expect(blocked?.reason).toContain("status.invalid-json");
+    expect(hardRun.logs.some((log) => log.level === "error" && log.message.includes("status.invalid-json"))).toBe(true);
+
+    const softRun = load();
+    expect(await softRun.handler(corruptingEdit(soft!.status))).toBeUndefined();
+    expect(softRun.logs.some((log) => log.level === "warn" && log.message.includes("status.invalid-json"))).toBe(true);
+  });
+});
+
 describe("omp gate unexpected errors", () => {
   test("blocks unexpected gate failures and preserves normal pass behavior", async () => {
     let handler: ((event: unknown) => Promise<unknown>) | undefined;

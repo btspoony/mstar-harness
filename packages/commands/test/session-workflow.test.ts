@@ -94,14 +94,14 @@ describe("session and workflow command families", () => {
   test("session.run launches argv without a shell and preserves child output and exit status", async () => {
     const { harness } = await runFixture("smoke", { bind: RUN_CLAIMED });
     const context = testContext({ sessionId: RUN_CLAIMED });
-    const result = await definition("session.run").execute({ workflow: RUN_WORKFLOW, role: "coordinator", argv: [process.execPath, "-e", "const i=JSON.parse(process.env.MSTAR_EXECUTION_IDENTITY); process.stdout.write((process.env.MSTAR_HOST_SESSION_ID === undefined ? 'clean' : 'stale') + ':' + i.source + ':' + i.role); process.exit(124)" ], harness }, context);
+    const result = await definition("session.run").execute({ workflow: RUN_WORKFLOW, argv: [process.execPath, "-e", "const i=JSON.parse(process.env.MSTAR_EXECUTION_IDENTITY); process.stdout.write((process.env.MSTAR_HOST_SESSION_ID === undefined ? 'clean' : 'stale') + ':' + i.source + ':' + i.role); process.exit(124)" ], harness }, context);
     expect(result).toMatchObject({ status: "error", exitCode: 124, code: "session.child-exit", details: { stdout: "clean:local:coordinator" } });
   });
 
   test("session.run carries a real child signal in the result envelope", async () => {
     const { harness } = await runFixture("signal", { bind: RUN_CLAIMED });
     const context = testContext({ sessionId: RUN_CLAIMED });
-    const result = await definition("session.run").execute({ workflow: RUN_WORKFLOW, role: "coordinator", argv: [process.execPath, "-e", "process.kill(process.pid, 'SIGTERM')"], harness }, context);
+    const result = await definition("session.run").execute({ workflow: RUN_WORKFLOW, argv: [process.execPath, "-e", "process.kill(process.pid, 'SIGTERM')"], harness }, context);
     expect(result).toMatchObject({ status: "error", exitCode: 143, code: "session.child-exit", details: { signal: "SIGTERM" } });
   });
 
@@ -111,7 +111,7 @@ describe("session and workflow command families", () => {
     const record = path.join(context.cwd, "lead-run-origin.json");
     const childScript = path.join(context.cwd, "lead-run-origin-child.mjs");
     writeFileSync(childScript, `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(record)}, process.env.MSTAR_RUN_ORIGIN ?? "none");\n`);
-    const launch = () => definition("session.run").execute({ workflow: RUN_WORKFLOW, role: "coordinator", argv: [process.execPath, childScript], harness }, context);
+    const launch = () => definition("session.run").execute({ workflow: RUN_WORKFLOW, argv: [process.execPath, childScript], harness }, context);
     const originOf = (result: { status: string }) => {
       expect(result.status).toBe("ok");
       const raw = readFileSync(record, "utf8");
@@ -139,7 +139,7 @@ describe("session and workflow command families", () => {
     process.env.MSTAR_RUN_ORIGIN = "{ not json";
     try {
       const result = await definition("session.run").execute(
-        { workflow: RUN_WORKFLOW, role: "coordinator", argv: [process.execPath, "-e", "process.exit(0)"], harness },
+        { workflow: RUN_WORKFLOW, argv: [process.execPath, "-e", "process.exit(0)"], harness },
         context,
       );
       // see packages/engine/src/domains/workflow/run-outcome.ts (readRunOrigin) - the documented managed-lead recovery must not itself fail with an uncoded throw.
@@ -407,7 +407,7 @@ async function adoptedTerminal(status: "stopped" | "completed"): Promise<string>
 /** One launch under the bound workflow, claiming the supplied session id. */
 async function launchBound(harness: string, claimed: string) {
   return definition("session.run").execute(
-    { workflow: RUN_WORKFLOW, role: "coordinator", argv: [process.execPath, "-e", IDENTITY_PROBE], harness },
+    { workflow: RUN_WORKFLOW, argv: [process.execPath, "-e", IDENTITY_PROBE], harness },
     testContext({ sessionId: claimed }),
   );
 }
@@ -415,7 +415,7 @@ async function launchBound(harness: string, claimed: string) {
 /** One launch that also carries the inherited minted identity of its caller. */
 async function launchInherited(harness: string, claimed: string, executionIdentity: ExecutionIdentity) {
   return definition("session.run").execute(
-    { workflow: RUN_WORKFLOW, role: "coordinator", argv: [process.execPath, "-e", IDENTITY_PROBE], harness },
+    { workflow: RUN_WORKFLOW, argv: [process.execPath, "-e", IDENTITY_PROBE], harness },
     testContext({ sessionId: claimed, executionIdentity }),
   );
 }
@@ -572,7 +572,7 @@ describe("session.run bound identity", () => {
       sessionId: RUN_CLAIMED,
       effects: { ...testContext().effects, async spawn(): Promise<never> { throw new Error("boom"); } },
     });
-    const envelope = await definition("session.run").execute({ workflow: RUN_WORKFLOW, role: "coordinator", argv: ["/bin/true"], harness }, context);
+    const envelope = await definition("session.run").execute({ workflow: RUN_WORKFLOW, argv: ["/bin/true"], harness }, context);
     // see packages/commands/src/families/session.ts (engineRefusal)
     expect(envelope).toMatchObject({
       status: "error", code: "command.internal",
@@ -590,7 +590,7 @@ describe("session.run bound identity", () => {
       signal: AbortSignal.abort(),
       effects: { ...base.effects, async spawn(): Promise<never> { throw new Error("boom"); } },
     };
-    const envelope = await definition("session.run").execute({ workflow: RUN_WORKFLOW, role: "coordinator", argv: ["/bin/true"], harness }, context);
+    const envelope = await definition("session.run").execute({ workflow: RUN_WORKFLOW, argv: ["/bin/true"], harness }, context);
     // see packages/commands/src/families/session.ts (engineRefusal)
     expect(envelope).toMatchObject({
       status: "error", code: "command.cancelled",

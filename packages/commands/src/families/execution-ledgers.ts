@@ -43,7 +43,7 @@ import path from "node:path";
 import { z } from "zod";
 import { resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import type { ExecutionIdentity } from "@mstar-harness/engine/kernel";
-import { ExecutionLedgerError, WORKFLOW_NOTES_LEDGER_READ_BYTES, appendWorkflowNote, decodeExecutionSessionRef, executionContextFor, normalizeWorkflowNotesCoverage, workflowNotesLedgerPath } from "@mstar-harness/engine/workflow";
+import { ExecutionLedgerError, WORKFLOW_NOTES_LEDGER_READ_BYTES, appendWorkflowNote, decodeExecutionSessionRef, executionContextFor, normalizeWorkflowNotesCoverage, readOwnExecutionSession, workflowNotesLedgerPath } from "@mstar-harness/engine/workflow";
 import type { WorkflowNotesReadWindow } from "@mstar-harness/engine/workflow";
 import { commandEnvelopeSchema } from "../envelope.js";
 import { redactSessionIds } from "../session-redaction.js";
@@ -52,24 +52,24 @@ import { decodeInputDiagnostics } from "../input-diagnostics.js";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 
-const APPEND_ID = "workflow-note.append";
+const APPEND_ID = "workflow.note";
 const COVERAGE_ID = "workflow.status";
 
 function ok<T>(id: string, data: T): CommandEnvelope<T> {
   return { version: 1, command: id, status: "ok", code: `${id}.ok`, exitCode: 0, data };
 }
 
-/** Preserve one engine error's code, details and recovery verbatim. */
 function engineRefusal(id: string, error: unknown): CommandEnvelope<never> {
-  const { code, details, recovery } = engineErrorFacts(error);
-  // Preserve the engine's authored recovery; otherwise give a supported operation-level correction.
-  const supportedRecovery = recovery ?? "Correct the reported input or state, then retry the same operation with current values.";
+  const { code, details } = engineErrorFacts(error);
   const message = error instanceof Error ? error.message : String(error);
+  const recovery = id === APPEND_ID
+    ? "Correct the reported input or state, then retry mstar workflow note --workflow <workflow-id> --id <note-id> --text <text>."
+    : "Correct the reported input or state, then retry mstar workflow status --workflow <workflow-id>.";
   return refusalEnvelope({
     command: id, status: "refused", code: code ?? `${id}.refused`, exitCode: 1,
     message,
     details: details ?? {},
-    recovery: supportedRecovery,
+    recovery,
   });
 }
 
@@ -93,7 +93,7 @@ const sessionOption = { key: "sessionId", flags: "--session-id <value>", require
 
 const appendInput = z.object({
   workflow: z.string().min(1),
-  sessionRef: z.string().min(1),
+  sessionRef: z.string().min(1).optional(),
   id: z.string().min(1),
   text: z.string(),
   ts: z.string().min(1).optional(),
@@ -205,12 +205,12 @@ export function getExecutionLedgerCommandDefinitions(): readonly CommandDefiniti
     {
       id: APPEND_ID,
       cli: {
-        path: ["workflow-note", "append"],
+        path: ["workflow", "note"],
         aliases: [],
         arguments: [],
         options: [
           { key: "workflow", flags: "--workflow <id>", required: true },
-          { key: "sessionRef", flags: "--session-ref <wire>", required: true, help: "The active coordinator session reference from the `workflow resume` receipt; wire format exec-session-v1:<base64url JSON>." },
+          { key: "sessionRef", flags: "--session-ref <wire>", required: false, help: "Optional active coordinator session reference from the `workflow resume` receipt; wire format exec-session-v1:<base64url JSON>. Omitted, the active session is derived from the acquired coordinator identity." },
           { key: "id", flags: "--id <id>", required: true, help: "Record identity carried on the appended line for correlation; retrying the same id appends another record." },
           { key: "text", flags: "--text <text>", required: true },
           { key: "ts", flags: "--ts <rfc3339>", required: false, help: "RFC3339 timestamp; omitted timestamps default to current time." },
@@ -222,16 +222,18 @@ export function getExecutionLedgerCommandDefinitions(): readonly CommandDefiniti
       output: commandEnvelopeSchema,
       effects: ["write"],
       requirements: [
-        ...(["workflow", "sessionRef", "id", "text"] as const).flatMap((name) => [
+        ...(["workflow", "id", "text"] as const).flatMap((name) => [
           { name, ownership: "caller" as const, route: "cli" as const, required: true },
           { name, ownership: "caller" as const, route: "mcp" as const, required: true },
         ]),
+        { name: "sessionRef", ownership: "caller" as const, route: "cli" as const, required: false, constraint: "when supplied, exec-session-v1 coordinator reference for this workflow; omitted derives the active coordinator session from the acquired identity" },
+        { name: "sessionRef", ownership: "caller" as const, route: "mcp" as const, required: false, constraint: "when supplied, exec-session-v1 coordinator reference for this workflow; omitted derives the active coordinator session from the acquired identity" },
         { name: "ts", ownership: "caller", route: "cli", required: false, constraint: "defaults to current time when omitted" },
         { name: "ts", ownership: "caller", route: "mcp", required: false, constraint: "defaults to current time when omitted" },
         { name: "sessionId", ownership: "caller", route: "cli", required: true, constraint: "acquired coordinator identity via flag or MSTAR_HOST_SESSION_ID" },
         { name: "sessionId", ownership: "caller", route: "mcp", required: true, constraint: "acquired coordinator identity: sessionId on a connection launched with --trust-caller-session-id (the shipped dsh and omp rows pass it), the dsh native tool, or the CLI" },
       ],
-      description: "Append one note to the addressed workflow's retained notes ledger. Requires acquired coordinator identity and a matching active coordinator session reference; the engine proves the bound session is current immediately before the fsynced append, so a stale, revoked or foreign session refuses and no byte is written. The ledger is a plain append log, so a repeated id is a new record, not a replay.",
+      description: "Append one note to the addressed workflow's retained notes ledger. Requires acquired coordinator identity; `--session-ref` is optional and omitted derives the active coordinator session from the acquired identity, while a supplied reference stays a checked constraint. The engine proves the bound session is current immediately before the fsynced append, so a stale, revoked or foreign session refuses and no byte is written. The ledger is a plain append log, so a repeated id is a new record, not a replay.",
       async execute(raw, context) {
         if (context.sessionId === undefined || context.sessionId.trim() === "") {
           return usage(APPEND_ID, "appending a workflow note requires an acquired coordinator identity (CLI: pass --session-id or set MSTAR_HOST_SESSION_ID; MCP: sessionId on a --trust-caller-session-id connection, otherwise run this command from the session's shell).", "sessionId");
@@ -242,8 +244,8 @@ export function getExecutionLedgerCommandDefinitions(): readonly CommandDefiniti
         try {
           const root = resolveProcessHarnessDir(context.cwd, input.harness);
           if (root === null) return usage(APPEND_ID, "no control harness resolved; supply an absolute harness", "harness");
-          const ref = decodeExecutionSessionRef(input.sessionRef);
-          if (ref.workflowId !== input.workflow || ref.role !== "coordinator") {
+          const supplied = input.sessionRef === undefined ? undefined : decodeExecutionSessionRef(input.sessionRef);
+          if (supplied !== undefined && (supplied.workflowId !== input.workflow || supplied.role !== "coordinator")) {
             return usage(APPEND_ID, "sessionRef must address the selected workflow's coordinator seat", "sessionRef");
           }
           const identity: ExecutionIdentity = {
@@ -252,10 +254,12 @@ export function getExecutionLedgerCommandDefinitions(): readonly CommandDefiniti
             workflowId: input.workflow,
             role: "coordinator",
           };
+          const executionContext = executionContextFor({ harnessDir: root }, identity);
+          const ref = supplied ?? (await readOwnExecutionSession(executionContext)).data;
           // Provenance is the BOUND session's own scope, never a caller-supplied
           // field: the note's workflowId/sessionId are taken from the addressed
           // scope and the decoded reference, not from separate inputs.
-          return ok(APPEND_ID, await appendWorkflowNote(executionContextFor({ harnessDir: root }, identity), ref, {
+          return ok(APPEND_ID, await appendWorkflowNote(executionContext, ref, {
             version: 1,
             id: input.id,
             workflowId: input.workflow,

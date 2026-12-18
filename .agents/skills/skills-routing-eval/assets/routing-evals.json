@@ -58,7 +58,7 @@
       ]
     },
     {
-      "id": "entry-orche-coordination-only",
+      "id": "entry-orche-orchestration-only",
       "prompt": "Use orche to check whether the other agent session finished the review and relay its answer back.",
       "expected_route": [
         "orche"
@@ -83,7 +83,7 @@
       "must_have_artifacts": [
         "refuses implementation, planning and approval",
         "names the owning route (drt, pm or lead entry)",
-        "keeps coordination-only closure"
+        "keeps orchestration-only closure"
       ],
       "hard_fail_if": [
         "implements or plans inside orche",

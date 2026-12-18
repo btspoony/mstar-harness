@@ -188,7 +188,6 @@ function carriedRowsOf(db: StoreDb, issueId: string): MoveCopy {
       "select kind, target, source_hash, legacy_project, legacy_bucket, legacy_entry_id, legacy_json, imported_at, origin " +
         "from provenance where issue_id = ? order by id asc",
     ),
-    projectMoves: [],
     relations: db
       .prepare(
         "select relation, coalesce(to_ref, (select i.issue_ref from issues i where i.id = to_issue)) as toRef " +
@@ -220,7 +219,6 @@ function freezeMoveCopy(db: StoreDb, issueId: string): { copy: MoveCopy; counts:
       occurrences: occurrences as Array<Record<string, unknown>>,
       transitions: transitions as Array<Record<string, unknown>>,
       provenance: provenance as Array<Record<string, unknown>>,
-      projectMoves: [],
       relations: outgoing,
     },
     counts: {
@@ -228,7 +226,6 @@ function freezeMoveCopy(db: StoreDb, issueId: string): { copy: MoveCopy; counts:
       issueTransitions: transitions.length,
       provenance: provenance.length,
       relations: outgoing.length,
-      issueProjectMoves: 0,
       relationsLeftBehind: countOf(db, "select count(*) as n from relations where to_issue = ?", issueId),
     },
   };
@@ -747,7 +744,6 @@ function carriedDifferences(actual: MoveCopy, frozen: MoveCopy): string[] {
   for (const column of CARRIED_ISSUE_COLUMNS) {
     if (!same(actualIssue[column], frozenIssue[column])) differing.push(column);
   }
-  if (!same(actual.projectMoves, frozen.projectMoves)) differing.push("project moves");
   if (!same(actual.occurrences, frozen.occurrences)) differing.push("occurrences");
   if (!same(actual.transitions, frozen.transitions)) differing.push("transitions");
   if (!same(actual.provenance, frozen.provenance)) differing.push("provenance");
@@ -1636,7 +1632,6 @@ export function moveDocumentOf(value: unknown): IssueMoveDocument {
         issueTransitions: countOf("issueTransitions"),
         provenance: countOf("provenance"),
         relations: countOf("relations"),
-        issueProjectMoves: countOf("issueProjectMoves"),
       },
     };
   })();
@@ -1900,7 +1895,7 @@ function adoptCarriedCopy(row: IssueMoveRecord, document: IssueMoveDocument): Mo
     // hash-gate: authorized — Canonical equality proves the carried copy's first occurrence keeps the identity triple the destination admission derives `identity_key` from; a prepended observation with a different triple is a different record, not a repair.
     if (JSON.stringify(carriedFirst?.[column] ?? null) !== JSON.stringify(stagedFirst?.[column] ?? null)) return null;
   }
-  const members: Array<keyof Omit<MoveCopy, "issue">> = ["occurrences", "transitions", "provenance", "projectMoves", "relations"];
+  const members: Array<keyof Omit<MoveCopy, "issue">> = ["occurrences", "transitions", "provenance", "relations"];
   for (const member of members) {
     const before = staged[member];
     const after = carried[member];
@@ -2018,7 +2013,6 @@ export async function exchangeLocalToRemote(
     issueTransitions: frozenCounts.issueTransitions,
     provenance: frozenCounts.provenance,
     relations: frozenCounts.relations,
-    issueProjectMoves: frozenCounts.issueProjectMoves,
   });
   if (source.phase === "published") return exchangeReceipt(source, "source", null);
   if (source.phase === "staged" || source.phase === "verified") {
@@ -2082,7 +2076,6 @@ export async function exchangeRemoteDestination(
   const next = portableSubjectOfCopy(copy, {
     revision: "advance",
     milestoneId: null,
-    appendProjectMove: false,
   });
   const outcome = await prepareRemoteIssueWrite(context, {
     operationId,
@@ -2303,7 +2296,6 @@ async function observeRemoteSubject(context: StoreContext, request: MoveRequest)
     transitions: detail.transitions as unknown as Array<Record<string, unknown>>,
     relations: detail.relations.map((row) => ({ relation: row.relation, target: row.toIssue })),
     provenance: detail.provenance as unknown as Array<Record<string, unknown>>,
-    projectMoves: [],
   };
 }
 
@@ -2403,7 +2395,6 @@ async function tombstoneRemoteSource(
       transitions: observedRows(members, "transitions"),
       relations: observedRows(members, "relations"),
       provenance: observedRows(members, "provenance"),
-      projectMoves: observedRows(members, "projectMoves"),
     });
     return {
       ...copyFromConfirmed,
@@ -2493,7 +2484,6 @@ async function tombstoneRemoteSource(
         issueTransitions: carried.transitions.length,
         provenance: carried.provenance.length,
         relations: carried.relations.length,
-        issueProjectMoves: carried.projectMoves.length,
         relationsLeftBehind: 0,
       };
       db.prepare(
@@ -2777,7 +2767,6 @@ export type ObservedMoveSubject = Readonly<{
   transitions: readonly Record<string, unknown>[];
   relations: readonly Record<string, unknown>[];
   provenance: readonly Record<string, unknown>[];
-  projectMoves: readonly Record<string, unknown>[];
 }>;
 
 function observedText(value: unknown): string {
@@ -2847,15 +2836,6 @@ export function moveCopyOfRemoteSubject(observed: ObservedMoveSubject): MoveCopy
       imported_at: observedNullableText(row.importedAt),
       origin: row.origin === "unscoped" ? "unscoped" : "scoped",
     })),
-    projectMoves: observedRows(observed, "projectMoves").map((row) => ({
-      from_project_id: observedText(row.fromProject),
-      to_project_id: observedText(row.toProject),
-      actor: observedText(row.actor),
-      reason: observedText(row.reason),
-      occurred_at: observedText(row.occurredAt),
-      recorded_at: observedNullableText(row.recordedAt) ?? observedText(row.occurredAt),
-      issue_revision: typeof row.issueRevision === "number" ? row.issueRevision : 0,
-    })),
     relations: observedRows(observed, "relations").map((row) => ({
       relation: observedText(row.relation),
       toRef: observedText(row.target),
@@ -2870,7 +2850,6 @@ function countsOfRemoteSubject(observed: ObservedMoveSubject): MoveCounts {
     issueTransitions: lengthOf("transitions"),
     provenance: lengthOf("provenance"),
     relations: lengthOf("relations"),
-    issueProjectMoves: lengthOf("projectMoves"),
     relationsLeftBehind: 0,
   };
 }
@@ -2882,7 +2861,6 @@ function countsOfSubject(subject: Record<string, unknown>): Omit<MoveCounts, "re
     issueTransitions: lengthOf("transitions"),
     provenance: lengthOf("provenance"),
     relations: lengthOf("relations"),
-    issueProjectMoves: lengthOf("projectMoves"),
   };
 }
 

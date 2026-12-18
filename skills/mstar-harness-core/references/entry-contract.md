@@ -2,28 +2,29 @@
 
 `mstar-harness-core` owns this contract, lifecycle, authorization and Done; `mstar-roles` owns identity and presets; `mstar-dispatch-gates` owns the four-identity permission matrix; the named skill owns the procedure. Every skill-form or command-form entry declares these fields once in `## Entry`.
 
-## Three work modes and the four execution identities
+## Four work modes and the four execution identities
 
 | Mode | Owner | Scope |
 |------|-------|-------|
+| `orchestration` | `orche` | Top-level cross-session orchestration: faces the Owner, launches/patrols `pm` / `mgr` / `drt` sessions (including parallel `pm` tracks in isolated sibling worktrees and co-launched `mgr` sidecars per `orche/references/dispatch.md`), aggregates progress/evidence, steers on confirmed drift and relays bounded messages; no product branches, `store.db` plan rows, Done, merge or acceptance |
 | `lead` | `project-manager` via `pm` / `pm-iteration` | Delivery lifecycle only: Prepare, Goal Contract, feature branches, SDD implementation dispatch, QC, PM Acceptance, PR delivery, Workflow Close Out, Done |
 | `middle-lead` | `mgr` | Persistent multi-`drt` non-delivery orchestration: async shadow verification, multi-seat codebase/PR audits, multi-scenario E2E, cross-repo research; no product feature-branch edits, development execution rows, Done or merge |
-| `direct` | one seat | One bounded unit without an orchestrator: read-only, writable, verification, or cross-session coordination |
+| `direct` | one seat | One bounded unit without an orchestrator: read-only, writable or verification |
 
-`orche` is the top-level cross-session identity (`direct · coordination`): faces the Owner, launches middle-layer leads (`pm` / `mgr`) or standalone `drt`, patrols read-only, aggregates progress/evidence, steers on confirmed drift and relays bounded messages; it never edits product branches, writes `store.db` plan rows or approves merges. Identity × action permissions live once in **`mstar-dispatch-gates`**.
+`orche` is the top-level cross-session identity (`orchestration`): it faces the Owner, launches middle-layer leads (`pm` / `mgr`) or standalone `drt` over the channel, patrols read-only, aggregates progress/evidence, steers on confirmed drift and relays bounded messages; it never edits product branches, writes `store.db` plan rows, merges or approves Done. Identity × action permissions live once in **`mstar-dispatch-gates`**.
 
-Direct sub-kinds: **`direct · read-only`** writes no tracked file or state row and returns a report; **`direct · writable`** writes only inside scope, publishes ACs before editing and ends with `AC | Evidence | Result`; **`direct · verification`** runs only authorized environment checks and returns their evidence; **`direct · coordination`** resolves one channel, launches/observes/steers/relays without tracked writes or lifecycle rows, has one seat, no View, and returns a coordination report.
+Direct sub-kinds: **`direct · read-only`** writes no tracked file or state row and returns a report; **`direct · writable`** writes only inside scope, publishes ACs before editing and ends with `AC | Evidence | Result`; **`direct · verification`** runs only authorized environment checks and returns their evidence.
 
-A direct leaf entry (`read-only` / `writable` / `verification`) executes one bounded unit in its session and dispatches no second seat. `orche` (`direct · coordination`) launches external sessions over the channel only as its Layer 0 matrix row permits — a lead or a lightweight read-only fan-out of at most three `drt` seats — and never performs nested orchestration. No direct entry claims Done. An AC without evidence fails. Delivery lifecycle, merge authorization, Done or independent multi-seat delivery review stops a leaf unit: `pm` owns one plan/hotfix; `pm-iteration` owns iteration work; persistent non-delivery orchestration belongs to `mgr`.
+An orchestration entry (`orchestration`) owns cross-session launches over the channel only as its Layer 0 matrix row permits — a lead, co-launched `pm` + `mgr` sidecar, or a lightweight read-only fan-out of at most three `drt` seats — and never performs product work or nested orchestration. A direct leaf entry (`read-only` / `writable` / `verification`) executes one bounded unit in its session and dispatches no second seat. No direct or orchestration entry claims Done. An AC without evidence fails. Delivery lifecycle, merge authorization, Done or independent multi-seat delivery review stops a leaf unit: `pm` owns one plan/hotfix; `pm-iteration` owns iteration work; persistent non-delivery orchestration belongs to `mgr`.
 
 ## Entry contract fields
 
 | Field | Meaning |
 |-------|---------|
-| `Mode` | `lead` \| `middle-lead` \| `direct · read-only` \| `direct · writable` \| `direct · verification` \| `direct · coordination` |
-| `View` | role id; `none` for `mgr`, coordination and a role-less standalone direct task pack |
+| `Mode` | `orchestration` \| `lead` \| `middle-lead` \| `direct · read-only` \| `direct · writable` \| `direct · verification` |
+| `View` | role id; `none` for `mgr`, orchestration and a role-less standalone direct task pack |
 | `Boot` | chain below or declared standalone boot |
-| `Authority` | full delivery lifecycle / bounded non-delivery orchestration / scoped writes / authorized checks / bounded cross-session coordination |
+| `Authority` | full delivery lifecycle / bounded non-delivery orchestration / scoped writes / authorized checks / top-level cross-session orchestration |
 | `Exit` | lifecycle completion, non-delivery deliverable, or the direct sub-kind's artifact |
 | `Escalation` | owning lead when scope exceeds this unit |
 
@@ -32,7 +33,7 @@ A direct leaf entry (`read-only` / `writable` / `verification`) executes one bou
 - Lead (`pm`, `pm-iteration`): entry → `mstar-harness-core` → this reference → `mstar-roles` → `mstar-roles/references/project-manager.md`.
 - Middle-lead (`mgr`): entry → `mstar-harness-core` → this reference → `mstar-dispatch-gates` → its workload reference; cross-session mechanics → `orche/references/channel.md`.
 - Direct: capability selection — explicit shell/Assignment binding wins, otherwise request shape selects the View; startup loads neither core, this reference, roles nor host. `mstar-roles` receives the resolved View and selects identity/presets, never Mode/View/Boot.
-- Coordination (`orche`): standalone task pack closure only; it never loads core, roles or host in-pack. A request needing lifecycle, authorization, role or host semantics stops and hands off to the owning lead.
+- Orchestration (`orche`): standalone task pack closure only; it never loads core, roles or host in-pack. A request needing lifecycle, authorization, role or host semantics stops and hands off to the owning lead.
 
 ### Standalone task-pack boot
 
@@ -48,7 +49,7 @@ The discovery list → **`references/entry-inventory.md` § Entry inventory**; e
 
 ## Procedure and exit evidence
 
-Resolve Mode/View from `## Entry`, honoring explicit binding before request-shape inference, then follow the direct protocol, standalone boot, middle-lead workflow or lead chain. Lead enters the core delivery loop. Middle-lead dispatches bounded `drt` seats and publishes its consolidated deliverable/digest. Direct executes one bounded unit and publishes its named artifact; verification evidence states each authorized check's exact command, range and result. Direct and middle-lead create no development plan/workflow row, Done, QC tri-review, PM Acceptance or PR delivery chain.
+Resolve Mode/View from `## Entry`, honoring explicit binding before request-shape inference, then follow the direct protocol, standalone boot, middle-lead workflow, orchestration protocol or lead chain. Lead enters the core delivery loop. Middle-lead dispatches bounded `drt` seats and publishes its consolidated deliverable/digest. Orchestration launches/patrols/aggregates sessions over the channel and returns an orchestration report. Direct executes one bounded unit and publishes its named artifact; verification evidence states each authorized check's exact command, range and result. Orchestration, direct and middle-lead create no development plan/workflow row, Done, QC tri-review, PM Acceptance or PR delivery chain.
 
 ## References
 

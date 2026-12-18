@@ -155,7 +155,6 @@ export type RemoteMstarIssue = Readonly<{
   transitions: readonly Record<string, unknown>[];
   relations: readonly Record<string, unknown>[];
   provenance: readonly Record<string, unknown>[];
-  projectMoves: readonly Record<string, unknown>[];
 }>;
 
 /** note: `mstar: null` is a provider-only issue: visible, never counted as an MStar record. */
@@ -782,27 +781,9 @@ function provenanceLink(value: unknown, path: string, errors?: string[]): Record
   };
 }
 
-const PROJECT_MOVE_KEYS = [
-  "eventId", "fromProject", "toProject", "actor", "reason", "occurredAt", "recordedAt", "issueRevision",
-] as const;
-
-function projectMove(value: unknown, path: string, errors?: string[]): Record<string, unknown> {
-  const body = record(value, path);
-  allowOnly(body, path, PROJECT_MOVE_KEYS, errors);
-  return {
-    eventId: collected(errors, () => eventId(body.eventId, `${path}.eventId`), ""),
-    fromProject: collected(errors, () => text(body.fromProject, `${path}.fromProject`), ""),
-    toProject: collected(errors, () => text(body.toProject, `${path}.toProject`), ""),
-    actor: collected(errors, () => text(body.actor, `${path}.actor`), ""),
-    reason: collected(errors, () => text(body.reason, `${path}.reason`), ""),
-    occurredAt: collected(errors, () => instant(body.occurredAt, `${path}.occurredAt`), ""),
-    recordedAt: collected(errors, () => nullableInstant(body.recordedAt, `${path}.recordedAt`), null),
-    issueRevision: collected(errors, () => nonNegativeInteger(body.issueRevision, `${path}.issueRevision`), 0),
-  };
-}
-
 function mstarIssue(value: unknown, path: string): RemoteMstarIssue {
   const body = record(value, path);
+  allowOnly(body, path, ["issueRef", "head", "fields", "occurrences", "transitions", "relations", "provenance"]);
   return {
     issueRef: assertIssueRef(text(body.issueRef, `${path}.issueRef`)),
     head: digestHead(body.head, `${path}.head`),
@@ -818,9 +799,6 @@ function mstarIssue(value: unknown, path: string): RemoteMstarIssue {
     ),
     provenance: list(body.provenance, `${path}.provenance`).map((entry, index) =>
       provenanceLink(entry, `${path}.provenance[${index}]`),
-    ),
-    projectMoves: list(body.projectMoves, `${path}.projectMoves`).map((entry, index) =>
-      projectMove(entry, `${path}.projectMoves[${index}]`),
     ),
   };
 }
@@ -1715,8 +1693,8 @@ export async function ingestRemoteObservation(
     }
   }
 
-  const outcome = await withRemoteCacheWrite(context, ({ db }) =>
-    recordObservation(db, submission, negative, snapshotValue, unsafe),
+  const outcome = await withRemoteCacheWrite(context, ({ db, authority }) =>
+    recordObservation(db, authority.schemaVersion, submission, negative, snapshotValue, unsafe),
     { settleOutbox: true },
   );
 
@@ -1724,23 +1702,14 @@ export async function ingestRemoteObservation(
   return outcome.recorded;
 }
 
-function legacyProjectKey(
-  db: StoreDb,
-  table: "remote_observations" | "remote_outbox",
-  column: string,
-  value: string | number,
-): string | null {
-  const present = db
-    .prepare("select 1 as found from pragma_table_info('" + table + "') where name = 'project_key'")
-    .get() as { found?: unknown } | undefined;
-  if (present === undefined) return null;
-  const row = db
-    .prepare("select project_key from " + table + " where " + column + " = ? order by project_key limit 1")
-    .get(value) as { project_key?: unknown } | undefined;
+function settlementProjectKey(db: StoreDb, generation: number): string {
+  const row = db.prepare("select project_key from remote_bindings where generation = ?").get(generation) as
+    | { project_key?: unknown }
+    | undefined;
   if (typeof row?.project_key !== "string") {
     throw new StoreError(
       "collaboration.unreadable",
-      `The legacy ${table} row for ${String(value)} carries no project_key; nothing was written.`,
+      `The legacy remote binding for generation ${String(generation)} carries no project_key; nothing was written.`,
     );
   }
   return row.project_key;
@@ -1748,6 +1717,7 @@ function legacyProjectKey(
 
 function recordObservation(
   db: StoreDb,
+  schemaVersion: number,
   submission: ObservationHeader,
   negative: StoreError | null,
   snapshotValue: RemoteSnapshot | null,
@@ -1838,23 +1808,23 @@ function recordObservation(
   db.prepare("delete from remote_issue_identities where generation = ?").run(
     submission.generation,
   );
-  const legacyProjectKeyValue = legacyProjectKey(db, "remote_observations", "generation", submission.generation);
-  const insert =
-    legacyProjectKeyValue === null
-      ? db.prepare("insert into remote_issue_identities(generation, provider_issue_id, issue_ref) values (?, ?, ?)")
-      : db.prepare(
-          "insert into remote_issue_identities(generation, project_key, provider_issue_id, issue_ref) values (?, ?, ?, ?)",
-        );
-  for (const issue of snapshotValue.issues) {
-    if (legacyProjectKeyValue === null) {
-      insert.run(submission.generation, issue.identity.issueId, issue.mstar === null ? null : issue.mstar.issueRef);
-    } else {
+  if (schemaVersion < 12) {
+    const projectKey = settlementProjectKey(db, submission.generation);
+    const insert = db.prepare(
+      "insert into remote_issue_identities(generation, project_key, provider_issue_id, issue_ref) values (?, ?, ?, ?)",
+    );
+    for (const issue of snapshotValue.issues) {
       insert.run(
         submission.generation,
-        legacyProjectKeyValue,
+        projectKey,
         issue.identity.issueId,
         issue.mstar === null ? null : issue.mstar.issueRef,
       );
+    }
+  } else {
+    const insert = db.prepare("insert into remote_issue_identities(generation, provider_issue_id, issue_ref) values (?, ?, ?)");
+    for (const issue of snapshotValue.issues) {
+      insert.run(submission.generation, issue.identity.issueId, issue.mstar === null ? null : issue.mstar.issueRef);
     }
   }
   return {
@@ -1880,7 +1850,7 @@ const ADOPTION_CAPTURE_KEYS = [
   "kind", "severity", "impact", "acceptance", "owner", "sourceIdentity", "rootCauseKey", "acceptanceKey",
   "occurrenceKey", "sourceKind", "location", "observedBehavior", "evidence", "discoveredAt",
 ] as const;
-const ADOPTION_RETAIN_KEYS = ["issueRef", "fields", "occurrences", "transitions", "relations", "provenance", "projectMoves"] as const;
+const ADOPTION_RETAIN_KEYS = ["issueRef", "fields", "occurrences", "transitions", "relations", "provenance"] as const;
 
 type AdoptionDocument =
   | Readonly<{ kind: "new"; capture: Omit<CaptureInput, "projectId" | "title"> }>
@@ -1899,7 +1869,7 @@ function adoptionDocument(raw: unknown): AdoptionDocument {
   const source = record(body.sourceIssue, "adoption.sourceIssue");
   allowOnly(source, "adoption.sourceIssue", ADOPTION_RETAIN_KEYS);
   assertIssueRef(source.issueRef);
-  for (const key of ["fields", "occurrences", "transitions", "relations", "provenance", "projectMoves"] as const) {
+  for (const key of ["fields", "occurrences", "transitions", "relations", "provenance"] as const) {
     if (key === "fields") {
       record(source.fields, "adoption.sourceIssue.fields");
       continue;
@@ -1918,7 +1888,6 @@ function adoptionSubject(adoption: AdoptionDocument, nativeTitle: string): Recor
       transitions: source.transitions,
       relations: source.relations,
       provenance: source.provenance,
-      projectMoves: source.projectMoves,
     };
   }
   const cols = occurrenceColumns(adoption.capture);
@@ -1972,7 +1941,6 @@ function adoptionSubject(adoption: AdoptionDocument, nativeTitle: string): Recor
         importedAt: null,
       },
     ],
-    projectMoves: [],
   };
 }
 
@@ -2061,7 +2029,7 @@ export type RemoteEventChange =
       issueRef: string;
       mstar: Record<string, unknown>;
     }>
-  | Readonly<{ kind: "repository-replace"; project: Record<string, unknown> }>;
+  | Readonly<{ kind: "repository-replace"; milestones: readonly Record<string, unknown>[] }>;
 
 /** note: The frozen provider event the Host Agent appends; its parents are content digests. */
 export type RemoteEvent = Readonly<{
@@ -2207,7 +2175,7 @@ function frozenIssueSubject(value: unknown, path: string, errors?: string[]): Re
   const body = collected(errors, () => record(value, path), {} as Record<string, unknown>);
   if ("head" in body) invalid(`${path}.head`, "is derived and is not frozen");
   if ("issueRef" in body) invalid(`${path}.issueRef`, "duplicates the event's reference");
-  allowOnly(body, path, ["fields", "occurrences", "transitions", "relations", "provenance", "projectMoves"], errors);
+  allowOnly(body, path, ["fields", "occurrences", "transitions", "relations", "provenance"], errors);
   return {
     fields: mstarFields(body.fields, `${path}.fields`, errors),
     occurrences: collected(errors, () => list(body.occurrences, `${path}.occurrences`), []).map((entry, index) =>
@@ -2221,9 +2189,6 @@ function frozenIssueSubject(value: unknown, path: string, errors?: string[]): Re
     ),
     provenance: collected(errors, () => list(body.provenance, `${path}.provenance`), []).map((entry, index) =>
       collected(errors, () => provenanceLink(entry, `${path}.provenance[${index}]`, errors), {}),
-    ),
-    projectMoves: collected(errors, () => list(body.projectMoves, `${path}.projectMoves`), []).map((entry, index) =>
-      collected(errors, () => projectMove(entry, `${path}.projectMoves[${index}]`, errors), {}),
     ),
   };
 }
@@ -2314,8 +2279,12 @@ function remoteEvent(
   }
   let frozen: RemoteEventChange;
   if (kind === "repository-replace") {
-    allowOnly(change, `${path}.change`, ["kind", "project"], errors);
-    frozen = { kind, project: frozenProjectSubject(change.project, `${path}.change.project`, errors) };
+    allowOnly(change, `${path}.change`, ["kind", "milestones"], errors);
+    frozen = {
+      kind,
+      milestones: frozenProjectSubject({ milestones: change.milestones }, `${path}.change`, errors).milestones as
+        readonly Record<string, unknown>[],
+    };
   } else {
     allowOnly(change, `${path}.change`, ["kind", "issueRef", "mstar"], errors);
     frozen = {
@@ -3010,7 +2979,6 @@ export type RemoteIntentRead = Readonly<{
   result: unknown | null;
   operator: string | null;
   reason: string | null;
-  normalizedFromLegacy: boolean;
   resolves: string | null;
   resolvedBy: string | null;
   abandonReason: string | null;
@@ -3042,7 +3010,6 @@ export type RemoteDispatchPermit = Readonly<{
   operationId: string;
   requestHash: string;
   frozenRequest: RemoteIntentRequest;
-  normalizedFromLegacy: boolean;
   observation: Readonly<{ generation: number; revision: number; asOf: string | null }>;
 }>;
 
@@ -3064,7 +3031,6 @@ type StoredRequest = Readonly<{
   reason: string | null;
   origin: RemoteWriteOrigin | null;
   result: unknown | null;
-  legacyRead: boolean;
 }>;
 
 type OutboxIntentRow = Readonly<{
@@ -3135,45 +3101,12 @@ function intentRow(db: StoreDb, operationId: string): OutboxIntentRow {
   };
 }
 
-function batchIdOf(db: StoreDb, operationId: string): string | null {
-  const column = db
-    .prepare("select 1 as found from pragma_table_info('remote_outbox') where name = 'batch_id'")
-    .get() as { found?: unknown } | undefined;
-  if (column === undefined) return null;
+function batchIdOf(db: StoreDb, operationId: string, schemaVersion: number): string | null {
+  if (schemaVersion < 9) return null;
   const row = db.prepare("select batch_id from remote_outbox where operation_id = ?").get(operationId) as
     | { batch_id?: unknown }
     | undefined;
   return typeof row?.batch_id === "string" ? row.batch_id : null;
-}
-
-type LegacyReading = Readonly<{ body: unknown; legacy: boolean }>;
-
-function legacyFrozenRequest(parsed: unknown): LegacyReading | "mixed" {
-  if (typeof parsed !== "object" || parsed === null) return { body: parsed, legacy: false };
-  const event = (parsed as Record<string, unknown>).event;
-  if (typeof event !== "object" || event === null) return { body: parsed, legacy: false };
-  const change = (event as Record<string, unknown>).change;
-  if (typeof change !== "object" || change === null) return { body: parsed, legacy: false };
-  const project = (change as Record<string, unknown>).project;
-  if (typeof project !== "object" || project === null) return { body: parsed, legacy: false };
-  const milestones = (project as Record<string, unknown>).milestones;
-  if (!Array.isArray(milestones)) return { body: parsed, legacy: false };
-  let withTarget = 0;
-  let withSessions = 0;
-  for (const entry of milestones) {
-    if (typeof entry !== "object" || entry === null) continue;
-    if (Object.hasOwn(entry, "target")) withTarget += 1;
-    if (Object.hasOwn(entry, "effortSessions")) withSessions += 1;
-  }
-  if (withTarget === 0) return { body: parsed, legacy: false };
-  if (withTarget !== milestones.length || withSessions !== 0) return "mixed";
-  for (const entry of milestones) {
-    if (typeof entry !== "object" || entry === null) continue;
-    const milestone = entry as Record<string, unknown>;
-    delete milestone.target;
-    if (!Object.hasOwn(milestone, "effortSessions")) milestone.effortSessions = null;
-  }
-  return { body: parsed, legacy: true };
 }
 
 function storedRequest(row: OutboxIntentRow): StoredRequest {
@@ -3183,15 +3116,8 @@ function storedRequest(row: OutboxIntentRow): StoredRequest {
   } catch {
     throw malformedIntent(row.operationId, "carries no readable frozen request");
   }
-  const legacy = legacyFrozenRequest(parsed);
-  if (legacy === "mixed") {
-    throw malformedIntent(
-      row.operationId,
-      "mixes the retired milestone `target` with `effortSessions` - no writer produced that shape",
-    );
-  }
   try {
-    const body = record(legacy.body, "request");
+    const body = record(parsed, "request");
     allowOnly(body, "request", [
       "binding", "event", "target", "expectedHeads", "executionKey", "operator", "reason", "origin", "result",
     ]);
@@ -3207,7 +3133,6 @@ function storedRequest(row: OutboxIntentRow): StoredRequest {
       reason: typeof body.reason === "string" ? body.reason : null,
       origin: body.origin === undefined || body.origin === null ? null : writeOrigin(body.origin, "request.origin"),
       result: body.result === undefined ? null : plainJson(body.result, "request.result"),
-      legacyRead: legacy.legacy,
     };
   } catch {
     throw malformedIntent(row.operationId, "carries a frozen request the contract cannot read");
@@ -4362,9 +4287,7 @@ async function admitManifest(
             parents: head,
             change: {
               kind: "repository-replace",
-              project: {
-                milestones: [...scope.snapshot.project.milestones, ...suppliedMilestones],
-              },
+              milestones: [...scope.snapshot.project.milestones, ...suppliedMilestones],
             },
           },
           scope.binding,
@@ -4961,7 +4884,7 @@ export async function dispatchRemoteBatch(
     let addressed: OutboxIntentRow | null;
     if (operationId !== null) {
       addressed = intentRow(db, operationId);
-      const owner = batchIdOf(db, operationId);
+      const owner = batchIdOf(db, operationId, handle.authority.schemaVersion);
       if (owner === null) {
         throw new StoreError(
           "remote.dispatch-refused",
@@ -5051,7 +4974,7 @@ export async function dispatchRemoteBatch(
       addressed = intentRow(db, next.operation_id);
     }
     const item = addressed;
-    const ownedBatch = batchIdOf(db, item.operationId);
+    const ownedBatch = batchIdOf(db, item.operationId, handle.authority.schemaVersion);
     if (ownedBatch !== batchId) {
       throw new StoreError(
         "remote.dispatch-refused",
@@ -5298,7 +5221,6 @@ function intentRead(
     result: full ? stored.result : null,
     operator: full ? stored.operator : null,
     reason: full ? stored.reason : null,
-    normalizedFromLegacy: stored.legacyRead,
     resolves: row.resolves,
     resolvedBy: row.resolvedBy,
     abandonReason: full ? row.abandonReason : null,
@@ -5335,7 +5257,6 @@ function claimIntentRead(
     result: full ? { noChange: claim.answer } : null,
     operator: null,
     reason: null,
-    normalizedFromLegacy: false,
     resolves: row.resolves,
     resolvedBy: row.resolvedBy,
     abandonReason: full ? row.abandonReason : null,
@@ -5915,7 +5836,7 @@ export async function dispatchRemoteIntent(
     // One computation for every dispatch refusal below: the intent's own resolution nature.
     // see packages/commands/src/refusal-recovery.ts (remote.observe-dispatch)
     const reviewedIntent = row.resolves !== null;
-    const batchId = batchIdOf(db, target);
+    const batchId = batchIdOf(db, target, handle.authority.schemaVersion);
     if (batchId !== null) {
       throw new StoreError(
         "remote.dispatch-refused",
@@ -6048,7 +5969,6 @@ export async function dispatchRemoteIntent(
         operationId: target,
         requestHash: row.requestHash,
         frozenRequest: stored.request,
-        normalizedFromLegacy: stored.legacyRead,
         observation: {
           generation: observation === null ? row.generation : observation.generation,
           revision: typeof scope.revision === "number" ? scope.revision : 0,
@@ -6059,7 +5979,7 @@ export async function dispatchRemoteIntent(
   }, { settleOutbox: true });
 }
 
-const ISSUE_HISTORY_KEYS = ["occurrences", "transitions", "relations", "provenance", "projectMoves"] as const;
+const ISSUE_HISTORY_KEYS = ["occurrences", "transitions", "relations", "provenance"] as const;
 
 function assertResolutionHistory(
   frozen: RemoteEvent,
@@ -6264,17 +6184,25 @@ export async function prepareRemoteResolution(
     });
     const requestHash = createHash("sha256").update(requestJson, "utf8").digest("hex");
     const at = nowRfc3339();
-    const legacyProjectKeyValue = legacyProjectKey(db, "remote_outbox", "operation_id", conflicted);
-    if (legacyProjectKeyValue === null) {
+    if (handle.authority.schemaVersion < 12) {
+      db.prepare(
+        "insert into remote_outbox(operation_id, generation, project_key, request_hash, request_json, execution_key_json, " +
+          "state, created_at, updated_at, resolves) values (?, ?, ?, ?, ?, null, 'enqueued', ?, ?, ?)",
+      ).run(
+        operationId,
+        original.generation,
+        settlementProjectKey(db, original.generation),
+        requestHash,
+        requestJson,
+        at,
+        at,
+        conflicted,
+      );
+    } else {
       db.prepare(
         "insert into remote_outbox(operation_id, generation, request_hash, request_json, execution_key_json, " +
           "state, created_at, updated_at, resolves) values (?, ?, ?, ?, null, 'enqueued', ?, ?, ?)",
       ).run(operationId, original.generation, requestHash, requestJson, at, at, conflicted);
-    } else {
-      db.prepare(
-        "insert into remote_outbox(operation_id, generation, project_key, request_hash, request_json, execution_key_json, " +
-          "state, created_at, updated_at, resolves) values (?, ?, ?, ?, ?, null, 'enqueued', ?, ?, ?)",
-      ).run(operationId, original.generation, legacyProjectKeyValue, requestHash, requestJson, at, at, conflicted);
     }
     db.prepare("update remote_outbox set resolved_by = ?, updated_at = ? where operation_id = ?").run(
       operationId,
@@ -6949,7 +6877,6 @@ function currentIssueSubject(mstar: RemoteMstarIssue): Record<string, unknown> {
     transitions: mstar.transitions,
     relations: mstar.relations,
     provenance: mstar.provenance,
-    projectMoves: mstar.projectMoves,
   };
 }
 
@@ -6994,7 +6921,7 @@ export async function prepareRemoteProjectWrite(context: StoreContext, write: Re
       repoKey: scope.location.repoKey,
       operationId,
       parents,
-      change: { kind: "repository-replace", project: subject },
+      change: { kind: "repository-replace", ...subject },
     },
     target: scope.binding.journalIssueId,
     expectedHeads: parents,

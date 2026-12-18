@@ -24,8 +24,8 @@ export const DEFAULT_VERSION_PATH = "version";
 export const MCP_LAUNCHERS = [
   ".codex-plugin/mcp.json", ".cursor-plugin/mcp.json", ".devin-plugin/plugin.json",
   ".kimi-plugin/mcp.json", ".kimi-plugin/plugin.json", ".omp-plugin/mcp.json",
-  ".zcode-plugin/mcp.json", "mcp_config.json", "step.plugin.json",
-  "packages/omp/mcp.json", "packages/opencode/mcp.json", "packages/opencode-v2/mcp.json",
+  ".qoder-plugin/mcp.json", ".zcode-plugin/mcp.json", "mcp_config.json",
+  "step.plugin.json", "packages/omp/mcp.json", "packages/opencode-v2/mcp.json",
   "packages/dsh/bundle/cordis.patch.yml",
 ];
 
@@ -226,7 +226,6 @@ function matchBrace(text: string, open: number): number {
 export const VERSION_SURFACES: readonly VersionSurface[] = [
   { label: "monorepo root", path: "package.json" },
   { label: "@mstar-harness/cli", path: "packages/cli/package.json" },
-  { label: "@mstar-harness/opencode", path: "packages/opencode/package.json" },
   { label: "@mstar-harness/engine", path: "packages/engine/package.json" },
   { label: "@mstar-harness/commands", path: "packages/commands/package.json" },
   { label: "@mstar-harness/ui", path: "packages/ui/package.json" },
@@ -255,14 +254,13 @@ export const VERSION_SURFACES: readonly VersionSurface[] = [
 export type ChangelogTarget = {
   path: string;
   lang: "en" | "cn";
-  pkg: "root" | "cli" | "opencode" | "opencode-v2" | "engine" | "commands" | "dsh" | "omp";
+  pkg: "root" | "cli" | "opencode-v2" | "engine" | "commands" | "dsh" | "omp";
 };
 
 export const CHANGELOGS: readonly ChangelogTarget[] = [
   { path: "CHANGELOG.md", lang: "en", pkg: "root" },
   { path: "CHANGELOG_CN.md", lang: "cn", pkg: "root" },
   { path: "packages/cli/CHANGELOG.md", lang: "en", pkg: "cli" },
-  { path: "packages/opencode/CHANGELOG.md", lang: "en", pkg: "opencode" },
   { path: "packages/opencode-v2/CHANGELOG.md", lang: "en", pkg: "opencode-v2" },
   { path: "packages/engine/CHANGELOG.md", lang: "en", pkg: "engine" },
   { path: "packages/commands/CHANGELOG.md", lang: "en", pkg: "commands" },
@@ -270,13 +268,30 @@ export const CHANGELOGS: readonly ChangelogTarget[] = [
   { path: "packages/omp/CHANGELOG.md", lang: "en", pkg: "omp" },
 ] as const;
 
+/** One package dependency section that must track the release version as `^X.Y.Z`. */
+export type EngineRangeSurface = {
+  label: string;
+  path: string;
+  section: "dependencies" | "peerDependencies";
+  name: string;
+};
+
 /**
- * Root runtime dependencies that must track the release version as a plain semver
- * range. `@mstar-harness/commands` is internal (workspace devDependency, inlined
- * into the CLI bundle), so it stays a `workspace:*` build link, and other
- * devDependencies remain build-time workspace links too.
+ * Dependency records carrying `@mstar-harness/engine` as a registry-resolvable
+ * range: the root manifest's hosted runtime dependency and the published dsh
+ * plugin's peer dependency. `@mstar-harness/commands` is internal (workspace
+ * devDependency, inlined into the CLI bundle), so it stays a `workspace:*`
+ * build link, and other devDependencies remain build-time workspace links too.
  */
-export const ROOT_VERSIONED_DEPENDENCIES = ["@mstar-harness/engine"] as const;
+export const ENGINE_RANGE_SURFACES: readonly EngineRangeSurface[] = [
+  { label: "root", path: "package.json", section: "dependencies", name: "@mstar-harness/engine" },
+  { label: "@mstar-harness/dsh", path: "packages/dsh/package.json", section: "peerDependencies", name: "@mstar-harness/engine" },
+] as const;
+
+/** Root runtime dependencies that track the release version. */
+export const ROOT_VERSIONED_DEPENDENCIES: readonly string[] = ENGINE_RANGE_SURFACES
+  .filter((surface) => surface.path === "package.json")
+  .map((surface) => surface.name);
 
 /**
  * Workspaces a release bumps, as lockfile workspace keys: one per `packages/*`

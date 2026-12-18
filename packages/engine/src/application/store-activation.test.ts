@@ -74,7 +74,7 @@ describe("execution recovery points on the base schema", () => {
     expect(receipt.authorityState).toBe("active");
     expect(receipt.execution?.protocolVersion).toBe(1);
     expect(receipt.execution?.authorityState).toBe("active");
-    expect(receipt.counts).toEqual({ issues: 0, occurrences: 0, transitions: 0, migrationReceipts: 0 });
+    expect(receipt.counts).toEqual({ workflows: 0, plans: 0, operations: 0, sessions: 0 });
 
     const copy = await inspectBackupCopy(receipt.backupPath);
     expect(copy.storeId).toBe(receipt.storeId);
@@ -137,29 +137,14 @@ describe("a receipt is evidence only for the store it describes", () => {
     ).rejects.toMatchObject({ code: "store.activation-stale" });
   });
 
-  test("issue work committed after the point invalidates its row coverage", async () => {
+  test("execution work committed after the point invalidates its row coverage", async () => {
     const context = harness();
     await fresh(context);
     const receipt = await receiptOf(context);
     editStore(context, (db) => {
-      // see docs/specs/architecture/store-authority.md
-      // The active-only schema carries no issue table, so the fixture states the
-      // historical combined-source shape this coverage rule was written for.
       db.exec(`
-create table issues(
-  id text primary key,
-  project_id text not null,
-  title text not null,
-  kind text not null,
-  severity text not null,
-  impact text not null,
-  acceptance text not null,
-  created_at text not null,
-  updated_at text not null,
-  identity_key text not null unique
-);
-insert into issues(id, project_id, title, kind, severity, impact, acceptance, created_at, updated_at, identity_key)
-  values ('I-000001', 'p', 'after the point', 'bug', 'high', 'i', 'a', 'now', 'now', 'after-point');
+insert into execution_workflows(workflow_id, revision, created_at, updated_at, state_json)
+  values ('wf-after-the-point', 1, '2026-12-17T00:00:00.000Z', '2026-12-17T00:00:00.000Z', '{}');
 `);
     });
     await expect(

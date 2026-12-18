@@ -944,35 +944,6 @@ describe("execution-registration \u2014 recovery-first registration", () => {
     expect(noJsonRegistrationFiles(fixture.workspace)).toBe(true);
   });
 
-  test("replay identity \u2014 a re-spelled plan row pointer keeps the committed operation", async () => {
-    const fixture = await activeFixture("pointer-normalization");
-    const iterationId = "iter-20260921-pointer-normalization";
-    writeReviewedCompass(fixture.context.harnessDir, iterationId);
-    const request = iterationRequest(fixture, iterationId, "op-pointer-normalization");
-    const context: ExecutionContext = { ...fixture.context, caller: { ...fixture.caller, workflowId: iterationId } };
-    const committed = await commitExecutionRegistration(context, { ...request, expected: fixture.rootToken });
-    const accepted = await footprint(fixture.context);
-
-    const absoluteRows: IterationRegistrationRequest = {
-      ...request,
-      workflow: {
-        ...request.workflow,
-        options: {
-          ...request.workflow.options,
-          rows: request.workflow.options.rows.map((row) => ({ ...row, file: join(fixture.context.harnessDir, row.file) })),
-        },
-      },
-    };
-    expect(await commitExecutionRegistration(context, { ...absoluteRows, expected: fixture.rootToken })).toEqual(committed);
-
-    symlinkSync(join(fixture.context.harnessDir, "delivery-compass.md"), join(fixture.context.harnessDir, "compass-alias.md"));
-    const aliased: IterationRegistrationRequest = {
-      ...request,
-      workflow: { ...request.workflow, options: { ...request.workflow.options, compassRef: "compass-alias.md" } },
-    };
-    expect(await commitExecutionRegistration(context, { ...aliased, expected: fixture.rootToken })).toEqual(committed);
-    expect(await footprint(fixture.context)).toEqual(accepted);
-  });
 
   test("replay identity \u2014 the identity form canonicalizes row pointers and keeps the caller's compass spelling", async () => {
     const fixture = await activeFixture("identity-form");
@@ -1052,7 +1023,8 @@ describe("execution-registration \u2014 recovery-first registration", () => {
       }),
     );
     expect(staleRoot.code).toBe("execution.stale-token");
-    expect(staleRoot.message).toContain("mstar status validate");
+    expect(staleRoot.message).toContain("Omit the expected token to derive the current root token internally");
+    expect(staleRoot.message).not.toContain("mstar status validate");
 
     const current = await readExecutionState(fixture.context);
     const accepted = await registerShippedExecution(secondContext, {

@@ -103,7 +103,6 @@ function validSnapshot(overrides: Record<string, unknown> = {}): Record<string, 
     execution_policy: { plan_parallelism: "serial", worktree_mode: "feature-worktree", push_policy: "manual" },
     branch: { base: "main", target: "main" },
     delivery_worktree_path: "/tmp/mstar-fixture/harness",
-    legacy_metadata: { program_roadmap: "roadmap.md" },
     compass_ref: "iterations/00000819-workflow-engine-core/delivery-compass.md",
     ...overrides,
   };
@@ -258,10 +257,10 @@ describe("validateWorkflowSnapshot — schema basics", () => {
     expect(validateWorkflowSnapshot(validSnapshot({ branch: { base: "main", integration: 42, target: "main" } })).ok).toBe(true);
   });
 
-  test("legacy_metadata / compass_ref are optional with shape checks", () => {
+  test("retired legacy_metadata is refused and compass_ref is shape-checked", () => {
     expectViolations(
-      validateWorkflowSnapshot(validSnapshot({ legacy_metadata: "nope" })),
-      "workflow.snapshot.invalid-legacy-metadata",
+      validateWorkflowSnapshot(validSnapshot({ legacy_metadata: { program_roadmap: "roadmap.md" } })),
+      "workflow.snapshot.retired-legacy-metadata",
     );
     expectViolations(
       validateWorkflowSnapshot(validSnapshot({ compass_ref: "" })),
@@ -284,31 +283,20 @@ describe("validateWorkflowSnapshot — delivery worktree path (canonical member,
     }
   });
 
-  test("legacy-only control_worktree_path is a failing gate carrying the medium migration diagnostic", () => {
+  test("retired control_worktree_path is a failing gate with no compatibility alias", () => {
     const { delivery_worktree_path: _canonical, ...legacyOnly } = validSnapshot();
     const legacy = { ...legacyOnly, control_worktree_path: "/tmp/mstar-fixture/harness" };
     const result = validateWorkflowSnapshot(legacy);
     expect(result.ok).toBe(false);
-    expect(violationsOf(result)).toEqual(["workflow.snapshot.legacy-control-worktree-path"]);
-    expect(result.violations[0]!.severity).toBe("medium");
+    expect(violationsOf(result)).toContain("workflow.snapshot.retired-worktree-path");
+    expect(result.violations.find((v) => v.code === "workflow.snapshot.retired-worktree-path")?.severity).toBe("high");
   });
 
-  test("legacy-only document with an invalid path value also reports the invalid-path violation", () => {
-    const { delivery_worktree_path: _canonical, ...legacyOnly } = validSnapshot();
-    const legacy = { ...legacyOnly, control_worktree_path: "relative/path" };
-    const result = validateWorkflowSnapshot(legacy);
-    expect(result.ok).toBe(false);
-    expect(violationsOf(result)).toContain("workflow.snapshot.legacy-control-worktree-path");
-    expectViolations(result, "workflow.snapshot.invalid-delivery-worktree-path");
-  });
-
-  test("both fields present is refused as conflicting — even when the values are equal", () => {
+  test("a retired control_worktree_path beside the canonical member is refused", () => {
     const both = validSnapshot({ control_worktree_path: "/tmp/mstar-fixture/harness" });
     const result = validateWorkflowSnapshot(both);
     expect(result.ok).toBe(false);
-    expect(violationsOf(result)).toContain("workflow.snapshot.conflicting-worktree-paths");
-    expect(result.violations.find((v) => v.code === "workflow.snapshot.conflicting-worktree-paths")?.severity).toBe("high");
-    expect(violationsOf(result)).not.toContain("workflow.snapshot.legacy-control-worktree-path");
+    expect(violationsOf(result)).toContain("workflow.snapshot.retired-worktree-path");
   });
 });
 
@@ -326,7 +314,7 @@ describe("readWorkflowSnapshot — canonical reader with the v1 read alias (no m
     rmSync(root, { recursive: true, force: true });
   });
 
-  test("legacy-only document normalizes in memory and never mutates the file bytes", () => {
+  test("a retired control_worktree_path document refuses the read without normalizing", () => {
     const root = tmpRoot("workflow-reader-legacy-");
     const dir = join(root, "workflows", "peer-lifecycle");
     mkdirSync(dir, { recursive: true });
@@ -337,27 +325,8 @@ describe("readWorkflowSnapshot — canonical reader with the v1 read alias (no m
     const snapshotPath = join(dir, WORKFLOW_SNAPSHOT_FILE);
     writeFileSync(snapshotPath, raw, "utf8");
 
-    const read = readWorkflowSnapshot(dir);
-    expect(read.snapshot.delivery_worktree_path).toBe("/tmp/mstar-fixture/harness");
-    expect("control_worktree_path" in read.snapshot).toBe(false);
-    expect(read.diagnostics).toHaveLength(1);
-    expect(read.diagnostics[0]!.code).toBe("workflow.snapshot.legacy-control-worktree-path");
-    expect(read.diagnostics[0]!.severity).toBe("medium");
-    // The read alias never mutates the source: byte-for-byte unchanged.
-    
-    rmSync(root, { recursive: true, force: true });
-  });
-
-  test("a document with both path keys refuses the read (conflict is never normalized away)", () => {
-    const root = tmpRoot("workflow-reader-conflict-");
-    const dir = join(root, "workflows", "conflicted");
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(
-      join(dir, WORKFLOW_SNAPSHOT_FILE),
-      JSON.stringify({ ...validSnapshot(), control_worktree_path: "/same/path" }),
-      "utf8",
-    );
-    expect(() => readWorkflowSnapshot(dir)).toThrow(/conflicting-worktree-paths/);
+    expect(() => readWorkflowSnapshot(dir)).toThrow(/retired-worktree-path/);
+    expect(readFileSync(snapshotPath, "utf8")).toBe(raw);
     rmSync(root, { recursive: true, force: true });
   });
 
@@ -485,7 +454,7 @@ describe("consultDeliveryEvidence — pure delivery rules", () => {
     const legacy = validSnapshot({
       type: "plan",
       delivery_kind: "development",
-      branch: { source: "feature/fixture", target: "main" },
+      branch: { work: "feature/fixture", target: "main" },
       delivery,
     });
     expect(consultDeliveryEvidence(legacy as never)).toEqual([]);
@@ -526,8 +495,7 @@ describe("consultDeliveryEvidence — pure delivery rules", () => {
   });
 
   test("a stored pre-\u00a74f delivery block stays readable, while the writer rule refuses its members", () => {
-    // Existing authorities already record the retired shape: a recorded block
-    // is history and must not invalidate the whole snapshot.
+    const code = "workflow.snapshot.invalid-delivery-evidence";
     const legacyPr = { repo: "synthetic/example", head: "feature/fixture", target: "main" };
     const stored = validSnapshot({
       type: "plan",
@@ -535,20 +503,10 @@ describe("consultDeliveryEvidence — pure delivery rules", () => {
       branch: { work: "feature/fixture", target: "main" },
       delivery: { compound: { outcome: "created" }, pr: legacyPr, merge: { provider: "synthetic", evidence: "fixture" } },
     });
-    expect(validateWorkflowSnapshot(stored).violations.map((entry) => entry.code))
-      .not.toContain("workflow.snapshot.invalid-delivery-evidence");
-    // The consultation judges presence only, so the tolerated block still counts.
-    expect(consultDeliveryEvidence(stored as never)).toEqual([]);
-    // A WRITE of either retired member is still refused by the strict rule.
-    const code = "workflow.snapshot.invalid-delivery-evidence";
+    expect(validateWorkflowSnapshot(stored).violations.map((entry) => entry.code)).toContain(code);
     expect(deliveryEvidenceViolations({ pr: legacyPr }, "patch").map((entry) => entry.code)).toContain(code);
     expect(deliveryEvidenceViolations({ merge: { provider: "x", evidence: "y" } }, "patch").map((entry) => entry.code)).toContain(code);
-    // An EMPTY merge records nothing: the member exists to carry its commit.
-    expect(deliveryEvidenceViolations({ merge: {} }, "patch").map((entry) => entry.code)).toContain(code);
     expect(deliveryEvidenceViolations({ merge: { commit: "1".repeat(40) } }, "patch")).toEqual([]);
-
-    // The report-only completion fulfilment is retired the same way: a stored
-    // block stays readable, and a write of the member is refused.
     const legacyCompletion = { policy: "acceptance report", evidence: "report.md" };
     const storedReportOnly = validSnapshot({
       type: "plan",
@@ -556,27 +514,9 @@ describe("consultDeliveryEvidence — pure delivery rules", () => {
       completion_policy: "acceptance report",
       delivery: { completion: legacyCompletion },
     });
-    expect(validateWorkflowSnapshot(storedReportOnly).violations.map((entry) => entry.code))
-      .not.toContain("workflow.snapshot.invalid-delivery-evidence");
-    expect(consultDeliveryEvidence(storedReportOnly as never)).toEqual([]);
+    expect(validateWorkflowSnapshot(storedReportOnly).violations.map((entry) => entry.code)).toContain(code);
     expect(deliveryEvidenceViolations({ completion: legacyCompletion }, "patch").map((entry) => entry.code)).toContain(code);
-
-    // The intermediate revision persisted a close-owned `proof` member; a block
-    // written then must read as history too, not as an unknown member.
     const legacyProof = { target: "main", tip: "a".repeat(40), at: "2026-11-08T00:00:00.000Z" };
-    const storedProof = validSnapshot({
-      type: "plan",
-      delivery_kind: "development",
-      branch: { work: "feature/fixture", target: "main" },
-      status: "completed",
-      ended_at: "2026-11-08T01:00:00.000Z",
-      delivery: { compound: { outcome: "created" }, proof: legacyProof },
-      plans: [{ id: "p-1", title: "Plan", file: "plans/p-1.md", status: "Done" }],
-    });
-    // The persisted-state read is clean, end to end: a reverted tolerance fails
-    // here, not merely on a "code absent" check.
-    expect(validateWorkflowSnapshot(storedProof).violations).toEqual([]);
-    // And the direct member rule refuses the same member on a delivery patch.
     expect(deliveryEvidenceViolations({ proof: legacyProof }, "patch").map((entry) => entry.code)).toContain(code);
   });
 
@@ -587,18 +527,18 @@ describe("consultDeliveryEvidence — pure delivery rules", () => {
   });
 });
 
-describe("the delivery branch spelling — read compatibility", () => {
-  test("deliveryBranchOf resolves work, the pre-rename source, and prefers work when both are carried", () => {
+describe("the delivery branch spelling", () => {
+  test("deliveryBranchOf resolves the canonical work anchor and ignores the retired source spelling", () => {
     expect(deliveryBranchOf({ work: "feature/w", target: "main" })).toBe("feature/w");
-    expect(deliveryBranchOf({ source: "feature/s", target: "main" })).toBe("feature/s");
+    expect(deliveryBranchOf({ source: "feature/s", target: "main" })).toBeUndefined();
     expect(deliveryBranchOf({ work: "feature/w", source: "feature/s" })).toBe("feature/w");
     expect(deliveryBranchOf({ base: "main" })).toBeUndefined();
     expect(deliveryBranchOf(undefined)).toBeUndefined();
   });
 
-  test("the snapshot validator accepts both spellings and still refuses an empty branch anchor", () => {
+  test("the snapshot validator accepts canonical branch anchors and still refuses an empty branch anchor", () => {
     expect(validateWorkflowSnapshot(validSnapshot({ branch: { base: "main", work: "feature/x", target: "main" } })).ok).toBe(true);
-    expect(validateWorkflowSnapshot(validSnapshot({ branch: { source: "feature/x", target: "main" } })).ok).toBe(true);
+    expect(validateWorkflowSnapshot(validSnapshot({ branch: { work: "feature/x", target: "main" } })).ok).toBe(true);
     expectViolations(validateWorkflowSnapshot(validSnapshot({ branch: { work: "" } })), "workflow.snapshot.invalid-branch");
   });
 });

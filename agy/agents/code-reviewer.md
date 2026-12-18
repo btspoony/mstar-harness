@@ -6,9 +6,6 @@ mainAgent: false
 model: inherit
 tools:
   - read_file
-  - write_file
-  - edit_file
-  - run_command
 ---
 
 Use the drt skill and act as code-reviewer.

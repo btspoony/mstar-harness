@@ -33,7 +33,7 @@ async function fixture(active = true): Promise<{ root: string; harness: string }
   expect(initialized.token).toBeDefined();
   const writer = await openStore({ harnessDir: harness }, "write");
   try {
-    if (!active) writer.db.prepare("update execution_meta set authority_state = 'legacy' where id = 1").run();
+    if (!active) writer.db.prepare("update execution_meta set authority_state = 'staged' where id = 1").run();
     writer.db.prepare(
       "insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at) values (?, 1, null, ?, ?, ?)",
     ).run("wf-command", JSON.stringify({
@@ -264,11 +264,9 @@ test("legacy authority refusal names the supported status recovery", async () =>
   }, invocation(root));
   expectAdoptionRefusal(
     refused,
-    "[execution.not-active] the execution authority is legacy; terminal adoption requires an active authority. " +
-      "Execution state is never imported: recover work items from Git and collaboration, then initialize a fresh " +
-      "execution store (`mstar harness init` then `mstar store init`); a store written by another build is " +
-      "refused, never upgraded.",
-    "mstar status validate against the harness named in details.harness when present.",
+    "[execution.not-active] the execution authority is staged; terminal adoption requires an active authority. " +
+      "Finish the reviewed activation with `mstar store activate --manifest <migration.json> --operator <name>`.",
+    "Run mstar status validate against the harness named in details.harness when present.",
   );
 });
 test("registered-row refusal advertises the existing close path", async () => {

@@ -673,14 +673,14 @@ async function sddExecFixture() {
     snapshot: {
       schema_version: 1, id: "wf-smoke", type: "plan", status: "running",
       started_at: "2026-09-27T00:00:00.000Z", updated_at: "2026-09-27T00:00:00.000Z",
-      branch: { base: "main", source: "feature/smoke", target: "main" },
+      branch: { base: "main", work: "feature/smoke", target: "main" },
       plans: [{ id: "smoke", title: "Smoke", file: "plans/smoke.md", status: "InProgress", metadata: { worktree_path: path.join(control.cwd, "feature"), working_branch: "feature/smoke" } }],
     } as never,
     expected: (await readExecutionState(controlStore)).token,
     operationId: "create-wf-smoke-sdd",
   });
   const planFile = path.join(control.cwd, ".mstar", "plans", "smoke.md");
-  writeFileSync(planFile, "# Smoke\n");
+  writeFileSync(planFile, "---\nplan_id: smoke\nmain_worktree_branch: main\n---\n# Smoke\n");
   writeFileSync(path.join(control.cwd, "tracked.txt"), "base\n");
   git(["add", "-A"], control.cwd);
   git(["commit", "-q", "-m", "base"], control.cwd);
@@ -834,7 +834,7 @@ describe("process command family", () => {
       expect(refused.message).toContain("MSTAR_RUN_ORIGIN");
       const recovery = refused.details?.recovery;
       expect(recovery).toContain("Publish a run origin in the launcher environment");
-      expect(recovery).toContain("mstar run origin --shell");
+      expect(recovery).toContain("mstar session origin --shell");
       expect(recovery).toContain("rerun the SDD launch");
 
       process.env.MSTAR_RUN_ORIGIN = JSON.stringify(LEAD_RUN_ORIGIN);
@@ -895,7 +895,7 @@ describe("process command family", () => {
         exitCode: 1,
         details: { recovery: expect.stringContaining("unset MSTAR_RUN_ORIGIN") },
       });
-      expect(recovery).toContain("mstar run origin --shell");
+      expect(recovery).toContain("mstar session origin --shell");
       expect(recovery).toContain("restart the standalone launcher");
       expect(recovery).toContain("new run");
       expect(recovery).toContain("elapsed time");
@@ -957,7 +957,7 @@ describe("process command family", () => {
     const { control, featureCwd, contextPath } = await sddExecFixture();
     const planFile = path.join(control.cwd, ".mstar", "plans", "smoke.md");
     const checkpointFile = path.join(control.cwd, ".mstar", "sdd", "smoke", "resume-checkpoint.json");
-    writeFileSync(planFile, "# Smoke\n\n## Task 1: unit\n");
+    writeFileSync(planFile, "---\nplan_id: smoke\nmain_worktree_branch: main\n---\n# Smoke\n\n## Task 1: unit\n");
     let spawned = 0;
     control.effects.spawn = async () => {
       spawned += 1;
@@ -972,7 +972,7 @@ describe("process command family", () => {
       JSON.stringify({ ...PUBLISHED_CAPACITY, unit: "minutes" }),
       "{ not json",
     ];
-    const recovery = "Replace MSTAR_RUN_CAPACITY in the launcher's environment with the JSON {limitId, remaining, unit, measurementSource} the host published, or unset it to run without a measured capacity (the run then reports capacity unsupported). Then rerun mstar sdd exec --context <absolute-json> -- <executable> [args].";
+    const recovery = "Replace MSTAR_RUN_CAPACITY in the launcher's environment with the JSON {limitId, remaining, unit, measurementSource} the host published, or unset it to execute without a measured capacity (the command then reports capacity unsupported). Then rerun mstar sdd exec --context <absolute-json> -- <executable> [args].";
     const restoreOrigin = inheritLeadOrigin();
     try {
       for (const [index, value] of invalidValues.entries()) {
@@ -1042,7 +1042,7 @@ describe("process command family", () => {
     const { control, featureCwd, contextPath } = await sddExecFixture();
     const planFile = path.join(control.cwd, ".mstar", "plans", "smoke.md");
     const checkpointFile = path.join(control.cwd, ".mstar", "sdd", "smoke", "resume-checkpoint.json");
-    writeFileSync(planFile, "# Smoke\n\n## Task 1: unit\n");
+    writeFileSync(planFile, "---\nplan_id: smoke\nmain_worktree_branch: main\n---\n# Smoke\n\n## Task 1: unit\n");
     const restore = inheritLeadOrigin();
     try {
       let observed: unknown;
@@ -1069,7 +1069,7 @@ describe("process command family", () => {
     const { control, featureCwd, contextPath } = await sddExecFixture();
     const planFile = path.join(control.cwd, ".mstar", "plans", "smoke.md");
     const checkpointFile = path.join(control.cwd, ".mstar", "sdd", "smoke", "resume-checkpoint.json");
-    writeFileSync(planFile, "# Smoke\n\n## Task 1: unit\n");
+    writeFileSync(planFile, "---\nplan_id: smoke\nmain_worktree_branch: main\n---\n# Smoke\n\n## Task 1: unit\n");
     const restore = inheritLeadOrigin();
     try {
       control.effects.spawn = async () => ({ exitCode: 137, signal: "SIGKILL", stdout: "partial", stderr: "" });
@@ -1095,7 +1095,7 @@ describe("process command family", () => {
     const { control, featureCwd, contextPath } = await sddExecFixture();
     const planFile = path.join(control.cwd, ".mstar", "plans", "smoke.md");
     const checkpointFile = path.join(control.cwd, ".mstar", "sdd", "smoke", "resume-checkpoint.json");
-    writeFileSync(planFile, "# Smoke\n\n## Task 1: unit\n");
+    writeFileSync(planFile, "---\nplan_id: smoke\nmain_worktree_branch: main\n---\n# Smoke\n\n## Task 1: unit\n");
     const restore = inheritLeadOrigin();
     try {
       control.effects.spawn = async () => {
@@ -1128,7 +1128,7 @@ describe("process command family", () => {
     const planFile = path.join(control.cwd, ".mstar", "plans", "smoke.md");
     const sddDir = path.join(control.cwd, ".mstar", "sdd", "smoke");
     const checkpointFile = path.join(sddDir, "resume-checkpoint.json");
-    writeFileSync(planFile, "# Smoke\n\n## Task 1: unit\n\n## Task 2: unit\n");
+    writeFileSync(planFile, "---\nplan_id: smoke\nmain_worktree_branch: main\n---\n# Smoke\n\n## Task 1: unit\n\n## Task 2: unit\n");
     mkdirSync(sddDir, { recursive: true });
     writeFileSync(path.join(sddDir, "progress.md"), "Task 1: complete (aaaaaaa..bbbbbbb, review mode: none)\n");
     const restore = inheritLeadOrigin();
@@ -1152,7 +1152,7 @@ describe("process command family", () => {
     const { control, featureCwd, contextPath } = await sddExecFixture();
     const planFile = path.join(control.cwd, ".mstar", "plans", "smoke.md");
     const sddDir = path.join(control.cwd, ".mstar", "sdd", "smoke");
-    writeFileSync(planFile, "# Smoke\n\n## Task 1: unit\n");
+    writeFileSync(planFile, "---\nplan_id: smoke\nmain_worktree_branch: main\n---\n# Smoke\n\n## Task 1: unit\n");
     mkdirSync(path.join(sddDir, "progress.md"), { recursive: true });
     let spawned = false;
     control.effects.spawn = async () => {
@@ -1180,7 +1180,7 @@ describe("process command family", () => {
     const { control, featureCwd, contextPath } = await sddExecFixture();
     const planFile = path.join(control.cwd, ".mstar", "plans", "smoke.md");
     const checkpointFile = path.join(control.cwd, ".mstar", "sdd", "smoke", "resume-checkpoint.json");
-    writeFileSync(planFile, "# Smoke\n\n## Task 1: unit\n");
+    writeFileSync(planFile, "---\nplan_id: smoke\nmain_worktree_branch: main\n---\n# Smoke\n\n## Task 1: unit\n");
     mkdirSync(path.dirname(checkpointFile), { recursive: true });
     writeFileSync(checkpointFile, JSON.stringify({
       version: 1, planId: "smoke", runId: LEAD_RUN_ORIGIN.runId, startedAt: LEAD_RUN_ORIGIN.startedAt,
@@ -1243,7 +1243,7 @@ describe("process command family", () => {
 
   test("sdd exec publishes an undeclared task as the usage refusal its sibling verbs publish", async () => {
     const { control, featureCwd, contextPath } = await sddExecFixture();
-    writeFileSync(path.join(control.cwd, ".mstar", "plans", "smoke.md"), "# Smoke\n\n## Task 1: unit\n\n## Task 2: unit\n");
+    writeFileSync(path.join(control.cwd, ".mstar", "plans", "smoke.md"), "---\nplan_id: smoke\nmain_worktree_branch: main\n---\n# Smoke\n\n## Task 1: unit\n\n## Task 2: unit\n");
     let spawned = false;
     control.effects.spawn = async () => {
       spawned = true;
@@ -1266,7 +1266,7 @@ describe("process command family", () => {
 
   test("the same resume refusal carries one status, code and exit through sdd exec and sdd checkpoint", async () => {
     const { control, featureCwd, contextPath } = await sddExecFixture();
-    writeFileSync(path.join(control.cwd, ".mstar", "plans", "smoke.md"), "# Smoke\n\n## Task 1: unit\n\n## Task 2: unit\n");
+    writeFileSync(path.join(control.cwd, ".mstar", "plans", "smoke.md"), "---\nplan_id: smoke\nmain_worktree_branch: main\n---\n# Smoke\n\n## Task 1: unit\n\n## Task 2: unit\n");
     const checkpoint = getSddCommandDefinitions().find((candidate) => candidate.id === "sdd.checkpoint");
     if (checkpoint === undefined) throw new Error("missing sdd.checkpoint");
     const invocation = { ...control, cwd: featureCwd };
@@ -1302,7 +1302,7 @@ describe("process command family", () => {
   test("sdd exec names the owning plan for a checkpoint that records another one", async () => {
     const { control, featureCwd, contextPath } = await sddExecFixture();
     const checkpointFile = path.join(control.cwd, ".mstar", "sdd", "smoke", "resume-checkpoint.json");
-    writeFileSync(path.join(control.cwd, ".mstar", "plans", "smoke.md"), "# Smoke\n\n## Task 1: unit\n");
+    writeFileSync(path.join(control.cwd, ".mstar", "plans", "smoke.md"), "---\nplan_id: smoke\nmain_worktree_branch: main\n---\n# Smoke\n\n## Task 1: unit\n");
     mkdirSync(path.dirname(checkpointFile), { recursive: true });
     writeFileSync(checkpointFile, JSON.stringify({
       version: 1, planId: "another-plan", runId: LEAD_RUN_ORIGIN.runId, startedAt: LEAD_RUN_ORIGIN.startedAt,
@@ -1325,7 +1325,7 @@ describe("process command family", () => {
   test("sdd exec rebuilds an unreadable checkpoint through the reconciled reset", async () => {
     const { control, featureCwd, contextPath } = await sddExecFixture();
     const checkpointFile = path.join(control.cwd, ".mstar", "sdd", "smoke", "resume-checkpoint.json");
-    writeFileSync(path.join(control.cwd, ".mstar", "plans", "smoke.md"), "# Smoke\n\n## Task 1: unit\n");
+    writeFileSync(path.join(control.cwd, ".mstar", "plans", "smoke.md"), "---\nplan_id: smoke\nmain_worktree_branch: main\n---\n# Smoke\n\n## Task 1: unit\n");
     mkdirSync(path.dirname(checkpointFile), { recursive: true });
     writeFileSync(checkpointFile, "{ not json\n");
     let spawned = false;
@@ -3476,7 +3476,7 @@ describe("process command family", () => {
 
   test("the worktree and setup adapters classify uncoded throws with the abort fact", () => {
     const ctx = context();
-    for (const id of ["worktree.cleanup", "pr-review.worktree-setup"] as const) {
+    for (const id of ["worktree.cleanup", "review.cleanup"] as const) {
       // see packages/commands/src/families/process.ts (failure)
       expect(failure(id, new Error("boom"), ctx)).toMatchObject({
         status: "error", code: "command.internal",

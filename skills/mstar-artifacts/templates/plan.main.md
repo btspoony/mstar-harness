@@ -1,5 +1,5 @@
 ---
-plan_id: <plan id — equals the registered `--plan-id`>
+plan_id: <plan id — equals the registered plan row id>
 title: <Feature Name>
 execution: sdd
 working_branch: <branch that carries this plan's work>

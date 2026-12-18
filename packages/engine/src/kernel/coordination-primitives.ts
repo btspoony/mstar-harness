@@ -392,14 +392,13 @@ export function storedAcceptanceOf(record: Record<string, unknown>): Record<stri
 }
 
 function storedDeliveryOf(record: Record<string, unknown>): Record<string, unknown> | undefined {
-  if (record.delivery !== undefined && record.integration !== undefined) return undefined;
-  const member = record.delivery ?? record.integration;
+  const member = record.delivery;
   return isPlainObject(member) ? member : undefined;
 }
 
 function validateCompletionRecord(value: unknown, what: string, route: RowValidationRoute): ValidationResult[] {
   if (!isPlainObject(value)) return [invalid("coordination.row.completion-shape", `${what} must be an object`)];
-  const allowed = ["source_branch", "source_sha", "worktree_path", "review_base", "review_head", "qc", "acceptance", "qa", "delivery", "integration", "completed_by", "completed_at", "operation_id", "evidence_file"];
+  const allowed = ["source_branch", "source_sha", "worktree_path", "review_base", "review_head", "qc", "acceptance", "qa", "delivery", "completed_by", "completed_at", "operation_id", "evidence_file"];
   const violations = Object.keys(value)
     .filter((key) => !allowed.includes(key))
     .map((key) => invalid("coordination.row.completion-field", `${what} has unexpected key: ${key}`));
@@ -455,31 +454,24 @@ function validateCompletionRecord(value: unknown, what: string, route: RowValida
     violations.push(...validateEvidenceRef(acceptance.report, `${what}.acceptance.report`));
   }
   const delivery = storedDeliveryOf(value);
-  if (route !== "integration" && (value.delivery !== undefined || value.integration !== undefined)) {
+  if (route !== "integration" && value.delivery !== undefined) {
     violations.push(invalid("coordination.row.completion-field", `${what}.delivery is only valid for integration delivery`));
   }
   if (route === "integration" && delivery === undefined) {
     violations.push(invalid("coordination.row.completion-field", `${what}.delivery is required for verified integration delivery`));
   }
   if (delivery !== undefined) {
-    const key = value.delivery !== undefined ? "delivery" : "integration";
-    const fields =
-      key === "delivery"
-        ? ["base_sha", "result_sha", "layer_ref"]
-        : ["target_branch", "worktree_path", "base_sha", "result_sha", "verified_at"];
+    const fields = ["base_sha", "result_sha", "layer_ref"];
     for (const member of Object.keys(delivery)) {
-      if (!fields.includes(member)) violations.push(invalid("coordination.row.completion-field", `${what}.${key} has unexpected key: ${member}`));
+      if (!fields.includes(member)) violations.push(invalid("coordination.row.completion-field", `${what}.delivery has unexpected key: ${member}`));
     }
     for (const member of fields) {
-      if (!isNonEmptyString(delivery[member])) violations.push(invalid("coordination.row.completion-field", `${what}.${key}.${member} is required`));
+      if (!isNonEmptyString(delivery[member])) violations.push(invalid("coordination.row.completion-field", `${what}.delivery.${member} is required`));
     }
     for (const member of ["base_sha", "result_sha"]) {
       if (typeof delivery[member] !== "string" || !GIT_SHA.test(delivery[member])) {
-        violations.push(invalid("coordination.row.completion-field", `${what}.${key}.${member} must be a full Git object id`));
+        violations.push(invalid("coordination.row.completion-field", `${what}.delivery.${member} must be a full Git object id`));
       }
-    }
-    if (key === "integration" && (typeof delivery.worktree_path !== "string" || !isAbsolute(delivery.worktree_path))) {
-      violations.push(invalid("coordination.row.completion-field", `${what}.integration.worktree_path must be absolute`));
     }
   }
   return violations;

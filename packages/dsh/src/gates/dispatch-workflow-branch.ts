@@ -50,9 +50,7 @@ async function writableFanOutUncovered(
   const rows = activeRowsOf(source.snapshot)
   for (const row of rows) {
     if (row === undefined || row.status !== 'InProgress') continue
-    const planId = typeof row.id === 'string' && row.id !== '' ? row.id
-      : typeof row.plan_id === 'string' && row.plan_id !== '' ? row.plan_id
-      : 'in-progress-plan'
+    const planId = typeof row.id === 'string' && row.id !== '' ? row.id : 'in-progress-plan'
     const metadata = asRecord(row.metadata)
     const scopeRecorded =
       typeof metadata?.worktree_path === 'string' && metadata.worktree_path !== '' &&

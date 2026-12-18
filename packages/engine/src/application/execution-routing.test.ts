@@ -65,7 +65,7 @@ async function activeStore(fx: Fixture): Promise<void> {
 }
 
 /** Flip the recorded authority state directly; the store keeps its data. */
-async function setAuthorityState(fx: Fixture, state: "legacy" | "staged" | "active"): Promise<void> {
+async function setAuthorityState(fx: Fixture, state: "staged" | "active"): Promise<void> {
   const handle = await openStore(fx.context, "write");
   try {
     handle.db.prepare("update execution_meta set authority_state = ? where id = 1").run(state);
@@ -141,7 +141,7 @@ describe("execution-route \u2014 every non-ACTIVE store is a typed refusal with 
   });
 
   test("a PRESENT but non-ACTIVE store refuses execution.not-active naming its activation or fresh-store recovery", async () => {
-    for (const state of ["legacy", "staged"] as const) {
+    for (const state of ["staged"] as const) {
       const fx = tracked(workspace(`exec-route-${state}-`));
       await activeStore(fx);
       await setAuthorityState(fx, state);
@@ -222,7 +222,7 @@ describe("execution-route \u2014 every non-ACTIVE store is a typed refusal with 
     expect(active.diagnostics).toEqual([]);
     expect(active.sources.map((source) => source.sourceKey)).toContain("root:harness:execution/registry");
 
-    await setAuthorityState(fx, "legacy");
+    await setAuthorityState(fx, "staged");
     expect(await refusalOf(() => captureProjectionSources(fx.context))).toMatchObject({ code: "execution.not-active" });
     // A projection-consuming read surfaces the same typed cause.
     expect(await refusalOf(() => withStoreRead(fx.context, queryDashboard("workflows")))).toMatchObject({

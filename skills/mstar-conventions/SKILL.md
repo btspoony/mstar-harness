@@ -5,7 +5,7 @@ description: harness 路径约定：`{HARNESS_DIR}`/`{PLAN_DIR}`/`{SDD_DIR}`/`{A
 
 ## Load order（必读顺序）
 
-Read `mstar-harness-core` first on `lead`/`standard` startup; a `direct` unit loads this skill from the selected closure and takes Mode/Authority/Evidence from `drt` § Direct protocol. Optional by action: `mstar-artifacts`, `mstar-project-governance`, `mstar-branch-worktree`, `mstar-review-qc`, `mstar-sdd`.
+Read `mstar-harness-core` first on a `lead` startup or a `standard`-preset load; a `direct` unit loads this skill from the selected closure and takes Mode/Authority/Evidence from `drt` § Direct protocol. Optional by action: `mstar-artifacts`, `mstar-collaboration`, `mstar-branch-worktree`, `mstar-review-qc`, `mstar-sdd`.
 
 ## Workflow
 
@@ -29,8 +29,8 @@ Read `mstar-harness-core` first on `lead`/`standard` startup; a `direct` unit lo
 | `{WORKFLOW_DIR}` | `{HARNESS_DIR}/workflows/` |
 | `{NOTES_DIR}` | `{HARNESS_DIR}/notes/`（`.mstarc` `notes_dir`；gitignored，无 DB、无 schema、无 gate） |
 | `{REVIEW_DIR}` | `{HARNESS_DIR}/reviews/` |
-| `{HARNESS_DIR}/store.db` | execution authority；document/issue/milestone 分界 → `mstar-artifacts` / `mstar-project-governance` |
-| `{HARNESS_DIR}/planboard.md` | 本地指针板；语法与读写 → `mstar-iteration` Phase 1 §1.1 / Phase 3 §3.3；漂移 → `mstar planboard check` |
+| `{HARNESS_DIR}/store.db` | execution authority；document/issue/milestone 分界 → `mstar-artifacts` / `mstar-collaboration` |
+| `{HARNESS_DIR}/planboard.md` | 本地指针板；语法与读写 → `mstar-iteration` Phase 1 §1.1 / Phase 3 §3.3；漂移 → `mstar iteration planboard` |
 
 > **Engine check:** engine `resolveHarnessDir` / `resolvePlanDir` / `resolveSddDir` / `resolveIterationDir` / `resolveKnowledgeDir` / `resolveSpecsDir` / `resolveAdrDir` / `resolveWorkflowDir` / `resolveNotesDir` / `resolveReviewDir` — or run `mstar harness paths [path]`, whose JSON envelope prints the resolved dirs (including `specsDir`, `knowledgeDir`, `adrDir`) — to confirm the resolution below. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
@@ -58,7 +58,7 @@ INI 子集、目录键、`enforcement` 优先级与相邻配置查找 → **`ref
 
 ## Execution / issue store 路径与权威分界
 
-四条 authority lane：Git documents（knowledge/specs/ADR/changelog）、collaboration/provider work items（repository issues/milestones 与 0..1 Linear binding）、`planboard.md`（短期指针，无状态权威）、disposable execution store。字段权威与 registration transaction → **`mstar-artifacts`**；missing store 拒绝 `store.not-initialized` → **`mstar-use-cli/references/checks-and-lints.md`**；staged store 拒绝 ordinary mutations 与 authority-shaped reads（`store.not-active`），仅展示 authority state → **`mstar-use-cli/references/status-and-registers.md`**；issue/milestone 仓库级规则 → **`mstar-project-governance`**。
+四条 authority lane：Git documents（knowledge/specs/ADR/changelog）、collaboration/provider work items（repository issues/milestones 与 0..1 Linear binding）、`planboard.md`（短期指针，无状态权威）、disposable execution store。字段权威与 registration transaction → **`mstar-artifacts`**；missing store 拒绝 `store.not-initialized` → **`mstar-use-cli/references/checks-and-lints.md`**；staged store 拒绝 ordinary mutations 与 authority-shaped reads（`store.not-active`），仅展示 authority state → **`mstar-use-cli/references/status-and-registers.md`**；issue/milestone 仓库级规则 → **`mstar-collaboration`**。
 
 ### Markdown 索引退役（contract §4）
 
@@ -115,5 +115,4 @@ Plans are written to **`{PLAN_DIR}`** when persistent plan tracking is enabled. 
 - `references/git-tracking-and-gitignore.md` — 改根 `.gitignore`、判断 tracked/ignored 或 multi-worktree 可见性时打开
 - `references/effort-estimation.md` — 写 Effort / 工期字段时打开
 - `references/artifact-storage-paths.md` — 落盘任何产物、需要路径符号解析结果时打开；产物存储路径 SSOT
-- **`mstar-project-governance`** `mstar-project-governance/references/migration-source-shapes.md` — 审查 historical execution/register 迁移映射时打开
 - **`mstar-artifacts`** — main plans、review bundles、execution/issue fields、knowledge 与 templates

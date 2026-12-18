@@ -5,7 +5,7 @@ description: Spec-Driven 双阶段门禁：Prepare（specify→clarify→plan）
 
 ## Load order（必读顺序）
 
-Read `mstar-harness-core` first on `lead`/`standard` startup. `{PLAN_DIR}` and plan-file placement → `mstar-conventions`.
+Read `mstar-harness-core` first on a `lead` startup or a `standard`-preset load. `{PLAN_DIR}` and plan-file placement → `mstar-conventions`.
 
 ## 适用范围：`lead` only
 
@@ -33,7 +33,7 @@ Read `mstar-harness-core` first on `lead`/`standard` startup. `{PLAN_DIR}` and p
   - **Criterion/任务 trace（锁 plan 前）**：正文 `## Acceptance Criteria` 必须是六列表格 `ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition`；每行重复 `goal_contract_revision`、至少关联一个在 Expected behavior change 或 Success signals 中以 `- G<N>: …` 列出的 goal item，并只声明一个 evidence type（`test`、`trace`、`screenshot/video`、`manual checklist`）；每个 task 在 Files 之后写 `Satisfies: <criterion ids>`。未溯源的 criterion、无 criterion 覆盖的 goal item、缺失或非法 evidence type、无 `Satisfies` 的 task 均拒绝锁 plan，报出受影响 id 与修正；判据 → **`mstar-artifacts/references/plan-quality-bar.md`** item 1。
   - **Verification declaration（锁 plan 前）**：front matter 声明正交两轴 `verification_surface`（`visual` | `behavioral` | `none`）与 `verification_cadence`（`final` | `sync-checkpoint` | `async-sidecar`；`external-e2e` 仅由独立授权的 `mstar-e2e` workflow 声明，开发 plan 不得声明）；`visual`/`behavioral` 须 owner-confirmed，只有 `visual` 须带 confirmed `prototype_revision`（`behavioral` 可无原型基线）。`sync-checkpoint` 在正文声明 `## Verification Checkpoints`（仅高风险转折边界）；`async-sidecar` 在正文声明 `## Async Verification`（`base_sha` 指向 `branch.base` / `delivery.base_sha`、`bootstrap`、`probe`、`scenarios`、`redaction`）；`final`/`none` 省略两节。`none` 仅可配 `final`，`external-e2e` 在开发 plan 拒绝，缺章或非法组合拒绝锁 plan。矩阵与边界 → **`references/verification.md`**；契约 → **`mstar-verification/references/shared/evidence-contract.md`** § Verification checkpoints · **`mstar-verification/references/shared/async-sidecar.md`** § Async Verification。
   - **长期方案优先**：默认先设计目标状态，再裁剪本轮可交付切片；不得以“临时方案 / 混合方案 / 以后再说”替代目标设计。
-  - **Durable Roadmap Gate**：若本轮只做部分范围，plan 必须写明 roadmap（批次、依赖、暂缓项、owner/触发条件、最终完成定义）。只有一句“后续再做 / next plan”视为未通过 plan gate。
+  - **Tracked Follow-up Gate**：若本轮只做部分范围，plan 必须写明 roadmap（批次、依赖、暂缓项、owner/触发条件、最终完成定义）。只有一句“后续再做 / next plan”视为未通过 plan gate。
   - **Recall receipt（锁 plan 前）**：记录相关 knowledge/research 输入——复用与被否决策一并注明；无适用输入时**如实记空**。不做全库扫描、不发明知识；收据缺失不进入 plan lock。语义 → `mstar-artifacts/references/plan-workflow-lifecycle-contract.md`。
   - **ADR 落地（锁 plan 前）**：裁决 `clarify` 的每个 `ADR-candidate`——本轮不实施、须跨本轮存活 → 按 `proposed/TEMPLATE.md` 创建 `{ADR_DIR}/proposed/<class>/` 记录（写入承载本次交付的检出，`mstar harness paths --check` 语义），plan 引用路径；本轮实施 → 不在此落盘，`Done` 前经 `## Review Gate Summary` 的 `ADR: <path>` 行指向 `implemented/`（唯一 carrier → `mstar-artifacts/references/plan-files-and-reports.md`）；实施既有 `proposed/` 记录的变更在同一变更内按 lifecycle 提升为 `implemented/` 并让该行改指路径；被裁掉的候选不再记录。判据 → `mstar-doc-corpus/references/adr.md` § Proposed or implemented。
 - **开发 AC 审查**：锁 plan 前逐项退回把 live API/provider receipt、具名或已认证 host/account、安装后的 plugin/artifact、真机/已部署环境作为开发任务/验收门禁的条目；同轮改写为隔离 fixtures、单元/组件/集成测试或本地构建 CLI/MCP 的对应证明（前端 plan 的本地 `verification_surface: visual` 取证不属此类）。另行显式授权的独立 operational/E2E workflow 可有自身真实场景，不倒灌开发 plan。此项为语义审查，不用关键词扫描充当机器 gate。
@@ -86,7 +86,7 @@ per-plan Done 是 per-plan 的闭环终点；compound 是每个 **development pl
 ## Plan 目录与审查证据（启用 `{PLAN_DIR}` 时）
 
 - 进入 `InReview` 后，QC/PM Acceptance 原始过程报告默认落入 `{SDD_DIR}/review/`（**SDD 默认单席** `qc1` + 必需的 `qc-consolidated`；具名 risk 追加 lens 席位，tri 为显式 override；**inline** 单席 `qc.md`）。**fix 后默认 targeted re-review**。SDD per-task review 仅在选中时于 implement 波次内完成（`mstar-sdd` task reviewer）。PM 将 durable gate summary 回写主 plan / store.db-backed plan 行（经 `mstar plan progress` 等公共动词），而不是把 raw reports 作为默认 git 产物。
-- 非阻断项与后续技术债：PM 汇总后经 `mstar plan issue-add`（计划内）/ `mstar issue add` 捕获到 `{HARNESS_DIR}/store.db`；关闭用 `mstar plan issue-close` / `mstar issue close | waive | duplicate | supersede`。project register 仅迁移历史，不是写入目标。捕获契约 → **`mstar-project-governance`「Issue capture」**；severity 词表 → **`mstar-artifacts/references/status-and-residuals.md`**「Residual findings：severity」。
+- 非阻断项与后续技术债：PM 汇总后经 `mstar plan issue-add`（计划内）/ `mstar issue add` 捕获到仓库 collaboration issue store；关闭用 `mstar plan issue-close` / `mstar issue close | waive | duplicate | supersede`。project register 仅迁移历史，不是写入目标。捕获契约 → **`mstar-collaboration`「Issue capture」**；severity 词表 → **`mstar-artifacts/references/status-and-residuals.md`**「Residual findings：severity」。
 
 ## 快速判定（PM）
 
@@ -95,7 +95,7 @@ per-plan Done 是 per-plan 的闭环终点；compound 是每个 **development pl
 3. 意图门禁是否满足（真实目标 / 成功判据 / 非目标已写明）？
 4. `plan` 是否完成并可引用？
 5. 若 plan 涉及 UI 工作：`DESIGN.md` 是否存在且满足声明的 completeness level（见 `mstar-design-md`）？
-6. 若分批/暂缓/临时绕行，Durable Roadmap Gate 是否落在可追踪载体——plan、CreatePlan mirror、store issue、PM Task Board 或含关联证据的 milestone——而不是只在对话里？
+6. 若分批/暂缓/临时绕行，Tracked Follow-up Gate 是否落在可追踪载体——plan、CreatePlan mirror、store issue、PM Task Board 或含关联证据的 milestone——而不是只在对话里？
 7. `tasks` 是否完成？
 8. Assignment front matter 是否含 **`task_category`**（实现类任务）并与 Owner 一致？
 9. 若中途出现 plan drift，是否先回写再继续？

@@ -20,12 +20,13 @@ describe("project-root path resolution — relative dev-command args (audit-002)
       // against MSTAR_CLI_PROJECT_ROOT, not the process cwd (the bug class
       // this regression guards: `bun run cli:dev skill lint skills/mstar-audit`
       // used to look under the package-local skills dir).
-      const result = runCli(["skill", "lint", "skills/mstar-audit"], {
+      const result = runCli(["lint", "skills/mstar-audit", "--type", "skill"], {
         cwd: join(dir, "skills"),
         env: { MSTAR_CLI_PROJECT_ROOT: dir },
       });
       expect(result.exitCode).toBe(0);
-      expect(cliEnvelope(result, "ok", "skill.lint.ok").data).toMatchObject({ ok: true, violations: [], exempt: false });
+      expect(cliEnvelope(result, "ok", "lint.ok").data).toMatchObject({ exempt: false });
+      expect(lintResults(result)[0]?.violations).toEqual([]);
     });
   });
 
@@ -40,9 +41,10 @@ describe("project-root path resolution — relative dev-command args (audit-002)
       // keep going up to the root `workspaces` marker (the `bun run --cwd
       // packages/cli dev` shape: env unset, process cwd = packages/cli).
       writeFileSync(join(member, "package.json"), JSON.stringify({ name: "@mono/cli" }));
-      const result = runCli(["skill", "lint", "skills/mstar-audit"], { cwd: member });
+      const result = runCli(["lint", "skills/mstar-audit", "--type", "skill"], { cwd: member });
       expect(result.exitCode).toBe(0);
-      expect(cliEnvelope(result, "ok", "skill.lint.ok").data).toMatchObject({ ok: true, violations: [], exempt: false });
+      expect(cliEnvelope(result, "ok", "lint.ok").data).toMatchObject({ exempt: false });
+      expect(lintResults(result)[0]?.violations).toEqual([]);
     });
   });
 
@@ -53,9 +55,10 @@ describe("project-root path resolution — relative dev-command args (audit-002)
       writeFileSync(join(dir, "skills", "mstar-audit", "SKILL.md"), SKILL_GOOD);
       const nested = join(dir, "src", "deep");
       mkdirSync(nested, { recursive: true });
-      const result = runCli(["skill", "lint", "skills/mstar-audit"], { cwd: nested });
+      const result = runCli(["lint", "skills/mstar-audit", "--type", "skill"], { cwd: nested });
       expect(result.exitCode).toBe(0);
-      expect(cliEnvelope(result, "ok", "skill.lint.ok").data).toMatchObject({ ok: true, violations: [], exempt: false });
+      expect(cliEnvelope(result, "ok", "lint.ok").data).toMatchObject({ exempt: false });
+      expect(lintResults(result)[0]?.violations).toEqual([]);
     });
   });
 
@@ -64,10 +67,10 @@ describe("project-root path resolution — relative dev-command args (audit-002)
       // no package.json anywhere above the fixture — relative args stay
       // cwd-relative by terminal fallback, so the arg must NOT find the
       // fixture under the bare cwd.
-      const result = runCli(["skill", "lint", "skills/mstar-audit"], { cwd: dir });
+      const result = runCli(["lint", "skills/mstar-audit", "--type", "skill"], { cwd: dir });
       expect(result.exitCode).toBe(1);
       const refusal = cliEnvelope(result, "refused");
-      expect(refusal.message).toContain("SKILL.md not found");
+      expect(refusal.message).toContain("lint target not found");
       expect(refusal.message).toContain(join(dir, "skills", "mstar-audit"));
     });
   });
@@ -76,11 +79,12 @@ describe("project-root path resolution — relative dev-command args (audit-002)
     withTempDir("mstar-slice4-cli-", (dir) => {
       mkdirSync(join(dir, "elsewhere"), { recursive: true });
       writeFileSync(join(dir, "elsewhere", "SKILL.md"), SKILL_GOOD);
-      const result = runCli(["skill", "lint", join(dir, "elsewhere")], {
+      const result = runCli(["lint", join(dir, "elsewhere"), "--type", "skill"], {
         env: { MSTAR_CLI_PROJECT_ROOT: join(dir, "nope") },
       });
       expect(result.exitCode).toBe(0);
-      expect(cliEnvelope(result, "ok", "skill.lint.ok").data).toMatchObject({ ok: true, violations: [], exempt: false });
+      expect(cliEnvelope(result, "ok", "lint.ok").data).toMatchObject({ exempt: false });
+      expect(lintResults(result)[0]?.violations).toEqual([]);
     });
   });
 });
@@ -122,15 +126,16 @@ plan_path: .mstar/plans/20260808-example.md
     assert: (dir: string, result: RunResult) => void;
   }[] = [
     {
-      name: "skill lint <relative skill dir>",
-      args: ["skill", "lint", "skills/mstar-audit"],
+      name: "lint --type skill <relative skill dir>",
+      args: ["lint", "skills/mstar-audit", "--type", "skill"],
       setup: (dir) => {
         mkdirSync(join(dir, "skills", "mstar-audit"), { recursive: true });
         writeFileSync(join(dir, "skills", "mstar-audit", "SKILL.md"), SKILL_GOOD);
       },
       assert: (_dir, result) => {
         expect(result.exitCode).toBe(0);
-        expect(cliEnvelope(result, "ok", "skill.lint.ok").data).toMatchObject({ ok: true, violations: [], exempt: false });
+        expect(cliEnvelope(result, "ok", "lint.ok").data).toMatchObject({ exempt: false });
+        expect(lintResults(result)[0]?.violations).toEqual([]);
       },
     },
     {
@@ -149,43 +154,39 @@ plan_path: .mstar/plans/20260808-example.md
       },
     },
     {
-      name: "dispatch validate <relative assignment file>",
-      args: ["dispatch", "validate", "assignments/assignment.md"],
+      name: "roles dispatch <relative assignment file>",
+      args: ["roles", "dispatch", "assignments/assignment.md"],
       setup: (dir) => {
         mkdirSync(join(dir, "assignments"), { recursive: true });
         writeFileSync(join(dir, "assignments", "assignment.md"), ASSIGNMENT_GOOD);
       },
       assert: (_dir, result) => {
         expect(result.exitCode).toBe(0);
-        expect(cliEnvelope(result, "ok", "dispatch.validate.ok").data).toMatchObject({ ok: true, violations: [] });
+        expect(cliEnvelope(result, "ok", "roles.dispatch.ok").data).toMatchObject({ ok: true, violations: [] });
       },
     },
     {
-      name: "compound validate <relative doc> + <relative --knowledge-dir>",
-      exit: 1,
-      args: ["compound", "validate", "knowledge/doc.md", "--knowledge-dir", "knowledge"],
+      name: "lint --type compound <relative doc>",
+      args: ["lint", "knowledge/doc.md", "--type", "compound"],
       setup: (dir) => {
         mkdirSync(join(dir, "knowledge"), { recursive: true });
         writeFileSync(join(dir, "knowledge", "doc.md"), KNOWLEDGE_GOOD);
       },
       assert: (_dir, result) => {
-        expect(result.exitCode).toBe(1);
-        const envelope = cliEnvelope(result, "refused", "compound.corpus.unresolved-harness");
-        const codes = envelope.details?.violations?.map(({ code }) => code) ?? [];
-        expect(codes).toContain("compound.corpus.unresolved-harness");
-        expect(codes).not.toContain("compound.scope.outside");
+        expect(result.exitCode).toBe(0);
+        expect(lintResults(result)[0]?.violations).toEqual([]);
       },
     },
     {
-      name: "design-md validate <relative design dir>",
-      args: ["design-md", "validate", "design"],
+      name: "lint --type design-md <relative design dir>",
+      args: ["lint", "design", "--type", "design-md"],
       setup: (dir) => {
         mkdirSync(join(dir, "design"), { recursive: true });
         writeFileSync(join(dir, "design", "DESIGN.md"), DESIGN_LEVEL1);
       },
       assert: (_dir, result) => {
         expect(result.exitCode).toBe(0);
-        expect(cliEnvelope(result, "ok", "design-md.validate.ok").data).toMatchObject({ ok: true, completeness: { level: "MVP" } });
+        expect(cliEnvelope(result, "ok", "lint.ok").data).toMatchObject({ completeness: { level: "MVP" } });
       },
     },
     {

@@ -4,24 +4,27 @@
  * Three facts belong to this pair specifically, and the host must not flatten any
  * of them:
  *
- *  - **Two empty states, one boolean-shaped input.** The list's `attribution` arm
- *    decides which absence a project-scoped read lands in: `present` with no rows
- *    means *this project has none* (`empty`), `absent` with no rows means *no
- *    project is attributed* (`not-applicable`-style `absent`). The host passes the
- *    DTO through; `iterationListModel` owns the arm.
+ *  - **Two empty states, one attribution input.** The list DTO's `attribution`
+ *    member decides which absence an unattributed read lands in: `present` with no
+ *    rows means *the catalog has no iterations* (`empty`), `absent` with no rows means
+ *    *the read is not attributed to a catalog* (`absent`). The host passes the DTO
+ *    through; `iterationListModel` owns the arm.
  *  - **The gate is a position, never a count.** The shared screen marks one of four
  *    reachable steps and names the fifth without ever marking it. The host renders
  *    no violation count and no "step 5 current".
  *  - **A `null` payload with a published generation is `absent`**, while a `null`
  *    payload with no generation is `unavailable` — the same distinction the
  *    Workflows pair pinned, expressed through the same `ABSENT_PROJECTION`.
+ *
+ * see packages/ui/src/view-model/iterations.ts
  */
 import type { IterationDTO, IterationListDTO, ReadEnvelope } from "@mstar-harness/engine/application";
 
-import { UNREACHABLE, asEnvelope, readAllListPages, refusalMessage, requiredCollaborationRefusal } from "./read-envelope";
+import { UNREACHABLE, asEnvelope, readAllListPages, refusalMessage } from "./read-envelope";
 import {
   iterationDetailModel,
   iterationListModel,
+  requiredCollaborationRefusal,
   type Copy,
   type IterationDetailCopy,
   type IterationDetailModel,
@@ -33,7 +36,7 @@ import {
 
 import { ABSENT_PROJECTION } from "./absent-projection";
 
-/** Where the pair answers. Iterations carry no project relation, so the list is store-wide. */
+/** Where the pair answers. Iterations are repository-scoped, so the list is store-wide. */
 export function iterationsPath(offset = 0): string {
   const params = new URLSearchParams({ limit: "200", offset: String(offset) });
   return `/api/iterations?${params.toString()}`;
@@ -84,7 +87,7 @@ export type IterationDetailOutcome =
   | { kind: "ready"; model: Resolved<IterationDetailModel> }
   | { kind: "failed"; message: string };
 
-/** One list read: store-wide, because iterations carry no project relation. */
+/** One list read: store-wide, because iterations are repository-scoped. */
 export async function readIterations(
   fetchImpl: typeof fetch,
   signal?: AbortSignal,

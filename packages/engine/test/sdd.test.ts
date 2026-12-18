@@ -2036,14 +2036,14 @@ describe("resolveSddExecutionContext — A3 declared-context resolution", () => 
       rmSync(root1, { recursive: true, force: true });
     }
 
-    // Headerless plan falls back conservatively to the workflow's explicit
-    // branch.base — never the branch observed at check time.
     const root2 = tmpRoot("sdd-ctx-mainbranch-headerless-");
     try {
       const f2 = executionFixture(root2);
       writeFileSync(f2.planFile, "# Plan\n\n## Task 1\n\n- implement\n");
       await seedWorkflow(f2, "wf-1", [scopedRow(f2)], { branch: { base: "main" } });
-      expect((await resolveSddExecutionContext(contextOf(f2))).planId).toBe(PLAN_ID);
+      const err = await errOfAsync(() => resolveSddExecutionContext(contextOf(f2)));
+      expect(err.exitCode).toBe(1);
+      expect(err.message).toContain("worktree.main.expected-branch-missing");
     } finally {
       rmSync(root2, { recursive: true, force: true });
     }

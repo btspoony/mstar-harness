@@ -264,7 +264,7 @@ export function ensureGlobalCli(opts: EnsureGlobalCliOpts): EnsureGlobalCliResul
     const kind = /EACCES|EPERM/.test(message) ? "permission" : "npm";
     log(`Global CLI install failed: ${message}`);
     log(`Failure kind: ${kind} (retry: npm i -g ${spec})`);
-    log(`Hint: run \`mstar-harness doctor\` to check the CLI on PATH.`);
+    log(`Hint: run \`mstar doctor\` to check the CLI on PATH.`);
     return { action: "failed", spec, message };
   }
 }

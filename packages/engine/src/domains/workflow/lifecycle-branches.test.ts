@@ -21,7 +21,7 @@ test("ownership returns plan branch provenance, never anchors, and keeps anchor-
 });
 
 test("missing workflow ids remain absent instead of fabricating owner provenance", () => {
-  expect(collectActiveLifecycleBranches([{ plans: [{ plan_id: "legacy-plan", metadata: { working_branch: "feature/legacy" } }] }])).toEqual([
-    { branch: "feature/legacy", workflowId: null, planId: "legacy-plan" },
+  expect(collectActiveLifecycleBranches([{ plans: [{ id: "plan-main", metadata: { working_branch: "feature/legacy" } }] }])).toEqual([
+    { branch: "feature/legacy", workflowId: null, planId: "plan-main" },
   ]);
 });

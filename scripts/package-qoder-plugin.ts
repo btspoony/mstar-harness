@@ -74,7 +74,7 @@ export function qoderSkillDocument(file: string, source: string): string {
   } else if (file === "skills/mstar-roles/references/project-manager/operating-contract.md") {
     result = result.replace(" (dsh Agent Teams board protocol → **`mstar-host`** → `mstar-host/references/host-quirks.md` § `dsh`)", "");
   } else if (file === "skills/mstar-iteration/references/phase-1-prepare.md") {
-    result = replaceRequired(result, /托管宿主 omp 用[^\n]*?；席位取得后/, "Qoder 使用 `mstar plan bind --workflow <id>`（形状 → **`mstar-use-cli`** `mstar-use-cli/references/plan-and-workflow.md`）；席位取得后");
+    result = replaceRequired(result, /托管宿主 omp 用[^\n]*?；席位取得后/, "Qoder 使用 `mstar workflow resume --workflow <id>`（形状 → **`mstar-use-cli`** `mstar-use-cli/references/plan-and-workflow.md`）；席位取得后");
   } else if (file === "skills/mstar-sdd/references/sticky-implementer-session.md") {
     result = replaceRequired(result, /^SSOT for mode selection and host session resume.*$/m, "SSOT for mode selection and host session resume → this file; run-origin/elapsed/remaining capability, `mstar sdd resume` unsupported conditions and `capped`/`timed_out` recovery → **`mstar-harness-core/references/run-outcome.md`**. Per-task artifacts → **`file-handoffs.md`**.");
     result = replaceRequired(result, /^`host` names the host.*$/m, "`host` names the host the ledger belongs to; `host_agent_id` identifies the session a supported resume would address.");
@@ -89,37 +89,16 @@ export function qoderSkillDocument(file: string, source: string): string {
     );
   } else if (file === "skills/mstar-audit/references/codebase-audit.md") {
     result = replaceRequired(result, /^- For the security category .*$/m, "- For the security category (or a security cluster), also give the **absolute path** to `references/security-review.md` alongside the playbook path. Include short **must check** and **not evidence** lists derived from those references.");
-  } else if (file === "skills/mstar-issue-mirror/SKILL.md") {
-    result = replaceRequired(result, /^- No Linear tools → DSH:.*$/m, "- No Linear tools → configure the host's Linear MCP server and its authorization. Details → References.");
-    result = replaceRequired(result, /^- Open when the host's Linear tool set.*$/m, "- Open when the host's Linear tool set must be configured or a mirror run reports no `mcp__linear__*` tools: `references/linear-mcp.md`");
-  } else if (file === "skills/mstar-issue-mirror/references/linear-mcp.md") {
-    result = replaceRequired(result, /\n## DSH specifics\n[\s\S]*$/, "\n");
-  } else if (file === "skills/mstar-remote-collaboration/SKILL.md") {
-    result = result.replace("or the DSH `@deepseek-ai/dsh-linear` connector and its authorization must be configured (enable it, then Connect Linear on the Plugins page)", "or the Linear server and its authorization must be configured");
-  } else if (file === "skills/orche/references/channel.md") {
-    result = replaceRequired(
-      result,
-      /## Carriers\n[\s\S]*$/,
-      [
-        "## Qoder channel",
-        "",
-        "Qoder has no mapped external cross-session channel; report that and use the in-session path. Never guess a target. When the current Qoder session exposes an in-session agent interface, launch a lead session only as the Layer 0 permission matrix allows and follow the contract steps above; otherwise hand the work to the owning lead or Owner.",
-        "",
-        "## Recovery",
-        "",
-        "- **Skill absent / environment check fails:** name the leg; follow the carrier's instruction; otherwise use the in-session path.",
-        "- **No mapped target:** report it; never substitute one.",
-        "- **Start fails / not-ready:** read the session, repair collision/prompt, retry once; if unrepaired, report cause and repair.",
-        "- **Agent lost:** verify this run's artifact matches the round's head/baseline; if not, open a fresh session and re-dispatch.",
-        "- **Approval/question dialog:** read the UI, stop for the Owner's decision, resume after it is answered; never force past a permission decision.",
-        "",
-        "## Limits",
-        "",
-        "- Another machine's session uses the carrier's transport; never substitute another carrier.",
-        "- An unshown state is unconfirmed, never inferred.",
-        "",
-      ].join("\n"),
-    );
+  } else if (file === "skills/mstar-collaboration/SKILL.md") {
+    result = replaceRequired(result, /^- `references\/linear-mirror\.md` — .*$/m, "- `references/linear-mirror.md` — 运行 `mstar issue-sync pending|apply|ingest` 或配置宿主 Linear MCP 连接器时打开");
+  } else if (file === "skills/mstar-collaboration/references/linear-mirror.md") {
+    result = replaceRequired(result, /^- No Linear tools → DSH:.*$/m, "- No Linear tools → configure the host's Linear MCP server and its authorization. Details → § Linear MCP setup.");
+    result = replaceRequired(result, /\n### DSH specifics\n[\s\S]*$/, "\n");
+  } else if (file === "skills/mgr/references/async-shadow-verification.md") {
+    result = result.replace("Load `orche/references/channel.md` for launch, send, read, timeout/retry, patrol and cleanup.", "For launch, send, read, timeout/retry, patrol and cleanup on Qoder, use only an exposed in-session agent interface; there is no mapped external channel — otherwise hand off to the owning lead or Owner.");
+  } else if (file === "skills/mstar-pr-loop/references/external-review-seat.md") {
+    result = result.replace("Carrier discovery, launch, send, read, timeout/retry, patrol and cleanup are owned once by **`orche/references/channel.md`**; this page carries only the PR-loop round contract.", "Carrier discovery, launch, send, read, timeout/retry, patrol and cleanup have no mapped external channel on Qoder: use an exposed in-session agent interface or the ordinary in-session review path; this page carries only the PR-loop round contract.");
+    result = result.replace("follow `orche/references/channel.md` § Recovery; reuse an existing authorized `mgr` session if one exists, otherwise continue through the ordinary in-session path.", "reuse an existing authorized `mgr` session only when one exists and an in-session agent interface is exposed, otherwise continue through the ordinary in-session path.");
   } else if (file === "skills/mstar-audit/references/pr-review.md") {
     result = result.replace(" (omp: the seat's card / `read agent://<id>`; a result that already reached the main agent is a completion whatever the card says)", " (a result that reached the main agent is complete)");
     result = replaceRequired(result, /^\*\*Host difference\*\* — nudging needs .*$/m, "**Host difference** — nudge a running seat only when the current Qoder session exposes a supported message operation. Otherwise keep the tier, shared cap and remaining budget in the dispatch prompt, and read overrun declarations from the returned result.");
@@ -144,8 +123,6 @@ export function qoderSkillDocument(file: string, source: string): string {
     result = result.replace("OpenCode / Cursor 等", "Qoder");
   } else if (file === "skills/mstar-artifacts/references/status-and-residuals.md") {
     result = result.replace("dsh-derived findings map their keys per the engine-residual validation verification spec §5; dsh keys never enter the schema.", "Imported findings map their keys per the engine-residual validation verification spec §5; source-specific keys never enter the schema.");
-  } else if (file === "skills/mstar-project-governance/references/migration-source-shapes.md") {
-    result = result.replace("dsh-derived finding keys were mapped before validation; they never entered the schema.", "Imported finding keys were mapped before validation; source-specific keys never entered the schema.");
   } else if (file === "skills/drt/SKILL.md") {
     result = replaceRequired(result, /--host omp\|opencode\|dsh\|cursor\|agy\|codex\|qoder/, "--host qoder");
     result = replaceRequired(
@@ -159,6 +136,7 @@ export function qoderSkillDocument(file: string, source: string): string {
     result = result.replace(/# omp agent \/ Cursor subagent_type \/ OpenCode subagent → mstar-host C5/g, "# Qoder Agent subagent_type → mstar-host");
     result = result.replace(/# omp\/Cursor name/g, "# task label");
   }
+  result = result.replaceAll("`orche/references/channel.md`", "Qoder's channel boundary (no mapped external channel; use an exposed in-session interface or hand off to the owning lead or Owner)");
   const foreignReference = /(?:mstar-host\/)?references\/(?:agy|codex|cursor|devin|dsh|kimi|omp|opencode|zcode)(?:[-\w]*)?\.md/i.exec(result);
   if (foreignReference) throw new Error(`Qoder package has an unavailable host reference in ${file}: ${foreignReference[0]}. Update its package projection and retry.`);
   const otherHost = /\b(?:agy|opencode|dsh|codex|zcode|kimi|devin|omp|antigravity|stepcode)\b/i.exec(result)
@@ -188,7 +166,7 @@ export function packageQoderHooks(content: string): string {
 export function pinQoderMcp(content: string, version: string): string {
   const mcp = JSON.parse(content) as { mcpServers?: Record<string, { args?: string[] }> };
   const args = mcp.mcpServers?.["morning-star"]?.args;
-  const cliIndex = args?.indexOf("@mstar-harness/cli") ?? -1;
+  const cliIndex = args?.findIndex((arg) => arg === "@mstar-harness/cli" || arg.startsWith("@mstar-harness/cli@")) ?? -1;
   if (!args || cliIndex < 0) throw new Error("The Qoder MCP config does not declare @mstar-harness/cli; repair .qoder-plugin/mcp.json and retry.");
   args[cliIndex] = `@mstar-harness/cli@${version}`;
   return `${JSON.stringify(mcp, null, 2)}\n`;
@@ -199,8 +177,7 @@ export function isQoderSharedFile(file: string): boolean {
   if (!parts.every((part) => part !== "" && part !== ".." && !part.startsWith("."))) return false;
   if (parts.some((part) => /^(node_modules|__macosx|cache|logs)$/i.test(part))) return false;
   if (/(?:^|\/)(?:credentials?|secrets?)(?:[./]|$)|(?:^|\/)id_(?:rsa|ed25519)(?:\.|$)|\.(?:env|log|pem|key)$/i.test(file)) return false;
-  if (file === "skills/orche/SKILL.md") return false;
-  if (file.startsWith("skills/orche/references/") && file !== "skills/orche/references/channel.md") return false;
+  if (file.startsWith("skills/orche/")) return false;
   return !file.startsWith("skills/mstar-host/references/") || hostReferences.has(file);
 }
 

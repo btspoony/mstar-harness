@@ -11,31 +11,24 @@
  *
  * Spec sources (each export cites the skill/reference section it enforces):
  * - status.json schema + required fields + root-only `residual_findings`:
- * `mstar-artifacts/references/status-and-residuals.md` § General constraints
- * + `mstar-project-governance/references/migration-source-shapes.md` § "v2 root
- * `status.json`" and § "`workflows/<id>/snapshot.json`" (the retired root and
- * row shapes this validator still recognizes) + § "Plan-key compatibility"
- * (read: accept `id` or `plan_id`; write: one canonical key, prefer `id`).
- * - Severity enum + legacy `"warning"` → `low`: § "Residual findings:
- * `severity` (SSOT, machine field)" — allowed values
- * `critical|high|medium|low|nit`; `warning` is legacy and read/rolled up as
- * `low`, not an allowed new severity (legacy read mapping →
- * `migration-source-shapes.md` § "Document validation and severity history").
- * `null`/`""` → `medium` (rollup normalization).
- * - Residual required fields + lifecycle + archive shape:
- * `migration-source-shapes.md` § "`projects/<id>/residuals.json` register"
- * (entry fields) + § "Document validation and severity history" (the nine
- * required fields) + § "In-place closure shape of migrated records"
- * (`lifecycle` close values plus the in-place close/empty-key rules that
- * replaced the retired `archived/residuals/<plan-id>.json` transport).
+ * `mstar-artifacts/references/status-and-residuals.md` § General constraints,
+ * plus the retired v2 root/snapshot row shapes this validator still recognizes.
+ * Plan rows are addressed by the canonical `id` only; plan-document front matter
+ * keeps `plan_id`.
+ * - Severity enum: § "Residual findings: `severity` (SSOT, machine field)" —
+ * allowed values `critical|high|medium|low|nit`; retired `warning` is not an
+ * allowed severity and is not read as `low`. `null`/`""` → `medium` (rollup
+ * normalization).
+ * - Residual required fields + lifecycle + archive shape: the retired file-era
+ * register entry fields, required-field set, and in-place closure rules that
+ * replaced the retired `archived/residuals/<plan-id>.json` transport.
  * - v2 root + migration detection: v1-shaped documents — root `plans[]` OR
  * root `residual_findings` (v1-disguise hole) — fail
  * closed with `status.migration-required` even when `version: 2`
- * (`migration-source-shapes.md` § "v2 root `status.json`" is the retired v2
- * root shape).
+ * (the retired v2 root shape).
  * - Findings rollups: the register-walking `techDebtRollup` is deleted
  * (plan QC fix wave FW-5 — the register authority is retired); the CLI
- * `mstar status tech-debt` computes from the issue store (`readIssueRollup`).
+ * `mstar issue tech-debt` computes from the issue store (`readIssueRollup`).
  */
 import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
@@ -135,9 +128,9 @@ export function validateStatusV2(
   const harnessArg = harnessDir === undefined ? "<control-root>" : `'${harnessDir.replace(/'/g, "'\\''")}'`;
   const discardLegacy = `mstar store init --discard-legacy --harness ${harnessArg}`;
   const registerLadder =
-    `the reviewed register migration (\`mstar store migrate --harness ${harnessArg} --out <path>\`, ` +
-    `then \`mstar store migrate --harness ${harnessArg} --apply --manifest <path>\`, ` +
-    `then \`mstar store activate --harness ${harnessArg} --manifest <path> --operator <name>\`), `;
+    `the supported pre-upgrade bridge in docs/migration-6.0.md (run \`mstar store migrate\` on the preceding ` +
+    `supported release, then \`mstar store migrate --harness ${harnessArg} --apply --manifest <path>\` and ` +
+    `\`mstar store activate --harness ${harnessArg} --manifest <path> --operator <name>\`), `;
 
 
  // see skills/mstar-artifacts/SKILL.md - Hard cutover (): a root file with `version !== 2` is the

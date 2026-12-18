@@ -831,7 +831,8 @@ describe("remote cache v12 rewrite and refusal", () => {
       expect(migrationEvent).not.toHaveProperty("projectId");
       const change = migrationEvent.change as Record<string, unknown>;
       expect(change.kind).toBe("repository-replace");
-      expect(change.project).not.toHaveProperty("projectId");
+      expect(change).not.toHaveProperty("project");
+      expect(Array.isArray(change.milestones)).toBe(true);
       expect(migrationRequest.binding).not.toHaveProperty("projectKey");
       expect(rows(db, "select * from remote_outbox_batches").map((row) => row.batch_id)).toEqual(["batch-1"]);
       expect(tableColumns(db, "remote_outbox_batches")).not.toContain("project_key");

@@ -158,7 +158,7 @@ function creationInput(workflowId: string, planIds: string[]): { entry: Workflow
         status: "Todo",
       })),
       delivery_kind: "development",
-      branch: { source: `feature/${workflowId}`, target: "main" },
+      branch: { work: `feature/${workflowId}`, target: "main" },
     },
   };
 }
@@ -204,7 +204,8 @@ async function legacyStore(label: string): Promise<StoreContext> {
   const handle = await initializeStore(context);
   // `initializeStore` creates the authority ACTIVE; record the legacy state
   // explicitly for the case that proves a non-ACTIVE store is refused.
-  handle.db.prepare("update execution_meta set authority_state = 'legacy' where id = 1").run();
+  handle.db.prepare("update execution_meta set authority_state = 'staged' where id = 1").run();
+  handle.db.prepare("update store_meta set authority_state = 'staged' where id = 1").run();
   handle.close();
   return context;
 }
@@ -267,7 +268,7 @@ describe("execution-authority-read \u2014 one exact read of the committed author
     // scope carries is the same one the envelope returns (§5's child CAS).
     expect(state.workflows.map((workflow) => workflow.state.id)).toEqual([WORKFLOW_B]);
     expect(state.workflows[0]!.workflowToken).toBe(read.token);
-    expect(state.workflows[0]!.state.branch).toEqual({ source: `feature/${WORKFLOW_B}`, target: "main" });
+    expect(state.workflows[0]!.state.branch).toEqual({ work: `feature/${WORKFLOW_B}`, target: "main" });
     expect(Object.keys(state.workflows[0]!.planTokens)).toEqual([PLAN_B1]);
     // The register travels as read — membership is the root's own content and a
     // scoped read never re-synthesizes it.
@@ -836,7 +837,7 @@ async function retainedCompletionFixture(label: string): Promise<RetainedComplet
       updated_at: TS,
       plans: [{ id: RETAINED_PLAN, title: `${RETAINED_PLAN} title`, file: `plans/${RETAINED_PLAN}.md`, status: "Todo" }],
       delivery_kind: "development",
-      branch: { base: "main", source: `feature/${RETAINED_PLAN}`, target: "main" },
+      branch: { base: "main", work: `feature/${RETAINED_PLAN}`, target: "main" },
     },
     expected: initialized.token,
     operationId: `create-${label}`,

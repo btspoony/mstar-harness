@@ -53,6 +53,7 @@ execution_mode: sdd
 plan_path: /srv/plans/${PLAN_ID}.md
 worktree_path: ${WORKTREE}
 working_branch: ${BRANCH}
+main_worktree_branch: main
 task_budget: S — one focused implementer round
 ---
 
@@ -70,6 +71,7 @@ task_budget: S — one focused implementer round
 plan_path: /srv/plans/${PLAN_ID}.md
 worktree_path: ${WORKTREE}
 working_branch: ${BRANCH}
+main_worktree_branch: main
 ---
 
 ## Assignment
@@ -87,6 +89,7 @@ execution_mode: sdd
 sdd_dir: /srv/mstar/sdd/${PLAN_ID}
 worktree_path: ${WORKTREE}
 working_branch: ${BRANCH}
+main_worktree_branch: main
 ---
 
 ## Assignment
@@ -115,6 +118,7 @@ enforcement: hard
 plan_path: /srv/plans/${PLAN_ID}.md
 worktree_path: ${WORKTREE}
 working_branch: ${BRANCH}
+main_worktree_branch: main
 ---
 
 ## Assignment

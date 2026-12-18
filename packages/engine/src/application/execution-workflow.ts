@@ -133,7 +133,6 @@ import { validateRecoveryAttestation, type ActivationAttestation } from "./store
 import { provisionRecoveryDocument } from "../kernel/activation-provisioning.js";
 import { StoreError, storeDbPath } from "../kernel/store-db.js";
 import {
-  storedDeliveryEvidence,
   WORKFLOW_LIFECYCLE_STATUSES,
   WORKFLOW_OPERATION_CHECKOUT_PURPOSES,
   WORKFLOW_OPERATION_CHECKOUT_STATES,
@@ -172,9 +171,8 @@ import { validateWorkflowEntry, type PlanRow } from "../domains/workflow/status.
  * other member — so a competing writer still loses the revision race and a
  * re-read always sees a whole header. A registered workflow is REPAIRABLE rather
  * than re-registrable: without it a mistyped anchor could only be corrected by
- * abandoning the lifecycle. The deprecated `branch.source` spelling of the
- * delivery branch is a READ alias: it is never an operation member, and a
- * `work` this operation records replaces it (see `applyWorkflowOperation`).
+ * abandoning the lifecycle. The delivery branch is written only as
+ * `branch.work`; the retired `source` spelling is never an operation member.
  *
  * `compass-ref` is the same repairability for the OTHER registered pointer that
  * a live checkpoint compares: the lifecycle's reviewed delivery compass. It is
@@ -251,7 +249,7 @@ function assertWorkflowOperationShape(operation: unknown): asserts operation is 
     }
     case "execution-policy": {
       assertExactKeys(op, ["kind", "policy"], "an execution-policy operation");
-      if (!isPlainObject(op.policy)) throw invalidWorkflowInput("Invalid execution-policy operation: a policy object is required; recovery: mstar workflow delivery-anchors --workflow <workflow-id> --reason <text>.");
+      if (!isPlainObject(op.policy)) throw invalidWorkflowInput("Invalid execution-policy operation: a policy object is required; recovery: mstar workflow config --workflow <workflow-id> --branch-base <branch> --reason <text>.");
       return;
     }
     case "delivery-worktree": {
@@ -292,9 +290,9 @@ function assertWorkflowOperationShape(operation: unknown): asserts operation is 
       return;
     }
     case "delivery-anchors": {
-      assertExactKeys(op, ["kind", "branch", "reason"], "a delivery-anchors operation");
+      assertExactKeys(op, ["kind", "branch", "reason", "compassPath"], "a delivery-anchors operation");
       if (!isPlainObject(op.branch)) {
-        throw invalidWorkflowInput("Invalid delivery-anchors operation: a branch object naming the anchor(s) to record is required; recovery: mstar workflow delivery-anchors --workflow <workflow-id> --reason <text>.");
+        throw invalidWorkflowInput("Invalid delivery-anchors operation: a branch object naming the anchor(s) to record is required; recovery: mstar workflow config --workflow <workflow-id> --branch-base <branch> --reason <text>.");
       }
       // see docs/specs/architecture/store-authority.md - Exact keys on the object too: `branch` is the operation's own member, and
       // an undefined key inside it would be a partial header patch by another name.
@@ -303,19 +301,22 @@ function assertWorkflowOperationShape(operation: unknown): asserts operation is 
       assertExactKeys(op.branch, ["base", "work", "target"], "a delivery-anchors branch");
       const { base, work, target } = op.branch;
       if (base === undefined && work === undefined && target === undefined) {
-        throw invalidWorkflowInput("Invalid delivery-anchors operation: at least one anchor (branch is required.base, branch.work or branch.target); recovery: mstar workflow delivery-anchors --workflow <workflow-id> --reason <text>.");
+        throw invalidWorkflowInput("Invalid delivery-anchors operation: at least one anchor (branch is required.base, branch.work or branch.target); recovery: mstar workflow config --workflow <workflow-id> --branch-base <branch> --reason <text>.");
       }
       if (base !== undefined && !isNonEmptyString(base)) {
-        throw invalidWorkflowInput("Invalid delivery-anchors operation: branch.base must be a non-empty string; recovery: mstar workflow delivery-anchors --workflow <workflow-id> --reason <text>.");
+        throw invalidWorkflowInput("Invalid delivery-anchors operation: branch.base must be a non-empty string; recovery: mstar workflow config --workflow <workflow-id> --branch-base <branch> --reason <text>.");
       }
       if (work !== undefined && !isNonEmptyString(work)) {
-        throw invalidWorkflowInput("Invalid delivery-anchors operation: branch.work must be a non-empty string; recovery: mstar workflow delivery-anchors --workflow <workflow-id> --reason <text>.");
+        throw invalidWorkflowInput("Invalid delivery-anchors operation: branch.work must be a non-empty string; recovery: mstar workflow config --workflow <workflow-id> --branch-work <branch> --reason <text>.");
       }
       if (target !== undefined && !isNonEmptyString(target)) {
-        throw invalidWorkflowInput("Invalid delivery-anchors operation: branch.target must be a non-empty string; recovery: mstar workflow delivery-anchors --workflow <workflow-id> --reason <text>.");
+        throw invalidWorkflowInput("Invalid delivery-anchors operation: branch.target must be a non-empty string; recovery: mstar workflow config --workflow <workflow-id> --branch-target <branch> --reason <text>.");
+      }
+      if (op.compassPath !== undefined && !isNonEmptyString(op.compassPath)) {
+        throw invalidWorkflowInput("Invalid delivery-anchors operation: compassPath, when present, must be a non-empty path inside the harness root or a harness-relative pointer; recovery: mstar workflow config --workflow <workflow-id> --compass <path> --reason <text>.");
       }
       if (!isNonEmptyString(op.reason)) {
-        throw invalidWorkflowInput("Invalid delivery-anchors operation: a non-empty reason is required; recovery: mstar workflow delivery-anchors --workflow <workflow-id> --reason <text>.");
+        throw invalidWorkflowInput("Invalid delivery-anchors operation: a non-empty reason is required; recovery: mstar workflow config --workflow <workflow-id> --branch-base <branch> --reason <text>.");
       }
       return;
     }
@@ -372,11 +373,11 @@ function assertWorkflowOperationShape(operation: unknown): asserts operation is 
       if (!isNonEmptyString(op.compassPath)) {
         throw invalidWorkflowInput(
           "a compass-ref operation needs the reviewed delivery compass as an absolute path inside the harness root or " +
-            "as a harness-relative pointer; recovery: mstar workflow compass-ref",
+            "as a harness-relative pointer; recovery: mstar workflow config --workflow <workflow-id> --compass <path> --reason <text>",
         );
       }
       if (!isNonEmptyString(op.reason)) {
-        throw invalidWorkflowInput("Invalid compass-ref operation: a non-empty reason is required; recovery: mstar workflow compass-ref.");
+        throw invalidWorkflowInput("Invalid compass-ref operation: a non-empty reason is required; recovery: mstar workflow config --workflow <workflow-id> --compass <path> --reason <text>.");
       }
       return;
     }
@@ -456,7 +457,9 @@ function storedOperationValue(state: Record<string, unknown>, operation: Workflo
     case "delivery":
       return state.delivery;
     case "delivery-anchors":
-      return state.branch;
+      return operation.compassPath === undefined
+        ? state.branch
+        : { branch: state.branch, compass_ref: state.compass_ref };
     case "delivery-snapshot":
       return isPlainObject(state.delivery) ? state.delivery.accepted_floor : undefined;
     // see docs/specs/architecture/store-authority.md - the stored value is the record this canonical path already holds.
@@ -487,7 +490,9 @@ function requestedOperationValue(operation: WorkflowExecutionOperation): unknown
     case "delivery":
       return operation.delivery;
     case "delivery-anchors":
-      return operation.branch;
+      return operation.compassPath === undefined
+        ? operation.branch
+        : { branch: operation.branch, compassPath: operation.compassPath };
     case "delivery-snapshot":
       return { head_ref: operation.head_ref, head_sha: operation.head_sha };
     case "checkout":
@@ -813,7 +818,7 @@ async function readPlanRowsEvidence(
     // leave the repair verb unprovable to the reachability lint.
     throw new CoordinationError(
       "coordination.scope-mismatch",
-      "the registered compass belongs to a different iteration than the addressed workflow; repair the pointer with mstar workflow compass-ref, then recovery: mstar iteration run --compass <path> --operation <id>.",
+      "the registered compass belongs to a different iteration than the addressed workflow; repair the pointer with mstar workflow config --workflow <workflow-id> --compass <path> --reason <text>, then recovery: mstar iteration run --compass <path> --operation <id>.",
       { workflow_id: workflowId, compass_path: compass.path, compass_iteration_id: String(compass.doc.iteration_id) },
     );
   }
@@ -975,7 +980,7 @@ async function readDeliveryWorktreeEvidence(
     // reachability: manual — the message interpolates the runtime workflow id and configured base anchor; the operator fetches or restores that ref, or corrects the anchor, then retries mstar worktree register --workflow <workflow-id> --path <path> --purpose <purpose> --reason <text>
     throw new CoordinationError(
       "coordination.delivery-unresolved",
-      `workflow ${workflowId} records no resolvable branch.base (${String(branchAnchors.base)}), so the delivery base cannot be pinned; fetch the configured base ref again if that name is right, otherwise correct the anchor with mstar workflow delivery-anchors --workflow <workflow-id> --reason <text>, then recovery: mstar worktree register --workflow <workflow-id> --path <path> --purpose <purpose> --reason <text>.`,
+      `workflow ${workflowId} records no resolvable branch.base (${String(branchAnchors.base)}), so the delivery base cannot be pinned; fetch the configured base ref again if that name is right, otherwise correct the anchor with mstar workflow config --workflow <workflow-id> --branch-base <branch> --reason <text>, then recovery: mstar worktree register --workflow <workflow-id> --path <path> --purpose <purpose> --reason <text>.`,
       { workflow_id: workflowId, branch_base: branchAnchors.base ?? null, path },
     );
   }
@@ -1189,7 +1194,7 @@ async function readOperationCheckoutEvidence(
 async function readCompassRefEvidence(
   context: ExecutionContext,
   workflowId: string,
-  operation: Extract<WorkflowExecutionOperation, { kind: "compass-ref" }>,
+  compassPath: string,
 ): Promise<WorkflowEvidence> {
   const header = await readWorkflowHeaderBefore(context, workflowId);
   // see docs/specs/architecture/store-authority.md - An iteration owns the reviewed delivery compass; a plan workflow records no
@@ -1206,16 +1211,16 @@ async function readCompassRefEvidence(
   // see docs/specs/architecture/store-authority.md - The ONE registration normalizer decides containment, existence and the
   // stored form: a pointer this route accepts is exactly a pointer registration
   // would have accepted.
-  const relative = normalizeIterationCompassRef(operation.compassPath, harnessRoot, (detail) => invalidWorkflowInput(detail));
+  const relative = normalizeIterationCompassRef(compassPath, harnessRoot, (detail) => invalidWorkflowInput(detail));
   // see docs/specs/architecture/store-authority.md - Both accepted spellings resolve against the harness root — the base the
   // stored pointer is later read under — and the file itself is canonicalized
   // the same way the normalizer just did.
   const path = canonicalizeNearestExisting(
-    isAbsolute(operation.compassPath) ? operation.compassPath : join(harnessRoot, operation.compassPath),
+    isAbsolute(compassPath) ? compassPath : join(harnessRoot, compassPath),
   );
   const text = readFileSync(path, "utf8");
   if (text.trim() === "") {
-    throw invalidWorkflowTransition("The named compass document is empty; name the reviewed delivery compass, then recovery: mstar workflow compass-ref.", {
+    throw invalidWorkflowTransition("The named compass document is empty; name the reviewed delivery compass, then recovery: mstar workflow config --workflow <workflow-id> --compass <path> --reason <text>.", {
       workflow_id: workflowId,
       compass_path: path,
     });
@@ -1227,7 +1232,7 @@ async function readCompassRefEvidence(
     // see docs/specs/architecture/store-authority.md - The parser's own report rides in the details, so this message can name the
     // repair verb as one statically provable literal.
     throw invalidWorkflowTransition(
-      "The named compass document is not a readable compass frontmatter; correct the document, then recovery: mstar workflow compass-ref.",
+      "The named compass document is not a readable compass frontmatter; correct the document, then recovery: mstar workflow config --workflow <workflow-id> --compass <path> --reason <text>.",
       {
         workflow_id: workflowId,
         compass_path: path,
@@ -1237,7 +1242,7 @@ async function readCompassRefEvidence(
   }
   const validation = validateCompassFrontmatter(doc);
   if (!validation.ok) {
-    throw invalidWorkflowInput("The named compass is invalid; correct its validation findings, then recovery: mstar workflow compass-ref.", {
+    throw invalidWorkflowInput("The named compass is invalid; correct its validation findings, then recovery: mstar workflow config --workflow <workflow-id> --compass <path> --reason <text>.", {
       compass_path: path,
       violations: validation.violations,
     });
@@ -1247,7 +1252,7 @@ async function readCompassRefEvidence(
     // leave the repair verb unprovable to the reachability lint.
     throw new CoordinationError(
       "coordination.scope-mismatch",
-      "the named compass belongs to a different iteration than the addressed workflow; name this workflow's own reviewed delivery compass, then recovery: mstar workflow compass-ref.",
+      "the named compass belongs to a different iteration than the addressed workflow; name this workflow's own reviewed delivery compass, then recovery: mstar workflow config --workflow <workflow-id> --compass <path> --reason <text>.",
       { workflow_id: workflowId, compass_path: path, compass_iteration_id: String(doc.iteration_id) },
     );
   }
@@ -1657,7 +1662,7 @@ async function readDeliverySnapshotEvidence(
   const notDone = workflow.plans
     .map((candidate) => candidate.plan)
     .filter((row) => rowStatusOf(row) !== "Done")
-    .map((row) => String(row.id ?? row.plan_id));
+    .map((row) => String(row.id));
   if (notDone.length > 0) {
     // reachability: manual — the message interpolates the runtime workflow id and carries the unfinished ids in details.not_done_plan_ids; the operator finishes those plans, then retries mstar workflow delivery-snapshot
     throw invalidWorkflowTransition(
@@ -1748,10 +1753,10 @@ async function readDeliverySnapshotEvidence(
   // a provider merge lands in the remote, so a stale local head must not shadow it.
   const target = targetBranch === undefined ? undefined : deliveryRef(worktreePath, targetBranch, true);
   if (targetBranch === undefined || target === undefined) {
-    // reachability: manual — the message interpolates the runtime checkout path; the operator fetches the target branch or corrects the anchor with mstar workflow delivery-anchors, then retries mstar workflow delivery-snapshot
+    // reachability: manual — the message interpolates the runtime checkout path; the operator fetches the target branch or corrects the anchor with mstar workflow config, then retries mstar workflow delivery-snapshot
     throw new CoordinationError(
       "coordination.delivery-unresolved",
-      `workflow ${workflowId} records no resolvable delivery target ${JSON.stringify(branch.target ?? null)} in the recorded checkout, so the replacement cannot be shown landed; fetch the target branch into the checkout or correct the anchor with mstar workflow delivery-anchors --workflow <workflow-id> --reason <text>, then retry ${record}`,
+      `workflow ${workflowId} records no resolvable delivery target ${JSON.stringify(branch.target ?? null)} in the recorded checkout, so the replacement cannot be shown landed; fetch the target branch into the checkout or correct the anchor with mstar workflow config --workflow <workflow-id> --branch-target <branch> --reason <text>, then retry ${record}`,
       { workflow_id: workflowId, target: branch.target ?? null, path: worktreePath },
     );
   }
@@ -1809,7 +1814,7 @@ async function readDeliveryCloseEvidence(
   const notDone = workflow.plans
     .map((candidate) => candidate.plan)
     .filter((row) => rowStatusOf(row) !== "Done")
-    .map((row) => String(row.id ?? row.plan_id));
+    .map((row) => String(row.id));
   if (notDone.length > 0) {
     // reachability: manual — the message interpolates the runtime workflow id; the unfinished plan ids are in details.not_done_plan_ids; the operator finishes those plans, then resubmits mstar workflow evidence
     throw invalidWorkflowTransition(
@@ -1875,7 +1880,11 @@ async function readWorkflowEvidence(
     case "delivery-snapshot":
       return readDeliverySnapshotEvidence(context, workflowId, operation);
     case "compass-ref":
-      return readCompassRefEvidence(context, workflowId, operation);
+      return readCompassRefEvidence(context, workflowId, operation.compassPath);
+    case "delivery-anchors":
+      return operation.compassPath === undefined
+        ? {}
+        : readCompassRefEvidence(context, workflowId, operation.compassPath);
     case "plan-rows":
       return readPlanRowsEvidence(context, workflowId, operation);
     case "lifecycle":
@@ -1888,8 +1897,8 @@ async function readWorkflowEvidence(
       return readDeliveryCloseEvidence(context, workflowId, operation.delivery);
     default:
       // see docs/specs/architecture/store-authority.md - The other stored transitions (phase-less lifecycle, execution-policy,
-      // delivery, delivery-anchors) read no external evidence: their inputs are
-      // the store's own rows, which the transaction reads itself.
+      // delivery, standalone delivery-anchors) read no external evidence: their
+      // inputs are the store's own rows, which the transaction reads itself.
       return {};
   }
 }
@@ -2073,7 +2082,8 @@ function prerequisiteCause(
       ? "the lifecycle's registered compass and the Git probes its checkouts answer"
       : input.operation.kind === "checkout"
         ? "the Git identity of the checkout this operation records"
-        : input.operation.kind === "compass-ref"
+        : input.operation.kind === "compass-ref" ||
+            (input.operation.kind === "delivery-anchors" && input.operation.compassPath !== undefined)
           ? "the reviewed delivery compass document this repair names"
           : input.operation.kind === "plan-rows"
             ? "the registered delivery compass and the reviewed plan documents of the rows this reconciliation appends"
@@ -2304,7 +2314,9 @@ export async function mutateExecutionWorkflow(
   const workflowId = resolved.read.workflowId;
   const requestHash = workflowOperationRequestHash(context.caller, workflowId, operation);
   const closeDelta = operation.kind === "delivery" && isPlainObject(operation.delivery) && operation.delivery.delivery_close !== undefined;
-  const replayed = operation.kind === "compass-ref" || operation.kind === "plan-rows" || operation.kind === "delivery-snapshot" || closeDelta
+  const replayed = operation.kind === "compass-ref" ||
+    (operation.kind === "delivery-anchors" && operation.compassPath !== undefined) ||
+    operation.kind === "plan-rows" || operation.kind === "delivery-snapshot" || closeDelta
     ? await readWorkflowOperationReplayBeforeProof<ExecutionState>(context, resolved.read, {
         operationId: resolved.call.operationId,
         requestHash,
@@ -2485,7 +2497,7 @@ function assertCheckoutClaimAvailable(input: {
       { workflow_id: workflowId, path },
     );
   }
-  const own = input.rows.map((row) => ({ planId: String(row.id ?? row.plan_id), status: rowStatusOf(row), metadata: row.metadata, workflowId }));
+  const own = input.rows.map((row) => ({ planId: String(row.id), status: rowStatusOf(row), metadata: row.metadata, workflowId }));
   const graph = readExecutionStateGraph(tx).data;
   const siblings = graph.workflows
     .filter((sibling) => String(sibling.state.id) !== workflowId)
@@ -2511,7 +2523,7 @@ function assertCheckoutClaimAvailable(input: {
         );
       }
       return sibling.plans.map((plan) => ({
-        planId: String(plan.plan.id ?? plan.plan.plan_id),
+        planId: String(plan.plan.id),
         status: rowStatusOf(plan.plan),
         metadata: plan.plan.metadata,
         workflowId: siblingId,
@@ -2576,7 +2588,7 @@ function reconcilePlanRows(input: {
     );
   }
   if (header.compass_ref !== planRows.compassRef) {
-    // reachability: manual — the message names the runtime workflow id, so the advertised mstar iteration run argv cannot be static; the operator repairs the pointer with mstar workflow compass-ref and reruns mstar iteration run --compass <path> --operation <id>
+    // reachability: manual — the message names the runtime workflow id, so the advertised mstar iteration run argv cannot be static; the operator repairs the pointer with mstar workflow config and reruns mstar iteration run --compass <path> --operation <id>
     throw invalidWorkflowTransition(
       `the registered compass of workflow ${workflowId} changed between this reconciliation's proof and its commit; rerun mstar iteration run --compass <path> with a new --operation.`,
       { workflow_id: workflowId, proven_compass_ref: planRows.compassRef, current_compass_ref: header.compass_ref ?? null },
@@ -2789,7 +2801,7 @@ function applyWorkflowOperation(input: {
         if (close === undefined) {
           throw invalidWorkflowInput("An iteration advances its delivery line with a delivery_close block; retry mstar workflow evidence with the verified close delta.");
         }
-        const unfinished = rows.filter((row) => rowStatusOf(row) !== "Done").map((row) => String(row.id ?? row.plan_id));
+        const unfinished = rows.filter((row) => rowStatusOf(row) !== "Done").map((row) => String(row.id));
         if (unfinished.length > 0) {
           // reachability: manual — the message interpolates the runtime workflow id; the unfinished plan ids are in details.not_done_plan_ids; the operator finishes those plans, then resubmits mstar workflow evidence
           throw invalidWorkflowTransition(
@@ -2843,7 +2855,7 @@ function applyWorkflowOperation(input: {
           { workflow_id: workflowId, type: header.type, status: header.status },
         );
       }
-      const unfinished = rows.filter((row) => rowStatusOf(row) !== "Done").map((row) => String(row.id ?? row.plan_id));
+      const unfinished = rows.filter((row) => rowStatusOf(row) !== "Done").map((row) => String(row.id));
       if (unfinished.length > 0) {
         // reachability: manual — the message interpolates the runtime plan ids into details.not_done_plan_ids; the operator finishes those plans and retries mstar workflow delivery-snapshot
         throw invalidWorkflowTransition(
@@ -2967,22 +2979,20 @@ function applyWorkflowOperation(input: {
         // interpolated into it, so the example uses placeholders (this message's
         // own first clause states the real workflow id).
         throw invalidWorkflowTransition(
-          `workflow ${workflowId} records type ${JSON.stringify(header.type)}, whose delivery anchors are ${allowed.map((member) => `branch.${member}`).join(" | ")}: this repair names ${refused.map((member) => `branch.${member}`).join(", ")}, which that type does not carry. Retry workflow delivery-anchors --workflow <workflow-id> --branch-base <branch> --reason <why>. Every member the addressed type carries stays revisable.`,
+          `workflow ${workflowId} records type ${JSON.stringify(header.type)}, whose delivery anchors are ${allowed.map((member) => `branch.${member}`).join(" | ")}: this repair names ${refused.map((member) => `branch.${member}`).join(", ")}, which that type does not carry. Retry workflow config --workflow <workflow-id> --branch-base <branch> --reason <why>. Every member the addressed type carries stays revisable.`,
           { workflow_id: workflowId, type: header.type, refused_members: refused, allowed_members: allowed },
         );
       }
       const registered: Record<string, unknown> = isPlainObject(header.branch) ? { ...header.branch } : {};
-      // see docs/specs/architecture/store-authority.md - `source` is the pre-rename spelling of `work`: a `work` this operation
-      // records REPLACES it, so one row never carries both spellings of the
-      // delivery branch. An unnamed `source` on a row this operation does not
-      // re-point is left as registered.
-      if (isNonEmptyString(operation.branch.work)) delete registered.source;
       header.branch = {
         ...registered,
         ...(isNonEmptyString(operation.branch.base) ? { base: operation.branch.base } : {}),
         ...(isNonEmptyString(operation.branch.work) ? { work: operation.branch.work } : {}),
         ...(isNonEmptyString(operation.branch.target) ? { target: operation.branch.target } : {}),
       };
+      if (operation.compassPath !== undefined) {
+        header.compass_ref = requireCompassRefEvidence(evidence).compassRef.relative;
+      }
       break;
     }
   }
@@ -3026,7 +3036,7 @@ function requireCheckoutEvidence(evidence: WorkflowEvidence): OperationCheckoutE
 
 function requireCompassRefEvidence(evidence: WorkflowEvidence): { compassRef: { path: string; relative: string } } {
   if (evidence.compassRef === undefined) {
-    throw invalidWorkflowInput("The compass-ref transition ran without its validated compass; recovery: mstar workflow compass-ref.");
+    throw invalidWorkflowInput("The compass-ref transition ran without its validated compass; recovery: mstar workflow config --workflow <workflow-id> --compass <path> --reason <text>.");
   }
   return { compassRef: evidence.compassRef };
 }
@@ -3293,10 +3303,8 @@ function applyDeliveryEvidence(input: {
       violations: shape.map((entry) => entry.message),
     });
   }
-  // see docs/specs/architecture/store-authority.md - A stored block that predates §4f is history: clean its retired members on
-  // the way into a new write, so the "every write path refuses them" claim holds
-  // for the merged block and not only for the incoming patch.
-  const stored = isPlainObject(header.delivery) ? storedDeliveryEvidence(header.delivery) : {};
+  // see docs/specs/architecture/store-authority.md - A stored block that predates §4f is history; merged snapshots carrying retired delivery members are refused by snapshot validation rather than rewritten.
+  const stored = isPlainObject(header.delivery) ? header.delivery : {};
   return { ...(isPlainObject(stored) ? stored : {}), ...delivery } as WorkflowDeliveryEvidence;
 }
 

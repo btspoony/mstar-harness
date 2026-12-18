@@ -150,7 +150,7 @@ export type StoreContext = {
   checkoutRoot?: string;
 };
 
-export type ExecutionAuthorityState = "legacy" | "staged" | "active";
+export type ExecutionAuthorityState = "staged" | "active";
 
 /** The `execution_meta` singleton (id = 1) as read from a migrated store. */
 export type ExecutionMeta = {
@@ -377,23 +377,18 @@ export type WorkflowExecutionPolicy = {
 export type WorkflowBranchAnchors = {
   base?: string;
   work?: string;
-  source?: string;
   target?: string;
 };
 
-/** Resolve the delivery branch recorded by a `branch` object (`work` or legacy `source`). */
+/** Resolve the delivery branch recorded by a `branch` object (`work`). */
 export function deliveryBranchOf(branch: unknown): string | undefined {
   if (!isPlainObject(branch)) return undefined;
-  if (isNonEmptyString(branch.work)) return branch.work;
-  return isNonEmptyString(branch.source) ? branch.source : undefined;
+  return isNonEmptyString(branch.work) ? branch.work : undefined;
 }
 
 export const PREPARE_PHASE = "phase-1-prepare";
 export const EXECUTE_PHASE = "phase-2-execute";
 export const CLOSE_PHASE = "phase-3-close";
-
-/** Legacy control-worktree path violation code. */
-export const LEGACY_WORKTREE_PATH_CODE = "workflow.snapshot.legacy-control-worktree-path";
 
 /** Snapshot top-level `integration_merge_lease`. */
 export type IntegrationMergeLease = {
@@ -521,7 +516,6 @@ export type ResidualEntry = {
 /** Plan row as parsed from status.json. */
 export type PlanRow = {
   id?: unknown;
-  plan_id?: unknown;
   title?: unknown;
   file?: unknown;
   status?: unknown;
@@ -545,7 +539,6 @@ export type WorkflowSnapshot = {
   branch?: WorkflowBranchAnchors;
   delivery_worktree_path?: string;
   operation_checkouts?: WorkflowOperationCheckout[];
-  legacy_metadata?: Record<string, unknown>;
   compass_ref?: string;
   coordination?: SnapshotCoordination;
   delivery_kind?: WorkflowDeliveryKind;
@@ -656,17 +649,13 @@ export function assertDeliveryRegistrationCoherence(
   }
 }
 
-/** Every plan id a `plans[]` row can be addressed by (`id`, else legacy `plan_id`). */
+/** Every plan id a `plans[]` row can be addressed by (canonical `id`). */
 export function rowPlanIds(row: unknown): string[] {
   if (!isPlainObject(row)) return [];
-  const ids: string[] = [];
-  for (const value of [row.id, row.plan_id]) {
-    if (isNonEmptyString(value)) ids.push(value);
-  }
-  return [...new Set(ids)];
+  return isNonEmptyString(row.id) ? [row.id] : [];
 }
 
-/** The canonical single plan id of a row — `id`, else legacy `plan_id`. */
+/** The canonical single plan id of a row (`id`). */
 export function rowPlanId(row: unknown): string | undefined {
   return rowPlanIds(row)[0];
 }
@@ -674,9 +663,8 @@ export function rowPlanId(row: unknown): string | undefined {
 const PLAN_STATUSES = ["Todo", "InProgress", "InReview", "Blocked", "Done"] as const;
 const RESIDUAL_DECISIONS = ["defer", "accept", "risk-accepted"] as const;
 
-/** Normalize a residual `severity` value (`warning` -> `low`, `null`/empty -> `medium`). */
+/** Normalize a residual `severity` value (`null`/empty -> `medium`). */
 export function normalizeSeverity(value: unknown): unknown {
-  if (value === "warning") return "low";
   if (value === null || value === "") return "medium";
   return value;
 }
@@ -694,32 +682,12 @@ export function validatePlanRow(row: unknown): GateResult {
   if (!isPlainObject(row)) {
     return { ok: false, violations: [contractViolation("high", "status.plan-row.invalid", "plan row must be an object")] };
   }
-  const { id, plan_id: planId, title, file, status, metadata } = row;
+  const { id, title, file, status, metadata } = row;
 
-  if (id === undefined && planId === undefined) {
-    violations.push(contractViolation("high", "status.plan-row.missing-id", "missing required field: id (or legacy plan_id)"));
+  if (id === undefined) {
+    violations.push(contractViolation("high", "status.plan-row.missing-id", "missing required field: id"));
   } else {
-    if (id !== undefined) {
-      validateContractNonEmptyString(violations, id, "id", "status.plan-row.missing-id", "status.plan-row.invalid-id");
-    }
-    if (planId !== undefined) {
-      validateContractNonEmptyString(
-        violations,
-        planId,
-        "plan_id",
-        "status.plan-row.missing-plan-id",
-        "status.plan-row.invalid-plan-id",
-      );
-    }
-    if (id !== undefined && planId !== undefined && id !== planId) {
-      violations.push(
-        contractViolation(
-          "medium",
-          "status.plan-row.dual-id",
-          "row has both id and plan_id with different values \u2014 write one canonical key (prefer id)",
-        ),
-      );
-    }
+    validateContractNonEmptyString(violations, id, "id", "status.plan-row.missing-id", "status.plan-row.invalid-id");
   }
 
   validateContractNonEmptyString(violations, title, "title", "status.plan-row.missing-title", "status.plan-row.invalid-title");
@@ -1012,21 +980,12 @@ export function validateResidual(entry: unknown): GateResult {
 
   if (severity === undefined) {
     violations.push(contractViolation("high", "status.residual.missing-severity", "missing required field: severity"));
-  } else if (typeof severity !== "string" || (!(SEVERITY_ORDER as readonly string[]).includes(severity) && severity !== "warning")) {
+  } else if (typeof severity !== "string" || !(SEVERITY_ORDER as readonly string[]).includes(severity)) {
     violations.push(
       contractViolation(
         "medium",
         "status.residual.invalid-severity",
         `severity must be one of ${SEVERITY_ORDER.join(" | ")} \u2014 got ${JSON.stringify(severity)}`,
-      ),
-    );
-  } else if (severity === "warning") {
-    violations.push(
-      contractViolation(
-        "low",
-        "status.residual.legacy-warning",
-        `severity "warning" is legacy \u2014 forbidden on new entries; read paths normalize it to "low"`,
-        'use "low" (normalizeSeverity maps \'warning\' \u2192 \'low\')',
       ),
     );
   }
@@ -2100,7 +2059,6 @@ export type MoveCounts = Readonly<{
   issueTransitions: number;
   provenance: number;
   relations: number;
-  issueProjectMoves: number;
   relationsLeftBehind: number;
 }>;
 
@@ -2119,7 +2077,6 @@ export type MoveCopy = Readonly<{
   occurrences: Array<Record<string, unknown>>;
   transitions: Array<Record<string, unknown>>;
   provenance: Array<Record<string, unknown>>;
-  projectMoves: Array<Record<string, unknown>>;
   relations: Array<{ relation: string; toRef: string }>;
 }>;
 
@@ -2529,7 +2486,7 @@ export type RepositoryBindingReceipt = {
 
 export type ProjectMilestoneStatus = "planned" | "active" | "delivered" | "dropped";
 
-export type ProjectMilestoneDTO = {
+export type RepositoryMilestoneDTO = {
   milestoneId: string;
   name: string,
   effortSessions: number | null;
@@ -2550,7 +2507,7 @@ export type MilestoneMutation = { operationId: string; expectedStoreRevision: nu
 export type MilestoneReceipt = { milestoneId: string; revision: number; storeRevision: number; changed: boolean };
 export type MilestoneIssueDTO = { id: string; title: string; acceptance: string; disposition: Disposition; revision: number };
 export type MilestoneRead = {
-  milestones: ProjectMilestoneDTO[],
+  milestones: RepositoryMilestoneDTO[],
   issues: Array<MilestoneIssueDTO & { milestoneId: string }>;
   unassignedIssues: number;
 };
@@ -2602,7 +2559,6 @@ export type RemoteMigrationIssue = Readonly<{
   transitions: readonly Record<string, unknown>[];
   relations: readonly Record<string, unknown>[];
   provenance: readonly Record<string, unknown>[];
-  projectMoves: readonly Record<string, unknown>[];
 }>;
 
 export type RemoteMigrationManifest = Readonly<{
@@ -2631,7 +2587,7 @@ export type WorkflowExecutionOperation =
   | { kind: "execution-policy"; policy: NonNullable<WorkflowSnapshot["execution_policy"]> }
   | { kind: "delivery-worktree"; path: string; reason?: string }
   | { kind: "delivery"; delivery: NonNullable<WorkflowSnapshot["delivery"]> }
-  | { kind: "delivery-anchors"; branch: { base?: string; work?: string; target?: string }; reason: string }
+  | { kind: "delivery-anchors"; branch: { base?: string; work?: string; target?: string }; reason: string; compassPath?: string }
   | { kind: "delivery-snapshot"; head_ref: string; head_sha: string; reason: string; accept_rewritten?: true }
   | {
       kind: "checkout";
@@ -2677,7 +2633,6 @@ export type AuthorityVerdict = Readonly<{
 export type PortableSubjectPolicy = Readonly<{
   revision: "preserve" | "advance";
   milestoneId: "source" | null;
-  appendProjectMove: false | Readonly<{ project: string; actor: string; reason: string; at: string }>;
 }>;
 
 /** Convert a carried move/migration issue copy into a portable remote-ready subject. */
@@ -2741,32 +2696,6 @@ export function portableSubjectOfCopy(copy: MoveCopy, policy: PortableSubjectPol
       legacyRecord: row.legacy_json == null ? null : (JSON.parse(String(row.legacy_json)) as unknown),
       importedAt: row.imported_at ?? null,
     })),
-    projectMoves: [
-      ...copy.projectMoves.map((row) => ({
-        eventId: randomUUID(),
-        fromProject: row.from_project_id,
-        toProject: row.to_project_id,
-        actor: row.actor,
-        reason: row.reason,
-        occurredAt: row.occurred_at,
-        recordedAt: row.recorded_at ?? null,
-        issueRevision: row.issue_revision,
-      })),
-      ...(policy.appendProjectMove === false
-        ? []
-        : [
-            {
-              eventId: randomUUID(),
-              fromProject: issue.project_id,
-              toProject: policy.appendProjectMove.project,
-              actor: policy.appendProjectMove.actor,
-              reason: policy.appendProjectMove.reason,
-              occurredAt: policy.appendProjectMove.at,
-              recordedAt: policy.appendProjectMove.at,
-              issueRevision: revision,
-            },
-          ]),
-    ],
   };
 }
 
@@ -2969,7 +2898,7 @@ export function parseExecutionToken(value: unknown): ParsedExecutionToken {
 }
 
 export type CompositeKind = "residual-add" | "residual-close" | "issue-move";
-export type StoredCompositeKind = CompositeKind | "execution-register" | "execution-import";
+export type StoredCompositeKind = CompositeKind;
 
 export type CompositeKey = Readonly<{ executionStoreId: string; executionEpoch: number; operationId: string }>;
 

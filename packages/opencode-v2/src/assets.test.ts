@@ -222,7 +222,7 @@ describe("bundled loaders resolve from the packed layout", () => {
     expect(fs.existsSync(path.join(packageRoot, "package.json"))).toBe(true);
   });
 
-  test("a command's seat follows its Entry block: lead binds project-manager, a direct pack binds its View", () => {
+  test("a command's seat follows its Entry block: a direct pack binds its View; a retired Work mode binds no seat", () => {
     const commandsDir = path.join(packedLayout(), "harness-commands");
     const entry = (name: string, body: string) =>
       `---\nname: ${name}\ndescription: ${name}\n---\n# ${name}\n\n## Entry\n\n${body}`;
@@ -238,7 +238,7 @@ describe("bundled loaders resolve from the packed layout", () => {
       entry("amazing-e2e-check", "- Mode: `direct · verification`; View: `ops-engineer`; Exit: evidence report.\n"),
     );
     writeFileUnder(commandsDir, "amazing-wish.md", entry("amazing-wish", "- Mode: `direct · read-only`; View: `none`; Exit: report.\n"));
-    writeFileUnder(commandsDir, "orche.md", entry("orche", "- Mode: `direct · coordination`; View: none; Exit: communication report.\n"));
+    writeFileUnder(commandsDir, "orche.md", entry("orche", "- Mode: `orchestration`; View: none; Exit: communication report.\n"));
     writeFileUnder(
       commandsDir,
       "codebase-comment-cleanup.md",
@@ -253,7 +253,7 @@ describe("bundled loaders resolve from the packed layout", () => {
     expect(commands["amazing-wish"].agent).toBeUndefined();
     expect(commands["orche"].agent).toBeUndefined();
     expect(commands["codebase-comment-cleanup"].agent).toBe("fullstack-dev");
-    expect(commands["lead-probe"].agent).toBe("project-manager");
+    expect(commands["lead-probe"].agent).toBeUndefined();
   });
 
   test("missing directory is explicit: loaders return empty, not an error", () => {

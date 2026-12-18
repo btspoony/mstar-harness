@@ -294,7 +294,7 @@ describe("role binding and request kinds", () => {
     ];
     for (const skill of lifecycleMethods) {
       const text = readFileSync(join(SKILLS_ROOT, skill, "SKILL.md"), "utf8");
-      expect(text).toContain("lead`/`standard` startup");
+      expect(text).toContain("`lead` startup or a `standard`-preset load");
       expect(text).toContain("`drt` § Direct protocol");
     }
     const domainMethods = [
@@ -310,12 +310,12 @@ describe("role binding and request kinds", () => {
     for (const skill of domainMethods) {
       const text = readFileSync(join(SKILLS_ROOT, skill, "SKILL.md"), "utf8");
       expect(text).toContain("Lifecycle-independent (Layer 3 pure domain method)");
-      expect(text).not.toContain("lead`/`standard` startup");
+      expect(text).not.toContain("`lead` startup or a `standard`-preset load");
     }
     // see skills/mstar-phase-gates/SKILL.md § 适用范围 — the gates are lead-only, so its
     // Load order names the lead/standard startup and never admits a direct unit.
     const phaseGates = readFileSync(join(SKILLS_ROOT, "mstar-phase-gates", "SKILL.md"), "utf8");
-    expect(phaseGates).toContain("lead`/`standard` startup");
+    expect(phaseGates).toContain("`lead` startup or a `standard`-preset load");
     expect(phaseGates).not.toContain("`drt` § Direct protocol");
   });
 

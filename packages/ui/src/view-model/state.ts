@@ -4,7 +4,7 @@
  * Five arms, and every screen renders one of them for every member it shows —
  * screens never decide an absence themselves. The distinctions the arms protect:
  *
- *  - `not-applicable` — the subject does not resolve (no project, no binding).
+ *  - `not-applicable` — the subject does not resolve (no such record, no binding).
  *  - `absent`          — the subject resolves but declares no such concept.
  *  - `empty`           — the read succeeded and the collection is genuinely empty.
  *  - `unavailable`     — the read failed; the reason is the store's own message.
@@ -12,6 +12,8 @@
  *                        none of the four copies.
  *
  * `populated` is the default case, not a fifth absence arm.
+ *
+ * see docs/specs/architecture/store-authority.md
  */
 import type { OverviewMember } from "@mstar-harness/engine/application";
 
@@ -50,7 +52,7 @@ export type ResolveOptions<T> = {
    * empty (a single record).
    */
   readonly isEmpty?: (value: T) => boolean;
-  /** see packages/ui/src/view-model/state.ts - Whether the payload lives in the execution projection. Default `false`: the store-backed views (issues, projects) answer successful envelopes with `generation: null`, and vetoing those made a working read render as `unavailable` everywhere. The views whose rows come *from* the projection set this, and keep the veto. */
+  /** Whether the payload lives in the execution projection. Default `false`: the store-backed views (issues, milestones) answer successful envelopes with `generation: null`, and vetoing those made a working read render as `unavailable` everywhere. The views whose rows come *from* the projection set this, and keep the veto. see docs/specs/architecture/store-authority.md */
   readonly requiresProjection?: boolean;
   /**
    * Which arm an empty collection earns. Defaults to `empty`; a caller whose
@@ -131,7 +133,7 @@ export function resolveSubjectMember<T>(
 
 /**
  * Resolve a plain envelope read (the `ReadEnvelope` views: issues, workflows,
- * iterations, projects) into the same arms.
+ * iterations, milestones) into the same arms.
  *
  * This exists so a screen does not need two resolvers: a view that answers with
  * a DTO directly is expressed as a `read` member with its projection-derived
@@ -151,10 +153,10 @@ export function resolveRead<T>(
   if (read?.projection === undefined) {
     return { kind: "unavailable", reason: "the read envelope carries no projection" };
   }
-  // see packages/ui/src/view-model/state.ts - // Only a read whose rows *live in* the projection may be vetoed by a missing
-  // generation. The store-backed views (issues, projects) answer successful
+  // Only a read whose rows *live in* the projection may be vetoed by a missing
+  // generation. The store-backed views (issues, milestones) answer successful
   // envelopes with `generation: null` — treating that as a failure made a working
-  // read render as unavailable everywhere.
+  // read render as unavailable everywhere. see docs/specs/architecture/store-authority.md
   if (requiresProjection && read.projection.generation === null) {
     return { kind: "unavailable", reason: "the execution projection has no valid generation" };
   }

@@ -1916,8 +1916,8 @@ export async function ensureCollaborationAuthority(context: StoreContext): Promi
           throw new StoreError(
             "collaboration.cutover-required",
             `The combined store at ${storeDbPath(context)} still owns collaboration rows (${held.join(", ")}); it is not a ` +
-              `fresh scope. Move that authority with the reviewed cutover: mstar store collaboration plan, apply, then ` +
-              `activate. No collaboration authority was created or changed.`,
+              `fresh scope. Complete the reviewed collaboration cutover on the 5.x release line described in ` +
+              `docs/migration-6.0.md. No collaboration authority was created or changed.`,
           );
         }
       }
@@ -1979,9 +1979,9 @@ export async function ensureCollaborationAuthority(context: StoreContext): Promi
       throw new StoreError(
         "collaboration.not-active",
         `The collaboration authority at ${location.dbPath} is staged and holds recorded staging evidence, so it belongs to a ` +
-          `reviewed activation (a cutover or a file-era register import). Publish it with that activation \u2014 ` +
-          `mstar store collaboration activate --manifest <path> --operator <name> \u2014 instead of treating it as a fresh scope. ` +
-          `Nothing was written.`,
+          `reviewed activation: publish a file-era register import with mstar store activate --manifest <path> --operator <name>, ` +
+          `or complete a pre-5.0 combined-store cutover on the 5.x release line described in docs/migration-6.0.md, ` +
+          `instead of treating it as a fresh scope. Nothing was written.`,
       );
     }
     const at = nowRfc3339();
@@ -2137,8 +2137,8 @@ export async function assertBackupDescribesStore(
     if (meta.authorityState !== receipt.authorityState || !sameCounts(counts, receipt.counts)) {
       stale(
         `the recovery point ${receipt.backupPath} no longer describes the live execution store ` +
-          `(${meta.authorityState}, ${counts.issues} legacy issue row(s) live). ` +
-          `Legacy issue rows committed after the point would be silently outside its coverage; take a fresh backup.`,
+          `(${meta.authorityState}, ${counts.plans} plan row(s) live). ` +
+          `Execution rows committed after the point would be silently outside its coverage; take a fresh backup.`,
       );
     }
   } finally {
@@ -2148,13 +2148,17 @@ export async function assertBackupDescribesStore(
 
 type RegisterSource = { project: string; absolutePath: string; relativePath: string };
 
+/** Legacy file-era register root for the reviewed pre-upgrade bridge; see docs/migration-6.0.md. */
+function legacyRegisterRoot(context: StoreContext): string {
+  return join(dirname(storeDbPath(context)), "projects");
+}
+
 /** see docs/specs/architecture/store-authority.md
- * Enumerate the live registers through the configured project resolver — the
- * same resolver the planner uses (never a hard-coded `.mstar`, never
- * `_default` only, symlinks never followed).
+ * Enumerate the live file-era registers for the reviewed bridge — the legacy
+ * `projects/<id>/residuals.json` layout, symlinks never followed.
  */
 function currentRegisterSources(context: StoreContext): RegisterSource[] {
-  const projectsRoot = storeRootDir(context, "projects");
+  const projectsRoot = legacyRegisterRoot(context);
   let entries: Dirent[];
   try {
     entries = readdirSync(projectsRoot, { withFileTypes: true });
@@ -2202,7 +2206,7 @@ function revalidateSources(context: StoreContext, manifest: MigrationManifest, m
     }
   }
   for (const reviewedSource of manifest.sources) {
-    const live = readIfExists(join(storeRootDir(context, "projects"), reviewedSource.relativePath));
+    const live = readIfExists(join(legacyRegisterRoot(context), reviewedSource.relativePath));
     // see docs/specs/architecture/store-authority.md - A register an earlier retirement attempt already moved is verified per
     // item against the archive instead of against the live file.
     if (live === undefined && !retired.has(reviewedSource.relativePath)) {
@@ -2761,7 +2765,7 @@ function finalizeDisclosure(ledgerPath: string, ledger: RetirementLedger, receip
  * bytes changed since review is archived as it is now.
  */
 function retireRegister(context: StoreContext, ledgerPath: string, ledger: RetirementLedger, item: LedgerRegisterItem): void {
-  const livePath = join(storeRootDir(context, "projects"), item.relativePath);
+  const livePath = join(legacyRegisterRoot(context), item.relativePath);
   const liveBytes = readIfExists(livePath);
   if (liveBytes !== undefined) {
     mkdirSync(dirname(item.archivePath), { recursive: true });

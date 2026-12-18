@@ -21,6 +21,7 @@ export {
 export * from "./coordination.js";
 export * from "./gates.js";
 export * from "./host-gate-paths.js";
+export * from "./host-write-gate.js";
 export * from "./host-state-store.js";
 export * from "./store.js";
 export * from "./store-file-probe.js";

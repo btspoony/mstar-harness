@@ -25,13 +25,13 @@ Before each implementer/QC dispatch, validate the latest SDD task brief or saved
 - **默认（compass 无 `enforcement: hard`）— 可选 warn-only**：exit 1 仅提示，不阻断派发（Slice 3 行为不变）：
 
 ```bash
-command -v mstar-harness >/dev/null 2>&1 && mstar-harness dispatch validate "<latest-assignment-file>"
+command -v mstar-harness >/dev/null 2>&1 && mstar-harness roles dispatch "<latest-assignment-file>"
 ```
 
 - **`enforcement: hard`（迭代 compass frontmatter 声明）— fail-fast**：校验失败即 `exit 1` 阻断派发（bin 缺失仍静默跳过）：
 
 ```bash
-if command -v mstar-harness >/dev/null 2>&1; then mstar-harness dispatch validate "<latest-assignment-file>" || exit 1; fi
+if command -v mstar-harness >/dev/null 2>&1; then mstar-harness roles dispatch "<latest-assignment-file>" || exit 1; fi
 ```
 
 > 路径必须加引号且替换为具体文件（如最新 `{SDD_DIR}/task-N-brief.md`，勿留尖括号）——agent 代入的路径不得进入 shell 无引号展开。

@@ -157,9 +157,9 @@ async function writeTerminalSnapshot(harnessDir: string, id: string): Promise<vo
   });
 }
 
-describe("normalizeSeverity (legacy read path)", () => {
-  test("legacy 'warning' normalizes to 'low' (status-and-residuals § severity 5)", () => {
-    expect(normalizeSeverity("warning")).toBe("low");
+describe("normalizeSeverity", () => {
+  test("retired 'warning' is not normalized to a live severity", () => {
+    expect(normalizeSeverity("warning")).toBe("warning");
   });
 
   test("null and empty-string normalize to 'medium' (rollup norm_sev)", () => {
@@ -183,24 +183,16 @@ describe("validatePlanRow", () => {
     expect(validatePlanRow(row()).violations).toEqual([]);
   });
 
-  test("legacy plan_id-only row passes (read compatibility: id or plan_id)", () => {
+  test("plan_id-only row is refused (canonical id required)", () => {
     const { id: _drop, plan_id: planId, ...rest } = { ...row(), plan_id: "plan-a" };
     void _drop;
-    expect(validatePlanRow({ plan_id: planId, ...rest }).violations).toEqual([]);
+    violationCodes("status.plan-row.missing-id")(validatePlanRow({ plan_id: planId, ...rest }));
   });
 
-  test("dual id + plan_id with the same value passes (one canonical value)", () => {
-    expect(validatePlanRow(row({ plan_id: "plan-a" })).violations).toEqual([]);
-  });
-
-  test("row without id and plan_id is a violation", () => {
+  test("row without id is a violation", () => {
     const { id: _drop, ...rest } = row();
     void _drop;
     violationCodes("status.plan-row.missing-id")(validatePlanRow(rest));
-  });
-
-  test("differing id and plan_id is a violation (write one canonical key)", () => {
-    violationCodes("status.plan-row.dual-id")(validatePlanRow(row({ plan_id: "other-plan" })));
   });
 
   test("missing title / file are violations", () => {
@@ -220,14 +212,8 @@ describe("validatePlanRow", () => {
     violationCodes("status.plan-row.invalid-metadata")(validatePlanRow(row({ metadata: [] })));
   });
 
-  test("empty-string id / plan_id are violations (non-empty required)", () => {
- // Spec: — id/plan_id must be non-empty strings, same as
- // title/file (validateNonEmptyString).
+  test("empty-string id is a violation (non-empty required)", () => {
     violationCodes("status.plan-row.invalid-id")(validatePlanRow(row({ id: "  " })));
-    violationCodes("status.plan-row.invalid-plan-id")(validatePlanRow(row({ plan_id: "" })));
-    const { id: _drop, ...rest } = row({ plan_id: "" });
-    void _drop;
-    violationCodes("status.plan-row.invalid-plan-id")(validatePlanRow(rest));
   });
 
 });
@@ -261,15 +247,8 @@ describe("validateResidual", () => {
     }
   });
 
-  test("legacy 'warning' severity is flagged with fix → low (forbidden on new entries)", () => {
-    const result = validateResidual(entry({ severity: "warning" }));
-    expect(result.ok).toBe(false);
-    const violation = result.violations.find((v) => v.code === "status.residual.legacy-warning");
-    expect(violation).toBeDefined();
-    expect(violation?.fix).toContain("low");
-  });
-
-  test("unknown and retired severity values are violations (only five enum values + legacy warning)", () => {
+  test("retired and unknown severity values are invalid", () => {
+    violationCodes("status.residual.invalid-severity")(validateResidual(entry({ severity: "warning" })));
     violationCodes("status.residual.invalid-severity")(validateResidual(entry({ severity: "Major" })));
     violationCodes("status.residual.invalid-severity")(validateResidual(entry({ severity: "info" })));
     violationCodes("status.residual.invalid-severity")(validateResidual(entry({ severity: null })));
