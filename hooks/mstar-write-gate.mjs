@@ -7007,7 +7007,7 @@ var init_index_kv4vkfps = __esm(() => {
 `).filter((line) => line.startsWith(".mstar/") || line.startsWith("!.mstar/")).map((line) => line.trim());
 });
 
-// packages/engine/dist/chunks/index-s6wchh36.js
+// packages/engine/dist/chunks/index-e28ngn16.js
 import { createRequire } from "node:module";
 import { createHash as createHash2, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -10031,7 +10031,7 @@ update remote_observations
       code = 'remote.reobserve-required', snapshot_json = null
   where snapshot_json is not null;
 `, COLLABORATION_CATALOG_FREE_SCHEMA, COLLABORATION_REPOSITORY_SCOPE_SCHEMA, COLLABORATION_MIGRATIONS2, COLLABORATION_REMOTE_TABLES, COLLABORATION_OUTBOX_TABLES, COLLABORATION_V7_TABLES, COLLABORATION_CATALOG_TABLES, COLLABORATION_V8_TABLES, COLLABORATION_V11_TABLES, COLLABORATION_DROPPED_TABLES, COLLABORATION_TABLES, COLLABORATION_V1_COLUMNS2, COLLABORATION_COLUMNS2, COLLABORATION_V2_COLUMNS, COLLABORATION_OUTBOX_COLUMNS, COLLABORATION_MOVE_COLUMNS, COLLABORATION_ROUTE_COLUMNS, COLLABORATION_V3_COLUMNS, COLLABORATION_V4_COLUMNS, COLLABORATION_V5_ROUTE_COLUMNS, COLLABORATION_V6_COLUMNS, COLLABORATION_V7_COLUMNS, COLLABORATION_V8_COLUMNS, COLLABORATION_V9_COLUMNS, COLLABORATION_V10_COLUMNS, COLLABORATION_V11_COLUMNS2, COLLABORATION_CURRENT_COLUMNS2, COLLABORATION_KEY_LAYOUT_V2, COLLABORATION_KEY_LAYOUT_OUTBOX, COLLABORATION_KEY_LAYOUT, COLLABORATION_KEY_LAYOUT_MOVE, COLLABORATION_KEY_LAYOUT_ROUTE, COLLABORATION_KEY_LAYOUT_CURRENT, COLLABORATION_KEY_LAYOUT_PROJECTS, COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS, COLLABORATION_KEY_LAYOUT_CATALOG_HOME, COLLABORATION_KEY_LAYOUT_REPOSITORY_SCOPE, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH, COLLABORATION_MOVE_TABLES, COLLABORATION_V6_TABLES, COLLABORATION_V3_TABLES, COLLABORATION_V2_TABLES, COLLABORATION_V1_TABLES, PASS_THROUGH_STORE_CODES, TRANSACTION_CONTROL_KEYWORDS, CARRIED_BINDING_COLUMNS, CARRIED_INTENT_COLUMNS, SELECTOR_COMMIT, REMOTE_CACHE_RECOVERY_TABLES, RECOVERY_FORBIDDEN_FORM, RECOVERY_FORBIDDEN_REPLACE;
-var init_index_s6wchh36 = __esm(() => {
+var init_index_e28ngn16 = __esm(() => {
   init_index_kv4vkfps();
   RUNTIME_GLOBAL = globalThis;
   SCHEMA_VERSION_TABLE_SQL2 = "create table schema_version(" + "version integer primary key," + "name text not null unique," + "checksum text not null," + "applied_at text not null)";
@@ -10989,7 +10989,7 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
   RECOVERY_FORBIDDEN_REPLACE = /(?:^|;)\s*replace\s+into\b/;
 });
 
-// packages/engine/dist/chunks/index-rbm6150k.js
+// packages/engine/dist/chunks/index-0n6kf4t9.js
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 function corruptExecution(detail) {
   return new StoreError2("store.corrupt", `${detail}; the execution authority cannot be verified`);
@@ -11102,9 +11102,9 @@ function createUnitOfWork2() {
   };
 }
 var ownedTransactions, unitOfWork2, STORED_COMPOSITE_KINDS;
-var init_index_rbm6150k = __esm(() => {
+var init_index_0n6kf4t9 = __esm(() => {
   init_index_kv4vkfps();
-  init_index_s6wchh36();
+  init_index_e28ngn16();
   ownedTransactions = new AsyncLocalStorage2;
   unitOfWork2 = createUnitOfWork2();
   STORED_COMPOSITE_KINDS = new Set([
@@ -11151,13 +11151,13 @@ var init_index_k0cbdp46 = __esm(() => {
   }).strict();
 });
 
-// packages/engine/dist/chunks/index-q1y462z5.js
+// packages/engine/dist/chunks/index-9es1d4qn.js
 var gitObjectId, rfc3339, providerScope, providerIssueIdentity, scopeCapabilities, scopeOutcome, scopeCheck, mstarSubjectFields, occurrenceRecord, closureEvidence, importedRecordSpellings, importedRecord, transitionRecord, relationRecord, provenanceKinds, provenanceRecord, subjectHistory, issueSubject, portableSubject, remoteIssue, milestoneDocument, snapshotProjectDocument, remoteSnapshotSchema2, frozenEvent, remoteBindDocumentSchema2, remoteObserveDocumentSchema2, remoteAdoptionDocumentSchema2, confirmedOutcome, unconfirmedOutcome, conflictOutcome, notSentOutcome, receiptEnvelopeFields, remoteReceiptDocumentSchema2, remoteReconcileDocumentSchema2, migrationIssueDocument, remoteMigrationManifestSchema2, remoteBatchReceiptDocumentSchema2, remoteResolutionDocumentSchema2, remoteForkObservationDocumentSchema2, IMPORTED_RECORD_FIELDS, IMPORTED_RECORD_KEYS, TERMINAL, INSTANT_SECONDS_END;
-var init_index_q1y462z5 = __esm(() => {
+var init_index_9es1d4qn = __esm(() => {
   init_index_kv4vkfps();
   init_index_k0cbdp46();
-  init_index_s6wchh36();
-  init_index_rbm6150k();
+  init_index_e28ngn16();
+  init_index_0n6kf4t9();
   gitObjectId = string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, "a Git object id");
   rfc3339 = string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/, "a UTC RFC 3339 instant");
   providerScope = object({
@@ -11468,11 +11468,11 @@ var init_index_q1y462z5 = __esm(() => {
   INSTANT_SECONDS_END = "YYYY-MM-DDTHH:MM:SS".length;
 });
 
-// packages/engine/dist/chunks/index-spv415xy.js
+// packages/engine/dist/chunks/index-bp7sye3m.js
 var DISPOSITIONS, ISSUE_KIND_MAP, ISSUE_SEVERITY_MAP, TERMINAL2, OTHER_RETIRED_DISPOSITION_SQL;
-var init_index_spv415xy = __esm(() => {
+var init_index_bp7sye3m = __esm(() => {
   init_index_kv4vkfps();
-  init_index_s6wchh36();
+  init_index_e28ngn16();
   DISPOSITIONS = vocabularyMap2(ISSUE_DISPOSITIONS2);
   ISSUE_KIND_MAP = vocabularyMap2(ISSUE_KINDS2);
   ISSUE_SEVERITY_MAP = vocabularyMap2(ISSUE_SEVERITIES2);
@@ -11480,13 +11480,13 @@ var init_index_spv415xy = __esm(() => {
   OTHER_RETIRED_DISPOSITION_SQL = TERMINAL_DISPOSITIONS2.filter((value) => value !== "resolved").map((value) => `'${value}'`).join(",");
 });
 
-// packages/engine/dist/chunks/index-6f389w6w.js
-var init_index_6f389w6w = __esm(() => {
+// packages/engine/dist/chunks/index-k8107vqe.js
+var init_index_k8107vqe = __esm(() => {
   init_index_kv4vkfps();
-  init_index_s6wchh36();
-  init_index_rbm6150k();
-  init_index_q1y462z5();
-  init_index_spv415xy();
+  init_index_e28ngn16();
+  init_index_0n6kf4t9();
+  init_index_9es1d4qn();
+  init_index_bp7sye3m();
 });
 
 // hooks/src/mstar-write-gate.ts
@@ -11495,13 +11495,13 @@ import { dirname as dirname9, isAbsolute as isAbsolute4, join as join8, relative
 
 // packages/engine/dist/domains/workflow/index.js
 init_index_kv4vkfps();
-init_index_s6wchh36();
-init_index_rbm6150k();
+init_index_e28ngn16();
+init_index_0n6kf4t9();
 
-// packages/engine/dist/chunks/index-zx2n0ggf.js
+// packages/engine/dist/chunks/index-1x0rv98b.js
 init_index_kv4vkfps();
-init_index_s6wchh36();
-init_index_rbm6150k();
+init_index_e28ngn16();
+init_index_0n6kf4t9();
 
 // packages/engine/dist/chunks/index-sd5hav3f.js
 init_index_kv4vkfps();
@@ -11528,7 +11528,7 @@ var TRACE_SEPARATOR_REFUSAL = {
 // packages/engine/dist/chunks/index-rv7ap6fm.js
 init_index_kv4vkfps();
 
-// packages/engine/dist/chunks/index-zx2n0ggf.js
+// packages/engine/dist/chunks/index-1x0rv98b.js
 import { existsSync as existsSync4, readFileSync as readFileSync5, readdirSync as readdirSync2, realpathSync } from "node:fs";
 import { dirname as dirname7, join as join7, resolve as resolve7, sep as sep3 } from "node:path";
 import { basename as basename6, isAbsolute as isAbsolute22, join as join33, relative as relative4, resolve as resolve23, sep as sep32 } from "node:path";
@@ -12427,12 +12427,12 @@ var DROPPED_KEY_ORDER = [...DROPPED_KEYS].sort();
 
 // packages/engine/dist/application/index.js
 init_index_kv4vkfps();
-init_index_s6wchh36();
-init_index_rbm6150k();
-init_index_q1y462z5();
+init_index_e28ngn16();
+init_index_0n6kf4t9();
+init_index_9es1d4qn();
 init_index_k0cbdp46();
-init_index_spv415xy();
-init_index_6f389w6w();
+init_index_bp7sye3m();
+init_index_k8107vqe();
 
 // packages/engine/dist/chunks/index-mx0snzjg.js
 init_index_kv4vkfps();
@@ -12496,14 +12496,14 @@ var SCENARIO_RESULT_FIELDS = ["Contract result", "Prototype result"];
 var SCENARIO_FIELD_NAMES = [...SCENARIO_BASELINE_FIELDS, ...SCENARIO_RESULT_FIELDS, "Artifact"];
 var SCENARIO_FIELD_KEYS = new Map(SCENARIO_FIELD_NAMES.map((name) => [name.toLowerCase(), name]));
 
-// packages/engine/dist/chunks/index-2mfzbw4r.js
+// packages/engine/dist/chunks/index-gjxerg6q.js
 init_index_kv4vkfps();
-init_index_s6wchh36();
+init_index_e28ngn16();
 
-// packages/engine/dist/chunks/index-7akz2jqw.js
+// packages/engine/dist/chunks/index-45rjve31.js
 init_index_kv4vkfps();
-init_index_s6wchh36();
-init_index_q1y462z5();
+init_index_e28ngn16();
+init_index_9es1d4qn();
 
 // packages/engine/dist/application/index.js
 var COMPASS_READ_LIMIT_BYTES = 1 << 20;
