@@ -5,8 +5,8 @@
  * compass status and its summary, the **gate step (1–4 of 5)**, the plan table and
  * the dates.
  *
- * Not rendered, asserted negatively: the compass milestone-id list (the roadmap
- * feature owns milestones — repeating the ids here would be a second, weaker view of
+ * Not rendered, asserted negatively: the compass milestone-id list (the Milestones
+ * screen owns milestones — repeating the ids here would be a second, weaker view of
  * the same thing), and every counter (`storeRevision`, `builtAt`, `checkedAt`).
  *
  * **The gate display is four labels plus a never-marked fifth** (compass D29).

@@ -1,10 +1,12 @@
 /**
- * A compact list row for the surfaces that are NOT a table: the plan board, the
- * project list, the milestone rows.
+ * A compact list row for surfaces that are NOT a table: the plan board and the
+ * milestone rows.
  *
- * Slots rather than a schema, because the four callers lead with different
- * things; what they share is the rhythm — 26–32px, a hairline between rows, and
- * the trailing value pushed to the end. A row never grows to fit a badge.
+ * Slots rather than a schema, because each caller leads with a different primary —
+ * an id, a title or a name; what they share is the rhythm — 26–32px, a hairline
+ * between rows, and the trailing value pushed to the end. A row never grows to fit
+ * a badge.
+ * see packages/ui/design-system/prototype.html
  */
 import type { ReactNode } from "react";
 

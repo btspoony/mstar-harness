@@ -70,12 +70,10 @@ export function setGoalBridgeLogger(sink: GoalBridgeLogSink): GoalBridgeLogSink 
   return prior
 }
 
-/** Log one consumer message through the bound sink (no-op before bind). */
 function log(level: GoalBridgeLogLevel, message: string): void {
   goalBridgeLogSink(level, message)
 }
 
-/** Best-effort human-readable message from an arbitrary thrown value. */
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
