@@ -1198,7 +1198,7 @@ describe("next[] prover", () => {
 
   test("bounds an oversized next[] expansion before allocating it", () => {
     // see scripts/lint-refusal-quality.ts (argvAlternatives canExpand): 2^5 fits the budget, 2^6 does not.
-    const continuation = (count: number) => envelope(`recovery: "Run mstar status validate", next: [["mstar", "session", "run", "--workflow", "wf", "--role", "coordinator", "--"${Array.from({ length: count }, (_, index) => `, condition ? "${index}a" : "${index}b"`).join("")}]]`);
+    const continuation = (count: number) => envelope(`recovery: "Run mstar status validate", next: [["mstar", "session", "run", "--workflow", "wf", "--"${Array.from({ length: count }, (_, index) => `, condition ? "${index}a" : "${index}b"`).join("")}]]`);
     expect(failures(continuation(5))).toEqual([]);
     const over = failures(continuation(6));
     expect(over.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
@@ -1222,7 +1222,7 @@ describe("next[] prover", () => {
 
   test("checks a next argv value that is a prose connector without truncating it", () => {
     // see scripts/lint-refusal-quality.ts (argvFailure): rejoining prose would stop at `for` and hide --bogus.
-    const findings = failures(envelope('recovery: "Run mstar status validate", next: [["mstar", "status", "findings-cleanup", "for", "--bogus"]]'));
+    const findings = failures(envelope('recovery: "Run mstar status validate", next: [["mstar", "plan", "findings-cleanup", "for", "--bogus"]]'));
     expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
     expect(findings[0]?.reason).toMatch(/unsupported option --bogus/);
   });

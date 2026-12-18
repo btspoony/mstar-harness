@@ -1,4 +1,4 @@
-import { diagnoseKimiHost, kimiManagedRoot } from "@mstar-harness/commands/lazy";
+import { kimiManagedRoot } from "@mstar-harness/commands/lazy";
 import type { AgentAdapter, Scope } from "../types";
 import { ensureHostPresent } from "./host-presence";
 
@@ -17,10 +17,6 @@ function runInit(_scope: Scope, _dryRun: boolean): { location: string; notes: st
   };
 }
 
-function runDoctor(_scope: Scope): { location: string; errors: string[]; notes: string[] } {
-  return diagnoseKimiHost();
-}
-
 export const kimiAdapter: AgentAdapter = {
   target: "kimi",
   mode: "install",
@@ -28,5 +24,4 @@ export const kimiAdapter: AgentAdapter = {
     if (!dryRun) await ensureHostPresent("kimi");
     return runInit(scope, dryRun);
   },
-  runInstallDoctor: (scope) => runDoctor(scope),
 };

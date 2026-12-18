@@ -813,8 +813,7 @@ describe("doctor OpenCode scope", () => {
     const homedir = spyOn(os, "homedir").mockReturnValue(home);
     process.env.MSTAR_CLI_PROJECT_ROOT = projectRoot;
     const config = {
-      $schema: "https://opencode.ai/config.json",
-      plugin: ["@mstar-harness/opencode@latest"],
+      plugins: ["@mstar-harness/opencode-v2@latest"],
       mcp: {
         servers: {
           "morning-star": { type: "local", command: ["npx", "-y", "@mstar-harness/cli", "mcp"] },
@@ -839,8 +838,8 @@ describe("doctor OpenCode scope", () => {
       },
     };
     try {
-      const global = await definition.execute({ target: "opencode", scope: "global", generation: "v1" }, context);
-      const project = await definition.execute({ target: "opencode", scope: "project", generation: "v1" }, context);
+      const global = await definition.execute({ target: "opencode", scope: "global" }, context);
+      const project = await definition.execute({ target: "opencode", scope: "project" }, context);
       expect(global).toMatchObject({
         status: "ok",
         data: { location: path.join(home, ".config", "opencode", "opencode.json") },
@@ -856,7 +855,7 @@ describe("doctor OpenCode scope", () => {
     const homedir = spyOn(os, "homedir").mockReturnValue(home);
     process.env.MSTAR_CLI_PROJECT_ROOT = projectRoot;
     const projectConfigPath = "opencode.json";
-    const host = { $schema: "https://opencode.ai/config.json", plugin: ["@mstar-harness/opencode@latest"] };
+    const host = { plugins: ["@mstar-harness/opencode-v2@latest"] };
     writeJson(home, path.join(".config", "opencode", "opencode.json"), {
       mcp: { servers: { unrelated: { type: "local", command: ["other"] } } },
     });
@@ -884,7 +883,7 @@ describe("doctor OpenCode scope", () => {
       },
     };
     try {
-      const result = await definition.execute({ target: "opencode", scope: "project", generation: "v1" }, context);
+      const result = await definition.execute({ target: "opencode", scope: "project" }, context);
       expect(result).toMatchObject({
         status: "ok",
         data: { mcpHealth: { status: "aligned", location: path.join(projectRoot, projectConfigPath) } },
@@ -1038,7 +1037,7 @@ describe("dsh host health", () => {
       `${dshFallbacksSpec()}: drifted (installed unknown, pinned ${dshFallbacksVersion()})`,
     ]);
     expect(missing.errors).toEqual([
-      `${dshFallbacksSpec()} is drifted (profile has unknown, harness pins ${dshFallbacksVersion()}). Run: mstar-harness init --target dsh`,
+      `${dshFallbacksSpec()} is drifted (profile has unknown, harness pins ${dshFallbacksVersion()}). Run: mstar init --target dsh`,
     ]);
 
     const unavailable = diagnoseDshHost(() => {

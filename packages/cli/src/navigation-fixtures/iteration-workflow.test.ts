@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { getCommandDefinitions } from "@mstar-harness/commands";
 import type { CommandEnvelope } from "../../../commands/src/types.js";
 import { openStore } from "@mstar-harness/engine/kernel";
-import { createExecutionWorkflow, executionContextFor, readExecutionAuthority } from "@mstar-harness/engine/workflow";
+import { createExecutionWorkflow, executionContextFor, readExecutionAuthority, readExecutionState } from "@mstar-harness/engine/workflow";
 import { envelope, fillHoles, runCli } from "../../test/support/fixture-navigation.js";
 import { defineGroupMatrix } from "../../test/support/navigation-group-matrix.js";
 import {
@@ -30,11 +30,10 @@ export const GROUP_IDS = [
   "iteration.status",
   "iteration.next",
   "workflow.evidence",
-  "workflow.delivery-anchors",
+  "workflow.config",
   "workflow.delivery-snapshot",
-  "workflow.compass-ref",
   "worktree.register",
-  "workflow-note.append",
+  "workflow.note",
 ] as const;
 
 type Result = CommandEnvelope;
@@ -168,15 +167,12 @@ async function deliveryPlanWorld(f: Fixture): Promise<{ workflow: string; planId
   return { workflow, planId: f.planId };
 }
 
-function planTokenOf(status: Result, planId: string): string {
-  const authority = recordOf(dataOf(status).authority);
-  const workflows = Array.isArray(authority?.workflows) ? authority.workflows : [];
-  for (const entry of workflows) {
-    const planTokens = recordOf(recordOf(entry)?.planTokens);
-    const token = planTokens?.[planId];
-    if (typeof token === "string" && token !== "") return token;
-  }
-  throw new Error(`fixture status read published no plan token for ${planId}`);
+async function planTokenOf(f: Fixture, workflow: string, planId: string): Promise<string> {
+  const state = await readExecutionState({ harnessDir: f.harness });
+  const entry = state.data.workflows.find((candidate) => candidate.state.id === workflow);
+  const token = (entry as { planTokens?: Record<string, string> } | undefined)?.planTokens?.[planId];
+  if (typeof token !== "string" || token === "") throw new Error(`fixture read found no plan token for ${planId}`);
+  return token;
 }
 
 /** see docs/specs/architecture/agent-navigation.md — One snapshot repair world: an accepted floor s1, a later layer s2 on main and the delivery line. */
@@ -263,9 +259,8 @@ export const PROBES: Record<string, Probe> = {
     },
     refused: async (f) => {
       const world = await deliveryPlanWorld(f);
-      const status = await okRun(run(f, "status.validate", { harness: f.harness }));
       return terminal(await run(f, "workflow.evidence", {
-        workflow: world.workflow, file: writeEvidenceFile(f), expect: planTokenOf(status, world.planId),
+        workflow: world.workflow, file: writeEvidenceFile(f), expect: await planTokenOf(f, world.workflow, world.planId),
         operation: "op-evidence-wrong-kind", harness: f.harness,
       }, { sessionId: "runtime-coordinator" }), "refused", (result) => {
         expect(result.code).toBe("execution.token-kind");
@@ -273,16 +268,16 @@ export const PROBES: Record<string, Probe> = {
       });
     },
   },
-  "workflow.delivery-anchors": {
+  "workflow.config": {
     ok: async (f) => {
       const world = await snapshotWorld(f);
-      return run(f, "workflow.delivery-anchors", {
+      return run(f, "workflow.config", {
         workflow: world.workflow, branchBase: "release/root", reason: "fixture anchor repair", harness: f.harness,
       }, { sessionId: "runtime-coordinator" });
     },
     refused: async (f) => {
       const world = await boundWorkflow(f);
-      return terminal(await run(f, "workflow.delivery-anchors", {
+      return terminal(await run(f, "workflow.config", {
         workflow: world.workflow, branchWork: "fix/wrong", reason: "fixture anchor repair", harness: f.harness,
       }, { sessionId: "runtime-coordinator" }), "refused", (result) => {
         expect(result.code).toBe("coordination.invalid-transition");
@@ -310,27 +305,6 @@ export const PROBES: Record<string, Probe> = {
       });
     },
   },
-  "workflow.compass-ref": {
-    ok: async (f) => {
-      const world = await snapshotWorld(f);
-      writeCompass(f, world.workflow);
-      return run(f, "workflow.compass-ref", {
-        workflow: world.workflow, compass: `iterations/${world.workflow}/delivery-compass.md`,
-        reason: "fixture compass repair", harness: f.harness,
-      }, { sessionId: "runtime-coordinator" });
-    },
-    refused: async (f) => {
-      const world = await boundWorkflow(f);
-      writeCompass(f, world.workflow);
-      return terminal(await run(f, "workflow.compass-ref", {
-        workflow: world.workflow, compass: `.mstar/iterations/${world.workflow}/delivery-compass.md`,
-        reason: "fixture compass repair", harness: f.harness,
-      }, { sessionId: "runtime-coordinator" }), "refused", (result) => {
-        expect(result.code).toBe("coordination.invalid-input");
-        expect(messageOf(result)).toContain(".mstar/.mstar/");
-      });
-    },
-  },
   "worktree.register": {
     ok: async (f) => {
       await okRun(regDev(f));
@@ -352,20 +326,20 @@ export const PROBES: Record<string, Probe> = {
       });
     },
   },
-  "workflow-note.append": {
+  "workflow.note": {
     ok: async (f) => {
       const registered = await okRun(regDev(f));
-      const result = await run(f, "workflow-note.append", {
+      const result = await run(f, "workflow.note", {
         workflow: f.workflowId, sessionRef: wireOf(registered), id: "note-1", text: "fixture note", harness: f.harness,
       }, { sessionId: "walk-holder" });
       return terminal(result, "ok", (value) => {
-        expect(value.code).toBe("workflow-note.append.ok");
+        expect(value.code).toBe("workflow.note.ok");
         expect(dataOf(value).id).toBe("note-1");
       });
     },
     refused: async (f) => {
       const registered = await okRun(regDev(f));
-      return terminal(await run(f, "workflow-note.append", {
+      return terminal(await run(f, "workflow.note", {
         workflow: f.workflowId, sessionRef: wireOf(registered), id: "note-2", text: "fixture note", harness: f.harness,
       }, { sessionId: "other-session" }), "refused", (result) => {
         expect(result.code).toBe("execution.scope-mismatch");
@@ -383,6 +357,6 @@ test("group A family inventory matches live definitions without unproven additio
   const proven = new Set<string>([...Object.keys(CORE_PROBES), ...GROUP_IDS]);
   const family = live
     .map((definition) => definition.id)
-    .filter((id) => id.startsWith("iteration.") || id.startsWith("workflow-note."));
+    .filter((id) => id.startsWith("iteration.") || id.startsWith("workflow."));
   expect(family.filter((id) => !proven.has(id))).toEqual([]);
 });

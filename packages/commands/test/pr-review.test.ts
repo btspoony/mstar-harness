@@ -1038,7 +1038,7 @@ describe("pr-review command family", () => {
     const { cwd, context, calls } = fixture();
     const worktreePath = path.join(cwd, "review-worktree");
     writeFileSync(path.join(cwd, ".review-worktree.prreview.json"), JSON.stringify({ reviewBranch: "pr-42", repoRoot: cwd, reportSaved: false }));
-    const result = await command("worktree.cleanup").execute({ path: worktreePath, branch: "pr-42" }, context);
+    const result = await command("review.cleanup").execute({ worktreePath, branch: "pr-42" }, context);
     expect(result.status).toBe("error");
     expect(result.message).toContain("local report is not saved");
     expect(calls).toHaveLength(0);

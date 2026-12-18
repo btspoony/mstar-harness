@@ -195,7 +195,7 @@ async function seededWorkflow(
         status: "Todo",
       })),
       delivery_kind: options.deliveryKind ?? "development",
-      branch: { source: `feature/${WORKFLOW_ID}`, target: "main" },
+      branch: { work: `feature/${WORKFLOW_ID}`, target: "main" },
     } as unknown as WorkflowSnapshot,
     expected: initialized.token,
     operationId: `create-${label}`,
@@ -1278,7 +1278,7 @@ async function realStandaloneFixture(
     const state = JSON.parse(String(row.state_json)) as Record<string, unknown>;
     state.type = "plan";
     state.delivery_kind = deliveryKind;
-    state.branch = { source: registeredSource, target: "main" };
+    state.branch = { work: registeredSource, target: "main" };
     if (deliveryKind === "verification/report-only") {
       state.completion_policy = "acceptance report";
     }
@@ -1317,7 +1317,7 @@ describe("execution-completion: §3/§4.1 DB completion and its route selection"
     const config = { worktreePath: fixture.worktree, workingBranch: `feature/${OWN_PLAN}` };
     const refused = await refusalOf(() => preparePlan(fixture, OWN_PLAN, "retired-prepare", { ...config, acceptanceGate: "mandatory" }));
     expect(refused.code).toBe("coordination.invalid-input");
-    expect(refused.message).toContain("--acceptance-gate pm-acceptance");
+    expect(refused.message).toContain("mstar plan prepare --workflow <workflow-id> --plan <plan-id>");
     await preparePlan(fixture, OWN_PLAN, "corrected-prepare", config);
     await progressPlan(fixture, OWN_PLAN, "acceptance-progress", "InProgress");
     const good = completionEvidence(context, sourceSha);
@@ -1355,7 +1355,7 @@ describe("execution-completion: §3/§4.1 DB completion and its route selection"
       kind: "complete", evidence,
     } as CoordinationOperation));
     expect(refused.code).toBe("coordination.invalid-transition");
-    expect(refused.message).toContain("--acceptance-gate pm-acceptance");
+    expect(refused.message).toContain("mstar plan prepare --workflow <workflow-id> --plan <plan-id>");
     const prepared = await preparePlan(fixture, OWN_PLAN, "legacy-recover", { acceptanceGate: "pm-acceptance" });
     expect(prepared.data.coordination?.prepared?.findings_cleanup).toBe("zero-residual");
     expect(prepared.data.plan.metadata).toEqual(before.plan.metadata);
@@ -1887,7 +1887,7 @@ describe("execution-completion: §3/§4.1 DB completion and its route selection"
     // them, because a message that interpolates them while advertising a command is
     // exactly what the help-reachability lint refuses (Rule #341 class 4).
     expect(refusal.details).toMatchObject({ expected: "main", actual: `feature/${OWN_PLAN}` });
-    expect(refusal.message).toContain("mstar workflow delivery-anchors");
+    expect(refusal.message).toContain("mstar workflow config --workflow <workflow-id> --branch-work <branch> --reason <text>");
     expect(refusal.message).toContain("mstar plan prepare");
     expect(refusal.message).toContain("mstar plan status");
     expect(footprint(context)).toEqual(before);

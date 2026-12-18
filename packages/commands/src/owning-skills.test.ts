@@ -8,8 +8,6 @@ import { owningSkillFor } from "./owning-skills.js";
 const NO_SINGLE_OWNER_FAMILIES = [
   "dashboard",
   "doctor",
-  "plugin",
-  "workflow-note",
 ] as const;
 
 // Command-level completeness: every unmapped id is named here with a reason.
@@ -20,9 +18,6 @@ const NO_OWNER_COMMANDS: Readonly<Record<string, string>> = {
   dashboard: "read-only loopback surface; its help owns the flags",
   doctor: "host environment probe; no topical skill owns its output",
   migrate: "standalone file-staging migrate is retired; execution state is never imported",
-  "plugin.validate": "packaging validation; no documented owner",
-  "workflow-note.append": "note ledger write; owner spread across lifecycle skills",
-  "workflow-note.coverage": "note ledger read; owner spread across lifecycle skills",
   // retired verb: never publishes a pointer
   "status.archive-residuals": "retired verb",
   "status.backlog-register": "retired verb",
@@ -58,7 +53,13 @@ describe("owning-skill table", () => {
     expect(owningSkillFor("workflow.resume")).toBe("mstar-artifacts");
     expect(owningSkillFor("plan.done")).toBe("mstar-artifacts");
     expect(owningSkillFor("plan.progress")).toBe("mstar-sdd");
-    expect(owningSkillFor("status.tech-debt")).toBe("mstar-collaboration");
+    expect(owningSkillFor("issue.tech-debt")).toBe("mstar-collaboration");
+    expect(owningSkillFor("plan.findings-cleanup")).toBe("mstar-artifacts");
+    expect(owningSkillFor("iteration.planboard")).toBe("mstar-iteration");
+    expect(owningSkillFor("session.origin")).toBe("mstar-harness-core");
+    expect(owningSkillFor("review.cleanup")).toBe("mstar-audit");
+    expect(owningSkillFor("harness.report")).toBe("mstar-use-cli");
+    expect(owningSkillFor("host.plugin")).toBe("mstar-host");
     // store family default is mstar-conventions; collaboration commands override.
     // see skills/mstar-roles/SKILL.md
     expect(owningSkillFor("store.init")).toBe("mstar-conventions");

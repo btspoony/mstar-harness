@@ -191,7 +191,7 @@ export interface CommandDefinition<I = unknown, O = unknown> {
    * than a machine object. Returning a string replaces the JSON envelope on the
    * CLI route only; `undefined` keeps the default envelope, which MCP always
    * receives.
-   * see packages/commands/src/families/run.ts (run.origin)
+   * see packages/commands/src/families/session.ts (session.origin)
    */
   renderCliOutput?(input: I, envelope: CommandEnvelope<O>): string | undefined;
   execute(input: I, context: InvocationContext): Promise<CommandEnvelope<O>>;

@@ -7,20 +7,17 @@ import {
   agyAgentsRoot,
   agyPluginInstallPath,
   detectAgyPluginVersion as detectAgyPluginVersionFromHealth,
-  diagnoseAgyHost,
 } from "@mstar-harness/commands/lazy";
 import { runCliCommand } from "../exec";
 import type { AgentAdapter, InstallInitFlags, Scope } from "../types";
 import { readHarnessVersion, resolveProjectRoot } from "../utils";
-import { ensureAgyAgentFiles, retireAgyProductAgent, validateAgyAgentFiles, validateRetiredAgyProductAgent } from "./agy-agent-files";
+import { ensureAgyAgentFiles, retireAgyProductAgent } from "./agy-agent-files";
 import { ensureHostPresent } from "./host-presence";
 import {
   HARNESS_REPO_PATH,
   PROJECT_COMMAND_NAMES,
   ensureLocalHarnessRepo,
   ensureProjectCommandSkillLinks,
-  validateLocalHarnessRepo,
-  validateProjectCommandSkillLinks,
 } from "./shared-install";
 
 const AGY_LOCAL_TIMEOUT_MS = 10_000;
@@ -129,24 +126,9 @@ async function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFla
   };
 }
 
-function runDoctor(scope: Scope) {
-  const diagnostic = diagnoseAgyHost((args) => runAgy(args, false, AGY_LOCAL_TIMEOUT_MS));
-  const errors = [
-    ...(scope === "project" ? validateLocalHarnessRepo() : []),
-    ...validateAgyAgentFiles(agyAgentSourceDir(), agyAgentTargetDir(scope), scope),
-    ...validateRetiredAgyProductAgent(path.join(agyAgentTargetDir(scope), "product-manager.md"), scope),
-    ...diagnostic.errors,
-  ];
-  if (scope === "project") {
-    errors.push(...validateProjectCommandSkillLinks());
-  }
-  return { location: diagnostic.location, errors, notes: diagnostic.notes };
-}
-
 export const agyAdapter: AgentAdapter = {
   target: "agy",
   mode: "install",
   installsPlugin: true,
   runInstallInit: (scope, dryRun, initFlags) => runInit(scope, dryRun, initFlags),
-  runInstallDoctor: (scope) => runDoctor(scope),
 };

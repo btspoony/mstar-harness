@@ -39,7 +39,6 @@ type OwnerCase = Readonly<{ file: string; title: string }>;
 
 const OWNERS: Readonly<Record<string, readonly OwnerCase[]>> = {
   "1. Local persistence and isolation": [
-    { file: "packages/engine/src/domains/collaboration/collaboration-cutover.test.ts", title: "a replacement clone with no execution DB reads the same authority" },
     { file: "packages/engine/src/kernel/collaboration-identity.test.ts", title: "equivalent ssh scp https and default-port origins resolve to one repository" },
     { file: "packages/engine/src/kernel/collaboration-identity.test.ts", title: "nondefault port host fork and path case stay isolated" },
     { file: "packages/engine/src/kernel/collaboration-identity.test.ts", title: "a linked worktree reads the main checkout config and origin" },
@@ -69,13 +68,6 @@ const OWNERS: Readonly<Record<string, readonly OwnerCase[]>> = {
     { file: "packages/omp/test/store-cutover.test.ts", title: "pre-activation coordination documents fail closed: missing and staged stores" },
   ],
   "6. Migration and rebinding": [
-    { file: "packages/commands/src/families/store.test.ts", title: "store.upgrade refuses a combined source at the cutover gate without advancing its execution schema" },
-    { file: "packages/engine/src/domains/collaboration/collaboration-cutover.test.ts", title: "stage copies exact keys, history, foreign keys and revisions without activating" },
-    { file: "packages/engine/src/domains/collaboration/collaboration-cutover.test.ts", title: "a crash after the claim keeps it resumable and the source unfenced" },
-    { file: "packages/engine/src/domains/collaboration/collaboration-cutover.test.ts", title: "a fence that committed before publication is resumed by the same activation" },
-    { file: "packages/engine/src/domains/collaboration/collaboration-cutover.test.ts", title: "extraction leaves execution rows, tokens and the source epoch unchanged" },
-    { file: "packages/engine/src/domains/collaboration/collaboration-cutover.test.ts", title: "a stale binding refuses a clone whose configured mode disagrees" },
-    { file: "packages/engine/src/domains/collaboration/collaboration-cutover.test.ts", title: "two concurrent activations leave exactly one fence and one active authority" },
     { file: "packages/engine/src/kernel/collaboration-store.test.ts", title: "a rebind advances only through the reviewed lineage and never downgrades" },
     { file: "packages/engine/src/kernel/collaboration-store.test.ts", title: "an interruption at publication leaves the predecessor named and a retry completes" },
   ],

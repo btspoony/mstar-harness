@@ -41,12 +41,12 @@ const ok = (id: string, data: unknown): CommandEnvelope => ({ version: 1, comman
 export const failure = (id: string, error: unknown): CommandEnvelope<never> => {
   const message = error instanceof Error ? error.message : String(error);
   if (error instanceof UsageError) return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message, ...(error.diagnostics === undefined ? {} : { diagnostics: error.diagnostics }), ...(error.recovery === undefined ? {} : { recovery: error.recovery }) });
-  const { code, details, recovery } = engineErrorFacts(error);
+  const { code, details } = engineErrorFacts(error);
   if (code === undefined) return { version: 1, command: id, status: "error", code: `${id}.failed`, exitCode: 1, message };
   return refusalEnvelope({
     command: id, status: "refused", code, exitCode: 1, message,
     details: details ?? {},
-    recovery: recovery ?? "Correct the reported review input or source condition, then rerun the command.",
+    recovery: "Correct the reported review input or source condition, then rerun mstar review verify <report-file>.",
   });
 };
 /** A caller-correctable input error; `diagnostics` carries one entry per
@@ -570,8 +570,9 @@ async function execute(verb: Verb, input: Input, context: InvocationContext, com
       const publisher = reviewPublisherFor(providerId);
       if (publisher === undefined) {
         const registered = registeredReviewPublisherIds();
-        // see docs/knowledge/best-practices/frozen-invariant-lints-need-ci-at-landing.md
-        // reachability: manual — the interpolation lists registered provider ids (names, not command paths), names the calling entry's own `post` spelling, and retains the caller's --findings placeholder when supplied; the runnable retry is `--pr <n> --body-file <file> --provider <id>` on that entry.
+        const recovery = input.findings !== undefined
+          ? "If the provider id is a typo, rerun with a registered provider id (github): Run mstar pr review post --pr <n> --body-file <file> [--findings <file.json>] --provider <id>, keeping the original arguments and replacing only the provider id. A registered id may be selected only when it matches the target forge's provider. For a forge no registered adapter serves, post the review with the project's own tooling per skills/mstar-roles/references/project-manager/pr-delivery.md (posting adds no authorization step of its own); when no documented equivalent exists, STOP — never post by hand."
+          : "If the provider id is a typo, rerun with a registered provider id (github): Run mstar pr review post --pr <n> --body-file <file> --provider <id>, keeping the original arguments and replacing only the provider id. A registered id may be selected only when it matches the target forge's provider. For a forge no registered adapter serves, post the review with the project's own tooling per skills/mstar-roles/references/project-manager/pr-delivery.md (posting adds no authorization step of its own); when no documented equivalent exists, STOP — never post by hand.";
         return refusalEnvelope({
           command: id, status: "refused", code: `${id}.unsupported-provider`, exitCode: 1,
           message: `pr-review posting provider ${providerId} is not registered`,
@@ -581,7 +582,7 @@ async function execute(verb: Verb, input: Input, context: InvocationContext, com
           // registered publisher can only post to its own forge's PR, so the
           // recovery must route an unsupported forge to the documented
           // project-tooling path instead of naming a GitHub publisher for a GitLab MR.
-          recovery: `If ${providerId} is a typo, rerun with a registered provider id (${registered.join(", ")}): Run ${command.cli} --pr <n> --body-file <file>${input.findings !== undefined ? " [--findings <file.json>]" : ""} --provider <id>, keeping the original arguments and replacing only the provider id. A registered id may be selected only when it matches the target forge's provider. For a forge no registered adapter serves, post the review with the project's own tooling per skills/mstar-roles/references/project-manager/pr-delivery.md (posting adds no authorization step of its own); when no documented equivalent exists, STOP — never post by hand.`,
+          recovery,
         });
       }
       const bodyFile = abs(context.cwd, need(input.bodyFile, "--body-file"));

@@ -54,7 +54,7 @@ export function getOpencodeDoctorWarnings(
   const hasLegacy = strings.some(isLegacyMorningStarGitPlugin);
   if (hasLegacy && !hasNpm) {
     warnings.push(
-      "Plugin list uses legacy `morning-star@git+…` for this harness; run `mstar-harness init --target opencode` to rewrite to `@mstar-harness/opencode@latest`.",
+      "Plugin list uses legacy `morning-star@git+…` for this harness; run `mstar init --target opencode` to rewrite to `@mstar-harness/opencode@latest`.",
     );
   }
   if (hasLegacy && hasNpm) {

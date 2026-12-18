@@ -82,7 +82,7 @@ function snapshotDoc(planStates: Record<string, string>): SnapshotDoc {
     status: "running",
     started_at: "2026-08-19T08:00:00Z",
     updated_at: "2026-08-08",
-    plans: Object.entries(planStates).map(([plan_id, status]) => ({ plan_id, status })),
+    plans: Object.entries(planStates).map(([id, status]) => ({ id, status })),
   };
 }
 
@@ -213,7 +213,7 @@ describe("evaluatePhaseGate — phase transitions on workflow snapshot input (ms
     expect(result.entry.violations.some((v) => v.code === "PLAN_NOT_IN_STATUS" && v.message.includes("plan-b"))).toBe(true);
   });
 
-  test("id-only plan rows (no plan_id) are found — status-and-residuals.md § Compatibility read accepts id or plan_id", () => {
+  test("plan rows are matched by their canonical id", () => {
     const doc: SnapshotDoc = {
       schema_version: 1,
       id: "wf-1",
@@ -425,7 +425,7 @@ describe("evaluatePostMergeCloseFromExecutionAuthority — a terminal workflow's
           phase: "phase-2-execute",
           plans: [{ id: planId, title: planId, file: `${planId}.md`, status: "InProgress" }],
           delivery_kind: "development",
-          branch: { base: "main", source: "feature/test", target: "main" },
+          branch: { base: "main", work: "feature/test", target: "main" },
         } as unknown as WorkflowSnapshot,
         expected: (await readExecutionState(context)).token,
         operationId: "create-phase6",

@@ -260,7 +260,7 @@ describe("plan.run admits a derived plan without duplicating state", () => {
     const operation = "op-plan-run-anchor-repair";
     expect((await runPlan(world, { operation })).status).toBe("ok");
     await bind(world, PLAN);
-    const repaired = await executeCommand("workflow.delivery-anchors", {
+    const repaired = await executeCommand("workflow.config", {
       workflow: PLAN, branchTarget: "main-repaired", reason: "the recorded target was the wrong branch", harness: world.harness,
     }, { ...context(), cwd: world.base });
     expect(repaired).toMatchObject({ status: "ok" });
@@ -280,7 +280,7 @@ describe("plan.run admits a derived plan without duplicating state", () => {
     const operation = "op-plan-run-base-repair";
     expect((await runPlan(world, { operation })).status).toBe("ok");
     await bind(world, PLAN);
-    const repaired = await executeCommand("workflow.delivery-anchors", {
+    const repaired = await executeCommand("workflow.config", {
       workflow: PLAN, branchBase: "release-base", reason: "the recorded base was the wrong branch", harness: world.harness,
     }, { ...context(), cwd: world.base });
     expect(repaired).toMatchObject({ status: "ok" });
@@ -967,7 +967,7 @@ describe("the independent-review regressions", () => {
     const world = await fixture();
     const ran = await executeCommand("plan.run", {
       planFile: `plans/${PLAN}.md`, plan: PLAN, branchWork: "feature/entry", branchTarget: "main",
-      acceptanceGate: "pm-acceptance", findingsCleanup: "allow-residual", harness: world.harness,
+      findingsCleanup: "allow-residual", harness: world.harness,
     }, { ...context(), cwd: world.base });
     const data = okData(ran);
     expect(data.preparation).toBeDefined();
@@ -1213,7 +1213,7 @@ describe("the independent-review regressions", () => {
     const iterationRun = await executeCommand("iteration.run", { compass: "iter-leaf", harness: world.harness }, leaf);
     expect(iterationRun).toMatchObject({ status: "refused", code: "iteration.run.leaf-seat" });
     const sessionRun = await executeCommand("session.run", {
-      workflow: PLAN, role: "coordinator", argv: ["true"], harness: world.harness,
+      workflow: PLAN, argv: ["true"], harness: world.harness,
     }, leaf);
     expect(sessionRun).toMatchObject({ status: "refused", code: "session.run.leaf-seat" });
     expect(await storedExecution(world.harness)).toEqual(before);
@@ -1340,7 +1340,7 @@ describe("the independent-review regressions", () => {
     };
     const issueAdd = ["entries", "expect", "file", "harness", "operation", "plan", "sessionRef", "workflow"];
     const issueClose = ["disposition", "evidence", "expect", "expectIssue", "file", "harness", "issue", "operation", "plan", "sessionRef", "workflow"];
-    expect(keys("plan.prepare")).toEqual(["acceptanceGate", "expect", "findingsCleanup", "harness", "operation", "plan", "protectWorktreePath", "sessionRef", "unprotectWorktreePath", "workflow", "workingBranch", "worktreePath"]);
+    expect(keys("plan.prepare")).toEqual(["expect", "findingsCleanup", "harness", "operation", "plan", "protectWorktreePath", "sessionRef", "unprotectWorktreePath", "workflow", "workingBranch", "worktreePath"]);
     expect(keys("plan.progress")).toEqual(["expect", "file", "harness", "operation", "plan", "progress", "sessionRef", "workflow"]);
     expect(keys("plan.issue-add")).toEqual(issueAdd);
     expect(options("plan.issue-add")).toEqual(issueAdd);
@@ -1536,7 +1536,7 @@ describe("the coordinator-only entries claim no leaf route", () => {
 describe("execution cohort navigation inventory", () => {
   test("worktree, iteration and workflow-note outcomes have explicit wrapped classifications", () => {
     const ids = getCommandDefinitions()
-      .filter((definition) => definition.cli.path[0] === "worktree" || definition.cli.path[0] === "iteration" || definition.id === "workflow-note.append")
+      .filter((definition) => definition.cli.path[0] === "worktree" || definition.cli.path[0] === "iteration" || definition.id === "workflow.note")
       .map((definition) => definition.id);
     assertFamilyInventory(ids);
     for (const id of ids) assertWrapperOutcome(id);

@@ -88,14 +88,6 @@ export function createMcpServer(
     });
     return requestContext;
   };
-  // Admission reads the declared root from the resolver this function
-  // receives, so the wrapper must expose it too: registration sees only the
-  // wrapper. Forward the live getter instead of a construction snapshot so the
-  // declared root stays authoritative for the whole connection.
-  Object.defineProperty(createRequestContext, "defaultHarness", {
-    get: () => resolveContext.defaultHarness,
-    enumerable: true,
-  });
   // The caller-identity opt-in is a launch fact of the wrapped resolver: the
   // wrapper must publish the same truth or registration would decide selector
   // publication from a missing property and silently trust every caller.

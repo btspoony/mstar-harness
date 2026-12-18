@@ -45,8 +45,9 @@ function statusDefinition(id: string) {
 }
 
 describe("status command family", () => {
-  test("rejects malformed input with the shared invalid-input envelope", async () => {
-    const result = await statusDefinition("status.validate").execute({ path: "" }, context(process.cwd()));
+  test("rejects malformed input and publishes no retired path option", async () => {
+    expect(statusDefinition("status.validate").cli.options.map((option) => option.key)).not.toContain("path");
+    const result = await statusDefinition("status.validate").execute({ harness: 42 }, context(process.cwd()));
     expect(result).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
   });
 
@@ -88,7 +89,7 @@ describe("status command family", () => {
         started_at: "2026-08-01",
         updated_at: "2026-08-19",
         delivery_kind: "development",
-        branch: { source: "feature/plan-a", target: "main" },
+        branch: { work: "feature/plan-a", target: "main" },
         delivery: {
           compound: { outcome: "created" },
           pr: { repo: "example/project", head: "feature/plan-a", target: "main" },
@@ -153,8 +154,8 @@ describe("status command family", () => {
       await ensureCollaborationAuthority({ harnessDir: dir });
       const store = await initializeStore({ harnessDir: dir });
       store.close();
-      const result = await statusDefinition("status.tech-debt").execute({ harness: dir }, context(dir));
-      expect(result).toMatchObject({ status: "ok", code: "status.ok", data: { total_open: 0, by_severity: { critical: 0, high: 0, medium: 0, low: 0, nit: 0 } } });
+      const result = await statusDefinition("issue.tech-debt").execute({ harness: dir }, context(dir));
+      expect(result).toMatchObject({ status: "ok", code: "issue.tech-debt.ok", data: { total_open: 0, by_severity: { critical: 0, high: 0, medium: 0, low: 0, nit: 0 } } });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -168,8 +169,8 @@ describe("status command family", () => {
       await ensureCollaborationAuthority({ harnessDir: dir });
       const store = await initializeStore({ harnessDir: dir });
       store.close();
-      const result = await statusDefinition("status.tech-debt").execute({ harness: dir }, context(dir));
-      expect(result).toMatchObject({ status: "ok", code: "status.ok", data: { total_open: 0, by_severity: { critical: 0, high: 0, medium: 0, low: 0, nit: 0 } } });
+      const result = await statusDefinition("issue.tech-debt").execute({ harness: dir }, context(dir));
+      expect(result).toMatchObject({ status: "ok", code: "issue.tech-debt.ok", data: { total_open: 0, by_severity: { critical: 0, high: 0, medium: 0, low: 0, nit: 0 } } });
       if (result.status !== "ok") return;
       const data = result.data as {
         collaboration?: { scope?: { kind?: string; key?: string }; completeness?: string; asOf?: string; revision?: number };
@@ -201,7 +202,7 @@ describe("status command family", () => {
       } finally {
         writer.close();
       }
-      const result = await statusDefinition("status.tech-debt").execute({ harness: dir }, context(dir));
+      const result = await statusDefinition("issue.tech-debt").execute({ harness: dir }, context(dir));
       expect(result).toMatchObject({ status: "refused", code: "store.schema-unsupported" });
       if (result.status !== "ok") {
         expect(result.details).toMatchObject({
@@ -224,6 +225,7 @@ describe("status command family", () => {
       store.close();
       const result = await statusDefinition("status.validate").execute({}, context(dir));
       expect(result.status).toBe("ok");
+      if (result.status === "ok") expect(JSON.stringify(result.data)).not.toMatch(/"(?:token|workflowToken|planTokens)"/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -102,8 +102,8 @@ describe("uncoded throws reach the shared classifier from each family", () => {
     expect(aborted).toMatchObject({ status: "error", code: "command.cancelled", ...cancelled, message: "cancelled" });
   });
 
-  test("status.findings-cleanup publishes the failure facts", async () => {
-    const { uncoded, aborted } = await run("status.findings-cleanup", { planId: "plan-uncoded" });
+  test("plan.findings-cleanup publishes the failure facts", async () => {
+    const { uncoded, aborted } = await run("plan.findings-cleanup", { planId: "plan-uncoded" });
     expect(uncoded).toMatchObject({ status: "error", code: "command.internal", ...facts });
     expect(aborted).toMatchObject({ status: "error", code: "command.cancelled", ...cancelled, message: "cancelled" });
   });
@@ -147,9 +147,9 @@ describe("uncoded throws reach the shared classifier from each family", () => {
   test("a missing validation report keeps its expected refusal; an injected unexpected throw classifies", async () => {
     // Expected input conditions are the family's own refusal, not command.internal.
     // see packages/commands/src/families/validation.ts (ValidationInputError)
-    const missing = await executeCommand("qc.validate-report", { reportFile: "/tmp/mstar-uncoded-missing-report.md" }, fixture().ctx);
+    const missing = await executeCommand("review.validate-qc-report", { reportFile: "/tmp/mstar-uncoded-missing-report.md" }, fixture().ctx);
     expect(missing).toMatchObject({
-      status: "refused", code: "qc.validate-report.refused", exitCode: 1,
+      status: "refused", code: "review.validate-qc-report.refused", exitCode: 1,
       message: expect.stringContaining("report file not found"),
       details: { recovery: expect.stringContaining("mstar schema") },
     });
@@ -163,8 +163,8 @@ describe("uncoded throws reach the shared classifier from each family", () => {
       uncodedFlag = true;
       try {
         return {
-          uncoded: await executeCommand("qc.validate-report", { reportFile: report }, ctx),
-          aborted: await executeCommand("qc.validate-report", { reportFile: report }, { ...ctx, signal: AbortSignal.abort() }),
+          uncoded: await executeCommand("review.validate-qc-report", { reportFile: report }, ctx),
+          aborted: await executeCommand("review.validate-qc-report", { reportFile: report }, { ...ctx, signal: AbortSignal.abort() }),
         };
       } finally {
         uncodedFlag = false;

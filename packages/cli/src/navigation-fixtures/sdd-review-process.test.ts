@@ -42,10 +42,11 @@ export const GROUP_IDS = [
   "pr.merge-gate",
   "sdd.exec",
   "worktree.cleanup",
+  "review.cleanup",
 ] as const;
 
 // see docs/specs/architecture/agent-navigation.md — Commands in the same top-level families that belong to other fixture groups.
-const OTHER_GROUP_COMMANDS = ["worktree.register", "review.size", "review.budget", "review.validate-report"] as const;
+const OTHER_GROUP_COMMANDS = ["worktree.register", "review.size", "review.budget", "review.validate-qc-report"] as const;
 
 type SpawnEffect = InvocationContext["effects"]["spawn"];
 
@@ -509,6 +510,27 @@ export const PROBES: Record<string, Probe> = {
         if (previous !== undefined) process.env.MSTAR_RUN_ORIGIN = previous;
       }
     },
+  },
+  "review.cleanup": {
+    ok: async (f) => {
+      const worktree = join(f.scratch, "review-wt");
+      git(f.root, ["worktree", "add", "-q", "-b", "review/walk", worktree]);
+      writeFileSync(join(f.scratch, ".review-wt.prreview.json"), JSON.stringify({
+        reviewBranch: "review/walk",
+        repoRoot: f.root,
+        reportSaved: true,
+      }));
+      return ok(run(f, "review.cleanup", {
+        worktreePath: worktree, branch: "review/walk", reportSaved: true,
+      }, { spawn: spawnProcess }));
+    },
+    refused: unreachable(
+      "packages/commands/src/families/pr-review.impl.ts execute(worktree-cleanup) throws for a missing sidecar or mismatched branch and returns no refusalEnvelope.",
+      "error",
+      (f) => run(f, "review.cleanup", {
+        worktreePath: join(f.scratch, "missing-review-wt"), branch: "review/walk",
+      }, { spawn: spawnProcess }),
+    ),
   },
   "worktree.cleanup": {
     ok: async (f) => {

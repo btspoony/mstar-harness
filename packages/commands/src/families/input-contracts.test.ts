@@ -17,8 +17,8 @@ const OWNED = [
   "sdd.checkpoint",
   "sdd.resume",
   "sdd.exec",
-  "run.origin",
-  "dispatch.validate",
+  "session.origin",
+  "roles.dispatch",
   "roles.direct",
   "audit.validate",
 ] as const;
@@ -31,8 +31,8 @@ const CONSUMED = {
   "sdd.checkpoint": { context: join("/tmp", "context.json"), phase: "started" },
   "sdd.resume": { context: join("/tmp", "context.json") },
   "sdd.exec": { context: join("/tmp", "context.json"), argv: ["node"] },
-  "run.origin": {},
-  "dispatch.validate": { assignmentFile: join("/tmp", "assignment.md") },
+  "session.origin": {},
+  "roles.dispatch": { assignmentFile: join("/tmp", "assignment.md") },
   "roles.direct": { role: "code-reviewer" },
   "audit.validate": { report: "report.md" },
 } satisfies Record<(typeof OWNED)[number], Record<string, unknown>>;
@@ -350,8 +350,8 @@ describe("owned support-family input contracts", () => {
         { id: "sdd.checkpoint", input: { context: missingContext, phase: "started" }, cwd: root, ok: false },
         { id: "sdd.resume", input: { context: missingContext }, cwd: root, ok: false },
         { id: "sdd.exec", input: { context: missingContext, argv: ["node", "--version"] }, cwd: root, ok: false },
-        { id: "run.origin", input: {}, cwd: root, ok: true },
-        { id: "dispatch.validate", input: { assignmentFile: join(root, "missing-assignment.md") }, cwd: root, ok: false },
+        { id: "session.origin", input: {}, cwd: root, ok: true },
+        { id: "roles.dispatch", input: { assignmentFile: join(root, "missing-assignment.md") }, cwd: root, ok: false },
         { id: "roles.direct", input: { role: "code-reviewer" }, cwd: join(import.meta.dir, "../../../.."), ok: true },
         { id: "audit.validate", input: { report: join(root, "missing-report.md") }, cwd: root, ok: false },
       ];

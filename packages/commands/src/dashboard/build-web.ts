@@ -1,19 +1,18 @@
 /**
  * Dashboard asset generator — `bun run packages/commands/src/dashboard/build-web.ts`.
  *
- * Bundles the CLI's dashboard web client (`packages/cli/web/main.tsx`, React 18,
+ * Bundles the CLI's dashboard web client (`packages/cli/web/main.tsx`, React 19,
  * browser target) and reads its `shell.html`, then emits the generated module
  * beside this script exporting `dashboardHtml`, `dashboardJs` and `dashboardCss`
  * as escaped strings. The commands build runs this before bundling, so the
  * published single artifact inlines the dashboard with no disk asset directory,
  * CDN, fonts or telemetry.
  *
- * Three facts decide the bundling, all measured rather than assumed:
+ * Three facts decide the bundling:
  *
- *  - **`process.env.NODE_ENV` must be defined.** React 18 ships its development
- *    build when `NODE_ENV` is not statically known: 332,592 B minified without the
- *    define against 137,498 B with it in this checkout (Bun 1.4.0). The define is
- *    not a size tweak — it is what selects the production build at all.
+ *  - **`process.env.NODE_ENV` must be defined.** React 19 ships its development
+ *    build when `NODE_ENV` is not statically known. The define is not a size tweak —
+ *    it is what selects the production build at all.
  *  - **The CSS comes from the bundle output, not from a hand-maintained file.**
  *    `Bun.build` emits one CSS asset for the shared package's stylesheet imports;
  *    the generator finds it by extension. A second, hand-edited sheet is how two

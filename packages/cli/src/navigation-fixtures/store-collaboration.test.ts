@@ -18,8 +18,6 @@ import { getCommandDefinitions } from "@mstar-harness/commands";
 import { MIGRATION_MANIFEST_VERSION, MIGRATION_VOCABULARY, type MigrationManifest } from "@mstar-harness/engine/application";
 import { remoteEventHead, type RemoteEvent } from "@mstar-harness/engine/collaboration";
 import {
-  COLLABORATION_COLUMNS,
-  COLLABORATION_CUTOVER_TABLES,
   initializeStore,
   openStore,
   resolveCollaborationLocation,
@@ -49,9 +47,6 @@ export const GROUP_IDS = [
   "store.activate",
   "store.retire",
   "store.composite-abandon",
-  "store.collaboration.plan",
-  "store.collaboration.apply",
-  "store.collaboration.activate",
   "store.collaboration.restore",
   "store.collaboration.adopt",
   "store.collaboration.bind",
@@ -337,50 +332,6 @@ function makeEmptyLocalFixture(prefix: string): NavigationFixture {
       rmSync(home, { recursive: true, force: true });
     },
   };
-}
-
-async function makeCombinedSourceFixture(prefix: string): Promise<NavigationFixture> {
-  const fixture = makeEmptyLocalFixture(prefix);
-  const context = { harnessDir: fixture.harness, checkoutRoot: fixture.root };
-  (await initializeStore(context)).close();
-  const opened = await openStore(context, "write");
-  try {
-    const db = opened.db;
-    for (const table of COLLABORATION_CUTOVER_TABLES) {
-      if (table === "projects") continue;
-      const columns = COLLABORATION_COLUMNS[table]!.map((column) => `${column} text`).join(", ");
-      db.exec(`create table ${table} (${columns})`);
-    }
-    db.exec(
-      "create table catalog_project_identity_legacy (" +
-        "id text primary key, title text not null, description text, relative_path text not null, " +
-        "lifecycle text not null, revision integer not null, registered_at text not null, " +
-        "updated_at text not null, source_hash text)",
-    );
-    db.exec(
-      "create table if not exists project_roadmaps (" +
-        COLLABORATION_COLUMNS.project_roadmaps!.map((column) => `${column} text`).join(", ") +
-        ")",
-    );
-    db.exec(
-      "create table if not exists store_operations (" +
-        "operation_id text primary key, request_hash text not null, result_json text not null, committed_at text not null)",
-    );
-    db.exec(
-      "create table collaboration_cutover (" +
-        "id integer primary key check (id = 1), manifest_id text not null, manifest_digest text not null, " +
-        "source_store_id text not null, source_epoch integer not null, source_schema_version integer not null, " +
-        "source_revision integer not null, target_store_id text not null, target_epoch integer not null, " +
-        "backup_path text not null, fenced_at text not null)",
-    );
-    db.exec(
-      "insert into catalog_project_identity_legacy(id,title,description,relative_path,lifecycle,revision,registered_at,updated_at,source_hash) " +
-        "values ('p-cutover','Cutover project',null,'p-cutover/roadmap.md','active',1,'2026-11-21T00:00:00.000Z','2026-11-21T00:00:00.000Z',null)",
-    );
-  } finally {
-    opened.close();
-  }
-  return fixture;
 }
 
 function activationAttestation(extra: Record<string, unknown> = {}): Record<string, unknown> {
@@ -1141,129 +1092,6 @@ const PROOFS: readonly CommandProof[] = [
           "--reason", "fixture release",
           "--harness", fixture.harness,
         ], "refused", { code: "execution.composite-not-found" });
-      } finally {
-        fixture.cleanup();
-      }
-    },
-  },
-  {
-    id: "store.collaboration.plan",
-    ok: async () => {
-      const fixture = await makeCombinedSourceFixture("nav-collab-plan-ok-");
-      try {
-        const manifest = path.join(fixture.root, "cutover.json");
-        proveOutcome(fixture, "store.collaboration.plan", [
-          "store", "collaboration", "plan", "--harness", fixture.harness, "--out", manifest,
-        ], "ok", { evidence: (out) => expect(out.data.manifestFile).toBe(manifest) });
-      } finally {
-        fixture.cleanup();
-      }
-    },
-    refused: () => {
-      const fixture = makeLocalFixture("nav-collab-plan-ref-");
-      try {
-        proveOutcome(fixture, "store.collaboration.plan", [
-          "store", "collaboration", "plan", "--harness", fixture.harness,
-        ], "refused", { slots: fixture.recoveryFacts(), code: "collaboration.cutover-required" });
-      } finally {
-        fixture.cleanup();
-      }
-    },
-  },
-  {
-    id: "store.collaboration.apply",
-    ok: async () => {
-      const fixture = await makeCombinedSourceFixture("nav-collab-apply-ok-");
-      try {
-        const manifest = path.join(fixture.root, "cutover.json");
-        const planned = fixture.run([
-          "store", "collaboration", "plan", "--harness", fixture.harness, "--out", manifest,
-        ]);
-        expect(envelope(planned.stdout).status).toBe("ok");
-        proveOutcome(fixture, "store.collaboration.apply", [
-          "store", "collaboration", "apply", "--harness", fixture.harness, "--manifest", manifest,
-        ], "ok", { evidence: (out) => expect(out.data.phase).toBe("verified") });
-      } finally {
-        fixture.cleanup();
-      }
-    },
-    refused: async () => {
-      const fixture = await makeCombinedSourceFixture("nav-collab-apply-ref-");
-      try {
-        const manifest = path.join(fixture.root, "cutover.json");
-        const planned = fixture.run([
-          "store", "collaboration", "plan", "--harness", fixture.harness, "--out", manifest,
-        ]);
-        expect(envelope(planned.stdout).status).toBe("ok");
-        const document = JSON.parse(readFileSync(manifest, "utf8")) as Record<string, any>;
-        document.manifestId = "0".repeat(32);
-        writeJsonFile(manifest, document);
-        proveOutcome(fixture, "store.collaboration.apply", [
-          "store", "collaboration", "apply", "--harness", fixture.harness, "--manifest", manifest,
-        ], "refused", { slots: fixture.recoveryFacts() });
-      } finally {
-        fixture.cleanup();
-      }
-    },
-  },
-  {
-    id: "store.collaboration.activate",
-    ok: async () => {
-      const fixture = await makeCombinedSourceFixture("nav-collab-activate-ok-");
-      try {
-        const manifest = path.join(fixture.root, "cutover.json");
-        const planned = fixture.run([
-          "store", "collaboration", "plan", "--harness", fixture.harness, "--out", manifest,
-        ]);
-        expect(envelope(planned.stdout).status).toBe("ok");
-        const applied = fixture.run([
-          "store", "collaboration", "apply", "--harness", fixture.harness, "--manifest", manifest,
-        ]);
-        expect(envelope(applied.stdout).status).toBe("ok");
-        const document = JSON.parse(readFileSync(manifest, "utf8")) as Record<string, any>;
-        const attestationPath = writeJsonFile(path.join(fixture.root, "cutover-attestation.json"), activationAttestation({
-          cutover: {
-            repoKey: document.repoKey,
-            mode: document.mode,
-            controlRoot: fixture.harness,
-            sourceStoreId: document.source.storeId,
-            sourceEpoch: document.source.epoch,
-            schemaVersion: document.source.schemaVersion,
-            stoppedHandles: [{ kind: "process", id: "mstar-cli" }],
-            allHandlesStopped: true,
-          },
-        }));
-        proveOutcome(fixture, "store.collaboration.activate", [
-          "store", "collaboration", "activate",
-          "--harness", fixture.harness,
-          "--manifest", manifest,
-          "--operator", "fixture-operator",
-          "--attestation", attestationPath,
-        ], "ok", { evidence: (out) => expect(out.data.phase).toBe("active") });
-      } finally {
-        fixture.cleanup();
-      }
-    },
-    refused: async () => {
-      const fixture = await makeCombinedSourceFixture("nav-collab-activate-ref-");
-      try {
-        const manifest = path.join(fixture.root, "cutover.json");
-        const planned = fixture.run([
-          "store", "collaboration", "plan", "--harness", fixture.harness, "--out", manifest,
-        ]);
-        expect(envelope(planned.stdout).status).toBe("ok");
-        const applied = fixture.run([
-          "store", "collaboration", "apply", "--harness", fixture.harness, "--manifest", manifest,
-        ]);
-        expect(envelope(applied.stdout).status).toBe("ok");
-        const attestationPath = writeJsonFile(path.join(fixture.root, "attestation.json"), activationAttestation());
-        proveOutcome(fixture, "store.collaboration.activate", [
-          "store", "collaboration", "activate",
-          "--harness", fixture.harness,
-          "--manifest", manifest,
-          "--operator", "fixture-operator",
-          "--attestation", attestationPath,
-        ], "refused", { code: "store.attestation-invalid" });
       } finally {
         fixture.cleanup();
       }

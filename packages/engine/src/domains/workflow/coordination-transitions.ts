@@ -208,7 +208,7 @@ export function assertCompletionReviewDecision(
   acceptanceGate: "mandatory" | "pm-acceptance",
 ): void {
   if (evidence.acceptance_gate !== acceptanceGate) {
-    throw new CoordinationError("coordination.invalid-transition", "The plan retains a retired mandatory acceptance gate. Run mstar plan prepare --workflow <workflow-id> --plan <plan-id> --acceptance-gate pm-acceptance for this plan, then retry plan done with PM acceptance evidence.", { plan_id: planId, required: acceptanceGate });
+    throw new CoordinationError("coordination.invalid-transition", "The plan retains a retired mandatory acceptance gate. Run mstar plan prepare --workflow <workflow-id> --plan <plan-id> for this plan, then retry plan done with PM acceptance evidence.", { plan_id: planId, required: acceptanceGate });
   }
 }
 
@@ -278,8 +278,6 @@ export type StandaloneDeliveryAnchors = { sourceBranch: string; targetBranch: st
 export function standaloneDeliveryAnchors(snapshot: WorkflowSnapshot, planId: string): StandaloneDeliveryAnchors {
   const row = snapshot.plans.find((candidate) => candidate.id === planId);
   const worktreePath = isPlainObject(row?.metadata) ? row.metadata.worktree_path : undefined;
-  // The delivery branch, whichever spelling the row carries (see
-  // `deliveryBranchOf`): this is the ONE reader of the stored `branch`.
   const sourceBranch = deliveryBranchOf(snapshot.branch);
   const targetBranch = snapshot.branch?.target;
   if (!isNonEmptyString(sourceBranch) || !isNonEmptyString(targetBranch) || !isNonEmptyString(worktreePath)) {

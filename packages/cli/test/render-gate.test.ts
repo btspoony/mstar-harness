@@ -476,7 +476,7 @@ describe.skipIf(!browserAvailable)("the render gate", () => {
           status: "running",
           started_at: RECORDED_AT,
           updated_at: RECORDED_AT,
-          branch: { base: "main", source: "render-gate-workflow", target: "main" },
+          branch: { base: "main", work: "render-gate-workflow", target: "main" },
           // Two dated plans: the Overview's plan table is one row per plan, and the
           // gate's job is to see two rows from real store rows, not a fixture object.
           plans: [
