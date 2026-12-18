@@ -3,8 +3,8 @@
 
 ## `wish`
 1. Take goal + fixed constraints; ask once if empty, else use repo/chat.
-2. Run `mstar-wish` method: never invent baseline (`unknown`+measure first); keep hard constraints. Return Wish Report: Evidence, Constraints, Problem-existence challenge, 3 Approaches (Delusional lead), Metric/Falsifier package, Track Split preview (parallel `pm`s), Open Decisions; omit monolithic Wish Prompt.
-3. Write nothing/start no agent/commit nothing; tell user: call `orche` `handoff` (or `pm`/`pm-iteration`). Stop.
+2. Run `mstar-wish` method: never invent baseline (`unknown`+measure first); keep hard constraints. Return Wish Report: Evidence, Constraints, Problem-existence challenge, 3 Approaches (Delusional lead), Metric/Falsifier package, Track Split preview (decouples `pm`s vs serialize), Open Decisions; omit monolithic Wish Prompt.
+3. Write nothing/start no agent/commit nothing; tell user: call `orche` `handoff` or `pm`/`pm-iteration`. Stop.
 
 ## `handoff`
 ### Dry-run
@@ -12,7 +12,7 @@
 ### Discover before asking
 Resolve from invocation/report/workspace; ask once if unclear.
 - **Lead choice** — invocation/report/user; never guess.
-- **Notes dir** — `{NOTES_DIR}` (default `.mstar/notes/`; `.mstarc notes_dir`), dated `{NOTES_DIR}/YYYY-MM-DD/`; create if absent; no project id.
+- **Notes dir** — `{NOTES_DIR}` (default `.mstar/notes/`; `.mstarc notes_dir`), `{NOTES_DIR}/YYYY-MM-DD/`; create if absent; no project id.
 - **Design artifacts** — N=1: `{NOTES_DIR}/YYYY-MM-DD/<slug>-lead-design.md`; N>=2: dated `<slug>/`: `00-overview.md`+`track-<id>-<slug>.md`; create-only, no silent overwrite.
 - **Repo cwd/session** — repo root, unique channel name (sessions first). **Channel** — host carrier (`references/channel.md`).
 ### Save artifacts
@@ -22,12 +22,12 @@ Write Wish facts + date/source note pre-launch, AC list before editing; no DB ro
 ### Launch
 1. Follow `references/channel.md`: read carrier skill/`--help`; never invent flags.
 2. Launch lead (delivery `pm`/non-delivery `mgr`) interactively; or one `pm` per decoupled track in sibling worktrees/branches; `async-sidecar`: co-launch `pm`+`mgr` (`references/dispatch.md`).
-3. Address: confirm first, never duplicate. Timeout/unconfirmed ≠ failure—inspect before retry, never blind-resend. Missing channel/choice: report recovery, ask Owner; never invent carrier. Leave sessions running; never kill/operate. Report path, leads/addresses, worktrees/branches, cadence, message/states/questions, `AC | Evidence | Result`.
+3. Address: confirm first, never duplicate. Timeout/unconfirmed ≠ failure—inspect before retry, never blind-resend. Missing channel/choice: report recovery/ask Owner; never invent carrier. Leave sessions running; never kill/operate. Report path, leads/addresses, worktrees/branches, cadence, message/states/questions, `AC | Evidence | Result`.
 ### Launch Prompt Template
 Line 1 is ONLY the host-resolved trigger (exact skill-load spelling in active host page; if not expanded, explicit skill read on line 1). Shell-safe, no quotes/backticks; Boot is line 2. Each message renders only its receiver block: line 1 role trigger, line 2 Boot/responsibility (pm block for pm, mgr block for mgr), then shared Pointers/Guardrails; pm+mgr sends 2 separate messages.
 <host-resolved pm skill trigger>
 complete the pm Boot chain before planning or editing. Lead pm: delegate implementation/test/QC; no in-thread product edits.
 <host-resolved mgr skill trigger>
 complete the mgr Boot chain before planning or editing. Lead mgr: delegate bounded read-only non-delivery seats; never edit product code/branches/plan rows.
-Pointers: track <id>, worktree <abs-worktree>, branch <branch>; <abs lead-design.md (N=1)> or <abs 00-overview.md>+<abs track-<id>.md (N>=2)>; subagents 1 Assignment=>1 invoke.
+Pointers: track <id>, worktree <abs-worktree>, branch <branch>; <abs lead-design.md (N=1)> / <abs 00-overview.md>+<abs track-<id>.md (N>=2)>; subagents 1 Assignment=>1 invoke.
 Guardrails: worktree-only; never touch primary checkout; no self-merge except plan/iteration recorded merge-authorization predicate (human owner approval or recorded policy settled head evidence) naming PR+exact current head SHA; orche never approves merges; report checkpoints/blockers/PR readiness via <channel> send <orche-id>; include track row+merge order: <track-row+merge-order>.
