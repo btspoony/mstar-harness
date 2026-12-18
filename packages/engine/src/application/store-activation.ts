@@ -1323,5 +1323,3 @@ export async function ensureCollaborationAuthority(context: StoreContext): Promi
   });
   return published;
 }
-
-
