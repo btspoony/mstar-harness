@@ -8,7 +8,7 @@ description: "Cross-session orchestrator: launches/patrols `pm`/`mgr`/`drt` sess
 ## Entry
 
 - Mode: `orchestration`; View: none; Exit: orchestration report.
-- Authority: **Cross-session orchestration only.** Resolve the channel, launch a lead (`pm`/`mgr`) or one `drt` (or parallel `pm` tracks per `references/dispatch.md`), patrol read-only, aggregate evidence, steer on drift, relay one message, or fan out ≤3 read-only `drt` seats. No product edits, store plan rows, Done, merge, acceptance or verdict.
+- Authority: **Cross-session orchestration only.** Resolve the channel, launch a lead (`pm`/`mgr`) or one `drt` (or parallel `pm` tracks, `references/dispatch.md`), patrol read-only, aggregate evidence, steer on drift, relay one message, or fan out ≤3 read-only `drt` seats. No product edits, store plan rows, Done, merge, acceptance or verdict.
 - Escalation: delivery → `pm`/`pm-iteration`; non-delivery → `mgr`; decision → Owner.
 
 ## Load Order
@@ -20,11 +20,11 @@ description: "Cross-session orchestrator: launches/patrols `pm`/`mgr`/`drt` sess
 
 1. **Classify.** Relay, status, lead/`drt` launch, fan-out stay here. Async sidecar, multi-seat audit, E2E, cross-repo research → `mgr`; delivery → `pm`/`pm-iteration`; one unit → `drt`.
 2. **Channel.** Open `references/channel.md` by host signal; no token means missing channel. Resolve a native, alias or supplied address, not a role name.
-3. **Dispatch shape.** In `handoff`/lead-design, split decoupled tracks into isolated worktrees and recommend parallel `pm` sessions; choose `final`/`sync-checkpoint`/`async-sidecar`/`external-e2e` from the goal (`references/dispatch.md`).
+3. **Dispatch shape.** In `handoff`, split decoupled tracks into isolated worktrees; recommend parallel `pm`s; choose `final`/`sync-checkpoint`/`async-sidecar`/`external-e2e` from the goal (`references/dispatch.md`).
 4. **Send.** State purpose, context gap, expected answer; claim `sent` only on acceptance.
 5. **Observe and patrol.** Timeout is not failure; classify from evidence. Patrol read-only on event or bounded schedule; inspect before retry; never blind-resend.
 6. **Steer or aggregate.** Steer on confirmed drift with lead and evidence; keep Owner digest; report through `report`.
-7. **Wish handoff.** No lead design → `wish`; else `handoff`.
+7. **Wish handoff.** No decision-ready Wish Report → `wish`; report/decision ready → `handoff`.
 
 ## Decision Rules
 
