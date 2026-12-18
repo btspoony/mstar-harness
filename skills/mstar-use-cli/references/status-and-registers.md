@@ -32,7 +32,7 @@ Complete synthetic `CaptureInput` example (adapt evidence, timestamp and semanti
 ## The execution authority and its historical files
 
 ACTIVE root/workflow/plan/merge-exclusion/session authority is `{HARNESS_DIR}/store.db` (`execution_*`), read through `mstar status validate` / `mstar plan status` and written only through public workflow/plan verbs.
-The object-first execution entries compose the verbs above: `plan run`, `plan status`, `plan done`, `workflow status`, `workflow resume`, `workflow close` and `workflow cleanup`. The superseded ids are no longer published; `plan prepare`, `workflow evidence`, `workflow.config`, `workflow.config` and `workflow note` stay independently callable. The files below are **read-only history**: execution state is active-only, so no importer reads them. Public persist and engine `ArtifactKind` accept `review` and `json` only.
+The object-first execution entries compose the verbs above: `plan run`, `plan status`, `plan done`, `workflow status`, `workflow resume`, `workflow close` and `workflow cleanup`. The superseded ids are no longer published; `plan prepare`, `workflow evidence`, `workflow config` and `workflow note` stay independently callable. The files below are **read-only history**: execution state is active-only, so no importer reads them. Public persist and engine `ArtifactKind` accept `review` and `json` only.
 
 The two historical files — root `{HARNESS_DIR}/status.json` and workflow `{WORKFLOW_DIR}/<workflow-id>/snapshot.json` — are retained migration history only: no reader or live writer exists.
 
