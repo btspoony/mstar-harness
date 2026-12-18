@@ -3,14 +3,13 @@
   "updated_at": "2026-08-08",
   "plans": [
     {
-      "plan_id": "20260717-kimi-host",
+      "id": "20260717-kimi-host",
       "file": ".mstar/plans/20260717-kimi-host-support.md",
       "title": "Kimi Code host full support",
       "status": "Done"
     },
     {
       "id": "20260728-zero-residual",
-      "plan_id": "20260728-zero-residual",
       "file": ".mstar/plans/20260728-findings-cleanup-zero-residual.md",
       "title": "Findings cleanup: zero-residual mode",
       "status": "Done",
@@ -38,7 +37,7 @@
       }
     },
     {
-      "plan_id": "20260807-agent-plugins-v1",
+      "id": "20260807-agent-plugins-v1",
       "file": ".mstar/plans/20260807-agent-plugins-v1.md",
       "title": "Agent Plugins v1.0.0 portable package support",
       "status": "Done",
@@ -101,7 +100,7 @@
       ]
     },
     {
-      "plan_id": "20260808-slice1-engine-foundation",
+      "id": "20260808-slice1-engine-foundation",
       "file": ".mstar/plans/20260808-slice1-engine-foundation.md",
       "title": "Slice 1: engine scaffold + core/path/status/lease + CLI + opencode beforeStatusWrite",
       "status": "InProgress",

@@ -599,7 +599,7 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
   "session.run-unbound": {
     "session-binding": async (state) => {
       const carrier = cli(
-        ["session", "run", "--workflow", state.workflowId, "--role", "coordinator", "--session-id", "matrix-intruder", "--harness", state.harness, "--", "echo", "hi"],
+        ["session", "run", "--workflow", state.workflowId, "--session-id", "matrix-intruder", "--harness", state.harness, "--", "echo", "hi"],
         state.root, { MSTAR_HOST_SESSION_ID: "matrix-intruder" },
       );
       const attestation = join(state.scratch, "session-recovery-attestation.json");
@@ -617,7 +617,7 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
         },
         env: { MSTAR_HOST_SESSION_ID: "matrix-recovered" },
         cleared: () => cli(
-          ["session", "run", "--workflow", state.workflowId, "--role", "coordinator", "--session-id", "matrix-recovered", "--harness", state.harness, "--", "true"],
+          ["session", "run", "--workflow", state.workflowId, "--session-id", "matrix-recovered", "--harness", state.harness, "--", "true"],
           state.root, { MSTAR_HOST_SESSION_ID: "matrix-recovered" },
         ).status === "ok",
       };
@@ -1260,10 +1260,13 @@ export async function runRow(code: string, producingState: string): Promise<Matr
   }
 }
 
+/** see packages/commands/src/families/store.ts (collaboration.cutover-unconfirmed) — the pre-5.0 cutover commands that produced this refusal were removed, so only the registry guidance row remains. */
+const RETIRED_MATRIX_ROWS: readonly string[] = ["collaboration.cutover-unconfirmed@cutover"];
+
 /** The registered rows no fixture drives; empty is the gate. */
 export function undrivenRows(): readonly string[] {
   return matrixCases()
-    .filter(({ code, state }) => DRIVERS[code]?.[state] === undefined)
+    .filter(({ code, state }) => !RETIRED_MATRIX_ROWS.includes(`${code}@${state}`) && DRIVERS[code]?.[state] === undefined)
     .map(({ code, state }) => `${code}@${state}`);
 }
 
@@ -1279,6 +1282,7 @@ export function matrixCases(): ReadonlyArray<{ code: string; state: string }> {
 export async function runMatrix(): Promise<readonly MatrixRow[]> {
   const rows: MatrixRow[] = [];
   for (const { code, state } of matrixCases()) {
+    if (RETIRED_MATRIX_ROWS.includes(`${code}@${state}`)) continue;
     try {
       rows.push(await runRow(code, state));
     } catch (error) {

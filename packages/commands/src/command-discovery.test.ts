@@ -299,12 +299,11 @@ test("profile availability metadata marks maintenance ids on family and leaf sel
   // see packages/commands/src/tool-profiles.ts (MAINTENANCE_TOOL_PROFILE) — a
   // default connection hides these ids, so discovery must state the recovery
   // instead of listing them as if the tool were callable.
-  const family = await executeCommand("schema", { family: "planboard" }, context());
+  const family = await executeCommand("schema", { family: "iteration" }, context());
   const familyData = (await okData(family)) as Extract<SchemaCommandData, { kind: "family" }>;
-  expect(familyData.members.map(({ id }) => id)).toEqual(["planboard.check"]);
-  expect(familyData.members[0]).toMatchObject({ profile: "full" });
+  expect(familyData.members.find(({ id }) => id === "iteration.planboard")).toMatchObject({ profile: "full" });
 
-  const leaf = await executeCommand("schema", { command: "planboard.check" }, context());
+  const leaf = await executeCommand("schema", { command: "iteration.planboard" }, context());
   const leafData = (await okData(leaf)) as Extract<SchemaCommandData, { kind: "command" }>;
   expect(leafData.profile).toBe("full");
 
@@ -327,9 +326,11 @@ test("profile availability metadata marks maintenance ids on family and leaf sel
   const sibling = (await okData(await executeCommand("schema", { family: "status" }, context()))) as Extract<SchemaCommandData, { kind: "family" }>;
   expect(Object.fromEntries(sibling.members.map(({ id, ...rest }) => [id, rest.profile]))).toEqual({
     "status.validate": undefined,
-    "status.findings-cleanup": "full",
-    "status.tech-debt": "full",
   });
+  const planFamily = (await okData(await executeCommand("schema", { family: "plan" }, context()))) as Extract<SchemaCommandData, { kind: "family" }>;
+  expect(planFamily.members.find(({ id }) => id === "plan.findings-cleanup")).toMatchObject({ profile: "full" });
+  const issueFamily = (await okData(await executeCommand("schema", { family: "issue" }, context()))) as Extract<SchemaCommandData, { kind: "family" }>;
+  expect(issueFamily.members.find(({ id }) => id === "issue.tech-debt")).toMatchObject({ profile: "full" });
 
   // see packages/commands/src/tool-profiles.ts (RUNTIME_TOOL_PROFILE) — runtime
   // ids carry no profile fact, and a CLI-only id names its own transport.

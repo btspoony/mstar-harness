@@ -16,16 +16,14 @@ import { bindArgv, recoverArgv, withNavigation, type NavigationOutcome, type Nav
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 
 const command = <I, O>(definition: CommandDefinition<I, O>): CommandDefinition<I, O> => definition;
-const SESSION_ROLES = ["coordinator"] as const;
-
 function ok<T>(id: string, data: T): CommandEnvelope<T> {
   return { version: 1, command: id, status: "ok", code: `${id}.ok`, exitCode: 0, data };
 }
 function engineRefusal(id: string, error: unknown, harness?: string): CommandEnvelope<never> {
-  const { code, details, recovery } = engineErrorFacts(error);
+  const { code, details } = engineErrorFacts(error);
   const message = error instanceof Error ? error.message : String(error);
   const fallbackRecovery = id === "session.run"
-    ? "Correct the reported executable or working directory, then rerun mstar session run."
+    ? "Correct the reported executable or working directory, then rerun mstar session run --workflow <workflow-id> -- <argv>."
     : "Correct the workflow or recovery inputs, then rerun mstar workflow resume --workflow <workflow-id> --prior-session <stopped-session> --reason <text> --operation <id> --session-id <new-session-id>.";
   // A recovery refused because a DIFFERENT session holds the workflow continues at
   // that holder's own audited recovery; this call never reaches it.
@@ -49,7 +47,7 @@ function engineRefusal(id: string, error: unknown, harness?: string): CommandEnv
   return refusalEnvelope({
     command: id, status: "refused", code: code ?? `${id}.refused`, exitCode: 1, message,
     details: details ?? {},
-    recovery: gate + (recovery ?? fallbackRecovery),
+    recovery: gate + fallbackRecovery,
     ...(recoverTarget === undefined ? {} : {
       next: [["mstar", "workflow", "resume", "--workflow", recoverTarget.workflowId, "--prior-session", recoverTarget.holder,
         "--reason", "<text>", "--operation", "<id>",
@@ -280,7 +278,7 @@ function unboundRecovery(state: BindingState, workflow: string): string {
   // switch without a default can fall out in that proof even when the union is closed.
   // see scripts/lint-refusal-quality.ts (stringHelperReturns)
   if (state === "ownerless") {
-    return `Bind a coordinator first: run mstar workflow resume --workflow ${workflow} as the workflow's creator or through ownerless adoption, then retry mstar session run --workflow ${workflow} --role coordinator <argv>.`;
+    return `Bind a coordinator first: run mstar workflow resume --workflow ${workflow} as the workflow's creator or through ownerless adoption, then retry mstar session run --workflow ${workflow} <argv>.`;
   }
   if (state === "stale-epoch") {
     return `This workflow's coordinator row belongs to an earlier store epoch, so it no longer authorizes a launch. Under explicit operator authorization run the audited mstar workflow resume to rebind the coordinator at the current epoch, then launch under the recovered identity.`;
@@ -289,10 +287,10 @@ function unboundRecovery(state: BindingState, workflow: string): string {
     return "A foreign or still-live coordinator holds this workflow. Under explicit operator authorization run the audited mstar workflow resume --workflow ${workflow} --prior-session <stopped-session> --reason <text> --operation <id> --session-id <new-session-id>, then launch under the recovered identity; workflow resume never replaces a live holder.";
   }
   if (state === "paused") {
-    return `Resume the lifecycle first with mstar workflow resume --workflow ${workflow} --reason <text>, then retry mstar session run --workflow ${workflow} --role coordinator <argv>.`;
+    return `Resume the lifecycle first with mstar workflow resume --workflow ${workflow} --reason <text>, then retry mstar session run --workflow ${workflow} <argv>.`;
   }
   if (state === "stopped" || state === "failed") {
-    return `Reopen the lifecycle first with mstar workflow resume --workflow ${workflow} --reason <text>, then retry mstar session run --workflow ${workflow} --role coordinator <argv>.`;
+    return `Reopen the lifecycle first with mstar workflow resume --workflow ${workflow} --reason <text>, then retry mstar session run --workflow ${workflow} <argv>.`;
   }
   if (state === "completed") {
     return "A completed lifecycle is never reopened or rebound; register a new lifecycle id for further work.";
@@ -301,18 +299,18 @@ function unboundRecovery(state: BindingState, workflow: string): string {
 }
 
 export function getSessionCommandDefinitions(): readonly CommandDefinition[] {
-  const runInput = z.object({ workflow: z.string().min(1), role: z.enum(SESSION_ROLES), argv: z.array(z.string()).optional(), harness: z.string().optional() });
+  const runInput = z.object({ workflow: z.string().min(1), argv: z.array(z.string()).optional(), harness: z.string().optional() });
   return [
     command({
       id: "session.run",
       cli: { path: ["session", "run"], aliases: [], arguments: [{ key: "argv", required: true, variadic: true }], options: [
-        { key: "workflow", flags: "--workflow <id>", required: true }, { key: "role", flags: "--role <role>", required: true },
+        { key: "workflow", flags: "--workflow <id>", required: true },
         { key: "harness", flags: "--harness <path>", required: false },
         { key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" },
       ] },
       input: runInput, output: commandEnvelopeSchema, effects: ["process"],
       requirements: [
-        ...(["workflow", "role", "argv"] as const).flatMap((name) => [
+        ...(["workflow", "argv"] as const).flatMap((name) => [
           { name, ownership: "caller" as const, route: "cli" as const, required: true },
           { name, ownership: "caller" as const, route: "mcp" as const, required: true },
         ]),
@@ -330,15 +328,15 @@ export function getSessionCommandDefinitions(): readonly CommandDefinition[] {
             command: "session.run", status: "refused", code: "session.run.leaf-seat", exitCode: 1,
             message: "known leaf sessions cannot hold a workflow coordinator seat; session.run is coordinator-only",
             details: { leafSeat: true },
-            recovery: "Run mstar session run --workflow <id> --role coordinator -- <argv> from the non-leaf coordinating session.",
+            recovery: "Run mstar session run --workflow <id> -- <argv> from the non-leaf coordinating session.",
           }), terminalOutcome("external-action-required", "run session.run from a non-leaf coordinating session"), sessionScope(context));
         }
-        const { workflow, role, argv = [], harness } = raw as z.infer<typeof runInput>;
+        const { workflow, argv = [], harness } = raw as z.infer<typeof runInput>;
         const scope = sessionScope(context, harness);
-        if (role !== "coordinator" || argv.length === 0 || argv[0]!.trim() === "") {
+        if (argv.length === 0 || argv[0]!.trim() === "") {
           return withNavigation(
-            refusalEnvelope({ command: "session.run", status: "usage", code: "command.invalid-input", exitCode: 2, message: "session run requires --workflow, --role coordinator, and a child argv" }),
-            terminalOutcome("usage-correction", "supply --workflow, --role coordinator, and a non-empty child argv"),
+            refusalEnvelope({ command: "session.run", status: "usage", code: "command.invalid-input", exitCode: 2, message: "session run requires --workflow and a child argv" }),
+            terminalOutcome("usage-correction", "supply --workflow and a non-empty child argv"),
             scope,
           );
         }
@@ -366,7 +364,7 @@ export function getSessionCommandDefinitions(): readonly CommandDefinition[] {
             command: "session.run", status: "usage", code: "command.invalid-input", exitCode: 2,
             message: `session.run cannot launch workflow "${workflow}" from an identity launched for workflow "${declaredWorkflow}".`,
             details: { workflowId: workflow, declaredWorkflowId: declaredWorkflow },
-            recovery: "Launch under the workflow the inherited identity declares, or rerun mstar session run --workflow <workflow-id> --role coordinator <command>.",
+            recovery: "Launch under the workflow the inherited identity declares, or rerun mstar session run --workflow <workflow-id> <command>.",
           }), terminalOutcome("usage-correction", "name the workflow the inherited identity declares"), scope);
         }
         if (root === null) {
@@ -444,7 +442,7 @@ export function getSessionCommandDefinitions(): readonly CommandDefinition[] {
               code: "session.run.run-origin-invalid",
               exitCode: 1,
               message: error instanceof Error ? error.message : String(error),
-              recovery: "Unset MSTAR_RUN_ORIGIN so this command mints the new run's origin, or set it to the JSON {runId, startedAt} a lead published; the launched lead and its children then share that one origin. Then rerun mstar session run --workflow <id> --role coordinator <argv>.",
+              recovery: "Unset MSTAR_RUN_ORIGIN so this command mints the new run's origin, or set it to the JSON {runId, startedAt} a lead published; the launched lead and its children then share that one origin. Then rerun mstar session run --workflow <id> <argv>.",
             }), terminalOutcome("external-action-required", "unset or correct MSTAR_RUN_ORIGIN in the caller environment, then rerun session run"), scope);
           }
           const env: Record<string, string> = { ...process.env as Record<string, string>, MSTAR_EXECUTION_IDENTITY: serializeExecutionValue(identity), [RUN_ORIGIN_ENV]: JSON.stringify(origin) };
@@ -490,6 +488,30 @@ export function getSessionCommandDefinitions(): readonly CommandDefinition[] {
         }
       },
     }),
+    {
+      id: "session.origin",
+      cli: {
+        path: ["session", "origin"],
+        aliases: [],
+        arguments: [],
+        options: [{ key: "shell", flags: "--shell", required: false, help: `Print only the export ${RUN_ORIGIN_ENV} line, exactly as a shell should run it, instead of the JSON envelope.` }],
+      },
+      input: z.object({ shell: z.boolean().optional() }).strict(),
+      output: commandEnvelopeSchema,
+      effects: ["read"],
+      description: `Generate the origin of a NEW run for a standalone launcher: a runId and the current instant as startedAt. The default output is the JSON envelope; --shell prints exactly the one export ${RUN_ORIGIN_ENV}='<json>' line to run. No operation can read or change the environment of an already-running lead, so run the export line in the launcher's environment and restart that launcher; the restart begins a new run, and the old process's elapsed time is not preserved.`,
+      renderCliOutput(input, envelope) {
+        const shell = typeof input === "object" && input !== null && "shell" in input ? input.shell : undefined;
+        if (shell !== true || envelope.status !== "ok") return undefined;
+        const data: unknown = envelope.data;
+        if (data === null || typeof data !== "object" || !("export" in data)) return undefined;
+        return typeof data.export === "string" ? data.export : undefined;
+      },
+      async execute(): Promise<CommandEnvelope> {
+        const origin = mintRunOrigin();
+        return ok("session.origin", { origin, export: `export ${RUN_ORIGIN_ENV}='${JSON.stringify(origin)}'` });
+      },
+    },
   ];
 }
 

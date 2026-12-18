@@ -776,7 +776,7 @@ describe("mstar sdd exec — bound argv launcher (spec A3)", () => {
       // see packages/commands/src/families/process.ts (failure) - the recovery states the true boundary and both executable routes.
       // The recovery now comes from the live registry (env action).
       expect(envelope.details?.recovery).toContain("Publish a run origin in the launcher environment");
-      expect(envelope.details?.recovery).toContain("mstar run origin --shell");
+      expect(envelope.details?.recovery).toContain("mstar session origin --shell");
       expect(envelope.details?.recovery).toContain("rerun the SDD launch");
       expect(existsSync(probe)).toBe(false);
 
@@ -804,14 +804,14 @@ describe("mstar sdd exec — bound argv launcher (spec A3)", () => {
       expect(envelope).toMatchObject({ status: "refused", code: "sdd.exec.run-origin-invalid", exitCode: 1 });
       // see packages/commands/src/families/process.ts (failure) — both the standalone new-run route and the managed restart are named, with the elapsed-time loss stated.
       const recovery = envelope.details?.recovery;
-      expect(recovery).toContain("mstar run origin --shell");
+      expect(recovery).toContain("mstar session origin --shell");
       expect(recovery).toContain("restart the standalone launcher");
       expect(recovery).toContain("new run");
       expect(recovery).toContain("elapsed time");
       expect(recovery).toContain("mstar session run");
       expect(existsSync(probe)).toBe(false);
 
-      const line = runCli(["run", "origin", "--shell"]).stdout.trimEnd();
+      const line = runCli(["session", "origin", "--shell"]).stdout.trimEnd();
       const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
       const script = `${line}\n${quote(process.execPath)} run ${quote(CLI_ENTRY)} sdd exec --context ${quote(f.ctxFile)} -- ${quote(process.execPath)} ${quote(writer)} ${quote(probe)}`;
       const recovered = JSON.parse(execFileSync("/bin/sh", ["-c", script], { cwd: f.control, env: cliEnv(), encoding: "utf8" })) as { status: string };
@@ -934,10 +934,10 @@ describe("mstar sdd exec — bound argv launcher (spec A3)", () => {
 
 describe("mstar run origin — a new run's origin for a standalone launcher", () => {
   test("prints a new origin as JSON with an executable export line, and every invocation is a new run", () => {
-    const first = runCli(["run", "origin"]);
+    const first = runCli(["session", "origin"]);
     expect(first.exitCode).toBe(0);
     const envelope = envelopeOf(first);
-    expect(envelope).toMatchObject({ status: "ok", code: "run.origin.ok" });
+    expect(envelope).toMatchObject({ status: "ok", code: "session.origin.ok" });
     const data = envelope.data as { origin: { runId: string; startedAt: string }; export: string };
     expect(data.origin.runId.length).toBeGreaterThan(0);
     expect(new Date(data.origin.startedAt).toISOString()).toBe(data.origin.startedAt);
@@ -945,7 +945,7 @@ describe("mstar run origin — a new run's origin for a standalone launcher", ()
     expect(exported).toBeDefined();
     expect(JSON.parse(exported!)).toEqual(data.origin);
 
-    const second = runCli(["run", "origin"]);
+    const second = runCli(["session", "origin"]);
     const other = envelopeOf(second).data as { origin: { runId: string } };
     expect(other.origin.runId).not.toBe(data.origin.runId);
   });
@@ -964,7 +964,7 @@ describe("mstar run origin — a new run's origin for a standalone launcher", ()
           "import { writeFileSync } from 'node:fs';\n" +
           `writeFileSync(${JSON.stringify(record)}, JSON.stringify(readRunOrigin(process.env)));\n`,
       );
-      const raw = runCli(["run", "origin", "--shell"]);
+      const raw = runCli(["session", "origin", "--shell"]);
       expect(raw.exitCode).toBe(0);
       const line = raw.stdout.trimEnd();
       expect(line.split("\n")).toHaveLength(1);

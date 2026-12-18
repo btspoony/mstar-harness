@@ -14,10 +14,9 @@ describe("mstar design-md validate — tokens / parity / completeness", () => {
   test("valid Level 1 DESIGN.md → tokens OK, completeness MVP, exit 0", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
       writeFileSync(join(dir, "DESIGN.md"), DESIGN_LEVEL1);
-      const result = runCli(["design-md", "validate", dir]);
+      const result = runCli(["lint", dir, "--type", "design-md"]);
       expect(result.exitCode).toBe(0);
-      const envelope = cliEnvelope(result, "ok", "design-md.validate.ok");
-      expect(envelope.data?.ok).toBe(true);
+      const envelope = cliEnvelope(result, "ok", "lint.ok");
       expect(envelope.data?.completeness).toMatchObject({ level: "MVP" });
     });
   });
@@ -25,7 +24,7 @@ describe("mstar design-md validate — tokens / parity / completeness", () => {
   test("invalid token value → design-md.tokens.color-format, exit 1", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
       writeFileSync(join(dir, "DESIGN.md"), DESIGN_LEVEL1.replace('"#ffffff"', '"not-a-color"'));
-      const result = runCli(["design-md", "validate", dir]);
+      const result = runCli(["lint", dir, "--type", "design-md"]);
       expect(result.exitCode).toBe(1);
       expect(violationCodes(result)).toContain("design-md.tokens.color-format");
     });
@@ -39,7 +38,7 @@ describe("mstar design-md validate — tokens / parity / completeness", () => {
         join(dir, "DESIGN.dark.md"),
         DESIGN_LEVEL1.replace('gray-1000: "#171717"', 'gray-1000: "#000000"').replace('  gray-900: "#666666"\n', ""),
       );
-      const result = runCli(["design-md", "validate", dir]);
+      const result = runCli(["lint", dir, "--type", "design-md"]);
       expect(result.exitCode).toBe(1);
       expect(violationCodes(result)).toContain("design-md.parity.missing-dark");
     });
@@ -47,15 +46,15 @@ describe("mstar design-md validate — tokens / parity / completeness", () => {
 
   test("no DESIGN.md in dir → exit 1", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
-      const result = runCli(["design-md", "validate", dir]);
+      const result = runCli(["lint", dir, "--type", "design-md"]);
       expect(result.exitCode).toBe(1);
       expect(cliEnvelope(result, "refused").message).toContain("design file not found");
     });
   });
 
   test("missing <dir> arg → usage, exit 2", () => {
-    const result = runCli(["design-md", "validate"]);
+    const result = runCli(["lint", "--type", "design-md"]);
     expect(result.exitCode).toBe(2);
-    expectUsageDiagnostic(result, "dir");
+    expect(cliEnvelope(result, "usage").message).toContain("design-md");
   });
 });

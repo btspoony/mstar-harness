@@ -4,7 +4,6 @@ import {
 } from "../kernel/composite-identity.js";
 import {
   openCollaborationStore,
-  withCatalogRelocationLaneHeld,
   withCollaborationWrite,
   withCollaborationWriteHeld,
   withRemoteCacheWriteHeld,
@@ -503,7 +502,7 @@ export type CollaborationCompositeEffects<T> = Readonly<{
   remoteIds?(intent: CompositeIntent): readonly string[];
   /**
    * Verb-owned retry guidance for a fully abandoned remote effect; other verbs keep the generic copy.
-   * see skills/mstar-remote-collaboration/references/host-lane.md
+   * see skills/mstar-collaboration/references/remote-provider.md
    */
   abandonedRetry?: string;
 }>;
@@ -1471,12 +1470,11 @@ async function settleAbandonment(
  *
  * see docs/specs/architecture/collaboration-authority.md — the release and upgrade share the lane's held lock.
  * Lock order: the collaboration (or remote-cache) write lane is taken first and
- * HELD across the execution settlement, which is opened inside it. A local lane
- * below the current schema has no ordinary writer, and the upgrade that would
- * advance it refuses while a reservation is prepared, so that case takes the
- * lane's own relocation lock (the same lock the upgrade takes) for the release.
- * The composite writer never holds an execution transaction while it takes the
- * lane, so the wait-for graph has no cycle. The lane is what makes the two decisions one:
+ * HELD across the execution settlement, which is opened inside it. A lane
+ * below the current schema refuses as `collaboration.upgrade-required`, so the
+ * reservation is retained until the lane is upgraded. The composite writer
+ * never holds an execution transaction while it takes the lane, so the
+ * wait-for graph has no cycle. The lane is what makes the two decisions one:
  * confirmed provider/collaboration effects are recorded and kept, enqueued
  * provider entries are abandoned because they were provably unsent, and a later
  * admission meets either the persisted decline or the decline-effect fence.
@@ -1525,17 +1523,6 @@ export async function abandonCompositeReservation(
   } catch (error) {
     if (entered) throw error;
     if (codeOf(error) === "collaboration.not-initialized") return release(null);
-    if (codeOf(error) !== "collaboration.upgrade-required" || mode === "remote") throw unreadLaneRefusal(operationId, error);
+    throw unreadLaneRefusal(operationId, error);
   }
-  // see docs/specs/architecture/collaboration-authority.md — the old lane admits only the held lock shared with upgrade.
-  return withCatalogRelocationLaneHeld(context, async ({ db, location, meta }) => {
-    if (meta.state !== "active") {
-      throw new StoreError(
-        "collaboration.not-active",
-        `The collaboration store at ${location.dbPath} is ${meta.state}, not active, so this release is refused. ` +
-          `Complete the reviewed collaboration apply/activate sequence for this scope, then retry. Nothing was modified.`,
-      );
-    }
-    return release(db);
-  });
 }

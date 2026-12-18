@@ -59,7 +59,7 @@ describe("executeCommand input diagnostics", () => {
   });
 
   test("two identical violations at different object paths keep distinct safe paths in one grouped response", async () => {
-    const envelope = await executeCommand("report", { versionOverrides: { cli: 1, engine: 2 } }, context());
+    const envelope = await executeCommand("harness.report", { versionOverrides: { cli: 1, engine: 2 } }, context());
     const diagnostics = usageDiagnostics(envelope);
     expect(envelope).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
     const paths = diagnostics.map((entry) => String(entry.path)).sort();
@@ -113,7 +113,7 @@ describe("executeCommand input diagnostics", () => {
     // the object root — sanitizing only the value at the path left the key's
     // copy of the submitted secret in both the message and the diagnostic.
     const secret = "sk-live-test-123";
-    const envelope = await executeCommand("report", { [secret]: "x" }, context());
+    const envelope = await executeCommand("harness.report", { [secret]: "x" }, context());
     expect(envelope.status).toBe("usage");
     if (envelope.status !== "usage") throw new Error("expected usage envelope");
     expect(JSON.stringify(envelope)).not.toContain(secret);
@@ -125,7 +125,7 @@ describe("executeCommand input diagnostics", () => {
   });
 
   test("a benign unrecognized key stays fully rendered", async () => {
-    const envelope = await executeCommand("report", { bogus: 1 }, context());
+    const envelope = await executeCommand("harness.report", { bogus: 1 }, context());
     expect(envelope.status).toBe("usage");
     if (envelope.status !== "usage") throw new Error("expected usage envelope");
     expect(envelope.message).toContain("bogus");

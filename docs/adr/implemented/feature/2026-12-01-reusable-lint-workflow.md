@@ -13,7 +13,7 @@ candidate chain. None of that reached a repository that was not this one.
   resolvers, so `--type adr` over a caller directory treated that directory as
   the ADR root.
 - Knowledge documents had no lint type; schema validation lived behind
-  `compound validate`, whose completeness arm needs `store.db`.
+  `mstar lint --type compound`, whose completeness arm needs `store.db`.
 - Dead links, anchors and paragraph wrapping existed only in unpublished
   `scripts/` functions with repository-hardcoded scan roots.
 - mstar-only rules ran unconditionally, so a consumer that never adopted the

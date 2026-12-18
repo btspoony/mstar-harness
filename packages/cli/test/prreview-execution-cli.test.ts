@@ -535,7 +535,7 @@ describe("mstar review prepare — detached modes with real temp repos", () => {
       expect(git(["status", "--porcelain"], repo)).toBe("");
       // Cleanup removes the worktree + sidecar + snapshot and stays clean.
       const ok = runCli(
-        ["worktree", "cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
+        ["review", "cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
         { cwd: repo },
       );
       expect(ok.exitCode).toBe(0);
@@ -960,7 +960,7 @@ describe("mstar worktree cleanup — report gate + exactly-recorded branch", () 
   test("refuses cleanup while the local report is not saved (exit 1)", () => {
     withTempDir((dir) => {
       const { repo, wtPath } = commitModeFixture(dir);
-      const result = runCli(["worktree", "cleanup", "--path", wtPath, "--branch", ""], { cwd: repo });
+      const result = runCli(["review", "cleanup", "--path", wtPath, "--branch", ""], { cwd: repo });
       expect(result.exitCode).toBe(1);
       expect(message(result)).toContain("report");
       expect(existsSync(wtPath)).toBe(true); // untouched
@@ -971,7 +971,7 @@ describe("mstar worktree cleanup — report gate + exactly-recorded branch", () 
     withTempDir((dir) => {
       const { repo, wtPath } = commitModeFixture(dir);
       const result = runCli(
-        ["worktree", "cleanup", "--path", wtPath, "--branch", "someone-elses-branch", "--report-saved"],
+        ["review", "cleanup", "--path", wtPath, "--branch", "someone-elses-branch", "--report-saved"],
         { cwd: repo },
       );
       expect(result.exitCode).toBe(1);
@@ -984,7 +984,7 @@ describe("mstar worktree cleanup — report gate + exactly-recorded branch", () 
     withTempDir((dir) => {
       const { repo, wtPath } = commitModeFixture(dir);
       const ok = runCli(
-        ["worktree", "cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
+        ["review", "cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
         { cwd: repo },
       );
       expect(ok.exitCode).toBe(0);
@@ -1001,7 +1001,7 @@ describe("mstar worktree cleanup — report gate + exactly-recorded branch", () 
       const diffFile = join(dir, ".rev-wt.prreview.diff");
       expect(existsSync(diffFile)).toBe(true); // fixture setup wrote it
       const ok = runCli(
-        ["worktree", "cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
+        ["review", "cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
         { cwd: repo },
       );
       expect(ok.exitCode).toBe(0);
@@ -1021,7 +1021,7 @@ describe("mstar worktree cleanup — report gate + exactly-recorded branch", () 
       rmSync(join(dir, ".rev-wt.prreview.diff"), { force: true });
       mkdirSync(join(dir, ".rev-wt.prreview.diff"));
       const ok = runCli(
-        ["worktree", "cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
+        ["review", "cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
         { cwd: repo },
       );
       expect(ok.exitCode).toBe(0);
@@ -1045,7 +1045,7 @@ describe("mstar worktree cleanup — report gate + exactly-recorded branch", () 
       sidecar.diffFile = outside;
       writeFileSync(sidecarPath, JSON.stringify(sidecar, null, 2));
       const ok = runCli(
-        ["worktree", "cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
+        ["review", "cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
         { cwd: repo },
       );
       expect(ok.exitCode).toBe(0);
@@ -1063,7 +1063,7 @@ describe("mstar worktree cleanup — report gate + exactly-recorded branch", () 
       const wtPath = join(dir, "hand-made");
       git(["worktree", "add", wtPath, "HEAD"], repo);
       const result = runCli(
-        ["worktree", "cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
+        ["review", "cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
         { cwd: repo },
       );
       expect(result.exitCode).toBe(1);
@@ -1369,7 +1369,7 @@ describe("mstar worktree cleanup — recorded branch from sidecar repoRoot (fix 
       git(["branch", "keeper-a", "HEAD"], repo);
       git(["branch", "keeper-b", "HEAD"], repo);
       const ok = runCli(
-        ["worktree", "cleanup", "--path", wtPath, "--branch", "pr-777", "--report-saved"],
+        ["review", "cleanup", "--path", wtPath, "--branch", "pr-777", "--report-saved"],
         { cwd: foreignCwd },
       );
       expect(ok.exitCode).toBe(0);
@@ -1469,7 +1469,7 @@ describe("mstar review prepare — sidecar-first, foreign sidecar never auto-cle
       expect(readFileSync(sidecarPath, "utf8")).toBe(sidecarBytes); // byte-identical
       // Operator cleanup: explicit worktree-cleanup removes the stale sidecar.
       const ok = runCli(
-        ["worktree", "cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
+        ["review", "cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
         { cwd: repo },
       );
       expect(ok.exitCode).toBe(0);
@@ -1522,7 +1522,7 @@ describe("mstar worktree cleanup — fd-bound snapshot ownership (round 6)", () 
       rmSync(snapshotPath, { force: true });
       writeFileSync(snapshotPath, "replaced by user\n");
       const ok = runCli(
-        ["worktree", "cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
+        ["review", "cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
         { cwd: repo },
       );
       expect(ok.exitCode).toBe(0);
@@ -1544,7 +1544,7 @@ describe("mstar worktree cleanup — fd-bound snapshot ownership (round 6)", () 
       rmSync(snapshotPath, { force: true });
       writeFileSync(snapshotPath, original);
       const ok = runCli(
-        ["worktree", "cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
+        ["review", "cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
         { cwd: repo },
       );
       expect(ok.exitCode).toBe(0);
@@ -1573,7 +1573,7 @@ describe("mstar worktree cleanup — fd-bound snapshot ownership (round 6)", () 
       sidecar.diffFileMtimeMs = st.mtimeMs - 1000; // stale — not the mtime this setup recorded
       writeFileSync(sidecarPath, JSON.stringify(sidecar, null, 2));
       const ok = runCli(
-        ["worktree", "cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
+        ["review", "cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
         { cwd: repo },
       );
       expect(ok.exitCode).toBe(0);
@@ -1595,7 +1595,7 @@ describe("mstar worktree cleanup — fd-bound snapshot ownership (round 6)", () 
       delete sidecar.diffFileMtimeMs;
       writeFileSync(sidecarPath, JSON.stringify(sidecar, null, 2));
       const ok = runCli(
-        ["worktree", "cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
+        ["review", "cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
         { cwd: repo },
       );
       expect(ok.exitCode).toBe(0);
@@ -1619,7 +1619,7 @@ describe("mstar worktree cleanup — fd-bound snapshot ownership (round 6)", () 
         JSON.stringify({ reviewBranch: "", worktreePath: wtPath, repoRoot: repo, reportSaved: false }),
       );
       const ok = runCli(
-        ["worktree", "cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
+        ["review", "cleanup", "--path", wtPath, "--branch", "", "--report-saved"],
         { cwd: repo },
       );
       expect(ok.exitCode).toBe(0);

@@ -15,6 +15,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { tmpdir as osTmpdir } from "node:os";
+import { diagnoseKimiHost } from "@mstar-harness/commands";
 import { getAdapter } from "../src/adapters";
 import { kimiAdapter } from "../src/adapters/kimi";
 import { SUPPORTED_TARGETS } from "../src/types";
@@ -30,7 +31,7 @@ describe("kimi target registration", () => {
 
 describe("kimiAdapter", () => {
   test("doctor: no errors, no notes (alignment note is central), location = managed plugins root", () => {
-    const result = kimiAdapter.runInstallDoctor!("project");
+    const result = diagnoseKimiHost();
     expect(result.errors).toEqual([]);
     expect(result.notes).toEqual([]);
     expect(result.location.endsWith(join("plugins", "managed"))).toBe(true);
@@ -84,6 +85,6 @@ describe("kimiAdapter", () => {
   test("doctor does not require the kimi binary (no subprocess surface)", () => {
     // The adapter exposes no binary probe: doctor shape is static. Pin the
     // contract — the same call twice is identical (no hidden state).
-    expect(kimiAdapter.runInstallDoctor!("global")).toEqual(kimiAdapter.runInstallDoctor!("global"));
+    expect(diagnoseKimiHost()).toEqual(diagnoseKimiHost());
   });
 });

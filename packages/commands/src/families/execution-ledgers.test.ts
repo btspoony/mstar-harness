@@ -196,9 +196,9 @@ describe("execution-ledgers (command family): the coverage read window", () => {
   });
 });
 
-describe("workflow-note family navigation", () => {
-  test("workflow-note.append has an explicit wrapped classification", () => {
-    const ids = getCommandDefinitions().filter((definition) => definition.cli.path[0] === "workflow-note").map((definition) => definition.id);
+describe("workflow note navigation", () => {
+  test("workflow.note has an explicit wrapped classification", () => {
+    const ids = getCommandDefinitions().filter((definition) => definition.id === "workflow.note").map((definition) => definition.id);
     assertFamilyInventory(ids);
     for (const id of ids) assertWrapperOutcome(id);
   });

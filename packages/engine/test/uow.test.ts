@@ -334,7 +334,6 @@ describe("engine dependency boundaries — kernel/ and broken storage/cross-auth
       "kernel/store-db.ts",
       "kernel/collaboration-identity.ts",
       "kernel/collaboration-store.ts",
-      "domains/collaboration/collaboration-cutover.ts",
       "application/collaboration-operations.ts",
       "domains/collaboration/collaboration-remote.ts",
       "domains/collaboration/collaboration-remote-read.ts",
@@ -362,9 +361,8 @@ describe("engine dependency boundaries — kernel/ and broken storage/cross-auth
 
     expect(importsOf("domains/issue/issue.ts").some((s) => /collaboration-remote|cross-authority-move/.test(s))).toBe(false);
     expect(importsOf("domains/issue/milestone-store.ts").some((s) => /collaboration-remote|store-read/.test(s))).toBe(false);
-    expect(importsOf("domains/collaboration/collaboration-remote.ts").some((s) => /execution-store|issue\.js|cross-authority-move|collaboration-cutover|collaboration-migration/.test(s))).toBe(false);
+    expect(importsOf("domains/collaboration/collaboration-remote.ts").some((s) => /execution-store|issue\.js|cross-authority-move|collaboration-migration/.test(s))).toBe(false);
     expect(importsOf("application/collaboration-operations.ts").some((s) => /execution-store|issue\.js/.test(s))).toBe(false);
-    expect(importsOf("domains/collaboration/collaboration-cutover.ts").some((s) => /store-activation/.test(s))).toBe(false);
     expect(importsOf("domains/workflow/execution-store.ts").some((s) => /store-activation/.test(s))).toBe(false);
     expect(importsOf("application/projection.ts").some((s) => /store-read/.test(s))).toBe(false);
   });

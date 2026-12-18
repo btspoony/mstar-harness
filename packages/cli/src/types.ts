@@ -3,7 +3,6 @@ export type Target = (typeof SUPPORTED_TARGETS)[number];
 export type Scope = "global" | "project";
 
 export type InitOptions = {
-  yes?: boolean;
   target?: Target;
   scope?: Scope;
   output?: string;
@@ -90,6 +89,5 @@ export type AgentAdapter = {
     dryRun: boolean,
     initFlags?: InstallInitFlags,
   ) => InstallInitResult | Promise<InstallInitResult>;
-  runInstallDoctor?: (scope: Scope) => { location: string; errors: string[]; notes?: string[] };
   printPostSetupSummary?: (config: Record<string, unknown>) => void;
 };

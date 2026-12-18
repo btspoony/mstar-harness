@@ -1,6 +1,8 @@
 # ADR: The dashboard project list is one complete, unpaged engine read
 
 Status: implemented — the project feature offers a project chooser backed by collaboration-owned project identity and issue project data, and unsupported parameters refuse instead of shrinking the list.
+Archived: 2026-12-17 — superseded by docs/adr/implemented/architecture/2026-12-17-repository-is-the-project.md (the project tier, dashboard project selector and project view are removed)
+Superseded-by: docs/adr/implemented/architecture/2026-12-17-repository-is-the-project.md
 
 Date: 2026-10-06
 

@@ -40,7 +40,7 @@ import { GROUP_IDS as SDD_REVIEW_PROCESS_IDS } from "./navigation-fixtures/sdd-r
 const WORKFLOW_ID = "p-walk";
 
 describe("#324 fixture discovery walkthrough", () => {
-  test("a close's inputs are derivable from the CLI surfaces in \u22643 reads per input", () => {
+  test("a close's inputs are derivable from the CLI surfaces in \u22643 reads per input", async () => {
     const fixture = fixtureStore("mstar-324-fixture-");
     try {
       let tokenReads = 0;
@@ -48,13 +48,13 @@ describe("#324 fixture discovery walkthrough", () => {
       tokenReads += 1;
       const firstRead = envelope(runCli(["status", "validate"], fixture.root).stdout);
       expect(firstRead.status).toBe("ok");
-      expect(typeof firstRead.data.token).toBe("string");
+      expect(firstRead.data.token).toBeUndefined();
 
       const registered = registerFixtureWorkflow(fixture, "walk-holder");
       expect((registered.data.registration as Record<string, unknown>).workflowId).toBe(WORKFLOW_ID);
 
       tokenReads += 1;
-      const tokens = readTokens(fixture);
+      const tokens = await readTokens(fixture);
       expect(tokenReads).toBeLessThanOrEqual(3);
 
       const wire = sessionRef(registered);
@@ -97,11 +97,11 @@ describe("#324 fixture discovery walkthrough", () => {
     }
   }, 60000);
 
-  test("a plan token is refused as a workflow token, and the refusal names the read that publishes the right one", () => {
+  test("a plan token is refused as a workflow token, and the refusal names the read that publishes the right one", async () => {
     const fixture = fixtureStore("mstar-324-wrongkind-");
     try {
       registerFixtureWorkflow(fixture, "walk-holder");
-      const tokens = readTokens(fixture);
+      const tokens = await readTokens(fixture);
       const evidenceFile = path.join(fixture.root, "evidence.json");
       writeFileSync(evidenceFile, JSON.stringify({ compound: { outcome: "created" } }));
 
@@ -118,7 +118,7 @@ describe("#324 fixture discovery walkthrough", () => {
       expect(wrongKind.status).toBe("refused");
       expect(wrongKind.code).toBe("execution.token-kind");
       expect(String(wrongKind.details?.recovery)).toContain("mstar status validate");
-      expect(readTokens(fixture).workflow).toBe(tokens.workflow);
+      expect((await readTokens(fixture)).workflow).toBe(tokens.workflow);
       expect(envelope(runCli(evidenceArgs(tokens.workflow), fixture.root).stdout).status).toBe("ok");
     } finally {
       cleanupFixture(fixture);

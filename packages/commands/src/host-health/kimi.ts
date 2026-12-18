@@ -45,7 +45,6 @@ function readPluginVersion(dir: string): string | null {
         if (typeof version === "string" && PLUGIN_VERSION_SHAPE_RE.test(version.trim())) return version.trim();
       }
     } catch {
-      // A malformed manifest is not a version candidate.
       continue;
     }
   }

@@ -12,7 +12,7 @@ var __esm = (fn, res, err) => () => {
   return res;
 };
 
-// packages/engine/dist/chunks/index-8hm9kszx.js
+// packages/engine/dist/chunks/index-cmghs1ps.js
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,6 +26,9 @@ import { dirname as dirname4, isAbsolute as isAbsolute2, join as join4, relative
 import { execFileSync as execFileSync2 } from "node:child_process";
 import { existsSync as existsSync3, mkdirSync as mkdirSync2, readdirSync, readFileSync as readFileSync4, realpathSync as realpathSync3, statSync as statSync2 } from "node:fs";
 import { basename as basename4, dirname as dirname5, isAbsolute as isAbsolute3, join as join5, relative as relative2, resolve as resolve5 } from "node:path";
+function applyEnforcement2(gate, opts) {
+  return { ...gate, hardBlocked: opts.hard && gate.violations.length > 0 };
+}
 function readJson2(filePath) {
   if (!existsSync(filePath))
     return {};
@@ -205,15 +208,13 @@ function storedAcceptanceOf2(record) {
   return isPlainObject2(member) ? member : undefined;
 }
 function storedDeliveryOf(record) {
-  if (record.delivery !== undefined && record.integration !== undefined)
-    return;
-  const member = record.delivery ?? record.integration;
+  const member = record.delivery;
   return isPlainObject2(member) ? member : undefined;
 }
 function validateCompletionRecord(value, what, route) {
   if (!isPlainObject2(value))
     return [invalid("coordination.row.completion-shape", `${what} must be an object`)];
-  const allowed = ["source_branch", "source_sha", "worktree_path", "review_base", "review_head", "qc", "acceptance", "qa", "delivery", "integration", "completed_by", "completed_at", "operation_id", "evidence_file"];
+  const allowed = ["source_branch", "source_sha", "worktree_path", "review_base", "review_head", "qc", "acceptance", "qa", "delivery", "completed_by", "completed_at", "operation_id", "evidence_file"];
   const violations = Object.keys(value).filter((key) => !allowed.includes(key)).map((key) => invalid("coordination.row.completion-field", `${what} has unexpected key: ${key}`));
   const reportOnly = route === "standalone-report-only";
   if (!(reportOnly && value.source_branch === null) && !isNonEmptyString2(value.source_branch)) {
@@ -265,30 +266,26 @@ function validateCompletionRecord(value, what, route) {
     violations.push(...validateEvidenceRef(acceptance.report, `${what}.acceptance.report`));
   }
   const delivery = storedDeliveryOf(value);
-  if (route !== "integration" && (value.delivery !== undefined || value.integration !== undefined)) {
+  if (route !== "integration" && value.delivery !== undefined) {
     violations.push(invalid("coordination.row.completion-field", `${what}.delivery is only valid for integration delivery`));
   }
   if (route === "integration" && delivery === undefined) {
     violations.push(invalid("coordination.row.completion-field", `${what}.delivery is required for verified integration delivery`));
   }
   if (delivery !== undefined) {
-    const key = value.delivery !== undefined ? "delivery" : "integration";
-    const fields = key === "delivery" ? ["base_sha", "result_sha", "layer_ref"] : ["target_branch", "worktree_path", "base_sha", "result_sha", "verified_at"];
+    const fields = ["base_sha", "result_sha", "layer_ref"];
     for (const member of Object.keys(delivery)) {
       if (!fields.includes(member))
-        violations.push(invalid("coordination.row.completion-field", `${what}.${key} has unexpected key: ${member}`));
+        violations.push(invalid("coordination.row.completion-field", `${what}.delivery has unexpected key: ${member}`));
     }
     for (const member of fields) {
       if (!isNonEmptyString2(delivery[member]))
-        violations.push(invalid("coordination.row.completion-field", `${what}.${key}.${member} is required`));
+        violations.push(invalid("coordination.row.completion-field", `${what}.delivery.${member} is required`));
     }
     for (const member of ["base_sha", "result_sha"]) {
       if (typeof delivery[member] !== "string" || !GIT_SHA.test(delivery[member])) {
-        violations.push(invalid("coordination.row.completion-field", `${what}.${key}.${member} must be a full Git object id`));
+        violations.push(invalid("coordination.row.completion-field", `${what}.delivery.${member} must be a full Git object id`));
       }
-    }
-    if (key === "integration" && (typeof delivery.worktree_path !== "string" || !isAbsolute(delivery.worktree_path))) {
-      violations.push(invalid("coordination.row.completion-field", `${what}.integration.worktree_path must be absolute`));
     }
   }
   return violations;
@@ -3565,19 +3562,11 @@ function validatePlanRow2(row) {
   if (!isPlainObject2(row)) {
     return { ok: false, violations: [contractViolation2("high", "status.plan-row.invalid", "plan row must be an object")] };
   }
-  const { id, plan_id: planId, title, file, status, metadata } = row;
-  if (id === undefined && planId === undefined) {
-    violations.push(contractViolation2("high", "status.plan-row.missing-id", "missing required field: id (or legacy plan_id)"));
+  const { id, title, file, status, metadata } = row;
+  if (id === undefined) {
+    violations.push(contractViolation2("high", "status.plan-row.missing-id", "missing required field: id"));
   } else {
-    if (id !== undefined) {
-      validateContractNonEmptyString(violations, id, "id", "status.plan-row.missing-id", "status.plan-row.invalid-id");
-    }
-    if (planId !== undefined) {
-      validateContractNonEmptyString(violations, planId, "plan_id", "status.plan-row.missing-plan-id", "status.plan-row.invalid-plan-id");
-    }
-    if (id !== undefined && planId !== undefined && id !== planId) {
-      violations.push(contractViolation2("medium", "status.plan-row.dual-id", "row has both id and plan_id with different values — write one canonical key (prefer id)"));
-    }
+    validateContractNonEmptyString(violations, id, "id", "status.plan-row.missing-id", "status.plan-row.invalid-id");
   }
   validateContractNonEmptyString(violations, title, "title", "status.plan-row.missing-title", "status.plan-row.invalid-title");
   validateContractNonEmptyString(violations, file, "file", "status.plan-row.missing-file", "status.plan-row.invalid-file");
@@ -4458,7 +4447,7 @@ var CoordinationError2, writeAuthorizations, PLAN_PROGRESS_STATUSES2, SHA256_HEX
 # Tracked results live under .agents/ and .mstarc declares the layout.
 .mstar/
 `, GITIGNORE_PROCESS_ENTRIES;
-var init_index_8hm9kszx = __esm(() => {
+var init_index_cmghs1ps = __esm(() => {
   CoordinationError2 = class CoordinationError2 extends Error {
     code;
     details;
@@ -7018,7 +7007,7 @@ var init_index_8hm9kszx = __esm(() => {
 `).filter((line) => line.startsWith(".mstar/") || line.startsWith("!.mstar/")).map((line) => line.trim());
 });
 
-// packages/engine/dist/chunks/index-ekzy5tab.js
+// packages/engine/dist/chunks/index-d6btz2k4.js
 import { createRequire } from "node:module";
 import { createHash as createHash2, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -8486,7 +8475,7 @@ function readCollaborationBinding2(context) {
   return { ...body, boundAt: typeof body.boundAt === "string" ? body.boundAt : "" };
 }
 function executionProbeRefusal(dbPath, error) {
-  return new StoreError2("collaboration.unreadable", `The execution store at ${dbPath} exists but cannot be inspected, so it cannot be proven to hold no legacy ` + `collaboration rows: ${error instanceof Error ? error.message : String(error)} Repair that store ` + `(mstar store upgrade) or move its authority with the reviewed cutover before using the repository lane. ` + `Nothing was read or modified.`);
+  return new StoreError2("collaboration.unreadable", `The execution store at ${dbPath} exists but cannot be inspected, so it cannot be proven to hold no legacy ` + `collaboration rows: ${error instanceof Error ? error.message : String(error)} Repair that store ` + `(mstar store upgrade) or complete the reviewed collaboration cutover on the 5.x release line described in ` + `docs/migration-6.0.md before using the repository lane. Nothing was read or modified.`);
 }
 function executionStorePresence(dbPath) {
   try {
@@ -8498,7 +8487,7 @@ function executionStorePresence(dbPath) {
   }
 }
 function legacyOwnerRefusal(held, cause) {
-  return new StoreError2("collaboration.cutover-required", `This checkout still owns a combined store with collaboration rows (${held.join(", ")}), so it is not the ` + `authority's owner: move that authority with the reviewed cutover (mstar store collaboration plan, apply, then ` + `activate) before using the repository lane.` + (cause === undefined ? " Nothing was read or modified." : ` The remaining inspection then failed (${cause}); nothing was modified.`));
+  return new StoreError2("collaboration.cutover-required", `This checkout still owns a combined store with collaboration rows (${held.join(", ")}), so it is not the ` + `authority's owner: complete the reviewed collaboration cutover on the 5.x release line described in ` + `docs/migration-6.0.md before using the repository lane.` + (cause === undefined ? " Nothing was read or modified." : ` The remaining inspection then failed (${cause}); nothing was modified.`));
 }
 async function assertNoLegacyCollaborationOwner(context, ownershipProven) {
   const dbPath = storeDbPath2(context);
@@ -10060,9 +10049,9 @@ update remote_observations
   set revision = revision + 1, as_of = null, completeness = 'unavailable',
       code = 'remote.reobserve-required', snapshot_json = null
   where snapshot_json is not null;
-`, COLLABORATION_CATALOG_FREE_SCHEMA, COLLABORATION_REPOSITORY_SCOPE_SCHEMA, COLLABORATION_MIGRATIONS2, COLLABORATION_REMOTE_TABLES, COLLABORATION_OUTBOX_TABLES, COLLABORATION_V7_TABLES, COLLABORATION_CATALOG_TABLES, COLLABORATION_V8_TABLES, COLLABORATION_V11_TABLES, COLLABORATION_DROPPED_TABLES, COLLABORATION_TABLES, COLLABORATION_V1_COLUMNS2, COLLABORATION_COLUMNS2, COLLABORATION_V2_COLUMNS, COLLABORATION_OUTBOX_COLUMNS, COLLABORATION_MOVE_COLUMNS, COLLABORATION_ROUTE_COLUMNS, COLLABORATION_V3_COLUMNS, COLLABORATION_V4_COLUMNS, COLLABORATION_V5_ROUTE_COLUMNS, COLLABORATION_V6_COLUMNS, COLLABORATION_V7_COLUMNS, COLLABORATION_V8_COLUMNS, COLLABORATION_V9_COLUMNS, COLLABORATION_V10_COLUMNS, COLLABORATION_V11_COLUMNS2, COLLABORATION_CURRENT_COLUMNS2, COLLABORATION_KEY_LAYOUT_V2, COLLABORATION_KEY_LAYOUT_OUTBOX, COLLABORATION_KEY_LAYOUT, COLLABORATION_KEY_LAYOUT_MOVE, COLLABORATION_KEY_LAYOUT_ROUTE, COLLABORATION_KEY_LAYOUT_CURRENT, COLLABORATION_KEY_LAYOUT_PROJECTS, COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS, COLLABORATION_KEY_LAYOUT_CATALOG_HOME, COLLABORATION_KEY_LAYOUT_REPOSITORY_SCOPE, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH, COLLABORATION_MOVE_TABLES, COLLABORATION_V6_TABLES, COLLABORATION_V3_TABLES, COLLABORATION_V2_TABLES, COLLABORATION_V1_TABLES, COLLABORATION_CUTOVER_TABLES2, COLLABORATION_SOURCE_DROP_TABLES2, PASS_THROUGH_STORE_CODES, TRANSACTION_CONTROL_KEYWORDS, CARRIED_BINDING_COLUMNS, CARRIED_INTENT_COLUMNS, SELECTOR_COMMIT, REMOTE_CACHE_RECOVERY_TABLES, RECOVERY_FORBIDDEN_FORM, RECOVERY_FORBIDDEN_REPLACE;
-var init_index_ekzy5tab = __esm(() => {
-  init_index_8hm9kszx();
+`, COLLABORATION_CATALOG_FREE_SCHEMA, COLLABORATION_REPOSITORY_SCOPE_SCHEMA, COLLABORATION_MIGRATIONS2, COLLABORATION_REMOTE_TABLES, COLLABORATION_OUTBOX_TABLES, COLLABORATION_V7_TABLES, COLLABORATION_CATALOG_TABLES, COLLABORATION_V8_TABLES, COLLABORATION_V11_TABLES, COLLABORATION_DROPPED_TABLES, COLLABORATION_TABLES, COLLABORATION_V1_COLUMNS2, COLLABORATION_COLUMNS2, COLLABORATION_V2_COLUMNS, COLLABORATION_OUTBOX_COLUMNS, COLLABORATION_MOVE_COLUMNS, COLLABORATION_ROUTE_COLUMNS, COLLABORATION_V3_COLUMNS, COLLABORATION_V4_COLUMNS, COLLABORATION_V5_ROUTE_COLUMNS, COLLABORATION_V6_COLUMNS, COLLABORATION_V7_COLUMNS, COLLABORATION_V8_COLUMNS, COLLABORATION_V9_COLUMNS, COLLABORATION_V10_COLUMNS, COLLABORATION_V11_COLUMNS2, COLLABORATION_CURRENT_COLUMNS2, COLLABORATION_KEY_LAYOUT_V2, COLLABORATION_KEY_LAYOUT_OUTBOX, COLLABORATION_KEY_LAYOUT, COLLABORATION_KEY_LAYOUT_MOVE, COLLABORATION_KEY_LAYOUT_ROUTE, COLLABORATION_KEY_LAYOUT_CURRENT, COLLABORATION_KEY_LAYOUT_PROJECTS, COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS, COLLABORATION_KEY_LAYOUT_CATALOG_HOME, COLLABORATION_KEY_LAYOUT_REPOSITORY_SCOPE, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH, COLLABORATION_MOVE_TABLES, COLLABORATION_V6_TABLES, COLLABORATION_V3_TABLES, COLLABORATION_V2_TABLES, COLLABORATION_V1_TABLES, PASS_THROUGH_STORE_CODES, TRANSACTION_CONTROL_KEYWORDS, CARRIED_BINDING_COLUMNS, CARRIED_INTENT_COLUMNS, SELECTOR_COMMIT, REMOTE_CACHE_RECOVERY_TABLES, RECOVERY_FORBIDDEN_FORM, RECOVERY_FORBIDDEN_REPLACE;
+var init_index_d6btz2k4 = __esm(() => {
+  init_index_cmghs1ps();
   RUNTIME_GLOBAL = globalThis;
   SCHEMA_VERSION_TABLE_SQL2 = "create table schema_version(" + "version integer primary key," + "name text not null unique," + "checksum text not null," + "applied_at text not null)";
   MIGRATIONS2 = [
@@ -10995,26 +10984,6 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
   COLLABORATION_V3_TABLES = COLLABORATION_V6_TABLES.filter((table) => !COLLABORATION_MOVE_TABLES.includes(table));
   COLLABORATION_V2_TABLES = COLLABORATION_V3_TABLES.filter((table) => !COLLABORATION_OUTBOX_TABLES.includes(table));
   COLLABORATION_V1_TABLES = COLLABORATION_V6_TABLES.filter((table) => !COLLABORATION_REMOTE_TABLES.includes(table) && !COLLABORATION_OUTBOX_TABLES.includes(table) && !COLLABORATION_MOVE_TABLES.includes(table));
-  COLLABORATION_CUTOVER_TABLES2 = [
-    "projects",
-    "project_milestones",
-    "issues",
-    "occurrences",
-    "relations",
-    "provenance",
-    "issue_transitions",
-    "issue_project_moves",
-    "issue_sync_state",
-    "sync_cursor",
-    "sync_runs",
-    "project_bindings",
-    "issue_counter"
-  ];
-  COLLABORATION_SOURCE_DROP_TABLES2 = [
-    ...COLLABORATION_CUTOVER_TABLES2.slice(1, 2),
-    COLLABORATION_ROADMAP_TABLE,
-    ...COLLABORATION_CUTOVER_TABLES2.slice(2)
-  ];
   PASS_THROUGH_STORE_CODES = {
     "store.busy": true,
     "store.schema-unsupported": true,
@@ -11039,7 +11008,7 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
   RECOVERY_FORBIDDEN_REPLACE = /(?:^|;)\s*replace\s+into\b/;
 });
 
-// packages/engine/dist/chunks/index-sq1jy5x4.js
+// packages/engine/dist/chunks/index-56s8v6t3.js
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 function corruptExecution(detail) {
   return new StoreError2("store.corrupt", `${detail}; the execution authority cannot be verified`);
@@ -11158,9 +11127,9 @@ function createUnitOfWork2() {
   };
 }
 var ownedTransactions, unitOfWork2, STORED_COMPOSITE_KINDS;
-var init_index_sq1jy5x4 = __esm(() => {
-  init_index_8hm9kszx();
-  init_index_ekzy5tab();
+var init_index_56s8v6t3 = __esm(() => {
+  init_index_cmghs1ps();
+  init_index_d6btz2k4();
   ownedTransactions = new AsyncLocalStorage2;
   unitOfWork2 = createUnitOfWork2();
   STORED_COMPOSITE_KINDS = new Set([
@@ -11170,22 +11139,21 @@ var init_index_sq1jy5x4 = __esm(() => {
   ]);
 });
 
-// packages/engine/dist/chunks/index-xkqby6yf.js
+// packages/engine/dist/chunks/index-z0gbph2r.js
 var providerId2, sha256Digest2, issueRef2, moveHandoffDocumentSchema2;
-var init_index_xkqby6yf = __esm(() => {
-  init_index_8hm9kszx();
+var init_index_z0gbph2r = __esm(() => {
+  init_index_cmghs1ps();
   providerId2 = string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a lowercase UUID");
   sha256Digest2 = string().regex(/^[0-9a-f]{64}$/, "a canonical lowercase SHA-256 digest");
   issueRef2 = string().regex(/^mstar:issue:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a portable mstar:issue:<uuid> reference");
   moveHandoffDocumentSchema2 = object({
     version: literal(1),
     phase: _enum(["request", "staged", "switch", "admission"]),
-    route: _enum(["local-local", "local-remote", "remote-local", "remote-unknown"]),
+    route: _enum(["local-remote", "remote-local", "remote-unknown"]),
     operationId: providerId2,
     issueRef: issueRef2,
     sourceAuthority: string(),
     destinationAuthority: string(),
-    destinationProject: string(),
     actor: string(),
     reason: string(),
     payloadJson: string(),
@@ -11202,20 +11170,19 @@ var init_index_xkqby6yf = __esm(() => {
         occurrences: number().int().nonnegative(),
         issueTransitions: number().int().nonnegative(),
         provenance: number().int().nonnegative(),
-        relations: number().int().nonnegative(),
-        issueProjectMoves: number().int().nonnegative()
+        relations: number().int().nonnegative()
       }).strict()
     }).strict().nullable()
   }).strict();
 });
 
-// packages/engine/dist/chunks/index-mjkkbqs8.js
+// packages/engine/dist/chunks/index-43gwsk56.js
 var gitObjectId, rfc3339, providerScope, providerIssueIdentity, scopeCapabilities, scopeOutcome, scopeCheck, mstarSubjectFields, occurrenceRecord, closureEvidence, importedRecordSpellings, importedRecord, transitionRecord, relationRecord, provenanceKinds, provenanceRecord, subjectHistory, issueSubject, portableSubject, remoteIssue, milestoneDocument, snapshotProjectDocument, remoteSnapshotSchema2, frozenEvent, remoteBindDocumentSchema2, remoteObserveDocumentSchema2, remoteAdoptionDocumentSchema2, confirmedOutcome, unconfirmedOutcome, conflictOutcome, notSentOutcome, receiptEnvelopeFields, remoteReceiptDocumentSchema2, remoteReconcileDocumentSchema2, migrationIssueDocument, remoteMigrationManifestSchema2, remoteBatchReceiptDocumentSchema2, remoteResolutionDocumentSchema2, remoteForkObservationDocumentSchema2, IMPORTED_RECORD_FIELDS, IMPORTED_RECORD_KEYS, TERMINAL, INSTANT_SECONDS_END;
-var init_index_mjkkbqs8 = __esm(() => {
-  init_index_8hm9kszx();
-  init_index_xkqby6yf();
-  init_index_ekzy5tab();
-  init_index_sq1jy5x4();
+var init_index_43gwsk56 = __esm(() => {
+  init_index_cmghs1ps();
+  init_index_z0gbph2r();
+  init_index_d6btz2k4();
+  init_index_56s8v6t3();
   gitObjectId = string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, "a Git object id");
   rfc3339 = string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/, "a UTC RFC 3339 instant");
   providerScope = object({
@@ -11526,11 +11493,11 @@ var init_index_mjkkbqs8 = __esm(() => {
   INSTANT_SECONDS_END = "YYYY-MM-DDTHH:MM:SS".length;
 });
 
-// packages/engine/dist/chunks/index-pmam85pw.js
+// packages/engine/dist/chunks/index-694bxmv4.js
 var DISPOSITIONS, ISSUE_KIND_MAP, ISSUE_SEVERITY_MAP, TERMINAL2, OTHER_RETIRED_DISPOSITION_SQL;
-var init_index_pmam85pw = __esm(() => {
-  init_index_8hm9kszx();
-  init_index_ekzy5tab();
+var init_index_694bxmv4 = __esm(() => {
+  init_index_cmghs1ps();
+  init_index_d6btz2k4();
   DISPOSITIONS = vocabularyMap2(ISSUE_DISPOSITIONS2);
   ISSUE_KIND_MAP = vocabularyMap2(ISSUE_KINDS2);
   ISSUE_SEVERITY_MAP = vocabularyMap2(ISSUE_SEVERITIES2);
@@ -11538,13 +11505,13 @@ var init_index_pmam85pw = __esm(() => {
   OTHER_RETIRED_DISPOSITION_SQL = TERMINAL_DISPOSITIONS2.filter((value) => value !== "resolved").map((value) => `'${value}'`).join(",");
 });
 
-// packages/engine/dist/chunks/index-zp9338m2.js
-var init_index_zp9338m2 = __esm(() => {
-  init_index_8hm9kszx();
-  init_index_ekzy5tab();
-  init_index_sq1jy5x4();
-  init_index_mjkkbqs8();
-  init_index_pmam85pw();
+// packages/engine/dist/chunks/index-8aeg05ma.js
+var init_index_8aeg05ma = __esm(() => {
+  init_index_cmghs1ps();
+  init_index_d6btz2k4();
+  init_index_56s8v6t3();
+  init_index_43gwsk56();
+  init_index_694bxmv4();
 });
 
 // hooks/src/mstar-write-gate.ts
@@ -11552,17 +11519,17 @@ import { readFileSync as readFileSync6, statSync as statSync4, writeSync } from 
 import { dirname as dirname9, isAbsolute as isAbsolute4, join as join8, relative as relative6, resolve as resolve8 } from "node:path";
 
 // packages/engine/dist/domains/workflow/index.js
-init_index_8hm9kszx();
-init_index_ekzy5tab();
-init_index_sq1jy5x4();
+init_index_cmghs1ps();
+init_index_d6btz2k4();
+init_index_56s8v6t3();
 
-// packages/engine/dist/chunks/index-j6g6crxe.js
-init_index_8hm9kszx();
-init_index_ekzy5tab();
-init_index_sq1jy5x4();
+// packages/engine/dist/chunks/index-4evq2yt0.js
+init_index_cmghs1ps();
+init_index_d6btz2k4();
+init_index_56s8v6t3();
 
-// packages/engine/dist/chunks/index-w2rt4tz0.js
-init_index_8hm9kszx();
+// packages/engine/dist/chunks/index-qzq072fv.js
+init_index_cmghs1ps();
 var GOAL_CONTRACT_PARTS = ["Goal", "Target users", "Expected behavior change", "Non-goals", "Success signals", "Assumptions"];
 var GOAL_CONTRACT_PART_LIST = GOAL_CONTRACT_PARTS.map((part) => `### ${part}`).join(", ");
 var TRACE_COLUMNS = ["ID", "Contract revision", "Goal items", "Evidence type", "Prototype revision", "Definition"];
@@ -11583,13 +11550,10 @@ var TRACE_SEPARATOR_REFUSAL = {
   }
 };
 
-// packages/engine/dist/chunks/index-2vwmfesv.js
-init_index_8hm9kszx();
+// packages/engine/dist/chunks/index-9mfhv8np.js
+init_index_cmghs1ps();
 
-// packages/engine/dist/chunks/index-yhf5tav3.js
-init_index_8hm9kszx();
-
-// packages/engine/dist/chunks/index-j6g6crxe.js
+// packages/engine/dist/chunks/index-4evq2yt0.js
 import { existsSync as existsSync4, readFileSync as readFileSync5, readdirSync as readdirSync2, realpathSync } from "node:fs";
 import { dirname as dirname7, join as join7, resolve as resolve7, sep as sep3 } from "node:path";
 import { basename as basename6, isAbsolute as isAbsolute22, join as join33, relative as relative4, resolve as resolve23, sep as sep32 } from "node:path";
@@ -12037,7 +12001,7 @@ function validateWorkflowSnapshot2(doc) {
     if (!isPlainObject2(doc.branch)) {
       violations.push(violation2("medium", "workflow.snapshot.invalid-branch", "branch must be an object"));
     } else {
-      for (const key of ["base", "work", "source", "target"]) {
+      for (const key of ["base", "work", "target"]) {
         if (doc.branch[key] !== undefined && (typeof doc.branch[key] !== "string" || doc.branch[key].trim() === "")) {
           violations.push(violation2("medium", "workflow.snapshot.invalid-branch", `branch.${key} must be a non-empty string`));
         }
@@ -12100,6 +12064,7 @@ import { existsSync as existsSync33, statSync as statSync23 } from "node:fs";
 import { basename as basename7, dirname as dirname8, join as join23, relative as relative5, resolve as resolve24 } from "node:path";
 import { readlinkSync, realpathSync as realpathSync22 } from "node:fs";
 import { basename as basename23, dirname as dirname23, relative as relative22, resolve as resolve33 } from "node:path";
+import { existsSync as existsSync42, readFileSync as readFileSync23 } from "node:fs";
 var invocation = new AsyncLocalStorage3;
 var MAX_OUTPUT_BYTES = 1024 * 1024;
 var REFLOG_DISABLED = new Set(["false", "0", "no", "off"]);
@@ -12277,6 +12242,18 @@ class SymlinkResolutionError extends Error {
 function isStoreAuthorityName(name) {
   return STORE_AUTHORITY_NAMES.includes(name.toLowerCase());
 }
+var CASE_FOLDED_SHAPES = {
+  status: /^status\.json$/i,
+  snapshot: /^[^/]+\/snapshot\.json$/i
+};
+function caseFoldedKindOf(name) {
+  const folded = name.toLowerCase();
+  if (folded === "status.json")
+    return "status";
+  if (folded === "snapshot.json")
+    return "snapshot";
+  return null;
+}
 function landedPathOf(filePath) {
   let probe = resolve33(filePath);
   const suffix = [];
@@ -12317,6 +12294,156 @@ function isStoreAuthorityTarget(target) {
     return false;
   return isHarnessRootDir(dirname23(target));
 }
+function caseFoldedDocKind(candidate) {
+  const target = resolve33(candidate);
+  const name = basename23(target);
+  const kind = caseFoldedKindOf(name);
+  if (kind === null)
+    return null;
+  let dir = dirname23(target);
+  for (;; ) {
+    if (isHarnessRootDir(dir)) {
+      let base = dir;
+      if (kind !== "status") {
+        try {
+          base = resolveWorkflowDir2(dir, { harnessDir: dir });
+        } catch {
+          base = resolve33(dir, "workflows");
+        }
+      }
+      if (CASE_FOLDED_SHAPES[kind].test(relative22(base, target)))
+        return { harnessDir: dir, kind };
+    }
+    const parent = dirname23(dir);
+    if (parent === dir)
+      return null;
+    dir = parent;
+  }
+}
+var STORE_DIRECT_WRITE_CODE = "store.direct-write-refused";
+var STORE_AUTHORITY_UNAVAILABLE_CODE = "store.authority-unavailable";
+var EXECUTION_DIRECT_WRITE_CODE = "execution.direct-write-refused";
+var PRE_ACTIVATION_CODES = ["store.not-initialized", "store.not-active"];
+function refusal(code, message) {
+  return { ok: false, severity: "high", code, message };
+}
+function classify(path) {
+  return harnessDocKindOfTarget(path) ?? caseFoldedDocKind(path);
+}
+function storeDirectWriteMessage(targetPath) {
+  return `${targetPath} is the execution/collaboration store database and is owned by the runtime — a direct ` + `hand write is refused (the schema and its WAL are managed in-process). Schema changes go through ` + `mstar store init|upgrade|migrate, workflow/plan state through the public mstar verbs`;
+}
+function executionDirectWriteMessage(targetPath) {
+  return `${targetPath} is retired as a persistence route while the control harness's execution authority is ACTIVE — ` + `the root status and the workflow snapshots live in the execution store ({HARNESS_DIR}/store.db, owned by ` + `the runtime). Nothing was written: use the execution DB route (the coordination verbs), not a file writer. ` + `This write is refused`;
+}
+function authorityUnavailableMessage(route) {
+  return `the harness's execution authority could not be read ([${route.code}] ${route.message}) — the ` + `coordination-document write is refused rather than applied against an unreadable authority; no ` + `older-runtime or JSON fallback exists`;
+}
+function codeOf(error) {
+  return error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : "";
+}
+function provisionalEdit(current, edit) {
+  if (edit === undefined)
+    return;
+  const { oldString, newString, replaceAll } = edit;
+  if (typeof oldString !== "string" || oldString === "" || typeof newString !== "string" || replaceAll !== undefined && typeof replaceAll !== "boolean") {
+    return;
+  }
+  const hits = current.split(oldString).length - 1;
+  if (hits === 0 || hits !== 1 && replaceAll !== true)
+    return;
+  return current.split(oldString).join(newString);
+}
+function block(code, message, violating, logs) {
+  return { blocked: true, code, message, violations: violating, logs };
+}
+async function evaluateHostWriteGate(input, deps) {
+  const logs = [];
+  if (input.tool !== "write" && input.tool !== "edit")
+    return { blocked: false, logs };
+  for (const target of input.targets) {
+    const requested = target.path;
+    let landed;
+    try {
+      landed = landedPathOf(requested);
+    } catch (error) {
+      if (error instanceof SymlinkResolutionError) {
+        return block(error.code, error.message, [refusal(error.code, error.message)], logs);
+      }
+      throw error;
+    }
+    const storeTarget = isStoreAuthorityTarget(requested) ? requested : isStoreAuthorityTarget(landed) ? landed : null;
+    if (storeTarget !== null) {
+      const message = storeDirectWriteMessage(storeTarget);
+      return block(STORE_DIRECT_WRITE_CODE, message, [refusal(STORE_DIRECT_WRITE_CODE, message)], logs);
+    }
+    const requestedDoc = classify(requested);
+    const landedDoc = landed === requested ? null : classify(landed);
+    const documents = [];
+    for (const doc of [landedDoc, requestedDoc]) {
+      if (doc === null)
+        continue;
+      if (documents.some((seen) => seen.harnessDir === doc.harnessDir && seen.kind === doc.kind))
+        continue;
+      documents.push(doc);
+    }
+    if (documents.length === 0)
+      continue;
+    for (const doc of documents) {
+      let route;
+      try {
+        route = await deps.resolveExecutionWriteRoute(doc.harnessDir);
+      } catch (error) {
+        const code = codeOf(error) || "store.authority-unreadable";
+        route = PRE_ACTIVATION_CODES.includes(code) ? { kind: "pre-activation" } : { kind: "unavailable", code, message: error instanceof Error ? error.message : String(error) };
+      }
+      if (route.kind === "active") {
+        const message = executionDirectWriteMessage(requested);
+        return block(EXECUTION_DIRECT_WRITE_CODE, message, [refusal(EXECUTION_DIRECT_WRITE_CODE, message)], logs);
+      }
+      if (route.kind === "unavailable") {
+        const message = authorityUnavailableMessage(route);
+        return block(STORE_AUTHORITY_UNAVAILABLE_CODE, message, [refusal(STORE_AUTHORITY_UNAVAILABLE_CODE, message)], logs);
+      }
+    }
+    const validationTarget = requestedDoc ?? landedDoc;
+    if (validationTarget === null)
+      continue;
+    let content = target.content;
+    if (input.tool === "edit" && content === undefined) {
+      try {
+        if (existsSync42(requested)) {
+          const current = readFileSync23(requested, "utf8");
+          content = provisionalEdit(current, input.edit);
+        }
+      } catch (error) {
+        logs.push({
+          level: "warn",
+          message: `Could not synthesize edit post-state for ${requested}; validating pre-edit disk state instead (${error instanceof Error ? error.message : String(error)}).`
+        });
+        content = undefined;
+      }
+    }
+    const violations = validateStatusWriteDoc(content, requested, validationTarget.kind);
+    if (violations.length === 0)
+      continue;
+    const enforcement = resolveRepoEnforcement2(validationTarget.harnessDir);
+    const result = applyEnforcement2({ ok: false, violations }, { hard: enforcement.hard });
+    for (const violation of result.violations) {
+      logs.push({
+        level: enforcement.hard ? "error" : "warn",
+        message: `[${violation.severity}] ${violation.code}: ${violation.message}${violation.fix ? ` (fix: ${violation.fix})` : ""}`
+      });
+    }
+    if (result.hardBlocked) {
+      const first = result.violations[0];
+      const message = result.violations.map((violation) => `[${violation.code}] ${violation.message}${violation.fix ? ` Recovery: ${violation.fix}` : ""}`).join(`
+`);
+      return block(first.code, message, result.violations, logs);
+    }
+  }
+  return { blocked: false, logs };
+}
 var fsStoreInstances = new WeakSet;
 var NOTE_KEYS = ["version", "id", "workflowId", "sessionId", "kind", "ts", "text"];
 var NOTE_KEY_ORDER = [...NOTE_KEYS].sort();
@@ -12326,21 +12453,21 @@ var DROPPED_KEYS = ["bytes", "lines", "records", "historical", "unrecognized"];
 var DROPPED_KEY_ORDER = [...DROPPED_KEYS].sort();
 
 // packages/engine/dist/application/index.js
-init_index_8hm9kszx();
-init_index_ekzy5tab();
-init_index_sq1jy5x4();
-init_index_mjkkbqs8();
-init_index_xkqby6yf();
-init_index_pmam85pw();
-init_index_zp9338m2();
+init_index_cmghs1ps();
+init_index_d6btz2k4();
+init_index_56s8v6t3();
+init_index_43gwsk56();
+init_index_z0gbph2r();
+init_index_694bxmv4();
+init_index_8aeg05ma();
 
-// packages/engine/dist/chunks/index-jb2m9stj.js
-init_index_8hm9kszx();
+// packages/engine/dist/chunks/index-x1kzbjb2.js
+init_index_cmghs1ps();
 var MAX_DOCUMENT_BYTES2 = 1024 * 1024;
 var NO_PATHS = new Set;
 
-// packages/engine/dist/chunks/index-885fd4ph.js
-init_index_8hm9kszx();
+// packages/engine/dist/chunks/index-rxxwwvs9.js
+init_index_cmghs1ps();
 var RULES = [
   { category: "exact-pin", re: new RegExp(String.raw`["']?([@A-Za-z][\w./-]*)["']?\s*(?:=|:)\s*["'](v?\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.]+)?)["']`, "g"), name: (match) => match[1] },
   { category: "range", re: /["']?([@A-Za-z][\w./-]*)["']?\s*(?:=|:)\s*["'][\^~]=?\s?(v?\d+\.\d+(?:\.\d+)*)["']/g, name: (match) => match[1] },
@@ -12396,17 +12523,14 @@ var SCENARIO_RESULT_FIELDS = ["Contract result", "Prototype result"];
 var SCENARIO_FIELD_NAMES = [...SCENARIO_BASELINE_FIELDS, ...SCENARIO_RESULT_FIELDS, "Artifact"];
 var SCENARIO_FIELD_KEYS = new Map(SCENARIO_FIELD_NAMES.map((name) => [name.toLowerCase(), name]));
 
-// packages/engine/dist/chunks/index-37s7yyxn.js
-init_index_8hm9kszx();
+// packages/engine/dist/chunks/index-t8yzfyx8.js
+init_index_cmghs1ps();
+init_index_d6btz2k4();
 
-// packages/engine/dist/chunks/index-ws3dvv6x.js
-init_index_8hm9kszx();
-init_index_ekzy5tab();
-init_index_mjkkbqs8();
-
-// packages/engine/dist/chunks/index-r9x1tv38.js
-init_index_8hm9kszx();
-init_index_ekzy5tab();
+// packages/engine/dist/chunks/index-161chdjq.js
+init_index_cmghs1ps();
+init_index_d6btz2k4();
+init_index_43gwsk56();
 
 // packages/engine/dist/application/index.js
 var COMPASS_READ_LIMIT_BYTES = 1 << 20;
@@ -12458,10 +12582,12 @@ var LANE_REFUSAL_CODES = new Set([
 var SKILL_POINTER = "skill: mstar-artifacts/references/status-and-residuals.md";
 var ENFORCEMENT_LINE = "Enforcement: hard — this repo opts in via .mstarc/compass; disable for this session with MSTAR_WRITE_GATE=off.";
 var AUTHORITY_LINE = "Authority invariant (not the enforcement flag) — harness authority state is not hand-writable; disable for this session with MSTAR_WRITE_GATE=off.";
-var STORE_DIRECT_WRITE_CODE = "store.direct-write-refused";
-var STORE_AUTHORITY_UNAVAILABLE_CODE = "store.authority-unavailable";
-var EXECUTION_DIRECT_WRITE_CODE = "execution.direct-write-refused";
-var PRE_ACTIVATION_CODES = ["store.not-initialized", "store.not-active"];
+var AUTHORITY_DECISION_CODES = new Set([
+  STORE_DIRECT_WRITE_CODE,
+  EXECUTION_DIRECT_WRITE_CODE,
+  STORE_AUTHORITY_UNAVAILABLE_CODE,
+  "write.symlink-resolution-refused"
+]);
 function refusalOf(error) {
   const message = error instanceof Error ? error.message : String(error);
   const code = typeof error === "object" && error !== null && "code" in error && typeof error.code === "string" ? error.code : "";
@@ -12472,12 +12598,6 @@ function authorityViolation(code, message) {
 }
 function storeDirectWriteRefusal(targetPath) {
   return authorityViolation(STORE_DIRECT_WRITE_CODE, `${targetPath} is the execution store database and is owned by the runtime — a direct hand write ` + "is refused (the schema and its WAL are managed in-process). Schema changes go through `mstar store " + "init|upgrade|migrate`, workflow/plan state through the public `mstar` verbs");
-}
-function authorityUnavailableRefusal(route, authority = "the harness's execution authority", write = "coordination-document write") {
-  return authorityViolation(STORE_AUTHORITY_UNAVAILABLE_CODE, `${authority} could not be read ([${route.code}] ${route.message}) — the ${write} is refused ` + "rather than applied against an unreadable authority; no older-runtime or JSON fallback exists");
-}
-function executionDirectWriteRefusal(targetPath) {
-  return authorityViolation(EXECUTION_DIRECT_WRITE_CODE, `${targetPath} is retired as a persistence route while the control harness's execution authority is ACTIVE — ` + "the root status and the workflow snapshots live in the execution store ({HARNESS_DIR}/store.db, owned by " + "the runtime). Nothing was written: use the execution DB route (the coordination verbs), not a file writer. " + "This write is refused");
 }
 async function readExecutionWriteRoute(harnessDir) {
   try {
@@ -12498,6 +12618,36 @@ function blockAuthorityWrite(toolName, display, violations) {
   writeSync(2, `${AUTHORITY_LINE}
 `);
   process.exit(2);
+}
+function blockDocumentWrite(toolName, display, violations) {
+  writeSync(2, `[Morning Star write gate] blocked ${toolName} to ${display}
+`);
+  writeSync(2, `${formatStatusWriteBlockReason(violations, SKILL_POINTER)}
+`);
+  writeSync(2, `${ENFORCEMENT_LINE}
+`);
+  process.exit(2);
+}
+function gatedDocOf(targetPath) {
+  return harnessDocKindOfTarget(targetPath) ?? caseFoldedDocKind(targetPath);
+}
+function oversizedContent(content, targetPath) {
+  if (content !== undefined)
+    return content.length > MAX_STATUS_CONTENT_LENGTH;
+  try {
+    return statSync4(targetPath).size > MAX_STATUS_CONTENT_LENGTH;
+  } catch {
+    return false;
+  }
+}
+function blockDecision(toolName, targetPath, displayDir, decision) {
+  if (decision.code === STORE_DIRECT_WRITE_CODE) {
+    blockAuthorityWrite(toolName, displayTarget(targetPath, displayDir), [storeDirectWriteRefusal(targetPath)]);
+  }
+  if (AUTHORITY_DECISION_CODES.has(decision.code)) {
+    blockAuthorityWrite(toolName, displayTarget(targetPath, displayDir), [...decision.violations]);
+  }
+  blockDocumentWrite(toolName, displayTarget(targetPath, displayDir), [...decision.violations]);
 }
 var MAX_GATED_TARGETS = 32;
 function displaySafe(text) {
@@ -12574,63 +12724,28 @@ try {
   const cwd = typeof input.cwd === "string" && input.cwd ? input.cwd : process.cwd();
   for (const rawPath of writeTargetPaths(tool)) {
     const targetPath = resolve8(isAbsolute4(rawPath) ? rawPath : join8(cwd, rawPath));
-    let landed;
-    try {
-      landed = landedPathOf(targetPath);
-    } catch (error) {
-      if (error instanceof SymlinkResolutionError) {
-        blockAuthorityWrite(toolName, displayTarget(targetPath, dirname9(targetPath)), [
-          authorityViolation(error.code, error.message)
-        ]);
-      }
-      throw error;
-    }
-    const storeTarget = isStoreAuthorityTarget(targetPath) ? targetPath : isStoreAuthorityTarget(landed) ? landed : null;
-    if (storeTarget !== null) {
-      blockAuthorityWrite(toolName, displayTarget(targetPath, dirname9(storeTarget)), [
-        storeDirectWriteRefusal(storeTarget)
-      ]);
-    }
-    const target = harnessDocKindOfTarget(targetPath);
-    const landedTarget = landed === targetPath ? null : harnessDocKindOfTarget(landed);
-    const executionDirs = [];
-    if (target !== null)
-      executionDirs.push(target.harnessDir);
-    if (landedTarget !== null && !executionDirs.includes(landedTarget.harnessDir)) {
-      executionDirs.push(landedTarget.harnessDir);
-    }
-    for (const executionDir of executionDirs) {
-      const executionRoute = await readExecutionWriteRoute(executionDir);
-      if (executionRoute.kind === "active") {
-        blockAuthorityWrite(toolName, displayTarget(targetPath, executionDir), [
-          executionDirectWriteRefusal(targetPath)
-        ]);
-      }
-      if (executionRoute.kind === "unavailable") {
-        blockAuthorityWrite(toolName, displayTarget(targetPath, executionDir), [
-          authorityUnavailableRefusal(executionRoute, "the harness's execution authority", "coordination-document write")
-        ]);
-      }
-    }
-    const gated = target;
-    if (gated === null)
-      continue;
+    const requestedDoc = gatedDocOf(targetPath);
     const rawContent = typeof tool.content === "string" ? tool.content : undefined;
-    const content = rawContent !== undefined ? rawContent : reconstructEditContent(tool, targetPath);
-    const violations = validateStatusWriteDoc(content, targetPath, gated.kind, { oversized: "violate" });
+    const content = rawContent ?? (requestedDoc === null ? undefined : reconstructEditContent(tool, targetPath));
+    const decision = await evaluateHostWriteGate({
+      tool: toolName === "Write" ? "write" : "edit",
+      targets: [{ path: targetPath, content }]
+    }, { resolveExecutionWriteRoute: readExecutionWriteRoute });
+    if (decision.blocked) {
+      if (requestedDoc === null && !AUTHORITY_DECISION_CODES.has(decision.code))
+        continue;
+      blockDecision(toolName, targetPath, requestedDoc?.harnessDir ?? dirname9(targetPath), decision);
+    }
+    if (requestedDoc === null)
+      continue;
+    if (!oversizedContent(content, targetPath))
+      continue;
+    if (!resolveRepoEnforcement2(requestedDoc.harnessDir).hard)
+      continue;
+    const violations = validateStatusWriteDoc(content, targetPath, requestedDoc.kind, { oversized: "violate" });
     if (violations.length === 0)
       continue;
-    const enforcement = resolveRepoEnforcement2(gated.harnessDir);
-    if (!enforcement.hard)
-      continue;
-    const display = displayTarget(targetPath, gated.harnessDir);
-    writeSync(2, `[Morning Star write gate] blocked ${toolName} to ${display}
-`);
-    writeSync(2, `${formatStatusWriteBlockReason(violations, SKILL_POINTER)}
-`);
-    writeSync(2, `${ENFORCEMENT_LINE}
-`);
-    process.exit(2);
+    blockDocumentWrite(toolName, displayTarget(targetPath, requestedDoc.harnessDir), violations);
   }
 } catch {}
 process.exit(0);

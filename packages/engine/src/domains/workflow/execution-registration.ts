@@ -370,9 +370,9 @@ export async function registerShippedExecution(
         if (input.expected !== expected) {
           throw new ExecutionError(
             "execution.stale-token",
-            "the supplied root expectation is not this store's current execution token. Re-read the current root token " +
-              "with `mstar status validate` (output field data.token) and retry with it; an operation id already committed " +
-              "for this intent replays instead of being refused.",
+            "the supplied root expectation is not this store's current execution token. Omit the expected token to " +
+              "derive the current root token internally and retry; an operation id already committed for this intent " +
+              "replays instead of being refused.",
           );
         }
       }

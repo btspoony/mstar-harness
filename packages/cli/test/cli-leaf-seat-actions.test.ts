@@ -134,7 +134,7 @@ describe("CLI leaf shell with an existing coordinator binding", () => {
       const iterationRun = await executeCommand("iteration.run", { compass: "iter-leaf", harness: root }, leaf);
       expect(iterationRun).toMatchObject({ status: "refused", code: "iteration.run.leaf-seat" });
       const sessionRun = await executeCommand("session.run", {
-        workflow: PLAN_ID, role: "coordinator", argv: ["true"], harness: root,
+        workflow: PLAN_ID, argv: ["true"], harness: root,
       }, leaf);
       expect(sessionRun).toMatchObject({ status: "refused", code: "session.run.leaf-seat" });
       const registerWorktree = await executeCommand("worktree.register", {

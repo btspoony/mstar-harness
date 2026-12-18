@@ -11,7 +11,7 @@ import { commandEnvelopeSchema, refusalEnvelope } from "../envelope.js";
 import { engineErrorFacts } from "./family-refusal.js";
 import { executeWorkflowNoteCoverage } from "./execution-ledgers.js";
 import { executeSessionRecover } from "./session.js";
-import { authorityRecoveryHint, executeStatusWorkflowClose } from "./status.js";
+import { executeStatusWorkflowClose } from "./status.js";
 import { executePlan } from "./plan.js";
 import { withLeafSeat } from "../identity-supplies.js";
 import { committedRegistrationReceipt, executeWorkflow, workflowRefusalNext } from "./workflow.impl.js";
@@ -23,21 +23,13 @@ function errorCodeOf(error: unknown): string | undefined {
   return error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : undefined;
 }
 
-function statusReadRecovery(code: string, error: unknown): string {
-  const facts = error !== null && typeof error === "object" ? error as { recovery?: unknown; details?: { recovery?: unknown } } : null;
-  const engineRecovery = typeof facts?.details?.recovery === "string" ? facts.details.recovery : typeof facts?.recovery === "string" ? facts.recovery : undefined;
-  if (engineRecovery !== undefined && engineRecovery !== "") return engineRecovery;
+function statusReadRecovery(code: string): string {
   if (code === "coordination.workflow-not-found") return "Read the registered workflows with mstar status validate, then pass the owning --workflow and --plan.";
-  if (code === "store.corrupt") return authorityRecoveryHint(code);
+  if (code === "store.corrupt") return "Preserve the store.db exactly where it is; inspect the cause with mstar status validate and continue in a fresh clone when work must go on.";
   if (code === "store.busy") return "Wait for the competing store writer to finish, then retry mstar plan status --plan <plan-id>.";
   if (code === "store.not-initialized") return "Create the ACTIVE execution authority with mstar harness init then mstar store init, then retry mstar plan status --plan <plan-id>.";
   if (code === "store.not-active") return "Finish the reviewed activation with mstar store activate --manifest <migration.json> --operator <name>; resume an interrupted discard with mstar store init --discard-legacy, then retry mstar plan status --plan <plan-id>.";
-  if (code === "execution.not-active") {
-    const message = error instanceof Error ? error.message : "";
-    return /staged|discard/i.test(message)
-      ? "Finish the reviewed activation with mstar store activate --manifest <migration.json> --operator <name>, or resume the interrupted discard with mstar store init --discard-legacy, then retry mstar plan status --plan <plan-id>."
-      : "Create the ACTIVE execution authority with mstar harness init then mstar store init, then retry mstar plan status --plan <plan-id>.";
-  }
+  if (code === "execution.not-active") return "Create the ACTIVE execution authority with mstar harness init then mstar store init, or finish the staged activation with mstar store activate --manifest <migration.json> --operator <name> or resume the interrupted discard with mstar store init --discard-legacy, then retry mstar plan status --plan <plan-id>.";
   if (code === "store.runtime-unsupported") return "Run mstar plan status with a runtime that provides native node:sqlite (Node.js >=24.18.0 on PATH); a retry that changes nothing reproduces this refusal.";
   if (code === "store.schema-unsupported") return "Preserve the store file and its sidecars, publish any collaboration rows through the release that wrote the store and verify the handoff, then initialize a fresh execution store and retry mstar plan status --plan <plan-id>.";
   if (code === "store.schema-drift") return "Use the harness build that owns the applied schema, then retry mstar plan status --plan <plan-id>.";
@@ -286,7 +278,6 @@ const planRunInput = z.object({
   completionPolicy: z.string().min(1).optional(),
   worktreePath: z.string().min(1).optional(),
   workingBranch: z.string().min(1).optional(),
-  acceptanceGate: z.literal("pm-acceptance").optional(),
   findingsCleanup: z.enum(["zero-residual", "allow-residual"]).optional(),
   harness: z.string().optional(),
   operation: z.string().min(1).optional(),
@@ -412,19 +403,17 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           const preparationDigest = createHash("sha256").update(JSON.stringify({
             worktreePath: input.worktreePath ?? null,
             workingBranch: input.workingBranch ?? null,
-            acceptanceGate: input.acceptanceGate ?? null,
             findingsCleanup: input.findingsCleanup ?? null,
           }), "utf8").digest("hex").slice(0, 16);
           const preparationOperation = input.operation === undefined ? `${operation}.prepare.${preparationDigest}` : `${operation}.prepare`;
           const hasPreparation = input.worktreePath !== undefined || input.workingBranch !== undefined
-            || input.acceptanceGate !== undefined || input.findingsCleanup !== undefined;
+            || input.findingsCleanup !== undefined;
           if (hasPreparation) {
             const prepared = await executePlan("plan.prepare", {
               workflow: planId,
               plan: planId,
               ...(input.worktreePath === undefined ? {} : { worktreePath: input.worktreePath }),
               ...(input.workingBranch === undefined ? {} : { workingBranch: input.workingBranch }),
-              ...(input.acceptanceGate === undefined ? {} : { acceptanceGate: input.acceptanceGate }),
               ...(input.findingsCleanup === undefined ? {} : { findingsCleanup: input.findingsCleanup }),
               ...(input.harness === undefined ? {} : { harness: input.harness }),
               operation: preparationOperation,
@@ -653,7 +642,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
             admission = await readExecutionPlanAdmission({ harnessDir: resolved.root }, input.plan);
           } catch (error) {
             const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : "plan.status-authority-unreadable";
-            return refused(id, code, error instanceof Error ? error.message : String(error), statusReadRecovery(code, error));
+            return refused(id, code, error instanceof Error ? error.message : String(error), statusReadRecovery(code));
           }
           if (admission.kind === "absent") {
             const notFound = refused(id, "coordination.plan-not-found", `plan ${input.plan} is not an ACTIVE plan row`, "Read the registered workflows with mstar status validate, then pass the owning --workflow and --plan.", { plan_id: input.plan });
@@ -670,7 +659,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           workflows = "workflows" in data ? (data.workflows as Workflows) : [];
         } catch (error) {
           const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : "plan.status-authority-unreadable";
-          const denied = refused(id, code, error instanceof Error ? error.message : String(error), statusReadRecovery(code, error));
+          const denied = refused(id, code, error instanceof Error ? error.message : String(error), statusReadRecovery(code));
           return code === "coordination.plan-not-found" ? { ...denied, next: [["mstar", "status", "validate", "--harness", resolved.root]] } : denied;
         }
         const matches = workflows.filter((workflow) => planRowOf(workflow, input.plan) !== undefined);
@@ -775,10 +764,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
                 } catch {
                   continue;
                 }
-                const row = snapshot.plans.find((candidate) => {
-                  const rowId = typeof candidate.id === "string" ? candidate.id : candidate.plan_id;
-                  return rowId === input.plan && candidate.status === "Done";
-                });
+                const row = snapshot.plans.find((candidate) => candidate.id === input.plan && candidate.status === "Done");
                 if (row === undefined) continue;
                 // Only an ADOPTED terminal header grants adopter authority; a
                 // close actor (even a recovery session) is not an adopter.
@@ -985,8 +971,8 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
               }
             }
             const rows = (retained?.plans ?? [])
-              .filter((row) => input.plan === undefined || (typeof row.id === "string" ? row.id : row.plan_id) === input.plan)
-              .map((row) => ({ id: typeof row.id === "string" ? row.id : row.plan_id, title: row.title, file: row.file, status: row.status, deliveryRoute: null }));
+              .filter((row) => input.plan === undefined || row.id === input.plan)
+              .map((row) => ({ id: row.id, title: row.title, file: row.file, status: row.status, deliveryRoute: null }));
             if (input.plan !== undefined && rows.length === 0) {
               return refused(id, "coordination.plan-not-found", `plan ${input.plan} is not a row of terminal workflow ${input.workflow}`, "Read the workflow's rows with mstar workflow status --workflow <workflow-id>, or select the owning workflow.", { workflow_id: input.workflow, plan_id: input.plan });
             }

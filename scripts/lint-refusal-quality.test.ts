@@ -24,18 +24,18 @@ describe("recovery executability", () => {
 
   test("counts a required variadic positional as a required argument", () => {
     const surface = extractCliGrammar();
-    expect(recoveryFailure("Run mstar session run --workflow wf --role coordinator", surface)).toMatch(/missing a required positional argument/);
-    expect(recoveryFailure("Run mstar session run --workflow wf --role coordinator -- <argv>", surface)).toBeUndefined();
+    expect(recoveryFailure("Run mstar session run --workflow wf", surface)).toMatch(/missing a required positional argument/);
+    expect(recoveryFailure("Run mstar session run --workflow wf -- <argv>", surface)).toBeUndefined();
   });
 
   test("`--` terminates the argv: it is not an operand and its tokens are never parent options", () => {
     const surface = extractCliGrammar();
     // see scripts/lint-refusal-quality.ts (commandFailure): the terminator satisfies nothing, so the required variadic positional stays missing.
-    expect(recoveryFailure("Run mstar session run --workflow wf --role coordinator --", surface)).toMatch(/missing a required positional argument/);
-    expect(argvFailure(["mstar", "session", "run", "--workflow", "wf", "--role", "coordinator", "--"], surface)).toMatch(/missing a required positional argument/);
+    expect(recoveryFailure("Run mstar session run --workflow wf --", surface)).toMatch(/missing a required positional argument/);
+    expect(argvFailure(["mstar", "session", "run", "--workflow", "wf", "--"], surface)).toMatch(/missing a required positional argument/);
     // see scripts/lint-refusal-quality.ts (commandFailure): after the terminator an option-looking token is an operand value.
-    expect(argvFailure(["mstar", "session", "run", "--workflow", "wf", "--role", "coordinator", "--", "--bogus"], surface)).toBeUndefined();
-    expect(recoveryFailure("Run mstar session run --workflow wf --role coordinator -- --bogus", surface)).toBeUndefined();
+    expect(argvFailure(["mstar", "session", "run", "--workflow", "wf", "--", "--bogus"], surface)).toBeUndefined();
+    expect(recoveryFailure("Run mstar session run --workflow wf -- --bogus", surface)).toBeUndefined();
   });
 
   test("`--` is never an option value: the option is left without one", () => {
@@ -45,7 +45,7 @@ describe("recovery executability", () => {
     // than swallowing `--`.
     expect(recoveryFailure("Run mstar plan bind --workflow --", grammar)).toMatch(/option value for --workflow/);
     expect(argvFailure(["mstar", "plan", "bind", "--workflow", "--"], grammar)).toMatch(/option value for --workflow/);
-    expect(recoveryFailure("Run mstar session run --role coordinator --workflow --", surface)).toMatch(/option value for --workflow/);
+    expect(recoveryFailure("Run mstar session run --workflow --", surface)).toMatch(/option value for --workflow/);
   });
 
   test("reports a missing required positional argument", () => {
@@ -336,7 +336,7 @@ describe("recovery executability at the repository gate", () => {
   });
 
   test("rejects a recovery missing a required positional argument", () => {
-    const findings = failures(envelope('recovery: "Run mstar status findings-cleanup"'));
+    const findings = failures(envelope('recovery: "Run mstar plan findings-cleanup"'));
     expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
     expect(findings[0]?.reason).toMatch(/missing a required positional argument/);
   });
@@ -838,13 +838,13 @@ describe("refusal quality scanner", () => {
   test("fails every interpolation outside the declared-safe identifier set", () => {
     const findings = scanSource(`
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
-        recovery: \`Rerun mstar session run --workflow \${userInput} --role coordinator <argv>.\` });
+        recovery: \`Rerun mstar session run --workflow \${userInput} <argv>.\` });
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
-        recovery: \`Rerun mstar session run --workflow \${someLocalVar} --role coordinator <argv>.\` });
+        recovery: \`Rerun mstar session run --workflow \${someLocalVar} <argv>.\` });
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
-        recovery: \`Rerun mstar session run --workflow \${obj.field} --role coordinator <argv>.\` });
+        recovery: \`Rerun mstar session run --workflow \${obj.field} <argv>.\` });
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
-        recovery: \`Rerun mstar session run --workflow \${workflow} --role coordinator <argv>.\` });
+        recovery: \`Rerun mstar session run --workflow \${workflow} <argv>.\` });
     `, "packages/commands/src/fixture.ts");
     expect(findings.map(({ classification }) => classification)).toEqual(["missing-recovery", "missing-recovery", "missing-recovery"]);
   });
@@ -852,7 +852,7 @@ describe("refusal quality scanner", () => {
   test("proves concatenated recovery text only when both operands are provable", () => {
     const proven = scanSource(`
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
-        recovery: \`Rerun mstar session run --workflow \${workflow} --role coordinator <argv>. \` + "Then retry." });
+        recovery: \`Rerun mstar session run --workflow \${workflow} <argv>. \` + "Then retry." });
     `, "packages/commands/src/fixture.ts");
     expect(proven).toEqual([]);
     const unproven = scanSource(`
@@ -864,7 +864,7 @@ describe("refusal quality scanner", () => {
 
   test("requires both operands of a coalescing recovery to be provable", () => {
     const proven = scanSource(`
-      const chosen = flag ? \`Rerun mstar session run --workflow \${workflow} --role coordinator <argv>.\` : undefined;
+      const chosen = flag ? \`Rerun mstar session run --workflow \${workflow} <argv>.\` : undefined;
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
         recovery: chosen ?? "Run mstar status validate." });
     `, "packages/commands/src/fixture.ts");

@@ -229,7 +229,7 @@ async function snapshotFindingsCleanupViolations(doc: unknown, harnessDir: strin
     const metadata = planRow === undefined ? undefined : asRecord(planRow.metadata)
     const mode = metadata?.['findings_cleanup']
     if (mode !== 'zero-residual' && mode !== 'allow-residual') continue
-    const planId = typeof planRow?.id === 'string' ? planRow.id : typeof planRow?.plan_id === 'string' ? planRow.plan_id : undefined
+    const planId = typeof planRow?.id === 'string' ? planRow.id : undefined
     if (planId === undefined) continue
     plans.push({ planId, mode })
   }

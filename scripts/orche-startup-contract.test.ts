@@ -57,13 +57,15 @@ describe("orche pack selection", () => {
     expect(hostRows[0]!.page).toBe("`references/channel.md`");
   });
 
-  test("non-host rows route only the report and wish-handoff closure tokens", () => {
+  test("non-host rows route only the report, wish-handoff and dispatch closure tokens", () => {
     const nonHost = rows.filter((row) => !row.condition.includes("`host-"));
     expect(nonHost.map((row) => row.page).sort()).toEqual([
+      "`references/dispatch.md`",
       "`references/report.md`",
       "`references/wish-handoff.md`",
     ]);
     expect(nonHost.find((row) => row.page === "`references/report.md`")?.condition).toContain("`report`");
     expect(nonHost.find((row) => row.page === "`references/wish-handoff.md`")?.condition).toContain("`wish`");
+    expect(nonHost.find((row) => row.page === "`references/dispatch.md`")?.condition).toContain("`dispatch`");
   });
 });

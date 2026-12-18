@@ -38,7 +38,7 @@ Rendering can branch on the refusal's own facts. `remote.observe-dispatch` publi
 | Kind | Shape | Use |
 | --- | --- | --- |
 | `engine` | `operation: "workflow-note-coverage"` plus workflow and optional file/harness | Re-read retained ledger coverage through an engine operation. |
-| `env` | `name`, `sourceArgv` | Publish a launcher environment value; `MSTAR_RUN_ORIGIN` is sourced from `mstar run origin --shell`. |
+| `env` | `name`, `sourceArgv` | Publish a launcher environment value; `MSTAR_RUN_ORIGIN` is sourced from `mstar session origin --shell`. |
 | `terminal` | `reason`, optional `next` argv list | Structurally non-repairable or guidance-only causes with no honest local rerun. |
 
 Most `terminal` actions omit `next` and publish guidance rather than a fake rerun — for example platform-unsupported delivery checks, cleanup protective conditions, an unknown remote outbox intent, a missing collaboration authority, a foreign cutover manifest, a stale observation, a conflicting outbox receipt, unresolved merge threads and incomplete review-setup operands. The launch-directory terminal action carries a `next` argv. A terminal action with `next` becomes an envelope continuation; a terminal action without it publishes a terminal navigation record and no argv.

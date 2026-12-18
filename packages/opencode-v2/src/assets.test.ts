@@ -238,7 +238,7 @@ describe("bundled loaders resolve from the packed layout", () => {
       entry("amazing-e2e-check", "- Mode: `direct · verification`; View: `ops-engineer`; Exit: evidence report.\n"),
     );
     writeFileUnder(commandsDir, "amazing-wish.md", entry("amazing-wish", "- Mode: `direct · read-only`; View: `none`; Exit: report.\n"));
-    writeFileUnder(commandsDir, "orche.md", entry("orche", "- Mode: `direct · coordination`; View: none; Exit: communication report.\n"));
+    writeFileUnder(commandsDir, "orche.md", entry("orche", "- Mode: `orchestration`; View: none; Exit: communication report.\n"));
     writeFileUnder(
       commandsDir,
       "codebase-comment-cleanup.md",

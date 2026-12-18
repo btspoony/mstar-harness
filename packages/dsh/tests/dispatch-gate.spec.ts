@@ -1321,7 +1321,7 @@ describe('leaf-seat tool boundary — coordinator actions on the folded MCP surf
 
   it('refuses the workflow family’s coordinator actions, not only the plan pair', async () => {
     const app = booted = await bootApp()
-    for (const action of ['evidence', 'delivery-anchors', 'resume', 'close', 'cleanup', 'compass-ref']) {
+    for (const action of ['evidence', 'config', 'resume', 'close', 'cleanup']) {
       const decision = await app.ctx.waterfall(
         'tools/pre-execute',
         foldedCall('mcp__mstar__mstar_workflow', { action, workflow: 'wf-a' }, leafAgent()),
@@ -1339,7 +1339,7 @@ describe('leaf-seat tool boundary — coordinator actions on the folded MCP surf
 
   it('does not refuse the workflow family for a non-leaf session on the same generic connection', async () => {
     const app = booted = await bootApp()
-    for (const action of ['evidence', 'delivery-anchors', 'close']) {
+    for (const action of ['evidence', 'config', 'close']) {
       expect(await app.ctx.waterfall('tools/pre-execute', foldedCall('mcp__mstar__mstar_workflow', { action, workflow: 'wf-a' }, coordinatingAgent()), defaultAllow))
         .toEqual({ kind: 'allow' })
     }

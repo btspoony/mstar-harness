@@ -42,9 +42,9 @@ const SELECTED = [
   "plan.prepare",
   "session.run",
   "workflow.evidence",
-  "workflow.delivery-anchors",
+  "workflow.config",
   "workflow.close",
-  "workflow-note.append",
+  "workflow.note",
   "schema",
 ].map((id): CommandDefinition => {
   const found = getCommandDefinitions().find((entry) => entry.id === id);
@@ -160,7 +160,7 @@ describe("MCP leaf seat", () => {
       const envelope = await envelopeOf(
         { seat: "leaf" },
         "mstar_schema",
-        { action: "schema", command: "plan.prepare" },
+        { command: "plan.prepare" },
       );
       expect(envelope).toMatchObject({ status: "ok", code: "schema.ok" });
       expect((envelope.data as { kind: string }).kind).toBe("command");
@@ -198,7 +198,7 @@ describe("MCP leaf seat", () => {
 
   test.each([
     ["mstar_workflow", "evidence", { workflow: "wf-a", file: "/dev/null" }],
-    ["mstar_workflow", "delivery-anchors", { workflow: "wf-a", branchWork: "feature/x", reason: "typo" }],
+    ["mstar_workflow", "config", { workflow: "wf-a", branchWork: "feature/x", reason: "typo" }],
     ["mstar_workflow", "close", { workflow: "wf-a", outcome: "failed" }],
   ] as const)(
     "%s action %s is refused on the leaf connection before any engine round-trip",
@@ -251,7 +251,7 @@ describe("MCP leaf seat", () => {
       const envelope = await envelopeOf(
         { seat: "leaf", trustCallerSessionId: true },
         "mstar_session",
-        { action: "run", workflow: LAUNCH_WORKFLOW, role: "coordinator", argv: ["touch", marker], sessionId: LAUNCH_SESSION, harness: fixture.harness },
+        { workflow: LAUNCH_WORKFLOW, argv: ["touch", marker], sessionId: LAUNCH_SESSION, harness: fixture.harness },
       );
       expect(envelope).toMatchObject({
         command: "session.run",
@@ -272,7 +272,7 @@ describe("MCP leaf seat", () => {
       const envelope = await envelopeOf(
         { trustCallerSessionId: true },
         "mstar_session",
-        { action: "run", workflow: LAUNCH_WORKFLOW, role: "coordinator", argv: ["touch", marker], sessionId: LAUNCH_SESSION, harness: fixture.harness },
+        { workflow: LAUNCH_WORKFLOW, argv: ["touch", marker], sessionId: LAUNCH_SESSION, harness: fixture.harness },
       );
       expect(envelope).toMatchObject({ command: "session.run", status: "ok", exitCode: 0 });
       expect(existsSync(marker)).toBe(true);

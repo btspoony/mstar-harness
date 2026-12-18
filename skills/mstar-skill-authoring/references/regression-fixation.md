@@ -12,7 +12,7 @@
 
 1. **真实产物当被测对象（real artifact as test subject）**
    不 import 源码、不 mock 掉被测面本身——直接运行用户/agent 实际触达的产物（built bundle、命令序列、宿主钩子驱动的完整流程）。产物侧跑通，才能覆盖「源码 import 跑不到」的缺陷面（bundle 解码、产物路径解析、子进程环境）。
-   → 本仓实例：`packages/cli/test/bundle-smoke.test.ts`（2026-08-16 落地）对 **built bundle** `dist/mstar-harness.js` 子进程执行 `dispatch validate` 并断言 exit code，而非 import `src/index.ts`。
+   → 本仓实例：`packages/cli/test/bundle-smoke.test.ts`（2026-08-16 落地）对 **built bundle** `dist/mstar-harness.js` 子进程执行 `roles dispatch` 并断言 exit code，而非 import `src/index.ts`。
 
 2. **Mock 宿主钩子（mock host hooks）**
    把宿主边界替换为受控桩：mstar 面对应 dispatch / file IO / CLI 调用。固定输入（fixture 文件、argv、环境变量），断言行为输出（exit code、stdout/stderr、副作用文件）。钩子命名沿用宿主自身词汇，不引入外部系统 hook 名。

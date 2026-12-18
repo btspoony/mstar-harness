@@ -3,19 +3,19 @@ import { describe, expect, test } from "bun:test";
 import { runCli } from "./harness";
 
 describe("store collaboration lifecycle surface", () => {
-  test("store collaboration advertises its four operator verbs", () => {
+  test("store collaboration advertises its remaining operator verbs", () => {
     const help = runCli(["store", "collaboration", "--help"]);
     expect(help.exitCode).toBe(0);
-    for (const verb of ["plan", "apply", "activate", "restore"]) {
+    for (const verb of ["restore", "adopt", "bind", "show", "withdraw"]) {
       expect({ verb, listed: new RegExp(`^\\s+${verb}(?:\\s|$)`, "m").test(help.stdout) }).toEqual({ verb, listed: true });
+    }
+    for (const retired of ["plan", "apply", "activate"]) {
+      expect({ retired, listed: new RegExp(`^\\s+${retired}(?:\\s|$)`, "m").test(help.stdout) }).toEqual({ retired, listed: false });
     }
   });
 
   test("each collaboration verb publishes its own required inputs and stays on the CLI", async () => {
     const expectations = [
-      ["plan", ["harness"]],
-      ["apply", ["harness"]],
-      ["activate", ["harness"]],
       ["restore", ["harness", "backup"]],
     ] as const;
     for (const [verb, required] of expectations) {

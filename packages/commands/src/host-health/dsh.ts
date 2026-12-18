@@ -112,9 +112,7 @@ export function readInstalledPluginVersion(profileDir: string, loaderName: strin
     }
     const trimmed = parsed.version.trim();
     if (FALLBACKS_VERSION_SHAPE_RE.test(trimmed)) return trimmed;
-  } catch {
-    // absent / unreadable
-  }
+  } catch {}
   return null;
 }
 
@@ -220,7 +218,7 @@ export function diagnoseDshHost(
       const installedLabel = installedVersion ?? "unknown";
       notes.push(`${spec}: drifted (installed ${installedLabel}, pinned ${dshFallbacksVersion()})`);
       errors.push(
-        `${spec} is drifted (profile has ${installedLabel}, harness pins ${dshFallbacksVersion()}). Run: mstar-harness init --target dsh`,
+        `${spec} is drifted (profile has ${installedLabel}, harness pins ${dshFallbacksVersion()}). Run: mstar init --target dsh`,
       );
       continue;
     }
@@ -228,7 +226,7 @@ export function diagnoseDshHost(
     if (state === "mounted") continue;
     const hint =
       state === "uninstalled"
-        ? "Run: mstar-harness init --target dsh"
+        ? "Run: mstar init --target dsh"
         : "Enable it (e.g. remove the disable entry from cordis.patch.yml) and re-run doctor.";
     errors.push(`${spec} is ${state}. ${hint}`);
   }

@@ -534,7 +534,7 @@ describe("iteration.run", () => {
       compass: "iter-object-first", branchTargetIteration: "main", operation, harness: fixture.harness,
     }, ctx);
     await executeCommand("workflow.resume", { workflow: "iter-object-first", operation: "iteration-bind", harness: fixture.harness }, ctx);
-    const repaired = await executeCommand("workflow.delivery-anchors", {
+    const repaired = await executeCommand("workflow.config", {
       workflow: "iter-object-first", branchTarget: "main-repaired", reason: "the recorded target was the wrong branch", harness: fixture.harness,
     }, ctx);
     expect(repaired).toMatchObject({ status: "ok" });
@@ -591,7 +591,7 @@ describe("iteration.run", () => {
     }, ctx);
     expect(registered).toMatchObject({ status: "ok", data: { created: true } });
     await executeCommand("workflow.resume", { workflow: "iter-object-first", operation: "iteration-bind", harness: fixture.harness }, ctx);
-    const repaired = await executeCommand("workflow.delivery-anchors", {
+    const repaired = await executeCommand("workflow.config", {
       workflow: "iter-object-first", branchBase: "release-base", reason: "the recorded base was the wrong branch", harness: fixture.harness,
     }, ctx);
     expect(repaired).toMatchObject({ status: "ok" });
@@ -703,7 +703,7 @@ describe("iteration.run", () => {
     const registered = await executeCommand("iteration.run", { compass: "iter-object-first", operation, harness: fixture.harness }, ctx);
     expect(registered).toMatchObject({ status: "ok", data: { created: true } });
     await executeCommand("workflow.resume", { workflow: "iter-object-first", operation: "iteration-bind", harness: fixture.harness }, ctx);
-    const repaired = await executeCommand("workflow.delivery-anchors", {
+    const repaired = await executeCommand("workflow.config", {
       workflow: "iter-object-first", branchBase: "main-repaired", reason: "the recorded base was the wrong branch", harness: fixture.harness,
     }, ctx);
     expect(repaired).toMatchObject({ status: "ok" });
@@ -1180,7 +1180,7 @@ describe("worktree.register", () => {
   test("refuses a relationship-marked CLI leaf before session.run can spawn", async () => {
     const { harness, ctx } = await worktreeWorld();
     const refused = await executeCommand("session.run", {
-      workflow: "plan-wt", role: "coordinator", argv: ["true"], harness,
+      workflow: "plan-wt", argv: ["true"], harness,
     }, { ...ctx, leafSeat: true });
     expect(refused).toMatchObject({ status: "refused", code: "session.run.leaf-seat" });
   });

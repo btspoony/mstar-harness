@@ -64,10 +64,11 @@ type CliDecision = {
 
 function decide(res: RunResult, skillName: string): CliDecision {
   const response = JSON.parse(res.stdout) as {
-    data?: { violations?: Array<{ code: string }> };
-    details?: { violations?: Array<{ code: string }> };
+    data?: { results?: Array<{ violations: Array<{ code: string }> }> };
+    details?: { results?: Array<{ violations: Array<{ code: string }> }> };
   };
-  const codes = (response.data?.violations ?? response.details?.violations ?? []).map((violation) => violation.code);
+  const codes = (response.details?.results ?? response.data?.results ?? [])
+    .flatMap((result) => result.violations.map((violation) => violation.code));
   const has = (prefix: string) => codes.some((code) => code.startsWith(prefix));
   return {
     exitCode: res.exitCode,
@@ -85,7 +86,7 @@ function lintFixtureRow(row: FixtureRow, dir: string): CliDecision {
   const skillName = row.skillId ?? "unparented-skill";
   mkdirSync(join(dir, skillName), { recursive: true });
   writeFileSync(join(dir, skillName, "SKILL.md"), row.doc);
-  return decide(runCli(["skill", "lint", join(dir, skillName)]), skillName);
+  return decide(runCli(["lint", join(dir, skillName), "--type", "skill"]), skillName);
 }
 
 describe("mstar skill lint — canonical fixture decisions (spec A4)", () => {
@@ -131,7 +132,7 @@ describe("mstar skill lint — canonical fixture decisions (spec A4)", () => {
     const runtimeDir = tempDir();
     mkdirSync(join(runtimeDir, "mstar-alias-body"), { recursive: true });
     writeFileSync(join(runtimeDir, "mstar-alias-body", "SKILL.md"), aliasDoc);
-    const runtimeDecision = decide(runCli(["skill", "lint", join(runtimeDir, "mstar-alias-body")]), "mstar-alias-body");
+    const runtimeDecision = decide(runCli(["lint", join(runtimeDir, "mstar-alias-body"), "--type", "skill"]), "mstar-alias-body");
     expect(runtimeDecision.exitCode).toBe(0);
     expect(runtimeDecision.fiveQuestion).toBe("OK");
 
@@ -140,7 +141,7 @@ describe("mstar skill lint — canonical fixture decisions (spec A4)", () => {
     const authoringDir = tempDir();
     mkdirSync(join(authoringDir, "plain-skill"), { recursive: true });
     writeFileSync(join(authoringDir, "plain-skill", "SKILL.md"), aliasDoc);
-    const authoringDecision = decide(runCli(["skill", "lint", join(authoringDir, "plain-skill")]), "plain-skill");
+    const authoringDecision = decide(runCli(["lint", join(authoringDir, "plain-skill"), "--type", "skill"]), "plain-skill");
     expect(authoringDecision.fiveQuestion).toBe("FAIL");
     expect(
       authoringDecision.codes.filter((c) => c.startsWith("skill-authoring.five-question.")),
@@ -179,9 +180,9 @@ describe("mstar skill lint — frontmatter + five-question body + ephemeral cita
     withTempDir("mstar-slice4-cli-", (dir) => {
       mkdirSync(join(dir, "skill"));
       writeFileSync(join(dir, "skill", "SKILL.md"), SKILL_GOOD);
-      const result = runCli(["skill", "lint", join(dir, "skill")]);
+      const result = runCli(["lint", join(dir, "skill"), "--type", "skill"]);
       expect(result.exitCode).toBe(0);
-      expect(cliEnvelope(result, "ok", "skill.lint.ok").data?.ok).toBe(true);
+      expect(violationCodes(result)).toEqual([]);
     });
   });
 
@@ -192,7 +193,7 @@ describe("mstar skill lint — frontmatter + five-question body + ephemeral cita
         join(dir, "skill", "SKILL.md"),
         "---\nname: sample-skill\ndescription: Validates harness fixtures during CLI smoke tests.\n---\n\n## Intro\n\nNo sections here.\n",
       );
-      const result = runCli(["skill", "lint", join(dir, "skill")]);
+      const result = runCli(["lint", join(dir, "skill"), "--type", "skill"]);
       expect(result.exitCode).toBe(1);
       expect(violationCodes(result)).toEqual(expect.arrayContaining(["skill-authoring.five-question.load-order", "skill-authoring.five-question.evidence"]));
     });
@@ -202,7 +203,7 @@ describe("mstar skill lint — frontmatter + five-question body + ephemeral cita
     withTempDir("mstar-slice4-cli-", (dir) => {
       mkdirSync(join(dir, "skill"));
       writeFileSync(join(dir, "skill", "SKILL.md"), "---\nname: Bad-Name\n---\n\n## Load Order\n## Workflow\n## Decision Rules\n## Evidence\n## References\n");
-      const result = runCli(["skill", "lint", join(dir, "skill")]);
+      const result = runCli(["lint", join(dir, "skill"), "--type", "skill"]);
       expect(result.exitCode).toBe(1);
       expect(violationCodes(result)).toContain("lint.frontmatter.name.format");
     });
@@ -211,23 +212,23 @@ describe("mstar skill lint — frontmatter + five-question body + ephemeral cita
   test("missing SKILL.md → exit 1", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
       mkdirSync(join(dir, "skill"));
-      const result = runCli(["skill", "lint", join(dir, "skill")]);
+      const result = runCli(["lint", join(dir, "skill"), "--type", "skill"]);
       expect(result.exitCode).toBe(1);
       expect(cliEnvelope(result, "refused").message).toContain("SKILL.md");
     });
   });
 
   test("missing <skill-dir> arg → usage, exit 2", () => {
-    const result = runCli(["skill", "lint"]);
+    const result = runCli(["lint", "--type", "skill"]);
     expect(result.exitCode).toBe(2);
-    expect(cliEnvelope(result, "usage", "command.invalid-input").message).toContain("skillDir");
+    expect(cliEnvelope(result, "usage").message).toContain("skill");
   });
 
   test("concrete task-artifact citation → skill.ephemeral.task-artifact, exit 1", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
       mkdirSync(join(dir, "skill"));
       writeFileSync(join(dir, "skill", "SKILL.md"), SKILL_EPHEMERAL);
-      const result = runCli(["skill", "lint", join(dir, "skill")]);
+      const result = runCli(["lint", join(dir, "skill"), "--type", "skill"]);
       expect(result.exitCode).toBe(1);
       const envelope = cliEnvelope(result, "refused");
       expect(violationCodes(result)).toContain("skill.ephemeral.task-artifact");
@@ -239,7 +240,7 @@ describe("mstar skill lint — frontmatter + five-question body + ephemeral cita
     withTempDir("mstar-slice4-cli-", (dir) => {
       mkdirSync(join(dir, "skill"));
       writeFileSync(join(dir, "skill", "SKILL.md"), SKILL_EPHEMERAL);
-      const result = runCli(["skill", "lint", join(dir, "skill")]);
+      const result = runCli(["lint", join(dir, "skill"), "--type", "skill"]);
       expect(result.exitCode).toBe(1);
       const envelope = cliEnvelope(result, "refused");
       expect(violationCodes(result)).toContain("skill.ephemeral.sdd-deeplink");
@@ -251,9 +252,9 @@ describe("mstar skill lint — frontmatter + five-question body + ephemeral cita
     withTempDir("mstar-slice4-cli-", (dir) => {
       mkdirSync(join(dir, "skill"));
       writeFileSync(join(dir, "skill", "SKILL.md"), SKILL_PLACEHOLDERS);
-      const result = runCli(["skill", "lint", join(dir, "skill")]);
+      const result = runCli(["lint", join(dir, "skill"), "--type", "skill"]);
       expect(result.exitCode).toBe(0);
-      expect(cliEnvelope(result, "ok", "skill.lint.ok").data?.ok).toBe(true);
+      expect(violationCodes(result)).toEqual([]);
     });
   });
 });

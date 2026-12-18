@@ -1,4 +1,4 @@
-import { diagnoseOmpHost, ompEntryVersion, parseOmpPluginList } from "@mstar-harness/commands/lazy";
+import { ompEntryVersion, parseOmpPluginList } from "@mstar-harness/commands/lazy";
 import fs from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -10,15 +10,6 @@ import { ensureHostPresent } from "./host-presence";
 
 /** Plugin package name as omp's plugin manager knows it. */
 const OMP_PLUGIN_NAME = "@mstar-harness/omp";
-
-function ompAvailable() {
- try {
- execFileSync("omp", ["--version"], { stdio: "pipe", encoding: "utf8" });
- return true;
- } catch {
- return false;
- }
-}
 
 /**
  * The plugin root omp materializes installs in: its documented default under the
@@ -260,27 +251,6 @@ async function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFla
   return { location, notes, pluginVersion: version };
 }
 
-function runDoctor(scope: Scope) {
- if (scope === "project") {
-   // omp has one user-wide plugin root and init refuses project scope for it, so
-   // there are no project-scoped entries to check: report the scope, not a list
-   // of missing ones the installer will never add.
-   return {
-     location: ompPluginsRoot(),
-     errors: ["omp has no project-scoped plugin installation; run `npx @mstar-harness/cli doctor --target omp` (global) instead"],
-     notes: [],
-   };
- }
- const ompIsAvailable = ompAvailable();
- return diagnoseOmpHost({
- harnessRepoPath: ompPluginsRoot(),
- scope,
- ompAvailable: ompIsAvailable,
- installedPlugins: ompIsAvailable ? listInstalledPlugins() : [],
- cliVersion: readHarnessVersion(),
- });
-}
-
 export const ompAdapter: AgentAdapter = {
  target: "omp",
  mode: "install",
@@ -288,5 +258,4 @@ export const ompAdapter: AgentAdapter = {
  installsPlugin: true,
  defaultScope: "global",
  runInstallInit: (scope, dryRun, initFlags) => runInit(scope, dryRun, initFlags),
- runInstallDoctor: (scope) => runDoctor(scope),
 };

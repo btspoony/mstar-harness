@@ -22,11 +22,11 @@ function ok<T>(id: string, data: T): CommandEnvelope<T> { return { version: 1, c
 export function failure(id: string, error: unknown, domainId: string = id): CommandEnvelope<never> {
   const message = error instanceof Error ? error.message : String(error);
   if (error instanceof SddScriptError && error.exitCode === 2) return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message });
-  const { code, details, recovery } = engineErrorFacts(error);
+  const { code, details } = engineErrorFacts(error);
   return refusalEnvelope({
     command: id, status: "refused", code: code ?? `${domainId}.refused`, exitCode: 1, message,
     details: details ?? {},
-    recovery: recovery ?? "Correct the reported audit input or source problem, then rerun the command.",
+    recovery: "Correct the reported audit input or source problem, then rerun mstar audit validate <report>.",
   });
 }
 function required(value: string | undefined, label: string): string {

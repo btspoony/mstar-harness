@@ -97,9 +97,8 @@ the native path's own documentation replaces it.
   session, while authorization stays that binding row plus the optional
   `--expect` CAS token. The shipped dsh bundle row and omp's `mcp.json` pass
   the flag; a deployment that connects callers it does not trust must remove
-  it, and its refusal then names the host-proven routes: the three dsh
-  **native tools** (`mstar_plan_bind`, `mstar_audit_validate`,
-  `mstar_execution_clear`), where identity is `exec.agent.id` and no argument
+  it, and its refusal then names the host-proven routes: the two dsh
+  **native tools** (`mstar_plan_bind`, `mstar_execution_clear`), where identity is `exec.agent.id` and no argument
   can override it, and the CLI. On an opted-in connection those native tools
   remain the routes that own plugin-local state. The
   shared connection takes its control root as an explicit input (`--harness`,

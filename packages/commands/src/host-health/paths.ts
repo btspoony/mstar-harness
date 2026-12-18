@@ -35,9 +35,7 @@ function findUpPackageRoot(startDir: string, predicate: (manifest: Record<string
     try {
       const manifest = JSON.parse(fs.readFileSync(joinWithinRoot(dir, "package.json"), "utf8")) as Record<string, unknown>;
       if (predicate(manifest)) return dir;
-    } catch {
-      // No parseable package.json at this level; continue to the parent.
-    }
+    } catch {}
     const parent = path.dirname(dir);
     if (parent === dir) return null;
     dir = parent;

@@ -8,33 +8,29 @@ This page describes the model-visible command surface: object-first family namin
 
 ### One catalogue, object-first families
 
-`getCommandDefinitions()` in `packages/commands/src/definitions.ts` is the only registry. It publishes 123 definitions across 33 families and 778 options; every transport, help page, schema and host adapter reads it. There is no alias layer and no second registry.
+`getCommandDefinitions()` in `packages/commands/src/definitions.ts` is the only registry. It publishes 118 definitions across 22 families; every transport, help page, schema and host adapter reads it. There is no alias layer and no second registry.
 
-A command id is `<object>.<action>`. The object prefix answers what the command operates on and the action answers what it does, so execution entries read `plan run`, `plan done`, `workflow resume` and `iteration run` rather than a flat `run`/`done`/`verify`. Cross-object capabilities keep their own top-level families: `status`, `lint`, `doctor`, `schema`, `dashboard` and `report`.
+A command id is `<object>.<action>`. The object prefix answers what the command operates on and the action answers what it does, so execution entries read `plan run`, `plan done`, `workflow resume` and `iteration run` rather than a flat `run`/`done`/`verify`. Cross-object reads keep their own top-level families (`status`, `lint`, `doctor`, `schema`, `dashboard`, `harness`).
 
 | Family | Entries |
 |---|---|
-| `plan` | `run`, `status`, `prepare`, `progress`, `done`, plus plan-scoped `issue-add`, `issue-close` |
-| `workflow` | `status`, `resume`, `close`, `evidence`, `cleanup`, `delivery-anchors`, `compass-ref` |
-| `workflow-note` | `append` |
-| `session` | `run` |
-| `iteration` | `run`, `status`, `next`, `push-check` |
+| `plan` | `run`, `status`, `prepare`, `progress`, `done`, plus plan-scoped `issue-add`, `issue-close` and `findings-cleanup` |
+| `workflow` | `status`, `resume`, `close`, `evidence`, `cleanup`, `config`, `delivery-snapshot`, `note` |
+| `session` | `run`, `origin` |
+| `iteration` | `run`, `status`, `next`, `push-check`, `planboard` |
 | `worktree` | `register`, `verify`, `qc-alignment`, `cleanup` |
-| `review` | `run`, `prepare`, `size`, `seat-prompt`, `budget`, `tally`, `report-path`, `verify`, `seats` |
+| `review` | `run`, `prepare`, `size`, `seat-prompt`, `budget`, `tally`, `report-path`, `verify`, `seats`, `validate-qc-report`, `cleanup` |
 | `pr` | `review post`, `merge-gate` |
 | `sdd` | `workspace`, `task-brief`, `review-package`, `check-context`, `checkpoint`, `resume`, `exec` |
-| `run` | `origin` |
-| `status` | `validate`, `findings-cleanup`, `tech-debt` |
+| `status` | `validate` |
 | `persist` | `write`, `get`, `list`, `delete` |
-| `harness` | `init`, `paths` |
-| `audit` | `report`, `scan` |
-| `host` | `detect`, `skill-root` |
-| `roles` | `direct`, `validate` |
-| `planboard` | `check` |
-| `dispatch` | `validate` |
-| `lint`, `doctor`, `schema`, `dashboard`, `report` | the family's single action |
-| `design-md`, `compound`, `skill`, `qc`, `plugin` | `design-md validate`, `compound validate`, `skill lint`, `qc validate-report`, `plugin validate` — deterministic acceptance checks |
-| `issue`, `milestone`, `project`, `issue-sync`, `store` | persistent collaboration and data-lifecycle verbs, unchanged by the execution migration |
+| `harness` | `init`, `paths`, `report` |
+| `audit` | `report`, `scan`, `validate` |
+| `host` | `plugin`, `detect`, `skill-root` |
+| `roles` | `dispatch`, `direct`, `validate` |
+| `issue` | `add`, `list`, `show`, `occurrence`, `triage`, `close`, `reopen`, `move`, `waive`, `duplicate`, `supersede`, `link`, `export`, `batch`, `tech-debt` |
+| `milestone`, `issue-sync`, `store` | repository-scoped collaboration and data-lifecycle verbs; the `project` tier and family are removed |
+| `lint`, `doctor`, `schema`, `dashboard` | each is a single-action top-level family |
 
 ### Plan and Workflow daily entries
 
@@ -48,7 +44,7 @@ Eight entries are the daily Plan/Workflow surface: `plan run`, `plan status`, `p
 - `workflow close` verifies every required plan row and delivery proof, records the terminal close and reports the actual delivery state. It grants no merge authorization.
 - `workflow cleanup` is the explicit discard after a valid terminal close and required promotion; it requires a reason and deletes only execution rows.
 
-`plan prepare`, `workflow evidence`, `workflow.delivery-anchors`, `workflow.compass-ref` and `workflow-note append` remain independently callable reliability entries. They are not part of the eight-entry daily surface, and they are not duplicated by it: `plan run` and `plan done` compose their operations only within one invocation that consumes the result.
+`plan prepare`, `workflow evidence`, `workflow config`, `workflow delivery-snapshot` and `workflow note` remain independently callable reliability entries. They are not part of the eight-entry daily surface, and they are not duplicated by it: `plan run` and `plan done` compose their operations only within one invocation that consumes the result.
 
 Every daily entry is one-shot and waits for no model. Among the eight daily entries, none merges, publishes a product, deletes, captures or closes an issue, or cleans execution state outside `workflow cleanup`; none writes `Done` outside `plan done`. Plan-scoped issue capture and closure (`plan issue-add`, `plan issue-close`) and the collaboration actions are explicit writes outside that set.
 
@@ -71,22 +67,22 @@ A definition's `input` schema is that action's schema: the fields its handler re
 
 | Seat class | Entries |
 |---|---|
-| Coordinator-only | every `workflow` action except `workflow status`, plus `plan run`, `plan done`, `iteration run`, `session run`, `worktree register` and `workflow-note append` |
+| Coordinator-only | every `workflow` action except `workflow status`, plus `plan run`, `plan done`, `iteration run`, `session run` and `worktree register` |
 | Acts through an existing binding | `plan prepare`, `plan progress`, `plan issue-add`, `plan issue-close` |
-| Read-only | `plan status`, `workflow status`, `status validate`, `iteration status`, `iteration next`, `iteration push-check`, `review size`, `review seat-prompt`, `review budget`, `review tally`, `review report-path`, `review verify`, `worktree verify`, `worktree qc-alignment`, `harness paths`, `host detect`, `host skill-root`, `planboard check`, `schema` |
-| Keeps its current reachability | `review run`, `review prepare`, `review seats`, `worktree cleanup`, and every collaboration, scaffold and acceptance entry |
+| Read-only | `plan status`, `workflow status`, `status validate`, `iteration status`, `iteration next`, `iteration push-check`, `iteration planboard`, `issue tech-debt`, `roles validate`, `host plugin`, `review validate-qc-report`, `review size`, `review seat-prompt`, `review budget`, `review tally`, `review report-path`, `review verify`, `worktree verify`, `worktree qc-alignment`, `harness paths`, `host detect`, `host skill-root`, `schema` |
+| Keeps its current reachability | `review run`, `review prepare`, `review seats`, `review cleanup`, `worktree cleanup`, and every collaboration, scaffold and acceptance entry |
 
-A leaf shell holding an existing coordinator binding keeps its route on binding-through actions: the command layer does not stamp the leaf-seat fact into the engine identity for those ids, so `plan prepare`, `plan progress`, `plan issue-add` and `plan issue-close` succeed under the existing binding. A leaf without that binding is refused before any store mutation by the engine's session authority (`coordination.identity-mismatch` when another coordinator session is live), and coordinator-only entries keep their refusal before any store work: `plan run`, `plan done` and workflow writes answer `coordination.leaf-seat`, `iteration run` and `session run` answer their own `<family>.<action>.leaf-seat`, and `worktree register` reaches the engine's `coordination.leaf-seat` identity guard before any store transaction. The engine identity guard for workflow-scope writes is unchanged.
+A leaf shell holding an existing coordinator binding keeps its route on binding-through actions: the command layer does not stamp the leaf-seat fact into the engine identity for those ids, so `plan prepare`, `plan progress`, `plan issue-add` and `plan issue-close` succeed under the existing binding. A leaf without that binding is refused before any store mutation by the engine's session authority (`coordination.identity-mismatch` when another coordinator session is live), and coordinator-only entries keep their refusal before any store work: `plan run`, `plan done` and workflow writes answer `coordination.leaf-seat`, `iteration run` and `session run` answer their own `<family>.<action>.leaf-seat`, and `worktree register` reaches the engine's coordination check before any store work.
 
 A leaf and a minted identity addressing another scope are refused before the command runs. Identity is transport-specific: the CLI uses its configured identity channel with no invented session argument; omp uses managed host identity injection; dsh uses `exec.agent.id` through native tools; a generic stdio MCP connection publishes a caller selector only under `--trust-caller-session-id` and otherwise refuses identity-dependent actions, naming the CLI or native route. An unpinned MCP root requires an explicit root selector and never treats the launch directory as a workspace.
 
 ### CLI and MCP discovery
 
-CLI help, MCP tool discovery, `schema`, runtime skills and host adapters read the same definitions. MCP publishes one tool per catalogue family, named `mstar_<family>` with `.` and `-` folded to `_`, and selects the member by an `action` discriminator. The published tool count is the family count, derived from the catalogue rather than stated as a literal.
+CLI help, MCP tool discovery, `schema`, runtime skills and host adapters read the same definitions. MCP publishes one tool per catalogue family, named `mstar_<family>` with `.` and `-` folded to `_`; a multi-action family takes a required `action` discriminator selecting a member, while a single-action family accepts its fields without an `action` field. The published tool count is the family count, derived from the catalogue rather than stated as a literal.
 
 `packages/cli/src/mcp/fold.ts` builds the fold: `action` is an enum of the family's actions, the property set is the union of its members' published fields, and each action's accepted field set comes from its own input declaration. `packages/cli/src/mcp/register.ts` applies connection-level shape: an unpinned connection makes declared root selectors required, and a caller session selector is published only when the launcher trusted caller identity. `tools/list` carries a short family purpose, the action list and the `mstar_schema` retrieval handle; large action payloads stay behind `schema --command <id>`.
 
-Store-level commands keep their ids in the CLI and are declared CLI-only in `packages/commands/src/cli-only.ts`, one explicit entry per command with no prefix rule (currently all 27 store actions). On MCP their actions stay listed on `mstar_store` and each call refuses with that command's verbatim CLI route. The transport decision is per command and independent of what that command reads or writes: `store backup` operates on the collaboration lane, while a remote status read returns selector, binding and project diagnostics rather than an execution-store payload.
+Store-level commands keep their ids in the CLI and are declared CLI-only in `packages/commands/src/cli-only.ts`, one explicit entry per command with no prefix rule (currently all 27 store actions). They are omitted from MCP tool publication on both profiles — no `mstar_store` tool exists — and stay off every MCP connection; run them from a shell and discover them with `mstar schema --family store`. The transport decision is per command and independent of what that command reads or writes: `store backup` operates on the collaboration lane, while a remote status read returns selector, binding and repository diagnostics rather than an execution-store payload.
 
 ### Recovery and navigation
 
@@ -96,19 +92,19 @@ A refusal names its cause and a supported recovery; recovery text is literal and
 
 ### Collaboration exclusion
 
-The execution migration did not alter collaboration: `issue`, `milestone`, `project`, `issue-sync` and the collaboration subset of `store` keep their ids, inputs, MCP reachability and data contracts. Plan-scoped issue provenance, the `issue export` alias and the `status tech-debt` rollup keep their current behavior. Collaboration commands stay model-visible because they express user decisions that cannot be derived from execution state.
+Collaboration is repository-scoped: the v12 scope removes the project tier, so `issue`, `milestone`, `issue-sync` and the collaboration subset of `store` address the repository directly with no project selector. Plan-scoped issue provenance, the `issue export` alias and the `issue tech-debt` rollup keep their contracts. Collaboration commands stay model-visible because they express user decisions that cannot be derived from execution state.
 
 ## Invariants
 
 - One registry. CLI help, MCP discovery, `schema`, skills and host adapters read `getCommandDefinitions()`; an alias or second registry is a defect.
-- One published MCP tool per catalogue family, selected by `action`; restoring a capability adds an action, never a tool.
+- One published MCP tool per catalogue family, selected by `action` in multi-action families; restoring a capability adds an action, never a tool.
 - A foreign or unselected-mode field is refused, not stripped, and malformed input performs no execution-state write.
 - Missing input is reported once, naming its exact source field, before any write.
 - Every execution entry is one-shot; no command owns a resident process or a second state machine.
 - `Done` is written only by `plan done`; among the eight daily execution entries, none merges, publishes a product, deletes, captures or closes an issue. `plan issue-add` / `plan issue-close` and the collaboration actions remain explicit writes outside that eight-entry set.
 - The `workflow` seat family is coordinator-only except `workflow.status`; a new read-only workflow action joins another family or an explicit action list.
-- Results expose ids, state, evidence handles and `next[]`, never transport tokens — the retained `status validate` is the explicit exception until the token-free convergence gate is met, publishing root and workflow CAS tokens; an emitted `next[]` is non-empty and executable.
-- CLI-only entries publish a named MCP refusal with their verbatim CLI recovery; silence about a published capability is a defect.
+- Results expose ids, state, evidence handles and `next[]`, never transport tokens — `status validate` publishes state and workflow summaries with CAS tokens removed, and an emitted `next[]` is non-empty and executable.
+- CLI-only entries stay off MCP publication and expose their verbatim CLI recovery through `schema` and their CLI-only refusal; silence about a published capability is a defect.
 - Collaboration ids, semantics and data contracts change only under a collaboration decision, never as cleanup.
 
 ## Where it lives
@@ -118,7 +114,7 @@ The execution migration did not alter collaboration: `issue`, `milestone`, `proj
 | Command catalogue | `packages/commands/src/definitions.ts` |
 | Family declarations | `packages/commands/src/families/` |
 | Admission, schema composition and input diagnostics | `packages/commands/src/admission.ts`, `packages/commands/src/input-diagnostics.ts` |
-| CLI-only transport declaration | `packages/commands/src/cli-only.ts` |
+| Transport profiles and CLI-only declaration | `packages/commands/src/tool-profiles.ts`, `packages/commands/src/cli-only.ts` |
 | Seat rule and folded-name derivation | `packages/commands/src/coordinator-seat.ts`; dsh mirror `packages/dsh/src/gates/coordinator-seat.ts` |
 | MCP fold, registration and server guards | `packages/cli/src/mcp/fold.ts`, `packages/cli/src/mcp/register.ts`, `packages/cli/src/mcp/server.ts` |
 | CLI adapter and identity routes | `packages/cli/src/command-adapter.ts` |

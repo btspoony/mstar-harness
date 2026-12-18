@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { redactSessionIds } from "../session-redaction.js";
-import { mutateExecutionWorkflow, queryOpenIssueRollup, withStoreRead } from "@mstar-harness/engine/application";
-import { findingsCleanupGate } from "@mstar-harness/engine/collaboration";
+import { mutateExecutionWorkflow } from "@mstar-harness/engine/application";
 import { resolveCurrentAuthority, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import type { ExecutionToken, ExecutionIdentity } from "@mstar-harness/engine/kernel";
 import { decodeExecutionSessionRef, executionContextFor, readExecutionAuthority } from "@mstar-harness/engine/workflow";
@@ -12,10 +11,8 @@ import { withLeafSeat } from "../identity-supplies.js";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 
-const harnessInput = z.object({ harness: z.string().optional() });
-
 function ok<T>(command: string, data: T): CommandEnvelope<T> {
-  return { version: 1, command, status: "ok", code: "status.ok", exitCode: 0, data };
+  return { version: 1, command, status: "ok", code: `${command}.ok`, exitCode: 0, data };
 }
 
 function refused(command: string, code: string, message: string, details?: Record<string, unknown>, recovery?: string): CommandEnvelope<never> {
@@ -139,13 +136,12 @@ export function getStatusCommandDefinitions(): readonly CommandDefinition[] {
     command({
       id: "status.validate",
       cli: { path: ["status", "validate"], aliases: [], arguments: [], options: [
-        { key: "path", flags: "--path <path>", required: false, help: "retired file-route input: naming a status.json/snapshot path is refused; the ACTIVE authority is read with no path" },
         { key: "harness", flags: "--harness <path>", required: false, help: "read this control root's ACTIVE authority instead of the root discovered from the working directory; a foreign root cannot be reached any other way" },
         // The read reports the caller, so it takes the same identity transport as the write verbs.
         // see packages/cli/src/command-adapter.ts (resolveCliSessionIdentity)
         { key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" as const },
       ] },
-      input: z.object({ path: z.string().min(1).optional(), harness: z.string().optional() }),
+      input: z.object({ harness: z.string().optional() }),
       // `--harness` is a read override, not a required root selector: an unpinned
       // MCP call that omits it must reach `mcp.control-root-unresolved`, while a
       // call that names it reads that store.
@@ -154,19 +150,10 @@ export function getStatusCommandDefinitions(): readonly CommandDefinition[] {
       optionalRoot: true,
       output,
       effects: ["read", "validate"],
-      description: "Validate the control root's ACTIVE execution authority (the pre-activation status.json / snapshot file route is retired). The output carries the execution CAS tokens a caller records as --expect: the store's root token at data.token, each workflow's token at data.workflows[].token, and each plan's token at data.authority.workflows[].planTokens[<planId>]. Closed lifecycles are published as identity rows only — { id, status, revision } in data.authority.terminalUnregistered[] or data.authority.terminalAdoptions[], never their token, plan rows or session attribution: a CAS-guarded terminal transition (workflow resume (bind, reopen or adopt mode) and the recover held-lease release) derives its own expectation when the explicit option is omitted. data.caller answers for the calling session itself: { sessionId, role, workflowId, bound, holder } where bound says the caller's sessionId holds that workflow's coordinator seat and holder repeats that session id; with no session identity every member is null/false.",
+      description: "Validate the control root's ACTIVE execution authority (the pre-activation status.json / snapshot file route is retired). The output publishes state and workflow summaries only and never a CAS token: data.authority carries the ACTIVE register with workflow tokens and plan tokens removed, and data.workflows lists { id, type, status } per ACTIVE lifecycle. Closed lifecycles are published as identity rows only — { id, status, revision } in data.authority.terminalUnregistered[] or data.authority.terminalAdoptions[], never their plan rows or session attribution. data.caller answers for the calling session itself: { sessionId, role, workflowId, bound, holder } where bound says the caller's sessionId holds that workflow's coordinator seat and holder repeats that session id; with no session identity every member is null/false.",
       async execute(input, context) {
-        const parsed = z.object({ path: z.string().min(1).optional(), harness: z.string().optional() }).safeParse(input);
+        const parsed = z.object({ harness: z.string().optional() }).safeParse(input);
         if (!parsed.success) return invalid("status.validate", parsed.error);
-        if (parsed.data.path !== undefined) {
-          return refused(
-            "status.validate",
-            "status.file-route-retired",
-            "status validate reads the ACTIVE execution authority only; the pre-activation status.json / snapshot file route is retired (issue #428). Nothing was read.",
-            { path: parsed.data.path },
-            "Run mstar status validate with no path to read the control root's ACTIVE execution authority; a control root with no ACTIVE store is created with mstar harness init then mstar store init (or mstar store init --discard-legacy to retire file-era inputs).",
-          );
-        }
         try {
           const harnessDir = executionHarness(context, parsed.data.harness);
           if (harnessDir === null) return refused("status.validate", "status.harness-not-found", "Harness directory not found", undefined, "Run mstar harness init then mstar store init to create an ACTIVE control root, then rerun mstar status validate.");
@@ -192,15 +179,21 @@ export function getStatusCommandDefinitions(): readonly CommandDefinition[] {
             // inside the subtree, and a per-key allow-list is what let one
             // through three times before.
             const redacted = redactSessionIds({
-              // Terminal headers are identity rows only: their CAS token, plan
-              // rows, reason and adoption attribution stay in the store read.
+              // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — Tokens are transport-internal: the authority register keeps its
+              // workflow summaries and plan rows but never workflowToken or planTokens.
               authority: {
                 ...read.data,
+                ...("workflows" in read.data
+                  ? {
+                      workflows: read.data.workflows.map(({ workflowToken: _workflowToken, planTokens: _planTokens, ...entry }) => entry),
+                    }
+                  : {}),
+                // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — Terminal headers are identity rows only: their CAS token, plan
+                // rows, reason and adoption attribution stay in the store read.
                 ...("terminalUnregistered" in read.data ? { terminalUnregistered: (read.data.terminalUnregistered ?? []).map(({ id, status, revision }) => ({ id, status, revision })) } : {}),
                 ...("terminalAdoptions" in read.data ? { terminalAdoptions: (read.data.terminalAdoptions ?? []).map(({ id, status, revision }) => ({ id, status, revision })) } : {}),
               },
-              token: read.token,
-              workflows: "workflows" in read.data ? read.data.workflows.map((entry) => ({ id: entry.state.id, token: entry.workflowToken })) : [],
+              workflows: "workflows" in read.data ? read.data.workflows.map((entry) => ({ id: entry.state.id, type: entry.state.type, status: entry.state.status })) : [],
               state: authority.route,
             }) as Record<string, unknown>;
             // see packages/commands/src/session-redaction.ts: the walker rewrites
@@ -224,15 +217,14 @@ export function getStatusCommandDefinitions(): readonly CommandDefinition[] {
             }, "Correct the store or runtime problem named in the self-check recovery, then run mstar status validate.");
           }
         } catch (error) {
-          const { code, details, recovery } = engineErrorFacts(error);
-          const failureMessage = recovery === undefined ? messageOf(error) : `${messageOf(error)}\nRecovery: ${recovery}`;
-          const fallbackRecovery = recovery ?? "Correct the reported store or runtime condition, then run mstar status validate again.";
+          const { code, details } = engineErrorFacts(error);
+          const fallbackRecovery = "Correct the reported store or runtime condition, then run mstar status validate.";
           return refusalEnvelope({
             command: "status.validate",
             status: "refused",
             code: code ?? "status.validation-failed",
             exitCode: 1,
-            message: failureMessage,
+            message: messageOf(error),
             details: details ?? {},
             recovery: fallbackRecovery,
           });
@@ -248,73 +240,6 @@ export function getStatusCommandDefinitions(): readonly CommandDefinition[] {
      * are gone with it; a control root that holds no ACTIVE authority is refused
      * with the ACTIVE route's own recovery instead of falling back to files.
      */
-    command({
-      id: "status.findings-cleanup",
-      cli: { path: ["status", "findings-cleanup"], aliases: [], arguments: [{ key: "planId", required: true, variadic: false }], options: [
-        { key: "harness", flags: "--harness <path>", required: false },
-        { key: "mode", flags: "--mode <mode>", required: false },
-      ] },
-      input: z.object({ planId: z.string().min(1), harness: z.string().optional(), mode: z.enum(["zero-residual", "allow-residual"]).optional() }),
-      output, effects: ["read", "validate"], description: "Enforce the findings-cleanup gate against the issue store.",
-      async execute(input, context) {
-        const schema = z.object({ planId: z.string().min(1), harness: z.string().optional(), mode: z.enum(["zero-residual", "allow-residual"]).optional() });
-        const parsed = schema.safeParse(input);
-        if (!parsed.success) return invalid("status.findings-cleanup", parsed.error);
-        try {
-          const harnessDir = executionHarness(context, parsed.data.harness) ?? context.cwd;
-          const gate = await findingsCleanupGate({ harnessDir }, parsed.data.planId, parsed.data.mode ? { mode: parsed.data.mode } : undefined);
-          return gate.ok
-            ? ok("status.findings-cleanup", { planId: parsed.data.planId, violations: [], collaboration: gate.collaboration })
-            : refused(
-                "status.findings-cleanup",
-                gate.violations[0]?.code ?? "findings.cleanup-refused",
-                "Findings cleanup gate failed",
-                { violations: gate.violations, collaboration: gate.collaboration },
-                "Resolve each reported findings-cleanup violation, then rerun mstar status findings-cleanup <plan-id>.",
-              );
-        } catch (error) {
-          const facts = engineErrorFacts(error);
-          // see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
-          if (facts.code === undefined) return unexpectedThrowFailure("status.findings-cleanup", error, context);
-          return refused(
-            "status.findings-cleanup",
-            facts.code ?? "findings.cleanup-refused",
-            messageOf(error),
-            facts.details,
-            facts.recovery ?? "Correct the reported findings-cleanup problem, then rerun mstar status findings-cleanup <plan-id>.",
-          );
-        }
-      },
-    }),
-    command({
-      id: "status.tech-debt",
-      cli: { path: ["status", "tech-debt"], aliases: [], arguments: [], options: [{ key: "harness", flags: "--harness <path>", required: false }] },
-      input: harnessInput, output, effects: ["read"], description: "Read the open issue rollup from the issue store.",
-      async execute(input, context) {
-        const parsed = harnessInput.safeParse(input);
-        if (!parsed.success) return invalid("status.tech-debt", parsed.error);
-        try {
-          const harnessDir = executionHarness(context, parsed.data.harness) ?? context.cwd;
-          const envelope = await withStoreRead({ harnessDir }, queryOpenIssueRollup());
-          return ok("status.tech-debt", {
-            total_open: envelope.data.totalOpen,
-            by_severity: envelope.data.bySeverity,
-            collaboration: envelope.collaboration,
-          });
-        } catch (error) {
-          const facts = engineErrorFacts(error);
-          // see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
-          if (facts.code === undefined) return unexpectedThrowFailure("status.tech-debt", error, context);
-          return refused(
-            "status.tech-debt",
-            facts.code ?? "issue.store-refused",
-            messageOf(error),
-            facts.details,
-            facts.recovery ?? "Correct the reported issue-store problem, then run mstar status tech-debt.",
-          );
-        }
-      },
-    }),
   ];
 }
 
@@ -358,7 +283,7 @@ export async function executeStatusWorkflowClose(input: unknown, context: Invoca
             return refused(
               "workflow.close",
               "coordination.identity-missing",
-              "This close needs an acquired coordinator identity: launch `mstar session run --workflow <id> --role coordinator -- <argv>` for a minted identity, or pass an explicit acquired `--session-id`; a launch does not bind, so first establish the binding with `mstar workflow resume --workflow <id>`.",
+              "This close needs an acquired coordinator identity: launch `mstar session run --workflow <id> -- <argv>` for a minted identity, or pass an explicit acquired `--session-id`; a launch does not bind, so first establish the binding with `mstar workflow resume --workflow <id>`.",
               undefined,
               "Acquire a coordinator identity for this workflow, then rerun mstar workflow close.",
             );

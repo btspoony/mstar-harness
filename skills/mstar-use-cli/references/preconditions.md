@@ -52,14 +52,14 @@ Git-derived checks derive the main worktree, the branch and clean-state facts fr
 
 ## 4. Identity and the execution authority
 
-A harness has two separate authority records in two domains: the collaboration lane's `collaboration_meta.authority_state` governs issue, milestone and project-identity operations, while the execution store's `execution_meta.authority_state` selects the coordination route. Use `mstar status validate` to discriminate the execution route. Its `state` is `active`, `legacy`, or `unreadable`. Only `active` supports normal coordinated operations; `legacy` and `unreadable` are never upgraded and never repaired by an in-place `store init` — preserve the original store bytes and evidence, then recover in a fresh same-repository clone: create `<clone>/.mstar`, `mstar store collaboration adopt --harness <clone>/.mstar --expect-store <id>`, `mstar harness init <clone>`, `mstar store init --harness <clone>/.mstar`. A workspace with no collaboration lane bootstraps with `mstar harness init` then `mstar store init`.
+A harness has two separate authority records in two domains: the collaboration lane's `collaboration_meta.authority_state` governs issue, milestone and repository-identity operations, while the execution store's `execution_meta.authority_state` selects the coordination route. Use `mstar status validate` to discriminate the execution route. Its `state` is `active`, `legacy`, or `unreadable`. Only `active` supports normal coordinated operations; `legacy` and `unreadable` are never upgraded and never repaired by an in-place `store init` — preserve the original store bytes and evidence, then recover in a fresh same-repository clone: create `<clone>/.mstar`, `mstar store collaboration adopt --harness <clone>/.mstar --expect-store <id>`, `mstar harness init <clone>`, `mstar store init --harness <clone>/.mstar`. A workspace with no collaboration lane bootstraps with `mstar harness init` then `mstar store init`.
 
 On `active`, writes use the independently acquired caller identity, the addressed scope's full execution token, and an operation id. The session reference names a stored session row; it is not a bearer credential.
 
 CLI --session-id constrains independently acquired identity; declared host identity inputs remain transport-owned, never inferred from session-reference bytes. Pre-activation coordinator bootstrap requires explicit --session-id; file resume is read-only and never a new identity. ACTIVE reference/token/operation defaults may be derived from own current coordinator context when unambiguous. No per-row bind or Assignment input exists.
 
 - On `active`, writes use the independently acquired caller identity, the addressed scope's full execution token, and an operation id. The session reference names a stored session row; it is not a bearer credential.
-- The root registration token is read from `mstar status validate`'s `.token`; a workflow token is read from its `.workflows[]` entry there (or an authoritative workflow read); a plan token is read from `mstar plan status` for that plan. These are distinct token kinds (`root`, `workflow`, `plan`) and cannot be substituted for one another (`execution.token-kind`).
+- The caller does not read tokens from read outputs: `mstar status validate` publishes state and workflow summaries with CAS tokens removed, and the engine derives the current root, workflow or plan token internally when `--expect` is omitted. An explicit `--expect` remains a checked constraint; these are distinct token kinds (`root`, `workflow`, `plan`) and cannot be substituted for one another (`execution.token-kind`).
 - Session reference contains storeId, epoch, workflowId, coordinator role and sessionId, never planId. It is produced by workflow coordinator bind/recovery, not row admission.
 - The caller identity is independently acquired for each invocation; it is never read from a session file or carried by the reference. No force flag, takeover, holder input, or lease-release verb exists.
 - Nothing here is a credential to pass on. Session references and tokens stay with the coordinator or PM that holds them.
@@ -68,9 +68,9 @@ CLI --session-id constrains independently acquired identity; declared host ident
 
 | Token | Read from | Lifetime |
 |---|---|---|
-| Root execution token | `mstar status validate` → `.token` | Registration CAS; consumed by that write |
-| Workflow execution token | `mstar status validate` → matching `.workflows[]` entry, or an authoritative workflow read | Workflow-scoped writes; consumed by that write |
-| Plan execution token | `mstar plan status` → addressed plan's token | Plan-scoped writes; consumed by that write |
+| Root execution token | Derived internally for new workflow registration; not published by `mstar status validate` | Registration CAS; consumed by that write |
+| Workflow execution token | Derived internally from the addressed workflow scope; an explicit `--expect` is an optional constraint | Workflow-scoped writes; consumed by that write |
+| Plan execution token | Derived internally from the addressed plan row; an explicit `--expect` is an optional constraint | Plan-scoped writes; consumed by that write |
 | Operation id | The caller's choice | Replay key for exactly one intended operation |
 Tokens are distinct CAS constraints. Use the mutation's new token or derive current own context; an explicit stale token refuses. Row/schema revisions, byte digests and timestamps are not execution tokens.
 

@@ -141,7 +141,7 @@ function createdSnapshot(): WorkflowSnapshot {
     updated_at: TS,
     plans: [{ id: PLAN_ID, title: `${PLAN_ID} title`, file: `plans/${PLAN_ID}.md`, status: "Todo" }],
     delivery_kind: "development",
-    branch: { source: `feature/${WF}`, target: "main" },
+    branch: { work: `feature/${WF}`, target: "main" },
   } as unknown as WorkflowSnapshot;
 }
 

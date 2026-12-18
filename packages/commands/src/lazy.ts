@@ -49,25 +49,32 @@ export const commandFamilyLoaders = {
   session: async () => wrapDefinitions((await import("./families/session.js")).getSessionCommandDefinitions()),
   iteration: async () => wrapDefinitions((await import("./families/iteration.js")).getIterationCommandDefinitions()),
   workflow: async () => {
-    const [workflow, entries] = await Promise.all([import("./families/workflow.js"), import("./families/execution-entries.js")]);
-    return wrapDefinitions([...workflow.getWorkflowCommandDefinitions(), ...entries.getExecutionEntryCommandDefinitions().filter((definition) => definition.cli.path[0] === "workflow")]);
+    const [workflow, entries, ledgers] = await Promise.all([
+      import("./families/workflow.js"),
+      import("./families/execution-entries.js"),
+      import("./families/execution-ledgers.js"),
+    ]);
+    return wrapDefinitions([
+      ...workflow.getWorkflowCommandDefinitions(),
+      ...entries.getExecutionEntryCommandDefinitions().filter((definition) => definition.cli.path[0] === "workflow"),
+      ...ledgers.getExecutionLedgerCommandDefinitions(),
+    ]);
   },
   issue: async () => wrapDefinitions((await import("./families/issue.js")).getIssueCommandDefinitions()),
   milestone: async () => wrapDefinitions((await import("./families/milestone.js")).getMilestoneCommandDefinitions()),
-  planboard: async () => wrapDefinitions((await import("./families/planboard.js")).getPlanboardCommandDefinitions()),
   "issue-sync": async () => wrapDefinitions((await import("./families/issue-sync.js")).getIssueSyncCommandDefinitions()),
   store: async () => wrapDefinitions((await import("./families/store.js")).getStoreCommandDefinitions()),
-  "execution-ledgers": async () => wrapDefinitions((await import("./families/execution-ledgers.js")).getExecutionLedgerCommandDefinitions()),
   sdd: async () => wrapDefinitions((await import("./families/sdd.js")).getSddCommandDefinitions()),
   audit: async () => wrapDefinitions((await import("./families/audit.js")).getAuditCommandDefinitions()),
   validation: async () => wrapDefinitions((await import("./families/validation.js")).getValidationCommandDefinitions()),
   review: async () => wrapDefinitions((await import("./families/review.js")).getReviewCommandDefinitions()),
   pr: async () => wrapDefinitions((await import("./families/pr.js")).getPrCommandDefinitions()),
   process: async () => wrapDefinitions((await import("./families/process.js")).getProcessCommandDefinitions()),
-  run: async () => wrapDefinitions((await import("./families/run.js")).getRunCommandDefinitions()),
-  local: async () => wrapDefinitions((await import("./families/local.js")).getLocalCommandDefinitions()),
+  local: async () => {
+    const [local, report] = await Promise.all([import("./families/local.js"), import("./families/report.js")]);
+    return wrapDefinitions([...local.getLocalCommandDefinitions(), ...report.getReportCommandDefinitions()]);
+  },
   dashboard: async () => wrapDefinitions((await import("./families/dashboard.js")).getDashboardCommandDefinitions()),
-  report: async () => wrapDefinitions((await import("./families/report.js")).getReportCommandDefinitions()),
 } as const;
 
 export type CommandFamily = keyof typeof commandFamilyLoaders;
@@ -87,20 +94,16 @@ export const commandFamilyTokens: Readonly<Record<CommandFamily, readonly string
   workflow: ["iteration", "workflow", "worktree"],
   issue: ["issue"],
   milestone: ["milestone"],
-  planboard: ["planboard"],
   "issue-sync": ["issue-sync"],
   store: ["store"],
-  "execution-ledgers": ["workflow-note"],
   sdd: ["sdd"],
   audit: ["audit"],
   validation: ["compound", "design-md", "dispatch", "lint", "qc", "review", "roles", "skill", "worktree"],
   review: ["review"],
   pr: ["pr"],
   process: ["sdd", "worktree"],
-  run: ["run"],
   local: ["doctor", "harness", "host", "plugin"],
   dashboard: ["dashboard"],
-  report: ["report"],
 };
 
 /** Every family that declares the invoked top-level token; empty for a token no family claims. */

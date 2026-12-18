@@ -454,7 +454,7 @@ describe("consultDeliveryEvidence — pure delivery rules", () => {
     const legacy = validSnapshot({
       type: "plan",
       delivery_kind: "development",
-      branch: { source: "feature/fixture", target: "main" },
+      branch: { work: "feature/fixture", target: "main" },
       delivery,
     });
     expect(consultDeliveryEvidence(legacy as never)).toEqual([]);
@@ -527,18 +527,18 @@ describe("consultDeliveryEvidence — pure delivery rules", () => {
   });
 });
 
-describe("the delivery branch spelling — read compatibility", () => {
-  test("deliveryBranchOf resolves work, the pre-rename source, and prefers work when both are carried", () => {
+describe("the delivery branch spelling", () => {
+  test("deliveryBranchOf resolves the canonical work anchor and ignores the retired source spelling", () => {
     expect(deliveryBranchOf({ work: "feature/w", target: "main" })).toBe("feature/w");
-    expect(deliveryBranchOf({ source: "feature/s", target: "main" })).toBe("feature/s");
+    expect(deliveryBranchOf({ source: "feature/s", target: "main" })).toBeUndefined();
     expect(deliveryBranchOf({ work: "feature/w", source: "feature/s" })).toBe("feature/w");
     expect(deliveryBranchOf({ base: "main" })).toBeUndefined();
     expect(deliveryBranchOf(undefined)).toBeUndefined();
   });
 
-  test("the snapshot validator accepts both spellings and still refuses an empty branch anchor", () => {
+  test("the snapshot validator accepts canonical branch anchors and still refuses an empty branch anchor", () => {
     expect(validateWorkflowSnapshot(validSnapshot({ branch: { base: "main", work: "feature/x", target: "main" } })).ok).toBe(true);
-    expect(validateWorkflowSnapshot(validSnapshot({ branch: { source: "feature/x", target: "main" } })).ok).toBe(true);
+    expect(validateWorkflowSnapshot(validSnapshot({ branch: { work: "feature/x", target: "main" } })).ok).toBe(true);
     expectViolations(validateWorkflowSnapshot(validSnapshot({ branch: { work: "" } })), "workflow.snapshot.invalid-branch");
   });
 });

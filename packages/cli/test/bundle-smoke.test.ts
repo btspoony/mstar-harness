@@ -71,7 +71,7 @@ function expectOkDispatchEnvelope(result: RunResult): void {
   expect(result.exitCode).toBe(0);
   const envelope = JSON.parse(result.stdout) as Record<string, unknown>;
   expect([envelope.version, envelope.command, envelope.status, envelope.code, envelope.exitCode])
-    .toEqual([1, "dispatch.validate", "ok", "dispatch.validate.ok", 0]);
+    .toEqual([1, "roles.dispatch", "ok", "roles.dispatch.ok", 0]);
   const data = envelope.data as {
     ok?: unknown;
     violations?: unknown;
@@ -99,7 +99,7 @@ task body
 describe("mstar dispatch validate — built bundle (bun runtime) with non-ASCII separator", () => {
   test("legal UTF-8 em-dash separator → exit 0, no missing-reason / protected violations", () => {
     withAssignment(EM_DASH_ASSIGNMENT, (file) => {
-      const result = runBundle(["dispatch", "validate", file]);
+      const result = runBundle(["roles", "dispatch", file]);
       expectOkDispatchEnvelope(result);
       expect(result.stderr).not.toContain("branch-policy-missing-reason");
       expect(result.stderr).not.toContain("dispatch.default-branch.protected");
@@ -109,7 +109,7 @@ describe("mstar dispatch validate — built bundle (bun runtime) with non-ASCII 
   test("ASCII -- separator still validates (regression guard)", () => {
     const ascii = EM_DASH_ASSIGNMENT.replace("direct on main — hotfix: fix now", "direct on main -- team hotfix convention");
     withAssignment(ascii, (file) => {
-      const result = runBundle(["dispatch", "validate", file]);
+      const result = runBundle(["roles", "dispatch", file]);
       expectOkDispatchEnvelope(result);
     });
   });
@@ -117,7 +117,7 @@ describe("mstar dispatch validate — built bundle (bun runtime) with non-ASCII 
   test("legal UTF-8 en-dash separator (U+2013) validates — spec §7.1 matrix column", () => {
     const enDash = EM_DASH_ASSIGNMENT.replace("direct on main — hotfix: fix now", "direct on main – hotfix: fix now");
     withAssignment(enDash, (file) => {
-      const result = runBundle(["dispatch", "validate", file]);
+      const result = runBundle(["roles", "dispatch", file]);
       expectOkDispatchEnvelope(result);
     });
   });
@@ -132,7 +132,7 @@ describe("mstar dispatch validate — fix-hint UTF-8 rendering in the built bund
   test("missing-reason violation keeps the em-dash fix hint in the JSON response", () => {
     const missingReason = EM_DASH_ASSIGNMENT.replace("branch_policy: direct on main — hotfix: fix now", "branch_policy: direct on main");
     withAssignment(missingReason, (file) => {
-      const result = runBundle(["dispatch", "validate", file]);
+      const result = runBundle(["roles", "dispatch", file]);
       expect(result.exitCode).toBe(1);
       expect(result.stdout).toContain('"assignment.field.branch-policy-missing-reason"');
       expect(result.stdout).toContain('append \\"— <reason>\\" after the branch name');

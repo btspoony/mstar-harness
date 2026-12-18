@@ -26,9 +26,9 @@ import type { CommandDefinition } from "./types.js";
  *   verified binding, and the child never passes this caller's seat check, so
  *   allowing a leaf to launch it hands a leaf that binding), or
  * - writes workflow-scope delivery, lifecycle, adoption or coordinator ledger
- *   state: every action of the `workflow` family (`evidence`, `delivery-anchors`,
- *   `resume`, `close`, `cleanup`, `compass-ref`), `workflow-note.append`, the
- *   combined `iteration.run`, and the mode-selected `worktree.register`.
+ *   state: every action of the `workflow` family (`evidence`, `config`, `note`,
+ *   `resume`, `close`, `cleanup`), the combined `iteration.run`, and the
+ *   mode-selected `worktree.register`.
  *
  * Naming a whole family is deliberate: a workflow action added later is
  * refused for a leaf the moment it is published, instead of waiting for someone
@@ -54,7 +54,6 @@ const SEAT_FAMILIES: readonly string[] = ["workflow"];
 const SEAT_ACTIONS: Readonly<Record<string, readonly string[]>> = {
   plan: ["run", "done"],
   session: ["run"],
-  "workflow-note": ["append"],
   iteration: ["run"],
   worktree: ["register"],
 };
@@ -93,7 +92,7 @@ export function familyOf(definition: CommandDefinition): string {
   return definition.cli.path[0] ?? definition.id.split(".")[0]!;
 }
 
-/** The action a command id publishes inside its family (`workflow-note.append` → `append`). */
+/** The action a command id publishes inside its family (`workflow.config` → `config`). */
 export function actionOf(commandId: string): string {
   const dot = commandId.indexOf(".");
   return dot === -1 ? commandId : commandId.slice(dot + 1);

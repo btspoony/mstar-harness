@@ -52,7 +52,7 @@ mstar worktree register --workflow <id> --path <path> --purpose <purpose> --stat
 mstar plan prepare --workflow <id> --plan <id> (--protect-worktree-path | --unprotect-worktree-path) <absolute-path>
 ```
 
-同一 path 重记录是刷新（reactivate）、不复制；释放同样要标 `--purpose`，与记录时同一个 purpose。keep-claim 的两个 flag 只由 `plan prepare` 消费，且各自单独成一次 prepare 调用，不与 `--worktree-path` / `--working-branch` / `--acceptance-gate` / `--findings-cleanup` 同调；回收仍是本节开头的 `mstar worktree cleanup`（dry-run 默认）。
+同一 path 重记录是刷新（reactivate）、不复制；释放同样要标 `--purpose`，与记录时同一个 purpose。keep-claim 的两个 flag 只由 `plan prepare` 消费，且各自单独成一次 prepare 调用，不与 `--worktree-path` / `--working-branch` / `--findings-cleanup` 同调；回收仍是本节开头的 `mstar worktree cleanup`（dry-run 默认）。
 
 **Recorded-checkout retention（rule 4）**：path 的**当前** operation 记录决定保留——可修订的 row protection（`metadata.cleanup_protective_worktree_paths`，仅其所属 workflow 仍可修订时）优先，其次任一 `active` 记录，再次「released 但 checkout 已移动」；三者各自先于 ownership 判定，码分别为 `cleanup.refuse.protective-path` / `cleanup.refuse.operation-active` / `cleanup.refuse.operation-changed`。只有全部 active 记录或 `recorded_at` 最大的 released 队列（同时间戳算一个队列）参与；更老的 released 记录是被取代的历史，既不拥有也不保留该 checkout。
 

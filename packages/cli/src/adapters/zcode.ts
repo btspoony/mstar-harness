@@ -3,11 +3,10 @@ import os from "node:os";
 import path from "node:path";
 import type { AgentAdapter, Scope } from "../types";
 import { ensureObject, readJson, writeJson, resolveProjectRoot, readHarnessVersion } from "../utils";
-import { GITHUB_REPO, MARKETPLACE_ID, MARKETPLACE_NAME, diagnoseZcodeHost } from "@mstar-harness/commands/lazy";
+import { GITHUB_REPO, MARKETPLACE_ID, MARKETPLACE_NAME } from "@mstar-harness/commands/lazy";
 import {
   REPO_URL,
   PLUGIN_NAME,
-  HARNESS_REPO_PATH,
   ensureLocalHarnessRepo,
   ensureGitCheckout,
 } from "./shared-install";
@@ -189,17 +188,8 @@ function runInit(scope: Scope, dryRun: boolean) {
   };
 }
 
-function runDoctor(scope: Scope) {
-  return diagnoseZcodeHost(scope, {
-    pluginsRoot: ZCODE_PLUGINS_ROOT,
-    projectRoot: resolveProjectRoot(),
-    harnessRepoPath: HARNESS_REPO_PATH,
-  });
-}
-
 export const zcodeAdapter: AgentAdapter = {
   target: "zcode",
   mode: "install",
   runInstallInit: (scope, dryRun) => runInit(scope, dryRun),
-  runInstallDoctor: (scope) => runDoctor(scope),
 };
