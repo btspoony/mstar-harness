@@ -42,7 +42,6 @@ export type CoordinatorIdentityFacts = Readonly<{
   cwd: string;
   /** Canonical control harness root resolved from `cwd`, or `null`. */
   harnessRoot: string | null;
-  /** This session is a leaf/subagent (task) session. */
   leaf: boolean;
 }>;
 
@@ -54,10 +53,6 @@ export type CoordinatorIdentityOutcome = Readonly<{
   text: string;
   details: Record<string, unknown>;
 }>;
-
-/* ------------------------------------------------------------------------- *
- * Active execution authority (§6, phase 2b)
- * ------------------------------------------------------------------------- */
 
 /** The only keys the active `recover` accepts. */
 export const COORDINATOR_ACTIVE_RECOVER_INPUT_KEYS = [
@@ -124,7 +119,6 @@ function isNonEmpty(value: unknown): value is string {
   return typeof value === "string" && value.trim() !== "";
 }
 
-/** The stable refusal code of a thrown engine error, or `tool-error`. */
 function codeOf(error: unknown): string {
   const code = (error as { code?: unknown } | null)?.code;
   return typeof code === "string" && code.includes(".") ? code : "tool-error";
@@ -148,7 +142,6 @@ function refuse(code: string, text: string, details: Record<string, unknown> = {
  */
 export const LOADED_ENTRY: string = import.meta.url;
 
-/** The engine's own structured diagnostic record, or `{}` when it carries none. */
 function engineDetailsOf(error: unknown): Record<string, unknown> {
   const details = (error as { details?: unknown } | null)?.details;
   return isPlainObject(details) ? { ...details } : {};
@@ -194,7 +187,6 @@ export const INCOMPATIBLE_LOADED_ENGINE_RECOVERY =
   "independently acquired session identity is acceptable, the separately launched public MCP coordinator route serves " +
   "the same operations from the refreshed CLI.";
 
-/** The refusal for one thrown engine error, with incompatible-loaded-build recovery added. */
 function engineRefusal(error: unknown, facts: Record<string, unknown> = {}): CoordinatorIdentityOutcome {
   const outcome = refusalOf(error, facts);
   if (INCOMPATIBLE_LOADED_ENGINE_CODES[outcome.code] !== true) return outcome;
@@ -244,7 +236,6 @@ type CoordinatorShapeContract = Readonly<{
   unprovenVerdict: string;
 }>;
 
-/** One aggregated refusal for every unusable field of one call, or `undefined` when the shape is usable. */
 function shapeRefusalOf(
   raw: Record<string, unknown>,
   operation: string,
@@ -279,12 +270,6 @@ function shapeRefusalOf(
   );
 }
 
-/**
- * The shape of an operation with ONE caller form on every route (`bind`,
- * `show-recovery`): the exact key set, the keys it requires and the optional
- * CAS values it honors when supplied. Every unusable field is reported in one
- * aggregated refusal, by name, before any authority is probed.
- */
 function classifyCoordinatorCall(
   raw: unknown,
   operation: "bind" | "show-recovery",
@@ -443,8 +428,6 @@ async function activeRecoveryExpected(
   } catch (error) {
     return { ok: false, outcome: engineRefusal(error, { workflowId, harnessRoot }) };
   }
-  // The engine requires the exact workflow token; a read that returned without
-  // one cannot be turned into a CAS value here.
   if (!isNonEmpty(read.token)) {
     return {
       ok: false,
@@ -458,14 +441,6 @@ async function activeRecoveryExpected(
   return { ok: true, expected: read.token as ExecutionToken };
 }
 
-/**
- * The ACTIVE arm of a bind: the DB session API records the binding under the
- * host-derived identity. An omitted `expected` is forwarded as omitted (the
- * engine resolves the workflow's current token inside its own write
- * transaction) and a missing `operationId` is minted here. A supplied-but-
- * unusable control is already answered by the shared shape gate, before any
- * authority is probed.
- */
 async function bindActiveCoordinator(
   request: Record<string, unknown>,
   facts: CoordinatorIdentityFacts,
@@ -479,11 +454,6 @@ async function bindActiveCoordinator(
   } catch (error) {
     return refusalOf(error, { workflowId });
   }
-  // The controls are the caller's own: an omitted `expected` is forwarded as
-  // omitted (the engine resolves the workflow's current token from its own
-  // header inside the write transaction), which keeps freshness the caller
-  // never supplied out of the request fingerprint so an identical retry is the
-  // replay. The operation id is forwarded verbatim or minted once here.
   const expected = request.expected as ExecutionToken | undefined;
   const operationId = activeOperationId(request, "bind");
   try {
@@ -638,11 +608,6 @@ async function recoverActiveCoordinator(
 ): Promise<CoordinatorIdentityOutcome> {
   const workflowId = request.workflowId as string;
   const prior = request.priorSessionId as string | null;
-  // The authorization document is forwarded UNTOUCHED: the classifier already
-  // refused a present-but-non-object attestation as `unauthorized`, and the
-  // engine owns the rest — it validates a supplied document and generates an
-  // omitted one inside its own transaction.
-
 
   const identity = coordinatorIdentityOf(facts.sessionId, workflowId, facts.leaf);
   try {
@@ -687,7 +652,6 @@ async function recoverActiveCoordinator(
 
 /** The CLI's own program spellings (`packages/cli` bin map), keyed by word. */
 const CLI_PROGRAMS: Record<string, true> = { mstar: true, "mstar-harness": true };
-/** A leading `NAME=value` word a shell may put before the program. */
 const ENV_ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
 /**
