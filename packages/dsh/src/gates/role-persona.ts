@@ -1178,7 +1178,6 @@ function unrepairableMessage(cwd: string | undefined, mode: 'warn' | 'hard', rol
   return `${where} ${cause}. ${fix} ${modeRecovery(mode)}`
 }
 
-/** The location prefix the mode messages name (`the subagent start` when the directory is unknown). */
 function startLocation(cwd: string | undefined): string {
   return cwd === undefined ? 'the subagent start' : `the subagent start from cwd '${cwd}'`
 }
@@ -1552,7 +1551,6 @@ function withRolePreset(
   return { ...spec, agentPreset: presetId }
 }
 
-/** Best-effort human-readable message from an arbitrary thrown value (agent-flow `errorMessage` pattern). */
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }

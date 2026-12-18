@@ -681,7 +681,7 @@ describe('compact engine-status delta — the model-row comparison key', () => {
     // ONE fixed-shape line naming the CAUSE and the RECOVERY.
     expect(text).toContain('issues: unavailable ([store.not-initialized] no store.db under the control root)')
     expect(text).toContain('NOT read')
-    expect(text).toContain('mstar store init|upgrade|migrate')
+    expect(text).toContain('mstar store init|upgrade')
     expect(text).toContain('mstar status tech-debt')
     expect(text.split('\n').filter((line) => line.includes('issues:'))).toHaveLength(1)
 

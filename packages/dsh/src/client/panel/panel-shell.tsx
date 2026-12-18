@@ -332,7 +332,6 @@ export function PanelShell(props: {
           {props.detail === null || props.detail === undefined ? null : (
             <DetailBody
               view={props.detail.view}
-              id={props.detail.id}
               state={props.detail.state}
               locale={props.locale}
               onBack={props.onBack ?? (() => {})}

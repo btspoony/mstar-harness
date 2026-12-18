@@ -100,7 +100,6 @@ export interface SeedOutcomeView {
 /** The empty upstream outcome used for contained-failure views (readback threw). */
 const EMPTY_OUTCOME: SeedDeclareOutcomeView = { applied: [], skipped: [], conflicts: [] }
 
-/** Best-effort human-readable message from an arbitrary thrown value (agent-flow `errorMessage` pattern). */
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }

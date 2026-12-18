@@ -372,7 +372,6 @@ export type DetailView = 'issue-detail' | 'workflow-detail' | 'iteration-detail'
 
 export type DetailProps = {
   readonly view: DetailView
-  readonly id: string
   readonly state: MstarDashboardViewState
   readonly locale: Locale
   readonly onBack: () => void
@@ -387,7 +386,6 @@ export type DetailProps = {
  */
 export function DetailBody({
   view,
-  id,
   state,
   locale,
   onBack,
