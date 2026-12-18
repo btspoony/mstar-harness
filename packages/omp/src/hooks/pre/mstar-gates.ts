@@ -24,8 +24,14 @@ import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 const STATUS_SKILL_POINTER = "skill: mstar-artifacts/references/status-and-residuals.md";
 const DISPATCH_SKILL_POINTER = "skill: mstar-dispatch-gates";
 
+// ---------------------------------------------------------------------------
+// Dispatch wire shapes (spike Q3): flat `{name?, agent?, task?, …}` AND batch
+// `{context, tasks: [{name?, agent?, task?, …}]}` — both handled.
+// ---------------------------------------------------------------------------
+
 type DispatchEntry = { name: string; agent: string; task: string };
 
+/** Extract dispatch entries from a `task` tool event input (both wire shapes). */
 function taskDispatchEntries(input: unknown): DispatchEntry[] {
   if (typeof input !== "object" || input === null) return [];
   const record = input as Record<string, unknown>;
@@ -62,6 +68,8 @@ function refusalOf(error: unknown): { code: string; message: string } {
   return { code: code === "" ? "store.authority-unreadable" : code, message };
 }
 
+/** One refusal as the hook's block-reason line (same `[severity] code:
+ * message (fix: …)` + skill-pointer dialect the document violations use). */
 function authorityRefusal(code: string, message: string): { block: true; reason: string } {
   const violation: ValidationResult = { ok: false, severity: "high", code, message };
   return { block: true, reason: `${violationLine(violation)} (${STATUS_SKILL_POINTER})` };
@@ -75,6 +83,11 @@ function storeDirectWriteRefusal(rawPath: string): { block: true; reason: string
       "`mstar store init|upgrade|migrate`, findings through `mstar issue add|close`",
   );
 }
+
+// ---------------------------------------------------------------------------
+// Gate 1c — execution authority: retired coordination documents (source
+// readiness, plan S3)
+// ---------------------------------------------------------------------------
 
 /** The ACTIVE execution authority's effect on a coordination-document write.
  * An absent or non-active store is not an execution file route: these files
@@ -93,6 +106,10 @@ async function readExecutionWriteRoute(harnessDir: string): Promise<ExecutionWri
     return { kind: "unavailable", ...refusalOf(error) };
   }
 }
+
+// ---------------------------------------------------------------------------
+// Gate 1 — coordination-document writes (engine gates module)
+// ---------------------------------------------------------------------------
 
 /** Extract the omp edit replacement payload (snake_case schema plus camelCase aliases).
  * see docs/specs/architecture/store-authority.md */
@@ -146,6 +163,10 @@ async function gateStatusWrite(
   }
   return undefined;
 }
+
+// ---------------------------------------------------------------------------
+// Gate 2 — task dispatch
+// ---------------------------------------------------------------------------
 
 /**
  * Validate one dispatch entry via the engine's single shared composition
@@ -262,6 +283,10 @@ async function gateTaskDispatch(
   if (blocked === undefined) return undefined;
   return { block: true, reason: blocked.join("\n") };
 }
+
+// ---------------------------------------------------------------------------
+// Factory: one module, one handler
+// ---------------------------------------------------------------------------
 
 export default function mstarGates(pi: ExtensionAPI): void {
   const logSafely = (level: "warn" | "error", line: string): void => {
