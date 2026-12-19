@@ -9,7 +9,12 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { getCommandDefinitions } from "../src/index.js";
-import { registerMergeGateProvider, type MergeGateProvider } from "../src/families/pr.js";
+import {
+  registerMergeGateProvider,
+  registerPrChecksProvider,
+  type MergeGateProvider,
+  type PrChecksProvider,
+} from "../src/families/pr.js";
 import type { CommandDefinition, InvocationContext } from "../src/types.js";
 
 const roots: string[] = [];
@@ -317,5 +322,242 @@ describe("pr merge-gate", () => {
     pageHead = "9999999999999";
     const moved = await gate.execute({ pr: "7", provider: "fixture", confirm }, context);
     expect(moved).toMatchObject({ status: "refused", code: "pr.merge-gate.head-moved" });
+  });
+});
+
+describe("pr checks", () => {
+  const HEAD = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const PREV = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+  function comment(sha: string, verdict: string, extra = ""): string {
+    return `<!-- mstar-inspector:review:v1 publication:v1 mode=review sha=${sha} -->\nVerdict: \`${verdict}\`\n${extra}`;
+  }
+
+  test("a stubbed provider drives settled, inherited, neutral, failed, running, and head-moved states", async () => {
+    const { context, calls } = fixture();
+    let mode: "settled" | "inherited" | "neutral" | "failed" | "running" | "moved" = "settled";
+    const stub: PrChecksProvider = {
+      async resolve() {
+        return { ok: true, value: { head: HEAD, host: "github.example", owner: "o", repo: "r", commitShas: [PREV, HEAD] } };
+      },
+      async readChecks({ botCheck }) {
+        if (mode === "moved") {
+          return {
+            ok: true,
+            value: { head: PREV, requiredChecks: [], checkRuns: [], issueComments: [], lineComments: [], compare: null },
+          };
+        }
+        if (mode === "settled") {
+          return {
+            ok: true,
+            value: {
+              head: HEAD,
+              requiredChecks: [{ name: "ci", status: "completed", conclusion: "success", headSha: HEAD }],
+              checkRuns: [{ name: botCheck, status: "completed", conclusion: "success", headSha: HEAD, id: 2, completedAt: "2026-12-19T10:00:00Z", summary: "ok" }],
+              issueComments: [{ body: comment(HEAD, "ship it"), updatedAt: "2026-12-19T10:00:01Z", id: 1 }],
+              lineComments: [],
+              compare: null,
+            },
+          };
+        }
+        if (mode === "inherited") {
+          return {
+            ok: true,
+            value: {
+              head: HEAD,
+              requiredChecks: [{ name: "ci", status: "completed", conclusion: "success", headSha: HEAD }],
+              checkRuns: [{ name: botCheck, status: "completed", conclusion: "skipped", headSha: HEAD, id: 3, completedAt: "2026-12-19T10:05:00Z", summary: "inherited success from prev" }],
+              issueComments: [{ body: comment(PREV, "ship it"), updatedAt: "2026-12-19T09:55:00Z", id: 1 }],
+              lineComments: [],
+              compare: { baseSha: PREV, headSha: HEAD, status: "ahead", filesChanged: 0 },
+            },
+          };
+        }
+        if (mode === "neutral") {
+          return {
+            ok: true,
+            value: {
+              head: HEAD,
+              requiredChecks: [{ name: "ci", status: "completed", conclusion: "success", headSha: HEAD }],
+              checkRuns: [{ name: botCheck, status: "completed", conclusion: "neutral", headSha: HEAD, id: 4, completedAt: "2026-12-19T10:05:00Z" }],
+              issueComments: [],
+              lineComments: [],
+              compare: null,
+            },
+          };
+        }
+        if (mode === "failed") {
+          return {
+            ok: true,
+            value: {
+              head: HEAD,
+              requiredChecks: [],
+              checkRuns: [{ name: botCheck, status: "completed", conclusion: "failure", headSha: HEAD, id: 5, completedAt: "2026-12-19T10:05:00Z", summary: "gate missed" }],
+              issueComments: [],
+              lineComments: [],
+              compare: null,
+            },
+          };
+        }
+        return {
+          ok: true,
+          value: {
+            head: HEAD,
+            requiredChecks: [],
+            checkRuns: [{ name: botCheck, status: "in_progress", conclusion: null, headSha: PREV, id: 6 }],
+            issueComments: [],
+            lineComments: [],
+            compare: null,
+          },
+        };
+      },
+    };
+    registerPrChecksProvider("checks-stub", stub);
+    const checks = command("pr.checks");
+
+    const settled = await checks.execute({ pr: "12", provider: "checks-stub" }, context);
+    expect(settled).toMatchObject({ status: "ok", code: "pr.checks.ok", exitCode: 0 });
+    expect(settled.status === "ok" ? settled.data : {}).toMatchObject({
+      head: HEAD,
+      pushIdle: true,
+      settled: true,
+      requiredCi: { status: "green", total: 1, green: 1, pending: 0, failing: 0 },
+      bot: { state: "settled", inherited: false, reviewedHead: HEAD },
+      activeBlockers: [],
+    });
+    expect(calls).toHaveLength(0);
+
+    mode = "inherited";
+    const inherited = await checks.execute({ pr: "12", provider: "checks-stub" }, context);
+    expect(inherited.status === "ok" ? inherited.data : {}).toMatchObject({
+      settled: true,
+      bot: { state: "settled", inherited: true, reviewedHead: PREV },
+    });
+
+    mode = "neutral";
+    const neutral = await checks.execute({ pr: "12", provider: "checks-stub" }, context);
+    expect(neutral.status === "ok" ? neutral.data : {}).toMatchObject({
+      settled: false,
+      pushIdle: true,
+      bot: { state: "neutral" },
+    });
+
+    mode = "failed";
+    const failed = await checks.execute({ pr: "12", provider: "checks-stub" }, context);
+    expect(failed.status === "ok" ? failed.data : {}).toMatchObject({
+      settled: false,
+      bot: { state: "failed", summary: "gate missed" },
+    });
+
+    mode = "running";
+    const running = await checks.execute({ pr: "12", provider: "checks-stub" }, context);
+    expect(running.status === "ok" ? running.data : {}).toMatchObject({
+      settled: false,
+      pushIdle: false,
+      bot: { state: "running" },
+    });
+
+    mode = "moved";
+    const moved = await checks.execute({ pr: "12", provider: "checks-stub" }, context);
+    expect(moved).toMatchObject({ status: "refused", code: "pr.checks.head-moved", exitCode: 1 });
+    expect(moved.status === "ok" ? "" : (moved.details?.recovery as string)).toContain("mstar pr checks --pr <n>");
+  });
+
+  test("the built-in github adapter pins GH_HOST, paginates, compares on empty increment, and detects head drift", async () => {
+    const { context } = fixture();
+    const seenEnv: Array<string | undefined> = [];
+    const seenArgv: string[][] = [];
+    let viewCount = 0;
+    let trailingHead = HEAD;
+
+    context.effects.spawn = async (request) => {
+      const argv = request.argv.map(String);
+      seenArgv.push(argv);
+      seenEnv.push(request.env?.GH_HOST);
+      if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view") {
+        viewCount += 1;
+        if (viewCount === 1) {
+          return {
+            exitCode: 0, signal: null, stderr: "",
+            stdout: JSON.stringify({ url: "https://github.enterprise.local/o/r/pull/9", headRefOid: HEAD, commits: [{ oid: PREV }, { oid: HEAD }] }),
+          };
+        }
+        return { exitCode: 0, signal: null, stderr: "", stdout: JSON.stringify({ headRefOid: trailingHead }) };
+      }
+      if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "checks") {
+        return {
+          exitCode: 0, signal: null, stderr: "",
+          stdout: JSON.stringify([{ name: "ci", state: "SUCCESS", bucket: "pass" }]),
+        };
+      }
+      if (argv[0] === "gh" && argv[1] === "api" && argv[2]?.includes(`/commits/${HEAD}/check-runs`)) {
+        return {
+          exitCode: 0, signal: null, stderr: "",
+          stdout: JSON.stringify({
+            check_runs: [{ id: 11, name: "mstar-inspector review", status: "completed", conclusion: "success", head_sha: HEAD, completed_at: "2026-12-19T10:00:00Z", output: { summary: "ok" } }],
+          }),
+        };
+      }
+      if (argv[0] === "gh" && argv[1] === "api" && argv[2]?.includes(`/commits/${PREV}/check-runs`)) {
+        return { exitCode: 0, signal: null, stderr: "", stdout: JSON.stringify({ check_runs: [] }) };
+      }
+      if (argv[0] === "gh" && argv[1] === "api" && argv[2]?.includes("/issues/9/comments")) {
+        return {
+          exitCode: 0, signal: null, stderr: "",
+          stdout: JSON.stringify([{ id: 1, updated_at: "2026-12-19T09:50:00Z", body: comment(PREV, "ship it") }]),
+        };
+      }
+      if (argv[0] === "gh" && argv[1] === "api" && argv[2]?.includes("/pulls/9/comments")) {
+        return { exitCode: 0, signal: null, stderr: "", stdout: JSON.stringify([]) };
+      }
+      if (argv[0] === "gh" && argv[1] === "api" && argv[2]?.includes(`/compare/${PREV}...${HEAD}`)) {
+        return {
+          exitCode: 0, signal: null, stderr: "",
+          stdout: JSON.stringify({ status: "ahead", files: [] }),
+        };
+      }
+      return { exitCode: 1, signal: null, stdout: "", stderr: `unexpected ${argv.join(" ")}` };
+    };
+
+    const checks = command("pr.checks");
+    const okResult = await checks.execute({ pr: "9" }, context);
+    expect(okResult).toMatchObject({ status: "ok", code: "pr.checks.ok" });
+    expect(okResult.status === "ok" ? okResult.data : {}).toMatchObject({
+      settled: true,
+      bot: { state: "settled", inherited: true, reviewedHead: PREV },
+    });
+    expect(seenEnv.slice(1).every((host) => host === "github.enterprise.local")).toBe(true);
+    expect(seenArgv.some((argv) => argv[2]?.includes(`/compare/${PREV}...${HEAD}`))).toBe(true);
+
+    viewCount = 0;
+    trailingHead = "cccccccccccccccccccccccccccccccccccccccc";
+    const moved = await checks.execute({ pr: "9" }, context);
+    expect(moved).toMatchObject({ status: "refused", code: "pr.checks.head-moved" });
+  });
+
+  test("refuses unsupported provider, missing gh executable, and strict unknown inputs with recovery", async () => {
+    const { context } = fixture();
+    const checks = command("pr.checks");
+
+    const unsupported = await checks.execute({ pr: "9", provider: "gitlab" }, context);
+    expect(unsupported).toMatchObject({ status: "refused", code: "pr.checks.unsupported-provider", exitCode: 1 });
+    expect(unsupported.status === "ok" ? "" : (unsupported.details?.recovery as string)).toContain("mstar pr checks --pr <n>");
+
+    const invalid = await checks.execute({ pr: "9", unknownFlag: "x" }, context);
+    expect(invalid).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
+
+    context.effects.spawn = async () => {
+      throw Object.assign(new Error("spawn gh ENOENT"), { code: "process.not-found", exitCode: 127, executable: "gh" });
+    };
+    const missingGh = await checks.execute({ pr: "9" }, context);
+    expect(missingGh).toMatchObject({ status: "refused", code: "process.not-found", exitCode: 1 });
+    expect(missingGh.status === "ok" ? "" : (missingGh.details?.recovery as string)).toContain("mstar pr checks --pr <n>");
+
+    context.effects.spawn = async () => {
+      throw Object.assign(new Error("working directory not found: /gone"), { code: "process.cwd-not-found", exitCode: 1, details: { cwd: "/gone" } });
+    };
+    const goneCwd = await checks.execute({ pr: "9" }, context);
+    expect(goneCwd).toMatchObject({ status: "refused", code: "process.cwd-not-found", exitCode: 1 });
+    expect(goneCwd.status === "ok" ? "" : (goneCwd.details?.recovery as string)).toContain("mstar pr checks --pr <n>");
   });
 });

@@ -1599,6 +1599,9 @@
       "store.collaboration.remote.outbox-abandon": {
         "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
       },
+      "pr.checks": {
+        "excluded": "read-only forge probe for required CI and review-bot settlement; no authored bounded-resolution outcome pair"
+      },
       "pr.merge-gate": {
         "excluded": "outside the bounded-resolution scenario set; no authored bounded-resolution outcome pair"
       },

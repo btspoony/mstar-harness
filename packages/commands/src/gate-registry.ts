@@ -505,6 +505,7 @@ const READS: readonly string[] = [
   "iteration.status",
   "iteration.next",
   "iteration.push-check",
+  "pr.checks",
   "issue.list",
   "issue.show",
   "issue.export",
