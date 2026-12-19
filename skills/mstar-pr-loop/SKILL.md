@@ -19,7 +19,7 @@ Under a recorded `reviewed-auto` this loop is that iteration's review gate, and 
 
 - Resolve `pr:<n>` preferentially, otherwise a branch with an open PR. If resolution fails or the PR is not ready, refuse with the actual cause and accepted forms: `pr:<n>` or a branch with an open, ready PR; supply that target or make the existing PR ready, then retry this entry.
 - Accept one optional tier: `quick`, `default` or `deep`; otherwise use the review's own inference ladder (§ Review depth (tiers)), not a loop-specific default.
-- An optional user-supplied round budget has no default. Honor an explicit budget or interruption, retain the latest report and residuals, and name the user action needed to resume; never invent a numeric round ceiling.
+- Default round budget is `max_rounds = 3` (explicitly overridable by the user/caller, e.g. `--max-rounds <n>` or an explicit round-cap instruction). When the budget is exhausted or interrupted before `ship it`, stop as Blocked with a crisp summary (latest report path, residual findings, and exact blocker) and name the user action needed to resume or raise the cap.
 
 The loop does not own CI babysitting, third-party review threads (those an external reviewer/bot opened, which the iteration's review path / its separately discovered babysit helper triages) or the merge-ready gate; the review's own thread lifecycle (step 3: resolve this flow's `fixed` threads, fold its superseded bodies) is not that. Never submit `APPROVE` or `REQUEST_CHANGES`, merge a PR, or close a finding-capture issue. A deferred-PR tracking issue must still be closed through the existing closure authority at that PR's review completion (`mstar-audit` → `mstar-audit/references/pr-review.md` § Batch sibling PRs). A `ship it` exit is review-loop success, never lifecycle Done, and it authorizes a merge only where a recorded `pr_merge_policy: reviewed-auto` names it as that authorization.
 
@@ -69,12 +69,15 @@ Who fixes an attached bot's findings: the coordinator confirms the finding and d
 ### Fixable findings and push discipline
 
 - Dispatch only findings with `file:line`, a fix sketch and merge class `must-fix` or `should-fix`; do not dispatch `may-fix` or `nit` by default. Missing evidence returns to review triage, not speculative implementation. Findings requiring product, permission or external decisions stop and report the decision needed.
+- Cap non-blocking `nit` findings at **5 max per review round** (`nit <= 5`, aligned with `REVIEW.md`); drop lower-value style remarks beyond that cap so nit churn never extends or distorts the review loop.
 - Fix commits stay local in the fix worktree until CI and AI-review waves are idle (「Push cadence」); then push one batch. Do not rebase or force-push inside the loop: rewritten history degrades the next round to a full review (§ Re-review).
 - Keep product edits out of the primary checkout; review worktrees stay read-only. Report/evidence placement follows the review archive contract and `mstar-branch-worktree`'s three-domain statement, not the fix-worktree location.
 
 ### Stop and recovery
 
-Reuse `mstar-iteration` → `mstar-iteration/references/command-shared-invariants.md` § Continuous execution STOP list: real conflict, secrets, an irreversible scope gap or repeated failure to converge means Blocked. Report the latest review path, residual finding list and actual blocker without exposing secret values. Name the recovery path: the responsible owner resolves the conflict, rotates/removes exposed secrets, decides the scope gap or supplies the missing decision/permission; then rerun the same entry against the current PR head. Unrepairable coverage or posting failures likewise retain the report and name the concrete repair needed. Do not replace these semantics with a fixed round limit.
+Reuse `mstar-iteration` → `mstar-iteration/references/command-shared-invariants.md` § Continuous execution STOP list: real conflict, secrets, an irreversible scope gap, repeated failure to converge, or exhausting `max_rounds` (default `3`, overridable) means Blocked. Report a crisp summary — latest review path, residual finding list, rounds completed, and actual blocker — without exposing secret values.
+
+Name the recovery path: the responsible owner resolves the conflict, rotates/removes exposed secrets, decides the scope gap, supplies the missing decision/permission, or explicitly raises `max_rounds`; then rerun this entry against the current PR head. Unrepairable coverage or posting failures likewise retain the report and name the concrete repair needed; the round cap bounds runaway churn without replacing these STOP conditions.
 
 ## Evidence
 

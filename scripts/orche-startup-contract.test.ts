@@ -69,3 +69,77 @@ describe("orche pack selection", () => {
     expect(nonHost.find((row) => row.page === "`references/dispatch.md`")?.condition).toContain("`dispatch`");
   });
 });
+
+// see skills/orche/SKILL.md, skills/orche/references/wish-handoff.md, skills/mstar-dispatch-gates/SKILL.md,
+// skills/mstar-harness-core/references/entry-contract.md, skills/mstar-roles/references/project-manager/pr-delivery.md, AGENTS.md
+describe("orche opt-in Owner-delegated PR Merge Sign-Off contract", () => {
+  const readDoc = (rel: string) => readFileSync(join(ROOT, rel), "utf8");
+  const orcheCard = readDoc("skills/orche/SKILL.md");
+  const wishHandoff = readDoc("skills/orche/references/wish-handoff.md");
+  const dispatchGates = readDoc("skills/mstar-dispatch-gates/SKILL.md");
+  const entryContract = readDoc("skills/mstar-harness-core/references/entry-contract.md");
+  const prDelivery = readDoc("skills/mstar-roles/references/project-manager/pr-delivery.md");
+  const agentsMd = readDoc("AGENTS.md");
+
+  test("orche defaults to no PR merge sign-off and requires explicit opt-in Owner delegation at startup", () => {
+    expect(orcheCard).toMatch(/denied by default/i);
+    expect(orcheCard).toMatch(/ask Owner whether to delegate PR Merge Supervision & Sign-Off/i);
+    expect(orcheCard).toMatch(/never silent default/i);
+    expect(orcheCard).toMatch(/exact PR \+ current head SHA/i);
+    expect(orcheCard).toMatch(/required CI/i);
+    expect(orcheCard).toMatch(/mstar pr merge-gate/);
+    expect(orcheCard).toMatch(/Never edits product code\/branches, `store\.db` plan rows, or Done/i);
+    expect(orcheCard).toMatch(/runs `git merge`\/`gh pr merge`/i);
+
+    expect(wishHandoff).toMatch(/Default: `orche` denies PR merge sign-off/i);
+    expect(wishHandoff).toMatch(/explicitly ask Owner whether to delegate \*\*PR Merge Supervision & Sign-Off\*\*/i);
+    expect(wishHandoff).toMatch(/pr_merge_signoff_delegated: owner-opted-in/);
+    expect(wishHandoff).toMatch(/\*\*exact PR \+ current head SHA\*\*/i);
+    expect(wishHandoff).toMatch(/required CI, attached bot bar, and `mstar pr merge-gate`/i);
+    expect(wishHandoff).toMatch(/no product code\/branch, `store\.db` plan row, `Done`/i);
+    expect(wishHandoff).toMatch(/`git merge`\/`gh pr merge`/i);
+  });
+
+  test("dispatch-gates, entry-contract, pr-delivery and AGENTS.md align on opt-in delegation and deterministic gates", () => {
+    const orcheRow = dispatchGates
+      .split("\n")
+      .find((line) => line.startsWith("| `orche` |"));
+    expect(orcheRow).toBeDefined();
+    const cells = (orcheRow ?? "").split("|").map((cell) => cell.trim());
+    expect(cells.slice(3, 7)).toEqual(["no", "no", "no", "no"]);
+    expect(cells[7]).toMatch(/Done no; merge execution no/i);
+    expect(cells[7]).toMatch(/denied by default/i);
+    expect(cells[7]).toMatch(/opt-in Owner delegation/i);
+    expect(cells[7]).toMatch(/exact PR \+ head SHA/i);
+    expect(cells[7]).toMatch(/deterministic merge gates/i);
+
+    expect(entryContract).toMatch(/opt-in Owner-delegated PR Merge Sign-Off/i);
+    expect(entryContract).toMatch(/never edits product branches, writes `store\.db` plan rows, executes merges or approves Done/i);
+
+    const mergeAuthSection = prDelivery.slice(prDelivery.indexOf("## Merge authorization"));
+    const headRecSection = prDelivery.slice(prDelivery.indexOf("## Head reconciliation before merge"));
+    expect(mergeAuthSection).toMatch(/opt-in.*`orche` PR Merge Sign-Off/i);
+    expect(mergeAuthSection).toMatch(/PR .*head SHA/i);
+    expect(headRecSection).toMatch(/opt-in.*`orche` PR Merge Sign-Off/i);
+    expect(headRecSection).toMatch(/head SHA/i);
+
+    expect(agentsMd).toMatch(/opt-in Owner-delegated PR Merge Sign-Off/i);
+    expect(agentsMd).toMatch(/denied by default unless explicitly delegated/i);
+    expect(agentsMd).toMatch(/exact PR and current head SHA/i);
+    expect(agentsMd).toMatch(/never bypasses required CI, attached review bots, or `mstar pr merge-gate`/i);
+  });
+
+  test("retired unconditional wording is removed across all six contract documents", () => {
+    for (const [rel, text] of [
+      ["skills/orche/SKILL.md", orcheCard],
+      ["skills/orche/references/wish-handoff.md", wishHandoff],
+      ["skills/mstar-dispatch-gates/SKILL.md", dispatchGates],
+      ["skills/mstar-harness-core/references/entry-contract.md", entryContract],
+      ["skills/mstar-roles/references/project-manager/pr-delivery.md", prDelivery],
+      ["AGENTS.md", agentsMd],
+    ] as const) {
+      expect(text, rel).not.toMatch(/orche never approves merges/i);
+      expect(text, rel).not.toMatch(/approves no implementation, Done or merge/i);
+    }
+  });
+});

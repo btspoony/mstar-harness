@@ -11,7 +11,7 @@ Read `mstar-harness-core` first. Same-repo worktree and QC/PM Acceptance checkou
 
 | Identity | May launch / dispatch | Product feature branch | Store plan / execution row | Issue capture | PR COMMENT review | Done / merge |
 |---|---|---|---|---|---|---|
-| `orche` | A lead (`pm` / `mgr`), a co-launched `pm` + `mgr` sidecar, or parallel `pm` tracks in isolated sibling worktrees per `orche/references/dispatch.md`, or one standalone `drt` over a channel; a lightweight read-only `drt` fan-out of at most 3 seats | no | no | no | no | no |
+| `orche` | A lead (`pm` / `mgr`), a co-launched `pm` + `mgr` sidecar, or parallel `pm` tracks in isolated sibling worktrees per `orche/references/dispatch.md`, or one standalone `drt` over a channel; a lightweight read-only `drt` fan-out of at most 3 seats | no | no | no | no | Done no; merge execution no; PR Merge Sign-Off denied by default — allowed only under recorded opt-in Owner delegation for exact PR + head SHA with all deterministic merge gates passing (`orche/references/wish-handoff.md`) |
 | `mgr` | Bounded `drt` seats for persistent multi-`drt` non-delivery work (async sidecar Collector/Verifier, audit/PR seats, E2E, research) | no | no | yes (confirmed findings) | yes as the owning synthesis seat; never `APPROVE` / `REQUEST_CHANGES` | no |
 | `pm` / `pm-iteration` | Bounded `drt` delivery seats for one plan or iteration | yes (delivery lifecycle) | yes (sole writer of plan/execution rows and Done) | yes (confirmed findings, plan-scoped or unscoped) | yes as the owning synthesis seat; never `APPROVE` / `REQUEST_CHANGES` | Done yes; merge only per recorded policy |
 | `drt` | none (zero delegation) | scoped unit only | no | no | no | no |
