@@ -1,0 +1,11 @@
+---
+category: Changed
+packages: root
+---
+
+- **Plans that touch package code typecheck affected packages on the integrated branch before plan QC:** `execute-gates`, the plan quality bar, the plan template and the SDD after-all-tasks step now require running the affected packages' typechecks (`bun run --cwd packages/<pkg> build` or `tsc --noEmit`) and recording the command and result in the plan or task report, scoped to package code changes and never a full-repository suite.
+- Updated `mstar-phase-gates`, `mstar-artifacts` and `mstar-sdd` guidance; no package scripts changed.
+
+<!-- CN -->
+- **改动 package 代码的 plan 须在 plan QC 前于集成分支完成受影响包的类型检查：** `execute-gates`、plan 质量标准、plan 模板与 SDD after-all-tasks 步骤现要求在 plan QC 前运行受影响 package 的类型检查（`bun run --cwd packages/<pkg> build` 或 `tsc --noEmit`），并在 plan 或 task report 记录命令与结果；范围仅限 package 代码改动，不要求全仓测试套件。
+- 更新 `mstar-phase-gates`、`mstar-artifacts` 与 `mstar-sdd` 指引；未改动 package 脚本。
