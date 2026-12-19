@@ -1,0 +1,10 @@
+# Protect files that govern CI, runtime safety hooks, verification/lint scripts,
+# review standards, dependencies, and skill size budgets.
+/.github/ @btspoony
+/hooks/ @btspoony
+/scripts/ @btspoony
+/REVIEW.md @btspoony
+/package.json @btspoony
+/bun.lock @btspoony
+/tsconfig.json @btspoony
+/scripts/skill-budgets.manifest.json @btspoony

@@ -6,13 +6,31 @@ import { describe, expect, test } from "bun:test";
 
 const hook = join(import.meta.dir, "git-guard.mjs");
 
-function runGuard(command) {
+function runGuard(command, options = {}) {
+  const { env = {}, gitInit = true, branch = "main", withCommit = false } = options;
   const cwd = mkdtempSync(join(tmpdir(), "mstar-git-guard-"));
   try {
-    const init = spawnSync("git", ["init", "-b", "main"], { cwd, encoding: "utf8" });
-    expect(init.status).toBe(0);
+    if (gitInit) {
+      const init = spawnSync("git", ["init", "-b", branch], { cwd, encoding: "utf8" });
+      expect(init.status).toBe(0);
+      if (withCommit) {
+        const commit = spawnSync(
+          "git",
+          ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "init"],
+          { cwd, encoding: "utf8" },
+        );
+        expect(commit.status).toBe(0);
+      }
+    }
+    const cleanEnv = { ...process.env };
+    delete cleanEnv.MSTAR_BRANCH_GUARD;
+    delete cleanEnv.MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT;
+    delete cleanEnv.MSTAR_ALLOW_DESTRUCTIVE_GIT;
+    delete cleanEnv.MSTAR_ALLOW_PR_MERGE;
+    delete cleanEnv.MSTAR_ALLOW_PUBLISH;
     const result = spawnSync(process.execPath, [hook], {
       cwd,
+      env: { ...cleanEnv, ...env },
       input: JSON.stringify({ tool_name: "Bash", cwd, tool_input: { command } }),
       encoding: "utf8",
     });
@@ -21,6 +39,16 @@ function runGuard(command) {
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
+}
+
+function expectDenied(command, requiredReasonTokens = [], options = {}) {
+  const out = runGuard(command, options);
+  expect(out.hookSpecificOutput?.permissionDecision).toBe("deny");
+  const reason = out.hookSpecificOutput?.permissionDecisionReason ?? "";
+  for (const token of requiredReasonTokens) {
+    expect(reason).toContain(token);
+  }
+  return out;
 }
 
 describe("git-guard bare force push", () => {
@@ -44,4 +72,245 @@ describe("git-guard bare force push", () => {
     "git push origin +main",
   ])("denies %s", (command) =>
     expect(runGuard(command).hookSpecificOutput?.permissionDecision).toBe("deny"));
+});
+
+describe("git-guard default branch commit", () => {
+  test("denies direct commit on main", () => {
+    expectDenied('git commit -m "wip"', ["MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT=1"], { withCommit: true });
+  });
+
+  test("allows commit on feature branch", () => {
+    expect(runGuard('git commit -m "wip"', { branch: "feat/demo", withCommit: true })).toEqual({});
+  });
+
+  test("allows default-branch commit with env or prefix escape", () => {
+    expect(runGuard('git commit -m "wip"', { env: { MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT: "1" }, withCommit: true })).toEqual({});
+    expect(runGuard('MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT=1 git commit -m "wip"', { withCommit: true })).toEqual({});
+    expect(runGuard('git commit -m "wip"', { env: { MSTAR_BRANCH_GUARD: "off" }, withCommit: true })).toEqual({});
+    expect(runGuard('MSTAR_BRANCH_GUARD=off git commit -m "wip"', { withCommit: true })).toEqual({});
+  });
+});
+
+describe("git-guard destructive git operations", () => {
+  test.each([
+    "git reset --hard",
+    "git reset --hard HEAD~1",
+    "git reset HEAD~1 --hard",
+    "git -C repo reset --hard",
+    "git checkout -- .",
+    "git checkout -- src/a.ts",
+    "git checkout HEAD -- src/a.ts",
+    "git restore src/a.ts",
+    "git restore .",
+    "git restore --worktree src/a.ts",
+    "git restore --staged --worktree src/a.ts",
+    "git restore -SW src/a.ts",
+    "git restore -s HEAD~1 src/a.ts",
+    "git stash drop",
+    "git stash drop stash@{0}",
+    "git stash clear",
+    "git clean -f",
+    "git clean --force",
+    "git clean -fd",
+    "git clean -fdx",
+    "git clean -df",
+    "git clean -d -f",
+    "git clean -n --no-dry-run -fd",
+    "git clean -nf --no-dry-run",
+  ])("denies %s with recovery text", (command) => {
+    expectDenied(command, ["MSTAR_ALLOW_DESTRUCTIVE_GIT=1", "MSTAR_BRANCH_GUARD=off"]);
+  });
+
+  test("denies destructive git even outside a git repository", () => {
+    expectDenied("git reset --hard", ["MSTAR_ALLOW_DESTRUCTIVE_GIT=1"], { gitInit: false });
+  });
+
+  test.each([
+    "git status",
+    "git checkout -b feat/x",
+    "git checkout main",
+    "git checkout -",
+    "git reset --soft HEAD~1",
+    "git reset --mixed HEAD~1",
+    "git reset HEAD src/a.ts",
+    "git reset -- --hard",
+    "git restore --staged src/a.ts",
+    "git restore -S src/a.ts",
+    "git restore -S -s HEAD src/a.ts",
+    "git restore --staged -- -W",
+    "git restore --help",
+    "git stash",
+    'git stash push -m "drop"',
+    "git stash -m drop",
+    "git stash list",
+    "git stash show",
+    "git stash pop",
+    "git stash apply",
+    "git clean -n",
+    "git clean --dry-run",
+    "git clean -nd",
+    "git clean -nf",
+    "git clean -n -e -f",
+    "git clean --no-dry-run -n -fd",
+  ])("allows safe command %s", (command) => {
+    expect(runGuard(command)).toEqual({});
+  });
+
+  test("allows destructive git via process env, command prefix, export, or global opt-out", () => {
+    expect(runGuard("git reset --hard", { env: { MSTAR_ALLOW_DESTRUCTIVE_GIT: "1" } })).toEqual({});
+    expect(runGuard("MSTAR_ALLOW_DESTRUCTIVE_GIT=1 git reset --hard")).toEqual({});
+    expect(runGuard("MSTAR_ALLOW_DESTRUCTIVE_GIT=1 git checkout -- .")).toEqual({});
+    expect(runGuard("MSTAR_ALLOW_DESTRUCTIVE_GIT=1 git restore src/a.ts")).toEqual({});
+    expect(runGuard("MSTAR_ALLOW_DESTRUCTIVE_GIT=1 git stash drop")).toEqual({});
+    expect(runGuard("MSTAR_ALLOW_DESTRUCTIVE_GIT=1 git clean -fd")).toEqual({});
+    expect(runGuard("export MSTAR_ALLOW_DESTRUCTIVE_GIT=1 && git clean -fd")).toEqual({});
+    expect(runGuard("env MSTAR_ALLOW_DESTRUCTIVE_GIT=1 git stash clear")).toEqual({});
+    expect(runGuard("git reset --hard", { env: { MSTAR_BRANCH_GUARD: "off" } })).toEqual({});
+    expect(runGuard("MSTAR_BRANCH_GUARD=off git reset --hard")).toEqual({});
+  });
+
+  test("does not allow destructive git with an unrelated escape or prefix on an earlier segment", () => {
+    expectDenied("MSTAR_ALLOW_PR_MERGE=1 git reset --hard", ["MSTAR_ALLOW_DESTRUCTIVE_GIT=1"]);
+    expectDenied("MSTAR_ALLOW_DESTRUCTIVE_GIT=1 echo ok && git reset --hard", ["MSTAR_ALLOW_DESTRUCTIVE_GIT=1"]);
+  });
+});
+
+describe("git-guard PR merge commands", () => {
+  test.each([
+    "gh pr merge 123",
+    "gh pr merge 123 --squash --delete-branch",
+    "gh pr merge --auto",
+    "gh pr -R owner/repo merge 123",
+    "gh -R owner/repo pr merge 123",
+    "gh --repo owner/repo pr merge 123",
+    "gh --repo=owner/repo pr merge 123",
+    "gh -R=owner/repo pr merge 123",
+    "gh -Rowner/repo pr merge 123",
+    "gh --repo=owner/repo api -X PUT repos/o/r/pulls/1/merge",
+    "gh -R owner/repo api -X PUT repos/o/r/pulls/1/merge",
+    "gh -Rowner/repo api -iX PUT repos/o/r/pulls/$PR/merge",
+    "gh --hostname ghe.example.com api -X PUT repos/o/r/pulls/$PR/merge",
+    "gh -X PUT api repos/o/r/pulls/$PR/merge",
+    "gh --method PUT api /repos/o/r/merge",
+    "gh api repos/o/r/pulls/1/merge",
+    "gh api /repos/o/r/pulls/42/merge -f merge_method=squash",
+    "gh api https://api.github.com/repos/o/r/pulls/7/merge",
+    "gh api -X PUT repos/o/r/pulls/$PR/merge",
+    "gh api --method PUT repos/o/r/pulls/current/merge",
+    "gh api --method=put /repos/o/r/merge",
+    "gh api -XPUT repos/o/r/pulls/123/merge",
+    "gh api -iX PUT repos/o/r/pulls/$PR/merge",
+    "gh api -iXPUT /repos/o/r/merge",
+    "gh api -sX PUT /repos/o/r/pulls/42/merge",
+    "gh api -sX PUT /repos/o/r/pulls/$PR/merge",
+  ])("denies %s with recovery text", (command) => {
+    expectDenied(command, ["MSTAR_ALLOW_PR_MERGE=1", "MSTAR_BRANCH_GUARD=off"], { gitInit: false });
+  });
+
+  test.each([
+    "gh pr view 123",
+    "gh -R owner/repo pr view 123",
+    "gh --repo owner/repo pr view 123",
+    "gh --repo=owner/repo pr list",
+    "gh -Rowner/repo pr checks 123",
+    "gh -R owner/merge api -X PUT repos/o/r/pulls/123/update-branch",
+    "gh -R owner/repo api -X GET repos/o/r/pulls/$PR/merge",
+    "gh -h",
+    "gh --help",
+    "gh pr list",
+    "gh pr checks 123",
+    'gh pr create --title "merge fix"',
+    "gh api repos/o/r/pulls/123",
+    "gh api repos/o/r/pulls/123/reviews",
+    'gh api repos/o/r/pulls/123/comments -f body="/pulls/1/merge"',
+    "gh api -X PUT repos/o/r/pulls/123/update-branch",
+    'gh api -iH "Accept: X" /repos/o/r/merge',
+    "gh api -iHXPUT /repos/o/r/merge",
+    'gh api -iH "X-Ref: /pulls/1/merge" repos/o/r/pulls/123',
+    "gh api -iX GET /repos/o/r/merge",
+    "gh api -iX GET repos/o/r/pulls/$PR/merge",
+  ])("allows safe command %s", (command) => {
+    expect(runGuard(command, { gitInit: false })).toEqual({});
+  });
+
+  test("allows PR merge via process env, command prefix, or global opt-out", () => {
+    expect(runGuard("gh pr merge 123", { env: { MSTAR_ALLOW_PR_MERGE: "1" }, gitInit: false })).toEqual({});
+    expect(runGuard("MSTAR_ALLOW_PR_MERGE=1 gh pr merge 123", { gitInit: false })).toEqual({});
+    expect(runGuard("MSTAR_ALLOW_PR_MERGE=1 gh api repos/o/r/pulls/1/merge", { gitInit: false })).toEqual({});
+    expect(runGuard("gh pr merge 123", { env: { MSTAR_BRANCH_GUARD: "off" }, gitInit: false })).toEqual({});
+    expect(runGuard("MSTAR_BRANCH_GUARD=off gh pr merge 123", { gitInit: false })).toEqual({});
+  });
+
+  test("rejects unrelated escape for PR merge", () => {
+    expectDenied("MSTAR_ALLOW_PUBLISH=1 gh pr merge 123", ["MSTAR_ALLOW_PR_MERGE=1"], { gitInit: false });
+  });
+});
+
+describe("git-guard package publish commands", () => {
+  test.each([
+    "npm publish",
+    "npm publish --access public --tag alpha",
+    "npm --workspace @mstar-harness/cli publish",
+    "npm -w packages/cli publish",
+    "bun publish",
+    "bun publish --access public",
+    "bun --cwd packages/cli publish",
+    "bun --cwd=packages/cli publish",
+  ])("denies %s with recovery text", (command) => {
+    expectDenied(command, ["MSTAR_ALLOW_PUBLISH=1", "MSTAR_BRANCH_GUARD=off"], { gitInit: false });
+  });
+
+  test.each([
+    "npm test",
+    "npm pack --dry-run",
+    "npm run publish",
+    "bun test hooks/git-guard.test.mjs",
+    "bun run --cwd packages/cli build",
+    "bun run publish",
+  ])("allows safe command %s", (command) => {
+    expect(runGuard(command, { gitInit: false })).toEqual({});
+  });
+
+  test("allows publish via process env, command prefix, or global opt-out", () => {
+    expect(runGuard("npm publish", { env: { MSTAR_ALLOW_PUBLISH: "1" }, gitInit: false })).toEqual({});
+    expect(runGuard("MSTAR_ALLOW_PUBLISH=1 npm publish", { gitInit: false })).toEqual({});
+    expect(runGuard("MSTAR_ALLOW_PUBLISH=1 bun publish", { gitInit: false })).toEqual({});
+    expect(runGuard("bun publish", { env: { MSTAR_BRANCH_GUARD: "off" }, gitInit: false })).toEqual({});
+    expect(runGuard("MSTAR_BRANCH_GUARD=off npm publish", { gitInit: false })).toEqual({});
+  });
+
+  test("rejects unrelated escape for publish", () => {
+    expectDenied("MSTAR_ALLOW_DESTRUCTIVE_GIT=1 npm publish", ["MSTAR_ALLOW_PUBLISH=1"], { gitInit: false });
+  });
+});
+
+describe("git-guard multi-segment and quoting", () => {
+  test.each([
+    ["echo hi && git reset --hard", "MSTAR_ALLOW_DESTRUCTIVE_GIT=1"],
+    ["git status; gh pr merge 123", "MSTAR_ALLOW_PR_MERGE=1"],
+    ["git status || npm publish", "MSTAR_ALLOW_PUBLISH=1"],
+    ["echo ok | bun publish", "MSTAR_ALLOW_PUBLISH=1"],
+    ["echo a\ngit clean -fd", "MSTAR_ALLOW_DESTRUCTIVE_GIT=1"],
+    ["(cd sub && git restore src/a.ts)", "MSTAR_ALLOW_DESTRUCTIVE_GIT=1"],
+    ["command git reset --hard", "MSTAR_ALLOW_DESTRUCTIVE_GIT=1"],
+    ["env npm publish", "MSTAR_ALLOW_PUBLISH=1"],
+    ["echo ok & git reset --hard", "MSTAR_ALLOW_DESTRUCTIVE_GIT=1"],
+    ["true & gh pr merge 123", "MSTAR_ALLOW_PR_MERGE=1"],
+    ["true & npm publish", "MSTAR_ALLOW_PUBLISH=1"],
+    ["git status & git push --force origin main", "MSTAR_BRANCH_GUARD=off"],
+    ["git reset >&2 --hard", "MSTAR_ALLOW_DESTRUCTIVE_GIT=1"],
+  ])("denies multi-segment or wrapped command %s", (command, escapeToken) => {
+    expectDenied(command, [escapeToken]);
+  });
+
+  test.each([
+    'echo "foo && git reset --hard"',
+    "echo 'gh pr merge 123; npm publish'",
+    "# git reset --hard\ngit status",
+    'git commit -m "avoid; git reset --hard"',
+    "echo ok & git status",
+    "git status >&2",
+  ])("does not false-trigger on quoted text or comments: %s", (command) => {
+    expect(runGuard(command, { branch: "feat/demo" })).toEqual({});
+  });
 });

@@ -16,6 +16,7 @@ function runHook(event, matcher, input, cwd) {
   const env = { ...process.env, QODER_PLUGIN_ROOT: root };
   delete env.MSTAR_BRANCH_GUARD;
   delete env.MSTAR_WRITE_GATE;
+  delete env.MSTAR_LOCKED_PATHS;
   return spawnSync("sh", ["-c", hook.command], { cwd, env, input: JSON.stringify(input), encoding: "utf8" });
 }
 

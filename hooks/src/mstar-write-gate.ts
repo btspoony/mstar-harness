@@ -53,18 +53,21 @@
 // \uXXXX string escapes to raw UTF-8 in the bundle, and the hook executes
 // under node, which decodes them correctly (bundle smoke renders the case).
 
-import { readFileSync, statSync, writeSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { execFileSync } from "node:child_process";
+import { lstatSync, readFileSync, realpathSync, statSync, writeSync } from "node:fs";
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   EXECUTION_DIRECT_WRITE_CODE,
   MAX_STATUS_CONTENT_LENGTH,
   PRE_ACTIVATION_CODES,
   STORE_AUTHORITY_UNAVAILABLE_CODE,
   STORE_DIRECT_WRITE_CODE,
+  SymlinkResolutionError,
   caseFoldedDocKind,
   evaluateHostWriteGate,
   formatStatusWriteBlockReason,
   harnessDocKindOfTarget,
+  landedPathOf,
   resolveRepoEnforcement,
   validateStatusWriteDoc,
   violationLine,
@@ -79,6 +82,18 @@ const ENFORCEMENT_LINE =
   "Enforcement: hard \u2014 this repo opts in via .mstarc/compass; disable for this session with MSTAR_WRITE_GATE=off.";
 const AUTHORITY_LINE =
   "Authority invariant (not the enforcement flag) \u2014 harness authority state is not hand-writable; disable for this session with MSTAR_WRITE_GATE=off.";
+const TAMPER_LOCK_CODE = "write.tamper-lock";
+const TAMPER_LOCK_MANIFEST_INVALID_CODE = "write.tamper-lock.manifest-invalid";
+const TAMPER_LOCK_SKILL_POINTER = "skill: mstar-phase-gates/references/execute-gates.md";
+const TAMPER_LOCK_MANIFEST_REL = ".mstar/locked-paths.json";
+const TAMPER_LOCK_MANIFEST_FIX =
+  "repair or remove .mstar/locked-paths.json outside the implementation turn, or set MSTAR_WRITE_GATE=off";
+const TAMPER_LOCK_RECOVERY_LINE =
+  "Tamper-lock active: unlock by clearing MSTAR_LOCKED_PATHS or updating .mstar/locked-paths.json outside this turn, or disable for this session with MSTAR_WRITE_GATE=off.";
+const TAMPER_LOCK_MANIFEST_RECOVERY_LINE =
+  "Tamper-lock fail-closed: repair or remove .mstar/locked-paths.json outside the implementation turn, or disable for this session with MSTAR_WRITE_GATE=off.";
+const GIT_TOPLEVEL_TIMEOUT_MS = 2000;
+const CASE_INSENSITIVE_FS = process.platform === "darwin" || process.platform === "win32";
 
 // ---------------------------------------------------------------------------
 // G4b — authority paths (store.db + retired coordination documents)
@@ -164,6 +179,306 @@ function blockDocumentWrite(
   writeSync(2, `[Morning Star write gate] blocked ${toolName} to ${display}\n`);
   writeSync(2, `${formatStatusWriteBlockReason(violations, SKILL_POINTER)}\n`);
   writeSync(2, `${ENFORCEMENT_LINE}\n`);
+  process.exit(2);
+}
+
+// see skills/mstar-phase-gates/references/execute-gates.md
+interface TamperLockEntry {
+  matchKey: string;
+  dirPrefix: string | null;
+  reason: string;
+}
+
+type ManifestLockResult =
+  | { kind: "absent" }
+  | { kind: "invalid"; detail: string }
+  | { kind: "valid"; paths: string[]; reason: string; manifestPath: string };
+
+type TamperLockConfig =
+  | { kind: "inactive" }
+  | { kind: "invalid-manifest"; detail: string }
+  | { kind: "symlink-refused"; code: string; message: string }
+  | { kind: "active"; entries: TamperLockEntry[] };
+
+function comparisonKey(canonicalPath: string): string {
+  return CASE_INSENSITIVE_FS ? canonicalPath.toLowerCase() : canonicalPath;
+}
+
+function errnoCodeOf(error: unknown): string {
+  return typeof error === "object" && error !== null && "code" in error && typeof error.code === "string"
+    ? error.code
+    : "";
+}
+
+function resolveGitToplevel(cwd: string): string | null {
+  const env = { ...process.env };
+  delete env.GIT_DIR;
+  delete env.GIT_WORK_TREE;
+  delete env.GIT_COMMON_DIR;
+  delete env.GIT_INDEX_FILE;
+  try {
+    const out = execFileSync("git", ["rev-parse", "--show-toplevel"], {
+      cwd,
+      env,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: GIT_TOPLEVEL_TIMEOUT_MS,
+    }).trim();
+    if (out !== "") return resolve(out);
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function tryRealpathDir(dirPath: string): string | null {
+  try {
+    const real = realpathSync(dirPath);
+    return statSync(real).isDirectory() ? real : null;
+  } catch {
+    return null;
+  }
+}
+
+function nearestExistingCanonicalDir(dirPath: string): string | null {
+  let current = resolve(dirPath);
+  for (;;) {
+    const real = tryRealpathDir(current);
+    if (real !== null) return real;
+    const parent = dirname(current);
+    if (parent === current) return null;
+    current = parent;
+  }
+}
+
+function hasManifestEntry(dir: string): boolean {
+  try {
+    lstatSync(join(dir, ".mstar", "locked-paths.json"));
+    return true;
+  } catch (error) {
+    const code = errnoCodeOf(error);
+    return code !== "ENOENT" && code !== "ENOTDIR";
+  }
+}
+
+function findAncestorManifestRoot(startDir: string): string | null {
+  let current = resolve(startDir);
+  for (;;) {
+    if (hasManifestEntry(current)) return current;
+    const parent = dirname(current);
+    if (parent === current) return null;
+    current = parent;
+  }
+}
+
+function resolveManifestRootForDir(dir: string, cache: Map<string, string | null>): string | null {
+  const existingDir = nearestExistingCanonicalDir(dir);
+  if (existingDir === null) return null;
+  const cacheKey = comparisonKey(existingDir);
+  if (cache.has(cacheKey)) return cache.get(cacheKey)!;
+
+  const ancestorManifest = findAncestorManifestRoot(existingDir);
+  if (ancestorManifest === null) {
+    cache.set(cacheKey, null);
+    return null;
+  }
+
+  const resolvedRoot = resolveGitToplevel(existingDir) ?? ancestorManifest;
+  cache.set(cacheKey, resolvedRoot);
+  return resolvedRoot;
+}
+
+function canonicalizeExistingPath(filePath: string): string {
+  try {
+    return realpathSync(filePath);
+  } catch {
+    return resolve(filePath);
+  }
+}
+
+function isInsideRelative(rel: string): boolean {
+  return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !rel.startsWith("../") && !isAbsolute(rel);
+}
+
+function displayTargetInRoot(targetPath: string, checkoutRoot: string, canonicalCheckoutRoot: string): string {
+  const directRel = relative(checkoutRoot, targetPath);
+  if (isInsideRelative(directRel)) return displaySafe(directRel);
+  const canonicalRel = relative(canonicalCheckoutRoot, targetPath);
+  if (isInsideRelative(canonicalRel)) return displaySafe(canonicalRel);
+  const parentCanonical = canonicalizeExistingPath(dirname(targetPath));
+  const viaParentRel = relative(canonicalCheckoutRoot, join(parentCanonical, basename(targetPath)));
+  if (isInsideRelative(viaParentRel)) return displaySafe(viaParentRel);
+  return displaySafe(targetPath);
+}
+
+function hasTrailingSeparator(rawEntry: string): boolean {
+  return rawEntry.endsWith("/") || (sep !== "/" && rawEntry.endsWith(sep));
+}
+
+function isExistingDirectory(filePath: string): boolean {
+  try {
+    return statSync(filePath).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function buildLockEntry(rawEntry: string, checkoutRoot: string, reason: string): TamperLockEntry {
+  const absEntry = resolve(isAbsolute(rawEntry) ? rawEntry : join(checkoutRoot, rawEntry));
+  const canonicalPath = landedPathOf(absEntry);
+  const isDir = hasTrailingSeparator(rawEntry) || isExistingDirectory(canonicalPath);
+  const matchKey = comparisonKey(canonicalPath);
+  const dirPrefix = isDir ? (matchKey.endsWith(sep) ? matchKey : `${matchKey}${sep}`) : null;
+  return { matchKey, dirPrefix, reason };
+}
+
+function parseEnvLockedPaths(rawEnv: string | undefined): string[] {
+  if (typeof rawEnv !== "string" || rawEnv.trim() === "") return [];
+  const entries: string[] = [];
+  for (const part of rawEnv.split(delimiter)) {
+    const trimmed = part.trim();
+    if (trimmed !== "") entries.push(trimmed);
+  }
+  return entries;
+}
+
+function readManifestLock(checkoutRoot: string): ManifestLockResult {
+  const manifestPath = join(checkoutRoot, ".mstar", "locked-paths.json");
+  try {
+    lstatSync(manifestPath);
+  } catch (error) {
+    const code = errnoCodeOf(error);
+    if (code === "ENOENT" || code === "ENOTDIR") return { kind: "absent" };
+    return { kind: "invalid", detail: error instanceof Error ? error.message : String(error) };
+  }
+
+  let rawText: string;
+  try {
+    const st = statSync(manifestPath);
+    if (!st.isFile()) return { kind: "invalid", detail: "manifest path is not a regular file" };
+    if (st.size > MAX_STATUS_CONTENT_LENGTH) {
+      return { kind: "invalid", detail: `manifest exceeds ${MAX_STATUS_CONTENT_LENGTH}-byte size limit` };
+    }
+    rawText = readFileSync(manifestPath, "utf8");
+  } catch (error) {
+    return { kind: "invalid", detail: error instanceof Error ? error.message : String(error) };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch (error) {
+    return { kind: "invalid", detail: error instanceof Error ? error.message : String(error) };
+  }
+
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return { kind: "invalid", detail: "manifest root must be a JSON object" };
+  }
+  const record = parsed as Record<string, unknown>;
+  if (!Array.isArray(record.paths)) {
+    return { kind: "invalid", detail: "manifest field paths must be an array of non-empty strings" };
+  }
+  const paths: string[] = [];
+  for (const item of record.paths) {
+    if (typeof item !== "string" || item.trim() === "") {
+      return { kind: "invalid", detail: "every entry in paths must be a non-empty string" };
+    }
+    paths.push(item.trim());
+  }
+  if (record.reason !== undefined && typeof record.reason !== "string") {
+    return { kind: "invalid", detail: "manifest field reason must be a string when provided" };
+  }
+  const trimmedReason = typeof record.reason === "string" ? record.reason.trim() : "";
+  return {
+    kind: "valid",
+    paths,
+    reason: trimmedReason !== "" ? trimmedReason : "listed in .mstar/locked-paths.json",
+    manifestPath,
+  };
+}
+
+function loadManifestLockConfig(checkoutRoot: string): TamperLockConfig {
+  const manifest = readManifestLock(checkoutRoot);
+  if (manifest.kind === "invalid") {
+    return { kind: "invalid-manifest", detail: manifest.detail };
+  }
+  if (manifest.kind === "absent" || manifest.paths.length === 0) {
+    return { kind: "inactive" };
+  }
+
+  const entries: TamperLockEntry[] = [];
+  try {
+    for (const rawEntry of manifest.paths) {
+      entries.push(buildLockEntry(rawEntry, checkoutRoot, manifest.reason));
+    }
+    entries.push(
+      buildLockEntry(manifest.manifestPath, checkoutRoot, "tamper-lock manifest self-protection"),
+    );
+  } catch (error) {
+    if (error instanceof SymlinkResolutionError) {
+      return { kind: "symlink-refused", code: error.code, message: error.message };
+    }
+    throw error;
+  }
+
+  return { kind: "active", entries };
+}
+
+function loadManifestLockCached(checkoutRoot: string, cache: Map<string, TamperLockConfig>): TamperLockConfig {
+  const cacheKey = comparisonKey(canonicalizeExistingPath(checkoutRoot));
+  const cached = cache.get(cacheKey);
+  if (cached !== undefined) return cached;
+  const loaded = loadManifestLockConfig(checkoutRoot);
+  cache.set(cacheKey, loaded);
+  return loaded;
+}
+
+function matchesTamperLock(targetCanonical: string, entries: readonly TamperLockEntry[]): TamperLockEntry | null {
+  const targetKey = comparisonKey(targetCanonical);
+  for (const entry of entries) {
+    if (targetKey === entry.matchKey) return entry;
+    if (entry.dirPrefix !== null && targetKey.startsWith(entry.dirPrefix)) return entry;
+  }
+  return null;
+}
+
+function blockTamperLock(toolName: string, display: string, reason: string): never {
+  const violation: ValidationResult = {
+    ok: false,
+    severity: "high",
+    code: TAMPER_LOCK_CODE,
+    message: `${display} is protected by an active tamper-lock (${displaySafe(reason)})`,
+  };
+  writeSync(2, `[Morning Star write gate] blocked ${toolName} to ${display}\n`);
+  writeSync(2, `${violationLine(violation)} (${TAMPER_LOCK_SKILL_POINTER})\n`);
+  writeSync(2, `${TAMPER_LOCK_RECOVERY_LINE}\n`);
+  process.exit(2);
+}
+
+function blockTamperLockSymlinkRefused(toolName: string, display: string, code: string, message: string): never {
+  const violation: ValidationResult = {
+    ok: false,
+    severity: "high",
+    code,
+    message: displaySafe(message),
+  };
+  writeSync(2, `[Morning Star write gate] blocked ${toolName} to ${display}\n`);
+  writeSync(2, `${violationLine(violation)} (${TAMPER_LOCK_SKILL_POINTER})\n`);
+  writeSync(2, `${TAMPER_LOCK_RECOVERY_LINE}\n`);
+  process.exit(2);
+}
+
+function blockTamperLockManifestInvalid(toolName: string, display: string, detail: string): never {
+  const violation: ValidationResult = {
+    ok: false,
+    severity: "high",
+    code: TAMPER_LOCK_MANIFEST_INVALID_CODE,
+    message: `${TAMPER_LOCK_MANIFEST_REL} is invalid (${displaySafe(detail)})`,
+    fix: TAMPER_LOCK_MANIFEST_FIX,
+  };
+  writeSync(2, `[Morning Star write gate] blocked ${toolName} to ${display}\n`);
+  writeSync(2, `${violationLine(violation)} (${TAMPER_LOCK_SKILL_POINTER})\n`);
+  writeSync(2, `${TAMPER_LOCK_MANIFEST_RECOVERY_LINE}\n`);
   process.exit(2);
 }
 
@@ -255,15 +570,15 @@ function writeTargetPaths(toolInput: Record<string, unknown>): string[] {
 
 /**
  * Deterministic post-edit reconstruction: an Edit payload with non-empty
- * `old_string` + `new_string` (and no `content`) is validated against the
- * RECONSTRUCTED result instead of the pre-edit on-disk state — a corrupting
- * deterministic edit can no longer pass hard enforcement. Deterministic =
- * `old_string` occurs exactly once (replace that occurrence), or
- * `replace_all: true` with >= 1 occurrence (replace all). Anything else —
- * missing/empty pieces, 0 matches, >1 match without `replace_all`, an
- * oversized target (fallback keeps the read budget bounded), read/replace
- * errors — returns undefined and the gate falls back to the pre-edit
- * validation. Best-effort by contract: never throws, never widens the gate.
+ * `old_string` and string `new_string` (including `""` deletions, and no
+ * `content`) is validated against the RECONSTRUCTED result instead of the
+ * pre-edit on-disk state. Deterministic = `old_string` occurs exactly once
+ * (replace that occurrence), or `replace_all: true` with >= 1 occurrence
+ * (replace all). Anything else (missing/empty `old_string`, non-string
+ * `new_string`, 0 matches, >1 match without `replace_all`, oversized target,
+ * read/replace errors) returns undefined and falls back to pre-edit
+ * validation.
+ * see docs/knowledge/architecture-patterns/host-write-gate-store-authority-route.md
  */
 function reconstructEditContent(tool: Record<string, unknown>, targetPath: string): string | undefined {
   try {
@@ -271,7 +586,7 @@ function reconstructEditContent(tool: Record<string, unknown>, targetPath: strin
     const oldString = tool.old_string;
     const newString = tool.new_string;
     if (typeof oldString !== "string" || oldString === "") return undefined;
-    if (typeof newString !== "string" || newString === "") return undefined;
+    if (typeof newString !== "string") return undefined;
     if (statSync(targetPath).size > MAX_STATUS_CONTENT_LENGTH) return undefined; // oversized: bounded fallback (violates there when opted in)
     const current = readFileSync(targetPath, "utf8");
     const first = current.indexOf(oldString);
@@ -320,12 +635,107 @@ try {
   // full-content Write. Oversized gated docs (past the 2 MiB budget) violate on
   // this host — repair out of band or for this session with MSTAR_WRITE_GATE=off.
   // see docs/knowledge/architecture-patterns/host-write-gate-store-authority-route.md
-  for (const rawPath of writeTargetPaths(tool)) {
+  const targetPaths = writeTargetPaths(tool);
+  if (targetPaths.length === 0) process.exit(0);
+
+  const resolvedTargets = targetPaths.map((rawPath) =>
+    resolve(isAbsolute(rawPath) ? rawPath : join(cwd, rawPath)),
+  );
+
+  const dirRootCache = new Map<string, string | null>();
+  const manifestConfigCache = new Map<string, TamperLockConfig>();
+
+  const envPaths = parseEnvLockedPaths(process.env.MSTAR_LOCKED_PATHS);
+  const cwdManifestRoot = resolveManifestRootForDir(cwd, dirRootCache);
+  const cwdCheckoutRoot =
+    envPaths.length > 0 ? (resolveGitToplevel(cwd) ?? cwdManifestRoot ?? resolve(cwd)) : cwdManifestRoot;
+  const canonicalCwdRoot = cwdCheckoutRoot !== null ? canonicalizeExistingPath(cwdCheckoutRoot) : null;
+
+  let cwdManifestEntries: TamperLockEntry[] = [];
+  let envEntries: TamperLockEntry[] = [];
+  if (cwdCheckoutRoot !== null && canonicalCwdRoot !== null) {
+    const cwdManifestConfig = loadManifestLockCached(cwdCheckoutRoot, manifestConfigCache);
+    if (cwdManifestConfig.kind === "invalid-manifest") {
+      const firstDisplay = displayTargetInRoot(resolvedTargets[0]!, cwdCheckoutRoot, canonicalCwdRoot);
+      blockTamperLockManifestInvalid(toolName, firstDisplay, cwdManifestConfig.detail);
+    }
+    if (cwdManifestConfig.kind === "symlink-refused") {
+      const firstDisplay = displayTargetInRoot(resolvedTargets[0]!, cwdCheckoutRoot, canonicalCwdRoot);
+      blockTamperLockSymlinkRefused(toolName, firstDisplay, cwdManifestConfig.code, cwdManifestConfig.message);
+    }
+    if (cwdManifestConfig.kind === "active") cwdManifestEntries = cwdManifestConfig.entries;
+
+    if (envPaths.length > 0) {
+      try {
+        envEntries = envPaths.map((rawEntry) =>
+          buildLockEntry(rawEntry, cwdCheckoutRoot, "listed in MSTAR_LOCKED_PATHS"),
+        );
+      } catch (error) {
+        if (error instanceof SymlinkResolutionError) {
+          const firstDisplay = displayTargetInRoot(resolvedTargets[0]!, cwdCheckoutRoot, canonicalCwdRoot);
+          blockTamperLockSymlinkRefused(toolName, firstDisplay, error.code, error.message);
+        }
+        throw error;
+      }
+    }
+  }
+
+  for (const targetPath of resolvedTargets) {
+    let landedTarget: string;
+    try {
+      landedTarget = landedPathOf(targetPath);
+    } catch (error) {
+      if (error instanceof SymlinkResolutionError) {
+        const display =
+          cwdCheckoutRoot !== null && canonicalCwdRoot !== null
+            ? displayTargetInRoot(targetPath, cwdCheckoutRoot, canonicalCwdRoot)
+            : displaySafe(targetPath);
+        blockAuthorityWrite(toolName, display, [authorityViolation(error.code, error.message)]);
+      }
+      throw error;
+    }
+
+    if (cwdCheckoutRoot !== null && canonicalCwdRoot !== null) {
+      const cwdMatch =
+        matchesTamperLock(landedTarget, cwdManifestEntries) ?? matchesTamperLock(landedTarget, envEntries);
+      if (cwdMatch !== null) {
+        const display = displayTargetInRoot(targetPath, cwdCheckoutRoot, canonicalCwdRoot);
+        blockTamperLock(toolName, display, cwdMatch.reason);
+      }
+    }
+
+    const targetProbeDir = isExistingDirectory(landedTarget) ? landedTarget : dirname(landedTarget);
+    const targetManifestRoot = resolveManifestRootForDir(targetProbeDir, dirRootCache);
+    if (targetManifestRoot !== null) {
+      const canonicalTargetRoot = canonicalizeExistingPath(targetManifestRoot);
+      const sameAsCwdRoot =
+        canonicalCwdRoot !== null && comparisonKey(canonicalTargetRoot) === comparisonKey(canonicalCwdRoot);
+      if (!sameAsCwdRoot) {
+        const targetConfig = loadManifestLockCached(targetManifestRoot, manifestConfigCache);
+        if (targetConfig.kind === "invalid-manifest") {
+          const display = displayTargetInRoot(targetPath, targetManifestRoot, canonicalTargetRoot);
+          blockTamperLockManifestInvalid(toolName, display, targetConfig.detail);
+        }
+        if (targetConfig.kind === "symlink-refused") {
+          const display = displayTargetInRoot(targetPath, targetManifestRoot, canonicalTargetRoot);
+          blockTamperLockSymlinkRefused(toolName, display, targetConfig.code, targetConfig.message);
+        }
+        if (targetConfig.kind === "active") {
+          const targetMatch = matchesTamperLock(landedTarget, targetConfig.entries);
+          if (targetMatch !== null) {
+            const display = displayTargetInRoot(targetPath, targetManifestRoot, canonicalTargetRoot);
+            blockTamperLock(toolName, display, targetMatch.reason);
+          }
+        }
+      }
+    }
+  }
+
+  for (const targetPath of resolvedTargets) {
     // Absolute from here on: the shared gate's authority predicate resolves
     // the path it is given, so a relative `cwd` in the envelope cannot leave a
     // textual check judging a relative path.
     // see docs/knowledge/architecture-patterns/host-write-gate-store-authority-route.md
-    const targetPath = resolve(isAbsolute(rawPath) ? rawPath : join(cwd, rawPath));
     const requestedDoc = gatedDocOf(targetPath);
     const rawContent = typeof tool.content === "string" ? tool.content : undefined;
     const content = rawContent ?? (requestedDoc === null ? undefined : reconstructEditContent(tool, targetPath));
