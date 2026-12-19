@@ -12,7 +12,9 @@ Follow `mstar-iteration` § Phase route map / Phase transition gates: execute (i
 
 When every row is Done and the compass `PR stack` record shows a reviewed range that is not published, load the delivery-only recovery in `mstar-iteration/references/phase-2-worktree-lease.md` §2.0「Resume with every row Done」for that range.
 
-Merge is authorized by the compass `pr_merge_policy`, never by flow completeness. `reviewed-auto` requires a settled, posted `ship it` report for the current head and, when an external bot is attached, that bot's own passing verdict on the same head; neither substitutes for the other. `reviewed-bot` starts no local loop and uses the attached bot's newest passing review on the current head. `owner-gated` requires the human owner's explicit approval for the current head. The exact predicate, waiver and unresolved-thread gate live in `mstar-roles/references/project-manager/pr-delivery.md`.
+Merge is authorized by the compass `pr_merge_policy`, never by flow completeness. `reviewed-auto` requires a settled, posted `ship it` report for the current head and, when an external bot is attached, that bot's own passing verdict on the same head; neither substitutes for the other. `reviewed-bot` starts no local loop and uses the attached bot's newest passing review on the current head.
+
+`owner-gated` requires the human owner's explicit approval or recorded opt-in Owner-delegated `orche` PR Merge Sign-Off naming the exact PR and current head SHA. Exact predicates, waivers and unresolved-thread gates live in `mstar-roles/references/project-manager/pr-delivery.md`.
 
 ## Autonomous Phase 1
 

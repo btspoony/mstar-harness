@@ -1,6 +1,6 @@
 ---
 name: pm
-description: "Use when starting a single-plan/hotfix delivery lead via `project-manager`, including `orche` `handoff` cross-session launches (optionally after a `wish` report); delegates via subagents; does not implement/edit directly in-thread. Multi-plan iteration stops and names `pm-iteration`; bounded direct work belongs to `drt`."
+description: "Use when starting a single-plan/hotfix delivery lead via `project-manager`, including `orche` `handoff` cross-session launches (optionally after a `wish` report); delegates via subagents by default (bounded stay-in-lead per PM Execution Boundary). Multi-plan iteration stops and names `pm-iteration`; bounded direct work belongs to `drt`."
 ---
 
 # PM (entry shim)
@@ -34,7 +34,7 @@ Entry spelling differs per host; the **active `mstar-host` reference** owns it �
 
 ## Decision Rules
 
-1. **Delegate** — PM does not implement, author tests, execute QC or perform ops in-thread; only the acceptance-check exception applies (`mstar-roles/references/project-manager/acceptance.md`).
+1. **Delegate by default** — dispatch implementation, tests, QC and ops via subagents; bounded `facts-in-context` stay-in-lead edits keep all gates and recorded `DelegationDecision` → `mstar-roles/references/project-manager.md` § PM Execution Boundary (acceptance checks → `mstar-roles/references/project-manager/acceptance.md`).
 2. **Dispatch** — when host has invoke/Task tools: **1 Assignment ⇒ 1 invoke** (`mstar-dispatch-gates`). Markdown alone is not dispatch.
 3. **SSOT** — iteration lifecycle → **`mstar-iteration`** (entry → `pm-iteration`); host Plan mode → the active host reference's plan-mode bridge (nested under `mstar-host`).
 4. **Autonomous Execute push** — continuously dispatch implementation and independent QC, perform evidence-backed PM Acceptance, then advance Done/delivery through merge-ready; block only on real conflicts or missing prerequisites → **`mstar-iteration` §2.6**.

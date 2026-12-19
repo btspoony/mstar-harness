@@ -9,7 +9,7 @@ When a Lead Design splits into decoupled tracks that can advance concurrently wi
 - **Disjoint ownership only.** Each track names owned and forbidden sibling paths; no two concurrent tracks edit one file or shared registry. Shared registries or ordered dependencies stay with one owner or serialize (`Batch 1 → merge → Batch 2`).
 - **One worktree and branch per track.** Create a sibling worktree (`../<repo>.worktrees/<date>-<slug>`) from the target base on a dedicated branch. Never share a worktree, branch or uncommitted tree across concurrent writers; keep the primary checkout untouched.
 - **Hub-and-spoke handoff.** Record track id, worktree/branch, owned/forbidden paths, dependencies/merge order and validation surface in `00-overview.md` + self-contained `track-<id>-<slug>.md` per track (N=1: single `<slug>-lead-design.md`). Hand each track to its own `pm` with absolute paths to `00-overview.md` + its track brief.
-- **Sequencing stays explicit.** Record concurrent tracks, dependency or integration-merge waits, and who reconciles shared files after a merge. `orche` patrols and aggregates; it never implements, merges or approves a track.
+- **Sequencing stays explicit.** Record concurrent tracks, dependency or integration-merge waits, and who reconciles shared files after a merge. `orche` patrols and aggregates; it never implements, executes merges, or marks a track Done (opt-in PR merge sign-off follows `references/wish-handoff.md`).
 
 ## Goal-driven Checkpoint & Sidecar Manager (`mgr`) recommendation matrix
 

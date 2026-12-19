@@ -79,7 +79,7 @@ Four execution identities form the Layer 0 hierarchy. Load `mstar-harness-core` 
 
 | Identity | Entry | Owns |
 |----------|-------|------|
-| `orche` | `orche` skill | Faces the Owner: launches and patrols `pm` / `mgr` / standalone `drt` sessions, aggregates progress and evidence, steers on confirmed drift, relays bounded messages. Never edits product branches, writes store plan rows or approves merges. |
+| `orche` | `orche` skill | Faces the Owner: launches and patrols `pm` / `mgr` / standalone `drt` sessions, aggregates progress and evidence, steers on confirmed drift, relays bounded messages. Never edits product branches, writes store plan rows, executes merges or marks Done; PR merge sign-off is denied by default and allowed only under recorded opt-in Owner delegation over passed deterministic gates. |
 | `mgr` | `mgr` skill | Persistent multi-`drt` non-delivery orchestration: async shadow verification, multi-seat codebase/PR audits, multi-scenario E2E, cross-repo research. Never edits product branches, writes development execution rows or approves merges/Done. |
 | `pm` / `pm-iteration` | `pm` or `pm-iteration` skill | Software delivery lifecycle: Prepare, Goal Contract, feature branches, SDD dispatch, QC, PM Acceptance, PR delivery, Workflow Close Out. Sole writer of plan execution rows and Done. |
 | `drt` | `drt` skill | One bounded unit in one seat; zero delegation. |

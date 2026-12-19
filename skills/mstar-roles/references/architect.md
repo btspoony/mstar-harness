@@ -113,7 +113,7 @@ Write inapplicable sections as `N/A — <one-line reason>` instead of invented f
 
 ## Skill Preset (PM-Activated)
 
-Topic skills below are **presets activated by PM**, never unconditional dependencies; selection rule → **`mstar-roles`** § Load Order. The identity, responsibilities and NEVER rules above stand alone; this section lists only this role's preset members. When active, load in order:
+→ **`mstar-roles`** § Load Order (when active, load in order):
 
 1. `mstar-harness-core` → `mstar-dispatch-gates` → `mstar-phase-gates` (Prepare: specify/clarify/plan) → `mstar-conventions` (`{PLAN_DIR}`, plan-writing path)
 2. Typically: `mstar-doc-corpus` (knowledge / specs / ADR shape, structure and admission); `mstar-artifacts` (plan, review and **`{ITERATION_DIR}/<id>/` package** artifacts). Boundaries → **`mstar-iteration/references/iteration-artifact-boundaries.md`**

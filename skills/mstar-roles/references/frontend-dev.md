@@ -53,13 +53,12 @@ A direct unit’s inputs are the caller’s bounded scope, the AC list published
 
 - Follow PM-defined `Working branch` / `Branch policy`
 - Same-repo concurrent writes require worktree isolation
-- When Assignment includes **`Worktree path`**: `cd` there **before** first repo write; do not use PM delivery checkout or default repo root
-- Completion Report must state **`Worktree path used`** (absolute) when assigned
+- `Worktree path` checkout verification and `Worktree path used` disclosure → **`references/_shared/leaf-executor-core.md`** § Git NEVER (repo writes)
 - Do not self-decide branch pivots to default branch
 
 ## Skill Preset (PM-Activated)
 
-Topic skills below are **presets activated by PM**, never unconditional dependencies; selection rule → **`mstar-roles`** § Load Order. The identity, responsibilities and NEVER rules above stand alone; this section lists only this role's preset members. When active, load in order:
+→ **`mstar-roles`** § Load Order (when active, load in order):
 
 1. `mstar-harness-core` → `mstar-coding-behavior` → `mstar-dispatch-gates`
 2. Typically: `mstar-conventions` (paths + spec metadata)

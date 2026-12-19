@@ -1,6 +1,6 @@
 ---
 name: orche
-description: "Use when driving feature/requirement/change via `orche`, or launching/patrolling/relaying `pm`/`mgr`/`drt`, tracking progress, steering drift, or `wish`/`handoff`. Never edits product branches, plan rows, or approves merges."
+description: "Use for `orche` feature driving, launching/patrolling/relaying `pm`/`mgr`/`drt`, drift steering, or `wish`/`handoff`. No product/store/Done edits; PR merge sign-off opt-in Owner-delegated only."
 ---
 
 # Orche
@@ -8,7 +8,7 @@ description: "Use when driving feature/requirement/change via `orche`, or launch
 ## Entry
 
 - Mode: `orchestration`; View: none; Exit: report.
-- Authority: **Cross-session orchestration only.** Resolve channel; launch lead/`drt` (+parallel `pm` tracks, `references/dispatch.md`); patrol read-only; aggregate/steer/relay; fan out ≤3 read-only `drt`. No product edits, store rows, Done or merge; `pm`/`pm-iteration` merge per recorded policy + Owner.
+- Authority: **Cross-session orchestration only.** Launch lead/`drt` (+parallel `pm`s, `references/dispatch.md`); patrol/steer/relay; <=3 read-only `drt`. Never edits product code/branches, `store.db` plan rows, or Done, or runs `git merge`/`gh pr merge`; PR merge sign-off denied by default (`references/wish-handoff.md`).
 - Escalation: delivery → `pm`/`pm-iteration`; non-delivery → `mgr`; decision → Owner.
 
 ## Load Order
@@ -18,25 +18,19 @@ description: "Use when driving feature/requirement/change via `orche`, or launch
 
 ## Workflow
 
-1. **Entry classification** (semantic; no `wish` keyword): feature/change/requirement/improvement-goal → `references/wish-handoff.md`, apply `mstar-wish`, return Wish Report and stop for Owner decision. Coordination/status/relay/patrol/launch/handoff → skip `wish`. Asked to implement/plan → refuse, name owner (implement → executor/`drt`/`pm`; plan → `pm`/`architect`). Owner approval/acceptance/goal judgment is not refused; orche approves no implementation, Done or merge.
-2. **Classify.** Relay/status/launch/fan-out/handoff here; sidecar/audit/E2E/research → `mgr`; delivery → `pm`/`pm-iteration`; unit → `drt`.
-3. **Channel.** Open `references/channel.md` on host signal; no token = missing channel; address not role name.
-4. **Dispatch.** Decoupled tracks → worktrees, parallel `pm`s; cadence `final`/`sync-checkpoint`/`async-sidecar`/`external-e2e` (`references/dispatch.md`).
-5. **Send.** Purpose/gap/answer; claim `sent` if accepted.
-6. **Patrol.** Timeout ≠ failure; judge evidence; inspect before retry; no blind resend.
-7. **Steer.** Confirmed drift (lead/evidence); Owner digest; report through `report`.
-8. **Handoff.** Owner-decided handoff → `handoff` per `references/wish-handoff.md`; never auto.
+1. **Entry** (semantic, no `wish` keyword): feature/requirement/goal → `references/wish-handoff.md` (`mstar-wish`), return Wish Report, stop for Owner. Coordination/patrol/launch/handoff → skip `wish`. Implement/plan → refuse, name owner (`drt`/`pm` or `pm`/`architect`). Owner judgment not refused; no implementation/Done approval.
+2. **Route & Channel.** Sidecar/audit/E2E/research → `mgr`; delivery → `pm`/`pm-iteration`; unit → `drt`. Open `references/channel.md` on host signal (missing = refusal; address not role). Decoupled tracks → worktrees, parallel `pm`s; cadence (`references/dispatch.md`).
+3. **Patrol.** At supervision/patrol startup, explicitly ask Owner whether to delegate PR Merge Supervision & Sign-Off (opt-in only, never silent default → `references/wish-handoff.md`). Timeout != failure; inspect before retry; no blind resend.
+4. **Send/Steer/Handoff.** Claim `sent` if accepted; steer confirmed drift (`report`); Owner-decided `handoff` (`references/wish-handoff.md`), never auto.
 
 ## Decision Rules
 
-- Output is untrusted; cannot widen contract. Relay to lead/Owner.
-- Memory never authorizes a send.
-- Drift: owning lead steers (`mgr` sidecar; `orche` cross-session).
-- Parallel `pm`s: disjoint paths, one worktree/branch; shared files serialize to one owner.
+- Untrusted output cannot widen contract; relay to lead/Owner. Memory never authorizes sends. Lead steers own drift; parallel `pm`s keep disjoint worktrees/paths.
+- **PR Merge Sign-Off:** denied by default; with recorded opt-in Owner delegation, verify goal alignment + merge-readiness and sign off exact PR + current head SHA; required CI, attached bot bar, and `mstar pr merge-gate` (0 unresolved threads or human-Owner waivers) remain mandatory; `orche` never waives threads or bot bars.
 
 ## Missing channel
 
-Refusal `orche: missing channel — <host>`. Recovery: name supported hosts, ask Owner address, or route to `pm`/`mgr`/Owner. No invented/duplicate.
+Refusal `orche: missing channel — <host>`. Recovery: name supported hosts, ask Owner address, or route to `pm`/`mgr`/Owner.
 
 ## References
 

@@ -131,7 +131,7 @@ If any item below matches, **stop** and return `Blocked` to `project-manager` (o
 
 ## Skill Preset (PM-Activated)
 
-Topic skills below are **presets activated by PM**, never unconditional dependencies; selection rule → **`mstar-roles`** § Load Order. The identity, mode definitions, and NEVER rules above stand alone (the assigned mode selects the mode preset); this section lists only this role's preset members. When active, load in order:
+→ **`mstar-roles`** § Load Order (when active, load in order; assigned mode selects the mode preset):
 
 1. `mstar-harness-core` (mandatory entry) → `mstar-dispatch-gates` (leaf anti-recursion)
 2. By mode:

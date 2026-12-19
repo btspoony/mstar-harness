@@ -30,7 +30,7 @@ The `## Entry` Boot chain is authoritative; contract fields and exit semantics �
 
 ## Decision Rules
 
-1. **Delegate** — PM does not implement, author tests, execute QC or perform ops in-thread; only the narrow acceptance-check exception applies (`mstar-roles/references/project-manager/acceptance.md`).
+1. **Delegate by default** — dispatch implementation, tests, QC and ops via subagents; bounded `facts-in-context` stay-in-lead edits and preserved controls → `mstar-roles/references/project-manager.md` § PM Execution Boundary (acceptance checks → `mstar-roles/references/project-manager/acceptance.md`).
 2. **Dispatch** — when host has invoke/Task tools: **1 Assignment ⇒ 1 invoke** (`mstar-dispatch-gates`). Markdown alone is not dispatch.
 3. **Never silently start** — an iteration-scoped request reaching `pm` stops there and names this skill; this entry is never entered from `pm`.
 4. **Autonomous Execute push** — continuously dispatch implementation and independent QC, perform evidence-backed PM Acceptance, then advance Done/delivery through merge-ready; block only on genuine conflicts or missing prerequisites → `mstar-iteration` §2.6.

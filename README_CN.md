@@ -80,7 +80,7 @@ Morning Star 为你在用的 AI 编程工具带来一套交付流程 —— 支�
 
 | 身份 | 入口 | 职责 |
 |------|------|------|
-| `orche` | `orche` skill | 直面 Owner：拉起并巡检 `pm` / `mgr` / 独立 `drt` 会话，汇总进度与证据，确认 drift 时纠偏，中继有界消息。不编辑产品分支、不写 store plan 行、不批 merge。 |
+| `orche` | `orche` skill | 直面 Owner：拉起并巡检 `pm` / `mgr` / 独立 `drt` 会话，汇总进度与证据，确认 drift 时纠偏，中继有界消息。不编辑产品分支、不写 store plan 行、不执行 merge 或签核 Done；默认拒绝 PR merge 签核，仅在显式记录的 Owner opt-in 委托下于确定性门禁全部通过后可签发 PR Merge Sign-Off。 |
 | `mgr` | `mgr` skill | 持久多 `drt` 非交付编排：异步 shadow 验证、多席位 codebase/PR 审计、多场景 E2E、跨仓调研。不改产品分支、不写研发执行行、不签 merge/Done。 |
 | `pm` / `pm-iteration` | `pm` 或 `pm-iteration` skill | 软件交付生命周期：Prepare、Goal Contract、功能分支、SDD 派发、QC、PM Acceptance、PR 交付、Workflow Close Out。唯一 plan 执行行与 Done 写入者。 |
 | `drt` | `drt` skill | 单席位完成一个有界单元；零二次派发。 |
