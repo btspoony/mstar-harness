@@ -12,6 +12,7 @@ import { refusalEnvelope } from "../envelope.js";
 import { IDENTITY_SUPPLIES, withLeafSeat } from "../identity-supplies.js";
 import { closedReplacementFacts, registerArgv, replacementRegistrationArgv, type RegisterFacts, type ReplacementFacts } from "../replacement-registration.js";
 import { bindArgv, recoverArgv, scopedNext, statusRead, statusReadThen, terminalRepairStep, type NavigationScope } from "./navigation.js";
+import { formatRecoveryArgv } from "../refusal-recovery.js";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
 import {
   IDENTITY_RECOVERY,
@@ -427,7 +428,7 @@ function ok<T>(id: string, data: T, next?: string[][]): CommandEnvelope<T> {
 }
 
 class WorkflowInputError extends Error {}
-async function engineRefusal(id: string, error: unknown, call: Call, workflow?: unknown): Promise<CommandEnvelope<never>> {
+async function engineRefusal(id: string, error: unknown, call: Call, workflowArg?: unknown): Promise<CommandEnvelope<never>> {
   if (error instanceof WorkflowInputError) return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: error.message });
   const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : undefined;
   const message = error instanceof Error ? error.message : String(error);
@@ -474,6 +475,20 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflow?: 
     : [];
   const promotionBlockIsRepairable = code === "workflow.discard-promotion-missing" && details !== undefined
     && promotionGapDisposition(promotionMissingFacts) === "delivery-block";
+  let controlRoot: string | null = null;
+  try {
+    controlRoot = resolveProcessHarnessDir(call.context.cwd, call.harness);
+  } catch {
+    controlRoot = null;
+  }
+  // Recovery prose names the addressed workflow and root whenever the refusal supplies them;
+  // every dynamic value is shell-quoted through the shared renderer. see packages/commands/src/refusal-recovery.ts (formatRecoveryArgv)
+  const workflow = typeof details?.workflow_id === "string" && details.workflow_id !== ""
+    ? details.workflow_id
+    : typeof workflowArg === "string" && workflowArg !== ""
+      ? workflowArg
+      : "<workflow-id>";
+  const quotedControlRoot = controlRoot === null ? "" : ` --harness ${formatRecoveryArgv([controlRoot])}`;
   const recovery = proofIncomplete
     ? `Omit --attestation and the engine GENERATES the settlement document from the addressed holder rows itself, naming the listed ACTIVE coordinator session(s) in details.active_holder_sessions, and records it with the adoption — that is the supported default. Alternatively, add each listed session to the supplied document's stoppedSessions with state "stopped" or "reloaded" and retry. The refusal details include the full attestationContract schema and constraints; rows outside the addressed workflow are never settled.`
     : adoptionRefusal === "self-settlement"
@@ -482,29 +497,31 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflow?: 
           ? code === "workflow.discard-not-terminal"
             ? details?.registry_present === true && (details?.status === "completed" || details?.status === "failed" || details?.status === "stopped")
               ? details.status === "completed"
-                ? "The header is completed and only the ACTIVE execution_registry row still names it: replay its own close with `mstar workflow close --workflow <id>` to drop that row, then retry the discard."
-                : "The header is already terminal and only the ACTIVE execution_registry row still names it: replay its own close with `mstar workflow close --workflow <id> --outcome <status> --reason <text>` to drop that row, then retry the discard."
-              : "Finish the lifecycle through `mstar workflow close --workflow <id> --reason <text>`, then retry the discard once the header is terminal and unregistered."
+                ? `The header is completed and only the ACTIVE execution_registry row still names it: replay its own close with \`mstar workflow close --workflow ${workflow}${quotedControlRoot}\` to drop that row, then retry the discard.`
+                : `The header is already terminal and only the ACTIVE execution_registry row still names it: replay its own close with \`mstar workflow close --workflow ${workflow} --outcome <status> --reason <text>${quotedControlRoot}\` to drop that row, then retry the discard.`
+              : `Finish the lifecycle through \`mstar workflow close --workflow ${workflow} --reason <text>${quotedControlRoot}\`, then retry the discard once the header is terminal, unregistered, and its delivery promotion is recorded without a prepared composite operation open.`
             : code === "workflow.discard-promotion-missing"
               ? promotionBlockIsRepairable
-                ? "Record the missing development delivery block with `mstar workflow evidence --workflow <id> --reason <text> --file <absolute-json>` (positive header revision CAS), then retry the discard."
+                ? `Record the missing development delivery block with \`mstar workflow evidence --workflow ${workflow} --reason <text> --file <absolute-json>${quotedControlRoot}\` (positive header revision CAS), then retry the discard; the discard requires a terminal unregistered header with no remaining promotion gap and no prepared composite operation open.`
                 : "No mutating repair exists for a terminal lifecycle's row, delivery-kind or registration gap: its rows are history and are never reopened or completed after the fact. Preserve the execution store as evidence and escalate to the operator or PM; the discard stays refused."
               : code === "workflow.discard-composite-open"
-                ? "Abandon each listed prepared composite operation through `mstar store composite-abandon --operation <id> --operator <name> --reason <text>`, then retry the discard."
+                ? `Abandon each listed prepared composite operation through \`mstar store composite-abandon --operation <operation-id> --operator <name> --reason <text>${quotedControlRoot}\`, then retry the discard; the discard requires a terminal unregistered header with its delivery promotion recorded and no prepared composite operation open.`
                 : "No execution header remains under that id: an identical retry of a committed discard replays its recorded receipt, and a different operation id has nothing to remove. Confirm the id with `mstar status validate` against the harness named in details.harness when present."
           : code === "workflow.evidence-terminal-refused"
             ? details?.cause === "not-terminal"
-              ? "This header is still running or still registered: omit --reason to record delivery evidence through the ordinary ACTIVE coordinator route, or close the lifecycle first."
-              : details?.cause === "already-recorded"
+              ? `This header is still running or still registered: omit --reason to record delivery evidence through the ordinary ACTIVE coordinator route (\`mstar workflow evidence --workflow ${workflow} --file <absolute-json>${quotedControlRoot}\`), or close the lifecycle first.`
+              : details?.cause === "not-completed"
+                ? `This terminal header did not complete and promoted nothing: discard its execution rows with \`mstar workflow cleanup --workflow ${workflow} --reason <text>${quotedControlRoot}\`; the discard requires a terminal unregistered header with no prepared composite operation open.`
+                : details?.cause === "already-recorded"
                 ? !Array.isArray(details.promotionGaps)
                   ? "The refusal published no promotion-gap facts, so a terminal repair cannot be proven admissible and no write is advertised. Re-read `mstar status validate`, preserve the execution store as evidence, and escalate to the operator or PM if no admissible repair appears."
                   : terminalRepairStep(details) === "escalate"
                     ? "The recorded evidence cannot be repaired into a promotion: non-delivery facts (a row status, completion record or registration anchor) still block it, and a terminal header never rewrites them. Preserve the execution store as evidence and escalate to the operator or PM; the repair and the discard stay refused."
                     : terminalRepairStep(details) === "discard"
-                      ? "This terminal header already records `compound`, which is the whole development delivery rule; no replacement document is admissible, so the repair is spent. Proceed with `mstar workflow cleanup --workflow <id> --reason <text>`, which consumes the recorded evidence."
-                      : "Remove the recorded optional `merge` from the --file payload and retry the same `mstar workflow evidence --workflow <id> --reason <text> --file <absolute-json>` supplying the missing `compound`; recorded evidence is preserved."
+                      ? `This terminal header already records \`compound\`, which is the whole development delivery rule; no replacement document is admissible, so the repair is spent. Proceed with \`mstar workflow cleanup --workflow ${workflow} --reason <text>${quotedControlRoot}\`, which consumes the recorded evidence; the discard requires a terminal unregistered header with no prepared composite operation open.`
+                      : `Remove the recorded optional \`merge\` from the --file payload and retry the same \`mstar workflow evidence --workflow ${workflow} --reason <text> --file <absolute-json>${quotedControlRoot}\` supplying the missing \`compound\`; recorded evidence is preserved.`
                 : details?.cause === "unexpected-member" || details?.cause === "missing-compound"
-                  ? "Correct the --file payload and retry the same `mstar workflow evidence --workflow <id> --reason <text> --file <absolute-json>`: only `compound` (and the optional `merge`) is accepted, and `compound` is required."
+                  ? `Correct the --file payload and retry the same \`mstar workflow evidence --workflow ${workflow} --reason <text> --file <absolute-json>${quotedControlRoot}\`: only \`compound\` (and the optional \`merge\`) is accepted, and \`compound\` is required.`
                   : "Preserve the execution store as evidence and escalate to the operator or PM. A terminal header's row, delivery-kind or registration gap has no mutating repair, and the discard stays refused."
           : code === "workflow.register.title-constraint"
           ? "Use the title in the selected plan document's H1, or correct that document before registering."
@@ -536,14 +553,8 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflow?: 
                         : code.startsWith("execution.adoption")
                           ? "Preserve the header and resolve the stated cause; re-read `mstar status validate` before retrying."
                           : id === "worktree.register.checkout"
-                            ? "Record a LINKED checkout of this repository that no other owner holds — never the control checkout, this workflow's delivery checkout, a plan row's own checkout or another workflow's active claim. Create one with `git worktree add --detach <fresh-path> <commit>` and retry `mstar worktree register --workflow <workflow-id> --path <path> --purpose <purpose> --reason <text>`; to free a path an existing record holds, release that record through the same verb with `--status released` first."
+                            ? `Record a LINKED checkout of this repository that no other owner holds — never the control checkout, this workflow's delivery checkout, a plan row's own checkout or another workflow's active claim. Create one with \`git worktree add --detach <fresh-path> <commit>\` and retry \`mstar worktree register --workflow ${workflow} --path <path> --purpose <purpose> --reason <text>${quotedControlRoot}\`; to free a path an existing record holds, release it with \`mstar worktree register --workflow ${workflow} --path <path> --purpose <purpose> --status released --reason <text>${quotedControlRoot}\` first.`
                             : undefined;
-  let controlRoot: string | null = null;
-  try {
-    controlRoot = resolveProcessHarnessDir(call.context.cwd, call.harness);
-  } catch {
-    controlRoot = null;
-  }
   const refusalDetails = details === undefined
     ? (controlRoot === null ? undefined : { harness: controlRoot })
     : {
@@ -566,14 +577,14 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflow?: 
   // continuation receives them instead of re-deriving them.
   // see packages/commands/src/replacement-registration.ts
   const replacement = code === "workflow.reopen-completed" || code === "workflow.reopen-retired-anchor"
-    ? await closedReplacementFacts(call.context.cwd, call.harness, typeof workflow === "string" ? workflow : undefined)
+    ? await closedReplacementFacts(call.context.cwd, call.harness, typeof workflowArg === "string" ? workflowArg : undefined)
     : undefined;
   return refusalEnvelope({
     command: id, status: "refused", code, exitCode: 1,
     message,
     details: refusalDetails ?? {},
     recovery: supportedRecovery,
-    next: await workflowRefusedNext(id, code, details, workflow, call, replacement),
+    next: await workflowRefusedNext(id, code, details, workflowArg, call, replacement),
   });
 }
 function checkoutState(value: string): WorkflowOperationCheckoutState {
@@ -787,7 +798,11 @@ async function executeTransitionBody(transition: (typeof transitions)[number], i
           operation,
         });
         return ok(id, applied, await workflowNext(id, workflowId, applied, { context, harness: input.harness }));
-      } catch (error) { return await engineRefusal(id, error, { context, harness: input.harness }); }
+      } catch (error) {
+        return await engineRefusal(id, error, {
+          context, harness: input.harness, ...(typeof input.path === "string" ? { path: input.path } : {}),
+        }, input.workflow);
+      }
     }
 }
 

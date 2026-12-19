@@ -1382,7 +1382,8 @@ describe("process command family", () => {
     expect(git(["show-ref", "--verify", `refs/heads/${branch}`], ctx.cwd)).toBeTruthy();
     expect((result.data as { decisions: { reason: string }[] }).decisions.some(({ reason }) => reason === "cleanup.refuse.unmerged")).toBe(true);
     const unmergedNote = renderRecovery("cleanup.refuse.unmerged", {
-      workflow_id: "wf-smoke", selected_workflow: "wf-smoke", status: "running", branch, path: path.join(ctx.cwd, "worktrees", "done"), repo_root: realpathSync(ctx.cwd),
+      workflow_id: "wf-smoke", selected_workflow: "wf-smoke", status: "running", branch, path: path.join(ctx.cwd, "worktrees", "done"),
+      repo_root: realpathSync(ctx.cwd), harness: path.join(ctx.cwd, ".mstar"),
     });
     expect(cleanupNotes(result.data), cleanupNotes(result.data).join(" || ")).toContain(unmergedNote);
     expect(unmergedNote!.split("mstar worktree cleanup").length - 1).toBe(1);

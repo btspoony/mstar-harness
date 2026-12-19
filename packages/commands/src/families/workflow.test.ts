@@ -8,8 +8,9 @@ import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { basename, dirname, join } from "node:path";
 import { executeCommand } from "../definitions.js";
+import { shellWord } from "../envelope.js";
 import { getWorkflowCommandDefinitions } from "./workflow.js";
-import { workflowRefusedNext } from "./workflow.impl.js";
+import { executeWorkflow, workflowRefusedNext } from "./workflow.impl.js";
 import { getCommandSchemas } from "./schema.js";
 import { terminalRepairStep } from "./navigation.js";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
@@ -2330,5 +2331,81 @@ describe("workflow checkout — the operation-checkout record", () => {
     }, world.ctx);
     expect(badState).toMatchObject({ status: "usage", code: "command.invalid-input" });
     expect(JSON.stringify(badState)).toContain("active | released");
+  });
+});
+
+describe("workflow cleanup recovery hints render through the shared renderer", () => {
+  test("discard promotion and composite-open hints name the workflow, spaced harness, and preconditions", async () => {
+    const world = await navigationWorld("workflow space ");
+    const harnessWord = shellWord(world.harness);
+    await insertWorkflow(world.harness, {
+      id: "wf-promotion-space", status: "completed", ended_at: "2026-10-01T01:00:00.000Z",
+      delivery_kind: "development", branch: { base: "main", work: "feature/plan-anchor", target: "main" },
+    });
+    const promotion = await executeCommand("workflow.cleanup", {
+      workflow: "wf-promotion-space", reason: "fixture discard", harness: world.harness,
+    }, world.ctx);
+    expect(promotion).toMatchObject({ code: "workflow.cleanup-promotion-missing" });
+    const promotionRecovery = String(promotion.details?.recovery ?? "");
+    expect(promotionRecovery).toContain(
+      `mstar workflow evidence --workflow wf-promotion-space --reason <text> --file <absolute-json> --harness ${harnessWord}`,
+    );
+    expect(promotionRecovery).toContain("terminal unregistered header");
+    expect(promotionRecovery).toContain("promotion gap");
+    expect(promotionRecovery).not.toContain("<workflow-id>");
+    expect(promotionRecovery).not.toContain("<harness>");
+
+    const active = await navigationWorld("workflow space ");
+    await lifecycle(active, "failed");
+    await insertPreparedComposite(active.harness, active.workflow, "op-prepared-space");
+    const composite = await executeCommand("workflow.cleanup", {
+      workflow: active.workflow, reason: "fixture discard", harness: active.harness,
+    }, active.ctx);
+    expect(composite).toMatchObject({ code: "workflow.cleanup-composite-open" });
+    const compositeRecovery = String(composite.details?.recovery ?? "");
+    expect(compositeRecovery).toContain(
+      `mstar store composite-abandon --operation <operation-id> --operator <name> --reason <text> --harness ${shellWord(active.harness)}`,
+    );
+    expect(compositeRecovery).toContain("no prepared composite operation open");
+    expect(composite.next?.[0]).toEqual(expect.arrayContaining(["mstar", "store", "composite-abandon", "--operation", "op-prepared-space"]));
+  });
+
+  test("merge-evidence terminal hints name the workflow, spaced harness, and discard preconditions", async () => {
+    const world = await navigationWorld("workflow space ");
+    const compound = writeJson(world.root, "recovery-compound.json", { compound: { outcome: "created" } });
+    await insertWorkflow(world.harness, {
+      id: "wf-recorded-space", status: "completed", ended_at: "2026-10-01T01:00:00.000Z",
+      delivery_kind: "development", branch: { base: "main", work: "feature/plan-anchor", target: "main" },
+      delivery: { compound: { outcome: "skipped", reason: "fixture recorded" } },
+    });
+    const refused = await executeCommand("workflow.evidence", {
+      workflow: "wf-recorded-space", reason: "fixture terminal repair", file: compound, harness: world.harness,
+    }, world.ctx);
+    expect(refused).toMatchObject({ code: "workflow.evidence-terminal-refused" });
+    const recovery = String(refused.details?.recovery ?? "");
+    expect(recovery).toContain(
+      `mstar workflow cleanup --workflow wf-recorded-space --reason <text> --harness ${shellWord(world.harness)}`,
+    );
+    expect(recovery).toContain("terminal unregistered header");
+    expect(recovery).toContain("no prepared composite operation open");
+  });
+
+  test("a checkout registration refusal quotes a spaced checkout path and names workflow and harness", async () => {
+    const world = await navigationWorld("workflow space ");
+    const checkout = join(world.root, "missing checkout space");
+    const refused = await executeWorkflow("worktree.register.checkout", {
+      workflow: world.workflow, path: checkout, purpose: "validation", reason: "fixture missing checkout",
+      harness: world.harness,
+    } as never, world.ctx);
+    expect(refused).toMatchObject({ status: "refused", code: "coordination.invalid-transition" });
+    const recovery = String(refused.details?.recovery ?? "");
+    expect(recovery).toContain("git worktree add --detach <fresh-path> <commit>");
+    expect(recovery).toContain(
+      `mstar worktree register --workflow ${world.workflow} --path <path> --purpose <purpose> --reason <text> --harness ${shellWord(world.harness)}`,
+    );
+    expect(recovery).toContain(
+      `mstar worktree register --workflow ${world.workflow} --path <path> --purpose <purpose> --status released --reason <text> --harness ${shellWord(world.harness)}`,
+    );
+    expect(recovery).not.toContain("<workflow-id>");
   });
 });
