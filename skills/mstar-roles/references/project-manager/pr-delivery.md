@@ -58,7 +58,7 @@ When CI fails or review comments arrive, diagnose and commit fixes locally early
 
 Sequence: `observe → fix locally → wait idle → push batch → wait new wave → repeat`. History rewrite / `--force-with-lease` → `mstar-branch-worktree`「History rewrite 与推送安全」.
 
-> **Engine check:** run `mstar iteration push-check [--ci-running] [--review-wave] [--pr <n>]` (`pushCadenceProbe`). With `--pr <n>`, it scans `mstar-inspector*` check-runs across PR commits and refuses if any is incomplete; without `--pr`, it checks caller booleans only and supplements step 1 rather than replacing it. Contract → `mstar-use-cli/references/checks-and-lints.md`.
+> **Engine check:** run `mstar iteration push-check [--ci-running] [--review-wave] [--pr <n>]` (`pushCadenceProbe`). With `--pr <n>`, it scans `mstar-inspector*` check-runs across PR commits and refuses if any is incomplete; without `--pr`, it checks caller booleans only and supplements step 1 rather than replacing it. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 ## Review paths and surfaces
 
