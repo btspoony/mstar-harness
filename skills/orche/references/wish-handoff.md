@@ -1,30 +1,33 @@
 # Wish and handoff stages
-`orche` owns both; never plans/implements/accepts. `wish` writes nothing; `handoff` takes report/request, creates only Lead Design.
+`orche` owns both; never plans/implements; `wish` writes nothing; `handoff` creates only Lead Design.
+
+## Entry
+Semantic feature/change/requirement/improvement-goal → `wish`, no keyword. Coordination/status/relay/patrol/launch/handoff → skip `wish`. Asked to implement/plan → refuse, name owner (implement → executor/`drt`/`pm`; plan → `pm`/`architect`). Owner approval/acceptance/goal judgment is not refused; orche approves no implementation, Done or merge.
 
 ## `wish`
-1. Take goal + fixed constraints; ask once if empty, else use repo/chat.
-2. Run `mstar-wish` method: never invent baseline (`unknown`+measure first); keep hard constraints. Return Wish Report: Evidence, Constraints, Problem-existence challenge, 3 Approaches (Delusional lead), Metric/Falsifier package, Track Split preview (decouples `pm`s vs serialize), Open Decisions; omit monolithic Wish Prompt.
-3. Write nothing/start no agent/commit nothing; tell user: call `orche` `handoff` or `pm`/`pm-iteration`. Stop.
+1. Goal + fixed constraints; ask once if empty, else use repo/chat.
+2. `mstar-wish` method: no invented baseline (`unknown`+measure first); keep hard constraints. Wish Report: Evidence, Constraints, Problem-existence, 3 Approaches (Delusional lead), Metric/Falsifier, Track Split (`pm`s vs serialize), Open Decisions; omit monolithic Wish Prompt.
+3. No writes/agent/commit. Return Wish Report, stop; Owner decides (no same-turn `handoff`); next handoff or `pm`/`pm-iteration`.
 
 ## `handoff`
 ### Dry-run
-`dry-run`: stop after Discover+AC list: report reference path/design file/lead/question/session/cwd/carrier/first message; write/launch/send nothing, never claim handoff.
-### Discover before asking
-Resolve from invocation/report/workspace; ask once if unclear.
+`dry-run`: stop after Discover+AC list; report reference/design/lead/question/session/cwd/carrier/first message; write/launch/send nothing; never claim handoff.
+### Discover
+Resolve invocation/report/workspace; ask once if unclear.
 - **Lead choice** — invocation/report/user; never guess.
-- **Notes dir** — `{NOTES_DIR}` (default `.mstar/notes/`; `.mstarc notes_dir`), `{NOTES_DIR}/YYYY-MM-DD/`; create if absent; no project id.
-- **Design artifacts** — N=1: `{NOTES_DIR}/YYYY-MM-DD/<slug>-lead-design.md`; N>=2: dated `<slug>/`: `00-overview.md`+`track-<id>-<slug>.md`; create-only, no silent overwrite.
-- **Repo cwd/session** — repo root, unique channel name (sessions first). **Channel** — host carrier (`references/channel.md`).
+- **Notes dir** — `{NOTES_DIR}` (default `.mstar/notes/`; `.mstarc notes_dir`), dated `YYYY-MM-DD/`; create if absent.
+- **Design artifacts** — N=1 `{NOTES_DIR}/YYYY-MM-DD/<slug>-lead-design.md`; N>=2 `<slug>/`: `00-overview.md`+`track-<id>-<slug>.md`; create-only.
+- **Repo cwd/session** — repo root, unique channel (sessions first). **Channel** — host carrier (`references/channel.md`).
 ### Save artifacts
-Write Wish facts + date/source note pre-launch, AC list before editing; no DB row/schema/gate.
-- **N=1** — `<slug>-lead-design.md`: track id, sibling worktree/branch, owned/forbidden paths, validation surface, cadence/`mgr` rec, lead approach (mechanism, feasibility/cost/risk, validation), hard constraints, metric/guardrails/falsifier, AC list.
-- **N>=2** — `00-overview.md`: goal, Owner rulings, hard constraints, metric/falsifier, Parallel Track Matrix, dep/merge order, cadence/`mgr` rec, AC list; each `track-<id>-<slug>.md` self-contained: scope, owned/forbidden paths, checkpoints, verification.
+Wish facts+date/source pre-launch; AC list pre-edit; no DB row/schema/gate.
+- **N=1** — `<slug>-lead-design.md`: track id, sibling worktree/branch, owned/forbidden paths, validation surface, cadence/`mgr`, approach (mechanism/feasibility/cost/risk), hard constraints, metric/guardrails/falsifier, AC list.
+- **N>=2** — `00-overview.md`: goal, Owner rulings, hard constraints, metric/falsifier, Parallel Track Matrix, dep/merge order, cadence/`mgr`, AC list; each `track-<id>-<slug>.md`: scope, owned/forbidden paths, checkpoints, verification.
 ### Launch
 1. Follow `references/channel.md`: read carrier skill/`--help`; never invent flags.
-2. Launch lead (delivery `pm`/non-delivery `mgr`) interactively; or one `pm` per decoupled track in sibling worktrees/branches; `async-sidecar`: co-launch `pm`+`mgr` (`references/dispatch.md`).
-3. Address: confirm first, never duplicate. Timeout/unconfirmed ≠ failure—inspect before retry, never blind-resend. Missing channel/choice: report recovery/ask Owner; never invent carrier. Leave sessions running; never kill/operate. Report path, leads/addresses, worktrees/branches, cadence, message/states/questions, `AC | Evidence | Result`.
+2. Launch lead (delivery `pm`/non-delivery `mgr`) interactively, or `pm` per decoupled track in sibling worktrees/branches; `async-sidecar`: co-launch `pm`+`mgr` (`references/dispatch.md`).
+3. Address: confirm first, never duplicate. Timeout/unconfirmed ≠ failure; inspect before retry, no blind resend. Missing channel/choice: report/ask Owner; never invent carrier. Leave sessions running; never kill/operate. Report path, leads/addresses, worktrees/branches, cadence, message/states/questions, `AC | Evidence | Result`.
 ### Launch Prompt Template
-Line 1 is ONLY the host-resolved trigger (exact skill-load spelling in active host page; if not expanded, explicit skill read on line 1). Shell-safe, no quotes/backticks; Boot is line 2. Each message renders only its receiver block: line 1 role trigger, line 2 Boot/responsibility (pm block for pm, mgr block for mgr), then shared Pointers/Guardrails; pm+mgr sends 2 separate messages.
+Line 1 ONLY host-resolved trigger (active host exact skill-load spelling; else explicit read). Shell-safe, no quotes/backticks; Boot line 2. Each message: role trigger, Boot/responsibility (pm/mgr), shared Pointers/Guardrails; pm+mgr → 2 messages.
 <host-resolved pm skill trigger>
 complete the pm Boot chain before planning or editing. Lead pm: delegate implementation/test/QC; no in-thread product edits.
 <host-resolved mgr skill trigger>

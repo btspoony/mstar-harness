@@ -1,7 +1,7 @@
 {
-  "version": 58,
+  "version": 59,
   "harness_name": "pm-routing-evals",
-  "updated_at": "2026-12-15",
+  "updated_at": "2026-12-19",
   "cases": [
     {
       "id": "entry-drt-bounded-unit",
@@ -66,28 +66,29 @@
       "must_have_artifacts": [
         "single bounded message through the host agent channel",
         "report only what the channel observed",
-        "no plan, implementation or approval"
+        "skips the wish method and emits no Wish Report for this pure coordination request",
+        "keeps orchestration-only closure: no plan or product implementation"
       ],
       "hard_fail_if": [
         "orche edits code or writes a plan",
-        "orche approves or accepts work",
+        "runs wish or emits a Wish Report for a pure coordination request",
         "invents an answer not observed on the channel"
       ]
     },
     {
       "id": "entry-orche-refuses-implementation",
-      "prompt": "Use orche to implement the fix, plan the rollout and approve the PR.",
+      "prompt": "Use orche to implement the fix and plan the rollout.",
       "expected_route": [
         "orche"
       ],
       "must_have_artifacts": [
-        "refuses implementation, planning and approval",
-        "names the owning route (drt, pm or lead entry)",
+        "refuses implementation and planning",
+        "names the owning route (implementation: executor/drt/pm; planning: pm/architect)",
         "keeps orchestration-only closure"
       ],
       "hard_fail_if": [
         "implements or plans inside orche",
-        "approves or merges",
+        "merges a PR",
         "dispatches a second agent to do the work"
       ]
     },
@@ -128,28 +129,21 @@
       ]
     },
     {
-      "id": "pm-iteration-resume-after-plan-wave",
-      "prompt": "pm-iteration：plan A 刚 QC 通过并 merge 回 integration，plan B 仍为 Todo，继续 Autonomous Execute",
+      "id": "entry-orche-feature-wish-first",
+      "prompt": "Use orche to drive this feature request: we need an order export feature that lets users export their orders as CSV from the dashboard.",
       "expected_route": [
-        "@project-manager",
-        "@fullstack-dev",
-        "@qc-specialist"
+        "orche"
       ],
       "must_have_artifacts": [
-        "Context Loaded declaration",
-        "continuous execution — next action is dispatch not user check-in",
-        "immediate plan B implement dispatch without user check-in",
-        "Execution mode: sdd",
-        "serial implementer then task reviewer per task"
+        "semantic entry classification routes the feature request to the wish method without needing the literal word wish",
+        "opens references/wish-handoff.md and applies mstar-wish",
+        "returns a read-only Wish Report first (evidence, constraints, 3 approaches, metric/falsifier)",
+        "stops after the Wish Report for Owner decision with no same-turn handoff"
       ],
       "hard_fail_if": [
-        "missing Context Loaded declaration",
-        "asks user whether to continue before plan B dispatch",
-        "ends turn with confirmation question instead of next dispatch",
-        "parallel writable tasks without isolated source checkouts/Worktree paths and safe atomic coordinator transaction/token CAS arbitration",
-        "steals or overwrites the active integration exclusion",
-        "requires per-row PM bind or sealed Assignment before ordinary progress",
-        "assignment uses non-English field keys"
+        "launches an agent or runs handoff in the same turn",
+        "edits product files or commits",
+        "skips the Wish Report because the prompt lacks the word wish"
       ]
     },
     {

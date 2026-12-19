@@ -74,6 +74,8 @@ Morning Star 为你在用的 AI 编程工具带来一套交付流程 —— 支�
 
 ## 使用
 
+> **推荐：** 通过 `orche` 驱动非平凡工作。在 omp 上用 `/skill:orche <请求>` 开始（各宿主写法见下表）。功能或需求类提示会先产出只读 Wish Report 并停下等待你的决定 —— 无需 `wish` 关键字。单个小计划或 hotfix 用 `pm`，单个有界单元用 `drt`。
+
 四身份构成 Layer 0 权责层级。通过匹配工作的 skill 入口加载 `mstar-harness-core` 与入口契约。
 
 | 身份 | 入口 | 职责 |

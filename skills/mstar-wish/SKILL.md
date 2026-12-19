@@ -1,6 +1,6 @@
 ---
 name: mstar-wish
-description: "Use for delusional 10x/100x wishes or `/amazing-wish`: falsifiable target, 3 approaches, cheapest falsifier. Read-only."
+description: "Use when feature, requirement or goal needs 10x/100x analysis or `/amazing-wish`: falsifiable target, 3 approaches, cheapest falsifier. Read-only."
 ---
 
 # Morning Star Wish
