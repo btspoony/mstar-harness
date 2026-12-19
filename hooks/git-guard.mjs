@@ -79,6 +79,7 @@ const GH_API_VALUE_OPTS = new Set([
   "--input",
   "--cache",
 ]);
+const GH_API_SHORT_VALUE_OPTS = new Set(["H", "f", "F", "q", "t", "p"]);
 const NPM_VALUE_OPTS = new Set([
   "-C",
   "--prefix",
@@ -201,6 +202,10 @@ function splitShellSegments(command) {
       continue;
     }
     if (ch === ";" || ch === "|" || ch === "\n" || ch === "(" || ch === ")") {
+      flushSegment();
+      continue;
+    }
+    if (ch === "&" && command[i - 1] !== ">" && command[i - 1] !== "<" && command[i + 1] !== ">") {
       flushSegment();
       continue;
     }
@@ -428,6 +433,10 @@ function inspectDestructiveGit(inv) {
         hasDryRun = true;
         continue;
       }
+      if (token === "--no-dry-run") {
+        hasDryRun = false;
+        continue;
+      }
       if (token === "--exclude") {
         i += 1;
         continue;
@@ -493,7 +502,7 @@ function inspectGhMerge(segment) {
         endpoints.push(...args.slice(i + 1));
         break;
       }
-      if (token === "-X" || token === "--method") {
+      if (token === "--method") {
         method = args[i + 1] ?? "";
         i += 1;
         continue;
@@ -502,15 +511,34 @@ function inspectGhMerge(segment) {
         method = token.slice("--method=".length);
         continue;
       }
-      if (token.startsWith("-X") && token.length > 2) {
-        method = token.slice(2);
-        continue;
-      }
       if (GH_API_VALUE_OPTS.has(token)) {
         i += 1;
         continue;
       }
-      if (token.startsWith("-")) continue;
+      if (token.startsWith("--")) continue;
+      if (token.startsWith("-") && token.length > 1) {
+        const flags = token.slice(1);
+        for (let j = 0; j < flags.length; j += 1) {
+          const ch = flags[j];
+          if (ch === "X") {
+            if (j + 1 < flags.length) {
+              const rest = flags.slice(j + 1);
+              method = rest.startsWith("=") ? rest.slice(1) : rest;
+            } else if (i + 1 < args.length) {
+              method = args[i + 1] ?? "";
+              i += 1;
+            } else {
+              method = "";
+            }
+            break;
+          }
+          if (GH_API_SHORT_VALUE_OPTS.has(ch)) {
+            if (j + 1 === flags.length && i + 1 < args.length) i += 1;
+            break;
+          }
+        }
+        continue;
+      }
       endpoints.push(token);
     }
     const isPut = method.toUpperCase() === "PUT";

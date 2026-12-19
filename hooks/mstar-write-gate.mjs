@@ -12988,7 +12988,7 @@ try {
   const manifestConfigCache = new Map;
   const envPaths = parseEnvLockedPaths(process.env.MSTAR_LOCKED_PATHS);
   const cwdManifestRoot = resolveManifestRootForDir(cwd, dirRootCache);
-  const cwdCheckoutRoot = envPaths.length > 0 ? resolveGitToplevel(cwd) ?? resolve8(cwd) : cwdManifestRoot;
+  const cwdCheckoutRoot = envPaths.length > 0 ? resolveGitToplevel(cwd) ?? cwdManifestRoot ?? resolve8(cwd) : cwdManifestRoot;
   const canonicalCwdRoot = cwdCheckoutRoot !== null ? canonicalizeExistingPath(cwdCheckoutRoot) : null;
   let cwdManifestEntries = [];
   let envEntries = [];

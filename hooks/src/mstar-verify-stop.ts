@@ -7,7 +7,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const AUTONOMOUS_MARKER_FILE = ".mstar-autonomous-stop";
-const COUNTER_DIR_NAME = "mstar-verify-stop";
+const COUNTER_DIR_NAME =
+  typeof process.getuid === "function" ? `mstar-verify-stop-${process.getuid()}` : "mstar-verify-stop";
 const GIT_TOPLEVEL_TIMEOUT_MS = 2000;
 const CHECK_TIMEOUT_MS = 115000;
 const CHECK_MAX_BUFFER_BYTES = 10 * 1024 * 1024;
@@ -72,9 +73,13 @@ function displaySafe(text: string): string {
   return text.replace(/[\x00-\x1f\x7f]/g, (ch) => `\\x${ch.charCodeAt(0).toString(16).padStart(2, "0")}`);
 }
 
+function counterDirPath(): string {
+  return join(tmpdir(), COUNTER_DIR_NAME);
+}
+
 function counterPathFor(canonicalRoot: string, sessionId: string): string {
   const digest = createHash("sha256").update(`${canonicalRoot}\0${sessionId}`).digest("hex").slice(0, 16);
-  return join(tmpdir(), COUNTER_DIR_NAME, `${digest}.json`);
+  return join(counterDirPath(), `${digest}.json`);
 }
 
 function readTries(counterPath: string): number {
@@ -89,7 +94,7 @@ function readTries(counterPath: string): number {
 }
 
 function writeTries(counterPath: string, tries: number): void {
-  mkdirSync(join(tmpdir(), COUNTER_DIR_NAME), { recursive: true });
+  mkdirSync(counterDirPath(), { recursive: true, mode: 0o700 });
   writeFileSync(counterPath, JSON.stringify({ tries, updatedAt: new Date().toISOString() }), "utf8");
 }
 

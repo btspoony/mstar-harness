@@ -688,6 +688,39 @@ describe("write gate - opt-in tamper-lock", () => {
     expect(unlocked.stderr).toBe("");
   });
 
+  test("resolves relative MSTAR_LOCKED_PATHS against ancestor manifest root in a non-git subdirectory", () => {
+    const root = lockRepo("wgate-lock-nongit-");
+    mkdirSync(join(root, ".mstar"), { recursive: true });
+    writeFileSync(
+      join(root, ".mstar", "locked-paths.json"),
+      JSON.stringify({ paths: ["scripts/check.sh"], reason: "ancestor manifest lock" }),
+    );
+    const subCwd = join(root, "src");
+
+    const envHit = runGate(writeEvent({ file_path: "../.claude/settings.json", content: "{}" }, subCwd), {
+      env: { MSTAR_LOCKED_PATHS: ".claude/settings.json" },
+    });
+    expect(envHit.exitCode).toBe(2);
+    expect(envHit.stdout).toBe("");
+    expect(envHit.stderr).toContain("[Morning Star write gate] blocked Write to .claude/settings.json");
+    expect(envHit.stderr).toContain("[high] write.tamper-lock:");
+
+    const manifestHit = runGate(writeEvent({ file_path: "../scripts/check.sh", content: "tamper" }, subCwd), {
+      env: { MSTAR_LOCKED_PATHS: ".claude/settings.json" },
+    });
+    expect(manifestHit.exitCode).toBe(2);
+    expect(manifestHit.stdout).toBe("");
+    expect(manifestHit.stderr).toContain("[Morning Star write gate] blocked Write to scripts/check.sh");
+    expect(manifestHit.stderr).toContain("ancestor manifest lock");
+
+    const unlocked = runGate(writeEvent({ file_path: "app.ts", content: "export const ok = true;\n" }, subCwd), {
+      env: { MSTAR_LOCKED_PATHS: ".claude/settings.json" },
+    });
+    expect(unlocked.exitCode).toBe(0);
+    expect(unlocked.stdout).toBe("");
+    expect(unlocked.stderr).toBe("");
+  });
+
   test("cyclic symlink target while tamper-lock is active fails closed with write.symlink-resolution-refused", () => {
     const root = lockRepo();
     symlinkSync("cycle-b", join(root, "cycle-a"));

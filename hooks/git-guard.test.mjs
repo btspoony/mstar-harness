@@ -115,6 +115,8 @@ describe("git-guard destructive git operations", () => {
     "git clean -fdx",
     "git clean -df",
     "git clean -d -f",
+    "git clean -n --no-dry-run -fd",
+    "git clean -nf --no-dry-run",
   ])("denies %s with recovery text", (command) => {
     expectDenied(command, ["MSTAR_ALLOW_DESTRUCTIVE_GIT=1", "MSTAR_BRANCH_GUARD=off"]);
   });
@@ -149,6 +151,7 @@ describe("git-guard destructive git operations", () => {
     "git clean -nd",
     "git clean -nf",
     "git clean -n -e -f",
+    "git clean --no-dry-run -n -fd",
   ])("allows safe command %s", (command) => {
     expect(runGuard(command)).toEqual({});
   });
@@ -185,6 +188,10 @@ describe("git-guard PR merge commands", () => {
     "gh api --method PUT repos/o/r/pulls/current/merge",
     "gh api --method=put /repos/o/r/merge",
     "gh api -XPUT repos/o/r/pulls/123/merge",
+    "gh api -iX PUT repos/o/r/pulls/$PR/merge",
+    "gh api -iXPUT /repos/o/r/merge",
+    "gh api -sX PUT /repos/o/r/pulls/42/merge",
+    "gh api -sX PUT /repos/o/r/pulls/$PR/merge",
   ])("denies %s with recovery text", (command) => {
     expectDenied(command, ["MSTAR_ALLOW_PR_MERGE=1", "MSTAR_BRANCH_GUARD=off"], { gitInit: false });
   });
@@ -198,6 +205,11 @@ describe("git-guard PR merge commands", () => {
     "gh api repos/o/r/pulls/123/reviews",
     'gh api repos/o/r/pulls/123/comments -f body="/pulls/1/merge"',
     "gh api -X PUT repos/o/r/pulls/123/update-branch",
+    'gh api -iH "Accept: X" /repos/o/r/merge',
+    "gh api -iHXPUT /repos/o/r/merge",
+    'gh api -iH "X-Ref: /pulls/1/merge" repos/o/r/pulls/123',
+    "gh api -iX GET /repos/o/r/merge",
+    "gh api -iX GET repos/o/r/pulls/$PR/merge",
   ])("allows safe command %s", (command) => {
     expect(runGuard(command, { gitInit: false })).toEqual({});
   });
@@ -263,6 +275,11 @@ describe("git-guard multi-segment and quoting", () => {
     ["(cd sub && git restore src/a.ts)", "MSTAR_ALLOW_DESTRUCTIVE_GIT=1"],
     ["command git reset --hard", "MSTAR_ALLOW_DESTRUCTIVE_GIT=1"],
     ["env npm publish", "MSTAR_ALLOW_PUBLISH=1"],
+    ["echo ok & git reset --hard", "MSTAR_ALLOW_DESTRUCTIVE_GIT=1"],
+    ["true & gh pr merge 123", "MSTAR_ALLOW_PR_MERGE=1"],
+    ["true & npm publish", "MSTAR_ALLOW_PUBLISH=1"],
+    ["git status & git push --force origin main", "MSTAR_BRANCH_GUARD=off"],
+    ["git reset >&2 --hard", "MSTAR_ALLOW_DESTRUCTIVE_GIT=1"],
   ])("denies multi-segment or wrapped command %s", (command, escapeToken) => {
     expectDenied(command, [escapeToken]);
   });
@@ -272,6 +289,8 @@ describe("git-guard multi-segment and quoting", () => {
     "echo 'gh pr merge 123; npm publish'",
     "# git reset --hard\ngit status",
     'git commit -m "avoid; git reset --hard"',
+    "echo ok & git status",
+    "git status >&2",
   ])("does not false-trigger on quoted text or comments: %s", (command) => {
     expect(runGuard(command, { branch: "feat/demo" })).toEqual({});
   });

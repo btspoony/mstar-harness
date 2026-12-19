@@ -647,7 +647,8 @@ try {
 
   const envPaths = parseEnvLockedPaths(process.env.MSTAR_LOCKED_PATHS);
   const cwdManifestRoot = resolveManifestRootForDir(cwd, dirRootCache);
-  const cwdCheckoutRoot = envPaths.length > 0 ? (resolveGitToplevel(cwd) ?? resolve(cwd)) : cwdManifestRoot;
+  const cwdCheckoutRoot =
+    envPaths.length > 0 ? (resolveGitToplevel(cwd) ?? cwdManifestRoot ?? resolve(cwd)) : cwdManifestRoot;
   const canonicalCwdRoot = cwdCheckoutRoot !== null ? canonicalizeExistingPath(cwdCheckoutRoot) : null;
 
   let cwdManifestEntries: TamperLockEntry[] = [];

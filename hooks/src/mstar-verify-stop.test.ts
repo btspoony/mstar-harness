@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -92,7 +92,7 @@ afterAll(() => {
   }
 });
 
-describe("mstar-verify-stop - activation and kill-switch (Option 3a)", () => {
+describe("mstar-verify-stop - autonomous-only activation and kill-switch", () => {
   test("local interactive default exits 0 silently without executing scripts/check.sh", () => {
     const sentinel = ".check-ran";
     const { root } = makeTempGitRepo("vstop-local", `touch "${sentinel}"\necho "should not run" >&2\nexit 1`);
@@ -311,6 +311,22 @@ describe("mstar-verify-stop - per-worktree and per-session isolation", () => {
     const betaTry2 = runSource({ cwd: root, session_id: "sess-beta" }, { env: { MSTAR_AUTONOMOUS_STOP: "1" } });
     expect(betaTry2.exitCode).toBe(2);
     expect(betaTry2.stderr).toContain("attempt 2/3");
+  });
+
+  test("scopes try-counter directory per UID with 0o700 permissions on POSIX", () => {
+    if (typeof process.getuid !== "function") return;
+    const { root } = makeTempGitRepo("vstop-uid", 'echo "fail" >&2\nexit 1');
+    const isolatedTmp = realpathSync(mkdtempSync(join(tmpdir(), "vstop-tmp-")));
+    tempRoots.push(isolatedTmp);
+
+    const run = runSource(
+      { cwd: root, session_id: "sess-uid" },
+      { env: { MSTAR_AUTONOMOUS_STOP: "1", TMPDIR: isolatedTmp } },
+    );
+    expect(run.exitCode).toBe(2);
+    const counterDir = join(isolatedTmp, `mstar-verify-stop-${process.getuid()}`);
+    expect(existsSync(counterDir)).toBe(true);
+    expect(statSync(counterDir).mode & 0o777).toBe(0o700);
   });
 });
 

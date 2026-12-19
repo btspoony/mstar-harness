@@ -66,6 +66,7 @@ function nodeRunGate(payload: unknown, env: Record<string, string> = {}): {
   const merged = { ...process.env };
   delete merged.MSTAR_WRITE_GATE;
   delete merged.MSTAR_HARNESS_DIR;
+  delete merged.MSTAR_LOCKED_PATHS;
   Object.assign(merged, env);
   const proc = spawnSync("node", [OUTFILE], {
     input: typeof payload === "string" ? payload : JSON.stringify(payload),

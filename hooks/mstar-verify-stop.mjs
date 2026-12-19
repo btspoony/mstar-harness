@@ -8,7 +8,7 @@ import { mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync,
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 var AUTONOMOUS_MARKER_FILE = ".mstar-autonomous-stop";
-var COUNTER_DIR_NAME = "mstar-verify-stop";
+var COUNTER_DIR_NAME = typeof process.getuid === "function" ? `mstar-verify-stop-${process.getuid()}` : "mstar-verify-stop";
 var GIT_TOPLEVEL_TIMEOUT_MS = 2000;
 var CHECK_TIMEOUT_MS = 115000;
 var CHECK_MAX_BUFFER_BYTES = 10 * 1024 * 1024;
@@ -69,9 +69,12 @@ function isRegularFile(filePath) {
 function displaySafe(text) {
   return text.replace(/[\x00-\x1f\x7f]/g, (ch) => `\\x${ch.charCodeAt(0).toString(16).padStart(2, "0")}`);
 }
+function counterDirPath() {
+  return join(tmpdir(), COUNTER_DIR_NAME);
+}
 function counterPathFor(canonicalRoot, sessionId) {
   const digest = createHash("sha256").update(`${canonicalRoot}\x00${sessionId}`).digest("hex").slice(0, 16);
-  return join(tmpdir(), COUNTER_DIR_NAME, `${digest}.json`);
+  return join(counterDirPath(), `${digest}.json`);
 }
 function readTries(counterPath) {
   try {
@@ -85,7 +88,7 @@ function readTries(counterPath) {
   }
 }
 function writeTries(counterPath, tries) {
-  mkdirSync(join(tmpdir(), COUNTER_DIR_NAME), { recursive: true });
+  mkdirSync(counterDirPath(), { recursive: true, mode: 448 });
   writeFileSync(counterPath, JSON.stringify({ tries, updatedAt: new Date().toISOString() }), "utf8");
 }
 function clearCounter(counterPath) {
