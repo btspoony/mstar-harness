@@ -244,7 +244,6 @@ export function ingestRecords(
         });
         continue;
       }
-      associate(db, context, marker.localId, record);
       const desired = labelOfKind(localKind, context.mapping);
       const owned = ownedLabels(ledger, localKind, context.mapping);
       const presentOwned = (record.labels ?? []).filter((label) => owned.includes(label));
@@ -255,6 +254,8 @@ export function ingestRecords(
         (ledger?.lastRequestHash != null &&
           remoteHash(record, presentOwned, context.mapping) !== ledger.lastRequestHash);
       if (stale) {
+        // see docs/specs/architecture/collaboration-authority.md — a first ingest with no ledger row must not bind an identity while reporting no local write; an existing row still advances its watermark.
+        if (ledger !== null) associate(db, context, marker.localId, record);
         report.drift.push({
           ...entry,
           localId: marker.localId,
@@ -265,6 +266,7 @@ export function ingestRecords(
         });
         continue;
       }
+      associate(db, context, marker.localId, record);
       report.associated.push({ ...entry, localId: marker.localId });
     } catch (error) {
       if (!(error instanceof SyncError)) throw error;

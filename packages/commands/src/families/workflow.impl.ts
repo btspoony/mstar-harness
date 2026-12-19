@@ -444,7 +444,7 @@ function engineRecoveryText(
   const recovery = proofIncomplete
     ? `Omit --attestation and the engine GENERATES the settlement document from the addressed holder rows itself, naming the listed ACTIVE coordinator session(s) in details.active_holder_sessions, and records it with the adoption — that is the supported default. Alternatively, add each listed session to the supplied document's stoppedSessions with state "stopped" or "reloaded" and retry. The refusal details include the full attestationContract schema and constraints; rows outside the addressed workflow are never settled.`
     : adoptionRefusal === "self-settlement"
-        ? "Run the adoption from a distinct operator identity — an acquired session id other than the ACTIVE holder row this adoption settles; the settlement must come from an observer other than the identity being settled."
+        ? "A supplied proof must never name the invoking session as stopped or reloaded. Omit --attestation and the engine generates the settlement document from the addressed holder rows itself — it relinquishes the invoking session's own ACTIVE row without a stop claim and attests any other ACTIVE holder(s); alternatively, remove the invoking session from the supplied document's stoppedSessions while covering any other ACTIVE holder(s) with stopped or reloaded evidence."
         : code.startsWith("workflow.discard-")
           ? code === "workflow.discard-not-terminal"
             ? details?.registry_present === true && (details?.status === "completed" || details?.status === "failed" || details?.status === "stopped")
@@ -568,11 +568,12 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflowArg
   }
   // Recovery prose names the addressed workflow and root whenever the refusal supplies them;
   // every dynamic value is shell-quoted through the shared renderer. see packages/commands/src/refusal-recovery.ts (formatRecoveryArgv)
-  const workflow = typeof details?.workflow_id === "string" && details.workflow_id !== ""
+  const rawWorkflow = typeof details?.workflow_id === "string" && details.workflow_id !== ""
     ? details.workflow_id
     : typeof workflowArg === "string" && workflowArg !== ""
       ? workflowArg
       : "<workflow-id>";
+  const workflow = formatRecoveryArgv([rawWorkflow]);
   const quotedControlRoot = controlRoot === null ? "" : ` --harness ${formatRecoveryArgv([controlRoot])}`;
   const refusalDetails = details === undefined
     ? (controlRoot === null ? undefined : { harness: controlRoot })
@@ -817,9 +818,7 @@ async function executeTransitionBody(transition: (typeof transitions)[number], i
         });
         return ok(id, applied, await workflowNext(id, workflowId, applied, { context, harness: input.harness }));
       } catch (error) {
-        return await engineRefusal(id, error, {
-          context, harness: input.harness, ...(typeof input.path === "string" ? { path: input.path } : {}),
-        }, input.workflow);
+        return await engineRefusal(id, error, { context, harness: input.harness }, input.workflow);
       }
     }
 }

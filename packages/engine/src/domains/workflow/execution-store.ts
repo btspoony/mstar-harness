@@ -1920,10 +1920,11 @@ export async function adoptTerminalWorkflow(
     if (proof.stoppedSessions.some((session) => session.sessionId === caller.sessionId)) {
       throw new ExecutionError(
         "execution.adoption-refused",
-        `the adopting caller ${JSON.stringify(caller.sessionId)} is named as stopped/reloaded by this adoption's proof; terminal ` +
-          `adoption settles a workflow's ACTIVE holder rows and never the identity making the call, so the attested stop must come ` +
-          `from a distinct operator identity. Rerun from a session id other than the one the proof names stopped, with a stop list ` +
-          `covering only the addressed workflow's ACTIVE holder(s).`,
+        `the adopting caller ${JSON.stringify(caller.sessionId)} is named as stopped/reloaded by this adoption's proof, but terminal ` +
+          `adoption settles a workflow's ACTIVE holder rows and never claims the identity making the call stopped. Omit --attestation ` +
+          `so the engine generates the settlement document \u2014 it relinquishes the caller's own ACTIVE row without a stop claim and ` +
+          `attests the workflow's other ACTIVE holder(s) \u2014 or remove the caller from the supplied document's stoppedSessions while ` +
+          `covering any other ACTIVE holder(s) with stopped/reloaded evidence.`,
         { workflow_id: input.workflowId, caller_session_id: caller.sessionId, adoption_refusal: "self-settlement" },
       );
     }

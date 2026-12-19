@@ -10,7 +10,7 @@ import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
 import type { CommandDefinition, CommandEnvelope, CommandRequirement, InvocationContext } from "../types.js";
 import { refusalEnvelope } from "../envelope.js";
-import { renderRecovery } from "../refusal-recovery.js";
+import { formatRecoveryArgv, renderRecovery } from "../refusal-recovery.js";
 import type { ProcessResult } from "../effects/process.js";
 import { unexpectedThrowFailure } from "./family-refusal.js";
 import type { ReviewCommand } from "./pr-review.js";
@@ -277,7 +277,7 @@ function definitions(): readonly CommandDefinition[] {
         if (!input.workflow) throw new SddScriptError("usage: worktree cleanup --workflow <id>", 2);
         return await cleanupWorktrees(input, invocation);
       } catch (error) {
-        return failure("worktree.cleanup", error, invocation);
+        return failure("worktree.cleanup", cleanupFailure(error, input, invocation), invocation);
       }
     }),
   ];
@@ -333,6 +333,22 @@ async function gitProbe(invocation: InvocationContext, args: readonly string[], 
  */
 function cleanupRefused(message: string): Error {
   return Object.assign(new Error(message), { code: "worktree.cleanup.refused" });
+}
+/** Apply failures keep the selected workflow and explicit resolved harness so the refusal publishes a runnable retry. see packages/commands/src/families/process.ts (cleanupRefused) */
+function cleanupFailure(error: unknown, input: Input, invocation: InvocationContext): unknown {
+  if (error === null || typeof error !== "object" || !("code" in error) || error.code !== "worktree.cleanup.refused") return error;
+  const existing = "details" in error && isPlainObject(error.details) ? error.details : {};
+  const harness = input.harness === undefined ? undefined : resolveProcessHarnessDir(invocation.cwd, input.harness) ?? input.harness;
+  const details: Record<string, unknown> = {
+    ...existing,
+    ...(input.workflow === undefined ? {} : { workflow_id: input.workflow, selected_workflow: input.workflow }),
+    ...(harness === undefined ? {} : { harness }),
+  };
+  return Object.assign(new Error(errorText(error)), { code: error.code, details });
+}
+/** One observed Git command in operator text, shell-quoted through the shared renderer. see packages/commands/src/refusal-recovery.ts (formatRecoveryArgv) */
+function gitCommand(args: readonly string[]): string {
+  return formatRecoveryArgv(["git", ...args]);
 }
 /** A cleanup read or mutation whose non-zero exit is an expected operator blocker.
  * see packages/commands/src/families/process.ts (cleanupRefused) */
@@ -405,13 +421,13 @@ async function rollbackReviewCheckout(invocation: InvocationContext, repoRoot: s
     clause: `the review worktree ${worktreePath} was retained because ${reason}; ${recovery}`, shape,
     ...(preserveHead === undefined ? {} : { preserveHead }),
   });
-  const unreadable = (fact: string, error: unknown): RollbackRetained => retained(`its ${fact} could not be read (${errorText(error)})`, `inspect it with git -C ${worktreePath} status --porcelain and git -C ${repoRoot} worktree list --porcelain, then remove the checkout with git -C ${repoRoot} worktree remove ${worktreePath} once it is clean and unlocked`, "unknown");
+  const unreadable = (fact: string, error: unknown): RollbackRetained => retained(`its ${fact} could not be read (${errorText(error)})`, `inspect it with ${gitCommand(["-C", worktreePath, "status", "--porcelain"])} and ${gitCommand(["-C", repoRoot, "worktree", "list", "--porcelain"])}, then remove the checkout with ${gitCommand(["-C", repoRoot, "worktree", "remove", worktreePath])} once it is clean and unlocked`, "unknown");
   let inventory: WorktreeRegistration[];
   try {
     inventory = parseWorktreeInventory(await git(invocation, ["worktree", "list", "--porcelain"], repoRoot));
   } catch (error) {
     if (isCancellation(invocation, error)) throw error;
-    return retained(`the live worktree inventory could not be read (${errorText(error)})`, `inspect git -C ${repoRoot} worktree list --porcelain, then remove the checkout with git -C ${repoRoot} worktree remove ${worktreePath} once it is clean and unlocked`, "unknown");
+    return retained(`the live worktree inventory could not be read (${errorText(error)})`, `inspect ${gitCommand(["-C", repoRoot, "worktree", "list", "--porcelain"])}, then remove the checkout with ${gitCommand(["-C", repoRoot, "worktree", "remove", worktreePath])} once it is clean and unlocked`, "unknown");
   }
   const registration = inventory.find((entry) => entry.path === canonicalCheckoutPath(worktreePath));
   // see packages/commands/src/families/process.ts (rollbackReviewCheckout) - an absent registration gives this helper
@@ -419,12 +435,12 @@ async function rollbackReviewCheckout(invocation: InvocationContext, repoRoot: s
   // of passing as "nothing left behind".
   if (registration === undefined) {
     if (!fs.existsSync(worktreePath)) return undefined;
-    return retained(`it is not a registered worktree while its directory still exists`, `inspect ${worktreePath} with ls -a and delete it with rm -rf ${worktreePath} once nothing in it is needed; this setup has no registration to remove`, "unregistered");
+    return retained(`it is not a registered worktree while its directory still exists`, `inspect it with ${formatRecoveryArgv(["ls", "-a", worktreePath])} and delete it with ${formatRecoveryArgv(["rm", "-rf", worktreePath])} once nothing in it is needed; this setup has no registration to remove`, "unregistered");
   }
-  if (registration.locked) return retained("it is locked", `confirm the lock is no longer needed, run git -C ${repoRoot} worktree unlock ${worktreePath}, then remove it with git -C ${repoRoot} worktree remove ${worktreePath}`, "locked");
+  if (registration.locked) return retained("it is locked", `confirm the lock is no longer needed, run ${gitCommand(["-C", repoRoot, "worktree", "unlock", worktreePath])}, then remove it with ${gitCommand(["-C", repoRoot, "worktree", "remove", worktreePath])}`, "locked");
   const identity = rollbackIdentityBlocker(created, registration);
   if (identity !== undefined) {
-    return retained(`it no longer sits at the head and branch this setup created (${identity.created} became ${identity.observed})`, `preserve the work that moved it with git -C ${worktreePath} branch <name> ${registration.head === "" ? "HEAD" : registration.head}, then remove the checkout with git -C ${repoRoot} worktree remove ${worktreePath}`, "moved", registration.head === "" ? undefined : registration.head);
+    return retained(`it no longer sits at the head and branch this setup created (${identity.created} became ${identity.observed})`, `preserve the work that moved it with ${gitCommand(["-C", worktreePath, "branch", "<name>", registration.head === "" ? "HEAD" : registration.head])}, then remove the checkout with ${gitCommand(["-C", repoRoot, "worktree", "remove", worktreePath])}`, "moved", registration.head === "" ? undefined : registration.head);
   }
   let status: string;
   try { status = await git(invocation, ["status", "--porcelain"], worktreePath); }
@@ -432,25 +448,25 @@ async function rollbackReviewCheckout(invocation: InvocationContext, repoRoot: s
     if (isCancellation(invocation, error)) throw error;
     return unreadable("working tree state", error);
   }
-  if (status !== "") return retained(`it has uncommitted changes (${status.split(/\r?\n/).slice(0, 5).join("; ")})`, `commit, stash or discard those changes in ${worktreePath}, then remove it with git -C ${repoRoot} worktree remove ${worktreePath}`, "dirty");
+  if (status !== "") return retained(`it has uncommitted changes (${status.split(/\r?\n/).slice(0, 5).join("; ")})`, `commit, stash or discard those changes in ${worktreePath}, then remove it with ${gitCommand(["-C", repoRoot, "worktree", "remove", worktreePath])}`, "dirty");
   let top: string;
   try { top = await git(invocation, ["rev-parse", "--show-toplevel"], worktreePath); }
   catch (error) {
     if (isCancellation(invocation, error)) throw error;
     return unreadable("checkout root", error);
   }
-  if (canonicalCheckoutPath(top) !== canonicalCheckoutPath(worktreePath)) return retained(`the directory is not that checkout's root (git reported ${top})`, `inspect ${worktreePath} and remove only your own registration with git -C ${repoRoot} worktree remove ${worktreePath}`, "not-root");
+  if (canonicalCheckoutPath(top) !== canonicalCheckoutPath(worktreePath)) return retained(`the directory is not that checkout's root (git reported ${top})`, `inspect ${worktreePath} and remove only your own registration with ${gitCommand(["-C", repoRoot, "worktree", "remove", worktreePath])}`, "not-root");
   let holders: string;
   try { holders = await git(invocation, ["for-each-ref", "--contains", registration.head, "--format=%(refname)"], repoRoot); }
   catch (error) {
     if (isCancellation(invocation, error)) throw error;
     return unreadable("surviving refs", error);
   }
-  if (holders === "") return retained(`it holds commit ${registration.head}, which no surviving ref contains`, `make that commit reachable with git -C ${worktreePath} branch <name> ${registration.head}, then remove the checkout with git -C ${repoRoot} worktree remove ${worktreePath}`, "unproven", registration.head);
+  if (holders === "") return retained(`it holds commit ${registration.head}, which no surviving ref contains`, `make that commit reachable with ${gitCommand(["-C", worktreePath, "branch", "<name>", registration.head])}, then remove the checkout with ${gitCommand(["-C", repoRoot, "worktree", "remove", worktreePath])}`, "unproven", registration.head);
   try { await git(invocation, ["worktree", "remove", worktreePath], repoRoot); }
   catch (error) {
     if (isCancellation(invocation, error)) throw error;
-    return retained(`git refused the no-force removal (${errorText(error)})`, `fix the reported blocker, then remove it with git -C ${repoRoot} worktree remove ${worktreePath}; when only the registration remains after the directory is gone, run git -C ${repoRoot} worktree prune`, "unknown");
+    return retained(`git refused the no-force removal (${errorText(error)})`, `fix the reported blocker, then remove it with ${gitCommand(["-C", repoRoot, "worktree", "remove", worktreePath])}; when only the registration remains after the directory is gone, run ${gitCommand(["-C", repoRoot, "worktree", "prune"])}`, "unknown");
   }
   return undefined;
 }
@@ -466,7 +482,7 @@ async function reviewSetupRollback(invocation: InvocationContext, error: unknown
   const shapes: string[] = [];
   let preserveHead: string | undefined;
   const rollbackCancelled = (cancellation: unknown): unknown => {
-    residual.push(`nothing was removed because the invocation was cancelled before the checkout's state could be proven; inspect git -C ${created.repoRoot} worktree list --porcelain and rerun the setup when it is no longer being cancelled`);
+    residual.push(`nothing was removed because the invocation was cancelled before the checkout's state could be proven; inspect ${gitCommand(["-C", created.repoRoot, "worktree", "list", "--porcelain"])} and rerun the setup when it is no longer being cancelled`);
     return Object.assign(new Error(`${errorText(error)} ${residual.join("; ")}`), { code: "command.cancelled", cause: cancellation });
   };
   try {
@@ -481,12 +497,12 @@ async function reviewSetupRollback(invocation: InvocationContext, error: unknown
     if (created.branch !== "" && !created.branchPreExisting) {
       try {
         if (await gitProbe(invocation, ["rev-parse", "--verify", "--quiet", `refs/heads/${created.branch}`], created.repoRoot) !== "") {
-          residual.push(`the review branch ${created.branch} this setup created was kept because it holds the fetched head; delete it with git -C ${created.repoRoot} branch -D ${created.branch} once that head is reviewed or merged`);
+          residual.push(`the review branch ${created.branch} this setup created was kept because it holds the fetched head; delete it with ${gitCommand(["-C", created.repoRoot, "branch", "-D", created.branch])} once that head is reviewed or merged`);
           shapes.push("branch-kept");
         }
       } catch (probeError) {
         if (isCancellation(invocation, probeError)) return rollbackCancelled(probeError);
-        residual.push(`the review branch ${created.branch} this setup created could not be verified (${errorText(probeError)}); inspect it with git -C ${created.repoRoot} branch --list ${created.branch}`);
+        residual.push(`the review branch ${created.branch} this setup created could not be verified (${errorText(probeError)}); inspect it with ${gitCommand(["-C", created.repoRoot, "branch", "--list", created.branch])}`);
       }
     }
   } catch (rollbackError) {
@@ -1080,7 +1096,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
     if (expected === undefined || expected.tip !== entry.head || expected.branch !== entry.branch) {
       throw cleanupRefused(`checkout "${row.ref}" no longer matches the facts the plan decided on (${expected === undefined ? "it was not in the inventory this invocation planned from" : `${expected.tip}/${expected.branch ?? "detached"} -> ${entry.head || "unreadable"}/${entry.branch ?? "detached"}`}); rerun mstar worktree cleanup to re-plan it.`);
     }
-    if (entry.locked) throw cleanupRefused(`checkout "${row.ref}" is locked; unlock it with git -C ${main.root} worktree unlock ${row.ref} and rerun mstar worktree cleanup.`);
+    if (entry.locked) throw cleanupRefused(`checkout "${row.ref}" is locked; unlock it with ${gitCommand(["-C", main.root, "worktree", "unlock", row.ref])} and rerun mstar worktree cleanup.`);
     if ((await cleanupGit(invocation, ["status", "--porcelain"], row.ref)) !== "") {
       throw cleanupRefused(`checkout "${row.ref}" is no longer clean; commit, stash or discard its changes, then rerun mstar worktree cleanup.`);
     }
@@ -1345,7 +1361,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
       continue;
     }
     if (row.reason === "cleanup.refuse.locked-worktree") {
-      probeNotes.push(`checkout "${row.ref}" is locked, so cleanup retained it; unlock it with git -C ${main.root} worktree unlock ${row.ref}, then rerun mstar worktree cleanup.`);
+      probeNotes.push(`checkout "${row.ref}" is locked, so cleanup retained it; unlock it with ${gitCommand(["-C", main.root, "worktree", "unlock", row.ref])}, then rerun mstar worktree cleanup.`);
     } else if (row.reason === "cleanup.refuse.dirty-worktree") {
       probeNotes.push(`checkout "${row.ref}" is not clean, so cleanup retained it; commit or stash its changes (or discard them), then rerun mstar worktree cleanup.`);
     }
@@ -1461,7 +1477,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
       }
       const detachedProbe = await processReply(invocation, ["git", "symbolic-ref", "--quiet", "HEAD"], checkout);
       if (detachedProbe.exitCode !== 1) {
-        throw cleanupRefused(`cannot prove the merge evidence for branch ${row.ref}: the recorded delivery checkout ${checkout} must be detached at the delivery head ref ${headRef}; inspect it with git -C ${checkout} symbolic-ref HEAD, then rerun mstar worktree cleanup.`);
+        throw cleanupRefused(`cannot prove the merge evidence for branch ${row.ref}: the recorded delivery checkout ${checkout} must be detached at the delivery head ref ${headRef}; inspect it with ${gitCommand(["-C", checkout, "symbolic-ref", "HEAD"])}, then rerun mstar worktree cleanup.`);
       }
       const baseOid = await gitProbe(invocation, ["rev-parse", "--verify", `${headRef}^{commit}`], main.root);
       const checkoutOid = await gitProbe(invocation, ["rev-parse", "--verify", "HEAD^{commit}"], checkout);
@@ -1469,7 +1485,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
         throw cleanupRefused(`cannot prove the merge evidence for branch ${row.ref}: the recorded delivery checkout ${checkout} must be detached at the delivery head ref ${headRef || "(unrecorded)"} (resolved ${baseOid || "unreadable"}), but its HEAD is ${checkoutOid || "unreadable"}; restore it, then rerun mstar worktree cleanup.`);
       }
       const reply = await processReply(invocation, ["git", "branch", "-d", row.ref], checkout);
-      if (reply.exitCode !== 0) throw cleanupRefused(reply.stderr.trim() || `git branch -d ${row.ref} exited ${reply.exitCode}`);
+      if (reply.exitCode !== 0) throw cleanupRefused(reply.stderr.trim() || `${gitCommand(["branch", "-d", row.ref])} exited ${reply.exitCode}`);
       return true;
     }
     const base = ownerSnapshot?.branch?.target;
@@ -1478,7 +1494,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
       ? ((await processReply(invocation, ["git", "merge-base", "--is-ancestor", target?.tip ?? row.ref, "HEAD"], sameNamed)).exitCode === 0 ? sameNamed : main.root)
       : sameNamed ?? main.root;
     const reply = await processReply(invocation, ["git", "branch", "-d", row.ref], deletionCwd);
-    if (reply.exitCode !== 0) throw cleanupRefused(reply.stderr.trim() || `git branch -d ${row.ref} exited ${reply.exitCode}`);
+    if (reply.exitCode !== 0) throw cleanupRefused(reply.stderr.trim() || `${gitCommand(["branch", "-d", row.ref])} exited ${reply.exitCode}`);
     return true;
   };
   const deleteRemoteRow = async (row: { ref: string }): Promise<true> => {

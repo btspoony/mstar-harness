@@ -593,6 +593,23 @@ describe("ingestRecords", () => {
     }
   });
 
+  test("a first ingest with no ledger row and an unconverged owned label reports drift without writing the ledger", async () => {
+    // see packages/engine/src/domains/issue/issue-sync/ingest.ts associate: an unconverged first association claims nothing was rewritten locally.
+    const { db, close } = await openedStore("first-ingest-drift");
+    try {
+      addIssue(db, "I-000891");
+      const report = ingestRecords(db, ingestContext(), [
+        record("LIN-91", "body\n\n" + marker("I-000891"), { labels: [] }),
+      ]);
+      expect(report.associated).toEqual([]);
+      expect(report.drift.map((entry) => entry.localId)).toEqual(["I-000891"]);
+      expect(report.drift[0]!.cause).toContain("nothing was rewritten locally");
+      expect(pushRow(db, "I-000891")).toBeNull();
+    } finally {
+      close();
+    }
+  });
+
   test("records are independent: one unmanaged issue does not stop the association of the next", async () => {
     const { db, close } = await openedStore("mixed");
     try {

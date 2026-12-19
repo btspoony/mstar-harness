@@ -551,6 +551,10 @@ describe("terminal adoption session settlement", () => {
       code: "execution.adoption-refused",
       details: { caller_session_id: "adopter-session", adoption_refusal: "self-settlement" },
     });
+    expect(refused.message).toContain("Omit --attestation");
+    expect(refused.message).toContain("relinquishes the caller's own ACTIVE row");
+    expect(refused.message).toContain("stoppedSessions");
+    expect(refused.message).not.toContain("distinct operator identity");
     await expect(footprint(stranded.context)).resolves.toEqual(before);
   });
 

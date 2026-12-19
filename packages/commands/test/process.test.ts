@@ -627,8 +627,8 @@ async function operationCheckoutFixture(opts: { state?: "active" | "released"; m
   return { ctx, checkout, layer, harness, head, completionRefusal, storeContext };
 }
 
-function setupRepo() {
-  const ctx = context();
+function setupRepo(root?: string) {
+  const ctx = root === undefined ? context() : context({ cwd: root });
   const remote = path.join(ctx.cwd, "remote.git");
   const repo = path.join(ctx.cwd, "repo");
   git(["init", "--bare", "-q", remote], ctx.cwd);
@@ -1622,6 +1622,33 @@ describe("process command family", () => {
     expect(git(["show-ref", "--verify", `refs/heads/${branch}`], repo)).toBeTruthy();
     expect(git(["show-ref", "--verify", `refs/heads/${layer}`], repo)).toBeTruthy();
     expect(git(["show-ref", "--verify", `refs/heads/${branch}`], delivery)).toBeTruthy();
+  });
+
+  test("cleanup apply refusals bind the selected workflow and explicit harness with a shell-safe inline check", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "process family "));
+    const { ctx, delivery } = await iterationCleanupFixture({ root });
+    // see packages/commands/src/families/process.ts (deleteBranchRow) — attaching the recorded delivery checkout makes the detached merge-evidence probe refuse during apply.
+    git(["checkout", "-q", "-b", "delivery-attached"], delivery);
+    const harness = path.join(ctx.cwd, ".mstar");
+    const explicit = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness, apply: true }, ctx);
+    expect(explicit.status, JSON.stringify(explicit)).toBe("refused");
+    expect(explicit.code).toBe("worktree.cleanup.refused");
+    // see packages/commands/src/families/process.ts (deleteBranchRow) — the inline check keeps the spaced checkout as one shell word.
+    expect(explicit.message).toContain(`inspect it with git -C '${delivery}' symbolic-ref HEAD`);
+    expect(explicit.message).not.toContain(`git -C ${delivery} symbolic-ref HEAD`);
+    const explicitRecovery = renderRecovery("worktree.cleanup.refused", { workflow_id: "wf-smoke", selected_workflow: "wf-smoke", harness });
+    expect(explicit.details?.recovery).toBe(explicitRecovery);
+    expect(String(explicit.details?.recovery)).toContain(`mstar worktree cleanup --workflow wf-smoke --harness '${harness}'`);
+    expect(explicit.next).toEqual([["mstar", "worktree", "cleanup", "--workflow", "wf-smoke", "--harness", harness]]);
+    expect(explicit.message).toContain("Recovery:");
+
+    const omitted = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", apply: true }, ctx);
+    expect(omitted.status, JSON.stringify(omitted)).toBe("refused");
+    expect(omitted.code).toBe("worktree.cleanup.refused");
+    expect(omitted.details?.recovery).toBe(renderRecovery("worktree.cleanup.refused", { workflow_id: "wf-smoke", selected_workflow: "wf-smoke" }));
+    expect(String(omitted.details?.recovery)).not.toContain("--harness");
+    expect(omitted.next).toEqual([["mstar", "worktree", "cleanup", "--workflow", "wf-smoke"]]);
+    expect(omitted.message).not.toContain("--harness");
   });
 
   test("cleanup refuses when the live worktree inventory fails at partition time", async () => {
@@ -3142,6 +3169,36 @@ describe("process command family", () => {
     expect(git(["worktree", "list", "--porcelain"], repo)).not.toContain(target);
     expect(calls.some((argv) => argv.includes("prune"))).toBe(false);
     expect(calls.some((argv) => argv.includes("-D"))).toBe(false);
+  });
+
+  test("review setup rollback shell-quotes spaced repository and checkout paths in its primary clauses", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "process family "));
+    const { ctx, repo, commit } = setupRepo(root);
+    const target = path.join(repo, ".worktrees", "dirty rollback");
+    mkdirSync(path.join(repo, ".worktrees"), { recursive: true });
+    writeFileSync(path.join(repo, ".worktrees", ".dirty rollback.prreview.diff"), "unowned\n");
+    ctx.effects.spawn = async (request) => {
+      const reply = await spawnProcess(request);
+      if (request.argv[0] === "git" && request.argv[1] === "worktree" && request.argv[2] === "add" && reply.exitCode === 0) {
+        writeFileSync(path.join(target, "scratch.txt"), "scratch\n");
+      }
+      return reply;
+    };
+    const result = await definition("review.prepare").execute({ commit, targetPath: target }, ctx);
+    expect(result).toMatchObject({ status: "refused", code: "prreview.setup.rollback-incomplete", exitCode: 1 });
+    expect(result.message).toContain("was retained because it has uncommitted changes");
+    expect(result.message).toContain("scratch.txt");
+    const repoRoot = typeof result.details?.repo_root === "string" ? result.details.repo_root : "";
+    expect(repoRoot).toContain(" ");
+    expect(result.message).toContain(`then remove it with git -C '${repoRoot}' worktree remove '${target}'`);
+    expect(result.message).not.toContain(`git -C ${repoRoot} worktree remove`);
+    expect(result.message).not.toContain(`worktree remove ${target}`);
+    if (result.status === "refused") {
+      expect(result.next?.[0]).toEqual(["git", "-C", target, "stash", "push", "--include-untracked", "-m", "review-setup-rollback"]);
+      expect(result.next?.[1]).toEqual(["git", "-C", repoRoot, "worktree", "remove", target]);
+      expect(result.next?.[2]).toEqual(["mstar", "review", "prepare", "--path", target, "--commit", commit]);
+    }
+    expect(existsSync(target)).toBe(true);
   });
 
   test("review setup rollback retains a dirty checkout with an exact recovery", async () => {

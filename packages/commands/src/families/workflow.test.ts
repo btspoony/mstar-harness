@@ -579,6 +579,55 @@ describe("workflow envelopes carry next", () => {
     expect(refused.next?.[0]).toEqual(expect.arrayContaining(["--attestation", attestationPath]));
   });
 
+  test("a supplied-proof self-settlement refusal explains the supported relinquishment correction", async () => {
+    const harnessDir = await harness();
+    const root = dirname(harnessDir);
+    const store = await openStore({ harnessDir }, "write");
+    try {
+      store.db.prepare(
+        "insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at) values (?, 1, null, ?, ?, ?)",
+      ).run("wf-self", JSON.stringify({
+        id: "wf-self", schema_version: 1, type: "plan", status: "stopped",
+        started_at: "2026-10-01T00:00:00.000Z", ended_at: "2026-10-01T01:00:00.000Z",
+        updated_at: "2026-10-01T01:00:00.000Z",
+      }), "2026-10-01T00:00:00.000Z", "2026-10-01T01:00:00.000Z");
+      const epochRow = store.db.prepare("select authority_epoch as epoch from store_meta where id = 1").get();
+      if (epochRow === null || typeof epochRow !== "object" || !("epoch" in epochRow) || typeof epochRow.epoch !== "number") {
+        throw new Error("fixture: missing authority epoch");
+      }
+      store.db.prepare(
+        "insert into execution_sessions(workflow_id, role, session_id, epoch, revision, state, bound_at) values (?, 'coordinator', ?, ?, 1, 'active', ?)",
+      ).run("wf-self", SESSION, epochRow.epoch, "2026-10-01T00:00:00.000Z");
+    } finally {
+      store.close();
+    }
+    const attestationPath = join(root, "self-settlement-attestation.json");
+    writeFileSync(attestationPath, JSON.stringify({
+      version: 1, attestedAt: "2026-10-08T00:00:00.000Z",
+      operator: { actor: "recovery-operator", authorizationRef: "operator-authorization-fixture" },
+      consumers: [{
+        entryId: "mstar-cli", kind: "coordinator", entrypoint: "packages/cli/src/index.ts",
+        runtime: "node", runtimeVersion: "24.18.0", version: "0.0.0-synthetic", current: true, disposition: "reloaded",
+      }],
+      stoppedSessions: [{ sessionId: SESSION, host: "fixture-host", state: "stopped" }],
+    }));
+    const refused = await executeCommand("workflow.resume", {
+      adopt: true, workflow: "wf-self", harness: harnessDir, operation: "adopt-self", reason: "fixture",
+      attestation: attestationPath,
+    }, sessionContext());
+    expect(refused).toMatchObject({
+      status: "refused", code: "execution.adoption-refused",
+      details: { caller_session_id: SESSION, adoption_refusal: "self-settlement" },
+    });
+    if (refused.status !== "refused") throw new Error("expected the self-settlement refusal");
+    const recovery = String(refused.details?.recovery ?? "");
+    expect(recovery).toContain("Omit --attestation");
+    expect(recovery).toContain("relinquishes the invoking session's own ACTIVE row");
+    expect(recovery).toContain("stoppedSessions");
+    expect(recovery).not.toContain("distinct operator");
+    expect(refused.message).not.toContain("distinct operator identity");
+  });
+
   test("a development close missing its compound disposition names the evidence recording", async () => {
     // The close's delivery gate refuses before the merge proof: the compound
     // disposition is the missing report, and recording it as evidence is the
