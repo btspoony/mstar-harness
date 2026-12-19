@@ -25,7 +25,6 @@ description: "Use when driving feature/requirement/product change via `orche`, o
 5. **Send.** Purpose/gap/answer; claim `sent` if accepted.
 6. **Patrol.** Timeout ≠ failure; judge by evidence; inspect before retry; no blind resend.
 7. **Steer.** Confirmed drift (lead/evidence); Owner digest; report through `report`.
-8. **Wish handoff.** No decision-ready Wish Report → `wish`; ready → `handoff`.
 
 ## Decision Rules
 
