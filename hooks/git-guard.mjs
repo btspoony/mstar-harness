@@ -80,6 +80,8 @@ const GH_API_VALUE_OPTS = new Set([
   "--cache",
 ]);
 const GH_API_SHORT_VALUE_OPTS = new Set(["H", "f", "F", "q", "t", "p"]);
+const GH_LEADING_VALUE_OPTS = new Set(["-R", "--repo", ...GH_API_VALUE_OPTS]);
+const GH_LEADING_SHORT_VALUE_OPTS = new Set(["R", ...GH_API_SHORT_VALUE_OPTS]);
 const NPM_VALUE_OPTS = new Set([
   "-C",
   "--prefix",
@@ -476,10 +478,62 @@ function prMergeReason(operation) {
   );
 }
 
+function consumeGhFlag(args, i, valueOpts, shortValueOpts) {
+  const token = args[i];
+  if (token === "--method") {
+    return { nextIndex: i + 1, method: args[i + 1] ?? "" };
+  }
+  if (token.startsWith("--method=")) {
+    return { nextIndex: i, method: token.slice("--method=".length) };
+  }
+  if (valueOpts.has(token)) {
+    return { nextIndex: i + 1 };
+  }
+  if (token.startsWith("--")) return { nextIndex: i };
+  if (token.startsWith("-") && token.length > 1) {
+    const flags = token.slice(1);
+    for (let j = 0; j < flags.length; j += 1) {
+      const ch = flags[j];
+      if (ch === "X") {
+        if (j + 1 < flags.length) {
+          const rest = flags.slice(j + 1);
+          return { nextIndex: i, method: rest.startsWith("=") ? rest.slice(1) : rest };
+        }
+        if (i + 1 < args.length) {
+          return { nextIndex: i + 1, method: args[i + 1] ?? "" };
+        }
+        return { nextIndex: i, method: "" };
+      }
+      if (shortValueOpts.has(ch)) {
+        return { nextIndex: j + 1 === flags.length && i + 1 < args.length ? i + 1 : i };
+      }
+    }
+    return { nextIndex: i };
+  }
+  return null;
+}
+
 function inspectGhMerge(segment) {
   const args = segment.argv.slice(1);
-  if (args[0] === "pr") {
-    for (let i = 1; i < args.length; i += 1) {
+  let sub = null;
+  let subIndex = -1;
+  let leadingMethod = "";
+
+  for (let i = 0; i < args.length; i += 1) {
+    if (args[i] === "--") break;
+    const flag = consumeGhFlag(args, i, GH_LEADING_VALUE_OPTS, GH_LEADING_SHORT_VALUE_OPTS);
+    if (flag) {
+      if (flag.method !== undefined) leadingMethod = flag.method;
+      i = flag.nextIndex;
+      continue;
+    }
+    sub = args[i];
+    subIndex = i;
+    break;
+  }
+
+  if (sub === "pr") {
+    for (let i = subIndex + 1; i < args.length; i += 1) {
       const token = args[i];
       if (token === "--") break;
       if (token === "-R" || token === "--repo") {
@@ -493,53 +547,21 @@ function inspectGhMerge(segment) {
     return null;
   }
 
-  if (args[0] === "api") {
-    let method = "";
+  if (sub === "api") {
+    let method = leadingMethod;
     const endpoints = [];
-    for (let i = 1; i < args.length; i += 1) {
-      const token = args[i];
-      if (token === "--") {
+    for (let i = subIndex + 1; i < args.length; i += 1) {
+      if (args[i] === "--") {
         endpoints.push(...args.slice(i + 1));
         break;
       }
-      if (token === "--method") {
-        method = args[i + 1] ?? "";
-        i += 1;
+      const flag = consumeGhFlag(args, i, GH_API_VALUE_OPTS, GH_API_SHORT_VALUE_OPTS);
+      if (flag) {
+        if (flag.method !== undefined) method = flag.method;
+        i = flag.nextIndex;
         continue;
       }
-      if (token.startsWith("--method=")) {
-        method = token.slice("--method=".length);
-        continue;
-      }
-      if (GH_API_VALUE_OPTS.has(token)) {
-        i += 1;
-        continue;
-      }
-      if (token.startsWith("--")) continue;
-      if (token.startsWith("-") && token.length > 1) {
-        const flags = token.slice(1);
-        for (let j = 0; j < flags.length; j += 1) {
-          const ch = flags[j];
-          if (ch === "X") {
-            if (j + 1 < flags.length) {
-              const rest = flags.slice(j + 1);
-              method = rest.startsWith("=") ? rest.slice(1) : rest;
-            } else if (i + 1 < args.length) {
-              method = args[i + 1] ?? "";
-              i += 1;
-            } else {
-              method = "";
-            }
-            break;
-          }
-          if (GH_API_SHORT_VALUE_OPTS.has(ch)) {
-            if (j + 1 === flags.length && i + 1 < args.length) i += 1;
-            break;
-          }
-        }
-        continue;
-      }
-      endpoints.push(token);
+      endpoints.push(args[i]);
     }
     const isPut = method.toUpperCase() === "PUT";
     for (const endpoint of endpoints) {

@@ -570,15 +570,15 @@ function writeTargetPaths(toolInput: Record<string, unknown>): string[] {
 
 /**
  * Deterministic post-edit reconstruction: an Edit payload with non-empty
- * `old_string` + `new_string` (and no `content`) is validated against the
- * RECONSTRUCTED result instead of the pre-edit on-disk state — a corrupting
- * deterministic edit can no longer pass hard enforcement. Deterministic =
- * `old_string` occurs exactly once (replace that occurrence), or
- * `replace_all: true` with >= 1 occurrence (replace all). Anything else —
- * missing/empty pieces, 0 matches, >1 match without `replace_all`, an
- * oversized target (fallback keeps the read budget bounded), read/replace
- * errors — returns undefined and the gate falls back to the pre-edit
- * validation. Best-effort by contract: never throws, never widens the gate.
+ * `old_string` and string `new_string` (including `""` deletions, and no
+ * `content`) is validated against the RECONSTRUCTED result instead of the
+ * pre-edit on-disk state. Deterministic = `old_string` occurs exactly once
+ * (replace that occurrence), or `replace_all: true` with >= 1 occurrence
+ * (replace all). Anything else (missing/empty `old_string`, non-string
+ * `new_string`, 0 matches, >1 match without `replace_all`, oversized target,
+ * read/replace errors) returns undefined and falls back to pre-edit
+ * validation.
+ * see docs/knowledge/architecture-patterns/host-write-gate-store-authority-route.md
  */
 function reconstructEditContent(tool: Record<string, unknown>, targetPath: string): string | undefined {
   try {
@@ -586,7 +586,7 @@ function reconstructEditContent(tool: Record<string, unknown>, targetPath: strin
     const oldString = tool.old_string;
     const newString = tool.new_string;
     if (typeof oldString !== "string" || oldString === "") return undefined;
-    if (typeof newString !== "string" || newString === "") return undefined;
+    if (typeof newString !== "string") return undefined;
     if (statSync(targetPath).size > MAX_STATUS_CONTENT_LENGTH) return undefined; // oversized: bounded fallback (violates there when opted in)
     const current = readFileSync(targetPath, "utf8");
     const first = current.indexOf(oldString);

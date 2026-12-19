@@ -12950,7 +12950,7 @@ function reconstructEditContent(tool, targetPath) {
     const newString = tool.new_string;
     if (typeof oldString !== "string" || oldString === "")
       return;
-    if (typeof newString !== "string" || newString === "")
+    if (typeof newString !== "string")
       return;
     if (statSync4(targetPath).size > MAX_STATUS_CONTENT_LENGTH)
       return;

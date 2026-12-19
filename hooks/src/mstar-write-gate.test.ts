@@ -345,6 +345,44 @@ describe("write gate - deterministic edit reconstruction (post-edit validation)"
     expect(run.stderr).toContain("[high] status.invalid-json:");
   });
 
+  test("empty new_string deletion producing invalid JSON is reconstructed and blocked (source + node bundle)", () => {
+    const { root } = hardRepo();
+    const payload = {
+      tool_name: "Edit",
+      tool_input: {
+        file_path: join(root, ".mstar", "status.json"),
+        old_string: '"workflows":[]',
+        new_string: "",
+      },
+    };
+    const srcRun = runGate(payload);
+    expect(srcRun.exitCode).toBe(2);
+    expect(srcRun.stdout).toBe("");
+    expect(srcRun.stderr).toContain("[high] status.invalid-json:");
+
+    const nodeRun = runBundleGate(payload);
+    expect(nodeRun.exitCode).toBe(2);
+    expect(nodeRun.stdout).toBe("");
+    expect(nodeRun.stderr).toContain("[high] status.invalid-json:");
+  });
+
+  test("empty new_string deletion repairing invalid pre-edit doc passes reconstruction", () => {
+    const { root, harness } = hardRepo();
+    writeFileSync(join(harness, "status.json"), `//${VALID_STATUS}//`);
+    const run = runGate({
+      tool_name: "Edit",
+      tool_input: {
+        file_path: join(root, ".mstar", "status.json"),
+        old_string: "//",
+        new_string: "",
+        replace_all: true,
+      },
+    });
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toBe("");
+  });
+
   test("ambiguous match without replace_all falls back to the PRE-edit state (valid -> pass)", () => {
     const { root } = hardRepo();
     // `"` occurs 8 times in the valid doc; a (wrongly) validated
