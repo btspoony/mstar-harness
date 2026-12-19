@@ -1,6 +1,6 @@
 # orche communication report
 
-The `report` token opens this page when the observed states, the retry rule or the report fields themselves need stating. Everything here is report shape, never authority: `orche` sends, observes and reports; it never plans, implements, approves or marks work Done.
+The `report` token opens this page when the observed states, the retry rule or the report fields themselves need stating. Everything here is report shape, never authority: `orche` sends, observes and reports; it never plans, implements, executes merges, or marks work Done (PR merge sign-off is opt-in Owner-delegated only → `references/wish-handoff.md`).
 
 ## States
 

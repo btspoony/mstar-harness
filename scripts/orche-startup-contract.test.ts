@@ -146,6 +146,19 @@ describe("orche opt-in Owner-delegated PR Merge Sign-Off contract", () => {
     expect(prMergeSection).toMatch(/\bnever bypasses\b[^\n]*`mstar pr merge-gate`/i);
   });
 
+  test("bot-bar and unresolved-thread waivers remain strictly human-Owner-only and are never delegated to orche", () => {
+    expect(orcheCard).toMatch(/human-Owner[^\n]*waivers/i);
+    expect(orcheCard).toMatch(/`orche`\s+never waives[^\n]*threads[^\n]*bot/i);
+
+    expect(wishHandoff).toMatch(/human-Owner[^\n]*waivers/i);
+    expect(wishHandoff).toMatch(/`orche`\s+never waives[^\n]*threads[^\n]*bot/i);
+
+    const unresolvedGateSection = markdownSection(prDelivery, "## Unresolved conversation gate");
+    expect(unresolvedGateSection).not.toContain("## Head reconciliation before merge");
+    expect(unresolvedGateSection).toMatch(/\u4eba\u7c7b owner \u672c\u4eba[^\n]*waive/i);
+    expect(unresolvedGateSection).toMatch(/`orche`[^\n]*\u4e0d\u5f97[^\n]*waive[^\n]*thread/i);
+  });
+
   test("retired unconditional wording is removed across all six contract documents", () => {
     for (const [rel, text] of [
       ["skills/orche/SKILL.md", orcheCard],
