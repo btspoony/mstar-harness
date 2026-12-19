@@ -3,7 +3,7 @@
 ## 角色职责
 
 - `@project-manager`
-  - 负责门禁判定与 Assignment front matter 中的 `phase_gate_checklist`。
+  - 负责门禁判定（记录于 `Status Update` / 正文）。
   - 在 `Status Update` 汇报当前 gate 状态。
 - 开发角色（`@frontend-dev` / `@fullstack-dev` / `@fullstack-dev-2`）
   - 仅在 Execute gate 放行后开始实现。
@@ -20,7 +20,7 @@
 
 per-plan Done 是 per-plan 的闭环终点；compound 是每个 **development plan** `Done` 后的交付尾义务（迭代行与独立 plan 相同），不影响该判定。迭代收口只做 specs/ADR 提升；语义权威 → `mstar-artifacts/references/plan-workflow-lifecycle-contract.md`。
 
-> **Engine check:** run `mstar iteration next --workflow <id> --compass <delivery-compass.md>` (engine `evaluatePhaseGate`) to evaluate the iteration phase-transition gate (the execute-to-close transition) against the ACTIVE execution authority when iteration-level activities above are reached — per-plan Prepare/Execute gate judgment stays prompt. On `fail` (gate-blocking violations), do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+> **Engine check:** run `mstar iteration next --iteration <id> [--target <branch>] [--delivery-head <ref>]` (engine `evaluatePhaseGate`) to evaluate the iteration phase-transition gate (the execute-to-close transition) against the ACTIVE execution authority when iteration-level activities above are reached — per-plan Prepare/Execute gate judgment stays prompt. On `fail` (gate-blocking violations), do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 ## Plan 目录与审查证据（启用 `{PLAN_DIR}` 时）
 

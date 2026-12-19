@@ -91,7 +91,7 @@ mstar pr checks --pr <n> [--provider <id>] [--bot-check <name>] [--marker-prefix
 - **Read full comment, not threads alone:** when `bot.omittedFindingsCount > 0` (`(+N more findings omitted)` footer) or `bot.anchoredLineCommentsCount > 0`, fetch the full overall comment and line comments so capped findings and thread bodies are triaged — never treat omitted items as resolved.
 - **Bind every artifact to one head:** check `head_sha` + bound conclusion, line comment `commit_id`, and comment `publication:v1 … sha=` (only for marker-publishing bots) must match `gh pr view --json headRefOid` (short `commit <sha7>` is a hint only). Marker-less bots bind via check `head_sha` + head-bound score artifact only.
 - **Empty-increment inheritance (marker-publishing bots only):** when `base...head` is empty, `terminalizeCheck(…, "skipped", sinceSha)` publishes no new review while carrying the reviewed head's inherited `success`/`failure`.
-  - Accept only when `gh api "repos/<owner>/<repo>/compare/<comment-sha>...<head>" --jq '{status, ahead_by, behind_by, files: (.files|length)}'` shows `files == 0` and `status` is `identical` or `ahead`, recording both `reviewed` and `current` heads.
+  - Accept only when `mstar pr checks --pr <n>` reports `bot.inherited === true` and `bot.reviewedHead` (backed by compare showing `filesChanged === 0` and `status` `identical` or `ahead`), recording both `reviewed` and `current` heads.
   - Marker-less bots have no inheritance path (push new content or obtain a written waiver naming the finding/score — head-only waivers are escalations only).
 - **Conclusion matrix (`mstar-inspector`):**
   - `success`: published and at/above gate (merge-ready).

@@ -55,7 +55,7 @@ Live capture and closure use § Issue capture and contract §4 closure authority
 
 ### Findings cleanup（与 Assignment 联动）
 
-- Assignment **`Findings cleanup: zero-residual | allow-residual`** 是唯一 mode 来源（`metadata.findings_cleanup` mirror 已删）；迭代 Phase 2 默认 `allow-residual`。
+- Cleanup mode（`zero-residual | allow-residual`，默认 `allow-residual`）由 `mstar plan prepare` 配置记录（`mstar roles dispatch` 输出同名派生默认值，不作 Assignment front matter 键）；迭代 Phase 2 默认 `allow-residual`。
 - `allow-residual`（默认）：仅 unresolved **critical** 阻止 Approve；离 InReview 前须把每条剩余 open finding 捕获为**本 plan 的 linked open issue**（machine-enum `severity`），并在各决策面披露（issue id + severity + 跟踪位置；close 面另含 blocker-defer 标记）—— 捕获与披露职责全文 → **`mstar-artifacts`**「Findings cleanup modes」。
 - `zero-residual`（显式 opt-in）：可修 findings 当轮 fix → re-review 清干净；仅真 blocker 可 defer 且须已在可追踪载体（milestone 或 issue）登记后续路线（`critical` 不属 defer —— 定义 → **`mstar-artifacts`**「Findings cleanup modes」）；`nit` 必须当场修或删；waived/risk-accepted 必须关闭，不得留 open。
 - mode 全文与 enforcement → **`mstar-artifacts`** `mstar-artifacts/references/status-and-residuals.md`（「Findings cleanup modes」+ 其 engine check）。

@@ -114,7 +114,7 @@ Authoritative schema: `packages/engine/src/kernel/document-schema.ts` (`ASSIGNME
 | --- | --- | --- |
 | Always required (2) | `execute_as`, `task_category` | Non-blank scalar. `execute_as` locks role identity; `task_category` classifies the round (`visual`, `deep`, `quick`, `logic`, `ops`, `docs`, `audit`, `evidence-collection`, etc.). |
 | Conditionally required (6) | `task_budget` | Required on every non-review / non-audit round (presence-only; empty or `N/A` fails; prose capacity citing effort band → `mstar-conventions/references/effort-estimation.md`). |
-| | `budget`, `return_shape` | Required on review / audit rounds (`qc-specialist*` or `task_category` starting with `audit`). Presence-only; empty or `N/A` fails. Cap may only tighten `mstar-harness-core` § 定向执行与验证边界. |
+| | `budget`, `return_shape` | Required on review / audit rounds (`qc-specialist*`, `code-reviewer`, or `task_category` starting with `audit`). Presence-only; empty or `N/A` fails. Cap may only tighten `mstar-harness-core` § 定向执行与验证边界. |
 | | `working_branch`, `branch_policy` | Exactly one required for writable assignments (never both). `working_branch` accepts `<existing>`, `create <new> from <base>`, or a flat string list for parallel tracks; `branch_policy` is `direct on <branch> — <reason>`. |
 | | `control_write_paths` | List of concrete Git-ignored paths inside the control root (no globs). Required when `write_domain: control`. |
 | Derived default (1) | `delegation` | Optional non-blank scalar. Omitted cleanly for non-PM leaf roles; `mstar roles dispatch` derives `delegation: forbidden` (plus output-only `acceptance_gate: pm-acceptance`, `findings_cleanup: allow-residual`, `who_runs_this_turn: <execute_as>`). |

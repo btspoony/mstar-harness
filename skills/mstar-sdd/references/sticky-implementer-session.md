@@ -8,7 +8,7 @@ SSOT for mode selection and host session resume → this file (the main skill's 
 
 ## When to use
 
-| `sdd_implementer_session` | Use |
+| Session mode (`implementer-session.json`) | Use |
 |---------------------------|-----|
 | **`fresh`** (default) | Independent tasks, module boundaries, different dev tracks, or first task on a plan |
 | **`sticky`** | One sequential dependency chain on one owner track; same `fullstack-dev` (or same role id), sequential tasks on one branch, strong file/context continuity (e.g. T3+T4 daemon stderr + DB reset) |
@@ -18,18 +18,18 @@ SSOT for mode selection and host session resume → this file (the main skill's 
 ## Assignment fields (implement dispatch)
 
 Front matter is the only field contract (full key set → `mstar-roles/references/project-manager/dispatch-and-assignment.md` § Assignment Template (Canonical)); the covered task id is body narrative, not a key:
-
 ```markdown
 ---
 execute_as: fullstack-dev
+task_category: logic
 execution_mode: sdd
-sdd_implementer_session: sticky | fresh
 working_branch: <branch>
+task_budget: one implementer round (effort: S)
 ---
 ```
 
-- **Task 1** (or first task after `fresh` reset): `sdd_implementer_session: fresh` or `sticky` (starts sticky ledger).
-- **Task 2+** with sticky: `sdd_implementer_session: sticky` + the host's own resume route (§ Host mapping) or the continuation prompt (fallback).
+- **Task 1** (or after reset): dispatch fresh; for sticky, write `implementer-session.json` (`session_mode: "sticky"`, `host_agent_id`).
+- **Task 2+** sticky: keep state in `implementer-session.json`; resume via § Host mapping or continuation prompt.
 
 ## Session ledger: `implementer-session.json`
 
