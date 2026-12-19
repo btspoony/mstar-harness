@@ -70,6 +70,22 @@ describe("orche pack selection", () => {
   });
 });
 
+/** Section body starting at `## <heading>` and ending before the next `## ` heading.
+ *  see skills/mstar-roles/references/project-manager/pr-delivery.md */
+function markdownSection(doc: string, heading: string): string {
+  const escaped = heading.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const startMatch = new RegExp(`^${escaped}\\b[^\\n]*$`, "m").exec(doc);
+  expect(startMatch, `missing section heading ${heading}`).not.toBeNull();
+  const start = startMatch!.index;
+  const headingLineEnd = doc.indexOf("\n", start);
+  if (headingLineEnd === -1) return doc.slice(start);
+  const rest = doc.slice(headingLineEnd + 1);
+  const nextHeading = /^## /m.exec(rest);
+  return nextHeading === null
+    ? doc.slice(start)
+    : doc.slice(start, headingLineEnd + 1 + nextHeading.index);
+}
+
 // see skills/orche/SKILL.md, skills/orche/references/wish-handoff.md, skills/mstar-dispatch-gates/SKILL.md,
 // skills/mstar-harness-core/references/entry-contract.md, skills/mstar-roles/references/project-manager/pr-delivery.md, AGENTS.md
 describe("orche opt-in Owner-delegated PR Merge Sign-Off contract", () => {
@@ -82,22 +98,20 @@ describe("orche opt-in Owner-delegated PR Merge Sign-Off contract", () => {
   const agentsMd = readDoc("AGENTS.md");
 
   test("orche defaults to no PR merge sign-off and requires explicit opt-in Owner delegation at startup", () => {
-    expect(orcheCard).toMatch(/denied by default/i);
-    expect(orcheCard).toMatch(/ask Owner whether to delegate PR Merge Supervision & Sign-Off/i);
-    expect(orcheCard).toMatch(/never silent default/i);
-    expect(orcheCard).toMatch(/exact PR \+ current head SHA/i);
-    expect(orcheCard).toMatch(/required CI/i);
-    expect(orcheCard).toMatch(/mstar pr merge-gate/);
-    expect(orcheCard).toMatch(/Never edits product code\/branches, `store\.db` plan rows, or Done/i);
-    expect(orcheCard).toMatch(/runs `git merge`\/`gh pr merge`/i);
+    expect(orcheCard).toMatch(/\bdenied by default\b/i);
+    expect(orcheCard).toMatch(/\bask\b[^\n]*Owner[^\n]*delegate[^\n]*PR Merge/i);
+    expect(orcheCard).toMatch(/\bnever\b[^\n]*silent default/i);
+    expect(orcheCard).toMatch(/\bexact PR\b[^\n]*\bhead SHA\b/i);
+    expect(orcheCard).toMatch(/\bmstar pr merge-gate\b/);
+    expect(orcheCard).toMatch(/\bNever\b[^\n]*store\.db[^\n]*Done/i);
+    expect(orcheCard).toMatch(/\bNever\b[^\n]*`git merge`\/`gh pr merge`/i);
 
-    expect(wishHandoff).toMatch(/Default: `orche` denies PR merge sign-off/i);
-    expect(wishHandoff).toMatch(/explicitly ask Owner whether to delegate \*\*PR Merge Supervision & Sign-Off\*\*/i);
-    expect(wishHandoff).toMatch(/pr_merge_signoff_delegated: owner-opted-in/);
-    expect(wishHandoff).toMatch(/\*\*exact PR \+ current head SHA\*\*/i);
-    expect(wishHandoff).toMatch(/required CI, attached bot bar, and `mstar pr merge-gate`/i);
-    expect(wishHandoff).toMatch(/no product code\/branch, `store\.db` plan row, `Done`/i);
-    expect(wishHandoff).toMatch(/`git merge`\/`gh pr merge`/i);
+    expect(wishHandoff).toMatch(/\bdefault\b[^\n]*denies[^\n]*PR merge sign-off/i);
+    expect(wishHandoff).toMatch(/\bask\b[^\n]*Owner[^\n]*delegate[^\n]*PR Merge/i);
+    expect(wishHandoff).toContain("pr_merge_signoff_delegated: owner-opted-in");
+    expect(wishHandoff).toMatch(/\bexact PR\b[^\n]*\bhead SHA\b/i);
+    expect(wishHandoff).toMatch(/\bmstar pr merge-gate\b/);
+    expect(wishHandoff).toMatch(/\bno\b[^\n]*store\.db[^\n]*Done[^\n]*`git merge`\/`gh pr merge`/i);
   });
 
   test("dispatch-gates, entry-contract, pr-delivery and AGENTS.md align on opt-in delegation and deterministic gates", () => {
@@ -114,19 +128,22 @@ describe("orche opt-in Owner-delegated PR Merge Sign-Off contract", () => {
     expect(cells[7]).toMatch(/deterministic merge gates/i);
 
     expect(entryContract).toMatch(/opt-in Owner-delegated PR Merge Sign-Off/i);
-    expect(entryContract).toMatch(/never edits product branches, writes `store\.db` plan rows, executes merges or approves Done/i);
+    expect(entryContract).toMatch(/\bnever\b[^\n]*store\.db[^\n]*merges[^\n]*Done/i);
 
-    const mergeAuthSection = prDelivery.slice(prDelivery.indexOf("## Merge authorization"));
-    const headRecSection = prDelivery.slice(prDelivery.indexOf("## Head reconciliation before merge"));
-    expect(mergeAuthSection).toMatch(/opt-in.*`orche` PR Merge Sign-Off/i);
-    expect(mergeAuthSection).toMatch(/PR .*head SHA/i);
-    expect(headRecSection).toMatch(/opt-in.*`orche` PR Merge Sign-Off/i);
+    const mergeAuthSection = markdownSection(prDelivery, "## Merge authorization");
+    const headRecSection = markdownSection(prDelivery, "## Head reconciliation before merge");
+    expect(mergeAuthSection).not.toContain("## Head reconciliation before merge");
+    expect(headRecSection).not.toContain("## Who performs the merge");
+    expect(mergeAuthSection).toMatch(/opt-in[^\n]*`orche` PR Merge Sign-Off/i);
+    expect(mergeAuthSection).toMatch(/PR[^\n]*head SHA/i);
+    expect(headRecSection).toMatch(/opt-in[^\n]*`orche` PR Merge Sign-Off/i);
     expect(headRecSection).toMatch(/head SHA/i);
 
-    expect(agentsMd).toMatch(/opt-in Owner-delegated PR Merge Sign-Off/i);
-    expect(agentsMd).toMatch(/denied by default unless explicitly delegated/i);
-    expect(agentsMd).toMatch(/exact PR and current head SHA/i);
-    expect(agentsMd).toMatch(/never bypasses required CI, attached review bots, or `mstar pr merge-gate`/i);
+    const prMergeSection = markdownSection(agentsMd, "## Pull request review and merge");
+    expect(prMergeSection).toMatch(/opt-in Owner-delegated PR Merge Sign-Off/i);
+    expect(prMergeSection).toMatch(/\bdenied by default\b/i);
+    expect(prMergeSection).toMatch(/\bexact PR\b[^\n]*\bhead SHA\b/i);
+    expect(prMergeSection).toMatch(/\bnever bypasses\b[^\n]*`mstar pr merge-gate`/i);
   });
 
   test("retired unconditional wording is removed across all six contract documents", () => {

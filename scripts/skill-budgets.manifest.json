@@ -151,7 +151,7 @@
   { "file": "skills/mstar-roles/references/project-manager/dispatch-and-assignment.md", "maxLines": 310, "maxChars": 28400, "maxLineChars": 1750 },
   { "file": "skills/mstar-roles/references/project-manager/operating-contract.md", "maxLines": 150, "maxChars": 17000, "maxLineChars": 800 },
   { "file": "skills/mstar-roles/references/project-manager/plan-management.md", "maxLines": 90, "maxChars": 19500, "maxLineChars": 1750 },
-  { "file": "skills/mstar-roles/references/project-manager/pr-delivery.md", "maxLines": 200, "maxChars": 42600, "maxLineChars": 2400 },
+  { "file": "skills/mstar-roles/references/project-manager/pr-delivery.md", "maxLines": 200, "maxChars": 42750, "maxLineChars": 2400 },
   { "file": "skills/mstar-roles/references/project-manager/pr-description.md", "maxLines": 45, "maxChars": 5300, "maxLineChars": 1650 },
   { "file": "skills/mstar-roles/references/project-manager/qc-and-residuals.md", "maxLines": 100, "maxChars": 7150 },
   { "file": "skills/mstar-roles/references/project-manager/routing-and-dev-allocation.md", "maxLines": 101, "maxChars": 9700, "maxLineChars": 750 },

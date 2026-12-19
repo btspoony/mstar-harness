@@ -23,7 +23,7 @@ Wish facts+date/source pre-launch; ACs pre-edit; no DB row/schema/gate.
 2. Confirm address; no duplicate; inspect before retry. Missing channel/choice: ask Owner; leave sessions running. Report paths, leads/addresses, worktrees, cadence, states/questions, `AC | Evidence | Result`.
 ### PR Merge Supervision & Sign-Off (opt-in)
 - **Opt-in prompt & record:** Default: `orche` denies PR merge sign-off. At `handoff` or patrol/supervision startup, explicitly ask Owner whether to delegate **PR Merge Supervision & Sign-Off** (opt-in only; silence = denied). Record `pr_merge_signoff_delegated: owner-opted-in` (scope + Owner confirmation) in Lead Design + report before acting.
-- **Boundary:** Only when delegated may `orche` verify goal alignment + merge-readiness and sign off **exact PR + current head SHA** (push invalidates); required CI, attached bot bar, and `mstar pr merge-gate` (0 unresolved/waived threads) stay mandatory. Still no product code/branch, `store.db` plan row, `Done`, or `git merge`/`gh pr merge` (`pm`/`pm-iteration`/Owner merges).
+- **Boundary:** Only when delegated may `orche` verify goal alignment + merge-readiness and sign off **exact PR + current head SHA** (push invalidates); required CI, attached bot bar, and `mstar pr merge-gate` (0 unresolved threads or named waivers) stay mandatory. No product code/branch, `store.db` plan row, `Done`, or `git merge`/`gh pr merge` (`pm`/`pm-iteration`/Owner merges).
 ### Launch Prompt Template
 Line 1 ONLY host trigger (exact skill spelling or read), shell-safe, no quotes/backticks; Boot line 2; pm+mgr → 2 messages.
 <host-resolved pm skill trigger>

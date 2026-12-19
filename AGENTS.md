@@ -38,7 +38,7 @@ Merge authorization is not restated here — it is owned by the policy in force:
 
 "CI green and mergeable" alone is not authorization, and a bot stuck in `pending` is not a pass.
 
-A change to an allowlist (`scripts/*.allowlist.json`), `scripts/skill-budgets.manifest.json`, or any other lint exemption is part of the change it exempts: a standalone widening is a defect. Drift-lint Guard 14 covers those two path shapes only, comparing JSON semantics: an added manifest entry or raised `maxLines`, and an added allowlist entry or raised `expectedCount`, require the exempted artifact to be in the same change set; removals and lowered ceilings stand alone; a present but unparseable gate file fails closed. Every other lint exemption is covered by this rule under human review.
+A change to an allowlist (`scripts/*.allowlist.json`), `scripts/skill-budgets.manifest.json`, or any other lint exemption is part of the change it exempts: a standalone widening is a defect. Drift-lint Guard 14 covers those two path shapes only, comparing JSON semantics: an added manifest entry or raised `maxLines`, `maxChars`, or `maxLineChars`, and an added allowlist entry or raised `expectedCount`, require the exempted artifact to be in the same change set; removals and lowered ceilings stand alone; a present but unparseable gate file fails closed. Every other lint exemption is covered by this rule under human review.
 
 A merge that landed without authorization is fixed forward in a follow-up PR — the direction may be right even when the process was not — and the PR says so. Revert only when the merged change itself is wrong.
 
