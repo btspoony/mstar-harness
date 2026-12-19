@@ -533,7 +533,7 @@ describe("ingestRecords", () => {
   });
 
   test("an uncertain push without a request hash reports drift for a stale or missing owned label", async () => {
-    // why: an ambiguous update clears the request hash but retains the label
+    // see docs/specs/architecture/collaboration-authority.md — an ambiguous update clears the request hash but retains the label
     // ownership. Ingest must still compare the remote's owned labels against the
     // current kind instead of associating on the absent hash.
     const { db, close } = await openedStore("uncertain-retained-labels");

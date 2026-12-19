@@ -1014,7 +1014,7 @@ function pointerResolves(target: string, cwd: string): boolean {
  * file, so it reports none.
  * see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles */
 type TouchedLines = readonly (readonly [number, number])[];
-/** why: knowledge lint reads frontmatter through the discovery reader and schema rules, so a malformed line discovery refuses cannot pass lint. */
+/** see docs/specs/architecture/document-corpus.md — knowledge lint reads frontmatter through the discovery reader and schema rules, so a malformed line discovery refuses cannot pass lint. */
 function knowledgeFrontmatterViolations(text: string, source: string): Violation[] {
   const { frontmatter, fenced } = extractFrontmatterAndBody(text);
   if (!fenced) {

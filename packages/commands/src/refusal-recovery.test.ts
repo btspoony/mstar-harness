@@ -192,7 +192,7 @@ describe("registry-generated refusal recovery text", () => {
   });
 
   test("cleanup recovery hints render shell-safe paths and bind workflow and harness when present", () => {
-    // Setup-rollback: spaced checkout and repository paths stay one shell word each, and no
+    // see docs/specs/architecture/refusal-recovery.md — Setup-rollback: spaced checkout and repository paths stay one shell word each, and no
     // workflow/harness flag is invented for a command that does not accept them.
     const rollback = { repo_root: "/repo with space", worktree_path: "/repo with space/wt", commit: "abc123", shapes: ["dirty"] };
     expect(recoveryArgv("prreview.setup.rollback-incomplete", rollback)).toEqual([
@@ -209,7 +209,7 @@ describe("registry-generated refusal recovery text", () => {
     expect(renderRecovery("prreview.setup.rollback-incomplete", kept)).not.toContain("worktree remove");
     expect(renderRecovery("prreview.setup.rollback-incomplete", kept)).toContain("mstar review prepare --path '/repo/kept wt' --commit abc123");
 
-    // Identity/recorded-head: the retry names the selected workflow and explicit harness, and the
+    // see docs/specs/architecture/refusal-recovery.md — Identity/recorded-head: the retry names the selected workflow and explicit harness, and the
     // conditional discard states both its ownership scope and its promotion preconditions.
     const recorded = {
       workflow_id: "wf-holder", selected_workflow: "wf-selected", status: "completed", path: "/repo root/wt space",
@@ -224,7 +224,7 @@ describe("registry-generated refusal recovery text", () => {
     const { harness: _omittedRecordedHarness, ...recordedWithoutHarness } = recorded;
     expect(renderRecovery("cleanup.refuse.operation-changed", recordedWithoutHarness)).not.toContain("--harness");
 
-    // Detached checkouts: both the Git repair and the cleanup retry are published, with spaced
+    // see docs/specs/architecture/refusal-recovery.md — Detached checkouts: both the Git repair and the cleanup retry are published, with spaced
     // paths quoted and the selected workflow/harness bound into the retry.
     const detached = {
       workflow_id: "wf-holder", selected_workflow: "wf-selected", status: "running", repo_root: "/repo root",
@@ -247,7 +247,7 @@ describe("registry-generated refusal recovery text", () => {
       ["mstar", "worktree", "cleanup", "--workflow", "wf-holder"],
     ]);
 
-    // Locked/dirty: the unlock/stash repair and retry name the selected workflow and harness,
+    // see docs/specs/architecture/refusal-recovery.md — Locked/dirty: the unlock/stash repair and retry name the selected workflow and harness,
     // and the dirty prose quotes a spaced path through the shared renderer.
     const locked = { ...detached, status: "stopped" };
     expect(recoveryArgv("cleanup.refuse.locked-worktree", locked)).toEqual([
@@ -262,7 +262,7 @@ describe("registry-generated refusal recovery text", () => {
     expect(renderRecovery("cleanup.refuse.dirty-worktree", dirty)).toContain("changes in '/repo root/wt space'");
     expect(renderRecovery("cleanup.refuse.locked-worktree", detachedOmitted)).not.toContain("--harness");
 
-    // Merge-evidence / cleanup-apply blockers: the registered retry binds the selected workflow
+    // see docs/specs/architecture/refusal-recovery.md — Merge-evidence / cleanup-apply blockers: the registered retry binds the selected workflow
     // and harness instead of the generic placeholder, and omits the harness when absent.
     expect(recoveryArgv("worktree.cleanup.refused", recorded)).toEqual([
       ["mstar", "worktree", "cleanup", "--workflow", "wf-selected", "--harness", "/harness root/.mstar"],

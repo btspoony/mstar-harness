@@ -42,7 +42,7 @@ function familyOf(definition: CommandDefinition): string {
   return definition.cli.path[0] ?? definition.id.split('.')[0]!
 }
 
-/** The action a command id publishes inside its family (`workflow.config` → `config`). */
+/** see packages/commands/src/coordinator-seat.ts — the action a command id publishes inside its family (`workflow.config` → `config`). */
 function actionOf(commandId: string): string {
   const dot = commandId.indexOf('.')
   return dot === -1 ? commandId : commandId.slice(dot + 1)

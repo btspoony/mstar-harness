@@ -248,7 +248,7 @@ export function ingestRecords(
       const desired = labelOfKind(localKind, context.mapping);
       const owned = ownedLabels(ledger, localKind, context.mapping);
       const presentOwned = (record.labels ?? []).filter((label) => owned.includes(label));
-      // An absent hash is still checked against label convergence: an
+      // see docs/specs/architecture/collaboration-authority.md — an absent hash is still checked against label convergence: an
       // unconfirmed push clears the hash but keeps the label ownership.
       const stale =
         !labelsConverged(presentOwned, desired) ||

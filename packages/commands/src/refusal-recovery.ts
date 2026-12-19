@@ -811,7 +811,7 @@ function text(value: unknown, fallback: string): string {
   return typeof value === "string" && value !== "" ? value : fallback;
 }
 
-/** The selected cleanup workflow every worktree-cleanup retry addresses, bound to the refusal's own harness. */
+/** see docs/specs/architecture/refusal-recovery.md — the selected cleanup workflow every worktree-cleanup retry addresses, bound to the refusal's own harness. */
 function cleanupRetryArgv(details: Record<string, unknown> | undefined): string[] {
   const workflow = text(details?.workflow_id, "<workflow-id>");
   return withHarness(["mstar", "worktree", "cleanup", "--workflow", text(details?.selected_workflow, workflow)], details);
