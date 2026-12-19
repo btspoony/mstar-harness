@@ -12,15 +12,16 @@
  *   belt-and-braces for the bun-bundle misdecode bug class plus protection
  *   for any future host that runs the bundle under bun.
  */
-import { beforeAll, describe, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GENERATED_BANNER, HOOK_ENTRIES, buildZcodeHooks } from "./build-zcode-hooks.ts";
 
 const OUTFILE = join(import.meta.dir, "..", HOOK_ENTRIES[0].outfile);
 const SESSION_CONTEXT_OUTFILE = join(import.meta.dir, "..", HOOK_ENTRIES[1].outfile);
+const VERIFY_STOP_OUTFILE = join(import.meta.dir, "..", HOOK_ENTRIES[2].outfile);
 const SKILL_POINTER = "(skill: mstar-artifacts/references/status-and-residuals.md)";
 
 const BAD_JSON = "{ not json";
@@ -65,6 +66,7 @@ function nodeRunGate(payload: unknown, env: Record<string, string> = {}): {
   const merged = { ...process.env };
   delete merged.MSTAR_WRITE_GATE;
   delete merged.MSTAR_HARNESS_DIR;
+  delete merged.MSTAR_LOCKED_PATHS;
   Object.assign(merged, env);
   const proc = spawnSync("node", [OUTFILE], {
     input: typeof payload === "string" ? payload : JSON.stringify(payload),
@@ -74,8 +76,19 @@ function nodeRunGate(payload: unknown, env: Record<string, string> = {}): {
   return { exitCode: proc.status ?? -1, stdout: proc.stdout ?? "", stderr: proc.stderr ?? "" };
 }
 
+const COMMITTED_BUNDLES = HOOK_ENTRIES.map(({ outfile }) => {
+  const path = join(import.meta.dir, "..", outfile);
+  return [path, existsSync(path) ? readFileSync(path) : null] as const;
+});
+
 beforeAll(async () => {
   await buildZcodeHooks();
+});
+
+afterAll(() => {
+  for (const [path, bytes] of COMMITTED_BUNDLES) {
+    if (bytes !== null) writeFileSync(path, bytes);
+  }
 });
 
 describe("build-zcode-hooks — committed artifacts", () => {
@@ -102,6 +115,14 @@ describe("build-zcode-hooks — committed artifacts", () => {
     expect(bundle).not.toMatch(/import\(["']@mstar-harness\/engine["']\)/);
     expect(bundle).toContain("harnessDocKindOfTarget");
     expect(bundle).toContain("status.invalid-json");
+  });
+
+  test("verify-stop bundle is standalone with no bare @mstar-harness/engine import", () => {
+    const bundle = readFileSync(VERIFY_STOP_OUTFILE, "utf8");
+    expect(bundle).not.toMatch(/from\s*["']@mstar-harness\/engine["']/);
+    expect(bundle).not.toMatch(/require\(["']@mstar-harness\/engine["']\)/);
+    expect(bundle).not.toMatch(/import\(["']@mstar-harness\/engine["']\)/);
+    expect(bundle).toContain("MSTAR_AUTONOMOUS_STOP");
   });
 });
 
@@ -163,6 +184,51 @@ describe("build-zcode-hooks — node-run rendered smoke of the BUILT artifact", 
     expect(run.exitCode).toBe(0);
     expect(run.stdout).toBe("");
     expect(run.stderr).toBe("");
+  });
+
+  test("verify-stop built bundle stays silent in local mode and gates failures in autonomous mode", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "bgate-vstop-")));
+    fixtures.push({ root, harness: join(root, ".mstar") });
+    execFileSync("git", ["init", "-q"], { cwd: root, stdio: "ignore" });
+    mkdirSync(join(root, "scripts"), { recursive: true });
+    const checkScript = join(root, "scripts", "check.sh");
+    writeFileSync(checkScript, '#!/usr/bin/env bash\necho "smoke fail" >&2\nexit 1\n', "utf8");
+    chmodSync(checkScript, 0o755);
+
+    const runStop = (envOverrides: Record<string, string> = {}) => {
+      const merged = { ...process.env };
+      delete merged.CLAUDE_CODE_REMOTE;
+      delete merged.MSTAR_AUTONOMOUS_STOP;
+      delete merged.MSTAR_STOP_HOOK;
+      delete merged.GIT_DIR;
+      delete merged.GIT_WORK_TREE;
+      delete merged.GIT_COMMON_DIR;
+      delete merged.GIT_INDEX_FILE;
+      Object.assign(merged, envOverrides);
+      const proc = spawnSync("node", [VERIFY_STOP_OUTFILE], {
+        input: JSON.stringify({ cwd: root, session_id: "build-smoke" }),
+        env: merged,
+        encoding: "utf8",
+      });
+      return { exitCode: proc.status ?? -1, stdout: proc.stdout ?? "", stderr: proc.stderr ?? "" };
+    };
+
+    const local = runStop();
+    expect(local.exitCode).toBe(0);
+    expect(local.stdout).toBe("");
+    expect(local.stderr).toBe("");
+
+    const fail = runStop({ MSTAR_AUTONOMOUS_STOP: "1" });
+    expect(fail.exitCode).toBe(2);
+    expect(fail.stdout).toBe("");
+    expect(fail.stderr).toContain("[Morning Star verify-stop]");
+    expect(fail.stderr).toContain("smoke fail");
+
+    writeFileSync(checkScript, "#!/usr/bin/env bash\nexit 0\n", "utf8");
+    const pass = runStop({ MSTAR_AUTONOMOUS_STOP: "1" });
+    expect(pass.exitCode).toBe(0);
+    expect(pass.stdout).toBe("");
+    expect(pass.stderr).toBe("");
   });
 });
 

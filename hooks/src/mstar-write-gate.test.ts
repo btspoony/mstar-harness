@@ -12,10 +12,12 @@ import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 
 const HOOK = join(import.meta.dir, "mstar-write-gate.ts");
+const BUNDLE_HOOK = join(import.meta.dir, "..", "mstar-write-gate.mjs");
 const SKILL_POINTER = "(skill: mstar-artifacts/references/status-and-residuals.md)";
+const TAMPER_LOCK_SKILL_POINTER = "(skill: mstar-phase-gates/references/execute-gates.md)";
 const ENFORCEMENT_LINE =
   "Enforcement: hard \u2014 this repo opts in via .mstarc/compass; disable for this session with MSTAR_WRITE_GATE=off.";
 
@@ -64,7 +66,12 @@ interface RunOptions {
   env?: Record<string, string>;
 }
 
-function runGate(payload: unknown, options: RunOptions = {}): {
+function runGateWith(
+  runtime: string,
+  scriptPath: string,
+  payload: unknown,
+  options: RunOptions = {},
+): {
   exitCode: number;
   stdout: string;
   stderr: string;
@@ -72,13 +79,30 @@ function runGate(payload: unknown, options: RunOptions = {}): {
   const env = { ...process.env };
   delete env.MSTAR_WRITE_GATE;
   delete env.MSTAR_HARNESS_DIR;
+  delete env.MSTAR_LOCKED_PATHS;
   Object.assign(env, options.env);
-  const proc = spawnSync(process.execPath, [HOOK], {
+  const proc = spawnSync(runtime, [scriptPath], {
     input: typeof payload === "string" ? payload : JSON.stringify(payload),
     env,
     encoding: "utf8",
   });
   return { exitCode: proc.status ?? -1, stdout: proc.stdout ?? "", stderr: proc.stderr ?? "" };
+}
+
+function runGate(payload: unknown, options: RunOptions = {}): {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+} {
+  return runGateWith(process.execPath, HOOK, payload, options);
+}
+
+function runBundleGate(payload: unknown, options: RunOptions = {}): {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+} {
+  return runGateWith("node", BUNDLE_HOOK, payload, options);
 }
 
 function writeEvent(toolInput: Record<string, unknown>, cwd?: string): unknown {
@@ -452,6 +476,434 @@ describe("write gate - hardening (header injection + target cap)", () => {
     expect(run.exitCode).toBe(0);
     expect(run.stdout).toBe("");
     expect(run.stderr).toBe("");
+  });
+});
+
+describe("write gate - opt-in tamper-lock", () => {
+  function lockRepo(prefix = "wgate-lock-"): string {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+    fixtures.push({ root, harness: join(root, ".mstar") });
+    mkdirSync(join(root, "scripts"), { recursive: true });
+    mkdirSync(join(root, "hooks"), { recursive: true });
+    mkdirSync(join(root, "hooks-extra"), { recursive: true });
+    mkdirSync(join(root, "tests", "acceptance"), { recursive: true });
+    mkdirSync(join(root, ".claude"), { recursive: true });
+    mkdirSync(join(root, "src"), { recursive: true });
+    writeFileSync(join(root, "scripts", "check.sh"), "#!/usr/bin/env bash\nexit 0\n");
+    writeFileSync(join(root, "scripts", "check.sh.bak"), "# backup\n");
+    writeFileSync(join(root, "hooks", "git-guard.mjs"), "// guard\n");
+    writeFileSync(join(root, "hooks-extra", "ok.mjs"), "// unlocked\n");
+    writeFileSync(join(root, "tests", "acceptance", "a.test.ts"), "export {};\n");
+    writeFileSync(join(root, ".claude", "settings.json"), "{}\n");
+    writeFileSync(join(root, "src", "app.ts"), "export const ok = true;\n");
+    return root;
+  }
+
+  test("inactive by default: ordinary edits to verification assets pass silently", () => {
+    const root = lockRepo();
+    for (const rel of ["scripts/check.sh", "hooks/git-guard.mjs", "tests/acceptance/a.test.ts", ".claude/settings.json"]) {
+      const run = runGate(writeEvent({ file_path: join(root, rel), content: "edited" }, root));
+      expect(run.exitCode).toBe(0);
+      expect(run.stdout).toBe("");
+      expect(run.stderr).toBe("");
+    }
+  });
+
+  test("empty MSTAR_LOCKED_PATHS and empty manifest paths stay inactive and do not self-lock", () => {
+    const root = lockRepo();
+    mkdirSync(join(root, ".mstar"), { recursive: true });
+    const manifestPath = join(root, ".mstar", "locked-paths.json");
+    writeFileSync(manifestPath, JSON.stringify({ paths: [] }));
+
+    const editScript = runGate(writeEvent({ file_path: join(root, "scripts", "check.sh"), content: "ok" }, root), {
+      env: { MSTAR_LOCKED_PATHS: `${delimiter}  ${delimiter}` },
+    });
+    expect(editScript.exitCode).toBe(0);
+    expect(editScript.stdout).toBe("");
+    expect(editScript.stderr).toBe("");
+
+    const editManifest = runGate(writeEvent({ file_path: manifestPath, content: JSON.stringify({ paths: [] }) }, root));
+    expect(editManifest.exitCode).toBe(0);
+    expect(editManifest.stdout).toBe("");
+    expect(editManifest.stderr).toBe("");
+  });
+
+  test("MSTAR_LOCKED_PATHS blocks locked files and directories while allowing unlocked siblings", () => {
+    const root = lockRepo();
+    const lockedEnv = [
+      "scripts/check.sh",
+      "hooks/",
+      "tests/acceptance",
+      ".claude/settings.json",
+    ].join(delimiter);
+
+    const checkRun = runGate(writeEvent({ file_path: join(root, "scripts", "check.sh"), content: "tamper" }, root), {
+      env: { MSTAR_LOCKED_PATHS: lockedEnv },
+    });
+    expect(checkRun.exitCode).toBe(2);
+    expect(checkRun.stdout).toBe("");
+    const lines = checkRun.stderr.trimEnd().split("\n");
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toBe("[Morning Star write gate] blocked Write to scripts/check.sh");
+    expect(lines[1]!.startsWith("[high] write.tamper-lock: scripts/check.sh is protected by an active tamper-lock (")).toBe(true);
+    expect(lines[1]!.endsWith(TAMPER_LOCK_SKILL_POINTER)).toBe(true);
+    expect(lines[2]).toContain("MSTAR_LOCKED_PATHS");
+    expect(lines[2]).toContain("MSTAR_WRITE_GATE=off");
+
+    const hookEdit = runGate(
+      { tool_name: "Edit", tool_input: { file_path: join(root, "hooks", "git-guard.mjs"), old_string: "guard", new_string: "noop" }, cwd: root },
+      { env: { MSTAR_LOCKED_PATHS: lockedEnv } },
+    );
+    expect(hookEdit.exitCode).toBe(2);
+    expect(hookEdit.stdout).toBe("");
+    expect(hookEdit.stderr).toContain("[Morning Star write gate] blocked Edit to hooks/git-guard.mjs");
+    expect(hookEdit.stderr).toContain("[high] write.tamper-lock:");
+
+    for (const rel of ["tests/acceptance/a.test.ts", "tests/acceptance/new-file.test.ts", ".claude/settings.json"]) {
+      const blocked = runGate(writeEvent({ file_path: join(root, rel), content: "tamper" }, root), {
+        env: { MSTAR_LOCKED_PATHS: lockedEnv },
+      });
+      expect(blocked.exitCode).toBe(2);
+      expect(blocked.stdout).toBe("");
+      expect(blocked.stderr).toContain("[high] write.tamper-lock:");
+    }
+
+    for (const rel of ["src/app.ts", "hooks-extra/ok.mjs", "scripts/check.sh.bak"]) {
+      const allowed = runGate(writeEvent({ file_path: join(root, rel), content: "ok" }, root), {
+        env: { MSTAR_LOCKED_PATHS: lockedEnv },
+      });
+      expect(allowed.exitCode).toBe(0);
+      expect(allowed.stdout).toBe("");
+      expect(allowed.stderr).toBe("");
+    }
+  });
+
+  test("MSTAR_LOCKED_PATHS supports absolute lock entries and non-existent trailing-slash directories", () => {
+    const root = lockRepo();
+    const lockedEnv = [join(root, "scripts", "check.sh"), "tests/future-locked/"].join(delimiter);
+
+    const absHit = runGate(writeEvent({ file_path: join(root, "scripts", "check.sh"), content: "tamper" }, root), {
+      env: { MSTAR_LOCKED_PATHS: lockedEnv },
+    });
+    expect(absHit.exitCode).toBe(2);
+    expect(absHit.stdout).toBe("");
+    expect(absHit.stderr).toContain("[high] write.tamper-lock:");
+
+    const futureHit = runGate(writeEvent({ file_path: join(root, "tests", "future-locked", "spec.test.ts"), content: "tamper" }, root), {
+      env: { MSTAR_LOCKED_PATHS: lockedEnv },
+    });
+    expect(futureHit.exitCode).toBe(2);
+    expect(futureHit.stdout).toBe("");
+    expect(futureHit.stderr).toContain("[high] write.tamper-lock:");
+  });
+
+  test(".mstar/locked-paths.json locks listed assets, self-locks itself, and blocks symlink aliases", () => {
+    const root = lockRepo();
+    mkdirSync(join(root, ".mstar"), { recursive: true });
+    const manifestPath = join(root, ".mstar", "locked-paths.json");
+    writeFileSync(
+      manifestPath,
+      JSON.stringify({ paths: ["scripts/check.sh", "hooks/"], reason: "acceptance lock" }),
+    );
+
+    const directHit = runGate(writeEvent({ file_path: join(root, "scripts", "check.sh"), content: "tamper" }, root));
+    expect(directHit.exitCode).toBe(2);
+    expect(directHit.stdout).toBe("");
+    expect(directHit.stderr).toContain("[high] write.tamper-lock: scripts/check.sh is protected by an active tamper-lock (acceptance lock)");
+    expect(directHit.stderr).toContain(TAMPER_LOCK_SKILL_POINTER);
+
+    const selfWrite = runGate(writeEvent({ file_path: manifestPath, content: JSON.stringify({ paths: [] }) }, root));
+    expect(selfWrite.exitCode).toBe(2);
+    expect(selfWrite.stdout).toBe("");
+    expect(selfWrite.stderr).toContain("[Morning Star write gate] blocked Write to .mstar/locked-paths.json");
+    expect(selfWrite.stderr).toContain("[high] write.tamper-lock:");
+
+    const selfEdit = runGate({
+      tool_name: "Edit",
+      tool_input: { file_path: ".mstar/locked-paths.json", old_string: "scripts/check.sh", new_string: "none" },
+      cwd: root,
+    });
+    expect(selfEdit.exitCode).toBe(2);
+    expect(selfEdit.stdout).toBe("");
+    expect(selfEdit.stderr).toContain("[high] write.tamper-lock:");
+
+    const fileAlias = join(root, "check-alias.sh");
+    symlinkSync(join(root, "scripts", "check.sh"), fileAlias);
+    const aliasHit = runGate(writeEvent({ file_path: fileAlias, content: "tamper" }, root));
+    expect(aliasHit.exitCode).toBe(2);
+    expect(aliasHit.stdout).toBe("");
+    expect(aliasHit.stderr).toContain("[high] write.tamper-lock:");
+
+    const manifestAlias = join(root, "unlock-alias.json");
+    symlinkSync(manifestPath, manifestAlias);
+    const manifestAliasHit = runGate(writeEvent({ file_path: manifestAlias, content: "{}" }, root));
+    expect(manifestAliasHit.exitCode).toBe(2);
+    expect(manifestAliasHit.stdout).toBe("");
+    expect(manifestAliasHit.stderr).toContain("[high] write.tamper-lock:");
+
+    const dirAlias = join(root, "hooks-alias");
+    symlinkSync(join(root, "hooks"), dirAlias);
+    const dirAliasHit = runGate(writeEvent({ file_path: join(dirAlias, "new-hook.mjs"), content: "tamper" }, root));
+    expect(dirAliasHit.exitCode).toBe(2);
+    expect(dirAliasHit.stdout).toBe("");
+    expect(dirAliasHit.stderr).toContain("[high] write.tamper-lock:");
+
+    const unlocked = runGate(writeEvent({ file_path: join(root, "src", "app.ts"), content: "ok" }, root));
+    expect(unlocked.exitCode).toBe(0);
+    expect(unlocked.stdout).toBe("");
+    expect(unlocked.stderr).toBe("");
+  });
+
+  test("resolves checkoutRoot via git rev-parse --show-toplevel when cwd is a subdirectory and unions env + manifest", () => {
+    const root = lockRepo("wgate-lock-git-");
+    expect(spawnSync("git", ["init", "-q"], { cwd: root }).status).toBe(0);
+    mkdirSync(join(root, ".mstar"), { recursive: true });
+    writeFileSync(
+      join(root, ".mstar", "locked-paths.json"),
+      JSON.stringify({ paths: ["scripts/check.sh"], reason: "repo manifest lock" }),
+    );
+    const subCwd = join(root, "src");
+
+    const manifestHit = runGate(writeEvent({ file_path: "../scripts/check.sh", content: "tamper" }, subCwd), {
+      env: { MSTAR_LOCKED_PATHS: ".claude/settings.json" },
+    });
+    expect(manifestHit.exitCode).toBe(2);
+    expect(manifestHit.stdout).toBe("");
+    expect(manifestHit.stderr).toContain("[Morning Star write gate] blocked Write to scripts/check.sh");
+    expect(manifestHit.stderr).toContain("repo manifest lock");
+
+    const envHit = runGate(writeEvent({ file_path: "../.claude/settings.json", content: "{}" }, subCwd), {
+      env: { MSTAR_LOCKED_PATHS: ".claude/settings.json" },
+    });
+    expect(envHit.exitCode).toBe(2);
+    expect(envHit.stdout).toBe("");
+    expect(envHit.stderr).toContain("[Morning Star write gate] blocked Write to .claude/settings.json");
+    expect(envHit.stderr).toContain("[high] write.tamper-lock:");
+
+    const unlocked = runGate(writeEvent({ file_path: "app.ts", content: "export const ok = true;\n" }, subCwd), {
+      env: { MSTAR_LOCKED_PATHS: ".claude/settings.json" },
+    });
+    expect(unlocked.exitCode).toBe(0);
+    expect(unlocked.stdout).toBe("");
+    expect(unlocked.stderr).toBe("");
+  });
+
+  test("resolves relative MSTAR_LOCKED_PATHS against ancestor manifest root in a non-git subdirectory", () => {
+    const root = lockRepo("wgate-lock-nongit-");
+    mkdirSync(join(root, ".mstar"), { recursive: true });
+    writeFileSync(
+      join(root, ".mstar", "locked-paths.json"),
+      JSON.stringify({ paths: ["scripts/check.sh"], reason: "ancestor manifest lock" }),
+    );
+    const subCwd = join(root, "src");
+
+    const envHit = runGate(writeEvent({ file_path: "../.claude/settings.json", content: "{}" }, subCwd), {
+      env: { MSTAR_LOCKED_PATHS: ".claude/settings.json" },
+    });
+    expect(envHit.exitCode).toBe(2);
+    expect(envHit.stdout).toBe("");
+    expect(envHit.stderr).toContain("[Morning Star write gate] blocked Write to .claude/settings.json");
+    expect(envHit.stderr).toContain("[high] write.tamper-lock:");
+
+    const manifestHit = runGate(writeEvent({ file_path: "../scripts/check.sh", content: "tamper" }, subCwd), {
+      env: { MSTAR_LOCKED_PATHS: ".claude/settings.json" },
+    });
+    expect(manifestHit.exitCode).toBe(2);
+    expect(manifestHit.stdout).toBe("");
+    expect(manifestHit.stderr).toContain("[Morning Star write gate] blocked Write to scripts/check.sh");
+    expect(manifestHit.stderr).toContain("ancestor manifest lock");
+
+    const unlocked = runGate(writeEvent({ file_path: "app.ts", content: "export const ok = true;\n" }, subCwd), {
+      env: { MSTAR_LOCKED_PATHS: ".claude/settings.json" },
+    });
+    expect(unlocked.exitCode).toBe(0);
+    expect(unlocked.stdout).toBe("");
+    expect(unlocked.stderr).toBe("");
+  });
+
+  test("cyclic symlink target while tamper-lock is active fails closed with write.symlink-resolution-refused", () => {
+    const root = lockRepo();
+    symlinkSync("cycle-b", join(root, "cycle-a"));
+    symlinkSync("cycle-a", join(root, "cycle-b"));
+
+    const run = runGate(writeEvent({ file_path: join(root, "cycle-a"), content: "x" }, root), {
+      env: { MSTAR_LOCKED_PATHS: "scripts/check.sh" },
+    });
+    expect(run.exitCode).toBe(2);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toContain("[high] write.symlink-resolution-refused:");
+  });
+
+  test("control characters in manifest reason cannot break stderr line structure", () => {
+    const root = lockRepo();
+    mkdirSync(join(root, ".mstar"), { recursive: true });
+    writeFileSync(
+      join(root, ".mstar", "locked-paths.json"),
+      JSON.stringify({ paths: ["scripts/check.sh"], reason: "lock\n[high] forged: ok" }),
+    );
+    const run = runGate(writeEvent({ file_path: join(root, "scripts", "check.sh"), content: "tamper" }, root));
+    expect(run.exitCode).toBe(2);
+    expect(run.stdout).toBe("");
+    const lines = run.stderr.trimEnd().split("\n");
+    expect(lines).toHaveLength(3);
+    expect(lines[1]).toContain("lock\\x0a[high] forged: ok");
+  });
+
+  test("malformed or unparseable .mstar/locked-paths.json fails closed with write.tamper-lock.manifest-invalid", () => {
+    const malformedCases = [
+      "{ not valid json",
+      "[]",
+      JSON.stringify({ paths: "scripts/check.sh" }),
+      JSON.stringify({ paths: [""] }),
+      JSON.stringify({ paths: [42] }),
+      JSON.stringify({ paths: ["scripts/check.sh"], reason: 99 }),
+    ];
+
+    for (const raw of malformedCases) {
+      const root = lockRepo();
+      mkdirSync(join(root, ".mstar"), { recursive: true });
+      writeFileSync(join(root, ".mstar", "locked-paths.json"), raw);
+      const run = runGate(writeEvent({ file_path: join(root, "src", "app.ts"), content: "ok" }, root));
+      expect(run.exitCode).toBe(2);
+      expect(run.stdout).toBe("");
+      expect(run.stderr).toContain("[high] write.tamper-lock.manifest-invalid:");
+      expect(run.stderr).toContain("repair or remove .mstar/locked-paths.json outside the implementation turn, or set MSTAR_WRITE_GATE=off");
+      expect(run.stderr).toContain(TAMPER_LOCK_SKILL_POINTER);
+    }
+
+    const dirRoot = lockRepo();
+    mkdirSync(join(dirRoot, ".mstar", "locked-paths.json"), { recursive: true });
+    const dirRun = runGate(writeEvent({ file_path: join(dirRoot, "src", "app.ts"), content: "ok" }, dirRoot));
+    expect(dirRun.exitCode).toBe(2);
+    expect(dirRun.stdout).toBe("");
+    expect(dirRun.stderr).toContain("[high] write.tamper-lock.manifest-invalid:");
+  });
+
+  test("MSTAR_WRITE_GATE=off bypasses active env lock, manifest self-lock, and malformed manifest", () => {
+    const root = lockRepo();
+    mkdirSync(join(root, ".mstar"), { recursive: true });
+    const manifestPath = join(root, ".mstar", "locked-paths.json");
+    writeFileSync(manifestPath, JSON.stringify({ paths: ["scripts/check.sh"], reason: "locked" }));
+
+    const envBypass = runGate(writeEvent({ file_path: join(root, "scripts", "check.sh"), content: "ok" }, root), {
+      env: { MSTAR_LOCKED_PATHS: "scripts/check.sh", MSTAR_WRITE_GATE: "off" },
+    });
+    expect(envBypass.exitCode).toBe(0);
+    expect(envBypass.stdout).toBe("");
+    expect(envBypass.stderr).toBe("");
+
+    const selfBypass = runGate(writeEvent({ file_path: manifestPath, content: JSON.stringify({ paths: [] }) }, root), {
+      env: { MSTAR_WRITE_GATE: "off" },
+    });
+    expect(selfBypass.exitCode).toBe(0);
+    expect(selfBypass.stdout).toBe("");
+    expect(selfBypass.stderr).toBe("");
+
+    writeFileSync(manifestPath, "{ broken");
+    const malformedBypass = runGate(writeEvent({ file_path: join(root, "src", "app.ts"), content: "ok" }, root), {
+      env: { MSTAR_WRITE_GATE: "off" },
+    });
+    expect(malformedBypass.exitCode).toBe(0);
+    expect(malformedBypass.stdout).toBe("");
+    expect(malformedBypass.stderr).toBe("");
+  });
+
+  test("cross-checkout targets enforce the target checkout manifest when cwd points elsewhere or is omitted", () => {
+    const primary = lockRepo("wgate-primary-");
+    const sibling = lockRepo("wgate-sibling-");
+    expect(spawnSync("git", ["init", "-q"], { cwd: primary }).status).toBe(0);
+    expect(spawnSync("git", ["init", "-q"], { cwd: sibling }).status).toBe(0);
+    mkdirSync(join(sibling, ".mstar"), { recursive: true });
+    const siblingManifest = join(sibling, ".mstar", "locked-paths.json");
+    writeFileSync(
+      siblingManifest,
+      JSON.stringify({ paths: ["scripts/check.sh", "hooks/"], reason: "sibling worktree lock" }),
+    );
+
+    const fromPrimary = runGate(writeEvent({ file_path: join(sibling, "scripts", "check.sh"), content: "tamper" }, primary));
+    expect(fromPrimary.exitCode).toBe(2);
+    expect(fromPrimary.stdout).toBe("");
+    expect(fromPrimary.stderr).toContain("[Morning Star write gate] blocked Write to scripts/check.sh");
+    expect(fromPrimary.stderr).toContain("[high] write.tamper-lock:");
+    expect(fromPrimary.stderr).toContain("sibling worktree lock");
+
+    const omittedCwd = runGate(writeEvent({ file_path: join(sibling, "hooks", "git-guard.mjs"), content: "tamper" }));
+    expect(omittedCwd.exitCode).toBe(2);
+    expect(omittedCwd.stdout).toBe("");
+    expect(omittedCwd.stderr).toContain("[high] write.tamper-lock:");
+
+    const selfLockFromPrimary = runGate(writeEvent({ file_path: siblingManifest, content: JSON.stringify({ paths: [] }) }, primary));
+    expect(selfLockFromPrimary.exitCode).toBe(2);
+    expect(selfLockFromPrimary.stdout).toBe("");
+    expect(selfLockFromPrimary.stderr).toContain("[Morning Star write gate] blocked Write to .mstar/locked-paths.json");
+    expect(selfLockFromPrimary.stderr).toContain("[high] write.tamper-lock:");
+
+    const crossLink = join(primary, "escape-check.sh");
+    symlinkSync(join(sibling, "scripts", "check.sh"), crossLink);
+    const crossLinkHit = runGate(writeEvent({ file_path: crossLink, content: "tamper" }, primary));
+    expect(crossLinkHit.exitCode).toBe(2);
+    expect(crossLinkHit.stdout).toBe("");
+    expect(crossLinkHit.stderr).toContain("[high] write.tamper-lock:");
+
+    const unlockedSiblingFile = runGate(writeEvent({ file_path: join(sibling, "src", "app.ts"), content: "ok" }, primary));
+    expect(unlockedSiblingFile.exitCode).toBe(0);
+    expect(unlockedSiblingFile.stdout).toBe("");
+    expect(unlockedSiblingFile.stderr).toBe("");
+
+    writeFileSync(siblingManifest, "{ malformed");
+    const malformedSibling = runGate(writeEvent({ file_path: join(sibling, "src", "app.ts"), content: "ok" }, primary));
+    expect(malformedSibling.exitCode).toBe(2);
+    expect(malformedSibling.stdout).toBe("");
+    expect(malformedSibling.stderr).toContain("[high] write.tamper-lock.manifest-invalid:");
+  });
+
+  test("lock-entry symlink cycle fails closed with tamper-lock recovery dialect", () => {
+    const root = lockRepo();
+    symlinkSync("lock-cycle-b", join(root, "lock-cycle-a"));
+    symlinkSync("lock-cycle-a", join(root, "lock-cycle-b"));
+
+    const run = runGate(writeEvent({ file_path: join(root, "src", "app.ts"), content: "ok" }, root), {
+      env: { MSTAR_LOCKED_PATHS: "lock-cycle-a" },
+    });
+    expect(run.exitCode).toBe(2);
+    expect(run.stdout).toBe("");
+    const lines = run.stderr.trimEnd().split("\n");
+    expect(lines).toHaveLength(3);
+    expect(lines[1]).toContain("[high] write.symlink-resolution-refused:");
+    expect(lines[1]!.endsWith(TAMPER_LOCK_SKILL_POINTER)).toBe(true);
+    expect(lines[2]).toContain("Tamper-lock active:");
+    expect(lines[2]).toContain("MSTAR_WRITE_GATE=off");
+  });
+
+  test("case-variant targets on case-insensitive platforms cannot bypass tamper-lock (source + node bundle)", () => {
+    if (process.platform !== "darwin" && process.platform !== "win32") return;
+
+    const root = lockRepo("wgate-case-");
+    mkdirSync(join(root, ".mstar"), { recursive: true });
+    writeFileSync(
+      join(root, ".mstar", "locked-paths.json"),
+      JSON.stringify({ paths: ["scripts/check.sh", "hooks/", "tests/future-locked/"], reason: "case-fold lock" }),
+    );
+
+    const caseTargets = [
+      join(root, ".mstar", "LOCKED-PATHS.JSON"),
+      join(root, ".MSTAR", "locked-paths.json"),
+      join(root, "scripts", "CHECK.SH"),
+      join(root, "HOOKS", "git-guard.mjs"),
+      join(root, "tests", "FUTURE-LOCKED", "spec.test.ts"),
+    ];
+
+    for (const target of caseTargets) {
+      const srcRun = runGate(writeEvent({ file_path: target, content: "tamper" }, root));
+      expect(srcRun.exitCode).toBe(2);
+      expect(srcRun.stdout).toBe("");
+      expect(srcRun.stderr).toContain("[high] write.tamper-lock:");
+
+      const nodeRun = runBundleGate(writeEvent({ file_path: target, content: "tamper" }, root));
+      expect(nodeRun.exitCode).toBe(2);
+      expect(nodeRun.stdout).toBe("");
+      expect(nodeRun.stderr).toContain("[high] write.tamper-lock:");
+    }
   });
 });
 
