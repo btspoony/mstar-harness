@@ -48,7 +48,7 @@ When the run directory holds a prior report for the same PR/branch/diff, that re
 - **Current-state tally:** `fixed` findings leave the tally. Re-class `still present` and `regressed` under current § Merge class rules (prior class is reference only). New findings come only from the reviewed scope and fix sites. Re-score linked-issue ACs (§ Linked-issue hygiene).
 - **Scope, seats, and tier:** derive tier and seats from the increment (covering) or full diff (non-covering). Security-sensitive increments stay `deep`. Skip untouched domains; route revalidation to the originating seat.
 - **Post and close out:** post a new `event: COMMENT` review with `### Revalidated findings`, then run **Thread lifecycle** (§ Comment posting) to resolve `fixed` threads and fold superseded bodies. Inline coordinates still resolve against `base...<new-head>`.
-- **Issue store:** disclose revalidated state (issue id + state). Recurrings append an occurrence; `fixed` findings are reported for the closure authority — never closed by review (`mstar-collaboration`「Issue capture」§4).
+- **Issue store:** disclose revalidated state (issue id + state). Recurrences append an occurrence; `fixed` findings are reported for the closure authority — never closed by review (`mstar-collaboration`「Issue capture」§4).
 
 ## Review depth (tiers)
 

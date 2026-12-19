@@ -219,7 +219,7 @@ Residual exclusions not owned elsewhere; confirmed vulnerabilities are never exo
 - **Some permission check exists:** neither refutes a bypass nor proves safety — verify the check binds *this* principal, *this* resource, *this* action, and *this* entry path (§8 parallel weaker paths).
 - **Crypto-error branch or write-only validation:** a lead until untrusted data is traced into the weaker read/fallback path with a concrete effect (§7). Safe fail-closed abort refutes; untraced fallback stays **Needs verification** (§12).
 - **Already-owned pointers (do not re-add):**
-  - Missing headers, cookie attributes, rate limits → §2 defense-in-depth, §9c, §9k.
+  - Missing headers, cookie attributes, rate limits → §2 defense-in-depth, §9k, §11.
   - Missing MFA/assurance → §9a.
   - Revoked/stale tokens → §9a, §9h.
   - Identifiers named "key" / secret refs → §6 symbolic names, §9a publishable-vs-secret.
