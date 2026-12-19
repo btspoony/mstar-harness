@@ -620,16 +620,12 @@ export async function executePr(raw: unknown, context: InvocationContext): Promi
   });
 }
 
-function checksFailure(error: unknown): CommandEnvelope<never> {
+function checksFailure(
+  error: unknown,
+  code: string,
+  details: Record<string, unknown> | undefined,
+): CommandEnvelope<never> {
   const message = error instanceof Error ? error.message : String(error);
-  if (error instanceof UsageError) {
-    return refusalEnvelope({
-      command: checksId, status: "usage", code: "command.invalid-input", exitCode: 2, message,
-      ...(error.diagnostics === undefined ? {} : { diagnostics: error.diagnostics }),
-      ...(error.recovery === undefined ? {} : { recovery: error.recovery }),
-    });
-  }
-  const { code, details } = engineErrorFacts(error);
   if (code === "process.not-found") {
     const declared = error !== null && typeof error === "object" ? (error as Record<string, unknown>).executable : undefined;
     const executable = typeof declared === "string" ? declared : /executable not found in \$PATH: (\S+)/.exec(message)?.[1];
@@ -647,14 +643,6 @@ function checksFailure(error: unknown): CommandEnvelope<never> {
       details: details ?? {},
       recovery: "The probe runs in this invocation's workspace, which no longer exists. From the CLI, rerun mstar pr checks --pr <n> in a valid checkout of the intended repository. On an MCP connection the server keeps the --workspace path it was launched with, so restore that directory, or reconnect with mstar mcp --workspace <absolute checkout path> and rerun there.",
     });
-  }
-  if (code === undefined) {
-    const hint = "Correct the reported condition, then rerun the probe. Run mstar pr checks --pr <n>.";
-    return {
-      version: 1, command: checksId, status: "error", code: `${checksId}.failed`, exitCode: 1,
-      message: `${message}\nRecovery: ${hint}`,
-      details: { recovery: hint },
-    };
   }
   return refusalEnvelope({
     command: checksId, status: "refused", code, exitCode: 1, message,
@@ -721,9 +709,17 @@ export async function executePrChecks(raw: unknown, context: InvocationContext):
     try {
       return await prChecks(parsed.data, context);
     } catch (error) {
-      return !(error instanceof UsageError) && engineErrorFacts(error).code === undefined
+      if (error instanceof UsageError) {
+        return refusalEnvelope({
+          command: checksId, status: "usage", code: "command.invalid-input", exitCode: 2, message: error.message,
+          ...(error.diagnostics === undefined ? {} : { diagnostics: error.diagnostics }),
+          ...(error.recovery === undefined ? {} : { recovery: error.recovery }),
+        });
+      }
+      const { code, details } = engineErrorFacts(error);
+      return code === undefined
         ? unexpectedThrowFailure(checksId, error, context)
-        : checksFailure(error);
+        : checksFailure(error, code, details);
     }
   }
   return refusalEnvelope({

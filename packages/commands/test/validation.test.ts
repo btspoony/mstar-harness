@@ -1000,9 +1000,34 @@ describe("roles dispatch — delegation decision and review selection (D12/D13)"
     });
   });
 
+  test("minimal-intent Assignment without delegation defaults to allowed for project-manager and forbidden for leaf roles", async () => {
+    const leaf = await validate({ execute_as: "fullstack-dev", delegation: undefined });
+    expect(leaf.status).toBe("ok");
+    if (leaf.status !== "ok") return;
+    expect(leaf.data).toMatchObject({
+      ok: true,
+      violations: [],
+      derivedDefaults: {
+        delegation: "forbidden",
+        who_runs_this_turn: "fullstack-dev",
+      },
+    });
+    const pm = await validate({ execute_as: "project-manager", delegation: undefined });
+    expect(pm.status).toBe("ok");
+    if (pm.status !== "ok") return;
+    expect(pm.data).toMatchObject({
+      ok: true,
+      violations: [],
+      derivedDefaults: {
+        delegation: "allowed",
+        who_runs_this_turn: "project-manager",
+      },
+    });
+  });
+
   test("minimal-intent Assignment without delegation passes roles.direct --assignment", async () => {
     const { cwd, file } = writeAssignment(assignmentText({ delegation: undefined }));
-    const skillsDir = path.resolve(process.cwd(), "skills");
+    const skillsDir = path.resolve(import.meta.dir, "../../../skills");
     const result = await definition("roles.direct").execute(
       { assignment: file, rolesDir: path.join(skillsDir, "mstar-roles"), skillsDir },
       context(cwd),

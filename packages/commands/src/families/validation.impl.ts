@@ -12,7 +12,7 @@ import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIO
 import type { AssignmentDispatch } from "@mstar-harness/engine/lint";
 import type { DirectMode, PresetDecision, UnitIntent } from "@mstar-harness/engine/lint";
 import { validateFindingDoc, validateQcReport } from "@mstar-harness/engine/review-qc";
-import { assertDefaultBranchProtected, assertQcAlignment, assertTriIdentity, assignmentRunLimits, activeLifecyclePlanId, declaredAssignmentBranches, executionModeToN, workflowEntryPreDispatchCheck, assertControlClean, deliveryTreeCheck, hasHarnessRoot, l1PreDispatchCheck, l2PreDispatchCheck, legacyAssignmentShape, legacyFormatViolation, probeCheckoutRoot, parseAssignmentBranchForms, parseAssignmentFields, parseBranchPolicyDirectOnBranch, SddScriptError, readAssignmentSource, validateAssignmentFields, validateControlWriteAssignment, planDeclaredHeaders, PlanPathError, declaresWriteIntent } from "@mstar-harness/engine/workflow";
+import { assertDefaultBranchProtected, assertQcAlignment, assertTriIdentity, assignmentRunLimits, activeLifecyclePlanId, declaredAssignmentBranches, executionModeToN, workflowEntryPreDispatchCheck, assertControlClean, deliveryTreeCheck, hasHarnessRoot, l1PreDispatchCheck, l2PreDispatchCheck, legacyAssignmentShape, legacyFormatViolation, normalizeAssignmentRole, probeCheckoutRoot, parseAssignmentBranchForms, parseAssignmentFields, parseBranchPolicyDirectOnBranch, SddScriptError, readAssignmentSource, validateAssignmentFields, validateControlWriteAssignment, planDeclaredHeaders, PlanPathError, declaresWriteIntent } from "@mstar-harness/engine/workflow";
 import type { AssignmentSourceResult, ActiveLifecycleBranch, QcAlignmentAssignment, ExecutionState } from "@mstar-harness/engine/workflow";
 import { refusalEnvelope } from "../envelope.js";
 import { resolveCliPath } from "../host-health.js";
@@ -1252,7 +1252,11 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         // see packages/engine/src/domains/workflow/run-outcome.ts - both verdicts carry the enforced limit facts, so a refusal names the same recovery the limit declares.
         const runLimits = assignmentRunLimits(fields);
         const derivedDefaults = {
-          delegation: fields.delegation !== undefined && fields.delegation.trim() !== "" ? fields.delegation : "forbidden",
+          delegation: fields.delegation !== undefined && fields.delegation.trim() !== ""
+            ? fields.delegation
+            : normalizeAssignmentRole(fields.executeAs ?? "") === "project-manager"
+              ? "allowed"
+              : "forbidden",
           acceptance_gate: "pm-acceptance",
           findings_cleanup: "allow-residual",
           who_runs_this_turn: fields.executeAs ?? "",
