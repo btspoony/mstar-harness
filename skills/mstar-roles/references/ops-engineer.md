@@ -45,8 +45,7 @@ When assignment is marked `high-risk` (or a direct request is `high-risk` per §
 
 - Follow only the branch policy defined by PM (or the direct caller's branch form per § Direct invocation); never open a branch or switch to the default branch outside it
 - Same-repo parallel writers require worktree isolation
-- When Assignment includes **`Worktree path`**: `cd` there **before** first repo write; do not use PM delivery checkout or default repo root
-- Completion Report must state **`Worktree path used`** (absolute) when assigned
+- `Worktree path` checkout verification and `Worktree path used` disclosure → **`references/_shared/leaf-executor-core.md`** § Git NEVER (repo writes)
 
 ## Deliverable Template
 
@@ -64,7 +63,7 @@ For verification-only assignments, use `mstar-e2e` → `mstar-e2e/references/rep
 
 ## Skill Preset (PM-Activated)
 
-Topic skills below are **presets activated by PM**, never unconditional dependencies; selection rule → **`mstar-roles`** § Load Order. The identity, responsibilities and NEVER rules above stand alone; this section lists only this role's preset members. When active, load in order:
+→ **`mstar-roles`** § Load Order (when active, load in order):
 
 1. `mstar-harness-core` → `mstar-coding-behavior` → `mstar-dispatch-gates` → `mstar-branch-worktree` (repo writes, production-touching branches)
 2. Typically: `mstar-conventions` (paths)

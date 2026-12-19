@@ -794,6 +794,60 @@ describe("drift-lint executable — use-cli scan wiring (Task 3 fix round)", () 
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("temp fixture over a maxLineChars ceiling reports the Guard 9 over-line-chars row", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-over-line-chars-fixture-"));
+    try {
+      for (const rel of [
+        "packages/engine/src/kernel/index.ts",
+        "packages/engine/src/domains/workflow/index.ts",
+        "packages/engine/src/domains/issue/index.ts",
+        "packages/engine/src/domains/collaboration/index.ts",
+        "packages/engine/src/domains/review-qc/index.ts",
+        "packages/engine/src/domains/lint/index.ts",
+        "packages/engine/src/application/index.ts",
+        "packages/engine/src/application/issue.ts",
+        "packages/cli/package.json",
+        "packages/cli/src/command-adapter.ts",
+        "skills/mstar-use-cli/SKILL.md",
+        "skills/mstar-use-cli/references/checks-and-lints.md",
+        "skills/mstar-harness-core/SKILL.md",
+        "README.md",
+        "README_CN.md",
+      ]) {
+        const dest = join(dir, rel);
+        mkdirSync(join(dest, ".."), { recursive: true });
+        writeFileSync(dest, readFileSync(join(REPO_ROOT, rel), "utf8"));
+      }
+      writeFileSync(join(dir, AUDIT_CATEGORY_DOC), readFileSync(join(REPO_ROOT, AUDIT_CATEGORY_DOC), "utf8"));
+      mkdirSync(join(dir, "scripts"), { recursive: true });
+      mkdirSync(join(dir, "skills/monster"), { recursive: true });
+      writeFileSync(join(dir, "skills/monster/SKILL.md"), `ok\n${"z".repeat(601)}\n`);
+      writeFileSync(
+        join(dir, "scripts/skill-budgets.manifest.json"),
+        `${JSON.stringify([
+          { file: "skills/monster/SKILL.md", maxLines: 10, maxChars: 2000 },
+          { file: "skills/mstar-harness-core/SKILL.md", maxLines: 9999, maxChars: 999999, maxLineChars: 9999 },
+          { file: "skills/mstar-use-cli/SKILL.md", maxLines: 9999, maxChars: 999999, maxLineChars: 9999 },
+          { file: "skills/mstar-use-cli/references/checks-and-lints.md", maxLines: 9999, maxChars: 999999, maxLineChars: 9999 },
+        ])}\n`,
+      );
+      let failed = false;
+      try {
+        execFileSync("bun", [SCRIPT], { cwd: dir, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] });
+      } catch (error) {
+        failed = true;
+        const err = error as { status?: number; stderr?: string };
+        expect(err.status).toBe(1);
+        expect(String(err.stderr ?? "")).toContain("skills/monster/SKILL.md:2:");
+        expect(String(err.stderr ?? "")).toContain("601 chars exceeds its 600-char line ceiling");
+        expect(String(err.stderr ?? "")).toContain("blank-line-separated short paragraphs or list bullets");
+      }
+      expect(failed).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("checkCalloutDuplication — Guard 6 Engine-check callout dedup", () => {
@@ -2112,6 +2166,101 @@ describe("checkGateSurfaceChange — Guard 14 gate-surface self-approval", () =>
     });
     expect(failures.length).toBe(1);
     expect(failures[0]).toContain("raised expectedCount 1→3");
+  });
+
+  test("bootstrap of maxLineChars passes when base manifest has no maxLineChars entries yet", () => {
+    expect(
+      checkGateSurfaceChange({
+        manifest: {
+          base: [
+            { file: "skills/a/SKILL.md", maxLines: 40, maxChars: 3000 },
+            { file: "skills/b/SKILL.md", maxLines: 50, maxChars: 4000 },
+          ],
+          head: [
+            { file: "skills/a/SKILL.md", maxLines: 40, maxChars: 3000, maxLineChars: 750 },
+            { file: "skills/b/SKILL.md", maxLines: 50, maxChars: 4000 },
+          ],
+        },
+        ...range(["scripts/skill-budgets.manifest.json"]),
+      }),
+    ).toEqual([]);
+  });
+
+  test("standalone maxLineChars addition or raise fails closed once base manifest carries maxLineChars", () => {
+    const addedFailures = checkGateSurfaceChange({
+      manifest: {
+        base: [
+          { file: "skills/legacy/SKILL.md", maxLines: 40, maxChars: 3000, maxLineChars: 750 },
+          { file: "skills/clean/SKILL.md", maxLines: 40, maxChars: 3000 },
+        ],
+        head: [
+          { file: "skills/legacy/SKILL.md", maxLines: 40, maxChars: 3000, maxLineChars: 750 },
+          { file: "skills/clean/SKILL.md", maxLines: 40, maxChars: 3000, maxLineChars: 650 },
+        ],
+      },
+      ...range(["scripts/skill-budgets.manifest.json"]),
+    });
+    expect(addedFailures).toHaveLength(1);
+    expect(addedFailures[0]).toContain("added maxLineChars=650");
+    expect(addedFailures[0]).toContain("skills/clean/SKILL.md is not in the same change set");
+
+    const raisedFailures = checkGateSurfaceChange({
+      manifest: {
+        base: [{ file: "skills/legacy/SKILL.md", maxLines: 40, maxChars: 3000, maxLineChars: 750 }],
+        head: [{ file: "skills/legacy/SKILL.md", maxLines: 40, maxChars: 3000, maxLineChars: 850 }],
+      },
+      ...range(["README.md"]),
+    });
+    expect(raisedFailures).toHaveLength(1);
+    expect(raisedFailures[0]).toContain("raised maxLineChars 750→850");
+    expect(raisedFailures[0]).toContain("skills/legacy/SKILL.md is not in the same change set");
+  });
+
+  test("standalone maxChars raise fails closed, while lowering or removing maxChars or maxLineChars stands alone", () => {
+    const raisedMaxChars = checkGateSurfaceChange({
+      manifest: {
+        base: [{ file: "skills/a/SKILL.md", maxLines: 40, maxChars: 3000, maxLineChars: 750 }],
+        head: [{ file: "skills/a/SKILL.md", maxLines: 40, maxChars: 3500, maxLineChars: 750 }],
+      },
+      ...range(["README.md"]),
+    });
+    expect(raisedMaxChars).toHaveLength(1);
+    expect(raisedMaxChars[0]).toContain("raised maxChars 3000→3500");
+    expect(raisedMaxChars[0]).toContain("skills/a/SKILL.md is not in the same change set");
+
+    expect(
+      checkGateSurfaceChange({
+        manifest: {
+          base: [
+            { file: "skills/a/SKILL.md", maxLines: 40, maxChars: 3000, maxLineChars: 750 },
+            { file: "skills/b/SKILL.md", maxLines: 40, maxChars: 3000, maxLineChars: 800 },
+          ],
+          head: [
+            { file: "skills/a/SKILL.md", maxLines: 40, maxChars: 2500, maxLineChars: 650 },
+            { file: "skills/b/SKILL.md", maxLines: 40 },
+          ],
+        },
+        ...range([]),
+      }),
+    ).toEqual([]);
+  });
+
+  test("raising maxChars or adding/raising maxLineChars with the exempted file changed passes", () => {
+    expect(
+      checkGateSurfaceChange({
+        manifest: {
+          base: [
+            { file: "skills/legacy/SKILL.md", maxLines: 40, maxChars: 3000, maxLineChars: 750 },
+            { file: "skills/clean/SKILL.md", maxLines: 40, maxChars: 3000 },
+          ],
+          head: [
+            { file: "skills/legacy/SKILL.md", maxLines: 40, maxChars: 3500, maxLineChars: 850 },
+            { file: "skills/clean/SKILL.md", maxLines: 40, maxChars: 3200, maxLineChars: 650 },
+          ],
+        },
+        ...range(["skills/legacy/SKILL.md", "skills/clean/SKILL.md"]),
+      }),
+    ).toEqual([]);
   });
 });
 

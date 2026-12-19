@@ -339,15 +339,23 @@ function gateSurfaceSnapshots(): Omit<GateSurfaceInput, "ci"> | null {
   };
   const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
   const manifestEntries = (entries: unknown[]): ManifestEntry[] =>
-    entries.filter(
-      (entry): entry is ManifestEntry =>
-        !!entry &&
-        typeof entry === "object" &&
-        "file" in entry &&
-        typeof entry.file === "string" &&
-        "maxLines" in entry &&
-        typeof entry.maxLines === "number",
-    );
+    entries
+      .filter(
+        (entry): entry is Record<string, unknown> =>
+          !!entry &&
+          typeof entry === "object" &&
+          typeof (entry as Record<string, unknown>).file === "string" &&
+          typeof (entry as Record<string, unknown>).maxLines === "number",
+      )
+      .map((entry) => {
+        const out: ManifestEntry = {
+          file: entry.file as string,
+          maxLines: entry.maxLines as number,
+        };
+        if (typeof entry.maxChars === "number") out.maxChars = entry.maxChars;
+        if (typeof entry.maxLineChars === "number") out.maxLineChars = entry.maxLineChars;
+        return out;
+      });
   try {
     let baseNames: string[] = [];
     try {
@@ -457,7 +465,12 @@ export function checkBilingualContentParity(
   ];
 }
 
-export type ManifestEntry = { file: string; maxLines: number };
+export type ManifestEntry = {
+  file: string;
+  maxLines: number;
+  maxChars?: number;
+  maxLineChars?: number;
+};
 
 export type GateSurfaceInput = {
   manifest?: { base: ManifestEntry[]; head: ManifestEntry[] };
@@ -549,13 +562,42 @@ export function checkGateSurfaceChange(input: GateSurfaceInput): string[] {
   };
 
   if (input.manifest) {
-    const base = new Map(input.manifest.base.map((e) => [e.file, e.maxLines]));
-    for (const { file, maxLines } of input.manifest.head) {
-      const before = base.get(file);
+    const base = new Map(input.manifest.base.map((e) => [e.file, e]));
+    const checkMaxLineChars = input.manifest.base.some((e) => e.maxLineChars !== undefined);
+    for (const entry of input.manifest.head) {
+      const before = base.get(entry.file);
       if (before === undefined) {
-        requirePayment("scripts/skill-budgets.manifest.json", `added entry maxLines=${maxLines}`, file);
-      } else if (maxLines > before) {
-        requirePayment("scripts/skill-budgets.manifest.json", `raised ceiling ${before}→${maxLines}`, file);
+        requirePayment("scripts/skill-budgets.manifest.json", `added entry maxLines=${entry.maxLines}`, entry.file);
+        continue;
+      }
+      if (entry.maxLines > before.maxLines) {
+        requirePayment(
+          "scripts/skill-budgets.manifest.json",
+          `raised ceiling ${before.maxLines}→${entry.maxLines}`,
+          entry.file,
+        );
+      }
+      if (before.maxChars !== undefined && entry.maxChars !== undefined && entry.maxChars > before.maxChars) {
+        requirePayment(
+          "scripts/skill-budgets.manifest.json",
+          `raised maxChars ${before.maxChars}→${entry.maxChars}`,
+          entry.file,
+        );
+      }
+      if (checkMaxLineChars && entry.maxLineChars !== undefined) {
+        if (before.maxLineChars === undefined) {
+          requirePayment(
+            "scripts/skill-budgets.manifest.json",
+            `added maxLineChars=${entry.maxLineChars}`,
+            entry.file,
+          );
+        } else if (entry.maxLineChars > before.maxLineChars) {
+          requirePayment(
+            "scripts/skill-budgets.manifest.json",
+            `raised maxLineChars ${before.maxLineChars}→${entry.maxLineChars}`,
+            entry.file,
+          );
+        }
       }
     }
   }
@@ -2783,6 +2825,10 @@ if (import.meta.main) {
       fail(
         `${failure.file}: ${failure.chars} chars exceeds its ${failure.maxChars}-char ceiling in ${SKILL_BUDGETS_MANIFEST} (relocate -> condense -> raise maxChars in the same PR)`,
       );
+    } else if (failure.kind === "over-line-chars") {
+      fail(
+        `${failure.file}:${failure.longestLineNumber}: line length ${failure.longestLine} chars exceeds its ${failure.maxLineChars}-char line ceiling (split wall-of-text into separate blank-line-separated short paragraphs or list bullets \`- ...\`, never soft-wrap mid-paragraph)`,
+      );
     } else if (failure.kind === "manifest-stale") {
       fail(
         `${SKILL_BUDGETS_MANIFEST}: ${failure.file} has a ${failure.maxLines}-line ceiling but the file no longer exists - drop the entry`,
@@ -2955,7 +3001,9 @@ if (import.meta.main) {
     skillBudgets.failures.filter((failure) => failure.kind === "over-budget").length
   } over line budget, ${
     skillBudgets.failures.filter((failure) => failure.kind === "over-chars").length
-  } over char budget`;
+  } over char budget, ${
+    skillBudgets.failures.filter((failure) => failure.kind === "over-line-chars").length
+  } over line-char budget`;
 
   const ruleDuplicationSummary = `Guard 10 duplicate HARD rules ${ruleDuplication.duplicates.length} groups (${
     ruleDuplication.exemptGroups.length

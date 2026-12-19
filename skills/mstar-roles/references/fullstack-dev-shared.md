@@ -61,8 +61,7 @@ If plan drift appears, request plan update before continuing.
 
 - Use PM-defined `Working branch` / `Branch policy` only
 - Same-repo concurrent writers must use isolated worktrees
-- When Assignment includes **`Worktree path`**: `cd` there **before** first repo write; do not use PM delivery checkout or default repo root
-- Completion Report must state **`Worktree path used`** (absolute) when assigned
+- `Worktree path` checkout verification and `Worktree path used` disclosure → **`references/_shared/leaf-executor-core.md`** § Git NEVER (repo writes)
 
 ## Responsibilities
 
@@ -73,7 +72,7 @@ If plan drift appears, request plan update before continuing.
 
 ## Skill Preset (PM-Activated)
 
-Topic skills below are **presets activated by PM**, never unconditional dependencies; selection rule → **`mstar-roles`** § Load Order. The identity, responsibilities and NEVER rules above stand alone; this section lists only this role's preset members. When active, load in order:
+→ **`mstar-roles`** § Load Order (when active, load in order):
 
 1. `mstar-harness-core` → `mstar-coding-behavior` → `mstar-dispatch-gates` (leaf anti-recursion before any Task/subagent)
 2. Typically: `mstar-conventions` (path symbols + `metadata.primary_spec` / `spec_refs`)

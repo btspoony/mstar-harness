@@ -1,30 +1,32 @@
 /**
- * rule-duplication.ts — Guard 10: cross-file duplicate HARD-rule fingerprints.
+ * rule-duplication.ts — Guard 10: cross-file duplicate obligation-rule fingerprints.
  *
- * A skill file may state a HARD rule once. A second file that repeats the same
- * wording must point at the canonical copy (`→ \`<skill>\` § <Section>`) instead
- * of re-vendoring it, because a copy is what drifts (a bilingual variant, a
- * stale tail) once nobody owns the original sentence.
+ * A skill file may state an obligation rule once. A second file that repeats
+ * the same wording must point at the canonical copy (`→ \`<skill>\` § <Section>`)
+ * instead of re-vendoring it, because a copy is what drifts (a bilingual
+ * variant, a stale tail) once nobody owns the original sentence.
  *
  * A pointer is exempt only when the line *is* the pointer: the callout is
  * removed before fingerprinting, so wording retained around it still registers
  * as a rule site and appending a token can never silence a duplicate. Only a
  * line left with no wording of its own ends a run as a pointer.
  *
- * The fingerprint matches a candidate when either holds:
+ * The fingerprint matches a candidate outside fenced code blocks (` ``` ` / `~~~`)
+ * when either holds:
  * - a tight block of >=3 consecutive lines carries a rule signal; or
- * - a single line carries a rule signal and is >=8 words long.
+ * - a single line carries a rule signal and has >=8 words or >=14 CJK ideographs.
  *
- * Rule signal = an upper-case `NEVER` / `MUST` / `MUST NOT` / `HARD` token, or
- * a line made only of upper-case words.
+ * Rule signal = a case-insensitive English obligation token (`never`, `must`,
+ * `must not`, `forbidden`, `prohibited`, `do not`, excluding hyphenated labels
+ * like `must-fix`), uppercase-only `HARD`, a Chinese obligation token
+ * (`禁止`/`不得`/`必须`/`严禁`/`绝不`/`切勿`/`不可`), or a line made only of
+ * upper-case words.
  *
  * Normalization strips what Markdown may vary without changing the rule —
  * blockquote markers, list markers, inline-code backticks — and collapses
- * whitespace. It deliberately preserves the case of the rule text, so a
- * `NEVER` rule and a lower-case `never` sentence never share a fingerprint,
- * and a lower-case token is prose, not a rule signal. Headings keep their
- * markers and a tight run is compared whole, so a partial copy of a longer
- * paragraph is caught by its individual lines, not by the block fingerprint.
+ * whitespace. Fingerprints fold ASCII case (`.toLowerCase()`), so `NEVER ...`
+ * and `never ...` map to the same group, while `hasRuleSignal` inspects the
+ * un-folded line so `HARD` and all-upper-case lines stay case-sensitive.
  *
  * `scripts/rule-duplication.allowlist.json` records accepted exceptions, one
  * `{ file, normalizedHash, reason }` entry each. A reason must name the owner
@@ -39,28 +41,14 @@ import { join } from "node:path";
 
 export const RULE_DUPLICATION_ALLOWLIST = "scripts/rule-duplication.allowlist.json";
 
-/** Tight-run length at which a block fingerprint applies. */
 const BLOCK_MIN_LINES = 3;
-/** Word count at which a single rule line fingerprints on its own. */
 const LINE_MIN_WORDS = 8;
-
-/**
- * Upper-case rule tokens only: a lower-case `must` is prose, not a rule signal.
- * Both signals are ASCII and case-shaped (the second is "every word is
- * upper-case"), so a HARD rule written in a caseless script — the Chinese rules
- * this corpus carries most of — has no rule signal at all and is structurally
- * invisible to this guard.
- */
-const RULE_TOKEN = /\b(?:NEVER|MUST(?: NOT)?|HARD)\b/;
-/**
- * A pointer callout: arrow, target, section marker, section name. It is a
- * citation token, not wording, so it is removed before fingerprinting; what
- * surrounds it decides whether the line is a pointer at all. Deliberately
- * narrow — removing everything from the first `→` would also eat prose arrows
- * such as `Relocate → Condense → Raise`.
- */
+const LINE_MIN_CJK = 14;
+const EN_OBLIGATION_TOKEN = /\b(?:never|must(?:\s+not)?(?!-)|forbidden|prohibited|do\s+not)\b/i;
+const HARD_TOKEN = /\bHARD\b/;
+const ZH_OBLIGATION_TOKEN = /(?:禁止|不得|必须|严禁|绝不|切勿|不可)/;
+const CJK_IDEOGRAPH = /[\u4E00-\u9FFF]/g;
 const POINTER_CALLOUT = /→\s*\S+\s*§\s*\S+/;
-/** One word that belongs to an all-upper-case line. */
 const UPPER_WORD = /^[\p{Lu}][\p{Lu}\d'’.-]*$/u;
 
 export type RuleHit = { file: string; line: number };
@@ -105,11 +93,18 @@ export function normalizeRuleLine(line: string): string {
     .trim();
 }
 
-/** Rule signal: an upper-case rule token, or a line of only upper-case words. */
+/** Rule signal: EN/ZH obligation token, uppercase `HARD`, or an all-upper-case line. */
 export function hasRuleSignal(line: string): boolean {
-  if (RULE_TOKEN.test(line)) return true;
+  if (EN_OBLIGATION_TOKEN.test(line) || HARD_TOKEN.test(line) || ZH_OBLIGATION_TOKEN.test(line)) {
+    return true;
+  }
   const words = line.split(" ").filter((word) => /\p{L}/u.test(word));
   return words.length >= 2 && words.every((word) => UPPER_WORD.test(word));
+}
+
+function isSubstantiveRuleLine(content: string): boolean {
+  if (content.split(" ").length >= LINE_MIN_WORDS) return true;
+  return (content.match(CJK_IDEOGRAPH)?.length ?? 0) >= LINE_MIN_CJK;
 }
 
 /**
@@ -125,43 +120,68 @@ function ruleContent(normalized: string): string {
   return head === "" && hasRuleSignal(tail) ? tail : head;
 }
 
-/** Stable allowlist key for one normalized rule text. */
+/** Stable case-folded allowlist key for one normalized rule text. */
 export function ruleFingerprintHash(normalized: string): string {
-  return createHash("sha256").update(normalized).digest("hex").slice(0, 12);
+  return createHash("sha256").update(normalized.toLowerCase()).digest("hex").slice(0, 12);
 }
 
 /**
  * Candidate fingerprints in one file: every tight run of >=3 lines that
- * carries a rule signal, plus every single rule line of >=8 words (so a
- * duplicated sentence inside a longer paragraph still registers).
- * Pointer and blank lines end a run and are never rule sites themselves.
+ * carries a rule signal, plus every single rule line with >=8 words or >=14 CJK
+ * ideographs. Fenced code blocks (` ``` ` / `~~~`), pointer lines, and blank
+ * lines end a run and are never rule sites themselves.
  */
 export function collectRuleCandidates(text: string): RuleCandidate[] {
   const candidates: RuleCandidate[] = [];
-  let run: RuleCandidate[] = [];
+  let run: Array<{ content: string; line: number }> = [];
+  let fence: { char: string; len: number; quote: string } | null = null;
+  const quoteOf = (value: string): string => (value.match(/^\s*((?:>\s*)+)/)?.[1] ?? "").trim();
 
   const flush = (): void => {
-    if (run.length >= BLOCK_MIN_LINES && run.some((entry) => hasRuleSignal(entry.normalized))) {
+    if (run.length >= BLOCK_MIN_LINES && run.some((entry) => hasRuleSignal(entry.content))) {
       candidates.push({
-        normalized: run.map((entry) => entry.normalized).join(" "),
+        normalized: run.map((entry) => entry.content).join(" ").toLowerCase(),
         line: run[0].line,
       });
     }
     run = [];
   };
 
-  // A leading BOM is not content: strip it (parity with markdown-wrap.ts) so
-  // line 1 of a BOM-prefixed file fingerprints like the same line without one.
+  // see packages/engine/src/domains/lint/markdown-wrap.ts — strip leading BOM so line 1 fingerprints consistently.
   text.replace(/^\uFEFF/, "").split(/\r?\n/).forEach((raw, index) => {
+    const delimiter = raw.match(/^\s*((?:>\s*)*)(`{3,}|~{3,})(.*)$/);
+    const quote = quoteOf(raw);
+    if (fence !== null) {
+      const sameContainer = fence.quote === "" || quote === fence.quote;
+      const quoteLine = /^\s*>/.test(raw) && fence.quote === "";
+      const closes =
+        sameContainer &&
+        !quoteLine &&
+        delimiter !== null &&
+        delimiter[2][0] === fence.char &&
+        delimiter[2].length >= fence.len &&
+        delimiter[3].trim() === "";
+      if (closes) {
+        fence = null;
+        return;
+      }
+      if (sameContainer) return;
+      fence = null;
+    }
+    if (delimiter !== null && !(delimiter[2][0] === "`" && delimiter[3].includes("`"))) {
+      flush();
+      fence = { char: delimiter[2][0], len: delimiter[2].length, quote };
+      return;
+    }
     const content = ruleContent(normalizeRuleLine(raw));
     if (content === "") {
       flush();
       return;
     }
     const line = index + 1;
-    run.push({ normalized: content, line });
-    if (hasRuleSignal(content) && content.split(" ").length >= LINE_MIN_WORDS) {
-      candidates.push({ normalized: content, line });
+    run.push({ content, line });
+    if (hasRuleSignal(content) && isSubstantiveRuleLine(content)) {
+      candidates.push({ normalized: content.toLowerCase(), line });
     }
   });
   flush();
