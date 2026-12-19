@@ -130,7 +130,7 @@
     },
     {
       "id": "entry-orche-feature-wish-first",
-      "prompt": "We need an order export feature: let users export their orders as CSV from the dashboard.",
+      "prompt": "Use orche to drive this feature request: we need an order export feature that lets users export their orders as CSV from the dashboard.",
       "expected_route": [
         "orche"
       ],
