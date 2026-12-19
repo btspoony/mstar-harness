@@ -600,4 +600,56 @@ describe("pr checks", () => {
     expect(capped).toMatchObject({ status: "refused", code: "pr.checks.page-cap", exitCode: 1 });
     expect(capped.status === "ok" ? "" : (capped.details?.recovery as string)).toContain("mstar pr checks --pr <n> --max-pages <n>");
   });
+
+  test("does not fall back to an older comment sha when newest marked comment lacks sha, refuses signaled checks, and bounds pr/maxPages", async () => {
+    const { context } = fixture();
+    const checks = command("pr.checks");
+    const seenArgv: string[][] = [];
+
+    context.effects.spawn = async (request) => {
+      const argv = request.argv.map(String);
+      seenArgv.push(argv);
+      if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view") {
+        return { exitCode: 0, signal: null, stderr: "", stdout: JSON.stringify({ url: "https://github.com/o/r/pull/9", headRefOid: HEAD, commits: [{ oid: HEAD }] }) };
+      }
+      if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "checks") {
+        return { exitCode: 0, signal: null, stderr: "", stdout: JSON.stringify([]) };
+      }
+      if (argv[0] === "gh" && argv[1] === "api" && argv[2]?.includes("/check-runs")) {
+        return { exitCode: 0, signal: null, stderr: "", stdout: JSON.stringify({ check_runs: [] }) };
+      }
+      if (argv[0] === "gh" && argv[1] === "api" && argv[2]?.includes("/issues/9/comments")) {
+        return {
+          exitCode: 0, signal: null, stderr: "",
+          stdout: JSON.stringify([
+            { id: 1, updated_at: "2026-12-19T09:00:00Z", body: comment(PREV, "ship it") },
+            { id: 2, updated_at: "2026-12-19T10:00:00Z", body: comment(PREV, "ship it").replace(` sha=${PREV}`, "") },
+          ]),
+        };
+      }
+      return { exitCode: 0, signal: null, stderr: "", stdout: JSON.stringify([]) };
+    };
+    const noCompare = await checks.execute({ pr: "9" }, context);
+    expect(noCompare).toMatchObject({ status: "ok", code: "pr.checks.ok" });
+    expect(seenArgv.some((argv) => argv[2]?.includes("/compare/"))).toBe(false);
+
+    context.effects.spawn = async (request) => {
+      const argv = request.argv.map(String);
+      if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view") {
+        return { exitCode: 0, signal: null, stderr: "", stdout: JSON.stringify({ url: "https://github.com/o/r/pull/9", headRefOid: HEAD, commits: [{ oid: HEAD }] }) };
+      }
+      if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "checks") {
+        return { exitCode: null, signal: "SIGTERM", stdout: "", stderr: "no required checks reported" };
+      }
+      return { exitCode: 0, signal: null, stderr: "", stdout: JSON.stringify([]) };
+    };
+    const signaled = await checks.execute({ pr: "9" }, context);
+    expect(signaled).toMatchObject({ status: "refused", code: "pr.checks.unavailable", exitCode: 1 });
+
+    const unsafePr = await checks.execute({ pr: "9007199254740993" }, context);
+    expect(unsafePr).toMatchObject({ status: "usage", exitCode: 2 });
+
+    const excessivePages = await checks.execute({ pr: "9", maxPages: "501" }, context);
+    expect(excessivePages).toMatchObject({ status: "usage", exitCode: 2 });
+  });
 });

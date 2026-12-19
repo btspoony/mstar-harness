@@ -108,8 +108,8 @@ export function defaultMarkerPrefixForBotCheck(botCheck: string): string {
 /** Parse a marker-publishing bot overall issue comment. */
 export function parseBotReviewComment(body: string, markerPrefix: string): ParsedBotReviewComment | null {
   if (markerPrefix === "" || !body.startsWith(markerPrefix)) return null;
-  const shaMatch = /publication:v1[^\n]*?\bsha=([0-9a-f]+)/i.exec(body);
-  const verdictMatch = /Verdict:\s*`([^`]*)`/.exec(body);
+  const shaMatch = /publication:v1[^\n]*?\bsha=([0-9a-f]{7,40})\b/i.exec(body);
+  const verdictMatch = /^(?:##\s+[^\n]*?)?\bVerdict:\s*`([^`]*)`/m.exec(body);
   const omittedMatch = /\(\+(\d+)\s+more\s+findings?\s+omitted\)/i.exec(body);
   return {
     sha: shaMatch?.[1]?.toLowerCase() ?? null,
@@ -202,10 +202,13 @@ function isBlockingVerdict(verdict: string | null): boolean {
   return verdict.trim().toLowerCase() !== "ship it";
 }
 
+const INHERITED_FAILURE_RE = /\b(?:failure|failed|failing|error|blocked|neutral|incomplete|needs\s+fixes)\b/i;
+const INHERITED_NEGATION_RE = /\b(?:no|not|never|without|unable|cannot|can't|didn't|did\s+not|non)\b|\bnon-/i;
+
 function carriesInheritedSuccess(summary: string | null): boolean {
   if (typeof summary !== "string") return false;
-  if (/\bfailure\b/i.test(summary)) return false;
-  if (/\b(?:no|not|without|non[- ]|never)\s+(?:\w+\s+){0,2}success\b/i.test(summary)) return false;
+  if (INHERITED_FAILURE_RE.test(summary)) return false;
+  if (INHERITED_NEGATION_RE.test(summary)) return false;
   return /\bsuccess\b/i.test(summary);
 }
 
@@ -269,12 +272,13 @@ export function evaluatePrChecks(input: EvaluatePrChecksInput): PrChecksResult {
   }
   const pushIdle = pending === 0 && activeBotRuns.length === 0;
 
+  const headLower = input.head.toLowerCase();
   const exactRuns = input.checkRuns.filter((run) => run.name === botCheck);
-  const headRuns = exactRuns.filter((run) => run.headSha === input.head);
+  const headRuns = exactRuns.filter((run) => run.headSha.toLowerCase() === headLower);
   const activeExactRuns = exactRuns.filter((run) => run.status.toLowerCase() !== "completed");
   const latestComment = newestMarkedComment(input.issueComments ?? [], markerPrefix);
   const anchoredLineCommentsCount = (input.lineComments ?? []).filter(
-    (comment) => comment.commitId.toLowerCase() === input.head.toLowerCase(),
+    (comment) => comment.commitId.toLowerCase() === headLower,
   ).length;
 
   let bot: PrChecksResult["bot"];
@@ -304,7 +308,7 @@ export function evaluatePrChecks(input: EvaluatePrChecksInput): PrChecksResult {
       activeBlockers.push(`bot:${botCheck}:${conclusion}`);
       bot = { ...base, state: "failed", inherited: false, reviewedHead: null };
     } else if (markerPrefix === "") {
-      if (conclusion === "success" && newest.headSha === input.head) {
+      if (conclusion === "success" && newest.headSha.toLowerCase() === headLower) {
         bot = { ...base, state: "settled", inherited: false, reviewedHead: input.head };
       } else {
         activeBlockers.push(`bot:${botCheck}:${conclusion ?? "unknown"}`);
@@ -313,7 +317,7 @@ export function evaluatePrChecks(input: EvaluatePrChecksInput): PrChecksResult {
     } else if (latestComment === null) {
       activeBlockers.push(`bot:${botCheck}:${conclusion === "skipped" ? "skipped-no-comment" : "comment-missing"}`);
       bot = { ...base, state: "unsettled", inherited: false, reviewedHead: null };
-    } else if (conclusion === "success" && latestComment.sha === input.head) {
+    } else if (conclusion === "success" && latestComment.sha === headLower) {
       if (latestComment.omittedFindingsCount > 0) {
         activeBlockers.push(`bot:${botCheck}:omitted-findings:${latestComment.omittedFindingsCount}`);
         bot = { ...base, state: "unsettled", inherited: false, reviewedHead: input.head };
@@ -326,7 +330,7 @@ export function evaluatePrChecks(input: EvaluatePrChecksInput): PrChecksResult {
     } else if (
       (conclusion === "success" || conclusion === "skipped")
       && latestComment.sha !== null
-      && latestComment.sha !== input.head
+      && latestComment.sha !== headLower
     ) {
       if (conclusion === "skipped" && carriesInheritedFailure(summary)) {
         activeBlockers.push(`bot:${botCheck}:inherited-failure`);

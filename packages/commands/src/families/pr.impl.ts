@@ -163,8 +163,9 @@ ensureMergeGateProvider("github", githubProvider);
 
 const checksId = "pr.checks";
 const CHECKS_PER_PAGE = 100;
+const MAX_CHECKS_PAGES = 500;
 const PR_URL_PATTERN = /^https?:\/\/([^/]+)\/([^/]+)\/([^/]+)\/pull\/(\d+)\/?$/;
-const HEX_SHA_PATTERN = /^[0-9a-f]{7,40}$/;
+const HEX_SHA_PATTERN = /^[0-9a-f]{7,40}$/i;
 
 const checksUnavailable = (cause: string): CommandEnvelope => refusalEnvelope({
   command: checksId, status: "refused", code: `${checksId}.unavailable`, exitCode: 1, message: cause,
@@ -255,23 +256,23 @@ function newestCommentSha(comments: readonly PrIssueCommentInput[], markerPrefix
   let bestTime = Number.NEGATIVE_INFINITY;
   let bestId = Number.NEGATIVE_INFINITY;
   let bestIndex = -1;
-  let bestSha: string | null = null;
+  let bestParsed: ReturnType<typeof parseBotReviewComment> = null;
   for (let i = 0; i < comments.length; i += 1) {
     const entry = comments[i]!;
     const parsed = parseBotReviewComment(entry.body, markerPrefix);
-    if (parsed === null || parsed.sha === null) continue;
+    if (parsed === null) continue;
     const rawTime = entry.updatedAt ?? entry.createdAt;
     const parsedTime = typeof rawTime === "string" ? Date.parse(rawTime) : Number.NaN;
     const time = Number.isNaN(parsedTime) ? Number.NEGATIVE_INFINITY : parsedTime;
     const id = entry.id ?? Number.NEGATIVE_INFINITY;
-    if (bestSha === null || time > bestTime || (time === bestTime && id > bestId) || (time === bestTime && id === bestId && i > bestIndex)) {
-      bestSha = parsed.sha;
+    if (bestParsed === null || time > bestTime || (time === bestTime && id > bestId) || (time === bestTime && id === bestId && i > bestIndex)) {
+      bestParsed = parsed;
       bestTime = time;
       bestId = id;
       bestIndex = i;
     }
   }
-  return bestSha;
+  return bestParsed?.sha ?? null;
 }
 
 const githubChecksProvider: PrChecksProvider = {
@@ -328,7 +329,7 @@ const githubChecksProvider: PrChecksProvider = {
         if (normalized === null) return { ok: false, refusal: checksUnreadable("gh pr checks entry is malformed") };
         requiredChecks.push(normalized);
       }
-    } else if (!/no (?:required )?checks reported/i.test(checksRes.stderr) && (checksRes.exitCode !== 0 || checksRes.signal !== null)) {
+    } else if (checksRes.signal !== null || (!/no (?:required )?checks reported/i.test(checksRes.stderr) && checksRes.exitCode !== 0)) {
       return { ok: false, refusal: checksUnavailable(checksRes.stderr || "gh pr checks failed") };
     }
 
@@ -413,7 +414,7 @@ const githubChecksProvider: PrChecksProvider = {
 
     let compare: PrCompareInput | null = null;
     const commentSha = newestCommentSha(issueComments, markerPrefix);
-    if (commentSha !== null && commentSha !== head) {
+    if (commentSha !== null && commentSha !== head.toLowerCase()) {
       const compareRes = await spawn(context, ["gh", "api", `repos/${owner}/${repo}/compare/${commentSha}...${head}`], { env });
       if (compareRes.exitCode !== 0 || compareRes.signal !== null) {
         return { ok: false, refusal: checksUnavailable(compareRes.stderr || `gh api compare ${commentSha}...${head} failed`) };
@@ -667,10 +668,12 @@ async function prChecks(input: ChecksInput, context: InvocationContext): Promise
   const unnamedRepository = launchDirectoryRefusal(checksId, context, { subject: "the pull request whose checks are read" });
   if (unnamedRepository !== undefined) return unnamedRepository;
   const prText = need(input.pr, "--pr");
-  if (!/^\d+$/.test(prText) || Number(prText) < 1) throw new UsageError("--pr requires a positive integer");
+  if (!/^\d+$/.test(prText) || !Number.isSafeInteger(Number(prText)) || Number(prText) < 1) throw new UsageError("--pr requires a positive integer");
   const pr = Number(prText);
   const maxPages = Number(input.maxPages ?? "50");
-  if (!Number.isInteger(maxPages) || maxPages < 1) throw new UsageError("--max-pages requires a positive integer");
+  if (!Number.isInteger(maxPages) || maxPages < 1 || maxPages > MAX_CHECKS_PAGES) {
+    throw new UsageError(`--max-pages requires an integer between 1 and ${MAX_CHECKS_PAGES}`);
+  }
   const providerId = input.provider ?? "github";
   const provider = prChecksProviders.get(providerId);
   if (provider === undefined) {

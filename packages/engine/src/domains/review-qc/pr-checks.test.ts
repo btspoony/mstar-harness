@@ -162,8 +162,48 @@ describe("evaluatePrChecks", () => {
     expect(result.settled).toBe(false);
   });
 
+  test("parses heading verdict line and rejects short non-commit sha tokens", () => {
+    const headingBody = `${DEFAULT_INSPECTOR_MARKER_PREFIX} publication:v1 mode=review sha=${HEAD} -->\n## Verdict: \`ship it\`\n`;
+    expect(parseBotReviewComment(headingBody, DEFAULT_INSPECTOR_MARKER_PREFIX)).toEqual({
+      sha: HEAD,
+      verdict: "ship it",
+      omittedFindingsCount: 0,
+    });
+    const shortSha = `${DEFAULT_INSPECTOR_MARKER_PREFIX} publication:v1 mode=review sha=dead -->\nVerdict: \`ship it\`\n`;
+    expect(parseBotReviewComment(shortSha, DEFAULT_INSPECTOR_MARKER_PREFIX)?.sha).toBeNull();
+    const proseVerdict = `${DEFAULT_INSPECTOR_MARKER_PREFIX} publication:v1 mode=review sha=${HEAD} -->\nNote: Verdict: \`ship it\`\n`;
+    expect(parseBotReviewComment(proseVerdict, DEFAULT_INSPECTOR_MARKER_PREFIX)?.verdict).toBeNull();
+  });
+
+  test("matches uppercase check-run headSha case-insensitively against head", () => {
+    const result = evaluatePrChecks({
+      head: HEAD,
+      requiredChecks: [],
+      checkRuns: [{
+        name: DEFAULT_PR_BOT_CHECK,
+        status: "completed",
+        conclusion: "success",
+        headSha: HEAD.toUpperCase(),
+        completedAt: "2026-12-19T10:00:00Z",
+      }],
+      issueComments: [{ body: inspectorComment(HEAD, "ship it"), id: 1 }],
+    });
+    expect(result.bot.state).toBe("settled");
+    expect(result.settled).toBe(true);
+  });
+
   test("rejects negated success summaries for skipped empty-increment checks", () => {
-    for (const summary of ["no success", "did not achieve success", "without prior success"]) {
+    for (const summary of [
+      "no success",
+      "did not achieve success",
+      "without prior success",
+      "non-success",
+      "non-inherited success",
+      "not a prior review success",
+      "failed to inherit success",
+      "didn't inherit success",
+      "unable to confirm success",
+    ]) {
       const result = evaluatePrChecks({
         head: HEAD,
         requiredChecks: [],
@@ -281,6 +321,7 @@ describe("evaluatePrChecks", () => {
     for (const run of [
       { conclusion: "success", summary: "empty increment" },
       { conclusion: "skipped", summary: "inherited success from previous review" },
+      { conclusion: "skipped", summary: `Empty increment; inherited success from ${PREV.slice(0, 7)}` },
     ]) {
       const result = evaluatePrChecks({
         head: HEAD,
