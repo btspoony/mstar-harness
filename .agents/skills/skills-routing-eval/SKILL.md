@@ -11,11 +11,11 @@ description: "Maintainer regression card for entry routing and gates. Use when c
 | --- | --- | --- |
 | lead | `pm`, `pm-iteration` | View `project-manager`; `pm` owns one plan/hotfix; iteration scope stops, naming `pm-iteration` |
 | direct | `drt` with request-selected View; standalone packs `/amazing-*` (read-only/verification), `/codebase-*` (writable) | one bounded unit, then report or `AC \| Evidence \| Result` |
-| orchestration | `orche` standalone pack | launches/patrols/steers/relays over the channel; no planning or implementation; refuses no approval, acceptance or goal judgment |
+| orchestration | `orche` standalone pack | launches/patrols/steers/relays over the channel; no planning or implementation; Owner approval/acceptance/goal judgment is not refused; orche approves no implementation, Done or merge |
 
 `pm-iteration` routes by state: active locked iteration resumes; explicit autonomous opt-in or declared scale `S`/`M`/`L`/`XL` (default `M`) selects autonomous Phase 1; otherwise interactive Phase 1. After lock user chooses continue/stop; stop resumes via this entry. No pause/scale CLI flags.
 
-Handoffs: `drt` stops at plan/hotfix (`pm`), iteration (`pm-iteration`), Done or merge; `orche` refuses implementation and planning, naming the owning route, while approval, acceptance and goal judgment stay with its Owner-facing role; merge authorization is unchanged. Packs hand capture needs to the lead.
+Handoffs: `drt` stops at plan/hotfix (`pm`), iteration (`pm-iteration`), Done or merge; `orche` refuses implementation and planning, naming the owning route; Owner approval/acceptance/goal judgment is not refused, while orche approves no implementation, Done or merge; merge belongs to `pm`/`pm-iteration` per recorded policy + Owner. Packs hand capture needs to the lead.
 
 ## Corpus and scoring
 
