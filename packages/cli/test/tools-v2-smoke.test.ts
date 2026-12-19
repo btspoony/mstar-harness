@@ -381,7 +381,7 @@ describe("omp hook Gate 2 — task dispatch (issue #156: caller-scoped anti-recu
     "",
   ].join("\n");
 
-  const MISSING_DELEGATION_HARD = VALID_HARD_ASSIGNMENT.replace("delegation: forbidden\n", "");
+  const MISSING_DELEGATION_HARD = VALID_HARD_ASSIGNMENT.replace("delegation: forbidden\n", "delegation: allowed\n");
   const MISSING_DELEGATION_SOFT = MISSING_DELEGATION_HARD.replace("enforcement: hard\n", "");
   const VALID_SOFT_ASSIGNMENT = VALID_HARD_ASSIGNMENT.replace("enforcement: hard\n", "");
 
@@ -411,7 +411,7 @@ describe("omp hook Gate 2 — task dispatch (issue #156: caller-scoped anti-recu
     expect(warnings).toEqual([]);
   });
 
-  test("a REAL violation (missing Delegation) under header hard → blocked with the field code", async () => {
+  test("a REAL violation (leaf granting Delegation) under header hard → blocked with the field code", async () => {
     const warnings: string[] = [];
     const handler = registerHandler(warnings);
     const res = await handler({

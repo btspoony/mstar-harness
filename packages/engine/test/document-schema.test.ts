@@ -79,14 +79,14 @@ describe("validateDocumentFrontmatter — complete documents pass", () => {
     expect(gate.violations).toEqual([]);
   });
 
-  test("complete assignment passes with optional template fields", () => {
+  test("complete assignment passes with active optional fields and omitted delegation", () => {
     const gate = validateDocumentFrontmatter(
       "assignment",
       doc(
-        `${ASSIGNMENT_FM}\nexecution_mode: sdd\nwrite_domain: work\nenforcement: hard\n` +
+        "execute_as: fullstack-dev\ntask_category: logic\ntask_budget: M — one implementer round\n" +
+          "working_branch: feature/synthetic-branch\nexecution_mode: sdd\nwrite_domain: work\nenforcement: hard\n" +
           "worktree_path: /repo.worktrees/example\nplan_id: 20261201-synthetic-plan\n" +
-          "iteration_id: iter-synthetic\nworkflow_id: wf-1\ncontrol_write_paths:\n- .mstar/notes/x.jsonl\n" +
-          "skill_presets: standard\nprimary: Small feature\nacceptance_criteria: done\nreport_format: Completion Report",
+          "control_write_paths:\n- .mstar/notes/x.jsonl\nskill_presets: standard",
       ),
       "sample-assignment",
     );
@@ -221,48 +221,34 @@ describe("validateDocumentFrontmatter — unknown fields", () => {
     expect(v.message).toContain("invented_key");
   });
 
-  test("known optional assignment template keys are accepted", () => {
+  test("retired ceremony assignment keys report document.frontmatter.unknown", () => {
     const gate = validateDocumentFrontmatter(
       "assignment",
       doc(
         `${ASSIGNMENT_FM}\n` +
           [
-            "sdd_implementer_session: fresh",
             "sdd_dir: /x",
-            "sdd_context_file: /x/context.json",
             "skill_presets: standard",
             "qc_mode: N/A",
             "review_package_path: N/A",
             "qc_report_path: N/A",
-            "who_runs_this_turn: fullstack-dev",
-            "primary: Small feature",
-            "dev_routing: single stream",
-            "parallelism: serial",
-            "additional_gates: none",
-            "phase_gate_checklist: go",
-            "control_harness_root: /x/.mstar",
-            "review_cwd: N/A",
             "review_range: N/A",
             "diff_basis: N/A",
             "write_domain: work",
             "main_worktree_branch: 5.0",
+            "who_runs_this_turn: fullstack-dev",
             "acceptance_gate: pm-acceptance",
-            "acceptance_gate_reason: scope",
-            "findings_cleanup: allow-residual",
-            "why_this_agent: role fit",
-            "pm_task_board_coverage: t3",
-            "roadmap_deferred_scope: N/A",
-            "task_budget_ok: placeholder-unknown",
+            "phase_gate_checklist: go",
           ].join("\n"),
       ),
       "assignment",
     );
-    // task_budget_ok is NOT a canonical template field, so exactly one unknown violation appears.
-    // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
     expect(gate.ok).toBe(false);
-    const v = onlyViolation(gate);
-    expect(v.code).toBe("document.frontmatter.unknown");
-    expect(v.message).toContain("task_budget_ok");
+    const messages = gate.violations.map((v) => v.message);
+    expect(gate.violations.every((v) => v.code === "document.frontmatter.unknown")).toBe(true);
+    expect(messages.some((m) => m.includes("who_runs_this_turn"))).toBe(true);
+    expect(messages.some((m) => m.includes("acceptance_gate"))).toBe(true);
+    expect(messages.some((m) => m.includes("phase_gate_checklist"))).toBe(true);
   });
 });
 
@@ -409,16 +395,65 @@ describe("documentSchema — the field table", () => {
     expect(v.message).toContain("goal_contract_revision");
   });
 
-  test("assignment schema covers the canonical template keys", () => {
+  test("assignment schema keeps active keys and excludes retired ceremony keys", () => {
     const schema = documentSchema("assignment");
     const names = [...schema.required, ...schema.optional].map((f) => f.name);
-    expect(names).toContain("execute_as");
-    expect(names).toContain("execution_mode");
-    expect(names).toContain("control_write_paths");
-    expect(names).toContain("enforcement");
-    expect(names).toContain("plan_id");
-    expect(names).toContain("iteration_id");
-    expect(names).toContain("workflow_id");
+    expect(new Set(names).size).toBe(names.length);
+    for (const kept of [
+      "execute_as",
+      "task_category",
+      "delegation",
+      "execution_mode",
+      "control_write_paths",
+      "enforcement",
+      "plan_id",
+      "plan_path",
+      "sdd_dir",
+      "skill_presets",
+      "worktree_path",
+      "write_domain",
+      "main_worktree_branch",
+    ]) {
+      expect(names).toContain(kept);
+    }
+    for (const retired of [
+      "who_runs_this_turn",
+      "acceptance_gate",
+      "acceptance_gate_reason",
+      "findings_cleanup",
+      "primary",
+      "dev_routing",
+      "parallelism",
+      "additional_gates",
+      "phase_gate_checklist",
+      "sdd_implementer_session",
+      "sdd_context_file",
+      "control_harness_root",
+      "review_cwd",
+      "why_this_agent",
+      "pm_task_board_coverage",
+      "roadmap_deferred_scope",
+      "plan_scope",
+      "checkpoint_comment_rule",
+      "why_batching_is_safe",
+      "orchestration_guard",
+      "report_format",
+      "execution_evidence",
+      "severity_bar",
+      "input_provenance",
+      "iteration_id",
+      "workflow_id",
+      "task",
+      "scope",
+      "inputs",
+      "deliverables",
+      "acceptance_criteria",
+      "evidence_required",
+      "constraints",
+      "effort",
+    ]) {
+      expect(names).not.toContain(retired);
+    }
   });
 
   test("parallel tracks are declared as branch/worktree lists, never a dispatch_mode key", () => {
@@ -722,72 +757,44 @@ describe("validateDocumentFrontmatter — enum type checking", () => {
   });
 });
 
-describe("validateDocumentFrontmatter — canonical template allowlist", () => {
-  test("every canonical template field is a known assignment field", () => {
-    const canonicalFields = [
+describe("validateDocumentFrontmatter — active minimal-intent allowlist", () => {
+  test("every active live-consumer assignment field is a known assignment field", () => {
+    const activeFields = [
       ["execute_as: fullstack-dev"],
       ["delegation: forbidden"],
+      ["task_category: logic"],
       ["execution_mode: sdd"],
-      ["sdd_implementer_session: fresh"],
       ["sdd_dir: /x/sdd"],
-      ["sdd_context_file: /x/sdd/context.json"],
       ["skill_presets: standard"],
       ["qc_mode: N/A"],
       ["review_package_path: N/A"],
+      ["review_report_path: N/A"],
       ["qc_report_path: N/A"],
-      ["who_runs_this_turn: fullstack-dev"],
-      ["primary: Small feature"],
-      ["task_category: logic"],
-      ["dev_routing: single stream"],
-      ["parallelism: serial"],
-      ["additional_gates: none"],
-      ["phase_gate_checklist: go"],
       ["working_branch: feature/synthetic-branch"],
-      ["control_harness_root: /x/.mstar"],
-      ["review_cwd: /x"],
+      ["branch_policy: direct on feature/synthetic-branch — reason"],
       ["worktree_path: /x"],
       ["plan_id: 20261201-synthetic-plan"],
-      ["plan_scope: inherited read-only"],
+      ["plan_path: /x/plan.md"],
       ["review_range: abc123def..HEAD"],
       ["diff_basis: merge-base"],
       ["write_domain: work"],
       ["main_worktree_branch: 5.0"],
-      ["acceptance_gate: pm-acceptance"],
-      ["acceptance_gate_reason: scope"],
-      ["findings_cleanup: allow-residual"],
-      ["why_this_agent: role fit"],
-      ["pm_task_board_coverage: t3"],
-      ["roadmap_deferred_scope: N/A"],
-      ["task: one deliverable"],
-      ["checkpoint_comment_rule: commit then report"],
-      ["why_batching_is_safe: independent ids"],
-      ["scope: in/out"],
-      ["inputs: brief"],
       ["budget: M"],
       ["task_budget: M — one round"],
       ["return_shape: verdict"],
-      ["severity_bar: blocking"],
-      ["input_provenance: observed"],
-      ["deliverables: one file"],
-      ["acceptance_criteria: done"],
-      ["evidence_required: tests"],
-      ["constraints: no expansion"],
-      ["effort: M"],
-      ["orchestration_guard: none"],
-      ["plan_path: /x/plan.md"],
-      ["report_format: Completion Report"],
-      ["execution_evidence: none"],
+      ["review_risks:", "- security"],
+      ["review_handoffs:", "- interface-handoff"],
+      ["delegation_reasons:", "- parallel-work"],
+      ["delegation_reason: isolated"],
+      ["delegation_isolated: true"],
+      ["delegation_unit: Task 1"],
+      ["enforcement: hard"],
       ["control_write_paths:", "- .mstar/notes/x.jsonl"],
     ];
-    const fm = canonicalFields.map((lines) => lines.join("\n")).join("\n");
+    const fm = activeFields.map((lines) => lines.join("\n")).join("\n");
     const gate = validateDocumentFrontmatter("assignment", doc(fm), "assignment");
     const unknowns = gate.violations.filter((v) => v.code === "document.frontmatter.unknown");
     expect(unknowns).toEqual([]);
-    const messages = gate.violations.map((v) => v.message).join(" ");
-    expect(messages).not.toContain("checkpoint_comment_rule \u2014");
-    expect(messages).not.toContain("plan_scope \u2014");
-    expect(messages).not.toContain("scope \u2014");
-    expect(messages).not.toContain("why_batching_is_safe \u2014");
   });
 });
 

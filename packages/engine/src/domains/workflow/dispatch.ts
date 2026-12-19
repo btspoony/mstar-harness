@@ -173,11 +173,13 @@ export type ExecutionModeToNOptions = {
 /** Result of {@link executionModeToN}: a GateResult carrying the seat count and the selection it came from — see packages/engine/src/domains/workflow/review-selection.ts `ReviewSelection`. */
 export type ExecutionModeToNResult = GateResult & { n?: number; selection?: ReviewSelection };
 
-const REQUIRED_FIELDS: ReadonlyArray<{ key: "executeAs" | "delegation" | "taskCategory"; label: string; code: string }> = [
+const REQUIRED_FIELDS: ReadonlyArray<{ key: "executeAs" | "taskCategory"; label: string; code: string }> = [
   { key: "executeAs", label: "execute_as", code: "execute-as" },
-  { key: "delegation", label: "delegation", code: "delegation" },
   { key: "taskCategory", label: "task_category", code: "task-category" },
 ];
+
+const DELEGATION_RECOVERY = "omit delegation (defaults to forbidden for leaf roles) or set delegation: forbidden";
+const LEAF_DELEGATION_OK_RE = /^(?:forbidden|n\/a|none)(?:$|[\s(\u2014\u2013:-])/i;
 
 // see packages/engine/src/domains/workflow/review-selection.ts `DelegationReason`
 const DELEGATION_REASON_VALUES: readonly DelegationReason[] = [
@@ -720,6 +722,23 @@ export function validateAssignmentFields(assignmentText: string, opts: ValidateA
   const writable = opts.writable !== false;
   for (const { key, label, code } of REQUIRED_FIELDS) {
     requireField(violations, fields[key], label, code);
+  }
+  const normalizedRole = normalizeAssignmentRole(fields.executeAs ?? "");
+  if (fields.delegation !== undefined) {
+    if (fields.delegation === "") {
+      violations.push(
+        violation("high", "assignment.field.delegation", "delegation must be non-empty", DELEGATION_RECOVERY),
+      );
+    } else if (normalizedRole !== "project-manager" && !LEAF_DELEGATION_OK_RE.test(fields.delegation.trim())) {
+      violations.push(
+        violation(
+          "high",
+          "assignment.field.delegation",
+          `leaf role "${normalizedRole || fields.executeAs || "unknown"}" cannot grant delegation (${JSON.stringify(fields.delegation)})`,
+          DELEGATION_RECOVERY,
+        ),
+      );
+    }
   }
   if (fields.writeDomain !== undefined && fields.writeDomain !== "control" && fields.writeDomain !== "work") {
     violations.push(violation("high", "assignment.field.write-domain-unknown",

@@ -62,8 +62,6 @@ task_category: review
 budget: /1 round — one pass over the task diff
 return_shape: the canonical Mode A report (reportMarkdown) + taskQuality; stop when the task diff and its directly affected interfaces are covered
 plan_id: ${a.planId}
-task: ${a.taskId}
-review_cwd: ${a.reviewCwd}
 working_branch: ${a.branch}
 review_range: ${a.diffBase}..${a.diffHead}
 diff_basis: ${a.diffFile}
@@ -71,6 +69,8 @@ diff_basis: ${a.diffFile}
 
 ## Assignment
 
+Task: ${a.taskId}
+Review cwd: ${a.reviewCwd}
 Task brief: ${a.briefPath}
 Implementer report (input — never overwrite): ${a.implementerReport}
 Diff: ${a.diffFile}
