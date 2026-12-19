@@ -17,6 +17,7 @@
   - [dsh (DeepSeek Harness)](https://www.npmjs.com/package/@deepseek-ai/dsh) (for the `dsh` plugin manager; e.g. `npm install -g @deepseek-ai/dsh`)
   - [Antigravity CLI (`agy`)](https://antigravity.google) (for `agy plugin install` and `agy mcp`)
   - [Qoder](https://docs.qoder.com/qoder/plugins) or Qoder CLI (native plugin installation)
+  - [Claude Code](https://docs.anthropic.com/en/docs/claude-code) (native plugin marketplace)
 
 ## Recommended: CLI install
 
@@ -330,6 +331,22 @@ agy plugin install https://github.com/btspoony/mstar-harness
 - No Antigravity lifecycle hooks (`hooks.json`) ship; skills, agents, MCP, and the CLI carry the workflow.
 - Enter PM with `/pm`. Host adapter: **`mstar-host`** → `references/host-quirks.md` § `agy`.
 
+### Claude Code
+
+Native marketplace installation only (no `mstar-harness init --target claude` or `doctor --target claude` target):
+
+```text
+/plugin marketplace add btspoony/mstar-harness
+/plugin install morning-star-harness@mstar-local
+```
+
+**Notes:**
+
+- `.claude-plugin/marketplace.json` registers the `mstar-local` marketplace and `.claude-plugin/plugin.json` bundles `skills/`, `commands/`, and `agents/` only.
+- Configure MCP manually with the standard stdio JSON (`npx @mstar-harness/cli mcp`); see [Installing the MCP tools](#installing-the-mcp-tools).
+- Plugin skill, command, and agent loading in Claude Code is **unverified** by mstar checks. No runtime write-gate hooks ship, so local enforcement stays advisory backed by CI and `.github/CODEOWNERS`.
+- Host adapter: **`mstar-host`** → [`skills/mstar-host/references/host-quirks.md#claude`](skills/mstar-host/references/host-quirks.md#claude).
+
 ## Install path layout
 
 Cursor **does not discover symlinked plugin directories**. Use real directories at the plugin paths below.
@@ -367,6 +384,7 @@ Managed MCP launchers use the plugin release, `npx -y @mstar-harness/cli@<versio
 | ZCode | Install **morning-star-harness** from the `mstar-local` marketplace (see [ZCode](#zcode)). | `.zcode-plugin/mcp.json` runs `command: "npx"` with args `["-y", "@mstar-harness/cli@<version>", "mcp"]`. |
 | Qoder | Install the ZIP as described in [Qoder](#qoder). | The packaged `.qoder-plugin/mcp.json` launches the CLI version matching the ZIP through `npx`. |
 | Antigravity CLI (`agy`) | `agy plugin install https://github.com/btspoony/mstar-harness` (or `npx @mstar-harness/cli init --target agy`). | Root `mcp_config.json` (active with plugin) or `agy mcp add morning-star npx -y @mstar-harness/cli@<version> mcp` (`~/.gemini/config/mcp_config.json`). |
+| Claude Code | `/plugin marketplace add btspoony/mstar-harness`, then `/plugin install morning-star-harness@mstar-local` | Manual stdio config (`npx @mstar-harness/cli mcp`); `.claude-plugin/plugin.json` bundles `skills/`, `commands/`, and `agents/` only. |
 
 There is no separate MCP package, committed per-host stdio bundle, or native bridge.
 
@@ -385,7 +403,7 @@ Development evidence is the targeted unit/component/integration evidence for the
 
 Use when you cannot run the CLI or need to mirror the same layout by hand.
 
-Supported targets: `opencode`, `cursor`, `codex`, `zcode`, `omp`, `dsh` (via the two `dsh plugin --profile web add` commands — see [dsh](#dsh) above), `agy`. Kimi uses Kimi TUI `/plugins install` (see [Kimi](#kimi) above) and supports `doctor --target kimi`. StepCode, Devin and Qoder use native plugin installation only (see [StepCode](#stepcode), [Devin](#devin) and [Qoder](#qoder)); this CLI has no init or doctor target for them.
+Supported targets: `opencode`, `cursor`, `codex`, `zcode`, `omp`, `dsh` (via the two `dsh plugin --profile web add` commands — see [dsh](#dsh) above), `agy`. Kimi uses Kimi TUI `/plugins install` (see [Kimi](#kimi) above) and supports `doctor --target kimi`. StepCode, Devin, Qoder, and Claude Code use native plugin installation only (see [StepCode](#stepcode), [Devin](#devin), [Qoder](#qoder), and [Claude Code](#claude-code)); this CLI has no init or doctor target for them.
 
 ### OpenCode
 

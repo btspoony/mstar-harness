@@ -29,7 +29,7 @@ Never mix carriers (`hc` under `herdr`, or pane commands under `hc`). Prefer a r
 
 ## Host → agent target mapping
 
-`omp`→`omp`; `opencode`→`opencode`; `codex`→`codex` (`herdr-core`: `--no-daemon`); `cursor`→`cursor`/`cursor-agent`; `kimi`→`kimi`; `dsh`, `zcode` or unmapped→none (report no external channel; use the in-session path).
+`omp`→`omp`; `opencode`→`opencode`; `codex`→`codex` (`herdr-core`: `--no-daemon`); `cursor`→`cursor`/`cursor-agent`; `kimi`→`kimi`; `claude`→`claude`; `agy`→`agy`; `devin`→`devin`; `qoder`→`qoder` (CLI); `stepcode` / `zcode` (CLI)→host CLI command via `herdr`/`herdr-core`; `dsh`→in-session Agent Teams (plus `herdr`/`herdr-core` when driving terminal CLI targets); unmapped/GUI-only→none (report no external channel; use the in-session path).
 
 ## Recovery
 
