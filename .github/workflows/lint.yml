@@ -10,7 +10,7 @@
 #
 # A caller with its own job graph pins it with `needs:` on that job instead.
 # The input table and the check -> command mapping are documented in
-# README.md ("CI lint workflow"). Every check runs `mstar-harness lint`. The
+# docs/reusable-lint-workflow.md. Every check runs `mstar-harness lint`. The
 # workflow passes `--profile <profile>` and `--annotations` only when the
 # pinned CLI advertises them, and degrades with a `::notice` on an older CLI,
 # so each violation still lands as a GitHub annotation on the files view when
@@ -135,7 +135,7 @@ jobs:
               fi
               ;;
           esac
-          # The checks run in the README table's order regardless of input order.
+          # The checks run in the docs/reusable-lint-workflow.md table's order regardless of input order.
           ordered=""
           for value in code adr specs knowledge skill markdown; do
             case " $selected " in
@@ -217,7 +217,7 @@ jobs:
             echo "::notice::same-repository call at ${ref#*@}; the version/ref check is skipped"
             exit 0
           fi
-          # see README.md ("CI lint workflow") - the tag existence check and the
+          # see docs/reusable-lint-workflow.md - the tag existence check and the
           # fetch are separate: an absent tag is the unpublished-version error,
           # while a failed `git ls-remote` (network, credentials, unreachable
           # host) is its own error naming the cause, never "unpublished".
@@ -284,7 +284,7 @@ jobs:
             echo "annotations=false" >> "$GITHUB_OUTPUT"
           fi
 
-      # One step per check, in the README table's order; the first failing
+      # One step per check, in the docs/reusable-lint-workflow.md table's order; the first failing
       # check fails the job (fail-fast, no continue-on-error). adr / specs /
       # knowledge resolve their corpus through the CLI and never read `target`.
       - name: Lint code

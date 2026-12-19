@@ -1,4 +1,4 @@
-<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1082 912" data-reader-fit="width-first" data-layout-contract="readable-v2" role="img" lang="en" aria-labelledby="archify-diagram-title archify-diagram-description" data-animation="trace" data-preset="classic" data-quality-profile="showcase" data-node-ui="">
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1046 912" data-reader-fit="width-first" data-layout-contract="readable-v2" role="img" lang="en" aria-labelledby="archify-diagram-title archify-diagram-description" data-animation="trace" data-preset="classic" data-quality-profile="showcase" data-node-ui="">
 <metadata id="archify-software-notices">NOTICE
 Archify
 Copyright (c) 2026 tt-a1i (Archify)
@@ -10,7 +10,7 @@ The separately versioned DeepSeek Harness adapter remains MIT; its bundled
 Skill retains the license of the immutable source selected in release.json.
 
 Code and contributions received under the MIT License through pre-transition
-commit 25cf37080fc8b1dbe758a4efc3935b55f3327083 remain available under their
+commit 82c7e0f089a02a4d514714adf37dc2061682da5f remain available under their
 original terms. Previously published releases keep their existing licenses. The complete historical MIT
 copyright and permission notice is preserved in LICENSE-MIT. This transition
 does not revoke existing MIT grants or assert a new patent grant on behalf
@@ -333,7 +333,38 @@ SVG when a page is built; delivered pages contain no Pele code.
 Brand names, logos, and trademarks remain the property of their respective
 owners. This notice records provenance and known terms; it does not grant rights
 that Archify does not hold, and it does not state that every packaged mark has
-been cleared for every commercial, promotional, or redistributive use.</metadata>
+been cleared for every commercial, promotional, or redistributive use.
+
+## Story HTML parser
+
+The Node story scanner and builder include parse5 7.3.0 (MIT) and entities
+6.0.1 (BSD-2-Clause), bundled into `story/vendor/html-parser.mjs`. The parser is
+not embedded in generated HTML. Pinned sources, rebuild instructions and the
+complete licenses are in `story/vendor/`.
+
+## Code Analysis external diagnostics
+
+The Code Analysis module includes the unmodified
+[OASIS SARIF 2.1.0 schema](https://github.com/oasis-tcs/sarif-spec/blob/1742a253eb654bf8a4ed7c60eaef7412b2c23553/sarif-2.1/schema/sarif-schema-2.1.0.json)
+from revision `1742a253`. Its repository content is governed by the
+[OASIS license terms and policies](https://github.com/oasis-tcs/sarif-spec/blob/1742a253eb654bf8a4ed7c60eaef7412b2c23553/LICENSE.md),
+including RF on RAND Terms Mode. The original terms are preserved in
+`modules/code-analysis/import/vendor/OASIS-LICENSE.md` in the packaged Skill.
+
+The line-context fingerprint algorithm is adapted from
+[github/codeql-action](https://github.com/github/codeql-action/blob/592d162ba3b2f5a3411d2cbf01df9f82c492f269/src/fingerprints.ts),
+revision `592d162b`, copyright (c) 2020 GitHub, under the MIT License.
+The complete license is preserved in
+`modules/code-analysis/import/vendor/CODEQL-LICENSE.txt` in the packaged Skill.
+
+## Code Analysis Atlas 3D
+
+The Atlas 3D view includes the unmodified minified build of
+[three.js](https://github.com/mrdoob/three.js) r128 (`three@0.128.0` on npm,
+`build/three.min.js`), copyright 2010-2021 three.js authors, under the MIT
+License. It is embedded in the analysis page and runs only when Atlas 3D is
+opened. The complete license is preserved in
+`modules/code-analysis/overlay/vendor/THREE-LICENSE.txt` in the packaged Skill.</metadata>
 <style><![CDATA[
 
 /*
@@ -475,6 +506,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
        ========================================================== */
     :root,
     [data-theme="dark"] {
+      /* Native browser UI (scrollbars, form controls, popups) follows the
+         chosen theme instead of the OS preference. */
+      color-scheme: dark;
       --bg: #020617;
       --grid: #1e293b;
       --canvas-dot: rgba(148, 163, 184, 0.16);
@@ -491,6 +525,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
       --arrow: #94a3b8;
       --arrow-emphasis: #34d399;
+      --arrow-security: #e28295;
+      --arrow-dashed: #9d8df1;
+      --edge-label: var(--arrow);
 
       /* Opaque mask color used behind semi-transparent component fills
          so the arrows drawn underneath are properly hidden. */
@@ -519,6 +556,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     }
 
     [data-theme="light"] {
+      color-scheme: light;
       --bg: #f4f5f7;
       --grid: #e9edf2;
       --canvas-dot: #e2e7ec;
@@ -534,11 +572,16 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
       --arrow: #64748b;
       --arrow-emphasis: #059669;
+      --arrow-security: #b43b57;
+      --arrow-dashed: #6d4fc2;
+      --edge-label: var(--text-muted);
 
       --mask: #ffffff;
 
       --frontend-fill: rgba(34, 211, 238, 0.15);
       --frontend-stroke: #0891b2;
+      /* #1040: darker accent for small bold reader text; the diagram stroke above is untouched. */
+      --reader-accent: #077f9c;
       --backend-fill: rgba(52, 211, 153, 0.18);
       --backend-stroke: #059669;
       --database-fill: rgba(167, 139, 250, 0.2);
@@ -592,6 +635,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       --external-stroke: #a5b4c7;
       --arrow: #7890ad;
       --arrow-emphasis: #2dd4bf;
+      --arrow-security: var(--security-stroke);
+      --arrow-dashed: var(--database-stroke);
+      --edge-label: var(--arrow);
       --toolbar-bg: rgba(7, 16, 30, 0.86);
       --toolbar-border: #29415f;
       --toolbar-menu-bg: #07101e;
@@ -607,10 +653,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       --text: #102638;
       --text-muted: #587287;
       --text-dim: #8aa2b4;
-      --text-faint: #668397;
+      --text-faint: #5d778a; /* #1040: was #668397 at 3.99:1 on reader surfaces */
       --mask: #ffffff;
       --frontend-fill: rgba(6, 182, 212, 0.09);
       --frontend-stroke: #0789a1;
+      /* #1040: darker accent for small bold reader text; the diagram stroke above is untouched. */
+      --reader-accent: #067e95;
       --backend-fill: rgba(5, 150, 105, 0.09);
       --backend-stroke: #087f69;
       --database-fill: rgba(124, 58, 237, 0.09);
@@ -625,6 +673,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       --external-stroke: #607a8c;
       --arrow: #7b97aa;
       --arrow-emphasis: #0d9488;
+      --arrow-security: var(--security-stroke);
+      --arrow-dashed: var(--database-stroke);
+      --edge-label: var(--text-muted);
     }
 
     /* ==========================================================
@@ -661,6 +712,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       --external-stroke: #a7cad9;
       --arrow: #78a3b7;
       --arrow-emphasis: #64dfc1;
+      --arrow-security: var(--security-stroke);
+      --arrow-dashed: var(--database-stroke);
+      --edge-label: var(--arrow);
       --toolbar-bg: rgba(7, 28, 45, 0.92);
       --toolbar-border: #34799a;
       --toolbar-text: #d8f3ff;
@@ -678,7 +732,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       --text: #123344;
       --text-muted: #4e7486;
       --text-dim: #86a6b4;
-      --text-faint: #668c9d;
+      --text-faint: #577786; /* #1040: was #668c9d at 3.54:1 on reader surfaces */
       --mask: #f9fdff;
       --frontend-fill: rgba(8, 145, 178, 0.08);
       --frontend-stroke: #087f9c;
@@ -696,6 +750,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       --external-stroke: #506f7e;
       --arrow: #6d93a5;
       --arrow-emphasis: #087f69;
+      --arrow-security: var(--security-stroke);
+      --arrow-dashed: var(--database-stroke);
+      --edge-label: var(--text-muted);
       --toolbar-bg: rgba(247, 252, 254, 0.94);
       --toolbar-border: #8ab5c5;
       --toolbar-text: #294f61;
@@ -738,6 +795,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       --external-stroke: #b8ad99;
       --arrow: #948978;
       --arrow-emphasis: #dd6b3d;
+      --arrow-security: var(--security-stroke);
+      --arrow-dashed: var(--database-stroke);
+      --edge-label: var(--arrow);
       --toolbar-bg: rgba(35, 31, 24, 0.92);
       --toolbar-border: #625a4a;
       --toolbar-text: #eee5d5;
@@ -755,10 +815,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       --text: #242018;
       --text-muted: #6f6658;
       --text-dim: #a09788;
-      --text-faint: #817767;
+      --text-faint: #796f60; /* #1040: was #817767 at 4.15:1 on reader surfaces */
       --mask: #fbf8f1;
       --frontend-fill: rgba(31, 117, 126, 0.09);
       --frontend-stroke: #287e84;
+      /* #1040: darker accent for small bold reader text; the diagram stroke above is untouched. */
+      --reader-accent: #267a80;
       --backend-fill: rgba(42, 119, 75, 0.09);
       --backend-stroke: #397b53;
       --database-fill: rgba(105, 75, 130, 0.09);
@@ -773,6 +835,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       --external-stroke: #746b5e;
       --arrow: #8a806f;
       --arrow-emphasis: #bb4c23;
+      --arrow-security: var(--security-stroke);
+      --arrow-dashed: var(--database-stroke);
+      --edge-label: var(--text-muted);
       --toolbar-bg: rgba(251, 248, 241, 0.94);
       --toolbar-border: #c4b9a6;
       --toolbar-text: #40392f;
@@ -1129,6 +1194,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       pointer-events: none;
     }
     html[data-embed="true"][data-preset="editorial"] .diagram-container::after { display: none; }
+    /* A Viewer an explainer page opens keeps its tools and the preset's look; the page names the
+       diagram, so the standalone badges stay off, as the embedded plate does. */
+    html[data-hosted="explainer"][data-preset] .header-row::after,
+    html[data-hosted="explainer"][data-preset="editorial"] .diagram-container::after { display: none; }
     html[data-motion-capable="true"][data-preset="signal-flow"][data-ambient-entry="running"] .diagram-container::before {
       content: "";
       position: absolute;
@@ -2172,6 +2241,121 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     .semantic-passport-meta [hidden] { display: none; }
     html[data-preset="blueprint"] .semantic-passport-meta span,
     html[data-preset="blueprint"] .semantic-passport-meta code { border-radius: 0.1rem; }
+    /* 跨图下钻：Passport 列出全部子图；首项即 Ctrl/双击默认目标 */
+    .semantic-passport-drilldowns {
+      display: grid;
+      gap: 0.28rem;
+      margin-top: 0.52rem;
+      padding-top: 0.48rem;
+      border-top: 1px solid color-mix(in srgb, var(--toolbar-border) 76%, transparent);
+    }
+    .semantic-passport-drilldowns[hidden] { display: none; }
+    .semantic-passport-drilldowns-label {
+      color: var(--text-faint);
+      font-size: 0.5rem;
+      font-weight: 800;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+    }
+    .semantic-passport-drilldowns-list {
+      display: grid;
+      gap: 0.22rem;
+    }
+    .semantic-passport-drilldown {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      min-height: 2rem;
+      padding: 0.32rem 0.5rem;
+      border: 1px solid color-mix(in srgb, var(--toolbar-border) 86%, transparent);
+      border-radius: 0.35rem;
+      background: color-mix(in srgb, var(--panel) 70%, transparent);
+      color: var(--text-muted);
+      text-decoration: none;
+      font-size: 0.6875rem;
+      font-weight: 600;
+    }
+    .semantic-passport-drilldown:hover,
+    .semantic-passport-drilldown:focus-visible {
+      color: var(--backend-stroke);
+      border-color: color-mix(in srgb, var(--backend-stroke) 42%, var(--toolbar-border));
+    }
+    .semantic-passport-drilldown:focus-visible {
+      outline: 2px solid color-mix(in srgb, var(--backend-stroke) 55%, transparent);
+      outline-offset: 1px;
+    }
+    .semantic-passport-drilldown small {
+      color: var(--text-faint);
+      font-size: 0.5625rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+    .semantic-passport-drilldowns-hint {
+      color: var(--text-faint);
+      font-size: 0.5625rem;
+      line-height: 1.35;
+    }
+    /* 返回上一级：放在页眉显眼位置，不进 Passport */
+    .parent-back-bar {
+      display: flex;
+      align-items: center;
+      gap: 0.65rem;
+      margin: 0 0 0.85rem;
+    }
+    .parent-back-bar[hidden] { display: none !important; }
+    .parent-back-bar button {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      min-height: 2.35rem;
+      padding: 0.4rem 0.9rem 0.4rem 0.7rem;
+      border: 1px solid color-mix(in srgb, var(--backend-stroke) 48%, var(--toolbar-border));
+      border-radius: 0.55rem;
+      background: color-mix(in srgb, var(--backend-stroke) 14%, var(--panel));
+      color: var(--backend-stroke);
+      font-size: 0.8125rem;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+      cursor: pointer;
+      box-shadow: 0 0 0 1px color-mix(in srgb, var(--backend-stroke) 12%, transparent);
+    }
+    .parent-back-bar button:hover,
+    .parent-back-bar button:focus-visible {
+      background: color-mix(in srgb, var(--backend-stroke) 22%, var(--panel));
+      border-color: color-mix(in srgb, var(--backend-stroke) 68%, var(--toolbar-border));
+      color: var(--text);
+    }
+    .parent-back-bar button:focus-visible {
+      outline: 2px solid color-mix(in srgb, var(--backend-stroke) 55%, transparent);
+      outline-offset: 2px;
+    }
+    .parent-back-bar button .parent-back-arrow {
+      font-size: 1rem;
+      line-height: 1;
+      opacity: 0.92;
+    }
+    html[data-preset="blueprint"] .parent-back-bar button { border-radius: 0.15rem; }
+    svg [data-node-id][data-node-drilldowns] { cursor: pointer; }
+    /* 单目标下钻：原生 SVG <a> 不画下划线；角标必须跟 SVG 一起导出 */
+    svg a.archify-drilldown-link {
+      text-decoration: none;
+      color: inherit;
+      cursor: pointer;
+    }
+    svg .archify-drilldown-mark-disc {
+      fill: color-mix(in srgb, var(--backend-stroke) 88%, var(--panel));
+      stroke: color-mix(in srgb, var(--backend-stroke) 55%, var(--toolbar-border));
+      stroke-width: 1;
+    }
+    svg .archify-drilldown-mark-arrow {
+      stroke: var(--panel);
+      stroke-width: 1.6;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
     .semantic-passport-evidence {
       margin-top: 0.52rem;
       padding: 0.5rem;
@@ -2329,6 +2513,139 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       line-height: 1.4;
     }
     .semantic-passport-reach-status[hidden] { display: none; }
+    /* Payload review: reader-only before/after field diff for a pinned message or
+       flow. Field states reuse the change palette (backend = added, security =
+       removed, cloud = modified) so Passport and canvas agree. */
+    .semantic-passport-payload {
+      display: grid;
+      gap: 0.3rem;
+      margin-top: 0.52rem;
+      padding-top: 0.48rem;
+      border-top: 1px solid color-mix(in srgb, var(--toolbar-border) 76%, transparent);
+    }
+    .semantic-passport-payload[hidden] { display: none; }
+    .semantic-passport-payload-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 0.3rem 0.45rem;
+    }
+    .semantic-passport-payload-label {
+      color: var(--text-faint);
+      font-size: 0.5rem;
+      font-weight: 800;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+    }
+    .semantic-passport-payload-role {
+      padding: 0.05rem 0.34rem;
+      border: 1px solid color-mix(in srgb, var(--frontend-stroke) 56%, var(--toolbar-border));
+      border-radius: 999px;
+      color: var(--text-muted);
+      font-size: 0.5rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+    .semantic-passport-payload-type {
+      color: var(--text-faint);
+      font-size: 0.5rem;
+    }
+    .semantic-passport-payload-role[hidden],
+    .semantic-passport-payload-type[hidden],
+    .semantic-passport-payload-summary[hidden],
+    .semantic-passport-payload-status[hidden] { display: none; }
+    .semantic-passport-payload-summary {
+      margin: 0;
+      color: var(--text-muted);
+      font-size: 0.6rem;
+      line-height: 1.45;
+    }
+    .semantic-passport-payload-status {
+      color: var(--text-faint);
+      font-size: 0.525rem;
+      line-height: 1.4;
+    }
+    .semantic-passport-payload-body {
+      display: grid;
+      gap: 0.14rem;
+      max-height: min(14rem, 36vh);
+      overflow: auto;
+      overscroll-behavior: contain;
+      scrollbar-width: thin;
+    }
+    .semantic-passport-payload-body:empty { display: none; }
+    .semantic-passport-payload-body:focus-visible {
+      outline: 2px solid var(--frontend-stroke);
+      outline-offset: 2px;
+    }
+    .semantic-passport-payload-field {
+      --payload-color: var(--text-muted);
+      display: grid;
+      grid-template-columns: 0.75rem minmax(0, auto) minmax(0, 1fr);
+      align-items: baseline;
+      gap: 0.3rem;
+      padding: 0.14rem 0.3rem 0.14rem 0.2rem;
+      border-left: 2px solid color-mix(in srgb, var(--payload-color) 70%, transparent);
+      background: color-mix(in srgb, var(--payload-color) 9%, transparent);
+      color: var(--text);
+      font-size: 0.575rem;
+      line-height: 1.4;
+      overflow-wrap: anywhere;
+    }
+    .semantic-passport-payload-field[data-diff="added"] { --payload-color: var(--backend-stroke); }
+    .semantic-passport-payload-field[data-diff="removed"] { --payload-color: var(--security-stroke); }
+    .semantic-passport-payload-field[data-diff="modified"] { --payload-color: var(--cloud-stroke); }
+    .semantic-passport-payload-field[data-diff="unchanged"] {
+      border-left-color: color-mix(in srgb, var(--toolbar-border) 80%, transparent);
+      background: transparent;
+      color: var(--text-muted);
+    }
+    .semantic-passport-payload-sign {
+      color: var(--payload-color);
+      font-weight: 800;
+      text-align: center;
+    }
+    .semantic-passport-payload-path {
+      color: var(--text-muted);
+      font-size: 0.55rem;
+    }
+    .semantic-passport-payload-value {
+      color: var(--text);
+    }
+    .semantic-passport-payload-field[data-diff="removed"] .semantic-passport-payload-value {
+      text-decoration: line-through;
+      text-decoration-color: color-mix(in srgb, var(--security-stroke) 70%, transparent);
+    }
+    .semantic-passport-payload-value del {
+      color: color-mix(in srgb, var(--security-stroke) 80%, var(--text));
+      text-decoration-color: color-mix(in srgb, var(--security-stroke) 70%, transparent);
+    }
+    .semantic-passport-payload-value ins {
+      color: color-mix(in srgb, var(--backend-stroke) 80%, var(--text));
+      text-decoration: none;
+    }
+    .semantic-passport-payload-unchanged {
+      margin-top: 0.1rem;
+    }
+    .semantic-passport-payload-unchanged > summary {
+      cursor: pointer;
+      color: var(--text-faint);
+      font-size: 0.525rem;
+      list-style: none;
+    }
+    .semantic-passport-payload-unchanged > summary::before {
+      content: '\25B8';
+      display: inline-block;
+      width: 0.75rem;
+      color: var(--text-faint);
+    }
+    .semantic-passport-payload-unchanged[open] > summary::before { content: '\25BE'; }
+    .semantic-passport-payload-unchanged > summary:focus-visible {
+      outline: 2px solid var(--frontend-stroke);
+      outline-offset: 1px;
+    }
+    .semantic-passport-payload-unchanged > .semantic-passport-payload-field { margin-top: 0.14rem; }
     .relationship-lens-list {
       max-height: min(18rem, 46vh);
       overflow: auto;
@@ -2797,6 +3114,18 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       color: var(--text-faint);
       font-size: 0.5625rem;
     }
+    /* #1040: small bold reader text in the semantic accent color (Passport
+       direction chip, Finder result count) falls below the 4.5:1 normal-text
+       floor in some light themes. Resolve a darker --reader-accent where the
+       preset defines one; the diagram's --frontend-stroke itself is untouched,
+       as are dark themes and presets that already pass. Zero counts stay faint
+       on purpose, so they are excluded from the darker rule. Route-target
+       finders keep their --security-stroke status color, so they are excluded
+       too. */
+    html[data-theme="light"] .semantic-passport-meta [data-passport="kind"],
+    html[data-theme="light"] .node-finder:not([data-context="route-target"]) .node-finder-result em:not([data-zero]) {
+      color: var(--reader-accent, var(--frontend-stroke));
+    }
 
     .cards {
       display: grid;
@@ -3014,15 +3343,14 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     html[data-reader-rail="bottom"] .node-outline-group + .node-outline-group { margin-top: 0; }
     html[data-reader-rail="bottom"] .node-outline-group:has(> .node-outline-heading) { padding-bottom: 0.25rem; }
     html[data-reader-rail="bottom"] .node-outline-group > ul {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 0.25rem 0.5rem;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr));
+      align-items: start;
+      gap: 0.25rem 0.75rem;
     }
     html[data-reader-rail="bottom"] .node-outline-group > ul::before { display: none; }
     html[data-reader-rail="bottom"] .node-outline-group li {
-      flex: 0 1 auto;
-      min-width: min(100%, 12rem);
-      max-width: min(100%, 32rem);
+      min-width: 0;
     }
     html[data-reader-rail="bottom"] .node-outline-heading {
       justify-content: flex-start;
@@ -3245,14 +3573,18 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     .node-outline-item[data-previewing] small,
     .node-outline-item[aria-current="true"] small { color: var(--text-muted); }
 
-    /* The desktop bottom rail is an index: compact rows keep related nodes
-       together while allowing full names and descriptions to wrap naturally. */
+    /* The desktop bottom rail is an index: uniform columns align across rows and
+       groups while allowing full names and descriptions to wrap naturally. */
     html[data-reader-rail="bottom"] .node-outline-item {
       grid-template-columns: 0.625rem minmax(0, 1fr) 0.75rem;
-      align-items: first baseline;
+      align-items: start;
+      row-gap: 0.125rem;
       column-gap: 0.375rem;
       min-height: 0;
       padding-block: 0.375rem;
+    }
+    html[data-reader-rail="bottom"] .node-outline-item .node-outline-dot {
+      margin-top: 0.3125rem;
     }
     html[data-reader-rail="bottom"] .node-outline-item strong,
     html[data-reader-rail="bottom"] .node-outline-item small {
@@ -3264,10 +3596,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     html[data-reader-rail="bottom"] .node-outline-item strong {
       grid-column: 2;
       grid-row: 1;
+      line-height: 1.4;
     }
     html[data-reader-rail="bottom"] .node-outline-item small {
       grid-column: 2;
       grid-row: 2;
+      line-height: 1.35;
       text-align: left;
     }
     html[data-reader-rail="bottom"] .node-outline-item::after {
@@ -3359,6 +3693,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         --lane-stroke: #cbd5e1;
         --arrow: #94a3b8;
         --arrow-emphasis: #059669;
+        --edge-label: var(--text-muted);
         --frontend-fill:    rgba(34, 211, 238, 0.15);
         --frontend-stroke:  #0891b2;
         --backend-fill:     rgba(52, 211, 153, 0.18);
@@ -3499,6 +3834,492 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     .toolbar { gap: 0.5rem; }
     .toolbar #btn-export { margin-left: 0; }
     .toolbar #btn-export::before { inset: 0.25rem 0; border-radius: 0.6875rem; }
+
+    /* Colophon footer: Archify mark on the left, centered GitHub Star pill-in-pill
+       with hover card, and Feedback popover on the right. Excluded from exports,
+       print, embed and Presentation Stage. */
+    .page-feedback {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      gap: 0.75rem 1.25rem;
+      width: 100%;
+      max-width: var(--archify-reader-width, 1440px);
+      margin: 1.5rem auto 0;
+      padding: 1rem 0 0;
+      border-top: 1px solid color-mix(in srgb, var(--panel-border) 75%, transparent);
+      color: var(--text-muted);
+      font-size: 0.8125rem;
+      line-height: 1.4;
+    }
+    .page-feedback-brand {
+      justify-self: start;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.625rem;
+      min-width: 0;
+      color: var(--text);
+      text-decoration: none;
+    }
+    .page-feedback-brand:hover .page-feedback-name { color: var(--frontend-stroke); }
+    .page-feedback-mark {
+      display: inline-block;
+      width: 2rem;
+      height: 2rem;
+      border-radius: 0.5625rem;
+      box-shadow: inset 0 0 0 1px var(--panel-border);
+      background: var(--panel) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 360' fill='none'%3E%3Cpath d='M151 94 81 164C67 178 60 191 60 212V248H97V212C97 204 100 199 106 193L179 120Z' fill='%230856F5'/%3E%3Cpath d='M238 135C252 132 261 126 270 116L321 167C334 180 339 194 339 213V248H303V213C303 204 300 199 294 193Z' fill='%231DBBB7'/%3E%3Crect x='146' y='16' width='110' height='104' rx='30' fill='%230856F5'/%3E%3Crect x='18' y='238' width='110' height='104' rx='28' fill='%230856F5'/%3E%3Crect x='274' y='238' width='108' height='104' rx='28' fill='%231DBBB7'/%3E%3C/svg%3E") center / 1.1875rem 1.07rem no-repeat;
+      flex-shrink: 0;
+    }
+    .page-feedback-words {
+      display: grid;
+      gap: 0.25rem;
+      min-width: 0;
+    }
+    .page-feedback-name {
+      font-size: 0.84375rem;
+      font-weight: 650;
+      line-height: 1;
+      letter-spacing: -0.01em;
+      color: var(--text);
+      transition: color 0.15s ease;
+    }
+    .page-feedback-tagline {
+      font-size: 0.71875rem;
+      line-height: 1.3;
+      color: var(--text-muted);
+    }
+    .page-feedback-menu {
+      justify-self: end;
+      position: relative;
+    }
+    .page-feedback-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.375rem;
+      height: 1.875rem;
+      padding: 0 0.75rem;
+      border: 1px solid var(--panel-border);
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--panel) 85%, transparent);
+      color: var(--text);
+      font-size: 0.75rem;
+      font-weight: 500;
+      line-height: 1;
+      text-decoration: none;
+      cursor: pointer;
+      user-select: none;
+      list-style: none;
+      transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+    }
+    .page-feedback-btn::-webkit-details-marker { display: none; }
+    .page-feedback-btn:hover,
+    .page-feedback-menu[open] > .page-feedback-btn {
+      border-color: color-mix(in srgb, var(--text) 28%, var(--panel-border));
+      background: var(--panel);
+    }
+    .page-feedback-icon,
+    .page-feedback-item-icon {
+      display: inline-block;
+      flex-shrink: 0;
+      background: currentColor;
+      -webkit-mask: var(--fb-glyph) center / contain no-repeat;
+      mask: var(--fb-glyph) center / contain no-repeat;
+    }
+    .page-feedback-icon { width: 0.8125rem; height: 0.8125rem; color: var(--text-muted); }
+    .page-feedback-btn:hover .page-feedback-icon,
+    .page-feedback-menu[open] > .page-feedback-btn .page-feedback-icon { color: var(--text); }
+    .page-feedback-icon[data-icon="chat"] { --fb-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 3.5h11a1 1 0 0 1 1 1v6.2a1 1 0 0 1-1 1H6.6L3.5 14v-2.3h-1a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z'/%3E%3C/svg%3E"); }
+    .page-feedback-item-icon { width: 0.9375rem; height: 0.9375rem; color: var(--text-muted); margin-top: 0.0625rem; }
+    .page-feedback-item-icon[data-icon="issue"] { --fb-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='8' cy='8' r='6'/%3E%3Ccircle cx='8' cy='8' r='1.2' fill='black' stroke='none'/%3E%3C/svg%3E"); }
+    .page-feedback-item-icon[data-icon="mail"] { --fb-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2' y='3.2' width='12' height='9.6' rx='1.6'/%3E%3Cpath d='m2.6 4.2 5.4 4.1 5.4-4.1'/%3E%3C/svg%3E"); }
+    .page-feedback-item-icon[data-icon="copy"] { --fb-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='5.5' y='5.5' width='8' height='8' rx='1.5'/%3E%3Cpath d='M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7'/%3E%3C/svg%3E"); }
+    .page-feedback-menu:not([open]) > .page-feedback-popover { display: none; }
+    .page-feedback-popover {
+      position: absolute;
+      bottom: calc(100% + 0.5rem);
+      inset-inline-end: 0;
+      z-index: 40;
+      width: 15rem;
+      padding: 0.375rem;
+      border: 1px solid var(--panel-border);
+      border-radius: 0.875rem;
+      background: var(--toolbar-menu-bg, var(--panel));
+      box-shadow: 0 14px 34px rgba(0, 0, 0, 0.28), 0 2px 8px rgba(0, 0, 0, 0.12);
+      backdrop-filter: blur(12px);
+    }
+    html[data-theme="light"] .page-feedback-popover {
+      box-shadow: 0 12px 28px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.05);
+    }
+    .page-feedback-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 0.625rem;
+      width: 100%;
+      padding: 0.5rem 0.625rem;
+      border: 0;
+      border-radius: 0.5625rem;
+      background: transparent;
+      color: var(--text);
+      font: inherit;
+      text-align: start;
+      text-decoration: none;
+      cursor: pointer;
+      transition: background-color 0.12s ease;
+    }
+    .page-feedback-item:hover,
+    .page-feedback-item:focus-visible {
+      background: color-mix(in srgb, var(--text) 7%, transparent);
+    }
+    .page-feedback-item-copy {
+      display: flex;
+      flex-direction: column;
+      gap: 0.125rem;
+      min-width: 0;
+    }
+    .page-feedback-item-copy strong {
+      font-size: 0.78125rem;
+      font-weight: 550;
+      line-height: 1.3;
+      color: var(--text);
+    }
+    .page-feedback-item-copy span {
+      font-size: 0.71875rem;
+      line-height: 1.3;
+      color: var(--text-muted);
+      overflow-wrap: anywhere;
+    }
+    .page-feedback-copy.is-copied .page-feedback-item-copy strong,
+    .page-feedback-copy.is-copied .page-feedback-item-icon {
+      color: var(--backend-stroke, #16a34a);
+    }
+    .page-feedback-divider {
+      height: 1px;
+      margin: 0.25rem 0.5rem;
+      background: color-mix(in srgb, var(--panel-border) 80%, transparent);
+    }
+    .page-feedback-star-wrap {
+      justify-self: center;
+      position: relative;
+      display: inline-flex;
+    }
+    .page-feedback-star {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5625rem;
+      padding: 0.1875rem 0.25rem 0.1875rem 0.75rem;
+      border: 1px solid color-mix(in srgb, var(--panel-border) 88%, transparent);
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--panel) 70%, transparent);
+      color: var(--text-muted);
+      font-size: 0.75rem;
+      line-height: 1;
+      text-decoration: none;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+    }
+    .page-feedback-star:hover {
+      border-color: color-mix(in srgb, #e2a421 55%, var(--panel-border));
+      background: var(--panel);
+      color: var(--text);
+    }
+    .page-feedback-gh {
+      display: inline-block;
+      width: 0.875rem;
+      height: 0.875rem;
+      flex-shrink: 0;
+      background: currentColor;
+      opacity: 0.78;
+      -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='black' d='M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z'/%3E%3C/svg%3E") center / contain no-repeat;
+      mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='black' d='M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z'/%3E%3C/svg%3E") center / contain no-repeat;
+    }
+    .page-feedback-star:hover .page-feedback-gh { opacity: 1; }
+    .page-feedback-star-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3125rem;
+      height: 1.625rem;
+      padding: 0 0.6875rem;
+      border: 1px solid color-mix(in srgb, #e2a421 38%, var(--panel-border));
+      border-radius: 999px;
+      background: color-mix(in srgb, #e2a421 12%, var(--panel));
+      color: var(--text);
+      font-size: 0.75rem;
+      font-weight: 600;
+      transition: border-color 0.15s ease, background-color 0.15s ease;
+    }
+    .page-feedback-star:hover .page-feedback-star-pill {
+      border-color: color-mix(in srgb, #e2a421 68%, var(--panel-border));
+      background: color-mix(in srgb, #e2a421 20%, var(--panel));
+    }
+    .page-feedback-star-arrow { opacity: 0.55; font-size: 0.6875rem; }
+    .page-feedback-star-tip {
+      position: absolute;
+      bottom: calc(100% + 0.5rem);
+      left: 50%;
+      z-index: 40;
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+      width: 16rem;
+      max-width: calc(100vw - 2rem);
+      padding: 0.625rem 0.75rem;
+      border: 1px solid var(--panel-border);
+      border-radius: 0.875rem;
+      background: var(--toolbar-menu-bg, var(--panel));
+      box-shadow: 0 14px 34px rgba(0, 0, 0, 0.28), 0 2px 8px rgba(0, 0, 0, 0.12);
+      backdrop-filter: blur(12px);
+      text-align: start;
+      pointer-events: none;
+      opacity: 0;
+      visibility: hidden;
+      transform: translate(-50%, 4px);
+      transition: opacity 0.16s ease, transform 0.16s ease, visibility 0.16s;
+    }
+    html[data-theme="light"] .page-feedback-star-tip {
+      box-shadow: 0 12px 28px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.05);
+    }
+    .page-feedback-star-tip strong {
+      font-size: 0.78125rem;
+      font-weight: 600;
+      line-height: 1.3;
+      color: var(--text);
+    }
+    .page-feedback-star-tip span {
+      font-size: 0.71875rem;
+      line-height: 1.45;
+      color: var(--text-muted);
+    }
+    .page-feedback-star-wrap:is(:hover, :focus-within) .page-feedback-star-tip {
+      opacity: 1;
+      visibility: visible;
+      transform: translate(-50%, 0);
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .page-feedback-star-tip { transform: translateX(-50%); transition: opacity 0.12s ease, visibility 0.12s; }
+    }
+    .page-feedback :is(a, summary, button):focus-visible { outline: 2px solid var(--frontend-stroke); outline-offset: 2px; }
+    html[data-embed="true"] .page-feedback,
+    html[data-present="true"] .page-feedback { display: none; }
+    @media (max-width: 960px) {
+      .page-feedback { display: flex; flex-wrap: wrap; justify-content: space-between; }
+    }
+    @media (max-width: 560px) {
+      .page-feedback-popover { inset-inline-end: auto; inset-inline-start: 0; }
+      .page-feedback-star-tip { left: 0; transform: translateY(4px); }
+      .page-feedback-star-wrap:is(:hover, :focus-within) .page-feedback-star-tip { transform: translateY(0); }
+    }
+    @media (forced-colors: active) {
+      .page-feedback-gh, .page-feedback-icon, .page-feedback-item-icon { forced-color-adjust: none; background: ButtonText; }
+    }
+
+    #code-analysis-dialog {
+      --analysis-accent: var(--frontend-stroke);
+      box-sizing: border-box;
+      width: min(35rem, calc(100% - 2rem));
+      max-width: none;
+      max-height: calc(100% - 2rem);
+      margin: auto;
+      overflow: auto;
+      padding: clamp(1.125rem, 4vw, 1.625rem);
+      border: 1px solid color-mix(in srgb, var(--panel-border) 80%, var(--analysis-accent));
+      border-radius: 1.125rem;
+      background: var(--panel);
+      background-image:
+        radial-gradient(120% 70% at 0% 0%, color-mix(in srgb, var(--analysis-accent) 11%, transparent), transparent 62%),
+        linear-gradient(var(--toolbar-menu-bg), var(--toolbar-menu-bg));
+      color: var(--text);
+      box-shadow: 0 1.5rem 4rem -1rem rgba(2, 6, 23, 0.45), 0 0 0 1px color-mix(in srgb, var(--text) 4%, transparent) inset;
+      font-size: 0.875rem;
+      line-height: 1.55;
+      overflow-wrap: anywhere;
+    }
+    #code-analysis-dialog[open] { animation: analysis-info-in 180ms cubic-bezier(.2, .8, .2, 1); }
+    #code-analysis-dialog::backdrop { background: rgba(2, 6, 23, 0.5); backdrop-filter: blur(3px); }
+    @keyframes analysis-info-in { from { opacity: 0; transform: translateY(6px) scale(.985); } }
+    @media (prefers-reduced-motion: reduce) { #code-analysis-dialog[open] { animation: none; } }
+    .analysis-info-header {
+      display: flex;
+      align-items: center;
+      gap: 0.875rem;
+    }
+    .analysis-info-mark {
+      flex: 0 0 auto;
+      display: grid;
+      place-items: center;
+      width: 3rem;
+      height: 3rem;
+      border-radius: 0.875rem;
+      color: var(--analysis-accent);
+      background:
+        linear-gradient(135deg, color-mix(in srgb, var(--analysis-accent) 18%, transparent), color-mix(in srgb, var(--backend-stroke) 12%, transparent));
+      box-shadow: 0 0 0 1px color-mix(in srgb, var(--analysis-accent) 28%, transparent) inset;
+    }
+    .analysis-info-mark::before {
+      content: "";
+      width: 2.25rem;
+      height: 2.25rem;
+      background: currentColor;
+      -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='24' cy='24' r='17' stroke-width='1.25' opacity='.4'/%3E%3Ccircle cx='24' cy='24' r='9.5' stroke-width='1.25' opacity='.6'/%3E%3Cpath d='M24 24V7M24 24l14.7 8.5M24 24 9.3 32.5M24 24l8.2-6.6M24 24l-8.2-6.6M24 24v9.5' stroke-width='1.5'/%3E%3Cg fill='black' stroke='none'%3E%3Ccircle cx='24' cy='7' r='2.6'/%3E%3Ccircle cx='38.7' cy='32.5' r='2.6'/%3E%3Ccircle cx='9.3' cy='32.5' r='2.6'/%3E%3Ccircle cx='32.2' cy='17.4' r='1.8'/%3E%3Ccircle cx='15.8' cy='17.4' r='1.8'/%3E%3Ccircle cx='24' cy='33.5' r='1.8'/%3E%3Ccircle cx='24' cy='24' r='3.4'/%3E%3C/g%3E%3C/svg%3E") center / contain no-repeat;
+      mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='24' cy='24' r='17' stroke-width='1.25' opacity='.4'/%3E%3Ccircle cx='24' cy='24' r='9.5' stroke-width='1.25' opacity='.6'/%3E%3Cpath d='M24 24V7M24 24l14.7 8.5M24 24 9.3 32.5M24 24l8.2-6.6M24 24l-8.2-6.6M24 24v9.5' stroke-width='1.5'/%3E%3Cg fill='black' stroke='none'%3E%3Ccircle cx='24' cy='7' r='2.6'/%3E%3Ccircle cx='38.7' cy='32.5' r='2.6'/%3E%3Ccircle cx='9.3' cy='32.5' r='2.6'/%3E%3Ccircle cx='32.2' cy='17.4' r='1.8'/%3E%3Ccircle cx='15.8' cy='17.4' r='1.8'/%3E%3Ccircle cx='24' cy='33.5' r='1.8'/%3E%3Ccircle cx='24' cy='24' r='3.4'/%3E%3C/g%3E%3C/svg%3E") center / contain no-repeat;
+    }
+    .analysis-info-heading { min-width: 0; }
+    .analysis-info-header h2 {
+      margin: 0 0 0.3rem;
+      font-size: 1.1875rem;
+      font-weight: 650;
+      letter-spacing: -0.01em;
+      line-height: 1.25;
+    }
+    .analysis-info-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.375rem;
+      margin: 0;
+      padding: 0.125rem 0.5rem;
+      border-radius: 0.625rem;
+      color: var(--text-muted);
+      background: color-mix(in srgb, var(--text) 6%, transparent);
+      font-size: 0.75rem;
+      line-height: 1.4;
+    }
+    .analysis-info-badge::before {
+      content: "";
+      width: 0.375rem;
+      height: 0.375rem;
+      border-radius: 50%;
+      background: var(--backend-stroke);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--backend-stroke) 22%, transparent);
+    }
+    .analysis-info-header form { margin-inline-start: auto; align-self: flex-start; }
+    .analysis-info-features {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.625rem;
+      margin: 1.25rem 0;
+      padding: 0;
+      list-style: none;
+    }
+    .analysis-info-features li {
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+      padding: 0.8125rem 0.875rem 0.875rem;
+      border: 1px solid color-mix(in srgb, var(--panel-border) 85%, transparent);
+      border-radius: 0.75rem;
+      background: color-mix(in srgb, var(--text) 3%, transparent);
+      color: var(--text);
+      font-size: 0.8125rem;
+      line-height: 1.5;
+    }
+    .analysis-info-copy { display: flex; flex-direction: column; gap: 0.125rem; min-width: 0; }
+    .analysis-info-copy strong { font-size: 0.875rem; font-weight: 650; color: var(--text); }
+    .analysis-info-copy > span { color: var(--text-muted); }
+    .analysis-info-features li[data-feature="star"] { --feature: var(--frontend-stroke); --feature-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='8.5' opacity='.45'/%3E%3Cpath d='M12 12V3.5M12 12l7.4 4.2M12 12l-7.4 4.2'/%3E%3Ccircle cx='12' cy='12' r='2' fill='black'/%3E%3C/svg%3E"); }
+    .analysis-info-features li[data-feature="model"] { --feature: var(--database-stroke); --feature-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3 20 7.5v9L12 21l-8-4.5v-9z'/%3E%3Cpath d='M4 7.5 12 12l8-4.5M12 12v9'/%3E%3C/svg%3E"); }
+    .analysis-info-features li[data-feature="counts"] { --feature: var(--messagebus-stroke); --feature-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='6' width='12' height='12' rx='2.5'/%3E%3Ccircle cx='17.5' cy='6.5' r='3.5' fill='black'/%3E%3C/svg%3E"); }
+    .analysis-info-features li[data-feature="fix"] { --feature: var(--backend-stroke); --feature-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m8 8-4 4 4 4M16 8l4 4-4 4'/%3E%3Cpath d='M13.5 5 10.5 19' opacity='.6'/%3E%3C/svg%3E"); }
+    .analysis-info-icon {
+      display: grid;
+      place-items: center;
+      width: 1.875rem;
+      height: 1.875rem;
+      border-radius: 0.5625rem;
+      background: color-mix(in srgb, var(--feature) 16%, transparent);
+    }
+    .analysis-info-icon::before {
+      content: "";
+      width: 1.125rem;
+      height: 1.125rem;
+      background: var(--feature);
+      -webkit-mask: var(--feature-icon) center / contain no-repeat;
+      mask: var(--feature-icon) center / contain no-repeat;
+    }
+    .analysis-info-start {
+      padding-top: 1.125rem;
+      border-top: 1px solid color-mix(in srgb, var(--panel-border) 85%, transparent);
+    }
+    .analysis-info-start p { margin: 0; }
+    .analysis-info-ask {
+      margin-bottom: 0.5rem !important;
+      color: var(--text-muted);
+      font-size: 0.8125rem;
+    }
+    .analysis-info-bubble {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.75rem;
+      padding: 0.75rem 0.75rem 0.75rem 1rem;
+      border: 1px solid color-mix(in srgb, var(--analysis-accent) 32%, var(--panel-border));
+      border-radius: 0.875rem 0.875rem 0.875rem 0.25rem;
+      background: color-mix(in srgb, var(--analysis-accent) 8%, transparent);
+    }
+    .analysis-info-prompt { flex: 1 1 14rem; min-width: 0; }
+    .analysis-info-start q {
+      font-size: 0.9375rem;
+      font-weight: 650;
+      color: var(--text);
+    }
+    .analysis-info-start q:lang(zh) { quotes: "「" "」"; }
+    #code-analysis-dialog button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.4rem;
+      min-height: 2.75rem;
+      border: 1px solid var(--panel-border);
+      border-radius: 0.625rem;
+      background: var(--toolbar-menu-bg);
+      color: var(--text);
+      padding: 0.375rem 0.875rem;
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    #code-analysis-dialog .analysis-info-glyph {
+      width: 1.125rem;
+      height: 1.125rem;
+      flex: 0 0 auto;
+      background: currentColor;
+      -webkit-mask: var(--glyph) center / contain no-repeat;
+      mask: var(--glyph) center / contain no-repeat;
+    }
+    #code-analysis-dialog .analysis-info-close .analysis-info-glyph { --glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 5l10 10M15 5 5 15'/%3E%3C/svg%3E"); }
+    #code-analysis-copy .analysis-info-glyph { --glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='7' y='7' width='9' height='9' rx='2'/%3E%3Cpath d='M13 4.5H6A1.5 1.5 0 0 0 4.5 6v7'/%3E%3C/svg%3E"); }
+    #code-analysis-dialog button:focus-visible { outline: 2px solid var(--analysis-accent); outline-offset: 2px; }
+    #code-analysis-dialog #code-analysis-copy {
+      border-color: transparent;
+      background: var(--text);
+      color: var(--toolbar-menu-bg);
+    }
+    #code-analysis-dialog #code-analysis-copy:hover { background: color-mix(in srgb, var(--text) 86%, var(--toolbar-menu-bg)); }
+    #code-analysis-dialog .analysis-info-close {
+      min-width: 2.75rem;
+      padding: 0;
+      border-color: transparent;
+      background: transparent;
+      color: var(--text-muted);
+    }
+    #code-analysis-dialog .analysis-info-close:hover { background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text); }
+    #code-analysis-copy-status { color: var(--backend-stroke); font-size: 0.8125rem; font-weight: 600; }
+    #code-analysis-copy-status:not(:empty) { margin-top: 0.5rem; }
+    @media (max-width: 30rem) {
+      .analysis-info-features { grid-template-columns: 1fr; }
+      .analysis-info-features li { flex-direction: row; align-items: flex-start; gap: 0.75rem; }
+      .analysis-info-icon { flex: 0 0 auto; }
+      .analysis-info-bubble #code-analysis-copy { flex: 1 1 100%; }
+    }@media (forced-colors: active) {
+      #code-analysis-dialog .analysis-info-glyph,
+      .analysis-info-mark::before,
+      .analysis-info-icon::before,
+      .analysis-info-badge::before { forced-color-adjust: none; background: CanvasText; }
+      #code-analysis-dialog #code-analysis-copy .analysis-info-glyph { background: ButtonText; }
+      #code-analysis-dialog .analysis-info-close { border-color: ButtonText; }
+    }
+
+
     /* Tools share one quiet capsule; the capsule is drawn inside the 44px row
        so the controls keep their hit area without a tall visible box. */
     .toolbar-group {
@@ -4129,6 +4950,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         margin-left: auto;
         margin-bottom: 1rem;
       }
+      .toolbar:has(> #code-analysis-info) { flex-wrap: wrap; }
       .header { margin-bottom: 1.25rem; padding-right: 0; }
       html[data-preset="signal-flow"] .header,
       html[data-preset="blueprint"] .header,
@@ -4426,11 +5248,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     .t-messagebus { fill: var(--messagebus-stroke); }
     .t-external   { fill: var(--external-stroke); }
 
-    /* Relationship labels share the exact color token used by their path. */
-    .t-edge-default  { fill: var(--arrow); }
+    /* Colored relationship labels share the exact color token used by their path.
+       Default labels use --edge-label so light palettes can keep a quiet stroke
+       while the text stays readable on the label mask. */
+    .t-edge-default  { fill: var(--edge-label); }
     .t-edge-emphasis { fill: var(--arrow-emphasis); }
-    .t-edge-security { fill: var(--security-stroke); }
-    .t-edge-dashed   { fill: var(--database-stroke); }
+    .t-edge-security { fill: var(--arrow-security); }
+    .t-edge-dashed   { fill: var(--arrow-dashed); }
 
     /* Classic canvas: a quiet dot field replaces drafting grid lines, and nodes
        read as lifted cards with hairline strokes. Paint only; authored geometry,
@@ -4440,13 +5264,16 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         radial-gradient(circle at 1px 1px, var(--canvas-dot) 1px, transparent 1.4px) 0 0 / 20px 20px,
         var(--panel);
     }
-    /* STANDALONE SVG — the page scopes these rules behind
-       `html[data-preset="classic"] .diagram-container > svg`, and a standalone
-       file has neither `html` nor a `.diagram-container` ancestor, so the
-       prefix is dropped and the bodies stay. A page theme rule keyed on
-       `[data-theme]` becomes the media-query arm this file already uses for
-       its palette: dark is the root default, light is the query. */
-    .c-grid { stroke: transparent; }
+    svg[data-preset="classic"] .c-grid { stroke: transparent; }
+    [data-node-id] > rect,
+    html[data-preset="signal-flow"] .diagram-container > svg[data-node-ui] [data-node-id] > rect {
+      rx: 10px;
+    }
+    g[data-edge-from] > rect.c-mask,
+    html[data-preset="signal-flow"] .diagram-container > svg[data-node-ui] g[data-edge-from] > rect.c-mask {
+      rx: 6px;
+      stroke: none;
+    }
     [data-node-id] > rect:not(.c-mask) {
       --ambient-node-base-filter: drop-shadow(0 8px 16px rgba(0, 0, 0, 0.35));
       filter: var(--ambient-node-base-filter);
@@ -4456,19 +5283,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       stroke-linejoin: round;
     }
     .c-lane-wash { fill: color-mix(in srgb, var(--text) 2.6%, transparent); }
-    .c-lane-rule { stroke: rgba(148, 163, 184, 0.16); opacity: 1; }
+    .c-lane-rule { stroke: var(--panel-border); opacity: 1; }
+    .c-lane-rule { stroke: rgba(148, 163, 184, 0.16); }
     [data-node-id] {
       transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
     }
-    [data-node-id]:hover {
+    html[data-preset="classic"]:not([data-motion="still"]) .diagram-container > svg [data-node-id]:hover {
       transform: translateY(-1.5px);
-    }
-    @media screen and (prefers-color-scheme: light) {
-      [data-node-id] > rect:not(.c-mask) {
-        --ambient-node-base-filter: drop-shadow(0 1px 1px rgba(17, 24, 39, 0.05)) drop-shadow(0 6px 12px rgba(17, 24, 39, 0.06));
-        filter: var(--ambient-node-base-filter);
-      }
-      .c-lane-rule { stroke: var(--panel-border); }
     }
 
     /* Semantic Sigils are small authored role stamps, not icons from a brand
@@ -4567,14 +5388,119 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     /* Arrows */
     .a-default   { stroke: var(--arrow); fill: none; }
     .a-emphasis  { stroke: var(--arrow-emphasis); fill: none; }
-    .a-security  { stroke: var(--security-stroke); fill: none; stroke-dasharray: 5,5; }
-    .a-dashed    { stroke: var(--database-stroke); fill: none; stroke-dasharray: 4,4; }
+    .a-security  { stroke: var(--arrow-security); fill: none; stroke-dasharray: 5,5; }
+    .a-dashed    { stroke: var(--arrow-dashed); fill: none; stroke-dasharray: 4,4; }
 
     /* Arrowhead markers reference these */
     .m-default   { fill: var(--arrow); }
     .m-emphasis  { fill: var(--arrow-emphasis); }
-    .m-security  { fill: var(--security-stroke); }
-    .m-dashed    { fill: var(--database-stroke); }
+    .m-security  { fill: var(--arrow-security); }
+    .m-dashed    { fill: var(--arrow-dashed); }
+
+    /* ==========================================================
+       CHANGE REVIEW MARKS — authored `change` / `emphasis` on elements.
+       Added = Proof Green, Modified = Cloud Amber, Removed = Boundary Rose
+       ghost. Every value is a theme/preset variable, so the eight theme ×
+       preset surfaces and the baked SVG export share one rule set.
+       ========================================================== */
+    .c-change-swatch-added    { fill: var(--backend-fill);  stroke: var(--backend-stroke); }
+    .c-change-swatch-modified { fill: var(--cloud-fill);    stroke: var(--cloud-stroke); }
+    .c-change-swatch-removed  { fill: var(--security-fill); stroke: var(--security-stroke); }
+    .c-change-badge-added     { fill: color-mix(in srgb, var(--backend-stroke) 18%, var(--mask));  stroke: var(--backend-stroke); }
+    .c-change-badge-modified  { fill: color-mix(in srgb, var(--cloud-stroke) 18%, var(--mask));    stroke: var(--cloud-stroke); }
+    .c-change-badge-removed   { fill: color-mix(in srgb, var(--security-stroke) 18%, var(--mask)); stroke: var(--security-stroke); }
+    .c-change-swatch-removed { stroke-dasharray: 0.1,2.6; stroke-linecap: round; stroke-width: 1.4; }
+    .c-change-swatch-unchanged { fill: var(--mask); stroke: var(--text-dim); }
+    .t-change-added, .t-change-badge-added       { fill: var(--backend-stroke); }
+    .t-change-modified, .t-change-badge-modified { fill: var(--cloud-stroke); }
+    .t-change-removed, .t-change-badge-removed   { fill: var(--security-stroke); }
+    .m-change-added    { fill: var(--backend-stroke); }
+    .m-change-modified { fill: var(--cloud-stroke); }
+    .m-change-removed  { fill: var(--security-stroke); }
+
+    svg [data-change="added"] > :is(rect, circle, ellipse, polygon, path)[class^="c-"]:not(.c-mask) {
+      stroke: var(--backend-stroke);
+      stroke-width: 1.75;
+    }
+    svg [data-change="modified"] > :is(rect, circle, ellipse, polygon, path)[class^="c-"]:not(.c-mask) {
+      stroke: var(--cloud-stroke);
+      stroke-width: 1.75;
+    }
+    svg [data-change="removed"] > :is(rect, circle, ellipse, polygon, path)[class^="c-"]:not(.c-mask) {
+      stroke: var(--security-stroke);
+      stroke-width: 1.6;
+      /* Fine round dots: removal must not read as the security dash (5,5). */
+      stroke-dasharray: 0.1,3.4;
+      stroke-linecap: round;
+    }
+    svg rect[data-change="added"][data-graph-role],
+    svg [data-change="added"] > rect.c-lane-wash,
+    svg [data-change="added"] > rect.c-lane-rule { stroke: var(--backend-stroke); stroke-width: 1.25; stroke-dasharray: none; }
+    svg rect[data-change="modified"][data-graph-role],
+    svg [data-change="modified"] > rect.c-lane-wash,
+    svg [data-change="modified"] > rect.c-lane-rule { stroke: var(--cloud-stroke); stroke-width: 1.25; stroke-dasharray: none; }
+    svg rect[data-change="removed"][data-graph-role],
+    svg [data-change="removed"] > rect.c-lane-wash,
+    svg [data-change="removed"] > rect.c-lane-rule { stroke: var(--security-stroke); stroke-width: 1.4; stroke-dasharray: 0.1,3.4; stroke-linecap: round; }
+    svg path[data-change="added"][data-edge-from],
+    svg [data-change="added"][data-edge-from] > path { stroke: var(--backend-stroke); stroke-width: 1.75; }
+    svg path[data-change="modified"][data-edge-from],
+    svg [data-change="modified"][data-edge-from] > path { stroke: var(--cloud-stroke); stroke-width: 1.75; }
+    svg path[data-change="removed"][data-edge-from],
+    svg [data-change="removed"][data-edge-from] > path { stroke: var(--security-stroke); stroke-width: 1.6; stroke-dasharray: 0.1,3.4; stroke-linecap: round; }
+    /* A changed edge's label stays in ink; only its +/~/− prefix carries the
+       change colour, so the label never competes with the line's colour. */
+    svg [data-change]:not([data-change="unchanged"])[data-edge-from] > text:not([data-detail]):not([class*="t-change-badge"]),
+    svg [data-change]:not([data-change="unchanged"])[data-edge-from] > g > text:not([class*="t-change-badge"]) { fill: var(--text); }
+    svg [data-change="removed"],
+    svg text[data-change="removed"] { opacity: 0.62; }
+    svg [data-change="removed"] > text[data-node-label],
+    svg [data-change="removed"][data-graph-role] > text,
+    svg [data-change="removed"][data-edge-from] text,
+    svg text[data-change="removed"],
+    svg [data-er-row][data-change="removed"] > text,
+    svg [data-class-row][data-change="removed"] > text { text-decoration: line-through; }
+    svg [data-emphasis] > :is(rect, circle, ellipse, polygon, path)[class^="c-"]:not(.c-mask),
+    svg path[data-emphasis][data-edge-from],
+    svg [data-emphasis][data-edge-from] > path { stroke-width: 2.4; }
+    svg [data-emphasis] > text[data-node-label] { font-weight: 800; }
+    svg [data-change-context="subdued"] { opacity: 0.48; }
+    svg [data-change-context="subdued"] > :is(rect, circle, ellipse, polygon, path)[class^="c-"]:not(.c-mask) { stroke-dasharray: none; }
+    /* Change-only colour. Once a diagram carries change marks, colour means change:
+       unchanged nodes turn neutral and changed nodes take the change colour as
+       border and tint, so a type colour can never be read as "added" or
+       "modified". The node type stays readable from its icon. Card presets style
+       nodes with very specific selectors, so these review rules are important.
+       Class, ERD and tree cards recolour through their own hue variables, and
+       waterfall bars keep their service tone: their rows carry the change. */
+    svg [data-node-id][data-change-context] > :is(rect, circle, ellipse, polygon, path):not(.c-mask, .wf-solid, .wf-span, .wf-open, .tree-root, .tree-branch, .tree-leaf, .cl-type, .er-table):is(.c-frontend, .c-backend, .c-database, .c-cloud, .c-security, .c-messagebus, .c-external) {
+      fill: color-mix(in srgb, var(--text-dim) 6%, var(--mask)) !important;
+      stroke: color-mix(in srgb, var(--text-dim) 72%, var(--mask)) !important;
+    }
+    svg [data-node-id][data-change="added"] > :is(rect, circle, ellipse, polygon, path):not(.c-mask, .wf-solid, .wf-span, .wf-open, .tree-root, .tree-branch, .tree-leaf, .cl-type, .er-table):is(.c-frontend, .c-backend, .c-database, .c-cloud, .c-security, .c-messagebus, .c-external) {
+      fill: color-mix(in srgb, var(--backend-stroke) 11%, var(--mask)) !important;
+      stroke: var(--backend-stroke) !important;
+    }
+    svg [data-node-id][data-change="modified"] > :is(rect, circle, ellipse, polygon, path):not(.c-mask, .wf-solid, .wf-span, .wf-open, .tree-root, .tree-branch, .tree-leaf, .cl-type, .er-table):is(.c-frontend, .c-backend, .c-database, .c-cloud, .c-security, .c-messagebus, .c-external) {
+      fill: color-mix(in srgb, var(--cloud-stroke) 12%, var(--mask)) !important;
+      stroke: var(--cloud-stroke) !important;
+    }
+    svg [data-node-id][data-change="removed"] > :is(rect, circle, ellipse, polygon, path):not(.c-mask, .wf-solid, .wf-span, .wf-open, .tree-root, .tree-branch, .tree-leaf, .cl-type, .er-table):is(.c-frontend, .c-backend, .c-database, .c-cloud, .c-security, .c-messagebus, .c-external) {
+      fill: color-mix(in srgb, var(--security-stroke) 7%, var(--mask)) !important;
+      stroke: var(--security-stroke) !important;
+    }
+    svg path[data-change-context][data-edge-from]:is(.a-emphasis, .a-security, .a-dashed),
+    svg [data-change-context][data-edge-from] > path:is(.a-emphasis, .a-security, .a-dashed) { stroke: var(--arrow); }
+    svg [data-change-context][data-edge-from] text:is(.t-edge-emphasis, .t-edge-security, .t-edge-dashed) { fill: var(--edge-label); }
+    /* Frame titles and unchanged frames drop their type tint too; a changed frame
+       keeps its change-coloured outline and badge. */
+    svg g[data-composition-frame-kind]:is([data-change], [data-change-context]) > [data-graph-role="structural-frame-label-mask"] {
+      fill: var(--mask) !important;
+      stroke: var(--lane-stroke) !important;
+    }
+    svg g[data-composition-frame-kind]:is([data-change], [data-change-context]) > text[data-boundary-label] { fill: var(--text-muted); }
+    svg rect[data-graph-role="structural-frame"][data-change-context]:is(.c-security-group, .c-region) { stroke: var(--lane-stroke); }
+    .c-activation-review { fill: color-mix(in srgb, var(--text-dim) 14%, var(--mask)); stroke: color-mix(in srgb, var(--text-dim) 80%, var(--mask)); }
 
     /* Stable semantic exploration hooks emitted by every renderer. */
     svg [data-node-id] {
@@ -4889,7 +5815,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     html[data-embed="true"] .relationship-pulse-overlay { display: none; }
 
     /* Intent Trace is a temporary, pre-click exploration layer. Related
-       topology stays readable while a short viewer-only signal runs over
+       topology stays readable while a viewer-only signal follows the active trace over
        cloned edge geometry; the authored edge remains untouched underneath. */
     /* Keep the node's opaque backing mask intact while its visible ink dims.
        Fading the whole group also fades that mask and briefly exposes arrows
@@ -4914,7 +5840,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       stroke-dashoffset: 0;
       vector-effect: non-scaling-stroke;
       opacity: 0.94;
-      animation: archify-intent-trace-flow 1.15s linear 1 both;
+      animation: archify-intent-trace-flow 1.15s linear infinite;
     }
     /* Direction names describe each edge relative to the focused node only.
        The cloned geometry already runs from the authored source to target, so
@@ -5276,9 +6202,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     }
 
     @keyframes archify-intent-trace-flow {
-      0% { opacity: 0.28; stroke-dashoffset: 0; }
-      12%, 78% { opacity: 0.94; }
-      100% { opacity: 0; stroke-dashoffset: -1; }
+      0% { opacity: 0.94; stroke-dashoffset: 0; }
+      100% { opacity: 0.94; stroke-dashoffset: -1; }
     }
     @keyframes archify-route-probe-flow {
       0% { stroke-dashoffset: 0; opacity: 0.96; }
@@ -5358,6 +6283,74 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       .relationship-pulse-overlay { display: none !important; }
       svg [data-node-id], svg [data-edge-from], svg [data-detail], svg [data-detail-anchor], svg [data-legend-hit], svg { transition: none !important; }
     }
+
+        /* Authored explanation face. It overlays the passport's own footprint so
+           the placement beside the focused node is untouched; the passport may
+           grow within the visible stage while its prose scrolls independently. */
+        .focus-chip[data-explaining="true"] > :not(.semantic-passport-explanation) { visibility: hidden; }
+        .semantic-passport-explanation {
+          position: absolute;
+          inset: 0;
+          display: none;
+          flex-direction: column;
+          gap: 0.35rem;
+          padding: 0.7rem 0.75rem;
+          overflow: hidden;
+          scrollbar-width: thin;
+          color: var(--text);
+        }
+        .focus-chip[data-explaining="true"] .semantic-passport-explanation {
+          display: flex;
+          animation: passport-explanation-in 240ms cubic-bezier(0.16, 1, 0.3, 1);
+        }
+        .semantic-passport-explanation > :not(.semantic-passport-explanation-body) { flex: none; }
+        .semantic-passport-explanation-eyebrow {
+          display: block;
+          color: var(--reader-accent, var(--text));
+          font-size: 0.5rem;
+          letter-spacing: 0.08em;
+          text-transform: uppercase;
+        }
+        .semantic-passport-explanation-title { display: block; font-size: 0.8rem; line-height: 1.35; }
+        .semantic-passport-explanation-body { display: grid; align-content: start; flex: 1 1 auto; min-height: 0; gap: 0.35rem; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+        .semantic-passport-explanation-body:focus-visible { outline: 2px solid var(--reader-accent, var(--text)); outline-offset: 2px; }
+        .semantic-passport-explanation-body p { margin: 0; color: var(--text-muted); font-size: 0.6875rem; line-height: 1.5; overflow-wrap: anywhere; }
+        .semantic-passport-explanation-back {
+          align-self: flex-start;
+          margin-top: auto;
+          padding: 0.15rem 0;
+          border: 0;
+          background: none;
+          color: var(--reader-accent, var(--text));
+          font: inherit;
+          font-size: 0.625rem;
+          text-decoration: underline;
+          cursor: pointer;
+        }
+        .semantic-passport-explanation-back:hover { color: var(--text); }
+        .semantic-passport-explanation-back:focus-visible { outline: 2px solid var(--frontend-stroke); outline-offset: 2px; }
+        @keyframes passport-explanation-in {
+          from { transform: rotateY(-90deg); opacity: 0; }
+          to { transform: rotateY(0); opacity: 1; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .focus-chip[data-explaining="true"] .semantic-passport-explanation { animation: none; }
+        }
+
+    /* A short mobile viewport cannot fit the Passport below the page header.
+       Keep its controls in the viewport without shrinking the drawing or prose. */
+    @media (max-width: 720px) and (max-height: 480px) {
+      .focus-chip {
+        position: fixed;
+        left: 8px !important;
+        top: var(--passport-viewport-top, 8px) !important;
+        width: min(22rem, calc(100vw - 16px));
+        max-width: calc(100vw - 16px);
+        max-height: calc(100vh - var(--passport-viewport-top, 8px) - 8px);
+        overflow-y: auto;
+      }
+      .focus-chip[data-explaining="true"] { overflow: hidden; }
+    }
   
 
           svg[data-node-ui] [data-node-id] > rect:not(.c-mask) { stroke-width: 1.25px; }
@@ -5380,59 +6373,113 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           svg[data-node-ui][data-preset="blueprint"] :is([data-graph-role="structural-frame-label-mask"], g[data-edge-from] > rect.c-mask, .phase-chip) { rx: 2px; }
           svg[data-node-ui][data-preset="editorial"] :is([data-graph-role="structural-frame-label-mask"], g[data-edge-from] > rect.c-mask, .phase-chip) { rx: 3px; }
         
-    /* ==========================================================
-       STANDALONE SVG — an embedded `<img>` matches `:root`, so the
-       page's `[data-theme="light"]` block never applies there. This
-       media query gives the same light palette to a reader whose OS
-       prefers light; it must be the last on-screen `:root`
-       declaration, so nothing later overrides it.
-       ========================================================== */
+.archify-update-notice{display:flex;justify-content:center;box-sizing:border-box;width:100%;margin:16px 0 20px;grid-column:1/-1;flex:1 0 100%;font:500 11px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;letter-spacing:0;text-align:center}
+.page-feedback>.archify-update-notice{margin:0}
+.archify-update-notice[data-header]{position:absolute;width:max-content;margin:0;z-index:10}
+.archify-update-notice__pill{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;column-gap:8px;row-gap:2px;box-sizing:border-box;width:max-content;max-width:calc(100% - 32px);padding:2px 2px 2px 12px;border:1px solid rgba(100,116,139,.30);border-radius:14px;background:rgba(255,255,255,.88);color:#475569}
+.archify-update-notice[data-header] .archify-update-notice__pill{flex-wrap:nowrap;max-width:none;white-space:nowrap}
+.archify-update-notice__link,.archify-update-notice__copy{color:#0f766e;text-decoration:underline;text-underline-offset:2px}
+.archify-update-notice__copy{font:inherit;background:none;border:0;padding:0;cursor:pointer}
+.archify-update-notice__close{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:999px;color:#64748b;cursor:pointer;font-size:14px;line-height:1}
+.archify-update-notice__close:hover{background:rgba(100,116,139,.16)}
+.archify-update-notice__close:focus-within{outline:2px solid currentColor;outline-offset:1px}
+.archify-update-notice__dismiss{position:absolute;width:1px;height:1px;margin:0;opacity:0;pointer-events:none}
+.archify-update-notice:has(.archify-update-notice__dismiss:checked){display:none}
+html[data-theme="dark"] .archify-update-notice__pill{background:rgba(15,23,42,.80);color:#cbd5e1;border-color:rgba(148,163,184,.28)}
+html[data-theme="dark"] :is(.archify-update-notice__link,.archify-update-notice__copy){color:#5eead4}
+html[data-theme="dark"] .archify-update-notice__close{color:#94a3b8}
+@media (prefers-color-scheme:dark){html:not([data-theme]) .archify-update-notice__pill{background:rgba(15,23,42,.80);color:#cbd5e1;border-color:rgba(148,163,184,.28)}html:not([data-theme]) :is(.archify-update-notice__link,.archify-update-notice__copy){color:#5eead4}}
+html .archify-update-notice[data-header] .archify-update-notice__pill{border-color:color-mix(in srgb,var(--panel-border,#94a3b8) 85%,transparent);background:color-mix(in srgb,var(--panel,#fff) 78%,transparent);box-shadow:0 1px 2px rgba(15,23,42,.04),0 8px 20px -14px rgba(15,23,42,.22);backdrop-filter:blur(12px)}
+html[data-present="true"] .archify-update-notice,html[data-embed="true"] .archify-update-notice{display:none}
+@media (min-width:1080px){html:not([data-present="true"], [data-embed="true"]):has(.archify-update-notice[data-viewer]) .header-row{width:fit-content;max-width:100%}}
+@media print{.archify-update-notice{display:none!important}}
+
     @media screen and (prefers-color-scheme: light) {
       :root {
-        --bg: #f4f5f7;
-        --grid: #e9edf2;
-        --canvas-dot: #e2e7ec;
-        --text: #111827;
-        --text-muted: #5b6474;
-        --text-dim: #9aa3b2;
-        --text-faint: #6b7280;
+      color-scheme: light;
+      --bg: #f4f5f7;
+      --grid: #e9edf2;
+      --canvas-dot: #e2e7ec;
+      --text: #111827;
+      --text-muted: #5b6474;
+      --text-dim: #9aa3b2;
+      --text-faint: #6b7280;
 
-        --panel: #ffffff;
-        --panel-border: #e5e7eb;
-        --lane-fill: rgba(248, 250, 252, 0.65);
-        --lane-stroke: #cbd5e1;
+      --panel: #ffffff;
+      --panel-border: #e5e7eb;
+      --lane-fill: rgba(248, 250, 252, 0.65);
+      --lane-stroke: #cbd5e1;
 
-        --arrow: #64748b;
-        --arrow-emphasis: #059669;
+      --arrow: #64748b;
+      --arrow-emphasis: #059669;
+      --arrow-security: #b43b57;
+      --arrow-dashed: #6d4fc2;
+      --edge-label: var(--text-muted);
 
-        --mask: #ffffff;
+      --mask: #ffffff;
 
-        --frontend-fill: rgba(34, 211, 238, 0.15);
-        --frontend-stroke: #0891b2;
-        --backend-fill: rgba(52, 211, 153, 0.18);
-        --backend-stroke: #059669;
-        --database-fill: rgba(167, 139, 250, 0.2);
-        --database-stroke: #7c3aed;
-        --cloud-fill: rgba(251, 191, 36, 0.18);
-        --cloud-stroke: #d97706;
-        --security-fill: rgba(251, 113, 133, 0.15);
-        --security-stroke: #e11d48;
-        --messagebus-fill: rgba(251, 146, 60, 0.15);
-        --messagebus-stroke: #ea580c;
-        --external-fill: rgba(148, 163, 184, 0.18);
-        --external-stroke: #64748b;
+      --frontend-fill: rgba(34, 211, 238, 0.15);
+      --frontend-stroke: #0891b2;
+      /* #1040: darker accent for small bold reader text; the diagram stroke above is untouched. */
+      --reader-accent: #077f9c;
+      --backend-fill: rgba(52, 211, 153, 0.18);
+      --backend-stroke: #059669;
+      --database-fill: rgba(167, 139, 250, 0.2);
+      --database-stroke: #7c3aed;
+      --cloud-fill: rgba(251, 191, 36, 0.18);
+      --cloud-stroke: #d97706;
+      --security-fill: rgba(251, 113, 133, 0.15);
+      --security-stroke: #e11d48;
+      --messagebus-fill: rgba(251, 146, 60, 0.15);
+      --messagebus-stroke: #ea580c;
+      --external-fill: rgba(148, 163, 184, 0.18);
+      --external-stroke: #64748b;
 
-        --toolbar-bg:       rgba(255, 255, 255, 0.92);
-        --toolbar-border:   #cbd5e1;
-        --toolbar-text:     #334155;
-        --toolbar-hover:    #ffffff;
-        --toolbar-menu-bg:  #ffffff;
-      }
+      --toolbar-bg:       rgba(255, 255, 255, 0.92);
+      --toolbar-border:   #cbd5e1;
+      --toolbar-text:     #334155;
+      --toolbar-hover:    #ffffff;
+      --toolbar-menu-bg:  #ffffff;
     }
+
+      [data-node-id] > rect:not(.c-mask) {
+      --ambient-node-base-filter: drop-shadow(0 1px 2px rgba(15, 23, 42, 0.045)) drop-shadow(0 6px 14px rgba(15, 23, 42, 0.055));
+      filter: var(--ambient-node-base-filter);
+    }
+      [data-node-id] > rect:not(.c-mask).c-frontend {
+      fill: color-mix(in srgb, var(--frontend-stroke) 8.5%, var(--mask));
+      stroke: color-mix(in srgb, var(--frontend-stroke) 56%, var(--lane-stroke));
+    }
+      [data-node-id] > rect:not(.c-mask).c-backend {
+      fill: color-mix(in srgb, var(--backend-stroke) 8.5%, var(--mask));
+      stroke: color-mix(in srgb, var(--backend-stroke) 56%, var(--lane-stroke));
+    }
+      [data-node-id] > rect:not(.c-mask).c-database {
+      fill: color-mix(in srgb, var(--database-stroke) 8.5%, var(--mask));
+      stroke: color-mix(in srgb, var(--database-stroke) 56%, var(--lane-stroke));
+    }
+      [data-node-id] > rect:not(.c-mask).c-cloud {
+      fill: color-mix(in srgb, var(--cloud-stroke) 8.5%, var(--mask));
+      stroke: color-mix(in srgb, var(--cloud-stroke) 56%, var(--lane-stroke));
+    }
+      [data-node-id] > rect:not(.c-mask).c-security {
+      fill: color-mix(in srgb, var(--security-stroke) 8.5%, var(--mask));
+      stroke: color-mix(in srgb, var(--security-stroke) 56%, var(--lane-stroke));
+    }
+      [data-node-id] > rect:not(.c-mask).c-messagebus {
+      fill: color-mix(in srgb, var(--messagebus-stroke) 8.5%, var(--mask));
+      stroke: color-mix(in srgb, var(--messagebus-stroke) 56%, var(--lane-stroke));
+    }
+      [data-node-id] > rect:not(.c-mask).c-external {
+      fill: color-mix(in srgb, var(--external-stroke) 8.5%, var(--mask));
+      stroke: color-mix(in srgb, var(--external-stroke) 56%, var(--lane-stroke));
+    }
+    }
+
 ]]></style>
 
-        <title id="archify-diagram-title">Layered delivery: from execute to Workflow Close Out</title>
-        <desc id="archify-diagram-description">Layer PRs run beside execute; only a close-delta layer depends on close; every required layer merges, then whole-chain proof, then Workflow Close Out.</desc>
+        <title id="archify-diagram-title">Morning Star 6.0: from Wish to Multi-PR Delivery</title>
+        <desc id="archify-diagram-description">Morning Star 6.0 starts with an Owner Wish, routes through orche track splitting and a Goal Contract, runs parallel worktree and repo delivery beside mgr async checkpoints, verifies real evidence with Verifier and risk-driven QC, merges layered PRs in stack order, and concludes with whole-chain proof and Close Out.</desc>
         <!-- Definitions -->
         <defs>
           <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
@@ -5477,224 +6524,214 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <rect width="100%" height="100%" fill="url(#grid)" />
 
         <!-- Swimlanes -->
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-0" x="40" y="52" width="1004" height="106" rx="10" class="c-lane" stroke-width="1"/>
-        <text x="54" y="74" class="t-muted" font-size="10" font-weight="600">01 / You</text>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-0" x="40" y="52" width="990" height="106" rx="10" class="c-lane" stroke-width="1"/>
+        <text x="54" y="74" class="t-muted" font-size="10" font-weight="600">01 / Owner</text>
 
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-1" x="40" y="178" width="1004" height="106" rx="10" class="c-lane" stroke-width="1"/>
-        <text x="54" y="200" class="t-muted" font-size="10" font-weight="600">02 / PM · coordination</text>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-1" x="40" y="178" width="990" height="106" rx="10" class="c-lane" stroke-width="1"/>
+        <text x="54" y="200" class="t-muted" font-size="10" font-weight="600">02 / orche · Orchestration</text>
 
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-2" x="40" y="304" width="1004" height="106" rx="10" class="c-lane" stroke-width="1"/>
-        <text x="54" y="326" class="t-muted" font-size="10" font-weight="600">03 / Developer seats</text>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-2" x="40" y="304" width="990" height="106" rx="10" class="c-lane" stroke-width="1"/>
+        <text x="54" y="326" class="t-muted" font-size="10" font-weight="600">03 / pm · Goal &amp; Delivery</text>
 
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-3" x="40" y="430" width="1004" height="106" rx="10" class="c-lane" stroke-width="1"/>
-        <text x="54" y="452" class="t-muted" font-size="10" font-weight="600">04 / Independent review</text>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-3" x="40" y="430" width="990" height="106" rx="10" class="c-lane" stroke-width="1"/>
+        <text x="54" y="452" class="t-muted" font-size="10" font-weight="600">04 / Subagents · Build &amp; Verify</text>
 
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-4" x="40" y="556" width="1004" height="106" rx="10" class="c-lane" stroke-width="1"/>
-        <text x="54" y="578" class="t-muted" font-size="10" font-weight="600">05 / Integration · layer refs</text>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-4" x="40" y="556" width="990" height="106" rx="10" class="c-lane" stroke-width="1"/>
+        <text x="54" y="578" class="t-muted" font-size="10" font-weight="600">05 / mgr · Async Checkpoints</text>
 
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-5" x="40" y="682" width="1004" height="106" rx="10" class="c-lane" stroke-width="1"/>
-        <text x="54" y="704" class="t-muted" font-size="10" font-weight="600">06 / Close-out</text>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-5" x="40" y="682" width="990" height="106" rx="10" class="c-lane" stroke-width="1"/>
+        <text x="54" y="704" class="t-muted" font-size="10" font-weight="600">06 / Integration · Close Out</text>
 
         <!-- Phase headers -->
-        <path d="M 66 35 H 581.6" class="a-default phase-rule" stroke-width="1" stroke-linecap="round" fill="none"/>
-        <rect x="232.20000000000002" y="27" width="183.2" height="16" rx="8" class="c-mask phase-chip"/>
-        <text x="323.8" y="38.5" class="t-muted" font-size="8" font-weight="600" text-anchor="middle" letter-spacing=".04em">Execute · layers deliver alongside</text>
-        <path d="M 671.6 35 H 781.2" class="a-emphasis phase-rule" stroke-width="1" stroke-linecap="round" fill="none"/>
-        <rect x="669.6" y="27" width="113.6" height="16" rx="8" class="c-mask phase-chip"/>
-        <text x="726.4" y="38.5" class="t-backend" font-size="8" font-weight="600" text-anchor="middle" letter-spacing=".04em">Merge-ready and merge</text>
-        <path d="M 897.6 35 H 1040.8" class="a-dashed phase-rule" stroke-width="1" stroke-linecap="round" fill="none"/>
-        <rect x="895.6" y="27" width="147.2" height="16" rx="8" class="c-mask phase-chip"/>
-        <text x="969.2" y="38.5" class="t-messagebus" font-size="8" font-weight="600" text-anchor="middle" letter-spacing=".04em">Close and whole-chain proof</text>
+        <path d="M 58 35 H 254" class="a-default phase-rule" stroke-width="1" stroke-linecap="round" fill="none"/>
+        <rect x="102.80000000000001" y="27" width="106.39999999999999" height="16" rx="8" class="c-mask phase-chip"/>
+        <text x="156" y="38.5" class="t-muted" font-size="8" font-weight="600" text-anchor="middle" letter-spacing=".04em">Goal &amp; Track Split</text>
+        <path d="M 298 35 H 601.6" class="a-emphasis phase-rule" stroke-width="1" stroke-linecap="round" fill="none"/>
+        <rect x="372.6" y="27" width="154.4" height="16" rx="8" class="c-mask phase-chip"/>
+        <text x="449.8" y="38.5" class="t-backend" font-size="8" font-weight="600" text-anchor="middle" letter-spacing=".04em">Parallel Build &amp; Checkpoints</text>
+        <path d="M 725.5999999999999 35 H 1003.9999999999999" class="a-dashed phase-rule" stroke-width="1" stroke-linecap="round" fill="none"/>
+        <rect x="792.4" y="27" width="144.8" height="16" rx="8" class="c-mask phase-chip"/>
+        <text x="864.8" y="38.5" class="t-messagebus" font-size="8" font-weight="600" text-anchor="middle" letter-spacing=".04em">Multi-PR Merge &amp; Close Out</text>
 
         <!-- Workflow groups -->
 
 
         <!-- Edge paths -->
-        <path data-edge-from="close" data-edge-to="proof" data-edge-label="close-delta merged, or none" data-edge-key="0" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="935.6,212;935.6,196;1056,196;1056,624;995.6,624" d="M 935.6 212 L 935.6 204 Q 935.6 196 943.6 196 L 1048 196 Q 1056 196 1056 204 L 1056 616 Q 1056 624 1048 624 L 995.6 624" class="a-emphasis" data-animate="edge" style="--step:7" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="describe" data-edge-to="plan" data-edge-key="1" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="160,120;224,120;224,220" d="M 160 120 L 216 120 Q 224 120 224 128 L 224 220" class="a-default" data-animate="edge" style="--step:0" stroke-width="1.4" marker-end="url(#arrowhead)"/>
-        <path data-edge-from="implement" data-edge-to="layer_pr" data-edge-label="lands, so publish" data-edge-key="2" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="390,372;489.6,372" d="M 390 372 L 489.6 372" class="a-emphasis" data-animate="edge" style="--step:2" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="layer_pr" data-edge-to="review" data-edge-label="submit the layer" data-edge-key="3" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="543.6,398;543.6,472" d="M 543.6 398 L 543.6 472" class="a-default" data-animate="edge" style="--step:3" stroke-width="1.4" marker-end="url(#arrowhead)"/>
-        <path data-edge-from="merge" data-edge-to="close" data-edge-label="every plan Done" data-edge-key="4" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="775.6,624;791.6,624;791.6,420;1051.6,420;1051.6,246;1035.6,246" d="M 775.6 624 L 783.6 624 Q 791.6 624 791.6 616 L 791.6 428 Q 791.6 420 799.6 420 L 1043.6 420 Q 1051.6 420 1051.6 412 L 1051.6 254 Q 1051.6 246 1043.6 246 L 1035.6 246" class="a-emphasis" data-animate="edge" style="--step:6" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="merge" data-edge-to="implement" data-edge-label="more plans / layers" data-edge-key="5" data-edge-role="return" data-composition-points="643.6,624;270,624;270,372;298,372" d="M 643.6 624 L 278 624 Q 270 624 270 616 L 270 380 Q 270 372 278 372 L 298 372" class="a-dashed" data-animate="edge" style="--step:12" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
-        <path data-edge-from="merge_ready" data-edge-to="blocked" data-edge-label="gate fails" data-edge-key="6" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="789.6,372;855.6,372" d="M 789.6 372 L 855.6 372" class="a-security" data-animate="edge" style="--step:12" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
-        <path data-edge-from="merge_ready" data-edge-to="merge" data-edge-label="authorized" data-edge-key="7" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="709.6,406;709.6,590" d="M 709.6 406 L 709.6 590" class="a-security" data-animate="edge" style="--step:5" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
-        <path data-edge-from="plan" data-edge-to="implement" data-edge-key="8" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="296,246;344,246;344,346" d="M 296 246 L 336 246 Q 344 246 344 254 L 344 346" class="a-default" data-animate="edge" style="--step:1" stroke-width="1.4" marker-end="url(#arrowhead)"/>
-        <path data-edge-from="proof" data-edge-to="wco" data-edge-label="evidence complete" data-edge-key="9" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="935.6,658;935.6,724" d="M 935.6 658 L 935.6 724" class="a-emphasis" data-animate="edge" style="--step:8" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="review" data-edge-to="merge_ready" data-edge-key="10" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="567.6,472;567.6,456;610.6,456;610.6,372;629.6,372" d="M 567.6 472 L 567.6 464 Q 567.6 456 575.6 456 L 602.6 456 Q 610.6 456 610.6 448 L 610.6 380 Q 610.6 372 618.6 372 L 629.6 372" class="a-default" data-animate="edge" style="--step:4" stroke-width="1.4" marker-end="url(#arrowhead)"/>
+        <path data-edge-from="accept" data-edge-to="layer_pr" data-edge-label="signed off" data-edge-key="0" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="625.6,372;691.6,372" d="M 625.6 372 L 691.6 372" class="a-emphasis" data-animate="edge" style="--step:5" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="goal_contract" data-edge-to="implement" data-edge-label="dispatch" data-edge-key="1" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="280,372;336,372;336,472" d="M 280 372 L 328 372 Q 336 372 336 380 L 336 472" class="a-default" data-animate="edge" style="--step:2" stroke-width="1.4" marker-end="url(#arrowhead)"/>
+        <path data-edge-from="goal_contract" data-edge-to="sidecar" data-edge-label="checkpoints" data-edge-key="2" data-composition-routing="workflow-v2-auto" data-edge-role="async" data-composition-points="152,372;20,372;20,624;266,624" d="M 152 372 L 28 372 Q 20 372 20 380 L 20 616 Q 20 624 28 624 L 266 624" class="a-dashed" data-animate="edge" style="--step:11" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
+        <path data-edge-from="implement" data-edge-to="verify" data-edge-label="diff &amp; tests" data-edge-key="3" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="406,498;481.6,498" d="M 406 498 L 481.6 498" class="a-emphasis" data-animate="edge" style="--step:3" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="layer_pr" data-edge-to="merge" data-edge-label="authorized" data-edge-key="4" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="763.6,398;763.6,716" d="M 763.6 398 L 763.6 716" class="a-security" data-animate="edge" style="--step:6" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
+        <path data-edge-from="merge" data-edge-to="wco" data-edge-label="layers merged" data-edge-key="5" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="829.6,750;910,750" d="M 829.6 750 L 910 750" class="a-emphasis" data-animate="edge" style="--step:7" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="orche_route" data-edge-to="goal_contract" data-edge-label="track split" data-edge-key="6" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="216,272;216,346" d="M 216 272 L 216 346" class="a-default" data-animate="edge" style="--step:1" stroke-width="1.4" marker-end="url(#arrowhead)"/>
+        <path data-edge-from="sidecar" data-edge-to="implement" data-edge-label="steering memo" data-edge-key="7" data-composition-routing="workflow-v2-auto" data-edge-role="return" data-composition-points="336,598;336,524" d="M 336 598 L 336 524" class="a-dashed" data-animate="edge" style="--step:12" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
+        <path data-edge-from="sidecar" data-edge-to="verify" data-edge-label="audit input" data-edge-key="8" data-composition-routing="workflow-v2-auto" data-edge-role="async" data-composition-points="406,624;563.6,624;563.6,524" d="M 406 624 L 555.6 624 Q 563.6 624 563.6 616 L 563.6 524" class="a-dashed" data-animate="edge" style="--step:12" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
+        <path data-edge-from="verify" data-edge-to="accept" data-edge-label="evidence" data-edge-key="9" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="563.6,472;563.6,398" d="M 563.6 472 L 563.6 398" class="a-emphasis" data-animate="edge" style="--step:4" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="wish" data-edge-to="orche_route" data-edge-label="intent" data-edge-key="10" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="144,120;216,120;216,220" d="M 144 120 L 208 120 Q 216 120 216 128 L 216 220" class="a-default" data-animate="edge" style="--step:0" stroke-width="1.4" marker-end="url(#arrowhead)"/>
 
         <!-- Nodes -->
-        <g id="node-describe" data-node-id="describe" data-node-label="Describe the work" data-node-kind="frontend" data-node-sublabel="set the intent" data-node-context="You › Execute · layers deliver alongside">
-          <title>Describe the work · set the intent · You › Execute · layers deliver alongside</title>
-          <rect x="48" y="94" width="112" height="52" rx="8" class="c-mask"/>
-          <rect x="48" y="94" width="112" height="52" rx="8" class="c-frontend" data-animate="node" style="--step:0" stroke-width="1.5"/>
+        <g id="node-wish" data-node-id="wish" data-node-label="Owner Wish" data-node-kind="frontend" data-node-sublabel="state desired outcome" data-node-context="Owner › Goal &amp; Track Split">
+          <title>Owner Wish · state desired outcome · Owner › Goal &amp; Track Split</title>
+          <rect x="48" y="94" width="96" height="52" rx="8" class="c-mask"/>
+          <rect x="48" y="94" width="96" height="52" rx="8" class="c-frontend" data-animate="node" style="--step:0" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(54 100) scale(0.6875)">
             <rect x="2" y="3" width="12" height="10" rx="2"/>
             <path d="M2 6.5h12"/>
             <circle cx="4.1" cy="4.8" r=".7" class="sigil-fill"/>
             <circle cx="6.3" cy="4.8" r=".7" class="sigil-fill"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="104" y="125.2" class="t-primary" font-size="10.1" font-weight="600" text-anchor="middle">Describe the work</text>
-          <text data-detail="context" x="104" y="139.9" class="t-muted" font-size="8" text-anchor="middle">set the intent</text>
+          <text data-node-label="" data-detail-anchor="" x="100" y="115" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Owner Wish</text>
+          <text data-detail="context" x="96" y="132" class="t-muted" font-size="6.9" text-anchor="middle">state desired outcome</text>
         </g>
 
-        <g id="node-plan" data-node-id="plan" data-node-label="Clarify and plan" data-node-kind="backend" data-node-sublabel="iteration or standalone plan" data-node-context="PM · coordination › Execute · layers deliver alongside">
-          <title>Clarify and plan · iteration or standalone plan · PM · coordination › Execute · layers deliver alongside</title>
-          <rect x="152" y="220" width="144" height="52" rx="8" class="c-mask"/>
-          <rect x="152" y="220" width="144" height="52" rx="8" class="c-backend" data-animate="node" style="--step:1" stroke-width="1.5"/>
+        <g id="node-orche_route" data-node-id="orche_route" data-node-label="orche: Wish Report" data-node-kind="backend" data-node-sublabel="track split · launch sessions" data-node-context="orche · Orchestration › Goal &amp; Track Split">
+          <title>orche: Wish Report · track split · launch sessions · orche · Orchestration › Goal &amp; Track Split</title>
+          <rect x="152" y="220" width="128" height="52" rx="8" class="c-mask"/>
+          <rect x="152" y="220" width="128" height="52" rx="8" class="c-backend" data-animate="node" style="--step:1" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(158 226) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="224" y="241" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Clarify and plan</text>
-          <text data-detail="context" x="224" y="258" class="t-muted" font-size="8" text-anchor="middle">iteration or standalone plan</text>
+          <text data-node-label="" data-detail-anchor="" x="216" y="252.2" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">orche: Wish Report</text>
+          <text data-detail="context" x="216" y="265.7" class="t-muted" font-size="6.8" text-anchor="middle">track split · launch sessions</text>
         </g>
 
-        <g id="node-close" data-node-id="close" data-node-label="iteration-close" data-node-kind="backend" data-node-sublabel="specs/ADR · roadmap candidate · completed" data-node-tag="close-delta only for a delta" data-node-context="PM · coordination › Close and whole-chain proof">
-          <title>iteration-close · specs/ADR · roadmap candidate · completed · PM · coordination › Close and whole-chain proof · close-delta only for a delta</title>
-          <rect x="835.6" y="212" width="200" height="68" rx="8" class="c-mask"/>
-          <rect x="835.6" y="212" width="200" height="68" rx="8" class="c-backend" data-animate="node" style="--step:7" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(841.6 218) scale(0.6875)">
+        <g id="node-goal_contract" data-node-id="goal_contract" data-node-label="Goal Contract" data-node-kind="backend" data-node-sublabel="tests-first · track scope" data-node-context="pm · Goal &amp; Delivery › Goal &amp; Track Split">
+          <title>Goal Contract · tests-first · track scope · pm · Goal &amp; Delivery › Goal &amp; Track Split</title>
+          <rect x="152" y="346" width="128" height="52" rx="8" class="c-mask"/>
+          <rect x="152" y="346" width="128" height="52" rx="8" class="c-backend" data-animate="node" style="--step:2" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(158 352) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="935.6" y="233" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">iteration-close</text>
-          <text data-detail="context" x="935.6" y="250" class="t-muted" font-size="7.8" text-anchor="middle">specs/ADR · roadmap candidate · completed</text>
-        <text data-detail="fine" x="935.6" y="268" class="t-backend" font-size="7" text-anchor="middle">close-delta only for a delta</text>
+          <text data-node-label="" data-detail-anchor="" x="216" y="367" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Goal Contract</text>
+          <text data-detail="context" x="216" y="384" class="t-muted" font-size="8" text-anchor="middle">tests-first · track scope</text>
         </g>
 
-        <g id="node-implement" data-node-id="implement" data-node-label="Implement" data-node-kind="frontend" data-node-sublabel="feature branch" data-node-context="Developer seats › Execute · layers deliver alongside">
-          <title>Implement · feature branch · Developer seats › Execute · layers deliver alongside</title>
-          <rect x="298" y="346" width="92" height="52" rx="8" class="c-mask"/>
-          <rect x="298" y="346" width="92" height="52" rx="8" class="c-frontend" data-animate="node" style="--step:2" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(304 352) scale(0.6875)">
-            <rect x="2" y="3" width="12" height="10" rx="2"/>
-            <path d="M2 6.5h12"/>
-            <circle cx="4.1" cy="4.8" r=".7" class="sigil-fill"/>
-            <circle cx="6.3" cy="4.8" r=".7" class="sigil-fill"/>
+        <g id="node-accept" data-node-id="accept" data-node-label="PM Acceptance" data-node-kind="security" data-node-sublabel="real evidence · sign-off" data-node-context="pm · Goal &amp; Delivery › Parallel Build &amp; Checkpoints">
+          <title>PM Acceptance · real evidence · sign-off · pm · Goal &amp; Delivery › Parallel Build &amp; Checkpoints</title>
+          <rect x="501.6" y="346" width="124" height="52" rx="8" class="c-mask"/>
+          <rect x="501.6" y="346" width="124" height="52" rx="8" class="c-security" data-animate="node" style="--step:5" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(507.6 352) scale(0.6875)">
+            <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
+            <path d="m5.8 8 1.5 1.5 3-3"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="346.7" y="367" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Implement</text>
-          <text data-detail="context" x="344" y="384" class="t-muted" font-size="8" text-anchor="middle">feature branch</text>
+          <text data-node-label="" data-detail-anchor="" x="563.6" y="367" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">PM Acceptance</text>
+          <text data-detail="context" x="563.6" y="384" class="t-muted" font-size="8" text-anchor="middle">real evidence · sign-off</text>
         </g>
 
-        <g id="node-layer_pr" data-node-id="layer_pr" data-node-label="Open a layer PR" data-node-kind="backend" data-node-sublabel="published as work lands" data-node-context="Developer seats › Execute · layers deliver alongside">
-          <title>Open a layer PR · published as work lands · Developer seats › Execute · layers deliver alongside</title>
-          <rect x="489.6" y="346" width="108" height="52" rx="8" class="c-mask"/>
-          <rect x="489.6" y="346" width="108" height="52" rx="8" class="c-backend" data-animate="node" style="--step:3" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(495.6 352) scale(0.6875)">
+        <g id="node-layer_pr" data-node-id="layer_pr" data-node-label="Layered PRs &amp; CI Gates" data-node-kind="backend" data-node-sublabel="green CI · threads resolved" data-node-context="pm · Goal &amp; Delivery › Multi-PR Merge &amp; Close Out">
+          <title>Layered PRs &amp; CI Gates · green CI · threads resolved · pm · Goal &amp; Delivery › Multi-PR Merge &amp; Close Out</title>
+          <rect x="691.6" y="346" width="144" height="52" rx="8" class="c-mask"/>
+          <rect x="691.6" y="346" width="144" height="52" rx="8" class="c-backend" data-animate="node" style="--step:6" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(697.6 352) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="543.6" y="378.2" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Open a layer PR</text>
-          <text data-detail="context" x="543.6" y="392.2" class="t-muted" font-size="7.2" text-anchor="middle">published as work lands</text>
+          <text data-node-label="" data-detail-anchor="" x="763.6" y="377.4" class="t-primary" font-size="10.3" font-weight="600" text-anchor="middle">Layered PRs &amp; CI Gates</text>
+          <text data-detail="context" x="763.6" y="392.1" class="t-muted" font-size="8" text-anchor="middle">green CI · threads resolved</text>
         </g>
 
-        <g id="node-merge_ready" data-node-id="merge_ready" data-node-label="Merge-ready" data-node-kind="security" data-node-sublabel="CI green · resolved · mergeable" data-node-tag="ready ≠ authorized" data-node-context="Developer seats › Merge-ready and merge">
-          <title>Merge-ready · CI green · resolved · mergeable · Developer seats › Merge-ready and merge · ready ≠ authorized</title>
-          <rect x="629.6" y="338" width="160" height="68" rx="8" class="c-mask"/>
-          <rect x="629.6" y="338" width="160" height="68" rx="8" class="c-security" data-animate="node" style="--step:5" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(635.6 344) scale(0.6875)">
+        <g id="node-implement" data-node-id="implement" data-node-label="Implement · Worktrees" data-node-kind="backend" data-node-sublabel="parallel tracks · repos" data-node-context="Subagents · Build &amp; Verify › Parallel Build &amp; Checkpoints">
+          <title>Implement · Worktrees · parallel tracks · repos · Subagents · Build &amp; Verify › Parallel Build &amp; Checkpoints</title>
+          <rect x="266" y="472" width="140" height="52" rx="8" class="c-mask"/>
+          <rect x="266" y="472" width="140" height="52" rx="8" class="c-backend" data-animate="node" style="--step:3" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(272 478) scale(0.6875)">
+            <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
+          </g>
+          <text data-node-label="" data-detail-anchor="" x="336" y="503.5" class="t-primary" font-size="10.4" font-weight="600" text-anchor="middle">Implement · Worktrees</text>
+          <text data-detail="context" x="336" y="518.3" class="t-muted" font-size="8" text-anchor="middle">parallel tracks · repos</text>
+        </g>
+
+        <g id="node-verify" data-node-id="verify" data-node-label="Verifier &amp; Risk-Driven QC" data-node-kind="security" data-node-sublabel="goal check · diff review" data-node-context="Subagents · Build &amp; Verify › Parallel Build &amp; Checkpoints">
+          <title>Verifier &amp; Risk-Driven QC · goal check · diff review · Subagents · Build &amp; Verify › Parallel Build &amp; Checkpoints</title>
+          <rect x="481.6" y="472" width="164" height="52" rx="8" class="c-mask"/>
+          <rect x="481.6" y="472" width="164" height="52" rx="8" class="c-security" data-animate="node" style="--step:4" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(487.6 478) scale(0.6875)">
             <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
             <path d="m5.8 8 1.5 1.5 3-3"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="709.6" y="359" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Merge-ready</text>
-          <text data-detail="context" x="709.6" y="376" class="t-muted" font-size="8" text-anchor="middle">CI green · resolved · mergeable</text>
-        <text data-detail="fine" x="709.6" y="394" class="t-security" font-size="7" text-anchor="middle">ready ≠ authorized</text>
+          <text data-node-label="" data-detail-anchor="" x="563.6" y="503.5" class="t-primary" font-size="10.4" font-weight="600" text-anchor="middle">Verifier &amp; Risk-Driven QC</text>
+          <text data-detail="context" x="563.6" y="518.3" class="t-muted" font-size="8" text-anchor="middle">goal check · diff review</text>
         </g>
 
-        <g id="node-blocked" data-node-id="blocked" data-node-label="Blocked" data-node-kind="security" data-node-sublabel="red CI · open threads · no auth" data-node-context="Developer seats › Close and whole-chain proof">
-          <title>Blocked · red CI · open threads · no auth · Developer seats › Close and whole-chain proof</title>
-          <rect x="855.6" y="346" width="160" height="52" rx="8" class="c-mask"/>
-          <rect x="855.6" y="346" width="160" height="52" rx="8" class="c-security" data-animate="node" style="--step:12" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(861.6 352) scale(0.6875)">
-            <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
-            <path d="m5.8 8 1.5 1.5 3-3"/>
+        <g id="node-sidecar" data-node-id="sidecar" data-node-label="mgr Async Checkpoints" data-node-kind="backend" data-node-sublabel="drt collector · multi-seat audit" data-node-context="mgr · Async Checkpoints › Parallel Build &amp; Checkpoints">
+          <title>mgr Async Checkpoints · drt collector · multi-seat audit · mgr · Async Checkpoints › Parallel Build &amp; Checkpoints</title>
+          <rect x="266" y="598" width="140" height="52" rx="8" class="c-mask"/>
+          <rect x="266" y="598" width="140" height="52" rx="8" class="c-backend" data-animate="node" style="--step:12" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(272 604) scale(0.6875)">
+            <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="935.6" y="367" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Blocked</text>
-          <text data-detail="context" x="935.6" y="384" class="t-muted" font-size="8" text-anchor="middle">red CI · open threads · no auth</text>
+          <text data-node-label="" data-detail-anchor="" x="336" y="629.5" class="t-primary" font-size="10.4" font-weight="600" text-anchor="middle">mgr Async Checkpoints</text>
+          <text data-detail="context" x="336" y="642.8" class="t-muted" font-size="6.8" text-anchor="middle">drt collector · multi-seat audit</text>
         </g>
 
-        <g id="node-review" data-node-id="review" data-node-label="Review and CI" data-node-kind="security" data-node-sublabel="QC tri · PM Acceptance · CI · bots" data-node-context="Independent review › Execute · layers deliver alongside">
-          <title>Review and CI · QC tri · PM Acceptance · CI · bots · Independent review › Execute · layers deliver alongside</title>
-          <rect x="457.6" y="472" width="172" height="52" rx="8" class="c-mask"/>
-          <rect x="457.6" y="472" width="172" height="52" rx="8" class="c-security" data-animate="node" style="--step:4" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(463.6 478) scale(0.6875)">
-            <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
-            <path d="m5.8 8 1.5 1.5 3-3"/>
-          </g>
-          <text data-node-label="" data-detail-anchor="" x="543.6" y="493" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Review and CI</text>
-          <text data-detail="context" x="543.6" y="510" class="t-muted" font-size="8" text-anchor="middle">QC tri · PM Acceptance · CI · bots</text>
-        </g>
-
-        <g id="node-merge" data-node-id="merge" data-node-label="Merge in stack order" data-node-kind="cloud" data-node-sublabel="owner approval when gated" data-node-tag="merge commit" data-node-context="Integration · layer refs › Merge-ready and merge">
-          <title>Merge in stack order · owner approval when gated · Integration · layer refs › Merge-ready and merge · merge commit</title>
-          <rect x="643.6" y="590" width="132" height="68" rx="8" class="c-mask"/>
-          <rect x="643.6" y="590" width="132" height="68" rx="8" class="c-cloud" data-animate="node" style="--step:6" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="cloud" class="semantic-sigil s-cloud" transform="translate(649.6 596) scale(0.6875)">
+        <g id="node-merge" data-node-id="merge" data-node-label="Merge in Stack Order" data-node-kind="cloud" data-node-sublabel="live base · policy authorized" data-node-tag="merge commit" data-node-context="Integration · Close Out › Multi-PR Merge &amp; Close Out">
+          <title>Merge in Stack Order · live base · policy authorized · Integration · Close Out › Multi-PR Merge &amp; Close Out · merge commit</title>
+          <rect x="697.6" y="716" width="132" height="68" rx="8" class="c-mask"/>
+          <rect x="697.6" y="716" width="132" height="68" rx="8" class="c-cloud" data-animate="node" style="--step:7" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="cloud" class="semantic-sigil s-cloud" transform="translate(703.6 722) scale(0.6875)">
             <path d="M4.3 12.5h7.3a2.4 2.4 0 0 0 .2-4.8 4 4 0 0 0-7.5-1.3A3.1 3.1 0 0 0 4.3 12.5Z"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="709.6" y="621.4" class="t-primary" font-size="10.3" font-weight="600" text-anchor="middle">Merge in stack order</text>
-          <text data-detail="context" x="709.6" y="636.1" class="t-muted" font-size="8" text-anchor="middle">owner approval when gated</text>
-        <text data-detail="fine" x="709.6" y="648.9" class="t-cloud" font-size="7" text-anchor="middle">merge commit</text>
+          <text data-node-label="" data-detail-anchor="" x="763.6" y="747.4" class="t-primary" font-size="10.3" font-weight="600" text-anchor="middle">Merge in Stack Order</text>
+          <text data-detail="context" x="763.6" y="761.1" class="t-muted" font-size="7.1" text-anchor="middle">live base · policy authorized</text>
+        <text data-detail="fine" x="763.6" y="773.7" class="t-cloud" font-size="7" text-anchor="middle">merge commit</text>
         </g>
 
-        <g id="node-proof" data-node-id="proof" data-node-label="Whole-chain proof" data-node-kind="security" data-node-sublabel="all required layers merged" data-node-tag="blocking" data-node-context="Integration · layer refs › Close and whole-chain proof">
-          <title>Whole-chain proof · all required layers merged · Integration · layer refs › Close and whole-chain proof · blocking</title>
-          <rect x="875.6" y="590" width="120" height="68" rx="8" class="c-mask"/>
-          <rect x="875.6" y="590" width="120" height="68" rx="8" class="c-security" data-animate="node" style="--step:8" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(881.6 596) scale(0.6875)">
-            <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
-            <path d="m5.8 8 1.5 1.5 3-3"/>
-          </g>
-          <text data-node-label="" data-detail-anchor="" x="935.6" y="622.1" class="t-primary" font-size="10.9" font-weight="600" text-anchor="middle">Whole-chain proof</text>
-          <text data-detail="context" x="935.6" y="635.9" class="t-muted" font-size="7.1" text-anchor="middle">all required layers merged</text>
-        <text data-detail="fine" x="935.6" y="648.5" class="t-security" font-size="7" text-anchor="middle">blocking</text>
-        </g>
-
-        <g id="node-wco" data-node-id="wco" data-node-label="Workflow Close Out" data-node-kind="external" data-node-sublabel="terminal · reconcile" data-node-context="Close-out › Close and whole-chain proof">
-          <title>Workflow Close Out · terminal · reconcile · Close-out › Close and whole-chain proof</title>
-          <rect x="875.6" y="724" width="120" height="52" rx="8" class="c-mask"/>
-          <rect x="875.6" y="724" width="120" height="52" rx="8" class="c-external" data-animate="node" style="--step:9" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="external" class="semantic-sigil s-external" transform="translate(881.6 730) scale(0.6875)">
+        <g id="node-wco" data-node-id="wco" data-node-label="Whole-Chain Proof" data-node-kind="external" data-node-sublabel="reconcile · Close Out" data-node-context="Integration · Close Out › Multi-PR Merge &amp; Close Out">
+          <title>Whole-Chain Proof · reconcile · Close Out · Integration · Close Out › Multi-PR Merge &amp; Close Out</title>
+          <rect x="910" y="724" width="112" height="52" rx="8" class="c-mask"/>
+          <rect x="910" y="724" width="112" height="52" rx="8" class="c-external" data-animate="node" style="--step:8" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="external" class="semantic-sigil s-external" transform="translate(916 730) scale(0.6875)">
             <rect x="2.5" y="5" width="8.5" height="8" rx="1.5"/>
             <path d="M8 2.5h5.5V8M13.5 2.5 7.5 8.5"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="935.6" y="755.4" class="t-primary" font-size="10.3" font-weight="600" text-anchor="middle">Workflow Close Out</text>
-          <text data-detail="context" x="935.6" y="770.1" class="t-muted" font-size="8" text-anchor="middle">terminal · reconcile</text>
+          <text data-node-label="" data-detail-anchor="" x="966" y="755.2" class="t-primary" font-size="10.1" font-weight="600" text-anchor="middle">Whole-Chain Proof</text>
+          <text data-detail="context" x="966" y="769.9" class="t-muted" font-size="8" text-anchor="middle">reconcile · Close Out</text>
         </g>
 
         <!-- Edge labels -->
-        <g data-detail="context" data-edge-from="close" data-edge-to="proof" data-edge-label="close-delta merged, or none" data-edge-key="0">
-          <rect x="926" y="176" width="139.6" height="14" rx="3" class="c-mask"/>
-          <text x="995.8" y="186" class="t-edge-emphasis" font-size="8" text-anchor="middle">close-delta merged, or none</text>
+        <g data-detail="context" data-edge-from="accept" data-edge-to="layer_pr" data-edge-label="signed off" data-edge-key="0">
+          <rect x="629.6" y="352" width="58" height="14" rx="3" class="c-mask"/>
+          <text x="658.6" y="362" class="t-edge-emphasis" font-size="8" text-anchor="middle">signed off</text>
         </g>
-
-        <g data-detail="context" data-edge-from="implement" data-edge-to="layer_pr" data-edge-label="lands, so publish" data-edge-key="2">
-          <rect x="394" y="352" width="91.6" height="14" rx="3" class="c-mask"/>
-          <text x="439.8" y="362" class="t-edge-emphasis" font-size="8" text-anchor="middle">lands, so publish</text>
+        <g data-detail="context" data-edge-from="goal_contract" data-edge-to="implement" data-edge-label="dispatch" data-edge-key="1">
+          <rect x="283.8" y="352" width="48.4" height="14" rx="3" class="c-mask"/>
+          <text x="308" y="362" class="t-muted" font-size="8" text-anchor="middle">dispatch</text>
         </g>
-        <g data-detail="context" data-edge-from="layer_pr" data-edge-to="review" data-edge-label="submit the layer" data-edge-key="3">
-          <rect x="500.20000000000005" y="425" width="86.8" height="14" rx="3" class="c-mask"/>
-          <text x="543.6" y="435" class="t-muted" font-size="8" text-anchor="middle">submit the layer</text>
+        <g data-detail="context" data-edge-from="goal_contract" data-edge-to="sidecar" data-edge-label="checkpoints" data-edge-key="2">
+          <rect x="111.6" y="604" width="62.8" height="14" rx="3" class="c-mask"/>
+          <text x="143" y="614" class="t-edge-dashed" font-size="8" text-anchor="middle">checkpoints</text>
         </g>
-        <g data-detail="context" data-edge-from="merge" data-edge-to="close" data-edge-label="every plan Done" data-edge-key="4">
-          <rect x="880.5999999999999" y="400" width="82" height="14" rx="3" class="c-mask"/>
-          <text x="921.5999999999999" y="410" class="t-edge-emphasis" font-size="8" text-anchor="middle">every plan Done</text>
+        <g data-detail="context" data-edge-from="implement" data-edge-to="verify" data-edge-label="diff &amp; tests" data-edge-key="3">
+          <rect x="410" y="478" width="67.6" height="14" rx="3" class="c-mask"/>
+          <text x="443.8" y="488" class="t-edge-emphasis" font-size="8" text-anchor="middle">diff &amp; tests</text>
         </g>
-        <g data-detail="context" data-edge-from="merge" data-edge-to="implement" data-edge-label="more plans / layers" data-edge-key="5">
-          <rect x="406.2" y="604" width="101.2" height="14" rx="3" class="c-mask"/>
-          <text x="456.8" y="614" class="t-edge-dashed" font-size="8" text-anchor="middle">more plans / layers</text>
+        <g data-detail="context" data-edge-from="layer_pr" data-edge-to="merge" data-edge-label="authorized" data-edge-key="4">
+          <rect x="734.6" y="547" width="58" height="14" rx="3" class="c-mask"/>
+          <text x="763.6" y="557" class="t-edge-security" font-size="8" text-anchor="middle">authorized</text>
         </g>
-        <g data-detail="context" data-edge-from="merge_ready" data-edge-to="blocked" data-edge-label="gate fails" data-edge-key="6">
-          <rect x="793.6" y="352" width="58" height="14" rx="3" class="c-mask"/>
-          <text x="822.6" y="362" class="t-edge-security" font-size="8" text-anchor="middle">gate fails</text>
+        <g data-detail="context" data-edge-from="merge" data-edge-to="wco" data-edge-label="layers merged" data-edge-key="5">
+          <rect x="833.5999999999999" y="730" width="72.4" height="14" rx="3" class="c-mask"/>
+          <text x="869.8" y="740" class="t-edge-emphasis" font-size="8" text-anchor="middle">layers merged</text>
         </g>
-        <g data-detail="context" data-edge-from="merge_ready" data-edge-to="merge" data-edge-label="authorized" data-edge-key="7">
-          <rect x="680.6" y="488" width="58" height="14" rx="3" class="c-mask"/>
-          <text x="709.6" y="498" class="t-edge-security" font-size="8" text-anchor="middle">authorized</text>
+        <g data-detail="context" data-edge-from="orche_route" data-edge-to="goal_contract" data-edge-label="track split" data-edge-key="6">
+          <rect x="184.6" y="299" width="62.8" height="14" rx="3" class="c-mask"/>
+          <text x="216" y="309" class="t-muted" font-size="8" text-anchor="middle">track split</text>
         </g>
-
-        <g data-detail="context" data-edge-from="proof" data-edge-to="wco" data-edge-label="evidence complete" data-edge-key="9">
-          <rect x="889.8000000000001" y="681" width="91.6" height="14" rx="3" class="c-mask"/>
-          <text x="935.6" y="691" class="t-edge-emphasis" font-size="8" text-anchor="middle">evidence complete</text>
+        <g data-detail="context" data-edge-from="sidecar" data-edge-to="implement" data-edge-label="steering memo" data-edge-key="7">
+          <rect x="299.8" y="551" width="72.4" height="14" rx="3" class="c-mask"/>
+          <text x="336" y="561" class="t-edge-dashed" font-size="8" text-anchor="middle">steering memo</text>
         </g>
-
+        <g data-detail="context" data-edge-from="sidecar" data-edge-to="verify" data-edge-label="audit input" data-edge-key="8">
+          <rect x="453.40000000000003" y="604" width="62.8" height="14" rx="3" class="c-mask"/>
+          <text x="484.8" y="614" class="t-edge-dashed" font-size="8" text-anchor="middle">audit input</text>
+        </g>
+        <g data-detail="context" data-edge-from="verify" data-edge-to="accept" data-edge-label="evidence" data-edge-key="9">
+          <rect x="539.4" y="425" width="48.4" height="14" rx="3" class="c-mask"/>
+          <text x="563.6" y="435" class="t-edge-emphasis" font-size="8" text-anchor="middle">evidence</text>
+        </g>
+        <g data-detail="context" data-edge-from="wish" data-edge-to="orche_route" data-edge-label="intent" data-edge-key="10">
+          <rect x="160.6" y="100" width="38.8" height="14" rx="3" class="c-mask"/>
+          <text x="180" y="110" class="t-muted" font-size="8" text-anchor="middle">intent</text>
+        </g>
 
         <!-- Legend -->
         <g data-legend="" data-legend-bridge="">
@@ -5720,5 +6757,4 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
             <text x="416" y="832" class="t-muted" font-size="7.5" font-weight="500">External system</text>
           </g>
         </g>
-      
-</svg>
+      </svg>
