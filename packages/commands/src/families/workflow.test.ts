@@ -1698,7 +1698,7 @@ describe("workflow navigation enumeration", () => {
       },
       {
         command: "workflow.resume",
-        scenario: "self-settlement refused",
+        scenario: "self-held adoption relinquishes the invoking row",
         run: async () => {
           await insertWorkflow(world.harness, { id: "wf-adopt-self", status: "stopped", ended_at: "2026-10-01T01:00:00.000Z" }, { sessionId: SESSION, state: "active" });
           return executeCommand("workflow.resume", {
@@ -1706,10 +1706,10 @@ describe("workflow navigation enumeration", () => {
             workflow: "wf-adopt-self", reason: "fixture adoption", harness: world.harness,
           }, world.ctx);
         },
-        assert: (envelope) => expect(envelope).toMatchObject({
-          code: "execution.adoption-refused", details: { adoption_refusal: "self-settlement" },
-        }),
-        noNextReason: "only a distinct operator identity can settle the caller's own row, and argv cannot change the caller",
+        assert: (envelope) => {
+          expect(envelope).toMatchObject({ status: "ok", code: "workflow.resume.ok", exitCode: 0 });
+          expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "workflow", "resume"]);
+        },
       },
       {
         command: "workflow.resume",
@@ -2039,7 +2039,7 @@ describe("workflow navigation enumeration", () => {
       ["workflow.config", "iteration workflow"],
       ["iteration.next", "gate does not produce the requested phase"],
       ["workflow.resume", "unregistered terminal header"],
-      ["workflow.resume", "self-settlement refused"],
+      ["workflow.resume", "self-held adoption relinquishes the invoking row"],
       ["workflow.resume", "ok after a failed close preserves the holder through a bind"],
       ["workflow.resume", "completed lifecycle"],
       ["workflow.resume", "retired integration anchor"],

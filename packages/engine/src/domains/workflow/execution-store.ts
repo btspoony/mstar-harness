@@ -1759,10 +1759,12 @@ export function writeExecutionCreation(
  *
  * A header may still hold ACTIVE coordinator session rows at the current epoch
  * — a crashed or replaced writer whose binding was never revoked. Such rows are
- * settled INSIDE this same adoption transaction, and only against the operator's
- * stop attestation: a valid `ActivationAttestation` whose `stoppedSessions` name
- * EVERY addressed ACTIVE session as stopped/reloaded, revoking exactly those
- * rows, never the identity making the call. The attested stop is the trust
+ * settled INSIDE this same adoption transaction: a valid `ActivationAttestation`
+ * whose `stoppedSessions` name EVERY addressed ACTIVE session other than the
+ * invoking session as stopped/reloaded, revoking exactly those rows, while an
+ * ACTIVE row that names the invoking session is that session's own binding and
+ * is revoked as its relinquishment rather than a stop. The proof still never
+ * declares the invoking identity stopped. The attested stop is the trust
  * boundary (the engine cannot observe a dead process), so an unattested holder
  * is never silently revoked, and an explicitly supplied malformed proof refuses
  * before any store access. A changed proof under this committed operation id
@@ -1879,9 +1881,13 @@ export async function adoptTerminalWorkflow(
       throw new ExecutionError("execution.adoption-refused", `workflow ${input.workflowId} already has a terminal-adoption record; read status validate and use the recorded result`);
     }
     // see docs/specs/architecture/store-authority.md - §2.3 the settlement: read EVERY current-epoch ACTIVE coordinator row the
-    // guard addresses (never only the first), require stop proof for all of
-    // them, then revoke exactly those rows. The partial unique index caps one
-    // workflow at a single ACTIVE coordinator row today, but the read stays
+    // guard addresses (never only the first), require stop proof for every
+    // holder other than the invoking session, then revoke every addressed row. An
+    // ACTIVE row naming the invoking session is that session's own binding: the
+    // caller relinquishes it in this transaction, so excluding it by identity
+    // from the stop-attestation requirement never requires a false stop claim
+    // and leaves no invalid ACTIVE holder behind. The partial unique index caps
+    // one workflow at a single ACTIVE coordinator row today, but the read stays
     // cardinality-agnostic so a multi-row state has a supported recovery —
     // complete proof for every listed target — rather than an unrecoverable
     // count limit. Coverage is validated for the whole set BEFORE any row is
@@ -1891,10 +1897,12 @@ export async function adoptTerminalWorkflow(
       .filter((row) => row.state === "active" && row.ref.epoch === tx.epoch)
       .map((row) => row.ref.sessionId)
       .sort();
+    const attestedHolders = activeHolders.filter((sessionId) => sessionId !== caller.sessionId);
     // see docs/specs/architecture/store-authority.md - The generated document (I-000297): when the caller supplied none, the
-    // transaction attests exactly the holder rows IT disposes — this clock, the
-    // calling coordinator as operator, the replay id as the durable
-    // authorizationRef, and one stop row per addressed ACTIVE holder. The
+    // transaction attests exactly the holder rows IT settles stopped — this
+    // clock, the calling coordinator as operator, the replay id as the durable
+    // authorizationRef, and one stop row per addressed ACTIVE holder other than
+    // the caller, whose own row is relinquished without a stop claim. The
     // builder never validates; the recovery validator stays the acceptance
     // authority, so the generated document must pass the same rules a
     // hand-authored one always did. The narrowed meaning stands: the stop list
@@ -1903,13 +1911,12 @@ export async function adoptTerminalWorkflow(
       actor: caller.sessionId,
       authorizationRef: input.operationId,
       attestedAt: now,
-      stoppedSessions: activeHolders.map((sessionId) => ({ sessionId, host: "local" as const, state: "stopped" as const })),
+      stoppedSessions: attestedHolders.map((sessionId) => ({ sessionId, host: "local" as const, state: "stopped" as const })),
     }));
     // see docs/specs/architecture/store-authority.md - The ONE self-settlement rule, on the effective document: whoever invokes
-    // the settlement must not be one the proof declares stopped. A supplied
-    // document naming the caller and a generated one that names the caller (the
-    // caller IS the holder this adoption would revoke) are the same fact, so
-    // they refuse identically — the stop must come from a distinct observer.
+    // the settlement must not be named stopped by the proof. Generated proof
+    // never names the caller; a supplied document that does falsely claims the
+    // live invoking identity stopped and refuses.
     if (proof.stoppedSessions.some((session) => session.sessionId === caller.sessionId)) {
       throw new ExecutionError(
         "execution.adoption-refused",
@@ -1920,9 +1927,9 @@ export async function adoptTerminalWorkflow(
         { workflow_id: input.workflowId, caller_session_id: caller.sessionId, adoption_refusal: "self-settlement" },
       );
     }
-    if (activeHolders.length > 0) {
+    if (attestedHolders.length > 0) {
       const attested = new Set(proof.stoppedSessions.map((session) => session.sessionId));
-      const unattested = activeHolders.filter((sessionId) => !attested.has(sessionId));
+      const unattested = attestedHolders.filter((sessionId) => !attested.has(sessionId));
       if (unattested.length > 0) {
         throw new ExecutionError(
           "execution.adoption-refused",
@@ -1940,9 +1947,9 @@ export async function adoptTerminalWorkflow(
           },
         );
       }
-      for (const sessionId of activeHolders) {
-        revokeSessionRow(tx, { workflowId: input.workflowId, role: "coordinator", sessionId });
-      }
+    }
+    for (const sessionId of activeHolders) {
+      revokeSessionRow(tx, { workflowId: input.workflowId, role: "coordinator", sessionId });
     }
     const nextState = {
       ...state,
