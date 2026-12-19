@@ -17,7 +17,7 @@ Per-host runtime traps, payloads, hooks, and delivery limits not inferable from 
 
 ## Local vs Cloud / Hook-Less Enforcement Matrix
 
-Local hooks catch mistakes early inside interactive or unattended sessions, but they are host-dependent and opt-outable. Across every host — especially cloud and hook-less environments — CI (`scripts/check.sh` and GitHub Actions), `.github/CODEOWNERS`, and protected default-branch rules form the universal unbypassable backstop.
+Local hooks catch mistakes early inside interactive or unattended sessions, but they are host-dependent and opt-outable. Across every host — especially cloud and hook-less environments — CI (`scripts/check.sh` and GitHub Actions) and `.github/CODEOWNERS` (enforced by GitHub branch protection's "Require review from Code Owners", not CI scripts) form the universal unbypassable backstop when branch protection marks those CI checks and CODEOWNERS reviews as required.
 
 | Host / Surface | `PreToolUse` process hooks (`git-guard`, `mstar-write-gate` / tamper-lock) | `Stop` auto-verify hook (`mstar-verify-stop` + `scripts/check.sh`) | Native plugin tool gates | Universal unbypassable backstop |
 |---|---|---|---|---|
@@ -39,7 +39,7 @@ Local hooks catch mistakes early inside interactive or unattended sessions, but 
 
 - **Entry & custom agents:** native plugins load `skills/` and `agents/` (which omit `tools:`, so bare `agy plugin install` mounts roles read-only); `mstar-harness init --target agy` installs `agy/agents/*.md` with explicit `tools:` into `~/.gemini/config/agents/` (global) or `.agents/agents/` (project, also symlinking `/amazing-*` and `/codebase-*` into `.agents/skills/`).
 - **Dispatch (`invoke_subagent`):** set `TypeName` to `<role-id>` when listed and equipped, else fall back to `TypeName: "self"` + C5b prompt binding when a role subagent lacks write/shell tools (keep `research` read-only); use `Model: "inherit"`, `Workspace: "inherit"` for pre-created worktree paths (`branch`/`share` only when isolating concurrent writers without one), `send_message` by `conversationId`, and `swarm` only for `/swarm`. Host hooks are no-op.
-- **Model override quirk:** custom agent files under `~/.gemini/config/agents/*.md` carrying `model: inherit` override `invoke_subagent`'s `Model` argument on `agy`; when a coordinator needs a non-inherited subagent model, dispatch via `TypeName: "self"` with C5b role-shell binding and the explicit `Model` argument.
+- **Model override quirk:** custom agent files under `~/.gemini/config/agents/*.md` carrying `model: inherit` override `invoke_subagent`'s `Model` argument on `agy`; when a coordinator needs a non-inherited subagent model, dispatch via `TypeName: "self"` with C5b role-shell binding and the explicit `Model` argument (note that `TypeName: "self"` inherits the parent's full write/shell tools, so read-only seats dispatched via `self` rely on role/prompt discipline — `qc-specialist-shared.md` NEVER rules — rather than tool-level restriction).
 
 ## cursor
 

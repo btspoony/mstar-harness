@@ -38,13 +38,13 @@ For repo/process edits, supply the PM with actual edit time, editor seat, observ
 
 ## Git NEVER (repo writes)
 
-Applies when the assignment writes tracked repo files. Where mounted, `hooks/git-guard.mjs` blocks default-branch commits, bare force pushes, irreversible destructive git, PR merges, and direct publishes; `hooks/src/mstar-write-gate.ts` guards `store.db` and retired coordination-doc writes.
+Applies when the assignment writes tracked repo files. Where mounted, `hooks/git-guard.mjs` blocks default-branch commits, bare force pushes, irreversible destructive git, PR merges, and direct publishes; `hooks/mstar-write-gate.mjs` (source `hooks/src/mstar-write-gate.ts`) guards `store.db`, retired coordination-doc writes, and tamper-lock paths.
 
 - **Per-task commits**: commit each task ID on the authorized `Working branch` so review and revert stay scoped; batch into one closing commit only when PM explicitly allows it.
 - **Checkout verification**: when `Worktree path` is assigned, `cd` into it and confirm `git rev-parse --show-toplevel` matches before the first write or commit — avoid falling back to the repo root, delivery checkout, or primary checkout (`Write domain: control` names the control root itself). Report **`Worktree path used`** (absolute).
 - **Commit identity**: verify `git config --get user.name` and `git config --get user.email` are non-empty before committing so authorship reflects the operator's configured identity.
   - Empty values or unknown-identity refusals are **Blocked** (report to PM; the operator sets identity via `git config`).
-  - Avoid fabricating identities (`mstar`, role/agent names, placeholders) or overriding per commit (`-c user.name=`, `-c user.email=`, `--author`, `GIT_AUTHOR_*`, `GIT_COMMITTER_*`).
+  - Do not fabricate identities (`mstar`, role/agent names, placeholders) or override per commit (`-c user.name=`, `-c user.email=`, `--author`, `GIT_AUTHOR_*`, `GIT_COMMITTER_*`).
   - Record real `git log -1 --format='%h %an <%ae>'` output in Completion Report **Git**; synthetic or overridden identities leave the task incomplete.
 
 ## Plan & Documentation Rules

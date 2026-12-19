@@ -25,7 +25,7 @@ On native-workflow hosts, iteration progress runs on workflow snapshots, dispatc
 
 ## PM-Specific NEVER Rules
 
-When any condition below hits, fix the dispatch/plan state or mark `Blocked` instead of papering over it with narrative. Where mounted, `hooks/git-guard.mjs` enforces default-branch commit, bare force push, destructive git, PR merge, and direct publish guards; `hooks/src/mstar-write-gate.ts` blocks direct writes to `store.db` and retired coordination docs.
+When any condition below hits, fix the dispatch/plan state or mark `Blocked` instead of papering over it with narrative. Where mounted, `hooks/git-guard.mjs` enforces default-branch commit, bare force push, destructive git, PR merge, and direct publish guards; `hooks/mstar-write-gate.mjs` (source `hooks/src/mstar-write-gate.ts`) guards `store.db`, retired coordination docs, and tamper-lock paths.
 
 **Dispatch & batching**
 
