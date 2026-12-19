@@ -19,9 +19,9 @@ description: "Use for `orche` feature driving, launching/patrolling/relaying `pm
 ## Workflow
 
 1. **Entry** (no `wish` keyword needed): feature/goal -> `references/wish-handoff.md` (`mstar-wish`) + `references/dispatch.md` (`Verification Topology`, single-session fallback); stop for Owner. Coordination/patrol/launch/handoff -> skip `wish`. Implement/plan -> refuse, name owner (`drt`/`pm`/`architect`). Owner judgment allowed.
-2. **Route & Channel.** Sidecar/audit/E2E/research -> `mgr`; delivery -> `pm`/`pm-iteration`; unit -> `drt`. Open `references/channel.md` on host signal (no external channel -> downgrade `async-sidecar` to `sync-checkpoint` + fresh `verifier`, never `final`). Two-stage handshake: `handoff` launches `pm` (or `mgr` `awaiting-lock`); on `plan(locked)` `pm` reports `workflow_id`/`plan_id`/`plan_path`/`base_sha`/`branch` and `orche` activates `mgr`.
+2. **Route & Channel.** Sidecar/audit/E2E/research -> `mgr`; delivery -> `pm`/`pm-iteration`; unit -> `drt`. Open `references/channel.md` on host signal (no external channel -> downgrade `async-sidecar` to `sync-checkpoint` + fresh `verifier`, never `final`). Two-stage handshake: `handoff` launches `pm` (plus optional `mgr` `awaiting-lock`); on `plan(locked)` `pm` reports `workflow_id`/`plan_id`/`plan_path`/`base_sha`/`branch` and `orche` activates `mgr`.
 3. **Patrol.** At startup ask Owner whether to delegate PR Merge Sign-Off (opt-in only -> `references/wish-handoff.md`). Timeout != failure; inspect before retry.
-4. **Send/Steer/Handoff.** Claim `sent` if accepted; steer confirmed drift (`report`); Owner-decided `handoff`, never auto.
+4. **Send/Steer/Handoff.** Claim `sent` if accepted; steer confirmed drift, report through `report`; Owner-decided `handoff`, never auto.
 
 ## Decision Rules
 
@@ -30,7 +30,7 @@ description: "Use for `orche` feature driving, launching/patrolling/relaying `pm
 
 ## Missing channel
 
-Refusal `orche: missing channel -- <host>`. Recovery: name supported hosts, ask Owner address, or downgrade `async-sidecar` to `sync-checkpoint`.
+Refusal `orche: missing channel -- <host>`. Recovery: name supported hosts, ask Owner address, route to `pm`/`mgr`/Owner, or downgrade `async-sidecar` to `sync-checkpoint`.
 
 ## References
 

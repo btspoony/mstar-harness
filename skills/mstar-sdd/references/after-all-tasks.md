@@ -8,6 +8,6 @@
 4. Critical/Important QC findings -> partitioned fixes + targeted re-review (PM keeps full ledger). Mechanics (`references/file-handoffs.md`):
     - **Unverified rounds count**: missing reviewer/report is **not clean**; recount.
     - **Complete ledger, scoped dispatch**: each fix carries only its owned findings and delta.
-    - **Capped cross-round excerpt**: round >=2 attaches only relevant prior findings/dispositions.
+    - **Capped cross-round excerpt**: round >=2 attaches only relevant prior findings/dispositions (advisory: ~500 words/round, ~1500 total, not hard limits).
     - **Honest non-convergence**: disclose open findings and disposition (next round or residual), never silently close.
-5. Before PM Acceptance / `mstar plan done`, run `mstar verify status --workflow <id>` and close open memos via `mstar verify resolve-memo` (gates: `coordination.verification-incomplete`, `coordination.steering-unresolved`). Acceptance -> `mstar-harness-core` + `mstar-roles/references/project-manager/acceptance.md`. Row Done does not discharge delivery -> `mstar-artifacts/references/plan-workflow-lifecycle-contract.md`.
+5. Before PM Acceptance / `mstar plan done`, run `mstar verify status --workflow <id>` (soft lint with `warnings[]` and `next` hints) and close open memos via `mstar verify resolve-memo` (`plan done` soft-lands incomplete verification via `recovery.warnings` `code: "verification.incomplete"`, and hard-refuses only `coordination.steering-unresolved`). Acceptance -> `mstar-harness-core` + `mstar-roles/references/project-manager/acceptance.md`. Row Done does not discharge delivery -> `mstar-artifacts/references/plan-workflow-lifecycle-contract.md`.

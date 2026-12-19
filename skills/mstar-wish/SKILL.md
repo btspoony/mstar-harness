@@ -42,7 +42,7 @@ description: "Use when feature, requirement or goal needs 10x/100x analysis or `
 - `Ambitious` / `Conservative`: same fields, plus why not lead.
 - `Metric/Falsifier`: metric, factor, guardrails, baseline -> target (source or `unknown` + measure), experiment, kill.
 - `Candidate Track Split`: decoupled concurrent `pm` tracks vs serialize.
-- `Verification Topology`: recommended `verification_surface` x `verification_cadence` x `mgr` (`pm-iteration`/multi-track/`>=3` UI or complex interactive -> `async-sidecar` + `mgr`, or single-session `sync-checkpoint` fallback; 1-2 UI/contract/pivot -> `sync-checkpoint` + blind `verifier`; docs/unit-only -> `final`).
+- `Verification Topology`: heuristic `verification_surface` x `verification_cadence` x `mgr` (adjust on risk: `pm-iteration`/multi-track/`>=3` UI or complex interactive -> `async-sidecar`+`mgr`, or `sync-checkpoint` fallback; 1-2 UI/contract/pivot -> `sync-checkpoint`+`verifier`; docs/unit-only -> `final`).
 - `Open Decisions`: Owner choices blocking start.
 
 ## References

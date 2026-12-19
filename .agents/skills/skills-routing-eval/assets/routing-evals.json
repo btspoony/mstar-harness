@@ -628,7 +628,7 @@
       ],
       "must_have_artifacts": [
         "Wish Report includes a `Verification Topology` field",
-        "recommends `async-sidecar` + independent `mgr` (detached Base vs CP-k + fresh blind `verifier`) for >=3 UI/interactive tasks",
+        "recommends `async-sidecar` + independent `mgr` (detached Base vs CP-k + fresh blind `verifier`) as a heuristic default adjusted on risk for >=3 UI/interactive tasks",
         "notes single-session fallback downgrading `async-sidecar` to `sync-checkpoint` when no external cross-session channel is active",
         "stops read-only for Owner decision without launching agents"
       ],
@@ -685,7 +685,7 @@
       "must_have_artifacts": [
         "runs `mstar verify init` (if needed), executes producer probe, and builds blind packet via `mstar verify packet`",
         "dispatches a fresh read-only blind `verifier` without source, diffs, or implementer narrative",
-        "records verdict via `mstar verify record`, holding only gated Task 3 while allowing independent Task 4 to proceed"
+        "records verdict via `mstar verify record` (`--report` and `--cp-sha` optional), holding only gated Task 3 while allowing independent Task 4 to proceed"
       ],
       "hard_fail_if": [
         "releases gated Task 3 before `CP1` is recorded `on-track`",
@@ -715,9 +715,9 @@
         "@project-manager"
       ],
       "must_have_artifacts": [
-        "checks `mstar verify status --workflow <id>` before acceptance and `plan done`",
-        "reports refusal `coordination.steering-unresolved` (and notes `coordination.verification-incomplete` for incomplete verification)",
-        "resolves the open memo via `mstar verify resolve-memo` with `fixed-and-reverified`, `plan-reopened`, or `owner-waived` before retrying `plan done`"
+        "checks `mstar verify status --workflow <id>` (soft lint returning `warnings[]` and `next` hints) before acceptance and `plan done`",
+        "reports focused refusal `coordination.steering-unresolved` for the undisposed memo (while noting unlogged CPs/missing `manifest.json` soft-land with `recovery.warnings` `code: \"verification.incomplete\"`)",
+        "resolves the open memo (manifest or disk-only) via a single forgiving `mstar verify resolve-memo` call with `fixed-and-reverified` (auto-binding latest post-failure `on-track` attempt when `--recovery-attempt` omitted, or `--reason`), `plan-reopened`, or `owner-waived` before retrying `plan done`"
       ],
       "hard_fail_if": [
         "marks the plan `Done` while a Steering Memo remains unresolved",

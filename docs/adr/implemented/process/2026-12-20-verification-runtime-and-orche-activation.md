@@ -1,5 +1,5 @@
 # ADR: Deterministic verification runtime and orchestrator checkpoint activation
-Status: implemented — ships deterministic `mstar verify` state transitions, `plan done` enforcement, default verification topology thresholds, and the two-stage `plan(locked) -> mgr` handshake.
+Status: implemented — ships deterministic `mstar verify` state transitions, soft-landing `plan done` advisories with focused Steering Memo refusal, heuristic verification topology defaults, and the two-stage `plan(locked) -> mgr` handshake.
 Date: 2026-12-20
 Scope: `skills/orche`, `skills/mgr`, `skills/mstar-wish`, `skills/mstar-verification`, `skills/mstar-phase-gates`, `skills/mstar-prepare`, `skills/mstar-sdd`, `skills/mstar-iteration`, `skills/mstar-roles`, `skills/mstar-use-cli`, `docs/runtime-reference.md`, and `.agents/skills/skills-routing-eval`.
 
@@ -15,8 +15,15 @@ Three gaps caused in-flight verification checkpoints and async shadow sidecars t
 
 The verification workflow pairs deterministic CLI/engine primitives with explicit skill-level activation defaults:
 
-- **Deterministic `mstar verify` runtime.** Five non-seat verbs (`mstar verify init`, `packet`, `record`, `resolve-memo`, `status`; MCP folded tool `mstar_verify` in the runtime profile) replace hand-authored manifests, blind packets, verdicts, and Steering Memo updates. `mstar plan done` enforces two hard refusal codes: `coordination.verification-incomplete` and `coordination.steering-unresolved`.
-- **Default `Verification Topology` thresholds.** `mstar-wish` Wish Reports and `orche` Lead Designs emit `Verification Topology` (`verification_surface x verification_cadence x mgr`) by default:
+- **Deterministic `mstar verify` runtime with soft-landing ergonomics.** Five non-seat verbs (`mstar verify init`, `packet`, `record`, `resolve-memo`, `status`; MCP folded tool `mstar_verify` in the runtime profile) replace hand-authored manifests, blind packets, verdicts, and Steering Memo updates:
+  - `init` defaults `--plan-file` to `<harness>/plans/<plan>.md`, auto-resolves `--base-sha`, and soft-lands `final` cadence with an advisory warning for ad-hoc verification.
+  - `packet` hard-refuses unambiguous leaks (`*.diff`, `*.patch`, `qc-*.md`, `pm-acceptance.md`, `task-*-report.md`, `task-*-review.md`, source extensions, `diff --git `, including symlink targets); borderline signals (`/review/` path, `## Findings`, `QC Verdict:`, `@@ -`, `mstar-feedback`) emit soft `warnings[]` instead of blocking.
+  - `record` keeps `--report` and `--cp-sha` optional, aligning with in-conversation `verifier` returns.
+  - `resolve-memo` handles both manifest and disk-only memos; `fixed-and-reverified` auto-binds the latest post-failure `on-track` attempt when `--recovery-attempt` is omitted (or soft-lands with `--reason`).
+  - `status` runs as a soft lint returning `warnings[]` and actionable `next` hints.
+  - `mstar plan prepare` emits a discoverability advisory (`code: "verification.cadence-active"`) pointing `pm`/`mgr` to `mstar verify init` and `mstar verify status` when a plan declares `sync-checkpoint` or `async-sidecar`.
+  - `mstar plan done` soft-lands unlogged CPs or a missing `manifest.json` with an advisory `recovery.warnings` entry (`code: "verification.incomplete"`, naming `mstar verify status --workflow <workflow-id>`); only explicitly opened, undisposed Steering Memos trigger the focused hard refusal `coordination.steering-unresolved` (recoverable with a single `mstar verify resolve-memo` call).
+- **Heuristic `Verification Topology` defaults.** `mstar-wish` Wish Reports and `orche` Lead Designs emit `Verification Topology` (`verification_surface x verification_cadence x mgr`) using reasoning defaults adjusted on risk (not brittle ceremonial checklists):
   - `pm-iteration`, multi-track parallel work, or `>=3` tasks with UI or complex interactive behavior -> default recommend `async-sidecar` + independent `mgr` (detached Base vs CP-k validation worktrees + fresh blind `verifier`).
   - `1-2` tasks with UI, key behavioral contracts, or cross-module interface pivots -> default recommend `sync-checkpoint` (`pm` invokes a fresh blind `verifier` at declared CP boundaries).
   - Pure docs, small fixes, or unit-testable utilities -> `final`.
@@ -36,5 +43,5 @@ The verification workflow pairs deterministic CLI/engine primitives with explici
 - `orche` and `mstar-wish` carry slightly more decision structure in Wish Reports and Lead Designs while staying within task-pack byte budgets; `skills/orche/SKILL.md` keeps disjoint closure tokens (`wish+handoff` -> `references/wish-handoff.md`, `dispatch` -> `references/dispatch.md`) required by `task-packs.ts` while directing `wish`/`handoff` to load `references/dispatch.md` for full threshold details.
 - `pm` incurs one additional Stage 2 anchor message on `plan(locked)` and a deterministic `mstar verify status` / `resolve-memo` check before `plan done`, preventing premature completion with open drift memos.
 - Single-session runs retain in-flight blind verification via `sync-checkpoint` at the cost of synchronous pauses only on gated dependent tasks; unrelated ready work stays parallel.
-- The MCP runtime profile expands by the five `verify.*` command ids (`85` total in `mstar_verify`).
+- The MCP runtime profile expands by the five `verify.*` command ids (`85` total in runtime profile; `mstar_verify` adds 5 actions).
 - Maintainers regress routing behavior via six new cases in `.agents/skills/skills-routing-eval/assets/routing-evals.json` (including a `final` control group and an open Steering Memo refusal case).

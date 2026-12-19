@@ -13,7 +13,7 @@ When a Lead Design splits into decoupled tracks without ownership conflict, pref
 
 ## Verification Topology & Checkpoint/`mgr` default thresholds
 
-Declare `verification_surface` (`visual` | `behavioral` | `none`) x `verification_cadence` (`final` | `sync-checkpoint` | `async-sidecar` | `external-e2e`). Apply these default recommendations in every Wish Report and Lead Design:
+Declare `verification_surface` (`visual` | `behavioral` | `none`) x `verification_cadence` (`final` | `sync-checkpoint` | `async-sidecar` | `external-e2e`). Apply these reasoning defaults (adjust on risk, never as rigid ceremony) in every Wish Report and Lead Design:
 
 | Goal profile | Default cadence | `mgr` / fallback | What it means |
 |---|---|---|---|

@@ -168,7 +168,7 @@ plans: []
 - [ ] compass `status: locked` 且各 plan Prepare gate 通过
 - [ ] `iteration_base_branch` / `target_branch` 已在 compass 与 ACTIVE workflow 锁定
 - [ ] `pr_merge_policy` 已写入 frontmatter 及 `## Decisions`（含 `source`）
-- [ ] 各 plan 已声明 `verification_surface`/`verification_cadence`/`mgr`（默认 `async-sidecar`+`mgr`，无通道降级 `sync-checkpoint`+`verifier`）
+- [ ] 各 plan 已声明 `verification_surface` / `verification_cadence` 及 `mgr` 策略（默认 `async-sidecar`+`mgr`，无通道降级 `sync-checkpoint`+`verifier`）
 
 随后走 **`phase-2-worktree-lease.md` §2.3** checklist 步骤 1–6 及尾部 `phase-1-lock` anchor（本文件不触发 `phase-1-lock`；无 branch push 前置），完成后勾选：
 

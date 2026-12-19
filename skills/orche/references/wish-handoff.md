@@ -10,7 +10,7 @@ Semantic feature/goal -> `wish` (no keyword). Coordination/patrol/launch/handoff
 3. Read-only. Stop for Owner (no same-turn `handoff`); next `handoff` or `pm`/`pm-iteration`.
 
 ## `handoff`
-### Dry-run
+### `dry-run`
 Stop after Discover+ACs; report design/lead/topology/questions/cwd/carrier/first message; write/launch/send nothing.
 ### Discover
 Ask once if unclear: **Lead** (never guess); **Notes** `{NOTES_DIR}` (default `.mstar/notes/`) `YYYY-MM-DD/`; **Design** (create-only) N=1 `<slug>-lead-design.md`, N>=2 `<slug>/00-overview.md`+`track-<id>-<slug>.md`; **Cwd/channel** repo root + carrier (`references/channel.md`; no external channel -> `sync-checkpoint`).
