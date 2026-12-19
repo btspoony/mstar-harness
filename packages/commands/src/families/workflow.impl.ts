@@ -428,6 +428,91 @@ function ok<T>(id: string, data: T, next?: string[][]): CommandEnvelope<T> {
 }
 
 class WorkflowInputError extends Error {}
+function engineRecoveryText(
+  id: string,
+  code: string,
+  message: string,
+  details: Record<string, unknown> | undefined,
+  adoptionRefusal: string | undefined,
+  proofIncomplete: boolean,
+  promotionBlockIsRepairable: boolean,
+  workflow: string,
+  quotedControlRoot: string,
+  posixReadFailure: boolean,
+  terminalEvidence: boolean | undefined,
+): string {
+  const recovery = proofIncomplete
+    ? `Omit --attestation and the engine GENERATES the settlement document from the addressed holder rows itself, naming the listed ACTIVE coordinator session(s) in details.active_holder_sessions, and records it with the adoption — that is the supported default. Alternatively, add each listed session to the supplied document's stoppedSessions with state "stopped" or "reloaded" and retry. The refusal details include the full attestationContract schema and constraints; rows outside the addressed workflow are never settled.`
+    : adoptionRefusal === "self-settlement"
+        ? "Run the adoption from a distinct operator identity — an acquired session id other than the ACTIVE holder row this adoption settles; the settlement must come from an observer other than the identity being settled."
+        : code.startsWith("workflow.discard-")
+          ? code === "workflow.discard-not-terminal"
+            ? details?.registry_present === true && (details?.status === "completed" || details?.status === "failed" || details?.status === "stopped")
+              ? details.status === "completed"
+                ? `The header is completed and only the ACTIVE execution_registry row still names it: replay its own close with \`mstar workflow close --workflow ${workflow}${quotedControlRoot}\` to drop that row, then retry the discard.`
+                : `The header is already terminal and only the ACTIVE execution_registry row still names it: replay its own close with \`mstar workflow close --workflow ${workflow} --outcome <status> --reason <text>${quotedControlRoot}\` to drop that row, then retry the discard.`
+              : `Finish the lifecycle through \`mstar workflow close --workflow ${workflow} --reason <text>${quotedControlRoot}\`, then retry the discard once the header is terminal, unregistered, and its delivery promotion is recorded without a prepared composite operation open.`
+            : code === "workflow.discard-promotion-missing"
+              ? promotionBlockIsRepairable
+                ? `Record the missing development delivery block with \`mstar workflow evidence --workflow ${workflow} --reason <text> --file <absolute-json>${quotedControlRoot}\` (positive header revision CAS), then retry the discard; the discard requires a terminal unregistered header with no remaining promotion gap and no prepared composite operation open.`
+                : "No mutating repair exists for a terminal lifecycle's row, delivery-kind or registration gap: its rows are history and are never reopened or completed after the fact. Preserve the execution store as evidence and escalate to the operator or PM; the discard stays refused."
+              : code === "workflow.discard-composite-open"
+                ? `Abandon each listed prepared composite operation through \`mstar store composite-abandon --operation <operation-id> --operator <name> --reason <text>${quotedControlRoot}\`, then retry the discard; the discard requires a terminal unregistered header with its delivery promotion recorded and no prepared composite operation open.`
+                : "No execution header remains under that id: an identical retry of a committed discard replays its recorded receipt, and a different operation id has nothing to remove. Confirm the id with `mstar status validate` against the harness named in details.harness when present."
+          : code === "workflow.evidence-terminal-refused"
+            ? details?.cause === "not-terminal"
+              ? `This header is still running or still registered: omit --reason to record delivery evidence through the ordinary ACTIVE coordinator route (\`mstar workflow evidence --workflow ${workflow} --file <absolute-json>${quotedControlRoot}\`), or close the lifecycle first.`
+              : details?.cause === "not-completed"
+                ? `This terminal header did not complete and promoted nothing: discard its execution rows with \`mstar workflow cleanup --workflow ${workflow} --reason <text>${quotedControlRoot}\`; the discard requires a terminal unregistered header with no prepared composite operation open.`
+                : details?.cause === "already-recorded"
+                ? !Array.isArray(details.promotionGaps)
+                  ? "The refusal published no promotion-gap facts, so a terminal repair cannot be proven admissible and no write is advertised. Re-read `mstar status validate`, preserve the execution store as evidence, and escalate to the operator or PM if no admissible repair appears."
+                  : terminalRepairStep(details) === "escalate"
+                    ? "The recorded evidence cannot be repaired into a promotion: non-delivery facts (a row status, completion record or registration anchor) still block it, and a terminal header never rewrites them. Preserve the execution store as evidence and escalate to the operator or PM; the repair and the discard stay refused."
+                    : terminalRepairStep(details) === "discard"
+                      ? `This terminal header already records \`compound\`, which is the whole development delivery rule; no replacement document is admissible, so the repair is spent. Proceed with \`mstar workflow cleanup --workflow ${workflow} --reason <text>${quotedControlRoot}\`, which consumes the recorded evidence; the discard requires a terminal unregistered header with no prepared composite operation open.`
+                      : `Remove the recorded optional \`merge\` from the --file payload and retry the same \`mstar workflow evidence --workflow ${workflow} --reason <text> --file <absolute-json>${quotedControlRoot}\` supplying the missing \`compound\`; recorded evidence is preserved.`
+                : details?.cause === "unexpected-member" || details?.cause === "missing-compound"
+                  ? `Correct the --file payload and retry the same \`mstar workflow evidence --workflow ${workflow} --reason <text> --file <absolute-json>${quotedControlRoot}\`: only \`compound\` (and the optional \`merge\`) is accepted, and \`compound\` is required.`
+                  : "Preserve the execution store as evidence and escalate to the operator or PM. A terminal header's row, delivery-kind or registration gap has no mutating repair, and the discard stays refused."
+          : code === "workflow.register.title-constraint"
+          ? "Use the title in the selected plan document's H1, or correct that document before registering."
+          : code === "execution.header-revision-conflict"
+            ? id === "workflow.evidence"
+              ? "Re-read `mstar status validate` for the current header revision and retry the same `mstar workflow evidence --workflow <id> --reason <text> --file <absolute-json>`, or omit --expect so the engine derives the locked revision."
+              : "Run `mstar status validate` and retry with its current header revision, or omit --expect to derive the current revision inside the guarded transaction."
+            : code === "execution.adoption-refused" && message.includes("has no header to adopt")
+              ? "The missing header cannot be adopted; create/register a new workflow through `mstar plan run --plan-file <absolute-plan.md>` with a plan document it can read."
+              : code === "execution.adoption-refused" && message.includes("already registered")
+                ? "Run `mstar workflow close --workflow <id> --reason <text>` through the existing registered-workflow close path under the ACTIVE coordinator holder's binding."
+                : code === "execution.adoption-refused" && message.includes("already has a terminal-adoption record")
+                  ? "Read `mstar status validate`; the existing terminal-adoption record is already the close receipt, so no further adoption is needed."
+                  : (id === "workflow.resume" || id === "workflow.resume") &&
+                      (code === `${id}.attestation-unreadable` ||
+                        code === `${id}.attestation-malformed` || posixReadFailure)
+                      ? id === "workflow.resume"
+                        ? "Correct the --attestation override path, or omit --attestation and let the reopen generate the recovery-scope document from its own recorded facts (operator = the calling session, authorizationRef = the replay id). A supplied document carries version, attestedAt, operator.actor, operator.authorizationRef and a stoppedSessions array (possibly empty); consumers is optional and ignored."
+                        : "Correct the --attestation override path, or omit --attestation and let the adoption generate the settlement document from the addressed ACTIVE holder rows; `mstar schema --command workflow.resume` (payload contract adoptionAttestation) publishes the supplied document's structure and semantic constraints."
+                    : (id === "workflow.evidence" || id === "workflow.execution-policy") &&
+                      (code === `${id}.file-malformed` || posixReadFailure)
+                      ? (id === "workflow.evidence"
+                        ? terminalEvidence
+                          ? "Correct the absolute JSON path supplied with --file, then retry the same terminal repair: `mstar workflow evidence --workflow <id> --reason <text> --file <absolute-json>` (positive header revision CAS)."
+                          : "Correct the absolute JSON path supplied with --file, then retry mstar workflow evidence --workflow <id> --file <absolute-json>."
+                        : "Correct the absolute delivery configuration input, then retry mstar workflow config --workflow <id> --branch-base <branch> --reason <text>.")
+                      : code === "store.attestation-invalid" || code === "store.activation-blocked"
+                        ? "The engine refused this supplied attestation. Omit --attestation to use the document the verb generates from its own recorded facts, or correct the file: `mstar schema --command workflow.resume` publishes the structural contract and semantic rules; the engine validator remains authoritative. Do not invent operator, consumer-readiness, or stop facts."
+                        : code.startsWith("execution.adoption")
+                          ? "Preserve the header and resolve the stated cause; re-read `mstar status validate` before retrying."
+                          : id === "worktree.register.checkout"
+                            ? `Record a LINKED checkout of this repository that no other owner holds — never the control checkout, this workflow's delivery checkout, a plan row's own checkout or another workflow's active claim. Create one with \`git worktree add --detach <fresh-path> <commit>\` and retry \`mstar worktree register --workflow ${workflow} --path <path> --purpose <purpose> --reason <text>${quotedControlRoot}\`; to free a path an existing record holds, release it with \`mstar worktree register --workflow ${workflow} --path <path> --purpose <purpose> --status released --reason <text>${quotedControlRoot}\` first.`
+                            : undefined;
+  return recovery ?? (code === "workflow.reopen-completed"
+    ? "A completed lifecycle is never reopened and this route has no override: keep its recorded history and register a new lifecycle for further work (mstar plan run --plan-file <absolute-plan.md>)."
+    : code === "workflow.reopen-not-terminal"
+      ? "Read `mstar status validate`: only a failed or stopped lifecycle is reopened, and a running or paused one is already active."
+      : "Run mstar status validate against the harness named in details.harness when present.");
+}
 async function engineRefusal(id: string, error: unknown, call: Call, workflowArg?: unknown): Promise<CommandEnvelope<never>> {
   if (error instanceof WorkflowInputError) return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: error.message });
   const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : undefined;
@@ -489,72 +574,6 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflowArg
       ? workflowArg
       : "<workflow-id>";
   const quotedControlRoot = controlRoot === null ? "" : ` --harness ${formatRecoveryArgv([controlRoot])}`;
-  const recovery = proofIncomplete
-    ? `Omit --attestation and the engine GENERATES the settlement document from the addressed holder rows itself, naming the listed ACTIVE coordinator session(s) in details.active_holder_sessions, and records it with the adoption — that is the supported default. Alternatively, add each listed session to the supplied document's stoppedSessions with state "stopped" or "reloaded" and retry. The refusal details include the full attestationContract schema and constraints; rows outside the addressed workflow are never settled.`
-    : adoptionRefusal === "self-settlement"
-        ? "Run the adoption from a distinct operator identity — an acquired session id other than the ACTIVE holder row this adoption settles; the settlement must come from an observer other than the identity being settled."
-        : code.startsWith("workflow.discard-")
-          ? code === "workflow.discard-not-terminal"
-            ? details?.registry_present === true && (details?.status === "completed" || details?.status === "failed" || details?.status === "stopped")
-              ? details.status === "completed"
-                ? `The header is completed and only the ACTIVE execution_registry row still names it: replay its own close with \`mstar workflow close --workflow ${workflow}${quotedControlRoot}\` to drop that row, then retry the discard.`
-                : `The header is already terminal and only the ACTIVE execution_registry row still names it: replay its own close with \`mstar workflow close --workflow ${workflow} --outcome <status> --reason <text>${quotedControlRoot}\` to drop that row, then retry the discard.`
-              : `Finish the lifecycle through \`mstar workflow close --workflow ${workflow} --reason <text>${quotedControlRoot}\`, then retry the discard once the header is terminal, unregistered, and its delivery promotion is recorded without a prepared composite operation open.`
-            : code === "workflow.discard-promotion-missing"
-              ? promotionBlockIsRepairable
-                ? `Record the missing development delivery block with \`mstar workflow evidence --workflow ${workflow} --reason <text> --file <absolute-json>${quotedControlRoot}\` (positive header revision CAS), then retry the discard; the discard requires a terminal unregistered header with no remaining promotion gap and no prepared composite operation open.`
-                : "No mutating repair exists for a terminal lifecycle's row, delivery-kind or registration gap: its rows are history and are never reopened or completed after the fact. Preserve the execution store as evidence and escalate to the operator or PM; the discard stays refused."
-              : code === "workflow.discard-composite-open"
-                ? `Abandon each listed prepared composite operation through \`mstar store composite-abandon --operation <operation-id> --operator <name> --reason <text>${quotedControlRoot}\`, then retry the discard; the discard requires a terminal unregistered header with its delivery promotion recorded and no prepared composite operation open.`
-                : "No execution header remains under that id: an identical retry of a committed discard replays its recorded receipt, and a different operation id has nothing to remove. Confirm the id with `mstar status validate` against the harness named in details.harness when present."
-          : code === "workflow.evidence-terminal-refused"
-            ? details?.cause === "not-terminal"
-              ? `This header is still running or still registered: omit --reason to record delivery evidence through the ordinary ACTIVE coordinator route (\`mstar workflow evidence --workflow ${workflow} --file <absolute-json>${quotedControlRoot}\`), or close the lifecycle first.`
-              : details?.cause === "not-completed"
-                ? `This terminal header did not complete and promoted nothing: discard its execution rows with \`mstar workflow cleanup --workflow ${workflow} --reason <text>${quotedControlRoot}\`; the discard requires a terminal unregistered header with no prepared composite operation open.`
-                : details?.cause === "already-recorded"
-                ? !Array.isArray(details.promotionGaps)
-                  ? "The refusal published no promotion-gap facts, so a terminal repair cannot be proven admissible and no write is advertised. Re-read `mstar status validate`, preserve the execution store as evidence, and escalate to the operator or PM if no admissible repair appears."
-                  : terminalRepairStep(details) === "escalate"
-                    ? "The recorded evidence cannot be repaired into a promotion: non-delivery facts (a row status, completion record or registration anchor) still block it, and a terminal header never rewrites them. Preserve the execution store as evidence and escalate to the operator or PM; the repair and the discard stay refused."
-                    : terminalRepairStep(details) === "discard"
-                      ? `This terminal header already records \`compound\`, which is the whole development delivery rule; no replacement document is admissible, so the repair is spent. Proceed with \`mstar workflow cleanup --workflow ${workflow} --reason <text>${quotedControlRoot}\`, which consumes the recorded evidence; the discard requires a terminal unregistered header with no prepared composite operation open.`
-                      : `Remove the recorded optional \`merge\` from the --file payload and retry the same \`mstar workflow evidence --workflow ${workflow} --reason <text> --file <absolute-json>${quotedControlRoot}\` supplying the missing \`compound\`; recorded evidence is preserved.`
-                : details?.cause === "unexpected-member" || details?.cause === "missing-compound"
-                  ? `Correct the --file payload and retry the same \`mstar workflow evidence --workflow ${workflow} --reason <text> --file <absolute-json>${quotedControlRoot}\`: only \`compound\` (and the optional \`merge\`) is accepted, and \`compound\` is required.`
-                  : "Preserve the execution store as evidence and escalate to the operator or PM. A terminal header's row, delivery-kind or registration gap has no mutating repair, and the discard stays refused."
-          : code === "workflow.register.title-constraint"
-          ? "Use the title in the selected plan document's H1, or correct that document before registering."
-          : code === "execution.header-revision-conflict"
-            ? id === "workflow.evidence"
-              ? "Re-read `mstar status validate` for the current header revision and retry the same `mstar workflow evidence --workflow <id> --reason <text> --file <absolute-json>`, or omit --expect so the engine derives the locked revision."
-              : "Run `mstar status validate` and retry with its current header revision, or omit --expect to derive the current revision inside the guarded transaction."
-            : code === "execution.adoption-refused" && message.includes("has no header to adopt")
-              ? "The missing header cannot be adopted; create/register a new workflow through `mstar plan run --plan-file <absolute-plan.md>` with a plan document it can read."
-              : code === "execution.adoption-refused" && message.includes("already registered")
-                ? "Run `mstar workflow close --workflow <id> --reason <text>` through the existing registered-workflow close path under the ACTIVE coordinator holder's binding."
-                : code === "execution.adoption-refused" && message.includes("already has a terminal-adoption record")
-                  ? "Read `mstar status validate`; the existing terminal-adoption record is already the close receipt, so no further adoption is needed."
-                  : (id === "workflow.resume" || id === "workflow.resume") &&
-                      (code === `${id}.attestation-unreadable` ||
-                        code === `${id}.attestation-malformed` || posixReadFailure)
-                      ? id === "workflow.resume"
-                        ? "Correct the --attestation override path, or omit --attestation and let the reopen generate the recovery-scope document from its own recorded facts (operator = the calling session, authorizationRef = the replay id). A supplied document carries version, attestedAt, operator.actor, operator.authorizationRef and a stoppedSessions array (possibly empty); consumers is optional and ignored."
-                        : "Correct the --attestation override path, or omit --attestation and let the adoption generate the settlement document from the addressed ACTIVE holder rows; `mstar schema --command workflow.resume` (payload contract adoptionAttestation) publishes the supplied document's structure and semantic constraints."
-                    : (id === "workflow.evidence" || id === "workflow.execution-policy") &&
-                      (code === `${id}.file-malformed` || posixReadFailure)
-                      ? (id === "workflow.evidence"
-                        ? call.terminalEvidence
-                          ? "Correct the absolute JSON path supplied with --file, then retry the same terminal repair: `mstar workflow evidence --workflow <id> --reason <text> --file <absolute-json>` (positive header revision CAS)."
-                          : "Correct the absolute JSON path supplied with --file, then retry mstar workflow evidence --workflow <id> --file <absolute-json>."
-                        : "Correct the absolute delivery configuration input, then retry mstar workflow config --workflow <id> --branch-base <branch> --reason <text>.")
-                      : code === "store.attestation-invalid" || code === "store.activation-blocked"
-                        ? "The engine refused this supplied attestation. Omit --attestation to use the document the verb generates from its own recorded facts, or correct the file: `mstar schema --command workflow.resume` publishes the structural contract and semantic rules; the engine validator remains authoritative. Do not invent operator, consumer-readiness, or stop facts."
-                        : code.startsWith("execution.adoption")
-                          ? "Preserve the header and resolve the stated cause; re-read `mstar status validate` before retrying."
-                          : id === "worktree.register.checkout"
-                            ? `Record a LINKED checkout of this repository that no other owner holds — never the control checkout, this workflow's delivery checkout, a plan row's own checkout or another workflow's active claim. Create one with \`git worktree add --detach <fresh-path> <commit>\` and retry \`mstar worktree register --workflow ${workflow} --path <path> --purpose <purpose> --reason <text>${quotedControlRoot}\`; to free a path an existing record holds, release it with \`mstar worktree register --workflow ${workflow} --path <path> --purpose <purpose> --status released --reason <text>${quotedControlRoot}\` first.`
-                            : undefined;
   const refusalDetails = details === undefined
     ? (controlRoot === null ? undefined : { harness: controlRoot })
     : {
@@ -567,11 +586,10 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflowArg
           },
         } : {}),
       };
-  const supportedRecovery = recovery ?? (code === "workflow.reopen-completed"
-    ? "A completed lifecycle is never reopened and this route has no override: keep its recorded history and register a new lifecycle for further work (mstar plan run --plan-file <absolute-plan.md>)."
-    : code === "workflow.reopen-not-terminal"
-      ? "Read `mstar status validate`: only a failed or stopped lifecycle is reopened, and a running or paused one is already active."
-      : "Run mstar status validate against the harness named in details.harness when present.");
+  const supportedRecovery = engineRecoveryText(
+    id, code, message, details, adoptionRefusal, proofIncomplete, promotionBlockIsRepairable,
+    workflow, quotedControlRoot, posixReadFailure, call.terminalEvidence,
+  );
   // The completed-lifecycle case is the one refusal whose continuation needs the
   // closed header's own registration facts, so they are read once here and the
   // continuation receives them instead of re-deriving them.
