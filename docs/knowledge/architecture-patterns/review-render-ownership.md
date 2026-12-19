@@ -15,22 +15,22 @@ tags:
   - parseable-contract
   - pr-review
 related_components:
-  - packages/engine/src/prreview.ts
-  - packages/engine/src/qcreview-schema.ts
+  - packages/engine/src/domains/review-qc/prreview.ts
+  - packages/engine/src/kernel/qcreview-schema.ts
   - skills/mstar-audit/references/pr-review.md
 ---
 
 # A rendered Markdown artifact is a terminal output, not an input
 
 The PR review flow has two representations of one review: the structured `mstar.review/v1`
-envelope (`MstarReviewV1` in `packages/engine/src/prreview.ts`, payload schema
-`MSTAR_REVIEW_V1_PAYLOAD_SCHEMA` in `packages/engine/src/qcreview-schema.ts`) and the Markdown body
+envelope (`MstarReviewV1` in `packages/engine/src/domains/review-qc/prreview.ts`, payload schema
+`MSTAR_REVIEW_V1_PAYLOAD_SCHEMA` in `packages/engine/src/kernel/qcreview-schema.ts`) and the Markdown body
 published to a channel. The envelope is the machine contract; the Markdown body is what a human
 reads. Confusing the second for the first is the recurring defect.
 
 ## Context
 
-`renderReviewMarkdown(review)` in `packages/engine/src/prreview.ts` turns an envelope into the one
+`renderReviewMarkdown(review)` in `packages/engine/src/domains/review-qc/prreview.ts` turns an envelope into the one
 complete review body, published verbatim to a GitHub Review comment and archived verbatim in the local
 report. The body carries the verdict heading with the score band, a count table and one `####` block
 per finding; it takes no layout option, because a channel that wants a different body needs a contract
@@ -87,7 +87,7 @@ gap to be filled.
 
 ### The envelope carries verdict, findings, tally and incomplete — nothing else
 
-`MstarReviewV1` is a closed contract: `ENVELOPE_KEYS` in `packages/engine/src/prreview.ts` fixes its
+`MstarReviewV1` is a closed contract: `ENVELOPE_KEYS` in `packages/engine/src/domains/review-qc/prreview.ts` fixes its
 key set and `validateMstarReviewV1` refuses a document with a stray key rather than carrying it. A
 consumer that needs a fact the envelope does not carry — a stored score, an unscanned scope for a
 settled run, a per-seat attribution — has a data gap, not a rendering gap. Adding a renderer variant,

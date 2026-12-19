@@ -15,8 +15,8 @@ tags:
 related_components:
   - packages/dsh/src/gates/workflow-ledger.ts
   - packages/dsh/src/gates/agent-flow.ts
-  - deepseek-harness packages/core/session
-  - deepseek-harness packages/workflow/tool-workflow
+  - upstream deepseek-harness `session` package
+  - upstream deepseek-harness `tool-workflow` package
 applies_when:
   - consuming durable dsh session events from an in-process plugin
   - building a durable ledger/projection over tool-workflow runs
@@ -30,7 +30,7 @@ W-B2 (iter-<plan-id>, plan `<plan-id>`) built the workflow ledger over durable `
 
 ## Guidance
 
-1. **Session access is a named cordis service, consumed structurally.** `ctx.get('sessions')` (`SessionStore`, then `packages/core/session/src/index.ts:792,797`; the upstream tree has since split it into the published `@deepseek-ai/dsh-session` package) exposes `get(id)` / `list()`; `session.events` is an immutable deep-frozen full-log snapshot (`:559-562`). Structural views (no plugin dep) follow the agents/loader seam pattern already used in this package.
+1. **Session access is a named cordis service, consumed structurally.** `ctx.get('sessions')` (`SessionStore`, then the upstream `session` source at `:792,797`; the upstream tree has since split it into the published `@deepseek-ai/dsh-session` package) exposes `get(id)` / `list()`; `session.events` is an immutable deep-frozen full-log snapshot (`:559-562`). Structural views (no plugin dep) follow the agents/loader seam pattern already used in this package.
 
 2. **The live firehose emit is CARRIER-FIRST.** `session/event` (and `session/created`) dispatch as `[{}, 'session/event', session, event]` — cordis shifts the leading carrier object into `this`, so listeners receive `(session, event)`. Emitting name-first (`emit('session/event', session, event)`) silently mis-routes; the fake-registry tests proved it. Both events use a scope-null resolver (`scoped-events.generated.ts:25/27`), so a root-context untagged listener receives ALL sessions.
 
@@ -38,7 +38,7 @@ W-B2 (iter-<plan-id>, plan `<plan-id>`) built the workflow ledger over durable `
 
 4. **`session/created` is the late-seed backfill seam.** `create()` = prepare → enter → announce; the seed is loaded in the constructor BEFORE announce, and the created listener sees the seeded snapshot (`:830-841`, `:482-484`, `:516-539`). A synchronous listener throw VETOES session publication upstream — the listener must be try/catch-contained.
 
-5. **Durable dedupe watermark: record THEN advance, gated on success.** The cursor is NOT a plugin-owned sidecar: the native store keeps one per-workflow/session bound keyed by the verified stream incarnation, read/written through engine `readDshScanBound` / `advanceDshScanBound` (`packages/engine/src/host-state-store.ts:260,292`). `recordWorkflowEvent` owns the append+cursor critical section, so "record first" is structural rather than a caller convention. The ordering rule that QC caught (R-401): `recordWorkflowEvent` first; advance the watermark ONLY when the append succeeded (boolean return). Advance-then-record turns a transient append failure into PERMANENT row loss — the persisted cursor durably claims coverage and neither re-apply nor restart re-attempts. The failure mode is invisible until a crash-between.
+5. **Durable dedupe watermark: record THEN advance, gated on success.** The cursor is NOT a plugin-owned sidecar: the native store keeps one per-workflow/session bound keyed by the verified stream incarnation, read/written through engine `readDshScanBound` / `advanceDshScanBound` (`packages/engine/src/domains/workflow/host-state-store.ts:260,292`). `recordWorkflowEvent` owns the append+cursor critical section, so "record first" is structural rather than a caller convention. The ordering rule that QC caught (R-401): `recordWorkflowEvent` first; advance the watermark ONLY when the append succeeded (boolean return). Advance-then-record turns a transient append failure into PERMANENT row loss — the persisted cursor durably claims coverage and neither re-apply nor restart re-attempts. The failure mode is invisible until a crash-between.
 
 6. **Bounds and validation at the consumer boundary.** Envelope seq: integer `[0, 2^31)` (upstream `seq = log.length`, 0-based); member seq: integer `[1, 2^31)` (upstream positive safe integer). Fractional or out-of-bounds → contained skip, never cursor corruption. Id-sized fields (runId/childId) SKIP when oversized (never truncate into collisions); display fields truncate with a marker; strip C0+DEL control characters (log forging). Cap lengths defeat the line-count-based ledger truncation.
 

@@ -35,7 +35,7 @@ Building a dsh plugin OUTSIDE the dsh-private workspace (in the mstar-workflow m
 
 ## Solution (historical — link-farm era, 2026-08-10)
 
-Dev-time the REAL `@deepseek-ai/dsh-*` packages are linked from a local dsh source tree by a **link farm** (`packages/dsh/scripts/setup-dsh-links.ts`, ported from the dsh-advisor link-farm script):
+Dev-time the REAL `@deepseek-ai/dsh-*` packages are linked from a local dsh source tree by a **link farm** (the former link-farm script under `packages/dsh/scripts/`, since removed, ported from the dsh-advisor link-farm script):
 
 - Source-root resolution: `$DSH_SOURCE_DIR` → $DSH_HOME/source/current → `~/.dsh/source/current` (the standard DSH_HOME location).
 - Every `@deepseek-ai/*` package declared under the tree's two-level `packages/**` (and vendor/) is symlinked by its declared name into the repo-root `node_modules/@deepseek-ai/` — bin-declaring packages are skipped (their bins would be linked into `.bin`, writing into the shared dsh tree). Idempotent: entries already resolving to the correct target are untouched; `--check` mode verifies without writing.

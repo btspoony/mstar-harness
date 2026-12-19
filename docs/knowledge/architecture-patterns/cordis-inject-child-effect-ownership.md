@@ -12,8 +12,8 @@ tags:
   - dsh
 related_components:
   - packages/dsh
-  - deepseek-harness packages/core/scope
-  - deepseek-harness packages/core/system-prompt
+  - upstream deepseek-harness `scope` package
+  - upstream deepseek-harness `system-prompt` package
 applies_when:
   - registering anything through ctx.inject(['<service>']) in a cordis plugin
   - designing one-shot latch or cache state that must survive or reset across service re-apply

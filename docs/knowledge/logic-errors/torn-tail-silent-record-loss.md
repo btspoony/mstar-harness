@@ -41,7 +41,7 @@ Append-only JSONL ledgers assume each record ends with a newline. A writer that 
 
 ## Solution
 
-Guarantee the record boundary **at the write boundary**, without reading the tail and without repairing or truncating anyone's bytes. The live form (`packages/engine/src/execution-ledgers.ts`, `commitLedgerFrame`) is: **every frame carries an unconditional leading LF** and lands in one `O_APPEND` write.
+Guarantee the record boundary **at the write boundary**, without reading the tail and without repairing or truncating anyone's bytes. The live form (`packages/engine/src/domains/workflow/execution-ledgers.ts`, `commitLedgerFrame`) is: **every frame carries an unconditional leading LF** and lands in one `O_APPEND` write.
 
 ```ts
 // Every frame — including the one that creates the leaf — carries one leading LF.

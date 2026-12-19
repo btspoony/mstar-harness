@@ -18,8 +18,8 @@ related_components:
   - packages/dsh/src/gates/role-persona.ts
   - packages/dsh/tests/harness.ts
   - packages/dsh/tests/fixtures/cordis.yml
-  - deepseek-harness packages/core/tools
-  - deepseek-harness packages/core/tool-registry-native
+  - upstream deepseek-harness `tools` package
+  - upstream deepseek-harness `tool-registry-native` package
 applies_when:
   - raising the @deepseek-ai/dsh peer corridor in packages/dsh
   - adapting to a dsh release that rewrites the tool-execution layer

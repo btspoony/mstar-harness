@@ -12,7 +12,7 @@ tags:
   - decoration
 related_components:
   - packages/dsh
-  - deepseek-harness packages/core/system-prompt
+  - upstream deepseek-harness `system-prompt` package
 applies_when:
   - registering any system-prompt section text that is operator-configured
   - embedding operator-controlled runtime values (paths, ids, prose) into prompt text

@@ -14,9 +14,9 @@ tags:
   - approval
 related_components:
   - packages/dsh
-  - deepseek-harness packages/workflow
-  - deepseek-harness packages/bundle
-  - deepseek-harness packages/core/tools
+  - upstream deepseek-harness `workflow` package
+  - upstream deepseek-harness `bundle` package
+  - upstream deepseek-harness `tools` package
 applies_when:
   - reasoning about which tools a dsh web session actually has
   - gating fan-out tools (workflow/ralph) or any tool with non-prompt args

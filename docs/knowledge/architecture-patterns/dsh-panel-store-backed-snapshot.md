@@ -39,7 +39,7 @@ typert admits exactly ONE contribution per `<package>#<face>` pair. A second `ct
 
 What made the migration cheap: the engine already owned the generic half, so the plugin added no validation of its own. The split is
 
-- `packages/engine/src/dashboard-view.ts` — view name → validated `DashboardFilters` → one `withStoreRead` envelope. No transport knowledge at all: unknown enum values, an over-limit page, an excessive literal search and a path-like id are all refused HERE, once, for every caller.
+- `packages/engine/src/application/dashboard-view.ts` — view name → validated `DashboardFilters` → one `withStoreRead` envelope. No transport knowledge at all: unknown enum values, an over-limit page, an excessive literal search and a path-like id are all refused HERE, once, for every caller.
 - `packages/commands/src/dashboard/store-read.ts` — the CLI's URL surface only (route table, detail-path decode, route-level id refusal), re-exporting the engine layer instead of restating a rule.
 - `packages/dsh/src/panel/read-panel-snapshot.ts` — the plugin's RPC surface only: structured arguments in, one snapshot value out.
 
@@ -65,7 +65,7 @@ The panel has since moved from a polled snapshot to per-view ONE-SHOT reads (`sr
 
 ### 6. A `needsProjection` read is not automatically a write
 
-The natural fear is that reading projection-backed views forces a projection refresh, so reading one repeatedly would rewrite the store every time. Measured, it does not: `publishGeneration` (`packages/engine/src/projection.ts:1214`) returns EARLY when `meta.sourceSetHash === capture.sourceSetHash` AND `renderedDigest(stored) === renderedDigest(capture)` — no delete, no insert, no generation bump, and only a health-row touch when the stored freshness is stale.
+The natural fear is that reading projection-backed views forces a projection refresh, so reading one repeatedly would rewrite the store every time. Measured, it does not: `publishGeneration` (`packages/engine/src/application/projection.ts:1214`) returns EARLY when `meta.sourceSetHash === capture.sourceSetHash` AND `renderedDigest(stored) === renderedDigest(capture)` — no delete, no insert, no generation bump, and only a health-row touch when the stored freshness is stale.
 
 The honest cost is therefore: one source capture per projection-bearing view (an unchanged digest still has to be computed to know it is unchanged), plus one empty `begin immediate`/`commit` write transaction per such view per tick. State that cost where the read is written down instead of restructuring the read to avoid a write that is not happening — but also do not add a bearing view for free: the panel's iteration resolution added a third one, which is acceptable only because of this short-circuit.
 

@@ -23,9 +23,9 @@ tags:
 
 ## Context
 
-The harness severity axis is **`critical | high | medium | low | nit`**, owned by `packages/engine/src/core.ts` (`Severity` + `SEVERITY_ORDER`). What happened around it:
+The harness severity axis is **`critical | high | medium | low | nit`**, owned by `packages/engine/src/kernel/core.ts` (`Severity` + `SEVERITY_ORDER`). What happened around it:
 
-1. **2026-09-18** — the store/issue-capture work introduced a second severity declaration in the issue domain (`packages/engine/src/issue.ts`), the SQL CHECK on `issues.severity`, and a `MIGRATION_VOCABULARY` entry mapping the legacy register literal `nit` to `info`. The legacy files themselves carry `nit` (fixtures: `status.real-shape.json`, `migrate-real/…/00000722-iter-wt-lease.json`).
+1. **2026-09-18** — the store/issue-capture work introduced a second severity declaration in the issue domain (`packages/engine/src/domains/issue/issue.ts`), the SQL CHECK on `issues.severity`, and a `MIGRATION_VOCABULARY` entry mapping the legacy register literal `nit` to `info`. The legacy files themselves carry `nit` (fixtures: `status.real-shape.json`, `migrate-real/…/00000722-iter-wt-lease.json`).
 2. **PR #478** — the engine SSOT, the residual validator and the skill reference were moved to `info`, because an issue had reported a "documentation says `nit`, engine says `info`" drift and the target was assumed to be `info`. That assumption was wrong: it propagated the issue domain's mistake into the axis that everything else follows.
 3. **2026-10-14** (`<plan-id>`) — the axis was restored to `nit` end to end (engine types, validation tables, ORDER BY ladders, CLI/MCP payloads, dsh view/schema, dashboard map, docs, fragments, generated bundles) and the 9 stored `info` rows were converted.
 

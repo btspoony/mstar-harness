@@ -13,7 +13,7 @@ tags:
   - corpus-guard
   - load-bearing-proof
 related_components:
-  - packages/engine/src/skill-authoring.ts
+  - packages/engine/src/domains/lint/skill-authoring.ts
   - scripts/drift-lint.ts
   - packages/cli/src/index.ts
 applies_when:
@@ -70,7 +70,7 @@ Guards that pass on template echoes or variant fixtures don't just miss defects 
 
 ## Examples
 
-- `packages/engine/src/skill-authoring.ts` `collectHeadings` — fence toggle scan shared by both lint modes; unit tests pin the gitignore-comment false-positive shape.
+- `packages/engine/src/domains/lint/skill-authoring.ts` `collectHeadings` — fence toggle scan shared by both lint modes; unit tests pin the gitignore-comment false-positive shape.
 - `packages/commands/src/families/validation.ts` `parseHeaderField` over the combined `**Review range / Diff basis**:` label (the parser moved out of the retired monolithic `packages/cli/src/index.ts`) — the combined label fills both `reviewRange` and `diffBasis`, separate labels win per-field, and the fixture set is the canonical tri-pack (3 assignments, combined label) + separate-form pass + missing-field fail (`qc.alignment.field.missing`).
 - Fence-aware fix that exposed `mstar-skill-authoring`'s own missing sections (fixed with real `## Workflow` + annotated Decision Rules/Evidence — commit `04a4f97`).
 - `scripts/dsh-contract-lint.ts` (plan `<plan-id>`) — the whole gate after its fix wave: each `## Assignment` segment goes to the engine's `validateAssignmentFields`, carrier citations are matched by snake_case tool shape and then checked against the map, an unparsed map line is a named row, `checkFenceParity` rows on an odd fence count, and a duplicate `README.i18n.yaml` record is named. Six seeded cases pin one seam each.

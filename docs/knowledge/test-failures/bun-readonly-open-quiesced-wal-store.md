@@ -7,7 +7,7 @@ category: test-failures
 severity: low
 plan_id: <plan-id>
 symptoms:
-  - "`bun test packages/engine/src/store-db.test.ts` reports `unable to open database file` on a read-only open that passes under the CI-pinned interpreter"
+  - "`bun test packages/engine/src/kernel/store-db.test.ts` reports `unable to open database file` on a read-only open that passes under the CI-pinned interpreter"
   - "The failures cluster on cases that open an existing store file read-only after a clean close"
   - "The same file opens fine when the harness opens it through its own read path"
 root_cause: "A clean close leaves the WAL header in place with no `-wal` sibling. `node:sqlite` creates that journal itself on a read-only open; Bun refuses the open instead. The product read path already prepares the journal, so only raw test-support opens see the difference."

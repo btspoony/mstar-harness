@@ -15,7 +15,7 @@ hosted Linear MCP server. Reusable whenever a local authority grows a projection
 
 ## Split the binding in two layers
 
-A repository-level config file (`<repo-root>/.mstarc` in this repo) answers **how to connect** — its `[linear]` block is exactly five fields (`enabled`, `mode`, `workspace`, `team`, `repo`; `packages/engine/src/mstarc.ts`); `repo` is the marker identity override used when the checkout has no origin remote; the store's own
+A repository-level config file (`<repo-root>/.mstarc` in this repo) answers **how to connect** — its `[linear]` block is exactly five fields (`enabled`, `mode`, `workspace`, `team`, `repo`; `packages/engine/src/kernel/mstarc.ts`); `repo` is the marker identity override used when the checkout has no origin remote; the store's own
 project row answers **what maps to what**. Putting the remote project name in the repo file freezes the binding at
 "one repo, one remote project" — a store project is the natural owner of "which remote project do I mirror", and one
 repo legitimately has several.

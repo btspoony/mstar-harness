@@ -36,7 +36,7 @@ store.corrupt: execution_plans(<wf>,<plan>).coordination_json does not validate
 
 The class is live regardless of that one key: `validatePlanProgress` /
 `validatePreparedCoordination` / `validateBinding` reject any member their build does not know
-(`packages/engine/src/coordination-write.ts:350/369/388/417`) and
+(`packages/engine/src/kernel/coordination-primitives.ts:350/369/388/417`) and
 `execution-store.ts:851` turns the violation into `store.corrupt`.
 
 `state: unreadable`. Because every lifecycle verb needs a `status validate` token, the failure
