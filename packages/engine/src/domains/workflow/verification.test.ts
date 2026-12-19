@@ -897,4 +897,99 @@ describe("verification runtime", () => {
     );
     expect(err.details.matched_rule).toBe("ext:source-code");
   });
+
+  test("evaluateVerificationGate enforces open Steering Memos on final/none/unset cadences while preserving plan mismatch isolation", () => {
+    const harness = makeTempDir("adhoc-memo-gate");
+    const finalPlanPath = writeText(
+      join(harness, "plans", "p-final.md"),
+      "---\nplan_id: p-final\nverification_surface: cli\nverification_cadence: final\n---\n\n# Final Plan\n",
+    );
+    const nonePlanPath = writeText(
+      join(harness, "plans", "p-none.md"),
+      "---\nplan_id: p-none\nverification_surface: none\n---\n\n# None Plan\n",
+    );
+
+    const cleanFinal = evaluateVerificationGate({
+      harnessRoot: harness,
+      workflowId: "wf-final-memo",
+      planId: "p-final",
+      planFilePath: finalPlanPath,
+    });
+    expect(cleanFinal.applicable).toBe(false);
+    expect(cleanFinal.ok).toBe(true);
+    expect(cleanFinal.open_memos).toEqual([]);
+
+    initVerification({ harnessRoot: harness, workflowId: "wf-final-memo", planId: "p-final", planFilePath: finalPlanPath });
+    const drift = recordVerification({
+      harnessRoot: harness,
+      workflowId: "wf-final-memo",
+      cp: "CP1",
+      cpSha: "sha-final-1",
+      verdict: "impl-drift",
+      counterexample: "ad-hoc drift",
+    });
+
+    const blockedFinal = evaluateVerificationGate({
+      harnessRoot: harness,
+      workflowId: "wf-final-memo",
+      planId: "p-final",
+      planFilePath: finalPlanPath,
+    });
+    expect(blockedFinal.applicable).toBe(true);
+    expect(blockedFinal.ok).toBe(false);
+    expect(blockedFinal.cadence).toBe("final");
+    expect(blockedFinal.missing_checkpoints).toEqual([]);
+    expect(blockedFinal.open_memos).toEqual([drift.memo!.memo_id]);
+
+    const blockedNone = evaluateVerificationGate({
+      harnessRoot: harness,
+      workflowId: "wf-none-memo",
+      planId: "p-none",
+      planFilePath: nonePlanPath,
+    });
+    expect(blockedNone.applicable).toBe(false);
+    expect(blockedNone.ok).toBe(true);
+
+    writeText(
+      join(harness, "evidence", "wf-none-memo", "steering", "memo-001.md"),
+      "---\nmemo_id: memo-001\nstatus: open\n---\n\n# Unset cadence memo\n",
+    );
+    const blockedNoneWithMemo = evaluateVerificationGate({
+      harnessRoot: harness,
+      workflowId: "wf-none-memo",
+      planId: "p-none",
+      planFilePath: nonePlanPath,
+    });
+    expect(blockedNoneWithMemo.applicable).toBe(true);
+    expect(blockedNoneWithMemo.ok).toBe(false);
+    expect(blockedNoneWithMemo.cadence).toBe("ad-hoc");
+    expect(blockedNoneWithMemo.open_memos).toEqual(["memo-001"]);
+
+    const mismatchFinal = evaluateVerificationGate({
+      harnessRoot: harness,
+      workflowId: "wf-final-memo",
+      planId: "other-plan",
+      planFilePath: finalPlanPath,
+    });
+    expect(mismatchFinal.applicable).toBe(false);
+    expect(mismatchFinal.ok).toBe(true);
+    expect(mismatchFinal.open_memos).toEqual([]);
+
+    resolveSteeringMemo({
+      harnessRoot: harness,
+      workflowId: "wf-final-memo",
+      memoId: drift.memo!.memo_id,
+      disposition: "owner-waived",
+      reason: "Acknowledged",
+    });
+    const clearedFinal = evaluateVerificationGate({
+      harnessRoot: harness,
+      workflowId: "wf-final-memo",
+      planId: "p-final",
+      planFilePath: finalPlanPath,
+    });
+    expect(clearedFinal.applicable).toBe(false);
+    expect(clearedFinal.ok).toBe(true);
+    expect(clearedFinal.open_memos).toEqual([]);
+  });
 });

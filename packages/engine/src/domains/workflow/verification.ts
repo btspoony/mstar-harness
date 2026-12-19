@@ -365,7 +365,7 @@ function withManifestLock<T>(paths: EvidencePaths, fn: () => T): T {
           unlinkSync(lockPath);
         } catch {
         }
-        continue;
+        if (attempt < maxAttempts - 1) continue;
       }
       if (attempt === maxAttempts - 1) {
         throw new VerificationError(
@@ -377,14 +377,19 @@ function withManifestLock<T>(paths: EvidencePaths, fn: () => T): T {
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
     }
   }
+  if (fd === null) {
+    throw new VerificationError(
+      "verify.manifest-conflict",
+      "Verification manifest is locked by another writer. Retry after the concurrent mstar verify command finishes.",
+      { lock_path: lockPath, manifest_path: paths.manifestPath },
+    );
+  }
   try {
     return fn();
   } finally {
-    if (fd !== null) {
-      try {
-        closeSync(fd);
-      } catch {
-      }
+    try {
+      closeSync(fd);
+    } catch {
     }
     try {
       unlinkSync(lockPath);
@@ -1875,7 +1880,23 @@ export function evaluateVerificationGate(input: EvaluateVerificationGateInput): 
   }
 
   const { cadence, surface } = extractCadenceAndSurface(frontmatter);
+  const { manifest, invalid } = tryReadManifestForGate(paths);
+  const requestedPlanId = input.planId?.trim() ?? "";
+  const isPlanMismatch = manifest !== null && requestedPlanId !== "" && manifest.plan_id !== requestedPlanId;
   if (surface === "none" || (cadence !== "sync-checkpoint" && cadence !== "async-sidecar")) {
+    const openMemos = isPlanMismatch ? [] : scanOpenMemos(paths.steeringDir, manifest?.memos ?? []);
+    if (openMemos.length > 0) {
+      return {
+        applicable: true,
+        ok: false,
+        cadence: cadence || "ad-hoc",
+        missing_checkpoints: [],
+        open_memos: openMemos,
+        attempts_count: manifest?.attempts.length ?? 0,
+        manifest_path: paths.manifestPath,
+        digest_path: paths.digestPath,
+      };
+    }
     return {
       applicable: false,
       ok: true,
@@ -1888,7 +1909,6 @@ export function evaluateVerificationGate(input: EvaluateVerificationGateInput): 
     };
   }
 
-  const { manifest, invalid } = tryReadManifestForGate(paths);
   if (invalid) {
     const openMemos = scanOpenMemos(paths.steeringDir, []);
     return {
@@ -1902,8 +1922,7 @@ export function evaluateVerificationGate(input: EvaluateVerificationGateInput): 
       digest_path: paths.digestPath,
     };
   }
-  const requestedPlanId = input.planId?.trim() ?? "";
-  if (manifest !== null && requestedPlanId !== "" && manifest.plan_id !== requestedPlanId) {
+  if (isPlanMismatch) {
     return {
       applicable: true,
       ok: false,

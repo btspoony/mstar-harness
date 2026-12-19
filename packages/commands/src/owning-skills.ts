@@ -15,6 +15,7 @@ const FAMILY_OWNING_SKILL: Readonly<Record<string, string>> = {
   store: "mstar-conventions",
   "store.collaboration.remote": "mstar-collaboration",
   sdd: "mstar-sdd",
+  verify: "mstar-verification",
   audit: "mstar-audit",
   review: "mstar-review-qc",
   pr: "mstar-iteration",

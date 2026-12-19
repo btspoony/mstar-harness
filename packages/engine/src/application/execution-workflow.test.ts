@@ -8668,4 +8668,49 @@ describe("execution-workflow: verification cadence gate on plan done", () => {
     expect(completed.data.plan.status).toBe("Done");
     expect(completed.recovery?.warnings).toEqual([]);
   });
+
+  test("open steering memo on final-cadence ad-hoc workspace blocks plan done until resolved", async () => {
+    const finalPlanDoc = [
+      "---",
+      `plan_id: ${PLAN_ID}`,
+      "verification_surface: cli",
+      "verification_cadence: final",
+      "---",
+      "",
+      "# Final Plan",
+      "",
+    ].join("\n");
+    const { fixture, harness, planPath, sourceSha, completeRequest } = await verificationPlanFixture(
+      "verify-final-memo-gate",
+      finalPlanDoc,
+    );
+    initVerification({ harnessRoot: harness, workflowId: WORKFLOW_ID, planId: PLAN_ID, planFilePath: planPath });
+    const drift = recordVerification({
+      harnessRoot: harness,
+      workflowId: WORKFLOW_ID,
+      cp: "CP1",
+      cpSha: sourceSha,
+      verdict: "impl-drift",
+      counterexample: "Ad-hoc drift blocks done",
+    });
+
+    const refusal = await refusalOf(() =>
+      mutateExecutionPlan(domainContext(fixture.context, fixture.coordinatorCaller), completeRequest("op-final-memo-refuse")),
+    );
+    expect(refusal.code).toBe("coordination.steering-unresolved");
+    expect(refusal.details).toMatchObject({ open_memos: [drift.memo!.memo_id] });
+
+    resolveSteeringMemo({
+      harnessRoot: harness,
+      workflowId: WORKFLOW_ID,
+      memoId: drift.memo!.memo_id,
+      disposition: "owner-waived",
+      reason: "Reviewed and waived by owner",
+    });
+    const completed = await mutateExecutionPlan(
+      domainContext(fixture.context, fixture.coordinatorCaller),
+      completeRequest("op-final-memo-pass"),
+    );
+    expect(completed.data.plan.status).toBe("Done");
+  });
 });

@@ -485,7 +485,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "writes a blind verification packet into workflow evidence storage",
     protectedRisk: "a contaminated review, diff, or source artifact admitted into an independent verification packet",
     recovery: { registrationId: "verify.packet-contaminated" },
-    testSelector: "packages/commands/src/families/verify.test.ts::verify.packet builds a clean blind packet and refuses contaminated input",
+    testSelector: "packages/commands/src/families/verify.test.ts::verify.packet builds a clean blind packet, supports inline text and soft-lint warnings, and refuses hard leaks",
   },
   {
     id: "verify.record",
@@ -494,7 +494,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "appends an immutable verification attempt and optional Steering Memo",
     protectedRisk: "a duplicate attempt id colliding with prior evidence or missing report pointers recorded as verified",
     recovery: { registrationId: "verify.attempt-duplicate" },
-    testSelector: "packages/commands/src/families/verify.test.ts::verify.record appends attempts and opens Steering Memos on drift",
+    testSelector: "packages/commands/src/families/verify.test.ts::verify.record accepts minimal flags with optional report and summary",
   },
   {
     id: "verify.resolve-memo",
@@ -503,7 +503,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "resolves an open Steering Memo inside workflow evidence storage",
     protectedRisk: "an open Steering Memo closed without valid recovery proof or owner rationale",
     recovery: { registrationId: "verify.recovery-invalid" },
-    testSelector: "packages/commands/src/families/verify.test.ts::verify.resolve-memo refuses invalid recovery and accepts same-CP on-track recovery",
+    testSelector: "packages/commands/src/families/verify.test.ts::verify.resolve-memo refuses invalid recovery and auto-binds same-CP on-track recovery",
   },
   {
     id: "audit.report",
