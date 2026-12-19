@@ -640,7 +640,7 @@ describe("verification runtime", () => {
     );
 
     const lockPath = join(harness, "evidence", "wf-harden", ".manifest.lock");
-    writeText(lockPath, "999999\n");
+    writeText(lockPath, `${process.pid}\n`);
     expectVerificationError(
       () =>
         recordVerification({
@@ -652,7 +652,16 @@ describe("verification runtime", () => {
         }),
       "verify.manifest-conflict",
     );
-    rmSync(lockPath, { force: true });
+    writeText(lockPath, "999999\n");
+    const reclaimed = recordVerification({
+      harnessRoot: harness,
+      workflowId: "wf-harden",
+      cp: "CP1",
+      cpSha: "sha-4",
+      verdict: "on-track",
+    });
+    expect(reclaimed.attempt.verdict).toBe("on-track");
+    expect(existsSync(lockPath)).toBe(false);
 
     writeText(join(harness, "evidence", "wf-harden", "manifest.json"), JSON.stringify({ version: 1 }));
     expectVerificationError(
@@ -711,5 +720,181 @@ describe("verification runtime", () => {
         }),
       "verify.invalid-input",
     );
+  });
+
+  test("non-fenced and styled status headers are rewritten to resolved (I-1)", () => {
+    const harness = makeTempDir("memo-header-style");
+    const planPath = writeText(join(harness, "plans", "p-sync.md"), syncPlanMarkdown());
+    initVerification({ harnessRoot: harness, workflowId: "wf-style", planId: "p-sync", planFilePath: planPath });
+
+    const steeringDir = join(harness, "evidence", "wf-style", "steering");
+    const nonFencedPath = writeText(
+      join(steeringDir, "memo-901.md"),
+      "# Hand Memo\n\n- **status**: open\nStatus: open\n\n## Detail\n\nInvestigate drift.\n",
+    );
+    const fencedStyledPath = writeText(
+      join(steeringDir, "memo-902.md"),
+      "---\nmemo_id: memo-902\nStatus: open\n- **disposition**: pending\n---\n\n# Fenced Styled\n",
+    );
+
+    const before = evaluateVerificationGate({
+      harnessRoot: harness,
+      workflowId: "wf-style",
+      planId: "p-sync",
+      planFilePath: planPath,
+    });
+    expect(before.open_memos).toEqual(["memo-901", "memo-902"]);
+
+    resolveSteeringMemo({
+      harnessRoot: harness,
+      workflowId: "wf-style",
+      memoId: "memo-901",
+      disposition: "owner-waived",
+      reason: "Acknowledged",
+    });
+    resolveSteeringMemo({
+      harnessRoot: harness,
+      workflowId: "wf-style",
+      memoId: "memo-902",
+      disposition: "owner-waived",
+      reason: "Acknowledged",
+    });
+
+    const after = evaluateVerificationGate({
+      harnessRoot: harness,
+      workflowId: "wf-style",
+      planId: "p-sync",
+      planFilePath: planPath,
+    });
+    expect(after.open_memos).toEqual([]);
+    expect(readFileSync(nonFencedPath, "utf8")).not.toMatch(/status\W*:\s*open/i);
+    expect(readFileSync(fencedStyledPath, "utf8")).not.toMatch(/status\W*:\s*open/i);
+  });
+
+  test("manifest-plan-mismatch does not leak another plan open memos and inspect reports mismatch (I-2, M-2)", () => {
+    const harness = makeTempDir("plan-mismatch");
+    const planAPath = writeText(join(harness, "plans", "p-a.md"), syncPlanMarkdown().replace("plan_id: p-sync", "plan_id: p-a"));
+    const planBPath = writeText(join(harness, "plans", "p-b.md"), syncPlanMarkdown().replace("plan_id: p-sync", "plan_id: p-b"));
+    initVerification({ harnessRoot: harness, workflowId: "wf-shared", planId: "p-a", planFilePath: planAPath });
+    recordVerification({
+      harnessRoot: harness,
+      workflowId: "wf-shared",
+      cp: "CP1",
+      cpSha: "sha-a1",
+      verdict: "impl-drift",
+      counterexample: "Plan A drift",
+    });
+
+    const gateB = evaluateVerificationGate({
+      harnessRoot: harness,
+      workflowId: "wf-shared",
+      planId: "p-b",
+      planFilePath: planBPath,
+    });
+    expect(gateB.ok).toBe(false);
+    expect(gateB.missing_checkpoints).toEqual(["manifest-plan-mismatch"]);
+    expect(gateB.open_memos).toEqual([]);
+
+    const inspectedB = inspectVerification({
+      harnessRoot: harness,
+      workflowId: "wf-shared",
+      planFilePath: planBPath,
+    });
+    expect(inspectedB.gate?.missing_checkpoints).toEqual(["manifest-plan-mismatch"]);
+    expect(inspectedB.gate?.open_memos).toEqual([]);
+  });
+
+  test("idempotent resolveSteeringMemo replay self-heals a still-open memo file on disk (I-3)", () => {
+    const harness = makeTempDir("memo-replay-heal");
+    const planPath = writeText(join(harness, "plans", "p-sync.md"), syncPlanMarkdown());
+    initVerification({ harnessRoot: harness, workflowId: "wf-heal", planId: "p-sync", planFilePath: planPath });
+    const drift = recordVerification({
+      harnessRoot: harness,
+      workflowId: "wf-heal",
+      cp: "CP1",
+      cpSha: "sha-1",
+      verdict: "impl-drift",
+      counterexample: "Transient failure",
+    });
+    const originalMemoContent = readFileSync(drift.memo!.memo_path, "utf8");
+    const resolved = resolveSteeringMemo({
+      harnessRoot: harness,
+      workflowId: "wf-heal",
+      memoId: drift.memo!.memo_id,
+      disposition: "owner-waived",
+      reason: "Waived once",
+    });
+    expect(resolved.replayed).toBe(false);
+
+    writeText(drift.memo!.memo_path, originalMemoContent);
+    rmSync(resolved.digest_path, { force: true });
+    expect(
+      evaluateVerificationGate({
+        harnessRoot: harness,
+        workflowId: "wf-heal",
+        planId: "p-sync",
+        planFilePath: planPath,
+      }).open_memos,
+    ).toEqual([drift.memo!.memo_id]);
+
+    const replayed = resolveSteeringMemo({
+      harnessRoot: harness,
+      workflowId: "wf-heal",
+      memoId: drift.memo!.memo_id,
+      disposition: "owner-waived",
+      reason: "Waived once",
+    });
+    expect(replayed.replayed).toBe(true);
+    expect(existsSync(resolved.digest_path)).toBe(true);
+    expect(
+      evaluateVerificationGate({
+        harnessRoot: harness,
+        workflowId: "wf-heal",
+        planId: "p-sync",
+        planFilePath: planPath,
+      }).open_memos,
+    ).toEqual([]);
+  });
+
+  test("scanOpenMemos skips symlinks escaping steering directory (I-4)", () => {
+    const harness = makeTempDir("scan-symlink");
+    const planPath = writeText(join(harness, "plans", "p-sync.md"), syncPlanMarkdown());
+    initVerification({ harnessRoot: harness, workflowId: "wf-symlink", planId: "p-sync", planFilePath: planPath });
+
+    const externalMemo = writeText(
+      join(harness, "outside-memo.md"),
+      "---\nmemo_id: memo-ext\nstatus: open\n---\n\n# Outside\n",
+    );
+    const steeringDir = join(harness, "evidence", "wf-symlink", "steering");
+    mkdirSync(steeringDir, { recursive: true });
+    symlinkSync(externalMemo, join(steeringDir, "memo-ext.md"));
+
+    const gate = evaluateVerificationGate({
+      harnessRoot: harness,
+      workflowId: "wf-symlink",
+      planId: "p-sync",
+      planFilePath: planPath,
+    });
+    expect(gate.open_memos).toEqual([]);
+    const inspected = inspectVerification({ harnessRoot: harness, workflowId: "wf-symlink" });
+    expect(inspected.open_memos).toEqual([]);
+  });
+
+  test("observation path contamination checks fire before reading file contents (M-4)", () => {
+    const harness = makeTempDir("obs-path-before-text");
+    const planPath = writeText(join(harness, "plans", "p-sync.md"), syncPlanMarkdown());
+    initVerification({ harnessRoot: harness, workflowId: "wf-order", planId: "p-sync", planFilePath: planPath });
+    const badPath = writeText(join(harness, "obs", "sample.ts"), "diff --git a/x b/x\n");
+    const err = expectVerificationError(
+      () =>
+        buildVerificationPacket({
+          harnessRoot: harness,
+          workflowId: "wf-order",
+          cp: "CP1",
+          observationPath: badPath,
+        }),
+      "verify.packet-contaminated",
+    );
+    expect(err.details.matched_rule).toBe("ext:source-code");
   });
 });

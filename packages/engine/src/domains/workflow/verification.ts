@@ -334,6 +334,19 @@ function writeFileAtomic(targetPath: string, content: string): void {
   }
 }
 
+function isLockOwnerDead(lockPath: string): boolean {
+  try {
+    const raw = readFileSync(lockPath, "utf8").trim();
+    if (!/^\d+$/.test(raw)) return false;
+    const pid = Number(raw);
+    if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException)?.code === "ESRCH";
+  }
+}
+
 function withManifestLock<T>(paths: EvidencePaths, fn: () => T): T {
   mkdirSync(paths.evidenceRoot, { recursive: true });
   const lockPath = join(paths.evidenceRoot, ".manifest.lock");
@@ -347,6 +360,13 @@ function withManifestLock<T>(paths: EvidencePaths, fn: () => T): T {
     } catch (error) {
       const code = (error as NodeJS.ErrnoException)?.code;
       if (code !== "EEXIST") throw error;
+      if (isLockOwnerDead(lockPath)) {
+        try {
+          unlinkSync(lockPath);
+        } catch {
+        }
+        continue;
+      }
       if (attempt === maxAttempts - 1) {
         throw new VerificationError(
           "verify.manifest-conflict",
@@ -829,7 +849,9 @@ function inspectObservationFile(filePath: string, field: string): { resolvedPath
     throw new VerificationError("verify.invalid-input", `${field} must be a non-empty file path.`, { field });
   }
   const resolvedPath = resolve(filePath);
-  const content = ensureReadableFile(resolvedPath, field);
+  if (!existsSync(resolvedPath)) {
+    throw new VerificationError("verify.invalid-input", `${field} does not exist: ${resolvedPath}`, { field, path: resolvedPath });
+  }
   const lstat = lstatSync(resolvedPath);
   const realPath = realpathSync(resolvedPath);
   const warnings: string[] = [];
@@ -838,6 +860,7 @@ function inspectObservationFile(filePath: string, field: string): { resolvedPath
   if (lstat.isSymbolicLink() || realPath !== resolvedPath) {
     checkObservationPathRules(realPath, field, resolvedPath, realPath, warnings);
   }
+  const content = ensureReadableFile(resolvedPath, field);
   checkObservationTextRules(content, field, resolvedPath, realPath, warnings);
   return { resolvedPath, content, warnings };
 }
@@ -930,18 +953,36 @@ function replaceOrAppendResolution(body: string, resolutionBlock: string): strin
   return `${parts.filter((p) => p !== "").join("\n\n")}\n`;
 }
 
+function rewriteMemoHeaderFields(header: string, disposition: string, ensurePresent: boolean): string {
+  let sawStatus = false;
+  let updated = header.replace(
+    /^((?:[-*+]\s+)?(?:\*\*)?status(?:\*\*)?\s*:\s*)["']?[^"'\r\n]*?["']?\s*$/gim,
+    (_match, prefix: string) => {
+      sawStatus = true;
+      return `${prefix}resolved`;
+    },
+  );
+  if (!sawStatus && ensurePresent) {
+    updated = updated.trim() === "" ? "status: resolved" : `${updated.trimEnd()}\nstatus: resolved`;
+  }
+  let sawDisposition = false;
+  updated = updated.replace(
+    /^((?:[-*+]\s+)?(?:\*\*)?disposition(?:\*\*)?\s*:\s*)["']?[^"'\r\n]*?["']?\s*$/gim,
+    (_match, prefix: string) => {
+      sawDisposition = true;
+      return `${prefix}${disposition}`;
+    },
+  );
+  if (!sawDisposition && ensurePresent) {
+    updated = updated.trim() === "" ? `disposition: ${disposition}` : `${updated.trimEnd()}\ndisposition: ${disposition}`;
+  }
+  return updated;
+}
+
 function resolveMemoFileWithResolution(memo: VerificationMemo): string {
   const raw = readFileSync(memo.memo_path, "utf8");
   const { frontmatter, body, fenced } = extractFrontmatterAndBody(raw);
-  let updatedFrontmatter = frontmatter;
-  if (fenced) {
-    updatedFrontmatter = /^status\s*:/m.test(updatedFrontmatter)
-      ? updatedFrontmatter.replace(/^status\s*:\s*.*$/m, "status: resolved")
-      : `${updatedFrontmatter.trimEnd()}\nstatus: resolved`;
-    updatedFrontmatter = /^disposition\s*:/m.test(updatedFrontmatter)
-      ? updatedFrontmatter.replace(/^disposition\s*:\s*.*$/m, `disposition: ${memo.disposition ?? "pending"}`)
-      : `${updatedFrontmatter.trimEnd()}\ndisposition: ${memo.disposition ?? "pending"}`;
-  }
+  const disposition = memo.disposition ?? "pending";
   const resolutionBlock = [
     "",
     "## Resolution",
@@ -955,9 +996,13 @@ function resolveMemoFileWithResolution(memo: VerificationMemo): string {
     "",
   ].join("\n");
   if (fenced) {
+    const updatedFrontmatter = rewriteMemoHeaderFields(frontmatter, disposition, true);
     return `---\n${updatedFrontmatter}\n---\n${replaceOrAppendResolution(body, resolutionBlock)}`;
   }
-  return replaceOrAppendResolution(raw, resolutionBlock);
+  const boundary = /\r?\n##\s+/.exec(raw);
+  const headerEnd = boundary === null ? raw.length : boundary.index;
+  const updatedHeader = rewriteMemoHeaderFields(raw.slice(0, headerEnd), disposition, false);
+  return replaceOrAppendResolution(`${updatedHeader}${raw.slice(headerEnd)}`, resolutionBlock);
 }
 
 function parseHeaderField(header: string, field: string): string | null {
@@ -1061,8 +1106,9 @@ function scanOpenMemos(steeringDir: string, manifestMemos: readonly Verification
       if (!entry.endsWith(".md")) continue;
       const fullPath = join(steeringDir, entry);
       try {
-        if (!statSync(fullPath).isFile()) continue;
-        const content = readFileSync(fullPath, "utf8");
+        const safePath = assertPathInsideDir(fullPath, steeringDir, "memo_path");
+        if (!statSync(safePath).isFile()) continue;
+        const content = readFileSync(safePath, "utf8");
         const check = isFileStatusOpen(content);
         if (check.open) {
           openIds.add(check.memoId || entry.slice(0, -3));
@@ -1636,6 +1682,10 @@ export function resolveSteeringMemo(input: ResolveSteeringMemoInput): ResolveSte
         (requestedRecoveryAttemptId === null || memo.recovery_attempt_id === requestedRecoveryAttemptId) &&
         memo.recovery_note === effectiveReason;
       if (sameResolution) {
+        if (existsSync(safeMemoPath) && isFileStatusOpen(readFileSync(safeMemoPath, "utf8")).open) {
+          writeFileAtomic(safeMemoPath, resolveMemoFileWithResolution(memo));
+          writeFileAtomic(paths.digestPath, renderDigest(manifest));
+        }
         return {
           memo,
           manifest_path: paths.manifestPath,
@@ -1825,19 +1875,7 @@ export function evaluateVerificationGate(input: EvaluateVerificationGateInput): 
   }
 
   const { cadence, surface } = extractCadenceAndSurface(frontmatter);
-  if (cadence === null || cadence === "final" || cadence === "external-e2e" || surface === "none") {
-    return {
-      applicable: false,
-      ok: true,
-      cadence,
-      missing_checkpoints: [],
-      open_memos: [],
-      attempts_count: 0,
-      manifest_path: paths.manifestPath,
-      digest_path: paths.digestPath,
-    };
-  }
-  if (cadence !== "sync-checkpoint" && cadence !== "async-sidecar") {
+  if (surface === "none" || (cadence !== "sync-checkpoint" && cadence !== "async-sidecar")) {
     return {
       applicable: false,
       ok: true,
@@ -1851,8 +1889,8 @@ export function evaluateVerificationGate(input: EvaluateVerificationGateInput): 
   }
 
   const { manifest, invalid } = tryReadManifestForGate(paths);
-  const openMemos = scanOpenMemos(paths.steeringDir, manifest?.memos ?? []);
   if (invalid) {
+    const openMemos = scanOpenMemos(paths.steeringDir, []);
     return {
       applicable: true,
       ok: false,
@@ -1871,13 +1909,14 @@ export function evaluateVerificationGate(input: EvaluateVerificationGateInput): 
       ok: false,
       cadence,
       missing_checkpoints: ["manifest-plan-mismatch"],
-      open_memos: openMemos,
+      open_memos: [],
       attempts_count: manifest.attempts.length,
       manifest_path: paths.manifestPath,
       digest_path: paths.digestPath,
     };
   }
 
+  const openMemos = scanOpenMemos(paths.steeringDir, manifest?.memos ?? []);
   const missingCheckpoints = missingCheckpointsFor(manifest, cadence, body);
 
   return {
@@ -1892,6 +1931,20 @@ export function evaluateVerificationGate(input: EvaluateVerificationGateInput): 
   };
 }
 
+function planIdFromFile(filePath: string): string {
+  try {
+    const raw = readFileSync(filePath, "utf8");
+    const split = extractFrontmatterAndBody(raw);
+    if (split.frontmatter.trim() === "") return "";
+    const fm = parseDocumentFrontmatter(split.frontmatter, filePath);
+    if (typeof fm.plan_id === "string" && fm.plan_id.trim() !== "") return fm.plan_id.trim();
+    if (typeof fm.id === "string" && fm.id.trim() !== "") return fm.id.trim();
+    return "";
+  } catch {
+    return "";
+  }
+}
+
 /** Inspect verification state, disk-scanned open memos, soft-lint warnings, and next hints. */
 export function inspectVerification(input: InspectVerificationInput): InspectVerificationResult {
   const paths = evidencePaths(input.harnessRoot, input.workflowId);
@@ -1904,12 +1957,16 @@ export function inspectVerification(input: InspectVerificationInput): InspectVer
       : manifest !== null && existsSync(manifest.plan_path)
         ? manifest.plan_path
         : undefined;
+  const effectivePlanId =
+    input.planFilePath !== undefined
+      ? planIdFromFile(input.planFilePath) || (manifest?.plan_id ?? "")
+      : manifest?.plan_id ?? "";
   const gate =
     effectivePlanFile !== undefined
       ? evaluateVerificationGate({
           harnessRoot: input.harnessRoot,
           workflowId: input.workflowId,
-          planId: manifest?.plan_id ?? "",
+          planId: effectivePlanId,
           planFilePath: effectivePlanFile,
         })
       : null;

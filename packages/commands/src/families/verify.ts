@@ -139,7 +139,7 @@ function failed(id: string, error: unknown, context: InvocationContext): Command
       exitCode: 1,
       message: error instanceof Error ? error.message : String(error),
       ...(details === undefined ? {} : { details }),
-      recovery: "Verify the control root directory path with mstar harness paths, then inspect state with mstar verify status --workflow <workflow-id> --harness <dir>.",
+      recovery: "Inspect the reported error and current verification state with mstar verify status --workflow <workflow-id> --harness <dir> (or verify the control root with mstar harness paths).",
     });
   }
   // reachability: manual — each VerificationError code names the exact verb recovery matching the live verify --help flags.

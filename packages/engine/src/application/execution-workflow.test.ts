@@ -8452,7 +8452,7 @@ describe("execution-workflow: verification cadence gate on plan done", () => {
   ].join("\n");
 
   test("sync-checkpoint plan emits cadence-active warning on prepare and soft-lands incomplete plan done with warning", async () => {
-    const { fixture, harness, planPath, sourceSha, prepared, completeRequest } = await verificationPlanFixture(
+    const { fixture, prepared, completeRequest } = await verificationPlanFixture(
       "verify-sync-gate",
       syncPlanDoc,
     );
@@ -8491,7 +8491,6 @@ describe("execution-workflow: verification cadence gate on plan done", () => {
     );
     expect(completed.data.plan.status).toBe("Done");
     expect(completed.recovery?.warnings.some((w) => w.code === "verification.incomplete")).toBe(false);
-    void harness; void planPath; void sourceSha;
   });
 
   test("open impl-drift memo blocks plan done until fixed-and-reverified with same-CP on-track recovery", async () => {
