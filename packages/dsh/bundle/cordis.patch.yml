@@ -72,4 +72,4 @@
         serverName: mstar
         transport: stdio
         command: npx
-        args: ['-y', '@mstar-harness/cli@6.0.0-rc.4', 'mcp', '--trust-caller-session-id']
+        args: ['-y', '@mstar-harness/cli@6.0.0-rc.5', 'mcp', '--trust-caller-session-id']

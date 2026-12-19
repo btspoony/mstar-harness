@@ -6,6 +6,58 @@
 
 ## [Unreleased]
 
+## [6.0.0-rc.5] - 2026-12-19
+
+### Added
+
+- **不可逆命令守卫（`hooks/git-guard.mjs`）** —— 确定性拦截破坏性 git（`git reset --hard`、`git checkout -- <path>`、`git restore`、`git stash drop`/`clear`、`git clean -f`）、PR 合并（`gh pr merge`、`gh api .../merge`）与包发布（`npm publish`、`bun publish`）命令，提供明确恢复提示与显式逃生口（`MSTAR_ALLOW_DESTRUCTIVE_GIT=1`、`MSTAR_ALLOW_PR_MERGE=1`、`MSTAR_ALLOW_PUBLISH=1`、`MSTAR_BRANCH_GUARD=off`）。
+- **可选验证资产防篡改锁（`hooks/src/mstar-write-gate.ts`）** —— 拦截针对 `MSTAR_LOCKED_PATHS` 或 `.mstar/locked-paths.json` 声明路径的 `Write`/`Edit` 修改（跨符号链接、大小写折叠与跨工作树规范化，包含清单自保护与损坏清单 fail-closed；默认关闭，支持 `MSTAR_WRITE_GATE=off` 退出）。
+- **自治模式 `Stop` 自动纠偏回退钩子（`hooks/src/mstar-verify-stop.ts` → `hooks/mstar-verify-stop.mjs`）** —— 已接入 `hooks/hooks.json` 与 `scripts/build-zcode-hooks.ts`：本地交互会话默认静默退出 `0`，仅在 `CLAUDE_CODE_REMOTE=true`、`MSTAR_AUTONOMOUS_STOP=1` 或存在 `.mstar-autonomous-stop` 时执行 `scripts/check.sh`（支持 `MSTAR_AUTONOMOUS_STOP=0|off` 熔断开关）；第 1–3 次失败返回 `exit 2` 与受限 stderr 尾部（`<= 80` 行 / `<= 8000` 字节），第 4 次触发按工作树+会话隔离的熔断器并以 `exit 0` + 单行 JSON `systemMessage` 释放。
+- **快速校验脚本与仓库级评审兜底** —— 新增可执行且支持全新克隆的 `scripts/check.sh`、保护治理/钩子/脚本与预算清单的 `.github/CODEOWNERS`，以及明确定义失败标准、`file:line` 证据、CI 已检跳过清单与 `nit <= 5` 上限的根 `REVIEW.md`。
+- **路由评测覆盖非实现者直接加载：** 新增一个路由评测用例，断言 View 为 `@prompt-engineer` 的 `drt` 单元不会将 `mstar-coding-behavior` 作为纪律预设加载，并将评测卡中的评测语料上限更新为 31 个用例。
+
+### Changed
+
+- 精简 `mstar-audit/references/pr-review.md` 与 `mstar-audit/references/security-review.md`，收紧审查指引并与 `REVIEW.md` 的非阻断 `nit <= 5` 上限对齐，修正 `Recurrences` 拼写与 `security-review.md` §13 的 `§9k`/`§11` 限流指针，并同步下调 `scripts/skill-budgets.manifest.json` 上限。
+- 精简并去喊话化 `mstar-review-qc/SKILL.md` 与 `mstar-review-qc/references/review-responsibility-boundaries.md`，以简明原因说明替代施压式表述，将超长行拆分为 600 码点以内；保留全部引擎检查（`mstar review seats`、`mstar review validate-qc-report`、`mstar roles dispatch`）、protected controls、截断语义（`Truncated coverage:` ≠ `Unconfirmed`）与 `mstar-collaboration` Issue capture 指针，并下调 `scripts/skill-budgets.manifest.json` 上限。
+- 新增 `mstar-knowledge/references/regression-promotion-loop.md`，定义只读的 50-PR 重复缺陷回归提升提案流程（聚类 `>= 2` 次的缺陷类别、按 `constraint-ladder.md` 选择最强载体、编辑前需维护者确认），并在不放宽上限的前提下自 `mstar-knowledge/SKILL.md` § References 链接。
+- 将 omp 宿主基线升至 @oh-my-pi/pi-coding-agent 19.8.2（根与 @mstar-harness/omp 开发依赖），并把可选 omp peer 升至 ^19.8.2。bun.lock 将 @oh-my-pi/* 栈重新解析到 19.8.2，每个包只有一份。无需适配层改动。
+- 将 **Assignment frontmatter schema** 精简为 30 键最小意图 kernel（2 个始终必填、6 个条件必填、1 个派生默认 `delegation`、21 个活跃可选），移除 34 个零消费冗余 ceremony 键（现拒绝为 `document.frontmatter.unknown`），并由 `mstar roles dispatch` 输出派生默认值（`delegation`、`acceptance_gate`、`findings_cleanup`、`who_runs_this_turn`）。
+- 新增确定性只读 **`mstar pr checks`** 结算探针（`pr.checks`、MCP `mstar_pr` `action: "checks"`、引擎 `evaluatePrChecks`），将必过 CI、review bot check-run、带标记总评、锚定行评论数与可选空增量继承统一绑定到当前 head SHA。
+- 将 `mstar-roles`（`dispatch-and-assignment.md`、`pr-delivery.md`）、`mstar-sdd`、`mstar-dispatch-gates` 与 `mstar-use-cli` 同步到最小 Assignment kernel 与 `mstar pr checks`，并相应下调 skill 预算上限。
+- **Guard 9/14 反超长行门禁（`scripts/skill-budgets.ts`、`scripts/drift-lint.ts`）**：在行数与字符上限之外，为 skill Markdown 文件增加默认 `600` 码点单行上限，对存量超限文件启用逐文件 `maxLineChars` 防回退棘轮，并在 Guard 14 中禁止脱离目标文件单独放宽 `maxChars` 或 `maxLineChars`。
+- **Guard 10 常规大小写英文与中文规则去重（`scripts/rule-duplication.ts`）**：在代码块外识别大小写不敏感的英文义务词（`never`、`must`、`must not`、`forbidden`、`prohibited`、`do not`）、大写 `HARD` 及中文义务词（`禁止`/`不得`/`必须`/`严禁`/`绝不`/`切勿`/`不可`）的跨文件重复；以规范指针替换重复副本，并移除 `mstar-skill-authoring/references/agent-text-ablation.md` 中过时的 `hasRuleSignal` 盲区说明。
+- **对齐 `pm` / `pm-iteration` / `orche` 交接与 `PM Execution Boundary`**：移除 `pm` 与 `pm-iteration` 上一刀切禁止线程内编辑的旧表述，使有界 `facts-in-context` 的 lead 内编辑遵循 `mstar-roles/references/project-manager.md` § `PM Execution Boundary` 保留控制，同时保持 `orche` 严禁编辑产品代码、产品分支、`store.db` plan 行与 `Done` 的边界。
+- **显式 opt-in 的 Owner 委托 `orche` PR Merge Supervision & Sign-Off**：同步更新 `orche`、`mstar-dispatch-gates`、`mstar-harness-core/references/entry-contract.md`、`mstar-roles/references/project-manager/pr-delivery.md`、`AGENTS.md` 与启动契约测试——`orche` 默认拒绝 PR merge 签核，仅在监督/巡检启动时显式询问人类 Owner 并记录 opt-in 委托后，方可针对确切 PR 与当前 head SHA 签发 PR Merge Sign-Off，且所有确定性合并门禁（required CI、挂载 review bot 达标、`mstar pr merge-gate`）仍强制不可绕过。
+- **收敛 `mstar-pr-loop` 默认轮数与 `nit` 上限**：将 `mstar-pr-loop` 默认轮数预算设为 `max_rounds = 3`（支持显式覆盖，耗尽即以简洁摘要与恢复路径停止为 Blocked），并对齐 `REVIEW.md` 每轮非阻塞 `nit <= 5` 的上限。
+- **推荐 `orche` 入口** —— README 推荐用 `orche` 驱动非平凡工作；功能/需求类提示先产出只读 Wish Report 并停下等待 Owner 决定，无需字面 `wish` 关键字。
+- **语义化 wish 优先路由** —— `orche` 按语义分类请求：功能/变更/需求/目标类提示先执行 `wish` 并在 Wish Report 后停下；要求 `orche` 实现或规划的请求被拒绝并路由到相应归属；批准/验收类请求不拒绝。
+- **泛化 `mstar-wish` 描述** —— 该方法可全局匹配功能/需求/目标分析类提示，不限于 `orche` 内。
+- **路由评测覆盖** —— skills-routing-eval 用例覆盖无关键字 wish 优先路径、协调类请求跳过 wish，以及既有拒绝语义。
+- **改动 package 代码的 plan 须在 plan QC 前于集成分支完成受影响包的类型检查：** `execute-gates`、plan 质量标准、plan 模板与 SDD after-all-tasks 步骤现要求运行受影响包自带的 `typecheck`/`typecheck:src` 脚本（无则先备好生成的前置产物再在各受影响包内运行 `bunx tsc --noEmit`；仅在前置产物之后实际调用 `tsc` 的 package build 等效），并在 plan 或 task report 记录精确命令与结果；范围仅限 package 代码改动，不要求全仓测试套件。
+- 更新 `mstar-phase-gates`、`mstar-artifacts` 与 `mstar-sdd` 指引；未改动 package 脚本。
+- 围绕 Morning Star 6.0 的 Goal + Checkpoints + Verification 理念重写 `README.md` 与 `README_CN.md`，新增含 Claude Code 的 12 宿主能力支持矩阵，突出 `orche` 主入口，采用肯定式表达，并精简 CLI、MCP 与 CI Lint 章节指向 `docs/reusable-lint-workflow.md`。
+- 新增双主题架构图 `assets/hero.svg` 与 `assets/hero.zh.svg`，并重绘 Morning Star 6.0 工作流图 `assets/workflow.*`（Archify JSON、HTML 与独立双主题 SVG）。
+- 将 `.github/workflows/lint.yml` 中的注释文档引用更新为指向 `docs/reusable-lint-workflow.md`。
+- 在 `INSTALL.md` 新增 `Claude Code` 章节（保留待实测边界），并对齐 `skills/orche/references/channel.md` 中通过 `herdr`/`herdr-core` 驱动的终端 CLI 目标映射。
+- 精简并去除 `mstar-roles`（`operating-contract.md`、`pr-delivery.md`、`leaf-executor-core.md`）与 `mstar-iteration`（`phase-1-prepare.md`、`phase-2-worktree-lease.md`、`phase-3-iteration-close.md`）参考文档中的施压式重复表述，改为简明理由规则、可执行钩子/检查指针与短行排版，同时完整保留引擎固定标题、冻结 host-hook 标记、恢复路径与 Qoder 打包锚点。
+- 在 `mstar-prepare` 与 `mstar-phase-gates` 中补齐非平凡行为/功能变更的 **Acceptance-Tests-First + Tamper-Lock**（`MSTAR_LOCKED_PATHS` / `.mstar/locked-paths.json` 配合 `.github/CODEOWNERS`）与自主模式 `Stop` 校验钩子契约（`mstar-verify-stop.ts` + `scripts/check.sh`，trivial/docs-only 任务豁免），将 `quick-judgment-checklist.md` 精简为 12 项 PM 语义检查并指向引擎门禁命令，同时修正过期的 `mstar iteration next` 参数形式为 `--iteration <id>`。
+- 在 `mstar-host/references/host-quirks.md` 新增 **Local vs Cloud / Hook-Less Enforcement Matrix**（`mstar-host/SKILL.md` 仅留宿主无关指针），补充 `agy` 自定义代理 `model: inherit` 覆盖参数的行为说明，将 `plan-mode-bridge.md` 与 `PM Execution Boundary` 对齐，并收紧已精简文件在 `scripts/skill-budgets.manifest.json` 中的上限。
+- 同步**架构规范、运行时文档、现行 ADR 及新增 ADR**，覆盖确定性 Hook 兜底、Skill 语料防作弊门禁、`orche` 可选委托 PR 合并签批、30 键精简 `ASSIGNMENT_SCHEMA` 内核与 `pr.checks` 结算探针：
+  - 更新 `docs/specs/architecture/object-first-command-surface.md`（22 个族共 116 条定义、新增 `pr.checks` 及 leaf seat 可达性）、`docs/specs/architecture/task-pack-loading.md`（Guard 9 的 `maxLines`/`maxChars`/`maxLineChars` 与 `DEFAULT_MAX_LINE_CHARS = 600` 以及 Guard 14 的基线源码检查）、`docs/specs/architecture/overview.md`（`hooks/`、`scripts/check.sh`、`.github/CODEOWNERS`、`REVIEW.md` 及分层宿主门禁）、`docs/runtime-reference.md`（`orche` 可选委托签批、80 个 runtime MCP 工具 ID 及 ZCode CLI 内置 Hooks）、`docs/commands.md`（`orchestration` 模式签批边界）与 `INSTALL.md`（四个 ZCode CLI 门禁及 `hooks/` 文件清单）。
+  - 就地刷新 `docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md`、`docs/adr/implemented/process/2026-12-17-four-layer-skill-os.md` 与 `docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md`。
+  - 新增四份已实施 ADR：`2026-12-19-setup-era-deterministic-hook-backstops.md`、`2026-12-19-skill-corpus-anti-gaming-guards.md`、`2026-12-19-orche-delegated-pr-merge-signoff.md` 与 `2026-12-19-minimal-assignment-kernel-and-pr-checks-probe.md`。
+
+### Fixed
+
+- **终态收养改为放弃调用方自己的 ACTIVE coordinator 行：** 未注册工作流头部的当前 epoch ACTIVE coordinator 行若就是发起收养的会话，其自动生成的结算不再被当作自我结算而拒绝。收养会把调用方自己的行作为放弃予以撤销，不会虚假声明仍在调用的会话已停止；其余被寻址的 ACTIVE 持有者仍需停止/重载证明，而显式提供并把调用方自身声明为已停止的证明仍会被拒绝。`mstar workflow resume --adopt` 现可由绑定该工作流的 coordinator 自身完成，且不留下任何 ACTIVE coordinator 行。显式证明若把调用方声明为已停止仍会被拒绝，其恢复提示会给出省略 --attestation 或移除调用方的修正方式。
+- **issue-sync ingest 在缺少请求哈希时仍检查标签收敛：** 不确定的 push 会保留账本的标签归属但清空 `lastRequestHash`；当远端仍带有过期或缺失的 mstar 所属标签时，ingest 现改为报告 drift，而不是将其关联。当账本未保留 kind 标签时，ingest 回退到当前本地 kind 标签并同样进行检查。首次 ingest 在没有账本行且所属标签尚未收敛时不会写入任何关联记录。
+- **知识校验通过共享读取器拒绝畸形 frontmatter：** `mstar lint --type knowledge` 与 `--type compound` 现使用与文档发现相同的文档读取器和模式规则解析围栏 frontmatter，因此制表符缩进等被解析器拒绝的写法会以 `document.frontmatter.invalid` 被拒绝，不再通过；既有的标签非法等模式诊断仍会报告。
+
+### 版本对齐
+
+- 提升 monorepo 根、`@mstar-harness/opencode-v2`、`@mstar-harness/cli`、`@mstar-harness/engine`、`@mstar-harness/dsh`、Cursor/Codex/Kimi/ZCode/omp/Claude/StepCode 插件清单、便携式 Agent Plugins 清单及三份 marketplace 清单：**→ 6.0.0-rc.5**。
+
 ## [6.0.0-rc.4] - 2026-12-18
 
 ### Changed
