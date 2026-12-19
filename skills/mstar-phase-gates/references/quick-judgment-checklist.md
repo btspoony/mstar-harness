@@ -2,7 +2,7 @@
 
 ## 快速判定（PM）
 
-> 机械字段与隔离门禁已由引擎命令托管，不再靠手工清单重复核对：`mstar lint --type plan`（Goal Contract / revision / 6 列 criteria / `Satisfies` / verification 组合）、`mstar roles dispatch`（Assignment `task_category` / `delegation` / 角色字段）、`mstar worktree verify`（branch 元数据与 L1/L2 隔离）。以下仅保留需要 PM 语义判断的 12 项：
+> 机械字段与隔离门禁已由引擎命令托管，不再靠手工清单重复核对：`mstar lint --profile mstar --type plan <file>`（Goal Contract / revision / 6 列 criteria / `Satisfies` / verification 组合；默认 `generic` profile 会以 exit 2 拒绝 `--type plan`）、`mstar roles dispatch <assignment>`（Assignment `task_category` / `delegation` / 角色字段）、`mstar worktree verify --workflow <id> --entry|--plan <id>`（branch 元数据与 L1/L2 隔离）。以下仅保留需要 PM 语义判断的 12 项：
 
 1. `specify` 是否完成（问题陈述、范围与非目标清晰）？
 2. `clarify` 是否完成（高影响歧义是否收敛）？

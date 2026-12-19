@@ -112,7 +112,7 @@ PR tracker 结果按 `result-settled` 消费一次并派发所属 implementer（
 3. **Implement → InReview**（默认 `execution_mode: sdd`，hotfix 可 `inline`）：载入 `mstar-sdd`，依次执行 `mstar sdd workspace <plan-id>` → `task-brief`（记 `BASE_SHA`）→ 单一 fresh implementer（只给路径）→ `review-package BASE HEAD` → 若选中则 fresh task reviewer → 修净后更新 `{SDD_DIR}/progress.md`、`mstar plan progress` 与主 plan checkbox，释放就绪后继。`capped`/`timed_out` 恢复 → `mstar-harness-core/references/run-outcome.md`。
 4. **QC → PM Acceptance**：保持 `InReview`；跑完选中 QC 席位（`{SDD_DIR}/review/` + `qc-consolidated.md` + 主 plan 摘要）与 PM Acceptance → `mstar-roles/references/project-manager/acceptance.md`。
 5. **Direct completion after real serial merge**：
-   - 在 clean detached delivery checkout 执行一次 `git -C <delivery-worktree-path> merge --no-ff --no-edit <reviewed-source-sha>`（用已配置 git 身份；缺失报 Blocked），保留真实两父 `[base, source]` 合并。
+   - 在 clean detached delivery checkout 执行一次 `git -C <delivery-worktree-path> merge --no-ff --no-edit <reviewed-source-sha>`（用已配置 git 身份；缺失报 Blocked），保留真实两父 `[base, source]` 合并（若更早 batch 已集成，须安排最终 batch 产生真实合并而非 no-op）。
    - 建 layer ref 前在最终结果树通过双门：`mstar worktree verify --delivery-check <json>` 与 build probe，并在 pending `PR stack` 行写 `Build: pass (<command>)`；随后创建/推进 `iteration-stack/<workflow-id>/sNN` 并调用 `mstar plan done`（附 `--delivery-base-sha/--delivery-result-sha/--delivery-layer-ref`）。
    - 引擎核验两父、detached checkout 与祖先链后原子写 `Done` 并推进 `delivery.head_ref`。冲突时留在 `InReview` 解决或 abort，不造假 `Done`；响应丢失时按原 SHAs 重试 `plan done`，不重复 merge。
 6. **Per-plan compound**：`Done` 后在 delivery worktree 执行 compound disposition（Q1–Q8）并写入 plan `## Review Gate Summary`。仅当产生 tracked `{KNOWLEDGE_DIR}`/`CONCEPTS.md` 变更时提交并推进 layer ref，随后在最终 HEAD 复检双门并刷新 `Build` 行；reasoned `skipped` 或无改动不建空 commit。

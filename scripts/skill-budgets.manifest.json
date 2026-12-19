@@ -127,7 +127,7 @@
   { "file": "skills/mstar-phase-gates/references/hotfix-and-evidence.md", "maxLines": 20, "maxChars": 1300, "maxLineChars": 650 },
   { "file": "skills/mstar-phase-gates/references/playbook-vs-hotfix.md", "maxLines": 40, "maxChars": 3250, "maxLineChars": 750 },
   { "file": "skills/mstar-phase-gates/references/prepare-gates.md", "maxLines": 30, "maxChars": 5450, "maxLineChars": 900 },
-  { "file": "skills/mstar-phase-gates/references/quick-judgment-checklist.md", "maxLines": 25, "maxChars": 1550 },
+  { "file": "skills/mstar-phase-gates/references/quick-judgment-checklist.md", "maxLines": 25, "maxChars": 1600 },
   { "file": "skills/mstar-phase-gates/references/roles-and-review-evidence.md", "maxLines": 30, "maxChars": 2400 },
   { "file": "skills/mstar-phase-gates/references/verification.md", "maxLines": 80, "maxChars": 12250, "maxLineChars": 1150 },
   { "file": "skills/mstar-pr-loop/SKILL.md", "maxLines": 100, "maxChars": 12500, "maxLineChars": 800 },

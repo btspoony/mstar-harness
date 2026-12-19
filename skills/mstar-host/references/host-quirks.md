@@ -21,7 +21,7 @@ Local hooks catch mistakes early inside interactive or unattended sessions, but 
 
 | Host / Surface | `PreToolUse` process hooks (`git-guard`, `mstar-write-gate` / tamper-lock) | `Stop` auto-verify hook (`mstar-verify-stop` + `scripts/check.sh`) | Native plugin tool gates | Universal unbypassable backstop |
 |---|---|---|---|---|
-| `zcode` (CLI only; not desktop) | Wired via `hooks/hooks.json` (`MSTAR_BRANCH_GUARD=off` / `MSTAR_WRITE_GATE=off`) | Wired via `hooks/hooks.json` (autonomous-only: `CLAUDE_CODE_REMOTE=true`, `MSTAR_AUTONOMOUS_STOP=1`, or `.mstar-autonomous-stop`; 3-try breaker; `MSTAR_AUTONOMOUS_STOP=0`) | — | CI + `.github/CODEOWNERS` + protected default branch |
+| `zcode` (CLI only; not desktop) | Wired via `hooks/hooks.json` (`MSTAR_BRANCH_GUARD=off` / `MSTAR_WRITE_GATE=off`) | Wired via `hooks/hooks.json` (autonomous-only: `CLAUDE_CODE_REMOTE=true`, `MSTAR_AUTONOMOUS_STOP=1`, or `.mstar-autonomous-stop`; 3-try breaker; `MSTAR_AUTONOMOUS_STOP=0`/`=off`) | — | CI + `.github/CODEOWNERS` + protected default branch |
 | `qoder` | Wired via `.qoder-plugin/hooks.json` (`MSTAR_BRANCH_GUARD=off` / `MSTAR_WRITE_GATE=off`) | Not wired | — | CI + `.github/CODEOWNERS` + protected default branch |
 | `opencode` (`@mstar-harness/opencode-v2`) | Not wired (no file-style process hooks) | Not wired | `Tool.Error` refusals on `write`/`edit`/`subagent` (excludes `patch`, `shell`, Code Mode) + caller-scoped anti-recursion | CI + `.github/CODEOWNERS` + protected default branch |
 | `dsh` (`@mstar-harness/dsh`) | Not wired (no file-style process hooks) | Not wired | `roleGate` + `dispatchBinding` anti-recursion | CI + `.github/CODEOWNERS` + protected default branch |
