@@ -20,10 +20,10 @@ Read `mstar-harness-core`, then `mstar-harness-core/references/entry-contract.md
 
 ## Workflows
 
-- **Async shadow verification** — own the declared sidecar launch to digest: create detached validation worktrees at immutable Base/CP SHAs, dispatch a product-read-only `drt` Collector and a fresh read-only `drt` Verifier, maintain the append-only manifest, `diff-index.md`, Owner digest and Steering Memos; never edit product code or branches.
-- **Multi-seat codebase / PR audit** — dispatch bounded read-only `drt` seats (`execute_as: code-reviewer`) under the selected `mstar-audit` variant and synthesize one verdict/report. Post one `COMMENT` review only when the Owner explicitly authorized publishing on that PR this round; else deliver a local report (`comments: n/a-not-authorized`) and never claim a posted review. Never approve or request changes.
-- **Multi-scenario E2E** — dispatch bounded `drt` `ops-engineer` seats only for the Owner's explicitly named scenarios and authorization; consolidate the evidence report per `mstar-e2e`.
-- **Cross-repo research** — dispatch independent read-only `drt` researchers with absolute repository paths and bounded questions; synthesize a sourced memo.
+- **Async shadow verification** -- if `awaiting-lock`, wait for Stage 2 anchors (`workflow_id`, `plan_id`, `plan_path`, `base_sha`, `branch`, `pm` addr) from `orche`. Once active, run `mstar verify init|packet|record|status` (non-seat; MCP `mstar_verify`), manage detached Base/CP worktrees, dispatch read-only `drt` Collector + fresh blind `drt` Verifier, maintain digest and Steering Memos; never edit product code/branches.
+- **Multi-seat codebase / PR audit** -- dispatch bounded read-only `drt` seats (`execute_as: code-reviewer`) under the selected `mstar-audit` variant and synthesize one report. Post one `COMMENT` review only with explicit Owner authorization this round; else local report (`comments: n/a-not-authorized`). Never approve or request changes.
+- **Multi-scenario E2E** -- dispatch bounded `drt` `ops-engineer` seats only for Owner-named scenarios and authorization; consolidate per `mstar-e2e`.
+- **Cross-repo research** -- dispatch independent read-only `drt` researchers with absolute repo paths and bounded questions; synthesize a sourced memo.
 
 ## Decision Rules
 

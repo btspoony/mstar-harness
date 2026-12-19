@@ -29,7 +29,7 @@ Use the role-owned `mstar-roles/references/verifier-methods.md` § Blind packet 
 
 ## Verification checkpoints
 
-Opt-in only: a plan opts in by declaring `verification_cadence: sync-checkpoint` and `## Verification Checkpoints` with Verification Checkpoint (CP) entries; absence leaves the current continuous flow unchanged and imposes no checkpoints on 1–2 task plans, hotfixes or pure low-level atomic refactors. Declare a Verification Checkpoint only at a high-risk pivot boundary: first exercise of a load-bearing Assumption, a cross-plan contract handoff, or an irreversible/expensive-to-unwind integration point. This adds no new role, review seat, numeric gate, score or store/frontmatter key beyond the orthogonal verification declaration (`mstar-phase-gates/references/verification.md`).
+Selected by default for 1-2 task UI, key behavioral-contract, or cross-module pivot plans (`verification_cadence: sync-checkpoint` + `## Verification Checkpoints`, also the Option 3a single-session fallback for `async-sidecar`); `final` applies to pure docs, small fixes, or unit-only work. Checkpoint state is driven via `mstar verify init|packet|record|resolve-memo|status` (non-seat; MCP `mstar_verify`); `plan done` enforces `coordination.verification-incomplete` and `coordination.steering-unresolved`. No new role, review seat, or score is added (`mstar-phase-gates/references/verification.md`).
 
 Each Verification Checkpoint declares:
 - Slice boundary: the tasks or plan that must land first (`delivery.head_ref` for an inter-plan checkpoint).
@@ -39,7 +39,7 @@ Each Verification Checkpoint declares:
 - In-slice claims this slice makes and its probe can decide now.
 - Deferred-to-later-CP exclusions: Goal items, prototype aspects or behavior this slice does not claim.
 
-When a declared slice integrates (within a plan) or a gated plan lands on `delivery.head_ref` (inter-plan), the owning producer runs the probe and records factual producer observations under this contract's § Producer observation in the owning report (no verdict). PM sends the read-only `verifier` a clean bounded blind packet containing the frozen Goal Contract revision, applicable confirmed prototype slice or `N/A`, probe observation, In-slice claims and Deferred-to-later-CP exclusions — no implementer self-assessment, source or diff; packet rules come from `mstar-roles/references/verifier-methods.md` § Blind packet. The verifier judges only In-slice claims and returns claim rows, any counterexample and the smallest missing gap; Deferred exclusions are not drift, and a missing probe observation is `missing`.
+When a declared slice integrates or lands on `delivery.head_ref`, the producer runs the probe and records factual observations (§ Producer observation). PM runs `mstar verify init` / `packet`, sends the fresh read-only `verifier` the clean blind packet (Goal Contract revision, prototype slice or `N/A`, probe observation, In-slice claims, Deferred exclusions -- no self-assessment, source or diff), then records the verdict with `mstar verify record` (`verifier-methods.md` § Blind packet). Deferred exclusions are not drift; missing observations are `missing`.
 
 PM records one state and its recovery:
 - `on-track`: auto proceed with zero human interruption; tag the verified observation reusable L4 evidence for its CP scope, invalidated only when a later commit touches that scope.

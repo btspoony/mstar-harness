@@ -157,17 +157,18 @@ plans: []
   5. PM 设 compass `status: locked` 并确认各 plan Prepare gate。
 - **派发输入与标记清除**：提供草稿/compass、prototype 基线、前期结论、选人理由、decisions、owned open questions、non-goals 与标记清单。被调用角色清除自身标记或附理由转 `PM`（非阻塞），并在 Completion Report 报出计数。
 - **编辑归因**：lock 前对照本地 gitignored per-edit attribution record 核对实际 ISO 时间、席位、可观测模型（或 `unknown`）与范围；漏记补记实际修正时间并标注此前未观测，不倒填时间或把真实出处贴进受追踪文档（`mstar-artifacts/references/plan-files-and-reports.md` § Edit attribution）。
-- **常见反模式**：原型通过前写正式文档、复用旧版本确认、未 opt-in 切换 autonomous、省略有缺口的角色、伪造 skip receipt、并行编辑共享文档。
+- **常见反模式**：原型通过前写正式文档、复用旧确认、未 opt-in 切 autonomous、省略有缺口角色、伪造 skip receipt、并行编辑共享文档。
 
-### Phase 1 completion checklist（入口在 delivery-worktree 步骤前打印）
+### Phase 1 completion checklist（delivery-worktree 前打印）
 
-- [ ] Direction lock 已写入 compass（`interactive` 或显式 opt-in 的 `autonomous`）
-- [ ] 当前 revision 原型已保留并获真实确认（或 reasoned autonomous disposition），已声明为验收基线
-- [ ] ACTIVE workflow 已注册且锚点齐全；本会话持有 coordinator 席位并已执行 `direction-lock` host action
-- [ ] `architect` 选/省理由已记；选中角色已返回且 `writing-specialist` 收尾；无遗留 specialist 标记或阻塞问题；未新增 `{KNOWLEDGE_DIR}/`
-- [ ] PM 设 compass `status: locked` 且各 plan Prepare gate 通过
+- [ ] Direction lock 已写入 compass（`interactive` 或显式 `autonomous`）
+- [ ] 当前 revision 原型已保留并确认（或 autonomous disposition），作为验收基线
+- [ ] ACTIVE workflow 已注册；持有 coordinator 席位并已执行 `direction-lock`
+- [ ] `architect` 选/省理由已记；`writing-specialist` 收尾；无遗留标记/阻塞问题；未新增 `{KNOWLEDGE_DIR}/`
+- [ ] compass `status: locked` 且各 plan Prepare gate 通过
 - [ ] `iteration_base_branch` / `target_branch` 已在 compass 与 ACTIVE workflow 锁定
-- [ ] `pr_merge_policy`（`reviewed-auto` | `reviewed-bot` | `owner-gated`）已写入 frontmatter 及 `## Decisions`（含 `source`）
+- [ ] `pr_merge_policy` 已写入 frontmatter 及 `## Decisions`（含 `source`）
+- [ ] 各 plan 已声明 `verification_surface`/`verification_cadence`/`mgr`（默认 `async-sidecar`+`mgr`，无通道降级 `sync-checkpoint`+`verifier`）
 
 随后走 **`phase-2-worktree-lease.md` §2.3** checklist 步骤 1–6 及尾部 `phase-1-lock` anchor（本文件不触发 `phase-1-lock`；无 branch push 前置），完成后勾选：
 
