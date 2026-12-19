@@ -53,7 +53,7 @@ import {
   type GitProofWitness,
 } from "../domains/workflow/coordination.js";
 import { freezeGitInputs, type GitInputPin } from "../domains/workflow/git-input-pin.js";
-import { evaluateVerificationGate } from "../domains/workflow/verification.js";
+import { evaluateVerificationGate, readPlanVerificationCadence } from "../domains/workflow/verification.js";
 import { checkoutRoot } from "../kernel/git-probe.js";
 import {
   IMPLEMENTED_OPERATIONS,
@@ -537,6 +537,7 @@ function planRecovery(input: {
   outcome: "applied" | "already-satisfied";
   commitState: RecoveryDetails["commitState"];
   resolvedFrom: readonly ResolutionSource[];
+  warnings?: RecoveryDetails["warnings"];
 }): RecoveryDetails {
   return {
     outcome: input.outcome,
@@ -544,7 +545,7 @@ function planRecovery(input: {
     applied: input.outcome === "applied" ? [`${input.kind} on plan ${input.witness.planId}`] : [],
     unresolved: [],
     resolvedFrom: [...input.resolvedFrom],
-    warnings: [],
+    warnings: [...(input.warnings ?? [])],
     commitState: input.commitState,
   };
 }
@@ -622,13 +623,18 @@ function storedCoordinationOf(view: ExecutionPlanView): Record<string, unknown> 
  * §4.1 the sidecar every accepted plan operation returns, naming the transaction
  * boundary the caller can rely on.
  */
-function appliedRecovery(witness: ExecutionPlanWitness, kind: string): RecoveryDetails {
+function appliedRecovery(
+  witness: ExecutionPlanWitness,
+  kind: string,
+  warnings?: RecoveryDetails["warnings"],
+): RecoveryDetails {
   return planRecovery({
     witness,
     kind,
     outcome: "applied",
     commitState: "committed",
     resolvedFrom: [{ path: "planId", source: "intent.explicit" }],
+    warnings,
   });
 }
 
@@ -742,7 +748,8 @@ function withExecutionPlanOperation<T>(
     // `already-satisfied` recovery rather than `applied`.
     const satisfied = alreadySatisfied?.(witness, tx);
     if (satisfied !== undefined) {
-      const recovery = planRecovery({
+      const { operationRecovery, ...receipt } = satisfied;
+      const recovery = operationRecovery ?? planRecovery({
         witness,
         kind: request.operation.kind,
         outcome: "already-satisfied",
@@ -754,10 +761,10 @@ function withExecutionPlanOperation<T>(
         requestHash,
         workflowId: witness.workflowId,
         planId: witness.planId,
-        receipt: { ...satisfied, operationRecovery: recovery },
+        receipt: { ...receipt, operationRecovery: recovery },
         now: new Date().toISOString(),
       });
-      return { ...satisfied, operationId: request.operationId, replayed: false, recovery };
+      return { ...receipt, operationId: request.operationId, replayed: false, recovery };
     }
     const at = new Date().toISOString();
     // see docs/specs/architecture/store-authority.md - §3.1 the ONE revision advance of this accepted multi-domain transaction
@@ -979,8 +986,41 @@ export async function prepareExecutionPlan(
       }
     },
     (witness, tx, at) => writePreparedConfig(context, resolved.read, inputs, witness, tx, at),
-    (witness, tx) => alreadyPrepared(context, witness.view, inputs, witness.token, tx, resolved.read),
+    (witness, tx) => {
+      const satisfied = alreadyPrepared(context, witness.view, inputs, witness.token, tx, resolved.read);
+      if (satisfied === undefined) return undefined;
+      const warnings = planCadenceAdvisoryWarnings(context, witness.workflowId, witness.view);
+      if (warnings.length === 0) return satisfied;
+      return {
+        ...satisfied,
+        operationRecovery: planRecovery({
+          witness,
+          kind: "prepare",
+          outcome: "already-satisfied",
+          commitState: "none",
+          resolvedFrom: [{ path: "planId", source: "intent.explicit" }],
+          warnings,
+        }),
+      };
+    },
   );
+}
+
+function planCadenceAdvisoryWarnings(
+  context: ExecutionContext,
+  workflowId: string,
+  view: ExecutionPlanView,
+): RecoveryDetails["warnings"] {
+  const rawPlanFile = view.plan.file;
+  if (!isNonEmptyString(rawPlanFile)) return [];
+  const planFilePath = isAbsolute(rawPlanFile) ? rawPlanFile : join(controlHarnessRoot(context), rawPlanFile);
+  const cadence = readPlanVerificationCadence(planFilePath);
+  if (cadence !== "sync-checkpoint" && cadence !== "async-sidecar") return [];
+  return [{
+    code: "verification.cadence-active",
+    path: planFilePath,
+    message: `Plan declares verification cadence ${cadence}; initialize with mstar verify init --workflow ${workflowId} --plan ${view.plan.id} and inspect with mstar verify status --workflow ${workflowId}.`,
+  }];
 }
 
 /** see docs/specs/architecture/store-authority.md
@@ -1076,7 +1116,14 @@ function writePreparedConfig(
     what: `plan ${planId} coordination`,
   });
   const committed = readExecutionPlanWitness(tx, read);
-  return { data: committed.view, token: committed.token, storeId: tx.storeId, epoch: tx.epoch };
+  const warnings = planCadenceAdvisoryWarnings(context, workflowId, committed.view);
+  return {
+    data: committed.view,
+    token: committed.token,
+    storeId: tx.storeId,
+    epoch: tx.epoch,
+    ...(warnings.length === 0 ? {} : { operationRecovery: appliedRecovery(witness, "prepare", warnings) }),
+  };
 }
 
 /** see docs/specs/architecture/store-authority.md - The recorded keep-claims of one row, as stored. */
@@ -2399,6 +2446,7 @@ type CompletionWitnesses = {
   planAreas: readonly string[];
   evidenceRefs: CompletionEvidenceRefs;
   findings: CompletionFindingsProof;
+  warnings: RecoveryDetails["warnings"];
 };
 
 /** see docs/specs/architecture/store-authority.md
@@ -2459,25 +2507,19 @@ async function captureCompletionWitnesses(
       },
     );
   }
-  if (verifyGate.applicable && !verifyGate.ok) {
-    throw new CoordinationError(
-      "coordination.verification-incomplete",
-      "The plan cannot complete before its declared verification cadence passes. Inspect gaps with mstar verify status --workflow <workflow-id>, complete verification via mstar verify init --workflow <workflow-id> --plan <plan-id> --plan-file <abs-path>, mstar verify packet --workflow <workflow-id> --cp <CPk> --observation <abs-path>, and mstar verify record --workflow <workflow-id> --cp <CPk> --cp-sha <sha> --verdict <verdict> --report <abs-path>, then retry plan done.",
-      {
-        workflow_id: snapshot.id,
-        plan_id: read.planId,
-        cadence: verifyGate.cadence,
-        missing_checkpoints: verifyGate.missing_checkpoints,
-        manifest_path: verifyGate.manifest_path,
-      },
-    );
-  }
+  const warnings: RecoveryDetails["warnings"] = verifyGate.applicable && !verifyGate.ok
+    ? [{
+        code: "verification.incomplete",
+        path: verifyGate.manifest_path,
+        message: `Plan declares verification cadence ${verifyGate.cadence ?? "unspecified"} with unresolved gaps (${verifyGate.missing_checkpoints.join(", ") || "manifest missing"}); inspect with mstar verify status --workflow ${snapshot.id}.`,
+      }]
+    : [];
   const planAreas = planAreaRoots(controlHarnessRoot(context), read.planId);
   assertEvidenceInsidePlanArea(planAreas, evidence.evidence_refs);
   const evidenceRefs = completionEvidenceRefs(evidence);
   // see docs/specs/architecture/store-authority.md - A report-only row consults no Git and records no fulfilment payload: its
   // registered completion_policy is a registration-time declaration (§1).
-  if (route === "report-only") return { git: [], planAreas, evidenceRefs, findings };
+  if (route === "report-only") return { git: [], planAreas, evidenceRefs, findings, warnings };
   const scope = planScopeOf(before.data, read.planId);
   if (route === "development") {
     const anchors = standaloneDeliveryAnchors(snapshot, read.planId);
@@ -2491,7 +2533,7 @@ async function captureCompletionWitnesses(
       );
     }
     assertSourceReviewProof(scope.worktreePath, evidence, anchors.sourceBranch, read.planId);
-    return { git: [captureGitProofWitness(scope.worktreePath)], planAreas, evidenceRefs, findings };
+    return { git: [captureGitProofWitness(scope.worktreePath)], planAreas, evidenceRefs, findings, warnings };
   }
   const anchors = deliveryAnchors(snapshot, read.planId);
   const requested = operation.delivery!;
@@ -2502,6 +2544,7 @@ async function captureCompletionWitnesses(
     planAreas,
     evidenceRefs,
     findings,
+    warnings,
     git: [
       captureGitProofWitness(scope.worktreePath),
       captureGitProofWitness(anchors.worktreePath, "coordination.delivery-diverged"),
@@ -2617,7 +2660,13 @@ function completeInTransaction(
     what: `plan ${planId} coordination`,
   });
   const settled = readExecutionPlanWitness(tx, read);
-  return { data: settled.view, token: settled.token, storeId: tx.storeId, epoch: tx.epoch };
+  return {
+    data: settled.view,
+    token: settled.token,
+    storeId: tx.storeId,
+    epoch: tx.epoch,
+    ...(witnesses.warnings.length === 0 ? {} : { operationRecovery: appliedRecovery(witness, "complete", witnesses.warnings) }),
+  };
 }
 
 /** see docs/specs/architecture/store-authority.md

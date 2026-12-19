@@ -55,7 +55,6 @@ export const COORDINATION_ERROR_CODES = [
   // see skills/mstar-iteration/references/pr-stack.md
   "coordination.layer-build-unproven",
   // see skills/mstar-phase-gates/references/verification.md
-  "coordination.verification-incomplete",
   "coordination.steering-unresolved",
 ] as const;
 

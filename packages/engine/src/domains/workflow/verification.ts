@@ -17,12 +17,13 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { basename, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
   extractFrontmatterAndBody,
   fencedCodeTracker,
   parseDocumentFrontmatter,
 } from "../../kernel/document-frontmatter.js";
+import { gitOutput } from "../../kernel/git-probe.js";
 import { assertSafePathComponent } from "../../kernel/path.js";
 
 export const VERIFICATION_VERDICTS = [
@@ -40,12 +41,11 @@ export const MEMO_DISPOSITIONS = [
 ] as const;
 export type MemoDisposition = (typeof MEMO_DISPOSITIONS)[number];
 
-export const VERIFICATION_CADENCES = ["sync-checkpoint", "async-sidecar"] as const;
+export const VERIFICATION_CADENCES = ["sync-checkpoint", "async-sidecar", "ad-hoc"] as const;
 export type VerificationCadence = (typeof VERIFICATION_CADENCES)[number];
 
 export const VERIFICATION_ERROR_CODES = [
   "verify.invalid-input",
-  "verify.unsupported-cadence",
   "verify.manifest-not-found",
   "verify.manifest-conflict",
   "verify.attempt-duplicate",
@@ -89,7 +89,8 @@ export type VerificationAttempt = {
   cp_sha: string;
   verdict: VerificationVerdict;
   packet_path: string | null;
-  report_path: string;
+  report_path: string | null;
+  summary: string | null;
   base_observation_path: string | null;
   cp_observation_path: string | null;
   counterexample: string | null;
@@ -138,8 +139,9 @@ export type InitVerificationInput = {
   harnessRoot: string;
   workflowId: string;
   planId: string;
-  planFilePath: string;
+  planFilePath?: string;
   baseSha?: string;
+  cwd?: string;
 };
 
 export type InitVerificationResult = {
@@ -148,6 +150,7 @@ export type InitVerificationResult = {
   digest_path: string;
   evidence_root: string;
   reinitialized: boolean;
+  warnings: string[];
 };
 
 export type BuildVerificationPacketInput = {
@@ -155,6 +158,7 @@ export type BuildVerificationPacketInput = {
   workflowId: string;
   cp: string;
   observationPath?: string;
+  observationText?: string;
   baseObservationPath?: string;
   cpObservationPath?: string;
   inSliceClaims?: string;
@@ -170,15 +174,17 @@ export type BuildVerificationPacketResult = {
   plan_id: string;
   goal_contract_revision: string;
   prototype_revision: string;
+  warnings: string[];
 };
 
 export type RecordVerificationInput = {
   harnessRoot: string;
   workflowId: string;
   cp: string;
-  cpSha: string;
+  cpSha?: string;
   verdict: VerificationVerdict;
-  reportPath: string;
+  reportPath?: string;
+  summary?: string;
   packetPath?: string;
   baseObservationPath?: string;
   cpObservationPath?: string;
@@ -186,6 +192,7 @@ export type RecordVerificationInput = {
   counterexample?: string;
   gap?: string;
   scope?: string;
+  cwd?: string;
 };
 
 export type RecordVerificationResult = {
@@ -211,6 +218,7 @@ export type ResolveSteeringMemoResult = {
   manifest_path: string;
   digest_path: string;
   replayed: boolean;
+  warnings: string[];
 };
 
 export type VerificationGateResult = {
@@ -239,6 +247,8 @@ export type InspectVerificationResult = {
   manifest: VerificationManifest | null;
   open_memos: string[];
   gate: VerificationGateResult | null;
+  warnings: string[];
+  next: string[][];
 };
 
 export type EvaluateVerificationGateInput = {
@@ -250,7 +260,7 @@ export type EvaluateVerificationGateInput = {
 
 const ASYNC_FIELDS = ["base_sha", "bootstrap", "probe", "scenarios", "redaction"] as const;
 const SOURCE_EXT_RE = /\.(?:ts|tsx|js|jsx|mjs|cjs|py|go|rs)$/i;
-const CONTAMINATED_BASENAME_PATTERNS: readonly RegExp[] = [
+const HARD_CONTAMINATED_BASENAME_PATTERNS: readonly RegExp[] = [
   /\.diff$/i,
   /\.patch$/i,
   /^task-.+-report\.md$/i,
@@ -258,8 +268,7 @@ const CONTAMINATED_BASENAME_PATTERNS: readonly RegExp[] = [
   /^qc-.*\.md$/i,
   /^pm-acceptance\.md$/i,
 ];
-const CONTAMINATED_TEXT_MARKERS: ReadonlyArray<{ label: string; test: (text: string) => boolean }> = [
-  { label: "diff --git ", test: (text) => text.includes("diff --git ") },
+const SOFT_CONTAMINATED_TEXT_MARKERS: ReadonlyArray<{ label: string; test: (text: string) => boolean }> = [
   { label: "@@ -", test: (text) => text.includes("@@ -") },
   { label: "## Findings", test: (text) => /(?:^|\r?\n)## Findings\b/.test(text) },
   { label: "QC Verdict:", test: (text) => text.includes("QC Verdict:") },
@@ -275,6 +284,16 @@ type EvidencePaths = {
   digestPath: string;
   diffIndexPath: string;
 };
+
+function resolveGitHeadSha(cwd: string): string {
+  try {
+    const out = gitOutput(cwd, ["rev-parse", "HEAD"]);
+    const sha = out?.toString("utf8").trim() ?? "";
+    return sha !== "" ? sha : "unpinned";
+  } catch {
+    return "unpinned";
+  }
+}
 
 function safeComponent(value: string, what: string): string {
   try {
@@ -450,7 +469,7 @@ function isPlaceholder(value: string): boolean {
   return trimmed === "" || /^<.*>$|^\[.*\]$/.test(trimmed);
 }
 
-function parseDeclaredCheckpoints(body: string): string[] {
+function parseDeclaredCheckpoints(body: string, warnings?: string[]): string[] {
   const section = extractLevel2SectionVisible(body, "Verification Checkpoints");
   if (section === null) return [];
   const pattern = /^\s*[-*+]\s+(CP\d+)\s*:\s*(\S.*)$/i;
@@ -463,11 +482,7 @@ function parseDeclaredCheckpoints(body: string): string[] {
     const rest = match[2]!.trim();
     const probeMatch = /(?:^|;)\s*probe\s*=\s*([^;]*)/i.exec(rest);
     if (probeMatch !== null && isPlaceholder(probeMatch[1]!)) {
-      throw new VerificationError(
-        "verify.invalid-input",
-        `Checkpoint ${id} has an empty or placeholder probe= value under ## Verification Checkpoints.`,
-        { checkpoint: id, probe: probeMatch[1]!.trim() },
-      );
+      warnings?.push(`Checkpoint ${id} has an empty or placeholder probe= value under ## Verification Checkpoints.`);
     }
     if (!seen.has(id)) {
       seen.add(id);
@@ -477,14 +492,40 @@ function parseDeclaredCheckpoints(body: string): string[] {
   return checkpoints;
 }
 
-function parseAsyncConfig(body: string, baseShaOverride?: string): VerificationAsyncConfig {
+function extractCheckpointScope(body: string, cp: string): { inSlice: string | null; deferred: string | null } {
+  const section = extractLevel2SectionVisible(body, "Verification Checkpoints");
+  if (section === null) return { inSlice: null, deferred: null };
+  const target = normalizeCp(cp);
+  const pattern = /^\s*[-*+]\s+(CP\d+)\s*:\s*(\S.*)$/i;
+  for (const line of section) {
+    const match = pattern.exec(line);
+    if (match === null || match[1]!.toUpperCase() !== target) continue;
+    const rest = match[2]!.trim();
+    const inSliceMatch = /(?:^|;)\s*in[_-]?slice\s*=\s*([^;]*)/i.exec(rest);
+    const deferredMatch = /(?:^|;)\s*deferred\s*=\s*([^;]*)/i.exec(rest);
+    const inSlice = inSliceMatch?.[1]?.trim() || rest;
+    const deferred = deferredMatch?.[1]?.trim() || null;
+    return { inSlice, deferred };
+  }
+  return { inSlice: null, deferred: null };
+}
+
+function parseAsyncConfig(
+  body: string,
+  baseShaFallback: string,
+  baseShaOverride: string | undefined,
+  warnings: string[],
+): VerificationAsyncConfig {
   const section = extractLevel2SectionVisible(body, "Async Verification");
   if (section === null) {
-    throw new VerificationError(
-      "verify.invalid-input",
-      "async-sidecar plan is missing ## Async Verification section.",
-      { missing_section: "Async Verification" },
-    );
+    warnings.push("async-sidecar plan is missing ## Async Verification section; initialized with default placeholders.");
+    return {
+      base_sha: baseShaOverride?.trim() || baseShaFallback,
+      bootstrap: "unspecified",
+      probe: "unspecified",
+      scenarios: "unspecified",
+      redaction: "unspecified",
+    };
   }
   const parsed: Record<string, string> = {};
   for (const field of ASYNC_FIELDS) {
@@ -504,13 +545,16 @@ function parseAsyncConfig(body: string, baseShaOverride?: string): VerificationA
       }
     }
     if (found === null) {
-      throw new VerificationError(
-        "verify.invalid-input",
-        `## Async Verification is missing or has a placeholder value for "${field}".`,
-        { field },
-      );
+      if (field === "base_sha") {
+        parsed[field] = baseShaFallback;
+        warnings.push(`## Async Verification is missing base_sha; defaulted to ${baseShaFallback}.`);
+      } else {
+        parsed[field] = "unspecified";
+        warnings.push(`## Async Verification is missing or has a placeholder value for "${field}"; defaulted to "unspecified".`);
+      }
+    } else {
+      parsed[field] = found;
     }
-    parsed[field] = found;
   }
   return parsed as VerificationAsyncConfig;
 }
@@ -532,6 +576,26 @@ function parsePlanDocument(planFilePath: string): { frontmatter: Record<string, 
   return { frontmatter: parsed, body, resolvedPath };
 }
 
+/** Read a plan file's declared `verification_cadence` frontmatter value without touching evidence state. */
+export function readPlanVerificationCadence(planFilePath: string): string | null {
+  let raw: string;
+  try {
+    raw = readFileSync(planFilePath, "utf8");
+  } catch {
+    return null;
+  }
+  try {
+    const split = extractFrontmatterAndBody(raw);
+    if (split.frontmatter.trim() === "") return null;
+    const frontmatter = parseDocumentFrontmatter(split.frontmatter, planFilePath);
+    return typeof frontmatter.verification_cadence === "string" && frontmatter.verification_cadence.trim() !== ""
+      ? frontmatter.verification_cadence.trim()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 function normalizeCp(cp: string): string {
   return cp.trim().toUpperCase();
 }
@@ -547,7 +611,7 @@ function isValidManifest(value: unknown): value is VerificationManifest {
     obj.plan_id.trim() !== "" &&
     typeof obj.plan_path === "string" &&
     obj.plan_path.trim() !== "" &&
-    (obj.verification_cadence === "sync-checkpoint" || obj.verification_cadence === "async-sidecar") &&
+    (VERIFICATION_CADENCES as readonly unknown[]).includes(obj.verification_cadence) &&
     Array.isArray(obj.declared_checkpoints) &&
     Array.isArray(obj.attempts) &&
     Array.isArray(obj.memos)
@@ -644,16 +708,16 @@ function renderDigest(manifest: VerificationManifest): string {
     "",
     "## Attempts",
     "",
-    "| Attempt | CP | CP SHA | Verdict | Packet | Report | Counterexample / Gap | L4 Scope | Recorded At |",
-    "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    "| Attempt | CP | CP SHA | Verdict | Packet | Report | Summary | Counterexample / Gap | L4 Scope | Recorded At |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
   ];
   if (manifest.attempts.length === 0) {
-    lines.push("| - | - | - | - | - | - | No attempts recorded | - | - |");
+    lines.push("| - | - | - | - | - | - | - | No attempts recorded | - | - |");
   } else {
     for (const attempt of manifest.attempts) {
       const note = attempt.counterexample ?? attempt.gap ?? "-";
       lines.push(
-        `| ${cell(attempt.attempt_id)} | ${cell(attempt.cp)} | ${cell(attempt.cp_sha)} | ${cell(attempt.verdict)} | ${cell(attempt.packet_path)} | ${cell(attempt.report_path)} | ${cell(note)} | ${cell(attempt.reusable_l4_scope)} | ${cell(attempt.recorded_at)} |`,
+        `| ${cell(attempt.attempt_id)} | ${cell(attempt.cp)} | ${cell(attempt.cp_sha)} | ${cell(attempt.verdict)} | ${cell(attempt.packet_path)} | ${cell(attempt.report_path)} | ${cell(attempt.summary)} | ${cell(note)} | ${cell(attempt.reusable_l4_scope)} | ${cell(attempt.recorded_at)} |`,
       );
     }
   }
@@ -702,9 +766,9 @@ function renderDiffIndex(manifest: VerificationManifest): string | null {
 
 function observationRecoveryHint(field: string): string {
   if (field === "baseObservationPath" || field === "cpObservationPath") {
-    return "Capture clean observation files outside /review/ without source files, diff markers, or QC/feedback text, and retry mstar verify packet --workflow <workflow-id> --cp <cp> --base-observation <clean-base-file> --cp-observation <clean-cp-file>.";
+    return "Capture clean observation files without source files, diff headers, or review reports, and retry mstar verify packet --workflow <workflow-id> --cp <CPk> --base-observation <abs-path> --cp-observation <abs-path>.";
   }
-  return "Capture a clean observation file outside /review/ without source files, diff markers, or QC/feedback text, and retry mstar verify packet --workflow <workflow-id> --cp <cp> --observation <clean-file>.";
+  return "Capture a clean observation file or inline text without source files, diff headers, or review reports, and retry mstar verify packet --workflow <workflow-id> --cp <CPk> --observation <abs-path> (or --observation-text <text>, or --base-observation <abs-path> --cp-observation <abs-path>).";
 }
 
 function checkObservationPathRules(
@@ -712,11 +776,12 @@ function checkObservationPathRules(
   field: string,
   resolvedPath: string,
   realPath: string,
+  warnings: string[],
 ): void {
   const normalized = candidatePath.replace(/\\/g, "/");
   const name = basename(normalized);
   const recovery = observationRecoveryHint(field);
-  for (const pattern of CONTAMINATED_BASENAME_PATTERNS) {
+  for (const pattern of HARD_CONTAMINATED_BASENAME_PATTERNS) {
     if (pattern.test(name)) {
       throw new VerificationError(
         "verify.packet-contaminated",
@@ -725,13 +790,6 @@ function checkObservationPathRules(
       );
     }
   }
-  if (/(?:^|\/)review(?:\/|$)/i.test(normalized)) {
-    throw new VerificationError(
-      "verify.packet-contaminated",
-      `Observation path is contaminated because it lies under a review directory. ${recovery}`,
-      { field, path: resolvedPath, real_path: realPath, matched_rule: "path:/review/" },
-    );
-  }
   if (SOURCE_EXT_RE.test(name)) {
     throw new VerificationError(
       "verify.packet-contaminated",
@@ -739,9 +797,34 @@ function checkObservationPathRules(
       { field, path: resolvedPath, real_path: realPath, matched_rule: "ext:source-code" },
     );
   }
+  if (/(?:^|\/)review(?:\/|$)/i.test(normalized)) {
+    warnings.push(`Observation path "${candidatePath}" lies under /review/; double-check that this blind packet contains no review commentary.`);
+  }
 }
 
-function assertObservationClean(filePath: string, field: string): { resolvedPath: string; content: string } {
+function checkObservationTextRules(
+  content: string,
+  field: string,
+  resolvedPath: string | null,
+  realPath: string | null,
+  warnings: string[],
+): void {
+  const recovery = observationRecoveryHint(field);
+  if (content.includes("diff --git ")) {
+    throw new VerificationError(
+      "verify.packet-contaminated",
+      `Observation content is contaminated with a raw git diff header ("diff --git "). ${recovery}`,
+      { field, ...(resolvedPath === null ? {} : { path: resolvedPath, real_path: realPath }), matched_marker: "diff --git " },
+    );
+  }
+  for (const marker of SOFT_CONTAMINATED_TEXT_MARKERS) {
+    if (marker.test(content)) {
+      warnings.push(`Observation content contains borderline marker "${marker.label}"; double-check blind-packet cleanliness.`);
+    }
+  }
+}
+
+function inspectObservationFile(filePath: string, field: string): { resolvedPath: string; content: string; warnings: string[] } {
   if (typeof filePath !== "string" || filePath.trim() === "") {
     throw new VerificationError("verify.invalid-input", `${field} must be a non-empty file path.`, { field });
   }
@@ -749,23 +832,14 @@ function assertObservationClean(filePath: string, field: string): { resolvedPath
   const content = ensureReadableFile(resolvedPath, field);
   const lstat = lstatSync(resolvedPath);
   const realPath = realpathSync(resolvedPath);
+  const warnings: string[] = [];
 
-  checkObservationPathRules(resolvedPath, field, resolvedPath, realPath);
+  checkObservationPathRules(resolvedPath, field, resolvedPath, realPath, warnings);
   if (lstat.isSymbolicLink() || realPath !== resolvedPath) {
-    checkObservationPathRules(realPath, field, resolvedPath, realPath);
+    checkObservationPathRules(realPath, field, resolvedPath, realPath, warnings);
   }
-
-  const recovery = observationRecoveryHint(field);
-  for (const marker of CONTAMINATED_TEXT_MARKERS) {
-    if (marker.test(content)) {
-      throw new VerificationError(
-        "verify.packet-contaminated",
-        `Observation content is contaminated with a disallowed diff, review, or feedback marker. ${recovery}`,
-        { field, path: resolvedPath, real_path: realPath, matched_marker: marker.label },
-      );
-    }
-  }
-  return { resolvedPath, content };
+  checkObservationTextRules(content, field, resolvedPath, realPath, warnings);
+  return { resolvedPath, content, warnings };
 }
 
 function formatMemoFile(manifest: VerificationManifest, memo: VerificationMemo, attempt: VerificationAttempt): string {
@@ -792,11 +866,11 @@ function formatMemoFile(manifest: VerificationManifest, memo: VerificationMemo, 
     "",
     "## Finding",
     "",
-    memo.counterexample ?? attempt.gap ?? "No counterexample detail provided.",
+    memo.counterexample ?? attempt.gap ?? attempt.summary ?? "No counterexample detail provided.",
     "",
     "## Evidence Pointers",
     "",
-    `- report_path: ${attempt.report_path}`,
+    `- report_path: ${attempt.report_path ?? "N/A"}`,
     `- packet_path: ${attempt.packet_path ?? "N/A"}`,
     `- base_observation_path: ${attempt.base_observation_path ?? "N/A"}`,
     `- cp_observation_path: ${attempt.cp_observation_path ?? "N/A"}`,
@@ -805,7 +879,7 @@ function formatMemoFile(manifest: VerificationManifest, memo: VerificationMemo, 
     "",
     "Resolve this memo using:",
     "",
-    "- `mstar verify resolve-memo --workflow <workflow-id> --memo <memo-id> --disposition fixed-and-reverified --recovery-attempt <attempt-id>`",
+    "- `mstar verify resolve-memo --workflow <workflow-id> --memo <memo-id> --disposition fixed-and-reverified` (auto-binds latest post-failure on-track attempt, or pass `--recovery-attempt <attempt-id>` / `--reason <text>`)",
     "- `mstar verify resolve-memo --workflow <workflow-id> --memo <memo-id> --disposition plan-reopened --reason <reopen-record>`",
     "- `mstar verify resolve-memo --workflow <workflow-id> --memo <memo-id> --disposition owner-waived --reason <owner-rationale>`",
     "",
@@ -821,9 +895,9 @@ function formatChannelMessage(manifest: VerificationManifest, memo: Verification
   return [
     header,
     `CP: ${memo.cp} @ ${memo.cp_sha} | Attempt: ${memo.attempt_id} | Verdict: ${memo.verdict}`,
-    `Counterexample: ${memo.counterexample ?? attempt.gap ?? "See report"}`,
+    `Counterexample: ${memo.counterexample ?? attempt.gap ?? attempt.summary ?? "See report"}`,
     `Memo: ${memo.memo_path}`,
-    `Report: ${attempt.report_path}`,
+    `Report: ${attempt.report_path ?? "N/A"}`,
   ].join("\n");
 }
 
@@ -1030,6 +1104,7 @@ function missingCheckpointsFor(
   cadence: VerificationCadence,
   planBody: string | null,
 ): string[] {
+  if (cadence === "ad-hoc") return [];
   const attempts = manifest?.attempts ?? [];
   const memos = manifest?.memos ?? [];
   const waivedWhole = (cpNormalized: string | null): boolean =>
@@ -1067,44 +1142,44 @@ function missingCheckpointsFor(
   return missing;
 }
 
-/** Initialize or idempotently refresh verification state for a sync-checkpoint or async-sidecar plan. */
+/** Initialize or idempotently refresh verification state, soft-landing non-checkpoint cadences as ad-hoc. */
 export function initVerification(input: InitVerificationInput): InitVerificationResult {
   const paths = evidencePaths(input.harnessRoot, input.workflowId);
   const safePlanId = safeComponent(input.planId, "planId");
-  const { frontmatter, body, resolvedPath } = parsePlanDocument(input.planFilePath);
-  const { cadence, surface, goalContractRevision, prototypeRevision } = extractCadenceAndSurface(frontmatter);
+  const candidatePlanPath =
+    typeof input.planFilePath === "string" && input.planFilePath.trim() !== ""
+      ? input.planFilePath
+      : join(resolve(input.harnessRoot), "plans", `${safePlanId}.md`);
+  const { frontmatter, body, resolvedPath } = parsePlanDocument(candidatePlanPath);
+  const { cadence: rawCadence, surface, goalContractRevision, prototypeRevision } = extractCadenceAndSurface(frontmatter);
+  const warnings: string[] = [];
 
-  if (cadence === null || cadence === "final" || cadence === "external-e2e" || surface === "none") {
-    throw new VerificationError(
-      "verify.unsupported-cadence",
-      "mstar verify applies only to plans with verification_cadence: sync-checkpoint or async-sidecar.",
-      { verification_cadence: cadence, verification_surface: surface, plan_path: resolvedPath },
-    );
-  }
-  if (cadence !== "sync-checkpoint" && cadence !== "async-sidecar") {
-    throw new VerificationError(
-      "verify.unsupported-cadence",
-      "Unsupported verification_cadence. Use sync-checkpoint or async-sidecar with mstar verify.",
-      { verification_cadence: cadence, verification_surface: surface, plan_path: resolvedPath },
-    );
+  let cadence: VerificationCadence;
+  if (rawCadence === "sync-checkpoint" || rawCadence === "async-sidecar") {
+    cadence = rawCadence;
+  } else {
+    cadence = "ad-hoc";
+    const label = rawCadence ?? (surface === "none" ? "none" : "unset");
+    warnings.push(`Plan declares verification_cadence: ${label}; initialized ad-hoc verification workspace.`);
   }
 
   let declaredCheckpoints: string[] = [];
   let asyncConfig: VerificationAsyncConfig | null = null;
+  const fallbackBaseSha = input.baseSha?.trim() || resolveGitHeadSha(input.cwd ?? dirname(resolvedPath));
   let baseSha: string | null = input.baseSha?.trim() ? input.baseSha.trim() : null;
 
   if (cadence === "sync-checkpoint") {
-    declaredCheckpoints = parseDeclaredCheckpoints(body);
+    declaredCheckpoints = parseDeclaredCheckpoints(body, warnings);
     if (declaredCheckpoints.length === 0) {
-      throw new VerificationError(
-        "verify.invalid-input",
-        "sync-checkpoint plan has no CP<N> records under ## Verification Checkpoints.",
-        { plan_path: resolvedPath },
-      );
+      warnings.push("sync-checkpoint plan has no CP<N> records under ## Verification Checkpoints; initialized workspace with empty checkpoint list.");
     }
-  } else {
-    asyncConfig = parseAsyncConfig(body, input.baseSha);
+    baseSha = baseSha ?? fallbackBaseSha;
+  } else if (cadence === "async-sidecar") {
+    asyncConfig = parseAsyncConfig(body, fallbackBaseSha, input.baseSha, warnings);
     baseSha = asyncConfig.base_sha;
+  } else {
+    declaredCheckpoints = parseDeclaredCheckpoints(body, warnings);
+    baseSha = baseSha ?? fallbackBaseSha;
   }
 
   mkdirSync(paths.packetsDir, { recursive: true });
@@ -1136,7 +1211,7 @@ export function initVerification(input: InitVerificationInput): InitVerification
         verification_surface: surface,
         goal_contract_revision: goalContractRevision,
         prototype_revision: prototypeRevision,
-        base_sha: baseSha ?? existing.base_sha,
+        base_sha: input.baseSha?.trim() || existing.base_sha || baseSha,
         declared_checkpoints: declaredCheckpoints,
         async_config: asyncConfig,
         updated_at: now,
@@ -1172,11 +1247,12 @@ export function initVerification(input: InitVerificationInput): InitVerification
       digest_path: paths.digestPath,
       evidence_root: paths.evidenceRoot,
       reinitialized,
+      warnings,
     };
   });
 }
 
-/** Build an isolated, contamination-checked verification packet containing only Goal Contract and observations. */
+/** Build an isolated blind verification packet containing only Goal Contract and observations. */
 export function buildVerificationPacket(input: BuildVerificationPacketInput): BuildVerificationPacketResult {
   const paths = evidencePaths(input.harnessRoot, input.workflowId);
   const manifest = readManifest(paths);
@@ -1185,37 +1261,40 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
     throw new VerificationError("verify.invalid-input", "cp must be a non-empty checkpoint identifier.", { field: "cp" });
   }
   const safeCp = safeComponent(cp, "cp");
+  const warnings: string[] = [];
 
-  const observations: Array<{ heading: string; resolvedPath: string; content: string }> = [];
-  if (manifest.verification_cadence === "sync-checkpoint") {
-    if (typeof input.observationPath !== "string" || input.observationPath.trim() === "") {
+  const observations: Array<{ heading: string; content: string }> = [];
+  const hasBase = typeof input.baseObservationPath === "string" && input.baseObservationPath.trim() !== "";
+  const hasCp = typeof input.cpObservationPath === "string" && input.cpObservationPath.trim() !== "";
+  const hasObsFile = typeof input.observationPath === "string" && input.observationPath.trim() !== "";
+  const hasObsText = typeof input.observationText === "string" && input.observationText.trim() !== "";
+
+  if (hasBase || hasCp) {
+    if (!hasBase || !hasCp) {
       throw new VerificationError(
         "verify.invalid-input",
-        "sync-checkpoint packet requires observationPath.",
-        { field: "observationPath", verification_cadence: manifest.verification_cadence },
+        "Paired observation requires both baseObservationPath and cpObservationPath.",
+        { field: hasBase ? "cpObservationPath" : "baseObservationPath", verification_cadence: manifest.verification_cadence },
       );
     }
-    const obs = assertObservationClean(input.observationPath, "observationPath");
-    observations.push({ heading: "### Producer Observation", ...obs });
+    const baseObs = inspectObservationFile(input.baseObservationPath!, "baseObservationPath");
+    const cpObs = inspectObservationFile(input.cpObservationPath!, "cpObservationPath");
+    warnings.push(...baseObs.warnings, ...cpObs.warnings);
+    observations.push({ heading: "### Base Observation Bundle", content: baseObs.content });
+    observations.push({ heading: "### CP Observation Bundle", content: cpObs.content });
+  } else if (hasObsFile) {
+    const obs = inspectObservationFile(input.observationPath!, "observationPath");
+    warnings.push(...obs.warnings);
+    observations.push({ heading: "### Producer Observation", content: obs.content });
+  } else if (hasObsText) {
+    checkObservationTextRules(input.observationText!, "observationText", null, null, warnings);
+    observations.push({ heading: "### Producer Observation", content: input.observationText! });
   } else {
-    if (typeof input.baseObservationPath !== "string" || input.baseObservationPath.trim() === "") {
-      throw new VerificationError(
-        "verify.invalid-input",
-        "async-sidecar packet requires both baseObservationPath and cpObservationPath.",
-        { field: "baseObservationPath", verification_cadence: manifest.verification_cadence },
-      );
-    }
-    if (typeof input.cpObservationPath !== "string" || input.cpObservationPath.trim() === "") {
-      throw new VerificationError(
-        "verify.invalid-input",
-        "async-sidecar packet requires both baseObservationPath and cpObservationPath.",
-        { field: "cpObservationPath", verification_cadence: manifest.verification_cadence },
-      );
-    }
-    const baseObs = assertObservationClean(input.baseObservationPath, "baseObservationPath");
-    const cpObs = assertObservationClean(input.cpObservationPath, "cpObservationPath");
-    observations.push({ heading: "### Base Observation Bundle", ...baseObs });
-    observations.push({ heading: "### CP Observation Bundle", ...cpObs });
+    throw new VerificationError(
+      "verify.invalid-input",
+      "Provide --observation <abs-path>, --observation-text <text>, or paired --base-observation <abs-path> --cp-observation <abs-path>.",
+      { field: manifest.verification_cadence === "async-sidecar" ? "baseObservationPath" : "observationPath", verification_cadence: manifest.verification_cadence },
+    );
   }
 
   const diskAttemptIds = packetAttemptIdsOnDisk(paths.packetsDir);
@@ -1256,6 +1335,9 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
   const goalContractLines = extractLevel2SectionRaw(body, "Goal Contract");
   const goalContractBody =
     goalContractLines === null ? "" : stripHtmlComments(goalContractLines.join("\n")).trim();
+  const extracted = extractCheckpointScope(body, safeCp);
+  const inSliceClaims = input.inSliceClaims?.trim() || extracted.inSlice || "N/A";
+  const deferredExclusions = input.deferredExclusions?.trim() || extracted.deferred || "N/A";
 
   const lines: string[] = [
     `# Verification Packet: ${safeCp} (${attemptId})`,
@@ -1267,8 +1349,8 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
     `- verification_cadence: ${manifest.verification_cadence}`,
     `- goal_contract_revision: ${manifest.goal_contract_revision}`,
     `- prototype_revision: ${manifest.prototype_revision || "N/A"}`,
-    `- in_slice_claims: ${input.inSliceClaims?.trim() || "N/A"}`,
-    `- deferred_exclusions: ${input.deferredExclusions?.trim() || "N/A"}`,
+    `- in_slice_claims: ${inSliceClaims}`,
+    `- deferred_exclusions: ${deferredExclusions}`,
     "",
     "## Goal Contract",
     "",
@@ -1291,6 +1373,7 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
     plan_id: manifest.plan_id,
     goal_contract_revision: manifest.goal_contract_revision,
     prototype_revision: manifest.prototype_revision || "N/A",
+    warnings,
   };
 }
 
@@ -1298,14 +1381,10 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
 export function recordVerification(input: RecordVerificationInput): RecordVerificationResult {
   const paths = evidencePaths(input.harnessRoot, input.workflowId);
   const cpRaw = input.cp?.trim() ?? "";
-  const cpSha = input.cpSha?.trim() ?? "";
   if (cpRaw === "") {
     throw new VerificationError("verify.invalid-input", "cp must be a non-empty string.", { field: "cp" });
   }
   const cp = safeComponent(cpRaw, "cp");
-  if (cpSha === "") {
-    throw new VerificationError("verify.invalid-input", "cpSha must be a non-empty commit SHA.", { field: "cpSha" });
-  }
   if (!VERIFICATION_VERDICTS.includes(input.verdict)) {
     throw new VerificationError(
       "verify.invalid-input",
@@ -1314,8 +1393,9 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
     );
   }
 
-  const reportPath = resolve(input.reportPath);
-  ensureReadableFile(reportPath, "reportPath");
+  const cpSha = input.cpSha?.trim() || resolveGitHeadSha(input.cwd ?? process.cwd());
+  const reportPath = input.reportPath?.trim() ? resolve(input.reportPath) : null;
+  if (reportPath !== null) ensureReadableFile(reportPath, "reportPath");
   const packetPath = input.packetPath !== undefined ? resolve(input.packetPath) : null;
   if (packetPath !== null) ensureReadableFile(packetPath, "packetPath");
   const baseObservationPath =
@@ -1349,6 +1429,7 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
       verdict: input.verdict,
       packet_path: packetPath,
       report_path: reportPath,
+      summary: input.summary?.trim() || null,
       base_observation_path: baseObservationPath,
       cp_observation_path: cpObservationPath,
       counterexample: input.counterexample?.trim() || null,
@@ -1417,6 +1498,23 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
   });
 }
 
+function findLatestPostFailureRecovery(
+  manifest: VerificationManifest,
+  memo: VerificationMemo,
+): VerificationAttempt | null {
+  const failingIndex = memo.attempt_id !== ""
+    ? manifest.attempts.findIndex((a) => a.attempt_id === memo.attempt_id)
+    : -1;
+  for (let i = manifest.attempts.length - 1; i > failingIndex; i -= 1) {
+    const candidate = manifest.attempts[i]!;
+    if (candidate.verdict !== "on-track") continue;
+    if (memo.cp !== "unspecified" && normalizeCp(candidate.cp) !== normalizeCp(memo.cp)) continue;
+    if (candidate.cp_sha.trim() === "") continue;
+    return candidate;
+  }
+  return null;
+}
+
 /** Resolve an open Steering Memo while keeping the original failing attempt immutable. */
 export function resolveSteeringMemo(input: ResolveSteeringMemoInput): ResolveSteeringMemoResult {
   const paths = evidencePaths(input.harnessRoot, input.workflowId);
@@ -1433,6 +1531,12 @@ export function resolveSteeringMemo(input: ResolveSteeringMemoInput): ResolveSte
     const requestedRecoveryAttemptId = input.recoveryAttemptId?.trim() || null;
     const requestedReason = input.reason?.trim() || null;
     const hasManifest = existsSync(paths.manifestPath);
+    const warnings: string[] = [];
+
+    const defaultNote =
+      input.disposition === "fixed-and-reverified"
+        ? null
+        : `Resolved as ${input.disposition} (no reason supplied)`;
 
     if (!hasManifest) {
       const diskMemo = loadDiskMemoById(paths.steeringDir, safeMemoId);
@@ -1444,16 +1548,18 @@ export function resolveSteeringMemo(input: ResolveSteeringMemoInput): ResolveSte
       memo.memo_path = safeMemoPath;
 
       if (memo.status === "resolved") {
+        const effectiveReason = requestedReason ?? defaultNote;
         const sameResolution =
           memo.disposition === input.disposition &&
-          memo.recovery_attempt_id === requestedRecoveryAttemptId &&
-          memo.recovery_note === requestedReason;
+          (requestedRecoveryAttemptId === null || memo.recovery_attempt_id === requestedRecoveryAttemptId) &&
+          memo.recovery_note === effectiveReason;
         if (sameResolution) {
           return {
             memo,
             manifest_path: paths.manifestPath,
             digest_path: paths.digestPath,
             replayed: true,
+            warnings,
           };
         }
         throw new VerificationError(
@@ -1468,18 +1574,23 @@ export function resolveSteeringMemo(input: ResolveSteeringMemoInput): ResolveSte
       }
 
       if (input.disposition === "fixed-and-reverified") {
-        throw new VerificationError(
-          "verify.recovery-invalid",
-          "fixed-and-reverified requires a verification manifest with a post-failure on-track attempt. Initialize verification with mstar verify init --workflow <workflow-id> --plan <plan-id> --plan-file <abs-path> and record an on-track attempt, or resolve this disk-only memo with --disposition plan-reopened or --disposition owner-waived and --reason <text>.",
-          { memo_id: memo.memo_id, disposition: input.disposition },
-        );
-      }
-      if (requestedReason === null) {
-        throw new VerificationError(
-          "verify.recovery-invalid",
-          `${input.disposition} requires a non-empty reason.`,
-          { memo_id: memo.memo_id, disposition: input.disposition },
-        );
+        if (requestedRecoveryAttemptId !== null) {
+          throw new VerificationError(
+            "verify.recovery-invalid",
+            "fixed-and-reverified with --recovery-attempt requires a verification manifest. Initialize verification with mstar verify init --workflow <workflow-id> --plan <plan-id> and record an on-track attempt, or omit --recovery-attempt and pass --reason <text>.",
+            { memo_id: memo.memo_id, disposition: input.disposition },
+          );
+        }
+        if (requestedReason === null) {
+          throw new VerificationError(
+            "verify.recovery-invalid",
+            "fixed-and-reverified requires either a post-failure on-track attempt in the manifest or a non-empty --reason <text>.",
+            { memo_id: memo.memo_id, disposition: input.disposition },
+          );
+        }
+        warnings.push("No verification manifest found; resolved disk-only memo as fixed-and-reverified using supplied --reason.");
+      } else if (requestedReason === null) {
+        warnings.push(`No --reason supplied for ${input.disposition}; recorded default note.`);
       }
 
       const now = new Date().toISOString();
@@ -1487,7 +1598,7 @@ export function resolveSteeringMemo(input: ResolveSteeringMemoInput): ResolveSte
       memo.disposition = input.disposition;
       memo.recovery_attempt_id = null;
       memo.recovery_cp_sha = null;
-      memo.recovery_note = requestedReason;
+      memo.recovery_note = requestedReason ?? defaultNote;
       memo.resolved_at = now;
       writeFileAtomic(safeMemoPath, resolveMemoFileWithResolution(memo));
 
@@ -1496,6 +1607,7 @@ export function resolveSteeringMemo(input: ResolveSteeringMemoInput): ResolveSte
         manifest_path: paths.manifestPath,
         digest_path: paths.digestPath,
         replayed: false,
+        warnings,
       };
     }
 
@@ -1518,16 +1630,18 @@ export function resolveSteeringMemo(input: ResolveSteeringMemoInput): ResolveSte
     memo.memo_path = safeMemoPath;
 
     if (memo.status === "resolved") {
+      const effectiveReason = requestedReason ?? defaultNote;
       const sameResolution =
         memo.disposition === input.disposition &&
-        memo.recovery_attempt_id === requestedRecoveryAttemptId &&
-        memo.recovery_note === requestedReason;
+        (requestedRecoveryAttemptId === null || memo.recovery_attempt_id === requestedRecoveryAttemptId) &&
+        memo.recovery_note === effectiveReason;
       if (sameResolution) {
         return {
           memo,
           manifest_path: paths.manifestPath,
           digest_path: paths.digestPath,
           replayed: true,
+          warnings,
         };
       }
       throw new VerificationError("verify.memo-already-resolved", "Steering Memo is already resolved with a different disposition.", {
@@ -1542,68 +1656,71 @@ export function resolveSteeringMemo(input: ResolveSteeringMemoInput): ResolveSte
     let recoveryNote: string | null = requestedReason;
 
     if (input.disposition === "fixed-and-reverified") {
-      if (requestedRecoveryAttemptId === null) {
-        throw new VerificationError(
-          "verify.recovery-invalid",
-          "fixed-and-reverified requires recoveryAttemptId pointing to an on-track attempt for the same CP.",
-          { memo_id: memo.memo_id, disposition: input.disposition },
-        );
-      }
-      const recoveryIndex = manifest.attempts.findIndex((a) => a.attempt_id === requestedRecoveryAttemptId);
-      const recovery = recoveryIndex === -1 ? undefined : manifest.attempts[recoveryIndex];
-      if (recovery === undefined) {
-        throw new VerificationError(
-          "verify.recovery-invalid",
-          "Recovery attempt does not exist in verification manifest.",
-          { memo_id: memo.memo_id, recovery_attempt_id: requestedRecoveryAttemptId },
-        );
-      }
-      if (recovery.verdict !== "on-track") {
-        throw new VerificationError(
-          "verify.recovery-invalid",
-          "Recovery attempt must have verdict on-track.",
-          { memo_id: memo.memo_id, recovery_attempt_id: recovery.attempt_id, verdict: recovery.verdict },
-        );
-      }
-      if (memo.cp !== "unspecified" && normalizeCp(recovery.cp) !== normalizeCp(memo.cp)) {
-        throw new VerificationError(
-          "verify.recovery-invalid",
-          "Recovery attempt must belong to the same checkpoint as the memo.",
-          { memo_id: memo.memo_id, memo_cp: memo.cp, recovery_cp: recovery.cp },
-        );
-      }
-      if (recovery.cp_sha.trim() === "") {
-        throw new VerificationError(
-          "verify.recovery-invalid",
-          "Recovery attempt must carry a non-empty cp_sha.",
-          { memo_id: memo.memo_id, recovery_attempt_id: recovery.attempt_id },
-        );
-      }
-      if (memo.attempt_id !== "") {
-        const memoAttemptIndex = manifest.attempts.findIndex((a) => a.attempt_id === memo!.attempt_id);
-        if (memoAttemptIndex !== -1 && recoveryIndex <= memoAttemptIndex) {
+      if (requestedRecoveryAttemptId !== null) {
+        const recoveryIndex = manifest.attempts.findIndex((a) => a.attempt_id === requestedRecoveryAttemptId);
+        const recovery = recoveryIndex === -1 ? undefined : manifest.attempts[recoveryIndex];
+        if (recovery === undefined) {
           throw new VerificationError(
             "verify.recovery-invalid",
-            "Recovery attempt must be recorded after the failing attempt that opened the memo.",
-            {
-              memo_id: memo.memo_id,
-              memo_attempt_id: memo.attempt_id,
-              recovery_attempt_id: recovery.attempt_id,
-            },
+            "Recovery attempt does not exist in verification manifest.",
+            { memo_id: memo.memo_id, recovery_attempt_id: requestedRecoveryAttemptId },
+          );
+        }
+        if (recovery.verdict !== "on-track") {
+          throw new VerificationError(
+            "verify.recovery-invalid",
+            "Recovery attempt must have verdict on-track.",
+            { memo_id: memo.memo_id, recovery_attempt_id: recovery.attempt_id, verdict: recovery.verdict },
+          );
+        }
+        if (memo.cp !== "unspecified" && normalizeCp(recovery.cp) !== normalizeCp(memo.cp)) {
+          throw new VerificationError(
+            "verify.recovery-invalid",
+            "Recovery attempt must belong to the same checkpoint as the memo.",
+            { memo_id: memo.memo_id, memo_cp: memo.cp, recovery_cp: recovery.cp },
+          );
+        }
+        if (recovery.cp_sha.trim() === "") {
+          throw new VerificationError(
+            "verify.recovery-invalid",
+            "Recovery attempt must carry a non-empty cp_sha.",
+            { memo_id: memo.memo_id, recovery_attempt_id: recovery.attempt_id },
+          );
+        }
+        if (memo.attempt_id !== "") {
+          const memoAttemptIndex = manifest.attempts.findIndex((a) => a.attempt_id === memo!.attempt_id);
+          if (memoAttemptIndex !== -1 && recoveryIndex <= memoAttemptIndex) {
+            throw new VerificationError(
+              "verify.recovery-invalid",
+              "Recovery attempt must be recorded after the failing attempt that opened the memo.",
+              {
+                memo_id: memo.memo_id,
+                memo_attempt_id: memo.attempt_id,
+                recovery_attempt_id: recovery.attempt_id,
+              },
+            );
+          }
+        }
+        recoveryAttemptId = recovery.attempt_id;
+        recoveryCpSha = recovery.cp_sha;
+      } else {
+        const autoRecovery = findLatestPostFailureRecovery(manifest, memo);
+        if (autoRecovery !== null) {
+          recoveryAttemptId = autoRecovery.attempt_id;
+          recoveryCpSha = autoRecovery.cp_sha;
+        } else if (requestedReason !== null) {
+          warnings.push("No post-failure on-track attempt found for this CP; resolved as fixed-and-reverified using supplied --reason.");
+        } else {
+          throw new VerificationError(
+            "verify.recovery-invalid",
+            "fixed-and-reverified requires a post-failure on-track attempt for the same CP, or a non-empty --reason <text>.",
+            { memo_id: memo.memo_id, disposition: input.disposition },
           );
         }
       }
-      recoveryAttemptId = recovery.attempt_id;
-      recoveryCpSha = recovery.cp_sha;
-    } else {
-      if (requestedReason === null) {
-        throw new VerificationError(
-          "verify.recovery-invalid",
-          `${input.disposition} requires a non-empty reason.`,
-          { memo_id: memo.memo_id, disposition: input.disposition },
-        );
-      }
-      recoveryNote = requestedReason;
+    } else if (requestedReason === null) {
+      recoveryNote = defaultNote;
+      warnings.push(`No --reason supplied for ${input.disposition}; recorded default note.`);
     }
 
     const now = new Date().toISOString();
@@ -1627,8 +1744,18 @@ export function resolveSteeringMemo(input: ResolveSteeringMemoInput): ResolveSte
       manifest_path: paths.manifestPath,
       digest_path: paths.digestPath,
       replayed: false,
+      warnings,
     };
   });
+}
+
+function tryReadManifestForGate(paths: EvidencePaths): { manifest: VerificationManifest | null; invalid: boolean } {
+  if (!existsSync(paths.manifestPath)) return { manifest: null, invalid: false };
+  try {
+    return { manifest: readManifest(paths), invalid: false };
+  } catch {
+    return { manifest: null, invalid: true };
+  }
 }
 
 /** Evaluate whether a plan satisfies its declared verification cadence and has no open Steering Memos. */
@@ -1683,7 +1810,7 @@ export function evaluateVerificationGate(input: EvaluateVerificationGateInput): 
     body = split.body;
     frontmatter = split.frontmatter.trim() !== "" ? parseDocumentFrontmatter(split.frontmatter, input.planFilePath) : {};
   } catch {
-    const manifest = existsSync(paths.manifestPath) ? readManifest(paths) : null;
+    const { manifest } = tryReadManifestForGate(paths);
     const openMemos = scanOpenMemos(paths.steeringDir, manifest?.memos ?? []);
     return {
       applicable: true,
@@ -1723,8 +1850,20 @@ export function evaluateVerificationGate(input: EvaluateVerificationGateInput): 
     };
   }
 
-  const manifest = existsSync(paths.manifestPath) ? readManifest(paths) : null;
+  const { manifest, invalid } = tryReadManifestForGate(paths);
   const openMemos = scanOpenMemos(paths.steeringDir, manifest?.memos ?? []);
+  if (invalid) {
+    return {
+      applicable: true,
+      ok: false,
+      cadence,
+      missing_checkpoints: ["manifest-invalid"],
+      open_memos: openMemos,
+      attempts_count: 0,
+      manifest_path: paths.manifestPath,
+      digest_path: paths.digestPath,
+    };
+  }
   const requestedPlanId = input.planId?.trim() ?? "";
   if (manifest !== null && requestedPlanId !== "" && manifest.plan_id !== requestedPlanId) {
     return {
@@ -1739,24 +1878,7 @@ export function evaluateVerificationGate(input: EvaluateVerificationGateInput): 
     };
   }
 
-  let missingCheckpoints: string[];
-  try {
-    missingCheckpoints = missingCheckpointsFor(manifest, cadence, body);
-  } catch (error) {
-    if (error instanceof VerificationError) {
-      return {
-        applicable: true,
-        ok: false,
-        cadence,
-        missing_checkpoints: ["invalid-checkpoint-spec"],
-        open_memos: openMemos,
-        attempts_count: manifest?.attempts.length ?? 0,
-        manifest_path: paths.manifestPath,
-        digest_path: paths.digestPath,
-      };
-    }
-    throw error;
-  }
+  const missingCheckpoints = missingCheckpointsFor(manifest, cadence, body);
 
   return {
     applicable: true,
@@ -1770,21 +1892,74 @@ export function evaluateVerificationGate(input: EvaluateVerificationGateInput): 
   };
 }
 
-/** Inspect verification state, disk-scanned open memos, and optional gate status. */
+/** Inspect verification state, disk-scanned open memos, soft-lint warnings, and next hints. */
 export function inspectVerification(input: InspectVerificationInput): InspectVerificationResult {
   const paths = evidencePaths(input.harnessRoot, input.workflowId);
   const exists = existsSync(paths.manifestPath);
   const manifest = exists ? readManifest(paths) : null;
   const openMemos = scanOpenMemos(paths.steeringDir, manifest?.memos ?? []);
-  const gate =
+  const effectivePlanFile =
     input.planFilePath !== undefined
+      ? input.planFilePath
+      : manifest !== null && existsSync(manifest.plan_path)
+        ? manifest.plan_path
+        : undefined;
+  const gate =
+    effectivePlanFile !== undefined
       ? evaluateVerificationGate({
           harnessRoot: input.harnessRoot,
           workflowId: input.workflowId,
           planId: manifest?.plan_id ?? "",
-          planFilePath: input.planFilePath,
+          planFilePath: effectivePlanFile,
         })
       : null;
+
+  const warnings: string[] = [];
+  const next: string[][] = [];
+
+  if (!exists) {
+    warnings.push(`Verification manifest is not initialized for workflow ${input.workflowId}.`);
+    next.push(["mstar", "verify", "init", "--workflow", input.workflowId, "--plan", "<plan-id>"]);
+  } else if (manifest !== null) {
+    if (manifest.verification_cadence === "ad-hoc") {
+      warnings.push("Workspace is initialized in ad-hoc cadence mode.");
+    }
+    const unpinnedCount = manifest.attempts.filter((a) => a.cp_sha === "unpinned").length;
+    if (unpinnedCount > 0) {
+      warnings.push(`${unpinnedCount} verification attempt(s) were recorded with unpinned cp_sha.`);
+    }
+  }
+  if (openMemos.length > 0) {
+    warnings.push(`Open Steering Memo(s): ${openMemos.join(", ")}.`);
+    next.push([
+      "mstar",
+      "verify",
+      "resolve-memo",
+      "--workflow",
+      input.workflowId,
+      "--memo",
+      openMemos[0]!,
+      "--disposition",
+      "fixed-and-reverified",
+    ]);
+  }
+  if (gate !== null && gate.applicable && gate.missing_checkpoints.length > 0) {
+    warnings.push(`Unrecorded or incomplete checkpoint(s): ${gate.missing_checkpoints.join(", ")}.`);
+    const nextCp = gate.missing_checkpoints[0]!;
+    if (!nextCp.startsWith("manifest-") && !nextCp.startsWith("plan-") && nextCp !== "declared-checkpoints") {
+      next.push([
+        "mstar",
+        "verify",
+        "record",
+        "--workflow",
+        input.workflowId,
+        "--cp",
+        nextCp,
+        "--verdict",
+        "on-track",
+      ]);
+    }
+  }
 
   return {
     exists,
@@ -1795,5 +1970,7 @@ export function inspectVerification(input: InspectVerificationInput): InspectVer
     manifest,
     open_memos: openMemos,
     gate,
+    warnings,
+    next,
   };
 }

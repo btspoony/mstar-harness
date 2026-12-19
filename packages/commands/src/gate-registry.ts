@@ -476,7 +476,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "initializes or refreshes verification evidence state for a workflow",
     protectedRisk: "a verification manifest overwritten for a different plan id or cadence, breaking checkpoint tracking",
     recovery: { registrationId: "verify.manifest-conflict" },
-    testSelector: "packages/commands/src/families/verify.test.ts::verify.init initializes sync and async plans and refuses final cadence",
+    testSelector: "packages/commands/src/families/verify.test.ts::verify.init supports minimal flags, soft-lands final cadence, and refuses plan conflict",
   },
   {
     id: "verify.packet",

@@ -287,12 +287,18 @@ export const PROBES: Record<string, Probe> = {
       return envelope;
     },
     refused: async (f) => {
-      const finalPlan = join(f.scratch, "verify-final-plan.md");
-      writeFileSync(finalPlan, "---\nverification_cadence: final\nverification_surface: cli\n---\n");
-      const envelope = await refused(run(f, "verify.init", {
-        workflow: f.workflowId, plan: f.planId, planFile: finalPlan, harness: f.harness,
+      const syncPlan = join(f.scratch, "verify-conflict-plan.md");
+      writeFileSync(
+        syncPlan,
+        "---\nverification_cadence: sync-checkpoint\nverification_surface: cli\ngoal_contract_revision: gc-1\n---\n\n## Goal Contract\n\nVerify CLI.\n\n## Verification Checkpoints\n\n- CP1: Basic check\n",
+      );
+      await ok(run(f, "verify.init", {
+        workflow: f.workflowId, plan: f.planId, planFile: syncPlan, harness: f.harness,
       }));
-      assert.equal(envelope.code, "verify.unsupported-cadence");
+      const envelope = await refused(run(f, "verify.init", {
+        workflow: f.workflowId, plan: "other-plan", planFile: syncPlan, harness: f.harness,
+      }));
+      assert.equal(envelope.code, "verify.manifest-conflict");
       return envelope;
     },
   },
@@ -395,7 +401,7 @@ export const PROBES: Record<string, Probe> = {
       return envelope;
     },
     refused: unreachable(
-      "packages/commands/src/families/verify.ts execute(status) returns ok with exists: false when no manifest exists; refusal occurs only on corrupt manifest or invalid workflow id (status usage).",
+      "packages/commands/src/families/verify.ts execute(status) returns ok with exists: false when no manifest exists; unsafe workflow ids fail assertSafePathComponent with status: 'refused' (verify.invalid-input, exit 1), and an unresolvable harness root returns status: 'refused' (verify.harness-unresolved, exit 1). A blank workflow id fails schema admission with status: 'usage' (exit 2).",
       "usage",
       (f) => run(f, "verify.status", { workflow: "", harness: f.harness }),
     ),

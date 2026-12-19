@@ -56,7 +56,7 @@ function fixture(): {
       "",
       "## Verification Checkpoints",
       "",
-      "- CP1: Initialization and packet output",
+      "- CP1: Initialization and packet output; deferred=CP2",
       "- CP2: Steering Memo lifecycle",
       "",
     ].join("\n"),
@@ -139,6 +139,14 @@ function invocation(cwd: string, controlRoot: string | null = null): InvocationC
   };
 }
 
+function recoveryOf(envelope: CommandEnvelope): string {
+  if ("details" in envelope && envelope.details !== null && typeof envelope.details === "object") {
+    const recovery = (envelope.details as Record<string, unknown>).recovery;
+    if (typeof recovery === "string") return recovery;
+  }
+  return "";
+}
+
 function dataOf(envelope: CommandEnvelope): Record<string, unknown> {
   if (!("data" in envelope) || envelope.data === null || typeof envelope.data !== "object" || Array.isArray(envelope.data)) {
     return {};
@@ -147,7 +155,7 @@ function dataOf(envelope: CommandEnvelope): Record<string, unknown> {
 }
 
 describe("verify command family", () => {
-  test("verify.init initializes sync and async plans and refuses final cadence", async () => {
+  test("verify.init supports minimal flags, soft-lands final cadence, and refuses plan conflict", async () => {
     const f = fixture();
     const ctx = invocation(f.root);
 
@@ -181,12 +189,24 @@ describe("verify command family", () => {
       planFile: f.finalPlan,
       harness: f.harness,
     }, ctx);
-    expect(finalRes.status).toBe("refused");
-    expect(finalRes.code).toBe("verify.unsupported-cadence");
-    expect(finalRes.exitCode).toBe(1);
+    expect(finalRes.status).toBe("ok");
+    const finalData = dataOf(finalRes);
+    const finalManifest = finalData.manifest as { verification_cadence: string };
+    expect(finalManifest.verification_cadence).toBe("ad-hoc");
+    expect((finalData.warnings as string[]).some((w) => w.includes("ad-hoc"))).toBe(true);
+
+    const conflictRes = await executeCommand("verify.init", {
+      workflow: "wf-sync",
+      plan: "other-plan",
+      planFile: f.syncPlan,
+      harness: f.harness,
+    }, ctx);
+    expect(conflictRes.status).toBe("refused");
+    expect(conflictRes.code).toBe("verify.manifest-conflict");
+    expect(conflictRes.exitCode).toBe(1);
   });
 
-  test("verify.packet builds a clean blind packet and refuses contaminated input", async () => {
+  test("verify.packet builds a clean blind packet, supports inline text and soft-lint warnings, and refuses hard leaks", async () => {
     const f = fixture();
     const ctx = invocation(f.root);
     await executeCommand("verify.init", {
@@ -200,8 +220,6 @@ describe("verify command family", () => {
       workflow: "wf-pkt",
       cp: "CP1",
       observation: f.obsFile,
-      inSlice: "init output",
-      deferred: "CP2",
       harness: f.harness,
     }, ctx);
     expect(okRes.status).toBe("ok");
@@ -209,6 +227,16 @@ describe("verify command family", () => {
     const packetContent = readFileSync(packetPath, "utf8");
     expect(packetContent).toContain("## Goal Contract");
     expect(packetContent).toContain("runtime output: status ok");
+    expect(packetContent).toContain("deferred_exclusions: CP2");
+
+    const inlineRes = await executeCommand("verify.packet", {
+      workflow: "wf-pkt",
+      cp: "CP1",
+      observationText: "status ok\n## Findings\nnote",
+      harness: f.harness,
+    }, ctx);
+    expect(inlineRes.status).toBe("ok");
+    expect((dataOf(inlineRes).warnings as string[]).some((w) => w.includes("## Findings"))).toBe(true);
 
     const badRes = await executeCommand("verify.packet", {
       workflow: "wf-pkt",
@@ -219,9 +247,11 @@ describe("verify command family", () => {
     expect(badRes.status).toBe("refused");
     expect(badRes.code).toBe("verify.packet-contaminated");
     expect(badRes.exitCode).toBe(1);
+    expect(recoveryOf(badRes)).toContain("--base-observation");
+    expect(recoveryOf(badRes)).toContain("--cp-observation");
   });
 
-  test("verify.record appends attempts and opens Steering Memos on drift", async () => {
+  test("verify.record accepts minimal flags with optional report and summary", async () => {
     const f = fixture();
     const ctx = invocation(f.root);
     await executeCommand("verify.init", {
@@ -234,27 +264,26 @@ describe("verify command family", () => {
     const driftRes = await executeCommand("verify.record", {
       workflow: "wf-rec",
       cp: "CP1",
-      cpSha: "sha-1",
       verdict: "impl-drift",
-      report: f.reportFile,
+      summary: "missing response header",
       counterexample: "output missed header",
       harness: f.harness,
     }, ctx);
     expect(driftRes.status).toBe("ok");
     const driftData = dataOf(driftRes);
-    const attempt = driftData.attempt as { attempt_id: string; verdict: string };
+    const attempt = driftData.attempt as { attempt_id: string; verdict: string; report_path: string | null; summary: string | null };
     const memo = driftData.memo as { memo_id: string; status: string };
     expect(attempt.attempt_id).toBe("att-001");
     expect(attempt.verdict).toBe("impl-drift");
+    expect(attempt.report_path).toBeNull();
+    expect(attempt.summary).toBe("missing response header");
     expect(memo.memo_id).toBe("memo-001");
     expect(memo.status).toBe("open");
 
     const dupRes = await executeCommand("verify.record", {
       workflow: "wf-rec",
       cp: "CP1",
-      cpSha: "sha-2",
       verdict: "on-track",
-      report: f.recoveryReportFile,
       attemptId: "att-001",
       harness: f.harness,
     }, ctx);
@@ -262,7 +291,7 @@ describe("verify command family", () => {
     expect(dupRes.code).toBe("verify.attempt-duplicate");
   });
 
-  test("verify.resolve-memo refuses invalid recovery and accepts same-CP on-track recovery", async () => {
+  test("verify.resolve-memo refuses invalid recovery and auto-binds same-CP on-track recovery", async () => {
     const f = fixture();
     const ctx = invocation(f.root);
     await executeCommand("verify.init", {
@@ -317,7 +346,6 @@ describe("verify command family", () => {
       workflow: "wf-res",
       memo: memoId,
       disposition: "fixed-and-reverified",
-      recoveryAttempt: cp1AttemptId,
       harness: f.harness,
     }, ctx);
     expect(resolved.status).toBe("ok");
@@ -326,7 +354,7 @@ describe("verify command family", () => {
     expect(resolvedMemo.recovery_attempt_id).toBe(cp1AttemptId);
   });
 
-  test("verify.status reports open memos and missing checkpoints", async () => {
+  test("verify.status reports open memos, missing checkpoints, warnings, and next hints", async () => {
     const f = fixture();
     const ctx = invocation(f.root);
     await executeCommand("verify.init", {
@@ -346,7 +374,6 @@ describe("verify command family", () => {
 
     const statusRes = await executeCommand("verify.status", {
       workflow: "wf-stat",
-      planFile: f.syncPlan,
       harness: f.harness,
     }, ctx);
     expect(statusRes.status).toBe("ok");
@@ -356,6 +383,19 @@ describe("verify command family", () => {
     const gate = statusData.gate as { ok: boolean; missing_checkpoints: string[] };
     expect(gate.ok).toBe(false);
     expect(gate.missing_checkpoints).toEqual(["CP1", "CP2"]);
+    expect((statusData.warnings as string[]).length).toBeGreaterThan(0);
+    expect((statusData.next as string[][]).length).toBeGreaterThan(0);
+  });
+
+  test("separates unresolved harness root from manifest-not-found recovery", async () => {
+    const f = fixture();
+    const ctx = invocation(f.root, null);
+    const res = await executeCommand("verify.status", { workflow: "wf-no-harness" }, ctx);
+    expect(res.status).toBe("refused");
+    expect(res.code).toBe("verify.harness-unresolved");
+    expect(recoveryOf(res)).toContain("--harness <dir>");
+    expect(recoveryOf(res)).toContain("mstar harness paths");
+    expect(recoveryOf(res)).not.toContain("mstar verify init");
   });
 
   test("rejects invalid input with usage exit code 2 and classifies all verify verbs as non-seat", async () => {
@@ -365,9 +405,7 @@ describe("verify command family", () => {
     const badVerdict = await executeCommand("verify.record", {
       workflow: "wf-bad",
       cp: "CP1",
-      cpSha: "sha-1",
       verdict: "looks-fine",
-      report: f.reportFile,
       harness: f.harness,
     }, ctx);
     expect(badVerdict.status).toBe("usage");
