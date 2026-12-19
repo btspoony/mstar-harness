@@ -174,6 +174,7 @@ import {
 } from "./rule-duplication.ts";
 import { ENGINE_CHECK_MARKER, blockquoteRuns } from "./skill-callout-contract.ts";
 import {
+  DEFAULT_MAX_LINE_CHARS,
   SKILL_BUDGETS_MANIFEST,
   checkSkillBudgets,
   readSkillBudgets,
@@ -379,18 +380,61 @@ function gateSurfaceSnapshots(): Omit<GateSurfaceInput, "ci"> | null {
       .map((l) => l.trim())
       .filter(Boolean);
 
+    const manifestBase = manifestEntries(list(read(SKILL_BUDGETS_MANIFEST, "base")));
+    const manifestHead = manifestEntries(list(read(SKILL_BUDGETS_MANIFEST, "head")));
+    const allChangedFiles = [...new Set([...changedFiles, ...untracked])];
+
+    // see scripts/skill-budgets.ts — derive bootstrap state from base code so removing legacy entries never re-opens it.
+    let maxLineCharsEnforcedInBase = true;
+    try {
+      const baseBudgetsSource = execFileSync("git", ["show", `${base}:scripts/skill-budgets.ts`], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      if (!baseBudgetsSource.includes("DEFAULT_MAX_LINE_CHARS")) {
+        maxLineCharsEnforcedInBase = false;
+      }
+    } catch {
+      maxLineCharsEnforcedInBase = true;
+    }
+
+    const bootstrapMaxLineCharsBounds = new Map<string, number>();
+    if (!maxLineCharsEnforcedInBase) {
+      const changedSet = new Set(allChangedFiles);
+      for (const entry of manifestHead) {
+        if (entry.maxLineChars === undefined || changedSet.has(entry.file)) continue;
+        try {
+          const text = readFileSync(join(root, entry.file), "utf8");
+          const lines = text.split(/\r\n|\r|\n/);
+          if (lines[lines.length - 1] === "") lines.pop();
+          let longest = 0;
+          for (const line of lines) {
+            const len = [...line].length;
+            if (len > longest) longest = len;
+          }
+          if (longest > DEFAULT_MAX_LINE_CHARS) {
+            bootstrapMaxLineCharsBounds.set(entry.file, Math.ceil(longest / 50) * 50);
+          }
+        } catch {
+          continue;
+        }
+      }
+    }
+
     const snapshots = {
       manifest: {
-        base: manifestEntries(list(read(SKILL_BUDGETS_MANIFEST, "base"))),
-        head: manifestEntries(list(read(SKILL_BUDGETS_MANIFEST, "head"))),
+        base: manifestBase,
+        head: manifestHead,
       },
       allowlists: allowlistPaths.map((file) => ({
         file,
         base: list(read(file, "base")),
         head: list(read(file, "head")),
       })),
-      changedFiles: [...new Set([...changedFiles, ...untracked])],
+      changedFiles: allChangedFiles,
       hasRange: true,
+      maxLineCharsEnforcedInBase,
+      bootstrapMaxLineCharsBounds,
     };
     return { ...snapshots, failures };
   } catch {
@@ -481,6 +525,10 @@ export type GateSurfaceInput = {
   /** Gate files present but unreadable or unparseable. Carried as failures
    * instead of an empty collection, which would hide a widening. */
   failures?: string[];
+  // see scripts/skill-budgets.ts — true (default) once base defines DEFAULT_MAX_LINE_CHARS; false only for the one-time bootstrap.
+  maxLineCharsEnforcedInBase?: boolean;
+  // see scripts/skill-budgets.ts — per-file Math.ceil(longestLine / 50) * 50 caps enforced during the one-time bootstrap.
+  bootstrapMaxLineCharsBounds?: ReadonlyMap<string, number>;
 };
 
 /** The signature string of an allowlist entry, or null (non-string / absent). */
@@ -563,7 +611,7 @@ export function checkGateSurfaceChange(input: GateSurfaceInput): string[] {
 
   if (input.manifest) {
     const base = new Map(input.manifest.base.map((e) => [e.file, e]));
-    const checkMaxLineChars = input.manifest.base.some((e) => e.maxLineChars !== undefined);
+    const maxLineCharsEnforcedInBase = input.maxLineCharsEnforcedInBase ?? true;
     for (const entry of input.manifest.head) {
       const before = base.get(entry.file);
       if (before === undefined) {
@@ -577,20 +625,39 @@ export function checkGateSurfaceChange(input: GateSurfaceInput): string[] {
           entry.file,
         );
       }
-      if (before.maxChars !== undefined && entry.maxChars !== undefined && entry.maxChars > before.maxChars) {
-        requirePayment(
-          "scripts/skill-budgets.manifest.json",
-          `raised maxChars ${before.maxChars}→${entry.maxChars}`,
-          entry.file,
-        );
-      }
-      if (checkMaxLineChars && entry.maxLineChars !== undefined) {
-        if (before.maxLineChars === undefined) {
+      if (before.maxChars !== undefined) {
+        if (entry.maxChars === undefined) {
           requirePayment(
             "scripts/skill-budgets.manifest.json",
-            `added maxLineChars=${entry.maxLineChars}`,
+            `removed maxChars (was ${before.maxChars})`,
             entry.file,
           );
+        } else if (entry.maxChars > before.maxChars) {
+          requirePayment(
+            "scripts/skill-budgets.manifest.json",
+            `raised maxChars ${before.maxChars}→${entry.maxChars}`,
+            entry.file,
+          );
+        }
+      }
+      if (entry.maxLineChars !== undefined) {
+        if (before.maxLineChars === undefined) {
+          if (maxLineCharsEnforcedInBase) {
+            requirePayment(
+              "scripts/skill-budgets.manifest.json",
+              `added maxLineChars=${entry.maxLineChars}`,
+              entry.file,
+            );
+          } else {
+            const bound = input.bootstrapMaxLineCharsBounds?.get(entry.file);
+            if (bound === undefined || entry.maxLineChars > bound) {
+              const reason =
+                bound === undefined
+                  ? `added bootstrap maxLineChars=${entry.maxLineChars} (file has no legacy line > ${DEFAULT_MAX_LINE_CHARS} chars)`
+                  : `added bootstrap maxLineChars=${entry.maxLineChars} exceeding legacy bound ${bound}`;
+              requirePayment("scripts/skill-budgets.manifest.json", reason, entry.file);
+            }
+          }
         } else if (entry.maxLineChars > before.maxLineChars) {
           requirePayment(
             "scripts/skill-budgets.manifest.json",

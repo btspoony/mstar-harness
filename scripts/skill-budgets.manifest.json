@@ -151,7 +151,7 @@
   { "file": "skills/mstar-roles/references/project-manager/dispatch-and-assignment.md", "maxLines": 310, "maxChars": 28400, "maxLineChars": 1750 },
   { "file": "skills/mstar-roles/references/project-manager/operating-contract.md", "maxLines": 150, "maxChars": 17000, "maxLineChars": 800 },
   { "file": "skills/mstar-roles/references/project-manager/plan-management.md", "maxLines": 90, "maxChars": 19500, "maxLineChars": 1750 },
-  { "file": "skills/mstar-roles/references/project-manager/pr-delivery.md", "maxLines": 200, "maxChars": 42900, "maxLineChars": 2400 },
+  { "file": "skills/mstar-roles/references/project-manager/pr-delivery.md", "maxLines": 200, "maxChars": 42950, "maxLineChars": 2400 },
   { "file": "skills/mstar-roles/references/project-manager/pr-description.md", "maxLines": 45, "maxChars": 5300, "maxLineChars": 1650 },
   { "file": "skills/mstar-roles/references/project-manager/qc-and-residuals.md", "maxLines": 100, "maxChars": 7150 },
   { "file": "skills/mstar-roles/references/project-manager/routing-and-dev-allocation.md", "maxLines": 101, "maxChars": 9700, "maxLineChars": 750 },
@@ -179,7 +179,7 @@
   { "file": "skills/mstar-sdd/references/red-flags-and-cli.md", "maxLines": 30, "maxChars": 2100 },
   { "file": "skills/mstar-sdd/references/sticky-implementer-session.md", "maxLines": 110, "maxChars": 6650 },
   { "file": "skills/mstar-sdd/references/task-reviewer-prompt.md", "maxLines": 100, "maxChars": 6150 },
-  { "file": "skills/mstar-skill-authoring/SKILL.md", "maxLines": 150, "maxChars": 7600 },
+  { "file": "skills/mstar-skill-authoring/SKILL.md", "maxLines": 150, "maxChars": 7700 },
   { "file": "skills/mstar-skill-authoring/references/agent-text-ablation.md", "maxLines": 70, "maxChars": 7200 },
   { "file": "skills/mstar-skill-authoring/references/command-entries/codebase-skills-improve.md", "maxLines": 24, "maxChars": 2200 },
   { "file": "skills/mstar-skill-authoring/references/context-economy.md", "maxLines": 22, "maxChars": 2550 },
@@ -214,6 +214,6 @@
   { "file": "skills/orche/references/report.md", "maxLines": 30, "maxChars": 1800 },
   { "file": "skills/orche/references/wish-handoff.md", "maxLines": 40, "maxChars": 4050 },
   { "file": "skills/pm-iteration/SKILL.md", "maxLines": 50, "maxChars": 3950 },
-  { "file": "skills/pm-iteration/references/entry-modes.md", "maxLines": 50, "maxChars": 6400, "maxLineChars": 700 },
+  { "file": "skills/pm-iteration/references/entry-modes.md", "maxLines": 50, "maxChars": 6500, "maxLineChars": 700 },
   { "file": "skills/pm/SKILL.md", "maxLines": 50, "maxChars": 3200 }
 ]

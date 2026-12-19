@@ -2168,7 +2168,7 @@ describe("checkGateSurfaceChange — Guard 14 gate-surface self-approval", () =>
     expect(failures[0]).toContain("raised expectedCount 1→3");
   });
 
-  test("bootstrap of maxLineChars passes when base manifest has no maxLineChars entries yet", () => {
+  test("one-time bootstrap of maxLineChars passes only within legacy bounds and rejects inflated or unexempted files", () => {
     expect(
       checkGateSurfaceChange({
         manifest: {
@@ -2181,9 +2181,59 @@ describe("checkGateSurfaceChange — Guard 14 gate-surface self-approval", () =>
             { file: "skills/b/SKILL.md", maxLines: 50, maxChars: 4000 },
           ],
         },
+        maxLineCharsEnforcedInBase: false,
+        bootstrapMaxLineCharsBounds: new Map([["skills/a/SKILL.md", 750]]),
         ...range(["scripts/skill-budgets.manifest.json"]),
       }),
     ).toEqual([]);
+
+    const inflatedFailures = checkGateSurfaceChange({
+      manifest: {
+        base: [{ file: "skills/a/SKILL.md", maxLines: 40, maxChars: 3000 }],
+        head: [{ file: "skills/a/SKILL.md", maxLines: 40, maxChars: 3000, maxLineChars: 800 }],
+      },
+      maxLineCharsEnforcedInBase: false,
+      bootstrapMaxLineCharsBounds: new Map([["skills/a/SKILL.md", 750]]),
+      ...range(["scripts/skill-budgets.manifest.json"]),
+    });
+    expect(inflatedFailures).toHaveLength(1);
+    expect(inflatedFailures[0]).toContain("exceeding legacy bound 750");
+
+    const cleanFileFailures = checkGateSurfaceChange({
+      manifest: {
+        base: [{ file: "skills/clean/SKILL.md", maxLines: 40, maxChars: 3000 }],
+        head: [{ file: "skills/clean/SKILL.md", maxLines: 40, maxChars: 3000, maxLineChars: 650 }],
+      },
+      maxLineCharsEnforcedInBase: false,
+      bootstrapMaxLineCharsBounds: new Map(),
+      ...range(["scripts/skill-budgets.manifest.json"]),
+    });
+    expect(cleanFileFailures).toHaveLength(1);
+    expect(cleanFileFailures[0]).toContain("no legacy line > 600 chars");
+  });
+
+  test("standalone maxLineChars addition fails closed by default even when base has zero maxLineChars entries", () => {
+    const omittedFlagFailures = checkGateSurfaceChange({
+      manifest: {
+        base: [{ file: "skills/clean/SKILL.md", maxLines: 40, maxChars: 3000 }],
+        head: [{ file: "skills/clean/SKILL.md", maxLines: 40, maxChars: 3000, maxLineChars: 650 }],
+      },
+      ...range(["scripts/skill-budgets.manifest.json"]),
+    });
+    expect(omittedFlagFailures).toHaveLength(1);
+    expect(omittedFlagFailures[0]).toContain("added maxLineChars=650");
+    expect(omittedFlagFailures[0]).toContain("skills/clean/SKILL.md is not in the same change set");
+
+    const enforcedFlagFailures = checkGateSurfaceChange({
+      manifest: {
+        base: [{ file: "skills/clean/SKILL.md", maxLines: 40, maxChars: 3000 }],
+        head: [{ file: "skills/clean/SKILL.md", maxLines: 40, maxChars: 3000, maxLineChars: 650 }],
+      },
+      maxLineCharsEnforcedInBase: true,
+      ...range(["scripts/skill-budgets.manifest.json"]),
+    });
+    expect(enforcedFlagFailures).toHaveLength(1);
+    expect(enforcedFlagFailures[0]).toContain("added maxLineChars=650");
   });
 
   test("standalone maxLineChars addition or raise fails closed once base manifest carries maxLineChars", () => {
@@ -2216,7 +2266,7 @@ describe("checkGateSurfaceChange — Guard 14 gate-surface self-approval", () =>
     expect(raisedFailures[0]).toContain("skills/legacy/SKILL.md is not in the same change set");
   });
 
-  test("standalone maxChars raise fails closed, while lowering or removing maxChars or maxLineChars stands alone", () => {
+  test("standalone maxChars raise or removal fails closed, while lowering maxChars/maxLineChars or removing optional maxLineChars stands alone", () => {
     const raisedMaxChars = checkGateSurfaceChange({
       manifest: {
         base: [{ file: "skills/a/SKILL.md", maxLines: 40, maxChars: 3000, maxLineChars: 750 }],
@@ -2228,6 +2278,17 @@ describe("checkGateSurfaceChange — Guard 14 gate-surface self-approval", () =>
     expect(raisedMaxChars[0]).toContain("raised maxChars 3000→3500");
     expect(raisedMaxChars[0]).toContain("skills/a/SKILL.md is not in the same change set");
 
+    const removedMaxChars = checkGateSurfaceChange({
+      manifest: {
+        base: [{ file: "skills/b/SKILL.md", maxLines: 40, maxChars: 3000 }],
+        head: [{ file: "skills/b/SKILL.md", maxLines: 40 }],
+      },
+      ...range(["README.md"]),
+    });
+    expect(removedMaxChars).toHaveLength(1);
+    expect(removedMaxChars[0]).toContain("removed maxChars (was 3000)");
+    expect(removedMaxChars[0]).toContain("skills/b/SKILL.md is not in the same change set");
+
     expect(
       checkGateSurfaceChange({
         manifest: {
@@ -2237,7 +2298,7 @@ describe("checkGateSurfaceChange — Guard 14 gate-surface self-approval", () =>
           ],
           head: [
             { file: "skills/a/SKILL.md", maxLines: 40, maxChars: 2500, maxLineChars: 650 },
-            { file: "skills/b/SKILL.md", maxLines: 40 },
+            { file: "skills/b/SKILL.md", maxLines: 40, maxChars: 3000 },
           ],
         },
         ...range([]),
