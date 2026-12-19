@@ -559,5 +559,45 @@ describe("pr checks", () => {
     const goneCwd = await checks.execute({ pr: "9" }, context);
     expect(goneCwd).toMatchObject({ status: "refused", code: "process.cwd-not-found", exitCode: 1 });
     expect(goneCwd.status === "ok" ? "" : (goneCwd.details?.recovery as string)).toContain("mstar pr checks --pr <n>");
+    expect(goneCwd.status === "ok" ? "" : (goneCwd.details?.recovery as string)).toContain("mstar mcp --workspace");
+  });
+
+  test("refuses wrong-target, unreadable, and page-cap from the built-in github adapter", async () => {
+    const { context } = fixture();
+    const checks = command("pr.checks");
+
+    context.effects.spawn = async () => ({
+      exitCode: 0, signal: null, stderr: "",
+      stdout: JSON.stringify({ url: "https://github.com/o/r/pull/99", headRefOid: HEAD, commits: [{ oid: HEAD }] }),
+    });
+    const wrongTarget = await checks.execute({ pr: "9" }, context);
+    expect(wrongTarget).toMatchObject({ status: "refused", code: "pr.checks.wrong-target", exitCode: 1 });
+    expect(wrongTarget.status === "ok" ? "" : (wrongTarget.details?.recovery as string)).toContain("mstar pr checks --pr <n>");
+
+    context.effects.spawn = async () => ({ exitCode: 0, signal: null, stderr: "", stdout: "{ not json" });
+    const unreadable = await checks.execute({ pr: "9" }, context);
+    expect(unreadable).toMatchObject({ status: "refused", code: "pr.checks.unreadable", exitCode: 1 });
+    expect(unreadable.status === "ok" ? "" : (unreadable.details?.recovery as string)).toContain("mstar pr checks --pr <n>");
+
+    const fullPage = Array.from({ length: 100 }, (_, i) => ({ id: i + 1, body: `comment ${i}` }));
+    context.effects.spawn = async (request) => {
+      const argv = request.argv.map(String);
+      if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view") {
+        return { exitCode: 0, signal: null, stderr: "", stdout: JSON.stringify({ url: "https://github.com/o/r/pull/9", headRefOid: HEAD, commits: [{ oid: HEAD }] }) };
+      }
+      if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "checks") {
+        return { exitCode: 0, signal: null, stderr: "", stdout: JSON.stringify([]) };
+      }
+      if (argv[0] === "gh" && argv[1] === "api" && argv[2]?.includes("/check-runs")) {
+        return { exitCode: 0, signal: null, stderr: "", stdout: JSON.stringify({ check_runs: [] }) };
+      }
+      if (argv[0] === "gh" && argv[1] === "api" && argv[2]?.includes("/issues/9/comments")) {
+        return { exitCode: 0, signal: null, stderr: "", stdout: JSON.stringify(fullPage) };
+      }
+      return { exitCode: 0, signal: null, stderr: "", stdout: JSON.stringify([]) };
+    };
+    const capped = await checks.execute({ pr: "9", maxPages: "1" }, context);
+    expect(capped).toMatchObject({ status: "refused", code: "pr.checks.page-cap", exitCode: 1 });
+    expect(capped.status === "ok" ? "" : (capped.details?.recovery as string)).toContain("mstar pr checks --pr <n> --max-pages <n>");
   });
 });

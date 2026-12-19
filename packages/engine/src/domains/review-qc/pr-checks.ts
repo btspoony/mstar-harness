@@ -89,6 +89,7 @@ export interface PrChecksResult {
     summary: string | null;
     verdict: string | null;
     omittedFindingsCount: number;
+    anchoredLineCommentsCount: number;
     inherited: boolean;
     reviewedHead: string | null;
   };
@@ -111,7 +112,7 @@ export function parseBotReviewComment(body: string, markerPrefix: string): Parse
   const verdictMatch = /Verdict:\s*`([^`]*)`/.exec(body);
   const omittedMatch = /\(\+(\d+)\s+more\s+findings?\s+omitted\)/i.exec(body);
   return {
-    sha: shaMatch?.[1] ?? null,
+    sha: shaMatch?.[1]?.toLowerCase() ?? null,
     verdict: verdictMatch?.[1] ?? null,
     omittedFindingsCount: omittedMatch === null ? 0 : Number(omittedMatch[1]),
   };
@@ -129,6 +130,16 @@ function newestCheckRun(runs: readonly PrCommitCheckRunInput[]): PrCommitCheckRu
   let best = runs[0]!;
   for (let i = 1; i < runs.length; i += 1) {
     const candidate = runs[i]!;
+    // see skills/mstar-roles/references/project-manager/pr-delivery.md — active reruns lack completedAt and must never be shadowed by an older completed run on the same head.
+    const bestIncomplete = best.status.toLowerCase() !== "completed";
+    const candidateIncomplete = candidate.status.toLowerCase() !== "completed";
+    if (candidateIncomplete !== bestIncomplete) {
+      if (candidateIncomplete) {
+        best = candidate;
+        bestIndex = i;
+      }
+      continue;
+    }
     const bestTime = timestampValue(best.completedAt);
     const candidateTime = timestampValue(candidate.completedAt);
     if (candidateTime > bestTime) {
@@ -187,13 +198,15 @@ function botActivityPrefix(botCheck: string): string {
 }
 
 function isBlockingVerdict(verdict: string | null): boolean {
-  if (verdict === null) return false;
+  if (verdict === null) return true;
   return verdict.trim().toLowerCase() !== "ship it";
 }
 
 function carriesInheritedSuccess(summary: string | null): boolean {
   if (typeof summary !== "string") return false;
-  return /\bsuccess\b/i.test(summary) && !/\bfailure\b/i.test(summary);
+  if (/\bfailure\b/i.test(summary)) return false;
+  if (/\b(?:no|not|without|non[- ]|never)\s+(?:\w+\s+){0,2}success\b/i.test(summary)) return false;
+  return /\bsuccess\b/i.test(summary);
 }
 
 function carriesInheritedFailure(summary: string | null): boolean {
@@ -203,8 +216,8 @@ function carriesInheritedFailure(summary: string | null): boolean {
 
 function compareMatches(compare: PrCompareInput | null | undefined, reviewedHead: string, head: string): boolean {
   if (compare === null || compare === undefined) return false;
-  const baseMatches = compare.baseSha === reviewedHead || compare.baseSha.startsWith(reviewedHead);
-  const headMatches = compare.headSha === head;
+  const baseMatches = compare.baseSha.toLowerCase() === reviewedHead.toLowerCase();
+  const headMatches = compare.headSha.toLowerCase() === head.toLowerCase();
   const statusMatches = compare.status === "identical" || compare.status === "ahead";
   return baseMatches && headMatches && statusMatches && compare.filesChanged === 0;
 }
@@ -260,6 +273,9 @@ export function evaluatePrChecks(input: EvaluatePrChecksInput): PrChecksResult {
   const headRuns = exactRuns.filter((run) => run.headSha === input.head);
   const activeExactRuns = exactRuns.filter((run) => run.status.toLowerCase() !== "completed");
   const latestComment = newestMarkedComment(input.issueComments ?? [], markerPrefix);
+  const anchoredLineCommentsCount = (input.lineComments ?? []).filter(
+    (comment) => comment.commitId.toLowerCase() === input.head.toLowerCase(),
+  ).length;
 
   let bot: PrChecksResult["bot"];
   if (headRuns.length > 0) {
@@ -275,6 +291,7 @@ export function evaluatePrChecks(input: EvaluatePrChecksInput): PrChecksResult {
       summary,
       verdict: latestComment?.verdict ?? null,
       omittedFindingsCount: latestComment?.omittedFindingsCount ?? 0,
+      anchoredLineCommentsCount,
     };
 
     if (statusLower !== "completed") {
@@ -301,7 +318,7 @@ export function evaluatePrChecks(input: EvaluatePrChecksInput): PrChecksResult {
         activeBlockers.push(`bot:${botCheck}:omitted-findings:${latestComment.omittedFindingsCount}`);
         bot = { ...base, state: "unsettled", inherited: false, reviewedHead: input.head };
       } else if (isBlockingVerdict(latestComment.verdict)) {
-        activeBlockers.push(`bot:${botCheck}:verdict-mismatch:${latestComment.verdict}`);
+        activeBlockers.push(`bot:${botCheck}:${latestComment.verdict === null ? "verdict-missing" : `verdict-mismatch:${latestComment.verdict}`}`);
         bot = { ...base, state: "unsettled", inherited: false, reviewedHead: input.head };
       } else {
         bot = { ...base, state: "settled", inherited: false, reviewedHead: input.head };
@@ -318,7 +335,7 @@ export function evaluatePrChecks(input: EvaluatePrChecksInput): PrChecksResult {
         activeBlockers.push(`bot:${botCheck}:omitted-findings:${latestComment.omittedFindingsCount}`);
         bot = { ...base, state: "unsettled", inherited: false, reviewedHead: latestComment.sha };
       } else if (isBlockingVerdict(latestComment.verdict)) {
-        activeBlockers.push(`bot:${botCheck}:verdict-mismatch:${latestComment.verdict}`);
+        activeBlockers.push(`bot:${botCheck}:${latestComment.verdict === null ? "verdict-missing" : `verdict-mismatch:${latestComment.verdict}`}`);
         bot = { ...base, state: "unsettled", inherited: false, reviewedHead: latestComment.sha };
       } else if (
         (conclusion === "success" || carriesInheritedSuccess(summary))
@@ -345,6 +362,7 @@ export function evaluatePrChecks(input: EvaluatePrChecksInput): PrChecksResult {
       summary: active.summary ?? null,
       verdict: latestComment?.verdict ?? null,
       omittedFindingsCount: latestComment?.omittedFindingsCount ?? 0,
+      anchoredLineCommentsCount,
       inherited: false,
       reviewedHead: null,
     };
@@ -358,6 +376,7 @@ export function evaluatePrChecks(input: EvaluatePrChecksInput): PrChecksResult {
       summary: null,
       verdict: null,
       omittedFindingsCount: 0,
+      anchoredLineCommentsCount,
       inherited: false,
       reviewedHead: null,
     };
@@ -372,6 +391,7 @@ export function evaluatePrChecks(input: EvaluatePrChecksInput): PrChecksResult {
       summary: null,
       verdict: latestComment?.verdict ?? null,
       omittedFindingsCount: latestComment?.omittedFindingsCount ?? 0,
+      anchoredLineCommentsCount,
       inherited: false,
       reviewedHead: latestComment?.sha ?? null,
     };

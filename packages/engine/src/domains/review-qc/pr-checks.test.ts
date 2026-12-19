@@ -16,7 +16,7 @@ function inspectorComment(sha: string, verdict: string, extra = ""): string {
 
 describe("parseBotReviewComment", () => {
   test("extracts sha, verdict, and omitted findings count from a marked comment", () => {
-    const body = inspectorComment(HEAD, "ship it", "Details\n(+3 more findings omitted)\n");
+    const body = inspectorComment(HEAD.toUpperCase(), "ship it", "Details\n(+3 more findings omitted)\n");
     expect(parseBotReviewComment(body, DEFAULT_INSPECTOR_MARKER_PREFIX)).toEqual({
       sha: HEAD,
       verdict: "ship it",
@@ -107,6 +107,102 @@ describe("evaluatePrChecks", () => {
     expect(result.bot.state).toBe("unsettled");
     expect(result.bot.verdict).toBe("needs fixes");
     expect(result.settled).toBe(false);
+  });
+
+  test("fails closed when a marker-publishing comment lacks a parsed Verdict line", () => {
+    const result = evaluatePrChecks({
+      head: HEAD,
+      requiredChecks: [],
+      checkRuns: [{
+        name: DEFAULT_PR_BOT_CHECK,
+        status: "completed",
+        conclusion: "success",
+        headSha: HEAD,
+        completedAt: "2026-12-19T10:00:00Z",
+      }],
+      issueComments: [{
+        body: `${DEFAULT_INSPECTOR_MARKER_PREFIX} publication:v1 mode=review sha=${HEAD} -->\nNo verdict line here\n`,
+        id: 1,
+      }],
+    });
+
+    expect(result.bot.state).toBe("unsettled");
+    expect(result.bot.verdict).toBeNull();
+    expect(result.settled).toBe(false);
+    expect(result.activeBlockers.some((entry) => entry.includes("verdict-missing"))).toBe(true);
+  });
+
+  test("prefers an active rerun on head over an older completed success run on head", () => {
+    const result = evaluatePrChecks({
+      head: HEAD,
+      requiredChecks: [{ name: "ci", status: "completed", conclusion: "success" }],
+      checkRuns: [
+        {
+          name: DEFAULT_PR_BOT_CHECK,
+          status: "completed",
+          conclusion: "success",
+          headSha: HEAD,
+          id: 10,
+          completedAt: "2026-12-19T10:00:00Z",
+        },
+        {
+          name: DEFAULT_PR_BOT_CHECK,
+          status: "in_progress",
+          conclusion: null,
+          headSha: HEAD,
+          id: 11,
+          completedAt: null,
+        },
+      ],
+      issueComments: [{ body: inspectorComment(HEAD, "ship it"), id: 1 }],
+    });
+
+    expect(result.bot.state).toBe("running");
+    expect(result.pushIdle).toBe(false);
+    expect(result.settled).toBe(false);
+  });
+
+  test("rejects negated success summaries for skipped empty-increment checks", () => {
+    for (const summary of ["no success", "did not achieve success", "without prior success"]) {
+      const result = evaluatePrChecks({
+        head: HEAD,
+        requiredChecks: [],
+        checkRuns: [{
+          name: DEFAULT_PR_BOT_CHECK,
+          status: "completed",
+          conclusion: "skipped",
+          headSha: HEAD,
+          completedAt: "2026-12-19T10:05:00Z",
+          summary,
+        }],
+        issueComments: [{ body: inspectorComment(PREV, "ship it"), id: 2 }],
+        compare: { baseSha: PREV, headSha: HEAD, status: "identical", filesChanged: 0 },
+      });
+      expect(result.bot.state).toBe("unsettled");
+      expect(result.settled).toBe(false);
+    }
+  });
+
+  test("counts only line comments anchored to the current head", () => {
+    const result = evaluatePrChecks({
+      head: HEAD,
+      requiredChecks: [],
+      checkRuns: [{
+        name: DEFAULT_PR_BOT_CHECK,
+        status: "completed",
+        conclusion: "success",
+        headSha: HEAD,
+        completedAt: "2026-12-19T10:00:00Z",
+      }],
+      issueComments: [{ body: inspectorComment(HEAD, "ship it"), id: 1 }],
+      lineComments: [
+        { commitId: HEAD, path: "a.ts", line: 1, body: "on head" },
+        { commitId: PREV, path: "a.ts", line: 2, body: "stale" },
+      ],
+    });
+
+    expect(result.bot.anchoredLineCommentsCount).toBe(1);
+    expect(result.settled).toBe(true);
   });
 
   test("classifies failure, timed_out, cancelled, and action_required as failed", () => {

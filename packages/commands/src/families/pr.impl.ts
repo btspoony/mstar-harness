@@ -413,7 +413,7 @@ const githubChecksProvider: PrChecksProvider = {
 
     let compare: PrCompareInput | null = null;
     const commentSha = newestCommentSha(issueComments, markerPrefix);
-    if (commentSha !== null && commentSha !== head && !head.startsWith(commentSha)) {
+    if (commentSha !== null && commentSha !== head) {
       const compareRes = await spawn(context, ["gh", "api", `repos/${owner}/${repo}/compare/${commentSha}...${head}`], { env });
       if (compareRes.exitCode !== 0 || compareRes.signal !== null) {
         return { ok: false, refusal: checksUnavailable(compareRes.stderr || `gh api compare ${commentSha}...${head} failed`) };
@@ -424,8 +424,9 @@ const githubChecksProvider: PrChecksProvider = {
       if (compareRecord === null || typeof compareRecord.status !== "string" || !Array.isArray(compareRecord.files)) {
         return { ok: false, refusal: checksUnreadable("compare response carried no readable status/files") };
       }
+      const baseCommit = asRecord(compareRecord.base_commit);
       compare = {
-        baseSha: commentSha,
+        baseSha: typeof baseCommit?.sha === "string" ? baseCommit.sha.toLowerCase() : commentSha,
         headSha: head,
         status: compareRecord.status,
         filesChanged: compareRecord.files.length,
@@ -639,10 +640,11 @@ function checksFailure(error: unknown): CommandEnvelope<never> {
     return refusalEnvelope({ command: checksId, status: "refused", code, exitCode: 1, message, details: details ?? {}, recovery });
   }
   if (code === "process.cwd-not-found") {
+    // reachability: manual — the recovery names the launcher's `mstar mcp --workspace` reconnection, which the command-catalog grammar the linter reads does not model (`mstar mcp` is not a catalog command); the CLI half stays statically provable and the behavioural suite pins both halves.
     return refusalEnvelope({
       command: checksId, status: "refused", code, exitCode: 1, message,
       details: details ?? {},
-      recovery: "The probe runs in this invocation's workspace, which no longer exists. From the CLI, rerun mstar pr checks --pr <n> in a valid checkout of the intended repository. On an MCP connection, restore the launched workspace path or reconnect to a valid checkout and rerun there.",
+      recovery: "The probe runs in this invocation's workspace, which no longer exists. From the CLI, rerun mstar pr checks --pr <n> in a valid checkout of the intended repository. On an MCP connection the server keeps the --workspace path it was launched with, so restore that directory, or reconnect with mstar mcp --workspace <absolute checkout path> and rerun there.",
     });
   }
   if (code === undefined) {
