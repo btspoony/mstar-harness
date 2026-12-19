@@ -556,6 +556,39 @@ export function validateDocumentFrontmatterExtraction(
         }
       }
     }
+    const delegationEntry = entries.get("delegation");
+    if (delegationEntry !== undefined) {
+      const value = delegationEntry.value;
+      const isList = Array.isArray(value);
+      const isPlainObject = typeof value === "object" && value !== null && !isList;
+      const isMap = isPlainObject && Object.keys(value as object).length > 0;
+      const isEmptyMap = isPlainObject && Object.keys(value as object).length === 0;
+      const isBlockScalar = delegationEntry.kind === "block-scalar";
+      const isBlankScalar =
+        value === null ||
+        ((typeof value === "string" || typeof value === "number" || typeof value === "boolean") &&
+          String(value).trim() === "");
+      if (isList || isMap || isBlockScalar) {
+        const shape = isList ? "a list" : isMap ? "a nested map" : "a block scalar";
+        violations.push(
+          violation(
+            "high",
+            "document.frontmatter.invalid",
+            `${source}:${delegationEntry.line}: invalid delegation \u2014 accepted values: a non-blank scalar, not ${shape}`,
+            "omit delegation (defaults to forbidden for leaf roles) or set delegation: forbidden",
+          ),
+        );
+      } else if (isBlankScalar || isEmptyMap) {
+        violations.push(
+          violation(
+            "high",
+            "document.frontmatter.missing",
+            `${source}:${delegationEntry.line}: missing required field delegation`,
+            "omit delegation (defaults to forbidden for leaf roles) or set delegation: forbidden",
+          ),
+        );
+      }
+    }
   }
 
   return { ok: violations.length === 0, violations };

@@ -329,6 +329,28 @@ describe("validateDocumentFrontmatter — invalid values", () => {
     expect(v.message).toContain("control_write_paths");
   });
 
+  test.each([
+    ["non-empty list", "delegation: [allowed]"],
+    ["empty list", "delegation: []"],
+    ["nested map", "delegation:\n  grant: true"],
+    ["block scalar", "delegation: |\n  forbidden"],
+  ])("assignment delegation rejects %s", (_kind, line) => {
+    const fm = ASSIGNMENT_FM.replace("delegation: forbidden", line);
+    const gate = validateDocumentFrontmatter("assignment", doc(fm), "assignment");
+    const v = onlyViolation(gate);
+    expect(v.code).toBe("document.frontmatter.invalid");
+    expect(v.message).toContain("delegation");
+    expect(v.fix).toBe("omit delegation (defaults to forbidden for leaf roles) or set delegation: forbidden");
+  });
+
+  test("assignment delegation rejects inline flow map", () => {
+    const fm = ASSIGNMENT_FM.replace("delegation: forbidden", "delegation: { grant: true }");
+    const gate = validateDocumentFrontmatter("assignment", doc(fm), "assignment");
+    const v = onlyViolation(gate);
+    expect(v.code).toBe("document.frontmatter.invalid");
+    expect(v.message).toContain("invalid front matter");
+  });
+
   test("a field present twice reports invalid at high severity", () => {
     const gate = validateDocumentFrontmatter("plan", doc(`${PLAN_FM}\nstatus: Todo\nstatus: Done`), "plan");
     const v = onlyViolation(gate);

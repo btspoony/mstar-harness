@@ -185,6 +185,20 @@ describe("validateAssignmentFields — required field matrix", () => {
     }
   });
 
+  test.each([
+    ["non-empty list", "[allowed]"],
+    ["empty list", "[]"],
+    ["nested map", "\n  grant: true"],
+    ["block scalar", "|\n  forbidden"],
+  ])("non-scalar delegation (%s) refuses instead of deriving forbidden", (_kind, value) => {
+    const r = validateAssignmentFields(assignment({ delegation: value, task_budget: "S — one round" }));
+    expect(r.ok).toBe(false);
+    expect(r.violations.some((v) => v.code === "document.frontmatter.invalid" && v.message.includes("delegation"))).toBe(true);
+    const delegation = r.violations.find((v) => v.code === "assignment.field.delegation");
+    expect(delegation).toBeDefined();
+    expect(delegation?.fix).toBe("omit delegation (defaults to forbidden for leaf roles) or set delegation: forbidden");
+  });
+
   test("minimal-intent assignment without delegation or ceremony keys passes", () => {
     const minimal = `---
 execute_as: fullstack-dev
