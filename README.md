@@ -38,35 +38,58 @@ Morning Star 6.0 is a deterministic multi-agent delivery harness for 12 AI codin
 
 Install through each host's native plugin manager, or run `@mstar-harness/cli init` where CLI initialization applies; see [`INSTALL.md`](INSTALL.md) for prerequisites, scopes, and full verification steps.
 
-| Host | Install | MCP | Role Subagents | Runtime Gates & Hooks | Cross-Session `orche` | UI |
-| --- | --- | --- | --- | --- | --- | --- |
-| **dsh** | CLI `init` + Native | Cordis profile (`dsh-mcp-client`) | Agent Teams & role subagents | Native role gate & anti-recursion | Agent Teams + CLI via `herdr` / `herdr-core` | Native Workflow sidebar |
-| **omp** | CLI `init` + Native | Plugin `mcp.json` | Native named roles | Native coordinator & hints | Native `agent://` + `herdr` / `herdr-core` | Local Dashboard |
-| **OpenCode** | CLI `init` + Native (`v2`) | Plugin `config` injection | Native named roles | Native tool refusals & anti-recursion | CLI via `herdr` / `herdr-core` | Local Dashboard |
-| **ZCode** | CLI `init` + Native | Plugin `mcp.json` | Native named roles | CLI `SessionStart` / `PreToolUse` / `Stop` | CLI via `herdr` / `herdr-core` | Local Dashboard |
-| **Cursor** | CLI `init` + Native | Plugin `mcp.json` | Native named roles (resumable) | Advisory + CI backstop | CLI via `herdr` / `herdr-core` | Local Dashboard |
-| **Codex** | CLI `init` + Native | Plugin `mcp.json` | Native named roles (CLI init) | Advisory + CI backstop | CLI via `herdr` / `herdr-core` | Local Dashboard |
-| **Antigravity (`agy`)** | CLI `init` + Native | `mcp_config.json` | Native named roles (CLI init) | Advisory + CI backstop | CLI via `herdr` / `herdr-core` | Local Dashboard |
-| **Kimi Code** | Native (`/plugins`) | Plugin `mcp.json` | Built-in subagents & `AgentSwarm` | Advisory + CI backstop | CLI via `herdr` / `herdr-core` | Local Dashboard |
-| **StepCode** | Native marketplace | Inline `step.plugin.json` | Named roles & generic fallback | Advisory + CI backstop | CLI via `herdr` / `herdr-core` | Local Dashboard |
-| **Devin** | Native (Web / CLI) | Inline `plugin.json` | CLI named roles / Cloud child sessions | Cloud handoff-ref isolation + CI | Cloud child sessions + CLI via `herdr` / `herdr-core` | Local Dashboard |
-| **Qoder** | Native Release ZIP | Packaged `mcp.json` | Native named roles | CLI `SessionStart` / `PreToolUse` | CLI via `herdr` / `herdr-core` | Local Dashboard |
-| **Claude Code** | Native marketplace | Manual stdio config | Shared role definitions (pending verification) | Advisory + CI backstop | CLI via `herdr` / `herdr-core` | Local Dashboard |
+| Host | MCP | Role Subagents | Runtime Hooks & Gates | Cross-Session `orche` | UI |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| **dsh** | 🔧 Profile | ✅ Agent Teams | ✅ Native gates | ✅ Agent Teams + 🔧 `herdr` | ✅ Sidebar |
+| **omp** | ✅ | ✅ | ✅ Coordinator | ✅ `agent://` + 🔧 `herdr` | — |
+| **OpenCode** | ✅ | ✅ | ✅ Tool gates | 🔧 `herdr` | — |
+| **ZCode** | ✅ | ✅ | ✅ CLI hooks | 🔧 `herdr` | — |
+| **Cursor** | ✅ | ✅ Resumable | — | 🔧 `herdr` | — |
+| **Codex** | ✅ | 🔧 CLI init | — | 🔧 `herdr` | — |
+| **Antigravity (`agy`)** | ✅ | 🔧 CLI init | — | 🔧 `herdr` | — |
+| **Kimi Code** | ✅ | 🔧 Built-in + Swarm | — | 🔧 `herdr` | — |
+| **StepCode** | ✅ | 🔧 Roles / generic | — | 🔧 `herdr` | — |
+| **Devin** | ✅ | ✅ CLI / Cloud | ✅ Cloud isolation | ✅ Cloud + 🔧 `herdr` | — |
+| **Qoder** | ✅ | ✅ | ✅ CLI hooks | 🔧 `herdr` | — |
+| **Claude Code** | 🔧 Manual | 🧪 Pending | — | 🔧 `herdr` | — |
+
+Legend: ✅ built-in/native · 🔧 setup/CLI/`herdr` or `herdr-core` · 🧪 pending verification · — shared Local Dashboard & CI backstop.
 
 Quick install per host (full options in [`INSTALL.md`](INSTALL.md)):
 
-- **dsh** — CLI: `npx @mstar-harness/cli init --target dsh` · Native: `dsh plugin --profile web add @mstar-harness/dsh`
-- **omp** — CLI: `npx @mstar-harness/cli init --target omp` · Native: `omp plugin install @mstar-harness/omp`
-- **OpenCode** — CLI: `npx @mstar-harness/cli init --target opencode` · Native: add `@mstar-harness/opencode-v2` in [`opencode.json`](INSTALL.md#opencode) and restart
-- **ZCode** — CLI: `npx @mstar-harness/cli init --target zcode` · Native: add `https://github.com/btspoony/mstar-harness` as marketplace and install **morning-star-harness**
-- **Cursor** — CLI: `npx @mstar-harness/cli init --target cursor` · Native: `git clone https://github.com/btspoony/mstar-harness.git ~/.cursor/plugins/local/morning-star-harness`, then reload
-- **Codex** — CLI: `npx @mstar-harness/cli init --target codex` · Native: `codex plugin marketplace add btspoony/mstar-harness --ref main`, then `codex plugin add morning-star-harness@mstar-repo`
-- **Antigravity (`agy`)** — CLI: `npx @mstar-harness/cli init --target agy --scope project` · Native: `agy plugin install https://github.com/btspoony/mstar-harness`
-- **Kimi Code** — Native: `/plugins install https://github.com/btspoony/mstar-harness`, then `/plugins reload`
-- **StepCode** — Native: `/plugin marketplace add btspoony/mstar-harness`, then `/plugin install morning-star-harness`; restart and check `/mcp`
-- **Devin** — Native: add `btspoony/mstar-harness` in **Customize > Plugins**, or run `devin plugins install btspoony/mstar-harness`
-- **Qoder** — Native: download the ZIP from [Releases](https://github.com/btspoony/mstar-harness/releases) and import or run `qoder plugins install <dir>` ([Qoder setup](INSTALL.md#qoder))
-- **Claude Code** — Native: `/plugin marketplace add btspoony/mstar-harness`, then `/plugin install morning-star-harness@mstar-local`
+- **dsh**
+  - CLI: `npx @mstar-harness/cli init --target dsh`
+  - Native: `dsh plugin --profile web add @mstar-harness/dsh`
+- **omp**
+  - CLI: `npx @mstar-harness/cli init --target omp`
+  - Native: `omp plugin install @mstar-harness/omp`
+- **OpenCode**
+  - CLI: `npx @mstar-harness/cli init --target opencode`
+  - Native: add `@mstar-harness/opencode-v2` in [`opencode.json`](INSTALL.md#opencode) and restart
+- **ZCode**
+  - CLI: `npx @mstar-harness/cli init --target zcode`
+  - Native: add `https://github.com/btspoony/mstar-harness` as marketplace and install **morning-star-harness**
+- **Cursor**
+  - CLI: `npx @mstar-harness/cli init --target cursor`
+  - Native: `git clone https://github.com/btspoony/mstar-harness.git ~/.cursor/plugins/local/morning-star-harness`, then reload
+- **Codex**
+  - CLI: `npx @mstar-harness/cli init --target codex`
+  - Native: `codex plugin marketplace add btspoony/mstar-harness --ref main`, then `codex plugin add morning-star-harness@mstar-repo`
+- **Antigravity (`agy`)**
+  - CLI: `npx @mstar-harness/cli init --target agy --scope project`
+  - Native: `agy plugin install https://github.com/btspoony/mstar-harness`
+- **Kimi Code**
+  - Native: `/plugins install https://github.com/btspoony/mstar-harness`, then `/plugins reload`
+- **StepCode**
+  - Native: `/plugin marketplace add btspoony/mstar-harness`, then `/plugin install morning-star-harness`; restart and check `/mcp`
+- **Devin**
+  - Web: add `btspoony/mstar-harness` in **Customize > Plugins**
+  - CLI: `devin plugins install btspoony/mstar-harness`
+- **Qoder** — download the ZIP from [Releases](https://github.com/btspoony/mstar-harness/releases) ([Qoder setup](INSTALL.md#qoder))
+  - Desktop: import the ZIP in **Extensions → Plugins → Add Plugins**
+  - CLI: extract the ZIP, run `qoder plugins install <dir>`, then `/plugins reload`
+- **Claude Code**
+  - Native: `/plugin marketplace add btspoony/mstar-harness`, then `/plugin install morning-star-harness@mstar-local` ([Claude Code setup](INSTALL.md#claude-code))
 
 ## Use
 
