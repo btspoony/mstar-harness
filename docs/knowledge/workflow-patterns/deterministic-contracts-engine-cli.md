@@ -1,5 +1,5 @@
 ---
-module: skills/mstar-audit/ + packages/engine/src/prreview.ts
+module: skills/mstar-audit/ + packages/engine/src/domains/review-qc/prreview.ts
 date: 2026-08-26
 last_updated: 2026-11-09
 problem_type: workflow_issue

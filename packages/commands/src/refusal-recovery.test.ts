@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { REFUSAL_RECOVERIES, recoveryFor } from "@mstar-harness/engine/kernel";
 import { refusalEnvelope } from "./envelope.js";
-import { recoveryAction, renderRecovery } from "./refusal-recovery.js";
+import { recoveryAction, recoveryArgv, renderRecovery } from "./refusal-recovery.js";
 
 /** see docs/specs/architecture/agent-navigation.md — The commands one rendered recovery publishes, in the order it publishes them. */
 function commands(text: string | undefined): string[] {
@@ -189,5 +189,101 @@ describe("registry-generated refusal recovery text", () => {
     if (own.status === "ok") throw new Error("expected a refusal");
     expect(own.details?.recovery).toBe("Read the row, then retry.");
     expect(own.message).toContain("Recovery: Read the row, then retry.");
+  });
+
+  test("cleanup recovery hints render shell-safe paths and bind workflow and harness when present", () => {
+    // see docs/specs/architecture/refusal-recovery.md — Setup-rollback: spaced checkout and repository paths stay one shell word each, and no
+    // workflow/harness flag is invented for a command that does not accept them.
+    const rollback = { repo_root: "/repo with space", worktree_path: "/repo with space/wt", commit: "abc123", shapes: ["dirty"] };
+    expect(recoveryArgv("prreview.setup.rollback-incomplete", rollback)).toEqual([
+      ["git", "-C", "/repo with space/wt", "stash", "push", "--include-untracked", "-m", "review-setup-rollback"],
+      ["git", "-C", "/repo with space", "worktree", "remove", "/repo with space/wt"],
+      ["mstar", "review", "prepare", "--path", "/repo with space/wt", "--commit", "abc123"],
+    ]);
+    const rollbackText = renderRecovery("prreview.setup.rollback-incomplete", rollback);
+    expect(rollbackText).toContain("git -C '/repo with space/wt' stash push --include-untracked -m review-setup-rollback");
+    expect(rollbackText).toContain("mstar review prepare --path '/repo with space/wt' --commit abc123");
+    expect(rollbackText).not.toContain("--workflow");
+    expect(rollbackText).not.toContain("--harness");
+    const kept = { repo_root: "/repo", worktree_path: "/repo/kept wt", commit: "abc123", shapes: ["branch-kept"] };
+    expect(renderRecovery("prreview.setup.rollback-incomplete", kept)).not.toContain("worktree remove");
+    expect(renderRecovery("prreview.setup.rollback-incomplete", kept)).toContain("mstar review prepare --path '/repo/kept wt' --commit abc123");
+
+    // see docs/specs/architecture/refusal-recovery.md — Identity/recorded-head: the retry names the selected workflow and explicit harness, and the
+    // conditional discard states both its ownership scope and its promotion preconditions.
+    const recorded = {
+      workflow_id: "wf-holder", selected_workflow: "wf-selected", status: "completed", path: "/repo root/wt space",
+      repo_root: "/repo root", recorded_head: "deadbeef", branch: "feature/topic", harness: "/harness root/.mstar",
+    };
+    const recordedText = renderRecovery("cleanup.refuse.operation-changed", recorded);
+    expect(recordedText).toContain("mstar worktree cleanup --workflow 'wf-selected' --harness '/harness root/.mstar'");
+    expect(recordedText).toContain("discard them only while another current owner already holds it");
+    expect(recordedText).toContain("unregistered with its delivery promotion already recorded and no prepared composite operation open");
+    expect(recoveryArgv("cleanup.refuse.operation-changed", recorded)?.[0])
+      .toEqual(["git", "-C", "/repo root/wt space", "checkout", "-q", "feature/topic"]);
+    const { harness: _omittedRecordedHarness, ...recordedWithoutHarness } = recorded;
+    expect(renderRecovery("cleanup.refuse.operation-changed", recordedWithoutHarness)).not.toContain("--harness");
+
+    // see docs/specs/architecture/refusal-recovery.md — Detached checkouts: both the Git repair and the cleanup retry are published, with spaced
+    // paths quoted and the selected workflow/harness bound into the retry.
+    const detached = {
+      workflow_id: "wf-holder", selected_workflow: "wf-selected", status: "running", repo_root: "/repo root",
+      path: "/repo root/wt space", branch: "<branch-name>", commit: "abc123", harness: "/harness root/.mstar",
+    };
+    expect(recoveryArgv("cleanup.refuse.checked-out", detached)).toEqual([
+      ["git", "-C", "/repo root", "-C", "/repo root/wt space", "checkout", "-q", "--detach"],
+      ["mstar", "worktree", "cleanup", "--workflow", "wf-selected", "--harness", "/harness root/.mstar"],
+    ]);
+    expect(recoveryArgv("cleanup.refuse.unreferenced-commit", detached)).toEqual([
+      ["git", "-C", "/repo root", "branch", "<branch-name>", "abc123"],
+      ["mstar", "worktree", "cleanup", "--workflow", "wf-selected", "--harness", "/harness root/.mstar"],
+    ]);
+    const detachedText = renderRecovery("cleanup.refuse.checked-out", detached);
+    expect(detachedText).toContain("`git -C '/repo root' -C '/repo root/wt space' checkout -q --detach`");
+    expect(detachedText).toContain("`mstar worktree cleanup --workflow wf-selected --harness '/harness root/.mstar'`");
+    const { selected_workflow: _omittedSelected, harness: _omittedDetachedHarness, ...detachedOmitted } = detached;
+    expect(recoveryArgv("cleanup.refuse.checked-out", detachedOmitted)).toEqual([
+      ["git", "-C", "/repo root", "-C", "/repo root/wt space", "checkout", "-q", "--detach"],
+      ["mstar", "worktree", "cleanup", "--workflow", "wf-holder"],
+    ]);
+
+    // see docs/specs/architecture/refusal-recovery.md — Locked/dirty: the unlock/stash repair and retry name the selected workflow and harness,
+    // and the dirty prose quotes a spaced path through the shared renderer.
+    const locked = { ...detached, status: "stopped" };
+    expect(recoveryArgv("cleanup.refuse.locked-worktree", locked)).toEqual([
+      ["git", "-C", "/repo root", "worktree", "unlock", "/repo root/wt space"],
+      ["mstar", "worktree", "cleanup", "--workflow", "wf-selected", "--harness", "/harness root/.mstar"],
+    ]);
+    const dirty = { ...detached, status: "running" };
+    expect(recoveryArgv("cleanup.refuse.dirty-worktree", dirty)).toEqual([
+      ["git", "-C", "/repo root/wt space", "stash", "push", "--include-untracked", "-m", "mstar cleanup recovery"],
+      ["mstar", "worktree", "cleanup", "--workflow", "wf-selected", "--harness", "/harness root/.mstar"],
+    ]);
+    expect(renderRecovery("cleanup.refuse.dirty-worktree", dirty)).toContain("changes in '/repo root/wt space'");
+    expect(renderRecovery("cleanup.refuse.locked-worktree", detachedOmitted)).not.toContain("--harness");
+
+    // see docs/specs/architecture/refusal-recovery.md — Merge-evidence / cleanup-apply blockers: the registered retry binds the selected workflow
+    // and harness instead of the generic placeholder, and omits the harness when absent.
+    expect(recoveryArgv("worktree.cleanup.refused", recorded)).toEqual([
+      ["mstar", "worktree", "cleanup", "--workflow", "wf-selected", "--harness", "/harness root/.mstar"],
+    ]);
+    expect(renderRecovery("worktree.cleanup.refused", recorded)).toContain("`mstar worktree cleanup --workflow wf-selected --harness '/harness root/.mstar'`");
+    expect(recoveryArgv("worktree.cleanup.refused", { workflow_id: "wf-holder" })).toEqual([
+      ["mstar", "worktree", "cleanup", "--workflow", "wf-holder"],
+    ]);
+  });
+
+  test("workflow.close recovery omits an identity or harness the refusal did not carry", () => {
+    // see packages/commands/src/refusal-recovery.ts (workflow.close-recover) — omitted operands stay
+    // omitted instead of becoming unrunnable placeholders; supplied ones are rendered verbatim.
+    const omitted = renderRecovery("workflow.discard-not-terminal", { workflow_id: "wf-d", status: "running" });
+    expect(omitted).toContain("mstar workflow close --workflow wf-d --reason <text>");
+    expect(omitted).not.toContain("--session-id");
+    expect(omitted).not.toContain("--harness");
+    const supplied = renderRecovery("workflow.discard-not-terminal", {
+      workflow_id: "wf-d", status: "running", session_id: "sess-1", harness: "/harness root/.mstar",
+    });
+    expect(supplied).toContain("--session-id sess-1");
+    expect(supplied).toContain("--harness '/harness root/.mstar'");
   });
 });

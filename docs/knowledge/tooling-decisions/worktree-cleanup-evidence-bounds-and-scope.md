@@ -1,5 +1,5 @@
 ---
-module: mstar worktree cleanup — evidence probing bounds and candidate scope (packages/commands/src/families/process.ts probe + packages/engine/src/cleanup.ts planner)
+module: mstar worktree cleanup — evidence probing bounds and candidate scope (packages/commands/src/families/process.ts probe + packages/engine/src/domains/workflow/cleanup.ts planner)
 date: 2026-09-17
 last_updated: 2026-12-08
 problem_type: tooling_decision
@@ -21,7 +21,7 @@ tags:
 
 # Context
 
-`mstar worktree cleanup` plans guarded worktree/branch reclamation from immutable facts: ownership comes from snapshot rows, and every branch candidate must be justified by *merged evidence* bound to a recorded base ref. The planner (`packages/engine/src/cleanup.ts`) is pure and frozen; the probe that feeds it is CLI-side.
+`mstar worktree cleanup` plans guarded worktree/branch reclamation from immutable facts: ownership comes from snapshot rows, and every branch candidate must be justified by *merged evidence* bound to a recorded base ref. The planner (`packages/engine/src/domains/workflow/cleanup.ts`) is pure and frozen; the probe that feeds it is CLI-side.
 
 The pre-change probe resolved evidence the expensive way: for every remote ref it ran `git merge-base --is-ancestor <tip> <base>` once per base ref, with one stderr note per pair. Two multipliers turned that into a stall:
 

@@ -48,7 +48,7 @@ status: Todo
 
 ## Verification Checkpoints
 
-<!-- Omit unless `verification_cadence: sync-checkpoint`. Replace this comment with one `- CP<N>: goals=G<N>; probe=<discriminating probe and expected vs disproving observation>` list item per Verification Checkpoint (use a concrete non-placeholder probe value) naming its slice boundary (`delivery.head_ref` for inter-plan), first-tested `G<N>` items and Assumptions, gated dependents, In-slice claims and Deferred-to-later-CP exclusions. Contract → `mstar-verification/references/shared/evidence-contract.md` § Verification checkpoints. -->
+<!-- Omit unless `verification_cadence: sync-checkpoint`. Replace this comment with one `- CP<N>: goals=G<N>; probe=<discriminating probe and expected vs disproving observation>` item per Verification Checkpoint (concrete, non-placeholder probe) naming its slice boundary (`delivery.head_ref` for inter-plan), first-tested `G<N>` items and Assumptions, gated dependents, In-slice claims and Deferred-to-later-CP exclusions. Contract → `mstar-verification/references/shared/evidence-contract.md` § Verification checkpoints. -->
 
 ## Async Verification
 
@@ -56,15 +56,15 @@ status: Todo
 
 ## Global Constraints
 
-[Project requirements — version floors, naming, exact values — copied verbatim from spec. Every task includes them. Verification scope follows `mstar-harness-core` § 定向执行与验证边界: only changed behavior and direct contracts; no local full suites without explicit user permission. A development plan never assigns device, deployed-environment, live-provider, authenticated-account or installed-artifact E2E as a task or a gate; each layer proves itself with its own unit/integration tests, and that real-environment verification lives only in a separately requested `mstar-e2e` workflow (`verification_cadence: external-e2e`), whose named scenarios are that workflow's own plan rows. A frontend deliverable's owner-confirmed `verification_surface: visual` with `verification_cadence: final` adds its declared local capture (`mstar-phase-gates/references/verification.md`).]
+[Project requirements — version floors, naming, exact values — copied verbatim from spec. Every task includes them. Verification scope follows `mstar-harness-core` § 定向执行与验证边界: only changed behavior and direct contracts; no local full suites without user permission. A development plan never assigns device, deployed-environment, live-provider, authenticated-account or installed-artifact E2E as a task/gate; each layer proves itself with unit/integration tests, and real-environment verification lives only in a separately requested `mstar-e2e` workflow (`verification_cadence: external-e2e`), whose named scenarios are its plan rows. A frontend deliverable's owner-confirmed `verification_surface: visual` + `verification_cadence: final` adds its declared local capture (`mstar-phase-gates/references/verification.md`).]
 
-Development AC boundary: [For every task, replace any requirement for live API/provider receipts, a named/authenticated host/account, installed plugin/artifact, a device, or deployed-environment proof with isolated fixtures, unit/component/integration checks, locally built CLI/MCP evidence, or the plan's declared local capture. Record real-environment behavior as unverified when applicable; only a separately authorized operational/E2E workflow owns real scenarios.]
+Development AC boundary: [For every task, replace any requirement for live API/provider receipts, a named/authenticated host/account, installed plugin/artifact, a device, or deployed-environment proof with isolated fixtures, unit/component/integration checks, locally built CLI/MCP evidence, or the plan's declared local capture. Record real-environment behavior as unverified; only a separately authorized operational/E2E workflow owns real scenarios.]
 
-Edit attribution example (synthetic only): [local ignored record: `2026-01-01T00:00:00Z | editor-seat | unknown | example-iteration | docs/example.md`; use actual local edit time and observable model-or-`unknown` for real work. Plan QC checks the local record, never copies its real entries into this tracked template.]
+Edit attribution example (synthetic only): [local ignored record: `2026-01-01T00:00:00Z | editor-seat | unknown | example-iteration | docs/example.md`; use actual local edit time and observable model-or-`unknown` for real work. Plan QC checks the local record and never copies real entries into this tracked template.]
 
 ## Acceptance Criteria
 
-One row per criterion: `ID` (stable, e.g. `AC-1`), `Contract revision` (the `goal_contract_revision` declared above), `Goal items` (the `G<N>` ids it serves, comma-separated), exactly one `Evidence type` — `test`, `trace`, `screenshot/video` or `manual checklist` — `Prototype revision` (the confirmed revision for a visual criterion, else `N/A`), and the Definition. An untraced row, an uncovered goal item, a missing or ambiguous evidence type, or a task with no `Satisfies:` line refuses lock.
+One row per criterion: `ID` (stable, e.g. `AC-1`), `Contract revision` (the `goal_contract_revision` above), `Goal items` (`G<N>` ids, comma-separated), exactly one `Evidence type` — `test`, `trace`, `screenshot/video` or `manual checklist` — `Prototype revision` (the confirmed revision for a visual criterion, else `N/A`), and the Definition. An untraced row, uncovered goal item, missing/ambiguous evidence type, or task with no `Satisfies:` line refuses lock.
 
 | ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition |
 |---|---|---|---|---|---|
@@ -75,11 +75,11 @@ One row per criterion: `ID` (stable, e.g. `AC-1`), `Contract revision` (the `goa
 Who advances this plan row's engine state, and what records each transition:
 
 - **Route is declared, not inferred** — the engine selects the completion route from the workflow's registered `type` and declared `delivery_kind`, never from delivery anchors that happen to be absent. Missing anchors neither choose a route nor waive genuinely missing registration facts.
-- **Direct coordinator sequence** — revisable `prepare` for missing/corrected facts → `progress` for start/review/block → `complete` with independent QC, PM Acceptance and declared-route evidence. Defaults are `pm-acceptance` / `allow-residual`; acceptance procedure and legacy-active-gate recovery → `mstar-roles/references/project-manager/acceptance.md`. Public verbs own state changes; no per-row bind, seal or ceremonial prepare.
-  - **iteration/non-standalone:** perform the real serial merge in the recorded delivery checkout, then complete with source/review/QC/PM Acceptance evidence and the actual delivery group `delivery: {base_sha,result_sha,layer_ref}`. The engine verifies Git and atomically writes Done/completion, retains ownership metadata and releases applicable exclusion. Row Done creates no child PR; the row then runs its own compound on the delivery line.
+- **Direct coordinator sequence** — revisable `prepare` for missing/corrected facts → `progress` for start/review/block → `complete` with independent QC, PM Acceptance and declared-route evidence. Defaults are `pm-acceptance` / `allow-residual`; acceptance and legacy-active-gate recovery → `mstar-roles/references/project-manager/acceptance.md`. Public verbs own state changes; no per-row bind, seal or ceremonial prepare.
+  - **iteration/non-standalone:** perform the serial merge in the recorded delivery checkout, then complete with source/review/QC/PM Acceptance evidence and delivery group `delivery: {base_sha,result_sha,layer_ref}`. The engine verifies Git and atomically writes Done/completion, retains ownership metadata and releases applicable exclusion. Row Done creates no child PR; the row then runs its own compound on the delivery line.
   - **standalone development:** complete from clean registered source checkout/ref and reviewed commit without delivery-group inputs. Workflow stays running for its own compound/PR/proved-merge/close.
   - **standalone report-only:** complete with QC/PM Acceptance under the registered completion_policy. No invented Git, delivery, compound, PR or merge; the policy is a registration-time declaration, not a payload to record. Evidence-backed terminal close remains.
-- **Evidence order** — for a **development** plan, `compound` disposition runs **after** the row is `Done`: an iteration row writes and commits the capture's tracked knowledge/CONCEPTS changes in the delivery worktree and records the outcome in the plan's `## Review Gate Summary` (a reasoned `skipped` with no tracked change needs no commit); a standalone development row records `delivery.compound` in the checkout carrying the delivery branch, before the PR head is finalized. Delivery merge proof follows the authorized merge; the terminal close consults delivery evidence only for a standalone `type: plan` workflow. Report-only plans record no compound, PR or merge.
+- **Evidence order** — for a **development** plan, `compound` disposition runs **after** the row is `Done`: an iteration row writes and commits the capture's tracked knowledge/CONCEPTS changes in the delivery worktree and records the outcome in the plan's `## Review Gate Summary` (reasoned `skipped` with no tracked change commits nothing); a standalone development row records `delivery.compound` in the delivery-branch checkout before the PR head is finalized. Delivery merge proof follows the authorized merge; the terminal close consults delivery evidence only for a standalone `type: plan` workflow. Report-only plans record no compound, PR or merge.
 
 Semantics, routes, and failure behavior → `mstar-artifacts/references/plan-workflow-lifecycle-contract.md` §3–§5; PM step sequence → `mstar-roles/references/project-manager/plan-management.md`.
 
@@ -105,9 +105,9 @@ Satisfies: [criterion ids from ## Acceptance Criteria, e.g. AC-1]
 - Consumes: [signatures from earlier tasks]
 - Produces: [what later tasks rely on]
 
-Use the executable path below only for executable behavior. For non-executable documentation/policy, replace Steps 1–4 with the scoped-check alternative; do not invent tests.
+Use the executable path below only for executable behavior; for non-executable docs/policy replace Steps 1–4 with the scoped-check alternative; do not invent tests.
 
-Verification surface map — each Files entry on a code surface names its mapped check: `packages/engine/src`, `packages/cli/src`, `hooks/src` literals → `bun run lint:ascii-literals`; `skills/**` → `bun run validation:drift`; `scripts/**` → that script's own test or run; prose → scoped-check. No repository-wide suite for insurance (`mstar-artifacts/references/plan-quality-bar.md` items 2 and 6).
+Verification surface map — each code-surface Files entry names its check: `packages/engine/src`, `packages/cli/src`, `hooks/src` literals → `bun run lint:ascii-literals`; `skills/**` → `bun run validation:drift`; `scripts/**` → that script's own test or run; prose → scoped-check. No repo-wide suite for insurance; package-code plans run affected packages' `typecheck`/`typecheck:src` on the integrated branch before plan QC; else generated prereqs + `bunx tsc --noEmit` in each package; build only if it runs tsc after them; record exact command/result (`mstar-artifacts/references/plan-quality-bar.md` items 2 and 6).
 
 - [ ] **Step 1: Write the failing unit test**
 
@@ -123,7 +123,7 @@ Run: `pytest tests/path/test.py -k exact_case -v` (replace with the actual affec
 
 - [ ] **Step 4: Run the same affected test — expect PASS**
 
-Reuse unaffected evidence with its original range and applicability; do not repeat checks merely because HEAD changed.
+Reuse unaffected evidence with its original range and applicability; do not repeat checks just because HEAD changed.
 
 - [ ] **Step 5: Commit**
   This task's commit uses the already-configured identity; missing/failing identity is Blocked, never fabricate or use per-commit identity overrides → `mstar-roles/references/_shared/leaf-executor-core.md` § Git NEVER (repo writes).
@@ -154,7 +154,7 @@ The plan's final task captures on the accepted source head and owes local record
 3. **Type consistency:** names match across tasks
 4. **Capacity (task shape / session fit):** every task closes its declared Files and verification gates in one implementer round — effort band declared, split point named, budget pressure never shortens verification (`mstar-artifacts/references/plan-quality-bar.md` item 7)
 5. **Compile clusters:** tasks sharing a compile cluster are not split into different publication layers, and an undeclared cluster leaves layer shape to the build probe (`mstar-iteration/references/pr-stack.md`「Sizing」)
-6. **Verification declaration:** every plan carries `verification_surface` and `verification_cadence` selected by evidence obligation; `visual` carries owner-confirmed surface and, for `visual` + `final`, its final capture task and confirmed prototype; `behavioral` needs no prototype baseline; a plan with no visual/behavioral obligation declares `none` with `final` (`mstar-phase-gates/references/verification.md`)
+6. **Verification declaration:** every plan carries `verification_surface` and `verification_cadence` selected by evidence obligation; `visual` carries owner-confirmed surface and, for `visual` + `final`, its final capture task and confirmed prototype; `behavioral` needs no prototype baseline; neither obligation declares `none` with `final` (`mstar-phase-gates/references/verification.md`)
 
 ## SDD runtime (ephemeral)
 

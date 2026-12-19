@@ -33,7 +33,7 @@ A parser that matched labels by prefix, substring or a loosened pattern would re
 
 ## Guidance
 
-**Declare the consulted label set once, as data, and skip every other label.** The parser keeps one constant of the labels the contract actually consults (`packages/engine/src/plan-path.ts`, consumed by registration and the prepare amendment through `planDeclaredHeaders`):
+**Declare the consulted label set once, as data, and skip every other label.** The parser keeps one constant of the labels the contract actually consults (`packages/engine/src/domains/workflow/plan-path.ts`, consumed by registration and the prepare amendment through `planDeclaredHeaders`):
 
 ```ts
 const PLAN_CONSULTED_HEADERS: Record<string, true> = {
@@ -79,4 +79,4 @@ Exact lookup in the consulted set: a plan carrying both labels records the value
 
 ## Source
 
-Iteration `iter-<plan-id>`, plan `<plan-id>` (P7 regression task), over the parser in `packages/engine/src/plan-path.ts` with its amendment consumer in `packages/engine/src/coordination.ts`. Evidence: the plan QC consolidated and the L4 QA report under `{SDD_DIR}/review/` for that plan, and the L2 review of the P7 fixture in the same bundle. Related: `architecture-patterns/guarded-self-amendment-bootstrap.md` (the writer whose admission this parser feeds), `workflow-patterns/scoped-plan-gate-pinning.md` (archived) (the Assignment header seal and the bare-`Working branch` rule).
+Iteration `iter-<plan-id>`, plan `<plan-id>` (P7 regression task), over the parser in `packages/engine/src/domains/workflow/plan-path.ts` with its amendment consumer in `packages/engine/src/domains/workflow/coordination.ts`. Evidence: the plan QC consolidated and the L4 QA report under `{SDD_DIR}/review/` for that plan, and the L2 review of the P7 fixture in the same bundle. Related: `architecture-patterns/guarded-self-amendment-bootstrap.md` (the writer whose admission this parser feeds), `workflow-patterns/scoped-plan-gate-pinning.md` (archived) (the Assignment header seal and the bare-`Working branch` rule).

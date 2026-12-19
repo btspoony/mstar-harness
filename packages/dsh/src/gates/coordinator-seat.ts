@@ -16,10 +16,10 @@
  * when it establishes or replaces a seat (`workflow.resume`, `plan.run`, `plan.done`,
  * `session.run`) or writes workflow-scope delivery,
  * lifecycle, adoption or coordinator-ledger state — every action of the
- * `workflow` family, plus `workflow-note.append`, `iteration.run` and
- * `worktree.register`. Naming the whole family is deliberate: a workflow
- * action added later is refused for a leaf the moment it publishes, instead of
- * waiting for someone to remember this file.
+ * `workflow` family (except the declared leaf-readable `workflow.status`),
+ * plus `iteration.run` and `worktree.register`. Naming the whole family is
+ * deliberate: a workflow action added later is refused for a leaf the moment
+ * it publishes, instead of waiting for someone to remember this file.
  *
  * The host guard sees only the published MCP tool name (`mstar_<family>`, the
  * fold `packages/cli/src/mcp/fold.ts` publishes with) plus the call's `action`,
@@ -33,7 +33,6 @@ const SEAT_FAMILIES: readonly string[] = ['workflow']
 const SEAT_ACTIONS: Readonly<Record<string, readonly string[]>> = {
   plan: ['run', 'done'],
   session: ['run'],
-  'workflow-note': ['append'],
   iteration: ['run'],
   worktree: ['register'],
 }
@@ -43,7 +42,7 @@ function familyOf(definition: CommandDefinition): string {
   return definition.cli.path[0] ?? definition.id.split('.')[0]!
 }
 
-/** The action a command id publishes inside its family (`workflow-note.append` → `append`). */
+/** see packages/commands/src/coordinator-seat.ts — the action a command id publishes inside its family (`workflow.config` → `config`). */
 function actionOf(commandId: string): string {
   const dot = commandId.indexOf('.')
   return dot === -1 ? commandId : commandId.slice(dot + 1)

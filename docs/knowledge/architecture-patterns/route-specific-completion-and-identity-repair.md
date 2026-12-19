@@ -1,5 +1,5 @@
 ---
-module: packages/engine/src/coordination.ts + packages/engine/src/workflow.ts + the plan-workflow lifecycle contract
+module: packages/engine/src/domains/workflow/coordination.ts + packages/engine/src/domains/workflow/workflow.ts + the plan-workflow lifecycle contract
 date: 2026-09-17
 problem_type: architecture_pattern
 category: architecture-patterns

@@ -67,7 +67,7 @@ Consequence that is **intended, not a bug**: a dsh session the gate cannot class
 
 ## Examples
 
-### Engine (`packages/engine/src/dispatch.ts`)
+### Engine (`packages/engine/src/domains/workflow/dispatch.ts`)
 
 ```ts
 export function antiRecursionPrecheck(subagentType: string, executeAs: string): GateResult {

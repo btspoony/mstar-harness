@@ -32,7 +32,7 @@ export const SEVERITIES = ["critical", "high", "medium", "low", "nit"] as const;
  * Issue disposition vocabulary; everything but `open` is terminal.
  *
  * Re-exported from the generated browser projection of the engine's own tuple
- * (`scripts/generate-issue-vocabulary.ts`), so a host filter can never offer a
+ * (`packages/ui/scripts/generate-issue-vocabulary.ts`), so a host filter can never offer a
  * disposition the store refuses or omit one it accepts. The UI package cannot
  * import the engine by value (it would pull SQLite into both bundles).
  */

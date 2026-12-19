@@ -49,7 +49,7 @@ Lifecycle-independent (Layer 3 pure domain method). Load on demand from the call
 
 答不进这 5 问的内容 → 删或移到 `references/`。
 
-已发布的 `mstar-*` 专题 skill 的运行时别名表由引擎的 `lintFiveQuestion(body, "runtime")` 拥有（`packages/engine/src/skill-authoring.ts`），本文件不复制别名；改表须同步引擎回归测试与 corpus。新写 / greenfield skill 走 `authoring` 模式，仍要求 canonical 标题；别名只豁免已发布专题 skill 的机械 lint，**不豁免语义**——别名标题必须真实回答对应问题，正文不得因别名而缩水。
+已发布的 `mstar-*` 专题 skill 的运行时别名表由引擎的 `lintFiveQuestion(body, "runtime")` 拥有（`packages/engine/src/domains/lint/skill-authoring.ts`），本文件不复制别名；改表须同步引擎回归测试与 corpus。新写 / greenfield skill 走 `authoring` 模式，仍要求 canonical 标题；别名只豁免已发布专题 skill 的机械 lint，**不豁免语义**——别名标题必须真实回答对应问题，正文不得因别名而缩水。
 
 ### Completion criterion
 

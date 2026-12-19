@@ -2,8 +2,9 @@
  * Engine skill-authoring module — frontmatter lint, 5-question body lint,
  * and skill-relative asset-path resolution.
  *
- * Spec sources (each test cites the skill/reference section it enforces;
- * roadmap §8.5 C2 — engine unit tests cite the source section as spec):
+ * Spec sources (see skills/mstar-skill-authoring/SKILL.md; each test cites the
+ * skill/reference section it enforces; roadmap §8.5 C2 — engine unit tests
+ * cite the source section as spec):
  * - Frontmatter contract: `mstar-skill-authoring` SKILL.md § Frontmatter
  * Contract — `name` stable lowercase-hyphen; `description` is the trigger
  * contract (not a workflow summary), third person. The frontmatter lint
@@ -13,8 +14,8 @@
  * extra resources) + § 默认 Body 结构 (Load Order, Scope, Workflow,
  * Decision Rules, Evidence, References).
  * - Asset paths: `mstar-skill-authoring` SKILL.md § Skill-relative script
- * and asset paths ("skill `my-skill` → scripts/do-thing"; never a literal
- * `skills/<name>/...` path from a consumer cwd) + `mstar-host` SKILL.md
+ * and asset paths (a skill's script resolves relative to that skill root;
+ * never a literal consumer-cwd path) + `mstar-host` SKILL.md
  * § Resolve loaded skill root.
  */
 import { describe, expect, test } from "bun:test";
@@ -256,8 +257,9 @@ const SKILLS_ROOT = join(REPO_ROOT, "skills");
  * standard's own definition and always lints in authoring/strict mode. */
 const CORPUS_EXCLUDED = new Set(["mstar-harness-core", "mstar-skill-authoring"]);
 
-/** Every shipped runtime skill body: the `SKILL.md` under each
- * `skills/mstar-*` directory, minus the corpus exclusions, sorted by name. */
+/** Every shipped runtime skill body (see skills/mstar-skill-authoring/SKILL.md):
+ * the `SKILL.md` under each `mstar-*` skill directory, minus the corpus
+ * exclusions, sorted by name. */
 function runtimeCorpus(): Array<{ name: string; body: string }> {
   if (!existsSync(SKILLS_ROOT)) {
     throw new Error(`corpus test requires the repo skills/ tree (missing: ${SKILLS_ROOT})`);
@@ -604,9 +606,9 @@ describe("classifySkillLint", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Canonical fixture corpus — packages/engine/test/fixtures/skill-lint-
-// profiles.json (spec A4: shared fixture table consumed by Engine/CLI/dsh
-// tests; profile policy lives only in Engine source).
+// Canonical fixture corpus — `packages/engine/test/fixtures/skill-lint-profiles.json`
+// (spec A4: shared fixture table consumed by Engine/CLI/dsh tests; profile
+// policy lives only in Engine source).
 // ---------------------------------------------------------------------------
 
 type ProfileFixtureRow = {

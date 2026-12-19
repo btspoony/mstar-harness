@@ -20,7 +20,7 @@ tags:
 ## Context
 
 Every accepted operation writes one `execution_operations` row, keyed `(epoch, operation_id)`
-(`packages/engine/src/store-db.ts`). Until the retention anchors landed no writer deleted a row, so
+(`packages/engine/src/kernel/store-db.ts`). Until the retention anchors landed no writer deleted a row, so
 receipts lived for the life of the store. `store_meta.authority_epoch` has exactly one advance:
 `initializeExecutionAuthority` bumps it in place when a fresh, empty execution domain is activated,
 and beside that bump it deletes rows below the new epoch and older-epoch composite reservations
@@ -216,7 +216,7 @@ root graph. Both mistakes look healthy on the happy path and surface only on ret
 A terminal discard leaves exactly one receipt behind for a deleted workflow:
 
 ```ts
-// inside the discard transaction (packages/engine/src/execution-discard.ts)
+// inside the discard transaction (packages/engine/src/domains/workflow/execution-discard.ts)
 writeOperationReceipt(tx, { operationId, requestHash, workflowId, planId: null, receipt, now });
 pruneWorkflowOperationReceipts(tx, workflowId, operationId);
 ```

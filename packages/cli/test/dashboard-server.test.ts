@@ -548,7 +548,7 @@ describe("dashboard runtime view", () => {
   });
 
   test("a query parameter the runtime view does not define is a usage refusal", async () => {
-    // see docs/adr/implemented/feature/2026-10-06-dashboard-projects-view.md - `runtime` takes `limit`/`offset` only: a project
+    // see docs/adr/archived/feature/2026-10-06-dashboard-projects-view.md - `runtime` takes `limit`/`offset` only: a project
     // selector belongs to the collaboration views, so it is refused by name rather than ignored.
     const res = await raw(new URL("/api/runtime?project=proj-a", server.url).href);
     expect(res.status).toBe(400);

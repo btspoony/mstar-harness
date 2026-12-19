@@ -16,7 +16,7 @@ related_components:
   - packages/dsh/src/gates/workflow-policy.ts
   - packages/dsh/src/gates/dispatch.ts
   - packages/dsh/src/gates/workflow-ledger.ts
-  - deepseek-harness packages/core/tools
+  - upstream deepseek-harness `tools` package
 applies_when:
   - implementing a PreToolDecision gate over workflow/ralph or non-prompt-args tools
   - designing human-in-the-loop ask tiers with observation-based answer caching

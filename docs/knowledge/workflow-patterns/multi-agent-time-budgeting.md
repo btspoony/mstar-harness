@@ -44,7 +44,7 @@ Any mstar workflow with host-dispatched seats and a duration expectation: PR rev
 
 ## Examples
 
-- Tier budget table + seat-prompt `## Budget` block + degradation ladder: `skills/mstar-audit/references/pr-review.md` § Review depth / § Time budget & degradation ladder; `packages/engine/src/prreview.ts` `PR_REVIEW_TIER_BUDGETS` / `prReviewSeatPrompt`.
+- Tier budget table + seat-prompt `## Budget` block + degradation ladder: `skills/mstar-audit/references/pr-review.md` § Review depth / § Time budget & degradation ladder; `packages/engine/src/domains/review-qc/prreview.ts` `PR_REVIEW_TIER_BUDGETS` / `prReviewSeatPrompt`.
 - Fail-loud contradiction guards: `collectFolded` requires stage 2 + a pinned diff pack and refuses security seats — the engine refuses semantically impossible dispatches instead of rendering self-contradictory prompts.
 - `elapsed` instrumentation: report frontmatter validated by `validatePrReviewReport`; measurement duty lives in `commands/amazing-pr-review.md` (setup → archive).
 

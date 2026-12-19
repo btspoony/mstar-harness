@@ -29,7 +29,7 @@ applies_when:
 Plan 002's architect-pass contract resolved CLI relative args via an env chain (`MSTAR_CLI_PROJECT_ROOT` → `INIT_CWD` → `PWD` → engine walk-up) — modeled on npm conventions. The implementer's empirical probe (instrumented CLI + env dump, bun 1.2.17) disproved the middle of the chain:
 
 - **bun never sets `INIT_CWD`** (an npm-run-script convention; absent under `bun run`).
-- **`bun run --cwd <pkg>` rewrites `PWD`** to the package dir — so from `packages/cli`, `PWD`-anchored resolution looks for `packages/cli/skills/...` and fails, exactly like bare `path.resolve`.
+- **`bun run --cwd <pkg>` rewrites `PWD`** to the package dir — so from `packages/cli`, `PWD`-anchored resolution looks for a `skills/...` directory inside that package and fails, exactly like bare `path.resolve`.
 
 Net: an env-chain resolver cannot distinguish root-wrapper invocation from nested-package invocation under bun; the plan's proof (b) was unsatisfiable as written. PM amendment superseded the contract before implementation.
 

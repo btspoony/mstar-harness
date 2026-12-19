@@ -115,16 +115,13 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
   },
   // A locked checkout is unlocked in Git and then re-planned by the cleanup.
   // see packages/engine/src/domains/workflow/cleanup.ts (REASON.refuseLockedWorktree)
-  "worktree.unlock-then-cleanup": ({ details }) => {
-    const workflow = text(details?.workflow_id, "<workflow-id>");
-    return {
-      argv: [
-        ["git", "-C", text(details?.repo_root, "<repo-root>"), "worktree", "unlock", text(details?.path, "<path>")],
-        withHarness(["mstar", "worktree", "cleanup", "--workflow", workflow], details),
-      ],
-      prose: "Unlock the retained checkout in Git, then rerun the cleanup.",
-    };
-  },
+  "worktree.unlock-then-cleanup": ({ details }) => ({
+    argv: [
+      ["git", "-C", text(details?.repo_root, "<repo-root>"), "worktree", "unlock", text(details?.path, "<path>")],
+      cleanupRetryArgv(details),
+    ],
+    prose: "Unlock the retained checkout in Git, then rerun the cleanup.",
+  }),
   // A dirty checkout is cleared by preserving its changes: the stash keeps them
   // reachable, which is the lossless form of the engine's "commit, stash or
   // discard". The rerun then plans the removal.
@@ -134,9 +131,9 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     return {
       argv: [
         ["git", "-C", path, "stash", "push", "--include-untracked", "-m", "mstar cleanup recovery"],
-        withHarness(["mstar", "worktree", "cleanup", "--workflow", text(details?.workflow_id, "<workflow-id>")], details),
+        cleanupRetryArgv(details),
       ],
-      prose: `Commit, stash or discard the changes in ${path} so the checkout is clean, then rerun the cleanup.`,
+      prose: `Commit, stash or discard the changes in ${formatRecoveryArgv([path])} so the checkout is clean, then rerun the cleanup.`,
     };
   },
   // The final-tree gate reports one fix per violation; the check itself is
@@ -148,17 +145,23 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     action: { kind: "terminal", reason: "launch-directory-invalid", next: [["mstar", "mcp", "--workspace", "<workspace>"]] },
     prose: "This connection declared no workspace, so the target would be the MCP server's own launch directory. Declare the workspace with mstar mcp --workspace <absolute path>, or pass the target explicitly, then rerun the command; the harness root itself stays fixed at <main worktree>/.mstar and is named per call through harness.",
   }),
-  "cleanup.terminal-guard": () => ({
+  "cleanup.terminal-guard": ({ details }) => ({
     action: { kind: "terminal", reason: "cleanup-protective-condition" },
-    prose: "The cleanup planner retained this target because its protective condition still holds (active lease, foreign ownership, non-terminal lifecycle or open PR base). Preserve the target, clear that condition through its owning workflow, then rerun mstar worktree cleanup --workflow <workflow-id>.",
+    prose: `The cleanup planner retained this target because its protective condition still holds (active lease, foreign ownership, non-terminal lifecycle or open PR base). Preserve the target, clear that condition through its owning workflow, then rerun ${formatRecoveryArgv(cleanupRetryArgv(details))}.`,
   }),
   "cleanup.git-checkout-detach": ({ details }) => ({
-    argv: [["git", "-C", text(details?.repo_root, "<repo-root>"), "-C", text(details?.path, "<path>"), "checkout", "-q", "--detach"]],
-    prose: "Detach the retained checkout so it is no longer the branch's checked-out worktree, then rerun mstar worktree cleanup --workflow <workflow-id>.",
+    argv: [
+      ["git", "-C", text(details?.repo_root, "<repo-root>"), "-C", text(details?.path, "<path>"), "checkout", "-q", "--detach"],
+      cleanupRetryArgv(details),
+    ],
+    prose: "Detach the retained checkout so it is no longer the branch's checked-out worktree, then rerun the cleanup.",
   }),
   "cleanup.git-merge": ({ details }) => ({
-    argv: [["git", "-C", text(details?.repo_root, "<repo-root>"), "merge", "-q", "--no-ff", "--no-edit", text(details?.branch, "<branch>")]],
-    prose: "Merge the branch so it is no longer unmerged, then rerun mstar worktree cleanup --workflow <workflow-id>.",
+    argv: [
+      ["git", "-C", text(details?.repo_root, "<repo-root>"), "merge", "-q", "--no-ff", "--no-edit", text(details?.branch, "<branch>")],
+      cleanupRetryArgv(details),
+    ],
+    prose: "Merge the branch so it is no longer unmerged, then rerun the cleanup.",
   }),
   "cleanup.git-branch": ({ details }) => {
     const repoRoot = text(details?.repo_root, "<repo-root>");
@@ -167,13 +170,19 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     const path = text(details?.path, "<path>");
     if (commit === "") {
       return {
-        argv: [["git", "-C", path, "rev-parse", "--verify", "HEAD"]],
-        prose: `detached checkout "${path}" HEAD could not be read, so cleanup retained it; verify it with git -C ${shellQuote(path)} rev-parse --verify HEAD, then rerun mstar worktree cleanup.`,
+        argv: [
+          ["git", "-C", path, "rev-parse", "--verify", "HEAD"],
+          cleanupRetryArgv(details),
+        ],
+        prose: `detached checkout "${path}" HEAD could not be read, so cleanup retained it; verify it with git -C ${shellQuote(path)} rev-parse --verify HEAD, then rerun the cleanup.`,
       };
     }
     return {
-      argv: [["git", "-C", repoRoot, "branch", branch, commit]],
-      prose: `detached checkout "${path}" holds commit ${commit} that no surviving ref contains, so cleanup retained it; publish it on a surviving ref (git -C ${shellQuote(repoRoot)} branch ${branch} ${commit}) or merge it into the target branch, then rerun mstar worktree cleanup.`,
+      argv: [
+        ["git", "-C", repoRoot, "branch", branch, commit],
+        cleanupRetryArgv(details),
+      ],
+      prose: `detached checkout "${path}" holds commit ${commit} that no surviving ref contains, so cleanup retained it; publish it on a surviving ref (${formatRecoveryArgv(["git", "-C", repoRoot, "branch", branch, commit])}) or merge it into the target branch, then rerun the cleanup.`,
     };
   },
   // see packages/commands/src/families/process.ts (changedCheckoutSequence) — the moved checkout's real recorded
@@ -201,7 +210,7 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
       const discard = `mstar workflow cleanup --workflow ${quotedWorkflow} --reason <text>${harnessArgument}`;
       return {
         argv,
-        prose: `${cause}a completed lifecycle is never reopened, so its released record at ${tuple} cannot be reactivated; ${restore}, then rerun ${retry}; its terminal execution rows are housekeeping, not a way to reclaim this checkout: discard them only while another current owner already holds it (${discard}), and select the workflow whose current claims cover its path for any cleanup after that, never the discarded one`,
+        prose: `${cause}a completed lifecycle is never reopened, so its released record at ${tuple} cannot be reactivated; ${restore}, then rerun ${retry}; its terminal execution rows are housekeeping, not a way to reclaim this checkout: discard them only while another current owner already holds it (${discard}), and only once the header is unregistered with its delivery promotion already recorded and no prepared composite operation open, and select the workflow whose current claims cover its path for any cleanup after that, never the discarded one`,
       };
     }
     const release = `release it with mstar worktree register --workflow ${quotedWorkflow} --path ${quotedPath} --purpose <purpose> --status released --reason <text>${harnessArgument}`;
@@ -656,7 +665,10 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
   "workflow.close-recover": ({ details }) => {
     const workflow = text(details?.workflow_id, "<workflow-id>");
     const status = typeof details?.status === "string" ? details.status : undefined;
-    const tail = ["--session-id", text(details?.session_id, "<session-id>"), "--harness", text(details?.harness, "<harness>")];
+    const tail = [
+      ...(typeof details?.session_id === "string" && details.session_id !== "" ? ["--session-id", details.session_id] : []),
+      ...(typeof details?.harness === "string" && details.harness !== "" ? ["--harness", details.harness] : []),
+    ];
     // A terminal header that still owns a registry row: replay its own terminal see packages/commands/src/envelope.ts
     // outcome (no reason for completed; --outcome <status> --reason for the rest).
     if (details?.registry_present === true && (status === "completed" || status === "failed" || status === "stopped")) {
@@ -724,7 +736,7 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
   // An apply-time cleanup blocker outside the planned retention reasons.
   // see packages/commands/src/families/process.ts (cleanupRefused)
   "worktree.cleanup": ({ details }) => ({
-    argv: [["mstar", "worktree", "cleanup", "--workflow", text(details?.workflow_id, "<workflow-id>")]],
+    argv: [cleanupRetryArgv(details)],
     prose: "Correct the ownership, merge-evidence, checkout or worktree-state blocker named in the message, then rerun the cleanup.",
   }),
   // see packages/commands/src/families/process.ts (reviewSetupRollback)
@@ -797,6 +809,17 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
 
 function text(value: unknown, fallback: string): string {
   return typeof value === "string" && value !== "" ? value : fallback;
+}
+
+/** see docs/specs/architecture/refusal-recovery.md — the selected cleanup workflow every worktree-cleanup retry addresses, bound to the refusal's own harness. */
+function cleanupRetryArgv(details: Record<string, unknown> | undefined): string[] {
+  const workflow = text(details?.workflow_id, "<workflow-id>");
+  return withHarness(["mstar", "worktree", "cleanup", "--workflow", text(details?.selected_workflow, workflow)], details);
+}
+
+/** The shared shell-safe spelling of one recovery command; a `<placeholder>` stays readable. */
+export function formatRecoveryArgv(argv: readonly string[]): string {
+  return argv.map((token) => (/^<[^<>]+>$/.test(token) ? token : shellWord(token))).join(" ");
 }
 
 function checkoutPaths(details: Record<string, unknown> | undefined): readonly string[] {
@@ -926,6 +949,5 @@ export function renderRecovery(
   if (argv === undefined) return undefined;
   // A `<placeholder>` is prose, not a shell word: it stays unquoted so the see packages/commands/src/envelope.ts
   // operator can read which value to supply.
-  const word = (token: string): string => (/^<[^<>]+>$/.test(token) ? token : shellWord(token));
-  return `${rendered.prose} Run ${argv.map((one) => `\`${one.map(word).join(" ")}\``).join(", then ")}.`;
+  return `${rendered.prose} Run ${argv.map((one) => `\`${formatRecoveryArgv(one)}\``).join(", then ")}.`;
 }

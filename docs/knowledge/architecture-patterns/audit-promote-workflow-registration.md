@@ -28,7 +28,7 @@ registers anything. The gap is turning selected candidates into an ACTIVE `type:
 `mstar audit` exposes only `scaffold`, `secret-scan` and `supply-chain`: the earlier `audit promote`
 verb and its `promoteAuditPlans` producer are deleted. Selected candidates now register through the
 general verb `mstar plan run` (`commitExecutionRegistration` in
-`packages/engine/src/execution-registration.ts`), the same route every plan or iteration uses.
+`packages/engine/src/domains/workflow/execution-registration.ts`), the same route every plan or iteration uses.
 
 ## Guidance
 
@@ -46,7 +46,7 @@ Document inputs are not registered: prepare freezes them later as a `GitInputPin
 ### Snapshot-before-register
 
 The composer derives the snapshot in memory — `planWorkflowSnapshot` or
-`iterationWorkflowSnapshot` (`packages/engine/src/workflow.ts`) — before any row is published. A valid
+`iterationWorkflowSnapshot` (`packages/engine/src/domains/workflow/workflow.ts`) — before any row is published. A valid
 snapshot must exist before root visibility; otherwise registration is refused with no side effect. The
 two lifecycle kinds are one producer parameterized by kind, not two sibling producers. No file snapshot
 is written.
@@ -109,6 +109,6 @@ the recorded receipt; a different intent under that id refuses `execution.operat
 - `docs/specs/architecture/collaboration-authority.md` — the collaboration lane, its composites and
   the remote outbox.
 - `docs/specs/architecture/document-corpus.md` — Git document discovery and the input pin.
-- `packages/engine/src/workflow.ts` (`planWorkflowSnapshot`, `iterationWorkflowSnapshot`,
-  `normalizeIterationCompassRef`); `packages/engine/src/execution-registration.ts`
+- `packages/engine/src/domains/workflow/workflow.ts` (`planWorkflowSnapshot`, `iterationWorkflowSnapshot`,
+  `normalizeIterationCompassRef`); `packages/engine/src/domains/workflow/execution-registration.ts`
   (`commitExecutionRegistration`); CLI verb `mstar plan run`.

@@ -165,9 +165,10 @@ describe('resolvePackagedSkillsDir — dual-depth direct resolution (qc N-2 / S-
   it('source layout (src/gates/_shared.ts) resolves to the canonical mirror — never src/harness-skills', () => {
     const dir = resolvePackagedSkillsDir(SOURCE_DEPTH_URL)
     // First candidate at source depth is `src/harness-skills` — a NON-canonical
-    // path (`bundle-assets` only ever generates the mirror at
-    // `packages/dsh/harness-skills`); the probe must skip it and land on
-    // `../../harness-skills` (shallow-first semantics; a stale
+    // path (`bundle-assets` only ever generates the mirror at the package
+    // root); the probe must skip it and land on
+    // `../../harness-skills` (see packages/dsh/src/gates/_shared.ts
+    // resolvePackagedSkillsDir; shallow-first semantics; a stale
     // `src/harness-skills` would fail this guard loudly).
     expect(dir).not.toBe(join(PKG_DIR, 'src', 'harness-skills'))
     if (existsSync(CANONICAL_MIRROR)) {

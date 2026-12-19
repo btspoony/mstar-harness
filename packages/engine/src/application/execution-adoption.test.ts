@@ -543,17 +543,47 @@ describe("terminal adoption session settlement", () => {
     await expect(footprint(stranded.context)).resolves.toEqual(before);
   });
 
-  test("refuses self-settlement of the invoking identity, on a supplied and on the generated document", async () => {
-    for (const supplied of [true, false]) {
-      const stranded = await strandedWithHolder("adopter-session");
-      const before = await footprint(stranded.context);
-      const refused = await refusalOf(() => adopt(stranded, supplied ? { attestation: attestation(["adopter-session"]) } : {}));
-      expect(refused).toMatchObject({
-        code: "execution.adoption-refused",
-        details: { caller_session_id: "adopter-session", adoption_refusal: "self-settlement" },
-      });
-      await expect(footprint(stranded.context)).resolves.toEqual(before);
-    }
+  test("refuses a supplied proof that names the invoking identity as stopped, without mutation", async () => {
+    const stranded = await strandedWithHolder("adopter-session");
+    const before = await footprint(stranded.context);
+    const refused = await refusalOf(() => adopt(stranded, { attestation: attestation(["adopter-session"]) }));
+    expect(refused).toMatchObject({
+      code: "execution.adoption-refused",
+      details: { caller_session_id: "adopter-session", adoption_refusal: "self-settlement" },
+    });
+    expect(refused.message).toContain("Omit --attestation");
+    expect(refused.message).toContain("relinquishes the caller's own ACTIVE row");
+    expect(refused.message).toContain("stoppedSessions");
+    expect(refused.message).not.toContain("distinct operator identity");
+    await expect(footprint(stranded.context)).resolves.toEqual(before);
+  });
+
+  test("relinquishes the bound invoking session's own ACTIVE holder row without claiming it stopped", async () => {
+    const stranded = await strandedWithHolder("adopter-session");
+    const applied = await adopt(stranded, {});
+    expect(applied.replayed).toBe(false);
+    expect(applied.recovery).toMatchObject({
+      outcome: "applied",
+      target: { workflowId: "wf-stranded" },
+      applied: ["execution_sessions(wf-stranded, coordinator, adopter-session) revoked"],
+      resolvedFrom: [
+        { path: "attestation.operator", source: "adopter-session (adopt-settle-1)" },
+        { path: "attestation.attestedAt", source: expect.any(String) },
+        { path: "attestation.stoppedSessions", source: "none" },
+      ],
+    });
+    expect(applied.data.terminalAdoptions).toEqual([{
+      id: "wf-stranded", status: "stopped", revision: 2, token: expect.any(String),
+      lifecycle_adopted_at: expect.any(String), adopt_reason: "settle the stranded holder",
+      actor_session_id: stranded.caller.sessionId, operation_id: "adopt-settle-1",
+    }]);
+    const db = await openStore(stranded.context, "read");
+    try {
+      expect(db.db.prepare("select state, revision from execution_sessions where workflow_id = ? and session_id = ?").get("wf-stranded", "adopter-session"))
+        .toEqual({ state: "revoked", revision: 2 });
+      expect(db.db.prepare("select count(*) as n from execution_sessions where workflow_id = ? and role = 'coordinator' and state = 'active'").get("wf-stranded"))
+        .toEqual({ n: 0 });
+    } finally { db.close(); }
   });
 
   test("keeps the ordinary no-ACTIVE adoption unchanged and records a supplied-but-unneeded proof honestly", async () => {

@@ -8,8 +8,9 @@ import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { basename, dirname, join } from "node:path";
 import { executeCommand } from "../definitions.js";
+import { shellWord } from "../envelope.js";
 import { getWorkflowCommandDefinitions } from "./workflow.js";
-import { workflowRefusedNext } from "./workflow.impl.js";
+import { executeWorkflow, workflowRefusedNext } from "./workflow.impl.js";
 import { getCommandSchemas } from "./schema.js";
 import { terminalRepairStep } from "./navigation.js";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
@@ -576,6 +577,55 @@ describe("workflow envelopes carry next", () => {
     expect(refused).toMatchObject({ status: "refused", code: "execution.adoption-refused" });
     expect(refused.details?.adoption_refusal).toBe("active-session-proof-incomplete");
     expect(refused.next?.[0]).toEqual(expect.arrayContaining(["--attestation", attestationPath]));
+  });
+
+  test("a supplied-proof self-settlement refusal explains the supported relinquishment correction", async () => {
+    const harnessDir = await harness();
+    const root = dirname(harnessDir);
+    const store = await openStore({ harnessDir }, "write");
+    try {
+      store.db.prepare(
+        "insert into execution_workflows(workflow_id, revision, creator_session_id, state_json, created_at, updated_at) values (?, 1, null, ?, ?, ?)",
+      ).run("wf-self", JSON.stringify({
+        id: "wf-self", schema_version: 1, type: "plan", status: "stopped",
+        started_at: "2026-10-01T00:00:00.000Z", ended_at: "2026-10-01T01:00:00.000Z",
+        updated_at: "2026-10-01T01:00:00.000Z",
+      }), "2026-10-01T00:00:00.000Z", "2026-10-01T01:00:00.000Z");
+      const epochRow = store.db.prepare("select authority_epoch as epoch from store_meta where id = 1").get();
+      if (epochRow === null || typeof epochRow !== "object" || !("epoch" in epochRow) || typeof epochRow.epoch !== "number") {
+        throw new Error("fixture: missing authority epoch");
+      }
+      store.db.prepare(
+        "insert into execution_sessions(workflow_id, role, session_id, epoch, revision, state, bound_at) values (?, 'coordinator', ?, ?, 1, 'active', ?)",
+      ).run("wf-self", SESSION, epochRow.epoch, "2026-10-01T00:00:00.000Z");
+    } finally {
+      store.close();
+    }
+    const attestationPath = join(root, "self-settlement-attestation.json");
+    writeFileSync(attestationPath, JSON.stringify({
+      version: 1, attestedAt: "2026-10-08T00:00:00.000Z",
+      operator: { actor: "recovery-operator", authorizationRef: "operator-authorization-fixture" },
+      consumers: [{
+        entryId: "mstar-cli", kind: "coordinator", entrypoint: "packages/cli/src/index.ts",
+        runtime: "node", runtimeVersion: "24.18.0", version: "0.0.0-synthetic", current: true, disposition: "reloaded",
+      }],
+      stoppedSessions: [{ sessionId: SESSION, host: "fixture-host", state: "stopped" }],
+    }));
+    const refused = await executeCommand("workflow.resume", {
+      adopt: true, workflow: "wf-self", harness: harnessDir, operation: "adopt-self", reason: "fixture",
+      attestation: attestationPath,
+    }, sessionContext());
+    expect(refused).toMatchObject({
+      status: "refused", code: "execution.adoption-refused",
+      details: { caller_session_id: SESSION, adoption_refusal: "self-settlement" },
+    });
+    if (refused.status !== "refused") throw new Error("expected the self-settlement refusal");
+    const recovery = String(refused.details?.recovery ?? "");
+    expect(recovery).toContain("Omit --attestation");
+    expect(recovery).toContain("relinquishes the invoking session's own ACTIVE row");
+    expect(recovery).toContain("stoppedSessions");
+    expect(recovery).not.toContain("distinct operator");
+    expect(refused.message).not.toContain("distinct operator identity");
   });
 
   test("a development close missing its compound disposition names the evidence recording", async () => {
@@ -1697,7 +1747,7 @@ describe("workflow navigation enumeration", () => {
       },
       {
         command: "workflow.resume",
-        scenario: "self-settlement refused",
+        scenario: "self-held adoption relinquishes the invoking row",
         run: async () => {
           await insertWorkflow(world.harness, { id: "wf-adopt-self", status: "stopped", ended_at: "2026-10-01T01:00:00.000Z" }, { sessionId: SESSION, state: "active" });
           return executeCommand("workflow.resume", {
@@ -1705,10 +1755,10 @@ describe("workflow navigation enumeration", () => {
             workflow: "wf-adopt-self", reason: "fixture adoption", harness: world.harness,
           }, world.ctx);
         },
-        assert: (envelope) => expect(envelope).toMatchObject({
-          code: "execution.adoption-refused", details: { adoption_refusal: "self-settlement" },
-        }),
-        noNextReason: "only a distinct operator identity can settle the caller's own row, and argv cannot change the caller",
+        assert: (envelope) => {
+          expect(envelope).toMatchObject({ status: "ok", code: "workflow.resume.ok", exitCode: 0 });
+          expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "workflow", "resume"]);
+        },
       },
       {
         command: "workflow.resume",
@@ -2038,7 +2088,7 @@ describe("workflow navigation enumeration", () => {
       ["workflow.config", "iteration workflow"],
       ["iteration.next", "gate does not produce the requested phase"],
       ["workflow.resume", "unregistered terminal header"],
-      ["workflow.resume", "self-settlement refused"],
+      ["workflow.resume", "self-held adoption relinquishes the invoking row"],
       ["workflow.resume", "ok after a failed close preserves the holder through a bind"],
       ["workflow.resume", "completed lifecycle"],
       ["workflow.resume", "retired integration anchor"],
@@ -2330,5 +2380,81 @@ describe("workflow checkout — the operation-checkout record", () => {
     }, world.ctx);
     expect(badState).toMatchObject({ status: "usage", code: "command.invalid-input" });
     expect(JSON.stringify(badState)).toContain("active | released");
+  });
+});
+
+describe("workflow cleanup recovery hints render through the shared renderer", () => {
+  test("discard promotion and composite-open hints name the workflow, spaced harness, and preconditions", async () => {
+    const world = await navigationWorld("workflow space ");
+    const harnessWord = shellWord(world.harness);
+    await insertWorkflow(world.harness, {
+      id: "wf-promotion-space", status: "completed", ended_at: "2026-10-01T01:00:00.000Z",
+      delivery_kind: "development", branch: { base: "main", work: "feature/plan-anchor", target: "main" },
+    });
+    const promotion = await executeCommand("workflow.cleanup", {
+      workflow: "wf-promotion-space", reason: "fixture discard", harness: world.harness,
+    }, world.ctx);
+    expect(promotion).toMatchObject({ code: "workflow.cleanup-promotion-missing" });
+    const promotionRecovery = String(promotion.details?.recovery ?? "");
+    expect(promotionRecovery).toContain(
+      `mstar workflow evidence --workflow wf-promotion-space --reason <text> --file <absolute-json> --harness ${harnessWord}`,
+    );
+    expect(promotionRecovery).toContain("terminal unregistered header");
+    expect(promotionRecovery).toContain("promotion gap");
+    expect(promotionRecovery).not.toContain("<workflow-id>");
+    expect(promotionRecovery).not.toContain("<harness>");
+
+    const active = await navigationWorld("workflow space ");
+    await lifecycle(active, "failed");
+    await insertPreparedComposite(active.harness, active.workflow, "op-prepared-space");
+    const composite = await executeCommand("workflow.cleanup", {
+      workflow: active.workflow, reason: "fixture discard", harness: active.harness,
+    }, active.ctx);
+    expect(composite).toMatchObject({ code: "workflow.cleanup-composite-open" });
+    const compositeRecovery = String(composite.details?.recovery ?? "");
+    expect(compositeRecovery).toContain(
+      `mstar store composite-abandon --operation <operation-id> --operator <name> --reason <text> --harness ${shellWord(active.harness)}`,
+    );
+    expect(compositeRecovery).toContain("no prepared composite operation open");
+    expect(composite.next?.[0]).toEqual(expect.arrayContaining(["mstar", "store", "composite-abandon", "--operation", "op-prepared-space"]));
+  });
+
+  test("merge-evidence terminal hints name the workflow, spaced harness, and discard preconditions", async () => {
+    const world = await navigationWorld("workflow space ");
+    const compound = writeJson(world.root, "recovery-compound.json", { compound: { outcome: "created" } });
+    await insertWorkflow(world.harness, {
+      id: "wf-recorded-space", status: "completed", ended_at: "2026-10-01T01:00:00.000Z",
+      delivery_kind: "development", branch: { base: "main", work: "feature/plan-anchor", target: "main" },
+      delivery: { compound: { outcome: "skipped", reason: "fixture recorded" } },
+    });
+    const refused = await executeCommand("workflow.evidence", {
+      workflow: "wf-recorded-space", reason: "fixture terminal repair", file: compound, harness: world.harness,
+    }, world.ctx);
+    expect(refused).toMatchObject({ code: "workflow.evidence-terminal-refused" });
+    const recovery = String(refused.details?.recovery ?? "");
+    expect(recovery).toContain(
+      `mstar workflow cleanup --workflow wf-recorded-space --reason <text> --harness ${shellWord(world.harness)}`,
+    );
+    expect(recovery).toContain("terminal unregistered header");
+    expect(recovery).toContain("no prepared composite operation open");
+  });
+
+  test("a checkout registration refusal quotes a spaced checkout path and names workflow and harness", async () => {
+    const world = await navigationWorld("workflow space ");
+    const checkout = join(world.root, "missing checkout space");
+    const refused = await executeWorkflow("worktree.register.checkout", {
+      workflow: world.workflow, path: checkout, purpose: "validation", reason: "fixture missing checkout",
+      harness: world.harness,
+    } as never, world.ctx);
+    expect(refused).toMatchObject({ status: "refused", code: "coordination.invalid-transition" });
+    const recovery = String(refused.details?.recovery ?? "");
+    expect(recovery).toContain("git worktree add --detach <fresh-path> <commit>");
+    expect(recovery).toContain(
+      `mstar worktree register --workflow ${world.workflow} --path <path> --purpose <purpose> --reason <text> --harness ${shellWord(world.harness)}`,
+    );
+    expect(recovery).toContain(
+      `mstar worktree register --workflow ${world.workflow} --path <path> --purpose <purpose> --status released --reason <text> --harness ${shellWord(world.harness)}`,
+    );
+    expect(recovery).not.toContain("<workflow-id>");
   });
 });

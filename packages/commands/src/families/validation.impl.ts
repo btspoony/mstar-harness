@@ -3,9 +3,9 @@ import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "n
 import path from "node:path";
 import { homedir } from "node:os";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
-import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir, resolveSpecsDir, DocumentFrontmatterError, extractFrontmatterAndBody, parseSimpleFrontmatter, parseDocumentFrontmatterEntries, validateIntegrationMergeLease, isReadOnlyAssignmentRole, readMainWorktree, resolveHarnessDir, validateDocumentFrontmatter, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
+import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir, resolveSpecsDir, DocumentFrontmatterError, extractFrontmatterAndBody, parseSimpleFrontmatter, parseDocumentFrontmatter, parseDocumentFrontmatterEntries, validateIntegrationMergeLease, isReadOnlyAssignmentRole, readMainWorktree, resolveHarnessDir, validateDocumentFrontmatter, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import type { GateResult } from "@mstar-harness/engine/kernel";
-import { assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, classifySkillLint, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, lintShippedTaskPacks, registeredPackSkills, lintSpecsDoc, lintSpecsTree, lintStrategySections, planEvidenceBaselines, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityAsset, validateCapabilityDeclarations, validateRoleMapping, validateSchemaYaml, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
+import { assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, classifySkillLint, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, lintShippedTaskPacks, registeredPackSkills, lintSpecsDoc, lintSpecsTree, lintStrategySections, planEvidenceBaselines, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityAsset, validateCapabilityDeclarations, validateRoleMapping, validateSchemaFields, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
 import type { AdrLintFailure, MarkdownLinkDiagnostic, LintProfile, PlanEvidenceBaselines } from "@mstar-harness/engine/lint";
 import { VERSION_PIN_BASELINE_PATH, VERSION_PIN_BASELINE_STALE_CODE, readVersionPinBaseline, scanVersionPins, staleVersionPinRows, versionPinFix, versionPinMessage, versionPinMigrationNotice, versionPinRepoPath, versionPinStaleFix, versionPinStaleMessage, type VersionPinBaseline } from "@mstar-harness/engine/lint";
 import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIONS, ROLE_CAPABILITY_DECLARATIONS, ROLE_MAPPING, resolveAssignmentDispatch, resolveAssignmentPreset, resolveDirectRequest, runBoundedUnit, selectCapabilityClosure, selectedTargetsResolve } from "@mstar-harness/engine/lint";
@@ -1014,6 +1014,42 @@ function pointerResolves(target: string, cwd: string): boolean {
  * file, so it reports none.
  * see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles */
 type TouchedLines = readonly (readonly [number, number])[];
+/** see docs/specs/architecture/document-corpus.md — knowledge lint reads frontmatter through the discovery reader and schema rules, so a malformed line discovery refuses cannot pass lint. */
+function knowledgeFrontmatterViolations(text: string, source: string): Violation[] {
+  const { frontmatter, fenced } = extractFrontmatterAndBody(text);
+  if (!fenced) {
+    return [{
+      ok: false,
+      severity: "medium",
+      code: "compound.schema.missing-frontmatter",
+      message: "no `---` YAML frontmatter block found \u2014 knowledge docs must open with the schema.yaml contract (mstar-doc-corpus/references/schema.yaml)",
+      fix: "add the fenced frontmatter with module, date, problem_type, category, severity",
+    }];
+  }
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = parseDocumentFrontmatter(frontmatter, source);
+  } catch (error) {
+    if (error instanceof DocumentFrontmatterError) {
+      return [{
+        ok: false,
+        severity: "high",
+        code: "document.frontmatter.invalid",
+        line: error.line,
+        message: `${source}:${error.line}: frontmatter is not parseable (${error.message})`,
+        fix: error.fix,
+      }];
+    }
+    return [{
+      ok: false,
+      severity: "high",
+      code: "document.frontmatter.invalid",
+      message: `${source}: frontmatter is not parseable (${error instanceof Error ? error.message : String(error)})`,
+    }];
+  }
+  return validateSchemaFields(parsed);
+}
+
 function lintOne(file: string, cwd: string, pointerCache: Map<string, boolean>, type?: LintType, prVariant = false, touched?: TouchedLines, profile: LintProfile = "generic", baselines?: PlanEvidenceBaselines): { violations: Violation[]; markers: string[] } {
   const resolved = type ?? lintType(file);
   // why: the generic profile has no rule for an mstar-only type, whether a
@@ -1119,13 +1155,12 @@ function lintOne(file: string, cwd: string, pointerCache: Map<string, boolean>, 
       break;
     case "finding": violations.push(...validateFindingDoc(text, prVariant ? { prVariant: true } : {}).violations); break;
     case "iteration": violations.push(...lintIterationCompass(text).violations); break;
-    // see packages/engine/src/domains/lint/compound.ts validateSchemaYaml — the knowledge
-    // entry applies the document schema the `compound validate` verb already
-    // owns; corpus discovery is a separate read and is not part of it.
+    // see packages/engine/src/domains/lint/compound.ts validateSchemaFields — the
+    // shared discovery reader and schema rules back the knowledge entry.
     // Under `generic` only the frontmatter-presence rule holds: every other
     // field in that schema is this harness's knowledge convention.
     case "knowledge":
-      violations.push(...validateSchemaYaml(text).violations.filter((violation) => profile === "mstar" || violation.code === "compound.schema.missing-frontmatter"));
+      violations.push(...knowledgeFrontmatterViolations(text, path.relative(cwd, file).split(path.sep).join("/") || path.basename(file)).filter((violation) => profile === "mstar" || violation.code === "compound.schema.missing-frontmatter"));
       break;
     case "provenance":
       for (const citation of findProvenanceCitations(text)) violations.push({ ok: false, severity: "medium", code: `lint.provenance.${citation.kind}`, message: `provenance ${citation.kind} citation at line ${citation.line}: "${citation.match}" — tracked content must not disclose local plan/iteration ids or dated harness deep paths`, fix: `rewrite "${citation.match}" as a placeholder form (e.g. task-N-report, <plan-id>) or a synthetic example slug (any -example- segment)` });
@@ -1590,7 +1625,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         }
         if (forced === "compound") {
           if (isDir) throw new SddScriptError("usage: lint --type compound <doc-file> - the compound type validates one knowledge document", 2);
-          const violations: Violation[] = [...validateSchemaYaml(readFileSync(abs, "utf8")).violations];
+          const violations: Violation[] = knowledgeFrontmatterViolations(readFileSync(abs, "utf8"), path.relative(context.cwd, abs).split(path.sep).join("/") || path.basename(abs));
           const results = [{ file: abs, violations, markers: [] }];
           return violations.length > 0
             ? annotate(refusal(id, violations[0]!.code, "lint violations found", { results }, "Resolve each reported lint violation, then rerun mstar lint <target> --type compound."), annotations, context.cwd)

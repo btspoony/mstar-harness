@@ -3,7 +3,7 @@
 `@mstar-harness/dsh` doubles as a dsh **profile bundle**: its package.json
 declares `"dsh": { "bundle": { "patch": "./bundle/cordis.patch.yml" } }`,
 making it an installable patch layer for `dsh --profile` compositions
-(dsh-bundle contract; see dsh-private `packages/bundle/README.md`). The
+(dsh-bundle contract; see the dsh-private bundle package README). The
 substance of this bundle is the patch list in
 [`cordis.patch.yml`](cordis.patch.yml) — one `insert` of the `mstar` plugin
 row over the dsh-base layer.
@@ -175,7 +175,7 @@ and one engine `DashboardView` per screen from `/api/mstar/dashboardView`, and
 renders the answer or an explicit unavailable reason.
 
 Build step: `bun run
-build-client` (`scripts/build-client-bundle.ts` — closure-factory CJS,
+build-client` (`packages/dsh/scripts/build-client-bundle.ts` — closure-factory CJS,
 CLIENT_EXTERNALS external, CSS modules hashed + `<style data-plugin>`
 injection, purity gate, and inline assertions that the bundle carries **no
 `xyflow`/`reactflow` markers** (negative assertion — the react-flow library

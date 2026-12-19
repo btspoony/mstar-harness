@@ -1,5 +1,5 @@
 ---
-module: packages/engine/src/core.ts
+module: packages/engine/src/kernel/core.ts
 date: 2026-08-22
 last_updated: 2026-11-09
 problem_type: tooling_decision
@@ -28,7 +28,7 @@ The audit-2026-08-21 f4 finding listed the cast sites but the residual scope pre
 ## Guidance
 
 ```ts
-// packages/engine/src/core.ts — unconstrained generic
+// packages/engine/src/kernel/core.ts — unconstrained generic
 export function writeJson<T>(filePath: string, value: T): void {
   // body unchanged: JSON.stringify + atomic temp+rename
 }
