@@ -220,15 +220,15 @@ Residual exclusions not owned elsewhere; confirmed vulnerabilities are never exo
 - **Crypto-error branch or write-only validation:** a lead until untrusted data is traced into the weaker read/fallback path with a concrete effect (§7). Safe fail-closed abort refutes; untraced fallback stays **Needs verification** (§12).
 - **Already-owned pointers (do not re-add):**
   - Missing headers, cookie attributes, rate limits → §2 defense-in-depth, §9k, §11.
-  - Missing MFA/assurance → §9a.
-  - Revoked/stale tokens → §9a, §9h.
-  - Identifiers named "key" / secret refs → §6 symbolic names, §9a publishable-vs-secret.
+  - Missing MFA/assurance → §9 Auth & session.
+  - Revoked/stale tokens → §9 Auth & session, §9 Data isolation & lifecycle.
+  - Identifiers named "key" / secret refs → §6 symbolic names, §9 Auth & session publishable-vs-secret.
   - Internal network/schema/tenant labels & protocol disagreement → §14.
-  - Manifest-only inference → §9g evidence discipline, §10.
-  - Mutable/vulnerable deps & reproducibility → §9f closing exclusion.
+  - Manifest-only inference → §9 Infra configs evidence discipline, §10.
+  - Mutable/vulnerable deps & reproducibility → §9 Supply chain & CI/CD closing exclusion.
   - Same-user plugin install → §9i intro.
-  - Missing TTL/incomplete copies → §9h retention guarantees.
-  - Generic timing variance → §9d XS-Leaks.
+  - Missing TTL/incomplete copies → §9 Data isolation & lifecycle retention guarantees.
+  - Generic timing variance → §9 Client-side XS-Leaks.
   - Framework-escaped interpolation → §5.
   - Missing sanitizer/seccomp/read-only FS → §11, §9j.
   - Unknown version/config → §12 **Needs verification**.
