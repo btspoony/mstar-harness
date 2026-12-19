@@ -248,9 +248,12 @@ export function ingestRecords(
       const desired = labelOfKind(localKind, context.mapping);
       const owned = ownedLabels(ledger, localKind, context.mapping);
       const presentOwned = (record.labels ?? []).filter((label) => owned.includes(label));
+      // An absent hash is still checked against label convergence: an
+      // unconfirmed push clears the hash but keeps the label ownership.
       const stale =
-        ledger?.lastRequestHash != null &&
-        (!labelsConverged(presentOwned, desired) || remoteHash(record, presentOwned, context.mapping) !== ledger.lastRequestHash);
+        !labelsConverged(presentOwned, desired) ||
+        (ledger?.lastRequestHash != null &&
+          remoteHash(record, presentOwned, context.mapping) !== ledger.lastRequestHash);
       if (stale) {
         report.drift.push({
           ...entry,

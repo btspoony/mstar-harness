@@ -532,6 +532,67 @@ describe("ingestRecords", () => {
     }
   });
 
+  test("an uncertain push without a request hash reports drift for a stale or missing owned label", async () => {
+    // why: an ambiguous update clears the request hash but retains the label
+    // ownership. Ingest must still compare the remote's owned labels against the
+    // current kind instead of associating on the absent hash.
+    const { db, close } = await openedStore("uncertain-retained-labels");
+    try {
+      addIssue(db, "I-000889");
+      const pushed = pushAndRecord(db, "I-000889", "LIN-79");
+      db.prepare("update issues set kind = 'risk' where id = 'I-000889'").run();
+      const push = pushContext();
+      const candidate = selectPushCandidates(db).find((entry) => entry.localId === "I-000889")!;
+      expect(planItem(db, push, candidate).outcome).toBe("planned");
+      const [ambiguous] = recordResults(db, push, [
+        { localId: "I-000889", outcome: "ambiguous", cause: "connection closed" },
+      ]);
+      expect(ambiguous).toMatchObject({ outcome: "unconfirmed" });
+      expect(pushRow(db, "I-000889")).toMatchObject({ lastRequestHash: null });
+      expect(pushRow(db, "I-000889")!.lastKindLabels).toEqual(["bug", "risk"]);
+
+      const stale = ingestRecords(db, ingestContext(), [
+        { ...pushed, labels: ["bug"], updatedAt: "2026-11-19T13:00:00.000Z" },
+      ]);
+      expect(stale.associated).toEqual([]);
+      expect(stale.drift.map((entry) => entry.localId)).toEqual(["I-000889"]);
+
+      const missing = ingestRecords(db, ingestContext(), [
+        { ...pushed, labels: ["needs-triage"], updatedAt: "2026-11-19T14:00:00.000Z" },
+      ]);
+      expect(missing.associated).toEqual([]);
+      expect(missing.drift.map((entry) => entry.localId)).toEqual(["I-000889"]);
+
+      const converged = ingestRecords(db, ingestContext(), [
+        { ...pushed, labels: ["risk"], updatedAt: "2026-11-19T15:00:00.000Z" },
+      ]);
+      expect(converged.drift).toEqual([]);
+      expect(converged.associated.map((entry) => entry.localId)).toEqual(["I-000889"]);
+    } finally {
+      close();
+    }
+  });
+
+  test("an empty retained label set falls back to the current kind label when checking drift", async () => {
+    const { db, close } = await openedStore("empty-retained-labels");
+    try {
+      addIssue(db, "I-000890");
+      const remote = record("LIN-90", "body\n\n" + marker("I-000890"));
+      const first = ingestRecords(db, ingestContext(), [remote]);
+      expect(first.associated.map((entry) => entry.localId)).toEqual(["I-000890"]);
+      expect(pushRow(db, "I-000890")).toMatchObject({ lastRequestHash: null });
+      expect(pushRow(db, "I-000890")!.lastKindLabels).toEqual([]);
+
+      const missing = ingestRecords(db, ingestContext(), [
+        { ...remote, labels: ["risk"], updatedAt: "2026-11-19T13:00:00.000Z" },
+      ]);
+      expect(missing.associated).toEqual([]);
+      expect(missing.drift.map((entry) => entry.localId)).toEqual(["I-000890"]);
+    } finally {
+      close();
+    }
+  });
+
   test("records are independent: one unmanaged issue does not stop the association of the next", async () => {
     const { db, close } = await openedStore("mixed");
     try {
