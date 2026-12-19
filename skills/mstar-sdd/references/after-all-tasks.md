@@ -3,7 +3,7 @@
 ## After all tasks
 
 1. `mstar sdd review-package MERGE_BASE HEAD` → branch diff in `{SDD_DIR}/review/`
-2. If the branch touches package code, run affected packages' typechecks on the integrated branch before plan QC (`bunx tsc --noEmit` in each affected package); record command and result in the plan/task report.
+2. Package-code branches: run affected packages' own `typecheck`/`typecheck:src` on the integrated branch before plan QC; else generated prereqs + `bunx tsc --noEmit`; build only if it runs tsc after them; record exact command/result.
 3. PM dispatches **plan QC (L3)** over the integrated deliverable — seats from `mstar review seats` (`--risks`; `--handoffs` selects a task review; `--tri "<owner>: <reason>"` is the only tri override) — with review-package and report paths under `{SDD_DIR}/review/`; PM writes `qc-consolidated.md` there (every selection) and the durable main-plan gate summary. Layer SSOT → **`mstar-review-qc/references/review-responsibility-boundaries.md`**.
 4. Critical/Important QC findings → ownership/dependency-partitioned fix assignments, then targeted re-review; independent fixes run concurrently while PM retains the full findings ledger. Fix rounds use four mechanics (`references/file-handoffs.md`), shared with the per-task loop:
     - **Unverified rounds count**: a fix round without verification evidence (unconfirmed reviewer or missing report) is **not clean** — recount, never enter convergence.
