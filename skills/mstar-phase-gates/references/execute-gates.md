@@ -5,7 +5,7 @@
 - **`tasks`** — 含依赖顺序、并行标记、完成判据；每任务可追踪到 plan、批次与验收标准。每任务须满足单轮容量判据（声明 Effort band、单轮闭合 Files 与验证门、写明 split point）→ **`mstar-artifacts/references/plan-quality-bar.md`** item 7（Task shape / session fit）。
   - **并行标签**：≥2 条实现轨同时分派 → Assignment front matter 的 `worktree_path` / `working_branch` 写 flat string list（每轨一项；`working_branch` 可单值共用）——≥2 条 `worktree_path` 即 gate 读取的并行声明，无 marker key。同仓可写并发须 worktree 隔离，清单与 L2 自检 → **`mstar-branch-worktree/references/parallel-writable-pre-dispatch.md`**。
 - **`implement`** — 按 tasks 顺序执行；多 task plan **默认** `Execution mode: sdd`（`mstar-sdd`），hotfix 可 `inline`。完成进入 `InReview`；实现方（`fullstack-dev*` / `frontend-dev` / `ops-engineer`）遵循 **`mstar-coding-behavior`**。
-  - **集成类型检查**：改动 package 代码的 plan 在 plan QC 前于集成分支跑受影响包类型检查（`bun run --cwd packages/<pkg> build` 或 `tsc --noEmit`），记入 plan/task report；非全仓套件。
+  - **集成类型检查**：改动 package 代码的 plan 在 plan QC 前于集成分支跑受影响包类型检查（各受影响包内运行 `bunx tsc --noEmit`；仅实际调用 `tsc` 的 build 等效），记入 plan/task report；非全仓套件。
 
 ### 可验证编辑与上下文纪律
 

@@ -588,6 +588,7 @@ describe("ingestRecords", () => {
       ]);
       expect(missing.associated).toEqual([]);
       expect(missing.drift.map((entry) => entry.localId)).toEqual(["I-000890"]);
+      expect(missing.drift[0]!.cause).toContain("differs from the payload mstar last pushed");
     } finally {
       close();
     }
@@ -604,6 +605,10 @@ describe("ingestRecords", () => {
       expect(report.associated).toEqual([]);
       expect(report.drift.map((entry) => entry.localId)).toEqual(["I-000891"]);
       expect(report.drift[0]!.cause).toContain("nothing was rewritten locally");
+      expect(report.drift[0]!.cause).toContain("does not carry the mstar-owned kind label");
+      expect(report.drift[0]!.cause).toContain("no prior push record");
+      expect(report.drift[0]!.cause).toContain("issue-sync pending");
+      expect(report.drift[0]!.cause).not.toContain("last pushed");
       expect(pushRow(db, "I-000891")).toBeNull();
     } finally {
       close();

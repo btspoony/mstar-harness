@@ -260,9 +260,13 @@ export function ingestRecords(
           ...entry,
           localId: marker.localId,
           cause:
-            "the remote record differs from the payload mstar last pushed for this issue, and the difference may be on either side - " +
-            "nothing was rewritten locally. If the local issue changed, run 'mstar issue-sync pending' and push it; if the remote changed, " +
-            "correct it in Linear so it matches what mstar last pushed, then re-run 'mstar issue-sync ingest' to confirm",
+            ledger === null
+              ? "this remote issue does not carry the mstar-owned kind label " + JSON.stringify(desired) +
+                " for its local issue, and mstar has no prior push record for this item - nothing was rewritten locally. " +
+                "Run 'mstar issue-sync pending' and push it, or add that owned label in Linear, then re-run 'mstar issue-sync ingest' to confirm"
+              : "the remote record differs from the payload mstar last pushed for this issue, and the difference may be on either side - " +
+                "nothing was rewritten locally. If the local issue changed, run 'mstar issue-sync pending' and push it; if the remote changed, " +
+                "correct it in Linear so it matches what mstar last pushed, then re-run 'mstar issue-sync ingest' to confirm",
         });
         continue;
       }

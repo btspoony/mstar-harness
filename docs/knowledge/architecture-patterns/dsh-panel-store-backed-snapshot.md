@@ -29,10 +29,10 @@ The pattern is small but every rule in it was earned by a review finding, and ea
 
 ### 1. One typert contribution per `<package>#<face>` — a new endpoint RIDES the existing one
 
-typert admits exactly ONE contribution per `<package>#<face>` pair. A second `ctx.typert.register({ package: 'mstar', face: 'host', … })` from the same package THROWS, so a new method cannot get its own contribution. The panel's `mstar/panelSnapshot` descriptor therefore rides the pre-existing contribution's `invocations` ARRAY next to `mstar/selectWorkflow` (`src/engine-status-endpoint.ts:351-380`), while its own SERVICE stays a separate unit in `src/panel/panel-snapshot-endpoint.ts`. Consequences worth internalising:
+typert admits exactly ONE contribution per `<package>#<face>` pair. A second `ctx.typert.register({ package: 'mstar', face: 'host', … })` from the same package THROWS, so a new method cannot get its own contribution. The panel's `mstar/panelSnapshot` descriptor therefore rides the pre-existing contribution's `invocations` ARRAY next to `mstar/selectWorkflow` (`src/engine-status-endpoint.ts:268-303`), while its own SERVICE stays a separate unit in `src/panel/panel-snapshot-endpoint.ts`. Consequences worth internalising:
 
 - the descriptor list and the service are two different installs with two different optionalities — a new read must add an entry to the array, not a registration;
-- the installer dedupes on a live `ctx.get(namespace)` probe BEFORE constructing, rather than catching typert's `already registered` text (`engine-status-endpoint.ts:391-460`) — the error-text match survives only as a containment fallback;
+- the service installer dedupes on a live `ctx.get(key)` probe BEFORE constructing (`src/gates/_shared.ts:626-651`), catching a lost-race name collision only as a containment fallback; the endpoint contribution relies on typert's `already registered` catch arm for the same reason (`src/engine-status-endpoint.ts:338-359`);
 - a spec that hand-mounts the service proves nothing about the wire: the only meaningful assertion is that the COMPOSED plugin registers every descriptor, because a duplicate contribution would surface as a boot failure.
 
 ### 2. Share the generic read, keep the transport concern
@@ -65,7 +65,7 @@ The panel has since moved from a polled snapshot to per-view ONE-SHOT reads (`sr
 
 ### 6. A `needsProjection` read is not automatically a write
 
-The natural fear is that reading projection-backed views forces a projection refresh, so reading one repeatedly would rewrite the store every time. Measured, it does not: `publishGeneration` (`packages/engine/src/application/projection.ts:1214`) returns EARLY when `meta.sourceSetHash === capture.sourceSetHash` AND `renderedDigest(stored) === renderedDigest(capture)` — no delete, no insert, no generation bump, and only a health-row touch when the stored freshness is stale.
+The natural fear is that reading projection-backed views forces a projection refresh, so reading one repeatedly would rewrite the store every time. Measured, it does not: `publishGeneration` (`packages/engine/src/application/projection.ts:1109`) returns EARLY when `meta.sourceSetHash === capture.sourceSetHash` AND `renderedDigest(stored) === renderedDigest(capture)` — no delete, no insert, no generation bump, and only a health-row touch when the stored freshness is stale.
 
 The honest cost is therefore: one source capture per projection-bearing view (an unchanged digest still has to be computed to know it is unchanged), plus one empty `begin immediate`/`commit` write transaction per such view per tick. State that cost where the read is written down instead of restructuring the read to avoid a write that is not happening — but also do not add a bearing view for free: the panel's iteration resolution added a third one, which is acceptable only because of this short-circuit.
 

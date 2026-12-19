@@ -107,7 +107,7 @@ Satisfies: [criterion ids from ## Acceptance Criteria, e.g. AC-1]
 
 Use the executable path below only for executable behavior; for non-executable docs/policy replace Steps 1–4 with the scoped-check alternative; do not invent tests.
 
-Verification surface map — each code-surface Files entry names its mapped check: `packages/engine/src`, `packages/cli/src`, `hooks/src` literals → `bun run lint:ascii-literals`; `skills/**` → `bun run validation:drift`; `scripts/**` → that script's own test or run; prose → scoped-check. No repository-wide suite for insurance; plans touching package code run the affected packages' typechecks on the integrated branch before plan QC (`bun run --cwd packages/<pkg> build` or `tsc --noEmit`), recording the command and result in the plan or task report (`mstar-artifacts/references/plan-quality-bar.md` items 2 and 6).
+Verification surface map — each code-surface Files entry names its mapped check: `packages/engine/src`, `packages/cli/src`, `hooks/src` literals → `bun run lint:ascii-literals`; `skills/**` → `bun run validation:drift`; `scripts/**` → that script's own test or run; prose → scoped-check. No repository-wide suite for insurance; plans touching package code run the affected packages' typechecks on the integrated branch before plan QC (`bunx tsc --noEmit` in each affected package), recording the command and result in the plan or task report (`mstar-artifacts/references/plan-quality-bar.md` items 2 and 6).
 
 - [ ] **Step 1: Write the failing unit test**
 

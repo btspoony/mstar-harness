@@ -34,10 +34,11 @@ store.corrupt: execution_plans(<wf>,<plan>).coordination_json does not validate
 (coordination.row.progress-field: ... has unexpected key(s): <new-key>)
 ```
 
-The class is live regardless of that one key: `validatePlanProgress` /
-`validatePreparedCoordination` / `validateBinding` reject any member their build does not know
-(`packages/engine/src/kernel/coordination-primitives.ts:350/369/388/417`) and
-`execution-store.ts:851` turns the violation into `store.corrupt`.
+The class is live regardless of that one key: `validateBinding` (`:296`), `validatePlanProgress`
+(`:332`), `validatePreparedCoordination` (`:364`) and `validateCompletionRecord` (`:399`) reject any
+member their build does not know (`packages/engine/src/kernel/coordination-primitives.ts`), and
+`validationRefusal` (`packages/engine/src/domains/workflow/execution-store.ts:558`) turns the
+violation into `store.corrupt` at `:758`.
 
 `state: unreadable`. Because every lifecycle verb needs a `status validate` token, the failure
 cascades: bind/progress/handoff/accept/integration/complete and catalog/completeness probes all stop,
