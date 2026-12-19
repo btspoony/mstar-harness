@@ -72,7 +72,7 @@ export const FAMILY_PURPOSE: Readonly<Record<string, string>> = {
   review: "Review process: create or consume a run record, prepare materials, size, seat prompt, budget, tally, report path, verify, validate a QC seat report and clean up review worktrees; map an execution mode to QC seats and assert tri identity.",
   lint: "Lint harness artifacts by content type, including compound knowledge documents, DESIGN.md and skills.",
   roles: "Validate the role mapping and load-order corpus, resolve a direct role binding, or validate an Assignment's dispatch fields.",
-  pr: "PR state and effects: the read-only merge-gate thread check, and explicit publication of an already prepared review at the resolved head.",
+  pr: "PR state and effects: read-only bot and required-CI settlement probe (checks), read-only merge-gate thread check, and explicit publication of an already prepared review at the resolved head.",
   harness: "Initialize harness directories and dated notes, resolve and check their paths, or create an offline redacted issue-report draft.",
   doctor: "Validate the host setup for one supported target.",
   host: "Host detection, skill-root resolution and plugin package validation.",

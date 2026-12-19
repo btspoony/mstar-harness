@@ -7,11 +7,20 @@ import { contracts as reviewContracts, inputSchema as reviewInput, requirementsF
 
 export {
   registerMergeGateProvider,
+  registerPrChecksProvider,
   registerReviewPublisher,
   registeredReviewPublisherIds,
   reviewPublisherFor,
 } from "./pr-providers.js";
-export type { MergeGateOutcome, MergeGateProvider, MergeGateThreadPage, ReviewPostFailure, ReviewPublisher } from "./pr-providers.js";
+export type {
+  MergeGateOutcome,
+  MergeGateProvider,
+  MergeGateThreadPage,
+  PrChecksProvider,
+  PrChecksSnapshot,
+  ReviewPostFailure,
+  ReviewPublisher,
+} from "./pr-providers.js";
 
 export const inputSchema = z.object({
   pr: z.string().optional(),
@@ -21,13 +30,31 @@ export const inputSchema = z.object({
 });
 export type Input = z.infer<typeof inputSchema>;
 
+export const checksInputSchema = z.object({
+  pr: z.string().optional(),
+  provider: z.string().optional(),
+  botCheck: z.string().optional(),
+  markerPrefix: z.string().optional(),
+  maxPages: z.string().optional(),
+}).strict();
+export type ChecksInput = z.infer<typeof checksInputSchema>;
+
 const id = "pr.merge-gate";
+const checksId = "pr.checks";
 
 const options = [
   { key: "pr", flags: "--pr <n>", required: true },
   { key: "confirm", flags: "--confirm <file.json>", required: false, help: "Optional; the two-confirmation record {head, confirmations: 2, threads: [<thread id>...], digest} that authorizes merging while threads stay unresolved." },
   { key: "maxPages", flags: "--max-pages <n>", required: false, defaultValue: "50", help: "Optional; page cap for the thread scan (100 threads per page). Defaults to 50; raise it when a PR reports more." },
   { key: "provider", flags: "--provider <id>", required: false, defaultValue: "github", help: "Optional; the registered forge adapter that resolves the PR and enumerates its review threads. Defaults to github; an unregistered id refuses." },
+] as const;
+
+const checksOptions = [
+  { key: "pr", flags: "--pr <n>", required: true },
+  { key: "provider", flags: "--provider <id>", required: false, defaultValue: "github", help: "Optional; the registered forge adapter that resolves the PR and reads its checks. Defaults to github; an unregistered id refuses." },
+  { key: "botCheck", flags: "--bot-check <name>", required: false, defaultValue: "mstar-inspector review", help: "Optional; exact check-run name of the attached review bot. Defaults to \"mstar-inspector review\"." },
+  { key: "markerPrefix", flags: "--marker-prefix <text>", required: false, help: "Optional; HTML comment prefix for marker-publishing bot overall comments. Defaults to the mstar-inspector marker when --bot-check is \"mstar-inspector review\", else empty (marker-less)." },
+  { key: "maxPages", flags: "--max-pages <n>", required: false, defaultValue: "50", help: "Optional; page cap per paginated endpoint (100 entries per page). Defaults to 50." },
 ] as const;
 
 /**
@@ -81,5 +108,34 @@ export function getPrCommandDefinitions(): readonly CommandDefinition[] {
     description: "Decide the review-thread half of the merge gate: enumerate every review thread on the PR's current head and refuse while any stays unresolved, unless a confirmation record binds that head, records two confirmations, names exactly those thread ids and matches their digest. Merge authorization itself also needs the recorded policy or the owner's approval; this is not a review action.",
     execute: (raw, context): Promise<CommandEnvelope> =>
       import("./pr.impl.js").then((module) => module.executePr(raw, context)),
+  }, {
+    id: checksId,
+    cli: { path: ["pr", "checks"], arguments: [], options: checksOptions },
+    input: checksInputSchema,
+    output: commandEnvelopeSchema,
+    requirements: [
+      { name: "pr", ownership: "caller" as const, route: "cli" as const, required: true },
+      { name: "pr", ownership: "caller" as const, route: "mcp" as const, required: true },
+      { name: "provider", ownership: "derivable" as const, route: "cli" as const, required: false, constraint: "defaults to github; a named registered adapter id" },
+      { name: "provider", ownership: "derivable" as const, route: "mcp" as const, required: false, constraint: "defaults to github; a named registered adapter id" },
+      { name: "botCheck", ownership: "derivable" as const, route: "cli" as const, required: false, constraint: "defaults to mstar-inspector review" },
+      { name: "botCheck", ownership: "derivable" as const, route: "mcp" as const, required: false, constraint: "defaults to mstar-inspector review" },
+      { name: "markerPrefix", ownership: "derivable" as const, route: "cli" as const, required: false, constraint: "defaults to the mstar-inspector review comment marker when botCheck is mstar-inspector review, else empty" },
+      { name: "markerPrefix", ownership: "derivable" as const, route: "mcp" as const, required: false, constraint: "defaults to the mstar-inspector review comment marker when botCheck is mstar-inspector review, else empty" },
+      { name: "maxPages", ownership: "derivable" as const, route: "cli" as const, required: false, constraint: "defaults to 50 pages (100 entries per page)" },
+      { name: "maxPages", ownership: "derivable" as const, route: "mcp" as const, required: false, constraint: "defaults to 50 pages (100 entries per page)" },
+    ],
+    effects: ["read", "validate", "process"],
+    description: "Read-only settlement probe for a pull request's required CI checks and attached review bot: binds check-runs, marked overall comments, and optional empty-increment inheritance to the live head SHA, and reports pushIdle, settled, and activeBlockers.",
+    execute: async (raw, context): Promise<CommandEnvelope> => {
+      const parsed = checksInputSchema.safeParse(raw);
+      if (!parsed.success) {
+        return refusalEnvelope({
+          command: checksId, status: "usage", code: "command.invalid-input", exitCode: 2,
+          message: "Invalid input.", diagnostics: decodeInputDiagnostics(parsed.error, raw),
+        });
+      }
+      return import("./pr.impl.js").then((module) => module.executePrChecks(parsed.data, context));
+    },
   }];
 }

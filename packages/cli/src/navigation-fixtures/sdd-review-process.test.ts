@@ -39,6 +39,7 @@ export const GROUP_IDS = [
   "review.report-path",
   "review.verify",
   "pr.review.post",
+  "pr.checks",
   "pr.merge-gate",
   "sdd.exec",
   "worktree.cleanup",
@@ -116,7 +117,17 @@ function fakePrSpawn(opts: { head: string; nodes?: unknown[]; reviews?: unknown[
           url: "https://github.com/o/r/pull/7",
           headRefOid: opts.head,
           baseRefOid: opts.head,
+          commits: [{ oid: opts.head }],
         });
+      }
+      if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "checks") {
+        return JSON.stringify([{ name: "ci", state: "SUCCESS", bucket: "pass" }]);
+      }
+      if (argv[0] === "gh" && argv[1] === "api" && argv[2]?.includes("/check-runs") === true) {
+        return JSON.stringify({ check_runs: [] });
+      }
+      if (argv[0] === "gh" && argv[1] === "api" && (argv[2]?.includes("/issues/7/comments") === true || argv[2]?.includes("/pulls/7/comments") === true)) {
+        return JSON.stringify([]);
       }
       if (argv[0] === "gh" && argv[1] === "api" && argv[2] === "graphql") {
         return JSON.stringify({
@@ -448,6 +459,23 @@ export const PROBES: Record<string, Probe> = {
         pr: "7", bodyFile, provider: "no-such-provider",
       }));
       assert.equal(envelope.code, "pr.review.post.unsupported-provider");
+      return envelope;
+    },
+  },
+  "pr.checks": {
+    ok: async (f) => {
+      const head = git(f.root, ["rev-parse", "HEAD"]);
+      const envelope = await ok(run(f, "pr.checks", {
+        pr: "7", provider: "github",
+      }, { spawn: fakePrSpawn({ head }) }));
+      assert.equal(dataOf<{ settled: boolean }>(envelope).settled, true);
+      return envelope;
+    },
+    refused: async (f) => {
+      const envelope = await refused(run(f, "pr.checks", {
+        pr: "7", provider: "no-such-provider",
+      }));
+      assert.equal(envelope.code, "pr.checks.unsupported-provider");
       return envelope;
     },
   },

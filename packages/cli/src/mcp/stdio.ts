@@ -88,6 +88,7 @@ const ROOT_FREE_COMMANDS: ReadonlySet<string> = new Set([
   "review.budget",
   "review.tally",
   "review.verify",
+  "pr.checks",
   "pr.merge-gate",
   "store.collaboration.restore",
   "store.collaboration.adopt",
