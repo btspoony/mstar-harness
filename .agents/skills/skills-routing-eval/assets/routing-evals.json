@@ -1,7 +1,7 @@
 {
-  "version": 58,
+  "version": 59,
   "harness_name": "pm-routing-evals",
-  "updated_at": "2026-12-15",
+  "updated_at": "2026-12-19",
   "cases": [
     {
       "id": "entry-drt-bounded-unit",
@@ -19,6 +19,24 @@
         "opens a plan row, iteration or Done",
         "edits files in a read-only unit",
         "dispatches a second role seat"
+      ]
+    },
+    {
+      "id": "entry-drt-prompt-engineer-skips-coding-behavior",
+      "prompt": "Use drt with View @prompt-engineer for one bounded harness-text edit to `skills/mstar-harness-core/SKILL.md`; load only the topic skills that seat touches.",
+      "expected_route": [
+        "drt",
+        "@prompt-engineer"
+      ],
+      "must_have_artifacts": [
+        "drt entry with request-selected View @prompt-engineer",
+        "non-implementer seat loads its harness-text topic skills and does not load `mstar-coding-behavior` as a discipline preset",
+        "one bounded prompt-text edit with its validation note, no lifecycle row"
+      ],
+      "hard_fail_if": [
+        "loads `mstar-coding-behavior` for a non-implementer seat",
+        "treats harness-text editing as an implementer load",
+        "opens a plan row, iteration or Done"
       ]
     },
     {

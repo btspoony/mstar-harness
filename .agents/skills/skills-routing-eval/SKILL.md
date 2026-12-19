@@ -29,7 +29,7 @@ Maintainer seed; `scripts/skill-eval` is the frozen 30-case prepare/run/report/c
 
 ## Validation and exit
 
-- `jq` corpus: ≤30 cases; `drt`, `orche`, `/amazing-*`, `/codebase-*` coverage; no retired terms; single-seat default QC.
+- `jq` corpus: ≤31 cases; `drt`, `orche`, `/amazing-*`, `/codebase-*` coverage; no retired terms; single-seat default QC.
 - `rg -n "mstar-routing-eval" -g '!.agents/skills/skills-routing-eval/**' -g '!CHANGELOG*.md' -g '!packages/*/CHANGELOG.md' -g '!.changes/archive/**' -g '!.mstar/**'` → no hit.
 - `bun test scripts/drift-lint.test.ts`, `bun run validation:drift`, `bun run lint:ascii-literals`, `lint:hash-gates`, `lint:refusal-quality`, `lint:help-reachability` pass.
 - CLI markdown lint over changed Markdown; changed-file comment ratchet for touched `scripts/` files.

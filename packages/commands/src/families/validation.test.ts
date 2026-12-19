@@ -1165,6 +1165,18 @@ describe("lint --type knowledge", () => {
     });
   });
 
+  test("malformed frontmatter refused by document discovery is refused under the shared reader code", async () => {
+    const malformed = knowledgeDoc.replace("severity: low\n", "severity: low\n\tindented: tab\n");
+    await withRepo({ "docs/knowledge/conventions/malformed.md": malformed }, async (dir) => {
+      const result = await runLintInRepo(dir, { target: "docs/knowledge", type: "knowledge" });
+      expect(result.status).toBe("refused");
+      const file = join(dir, "docs", "knowledge", "conventions", "malformed.md");
+      expect(lintFiles(result)).toEqual([file]);
+      expect(lintFilesWithCode(result, "document.frontmatter.invalid")).toEqual([file]);
+      expect(JSON.stringify(result.details)).toContain("indented: tab");
+    });
+  });
+
   test("every document is validated and a README is skipped", async () => {
     const missing = knowledgeDoc.replace("severity: low", "");
     await withRepo({
@@ -1192,6 +1204,16 @@ describe("lint --type knowledge", () => {
       const result = await runLintInRepo(dir, { target: "docs/knowledge/conventions/good.md", type: "knowledge" });
       if (result.status !== "usage") throw new Error(`expected a usage envelope, got ${result.status}`);
       expect(result.message).toContain("lint --type compound <doc> checks one document");
+    });
+  });
+
+  test("single-document compound lint refuses the same malformed frontmatter through the shared reader", async () => {
+    const malformed = knowledgeDoc.replace("severity: low\n", "severity: low\n\tindented: tab\n");
+    await withRepo({ "docs/knowledge/conventions/malformed.md": malformed }, async (dir) => {
+      const result = await runLintInRepo(dir, { target: "docs/knowledge/conventions/malformed.md", type: "compound" });
+      expect(result.status).toBe("refused");
+      expect(lintCodes(result)).toContain("document.frontmatter.invalid");
+      expect(JSON.stringify(result.details)).toContain("indented: tab");
     });
   });
 
