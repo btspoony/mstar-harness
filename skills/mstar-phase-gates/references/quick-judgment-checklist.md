@@ -17,6 +17,6 @@
 11. 正式开发（压缩热修除外）是否能从本 plan 找到适用的原型或行为示例、决策依据，并说明每个目标判据能排除哪种错误结果（语义判断，不以字段齐全替代）？
 12. 若选 `verification_cadence: sync-checkpoint`，确认 `## Verification Checkpoints` 只覆盖高风险转折边界且写明切片、首次检验 `G<N>`/Assumptions、判别性探针与反证观察、门控依赖和 In-slice/Deferred 排除（`mstar-verification/references/shared/evidence-contract.md` § Verification checkpoints）；未选则 N/A。
 
-**任一项为「否」时，`Gate decision` 必须是 `blocked`（或顶部引擎命令返回非 0）**。
+**任一项为「否」或顶部引擎命令返回非 0 时，`Gate decision` 必须是 `blocked`，不得放行**。
 
 > 迭代级活动（specs/ADR promotion / iteration-close）见 `mstar-iteration`；per-plan compound 见 `mstar-knowledge`。
