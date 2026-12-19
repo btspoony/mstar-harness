@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
 const HOOK = join(import.meta.dir, "mstar-write-gate.ts");
+const BUNDLE_HOOK = join(import.meta.dir, "..", "mstar-write-gate.mjs");
 const SKILL_POINTER = "(skill: mstar-artifacts/references/status-and-residuals.md)";
 const TAMPER_LOCK_SKILL_POINTER = "(skill: mstar-phase-gates/references/execute-gates.md)";
 const ENFORCEMENT_LINE =
@@ -65,7 +66,12 @@ interface RunOptions {
   env?: Record<string, string>;
 }
 
-function runGate(payload: unknown, options: RunOptions = {}): {
+function runGateWith(
+  runtime: string,
+  scriptPath: string,
+  payload: unknown,
+  options: RunOptions = {},
+): {
   exitCode: number;
   stdout: string;
   stderr: string;
@@ -75,12 +81,28 @@ function runGate(payload: unknown, options: RunOptions = {}): {
   delete env.MSTAR_HARNESS_DIR;
   delete env.MSTAR_LOCKED_PATHS;
   Object.assign(env, options.env);
-  const proc = spawnSync(process.execPath, [HOOK], {
+  const proc = spawnSync(runtime, [scriptPath], {
     input: typeof payload === "string" ? payload : JSON.stringify(payload),
     env,
     encoding: "utf8",
   });
   return { exitCode: proc.status ?? -1, stdout: proc.stdout ?? "", stderr: proc.stderr ?? "" };
+}
+
+function runGate(payload: unknown, options: RunOptions = {}): {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+} {
+  return runGateWith(process.execPath, HOOK, payload, options);
+}
+
+function runBundleGate(payload: unknown, options: RunOptions = {}): {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+} {
+  return runGateWith("node", BUNDLE_HOOK, payload, options);
 }
 
 function writeEvent(toolInput: Record<string, unknown>, cwd?: string): unknown {
@@ -751,6 +773,104 @@ describe("write gate - opt-in tamper-lock", () => {
     expect(malformedBypass.exitCode).toBe(0);
     expect(malformedBypass.stdout).toBe("");
     expect(malformedBypass.stderr).toBe("");
+  });
+
+  test("cross-checkout targets enforce the target checkout manifest when cwd points elsewhere or is omitted", () => {
+    const primary = lockRepo("wgate-primary-");
+    const sibling = lockRepo("wgate-sibling-");
+    expect(spawnSync("git", ["init", "-q"], { cwd: primary }).status).toBe(0);
+    expect(spawnSync("git", ["init", "-q"], { cwd: sibling }).status).toBe(0);
+    mkdirSync(join(sibling, ".mstar"), { recursive: true });
+    const siblingManifest = join(sibling, ".mstar", "locked-paths.json");
+    writeFileSync(
+      siblingManifest,
+      JSON.stringify({ paths: ["scripts/check.sh", "hooks/"], reason: "sibling worktree lock" }),
+    );
+
+    const fromPrimary = runGate(writeEvent({ file_path: join(sibling, "scripts", "check.sh"), content: "tamper" }, primary));
+    expect(fromPrimary.exitCode).toBe(2);
+    expect(fromPrimary.stdout).toBe("");
+    expect(fromPrimary.stderr).toContain("[Morning Star write gate] blocked Write to scripts/check.sh");
+    expect(fromPrimary.stderr).toContain("[high] write.tamper-lock:");
+    expect(fromPrimary.stderr).toContain("sibling worktree lock");
+
+    const omittedCwd = runGate(writeEvent({ file_path: join(sibling, "hooks", "git-guard.mjs"), content: "tamper" }));
+    expect(omittedCwd.exitCode).toBe(2);
+    expect(omittedCwd.stdout).toBe("");
+    expect(omittedCwd.stderr).toContain("[high] write.tamper-lock:");
+
+    const selfLockFromPrimary = runGate(writeEvent({ file_path: siblingManifest, content: JSON.stringify({ paths: [] }) }, primary));
+    expect(selfLockFromPrimary.exitCode).toBe(2);
+    expect(selfLockFromPrimary.stdout).toBe("");
+    expect(selfLockFromPrimary.stderr).toContain("[Morning Star write gate] blocked Write to .mstar/locked-paths.json");
+    expect(selfLockFromPrimary.stderr).toContain("[high] write.tamper-lock:");
+
+    const crossLink = join(primary, "escape-check.sh");
+    symlinkSync(join(sibling, "scripts", "check.sh"), crossLink);
+    const crossLinkHit = runGate(writeEvent({ file_path: crossLink, content: "tamper" }, primary));
+    expect(crossLinkHit.exitCode).toBe(2);
+    expect(crossLinkHit.stdout).toBe("");
+    expect(crossLinkHit.stderr).toContain("[high] write.tamper-lock:");
+
+    const unlockedSiblingFile = runGate(writeEvent({ file_path: join(sibling, "src", "app.ts"), content: "ok" }, primary));
+    expect(unlockedSiblingFile.exitCode).toBe(0);
+    expect(unlockedSiblingFile.stdout).toBe("");
+    expect(unlockedSiblingFile.stderr).toBe("");
+
+    writeFileSync(siblingManifest, "{ malformed");
+    const malformedSibling = runGate(writeEvent({ file_path: join(sibling, "src", "app.ts"), content: "ok" }, primary));
+    expect(malformedSibling.exitCode).toBe(2);
+    expect(malformedSibling.stdout).toBe("");
+    expect(malformedSibling.stderr).toContain("[high] write.tamper-lock.manifest-invalid:");
+  });
+
+  test("lock-entry symlink cycle fails closed with tamper-lock recovery dialect", () => {
+    const root = lockRepo();
+    symlinkSync("lock-cycle-b", join(root, "lock-cycle-a"));
+    symlinkSync("lock-cycle-a", join(root, "lock-cycle-b"));
+
+    const run = runGate(writeEvent({ file_path: join(root, "src", "app.ts"), content: "ok" }, root), {
+      env: { MSTAR_LOCKED_PATHS: "lock-cycle-a" },
+    });
+    expect(run.exitCode).toBe(2);
+    expect(run.stdout).toBe("");
+    const lines = run.stderr.trimEnd().split("\n");
+    expect(lines).toHaveLength(3);
+    expect(lines[1]).toContain("[high] write.symlink-resolution-refused:");
+    expect(lines[1]!.endsWith(TAMPER_LOCK_SKILL_POINTER)).toBe(true);
+    expect(lines[2]).toContain("Tamper-lock active:");
+    expect(lines[2]).toContain("MSTAR_WRITE_GATE=off");
+  });
+
+  test("case-variant targets on case-insensitive platforms cannot bypass tamper-lock (source + node bundle)", () => {
+    if (process.platform !== "darwin" && process.platform !== "win32") return;
+
+    const root = lockRepo("wgate-case-");
+    mkdirSync(join(root, ".mstar"), { recursive: true });
+    writeFileSync(
+      join(root, ".mstar", "locked-paths.json"),
+      JSON.stringify({ paths: ["scripts/check.sh", "hooks/", "tests/future-locked/"], reason: "case-fold lock" }),
+    );
+
+    const caseTargets = [
+      join(root, ".mstar", "LOCKED-PATHS.JSON"),
+      join(root, ".MSTAR", "locked-paths.json"),
+      join(root, "scripts", "CHECK.SH"),
+      join(root, "HOOKS", "git-guard.mjs"),
+      join(root, "tests", "FUTURE-LOCKED", "spec.test.ts"),
+    ];
+
+    for (const target of caseTargets) {
+      const srcRun = runGate(writeEvent({ file_path: target, content: "tamper" }, root));
+      expect(srcRun.exitCode).toBe(2);
+      expect(srcRun.stdout).toBe("");
+      expect(srcRun.stderr).toContain("[high] write.tamper-lock:");
+
+      const nodeRun = runBundleGate(writeEvent({ file_path: target, content: "tamper" }, root));
+      expect(nodeRun.exitCode).toBe(2);
+      expect(nodeRun.stdout).toBe("");
+      expect(nodeRun.stderr).toContain("[high] write.tamper-lock:");
+    }
   });
 });
 
