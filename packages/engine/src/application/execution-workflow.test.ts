@@ -8565,6 +8565,21 @@ describe("execution-workflow: verification cadence gate on plan done", () => {
     );
     expect(refusal.code).toBe("coordination.steering-unresolved");
     expect(refusal.details).toMatchObject({ open_memos: ["hand-01"] });
+
+    const resolved = resolveSteeringMemo({
+      harnessRoot: harness,
+      workflowId: WORKFLOW_ID,
+      memoId: "hand-01",
+      disposition: "owner-waived",
+      reason: "Reviewed and waived by owner",
+    });
+    expect(resolved.memo.status).toBe("resolved");
+
+    const completed = await mutateExecutionPlan(
+      domainContext(fixture.context, fixture.coordinatorCaller),
+      completeRequest("op-disk-memo-recovered"),
+    );
+    expect(completed.data.plan.status).toBe("Done");
   });
 
   test("async-sidecar plan requires paired Base+CP on-track attempt", async () => {

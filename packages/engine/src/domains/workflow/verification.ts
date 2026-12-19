@@ -3,8 +3,21 @@
  * filesystem-backed verification runtime under <harnessRoot>/evidence/<workflowId>/.
  */
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import {
+  closeSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import {
   extractFrontmatterAndBody,
   fencedCodeTracker,
@@ -297,10 +310,62 @@ function writeFileAtomic(targetPath: string, content: string): void {
     try {
       if (existsSync(tmpPath)) unlinkSync(tmpPath);
     } catch {
-      // Ignore cleanup errors on the failed temp write.
     }
     throw error;
   }
+}
+
+function withManifestLock<T>(paths: EvidencePaths, fn: () => T): T {
+  mkdirSync(paths.evidenceRoot, { recursive: true });
+  const lockPath = join(paths.evidenceRoot, ".manifest.lock");
+  let fd: number | null = null;
+  const maxAttempts = 20;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    try {
+      fd = openSync(lockPath, "wx");
+      writeFileSync(fd, `${process.pid}\n`, "utf8");
+      break;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException)?.code;
+      if (code !== "EEXIST") throw error;
+      if (attempt === maxAttempts - 1) {
+        throw new VerificationError(
+          "verify.manifest-conflict",
+          "Verification manifest is locked by another writer. Retry after the concurrent mstar verify command finishes.",
+          { lock_path: lockPath, manifest_path: paths.manifestPath },
+        );
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    if (fd !== null) {
+      try {
+        closeSync(fd);
+      } catch {
+      }
+    }
+    try {
+      unlinkSync(lockPath);
+    } catch {
+    }
+  }
+}
+
+function assertPathInsideDir(targetPath: string, parentDir: string, what: string): string {
+  const resolvedParent = existsSync(parentDir) ? realpathSync(parentDir) : resolve(parentDir);
+  const resolvedTarget = existsSync(targetPath) ? realpathSync(targetPath) : resolve(targetPath);
+  const rel = relative(resolvedParent, resolvedTarget);
+  if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
+    throw new VerificationError(
+      "verify.invalid-input",
+      `${what} resolves outside the verification steering directory.`,
+      { path: targetPath, steering_dir: parentDir },
+    );
+  }
+  return resolvedTarget;
 }
 
 function ensureReadableFile(filePath: string, field: string): string {
@@ -395,6 +460,15 @@ function parseDeclaredCheckpoints(body: string): string[] {
     const match = pattern.exec(line);
     if (match === null) continue;
     const id = match[1]!.toUpperCase();
+    const rest = match[2]!.trim();
+    const probeMatch = /(?:^|;)\s*probe\s*=\s*([^;]*)/i.exec(rest);
+    if (probeMatch !== null && isPlaceholder(probeMatch[1]!)) {
+      throw new VerificationError(
+        "verify.invalid-input",
+        `Checkpoint ${id} has an empty or placeholder probe= value under ## Verification Checkpoints.`,
+        { checkpoint: id, probe: probeMatch[1]!.trim() },
+      );
+    }
     if (!seen.has(id)) {
       seen.add(id);
       checkpoints.push(id);
@@ -462,6 +536,24 @@ function normalizeCp(cp: string): string {
   return cp.trim().toUpperCase();
 }
 
+function isValidManifest(value: unknown): value is VerificationManifest {
+  if (typeof value !== "object" || value === null) return false;
+  const obj = value as Record<string, unknown>;
+  return (
+    obj.version === 1 &&
+    typeof obj.workflow_id === "string" &&
+    obj.workflow_id.trim() !== "" &&
+    typeof obj.plan_id === "string" &&
+    obj.plan_id.trim() !== "" &&
+    typeof obj.plan_path === "string" &&
+    obj.plan_path.trim() !== "" &&
+    (obj.verification_cadence === "sync-checkpoint" || obj.verification_cadence === "async-sidecar") &&
+    Array.isArray(obj.declared_checkpoints) &&
+    Array.isArray(obj.attempts) &&
+    Array.isArray(obj.memos)
+  );
+}
+
 function readManifest(paths: EvidencePaths): VerificationManifest {
   if (!existsSync(paths.manifestPath)) {
     throw new VerificationError(
@@ -480,12 +572,12 @@ function readManifest(paths: EvidencePaths): VerificationManifest {
       { manifest_path: paths.manifestPath },
     );
   }
-  if (typeof parsed !== "object" || parsed === null || (parsed as Record<string, unknown>).version !== 1) {
-    throw new VerificationError("verify.invalid-input", "Verification manifest has an unsupported shape or version.", {
+  if (!isValidManifest(parsed)) {
+    throw new VerificationError("verify.invalid-input", "Verification manifest has an unsupported shape or missing required fields.", {
       manifest_path: paths.manifestPath,
     });
   }
-  return parsed as VerificationManifest;
+  return parsed;
 }
 
 function nextSequenceId(existing: readonly string[], prefix: string): string {
@@ -505,6 +597,25 @@ function packetAttemptIdsOnDisk(packetsDir: string): string[] {
   const ids: string[] = [];
   for (const entry of readdirSync(packetsDir)) {
     const match = /-(att-\d+)\.md$/i.exec(entry);
+    if (match !== null) ids.push(match[1]!.toLowerCase());
+  }
+  return ids;
+}
+
+function packetHasAttemptIdOnDisk(packetsDir: string, attemptId: string): boolean {
+  if (!existsSync(packetsDir)) return false;
+  const suffix = `-${attemptId.toLowerCase()}.md`;
+  for (const entry of readdirSync(packetsDir)) {
+    if (entry.toLowerCase().endsWith(suffix)) return true;
+  }
+  return false;
+}
+
+function memoIdsOnDisk(steeringDir: string): string[] {
+  if (!existsSync(steeringDir)) return [];
+  const ids: string[] = [];
+  for (const entry of readdirSync(steeringDir)) {
+    const match = /^(memo-\d+)\.md$/i.exec(entry);
     if (match !== null) ids.push(match[1]!.toLowerCase());
   }
   return ids;
@@ -589,48 +700,68 @@ function renderDiffIndex(manifest: VerificationManifest): string | null {
   return lines.join("\n");
 }
 
-function assertObservationClean(filePath: string, field: string): { resolvedPath: string; content: string } {
-  const resolvedPath = resolve(filePath);
-  const content = ensureReadableFile(resolvedPath, field);
-  const normalized = resolvedPath.replace(/\\/g, "/");
-  const name = basename(normalized);
+function observationRecoveryHint(field: string): string {
+  if (field === "baseObservationPath" || field === "cpObservationPath") {
+    return "Capture clean observation files outside /review/ without source files, diff markers, or QC/feedback text, and retry mstar verify packet --workflow <workflow-id> --cp <cp> --base-observation <clean-base-file> --cp-observation <clean-cp-file>.";
+  }
+  return "Capture a clean observation file outside /review/ without source files, diff markers, or QC/feedback text, and retry mstar verify packet --workflow <workflow-id> --cp <cp> --observation <clean-file>.";
+}
 
+function checkObservationPathRules(
+  candidatePath: string,
+  field: string,
+  resolvedPath: string,
+  realPath: string,
+): void {
+  const normalized = candidatePath.replace(/\\/g, "/");
+  const name = basename(normalized);
+  const recovery = observationRecoveryHint(field);
   for (const pattern of CONTAMINATED_BASENAME_PATTERNS) {
     if (pattern.test(name)) {
       throw new VerificationError(
         "verify.packet-contaminated",
-        "Observation path is contaminated with a disallowed review, diff, or report artifact. Capture a clean observation file and retry mstar verify packet --workflow <workflow-id> --cp <cp> --observation <clean-file>.",
-        { field, path: resolvedPath, matched_rule: `filename:${pattern.source}` },
+        `Observation path is contaminated with a disallowed review, diff, or report artifact. ${recovery}`,
+        { field, path: resolvedPath, real_path: realPath, matched_rule: `filename:${pattern.source}` },
       );
     }
   }
   if (/(?:^|\/)review(?:\/|$)/i.test(normalized)) {
     throw new VerificationError(
       "verify.packet-contaminated",
-      "Observation path is contaminated because it lies under a review directory. Capture a clean observation file outside /review/ and retry mstar verify packet --workflow <workflow-id> --cp <cp> --observation <clean-file>.",
-      { field, path: resolvedPath, matched_rule: "path:/review/" },
-    );
-  }
-  if (/(?:^|\/)src(?:\/|$)/i.test(normalized) && SOURCE_EXT_RE.test(name)) {
-    throw new VerificationError(
-      "verify.packet-contaminated",
-      "Observation path is contaminated because it points to source code under /src/. Capture a clean observation file and retry mstar verify packet --workflow <workflow-id> --cp <cp> --observation <clean-file>.",
-      { field, path: resolvedPath, matched_rule: "path:/src/+source-ext" },
+      `Observation path is contaminated because it lies under a review directory. ${recovery}`,
+      { field, path: resolvedPath, real_path: realPath, matched_rule: "path:/review/" },
     );
   }
   if (SOURCE_EXT_RE.test(name)) {
     throw new VerificationError(
       "verify.packet-contaminated",
-      "Observation path is contaminated because it points to a source code file. Capture a clean observation file and retry mstar verify packet --workflow <workflow-id> --cp <cp> --observation <clean-file>.",
-      { field, path: resolvedPath, matched_rule: "ext:source-code" },
+      `Observation path is contaminated because it points to a source code file. ${recovery}`,
+      { field, path: resolvedPath, real_path: realPath, matched_rule: "ext:source-code" },
     );
   }
+}
+
+function assertObservationClean(filePath: string, field: string): { resolvedPath: string; content: string } {
+  if (typeof filePath !== "string" || filePath.trim() === "") {
+    throw new VerificationError("verify.invalid-input", `${field} must be a non-empty file path.`, { field });
+  }
+  const resolvedPath = resolve(filePath);
+  const content = ensureReadableFile(resolvedPath, field);
+  const lstat = lstatSync(resolvedPath);
+  const realPath = realpathSync(resolvedPath);
+
+  checkObservationPathRules(resolvedPath, field, resolvedPath, realPath);
+  if (lstat.isSymbolicLink() || realPath !== resolvedPath) {
+    checkObservationPathRules(realPath, field, resolvedPath, realPath);
+  }
+
+  const recovery = observationRecoveryHint(field);
   for (const marker of CONTAMINATED_TEXT_MARKERS) {
     if (marker.test(content)) {
       throw new VerificationError(
         "verify.packet-contaminated",
-        "Observation content is contaminated with a disallowed diff, review, or feedback marker. Capture a clean runtime observation without review or diff text and retry mstar verify packet --workflow <workflow-id> --cp <cp> --observation <clean-file>.",
-        { field, path: resolvedPath, matched_marker: marker.label },
+        `Observation content is contaminated with a disallowed diff, review, or feedback marker. ${recovery}`,
+        { field, path: resolvedPath, real_path: realPath, matched_marker: marker.label },
       );
     }
   }
@@ -696,20 +827,52 @@ function formatChannelMessage(manifest: VerificationManifest, memo: Verification
   ].join("\n");
 }
 
+function replaceOrAppendResolution(body: string, resolutionBlock: string): string {
+  const lines = body.split(/\r?\n/);
+  const inFence = fencedCodeTracker();
+  let start = -1;
+  let end = lines.length;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    if (inFence(line)) continue;
+    const heading = /^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line);
+    if (heading === null) continue;
+    const level = heading[1]!.length;
+    const name = heading[2]!.trim();
+    if (start === -1 && level === 2 && name === "Resolution") {
+      start = i;
+    } else if (start !== -1 && level <= 2) {
+      end = i;
+      break;
+    }
+  }
+  if (start === -1) {
+    return `${body.trimEnd()}\n${resolutionBlock}`;
+  }
+  const before = lines.slice(0, start).join("\n").trimEnd();
+  const after = lines.slice(end).join("\n").trim();
+  const parts = [before, resolutionBlock.trim()];
+  if (after !== "") parts.push(after);
+  return `${parts.filter((p) => p !== "").join("\n\n")}\n`;
+}
+
 function resolveMemoFileWithResolution(memo: VerificationMemo): string {
   const raw = readFileSync(memo.memo_path, "utf8");
   const { frontmatter, body, fenced } = extractFrontmatterAndBody(raw);
   let updatedFrontmatter = frontmatter;
   if (fenced) {
-    updatedFrontmatter = frontmatter
-      .replace(/^status\s*:\s*.*$/m, `status: resolved`)
-      .replace(/^disposition\s*:\s*.*$/m, `disposition: ${memo.disposition ?? "pending"}`);
+    updatedFrontmatter = /^status\s*:/m.test(updatedFrontmatter)
+      ? updatedFrontmatter.replace(/^status\s*:\s*.*$/m, "status: resolved")
+      : `${updatedFrontmatter.trimEnd()}\nstatus: resolved`;
+    updatedFrontmatter = /^disposition\s*:/m.test(updatedFrontmatter)
+      ? updatedFrontmatter.replace(/^disposition\s*:\s*.*$/m, `disposition: ${memo.disposition ?? "pending"}`)
+      : `${updatedFrontmatter.trimEnd()}\ndisposition: ${memo.disposition ?? "pending"}`;
   }
   const resolutionBlock = [
     "",
     "## Resolution",
     "",
-    `- status: resolved`,
+    "- status: resolved",
     `- disposition: ${memo.disposition ?? "N/A"}`,
     `- recovery_attempt_id: ${memo.recovery_attempt_id ?? "N/A"}`,
     `- recovery_cp_sha: ${memo.recovery_cp_sha ?? "N/A"}`,
@@ -718,9 +881,91 @@ function resolveMemoFileWithResolution(memo: VerificationMemo): string {
     "",
   ].join("\n");
   if (fenced) {
-    return `---\n${updatedFrontmatter}\n---\n${body.trimEnd()}\n${resolutionBlock}`;
+    return `---\n${updatedFrontmatter}\n---\n${replaceOrAppendResolution(body, resolutionBlock)}`;
   }
-  return `${raw.trimEnd()}\n${resolutionBlock}`;
+  return replaceOrAppendResolution(raw, resolutionBlock);
+}
+
+function parseHeaderField(header: string, field: string): string | null {
+  const match = new RegExp(`^(?:[-*+]\\s+)?(?:\\*\\*)?${field}(?:\\*\\*)?\\s*:\\s*["']?([^"'\\r\\n]*?)["']?\\s*$`, "im").exec(header);
+  const value = match?.[1]?.trim() ?? "";
+  return value === "" ? null : value;
+}
+
+function loadDiskMemoById(steeringDir: string, memoId: string): VerificationMemo | null {
+  if (!existsSync(steeringDir)) return null;
+  const candidates: string[] = [];
+  const direct = join(steeringDir, `${memoId}.md`);
+  if (existsSync(direct)) candidates.push(direct);
+  for (const entry of readdirSync(steeringDir)) {
+    if (!entry.endsWith(".md")) continue;
+    const fullPath = join(steeringDir, entry);
+    if (!candidates.includes(fullPath)) candidates.push(fullPath);
+  }
+  for (const fullPath of candidates) {
+    let safePath: string;
+    try {
+      safePath = assertPathInsideDir(fullPath, steeringDir, "memo_path");
+      if (!statSync(safePath).isFile()) continue;
+    } catch {
+      continue;
+    }
+    let content: string;
+    try {
+      content = readFileSync(safePath, "utf8");
+    } catch {
+      continue;
+    }
+    const { frontmatter, body, fenced } = extractFrontmatterAndBody(content);
+    const header = fenced ? frontmatter : body.split(/\r?\n##\s+/)[0] ?? "";
+    const parsedId = parseHeaderField(header, "memo_id");
+    const stem = basename(safePath, ".md");
+    const resolvedId = parsedId ?? stem;
+    if (resolvedId !== memoId) continue;
+
+    const rawStatus = parseHeaderField(header, "status")?.toLowerCase();
+    const status: "open" | "resolved" = rawStatus === "resolved" ? "resolved" : "open";
+    const rawVerdict = parseHeaderField(header, "verdict");
+    const verdict: VerificationVerdict =
+      rawVerdict !== null && (VERIFICATION_VERDICTS as readonly string[]).includes(rawVerdict)
+        ? (rawVerdict as VerificationVerdict)
+        : "impl-drift";
+    const rawDisp = parseHeaderField(header, "disposition");
+    const disposition: MemoDisposition | null =
+      rawDisp !== null && (MEMO_DISPOSITIONS as readonly string[]).includes(rawDisp)
+        ? (rawDisp as MemoDisposition)
+        : null;
+    const resolutionSection = extractLevel2SectionVisible(body, "Resolution")?.join("\n") ?? "";
+    const recoveryAttemptId =
+      parseHeaderField(resolutionSection, "recovery_attempt_id") ??
+      parseHeaderField(header, "recovery_attempt_id");
+    const recoveryCpSha =
+      parseHeaderField(resolutionSection, "recovery_cp_sha") ??
+      parseHeaderField(header, "recovery_cp_sha");
+    const recoveryNote =
+      parseHeaderField(resolutionSection, "recovery_note") ??
+      parseHeaderField(header, "recovery_note");
+    const resolvedAt =
+      parseHeaderField(resolutionSection, "resolved_at") ??
+      parseHeaderField(header, "resolved_at");
+    return {
+      memo_id: resolvedId,
+      status,
+      cp: parseHeaderField(header, "cp") ?? "unspecified",
+      cp_sha: parseHeaderField(header, "cp_sha") ?? "",
+      attempt_id: parseHeaderField(header, "attempt_id") ?? "",
+      verdict,
+      memo_path: safePath,
+      counterexample: parseHeaderField(header, "counterexample"),
+      disposition,
+      recovery_cp_sha: recoveryCpSha === "N/A" ? null : recoveryCpSha,
+      recovery_attempt_id: recoveryAttemptId === "N/A" ? null : recoveryAttemptId,
+      recovery_note: recoveryNote === "N/A" ? null : recoveryNote,
+      created_at: parseHeaderField(header, "created_at") ?? new Date().toISOString(),
+      resolved_at: resolvedAt === "N/A" ? null : resolvedAt,
+    };
+  }
+  return null;
 }
 
 function isFileStatusOpen(content: string): { open: boolean; memoId: string | null } {
@@ -749,7 +994,6 @@ function scanOpenMemos(steeringDir: string, manifestMemos: readonly Verification
           openIds.add(check.memoId || entry.slice(0, -3));
         }
       } catch {
-        // Unreadable entries are ignored by the scan; manifest state remains authoritative.
       }
     }
   }
@@ -866,68 +1110,70 @@ export function initVerification(input: InitVerificationInput): InitVerification
   mkdirSync(paths.packetsDir, { recursive: true });
   mkdirSync(paths.steeringDir, { recursive: true });
 
-  const now = new Date().toISOString();
-  let manifest: VerificationManifest;
-  let reinitialized = false;
+  return withManifestLock(paths, () => {
+    const now = new Date().toISOString();
+    let manifest: VerificationManifest;
+    let reinitialized = false;
 
-  if (existsSync(paths.manifestPath)) {
-    const existing = readManifest(paths);
-    if (existing.plan_id !== safePlanId || existing.verification_cadence !== cadence) {
-      throw new VerificationError(
-        "verify.manifest-conflict",
-        "Existing verification manifest belongs to a different plan_id or verification_cadence.",
-        {
-          manifest_path: paths.manifestPath,
-          existing_plan_id: existing.plan_id,
-          requested_plan_id: safePlanId,
-          existing_cadence: existing.verification_cadence,
-          requested_cadence: cadence,
-        },
-      );
+    if (existsSync(paths.manifestPath)) {
+      const existing = readManifest(paths);
+      if (existing.plan_id !== safePlanId || existing.verification_cadence !== cadence) {
+        throw new VerificationError(
+          "verify.manifest-conflict",
+          "Existing verification manifest belongs to a different plan_id or verification_cadence.",
+          {
+            manifest_path: paths.manifestPath,
+            existing_plan_id: existing.plan_id,
+            requested_plan_id: safePlanId,
+            existing_cadence: existing.verification_cadence,
+            requested_cadence: cadence,
+          },
+        );
+      }
+      manifest = {
+        ...existing,
+        plan_path: resolvedPath,
+        verification_surface: surface,
+        goal_contract_revision: goalContractRevision,
+        prototype_revision: prototypeRevision,
+        base_sha: baseSha ?? existing.base_sha,
+        declared_checkpoints: declaredCheckpoints,
+        async_config: asyncConfig,
+        updated_at: now,
+      };
+      reinitialized = true;
+    } else {
+      manifest = {
+        version: 1,
+        workflow_id: input.workflowId,
+        plan_id: safePlanId,
+        plan_path: resolvedPath,
+        verification_surface: surface,
+        verification_cadence: cadence,
+        goal_contract_revision: goalContractRevision,
+        prototype_revision: prototypeRevision,
+        base_sha: baseSha,
+        declared_checkpoints: declaredCheckpoints,
+        async_config: asyncConfig,
+        worktrees: [],
+        attempts: [],
+        memos: [],
+        created_at: now,
+        updated_at: now,
+      };
     }
-    manifest = {
-      ...existing,
-      plan_path: resolvedPath,
-      verification_surface: surface,
-      goal_contract_revision: goalContractRevision,
-      prototype_revision: prototypeRevision,
-      base_sha: baseSha ?? existing.base_sha,
-      declared_checkpoints: declaredCheckpoints,
-      async_config: asyncConfig,
-      updated_at: now,
-    };
-    reinitialized = true;
-  } else {
-    manifest = {
-      version: 1,
-      workflow_id: input.workflowId,
-      plan_id: safePlanId,
-      plan_path: resolvedPath,
-      verification_surface: surface,
-      verification_cadence: cadence,
-      goal_contract_revision: goalContractRevision,
-      prototype_revision: prototypeRevision,
-      base_sha: baseSha,
-      declared_checkpoints: declaredCheckpoints,
-      async_config: asyncConfig,
-      worktrees: [],
-      attempts: [],
-      memos: [],
-      created_at: now,
-      updated_at: now,
-    };
-  }
 
-  writeFileAtomic(paths.manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-  writeFileAtomic(paths.digestPath, renderDigest(manifest));
+    writeFileAtomic(paths.manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+    writeFileAtomic(paths.digestPath, renderDigest(manifest));
 
-  return {
-    manifest,
-    manifest_path: paths.manifestPath,
-    digest_path: paths.digestPath,
-    evidence_root: paths.evidenceRoot,
-    reinitialized,
-  };
+    return {
+      manifest,
+      manifest_path: paths.manifestPath,
+      digest_path: paths.digestPath,
+      evidence_root: paths.evidenceRoot,
+      reinitialized,
+    };
+  });
 }
 
 /** Build an isolated, contamination-checked verification packet containing only Goal Contract and observations. */
@@ -972,17 +1218,27 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
     observations.push({ heading: "### CP Observation Bundle", ...cpObs });
   }
 
+  const diskAttemptIds = packetAttemptIdsOnDisk(paths.packetsDir);
   const attemptId =
     input.attemptId !== undefined
       ? safeComponent(input.attemptId, "attemptId")
       : nextSequenceId(
-          [...manifest.attempts.map((a) => a.attempt_id), ...packetAttemptIdsOnDisk(paths.packetsDir)],
+          [...manifest.attempts.map((a) => a.attempt_id), ...diskAttemptIds],
           "att",
         );
 
   if (manifest.attempts.some((a) => a.attempt_id === attemptId)) {
     throw new VerificationError("verify.attempt-duplicate", "attempt_id already exists in verification manifest.", {
       attempt_id: attemptId,
+    });
+  }
+  if (
+    diskAttemptIds.includes(attemptId.toLowerCase()) ||
+    packetHasAttemptIdOnDisk(paths.packetsDir, attemptId)
+  ) {
+    throw new VerificationError("verify.attempt-duplicate", "attempt_id already exists in a verification packet on disk.", {
+      attempt_id: attemptId,
+      packets_dir: paths.packetsDir,
     });
   }
 
@@ -1041,12 +1297,12 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
 /** Record an immutable verification attempt, emit a Steering Memo on drift/break, and regenerate digest outputs. */
 export function recordVerification(input: RecordVerificationInput): RecordVerificationResult {
   const paths = evidencePaths(input.harnessRoot, input.workflowId);
-  const manifest = readManifest(paths);
-  const cp = input.cp?.trim() ?? "";
+  const cpRaw = input.cp?.trim() ?? "";
   const cpSha = input.cpSha?.trim() ?? "";
-  if (cp === "") {
+  if (cpRaw === "") {
     throw new VerificationError("verify.invalid-input", "cp must be a non-empty string.", { field: "cp" });
   }
+  const cp = safeComponent(cpRaw, "cp");
   if (cpSha === "") {
     throw new VerificationError("verify.invalid-input", "cpSha must be a non-empty commit SHA.", { field: "cpSha" });
   }
@@ -1069,92 +1325,102 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
     input.cpObservationPath !== undefined ? resolve(input.cpObservationPath) : null;
   if (cpObservationPath !== null) ensureReadableFile(cpObservationPath, "cpObservationPath");
 
-  const attemptId =
-    input.attemptId !== undefined
-      ? safeComponent(input.attemptId, "attemptId")
-      : nextSequenceId(
-          manifest.attempts.map((a) => a.attempt_id),
-          "att",
-        );
+  return withManifestLock(paths, () => {
+    const manifest = readManifest(paths);
+    const attemptId =
+      input.attemptId !== undefined
+        ? safeComponent(input.attemptId, "attemptId")
+        : nextSequenceId(
+            manifest.attempts.map((a) => a.attempt_id),
+            "att",
+          );
 
-  if (manifest.attempts.some((a) => a.attempt_id === attemptId)) {
-    throw new VerificationError("verify.attempt-duplicate", "attempt_id already recorded in verification manifest.", {
+    if (manifest.attempts.some((a) => a.attempt_id === attemptId)) {
+      throw new VerificationError("verify.attempt-duplicate", "attempt_id already recorded in verification manifest.", {
+        attempt_id: attemptId,
+      });
+    }
+
+    const now = new Date().toISOString();
+    const attempt: VerificationAttempt = {
       attempt_id: attemptId,
-    });
-  }
-
-  const now = new Date().toISOString();
-  const attempt: VerificationAttempt = {
-    attempt_id: attemptId,
-    cp,
-    cp_sha: cpSha,
-    verdict: input.verdict,
-    packet_path: packetPath,
-    report_path: reportPath,
-    base_observation_path: baseObservationPath,
-    cp_observation_path: cpObservationPath,
-    counterexample: input.counterexample?.trim() || null,
-    gap: input.gap?.trim() || null,
-    reusable_l4_scope: input.scope?.trim() || (input.verdict === "on-track" ? cp : null),
-    recorded_at: now,
-  };
-  manifest.attempts.push(attempt);
-
-  let memo: VerificationMemo | null = null;
-  let message: string | null = null;
-  if (input.verdict === "impl-drift" || input.verdict === "goal-or-assumption-break") {
-    mkdirSync(paths.steeringDir, { recursive: true });
-    const memoId = nextSequenceId(
-      manifest.memos.map((m) => m.memo_id),
-      "memo",
-    );
-    const memoPath = join(paths.steeringDir, `${memoId}.md`);
-    memo = {
-      memo_id: memoId,
-      status: "open",
       cp,
       cp_sha: cpSha,
-      attempt_id: attemptId,
       verdict: input.verdict,
-      memo_path: memoPath,
-      counterexample: attempt.counterexample,
-      disposition: null,
-      recovery_cp_sha: null,
-      recovery_attempt_id: null,
-      recovery_note: null,
-      created_at: now,
-      resolved_at: null,
+      packet_path: packetPath,
+      report_path: reportPath,
+      base_observation_path: baseObservationPath,
+      cp_observation_path: cpObservationPath,
+      counterexample: input.counterexample?.trim() || null,
+      gap: input.gap?.trim() || null,
+      reusable_l4_scope: input.scope?.trim() || (input.verdict === "on-track" ? cp : null),
+      recorded_at: now,
     };
-    writeFileAtomic(memoPath, formatMemoFile(manifest, memo, attempt));
-    manifest.memos.push(memo);
-    message = formatChannelMessage(manifest, memo, attempt);
-  }
+    manifest.attempts.push(attempt);
 
-  manifest.updated_at = now;
-  writeFileAtomic(paths.manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-  writeFileAtomic(paths.digestPath, renderDigest(manifest));
+    let memo: VerificationMemo | null = null;
+    let message: string | null = null;
+    if (input.verdict === "impl-drift" || input.verdict === "goal-or-assumption-break") {
+      mkdirSync(paths.steeringDir, { recursive: true });
+      const memoId = nextSequenceId(
+        [...manifest.memos.map((m) => m.memo_id), ...memoIdsOnDisk(paths.steeringDir)],
+        "memo",
+      );
+      const memoPath = join(paths.steeringDir, `${memoId}.md`);
+      if (existsSync(memoPath)) {
+        throw new VerificationError(
+          "verify.manifest-conflict",
+          "Steering Memo file already exists on disk for the allocated memo_id.",
+          { memo_id: memoId, memo_path: memoPath },
+        );
+      }
+      memo = {
+        memo_id: memoId,
+        status: "open",
+        cp,
+        cp_sha: cpSha,
+        attempt_id: attemptId,
+        verdict: input.verdict,
+        memo_path: memoPath,
+        counterexample: attempt.counterexample,
+        disposition: null,
+        recovery_cp_sha: null,
+        recovery_attempt_id: null,
+        recovery_note: null,
+        created_at: now,
+        resolved_at: null,
+      };
+      writeFileAtomic(memoPath, formatMemoFile(manifest, memo, attempt));
+      manifest.memos.push(memo);
+      message = formatChannelMessage(manifest, memo, attempt);
+    }
 
-  const diffIndex = renderDiffIndex(manifest);
-  let diffIndexPath: string | null = null;
-  if (diffIndex !== null) {
-    writeFileAtomic(paths.diffIndexPath, diffIndex);
-    diffIndexPath = paths.diffIndexPath;
-  }
+    manifest.updated_at = now;
+    writeFileAtomic(paths.manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+    writeFileAtomic(paths.digestPath, renderDigest(manifest));
 
-  return {
-    attempt,
-    memo,
-    message,
-    manifest_path: paths.manifestPath,
-    digest_path: paths.digestPath,
-    diff_index_path: diffIndexPath,
-  };
+    const diffIndex = renderDiffIndex(manifest);
+    let diffIndexPath: string | null = null;
+    if (diffIndex !== null) {
+      writeFileAtomic(paths.diffIndexPath, diffIndex);
+      diffIndexPath = paths.diffIndexPath;
+    }
+
+    return {
+      attempt,
+      memo,
+      message,
+      manifest_path: paths.manifestPath,
+      digest_path: paths.digestPath,
+      diff_index_path: diffIndexPath,
+    };
+  });
 }
 
 /** Resolve an open Steering Memo while keeping the original failing attempt immutable. */
 export function resolveSteeringMemo(input: ResolveSteeringMemoInput): ResolveSteeringMemoResult {
   const paths = evidencePaths(input.harnessRoot, input.workflowId);
-  const manifest = readManifest(paths);
+  const safeMemoId = safeComponent(input.memoId, "memoId");
   if (!MEMO_DISPOSITIONS.includes(input.disposition)) {
     throw new VerificationError(
       "verify.recovery-invalid",
@@ -1163,118 +1429,212 @@ export function resolveSteeringMemo(input: ResolveSteeringMemoInput): ResolveSte
     );
   }
 
-  const memo = manifest.memos.find((m) => m.memo_id === input.memoId);
-  if (memo === undefined) {
-    throw new VerificationError("verify.memo-not-found", "Steering Memo not found in verification manifest.", {
-      memo_id: input.memoId,
-      manifest_path: paths.manifestPath,
-    });
-  }
+  return withManifestLock(paths, () => {
+    const requestedRecoveryAttemptId = input.recoveryAttemptId?.trim() || null;
+    const requestedReason = input.reason?.trim() || null;
+    const hasManifest = existsSync(paths.manifestPath);
 
-  const requestedRecoveryAttemptId = input.recoveryAttemptId?.trim() || null;
-  const requestedReason = input.reason?.trim() || null;
+    if (!hasManifest) {
+      const diskMemo = loadDiskMemoById(paths.steeringDir, safeMemoId);
+      if (diskMemo === null) {
+        readManifest(paths);
+      }
+      const memo = diskMemo!;
+      const safeMemoPath = assertPathInsideDir(memo.memo_path, paths.steeringDir, "memo_path");
+      memo.memo_path = safeMemoPath;
 
-  if (memo.status === "resolved") {
-    const sameResolution =
-      memo.disposition === input.disposition &&
-      memo.recovery_attempt_id === requestedRecoveryAttemptId &&
-      memo.recovery_note === requestedReason;
-    if (sameResolution) {
+      if (memo.status === "resolved") {
+        const sameResolution =
+          memo.disposition === input.disposition &&
+          memo.recovery_attempt_id === requestedRecoveryAttemptId &&
+          memo.recovery_note === requestedReason;
+        if (sameResolution) {
+          return {
+            memo,
+            manifest_path: paths.manifestPath,
+            digest_path: paths.digestPath,
+            replayed: true,
+          };
+        }
+        throw new VerificationError(
+          "verify.memo-already-resolved",
+          "Steering Memo is already resolved with a different disposition.",
+          {
+            memo_id: memo.memo_id,
+            existing_disposition: memo.disposition,
+            requested_disposition: input.disposition,
+          },
+        );
+      }
+
+      if (input.disposition === "fixed-and-reverified") {
+        throw new VerificationError(
+          "verify.recovery-invalid",
+          "fixed-and-reverified requires a verification manifest with a post-failure on-track attempt. Initialize verification with mstar verify init --workflow <workflow-id> --plan <plan-id> --plan-file <abs-path> and record an on-track attempt, or resolve this disk-only memo with --disposition plan-reopened or --disposition owner-waived and --reason <text>.",
+          { memo_id: memo.memo_id, disposition: input.disposition },
+        );
+      }
+      if (requestedReason === null) {
+        throw new VerificationError(
+          "verify.recovery-invalid",
+          `${input.disposition} requires a non-empty reason.`,
+          { memo_id: memo.memo_id, disposition: input.disposition },
+        );
+      }
+
+      const now = new Date().toISOString();
+      memo.status = "resolved";
+      memo.disposition = input.disposition;
+      memo.recovery_attempt_id = null;
+      memo.recovery_cp_sha = null;
+      memo.recovery_note = requestedReason;
+      memo.resolved_at = now;
+      writeFileAtomic(safeMemoPath, resolveMemoFileWithResolution(memo));
+
       return {
         memo,
         manifest_path: paths.manifestPath,
         digest_path: paths.digestPath,
-        replayed: true,
+        replayed: false,
       };
     }
-    throw new VerificationError("verify.memo-already-resolved", "Steering Memo is already resolved with a different disposition.", {
-      memo_id: memo.memo_id,
-      existing_disposition: memo.disposition,
-      requested_disposition: input.disposition,
-    });
-  }
 
-  let recoveryCpSha: string | null = null;
-  let recoveryAttemptId: string | null = null;
-  let recoveryNote: string | null = requestedReason;
+    const manifest = readManifest(paths);
+    let memo = manifest.memos.find((m) => m.memo_id === safeMemoId);
+    let importedFromDisk = false;
+    if (memo === undefined) {
+      const diskMemo = loadDiskMemoById(paths.steeringDir, safeMemoId);
+      if (diskMemo === null) {
+        throw new VerificationError("verify.memo-not-found", "Steering Memo not found in verification manifest.", {
+          memo_id: safeMemoId,
+          manifest_path: paths.manifestPath,
+        });
+      }
+      memo = diskMemo;
+      importedFromDisk = true;
+    }
 
-  if (input.disposition === "fixed-and-reverified") {
-    if (requestedRecoveryAttemptId === null) {
-      throw new VerificationError(
-        "verify.recovery-invalid",
-        "fixed-and-reverified requires recoveryAttemptId pointing to an on-track attempt for the same CP.",
-        { memo_id: memo.memo_id, disposition: input.disposition },
-      );
-    }
-    const recovery = manifest.attempts.find((a) => a.attempt_id === requestedRecoveryAttemptId);
-    if (recovery === undefined) {
-      throw new VerificationError(
-        "verify.recovery-invalid",
-        "Recovery attempt does not exist in verification manifest.",
-        { memo_id: memo.memo_id, recovery_attempt_id: requestedRecoveryAttemptId },
-      );
-    }
-    if (recovery.verdict !== "on-track") {
-      throw new VerificationError(
-        "verify.recovery-invalid",
-        "Recovery attempt must have verdict on-track.",
-        { memo_id: memo.memo_id, recovery_attempt_id: recovery.attempt_id, verdict: recovery.verdict },
-      );
-    }
-    if (normalizeCp(recovery.cp) !== normalizeCp(memo.cp)) {
-      throw new VerificationError(
-        "verify.recovery-invalid",
-        "Recovery attempt must belong to the same checkpoint as the memo.",
-        { memo_id: memo.memo_id, memo_cp: memo.cp, recovery_cp: recovery.cp },
-      );
-    }
-    if (recovery.cp_sha.trim() === "") {
-      throw new VerificationError(
-        "verify.recovery-invalid",
-        "Recovery attempt must carry a non-empty cp_sha.",
-        { memo_id: memo.memo_id, recovery_attempt_id: recovery.attempt_id },
-      );
-    }
-    recoveryAttemptId = recovery.attempt_id;
-    recoveryCpSha = recovery.cp_sha;
-  } else {
-    if (requestedReason === null) {
-      throw new VerificationError(
-        "verify.recovery-invalid",
-        `${input.disposition} requires a non-empty reason.`,
-        { memo_id: memo.memo_id, disposition: input.disposition },
-      );
-    }
-    recoveryNote = requestedReason;
-  }
+    const safeMemoPath = assertPathInsideDir(memo.memo_path, paths.steeringDir, "memo_path");
+    memo.memo_path = safeMemoPath;
 
-  const now = new Date().toISOString();
-  memo.status = "resolved";
-  memo.disposition = input.disposition;
-  memo.recovery_attempt_id = recoveryAttemptId;
-  memo.recovery_cp_sha = recoveryCpSha;
-  memo.recovery_note = recoveryNote;
-  memo.resolved_at = now;
-  manifest.updated_at = now;
+    if (memo.status === "resolved") {
+      const sameResolution =
+        memo.disposition === input.disposition &&
+        memo.recovery_attempt_id === requestedRecoveryAttemptId &&
+        memo.recovery_note === requestedReason;
+      if (sameResolution) {
+        return {
+          memo,
+          manifest_path: paths.manifestPath,
+          digest_path: paths.digestPath,
+          replayed: true,
+        };
+      }
+      throw new VerificationError("verify.memo-already-resolved", "Steering Memo is already resolved with a different disposition.", {
+        memo_id: memo.memo_id,
+        existing_disposition: memo.disposition,
+        requested_disposition: input.disposition,
+      });
+    }
 
-  if (existsSync(memo.memo_path)) {
-    writeFileAtomic(memo.memo_path, resolveMemoFileWithResolution(memo));
-  }
-  writeFileAtomic(paths.manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-  writeFileAtomic(paths.digestPath, renderDigest(manifest));
+    let recoveryCpSha: string | null = null;
+    let recoveryAttemptId: string | null = null;
+    let recoveryNote: string | null = requestedReason;
 
-  return {
-    memo,
-    manifest_path: paths.manifestPath,
-    digest_path: paths.digestPath,
-    replayed: false,
-  };
+    if (input.disposition === "fixed-and-reverified") {
+      if (requestedRecoveryAttemptId === null) {
+        throw new VerificationError(
+          "verify.recovery-invalid",
+          "fixed-and-reverified requires recoveryAttemptId pointing to an on-track attempt for the same CP.",
+          { memo_id: memo.memo_id, disposition: input.disposition },
+        );
+      }
+      const recoveryIndex = manifest.attempts.findIndex((a) => a.attempt_id === requestedRecoveryAttemptId);
+      const recovery = recoveryIndex === -1 ? undefined : manifest.attempts[recoveryIndex];
+      if (recovery === undefined) {
+        throw new VerificationError(
+          "verify.recovery-invalid",
+          "Recovery attempt does not exist in verification manifest.",
+          { memo_id: memo.memo_id, recovery_attempt_id: requestedRecoveryAttemptId },
+        );
+      }
+      if (recovery.verdict !== "on-track") {
+        throw new VerificationError(
+          "verify.recovery-invalid",
+          "Recovery attempt must have verdict on-track.",
+          { memo_id: memo.memo_id, recovery_attempt_id: recovery.attempt_id, verdict: recovery.verdict },
+        );
+      }
+      if (memo.cp !== "unspecified" && normalizeCp(recovery.cp) !== normalizeCp(memo.cp)) {
+        throw new VerificationError(
+          "verify.recovery-invalid",
+          "Recovery attempt must belong to the same checkpoint as the memo.",
+          { memo_id: memo.memo_id, memo_cp: memo.cp, recovery_cp: recovery.cp },
+        );
+      }
+      if (recovery.cp_sha.trim() === "") {
+        throw new VerificationError(
+          "verify.recovery-invalid",
+          "Recovery attempt must carry a non-empty cp_sha.",
+          { memo_id: memo.memo_id, recovery_attempt_id: recovery.attempt_id },
+        );
+      }
+      if (memo.attempt_id !== "") {
+        const memoAttemptIndex = manifest.attempts.findIndex((a) => a.attempt_id === memo!.attempt_id);
+        if (memoAttemptIndex !== -1 && recoveryIndex <= memoAttemptIndex) {
+          throw new VerificationError(
+            "verify.recovery-invalid",
+            "Recovery attempt must be recorded after the failing attempt that opened the memo.",
+            {
+              memo_id: memo.memo_id,
+              memo_attempt_id: memo.attempt_id,
+              recovery_attempt_id: recovery.attempt_id,
+            },
+          );
+        }
+      }
+      recoveryAttemptId = recovery.attempt_id;
+      recoveryCpSha = recovery.cp_sha;
+    } else {
+      if (requestedReason === null) {
+        throw new VerificationError(
+          "verify.recovery-invalid",
+          `${input.disposition} requires a non-empty reason.`,
+          { memo_id: memo.memo_id, disposition: input.disposition },
+        );
+      }
+      recoveryNote = requestedReason;
+    }
+
+    const now = new Date().toISOString();
+    memo.status = "resolved";
+    memo.disposition = input.disposition;
+    memo.recovery_attempt_id = recoveryAttemptId;
+    memo.recovery_cp_sha = recoveryCpSha;
+    memo.recovery_note = recoveryNote;
+    memo.resolved_at = now;
+    if (importedFromDisk) manifest.memos.push(memo);
+    manifest.updated_at = now;
+
+    writeFileAtomic(paths.manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+    if (existsSync(safeMemoPath)) {
+      writeFileAtomic(safeMemoPath, resolveMemoFileWithResolution(memo));
+    }
+    writeFileAtomic(paths.digestPath, renderDigest(manifest));
+
+    return {
+      memo,
+      manifest_path: paths.manifestPath,
+      digest_path: paths.digestPath,
+      replayed: false,
+    };
+  });
 }
 
 /** Evaluate whether a plan satisfies its declared verification cadence and has no open Steering Memos. */
 export function evaluateVerificationGate(input: EvaluateVerificationGateInput): VerificationGateResult {
   const paths = evidencePaths(input.harnessRoot, input.workflowId);
-  if (!input.planFilePath || !existsSync(input.planFilePath)) {
+  if (!input.planFilePath) {
     return {
       applicable: false,
       ok: true,
@@ -1286,21 +1646,52 @@ export function evaluateVerificationGate(input: EvaluateVerificationGateInput): 
       digest_path: paths.digestPath,
     };
   }
+
+  let raw: string;
+  try {
+    raw = readFileSync(input.planFilePath, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") {
+      return {
+        applicable: false,
+        ok: true,
+        cadence: null,
+        missing_checkpoints: [],
+        open_memos: [],
+        attempts_count: 0,
+        manifest_path: paths.manifestPath,
+        digest_path: paths.digestPath,
+      };
+    }
+    const openMemos = scanOpenMemos(paths.steeringDir, []);
+    return {
+      applicable: true,
+      ok: false,
+      cadence: null,
+      missing_checkpoints: ["plan-unreadable"],
+      open_memos: openMemos,
+      attempts_count: 0,
+      manifest_path: paths.manifestPath,
+      digest_path: paths.digestPath,
+    };
+  }
+
   let frontmatter: Record<string, unknown>;
   let body: string;
   try {
-    const raw = readFileSync(input.planFilePath, "utf8");
     const split = extractFrontmatterAndBody(raw);
     body = split.body;
     frontmatter = split.frontmatter.trim() !== "" ? parseDocumentFrontmatter(split.frontmatter, input.planFilePath) : {};
   } catch {
+    const manifest = existsSync(paths.manifestPath) ? readManifest(paths) : null;
+    const openMemos = scanOpenMemos(paths.steeringDir, manifest?.memos ?? []);
     return {
-      applicable: false,
-      ok: true,
-      cadence: null,
-      missing_checkpoints: [],
-      open_memos: [],
-      attempts_count: 0,
+      applicable: true,
+      ok: false,
+      cadence: manifest?.verification_cadence ?? null,
+      missing_checkpoints: ["plan-frontmatter-invalid"],
+      open_memos: openMemos,
+      attempts_count: manifest?.attempts.length ?? 0,
       manifest_path: paths.manifestPath,
       digest_path: paths.digestPath,
     };
@@ -1334,7 +1725,38 @@ export function evaluateVerificationGate(input: EvaluateVerificationGateInput): 
 
   const manifest = existsSync(paths.manifestPath) ? readManifest(paths) : null;
   const openMemos = scanOpenMemos(paths.steeringDir, manifest?.memos ?? []);
-  const missingCheckpoints = missingCheckpointsFor(manifest, cadence, body);
+  const requestedPlanId = input.planId?.trim() ?? "";
+  if (manifest !== null && requestedPlanId !== "" && manifest.plan_id !== requestedPlanId) {
+    return {
+      applicable: true,
+      ok: false,
+      cadence,
+      missing_checkpoints: ["manifest-plan-mismatch"],
+      open_memos: openMemos,
+      attempts_count: manifest.attempts.length,
+      manifest_path: paths.manifestPath,
+      digest_path: paths.digestPath,
+    };
+  }
+
+  let missingCheckpoints: string[];
+  try {
+    missingCheckpoints = missingCheckpointsFor(manifest, cadence, body);
+  } catch (error) {
+    if (error instanceof VerificationError) {
+      return {
+        applicable: true,
+        ok: false,
+        cadence,
+        missing_checkpoints: ["invalid-checkpoint-spec"],
+        open_memos: openMemos,
+        attempts_count: manifest?.attempts.length ?? 0,
+        manifest_path: paths.manifestPath,
+        digest_path: paths.digestPath,
+      };
+    }
+    throw error;
+  }
 
   return {
     applicable: true,
