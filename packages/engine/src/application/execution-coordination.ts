@@ -53,6 +53,7 @@ import {
   type GitProofWitness,
 } from "../domains/workflow/coordination.js";
 import { freezeGitInputs, type GitInputPin } from "../domains/workflow/git-input-pin.js";
+import { evaluateVerificationGate } from "../domains/workflow/verification.js";
 import { checkoutRoot } from "../kernel/git-probe.js";
 import {
   IMPLEMENTED_OPERATIONS,
@@ -2433,6 +2434,44 @@ async function captureCompletionWitnesses(
   const gate = await findingsCleanupGate(context, read.planId, { mode: prepared.findings_cleanup });
   const findings: CompletionFindingsProof = { observation: gate.collaboration, mode: prepared.findings_cleanup };
   if (!gate.ok) throw findingsOpenRefusal(read.planId, findings);
+  const rawPlanFile = before.data.plan.file;
+  const planFilePath =
+    isNonEmptyString(rawPlanFile)
+      ? isAbsolute(rawPlanFile)
+        ? rawPlanFile
+        : join(controlHarnessRoot(context), rawPlanFile)
+      : undefined;
+  const verifyGate = evaluateVerificationGate({
+    harnessRoot: controlHarnessRoot(context),
+    workflowId: snapshot.id,
+    planId: read.planId,
+    planFilePath,
+  });
+  if (verifyGate.open_memos.length > 0) {
+    throw new CoordinationError(
+      "coordination.steering-unresolved",
+      "The plan cannot complete while Steering Memos remain open. Resolve each memo with mstar verify resolve-memo --workflow <workflow-id> --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived>, then retry plan done.",
+      {
+        workflow_id: snapshot.id,
+        plan_id: read.planId,
+        open_memos: verifyGate.open_memos,
+        manifest_path: verifyGate.manifest_path,
+      },
+    );
+  }
+  if (verifyGate.applicable && !verifyGate.ok) {
+    throw new CoordinationError(
+      "coordination.verification-incomplete",
+      "The plan cannot complete before its declared verification cadence passes. Inspect gaps with mstar verify status --workflow <workflow-id>, complete verification via mstar verify init, mstar verify packet, and mstar verify record, then retry plan done.",
+      {
+        workflow_id: snapshot.id,
+        plan_id: read.planId,
+        cadence: verifyGate.cadence,
+        missing_checkpoints: verifyGate.missing_checkpoints,
+        manifest_path: verifyGate.manifest_path,
+      },
+    );
+  }
   const planAreas = planAreaRoots(controlHarnessRoot(context), read.planId);
   assertEvidenceInsidePlanArea(planAreas, evidence.evidence_refs);
   const evidenceRefs = completionEvidenceRefs(evidence);
