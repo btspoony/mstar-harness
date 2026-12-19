@@ -10,8 +10,8 @@
  *
  * Ordering: run this suite only after `bun run --cwd ../engine build` (run from
  * `packages/cli`) has finished — never beside a concurrent engine build. The
- * engine import below resolves through `packages/engine/dist`, and that build
- * begins with `rm -rf dist`, so a build overlapping this file can take the
+ * engine import below resolves through the engine package's built output, and
+ * that build begins by removing it, so a build overlapping this file can take the
  * module out from under it: the run then dies with `Cannot find module
  * @mstar-harness/engine` instead of reporting a test result. `bun run test` in
  * this package builds the engine first; `packages/cli/AGENTS.md` owns the rule.

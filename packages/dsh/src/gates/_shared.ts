@@ -527,7 +527,7 @@ export async function runContentBlindIntentGate(gate: ContentBlindIntentGate): P
  *   form（`package.json` `main: ./dist/index.js`），第一候选直接命中；
  * - `'../../harness-skills'` — 源码布局候选（`src/gates/` 深度）：dev-time
  *   form；该深度下第一候选解析到 `src/harness-skills`——非规范路径——落空后
- *   命中本候选（规范 `packages/dsh/harness-skills`）。
+ *   命中本候选（规范位置：包根 `harness-skills/`）。
  * `src/harness-skills` 非规范（镜像仅由 `bundle-assets` 生成到规范位置）；
  * 若同名目录意外出现（陈旧镜像），shallow-first 既定——dist 布局命中优先于
  * 源码布局，与 `pluginVersion()` 探测顺序一致（源/dist 不分叉）。

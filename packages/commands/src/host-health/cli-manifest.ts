@@ -12,8 +12,8 @@ const CLI_METADATA_KEY = "mstar";
  * CLI manifests a bundled consumer can see, most specific first: the manifest
  * beside this module's published layout (the CLI inlines this package into its
  * own bundle, so `dist/…` sits under the CLI package root), then every ancestor
- * directory — which covers a repo checkout (`packages/commands/src/…` and
- * `packages/commands/dist`) and a test process with no CLI on disk.
+ * directory — which covers a repo checkout (this package's source tree and
+ * its build output) and a test process with no CLI on disk.
  */
 export function cliManifestCandidates(): string[] {
   const moduleDir = path.dirname(fileURLToPath(import.meta.url));

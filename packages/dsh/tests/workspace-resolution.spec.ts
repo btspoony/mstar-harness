@@ -175,8 +175,9 @@ describe('HarnessResolver — fixed-root resolution: the session workspace names
 
   it('a RELATIVE session cwd still resolves the workspace harness (regression: a relative cwd must be canonicalized before the Git probe)', async () => {
     // why: Real-world geometry: the dsh process cwd sits ABOVE the session
-    // workspace, so the session carries a relative cwd like `packages/app`
-    // (no leading `..`). The resolver canonicalizes it to an absolute path
+    // workspace, so the session carries a relative cwd naming a subdirectory
+    // (no leading `..`; see packages/dsh/src/gates/_shared.ts HarnessResolver).
+    // The resolver canonicalizes it to an absolute path
     // before the Git probe. Reproduce it by chdir'ing to a synthetic
     // process cwd for this test only (restored after — this file's other
     // tests use absolute paths).
@@ -184,7 +185,7 @@ describe('HarnessResolver — fixed-root resolution: the session workspace names
     const ws = join(base, 'packages', 'app')
     gitInit(ws)
     await mkdir(join(ws, '.mstar'), { recursive: true })
-    const rel = relative(base, ws) // e.g. `packages/app` — the relative session cwd
+    const rel = relative(base, ws) // a nested relative path; see packages/dsh/src/gates/_shared.ts
     const prev = process.cwd()
     process.chdir(base)
     try {

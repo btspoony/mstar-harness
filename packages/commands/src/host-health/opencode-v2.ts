@@ -7,7 +7,7 @@ import { readDeclaredCliNodeFloor } from "./cli-manifest.js";
  *
  * Source: `@opencode/schema@2.4.2` (anomalyco/opencode tag
  * [`v2.4.2`](https://github.com/anomalyco/opencode/tree/v2.4.2))
- * `packages/schema/src/config.ts` declares `$schema` as `optional(Schema.String)`
+ * the upstream schema package's `config.ts` declares `$schema` as `optional(Schema.String)`
  * with only a description annotation — **no published default id/URL** — so no
  * publishable V2 `$schema` id exists at the pinned tag. Package-level receipt:
  * `dist/config.d.ts:19` / `dist/config.js:25`. Per the contracted fallback: the

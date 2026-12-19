@@ -284,7 +284,7 @@ describe("built CLI domain initialization", () => {
   });
 
   test("a forbidden domain reached indirectly through the application surface is observed", () => {
-    // see packages/commands/src/families/planboard.ts (checkPlanboard): the
+    // see packages/commands/src/families/iteration.ts (iteration.planboard): the
     // family imports the application surface and no domain entry, so the
     // workflow implementation is recorded only if the probe follows that path.
     const trace = tracePath();

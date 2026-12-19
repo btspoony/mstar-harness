@@ -204,8 +204,8 @@ describe('ROLE_ID_PATTERN — upstream ROLE_ID_PATTERN semantics, implemented lo
 })
 
 // Real-checkout sanity: the mirror carries the 13 shared subagent shells only
-// — the `mode: primary` project-manager seat is OpenCode-only
-// (packages/opencode/agents/), so PM resolves no shell persona here. Skips
+// — the `mode: primary` project-manager seat lives in the OpenCode v2 package
+// (`packages/opencode-v2/agents/`), so PM resolves no shell persona here. Skips
 // when the mirror is absent (bundle-assets not run).
 describe('real mirror contract (when synced)', () => {
   const realMirror = join(packageRoot, 'harness-agents')
@@ -233,9 +233,9 @@ describe('resolvePackagedAgentsDir — dual-depth direct resolution', () => {
   it('source layout (src/gates/_shared.ts) resolves to the canonical mirror — never src/harness-agents', () => {
     const dir = resolvePackagedAgentsDir(SOURCE_DEPTH_URL)
     // First candidate at source depth is `src/harness-agents` — a NON-canonical
-    // path (`bundle-assets` only ever generates the mirror at
-    // `packages/dsh/harness-agents`); the probe must skip it and land on
-    // `../../harness-agents`.
+    // path (`bundle-assets` only ever generates the mirror at the package
+    // root); the probe must skip it and land on `../../harness-agents`
+    // (see packages/dsh/src/gates/_shared.ts resolvePackagedAgentsDir).
     expect(dir).not.toBe(join(packageRoot, 'src', 'harness-agents'))
     if (existsSync(CANONICAL_MIRROR)) {
       expect(dir).toBe(CANONICAL_MIRROR)

@@ -249,7 +249,8 @@ plan_path: .mstar/plans/20260808-example.md
     withTempDir("mstar-slice4-cli-", (dir) => {
       // Scrubbed env: only the declared workspace tells the run where it is,
       // and the nested-workspace document stays at the monorepo root. A raw
-      // cwd join would look in `packages/app/findings` and find nothing.
+      // cwd join would resolve against the member package and find nothing
+      // (see packages/commands/src/host-health/paths.ts resolveCliPath).
       writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "mono", workspaces: ["packages/*"] }));
       const member = join(dir, "packages", "app");
       mkdirSync(member, { recursive: true });

@@ -29,8 +29,8 @@ The package type-imports the engine, so `tsc` reads the engine's **declarations*
 On a clean checkout those do not exist yet:
 
 ```sh
-bun run --cwd packages/engine build   # 1. engine declarations (packages/engine/dist)
-bun run --cwd packages/ui build       # 2. this package's declarations (packages/ui/dist)
+bun run --cwd packages/engine build   # 1. engine declarations
+bun run --cwd packages/ui build       # 2. this package's declarations
 bun run --cwd packages/dsh build      # 3. a consumer's tsc reads dist/index.d.ts
 ```
 

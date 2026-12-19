@@ -4,7 +4,7 @@
  * `ctx.commands` registrations (`harness-commands/`), and the role-persona
  * default source (`harness-agents/`). Run from `packages/dsh` via the
  * `bundle-assets` script (monorepo checkout required; outputs are gitignored
- * — each mirror lives once in the repo root, same as `packages/opencode`).
+ * — each mirror lives once in the repo root, same as the other host packages).
  */
 import fs from "node:fs";
 import path from "node:path";

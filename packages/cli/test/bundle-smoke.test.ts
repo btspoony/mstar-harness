@@ -1,6 +1,6 @@
 /**
  * Bundle smoke — `mstar dispatch validate` run against the BUILT CLI bundle
- * (`packages/cli/dist/mstar-harness.js`), the exact execution face where the
+ * (see packages/cli/src/index.ts), the exact execution face where the
  * bun runtime misdecodes raw non-ASCII regex/string literals (iteration spec
  * §7: bun 1.2.17 × 366KB `// @bun` bundle; node on the same bundle and a
  * direct engine-dist import both decode correctly). A legal UTF-8 em-dash

@@ -12,8 +12,8 @@
  * PreToolDecision value: returning `{ kind: 'deny', reason }` WITHOUT calling
  * `next()` vetoes the call; calling `next()` delegates (allow).
  *
- * Parity: the gate reuses the SAME engine fns as the opencode consumer
- * (`packages/opencode/src/mstar.ts` `validateDispatchAssignment`) →
+ * Parity: the gate reuses the SAME engine fns as the opencode consumer's
+ * `validateDispatchAssignment` (see packages/engine/src/domains/workflow/dispatch.ts) →
  * identical violation codes by construction; the matrix asserts the concrete
  * codes per case (acceptance: parity with the opencode validated field set).
  */
@@ -860,7 +860,8 @@ describe('dispatch gate — parity with the opencode validated field set', () =>
 
     await app.ctx.waterfall('tools/pre-execute', subagentExec(MISSING_ALL_CORE, rootAgent), defaultAllow)
 
-    // Same engine fns as packages/opencode validateDispatchAssignment →
+    // Same engine fns as the opencode consumer's validateDispatchAssignment;
+    // see packages/engine/src/domains/workflow/dispatch.ts →
     // identical codes by construction; assert the concrete set here.
     // The Task-budget gate applies to implement rounds regardless of the
     // missing core fields (opencode parity, 435c6fc6).
