@@ -56,7 +56,7 @@ Path (b) excludes formal plan QC, PM Acceptance and independent-review requireme
 
 ### Minimal-intent front matter (typical dispatch: 6–8 keys)
 
-Omit `delegation` for non-PM leaf roles — the engine derives `delegation: forbidden` (and surfaces `acceptance_gate: pm-acceptance`, `findings_cleanup: allow-residual`, `who_runs_this_turn: <execute_as>` in `mstar roles dispatch` output). Write narrative in Markdown body sections, never in front matter.
+Omit `delegation` when defaulting: `mstar roles dispatch` derives `forbidden` for non-PM leaf roles and `allowed` for `project-manager` (plus `acceptance_gate: pm-acceptance`, `findings_cleanup: allow-residual`, `who_runs_this_turn: <execute_as>`). Write narrative in Markdown body, never front matter.
 
 ```markdown
 ---
@@ -117,7 +117,7 @@ Authoritative schema: `packages/engine/src/kernel/document-schema.ts` (`ASSIGNME
 | | `budget`, `return_shape` | Required on review / audit rounds (`qc-specialist*`, `code-reviewer`, or `task_category` starting with `audit`). Presence-only; empty or `N/A` fails. Cap may only tighten `mstar-harness-core` § 定向执行与验证边界. |
 | | `working_branch`, `branch_policy` | Exactly one required for writable assignments (never both). `working_branch` accepts `<existing>`, `create <new> from <base>`, or a flat string list for parallel tracks; `branch_policy` is `direct on <branch> — <reason>`. |
 | | `control_write_paths` | List of concrete Git-ignored paths inside the control root (no globs). Required when `write_domain: control`. |
-| Derived default (1) | `delegation` | Optional non-blank scalar. Omitted cleanly for non-PM leaf roles; `mstar roles dispatch` derives `delegation: forbidden` (plus output-only `acceptance_gate: pm-acceptance`, `findings_cleanup: allow-residual`, `who_runs_this_turn: <execute_as>`). |
+| Derived default (1) | `delegation` | Optional non-blank scalar. When omitted, `mstar roles dispatch` derives `forbidden` for non-PM leaf roles and `allowed` for `project-manager` (plus output-only `acceptance_gate: pm-acceptance`, `findings_cleanup: allow-residual`, `who_runs_this_turn: <execute_as>`). |
 | Active optional (21) | `delegation_reasons` (list), `delegation_reason`, `delegation_isolated`, `delegation_unit` | Checked delegation decision facts (`references/project-manager.md` § Delegation record contract). |
 | | `review_risks` (list), `review_handoffs` (list) | SDD review selection inputs (`none` scalar accepted); omitted `review_risks` on `sdd` refuses `review-selection.risks.missing`. |
 | | `execution_mode`, `sdd_dir`, `skill_presets`, `qc_mode` | `execution_mode` (`sdd` / `inline` / `N/A`), absolute `sdd_dir`, PM-activated `skill_presets` (`standard` / list / `none`), `qc_mode` override. |
