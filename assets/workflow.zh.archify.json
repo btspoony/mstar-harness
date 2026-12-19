@@ -2,120 +2,134 @@
   "schema_version": 2,
   "diagram_type": "workflow",
   "meta": {
-    "title": "分层交付：从执行到 Workflow Close Out",
+    "title": "Morning Star 6.0：从愿望到多 PR 交付",
     "locale": "zh-CN",
     "output": "assets/workflow.zh.html",
     "quality_profile": "showcase"
   },
   "lanes": [
     {
-      "id": "you",
-      "label": "你"
+      "id": "owner",
+      "label": "Owner"
+    },
+    {
+      "id": "orche",
+      "label": "orche · 跨会话总控"
     },
     {
       "id": "pm",
-      "label": "PM / 协调"
+      "label": "pm · 目标与交付"
     },
     {
-      "id": "dev",
-      "label": "开发席位"
+      "id": "subagents",
+      "label": "Subagents · 实现与验证"
     },
     {
-      "id": "review",
-      "label": "独立审查"
+      "id": "mgr",
+      "label": "mgr · 异步检查点"
     },
     {
       "id": "land",
-      "label": "集成与层 ref"
-    },
-    {
-      "id": "external",
-      "label": "收尾"
+      "label": "集成 · 收尾"
     }
   ],
   "phases": [
     {
-      "id": "execute",
-      "label": "执行 · 层交付并行",
+      "id": "prepare",
+      "label": "目标锁定与分轨",
       "fromCol": 0,
-      "toCol": 3
+      "toCol": 1
     },
     {
-      "id": "merge",
-      "label": "Merge-ready 与合并",
-      "fromCol": 4,
-      "toCol": 4,
+      "id": "execute",
+      "label": "并行实现与检查点",
+      "fromCol": 2,
+      "toCol": 3,
       "variant": "emphasis"
     },
     {
-      "id": "close",
-      "label": "close 与整链证明",
-      "fromCol": 5,
+      "id": "deliver",
+      "label": "多 PR 合并与收尾",
+      "fromCol": 4,
       "toCol": 5,
       "variant": "dashed"
     }
   ],
   "mainPath": [
-    "describe",
-    "plan",
+    "wish",
+    "orche_route",
+    "goal_contract",
     "implement",
+    "verify",
+    "accept",
     "layer_pr",
-    "review",
-    "merge_ready",
     "merge",
-    "close",
-    "proof",
     "wco"
   ],
   "nodes": [
     {
-      "id": "describe",
-      "lane": "you",
+      "id": "wish",
+      "lane": "owner",
       "col": 0,
       "type": "frontend",
-      "label": "描述工作",
-      "sublabel": "设定意图"
+      "label": "Owner 愿望",
+      "sublabel": "提出目标意图"
     },
     {
-      "id": "plan",
+      "id": "orche_route",
+      "lane": "orche",
+      "col": 1,
+      "type": "backend",
+      "label": "orche：Wish Report",
+      "sublabel": "轨道拆分 · 启动会话"
+    },
+    {
+      "id": "goal_contract",
       "lane": "pm",
       "col": 1,
       "type": "backend",
-      "label": "澄清并制定计划",
-      "sublabel": "迭代或独立 plan"
+      "label": "目标契约",
+      "sublabel": "测试先行 · 轨道边界"
     },
     {
       "id": "implement",
-      "lane": "dev",
+      "lane": "subagents",
       "col": 2,
-      "type": "frontend",
-      "label": "实现",
-      "sublabel": "feature branch"
+      "type": "backend",
+      "label": "实现 · Worktree",
+      "sublabel": "并行轨道 · 多仓库"
+    },
+    {
+      "id": "sidecar",
+      "lane": "mgr",
+      "col": 2,
+      "type": "backend",
+      "label": "mgr 异步检查点",
+      "sublabel": "drt 采集 · 多席审计"
+    },
+    {
+      "id": "verify",
+      "lane": "subagents",
+      "col": 3,
+      "type": "security",
+      "label": "Verifier 与风险驱动 QC",
+      "sublabel": "目标核验 · 差异审查"
+    },
+    {
+      "id": "accept",
+      "lane": "pm",
+      "col": 3,
+      "type": "security",
+      "label": "PM 验收",
+      "sublabel": "真实证据 · 轨道签收"
     },
     {
       "id": "layer_pr",
-      "lane": "dev",
-      "col": 3,
-      "type": "backend",
-      "label": "开层 PR",
-      "sublabel": "发布即推进 merge-ready"
-    },
-    {
-      "id": "review",
-      "lane": "review",
-      "col": 3,
-      "type": "security",
-      "label": "审查与 CI",
-      "sublabel": "QC 三席 · PM Acceptance · CI 与 bot"
-    },
-    {
-      "id": "merge_ready",
-      "lane": "dev",
+      "lane": "pm",
       "col": 4,
-      "type": "security",
-      "label": "Merge-ready",
-      "sublabel": "CI 绿 · 线程清零 · 可合并",
-      "tag": "就绪≠授权"
+      "type": "backend",
+      "label": "分层 PR 与 CI 门禁",
+      "sublabel": "CI 通过 · 线程清零"
     },
     {
       "id": "merge",
@@ -123,136 +137,112 @@
       "col": 4,
       "type": "cloud",
       "label": "按栈序合并",
-      "sublabel": "owner-gated 等 owner 批准",
+      "sublabel": "实时基线 · 策略授权",
       "tag": "merge commit"
     },
     {
-      "id": "close",
-      "lane": "pm",
-      "col": 5,
-      "type": "backend",
-      "label": "iteration-close",
-      "sublabel": "specs/ADR · roadmap 候选 · completed",
-      "tag": "非空 delta 时开 close-delta 层"
-    },
-    {
-      "id": "proof",
+      "id": "wco",
       "lane": "land",
       "col": 5,
-      "type": "security",
-      "label": "整链证明",
-      "sublabel": "全部必需层已合并 · 内容落 target",
-      "tag": "blocking"
-    },
-    {
-      "id": "wco",
-      "lane": "external",
-      "col": 5,
       "type": "external",
-      "label": "Workflow Close Out",
-      "sublabel": "登记清理与投影核对"
-    },
-    {
-      "id": "blocked",
-      "lane": "dev",
-      "col": 5,
-      "type": "security",
-      "label": "阻塞",
-      "sublabel": "CI 红 / 线程未清 / 未授权 · 修正后重推"
+      "label": "整链证明",
+      "sublabel": "对账收口 · Close Out"
     }
   ],
   "edges": [
     {
-      "from": "describe",
-      "to": "plan"
+      "from": "wish",
+      "to": "orche_route",
+      "label": "意图"
     },
     {
-      "from": "plan",
-      "to": "implement"
+      "from": "orche_route",
+      "to": "goal_contract",
+      "label": "分轨"
+    },
+    {
+      "from": "goal_contract",
+      "to": "implement",
+      "label": "派发"
+    },
+    {
+      "from": "goal_contract",
+      "to": "sidecar",
+      "label": "检查点",
+      "variant": "dashed",
+      "role": "async"
     },
     {
       "from": "implement",
+      "to": "verify",
+      "label": "差异与测试",
+      "variant": "emphasis"
+    },
+    {
+      "from": "sidecar",
+      "to": "implement",
+      "label": "纠偏反馈",
+      "variant": "dashed",
+      "role": "return"
+    },
+    {
+      "from": "sidecar",
+      "to": "verify",
+      "label": "审计输入",
+      "variant": "dashed",
+      "role": "async"
+    },
+    {
+      "from": "verify",
+      "to": "accept",
+      "label": "证据",
+      "variant": "emphasis"
+    },
+    {
+      "from": "accept",
       "to": "layer_pr",
-      "label": "落地即发布",
+      "label": "签收",
       "variant": "emphasis"
     },
     {
       "from": "layer_pr",
-      "to": "review",
-      "label": "提交该层"
-    },
-    {
-      "from": "review",
-      "to": "merge_ready"
-    },
-    {
-      "from": "merge_ready",
       "to": "merge",
-      "label": "授权通过",
+      "label": "已授权",
       "variant": "security"
     },
     {
-      "from": "merge_ready",
-      "to": "blocked",
-      "variant": "security",
-      "role": "error",
-      "label": "门禁失败"
-    },
-    {
       "from": "merge",
-      "to": "implement",
-      "label": "还有计划 / 层",
-      "variant": "dashed",
-      "role": "return",
-      "route": "return-left",
-      "fromSide": "left",
-      "toSide": "left"
-    },
-    {
-      "from": "merge",
-      "to": "close",
-      "label": "全部 plan Done",
-      "variant": "emphasis"
-    },
-    {
-      "from": "close",
-      "to": "proof",
-      "label": "close-delta 层已合并（或无 delta）",
-      "variant": "emphasis"
-    },
-    {
-      "from": "proof",
       "to": "wco",
-      "label": "证据齐全",
+      "label": "层已合并",
       "variant": "emphasis"
     }
   ],
   "cards": [
     {
       "dot": "emerald",
-      "title": "一条交付线",
+      "title": "目标优先",
       "items": [
-        "层 PR 与执行并行：发布、merge-ready、授权、合并不必等 close",
-        "只有 close 之后的 close-delta 层依赖 close；其余层可在 close 前后落地",
-        "合并按栈序，一层一个 merge commit，base 是实时前驱"
+        "每条轨道以书面目标契约和测试先行检查起步",
+        "Worktree 与多仓库在清晰边界下并行推进",
+        "专职 subagent 将规划、实现与验证清晰分工"
       ]
     },
     {
       "dot": "cyan",
-      "title": "门禁",
+      "title": "检查点与验证",
       "items": [
-        "merge-ready 要求 CI 绿、线程清零或逐条书面 waive、PR 可合并",
-        "合并授权独立于就绪：按记录的 pr_merge_policy 判定",
-        "owner-gated 时 owner 对当前 head 的书面批准才是授权"
+        "mgr 异步检查点并行跟踪进度并组织多席审计",
+        "独立 Verifier 与风险驱动 QC 核验真实产品证据",
+        "纠偏反馈直达当前轨道，及时修正偏差"
       ]
     },
     {
       "dot": "rose",
-      "title": "完成的定义",
+      "title": "多 PR 交付",
       "items": [
-        "PR 打开、PR 合并、merge-ready 都不等于交付完成",
-        "整链证明要求所有必需层合并且最终内容落在 target",
-        "只有 Workflow Close Out 完成，迭代才算交付"
+        "分层 PR 依序通过 CI 检查、线程清零与策略授权",
+        "按栈序合并至当前基线提交，保持交付链路清晰",
+        "整链证明与 Close Out 确认全部结果落在目标分支"
       ]
     }
   ]

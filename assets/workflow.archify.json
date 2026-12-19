@@ -2,257 +2,247 @@
   "schema_version": 2,
   "diagram_type": "workflow",
   "meta": {
-    "title": "Layered delivery: from execute to Workflow Close Out",
+    "title": "Morning Star 6.0: from Wish to Multi-PR Delivery",
     "locale": "en",
     "output": "assets/workflow.html",
     "quality_profile": "showcase"
   },
   "lanes": [
     {
-      "id": "you",
-      "label": "You"
+      "id": "owner",
+      "label": "Owner"
+    },
+    {
+      "id": "orche",
+      "label": "orche · Orchestration"
     },
     {
       "id": "pm",
-      "label": "PM · coordination"
+      "label": "pm · Goal & Delivery"
     },
     {
-      "id": "dev",
-      "label": "Developer seats"
+      "id": "subagents",
+      "label": "Subagents · Build & Verify"
     },
     {
-      "id": "review",
-      "label": "Independent review"
+      "id": "mgr",
+      "label": "mgr · Async Checkpoints"
     },
     {
       "id": "land",
-      "label": "Integration · layer refs"
-    },
-    {
-      "id": "external",
-      "label": "Close-out"
+      "label": "Integration · Close Out"
     }
   ],
   "phases": [
     {
-      "id": "execute",
-      "label": "Execute · layers deliver alongside",
+      "id": "prepare",
+      "label": "Goal & Track Split",
       "fromCol": 0,
-      "toCol": 3
+      "toCol": 1
     },
     {
-      "id": "merge",
-      "label": "Merge-ready and merge",
-      "fromCol": 4,
-      "toCol": 4,
+      "id": "execute",
+      "label": "Parallel Build & Checkpoints",
+      "fromCol": 2,
+      "toCol": 3,
       "variant": "emphasis"
     },
     {
-      "id": "close",
-      "label": "Close and whole-chain proof",
-      "fromCol": 5,
+      "id": "deliver",
+      "label": "Multi-PR Merge & Close Out",
+      "fromCol": 4,
       "toCol": 5,
       "variant": "dashed"
     }
   ],
   "mainPath": [
-    "describe",
-    "plan",
+    "wish",
+    "orche_route",
+    "goal_contract",
     "implement",
+    "verify",
+    "accept",
     "layer_pr",
-    "review",
-    "merge_ready",
     "merge",
-    "close",
-    "proof",
     "wco"
   ],
   "nodes": [
     {
-      "id": "describe",
-      "lane": "you",
+      "id": "wish",
+      "lane": "owner",
       "col": 0,
       "type": "frontend",
-      "label": "Describe the work",
-      "sublabel": "set the intent"
+      "label": "Owner Wish",
+      "sublabel": "state desired outcome"
     },
     {
-      "id": "plan",
+      "id": "orche_route",
+      "lane": "orche",
+      "col": 1,
+      "type": "backend",
+      "label": "orche: Wish Report",
+      "sublabel": "track split · launch sessions"
+    },
+    {
+      "id": "goal_contract",
       "lane": "pm",
       "col": 1,
       "type": "backend",
-      "label": "Clarify and plan",
-      "sublabel": "iteration or standalone plan"
+      "label": "Goal Contract",
+      "sublabel": "tests-first · track scope"
     },
     {
       "id": "implement",
-      "lane": "dev",
+      "lane": "subagents",
       "col": 2,
-      "type": "frontend",
-      "label": "Implement",
-      "sublabel": "feature branch"
+      "type": "backend",
+      "label": "Implement · Worktrees",
+      "sublabel": "parallel tracks · repos"
+    },
+    {
+      "id": "sidecar",
+      "lane": "mgr",
+      "col": 2,
+      "type": "backend",
+      "label": "mgr Async Checkpoints",
+      "sublabel": "drt collector · multi-seat audit"
+    },
+    {
+      "id": "verify",
+      "lane": "subagents",
+      "col": 3,
+      "type": "security",
+      "label": "Verifier & Risk-Driven QC",
+      "sublabel": "goal check · diff review"
+    },
+    {
+      "id": "accept",
+      "lane": "pm",
+      "col": 3,
+      "type": "security",
+      "label": "PM Acceptance",
+      "sublabel": "real evidence · sign-off"
     },
     {
       "id": "layer_pr",
-      "lane": "dev",
-      "col": 3,
-      "type": "backend",
-      "label": "Open a layer PR",
-      "sublabel": "published as work lands"
-    },
-    {
-      "id": "review",
-      "lane": "review",
-      "col": 3,
-      "type": "security",
-      "label": "Review and CI",
-      "sublabel": "QC tri · PM Acceptance · CI · bots"
-    },
-    {
-      "id": "merge_ready",
-      "lane": "dev",
+      "lane": "pm",
       "col": 4,
-      "type": "security",
-      "label": "Merge-ready",
-      "sublabel": "CI green · resolved · mergeable",
-      "tag": "ready ≠ authorized"
+      "type": "backend",
+      "label": "Layered PRs & CI Gates",
+      "sublabel": "green CI · threads resolved"
     },
     {
       "id": "merge",
       "lane": "land",
       "col": 4,
       "type": "cloud",
-      "label": "Merge in stack order",
-      "sublabel": "owner approval when gated",
+      "label": "Merge in Stack Order",
+      "sublabel": "live base · policy authorized",
       "tag": "merge commit"
     },
     {
-      "id": "close",
-      "lane": "pm",
-      "col": 5,
-      "type": "backend",
-      "label": "iteration-close",
-      "sublabel": "specs/ADR · roadmap candidate · completed",
-      "tag": "close-delta only for a delta"
-    },
-    {
-      "id": "proof",
+      "id": "wco",
       "lane": "land",
       "col": 5,
-      "type": "security",
-      "label": "Whole-chain proof",
-      "sublabel": "all required layers merged",
-      "tag": "blocking"
-    },
-    {
-      "id": "wco",
-      "lane": "external",
-      "col": 5,
       "type": "external",
-      "label": "Workflow Close Out",
-      "sublabel": "terminal · reconcile"
-    },
-    {
-      "id": "blocked",
-      "lane": "dev",
-      "col": 5,
-      "type": "security",
-      "label": "Blocked",
-      "sublabel": "red CI · open threads · no auth"
+      "label": "Whole-Chain Proof",
+      "sublabel": "reconcile · Close Out"
     }
   ],
   "edges": [
     {
-      "from": "describe",
-      "to": "plan"
+      "from": "wish",
+      "to": "orche_route",
+      "label": "intent"
     },
     {
-      "from": "plan",
-      "to": "implement"
+      "from": "orche_route",
+      "to": "goal_contract",
+      "label": "track split"
+    },
+    {
+      "from": "goal_contract",
+      "to": "implement",
+      "label": "dispatch"
+    },
+    {
+      "from": "goal_contract",
+      "to": "sidecar",
+      "label": "checkpoints",
+      "variant": "dashed",
+      "role": "async"
     },
     {
       "from": "implement",
+      "to": "verify",
+      "label": "diff & tests",
+      "variant": "emphasis"
+    },
+    {
+      "from": "sidecar",
+      "to": "implement",
+      "label": "steering memo",
+      "variant": "dashed",
+      "role": "return"
+    },
+    {
+      "from": "sidecar",
+      "to": "verify",
+      "label": "audit input",
+      "variant": "dashed",
+      "role": "async"
+    },
+    {
+      "from": "verify",
+      "to": "accept",
+      "label": "evidence",
+      "variant": "emphasis"
+    },
+    {
+      "from": "accept",
       "to": "layer_pr",
-      "label": "lands, so publish",
+      "label": "signed off",
       "variant": "emphasis"
     },
     {
       "from": "layer_pr",
-      "to": "review",
-      "label": "submit the layer"
-    },
-    {
-      "from": "review",
-      "to": "merge_ready"
-    },
-    {
-      "from": "merge_ready",
       "to": "merge",
       "label": "authorized",
       "variant": "security"
     },
     {
-      "from": "merge_ready",
-      "to": "blocked",
-      "variant": "security",
-      "role": "error",
-      "label": "gate fails"
-    },
-    {
       "from": "merge",
-      "to": "implement",
-      "label": "more plans / layers",
-      "variant": "dashed",
-      "role": "return",
-      "route": "return-left",
-      "fromSide": "left",
-      "toSide": "left"
-    },
-    {
-      "from": "merge",
-      "to": "close",
-      "label": "every plan Done",
-      "variant": "emphasis"
-    },
-    {
-      "from": "close",
-      "to": "proof",
-      "label": "close-delta merged, or none",
-      "variant": "emphasis"
-    },
-    {
-      "from": "proof",
       "to": "wco",
-      "label": "evidence complete",
+      "label": "layers merged",
       "variant": "emphasis"
     }
   ],
   "cards": [
     {
       "dot": "emerald",
-      "title": "One delivery line",
+      "title": "Goal-first",
       "items": [
-        "Layer PRs run beside execute: publish, merge-ready, authorize, merge",
-        "Only a close-delta layer depends on close; other layers may land before or after",
-        "Merges follow stack order, one commit each, base is the live predecessor"
+        "Every track starts with a written Goal Contract and tests-first checks",
+        "Worktrees and repositories progress in parallel under clear ownership",
+        "Specialized subagents separate planning, build, and verification"
       ]
     },
     {
       "dot": "cyan",
-      "title": "Gates",
+      "title": "Checkpoints & Verification",
       "items": [
-        "Merge-ready needs green CI, threads resolved or waived by name, mergeable",
-        "Authorization is separate: the recorded pr_merge_policy decides",
-        "Under owner-gated, only the owner's written approval of that head authorizes"
+        "mgr async checkpoints track progress and run multi-seat audits",
+        "Independent Verifier and risk-driven QC inspect real product evidence",
+        "Steering memos send drift findings straight back to the active track"
       ]
     },
     {
       "dot": "rose",
-      "title": "Done means",
+      "title": "Multi-PR Delivery",
       "items": [
-        "An open PR, a merge, or merge-ready is not delivery",
-        "Whole-chain proof needs every required layer merged and content on target",
-        "The iteration is delivered only when Workflow Close Out finishes"
+        "Layered PRs clear CI checks, resolved threads, and policy authorization",
+        "Stack-ordered merges land against the live predecessor commit",
+        "Whole-chain proof and Close Out confirm the full outcome on target"
       ]
     }
   ]
