@@ -39,35 +39,58 @@ Morning Star 6.0 是一款面向 12 款 AI 编程工具的确定性多代理交�
 
 可通过各宿主原生插件管理器安装，或在支持 CLI 初始化的宿主上运行 `@mstar-harness/cli init`；前置要求、作用域与完整校验步骤见 [`INSTALL.md`](INSTALL.md)。
 
-| 宿主 | 安装方式 | MCP | 角色子代理 | 运行时门禁与 Hooks | 跨会话 `orche` | UI |
-| --- | --- | --- | --- | --- | --- | --- |
-| **dsh** | CLI `init` + 原生 | Cordis profile（`dsh-mcp-client`） | Agent Teams 与专职子代理 | 原生角色门禁与防递归 | Agent Teams 与 `herdr` / `herdr-core`（驱动 CLI） | 原生工作流侧边栏 |
-| **omp** | CLI `init` + 原生 | 插件 `mcp.json` | 原生命名角色 | 原生协调器与提示 | 原生 `agent://` 与 `herdr` / `herdr-core` | 本地 Dashboard |
-| **OpenCode** | CLI `init` + 原生（`v2`） | 插件 `config` 注入 | 原生命名角色 | 原生工具拦截与防递归 | 通过 `herdr` / `herdr-core` 驱动 CLI | 本地 Dashboard |
-| **ZCode** | CLI `init` + 原生 | 插件 `mcp.json` | 原生命名角色 | CLI `SessionStart` / `PreToolUse` / `Stop` | 通过 `herdr` / `herdr-core` 驱动 CLI | 本地 Dashboard |
-| **Cursor** | CLI `init` + 原生 | 插件 `mcp.json` | 原生命名角色（支持会话续接） | 建议模式 + CI 兜底 | 通过 `herdr` / `herdr-core` 驱动 CLI | 本地 Dashboard |
-| **Codex** | CLI `init` + 原生 | 插件 `mcp.json` | 原生命名角色（CLI 初始化后） | 建议模式 + CI 兜底 | 通过 `herdr` / `herdr-core` 驱动 CLI | 本地 Dashboard |
-| **Antigravity（agy）** | CLI `init` + 原生 | `mcp_config.json` | 原生命名角色（CLI 初始化后） | 建议模式 + CI 兜底 | 通过 `herdr` / `herdr-core` 驱动 CLI | 本地 Dashboard |
-| **Kimi Code** | 原生（`/plugins`） | 插件 `mcp.json` | 内置子代理与 `AgentSwarm` | 建议模式 + CI 兜底 | 通过 `herdr` / `herdr-core` 驱动 CLI | 本地 Dashboard |
-| **StepCode** | 原生插件市场 | 内联 `step.plugin.json` | 命名角色与通用子代理 | 建议模式 + CI 兜底 | 通过 `herdr` / `herdr-core` 驱动 CLI | 本地 Dashboard |
-| **Devin** | 原生（Web / CLI） | 内联 `plugin.json` | CLI 命名角色 / 云端独立会话 | 云端交接引用隔离 + CI | 云端会话与 CLI（`herdr` / `herdr-core`） | 本地 Dashboard |
-| **Qoder** | 原生 Release ZIP | 随包 `mcp.json` | 原生命名角色 | CLI `SessionStart` / `PreToolUse` | 通过 `herdr` / `herdr-core` 驱动 CLI | 本地 Dashboard |
-| **Claude Code** | 原生插件市场 | 手动 stdio 配置 | 共享角色定义（待实测） | 建议模式 + CI 兜底 | 通过 `herdr` / `herdr-core` 驱动 CLI | 本地 Dashboard |
+| 宿主 | MCP | 角色子代理 | 运行时门禁与 Hooks | 跨会话 `orche` | UI |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| **dsh** | 🔧 Profile | ✅ Agent Teams | ✅ 原生门禁 | ✅ Agent Teams + 🔧 `herdr` | ✅ 侧边栏 |
+| **omp** | ✅ | ✅ | ✅ 原生协调器 | ✅ `agent://` + 🔧 `herdr` | — |
+| **OpenCode** | ✅ | ✅ | ✅ 工具门禁 | 🔧 `herdr` | — |
+| **ZCode** | ✅ | ✅ | ✅ CLI Hooks | 🔧 `herdr` | — |
+| **Cursor** | ✅ | ✅ 可续接 | — | 🔧 `herdr` | — |
+| **Codex** | ✅ | 🔧 CLI 初始化 | — | 🔧 `herdr` | — |
+| **Antigravity（agy）** | ✅ | 🔧 CLI 初始化 | — | 🔧 `herdr` | — |
+| **Kimi Code** | ✅ | 🔧 内置 + Swarm | — | 🔧 `herdr` | — |
+| **StepCode** | ✅ | 🔧 角色 / 通用 | — | 🔧 `herdr` | — |
+| **Devin** | ✅ | ✅ CLI / 云端 | ✅ 云端隔离 | ✅ 云端 + 🔧 `herdr` | — |
+| **Qoder** | ✅ | ✅ | ✅ CLI Hooks | 🔧 `herdr` | — |
+| **Claude Code** | 🔧 手动配置 | 🧪 待实测 | — | 🔧 `herdr` | — |
+
+图例：✅ 原生内置 · 🔧 需初始化 / 手动配置 / 通过 `herdr` 或 `herdr-core` 驱动 · 🧪 待实测 · — 共享本地 Dashboard 与 CI 兜底。
 
 各宿主快速安装（完整参数见 [`INSTALL.md`](INSTALL.md)）：
 
-- **dsh** — CLI：`npx @mstar-harness/cli init --target dsh` · 原生：`dsh plugin --profile web add @mstar-harness/dsh`
-- **omp** — CLI：`npx @mstar-harness/cli init --target omp` · 原生：`omp plugin install @mstar-harness/omp`
-- **OpenCode** — CLI：`npx @mstar-harness/cli init --target opencode` · 原生：在 [`opencode.json`](INSTALL.md#opencode) 添加 `@mstar-harness/opencode-v2` 后重启
-- **ZCode** — CLI：`npx @mstar-harness/cli init --target zcode` · 原生：添加插件市场 `https://github.com/btspoony/mstar-harness` 并安装 **morning-star-harness**
-- **Cursor** — CLI：`npx @mstar-harness/cli init --target cursor` · 原生：`git clone https://github.com/btspoony/mstar-harness.git ~/.cursor/plugins/local/morning-star-harness` 后重载窗口
-- **Codex** — CLI：`npx @mstar-harness/cli init --target codex` · 原生：`codex plugin marketplace add btspoony/mstar-harness --ref main`，再执行 `codex plugin add morning-star-harness@mstar-repo`
-- **Antigravity（agy）** — CLI：`npx @mstar-harness/cli init --target agy --scope project` · 原生：`agy plugin install https://github.com/btspoony/mstar-harness`
-- **Kimi Code** — 原生：`/plugins install https://github.com/btspoony/mstar-harness`，然后 `/plugins reload`
-- **StepCode** — 原生：`/plugin marketplace add btspoony/mstar-harness`，然后 `/plugin install morning-star-harness`；重启后检查 `/mcp`
-- **Devin** — 原生：在 **Customize > Plugins** 添加 `btspoony/mstar-harness`，或执行 `devin plugins install btspoony/mstar-harness`
-- **Qoder** — 原生：从 [Releases](https://github.com/btspoony/mstar-harness/releases) 下载 ZIP，导入或执行 `qoder plugins install <dir>`（见 [Qoder 配置](INSTALL.md#qoder)）
-- **Claude Code** — 原生：`/plugin marketplace add btspoony/mstar-harness`，然后 `/plugin install morning-star-harness@mstar-local`
+- **dsh**
+  - CLI：`npx @mstar-harness/cli init --target dsh`
+  - 原生：`dsh plugin --profile web add @mstar-harness/dsh`
+- **omp**
+  - CLI：`npx @mstar-harness/cli init --target omp`
+  - 原生：`omp plugin install @mstar-harness/omp`
+- **OpenCode**
+  - CLI：`npx @mstar-harness/cli init --target opencode`
+  - 原生：在 [`opencode.json`](INSTALL.md#opencode) 添加 `@mstar-harness/opencode-v2` 后重启
+- **ZCode**
+  - CLI：`npx @mstar-harness/cli init --target zcode`
+  - 原生：添加插件市场 `https://github.com/btspoony/mstar-harness` 并安装 **morning-star-harness**
+- **Cursor**
+  - CLI：`npx @mstar-harness/cli init --target cursor`
+  - 原生：`git clone https://github.com/btspoony/mstar-harness.git ~/.cursor/plugins/local/morning-star-harness` 后重载窗口
+- **Codex**
+  - CLI：`npx @mstar-harness/cli init --target codex`
+  - 原生：`codex plugin marketplace add btspoony/mstar-harness --ref main`，再执行 `codex plugin add morning-star-harness@mstar-repo`
+- **Antigravity（agy）**
+  - CLI：`npx @mstar-harness/cli init --target agy --scope project`
+  - 原生：`agy plugin install https://github.com/btspoony/mstar-harness`
+- **Kimi Code**
+  - 原生：`/plugins install https://github.com/btspoony/mstar-harness`，然后 `/plugins reload`
+- **StepCode**
+  - 原生：`/plugin marketplace add btspoony/mstar-harness`，然后 `/plugin install morning-star-harness`；重启后检查 `/mcp`
+- **Devin**
+  - Web：在 **Customize > Plugins** 添加 `btspoony/mstar-harness`
+  - CLI：`devin plugins install btspoony/mstar-harness`
+- **Qoder** — 从 [Releases](https://github.com/btspoony/mstar-harness/releases) 下载 ZIP（见 [Qoder 配置](INSTALL.md#qoder)）
+  - Desktop：在 **Extensions → Plugins → Add Plugins** 导入 ZIP
+  - CLI：解压 ZIP，执行 `qoder plugins install <dir>`，然后 `/plugins reload`
+- **Claude Code**
+  - 原生：`/plugin marketplace add btspoony/mstar-harness`，然后 `/plugin install morning-star-harness@mstar-local`（见 [Claude Code 配置](INSTALL.md#claude-code)）
 
 ## 使用
 
