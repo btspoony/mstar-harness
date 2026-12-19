@@ -11,21 +11,20 @@ Lifecycle-independent (Layer 3 pure domain method). Load on demand from the call
 
 ## Purpose
 
-One artifact family (`{KNOWLEDGE_DIR}` 文档 + `<repo-root>/CONCEPTS.md`), one document shape (**`mstar-doc-corpus`** → `mstar-doc-corpus/references/knowledge-format.md`、`mstar-doc-corpus/references/schema.yaml`、`mstar-doc-corpus/assets/knowledge-skeleton.md`；本 skill 不维护第二份字段表或骨架), two workflows: **Capture** 把已解决的问题沉淀为结构化知识文档，供未来的 plan 研究、debug 与实现检索复用；**Maintain** 让既有文档对抗代码漂移重新可信。Knowledge that isn't captured evaporates when the session ends; knowledge that is captured but not discoverable is equally lost; documents that are captured also age — code changes, conventions evolve, patterns become obsolete — so capture and maintenance are one skill over one artifact.
+One artifact family (`{KNOWLEDGE_DIR}` + `<repo-root>/CONCEPTS.md`), one shape (`mstar-doc-corpus` → `knowledge-format.md`, `schema.yaml`, `knowledge-skeleton.md`; no duplicate field table or skeleton here), two workflows: **Capture** 记录已解决的问题供后续研究与实现复用；**Maintain** 让既有文档对抗代码漂移重新可信。
 
-**Storage**: `{KNOWLEDGE_DIR}` defaults to `.agents/knowledge/`; a `.mstarc` `knowledge_dir` is authoritative over it and resolved relative to the `.mstarc` (resolve `.mstarc` or `mstar harness paths` instead of composing the default path → **`mstar-doc-corpus`** § Layout defaults). Knowledge docs → `{KNOWLEDGE_DIR}/<category>/<slug>.md`; CONCEPTS.md → `<repo-root>/CONCEPTS.md`; full discovery chain → **`mstar-conventions`**. 本 skill 产出的**工程经验与方法论**不是当前系统状态；三层语料边界 → **`mstar-doc-corpus`** SKILL.md § The three layers.
+**Storage**: `{KNOWLEDGE_DIR}` defaults to `.agents/knowledge/`; a `.mstarc` `knowledge_dir` overrides it relative to the `.mstarc` (`mstar-doc-corpus` § Layout defaults). Docs live at `{KNOWLEDGE_DIR}/<category>/<slug>.md`; CONCEPTS.md at `<repo-root>/CONCEPTS.md`; discovery chain → `mstar-conventions`. 本 skill 产出工程经验而非当前系统状态；三层语料边界 → `mstar-doc-corpus` SKILL.md § The three layers.
 
 ## Decision Rules
 
-- **Capture trigger / skip**: use after every development plan `Done` (iteration row or standalone), after any non-trivial solution or major bug fix; skip when self-check ≤2 Yes, Q5 high overlap (update an existing doc instead), purely mechanical work, or unverified problems. Skipping capture never removes the per-plan disposition obligation — record a reasoned `skipped` in the plan's `## Review Gate Summary` (standalone also records `delivery.compound`). Full entry criteria, Owner feedback handling, Maintain triggers and mid-plan landing exception → **`references/capture-and-maintain-entries.md`**.
+- **Capture trigger / skip**: run after development plan `Done`, non-trivial solutions, or major bug fixes; skip when self-check ≤2 Yes, Q5 high overlap (update the existing doc), mechanical work, or unverified problems. Skipping still records a reasoned `skipped` in `## Review Gate Summary` (standalone also `delivery.compound`). Details → **`references/capture-and-maintain-entries.md`**.
 - **Maintain triggers**: Capture Phase 7 flag, scheduled maintenance, domain refactor, explicit user request, or project-knowledge bootstrap. A full Maintain audit (inventory → five outcomes → document-placement check) runs only from those entries; mid-plan overlap only updates the existing doc.
 - **Evidence over opinion.** Signals are inputs, not a scorecard. Use engineering judgment.
 - **Prefer no-write Keep.** Do not update a doc just to leave a review breadcrumb.
 - **Match docs to reality.** When code differs from doc, update the doc — not ask whether the code change was "intentional."
 - **Be decisive.** When evidence is clear (file renamed, class moved), apply. Only ask PM when genuinely ambiguous.
 - **Avoid low-value churn.** Don't edit for typos, polish, or cosmetic changes that don't improve accuracy.
-- **Delete, don't archive** — git history is the archive; `git log --diff-filter=D -- <path>` finds deleted docs. The one exception is bulk archiving, which exists only inside an iteration: when an iteration runs, its hygiene pass owns moving superseded/redundant knowledge/specs to `{HARNESS_DIR}/archived/knowledge|specs/`（**`mstar-iteration`** §1.6 corpus hygiene → `mstar-iteration/references/iteration-corpus-hygiene.md`）. Durable decision *reason* has its home in the ADR tree (`{ADR_DIR}`), not in a kept knowledge doc.
-  > **Not adopted:** frozen-archive seal machinery, `Archived:` triplets, or a verifier — they contradict rule 6 (delete, don't archive; git history is the archive); do not reintroduce.
+- **Delete, don't archive** — git history is the archive (`git log --diff-filter=D -- <path>`). Exception: iteration corpus hygiene moves superseded docs to `{HARNESS_DIR}/archived/knowledge|specs/` (`mstar-iteration/references/iteration-corpus-hygiene.md`). Durable decision *reason* lives in `{ADR_DIR}`. (Not adopted: frozen-archive seals or `Archived:` triplets.)
 - **Evaluate document-set design.** Check whether two+ docs overlap and should be consolidated. Redundant docs silently drift apart.
 
 ### Never
@@ -44,7 +43,7 @@ One artifact family (`{KNOWLEDGE_DIR}` 文档 + `<repo-root>/CONCEPTS.md`), one 
 
 ## Workflow
 
-**Capture**（每个 development plan `Done` 后或独立触发；详情 → **`references/capture-workflow.md`**）: 自检门禁 Q1–Q8 → 选择 Bug / Knowledge track（`problem_type` → category）与 Full / Lightweight mode → Phase 1–7 Gather → Overlap → Write → Discoverability → CONCEPTS.md → Placement（`{KNOWLEDGE_DIR}/<category>/<slug>.md`，无登记步骤）→ Refresh trigger。知识文档是 Git 通道的 durable 产物，不属于 execution store；迭代写在 delivery worktree 并随 layer ref，独立 plan 写 delivery branch 并在 PR 定稿前记 `delivery.compound`。Owner feedback 走同一 Capture 步骤的 Lightweight mode，按 **`references/capture-and-maintain-entries.md`** 处理跟踪/恢复。
+**Capture**（详情 → **`references/capture-workflow.md`**）: 自检门禁 Q1–Q8 → Bug / Knowledge 轨与 Full / Lightweight 模式 → Phase 1–7 Gather → Overlap → Write → Discoverability → CONCEPTS.md → Placement（`{KNOWLEDGE_DIR}/<category>/<slug>.md`，无登记步骤）→ Refresh trigger。知识文档属 Git 通道，不属 execution store；迭代随 layer ref，独立 plan 在 PR 前记 `delivery.compound`。Owner feedback 走 Lightweight mode（`references/capture-and-maintain-entries.md`）。
 
 **Maintain**（仅从其 triggers 进入）: audit existing `{KNOWLEDGE_DIR}` documents against the current codebase until trustworthy; outcomes `Keep` / `Update` / `Consolidate` / `Replace` / `Delete`, the future-decision-value criterion, scope selection and Phase 1–6 procedure → **`references/maintain-classification.md`** 与 **`references/maintain-workflow.md`**；bootstrap mode → **`references/project-knowledge-bootstrap.md`**；CONCEPTS admission → **`references/concepts-vocabulary.md`**。
 
@@ -63,6 +62,7 @@ One artifact family (`{KNOWLEDGE_DIR}` 文档 + `<repo-root>/CONCEPTS.md`), one 
 | Capture / Maintain 入口条件、Owner feedback 与触发时机 | `references/capture-and-maintain-entries.md` |
 | Capture 完整步骤（Q1–Q8、决策矩阵、Phase 1–7、engine check） | `references/capture-workflow.md` |
 | Capture 步骤细节（Q1–Q8 完整表、Phase 1–7、HEAD-resolvability 质量门与 mstar 泄漏分类） | `references/compound-workflow.md` |
+| Periodic 50-PR recurring-bug regression promotion proposal (read-only) | `references/regression-promotion-loop.md` |
 | 知识文档形状（唯一 SSOT：frontmatter、两轨骨架、`problem_type` → `<category>`） | **`mstar-doc-corpus`** → `knowledge-format.md`、`schema.yaml`、`knowledge-skeleton.md`、`category-mapping.md` |
 | CONCEPTS.md 准入规则 | `references/concepts-vocabulary.md` |
 | Maintain Phase 1–6 详细步骤 / 分类与决策价值标准 / 项目知识 bootstrap | `references/maintain-workflow.md` / `references/maintain-classification.md` / `references/project-knowledge-bootstrap.md` |
