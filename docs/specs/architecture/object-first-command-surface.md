@@ -8,7 +8,7 @@ This page describes the model-visible command surface: object-first family namin
 
 ### One catalogue, object-first families
 
-`getCommandDefinitions()` in `packages/commands/src/definitions.ts` is the only registry. It publishes 118 definitions across 22 families; every transport, help page, schema and host adapter reads it. There is no alias layer and no second registry.
+`getCommandDefinitions()` in `packages/commands/src/definitions.ts` is the only registry. It publishes 116 definitions across 22 families; every transport, help page, schema and host adapter reads it. There is no alias layer and no second registry.
 
 A command id is `<object>.<action>`. The object prefix answers what the command operates on and the action answers what it does, so execution entries read `plan run`, `plan done`, `workflow resume` and `iteration run` rather than a flat `run`/`done`/`verify`. Cross-object reads keep their own top-level families (`status`, `lint`, `doctor`, `schema`, `dashboard`, `harness`).
 
@@ -20,7 +20,7 @@ A command id is `<object>.<action>`. The object prefix answers what the command 
 | `iteration` | `run`, `status`, `next`, `push-check`, `planboard` |
 | `worktree` | `register`, `verify`, `qc-alignment`, `cleanup` |
 | `review` | `run`, `prepare`, `size`, `seat-prompt`, `budget`, `tally`, `report-path`, `verify`, `seats`, `validate-qc-report`, `cleanup` |
-| `pr` | `review post`, `merge-gate` |
+| `pr` | `review post`, `merge-gate`, `checks` |
 | `sdd` | `workspace`, `task-brief`, `review-package`, `check-context`, `checkpoint`, `resume`, `exec` |
 | `status` | `validate` |
 | `persist` | `write`, `get`, `list`, `delete` |
@@ -69,8 +69,8 @@ A definition's `input` schema is that action's schema: the fields its handler re
 |---|---|
 | Coordinator-only | every `workflow` action except `workflow status`, plus `plan run`, `plan done`, `iteration run`, `session run` and `worktree register` |
 | Acts through an existing binding | `plan prepare`, `plan progress`, `plan issue-add`, `plan issue-close` |
-| Read-only | `plan status`, `workflow status`, `status validate`, `iteration status`, `iteration next`, `iteration push-check`, `iteration planboard`, `issue tech-debt`, `roles validate`, `host plugin`, `review validate-qc-report`, `review size`, `review seat-prompt`, `review budget`, `review tally`, `review report-path`, `review verify`, `worktree verify`, `worktree qc-alignment`, `harness paths`, `host detect`, `host skill-root`, `schema` |
-| Keeps its current reachability | `review run`, `review prepare`, `review seats`, `review cleanup`, `worktree cleanup`, and every collaboration, scaffold and acceptance entry |
+| Read-only | `plan status`, `workflow status`, `status validate`, `iteration status`, `iteration next`, `iteration push-check`, `iteration planboard`, `issue tech-debt`, `roles validate`, `host plugin`, `pr checks`, `review validate-qc-report`, `review size`, `review seat-prompt`, `review budget`, `review tally`, `review report-path`, `review verify`, `worktree verify`, `worktree qc-alignment`, `harness paths`, `host detect`, `host skill-root`, `schema` |
+| Keeps its current reachability | `review run`, `review prepare`, `review seats`, `review cleanup`, `worktree cleanup`, `pr` (`review post`, `merge-gate`), and every collaboration, scaffold and acceptance entry |
 
 A leaf shell holding an existing coordinator binding keeps its route on binding-through actions: the command layer does not stamp the leaf-seat fact into the engine identity for those ids, so `plan prepare`, `plan progress`, `plan issue-add` and `plan issue-close` succeed under the existing binding. A leaf without that binding is refused before any store mutation by the engine's session authority (`coordination.identity-mismatch` when another coordinator session is live), and coordinator-only entries keep their refusal before any store work: `plan run`, `plan done` and workflow writes answer `coordination.leaf-seat`, `iteration run` and `session run` answer their own `<family>.<action>.leaf-seat`, and `worktree register` reaches the engine's coordination check before any store work.
 
@@ -82,7 +82,7 @@ CLI help, MCP tool discovery, `schema`, runtime skills and host adapters read th
 
 `packages/cli/src/mcp/fold.ts` builds the fold: `action` is an enum of the family's actions, the property set is the union of its members' published fields, and each action's accepted field set comes from its own input declaration. `packages/cli/src/mcp/register.ts` applies connection-level shape: an unpinned connection makes declared root selectors required, and a caller session selector is published only when the launcher trusted caller identity. `tools/list` carries a short family purpose, the action list and the `mstar_schema` retrieval handle; large action payloads stay behind `schema --command <id>`.
 
-Store-level commands keep their ids in the CLI and are declared CLI-only in `packages/commands/src/cli-only.ts`, one explicit entry per command with no prefix rule (currently all 27 store actions). They are omitted from MCP tool publication on both profiles — no `mstar_store` tool exists — and stay off every MCP connection; run them from a shell and discover them with `mstar schema --family store`. The transport decision is per command and independent of what that command reads or writes: `store backup` operates on the collaboration lane, while a remote status read returns selector, binding and repository diagnostics rather than an execution-store payload.
+Store-level commands keep their ids in the CLI and are declared CLI-only in `packages/commands/src/cli-only.ts`, one explicit entry per command with no prefix rule (currently all 24 store actions). They are omitted from MCP tool publication on both profiles — no `mstar_store` tool exists — and stay off every MCP connection; run them from a shell and discover them with `mstar schema --family store`. The transport decision is per command and independent of what that command reads or writes: `store backup` operates on the collaboration lane, while a remote status read returns selector, binding and repository diagnostics rather than an execution-store payload.
 
 ### Recovery and navigation
 
