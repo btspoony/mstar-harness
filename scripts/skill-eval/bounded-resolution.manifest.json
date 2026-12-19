@@ -1614,6 +1614,21 @@
       "sdd.resume": {
         "scenario": "bounded-res-sdd-resume"
       },
+      "verify.init": {
+        "excluded": "filesystem verification runtime setup; deterministic unit coverage lives in packages/commands/src/families/verify.test.ts"
+      },
+      "verify.packet": {
+        "excluded": "filesystem blind-packet builder with contamination checks; deterministic unit coverage lives in packages/commands/src/families/verify.test.ts"
+      },
+      "verify.record": {
+        "excluded": "filesystem immutable verification attempt recorder and memo emitter; deterministic unit coverage lives in packages/commands/src/families/verify.test.ts"
+      },
+      "verify.resolve-memo": {
+        "excluded": "filesystem Steering Memo resolution writer; deterministic unit coverage lives in packages/commands/src/families/verify.test.ts"
+      },
+      "verify.status": {
+        "excluded": "filesystem verification status reader; deterministic unit coverage lives in packages/commands/src/families/verify.test.ts"
+      },
       "review.run": {
         "excluded": "creates a review run record and prepares a worktree; no authored bounded-resolution outcome pair"
       }

@@ -28,6 +28,11 @@ export const GROUP_IDS = [
   "sdd.check-context",
   "sdd.checkpoint",
   "sdd.resume",
+  "verify.init",
+  "verify.packet",
+  "verify.record",
+  "verify.resolve-memo",
+  "verify.status",
   "worktree.verify",
   "worktree.qc-alignment",
   "review.seats",
@@ -267,6 +272,133 @@ export const PROBES: Record<string, Probe> = {
       assert.equal(envelope.code, "resume.ambiguous-operation");
       return envelope;
     },
+  },
+  "verify.init": {
+    ok: async (f) => {
+      const syncPlan = join(f.scratch, "verify-sync-plan.md");
+      writeFileSync(
+        syncPlan,
+        "---\nverification_cadence: sync-checkpoint\nverification_surface: cli\ngoal_contract_revision: gc-1\n---\n\n## Goal Contract\n\nVerify CLI.\n\n## Verification Checkpoints\n\n- CP1: Basic check\n",
+      );
+      const envelope = await ok(run(f, "verify.init", {
+        workflow: f.workflowId, plan: f.planId, planFile: syncPlan, harness: f.harness,
+      }));
+      assert.equal(dataOf<{ manifest: { verification_cadence: string } }>(envelope).manifest.verification_cadence, "sync-checkpoint");
+      return envelope;
+    },
+    refused: async (f) => {
+      const finalPlan = join(f.scratch, "verify-final-plan.md");
+      writeFileSync(finalPlan, "---\nverification_cadence: final\nverification_surface: cli\n---\n");
+      const envelope = await refused(run(f, "verify.init", {
+        workflow: f.workflowId, plan: f.planId, planFile: finalPlan, harness: f.harness,
+      }));
+      assert.equal(envelope.code, "verify.unsupported-cadence");
+      return envelope;
+    },
+  },
+  "verify.packet": {
+    ok: async (f) => {
+      const syncPlan = join(f.scratch, "verify-pkt-plan.md");
+      const obs = join(f.scratch, "obs.txt");
+      writeFileSync(
+        syncPlan,
+        "---\nverification_cadence: sync-checkpoint\nverification_surface: cli\ngoal_contract_revision: gc-1\n---\n\n## Goal Contract\n\nVerify CLI.\n\n## Verification Checkpoints\n\n- CP1: Basic check\n",
+      );
+      writeFileSync(obs, "clean observation output\n");
+      await ok(run(f, "verify.init", { workflow: f.workflowId, plan: f.planId, planFile: syncPlan, harness: f.harness }));
+      const envelope = await ok(run(f, "verify.packet", {
+        workflow: f.workflowId, cp: "CP1", observation: obs, harness: f.harness,
+      }));
+      assert.equal(dataOf<{ cp: string }>(envelope).cp, "CP1");
+      return envelope;
+    },
+    refused: async (f) => {
+      const syncPlan = join(f.scratch, "verify-pkt-bad-plan.md");
+      const badObs = join(f.scratch, "bad.diff");
+      writeFileSync(
+        syncPlan,
+        "---\nverification_cadence: sync-checkpoint\nverification_surface: cli\ngoal_contract_revision: gc-1\n---\n\n## Goal Contract\n\nVerify CLI.\n\n## Verification Checkpoints\n\n- CP1: Basic check\n",
+      );
+      writeFileSync(badObs, "diff --git a/x b/x\n@@ -1 +1 @@\n");
+      await ok(run(f, "verify.init", { workflow: f.workflowId, plan: f.planId, planFile: syncPlan, harness: f.harness }));
+      const envelope = await refused(run(f, "verify.packet", {
+        workflow: f.workflowId, cp: "CP1", observation: badObs, harness: f.harness,
+      }));
+      assert.equal(envelope.code, "verify.packet-contaminated");
+      return envelope;
+    },
+  },
+  "verify.record": {
+    ok: async (f) => {
+      const syncPlan = join(f.scratch, "verify-rec-plan.md");
+      const report = join(f.scratch, "verify-report.md");
+      writeFileSync(
+        syncPlan,
+        "---\nverification_cadence: sync-checkpoint\nverification_surface: cli\ngoal_contract_revision: gc-1\n---\n\n## Goal Contract\n\nVerify CLI.\n\n## Verification Checkpoints\n\n- CP1: Basic check\n",
+      );
+      writeFileSync(report, "verified\n");
+      await ok(run(f, "verify.init", { workflow: f.workflowId, plan: f.planId, planFile: syncPlan, harness: f.harness }));
+      const envelope = await ok(run(f, "verify.record", {
+        workflow: f.workflowId, cp: "CP1", cpSha: "abc123", verdict: "on-track", report, harness: f.harness,
+      }));
+      assert.equal(dataOf<{ attempt: { verdict: string } }>(envelope).attempt.verdict, "on-track");
+      return envelope;
+    },
+    refused: async (f) => {
+      const report = join(f.scratch, "verify-missing-manifest-report.md");
+      writeFileSync(report, "verified\n");
+      const envelope = await refused(run(f, "verify.record", {
+        workflow: f.workflowId, cp: "CP1", cpSha: "abc123", verdict: "on-track", report, harness: f.harness,
+      }));
+      assert.equal(envelope.code, "verify.manifest-not-found");
+      return envelope;
+    },
+  },
+  "verify.resolve-memo": {
+    ok: async (f) => {
+      const syncPlan = join(f.scratch, "verify-memo-plan.md");
+      const report = join(f.scratch, "verify-memo-report.md");
+      writeFileSync(
+        syncPlan,
+        "---\nverification_cadence: sync-checkpoint\nverification_surface: cli\ngoal_contract_revision: gc-1\n---\n\n## Goal Contract\n\nVerify CLI.\n\n## Verification Checkpoints\n\n- CP1: Basic check\n",
+      );
+      writeFileSync(report, "drift observed\n");
+      await ok(run(f, "verify.init", { workflow: f.workflowId, plan: f.planId, planFile: syncPlan, harness: f.harness }));
+      const rec = await ok(run(f, "verify.record", {
+        workflow: f.workflowId, cp: "CP1", cpSha: "abc123", verdict: "impl-drift", report, harness: f.harness,
+      }));
+      const memoId = dataOf<{ memo: { memo_id: string } }>(rec).memo.memo_id;
+      const envelope = await ok(run(f, "verify.resolve-memo", {
+        workflow: f.workflowId, memo: memoId, disposition: "owner-waived", reason: "accepted", harness: f.harness,
+      }));
+      assert.equal(dataOf<{ memo: { status: string } }>(envelope).memo.status, "resolved");
+      return envelope;
+    },
+    refused: async (f) => {
+      const syncPlan = join(f.scratch, "verify-memo-bad-plan.md");
+      writeFileSync(
+        syncPlan,
+        "---\nverification_cadence: sync-checkpoint\nverification_surface: cli\ngoal_contract_revision: gc-1\n---\n\n## Goal Contract\n\nVerify CLI.\n\n## Verification Checkpoints\n\n- CP1: Basic check\n",
+      );
+      await ok(run(f, "verify.init", { workflow: f.workflowId, plan: f.planId, planFile: syncPlan, harness: f.harness }));
+      const envelope = await refused(run(f, "verify.resolve-memo", {
+        workflow: f.workflowId, memo: "memo-999", disposition: "owner-waived", reason: "missing", harness: f.harness,
+      }));
+      assert.equal(envelope.code, "verify.memo-not-found");
+      return envelope;
+    },
+  },
+  "verify.status": {
+    ok: async (f) => {
+      const envelope = await ok(run(f, "verify.status", { workflow: f.workflowId, harness: f.harness }));
+      assert.equal(dataOf<{ exists: boolean }>(envelope).exists, false);
+      return envelope;
+    },
+    refused: unreachable(
+      "packages/commands/src/families/verify.ts execute(status) returns ok with exists: false when no manifest exists; refusal occurs only on corrupt manifest or invalid workflow id (status usage).",
+      "usage",
+      (f) => run(f, "verify.status", { workflow: "", harness: f.harness }),
+    ),
   },
   "worktree.verify": {
     ok: async (f) => {
@@ -584,7 +716,7 @@ describe("group C inventory", () => {
     const live = getCommandDefinitions().map((definition) => definition.id);
     for (const id of GROUP_IDS) expect(live).toContain(id);
     const family = live.filter((id) =>
-      id.startsWith("sdd.") || id.startsWith("pr.") || id === "lint"
+      id.startsWith("sdd.") || id.startsWith("verify.") || id.startsWith("pr.") || id === "lint"
       || id.startsWith("worktree.") || id.startsWith("review."));
     const proven = family.filter((id) => !(OTHER_GROUP_COMMANDS as readonly string[]).includes(id)).sort();
     expect(proven).toEqual([...GROUP_IDS].sort());

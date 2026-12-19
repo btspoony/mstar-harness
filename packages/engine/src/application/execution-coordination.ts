@@ -2462,7 +2462,7 @@ async function captureCompletionWitnesses(
   if (verifyGate.applicable && !verifyGate.ok) {
     throw new CoordinationError(
       "coordination.verification-incomplete",
-      "The plan cannot complete before its declared verification cadence passes. Inspect gaps with mstar verify status --workflow <workflow-id>, complete verification via mstar verify init, mstar verify packet, and mstar verify record, then retry plan done.",
+      "The plan cannot complete before its declared verification cadence passes. Inspect gaps with mstar verify status --workflow <workflow-id>, complete verification via mstar verify init --workflow <workflow-id> --plan <plan-id> --plan-file <abs-path>, mstar verify packet --workflow <workflow-id> --cp <CPk> --observation <abs-path>, and mstar verify record --workflow <workflow-id> --cp <CPk> --cp-sha <sha> --verdict <verdict> --report <abs-path>, then retry plan done.",
       {
         workflow_id: snapshot.id,
         plan_id: read.planId,
