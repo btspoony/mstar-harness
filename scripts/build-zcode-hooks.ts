@@ -21,6 +21,7 @@ const ROOT = resolve(import.meta.dir, "..");
 export const HOOK_ENTRIES = [
   { entry: "hooks/src/mstar-write-gate.ts", outfile: "hooks/mstar-write-gate.mjs" },
   { entry: "hooks/src/session-context.ts", outfile: "hooks/session-context.mjs" },
+  { entry: "hooks/src/mstar-verify-stop.ts", outfile: "hooks/mstar-verify-stop.mjs" },
 ] as const;
 export const HOOK_OUTFILE_REL = HOOK_ENTRIES[0].outfile;
 

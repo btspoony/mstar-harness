@@ -1,5 +1,5 @@
 {
-  "description": "Morning Star harness gates for ZCode: SessionStart harness-workspace context injection, PreToolUse git guards backing mstar-branch-worktree (no direct commits on the default protected branch, no bare force pushes; opt out with MSTAR_BRANCH_GUARD=off), and a PreToolUse coordination-write gate. That gate blocks coordination-document writes (status.json, workflow snapshots) only under opt-in hard enforcement, but it refuses the authority invariants unconditionally in every mode — a direct write to the execution store (store.db, -wal, -shm), a write to a retired coordination document while the execution authority is ACTIVE, and an unreadable authority (below-floor runtime, missing node:sqlite, corrupt or busy store), which fails closed. Opt out with MSTAR_WRITE_GATE=off. Silent no-op outside git repos / harness workspaces.",
+  "description": "Morning Star harness gates for ZCode: SessionStart harness-workspace context injection, PreToolUse git guards backing mstar-branch-worktree (no direct commits on the default protected branch, no bare force pushes, no irreversible destructive git, PR merge, or publish commands; opt out with MSTAR_BRANCH_GUARD=off), a PreToolUse coordination-write and tamper-lock gate (blocks coordination-document writes under opt-in hard enforcement, blocks declared tamper-locked paths when active, and refuses authority invariants unconditionally — store.db, -wal, -shm, retired coordination documents while ACTIVE, and unreadable authority fail-closed; opt out with MSTAR_WRITE_GATE=off), and an opt-in autonomous Stop verification hook (runs scripts/check.sh with a 3-try circuit breaker only when CLAUDE_CODE_REMOTE=true, MSTAR_AUTONOMOUS_STOP=1, or .mstar-autonomous-stop is present; silent no-op in local interactive sessions; opt out with MSTAR_AUTONOMOUS_STOP=0 or =off). Silent no-op outside git repos / harness workspaces.",
   "hooks": {
     "SessionStart": [
       {
@@ -36,6 +36,19 @@
             "args": ["${ZCODE_PLUGIN_ROOT}/hooks/mstar-write-gate.mjs"],
             "timeoutMs": 10000,
             "statusMessage": "Morning Star: coordination-write gate…"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "process",
+            "command": "node",
+            "args": ["${ZCODE_PLUGIN_ROOT}/hooks/mstar-verify-stop.mjs"],
+            "timeoutMs": 120000,
+            "statusMessage": "Morning Star: autonomous stop verification..."
           }
         ]
       }

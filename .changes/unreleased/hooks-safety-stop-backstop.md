@@ -1,0 +1,15 @@
+---
+category: Added
+packages: root
+---
+
+- **Irreversible command guard (`hooks/git-guard.mjs`)** — deterministically denies destructive git (`git reset --hard`, `git checkout -- <path>`, `git restore`, `git stash drop`/`clear`, `git clean -f`), PR merge (`gh pr merge`, `gh api .../merge`), and package publish (`npm publish`, `bun publish`) shell commands with documented recovery hints and explicit escapes (`MSTAR_ALLOW_DESTRUCTIVE_GIT=1`, `MSTAR_ALLOW_PR_MERGE=1`, `MSTAR_ALLOW_PUBLISH=1`, `MSTAR_BRANCH_GUARD=off`).
+- **Opt-in verification-asset tamper-lock (`hooks/src/mstar-write-gate.ts`)** — blocks `Write`/`Edit` mutations targeting paths declared via `MSTAR_LOCKED_PATHS` or `.mstar/locked-paths.json` (canonicalized across symlinks, case-folding, and cross-checkout targets, with self-protection and fail-closed handling on malformed manifests; inactive by default and disableable via `MSTAR_WRITE_GATE=off`).
+- **Autonomous `Stop` verification backstop (`hooks/src/mstar-verify-stop.ts` → `hooks/mstar-verify-stop.mjs`)** — wired in `hooks/hooks.json` and `scripts/build-zcode-hooks.ts` to stay silent in local interactive sessions by default, run `scripts/check.sh` when `CLAUDE_CODE_REMOTE=true`, `MSTAR_AUTONOMOUS_STOP=1`, or `.mstar-autonomous-stop` is active (kill-switch `MSTAR_AUTONOMOUS_STOP=0|off`), return `exit 2` with a bounded stderr tail (`<= 80` lines / `<= 8000` bytes) on tries 1–3, and release with `exit 0` plus a single-line JSON `systemMessage` circuit breaker on try 4 using per-worktree+session counters.
+- **Fast local/stop check script & repository review backstops** — added executable, fresh-clone-safe `scripts/check.sh`, `.github/CODEOWNERS` protecting governance, hooks, scripts, and budget files, and root `REVIEW.md` defining failure criteria, `file:line` evidence, CI-checked exclusions, and the `nit <= 5` cap.
+
+<!-- CN -->
+- **不可逆命令守卫（`hooks/git-guard.mjs`）** —— 确定性拦截破坏性 git（`git reset --hard`、`git checkout -- <path>`、`git restore`、`git stash drop`/`clear`、`git clean -f`）、PR 合并（`gh pr merge`、`gh api .../merge`）与包发布（`npm publish`、`bun publish`）命令，提供明确恢复提示与显式逃生口（`MSTAR_ALLOW_DESTRUCTIVE_GIT=1`、`MSTAR_ALLOW_PR_MERGE=1`、`MSTAR_ALLOW_PUBLISH=1`、`MSTAR_BRANCH_GUARD=off`）。
+- **可选验证资产防篡改锁（`hooks/src/mstar-write-gate.ts`）** —— 拦截针对 `MSTAR_LOCKED_PATHS` 或 `.mstar/locked-paths.json` 声明路径的 `Write`/`Edit` 修改（跨符号链接、大小写折叠与跨工作树规范化，包含清单自保护与损坏清单 fail-closed；默认关闭，支持 `MSTAR_WRITE_GATE=off` 退出）。
+- **自治模式 `Stop` 自动纠偏回退钩子（`hooks/src/mstar-verify-stop.ts` → `hooks/mstar-verify-stop.mjs`）** —— 已接入 `hooks/hooks.json` 与 `scripts/build-zcode-hooks.ts`：本地交互会话默认静默退出 `0`，仅在 `CLAUDE_CODE_REMOTE=true`、`MSTAR_AUTONOMOUS_STOP=1` 或存在 `.mstar-autonomous-stop` 时执行 `scripts/check.sh`（支持 `MSTAR_AUTONOMOUS_STOP=0|off` 熔断开关）；第 1–3 次失败返回 `exit 2` 与受限 stderr 尾部（`<= 80` 行 / `<= 8000` 字节），第 4 次触发按工作树+会话隔离的熔断器并以 `exit 0` + 单行 JSON `systemMessage` 释放。
+- **快速校验脚本与仓库级评审兜底** —— 新增可执行且支持全新克隆的 `scripts/check.sh`、保护治理/钩子/脚本与预算清单的 `.github/CODEOWNERS`，以及明确定义失败标准、`file:line` 证据、CI 已检跳过清单与 `nit <= 5` 上限的根 `REVIEW.md`。
