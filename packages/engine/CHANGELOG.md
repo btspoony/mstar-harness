@@ -6,6 +6,23 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [6.0.0-rc.5] - 2026-12-19
+
+### Changed
+
+- Slimmed the **Assignment frontmatter schema** to a 30-key minimal-intent kernel (`2` always-required, `6` conditionally-required, `1` derived-default `delegation`, `21` active optional), retiring 34 zero-consumer ceremony keys (now refused as `document.frontmatter.unknown`) and surfacing derived leaf defaults (`delegation`, `acceptance_gate`, `findings_cleanup`, `who_runs_this_turn`) from `mstar roles dispatch`.
+- Added the deterministic read-only **`mstar pr checks`** settlement probe (`pr.checks`, MCP `mstar_pr` `action: "checks"`, engine `evaluatePrChecks`) to bind required CI, review-bot check-runs, marked overall comments, anchored line-comment counts, and optional empty-increment inheritance to the live head SHA.
+- Synced `mstar-roles` (`dispatch-and-assignment.md`, `pr-delivery.md`), `mstar-sdd`, `mstar-dispatch-gates`, and `mstar-use-cli` to the minimal Assignment kernel and `mstar pr checks`, and lowered their skill-budget ceilings accordingly.
+
+### Fixed
+
+- **Terminal adoption relinquishes the invoking coordinator's own ACTIVE row:** an unregistered header whose current-epoch ACTIVE coordinator row names the adopting session no longer refuses its generated settlement as self-settlement. The adoption revokes that caller-owned row as a relinquishment without claiming the still-invoking session stopped, while every other addressed ACTIVE holder still needs stopped/reloaded attestation and a supplied proof naming the invoking session stopped still refuses. `mstar workflow resume --adopt` now completes from the bound coordinator itself and leaves no ACTIVE coordinator row behind. A supplied proof that names the caller stopped still refuses and its recovery names the omit-attestation or remove-caller correction.
+- **Issue-sync ingest checks label convergence without a request hash:** an uncertain push leaves the ledger's label ownership in place while clearing `lastRequestHash`; ingest now reports drift when the remote carries a stale or missing mstar-owned label instead of associating it. When the ledger retains no kind labels, ingest falls back to the current local kind label and checks that label too. A first ingest with no ledger row leaves no association behind when its owned label has not converged.
+
+- Version alignment with harness **6.0.0-rc.5**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.0.0-rc.5**.
+
 ## [6.0.0-rc.4] - 2026-12-18
 
 ### Removed

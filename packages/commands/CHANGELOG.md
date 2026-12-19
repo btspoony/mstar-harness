@@ -6,6 +6,23 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [6.0.0-rc.5] - 2026-12-19
+
+### Changed
+
+- Slimmed the **Assignment frontmatter schema** to a 30-key minimal-intent kernel (`2` always-required, `6` conditionally-required, `1` derived-default `delegation`, `21` active optional), retiring 34 zero-consumer ceremony keys (now refused as `document.frontmatter.unknown`) and surfacing derived leaf defaults (`delegation`, `acceptance_gate`, `findings_cleanup`, `who_runs_this_turn`) from `mstar roles dispatch`.
+- Added the deterministic read-only **`mstar pr checks`** settlement probe (`pr.checks`, MCP `mstar_pr` `action: "checks"`, engine `evaluatePrChecks`) to bind required CI, review-bot check-runs, marked overall comments, anchored line-comment counts, and optional empty-increment inheritance to the live head SHA.
+- Synced `mstar-roles` (`dispatch-and-assignment.md`, `pr-delivery.md`), `mstar-sdd`, `mstar-dispatch-gates`, and `mstar-use-cli` to the minimal Assignment kernel and `mstar pr checks`, and lowered their skill-budget ceilings accordingly.
+
+### Fixed
+
+- **Knowledge lint rejects malformed frontmatter through the shared reader:** `mstar lint --type knowledge` and `--type compound` now parse fenced frontmatter with the same document reader and schema rules as document discovery, so indented tabs and other parser-refused shapes are refused under `document.frontmatter.invalid` instead of passing; existing schema diagnostics such as invalid tags remain reported.
+- **Cleanup recovery hints render shell-safe and workflow/harness-bound:** setup-rollback, recorded-head, detached, locked/dirty, and merge-evidence recovery hints now route through the shared command renderer, quoting paths with spaces, naming the selected workflow and explicit harness, omitting absent session/harness flags, and stating the discard promotion and scope preconditions. Apply-time cleanup refusals carry the selected workflow and explicit resolved harness into their retry, and setup-rollback retained-resource clauses quote every emitted command.
+
+- Version alignment with harness **6.0.0-rc.5**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.0.0-rc.5**.
+
 ## [6.0.0-rc.4] - 2026-12-18
 
 ### Changed
