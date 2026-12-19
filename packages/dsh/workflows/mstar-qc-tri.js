@@ -57,7 +57,6 @@ budget: /1 round — one full pass over the review range
 return_shape: the verdict envelope (seat, verdict, summary, findings); stop when the range and its directly affected interfaces are covered
 plan_id: ${a.planId}
 review_range: ${a.range}
-review_cwd: ${a.reviewCwd}
 working_branch: ${a.branch}
 qc_report_path: ${reportPath}
 plan_path: ${a.planPath}
@@ -65,6 +64,7 @@ plan_path: ${a.planPath}
 
 ## Assignment
 
+Review cwd: ${a.reviewCwd}
 You are the ${ordinal} of three INDEPENDENT read-only QC seats over the same review range. Do not consult or wait for the other seats.
 
 Reviewer focus: ${focus} (reviewer_index ${index}).

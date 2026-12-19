@@ -36,7 +36,7 @@ The primary coordinator runs context-dependent workspace/task-brief/review-packa
    - Absolute report path: `$SDD_DIR/task-N-report.md` — the implementer's own output slot and L2's **input**; the reviewer's separate output, when a task review is selected, is `$SDD_DIR/task-N-review.md`
    - Absolute control root, feature cwd, branch and plan paths, plus task-specific brief/report/diff paths fixed for this dispatch; the context path is PM coordination metadata, not a leaf checkout selector
    - **Inherited plan scope, no credentials:** artifact handoffs contain inherited plan id and absolute destinations only. The primary coordinator alone records ordinary progress and eventual direct complete and reads receipts; a leaf never selects/prepares rows, mutates workflow/root/shared ledger or releases a delivery merge exclusion. Never include session JSON/path/reference, revision/execution token or operation id in a leaf prompt.
-   - **`sdd_implementer_session`** (front matter): `fresh` (new subagent) or `sticky` (resume — see **`sticky-implementer-session.md`**)
+   - **Session mode** (`{SDD_DIR}/implementer-session.json`): `fresh` or `sticky` (resume → **`sticky-implementer-session.md`**)
 
 ## Implementer report file
 

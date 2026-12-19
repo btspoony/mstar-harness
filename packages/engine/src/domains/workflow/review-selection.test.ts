@@ -485,10 +485,10 @@ describe("assignment delegation validation", () => {
     expect(entry.message).toContain("non-empty");
     expect(entry.message).toContain("remove");
     expect(entry.message).toContain("omit");
-    expect(entry.message).toMatch(/retaining (the required )?delegation/);
+    expect(entry.message).toContain("omit the optional delegation decision");
     expect(entry.fix).toContain("remove");
     expect(entry.fix).toContain("omit");
-    expect(entry.fix).toMatch(/retaining (the required )?delegation/);
+    expect(entry.fix).toContain("omit the optional delegation decision");
     for (const reason of [
       "facts-in-context",
       "separate-context",

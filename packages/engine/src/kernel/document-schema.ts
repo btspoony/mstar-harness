@@ -96,13 +96,13 @@ const ASSIGNMENT_SCHEMA: DocumentSchema = {
   kind: "assignment",
   required: [
     { name: "execute_as" },
-    { name: "delegation" },
     { name: "task_category" },
     { name: "budget", requiredWhen: isReviewOrAuditRound },
     { name: "return_shape", requiredWhen: isReviewOrAuditRound },
     { name: "task_budget", requiredWhen: (values) => !isReviewOrAuditRound(values) },
   ],
   optional: [
+    { name: "delegation" },
     { name: "delegation_reasons", type: "list" },
     { name: "delegation_reason" },
     { name: "delegation_isolated" },
@@ -110,57 +110,23 @@ const ASSIGNMENT_SCHEMA: DocumentSchema = {
     { name: "review_risks", type: "list" },
     { name: "review_handoffs", type: "list" },
     { name: "execution_mode" },
-    { name: "sdd_implementer_session" },
     { name: "sdd_dir" },
-    { name: "sdd_context_file" },
     { name: "skill_presets" },
     { name: "qc_mode" },
     { name: "review_package_path" },
     { name: "review_report_path" },
     { name: "qc_report_path" },
-    { name: "who_runs_this_turn" },
-    { name: "primary" },
-    { name: "dev_routing" },
-    { name: "parallelism" },
-    { name: "additional_gates" },
-    { name: "phase_gate_checklist" },
     { name: "working_branch" },
     { name: "branch_policy" },
-    { name: "control_harness_root" },
-    { name: "review_cwd" },
     { name: "review_range" },
     { name: "diff_basis" },
     { name: "worktree_path" },
     { name: "write_domain", enum: ["control", "work"] },
     { name: "control_write_paths", type: "list" },
     { name: "main_worktree_branch" },
-    { name: "acceptance_gate" },
-    { name: "acceptance_gate_reason" },
-    { name: "findings_cleanup" },
-    { name: "why_this_agent" },
-    { name: "pm_task_board_coverage" },
-    { name: "roadmap_deferred_scope" },
-    { name: "task" },
-    { name: "inputs" },
-    { name: "severity_bar" },
-    { name: "input_provenance" },
-    { name: "deliverables" },
-    { name: "acceptance_criteria" },
-    { name: "evidence_required" },
-    { name: "constraints" },
-    { name: "effort" },
-    { name: "plan_scope" },
-    { name: "checkpoint_comment_rule" },
-    { name: "why_batching_is_safe" },
-    { name: "scope" },
-    { name: "orchestration_guard" },
     { name: "plan_path" },
-    { name: "report_format" },
-    { name: "execution_evidence" },
     { name: "enforcement", enum: ["hard"] },
     { name: "plan_id" },
-    { name: "iteration_id" },
-    { name: "workflow_id" },
   ],
 };
 
@@ -588,6 +554,39 @@ export function validateDocumentFrontmatterExtraction(
             ),
           );
         }
+      }
+    }
+    const delegationEntry = entries.get("delegation");
+    if (delegationEntry !== undefined) {
+      const value = delegationEntry.value;
+      const isList = Array.isArray(value);
+      const isPlainObject = typeof value === "object" && value !== null && !isList;
+      const isMap = isPlainObject && Object.keys(value as object).length > 0;
+      const isEmptyMap = isPlainObject && Object.keys(value as object).length === 0;
+      const isBlockScalar = delegationEntry.kind === "block-scalar";
+      const isBlankScalar =
+        value === null ||
+        ((typeof value === "string" || typeof value === "number" || typeof value === "boolean") &&
+          String(value).trim() === "");
+      if (isList || isMap || isBlockScalar) {
+        const shape = isList ? "a list" : isMap ? "a nested map" : "a block scalar";
+        violations.push(
+          violation(
+            "high",
+            "document.frontmatter.invalid",
+            `${source}:${delegationEntry.line}: invalid delegation \u2014 accepted values: a non-blank scalar, not ${shape}`,
+            "omit delegation (defaults to forbidden for leaf roles) or set delegation: forbidden",
+          ),
+        );
+      } else if (isBlankScalar || isEmptyMap) {
+        violations.push(
+          violation(
+            "high",
+            "document.frontmatter.missing",
+            `${source}:${delegationEntry.line}: missing required field delegation`,
+            "omit delegation (defaults to forbidden for leaf roles) or set delegation: forbidden",
+          ),
+        );
       }
     }
   }

@@ -983,4 +983,80 @@ describe("roles dispatch — delegation decision and review selection (D12/D13)"
     if (overridden.status !== "ok") return;
     expect(overridden.data).toMatchObject({ taskReview: "none" });
   });
+
+  test("minimal-intent Assignment without delegation passes roles.dispatch and surfaces derived defaults", async () => {
+    const result = await validate({ delegation: undefined });
+    expect(result.status).toBe("ok");
+    if (result.status !== "ok") return;
+    expect(result.data).toMatchObject({
+      ok: true,
+      violations: [],
+      derivedDefaults: {
+        delegation: "forbidden",
+        acceptance_gate: "pm-acceptance",
+        findings_cleanup: "allow-residual",
+        who_runs_this_turn: "fullstack-dev",
+      },
+    });
+  });
+
+  test("minimal-intent Assignment without delegation defaults to allowed for project-manager and forbidden for leaf roles", async () => {
+    const leaf = await validate({ execute_as: "fullstack-dev", delegation: undefined });
+    expect(leaf.status).toBe("ok");
+    if (leaf.status !== "ok") return;
+    expect(leaf.data).toMatchObject({
+      ok: true,
+      violations: [],
+      derivedDefaults: {
+        delegation: "forbidden",
+        who_runs_this_turn: "fullstack-dev",
+      },
+    });
+    const pm = await validate({ execute_as: "project-manager", delegation: undefined });
+    expect(pm.status).toBe("ok");
+    if (pm.status !== "ok") return;
+    expect(pm.data).toMatchObject({
+      ok: true,
+      violations: [],
+      derivedDefaults: {
+        delegation: "allowed",
+        who_runs_this_turn: "project-manager",
+      },
+    });
+  });
+
+  test("minimal-intent Assignment without delegation passes roles.direct --assignment", async () => {
+    const { cwd, file } = writeAssignment(assignmentText({ delegation: undefined }));
+    const skillsDir = path.resolve(import.meta.dir, "../../../skills");
+    const result = await definition("roles.direct").execute(
+      { assignment: file, rolesDir: path.join(skillsDir, "mstar-roles"), skillsDir },
+      context(cwd),
+    );
+    expect(result.status).toBe("ok");
+    if (result.status !== "ok") return;
+    expect(result.data).toMatchObject({ roleId: "fullstack-dev" });
+  });
+
+  test("explicit empty or leaf-granting delegation still refuses roles.dispatch with recovery", async () => {
+    for (const value of ['""', "allowed"]) {
+      const result = await validate({ delegation: value });
+      expect(result).toMatchObject({ status: "refused", code: "assignment.field.delegation" });
+      const violation = violationsOf(result).find((entry) => entry.code === "assignment.field.delegation");
+      expect(violation?.fix).toBe("omit delegation (defaults to forbidden for leaf roles) or set delegation: forbidden");
+    }
+  });
+
+  test("retired ceremony keys fail roles.dispatch with document.frontmatter.unknown", async () => {
+    const result = await validate({
+      delegation: undefined,
+      who_runs_this_turn: "fullstack-dev",
+      acceptance_gate: "pm-acceptance",
+      phase_gate_checklist: "go",
+    });
+    expect(result).toMatchObject({ status: "refused", code: "document.frontmatter.unknown" });
+    const messages = violationsOf(result).map((entry) => entry.message);
+    expect(messages.some((message) => message.includes("who_runs_this_turn"))).toBe(true);
+    expect(messages.some((message) => message.includes("acceptance_gate"))).toBe(true);
+    expect(messages.some((message) => message.includes("phase_gate_checklist"))).toBe(true);
+  });
 });

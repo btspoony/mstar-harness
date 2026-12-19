@@ -532,7 +532,7 @@ describe('dispatch gate — lease isolation shapes', () => {
     // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
     const nested = SDD_ASSIGNMENT.replace(
       `plan_path: /srv/plans/${PLAN_ID}.md`,
-      'phase_gate_checklist:\n  plan_path: /srv/plans/nested-other-plan.md',
+      'worktree_path:\n  plan_path: /srv/plans/nested-other-plan.md',
     )
 
     const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(nested), defaultAllow)

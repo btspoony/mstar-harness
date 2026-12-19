@@ -21,7 +21,7 @@ If you were dispatched as an SDD implementer or task reviewer, skip PM orchestra
 
 **Default:** fresh implementer per ready task; one plan QC pass over the **integrated deliverable** and directly affected interfaces. A task-scoped review is selected by a declared handoff or protected risk (`mstar review seats`). Execution scope → **`mstar-harness-core`** § 定向执行与验证边界.
 
-**Optional:** **`sdd_implementer_session: sticky`** — same implementer subagent across sequential tasks on one plan/branch; **a selected task reviewer stays fresh**. SSOT → **`references/sticky-implementer-session.md`**.
+**Optional:** **sticky implementer session** (tracked in `{SDD_DIR}/implementer-session.json`, not an Assignment frontmatter key) — same implementer subagent across sequential tasks on one plan/branch; **a selected task reviewer stays fresh**. SSOT → **`references/sticky-implementer-session.md`**.
 
 > **Engine check:** engine `implementerSessionStickyRules` to validate the sticky resume decision above (no CLI form yet). On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
@@ -38,7 +38,8 @@ If you were dispatched as an SDD implementer or task reviewer, skip PM orchestra
 
 ## Workflow
 
-**Per-task loop (PM only)**: record `BASE_SHA` → `mstar sdd workspace` → `mstar sdd task-brief` → dispatch implementer with `task_budget` in Assignment front matter (fresh default; sticky after writing `{SDD_DIR}/implementer-session.json` with `host_agent_id`) → on `DONE` run `mstar sdd review-package BASE HEAD` → if selected (`--handoffs` or protected risk) dispatch a **fresh** `code-reviewer` L2 with `review_package_path` + `review_report_path = {SDD_DIR}/task-N-review.md`, else `taskReview: none` → fix loop → append one progress row then record via ordinary `mstar plan progress` → release dependents only after prerequisite commits are in their assigned base. Full step detail, implementer statuses, reviewer ⚠️ items and engine checks → **`references/per-task-loop.md`**.
+**Per-task loop (PM only)**: record `BASE_SHA` → `mstar sdd workspace` → `mstar sdd task-brief` → dispatch implementer with `task_budget` in minimal front matter (`delegation` omitted; fresh default or sticky `{SDD_DIR}/implementer-session.json` with `host_agent_id`) → on `DONE`, run `mstar sdd review-package BASE HEAD`
+- If selected (`--handoffs` or protected risk), dispatch a **fresh** `code-reviewer` L2 with `review_package_path` + `review_report_path = {SDD_DIR}/task-N-review.md`, else `taskReview: none` → fix loop → append progress row and run `mstar plan progress` → release dependents once prerequisites land. Detail → **`references/per-task-loop.md`**.
 
 **After all tasks**: branch `mstar sdd review-package MERGE_BASE HEAD` → `{SDD_DIR}/review/` → dispatch **plan QC (L3)** with seats from `mstar review seats` and consolidated decision → fix Critical/Important findings by ownership/dependency, targeted re-review → PM Acceptance and direct complete per declared route proof. Full procedure → **`references/after-all-tasks.md`**; layer ownership → **`mstar-review-qc/references/review-responsibility-boundaries.md`**; Done rules → `mstar-harness-core` and `mstar-roles/references/project-manager/acceptance.md`.
 

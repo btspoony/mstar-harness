@@ -134,6 +134,7 @@ export const OUTCOME_CLASSIFICATION: OutcomeClassification = {
   "review.report-path": { ok: "caller-decides", refused: "caller-decides" },
   "review.verify": { ok: "caller-decides", refused: "caller-decides" },
   "pr.review.post": { ok: "external-action-required", refused: "caller-decides" },
+  "pr.checks": { ok: "caller-decides", refused: "caller-decides" },
   "pr.merge-gate": { ok: "caller-decides", refused: "external-action-required" },
   "sdd.exec": { ok: "caller-decides", refused: "caller-decides" },
   "worktree.cleanup": { ok: "caller-decides", refused: "caller-decides" },

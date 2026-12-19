@@ -169,10 +169,64 @@ describe("validateAssignmentFields — required field matrix", () => {
     expect(r.violations.filter((v) => v.message.includes("execute_as"))).toHaveLength(1);
   });
 
-  test("missing delegation → assignment.field.delegation", () => {
-    const r = validateAssignmentFields(assignment({ delegation: undefined }));
+  test("omitted delegation on a leaf role derives forbidden with no refusal", () => {
+    const r = validateAssignmentFields(assignment({ delegation: undefined, task_budget: "S — one round" }));
+    expect(r.ok).toBe(true);
+    expect(r.violations).toEqual([]);
+  });
+
+  test("explicit empty delegation or leaf delegation grant refuses with recovery", () => {
+    for (const value of ['""', "allowed", "allowed (parallel)"]) {
+      const r = validateAssignmentFields(assignment({ delegation: value, task_budget: "S — one round" }));
+      expect(r.ok).toBe(false);
+      const delegation = r.violations.find((v) => v.code === "assignment.field.delegation");
+      expect(delegation).toBeDefined();
+      expect(delegation?.fix).toBe("omit delegation (defaults to forbidden for leaf roles) or set delegation: forbidden");
+    }
+  });
+
+  test.each([
+    ["non-empty list", "[allowed]"],
+    ["empty list", "[]"],
+    ["nested map", "\n  grant: true"],
+    ["block scalar", "|\n  forbidden"],
+  ])("non-scalar delegation (%s) refuses instead of deriving forbidden", (_kind, value) => {
+    const r = validateAssignmentFields(assignment({ delegation: value, task_budget: "S — one round" }));
     expect(r.ok).toBe(false);
-    expect(r.violations.some((v) => v.code === "assignment.field.delegation")).toBe(true);
+    expect(r.violations.some((v) => v.code === "document.frontmatter.invalid" && v.message.includes("delegation"))).toBe(true);
+    const delegation = r.violations.find((v) => v.code === "assignment.field.delegation");
+    expect(delegation).toBeDefined();
+    expect(delegation?.fix).toBe("omit delegation (defaults to forbidden for leaf roles) or set delegation: forbidden");
+  });
+
+  test("minimal-intent assignment without delegation or ceremony keys passes", () => {
+    const minimal = `---
+execute_as: fullstack-dev
+task_category: logic
+working_branch: feature/minimal
+task_budget: S — one implementer round
+---
+
+## Assignment
+`;
+    const r = validateAssignmentFields(minimal);
+    expect(r.ok).toBe(true);
+    expect(r.violations).toEqual([]);
+  });
+
+  test("retired ceremony keys fail with document.frontmatter.unknown", () => {
+    const r = validateAssignmentFields(assignment({
+      delegation: undefined,
+      task_budget: "S — one round",
+      who_runs_this_turn: "fullstack-dev",
+      acceptance_gate: "pm-acceptance",
+      phase_gate_checklist: "go",
+    }));
+    expect(r.ok).toBe(false);
+    const unknowns = r.violations.filter((v) => v.code === "document.frontmatter.unknown").map((v) => v.message);
+    expect(unknowns.some((m) => m.includes("who_runs_this_turn"))).toBe(true);
+    expect(unknowns.some((m) => m.includes("acceptance_gate"))).toBe(true);
+    expect(unknowns.some((m) => m.includes("phase_gate_checklist"))).toBe(true);
   });
 
   test("missing task_category → assignment.field.task-category", () => {
@@ -202,12 +256,12 @@ working_branch: feature/foo
     expect(r.violations.some((v) => v.code === "assignment.field.task-category")).toBe(false);
   });
 
-  test("paste-only shell (fenced but no fields at all) flags every required field + branch form", () => {
+  test("paste-only shell (fenced but no fields at all) flags required fields + branch form", () => {
     const r = validateAssignmentFields("---\n---\n\n## Assignment\n\n(empty)\n");
     expect(r.ok).toBe(false);
     const codes = r.violations.map((v) => v.code);
     expect(codes).toContain("assignment.field.execute-as");
-    expect(codes).toContain("assignment.field.delegation");
+    expect(codes).not.toContain("assignment.field.delegation");
     expect(codes).toContain("assignment.field.task-category");
     expect(codes).toContain("assignment.field.branch-missing");
   });
@@ -1380,18 +1434,12 @@ execute_as: fullstack-dev
 });
 
 describe("validateDocumentFrontmatter — unknown-field rule (compass D15)", () => {
- // Every field of the canonical PM template is a known optional field,
- // plan_id / iteration_id / workflow_id included; `unknown` fires only for
- // a key outside the documentSchema("assignment") table.
- // see docs/knowledge/conventions/plan-frontmatter-declarations.md
-  const BASE = "execute_as: fullstack-dev\ndelegation: forbidden\ntask_category: logic\nworking_branch: feature/x\ntask_budget: S — one round";
+  const BASE = "execute_as: fullstack-dev\ntask_category: logic\nworking_branch: feature/x\ntask_budget: S — one round";
 
-  test("canonical template keys including plan_id / iteration_id / workflow_id are all known", () => {
+  test("active minimal-intent assignment keys including plan_id are all known", () => {
     const text = `---
 ${BASE}
 plan_id: 20261201-synthetic-plan
-iteration_id: iter-synthetic
-workflow_id: wf-1
 execution_mode: sdd
 write_domain: work
 control_write_paths:

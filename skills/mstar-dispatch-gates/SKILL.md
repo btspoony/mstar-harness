@@ -26,9 +26,9 @@ Methods (`mstar-audit`, `mstar-e2e`, `mstar-verification`, …) state *how*; thi
 
 ## Decision Rules（派发硬门禁）
 
-- **Leaf identity lock（承接方）**：`delegation: forbidden` 或未写即 leaf executor；`execute_as` 是身份锁，零二次派发，需要第二席位写 `## Blocked`。完整红线、leaf 可执行命令契约、direct owner boundary 与 caller-scoped engine 执行范围 → **`references/leaf-executor-contract.md`**；共享清单 → **`mstar-roles/references/_shared/leaf-executor-core.md`**。
+- **Leaf identity lock（承接方）**：`delegation` 缺省即 leaf（引擎派生 `forbidden`；已退役键拒为 `document.frontmatter.unknown`）；`execute_as` 锁身份、零二次派发，需第二席位写 `## Blocked`。细则 → **`references/leaf-executor-contract.md`**、`mstar-roles/references/_shared/leaf-executor-core.md`。
 - **Plan 作用域与 credential 不下发（preflight 强制）**：
-  - **Inherited leaf scope:** pass the front matter `plan_id`, absolute `plan_path` / `sdd_dir` / `control_harness_root` unchanged. Children never choose a new plan, write workflow/root/shared projections or release integration exclusion. Missing/relative/self-selected scope means dispatch incomplete.
+  - **Inherited leaf scope:** pass the front matter `plan_id` and absolute `plan_path` / `sdd_dir` unchanged (the control harness root is derived from Git `readMainWorktree`, not a frontmatter key). Children never choose a new plan, write workflow/root/shared projections or release integration exclusion. Missing/relative/self-selected scope means dispatch incomplete.
   - **Coordinator context never goes to a leaf:** session JSON paths/references, row revisions or full execution tokens and operation IDs stay with the primary coordinator. Leaves receive only their task scope and paths; report a mismatched Assignment without assuming workflow authority.
   - **`project-manager` is never a dispatch target:** PM is the primary-session coordinator, not a subagent or a second per-row primary. Any invoke targeting project-manager is a dispatch defect (`mstar-roles/references/project-manager.md` § Primary coordinator authority).
 - **调度防串扰**：只有矩阵授权身份可以增加/并行 subagent；承接方默认不得二次分派，`drt` 叶节点零二次派发。`execute_as: <role-id>` = 承接方亲自完成本单，不是再起同名 subagent。Assignment 正文中的 role 引用默认 plain id；宿主 mention hygiene 见 **`mstar-host`**。Per-task informal review 禁用 `qc-specialist*`，用 `code-reviewer`；正式 QC 与 acceptance 分别归 `mstar-review-qc` 与 PM。
@@ -56,7 +56,7 @@ Methods (`mstar-audit`, `mstar-e2e`, `mstar-verification`, …) state *how*; thi
 
 ## Workflow
 
-派发检查顺序：承接方先读 Assignment 顶部 **IDENTITY / 反模式块**确认 leaf 身份（反递归红线）→ PM 核对字段契约（`execute_as` / `delegation` / 角色绑定字段；**先自检字段再发送**）→ 同一条消息**一次性发满 N 次** invoke（工具并发；N = `mstar review seats` 选出的席位数）→ 派发前完成同仓写隔离（L1/L2 worktree）→ SDD 按 ready-task 依赖并行 implement + fresh reviewer（被选中时）→ task 全完成后 `{SDD_DIR}/review/` review-package → **按选择派 plan QC**（默认单席；tri 显式 override；`inline` 单席例外；席位 → **`mstar-review-qc`** § 分派时机）。准备用 read/bash 不计入 N，且与派发回合分离（**未齐不发**）。
+派发顺序：承接方读顶部 **IDENTITY / 反模式块** → PM 核对 30 键 kernel（`execute_as`、`task_category`、`task_budget` 或 `budget`+`return_shape`、角色绑定字段；leaf 省略 `delegation`）→ 同消息发满 N 次 invoke（N = `mstar review seats`）→ L1/L2 写隔离 → SDD 按依赖并行 implement + fresh reviewer → `{SDD_DIR}/review/` → plan QC（默认单席；tri 需 override；`inline` 单席；→ **`mstar-review-qc`** § 分派时机）。准备回合与派发回合分离。
 
 ## Evidence
 
