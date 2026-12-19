@@ -1,5 +1,5 @@
 # Wish and handoff stages
-`orche` owns both; never plans/implements/accepts; `wish` writes nothing; `handoff` creates only Lead Design.
+`orche` owns both; never plans/implements; `wish` writes nothing; `handoff` creates only Lead Design.
 
 ## Entry
 Semantic feature/requirement/improvement-goal → `wish`, no keyword. Coordination/status/relay/patrol/launch/already-decided handoff → skip `wish`. Asking `orche` to implement/plan → refuse, name owner (implement → executor/`drt`/`pm`; plan → `pm`/`architect`). Approval/acceptance/goal judgment is not refused.
