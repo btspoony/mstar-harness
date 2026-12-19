@@ -99,8 +99,12 @@ plans: []
 |---------|------|--------|-------|
 | <id> | <name> | Todo | |
 
-## Milestones / Acceptance Criteria / Non-Goals / Roadmap Position / Delivery Branch Policy
-<按 `references/iteration-compass-template.md` 补齐；Roadmap Position 写 Current/Next iteration，Delivery Branch Policy 写 iteration_base_branch/target_branch>
+## Milestones
+## Acceptance Criteria
+## Non-Goals
+## Roadmap Position
+## Delivery Branch Policy
+<以上各节按 `references/iteration-compass-template.md` 补齐；Roadmap Position 写 Current/Next iteration，Delivery Branch Policy 写 iteration_base_branch/target_branch>
 ```
 
 > **Engine check:** engine `validateCompassFrontmatter` to validate the compass frontmatter above (no CLI form yet). On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
