@@ -26,7 +26,8 @@ The runtime contract is reorganized into four orthogonal layers with a clean ide
 
 ## Consequences
 
-- `store.db` plan/execution rows, feature branches, PM Acceptance, Done and merge remain `pm`-only; `drt` never dispatches; the blind read-only `verifier` stays independent.
+- `store.db` plan/execution rows, feature branches, PM Acceptance, Done and merge execution remain `pm`-only; `pm` may execute bounded `facts-in-context` stay-in-lead edits only when preserved branch/QC/acceptance gates and a recorded `DelegationDecision` hold, whereas `orche` keeps a strict zero-edit boundary (no tracked files, product branches, or lifecycle rows). `drt` never dispatches; the blind read-only `verifier` stays independent.
+- `orche` PR Merge Sign-Off is denied by default and allowed only under recorded opt-in Owner delegation bound to an exact PR and current head SHA with mandatory deterministic gates and human-Owner-only waivers (see [`2026-12-19-orche-delegated-pr-merge-signoff.md`](2026-12-19-orche-delegated-pr-merge-signoff.md)).
 - Engine/CLI churn is limited to the plan front-matter schema and trace/baseline checks, the load-order layer rule and the coordination card constraint; no new store field or command is added.
 - A plan's verification is now one declaration with explicit cadence; `none` is only valid with `final`, `external-e2e` belongs only to a separately authorized `mstar-e2e` workflow, and `async-sidecar` is owned by `mgr`.
 - Skill descriptions shrink by over a quarter of their always-loaded length, and oversized branch-worktree/knowledge detail moves under `references/`.

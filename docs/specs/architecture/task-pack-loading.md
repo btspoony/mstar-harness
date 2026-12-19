@@ -24,7 +24,7 @@ The task-pack gates mechanically enforce a normal closure of at most four files 
 
 ### Mechanical size guard
 
-`scripts/skill-budgets.manifest.json` is a mechanical **per-file line ceiling** for shipped skill Markdown: Guard 9 counts lines only, and does not measure UTF-8 bytes, command routers, closure file counts or aggregate pack size. Those byte and aggregate bounds are enforced by the task-pack gates — `lintTaskPacks` for one corpus input and `lintShippedTaskPacks` for a shipped skills root — not by the line-budget guard. The task card and optional references have manifest entries; `commands/amazing-wish.md` does not.
+`scripts/skill-budgets.manifest.json` is a mechanical **per-file size ceiling** for shipped skill Markdown, enforced by Guard 9 (`scripts/skill-budgets.ts`): each entry bounds `maxLines` (line count), `maxChars` (Unicode code points via `[...text].length`), and line length — defaulting to `DEFAULT_MAX_LINE_CHARS = 600` Unicode code points per line when `maxLineChars` is omitted, with optional legacy `maxLineChars` overrides above `600` that ratchet downward and are protected by Guard 14 (`scripts/drift-lint.ts`). Guard 14 derives bootstrap state directly from `git show <base>:scripts/skill-budgets.ts` (whether the base already defines `DEFAULT_MAX_LINE_CHARS`), so removing legacy overrides never re-opens the one-time bootstrap path. Guard 9 still does not measure UTF-8 bytes, command routers, closure file counts or aggregate pack size. Those byte and aggregate bounds are enforced by the task-pack gates — `lintTaskPacks` for one corpus input and `lintShippedTaskPacks` for a shipped skills root — not by the skill-budget guard. The task card and optional references have manifest entries; `commands/amazing-wish.md` does not.
 
 ### Closure contract
 
@@ -130,7 +130,7 @@ The task-pack direction and its rejected alternatives are recorded in [the zero-
 | Task card and method | `skills/mstar-wish/SKILL.md` |
 | Argument/read-only/escalation detail | `skills/mstar-wish/references/command-entries/amazing-wish.md` |
 | Reusable prompt detail | `skills/mstar-wish/references/wish-prompt.md` |
-| Per-skill line budgets | `scripts/skill-budgets.manifest.json` |
+| Per-skill line, char, and line-length budgets | `scripts/skill-budgets.ts`, `scripts/skill-budgets.manifest.json` |
 | Registry, grammar, budgets, graph gates | `packages/engine/src/domains/lint/task-packs.ts` |
 | Closure graph and scenario checks | `scripts/skill-eval/wish-contract.test.ts`, `scripts/skill-eval/closure.test.ts` |
 | Shipped registry/budget/graph evidence | `scripts/skill-eval/direct-packs.test.ts`, `packages/engine/test/task-packs.test.ts` |
