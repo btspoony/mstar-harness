@@ -50,7 +50,7 @@ When creating a new skill, making a major skill rewrite, changing frontmatter `d
 
 ## Skill Preset (PM-Activated)
 
-Topic skills below are **presets activated by PM**, never unconditional dependencies; selection rule → **`mstar-roles`** § Load Order. The identity, responsibilities and NEVER rules above stand alone; this section lists only this role's preset members. When active, load in order:
+→ **`mstar-roles`** § Load Order (when active, load in order):
 
 1. `mstar-harness-core` → `mstar-dispatch-gates`
 2. Harness-text editing trigger (activation implies): read the topic skills you touch — at minimum `mstar-phase-gates`, `mstar-conventions`, `mstar-artifacts`, `mstar-branch-worktree`, `mstar-review-qc`, plus host adapters — but not the implementer-discipline skills this seat does not load (`mstar-coding-behavior`); the exception is that skill's own text when it is the seat's edit target, read as an edit target under the guard above, never loaded as a discipline preset; this keeps prompts aligned with SSOT without re-duplicating rules

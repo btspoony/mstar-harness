@@ -281,19 +281,129 @@ describe("rule duplication", () => {
     const repo = fixture({
       "skills/a/SKILL.md": `${prose}\n`,
       "skills/b/SKILL.md": `${prose}\n`,
-      // A lower-case token is prose too: the rule text stays case-sensitive.
-      "skills/c/SKILL.md": "- never dispatch subagents from a leaf session, ever.\n",
-      "skills/d/SKILL.md": "- never dispatch subagents from a leaf session, ever.\n",
     });
     try {
       const result = checkRuleDuplication(repo.root, [
         "skills/a/SKILL.md",
         "skills/b/SKILL.md",
-        "skills/c/SKILL.md",
-        "skills/d/SKILL.md",
       ]);
       expect(result.duplicates).toEqual([]);
       expect(result.exemptGroups).toEqual([]);
+    } finally {
+      repo.close();
+    }
+  });
+
+  test("plain-case English obligations duplicate across files and fold case with uppercase copies", () => {
+    const repo = fixture({
+      "skills/a/SKILL.md": [
+        "- NEVER dispatch subagents from a leaf session, ever.",
+        "- You must verify the checkout path before writing files.",
+        "- Leaf seats must not alter workflow rows in store.",
+        "- Do not push feature branches without explicit owner approval.",
+        "- Modifying user credentials is forbidden during automated plan execution.",
+        "- Direct commits on main are prohibited for feature delivery.",
+        "- Keep HARD boundaries between control and delivery worktrees always.",
+      ].join("\n\n") + "\n",
+      "skills/b/SKILL.md": [
+        "- never dispatch subagents from a leaf session, ever.",
+        "- you must verify the checkout path before writing files.",
+        "- leaf seats must not alter workflow rows in store.",
+        "- do not push feature branches without explicit owner approval.",
+        "- modifying user credentials is forbidden during automated plan execution.",
+        "- direct commits on main are prohibited for feature delivery.",
+        "- Keep HARD boundaries between control and delivery worktrees always.",
+      ].join("\n\n") + "\n",
+    });
+    try {
+      const result = checkRuleDuplication(repo.root, [
+        "skills/a/SKILL.md",
+        "skills/b/SKILL.md",
+      ]);
+      expect(result.duplicates).toHaveLength(7);
+      for (const group of result.duplicates) {
+        expect(group.hits.map((h) => h.file).sort()).toEqual(["skills/a/SKILL.md", "skills/b/SKILL.md"]);
+      }
+    } finally {
+      repo.close();
+    }
+  });
+
+  test("Chinese obligation clauses at >=14 CJK ideographs duplicate across files", () => {
+    const zhLines = [
+      "- 不得在没有明确授权的情况下修改主分支提交历史记录。",
+      "- 禁止在叶节点会话中再次派发任何同级或子代理任务。",
+      "- 必须在提交代码之前运行所有受影响的单元测试与检查。",
+    ];
+    const repo = fixture({
+      "skills/a/SKILL.md": `${zhLines.join("\n")}\n`,
+      "skills/b/SKILL.md": `${zhLines.join("\n")}\n`,
+    });
+    try {
+      const result = checkRuleDuplication(repo.root, [
+        "skills/a/SKILL.md",
+        "skills/b/SKILL.md",
+      ]);
+      expect(result.duplicates.length).toBeGreaterThanOrEqual(3);
+      for (const line of zhLines) {
+        const expected = normalizeRuleLine(line).toLowerCase();
+        const found = result.duplicates.find((g) => g.normalized === expected);
+        expect(found).toBeDefined();
+        expect(found?.hits.map((h) => h.file).sort()).toEqual(["skills/a/SKILL.md", "skills/b/SKILL.md"]);
+      }
+    } finally {
+      repo.close();
+    }
+  });
+
+  test("fenced code blocks using backticks or tildes are skipped", () => {
+    const fenced = [
+      "```markdown",
+      "- NEVER dispatch subagents from a leaf session, ever.",
+      "- Do not push feature branches without explicit owner approval.",
+      "- 不得在没有明确授权的情况下修改主分支提交历史记录。",
+      "```",
+      "",
+      "~~~text",
+      "- You must verify the checkout path before writing files.",
+      "- Direct commits on main are prohibited for feature delivery.",
+      "- 禁止在叶节点会话中再次派发任何同级或子代理任务。",
+      "~~~",
+      "",
+    ].join("\n");
+    const repo = fixture({
+      "skills/a/SKILL.md": fenced,
+      "skills/b/SKILL.md": fenced,
+    });
+    try {
+      const result = checkRuleDuplication(repo.root, [
+        "skills/a/SKILL.md",
+        "skills/b/SKILL.md",
+      ]);
+      expect(result.duplicates).toEqual([]);
+    } finally {
+      repo.close();
+    }
+  });
+
+  test("negative controls: must-fix labels, lowercase hard, and short lines do not false-trigger", () => {
+    const lines = [
+      "- Merge class labels use must-fix for blocking defects across review stages.",
+      "- Running git reset --hard removes local uncommitted changes from the tree.",
+      "- Keep hard enforcement in the deterministic engine rather than prose notes.",
+      "- Never skip checkout.",
+      "- 禁止直接推送主分支。",
+    ].join("\n\n");
+    const repo = fixture({
+      "skills/a/SKILL.md": `${lines}\n`,
+      "skills/b/SKILL.md": `${lines}\n`,
+    });
+    try {
+      const result = checkRuleDuplication(repo.root, [
+        "skills/a/SKILL.md",
+        "skills/b/SKILL.md",
+      ]);
+      expect(result.duplicates).toEqual([]);
     } finally {
       repo.close();
     }

@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, test } from "bun:test";
 import {
+  DEFAULT_MAX_LINE_CHARS,
   SKILL_BUDGETS_MANIFEST,
   checkSkillBudgets,
   readSkillBudgets,
@@ -219,6 +220,162 @@ describe("skill budgets", () => {
       const result = checkSkillBudgets(repo.root, readSkillBudgets(repo.root));
       expect(result.failures).toEqual([
         { kind: "over-budget", file: "skills/no-final-newline/SKILL.md", lines: 3, maxLines: 2, chars: 20, maxChars: 100 },
+      ]);
+    } finally {
+      repo.close();
+    }
+  });
+
+  test("rejects a newly introduced monster line exceeding DEFAULT_MAX_LINE_CHARS when maxLineChars is omitted", () => {
+    const monster = "a".repeat(DEFAULT_MAX_LINE_CHARS + 1);
+    const repo = fixture(
+      { "skills/monster/SKILL.md": `short line\n${monster}\nshort again\n` },
+      [{ file: "skills/monster/SKILL.md", maxLines: 10, maxChars: 2000 }],
+    );
+    try {
+      const result = checkSkillBudgets(repo.root, readSkillBudgets(repo.root));
+      expect(result.failures).toEqual([
+        {
+          kind: "over-line-chars",
+          file: "skills/monster/SKILL.md",
+          lines: 3,
+          maxLines: 10,
+          chars: 11 + monster.length + 1 + 12,
+          maxChars: 2000,
+          longestLine: DEFAULT_MAX_LINE_CHARS + 1,
+          longestLineNumber: 2,
+          maxLineChars: DEFAULT_MAX_LINE_CHARS,
+        },
+      ]);
+    } finally {
+      repo.close();
+    }
+  });
+
+  test("a line at exactly DEFAULT_MAX_LINE_CHARS passes when maxLineChars is omitted", () => {
+    const exact = "a".repeat(DEFAULT_MAX_LINE_CHARS);
+    const repo = fixture(
+      { "skills/exact/SKILL.md": `${exact}\n` },
+      [{ file: "skills/exact/SKILL.md", maxLines: 10, maxChars: 2000 }],
+    );
+    try {
+      const result = checkSkillBudgets(repo.root, readSkillBudgets(repo.root));
+      expect(result.failures).toEqual([]);
+    } finally {
+      repo.close();
+    }
+  });
+
+  test("allows a legacy file under its declared maxLineChars and rejects when exceeded", () => {
+    const under = fixture(
+      { "skills/legacy/SKILL.md": `${"x".repeat(750)}\n` },
+      [{ file: "skills/legacy/SKILL.md", maxLines: 10, maxChars: 2000, maxLineChars: 750 }],
+    );
+    try {
+      expect(checkSkillBudgets(under.root, readSkillBudgets(under.root)).failures).toEqual([]);
+    } finally {
+      under.close();
+    }
+
+    const over = fixture(
+      { "skills/legacy/SKILL.md": `ok\n\n${"x".repeat(751)}\n` },
+      [{ file: "skills/legacy/SKILL.md", maxLines: 10, maxChars: 2000, maxLineChars: 750 }],
+    );
+    try {
+      const result = checkSkillBudgets(over.root, readSkillBudgets(over.root));
+      expect(result.failures).toEqual([
+        {
+          kind: "over-line-chars",
+          file: "skills/legacy/SKILL.md",
+          lines: 3,
+          maxLines: 10,
+          chars: 4 + 751 + 1,
+          maxChars: 2000,
+          longestLine: 751,
+          longestLineNumber: 3,
+          maxLineChars: 750,
+        },
+      ]);
+    } finally {
+      over.close();
+    }
+  });
+
+  test("a file absent from the manifest is still capped at DEFAULT_MAX_LINE_CHARS", () => {
+    const monster = "b".repeat(DEFAULT_MAX_LINE_CHARS + 5);
+    const repo = fixture(
+      { "skills/unbudgeted/SKILL.md": `${monster}\n` },
+      [],
+    );
+    try {
+      const result = checkSkillBudgets(repo.root, readSkillBudgets(repo.root));
+      expect(result.failures).toEqual([
+        {
+          kind: "budget-missing",
+          file: "skills/unbudgeted/SKILL.md",
+          lines: 1,
+          maxLines: null,
+          chars: monster.length + 1,
+          maxChars: null,
+        },
+        {
+          kind: "over-line-chars",
+          file: "skills/unbudgeted/SKILL.md",
+          lines: 1,
+          maxLines: null,
+          chars: monster.length + 1,
+          maxChars: null,
+          longestLine: DEFAULT_MAX_LINE_CHARS + 5,
+          longestLineNumber: 1,
+          maxLineChars: DEFAULT_MAX_LINE_CHARS,
+        },
+      ]);
+    } finally {
+      repo.close();
+    }
+  });
+
+  test("readSkillBudgets rejects redundant or invalid maxLineChars overrides", () => {
+    for (const bad of [DEFAULT_MAX_LINE_CHARS, 599, 0, -50, 650.5, "700", null]) {
+      const repo = fixture(
+        { "skills/bad/SKILL.md": body(3) },
+        [{ file: "skills/bad/SKILL.md", maxLines: 10, maxChars: 500, maxLineChars: bad } as unknown as SkillBudget],
+      );
+      try {
+        expect(() => readSkillBudgets(repo.root)).toThrow(/maxLineChars/);
+      } finally {
+        repo.close();
+      }
+    }
+  });
+
+  test("line character ceilings count multi-byte Unicode and CJK code points accurately", () => {
+    const emojiLine = "😀".repeat(DEFAULT_MAX_LINE_CHARS);
+    const cjkOver = "规".repeat(DEFAULT_MAX_LINE_CHARS + 1);
+    const repo = fixture(
+      {
+        "skills/emoji/SKILL.md": `${emojiLine}\n`,
+        "skills/cjk/SKILL.md": `${cjkOver}\n`,
+      },
+      [
+        { file: "skills/emoji/SKILL.md", maxLines: 10, maxChars: 2000 },
+        { file: "skills/cjk/SKILL.md", maxLines: 10, maxChars: 2000 },
+      ],
+    );
+    try {
+      const result = checkSkillBudgets(repo.root, readSkillBudgets(repo.root));
+      expect(result.failures).toEqual([
+        {
+          kind: "over-line-chars",
+          file: "skills/cjk/SKILL.md",
+          lines: 1,
+          maxLines: 10,
+          chars: DEFAULT_MAX_LINE_CHARS + 2,
+          maxChars: 2000,
+          longestLine: DEFAULT_MAX_LINE_CHARS + 1,
+          longestLineNumber: 1,
+          maxLineChars: DEFAULT_MAX_LINE_CHARS,
+        },
       ]);
     } finally {
       repo.close();
