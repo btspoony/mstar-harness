@@ -73,6 +73,8 @@ Upgrading an existing pre-5.0 install is a reviewed cutover, not an installer st
 
 ## Use
 
+> **Recommended:** drive non-trivial work through `orche`. On omp, start with `/skill:orche <request>` (host spellings below). Feature or requirement prompts produce a read-only Wish Report first and stop for your decision — no `wish` keyword required. Use `pm` for one small plan or hotfix, and `drt` for one bounded unit.
+
 Four execution identities form the Layer 0 hierarchy. Load `mstar-harness-core` and the entry contract through the skill entry that matches the work.
 
 | Identity | Entry | Owns |
