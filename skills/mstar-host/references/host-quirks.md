@@ -15,6 +15,19 @@ Per-host runtime traps, payloads, hooks, and delivery limits not inferable from 
 - **Permissions & dispatch:** Qoder ignores `agents/*.md` `permission` maps (rely on session permissions, not read-only shells). Call `Agent` with `subagent_type: "morning-star-harness:<role-id>"` when exposed, else `general-purpose` + C5b prompt binding.
 - **Hook opt-outs:** `MSTAR_BRANCH_GUARD=off` and `MSTAR_WRITE_GATE=off` disable the plugin Git and coordination-write hooks per session.
 
+## Local vs Cloud / Hook-Less Enforcement Matrix
+
+Local hooks catch mistakes early inside interactive or unattended sessions, but they are host-dependent and opt-outable. Across every host — especially cloud and hook-less environments — CI (`scripts/check.sh` and GitHub Actions) and `.github/CODEOWNERS` (enforced by GitHub branch protection's "Require review from Code Owners", not CI scripts) form the universal unbypassable backstop when branch protection marks those CI checks and CODEOWNERS reviews as required.
+
+| Host / Surface | `PreToolUse` process hooks (`git-guard`, `mstar-write-gate` / tamper-lock) | `Stop` auto-verify hook (`mstar-verify-stop` + `scripts/check.sh`) | Native plugin tool gates | Universal unbypassable backstop |
+|---|---|---|---|---|
+| `zcode` (CLI only; not desktop) | Wired via `hooks/hooks.json` (`MSTAR_BRANCH_GUARD=off` / `MSTAR_WRITE_GATE=off`) | Wired via `hooks/hooks.json` (autonomous-only: `CLAUDE_CODE_REMOTE=true`, `MSTAR_AUTONOMOUS_STOP=1`, or `.mstar-autonomous-stop`; 3-try breaker; `MSTAR_AUTONOMOUS_STOP=0`/`=off`) | — | CI + `.github/CODEOWNERS` + protected default branch |
+| `qoder` | Wired via `.qoder-plugin/hooks.json` (`MSTAR_BRANCH_GUARD=off` / `MSTAR_WRITE_GATE=off`) | Not wired | — | CI + `.github/CODEOWNERS` + protected default branch |
+| `opencode` (`@mstar-harness/opencode-v2`) | Not wired (no file-style process hooks) | Not wired | `Tool.Error` refusals on `write`/`edit`/`subagent` (excludes `patch`, `shell`, Code Mode) + caller-scoped anti-recursion | CI + `.github/CODEOWNERS` + protected default branch |
+| `dsh` (`@mstar-harness/dsh`) | Not wired (no file-style process hooks) | Not wired | `roleGate` + `dispatchBinding` anti-recursion | CI + `.github/CODEOWNERS` + protected default branch |
+| `omp` (`@mstar-harness/omp`) | Not wired (no file-style process hooks) | Not wired | `mstar_coordinator` + advisory `goal-verification.js` hints (never blocks) | CI + `.github/CODEOWNERS` + protected default branch |
+| `stepcode`, `devin` (CLI/Desktop & Cloud VMs), `agy`, `cursor`, `claude`, `kimi`, `codex`, `zcode` desktop | Not wired by plugin manifest (advisory unless a separate extension supplies a gate) | Not wired by plugin manifest | — | CI + `.github/CODEOWNERS` + protected default branch |
+
 ## devin
 
 - **Entry & clarify:** `commands/` is not loaded on Devin; invoke `/morning-star-harness:pm` or `/morning-star-harness:drt` and execute command docs delivered as request text. Use `message_user` for clarification and Bot Inbox owner approvals. All four shared host-hook anchors are no-op.
@@ -26,6 +39,7 @@ Per-host runtime traps, payloads, hooks, and delivery limits not inferable from 
 
 - **Entry & custom agents:** native plugins load `skills/` and `agents/` (which omit `tools:`, so bare `agy plugin install` mounts roles read-only); `mstar-harness init --target agy` installs `agy/agents/*.md` with explicit `tools:` into `~/.gemini/config/agents/` (global) or `.agents/agents/` (project, also symlinking `/amazing-*` and `/codebase-*` into `.agents/skills/`).
 - **Dispatch (`invoke_subagent`):** set `TypeName` to `<role-id>` when listed and equipped, else fall back to `TypeName: "self"` + C5b prompt binding when a role subagent lacks write/shell tools (keep `research` read-only); use `Model: "inherit"`, `Workspace: "inherit"` for pre-created worktree paths (`branch`/`share` only when isolating concurrent writers without one), `send_message` by `conversationId`, and `swarm` only for `/swarm`. Host hooks are no-op.
+- **Model override quirk:** custom agent files under `~/.gemini/config/agents/*.md` carrying `model: inherit` override `invoke_subagent`'s `Model` argument on `agy`; when a coordinator needs a non-inherited subagent model, dispatch via `TypeName: "self"` with C5b role-shell binding and the explicit `Model` argument (note that `TypeName: "self"` inherits the parent's full write/shell tools, so read-only seats dispatched via `self` rely on role/prompt discipline — `qc-specialist-shared.md` NEVER rules — rather than tool-level restriction).
 
 ## cursor
 
