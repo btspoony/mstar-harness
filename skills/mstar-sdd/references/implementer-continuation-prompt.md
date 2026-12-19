@@ -1,6 +1,6 @@
 # Implementer continuation prompt (sticky session)
 
-Use when PM continues **`sdd_implementer_session: sticky`** for Task N>1. Host: **resume** same agent when supported (`sticky-implementer-session.md`).
+Use when PM continues a **sticky session** (`implementer-session.json`) for Task N>1 (`sticky-implementer-session.md`).
 
 ```
 Dispatch:

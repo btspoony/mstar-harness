@@ -79,7 +79,7 @@ A CLI claim is proven when:
 |---|---|
 | `references/plan-and-workflow.md` | plan / workflow families: verb and role boundaries, refusal codes, JSON envelopes, the completion sequence, the CAS read-modify-write shape |
 | `references/status-and-registers.md` | ACTIVE store authority, lifecycle close, issue store and read-only historical status/snapshot inputs; authorization and native database recovery |
-| `references/checks-and-lints.md` | maintainer validators and lints that skill callouts cite: what each checks, its owning skill, its exit codes |
+| `references/checks-and-lints.md` | validators, lints, and probes (`pr checks`, `roles dispatch`): scope, owner, exit codes |
 | `references/preconditions.md` | harness-root resolution, control root vs feature worktree, neutral cwd, session identity, tokens, and how each missing precondition presents itself |
 
 Command help is the flag reference. Installation and host setup live in `INSTALL.md` and `mstar-host`.

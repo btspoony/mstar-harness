@@ -1251,9 +1251,16 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         const gate = { ok: violations.length === 0, violations };
         // see packages/engine/src/domains/workflow/run-outcome.ts - both verdicts carry the enforced limit facts, so a refusal names the same recovery the limit declares.
         const runLimits = assignmentRunLimits(fields);
+        const derivedDefaults = {
+          delegation: fields.delegation !== undefined && fields.delegation.trim() !== "" ? fields.delegation : "forbidden",
+          acceptance_gate: "pm-acceptance",
+          findings_cleanup: "allow-residual",
+          who_runs_this_turn: fields.executeAs ?? "",
+        };
         return gate.ok
           ? ok(id, {
               ...gateData(gate),
+              derivedDefaults,
               runLimits,
               ...(validated.delegation === undefined ? {} : { delegation: validated.delegation }),
               ...(validated.review === undefined ? {} : { review: validated.review }),

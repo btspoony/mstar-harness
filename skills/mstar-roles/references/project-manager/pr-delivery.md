@@ -50,15 +50,15 @@ When CI fails or review comments arrive, diagnose and commit fixes locally early
 
 **Push gate (verify before every push):**
 
-1. Confirm required CI and `mstar-inspector*` check-runs on the current head and recent commits (`gh pr view <n> --repo <owner>/<repo> --json commits --jq '.commits[].oid'`) are all `completed` (no queued/in_progress/waiting/pending/requested):
-   - Required CI: `gh pr checks <n> --repo <owner>/<repo> --required` (or project equivalent).
-   - `mstar-inspector*` check-runs (empty output required before push): `for SHA in <those oids>; do gh api --paginate "repos/<owner>/<repo>/commits/$SHA/check-runs?per_page=100" --jq '.check_runs[] | select(.name|startswith("mstar-inspector")) | select(.status != "completed") | {name,status,head_sha}'; done`
+1. Confirm required CI and attached review-bot check-runs on the current head and recent commits are all `completed` (no queued/in_progress/waiting/pending/requested):
+   - Primary probe: `mstar pr checks --pr <n> [--provider <id>] [--bot-check <name>] [--marker-prefix <text>] [--max-pages <n>]` (MCP `mstar_pr` `action: "checks"`) — confirm `pushIdle: true` and inspect `requiredCi`, `bot`, and `activeBlockers`.
+   - Supplement for multi-commit PR history: `mstar iteration push-check --pr <n>` scans `mstar-inspector*` check-runs across PR commits and refuses if any is incomplete.
 2. Attached AI/bot review wave has finished (if job status is unobservable, wait until CI settles and review comments stop arriving for a short quiet window).
 3. Push once only when steps 1–2 pass and local unpushed fixes exist; then wait for the new head's CI and reviews to finish.
 
 Sequence: `observe → fix locally → wait idle → push batch → wait new wave → repeat`. History rewrite / `--force-with-lease` → `mstar-branch-worktree`「History rewrite 与推送安全」.
 
-> **Engine check:** run `mstar iteration push-check [--ci-running] [--review-wave] [--pr <n>]` (`pushCadenceProbe`). With `--pr <n>`, it scans `mstar-inspector*` check-runs across PR commits and refuses if any is incomplete; without `--pr`, it checks caller booleans only and supplements step 1 rather than replacing it. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+> **Engine check:** run `mstar pr checks --pr <n> [--provider <id>] [--bot-check <name>] [--marker-prefix <text>] [--max-pages <n>]` (`evaluatePrChecks`, MCP `mstar_pr` `action: "checks"`) to check `pushIdle`, `requiredCi`, `bot`, and `activeBlockers` on the live head SHA, alongside `mstar iteration push-check [--ci-running] [--review-wave] [--pr <n>]` (`pushCadenceProbe`) to scan `mstar-inspector*` check-runs across PR commits. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 ## Review paths and surfaces
 
@@ -82,23 +82,16 @@ Sequence: `observe → fix locally → wait idle → push batch → wait new wav
 Applies to every attached bot across iteration and standalone routes. A **bot-score waiver** exists on the **iteration route only** (standalone has none). Identify bots by **check-run name** (plus publication marker when emitted), never by login (`<slug>[bot]` varies per installation). For `mstar-inspector`, the check name is `mstar-inspector review` and the comment marker prefix is `<!-- mstar-inspector:review:v1`:
 
 ```bash
-SHA=$(gh pr view <n> --repo <owner>/<repo> --json headRefOid --jq .headRefOid)
-# 1. Check conclusion — page through and take the newest completed run for this head
-gh api --paginate "repos/<owner>/<repo>/commits/$SHA/check-runs?check_name=mstar-inspector%20review&per_page=100" \
-  --jq '.check_runs[] | {status, conclusion, head_sha, completed_at, summary: .output.summary}'
-# 2. Overall review comment — findings, tally, and reviewed head in `publication:v1 … sha=`
-gh api --paginate "repos/<owner>/<repo>/issues/<n>/comments?per_page=100" \
-  --jq '.[] | select(.body|startswith("<!-- mstar-inspector:review:v1")) | {updated_at, head: (.body|capture("sha=(?<s>[0-9a-f]+)").s), verdict: (.body|capture("Verdict: `(?<v>[^`]*)`").v), body}'
-# 3. Anchored line comments — findings that also exist as resolvable threads on this head
-gh api --paginate "repos/<owner>/<repo>/pulls/<n>/comments?per_page=100" \
-  --jq '.[] | select(.commit_id == "'"$SHA"'") | {path, line, body}'
+mstar pr checks --pr <n> [--provider <id>] [--bot-check <name>] [--marker-prefix <text>] [--max-pages <n>]
 ```
 
+> **Engine check:** run `mstar pr checks --pr <n>` (engine `evaluatePrChecks`, MCP `mstar_pr` `action: "checks"`) to bind the live head's required CI, bot check-run, marked comment (`publication:v1 … sha=`), line-comment count, and empty-increment inheritance into `{ head, pushIdle, settled, requiredCi, bot, activeBlockers }`; refuses `pr.checks.{unavailable,wrong-target,unsupported-provider,head-moved,unreadable,page-cap}`. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+
 - **Comment format:** ordinary PR review report layout (`mstar-audit/references/pr-review.md`): verdict (`ship it` / `needs fixes` / `blocked` / `incomplete`), merge-class tally (`must-fix` / `should-fix` / `may-fix` / `nit`), `## 📋 Review`, and `### Findings` blocks.
-- **Read full comment, not threads alone:** a `(+N more findings omitted)` footer means capped findings remain reported — inspect the bot dashboard or treat them as unresolved.
+- **Read full comment, not threads alone:** when `bot.omittedFindingsCount > 0` (`(+N more findings omitted)` footer) or `bot.anchoredLineCommentsCount > 0`, fetch the full overall comment and line comments so capped findings and thread bodies are triaged — never treat omitted items as resolved.
 - **Bind every artifact to one head:** check `head_sha` + bound conclusion, line comment `commit_id`, and comment `publication:v1 … sha=` (only for marker-publishing bots) must match `gh pr view --json headRefOid` (short `commit <sha7>` is a hint only). Marker-less bots bind via check `head_sha` + head-bound score artifact only.
 - **Empty-increment inheritance (marker-publishing bots only):** when `base...head` is empty, `terminalizeCheck(…, "skipped", sinceSha)` publishes no new review while carrying the reviewed head's inherited `success`/`failure`.
-  - Accept only when `gh api "repos/<owner>/<repo>/compare/<comment-sha>...<head>" --jq '{status, ahead_by, behind_by, files: (.files|length)}'` shows `files == 0` and `status` is `identical` or `ahead`, recording both `reviewed` and `current` heads.
+  - Accept only when `mstar pr checks --pr <n>` reports `bot.inherited === true` and `bot.reviewedHead` (backed by compare showing `filesChanged === 0` and `status` `identical` or `ahead`), recording both `reviewed` and `current` heads.
   - Marker-less bots have no inheritance path (push new content or obtain a written waiver naming the finding/score — head-only waivers are escalations only).
 - **Conclusion matrix (`mstar-inspector`):**
   - `success`: published and at/above gate (merge-ready).

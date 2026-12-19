@@ -48,13 +48,13 @@ delegation: forbidden
 task_category: audit
 budget: ${a.budgetLine}
 return_shape: the seat findings in the audit format; stop when the diff or the budget bound is reached
-review_cwd: ${a.worktree}
 diff_basis: ${a.diffBase}
 ---
 
 ## Assignment
 
 Review target: ${a.target}
+Review cwd: ${a.worktree}
 Domain: ${domain}
 Diff basis: ${a.diffBase}
 Stage: Stage 2 domain review — read-only, you never post and never produce the verdict.

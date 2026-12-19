@@ -132,7 +132,7 @@ PR tracker 结果按 `result-settled` 消费一次并派发所属 implementer（
 
 派发纪律 → `mstar-dispatch-gates` · `mstar-sdd` · `mstar-host` § 1。
 
-- **SDD 默认**：独立 ready tasks 并行（各自 fresh implementer + 隔离 worktree）；sticky 可选（`sdd_implementer_session: sticky` → `mstar-sdd/references/sticky-implementer-session.md`）；dispatch prompt 只给路径；Assignment 含 `execution_mode: sdd`、绝对 `sdd_dir`/`worktree_path`/`working_branch`/`plan_path`；不把整份 plan 塞进单个 leaf 冒充 SDD；全部 task 后 `mstar sdd review-package MERGE_BASE HEAD` 交 plan QC。
+- **SDD 默认**：独立 ready tasks 并行（各自 fresh implementer + 隔离 worktree）；sticky 可选（记录在 `{SDD_DIR}/implementer-session.json`，不作 Assignment front matter → `mstar-sdd/references/sticky-implementer-session.md`）；dispatch prompt 只给路径；Assignment 含 `execution_mode: sdd`、绝对 `sdd_dir`/`worktree_path`/`working_branch`/`plan_path`；不把整份 plan 塞进单个 leaf 冒充 SDD；全部 task 后 `mstar sdd review-package MERGE_BASE HEAD` 交 plan QC。
 - **Lead 边界**：PM 产品编辑遵循 `mstar-roles/references/project-manager.md` § PM Execution Boundary；写出 Assignment 但 `Subagent invokes issued: 0` 为 dispatch incomplete，补发 invoke 而不由 PM 顶替；QC 席位按 `mstar review seats`（`mstar-review-qc`）；`Findings cleanup` 默认 `allow-residual`。
 
 ## Feature worktree (per plan)

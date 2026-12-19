@@ -173,11 +173,13 @@ export type ExecutionModeToNOptions = {
 /** Result of {@link executionModeToN}: a GateResult carrying the seat count and the selection it came from — see packages/engine/src/domains/workflow/review-selection.ts `ReviewSelection`. */
 export type ExecutionModeToNResult = GateResult & { n?: number; selection?: ReviewSelection };
 
-const REQUIRED_FIELDS: ReadonlyArray<{ key: "executeAs" | "delegation" | "taskCategory"; label: string; code: string }> = [
+const REQUIRED_FIELDS: ReadonlyArray<{ key: "executeAs" | "taskCategory"; label: string; code: string }> = [
   { key: "executeAs", label: "execute_as", code: "execute-as" },
-  { key: "delegation", label: "delegation", code: "delegation" },
   { key: "taskCategory", label: "task_category", code: "task-category" },
 ];
+
+const DELEGATION_RECOVERY = "omit delegation (defaults to forbidden for leaf roles) or set delegation: forbidden";
+const LEAF_DELEGATION_OK_RE = /^(?:forbidden|n\/a|none)(?:$|[\s(\u2014\u2013:-])/i;
 
 // see packages/engine/src/domains/workflow/review-selection.ts `DelegationReason`
 const DELEGATION_REASON_VALUES: readonly DelegationReason[] = [
@@ -659,8 +661,10 @@ export function declaresWriteIntent(fields: AssignmentFields): boolean {
  * Validate an Assignment's header fields (mstar-dispatch-gates Assignment
  * field contract + mstar-branch-worktree branch-form contract).
  *
- * Required: `Execute as` / `Delegation` / `Task category` present with
- * non-empty values (paste-only shells are caught here — every field missing).
+ * Required: `execute_as` and `task_category` present with non-empty values
+ * (paste-only shells are caught here). `delegation` is optional and defaults
+ * to `"forbidden"` on non-PM leaf roles; explicit blank, non-scalar, or
+ * leaf-granting values are refused.
  * Review-seat and audit rounds must additionally declare both round-bounding
  * fields, `Budget (review / QC seats)` and `Return shape (review / QC
  * seats)` (one violation code per missing label). The complement — every
@@ -694,7 +698,7 @@ export function validateAssignmentFields(assignmentText: string, opts: ValidateA
           "high",
           "dispatch.assignment.shape",
           "the assignment file does not declare Assignment front matter \u2014 a file named by an `Assignment file:` pointer must be an Assignment document",
-          "rewrite the assignment file as a front-matter document (a `---`-fenced YAML block declaring the snake_case keys, e.g. execute_as / delegation / task_category), or pass the assignment inline instead of a pointer",
+          "rewrite the assignment file as a front-matter document (a `---`-fenced YAML block declaring the snake_case keys, e.g. execute_as / task_category), or pass the assignment inline instead of a pointer",
         ),
       ],
     };
@@ -716,10 +720,33 @@ export function validateAssignmentFields(assignmentText: string, opts: ValidateA
       (schemaViolation) => schemaViolation.code !== "document.frontmatter.missing" && !schemaViolation.message.includes("invalid branch declaration"),
     ),
   );
-  const fields = opts.entries !== undefined ? parseAssignmentFieldsFromFrontmatter(opts.entries) : parseAssignmentFields(assignmentText);
+  const entries = opts.entries !== undefined ? opts.entries : extraction.fenced ? safeEntries(extraction.frontmatter) : null;
+  const fields = entries !== null ? parseAssignmentFieldsFromFrontmatter(entries) : parseAssignmentFields(assignmentText);
   const writable = opts.writable !== false;
   for (const { key, label, code } of REQUIRED_FIELDS) {
     requireField(violations, fields[key], label, code);
+  }
+  const normalizedRole = normalizeAssignmentRole(fields.executeAs ?? "");
+  const delegationEntry = entries?.get("delegation");
+  if (delegationEntry !== undefined && (fields.delegation === undefined || delegationEntry.kind === "block-scalar")) {
+    violations.push(
+      violation("high", "assignment.field.delegation", "delegation must be a non-blank scalar", DELEGATION_RECOVERY),
+    );
+  } else if (fields.delegation !== undefined) {
+    if (fields.delegation === "") {
+      violations.push(
+        violation("high", "assignment.field.delegation", "delegation must be non-empty", DELEGATION_RECOVERY),
+      );
+    } else if (normalizedRole !== "project-manager" && !LEAF_DELEGATION_OK_RE.test(fields.delegation.trim())) {
+      violations.push(
+        violation(
+          "high",
+          "assignment.field.delegation",
+          `leaf role "${normalizedRole || fields.executeAs || "unknown"}" cannot grant delegation (${JSON.stringify(fields.delegation)})`,
+          DELEGATION_RECOVERY,
+        ),
+      );
+    }
   }
   if (fields.writeDomain !== undefined && fields.writeDomain !== "control" && fields.writeDomain !== "work") {
     violations.push(violation("high", "assignment.field.write-domain-unknown",
@@ -932,8 +959,8 @@ export function validateAssignmentFields(assignmentText: string, opts: ValidateA
           violation(
             "high",
             "assignment.field.delegation-reasons-empty",
-            "delegation_reasons is declared but lists no reasons; declare valid non-empty delegation_reasons plus delegation_reason to keep the decision, or remove every declared key among delegation_reasons, delegation_reason, delegation_isolated and delegation_unit while retaining the required delegation key to omit the optional delegation decision",
-            `declare at least one delegation_reasons entry as one of: ${DELEGATION_REASON_VALUES.join(", ")}, plus delegation_reason: <reason>, or remove every declared key among delegation_reasons, delegation_reason, delegation_isolated and delegation_unit while retaining the required delegation key to omit the optional delegation decision`,
+            "delegation_reasons is declared but lists no reasons; declare valid non-empty delegation_reasons plus delegation_reason to keep the decision, or remove every declared key among delegation_reasons, delegation_reason, delegation_isolated and delegation_unit to omit the optional delegation decision",
+            `declare at least one delegation_reasons entry as one of: ${DELEGATION_REASON_VALUES.join(", ")}, plus delegation_reason: <reason>, or remove every declared key among delegation_reasons, delegation_reason, delegation_isolated and delegation_unit to omit the optional delegation decision`,
           ),
         );
       } else {

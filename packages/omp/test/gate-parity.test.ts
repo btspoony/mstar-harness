@@ -528,7 +528,7 @@ No branch form here.
     const inline = gate2();
     const inlineResult = (await inline.handler(dispatchEvent(unshapedHard))) as { block: boolean; reason: string } | undefined;
     expect(inlineResult?.block).toBe(true);
-    expect(inlineResult?.reason).toContain("assignment.field.delegation");
+    expect(inlineResult?.reason).toContain("assignment.field.task-category");
 
     mkdirSync(join(harness, "assignments"), { recursive: true });
     const file = join(harness, "assignments", "hard-parity.md");
@@ -536,7 +536,7 @@ No branch form here.
     const pointer = gate2();
     const pointerResult = (await pointer.handler(dispatchEvent(`Assignment file: ${file}`))) as { block: boolean; reason: string } | undefined;
     expect(pointerResult?.block).toBe(true);
-    expect(pointerResult?.reason).toContain("assignment.field.delegation");
+    expect(pointerResult?.reason).toContain("assignment.field.task-category");
   });
 
   test("a body-label prompt is vetoed in the soft tree with both recoveries (the refusal is terminal)", async () => {

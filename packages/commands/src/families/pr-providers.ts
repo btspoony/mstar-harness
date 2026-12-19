@@ -1,4 +1,12 @@
-import type { ReviewInlineComment, ReviewThreadFacts } from "@mstar-harness/engine/review-qc";
+import type {
+  PrCommitCheckRunInput,
+  PrCompareInput,
+  PrIssueCommentInput,
+  PrLineCommentInput,
+  PrRequiredCheckInput,
+  ReviewInlineComment,
+  ReviewThreadFacts,
+} from "@mstar-harness/engine/review-qc";
 import { refusalEnvelope } from "../envelope.js";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
 
@@ -61,6 +69,42 @@ export interface ReviewPublisher {
     Promise<{ ok: true; value: { reviewUrl: string } | undefined } | { ok: false; failure: ReviewPostFailure }>;
 }
 
+export interface PrChecksSnapshot {
+  head: string;
+  requiredChecks: PrRequiredCheckInput[];
+  checkRuns: PrCommitCheckRunInput[];
+  issueComments: PrIssueCommentInput[];
+  lineComments: PrLineCommentInput[];
+  compare: PrCompareInput | null;
+}
+
+/**
+ * A named forge adapter for `pr checks`. `resolve` proves the requested pull
+ * request exists and returns its head SHA, host, owner, repo, and commit OIDs;
+ * `readChecks` returns the required CI checks, check-runs, comments, and any
+ * empty-increment compare payload pinned to that host.
+ */
+export interface PrChecksProvider {
+  resolve(
+    input: { pr: number; requested: string },
+    context: InvocationContext,
+  ): Promise<MergeGateOutcome<{ head: string; host: string; owner: string; repo: string; commitShas: string[] }>>;
+  readChecks(
+    input: {
+      host: string;
+      owner: string;
+      repo: string;
+      pr: number;
+      head: string;
+      commitShas: string[];
+      botCheck: string;
+      markerPrefix: string;
+      maxPages: number;
+    },
+    context: InvocationContext,
+  ): Promise<MergeGateOutcome<PrChecksSnapshot>>;
+}
+
 export const mergeGateProviders = new Map<string, MergeGateProvider>();
 
 /** why: the seam exists so a second forge — or a test fixture — plugs in by id; production registers GitHub only. */
@@ -75,6 +119,18 @@ export function registerMergeGateProvider(id: string, provider: MergeGateProvide
  */
 export function ensureMergeGateProvider(id: string, provider: MergeGateProvider): void {
   if (!mergeGateProviders.has(id)) mergeGateProviders.set(id, provider);
+}
+
+export const prChecksProviders = new Map<string, PrChecksProvider>();
+
+/** Register a forge or fixture adapter for `pr checks` by id. */
+export function registerPrChecksProvider(id: string, provider: PrChecksProvider): void {
+  prChecksProviders.set(id, provider);
+}
+
+/** Install the built-in `pr checks` adapter only where nothing is registered yet. */
+export function ensurePrChecksProvider(id: string, provider: PrChecksProvider): void {
+  if (!prChecksProviders.has(id)) prChecksProviders.set(id, provider);
 }
 
 

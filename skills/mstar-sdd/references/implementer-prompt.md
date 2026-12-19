@@ -1,6 +1,6 @@
 # Implementer subagent prompt template
 
-Use when PM dispatches an SDD implementer (`mstar-sdd`) — **first task** or **`sdd_implementer_session: fresh`**.
+Use when PM dispatches an SDD implementer (`mstar-sdd`) — **first task** or **fresh session**.
 
 For **sticky** continuation (task 2+), use **`implementer-continuation-prompt.md`** instead.
 

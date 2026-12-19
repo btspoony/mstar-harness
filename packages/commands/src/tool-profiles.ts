@@ -118,6 +118,7 @@ export const RUNTIME_TOOL_PROFILE: readonly string[] = [
   "review.report-path",
   "review.verify",
   "pr.review.post",
+  "pr.checks",
   "pr.merge-gate",
   "sdd.exec",
   "worktree.cleanup",

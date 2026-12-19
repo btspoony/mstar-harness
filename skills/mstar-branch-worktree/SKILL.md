@@ -13,7 +13,7 @@ Read `mstar-harness-core` first on a `lead` startup or a `standard`-preset load;
 - **Assignment 须含其一（front matter 键）**：`working_branch: <existing>` | `working_branch: create <new> from <base>` | `branch_policy: direct on <branch> — <reason>`。
 - **L1:** Git-derived main/control root + separate recorded delivery checkout + distinct row metadata.worktree_path/source branch. Atomic coordination and serial delivery merges remain; no per-row execution lease.
 - **L2（同 plan 内 ≥2 可写并发）**：派发 **前** 完成 **`references/parallel-writable-pre-dispatch.md`**（含 `git worktree`、绝对 **`worktree_path`**；**N 次并行 invoke ≠ 已隔离**）。单 plan 多轨时 **L1 不替代 L2**。
-- **Before QC / PM Acceptance:** integrate reviewed changes into one `working_branch` HEAD; QC and acceptance use text-identical `review_cwd`, `plan_id`, `review_range` / `diff_basis` and branch fields.
+- **Before QC / PM Acceptance:** integrate reviewed changes into one `working_branch` HEAD; QC and acceptance use text-identical `worktree_path` (review checkout path), `plan_id`, `review_range` / `diff_basis` and branch fields.
 
 ## 门禁摘要
 
