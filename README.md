@@ -40,20 +40,20 @@ Install through each host's native plugin manager, or run `@mstar-harness/cli in
 
 | Host | MCP | Role Subagents | Runtime Hooks & Gates | Cross-Session `orche` | UI |
 | --- | :---: | :---: | :---: | :---: | :---: |
-| **dsh** | 🔧 Profile | ✅ Agent Teams | ✅ Native gates | ✅ Agent Teams + 🔧 `herdr` | ✅ Sidebar |
-| **omp** | ✅ | ✅ | ✅ Coordinator | ✅ `agent://` + 🔧 `herdr` | — |
-| **OpenCode** | ✅ | ✅ | ✅ Tool gates | 🔧 `herdr` | — |
-| **ZCode** | ✅ | ✅ | ✅ CLI hooks | 🔧 `herdr` | — |
-| **Cursor** | ✅ | ✅ Resumable | — | 🔧 `herdr` | — |
-| **Codex** | ✅ | 🔧 CLI init | — | 🔧 `herdr` | — |
-| **Antigravity (`agy`)** | ✅ | 🔧 CLI init | — | 🔧 `herdr` | — |
-| **Kimi Code** | ✅ | 🔧 Built-in + Swarm | — | 🔧 `herdr` | — |
-| **StepCode** | ✅ | 🔧 Roles / generic | — | 🔧 `herdr` | — |
-| **Devin** | ✅ | ✅ CLI / Cloud | ✅ Cloud isolation | ✅ Cloud + 🔧 `herdr` | — |
-| **Qoder** | ✅ | ✅ | ✅ CLI hooks | 🔧 `herdr` | — |
-| **Claude Code** | 🔧 Manual | 🧪 Pending | — | 🔧 `herdr` | — |
+| **dsh** | 🔧 Profile | ✅ Agent Teams | ✅ Native gates | ✅ Agent Teams + 🔧 `herdr` / `rex` | ✅ Sidebar |
+| **omp** | ✅ | ✅ | ✅ Coordinator | ✅ `agent://` + 🔧 `herdr` / `rex` | — |
+| **OpenCode** | ✅ | ✅ | ✅ Tool gates | 🔧 `herdr` / `rex` | — |
+| **ZCode** | ✅ | ✅ | ✅ CLI hooks | 🔧 `herdr` / `rex` | — |
+| **Cursor** | ✅ | ✅ Resumable | — | 🔧 `herdr` / `rex` | — |
+| **Codex** | ✅ | 🔧 CLI init | — | 🔧 `herdr` / `rex` | — |
+| **Antigravity (`agy`)** | ✅ | 🔧 CLI init | — | 🔧 `herdr` / `rex` | — |
+| **Kimi Code** | ✅ | 🔧 Built-in + Swarm | — | 🔧 `herdr` / `rex` | — |
+| **StepCode** | ✅ | 🔧 Roles / generic | — | 🔧 `herdr` / `rex` | — |
+| **Devin** | ✅ | ✅ CLI / Cloud | ✅ Cloud isolation | ✅ Cloud + 🔧 `herdr` / `rex` | — |
+| **Qoder** | ✅ | ✅ | ✅ CLI hooks | 🔧 `herdr` / `rex` | — |
+| **Claude Code** | 🔧 Manual | 🧪 Pending | — | 🔧 `herdr` / `rex` | — |
 
-Legend: ✅ built-in/native · 🔧 setup/CLI/`herdr` or `herdr-core` · 🧪 pending verification · — shared Local Dashboard & CI backstop.
+Legend: ✅ built-in/native · 🔧 setup/CLI/`herdr` / `herdr-core` / `rex` · 🧪 pending verification · — shared Local Dashboard & CI backstop.
 
 Quick install per host (full options in [`INSTALL.md`](INSTALL.md)):
 
