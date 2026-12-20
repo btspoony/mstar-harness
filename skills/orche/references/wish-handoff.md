@@ -22,8 +22,8 @@ Wish facts+source pre-launch; ACs pre-edit; no DB row/gate.
 1. `references/channel.md`: read carrier skill/`--help`. **Stage 1:** launch `pm` (or parallel `pm`s in sibling worktrees); for `async-sidecar`, co-launch `mgr` (`awaiting-lock`) or hold until Stage 2. **Stage 2 (`plan(locked)`):** `pm` returns `workflow_id`, `plan_id`, `plan_path`, `base_sha`, `branch`; `orche` activates/launches `mgr` with those anchors + `pm` address. Single-session fallback keeps `sync-checkpoint` on `pm` + fresh `verifier`.
 2. Confirm address; no duplicate; inspect before retry. Report paths, addresses, worktrees, topology, states, `AC | Evidence | Result`.
 ### PR Merge Supervision & Sign-Off (opt-in)
-- Default: denied. At startup ask Owner to delegate (silence = denied). Record `pr_merge_signoff_delegated: owner-opted-in` in Lead Design + report.
-- Only when delegated: sign off **exact PR + head SHA** (push invalidates) after CI, bot bar, and `mstar pr merge-gate` (human-Owner waivers only) pass. No code, `store.db` row, `Done`, or merge execution.
+- Default denies PR merge sign-off. At startup ask Owner whether to delegate **PR Merge Supervision & Sign-Off** (silence = denied). Record `pr_merge_signoff_delegated: owner-opted-in` in Lead Design + report.
+- Only when delegated: sign off **exact PR + current head SHA** (push invalidates) after CI, bot bar, and `mstar pr merge-gate` (0 unresolved threads or human-Owner named waivers) pass; `orche` never waives threads or bot bars. No code, `store.db` row, `Done`, or `git merge`/`gh pr merge`.
 ### Launch Prompt Template
 Line 1 ONLY host trigger (no quotes/backticks); Boot line 2; `pm`+`mgr` -> 2 messages.
 <host-resolved pm skill trigger>
