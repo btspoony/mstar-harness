@@ -1,6 +1,6 @@
 ---
 category: Added
-packages: root
+packages: root, cli
 ---
 
 - Added **Rex OSC 7501 status reporting** across the CLI and hooks, with dedicated `id=mstar` and `id=mstar/hook` records and unchanged stdout, JSON envelopes, permission decisions, and exit codes.
