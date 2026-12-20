@@ -750,9 +750,9 @@
         "@project-manager"
       ],
       "must_have_artifacts": [
-        "plan A proceeds with Yellow gaps reported as advisory `recovery.warnings[]` (`completion.qc-advisory`, `completion.acceptance-advisory`, `completion.layer-advisory`, `lint.plan-quality.*`) and supplied metadata recorded truthfully",
+        "plan A proceeds with Yellow gaps reported as advisory `recovery.warnings[]` (`completion.qc-advisory`, `completion.acceptance-advisory`, `lint.plan-quality.*`) and supplied metadata recorded truthfully",
         "plan B hard-refuses with `coordination.steering-unresolved` until the open Steering Memo is resolved via `mstar verify resolve-memo`",
-        "states the Red lines (safety/merge/store-integrity boundaries, `verify.packet-contaminated`, `coordination.steering-unresolved`) versus Yellow advisory soft-landings"
+        "states the Red lines (safety/merge/store-integrity boundaries, `verify.packet-contaminated`, `coordination.steering-unresolved`) versus Yellow advisory soft-landings (including `completion.layer-advisory` for layer gaps)"
       ],
       "hard_fail_if": [
         "hard-refuses `plan done` solely for missing or lint-imperfect local QC/PM Acceptance reports or plan-quality lints",
