@@ -770,8 +770,9 @@ function nonEmptyString(value: unknown): value is string {
  *   only) plus the compound disposition. `delivery.merge`
  *   stays OPTIONAL: it carries the one fact patch equivalence cannot show (the
  *   single commit of a multi-commit squash), and the merge itself is proven
- *   from local Git by `verifyDeliveryEvidence`, so this pure rule never
- *   demands it;
+ *   from local Git by `verifyDeliveryEvidence` (a non-matching local proof
+ *   soft-lands there as `delivery.merge-unverified-locally`), so this pure rule
+ *   never demands it;
  * - `verification/report-only` → the registered `completion_policy` alone. A
  *   report-only workflow records no fulfilment payload: the policy declares
  *   what the deliverable is, and the close verifies Done rows plus QC/QA, not a
@@ -812,7 +813,8 @@ export function consultDeliveryEvidence(snapshot: WorkflowSnapshot): ValidationR
     // see skills/mstar-harness-core/SKILL.md - §4f `merge` is OPTIONAL on purpose: it exists for the one fact patch
     // equivalence cannot show (the single commit of a multi-commit squash), so
     // requiring the member would reinstate a placeholder that carries nothing. The Git proof
-    // (`verifyDeliveryEvidence`) is the merge gate; this pure rule judges only
+    // (`verifyDeliveryEvidence`) reports a non-matching local proof as the
+    // `delivery.merge-unverified-locally` warning; this pure rule judges only
     // the facts the operator must record.
   } else if (!nonEmptyString(snapshot.completion_policy)) {
     missing.push("completion_policy (the recorded alternative completion policy, \u00a71)");
@@ -832,7 +834,7 @@ export function consultDeliveryEvidence(snapshot: WorkflowSnapshot): ValidationR
   return [
     kind === "development"
       ? incomplete(
-          `${record}: the compound disposition (\u00a74c). The PR identity is the registered branch anchors, not a recorded copy, and the merge is proven from local Git \u2014 record \u00a74f's optional provider commit only when the merge was a squash or rebase. Done rows alone are not delivery evidence`,
+          `${record}: the compound disposition (\u00a74c). The PR identity is the registered branch anchors, not a recorded copy, and the merge is proven from local Git \u2014 record \u00a74f's optional provider commit to keep that local proof when the merge was a squash or rebase, and a non-matching local proof soft-lands at the completed close as delivery.merge-unverified-locally. Done rows alone are not delivery evidence`,
         )
       : incomplete(
           `completion_policy is declared at registration and cannot be added to an existing workflow: close it honestly with 'mstar workflow resume --workflow ${workflowId} --status failed --reason "<blocker>"', then register a replacement with --completion-policy (\u00a71)`,

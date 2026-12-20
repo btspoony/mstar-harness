@@ -823,24 +823,69 @@ export function deliveryRef(cwd: string, branch: string, remoteFirst: boolean): 
  * ancestor of the target too, so "some ancestor was recorded" is exactly the
  * unverifiable attestation this rule replaced.
  *
- * Anything else is refused with the cause and a recovery; the engine never
- * queries a provider. A checkout with neither target ref, a delivery branch with
- * no surviving ref, or a squash commit that was never fetched is therefore a
- * refusal, never a pass — while a stale LOCAL target head is not, because the
- * fetched remote ref is read first.
+ * The engine never queries a provider. A missing/unreadable recorded checkout
+ * or an unresolved target ref stays a hard `PHASE6_DELIVERY_MERGE_UNPROVEN`
+ * because the truth is unobservable. When the checkout and target ref are
+ * readable, a non-matching proof is the squash or post-completion landing case:
+ * it soft-lands as the advisory `delivery.merge-unverified-locally` warning
+ * naming the target branch and observed HEAD SHA instead of refusing the close.
  */
-export function verifyDeliveryEvidence(snapshot: WorkflowSnapshot): ValidationResult[] {
+export type DeliveryMergeWarning = ResolutionWarning & Readonly<{
+  details: Readonly<{ target_branch: string; observed_head_sha: string; workflow_id: string }>;
+}>;
+
+/**
+ * Result of the completed-close delivery proof: hard violations refuse, and
+ * advisory merge-proof warnings let the completed close proceed.
+ */
+export type DeliveryEvidenceVerification = Readonly<{
+  violations: ValidationResult[];
+  warnings: DeliveryMergeWarning[];
+}>;
+
+type DeliveryProofOutcome =
+  | { kind: "proven" }
+  | { kind: "hard"; violations: ValidationResult[] }
+  | { kind: "unproven"; violations: ValidationResult[]; targetBranch: string; observedHeadSha: string };
+
+function mergeUnverifiedWarning(
+  workflowId: string,
+  targetBranch: string,
+  observedHeadSha: string,
+  violations: readonly ValidationResult[],
+): DeliveryMergeWarning {
+  return {
+    code: "delivery.merge-unverified-locally",
+    message:
+      `Workflow '${workflowId}' could not verify its delivery merge locally: target branch ${targetBranch} is observed at HEAD ` +
+      `${observedHeadSha}, and the completed close proceeds with this advisory (${violations.map((entry) => entry.message).join("; ")})`,
+    details: { target_branch: targetBranch, observed_head_sha: observedHeadSha, workflow_id: workflowId },
+  };
+}
+
+export function verifyDeliveryEvidence(snapshot: WorkflowSnapshot): DeliveryEvidenceVerification {
   const violations = consultDeliveryEvidence(snapshot);
-  if (violations.length > 0) return violations;
+  if (violations.length > 0) return { violations, warnings: [] };
   // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f —
   // a `development` plan proves its delivery branch reached the target; an
   // iteration proves the chain top of its delivery line reached the target.
-  const proof = snapshot.type === "plan"
-    ? (snapshot.delivery_kind === "development" ? deliveryMergeViolations(snapshot) : [])
-    : (snapshot.type === "iteration" ? iterationDeliveryViolations(snapshot) : []);
-  return proof.map((entry) => entry.code === "PHASE6_DELIVERY_MERGE_UNPROVEN"
-    ? deliverableRepair(entry, snapshot)
-    : entry);
+  const proof: DeliveryProofOutcome = snapshot.type === "plan"
+    ? (snapshot.delivery_kind === "development" ? deliveryMergeViolations(snapshot) : { kind: "proven" })
+    : (snapshot.type === "iteration" ? iterationDeliveryViolations(snapshot) : { kind: "proven" });
+  if (proof.kind === "proven") return { violations: [], warnings: [] };
+  if (proof.kind === "hard") {
+    return {
+      violations: proof.violations.map((entry) => entry.code === "PHASE6_DELIVERY_MERGE_UNPROVEN"
+        ? deliverableRepair(entry, snapshot)
+        : entry),
+      warnings: [],
+    };
+  }
+  const workflowId = isNonEmptyString(snapshot.id) ? snapshot.id : "<unknown>";
+  return {
+    violations: [],
+    warnings: [mergeUnverifiedWarning(workflowId, proof.targetBranch, proof.observedHeadSha, proof.violations)],
+  };
 }
 
 /**
@@ -1024,7 +1069,7 @@ function nulSeparated(output: Buffer): string[] {
   return text === "" ? [] : text.split("\0").filter((path) => path !== "");
 }
 
-function deliveryMergeViolations(snapshot: WorkflowSnapshot): ValidationResult[] {
+function deliveryMergeViolations(snapshot: WorkflowSnapshot): DeliveryProofOutcome {
   const workflowId = isNonEmptyString(snapshot.id) ? snapshot.id : "<unknown>";
   const branch = isPlainObject(snapshot.branch) ? snapshot.branch : {};
   // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
@@ -1041,11 +1086,11 @@ function deliveryMergeViolations(snapshot: WorkflowSnapshot): ValidationResult[]
     checkout: "plan checkout",
     targetTail: "; a recorded merge commit cannot substitute for the missing target ref.",
   });
-  if ("violations" in base) return base.violations;
+  if ("violations" in base) return { kind: "hard", violations: base.violations };
   const { checkout, target } = base;
   // see docs/specs/architecture/store-authority.md - A merge commit or fast-forward: the delivery tip is itself upstream.
   const tip = deliveryRef(checkout, deliveryBranch, false);
-  if (tip !== undefined && gitIsAncestor(checkout, tip, target)) return [];
+  if (tip !== undefined && gitIsAncestor(checkout, tip, target)) return { kind: "proven" };
 
   const recordedMerge = isPlainObject(snapshot.delivery) && isPlainObject(snapshot.delivery.merge) ? snapshot.delivery.merge : undefined;
   const recordedCommit = isNonEmptyString(recordedMerge?.commit) ? recordedMerge.commit : undefined;
@@ -1073,7 +1118,7 @@ function deliveryMergeViolations(snapshot: WorkflowSnapshot): ValidationResult[]
       // skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f;
       // a merge-bearing history falls through to the recorded-commit proof.
       const merges = gitRead(checkout, ["rev-list", "--merges", `${target}..${tip}`]);
-      if (merges === "") return [];
+      if (merges === "") return { kind: "proven" };
       unproven.push(
         merges === undefined
           ? `${target}..${tip} could not be read in ${checkout}, so the all-equivalent 'git cherry' result cannot be trusted as a merge-free proof`
@@ -1102,7 +1147,7 @@ function deliveryMergeViolations(snapshot: WorkflowSnapshot): ValidationResult[]
       );
     } else {
       const mergedPatch = gitPatchId(checkout, `${recordedCommit}^`, recordedCommit);
-      if (mergedPatch !== undefined && mergedPatch === deliveryPatch) return [];
+      if (mergedPatch !== undefined && mergedPatch === deliveryPatch) return { kind: "proven" };
       unproven.push(
         mergedPatch === undefined
           ? `the recorded delivery.merge.commit ${recordedCommit} has no readable diff in ${checkout}`
@@ -1147,7 +1192,7 @@ function deliveryMergeViolations(snapshot: WorkflowSnapshot): ValidationResult[]
       } else {
         const atTip = new Set(nulSeparated(changed));
         const missed = [...new Set(nulSeparated(differs).filter((path) => atTip.has(path)))].sort();
-        if (missed.length === 0) return [];
+        if (missed.length === 0) return { kind: "proven" };
         const listed = missed.length <= 5 ? missed.join(", ") : `${missed.slice(0, 5).join(", ")} and ${missed.length - 5} more`;
         unproven.push(
           `the last recorded delivery.merge.commits[${recordedCommits.length - 1}] ${last} is contained in ${targetBranch} (${target}) but does not carry the delivery's changed paths: ${listed} differ between it and the delivery tip ${tip}`,
@@ -1156,10 +1201,15 @@ function deliveryMergeViolations(snapshot: WorkflowSnapshot): ValidationResult[]
     }
   }
 
-  return mergeUnproven(
-    `Workflow '${workflowId}' cannot prove its delivery merge: ${unproven.join("; ")}`,
-    `Fetch the target branch into the plan checkout and retry the close; if ${deliveryBranch} has no ref there, restore or fetch refs/heads/${deliveryBranch} first, then ${record}. A recorded commit must carry the delivery's own diff \u2014 with several recorded commits the last one must carry every path the delivery changed \u2014 and a squash that resolved conflicts differently has no local proof \u2014 record that outcome instead with 'mstar workflow resume --workflow ${workflowId} --status stopped --reason <why>'.`,
-  );
+  return {
+    kind: "unproven",
+    violations: mergeUnproven(
+      `Workflow '${workflowId}' cannot prove its delivery merge: ${unproven.join("; ")}`,
+      `Fetch the target branch into the plan checkout and retry the close; if ${deliveryBranch} has no ref there, restore or fetch refs/heads/${deliveryBranch} first, then ${record}. A recorded commit must carry the delivery's own diff \u2014 with several recorded commits the last one must carry every path the delivery changed \u2014 and a squash that resolved conflicts differently has no local proof \u2014 record that outcome instead with 'mstar workflow resume --workflow ${workflowId} --status stopped --reason <why>'.`,
+    ),
+    targetBranch,
+    observedHeadSha: target,
+  };
 }
 
 /**
@@ -1226,7 +1276,7 @@ function treeEntryAt(checkout: string, commit: string, path: string): { mode: st
   return { mode, object };
 }
 
-function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResult[] {
+function iterationDeliveryViolations(snapshot: WorkflowSnapshot): DeliveryProofOutcome {
   const workflowId = isNonEmptyString(snapshot.id) ? snapshot.id : "<unknown>";
   const branch = isPlainObject(snapshot.branch) ? snapshot.branch : {};
   const delivery = isPlainObject(snapshot.delivery) ? snapshot.delivery : {};
@@ -1235,10 +1285,13 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
   const stopped = `record that outcome instead with 'mstar workflow resume --workflow ${workflowId} --status stopped --reason <why>'`;
   if (deliveryBranch === undefined || targetBranch === undefined) {
     const missing = deliveryBranch === undefined ? "delivery.head_ref" : "branch.target";
-    return mergeUnproven(
-      `Workflow '${workflowId}' cannot prove its delivery merge: the iteration records no ${missing}, so its delivery line has no tip to prove against a target`,
-      `A terminal close of an iteration proves its delivery line landed, which needs both the delivery head ref and the target anchor; if the close is genuinely unprovable, ${stopped}.`,
-    );
+    return {
+      kind: "hard",
+      violations: mergeUnproven(
+        `Workflow '${workflowId}' cannot prove its delivery merge: the iteration records no ${missing}, so its delivery line has no tip to prove against a target`,
+        `A terminal close of an iteration proves its delivery line landed, which needs both the delivery head ref and the target anchor; if the close is genuinely unprovable, ${stopped}.`,
+      ),
+    };
   }
   // The iteration's own checkout authority is its recorded delivery worktree;
   // plan-row worktrees are only the fallback once it is gone —
@@ -1256,7 +1309,7 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
     },
     isNonEmptyString(snapshot.delivery_worktree_path) ? [snapshot.delivery_worktree_path] : [],
   );
-  if ("violations" in base) return base.violations;
+  if ("violations" in base) return { kind: "hard", violations: base.violations };
   const { checkout, target } = base;
   // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a recorded
   // close delta keeps the pre-delta accepted head as `accepted_floor`; the terminal
@@ -1267,12 +1320,15 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
     ? (isNonEmptyString(delivery.head_sha) ? delivery.head_sha : undefined)
     : (isNonEmptyString(floor.head_sha) ? floor.head_sha : undefined);
   if (accepted === undefined) {
-    return mergeUnproven(
-      `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} records no accepted delivery result (delivery.head_sha), so its landed chain cannot be measured`,
-      `An accepted layer records the result it published; if this store predates that fact, land the delivery line again through a verified advance or record the close as stopped with 'mstar workflow resume --workflow ${workflowId} --status stopped --reason <why>'.`,
-    );
+    return {
+      kind: "hard",
+      violations: mergeUnproven(
+        `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} records no accepted delivery result (delivery.head_sha), so its landed chain cannot be measured`,
+        `An accepted layer records the result it published; if this store predates that fact, land the delivery line again through a verified advance or record the close as stopped with 'mstar workflow resume --workflow ${workflowId} --status stopped --reason <why>'.`,
+      ),
+    };
   }
-  return proveLandedDelivery({
+  const proof = proveLandedDeliveryOutcome({
     workflowId,
     checkout,
     deliveryBranch,
@@ -1282,6 +1338,10 @@ function iterationDeliveryViolations(snapshot: WorkflowSnapshot): ValidationResu
     baseSha: isNonEmptyString(delivery.base_sha) ? delivery.base_sha : undefined,
     branchBase: isNonEmptyString(branch.base) ? branch.base : undefined,
   });
+  if (proof.kind === "unproven") {
+    return { kind: "unproven", violations: proof.violations, targetBranch, observedHeadSha: target };
+  }
+  return proof;
 }
 
 /**
@@ -1302,29 +1362,53 @@ export function proveLandedDelivery(input: {
   baseSha?: string;
   branchBase?: string;
 }): ValidationResult[] {
+  const outcome = proveLandedDeliveryOutcome(input);
+  return outcome.kind === "proven" ? [] : outcome.violations;
+}
+
+function proveLandedDeliveryOutcome(input: {
+  workflowId: string;
+  checkout: string;
+  deliveryBranch: string;
+  targetBranch: string;
+  target: string;
+  accepted: string;
+  baseSha?: string;
+  branchBase?: string;
+}): DeliveryProofOutcome {
   const { workflowId, checkout, deliveryBranch, targetBranch, target, accepted, baseSha, branchBase } = input;
   const stopped = `record that outcome instead with 'mstar workflow resume --workflow ${workflowId} --status stopped --reason <why>'`;
+  const unproven = (message: string, fix: string): DeliveryProofOutcome => ({
+    kind: "unproven",
+    violations: mergeUnproven(message, fix),
+    targetBranch,
+    observedHeadSha: target,
+  });
+  const hard = (message: string, fix: string): DeliveryProofOutcome => ({
+    kind: "hard",
+    violations: mergeUnproven(message, fix),
+  });
   const tip = localLayerRefCommit(checkout, deliveryBranch);
   if (tip === undefined) {
-    return mergeUnproven(
+    return unproven(
       `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} has no local ref in ${checkout}, so its chain top cannot be shown to be on ${targetBranch} (${target})`,
       `Restore the delivery head ref local to the recorded checkout, then retry the close.`,
     );
   }
   const containsAccepted = gitAncestry(checkout, accepted, tip);
   if (containsAccepted === undefined) {
-    return mergeUnproven(
+    return hard(
       `Workflow '${workflowId}' cannot prove its delivery merge: Git could not read the delivery line ${deliveryBranch} history between ${accepted} and tip ${tip} in ${checkout}, so whether the tip still contains the accepted layer is unknown`,
       `Fetch ${deliveryBranch} with its full history into ${checkout}, verify Git can read it, then retry; if the history is genuinely gone, ${stopped}.`,
     );
   }
   if (!containsAccepted) {
-    return mergeUnproven(
+    return unproven(
       `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} tip ${tip} no longer contains the accepted delivery result ${accepted}, so the head ref was rewound past an accepted layer`,
       `Advance ${deliveryBranch} to a commit that contains ${accepted}, or record the close as stopped with 'mstar workflow resume --workflow ${workflowId} --status stopped --reason <why>'.`,
     );
   }
-  if (gitIsAncestor(checkout, tip, target)) return [];
+  if (gitIsAncestor(checkout, tip, target)) return { kind: "proven" };
   const targetTree = gitRead(checkout, ["rev-parse", `${target}^{tree}`]);
   const tipTree = gitRead(checkout, ["rev-parse", `${tip}^{tree}`]);
   // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — a recorded
@@ -1336,7 +1420,7 @@ export function proveLandedDelivery(input: {
     : undefined;
   const pinnedBaseUnresolved = pinnedBaseDeclared && pinnedBase === undefined;
   if (pinnedBaseUnresolved) {
-    return mergeUnproven(
+    return hard(
       `Workflow '${workflowId}' cannot prove its delivery merge: the recorded delivery.base_sha pin ${String(baseSha)} does not resolve to a commit in ${checkout}, so the delivered range cannot be measured`,
       `Restore or fetch the pinned base commit into the recorded checkout, or repair the recorded delivery state, then retry; if the chain genuinely cannot land, ${stopped}.`,
     );
@@ -1396,8 +1480,8 @@ export function proveLandedDelivery(input: {
   // is not this delivery's landing.
   const targetAncestorOfTip = gitIsAncestor(checkout, target, tip);
   if (targetTree !== undefined && tipTree !== undefined && targetTree === tipTree && targetAncestorOfTip) {
-    if (acceptedContentOnTarget()) return [];
-    return mergeUnproven(
+    if (acceptedContentOnTarget()) return { kind: "proven" };
+    return unproven(
       `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} tip ${tip} carries ${targetBranch} (${target})'s exact tree, but the accepted delivery content is not carried by ${targetBranch}, so the delivered paths were dropped`,
       `Restore the accepted delivery content on ${targetBranch} and land it again through the provider, then retry; if the chain genuinely cannot land, ${stopped}.`,
     );
@@ -1410,7 +1494,7 @@ export function proveLandedDelivery(input: {
   if (
     accepted !== target && tipTree !== undefined && acceptedTreeForRoute === tipTree &&
     gitIsAncestor(checkout, accepted, target) && acceptedContentOnTarget()
-  ) return [];
+  ) return { kind: "proven" };
   const fork = gitRead(checkout, ["merge-base", target, tip]);
   // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — only a
   // mainline commit can carry the squash: a side branch's snapshot is not this delivery, and a
@@ -1431,19 +1515,19 @@ export function proveLandedDelivery(input: {
     const forkOnFirstParent = firstParentChain?.split("\n").includes(fork) ?? false;
     const forkCarries = forkParents !== undefined && forkParents.length <= 2 && forkTree === tipTree && forkOnFirstParent;
     const carried = forkCarries || candidates.split("\n").some((line) => line.split(" ")[1] === tipTree);
-    if (carried && acceptedContentOnTarget()) return [];
+    if (carried && acceptedContentOnTarget()) return { kind: "proven" };
     if (carried) {
-      return mergeUnproven(
+      return unproven(
         `Workflow '${workflowId}' cannot prove its delivery merge: a first-parent commit on ${targetBranch} (${target}) carries the delivery tip ${tip}'s exact tree, but the accepted delivery content is not carried at the ${targetBranch} tip, so the delivered paths were dropped`,
         `Restore the accepted delivery content on ${targetBranch} and land it again through the provider, then retry; if the chain genuinely cannot land, ${stopped}.`,
       );
     }
-    return mergeUnproven(
+    return unproven(
       `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} tip ${tip} is not on ${targetBranch} (${target}), and no non-merge commit on ${targetBranch}'s first-parent line after the fork carries the same tree, so the iteration's landed chain is unproven`,
       `Land ${deliveryBranch} on ${targetBranch} through the provider and fetch the target into the recorded checkout (a merge/fast-forward ancestor, a squash commit with the delivery tip's exact tree, or a delivery tip whose tree equals the target and whose accepted content is carried at the target tip proves the close), then retry; if the chain genuinely cannot land, ${stopped}.`,
     );
   }
-  return mergeUnproven(
+  return hard(
     `Workflow '${workflowId}' cannot prove its delivery merge: the delivery line ${deliveryBranch} tip ${tip} is not on ${targetBranch} (${target}), and its fork, delivery tree or target history could not be read in ${checkout}, so the landed chain is unproven`,
     `Fetch the target and delivery refs into ${checkout}, verify Git can read their history, then retry; if the chain genuinely cannot land, ${stopped}.`,
   );
