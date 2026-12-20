@@ -4,9 +4,86 @@
 // hooks/src/mstar-verify-stop.ts
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, writeSync as writeSync2 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+
+// hooks/src/rex-status.mjs
+import { closeSync, openSync, writeSync } from "node:fs";
+var CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f]/g;
+function capUtf8(value, maxBytes) {
+  let bytes = 0;
+  let end = 0;
+  for (const character of value) {
+    const size = Buffer.byteLength(character, "utf8");
+    if (bytes + size > maxBytes)
+      break;
+    bytes += size;
+    end += character.length;
+  }
+  return value.slice(0, end);
+}
+function encodeText(value, maxBytes) {
+  const clean = value.replace(CONTROL_CHARACTERS, "");
+  return Buffer.from(capUtf8(clean, maxBytes), "utf8").toString("base64");
+}
+function encodeHookStatus(update) {
+  const pairs = ["id=mstar/hook", "app=mstar", `state=${update.state}`];
+  if (update.state === "blocked" && update.kind !== undefined)
+    pairs.push(`kind=${update.kind}`);
+  if (update.title !== undefined)
+    pairs.push(`title=${encodeText(update.title, 192)}`);
+  if (update.msg !== undefined)
+    pairs.push(`msg=${encodeText(update.msg, 2048)}`);
+  return `\x1B]7501;${pairs.join(":")}\x1B\\`;
+}
+function openTty() {
+  const fd = openSync("/dev/tty", "w");
+  return {
+    write(chunk) {
+      writeSync(fd, chunk);
+    },
+    close() {
+      closeSync(fd);
+    }
+  };
+}
+function emitHookStatus(update, io = {}) {
+  const env = io.env ?? process.env;
+  if (!env.REX_BLOCK || env.MSTAR_REX_STATUS === "0" || env.MSTAR_REX_STATUS === "off")
+    return;
+  const payload = encodeHookStatus(update);
+  try {
+    if (io.write !== undefined) {
+      io.write(payload);
+      return;
+    }
+    let tty;
+    try {
+      tty = (io.openTty ?? openTty)();
+    } catch {
+      tty = null;
+    }
+    if (tty !== null) {
+      try {
+        tty.write(payload);
+      } catch {} finally {
+        try {
+          tty.close?.();
+        } catch {}
+      }
+      return;
+    }
+    const stderr = io.stderr ?? process.stderr;
+    if (stderr.isTTY === true) {
+      try {
+        stderr.write(payload);
+      } catch {}
+    }
+  } catch {}
+}
+
+// hooks/src/mstar-verify-stop.ts
 var AUTONOMOUS_MARKER_FILE = ".mstar-autonomous-stop";
 var COUNTER_DIR_NAME = typeof process.getuid === "function" ? `mstar-verify-stop-${process.getuid()}` : "mstar-verify-stop";
 var GIT_TOPLEVEL_TIMEOUT_MS = 2000;
@@ -178,6 +255,7 @@ try {
   const counterPath = counterPathFor(canonicalRoot, sessionId);
   const checkEnv = cleanGitEnv();
   checkEnv.MSTAR_STOP_HOOK = "1";
+  emitHookStatus({ state: "working" });
   const result = spawnSync("bash", [checkScript], {
     cwd: checkoutRoot,
     encoding: "utf8",
@@ -187,20 +265,23 @@ try {
   });
   if (result.status === 0 && !result.error) {
     clearCounter(counterPath);
+    emitHookStatus({ state: "done" });
     process.exit(0);
   }
   const nextTries = readTries(counterPath) + 1;
   if (nextTries > MAX_TRIES) {
     clearCounter(counterPath);
     const systemMessage = `[Morning Star verify-stop] Circuit breaker tripped after ${MAX_TRIES} failed attempts of scripts/check.sh in ${displaySafe(checkoutRoot)}. ` + "Stop allowed; report Blocked with the last failure output (opt out: MSTAR_AUTONOMOUS_STOP=0).";
-    writeSync(1, `${JSON.stringify({ systemMessage })}
+    emitHookStatus({ state: "blocked" });
+    writeSync2(1, `${JSON.stringify({ systemMessage })}
 `);
     process.exit(0);
   }
   writeTries(counterPath, nextTries);
   const exitDetail = result.status !== null ? `exit ${result.status}` : result.signal !== null ? `signal ${result.signal}` : result.error ? `error ${result.error.message}` : "exit unknown";
   const combined = combineCheckOutput(result.stdout, result.stderr, result.error, result.signal);
-  writeSync(2, formatFailureStderr(nextTries, exitDetail, combined));
+  emitHookStatus({ state: "blocked" });
+  writeSync2(2, formatFailureStderr(nextTries, exitDetail, combined));
   process.exit(2);
 } catch {
   process.exit(0);

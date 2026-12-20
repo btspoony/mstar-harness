@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { emitHookStatus } from "./rex-status.mjs";
 
 const AUTONOMOUS_MARKER_FILE = ".mstar-autonomous-stop";
 const COUNTER_DIR_NAME =
@@ -188,6 +189,7 @@ try {
 
   const checkEnv = cleanGitEnv();
   checkEnv.MSTAR_STOP_HOOK = "1";
+  emitHookStatus({ state: "working" });
   const result = spawnSync("bash", [checkScript], {
     cwd: checkoutRoot,
     encoding: "utf8",
@@ -198,6 +200,7 @@ try {
 
   if (result.status === 0 && !result.error) {
     clearCounter(counterPath);
+    emitHookStatus({ state: "done" });
     process.exit(0);
   }
 
@@ -207,6 +210,7 @@ try {
     const systemMessage =
       `[Morning Star verify-stop] Circuit breaker tripped after ${MAX_TRIES} failed attempts of scripts/check.sh in ${displaySafe(checkoutRoot)}. ` +
       "Stop allowed; report Blocked with the last failure output (opt out: MSTAR_AUTONOMOUS_STOP=0).";
+    emitHookStatus({ state: "blocked" });
     writeSync(1, `${JSON.stringify({ systemMessage })}\n`);
     process.exit(0);
   }
@@ -221,6 +225,7 @@ try {
           ? `error ${result.error.message}`
           : "exit unknown";
   const combined = combineCheckOutput(result.stdout, result.stderr, result.error, result.signal);
+  emitHookStatus({ state: "blocked" });
   writeSync(2, formatFailureStderr(nextTries, exitDetail, combined));
   process.exit(2);
 } catch {

@@ -10,7 +10,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
@@ -103,6 +103,60 @@ function runBundleGate(payload: unknown, options: RunOptions = {}): {
   stderr: string;
 } {
   return runGateWith("node", BUNDLE_HOOK, payload, options);
+}
+
+function parseHookStatuses(output: string): Array<Record<string, string>> {
+  return Array.from(output.matchAll(/\x1b\]7501;([^\x1b]*)\x1b\\/g), ([, body]) => {
+    const fields: Record<string, string> = {};
+    for (const pair of body!.split(":")) {
+      const separator = pair.indexOf("=");
+      fields[pair.slice(0, separator)] = pair.slice(separator + 1);
+    }
+    return fields;
+  });
+}
+
+function runGateWithTty(
+  runtime: string,
+  scriptPath: string,
+  payload: unknown,
+  stdoutPath: string,
+  options: RunOptions = {},
+): { exitCode: number; stdout: string; terminal: string; statuses: Array<Record<string, string>> } {
+  const env = { ...process.env };
+  delete env.MSTAR_WRITE_GATE;
+  delete env.MSTAR_HARNESS_DIR;
+  delete env.MSTAR_LOCKED_PATHS;
+  delete env.REX_BLOCK;
+  delete env.MSTAR_REX_STATUS;
+  Object.assign(env, options.env);
+  const inputPath = `${stdoutPath}.stdin`;
+  writeFileSync(inputPath, typeof payload === "string" ? payload : JSON.stringify(payload));
+  const proc = spawnSync(
+    "/bin/sh",
+    ["-c", process.platform === "darwin"
+      ? 'exec script -q /dev/null /bin/sh -c "$MSTAR_HOOK_TEST_COMMAND" < /dev/null'
+      : 'exec script -q -e -c "$MSTAR_HOOK_TEST_COMMAND" /dev/null'],
+    {
+      env: {
+        ...env,
+        MSTAR_HOOK_TEST_RUNTIME: runtime,
+        MSTAR_HOOK_TEST_SCRIPT: scriptPath,
+        MSTAR_HOOK_TEST_STDOUT: stdoutPath,
+        MSTAR_HOOK_TEST_INPUT: inputPath,
+        MSTAR_HOOK_TEST_COMMAND: 'exec "$MSTAR_HOOK_TEST_RUNTIME" "$MSTAR_HOOK_TEST_SCRIPT" < "$MSTAR_HOOK_TEST_INPUT" > "$MSTAR_HOOK_TEST_STDOUT"',
+      },
+      encoding: "utf8",
+    },
+  );
+  expect(proc.error).toBeUndefined();
+  const terminal = proc.stdout ?? "";
+  return {
+    exitCode: proc.status ?? -1,
+    stdout: readFileSync(stdoutPath, "utf8"),
+    terminal,
+    statuses: parseHookStatuses(terminal),
+  };
 }
 
 function writeEvent(toolInput: Record<string, unknown>, cwd?: string): unknown {
@@ -943,6 +997,41 @@ describe("write gate - opt-in tamper-lock", () => {
       expect(nodeRun.stderr).toContain("[high] write.tamper-lock:");
     }
   });
+});
+
+describe("write gate - Rex status permission blocks", () => {
+  const runtimes = [
+    ["source", process.execPath, HOOK],
+    ["bundle", "node", BUNDLE_HOOK],
+  ] as const;
+  const cases: Array<[string, Record<string, string>, string[]]> = [
+    ["enabled", { REX_BLOCK: "block-test", MSTAR_REX_STATUS: "1" }, ["blocked"]],
+    ["disabled with 0", { REX_BLOCK: "block-test", MSTAR_REX_STATUS: "0" }, []],
+    ["disabled with off", { REX_BLOCK: "block-test", MSTAR_REX_STATUS: "off" }, []],
+    ["unavailable", { MSTAR_REX_STATUS: "1" }, []],
+  ];
+
+  for (const [runtimeName, runtime, scriptPath] of runtimes) {
+    test.each(cases)(`${runtimeName} permission block %s preserves stderr and exit code with expected status output`, (_name, env, expectedStates) => {
+      const { root } = hardRepo();
+      const result = runGateWithTty(
+        runtime,
+        scriptPath,
+        writeEvent({ file_path: join(root, ".mstar", "status.json"), content: BAD_JSON }, root),
+        join(root, "hook-stdout"),
+        { env },
+      );
+      expect(result.exitCode).toBe(2);
+      expect(result.stdout).toBe("");
+      expect(result.terminal).toContain("[Morning Star write gate] blocked Write to status.json");
+      expect(result.terminal).toContain("[high] status.invalid-json:");
+      expect(result.terminal).toContain(ENFORCEMENT_LINE);
+      expect(result.statuses.map((status) => status.state)).toEqual(expectedStates);
+      if (expectedStates.length > 0) {
+        expect(result.statuses[0]).toMatchObject({ id: "mstar/hook", app: "mstar", kind: "permission" });
+      }
+    });
+  }
 });
 
 describe("write gate - fixture hygiene", () => {

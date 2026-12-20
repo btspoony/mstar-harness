@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -74,6 +74,65 @@ function runSource(payload: unknown, options: { env?: Record<string, string>; cw
 
 function runBundle(payload: unknown, options: { env?: Record<string, string>; cwd?: string } = {}): RunResult {
   return runStopHook("node", HOOK_BUNDLE, payload, options);
+}
+
+function parseHookStatuses(output: string): Array<Record<string, string>> {
+  return Array.from(output.matchAll(/\x1b\]7501;([^\x1b]*)\x1b\\/g), ([, body]) => {
+    const fields: Record<string, string> = {};
+    for (const pair of body!.split(":")) {
+      const separator = pair.indexOf("=");
+      fields[pair.slice(0, separator)] = pair.slice(separator + 1);
+    }
+    return fields;
+  });
+}
+
+function runStopHookWithTty(
+  runtime: string,
+  scriptPath: string,
+  payload: unknown,
+  stdoutPath: string,
+  options: { env?: Record<string, string>; cwd?: string } = {},
+): { exitCode: number; stdout: string; terminal: string; statuses: Array<Record<string, string>> } {
+  const env = { ...process.env };
+  delete env.CLAUDE_CODE_REMOTE;
+  delete env.MSTAR_AUTONOMOUS_STOP;
+  delete env.MSTAR_STOP_HOOK;
+  delete env.GIT_DIR;
+  delete env.GIT_WORK_TREE;
+  delete env.GIT_COMMON_DIR;
+  delete env.GIT_INDEX_FILE;
+  delete env.REX_BLOCK;
+  delete env.MSTAR_REX_STATUS;
+  Object.assign(env, options.env);
+  const inputPath = `${stdoutPath}.stdin`;
+  writeFileSync(inputPath, typeof payload === "string" ? payload : JSON.stringify(payload));
+  const proc = spawnSync(
+    "/bin/sh",
+    ["-c", process.platform === "darwin"
+      ? 'exec script -q /dev/null /bin/sh -c "$MSTAR_HOOK_TEST_COMMAND" < /dev/null'
+      : 'exec script -q -e -c "$MSTAR_HOOK_TEST_COMMAND" /dev/null'],
+    {
+      cwd: options.cwd,
+      env: {
+        ...env,
+        MSTAR_HOOK_TEST_RUNTIME: runtime,
+        MSTAR_HOOK_TEST_SCRIPT: scriptPath,
+        MSTAR_HOOK_TEST_STDOUT: stdoutPath,
+        MSTAR_HOOK_TEST_INPUT: inputPath,
+        MSTAR_HOOK_TEST_COMMAND: 'exec "$MSTAR_HOOK_TEST_RUNTIME" "$MSTAR_HOOK_TEST_SCRIPT" < "$MSTAR_HOOK_TEST_INPUT" > "$MSTAR_HOOK_TEST_STDOUT"',
+      },
+      encoding: "utf8",
+    },
+  );
+  expect(proc.error).toBeUndefined();
+  const terminal = proc.stdout ?? "";
+  return {
+    exitCode: proc.status ?? -1,
+    stdout: readFileSync(stdoutPath, "utf8"),
+    terminal,
+    statuses: parseHookStatuses(terminal),
+  };
 }
 
 function trackCounter(root: string, sessionId: string): void {
@@ -375,4 +434,85 @@ describe("mstar-verify-stop - invalid/empty stdin and built node bundle smoke", 
     expect(pass.stdout).toBe("");
     expect(pass.stderr).toBe("");
   });
+});
+
+describe("mstar-verify-stop - Rex status transitions", () => {
+  const runtimes = [
+    ["source", runSource, process.execPath, HOOK_SRC],
+    ["bundle", runBundle, "node", HOOK_BUNDLE],
+  ] as const;
+  const statusCases: Array<[string, Record<string, string>, string[]]> = [
+    ["enabled", { MSTAR_AUTONOMOUS_STOP: "1", REX_BLOCK: "block-test", MSTAR_REX_STATUS: "1" }, ["working", "done"]],
+    ["disabled with 0", { MSTAR_AUTONOMOUS_STOP: "1", REX_BLOCK: "block-test", MSTAR_REX_STATUS: "0" }, []],
+    ["disabled with off", { MSTAR_AUTONOMOUS_STOP: "1", REX_BLOCK: "block-test", MSTAR_REX_STATUS: "off" }, []],
+    ["unavailable", { MSTAR_AUTONOMOUS_STOP: "1", MSTAR_REX_STATUS: "1" }, []],
+  ];
+
+  for (const [runtimeName, run, runtime, scriptPath] of runtimes) {
+    test(`${runtimeName} reports working then blocked for a failed check`, () => {
+      const { root } = makeTempGitRepo(`vstop-status-blocked-${runtimeName}`, 'echo "status check failed" >&2\nexit 1');
+      const sessionId = `sess-status-blocked-${runtimeName}`;
+      trackCounter(root, sessionId);
+      const result = runStopHookWithTty(
+        runtime,
+        scriptPath,
+        { cwd: root, session_id: sessionId },
+        join(root, "hook-stdout"),
+        { env: { MSTAR_AUTONOMOUS_STOP: "1", REX_BLOCK: "block-test", MSTAR_REX_STATUS: "1" } },
+      );
+      expect(result.exitCode).toBe(2);
+      expect(result.stdout).toBe("");
+      expect(result.terminal).toContain("status check failed");
+      expect(result.statuses.map((status) => status.state)).toEqual(["working", "blocked"]);
+      for (const status of result.statuses) {
+        expect(status).toMatchObject({ id: "mstar/hook", app: "mstar" });
+      }
+    });
+
+    test.each(statusCases)(`${runtimeName} passing check %s preserves exit code and stdout with expected status output`, (_name, env, expectedStates) => {
+      const { root } = makeTempGitRepo(`vstop-status-pass-${runtimeName}`, "exit 0");
+      const sessionId = `sess-status-pass-${runtimeName}-${_name}`;
+      trackCounter(root, sessionId);
+      const result = runStopHookWithTty(
+        runtime,
+        scriptPath,
+        { cwd: root, session_id: sessionId },
+        join(root, "hook-stdout"),
+        { env },
+      );
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toBe("");
+      expect(result.terminal).not.toContain("[Morning Star verify-stop]");
+      expect(result.statuses.map((status) => status.state)).toEqual(expectedStates);
+      for (const status of result.statuses) {
+        expect(status).toMatchObject({ id: "mstar/hook", app: "mstar" });
+      }
+    });
+
+    test(`${runtimeName} status-enabled circuit breaker preserves systemMessage and exit code`, () => {
+      const { root } = makeTempGitRepo(`vstop-status-breaker-${runtimeName}`, 'echo "breaker failure" >&2\nexit 1');
+      const sessionId = `sess-status-breaker-${runtimeName}`;
+      trackCounter(root, sessionId);
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        const failed = run({ cwd: root, session_id: sessionId }, { env: { MSTAR_AUTONOMOUS_STOP: "1" } });
+        expect(failed.exitCode).toBe(2);
+        expect(failed.stdout).toBe("");
+        expect(failed.stderr).toContain(`attempt ${attempt}/3`);
+      }
+      const breaker = runStopHookWithTty(
+        runtime,
+        scriptPath,
+        { cwd: root, session_id: sessionId },
+        join(root, "hook-stdout"),
+        { env: { MSTAR_AUTONOMOUS_STOP: "1", REX_BLOCK: "block-test", MSTAR_REX_STATUS: "1" } },
+      );
+      expect(breaker.exitCode).toBe(0);
+      const message = JSON.parse(breaker.stdout.trim()) as { systemMessage?: string };
+      expect(message.systemMessage).toContain("Circuit breaker tripped after 3 failed attempts");
+      expect(breaker.statuses.map((status) => status.state)).toEqual(["working", "blocked"]);
+      for (const status of breaker.statuses) {
+        expect(status).toMatchObject({ id: "mstar/hook", app: "mstar" });
+      }
+    });
+  }
 });

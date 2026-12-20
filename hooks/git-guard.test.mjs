@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -36,6 +36,76 @@ function runGuard(command, options = {}) {
     });
     expect(result.status).toBe(0);
     return result.stdout ? JSON.parse(result.stdout) : {};
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
+function parseHookStatuses(output) {
+  return Array.from(output.matchAll(/\x1b\]7501;([^\x1b]*)\x1b\\/g), ([, body]) => {
+    const fields = {};
+    for (const pair of body.split(":")) {
+      const separator = pair.indexOf("=");
+      fields[pair.slice(0, separator)] = pair.slice(separator + 1);
+    }
+    return fields;
+  });
+}
+
+function runGuardStatus(command, options = {}) {
+  const { env = {}, gitInit = true, branch = "main", withCommit = false } = options;
+  const cwd = mkdtempSync(join(tmpdir(), "mstar-git-guard-status-"));
+  try {
+    if (gitInit) {
+      const init = spawnSync("git", ["init", "-b", branch], { cwd, encoding: "utf8" });
+      expect(init.status).toBe(0);
+      if (withCommit) {
+        const commit = spawnSync(
+          "git",
+          ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "init"],
+          { cwd, encoding: "utf8" },
+        );
+        expect(commit.status).toBe(0);
+      }
+    }
+    const cleanEnv = { ...process.env };
+    delete cleanEnv.MSTAR_BRANCH_GUARD;
+    delete cleanEnv.MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT;
+    delete cleanEnv.MSTAR_ALLOW_DESTRUCTIVE_GIT;
+    delete cleanEnv.MSTAR_ALLOW_PR_MERGE;
+    delete cleanEnv.MSTAR_ALLOW_PUBLISH;
+    delete cleanEnv.REX_BLOCK;
+    delete cleanEnv.MSTAR_REX_STATUS;
+    const stdoutPath = join(cwd, "hook-stdout");
+    const inputPath = `${stdoutPath}.stdin`;
+    writeFileSync(inputPath, JSON.stringify({ tool_name: "Bash", cwd, tool_input: { command } }));
+    const result = spawnSync(
+      "/bin/sh",
+      ["-c", process.platform === "darwin"
+        ? 'exec script -q /dev/null /bin/sh -c "$MSTAR_HOOK_TEST_COMMAND" < /dev/null'
+        : 'exec script -q -e -c "$MSTAR_HOOK_TEST_COMMAND" /dev/null'],
+      {
+        cwd,
+        env: {
+          ...cleanEnv,
+          ...env,
+          MSTAR_HOOK_TEST_RUNTIME: process.execPath,
+          MSTAR_HOOK_TEST_SCRIPT: hook,
+          MSTAR_HOOK_TEST_STDOUT: stdoutPath,
+          MSTAR_HOOK_TEST_INPUT: inputPath,
+          MSTAR_HOOK_TEST_COMMAND: 'exec "$MSTAR_HOOK_TEST_RUNTIME" "$MSTAR_HOOK_TEST_SCRIPT" < "$MSTAR_HOOK_TEST_INPUT" > "$MSTAR_HOOK_TEST_STDOUT"',
+        },
+        encoding: "utf8",
+      },
+    );
+    expect(result.error).toBeUndefined();
+    const terminal = result.stdout ?? "";
+    return {
+      exitCode: result.status ?? -1,
+      stdout: readFileSync(stdoutPath, "utf8"),
+      terminal,
+      statuses: parseHookStatuses(terminal),
+    };
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
@@ -312,5 +382,31 @@ describe("git-guard multi-segment and quoting", () => {
     "git status >&2",
   ])("does not false-trigger on quoted text or comments: %s", (command) => {
     expect(runGuard(command, { branch: "feat/demo" })).toEqual({});
+  });
+});
+
+describe("git-guard Rex status", () => {
+  const cases = [
+    ["enabled", { REX_BLOCK: "block-test", MSTAR_REX_STATUS: "1" }, ["blocked"]],
+    ["disabled with 0", { REX_BLOCK: "block-test", MSTAR_REX_STATUS: "0" }, []],
+    ["disabled with off", { REX_BLOCK: "block-test", MSTAR_REX_STATUS: "off" }, []],
+    ["unavailable", { MSTAR_REX_STATUS: "1" }, []],
+  ];
+
+  test.each(cases)("%s preserves denial JSON and exit code with expected status output", (_name, env, expectedStates) => {
+    const run = runGuardStatus("git reset --hard", { env });
+    expect(run.exitCode).toBe(0);
+    const denial = JSON.parse(run.stdout);
+    expect(denial).toMatchObject({
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+      },
+    });
+    expect(denial.hookSpecificOutput.permissionDecisionReason).toContain("MSTAR_ALLOW_DESTRUCTIVE_GIT=1");
+    expect(run.statuses.map((status) => status.state)).toEqual(expectedStates);
+    if (expectedStates.length > 0) {
+      expect(run.statuses[0]).toMatchObject({ id: "mstar/hook", app: "mstar", kind: "permission" });
+    }
   });
 });
