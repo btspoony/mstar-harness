@@ -1387,9 +1387,9 @@ export const ISSUE_PAYLOAD_SCHEMAS = {
     status: { required: true, type: "string", description: "Progress state", values: ["InProgress", "InReview", "Blocked"] },
     summary: { required: true, type: "string", description: "Current progress or blocker summary" },
     evidence_paths: {
-      required: true,
+      required: false,
       type: "string[]",
-      description: "Canonical absolute artifact paths for this plan",
+      description: "Canonical absolute artifact paths for this plan; absent defaults to []",
       itemsNonblank: true,
     },
     track_branches: {

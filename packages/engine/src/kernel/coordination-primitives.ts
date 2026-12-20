@@ -207,7 +207,7 @@ export type PlanProgressStatus = "InProgress" | "InReview" | "Blocked";
 export type PlanProgress = {
   status: PlanProgressStatus;
   summary: string;
-  evidence_paths: string[];
+  evidence_paths?: string[];
   track_branches?: string[];
 };
 
@@ -244,8 +244,10 @@ export type CompletionRecord = {
   worktree_path: string | null;
   review_base: string | null;
   review_head: string | null;
-  qc: { decision: string; reports: EvidenceRef[]; consolidated: EvidenceRef };
-  acceptance: { gate: string; decision: string; report: EvidenceRef };
+  qc: { decision?: string; reports: EvidenceRef[]; consolidated?: EvidenceRef };
+  // Absent acceptance members are omitted at runtime; the report type keeps
+  // existing completion readers compiling while partial evidence is advisory.
+  acceptance: { gate?: string; decision?: string; report: EvidenceRef };
   delivery?: { base_sha: string; result_sha: string; layer_ref: string };
   completed_by: string;
   completed_at: string;
@@ -348,7 +350,10 @@ export function validatePlanProgress(value: unknown, what = "coordination.progre
   if (!isNonEmptyString(value.summary)) {
     violations.push(invalid("coordination.row.progress-field", `${what}.summary must be a non-empty string`));
   }
-  if (!Array.isArray(value.evidence_paths) || !value.evidence_paths.every(isNonEmptyString)) {
+  if (
+    value.evidence_paths !== undefined &&
+    (!Array.isArray(value.evidence_paths) || !value.evidence_paths.every(isNonEmptyString))
+  ) {
     violations.push(invalid("coordination.row.progress-field", `${what}.evidence_paths must be an array of paths`));
   }
   if (value.track_branches !== undefined) {
@@ -433,19 +438,32 @@ function validateCompletionRecord(value: unknown, what: string, route: RowValida
   if (!(reportOnly && value.worktree_path === null) && (!isNonEmptyString(value.worktree_path) || !isAbsolute(value.worktree_path))) {
     violations.push(invalid("coordination.row.completion-field", `${what}.worktree_path must be an absolute source checkout${reportOnly ? " or null" : ""}`));
   }
-  if (!isPlainObject(value.qc) || (value.qc.decision !== "Approve" && value.qc.decision !== "Approve with residuals") || !Array.isArray(value.qc.reports) || value.qc.reports.length === 0) {
-    violations.push(invalid("coordination.row.completion-field", `${what}.qc must record approved QC reports`));
+  if (!isPlainObject(value.qc)) {
+    violations.push(invalid("coordination.row.completion-field", `${what}.qc must record QC evidence`));
   } else {
     for (const key of Object.keys(value.qc)) {
       if (!["decision", "reports", "consolidated"].includes(key)) {
         violations.push(invalid("coordination.row.completion-field", `${what}.qc has unexpected key: ${key}`));
       }
     }
-    for (const [index, report] of value.qc.reports.entries()) violations.push(...validateEvidenceRef(report, `${what}.qc.reports[${index}]`));
-    violations.push(...validateEvidenceRef(value.qc.consolidated, `${what}.qc.consolidated`));
+    if (
+      value.qc.decision !== undefined &&
+      value.qc.decision !== "Approve" &&
+      value.qc.decision !== "Approve with residuals"
+    ) {
+      violations.push(invalid("coordination.row.completion-field", `${what}.qc.decision must record an approving decision when present`));
+    }
+    if (!Array.isArray(value.qc.reports)) {
+      violations.push(invalid("coordination.row.completion-field", `${what}.qc.reports must be an array`));
+    } else {
+      for (const [index, report] of value.qc.reports.entries()) violations.push(...validateEvidenceRef(report, `${what}.qc.reports[${index}]`));
+    }
+    if (value.qc.consolidated !== undefined) {
+      violations.push(...validateEvidenceRef(value.qc.consolidated, `${what}.qc.consolidated`));
+    }
   }
   const acceptance = storedAcceptanceOf(value);
-  if (acceptance === undefined || (acceptance.gate !== "mandatory" && acceptance.gate !== "pm-acceptance") || acceptance.decision !== "pass") {
+  if (acceptance === undefined) {
     violations.push(invalid("coordination.row.completion-field", `${what}.acceptance must record passing acceptance evidence`));
   } else {
     for (const key of Object.keys(acceptance)) {
@@ -453,7 +471,15 @@ function validateCompletionRecord(value: unknown, what: string, route: RowValida
         violations.push(invalid("coordination.row.completion-field", `${what}.acceptance has unexpected key: ${key}`));
       }
     }
-    violations.push(...validateEvidenceRef(acceptance.report, `${what}.acceptance.report`));
+    if (acceptance.gate !== undefined && acceptance.gate !== "mandatory" && acceptance.gate !== "pm-acceptance") {
+      violations.push(invalid("coordination.row.completion-field", `${what}.acceptance.gate must record an acceptance gate when present`));
+    }
+    if (acceptance.decision !== undefined && acceptance.decision !== "pass") {
+      violations.push(invalid("coordination.row.completion-field", `${what}.acceptance.decision must record a passing decision when present`));
+    }
+    if (acceptance.report !== undefined) {
+      violations.push(...validateEvidenceRef(acceptance.report, `${what}.acceptance.report`));
+    }
   }
   const delivery = storedDeliveryOf(value);
   if (route !== "integration" && value.delivery !== undefined) {

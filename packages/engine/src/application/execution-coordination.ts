@@ -1269,7 +1269,10 @@ export async function progressExecutionPlan(
   const resolved = resolvePlanOperationRequest(context.caller, request, "progress");
   const operation = resolved.call.operation;
   assertExactKeys(operation as unknown as Record<string, unknown>, ["kind", "progress"], "progress operation");
-  const progress = operation.progress;
+  const rawProgress: unknown = operation.progress;
+  const progress = isPlainObject(rawProgress) && rawProgress.evidence_paths === undefined
+    ? ({ ...rawProgress, evidence_paths: [] } as unknown as typeof operation.progress)
+    : (rawProgress as typeof operation.progress);
   assertViolationFree(validatePlanProgress(progress), "progress");
   const requestHash = planOperationRequestHash(context.caller, resolved.read, operation);
   const { planId } = resolved.read;
@@ -1290,9 +1293,10 @@ export async function progressExecutionPlan(
         progress.track_branches,
       );
     }
+    const evidencePaths = progress.evidence_paths ?? [];
     assertEvidenceInsidePlanArea(
       planAreas,
-      progress.evidence_paths.map((path, index) => ({ field: `progress.evidence_paths[${index}]`, path })),
+      evidencePaths.map((path, index) => ({ field: `progress.evidence_paths[${index}]`, path })),
     );
 
     const metadata = { ...(isPlainObject(plan.metadata) ? plan.metadata : {}) };
@@ -1306,7 +1310,7 @@ export async function progressExecutionPlan(
         progress: {
           status: progress.status,
           summary: progress.summary,
-          evidence_paths: [...progress.evidence_paths],
+          evidence_paths: [...evidencePaths],
           ...(progress.track_branches !== undefined ? { track_branches: [...progress.track_branches] } : {}),
         },
       },
@@ -1894,87 +1898,76 @@ function readCompassBounded(path: string): string | undefined {
   }
 }
 
+/** Accept both the `Accountable plan` and short `Plan` labels for the PR stack table's plan column. */
+function normalizePrStackPlanHeader(text: string): string {
+  const lines = text.split("\n");
+  let inSection = false;
+  let headerSeen = false;
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]!;
+    if (/^##\s+PR stack\s*$/.test(line.trim())) {
+      inSection = true;
+      headerSeen = false;
+      continue;
+    }
+    if (inSection && /^#{1,2}\s+/.test(line.trim())) {
+      inSection = false;
+      continue;
+    }
+    if (!inSection || headerSeen || !line.trim().startsWith("|")) continue;
+    headerSeen = true;
+    lines[index] = line
+      .split("|")
+      .map((cell) => (cell.trim().toLowerCase() === "plan" ? " Accountable plan " : cell))
+      .join("|");
+  }
+  return lines.join("\n");
+}
+
 /**
- * The iteration layer-publication reminder (`pr-stack.md` § Records): the
+ * The iteration layer-publication advisory (`pr-stack.md` § Records): the
  * plans registered EARLIER in this workflow and already `Done` with no
- * `## PR stack` row refuse the completion. The completing plan is never judged —
- * its own layer is published after compound, so a self-check would deadlock.
+ * `## PR stack` row return a `completion.layer-advisory` warning. The
+ * completing plan is never judged - its own layer is published after compound,
+ * so a self-check would deadlock.
  *
- * The earlier window comes from the workflow snapshot's plan rows — their
- * registration order and stored status — because that is the execution
- * authority: a publication held by a size stop stays visible while the compass
- * `Status` cell still lags, and reading that cell would let the lagging document
- * hide an unpaid obligation. The compass therefore supplies row existence only:
- * a `## PR stack` section or `Accountable plan` column this check cannot read
- * records no plan layer, so it refuses as unverifiable instead of crediting a
- * neighbouring column.
- *
- * `compass_ref` is the workflow's registered harness-relative pointer, resolved
- * against the control harness root exactly as `mstar workflow compass-ref`
- * stores it. An unset pointer or a document this reminder cannot read as a
- * regular file under `COMPASS_READ_LIMIT_BYTES` skips the check: locating the
- * compass is the registration/compass checks' business, and this reminder
- * never invents a second refusal for a document it cannot read.
- *
- * Every refusal names the store-derived plans it blocks on, so the transport's
- * "each plan named by the refusal" recovery is true for all four reasons.
+ * The earlier window comes from the workflow snapshot's plan rows - their
+ * registration order and stored status - because that is the execution
+ * authority. An unset pointer or a document this check cannot read skips the
+ * check: locating the compass is the registration/compass checks' business.
  * see skills/mstar-iteration/references/pr-stack.md
  */
-function assertEarlierLayersPublished(context: ExecutionContext, snapshot: WorkflowSnapshot, planId: string): void {
+function earlierLayerAdvisories(
+  context: ExecutionContext,
+  snapshot: WorkflowSnapshot,
+  planId: string,
+): Array<RecoveryDetails["warnings"][number]> {
   const ref = snapshot.compass_ref;
-  if (!isNonEmptyString(ref)) return;
+  if (!isNonEmptyString(ref)) return [];
   const text = readCompassBounded(join(controlHarnessRoot(context), ref));
-  if (text === undefined) return;
+  if (text === undefined) return [];
   const earlierPlanIds: string[] = [];
   for (const row of snapshot.plans) {
     const id = row.id;
     if (id === planId) break;
     if (typeof id === "string" && id !== "" && row.status === "Done") earlierPlanIds.push(id);
   }
-  const obligation = earlierLayerObligation(text, { earlierPlanIds });
-  if (obligation.ok) return;
-  const common = { plan_id: planId, workflow_id: snapshot.id, compass_ref: ref, reason: obligation.reason };
-  // An unreadable shape names no subset: the whole earlier window is the repair.
-  // see skills/mstar-iteration/references/pr-stack.md § Records
-  const planIds = "planIds" in obligation ? obligation.planIds : earlierPlanIds;
-  const details = obligation.reason === "build-unproven"
-    ? { ...common, build_unproven_plan_ids: planIds }
-    : { ...common, unpublished_plan_ids: planIds };
+  const obligation = earlierLayerObligation(normalizePrStackPlanHeader(text), { earlierPlanIds });
+  if (obligation.ok) return [];
   const blocking = earlierPlanIds.map((id) => `"${id}"`).join(", ");
+  let message: string;
   if (obligation.reason === "header-missing") {
-    // reachability: manual — the message names the runtime block ids, so no statically provable command can live in it; see skills/mstar-iteration/references/pr-stack.md
-    throw new CoordinationError(
-      "coordination.layer-unpublished",
-      `The compass \`## PR stack\` table carries no \`Accountable plan\` column, so no row records a plan layer and rows added under another header are ignored; the earlier Done plans left unrecorded are ${blocking}. Add that column and one row per plan, then retry mstar plan done --workflow <workflow-id> --plan <plan-id> --file <absolute-evidence.json> --delivery-base-sha <base> --delivery-result-sha <result> --delivery-layer-ref <ref> (same --operation id).`,
-      details,
-    );
-  }
-  if (obligation.reason === "section-missing") {
-    // reachability: manual — the message names the runtime block ids, so no statically provable command can live in it; see skills/mstar-iteration/references/pr-stack.md
-    throw new CoordinationError(
-      "coordination.layer-unpublished",
-      `The compass carries no \`## PR stack\` section, so no layer record names any plan's publication; the earlier Done plans left unrecorded are ${blocking}. Add that section and one row per plan, then retry mstar plan done --workflow <workflow-id> --plan <plan-id> --file <absolute-evidence.json> --delivery-base-sha <base> --delivery-result-sha <result> --delivery-layer-ref <ref> (same --operation id).`,
-      details,
-    );
-  }
-  if (obligation.reason === "build-unproven") {
+    message = `The compass \`## PR stack\` table carries no \`Accountable plan\` or \`Plan\` column, so no row records a plan layer; the earlier Done plans left unrecorded are ${blocking}. Add that column and one row per plan.`;
+  } else if (obligation.reason === "section-missing") {
+    message = `The compass carries no \`## PR stack\` section, so no layer record names any plan's publication; the earlier Done plans left unrecorded are ${blocking}. Add that section and one row per plan.`;
+  } else if (obligation.reason === "build-unproven") {
     const unproven = obligation.planIds.map((id) => `"${id}"`).join(", ");
-    // reachability: manual — the message names the runtime unproven plan ids, so no statically provable command can live in it; see skills/mstar-iteration/references/pr-stack.md
-    throw new CoordinationError(
-      "coordination.layer-build-unproven",
-      `An earlier Done plan of this iteration has a \`## PR stack\` row naming a real layer PR whose \`Build\` cell records no passing build, so the layer's build is unproven; fill that row's \`Build\` cell with \`pass (<command>)\` after the layer's build succeeds, then retry mstar plan done --workflow <workflow-id> --plan <plan-id> --file <absolute-evidence.json> --delivery-base-sha <base> --delivery-result-sha <result> --delivery-layer-ref <ref> (same --operation id). The plans with an unproven build are ${unproven}.`,
-      details,
-    );
+    message = `An earlier Done plan of this iteration has a \`## PR stack\` row naming a real layer PR whose \`Build\` cell records no passing build; fill that row's \`Build\` cell with \`pass (<command>)\` after the layer's build succeeds. The plans with an unproven build are ${unproven}.`;
+  } else {
+    const unrecorded = obligation.planIds.map((id) => `"${id}"`).join(", ");
+    message = `An earlier Done plan of this iteration has no PR stack row, so no layer record names its publication; add that row to the compass \`## PR stack\` table. The unrecorded plans are ${unrecorded}. The row names a real layer PR, or an empty-range marker, or the iteration's already-open aggregate PR; a compass without that section needs it added first, with one row per Done plan.`;
   }
-  // Only the plans this reason leaves unrecorded; see skills/mstar-iteration/references/pr-stack.md
-  const unrecorded = obligation.planIds.map((id) => `"${id}"`).join(", ");
-  // reachability: manual — the message names the runtime unrecorded plan ids, so no statically provable command can live in it; see skills/mstar-iteration/references/pr-stack.md
-  throw new CoordinationError(
-    "coordination.layer-unpublished",
-    `An earlier Done plan of this iteration has no PR stack row, so no layer record names its publication; add that row to the compass \`## PR stack\` table, then retry mstar plan done --workflow <workflow-id> --plan <plan-id> --file <absolute-evidence.json> --delivery-base-sha <base> --delivery-result-sha <result> --delivery-layer-ref <ref> (same --operation id). The unrecorded plans are ${unrecorded}. ` +
-      "The row names a real layer PR, or `\u2014` for an empty range, or the iteration's already-open aggregate PR; a compass without that section needs it added first, with one row per Done plan.",
-    details,
-  );
+  return [{ code: "completion.layer-advisory", path: ref, message }];
 }
 
 /** see docs/specs/architecture/store-authority.md
@@ -2065,11 +2058,15 @@ type CompletionEvidenceRefs = {
 function completionEvidenceRefs(evidence: ValidatedCompletionEvidence): CompletionEvidenceRefs {
   return {
     qc: {
-      decision: evidence.qc_decision,
+      ...(evidence.qc_decision === null ? {} : { decision: evidence.qc_decision }),
       reports: evidence.qc_reports.map(evidenceRefOf),
-      consolidated: evidenceRefOf(evidence.qc_consolidated),
+      ...(evidence.qc_consolidated === null ? {} : { consolidated: evidenceRefOf(evidence.qc_consolidated) }),
     },
-    acceptance: { gate: evidence.acceptance_gate, decision: evidence.acceptance_decision, report: evidenceRefOf(evidence.acceptance_report) },
+    acceptance: {
+      ...(evidence.acceptance_gate === null ? {} : { gate: evidence.acceptance_gate }),
+      ...(evidence.acceptance_decision === null ? {} : { decision: evidence.acceptance_decision }),
+      ...(evidence.acceptance_report === null ? {} : { report: evidenceRefOf(evidence.acceptance_report) }),
+    } as CompletionRecord["acceptance"],
   };
 }
 
@@ -2318,20 +2315,16 @@ function assertDeliveryMergeResult(
 
 /** see docs/specs/architecture/store-authority.md
  * §E the completion admission of one row (contract §Operation semantics
- * `complete`): the reviewed state is `InReview`, or `InProgress` recorded as
- * `InReview` by THIS SAME transaction — the entailed bookkeeping the completion
- * delta already writes — so a complete coordinator never needs a separate
- * `progress` call first. `Todo`, `Blocked` and `Done` are refused, and the
- * refusal names the transition that reaches them.
+ * `complete`): a direct completion admits `Todo`, `InProgress` and `InReview`
+ * rows in the same transaction. `Blocked` and `Done` stay refused.
  */
 function requireCompletableStatus(row: PlanRow, planId: string): void {
   const status = rowStatusOf(row);
-  if (status === "InReview" || status === "InProgress") return;
+  if (status === "Todo" || status === "InProgress" || status === "InReview") return;
   throw new CoordinationError(
     "coordination.plan-status",
-    `complete requires plan ${planId} in InReview or InProgress (the completion records the entailed InReview itself), not ` +
-      `${status || "no status"}; move it with plan progress first`,
-    { plan_id: planId, status, allowed: ["InReview", "InProgress"] },
+    `complete requires plan ${planId} in Todo, InProgress or InReview, not ${status || "no status"}`,
+    { plan_id: planId, status, allowed: ["Todo", "InProgress", "InReview"] },
   );
 }
 
@@ -2472,11 +2465,13 @@ async function captureCompletionWitnesses(
     );
   }
   assertNoDeliveryContamination({ snapshot, planId: read.planId, delivery: operation.delivery, what: "complete" });
+  const warnings: Array<RecoveryDetails["warnings"][number]> = [];
   // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
   if (snapshot.type === "iteration" && route === "integration") {
-    assertEarlierLayersPublished(context, snapshot, read.planId);
+    warnings.push(...earlierLayerAdvisories(context, snapshot, read.planId));
   }
   const evidence = readCompletionEvidence(operation.evidence);
+  warnings.push(...evidence.warnings);
   const prepared = effectivePrepareConfig(before.data);
   assertCompletionReviewDecision(evidence, read.planId, prepared.qa_gate);
   const gate = await findingsCleanupGate(context, read.planId, { mode: prepared.findings_cleanup });
@@ -2507,13 +2502,13 @@ async function captureCompletionWitnesses(
       },
     );
   }
-  const warnings: RecoveryDetails["warnings"] = verifyGate.applicable && !verifyGate.ok
-    ? [{
-        code: "verification.incomplete",
-        path: verifyGate.manifest_path,
-        message: `Plan declares verification cadence ${verifyGate.cadence ?? "unspecified"} with unresolved gaps (${verifyGate.missing_checkpoints.join(", ") || "manifest missing"}); inspect with mstar verify status --workflow ${snapshot.id}.`,
-      }]
-    : [];
+  if (verifyGate.applicable && !verifyGate.ok) {
+    warnings.push({
+      code: "verification.incomplete",
+      path: verifyGate.manifest_path,
+      message: `Plan declares verification cadence ${verifyGate.cadence ?? "unspecified"} with unresolved gaps (${verifyGate.missing_checkpoints.join(", ") || "manifest missing"}); inspect with mstar verify status --workflow ${snapshot.id}.`,
+    });
+  }
   const planAreas = planAreaRoots(controlHarnessRoot(context), read.planId);
   assertEvidenceInsidePlanArea(planAreas, evidence.evidence_refs);
   const evidenceRefs = completionEvidenceRefs(evidence);
@@ -2563,10 +2558,8 @@ function completeInTransaction(
   operationId: string,
 ): ExecutionRead<ExecutionPlanView> {
   const planId = witness.planId;
-  // see docs/specs/architecture/store-authority.md - §E admission: the reviewed state is already recorded (`InReview`) or the one
-  // this same write unit entails from `InProgress` (`InProgress → InReview → Done`
-  // is ONE delta, so no separate progress call is required). `Todo`, `Blocked`
-  // and `Done` refuse with the transition that reaches them.
+  // see docs/specs/architecture/store-authority.md - §E admission: a direct completion admits `Todo`, `InProgress` and `InReview`
+  // rows in the same transaction; `Blocked` and `Done` remain refused.
   requireCompletableStatus(witness.view.plan as unknown as PlanRow, planId);
   const snapshot = witnessSnapshot(witness);
   const route = deliveryRouteOf(snapshot);

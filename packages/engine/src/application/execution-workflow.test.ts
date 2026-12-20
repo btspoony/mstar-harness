@@ -7539,22 +7539,6 @@ function writeLayerCompass(
   ].join("\n"));
 }
 
-/** The semantic state a refused completion must leave untouched: row statuses,
- * the merge lease and the receipt ledger — never raw `state_json` bytes, whose
- * serialized form is a storage detail rather than the guarded fact.
- * see packages/engine/src/application/execution-coordination.ts */
-function refusalFootprint(context: StoreContext): unknown {
-  return {
-    plans: rows(
-      context,
-      `select plan_id, revision, json_extract(state_json, '$.status') as status, json_extract(coordination_json, '$.completion') as completion ` +
-        `from execution_plans where workflow_id = '${WORKFLOW_ID}' order by plan_id`,
-    ),
-    lease: rows(context, `select revision, lease_json from execution_integration_leases where workflow_id = '${WORKFLOW_ID}'`),
-    receipts: rows(context, `select operation_id from execution_operations where workflow_id = '${WORKFLOW_ID}' order by operation_id`),
-  };
-}
-
 /** One iteration completion request proven end to end on the fixture's repos.
  * `extraPlanIds` register BEFORE the completing plan and `laterPlanIds` after,
  * so each is an EARLIER or LATER row in `execution_plans.ordinal`.
@@ -7608,40 +7592,25 @@ async function iterationCompletion(
 }
 
 describe("execution-workflow: iteration layer publication on complete", () => {
-  test("an earlier Done plan with no PR stack row refuses the completion, naming that plan", async () => {
+  test("an earlier Done plan with no PR stack row soft-lands with a layer advisory naming that plan", async () => {
     const { fixture, complete } = await iterationCompletion("layer-missing-row", ["p-earlier"]);
     writeLayerCompass(fixture, [["p-earlier", "Done"], [PLAN_ID, "InProgress"]], []);
-    const before = refusalFootprint(fixture.context);
-    const refusal = await refusalOf(() => mutateExecutionPlan(domainContext(fixture.context, fixture.coordinatorCaller), complete));
-    expect(refusal.code).toBe("coordination.layer-unpublished");
-    expect(refusal.details).toMatchObject({ plan_id: PLAN_ID, unpublished_plan_ids: ["p-earlier"] });
-    // The repair the refusal names is the compass ROW, and it admits the shapes a
-    // real rollout has: a layer PR, an em dash for an empty range, an aggregate PR.
-    // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
-    expect(refusal.message).toContain("add that row to the compass");
-    expect(refusal.message).toContain("\u2014");
-    // The completion validates the integration SHAs, so a literal retry must
-    // carry them; a bare `--file` retry fails before the repaired compass reads.
-    // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
-    expect(refusal.message).toContain("--delivery-base-sha <base> --delivery-result-sha <result> --delivery-layer-ref <ref>");
-    // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
-    expect(refusalFootprint(fixture.context)).toEqual(before);
+    const completed = await mutateExecutionPlan(domainContext(fixture.context, fixture.coordinatorCaller), complete);
+    expect(completed.data.plan.status).toBe("Done");
+    const advisory = completed.recovery?.warnings.find((warning) => warning.code === "completion.layer-advisory");
+    expect(advisory?.message).toContain('"p-earlier"');
+    expect(advisory?.message).toContain("PR stack");
+    expect(advisory?.message).toContain("add that row");
   });
 
-  test("a compass with no PR stack section refuses the completion while an earlier plan is Done", async () => {
+  test("a compass with no PR stack section soft-lands with a layer advisory while an earlier plan is Done", async () => {
     const { fixture, complete } = await iterationCompletion("layer-no-section", ["p-earlier"]);
     writeLayerCompass(fixture, [["p-earlier", "Done"], [PLAN_ID, "InProgress"]], null);
-    const before = refusalFootprint(fixture.context);
-    const refusal = await refusalOf(() => mutateExecutionPlan(domainContext(fixture.context, fixture.coordinatorCaller), complete));
-    expect(refusal.code).toBe("coordination.layer-unpublished");
-    // The recovery says "each plan named by the refusal", so every reason names
-    // the store-derived plans it blocks on — not only the missing-row shape.
-    // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
-    expect(refusal.details).toMatchObject({ reason: "section-missing", unpublished_plan_ids: ["p-earlier"] });
-    expect(refusal.message).toContain("no `## PR stack` section");
-    expect(refusal.message).toContain('"p-earlier"');
-    expect(refusal.message).toContain("mstar plan done");
-    expect(refusalFootprint(fixture.context)).toEqual(before);
+    const completed = await mutateExecutionPlan(domainContext(fixture.context, fixture.coordinatorCaller), complete);
+    expect(completed.data.plan.status).toBe("Done");
+    const advisory = completed.recovery?.warnings.find((warning) => warning.code === "completion.layer-advisory");
+    expect(advisory?.message).toContain("no `## PR stack` section");
+    expect(advisory?.message).toContain('"p-earlier"');
   });
 
   test("a compass with no PR stack section does not refuse the first plan, which has no earlier Done plan", async () => {
@@ -7662,11 +7631,11 @@ describe("execution-workflow: iteration layer publication on complete", () => {
     expect(completed.data.plan.status).toBe("Done");
   });
 
-  test("a PR stack table with no Accountable plan column refuses rather than crediting another column", async () => {
+  test("a PR stack table with no Accountable plan column soft-lands with a layer advisory", async () => {
     const { fixture, complete } = await iterationCompletion("layer-no-accountable-column", ["p-earlier"]);
     writeLayerCompass(fixture, [["p-earlier", "Done"], [PLAN_ID, "InProgress"]], []);
     // Replace the stack table with a two-column one whose second cell happens to
-    // name the plan: only the named `Accountable plan` column may account for it.
+    // name the plan: only a named plan column may account for it.
     // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
     const text = readFileSync(fixture.compassPath, "utf8");
     writeFileSync(
@@ -7676,31 +7645,43 @@ describe("execution-workflow: iteration layer publication on complete", () => {
         "| Layer | Notes |\n|---|---|",
       ) + "| s1 | p-earlier |\n",
     );
-    const refusal = await refusalOf(() => mutateExecutionPlan(domainContext(fixture.context, fixture.coordinatorCaller), complete));
-    expect(refusal.code).toBe("coordination.layer-unpublished");
-    expect(refusal.details).toMatchObject({ reason: "header-missing", unpublished_plan_ids: ["p-earlier"] });
-    // Rows are ignored until the column exists, so the refusal names that repair
-    // and the plans it leaves unrecorded.
-    // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
-    expect(refusal.message).toContain("`Accountable plan` column");
-    expect(refusal.message).toContain("ignored");
-    expect(refusal.message).toContain('"p-earlier"');
-    // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
-    expect(refusal.message).toContain("--delivery-base-sha <base> --delivery-result-sha <result> --delivery-layer-ref <ref>");
+    const completed = await mutateExecutionPlan(domainContext(fixture.context, fixture.coordinatorCaller), complete);
+    expect(completed.data.plan.status).toBe("Done");
+    const advisory = completed.recovery?.warnings.find((warning) => warning.code === "completion.layer-advisory");
+    expect(advisory?.message).toContain("`Accountable plan`");
+    expect(advisory?.message).toContain('"p-earlier"');
   });
 
-  test("an earlier store row Done with a lagging compass status still refuses the completion", async () => {
+  test("a PR stack table labelled Plan accounts for the earlier plan without a layer advisory", async () => {
+    const { fixture, complete } = await iterationCompletion("layer-plan-column-label", ["p-earlier"]);
+    writeLayerCompass(
+      fixture,
+      [["p-earlier", "Done"], [PLAN_ID, "InProgress"]],
+      ["| s1 | p-earlier | o/r #6 | layer <- main | a -> b | landed | merged |"],
+    );
+    const text = readFileSync(fixture.compassPath, "utf8");
+    writeFileSync(
+      fixture.compassPath,
+      text.replace(
+        "| # | Accountable plan | Repo / PR | Branch refs | Witnessed base -> head | Readiness | Merge evidence |",
+        "| # | Plan | Repo / PR | Branch refs | Witnessed base -> head | Readiness | Merge evidence |",
+      ),
+    );
+    const completed = await mutateExecutionPlan(domainContext(fixture.context, fixture.coordinatorCaller), complete);
+    expect(completed.data.plan.status).toBe("Done");
+    expect(completed.recovery?.warnings.some((warning) => warning.code === "completion.layer-advisory")).toBe(false);
+  });
+
+  test("an earlier store row Done with a lagging compass status soft-lands with a layer advisory", async () => {
     const { fixture, complete } = await iterationCompletion("layer-compass-status-lag", ["p-earlier"]);
     // The publication was delayed by a size stop: the store row is Done while
     // the compass status still says InProgress.
     // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
     setRowStatus(fixture.context, "p-earlier", "Done");
     writeLayerCompass(fixture, [["p-earlier", "InProgress"], [PLAN_ID, "InProgress"]], []);
-    const before = refusalFootprint(fixture.context);
-    const refusal = await refusalOf(() => mutateExecutionPlan(domainContext(fixture.context, fixture.coordinatorCaller), complete));
-    expect(refusal.code).toBe("coordination.layer-unpublished");
-    expect(refusal.details).toMatchObject({ plan_id: PLAN_ID, unpublished_plan_ids: ["p-earlier"] });
-    expect(refusalFootprint(fixture.context)).toEqual(before);
+    const completed = await mutateExecutionPlan(domainContext(fixture.context, fixture.coordinatorCaller), complete);
+    expect(completed.data.plan.status).toBe("Done");
+    expect(completed.recovery?.warnings.some((warning) => warning.code === "completion.layer-advisory")).toBe(true);
   });
 
   test("the same completion passes once the earlier plan's PR stack row exists", async () => {
@@ -7714,7 +7695,7 @@ describe("execution-workflow: iteration layer publication on complete", () => {
     expect(completed.data.plan.status).toBe("Done");
   });
 
-  test("an earlier Done plan's real-PR row without a passing Build refuses as build-unproven", async () => {
+  test("an earlier Done plan's real-PR row without a passing Build soft-lands with a layer advisory", async () => {
     const { fixture, complete } = await iterationCompletion("layer-build-missing", ["p-earlier"]);
     writeLayerCompass(
       fixture,
@@ -7722,23 +7703,11 @@ describe("execution-workflow: iteration layer publication on complete", () => {
       ["| s1 | p-earlier | o/r #6 | layer <- main | a -> b | landed | merged | pending |"],
       true,
     );
-    const before = refusalFootprint(fixture.context);
-    const refusal = await refusalOf(() => mutateExecutionPlan(domainContext(fixture.context, fixture.coordinatorCaller), complete));
-    expect(refusal.code).toBe("coordination.layer-build-unproven");
-    expect(refusal.details).toMatchObject({
-      plan_id: PLAN_ID,
-      workflow_id: WORKFLOW_ID,
-      build_unproven_plan_ids: ["p-earlier"],
-    });
-    // The earlier plans HAVE rows, so none of them is unpublished: a shared key
-    // would report every one of them as a missing record.
-    // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
-    expect(refusal.details).not.toHaveProperty("unpublished_plan_ids");
-    expect(typeof refusal.details.compass_ref).toBe("string");
-    expect(refusal.message).toContain('"p-earlier"');
-    expect(refusal.message).toContain("`Build` cell");
-    expect(refusal.message).toContain("--operation id");
-    expect(refusalFootprint(fixture.context)).toEqual(before);
+    const completed = await mutateExecutionPlan(domainContext(fixture.context, fixture.coordinatorCaller), complete);
+    expect(completed.data.plan.status).toBe("Done");
+    const advisory = completed.recovery?.warnings.find((warning) => warning.code === "completion.layer-advisory");
+    expect(advisory?.message).toContain('"p-earlier"');
+    expect(advisory?.message).toContain("`Build` cell");
   });
 
   test("a passing Build cell on the earlier real-PR row lets the completion through", async () => {
