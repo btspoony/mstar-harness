@@ -2211,7 +2211,6 @@ describe("execution-evidence-scalars: strict enum/field admission", () => {
     ).toMatchObject({ code: "coordination.forbidden-field", details: { unexpected: ["unexpected"] } });
     expect(footprint(context)).toEqual(before);
 
-    // A non-array qc.reports is malformed input, not a missing report path.
     const malformedReports = { ...good, qc: { ...good.qc, reports: "not-an-array" as unknown as string[] } };
     const malformedToken = await planTokenOf(fixture, OWN_PLAN);
     expect(

@@ -50,10 +50,6 @@ export const COORDINATION_ERROR_CODES = [
   "coordination.store",
   "coordination.recovery-self-settlement",
   "coordination.root-register-unwritable",
-  // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
-  "coordination.layer-unpublished",
-  // see skills/mstar-iteration/references/pr-stack.md
-  "coordination.layer-build-unproven",
   // see skills/mstar-phase-gates/references/verification.md
   "coordination.steering-unresolved",
 ] as const;
@@ -245,7 +241,6 @@ export type CompletionRecord = {
   review_base: string | null;
   review_head: string | null;
   qc: { decision?: string; reports: EvidenceRef[]; consolidated?: EvidenceRef };
-  // Absent acceptance members are omitted at runtime when evidence is partial.
   acceptance: { gate?: string; decision?: string; report?: EvidenceRef };
   delivery?: { base_sha: string; result_sha: string; layer_ref: string };
   completed_by: string;

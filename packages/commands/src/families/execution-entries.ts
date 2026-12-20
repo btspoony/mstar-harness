@@ -4,7 +4,7 @@ import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "n
 import { basename, isAbsolute, join, relative } from "node:path";
 import { z } from "zod";
 import { findingsCleanupGate } from "@mstar-harness/engine/collaboration";
-import { WORKFLOW_DELIVERY_KINDS, extractFrontmatterAndBody, openStore, parseDocumentFrontmatterEntries, resolveProcessHarnessDir, serializeExecutionValue } from "@mstar-harness/engine/kernel";
+import { WORKFLOW_DELIVERY_KINDS, extractFrontmatterAndBody, parseDocumentFrontmatterEntries, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import type { ExecutionIdentity, WorkflowSnapshot } from "@mstar-harness/engine/kernel";
 import { assertPlanAdmission, canonicalRegisteredPlanPath, decodeExecutionSessionRef, derivePlanRegistration, evaluatePostMergeCloseFromExecutionAuthority, executionContextFor, isMissingPlanDocumentError, lookupRegistrationRetry, readRegistrationIntent, readExecutionAuthority, readExecutionCleanupState, readExecutionPlanAdmission, readExecutionState, readLatestTransitionReceipt, readOperationReceipt } from "@mstar-harness/engine/workflow";
 import type { DerivedPlanRegistration, RegistrationRetryLookup } from "@mstar-harness/engine/workflow";
@@ -275,89 +275,6 @@ function withoutTokens(value: unknown): unknown {
     out[key] = withoutTokens(entry);
   }
   return out;
-}
-
-/**
- * Persist an optional bind reason on the `<op>.bind` receipt so pinned retries
- * replay idempotently while changed or newly added reasons are refused.
- * see packages/engine/src/domains/workflow/execution-store.ts (bindExecutionSession)
- */
-async function persistBindReceiptReason(input: {
-  harnessDir: string;
-  operationId: string;
-  workflowId: string;
-  storeId: string;
-  epoch: number;
-  sessionId: string;
-  role: "coordinator";
-  reason: string;
-  receipt: { data: unknown; token: unknown; storeId: string; epoch: number };
-}): Promise<{ kind: "ok" } | { kind: "conflict" } | { kind: "error"; code: string; message: string }> {
-  let store: Awaited<ReturnType<typeof openStore>> | undefined;
-  let inTransaction = false;
-  try {
-    store = await openStore({ harnessDir: input.harnessDir }, "write");
-    store.db.exec("begin immediate");
-    inTransaction = true;
-    const existing = store.db
-      .prepare("select workflow_id, store_id, result_json from execution_operations where epoch = ? and operation_id = ?")
-      .get(input.epoch, input.operationId) as { workflow_id: string; store_id: string; result_json: string } | undefined;
-    if (existing !== undefined) {
-      if (existing.workflow_id !== input.workflowId || existing.store_id !== input.storeId) {
-        store.db.exec("rollback");
-        inTransaction = false;
-        return { kind: "conflict" };
-      }
-      const parsed = JSON.parse(existing.result_json) as Record<string, unknown>;
-      if (parsed.reason === input.reason) {
-        store.db.exec("commit");
-        inTransaction = false;
-        return { kind: "ok" };
-      }
-      if (parsed.reason !== undefined) {
-        store.db.exec("rollback");
-        inTransaction = false;
-        return { kind: "conflict" };
-      }
-      store.db
-        .prepare("update execution_operations set result_json = ? where epoch = ? and operation_id = ?")
-        .run(JSON.stringify({ ...parsed, reason: input.reason }), input.epoch, input.operationId);
-    } else {
-      // see packages/engine/src/domains/workflow/execution-store.ts (bindSessionRequestHash)
-      const requestHash = createHash("sha256").update(serializeExecutionValue({
-        operation: "bindExecutionSession",
-        workflow_id: input.workflowId,
-        role: input.role,
-        expected: { freshness: "omitted" },
-        caller: { session_id: input.sessionId, role: input.role, workflow_id: input.workflowId },
-      }), "utf8").digest("hex");
-      store.db
-        .prepare("insert into execution_operations(epoch, operation_id, request_hash, store_id, workflow_id, plan_id, result_json, committed_at) values (?, ?, ?, ?, ?, null, ?, ?)")
-        .run(
-          input.epoch,
-          input.operationId,
-          requestHash,
-          input.storeId,
-          input.workflowId,
-          JSON.stringify({ ...input.receipt, reason: input.reason }),
-          new Date().toISOString(),
-        );
-    }
-    store.db.exec("commit");
-    inTransaction = false;
-    return { kind: "ok" };
-  } catch (error) {
-    if (inTransaction) {
-      try { store?.db.exec("rollback"); } catch {}
-    }
-    return {
-      kind: "error",
-      code: errorCodeOf(error) ?? "workflow.resume-receipt-write-failed",
-      message: error instanceof Error ? error.message : String(error),
-    };
-  } finally {
-    store?.close();
-  }
 }
 
 async function root(context: InvocationContext, harness: string | undefined, id: string): Promise<{ root: string } | CommandEnvelope<never>> {
@@ -1419,7 +1336,6 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           return { ...closed, next: [["mstar", "plan", "run", "--plan-file", "<absolute-plan.md>", ...(resolved.root === undefined ? [] : ["--harness", resolved.root]), ...replacement]] };
         }
         const steps: Record<string, unknown> = {};
-        let persistBindReason = false;
         let replayedBindReceipt = false;
         if (lifecycle === "running" && input.reason !== undefined) {
           // A retry of a recorded reopen or paused-lifecycle transition is
@@ -1487,7 +1403,6 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
               replayedBindReceipt = true;
             } else {
               steps.bindReason = input.reason;
-              persistBindReason = true;
             }
           }
         }
@@ -1507,40 +1422,14 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         // original plan.bind --resume-ref validation stays the authority.
         // see packages/commands/src/families/plan.ts
         const bound = decoded === undefined
-          ? await executePlan("workflow.resume.bind", { workflow, operation: `${operation}.bind`, ...(input.harness === undefined ? {} : { harness: input.harness }) }, context)
+          ? await executePlan("workflow.resume.bind", {
+              workflow,
+              operation: `${operation}.bind`,
+              ...(lifecycle === "running" && input.operation !== undefined && input.reason !== undefined ? { reason: input.reason } : {}),
+              ...(input.harness === undefined ? {} : { harness: input.harness }),
+            }, context)
           : await executePlan("workflow.resume.bind", { resumeRef: input.resumeRef!, operation: `${operation}.bind`, ...(input.harness === undefined ? {} : { harness: input.harness }) }, context);
         if (bound.status !== "ok") return publicResumeRefusal(id, bound, input, workflow ?? "<workflow-id>");
-        if (persistBindReason && input.operation !== undefined && input.reason !== undefined) {
-          const boundData = "data" in bound && typeof bound.data === "object" && bound.data !== null
-            ? bound.data as { data?: unknown; token?: unknown; storeId?: unknown; epoch?: unknown }
-            : undefined;
-          if (boundData !== undefined && typeof boundData.storeId === "string" && typeof boundData.epoch === "number") {
-            const persisted = await persistBindReceiptReason({
-              harnessDir: resolved.root,
-              operationId: `${input.operation}.bind`,
-              workflowId: workflow,
-              storeId: boundData.storeId,
-              epoch: boundData.epoch,
-              sessionId: context.executionIdentity?.sessionId ?? context.sessionId ?? "",
-              role: "coordinator",
-              reason: input.reason,
-              receipt: {
-                data: boundData.data,
-                token: boundData.token,
-                storeId: boundData.storeId,
-                epoch: boundData.epoch,
-              },
-            });
-            if (persisted.kind === "conflict") {
-              return usage(id, "--reason does not match the recorded transition's intent; a changed reason needs a new operation", "The lifecycle is already running; read the row with mstar plan status --workflow <workflow-id> --plan <plan-id>, or express the new effect under a fresh --operation.");
-            }
-            if (persisted.kind === "error") {
-              return refused(id, persisted.code, persisted.message, persisted.code === "store.corrupt"
-                ? "Restore the execution store before replaying the resume; inspect the authority with mstar status validate."
-                : "Correct the store or runtime condition with mstar status validate, then retry the same resume.");
-            }
-          }
-        }
         steps.bind = withoutTokens(bound.data);
         const replayed = decoded !== undefined
           || replayedBindReceipt
@@ -1592,15 +1481,21 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         const data = closed.data !== null && typeof closed.data === "object" ? closed.data as Record<string, unknown> : {};
         const closedData = withoutTokens(data) as Record<string, unknown>;
         const closedRecovery = closedData.recovery !== null && typeof closedData.recovery === "object"
-          ? closedData.recovery as { warnings?: unknown }
+          ? closedData.recovery as Record<string, unknown>
           : undefined;
         const closeWarnings = Array.isArray(closedRecovery?.warnings) ? closedRecovery.warnings : [];
+        const receiptData = closedRecovery !== undefined && closeWarnings.length > 0
+          ? {
+              ...closedData,
+              recovery: Object.fromEntries(Object.entries(closedRecovery).filter(([key]) => key !== "warnings")),
+            }
+          : closedData;
         return ok(id, {
           workflowId: workflow,
           status: data.status ?? "completed",
           outcome: "completed",
           alreadyClosed: data.alreadyClosed === true,
-          receipt: closedData,
+          receipt: receiptData,
           ...(closeWarnings.length === 0 ? {} : { recovery: { warnings: closeWarnings } }),
         }, scopedNext([["mstar", "status", "validate"]], scopeOf(context, input.harness)));
       },

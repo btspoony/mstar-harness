@@ -67,12 +67,11 @@ function isDetailsRecord(value: unknown): value is Record<string, unknown> {
  * keeps the control-root instruction. Answering either with the other's
  * recovery would tell an operator to repair something that is fine.
  *
- * The delivery proof is the exception: `PHASE6_DELIVERY_MERGE_UNPROVEN` is the one
- * refusal whose repair depends on what the proof found (a missing ref, an unlanded
- * commit, or a last landing that lacks changed paths), and its own violations state
- * one repair each in `details.recovery`. This sentence states that same set as the
- * one sequence an operator can run, so the printed recovery matches the cause the
- * refusal reported instead of the generic lifecycle line.
+ * The delivery proof is the exception: for `PHASE6_DELIVERY_MERGE_UNPROVEN`
+ * (an unreadable checkout or unresolved target ref), the recovery directs the
+ * operator to restore local Git readability or close `--outcome stopped`, and
+ * appends a `delivery-snapshot` instruction only when the engine reports that
+ * repair branch applies.
  */
 export function workflowCloseRecovery(code: string, details: Record<string, unknown> | undefined): string {
   if (details?.code === "PHASE6_DELIVERY_MERGE_UNPROVEN") {

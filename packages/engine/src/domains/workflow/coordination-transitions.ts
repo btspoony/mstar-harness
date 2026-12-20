@@ -131,7 +131,6 @@ export type ValidatedCompletionEvidence = {
   acceptance_report: string | null;
   /** Every evidence value with its payload field, so a path refusal can name it. */
   evidence_refs: EvidencePathRef[];
-  /** Advisory warnings for absent or imperfect local QC and PM Acceptance metadata. */
   warnings: CompletionAdvisoryWarning[];
 };
 
@@ -266,8 +265,7 @@ export function assertCompletionReviewDecision(
   planId: string,
   acceptanceGate: "mandatory" | "pm-acceptance",
 ): void {
-  // The refusal is about the row's prepared configuration, so missing or
-  // imperfect acceptance evidence cannot bypass a legacy mandatory gate.
+  // see docs/adr/implemented/process/2026-11-11-acceptance-carrier-rename.md — prepared gate check rejects legacy mandatory rows
   if (acceptanceGate !== "pm-acceptance") {
     throw new CoordinationError("coordination.invalid-transition", "The plan retains a retired mandatory acceptance gate. Run mstar plan prepare --workflow <workflow-id> --plan <plan-id> for this plan, then retry plan done with PM acceptance evidence.", { plan_id: planId, required: "pm-acceptance" });
   }

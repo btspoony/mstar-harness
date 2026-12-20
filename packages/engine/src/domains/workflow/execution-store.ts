@@ -2190,13 +2190,19 @@ function bindFreshnessIntent(expected: ExecutionToken | undefined): unknown {
  * presenting a different explicit value is an operation conflict and is never
  * silently converted into a replay.
  */
-function bindSessionRequestHash(caller: ExecutionCaller, bind: ResolvedBind, expected: ExecutionToken | undefined): string {
+function bindSessionRequestHash(
+  caller: ExecutionCaller,
+  bind: ResolvedBind,
+  expected: ExecutionToken | undefined,
+  reason?: string,
+): string {
   return createHash("sha256").update(serializeExecutionValue({
     operation: BIND_SESSION_OPERATION,
     workflow_id: bind.workflowId,
     role: bind.role,
     expected: bindFreshnessIntent(expected),
     caller: { session_id: caller.sessionId, role: caller.role, workflow_id: caller.workflowId },
+    ...(reason === undefined ? {} : { reason }),
   }), "utf8").digest("hex");
 }
 
@@ -3103,10 +3109,13 @@ export function resolvePlanRead(caller: ExecutionCaller, session: unknown, planI
  */
 export async function bindExecutionSession(
   context: ExecutionContext,
-  input: { workflowId: string; expected?: ExecutionToken; operationId: string },
+  input: { workflowId: string; expected?: ExecutionToken; operationId: string; reason?: string },
 ): Promise<ExecutionReceipt<ExecutionSessionRef>> {
   const bind = resolveBindRequest(context.caller, input);
-  const requestHash = bindSessionRequestHash(context.caller, bind, input.expected);
+  if (input.reason !== undefined && !isNonEmptyString(input.reason)) {
+    throw invalidInput("Invalid bind reason: a non-empty reason string is required when supplied; retry mstar workflow resume --workflow <workflow-id> --reason <text>.");
+  }
+  const requestHash = bindSessionRequestHash(context.caller, bind, input.expected, input.reason);
   return withExecutionTransaction(context, (tx) => {
     assertActiveExecutionAuthority(
       tx,
@@ -3150,14 +3159,24 @@ export async function bindExecutionSession(
     // see docs/specs/architecture/store-authority.md - (a) a live holder is never replaced by a bind.
     const live = rows.find((row) => row.state === "active" && row.ref.epoch === tx.epoch);
     if (live !== undefined && live.ref.sessionId === bind.sessionId) {
-      return {
+      const receipt: ExecutionRead<ExecutionSessionRef> = {
         data: live.ref,
         token: executionToken("session", tx.storeId, tx.epoch, [bind.workflowId, "coordinator", bind.sessionId], live.revision),
         storeId: tx.storeId,
         epoch: tx.epoch,
-        operationId: bind.operationId,
-        replayed: true,
+        ...(input.reason === undefined ? {} : { reason: input.reason }),
       };
+      if (input.reason !== undefined) {
+        writeOperationReceipt(tx, {
+          operationId: bind.operationId,
+          requestHash,
+          workflowId: bind.workflowId,
+          planId: null,
+          receipt,
+          now: new Date().toISOString(),
+        });
+      }
+      return { ...receipt, operationId: bind.operationId, replayed: true };
     }
     if (live !== undefined) {
       throw sessionBindRefusal({
@@ -3276,6 +3295,7 @@ export async function bindExecutionSession(
       token: executionToken("session", tx.storeId, tx.epoch, [bind.workflowId, "coordinator", bind.sessionId], 1),
       storeId: tx.storeId,
       epoch: tx.epoch,
+      ...(input.reason === undefined ? {} : { reason: input.reason }),
     };
     writeOperationReceipt(tx, { operationId: bind.operationId, requestHash, workflowId: bind.workflowId, planId: null, receipt, now });
     return { ...receipt, operationId: bind.operationId, replayed: false };

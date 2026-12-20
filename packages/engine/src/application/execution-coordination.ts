@@ -1900,7 +1900,7 @@ function readCompassBounded(path: string): string | undefined {
   }
 }
 
-/** Accept both the `Accountable plan` and short `Plan` labels for the PR stack table's plan column. */
+/** see skills/mstar-iteration/references/pr-stack.md — Accept both `Accountable plan` and short `Plan` column headers in `## PR stack`. */
 function normalizePrStackPlanHeader(text: string): string {
   const lines = text.split("\n");
   let inSection = false;
@@ -2057,8 +2057,8 @@ function pathIsWithin(root: string, child: string): boolean {
 }
 
 /**
- * Completion evidence must stay absolute and inside the plan area; a missing
- * file is advisory and cannot be hashed, so it is omitted from the record.
+ * see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md —
+ * evidence paths stay absolute and contained; missing files warn instead of failing.
  */
 function auditCompletionEvidencePaths(
   roots: readonly string[],

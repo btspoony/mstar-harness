@@ -1752,7 +1752,10 @@ describe("zero-ceremony startup, soft plan-quality and optional plan.done file",
     expect(closed).toMatchObject({ status: "ok", code: "workflow.close.ok" });
     const data = okData(closed);
     const warnings = ((data.recovery as { warnings?: Array<{ code?: string; details?: Record<string, unknown> }> } | undefined)?.warnings) ?? [];
-    const warning = warnings.find((entry) => entry.code === "delivery.merge-unverified-locally");
-    expect(warning?.details).toMatchObject({ target_branch: "main", observed_head_sha: mainHead, workflow_id: "plan-squash-warn" });
+    const mergeWarnings = warnings.filter((entry) => entry.code === "delivery.merge-unverified-locally");
+    expect(mergeWarnings).toHaveLength(1);
+    expect(mergeWarnings[0]?.details).toMatchObject({ target_branch: "main", observed_head_sha: mainHead, workflow_id: "plan-squash-warn" });
+    const receiptRecovery = (data.receipt as { recovery?: { warnings?: unknown } } | undefined)?.recovery;
+    expect(receiptRecovery?.warnings).toBeUndefined();
   });
 });
