@@ -962,7 +962,7 @@ describe("retained evidence at the completion consumer", () => {
     }
   });
 
-  test("retained evidence: missing and escaped bodies refuse without row changes; corrected evidence completes", async () => {
+  test("retained evidence: escaped bodies refuse without row changes and a missing body completes with an evidence advisory", async () => {
     const fixture = await retainedCompletionFixture("retained-evidence-consumer-refusals");
     try {
       const bodies = retainedCompletionBodies(fixture.harnessRoot);
@@ -979,13 +979,13 @@ describe("retained evidence at the completion consumer", () => {
       expect(await retainedPlanRead(fixture)).toEqual(before);
       rmSync(escaped);
       rmSync(bodies.acceptance);
-      expect(await refusalOf(() => retainedComplete(fixture, bodies, "complete-retained-missing")))
-        .toEqual({ code: "coordination.invalid-input" });
-      expect(await retainedPlanRead(fixture)).toEqual(before);
-      writeBody(bodies.acceptance, ACCEPTANCE_BODY);
       const completed = await retainedComplete(fixture, bodies, "complete-retained-missing");
       expect(completed.data.plan.status).toBe("Done");
-      expect(completed.data.coordination?.completion?.acceptance.report.path).toBe(bodies.acceptance);
+      expect(completed.recovery?.warnings.some((warning) => warning.code === "completion.evidence-advisory")).toBe(true);
+      const completion = completed.data.coordination?.completion;
+      expect(completion?.acceptance.gate).toBe("pm-acceptance");
+      expect(completion?.acceptance.decision).toBe("pass");
+      expect(completion?.acceptance.report).toBeUndefined();
     } finally {
       rmSync(fixture.context.harnessDir, { recursive: true, force: true });
     }
@@ -1015,7 +1015,7 @@ describe("retained evidence at the completion consumer", () => {
       symlinkSync(bodies.acceptance, alias);
       const completed = await retainedComplete(fixture, { ...bodies, acceptance: alias }, "complete-retained-gap");
       expect(completed.data.plan.status).toBe("Done");
-      expect(completed.data.coordination?.completion?.acceptance.report.path).toBe(bodies.acceptance);
+      expect(completed.data.coordination?.completion?.acceptance.report?.path).toBe(bodies.acceptance);
     } finally {
       setCompleteWitnessGapForTest(undefined);
       rmSync(fixture.context.harnessDir, { recursive: true, force: true });

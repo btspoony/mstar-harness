@@ -170,10 +170,13 @@ export function readCompletionEvidence(value: unknown): ValidatedCompletionEvide
     } else if (qc.decision === "Approve" || qc.decision === "Approve with residuals") qcDecision = qc.decision;
     else qcIssues.push(`decision ${JSON.stringify(qc.decision)} is not approving`);
     if (qc.reports === undefined) qcIssues.push("reports is missing");
-    else if (!Array.isArray(qc.reports) || !qc.reports.every(isNonEmptyString)) {
+    else if (!Array.isArray(qc.reports) || !qc.reports.every((entry): entry is string => typeof entry === "string")) {
       throw new CoordinationError("coordination.invalid-input", "Invalid QC evidence: qc.reports must be an array of report paths when supplied. Inspect workflow state with mstar status validate.");
     } else if (qc.reports.length === 0) qcIssues.push("reports is empty");
-    else qcReports = [...qc.reports];
+    else {
+      qcReports = qc.reports.filter(isNonEmptyString);
+      if (qcReports.length !== qc.reports.length) qcIssues.push("reports contains a missing report path");
+    }
     if (qc.consolidated === undefined) qcIssues.push("consolidated is missing");
     else if (typeof qc.consolidated !== "string") {
       throw new CoordinationError("coordination.invalid-input", "Invalid QC evidence: qc.consolidated must be a report path string when supplied. Inspect workflow state with mstar status validate.");
@@ -263,8 +266,10 @@ export function assertCompletionReviewDecision(
   planId: string,
   acceptanceGate: "mandatory" | "pm-acceptance",
 ): void {
-  if (evidence.acceptance_gate !== null && evidence.acceptance_gate !== acceptanceGate) {
-    throw new CoordinationError("coordination.invalid-transition", "The plan retains a retired mandatory acceptance gate. Run mstar plan prepare --workflow <workflow-id> --plan <plan-id> for this plan, then retry plan done with PM acceptance evidence.", { plan_id: planId, required: acceptanceGate });
+  // The refusal is about the row's prepared configuration, so missing or
+  // imperfect acceptance evidence cannot bypass a legacy mandatory gate.
+  if (acceptanceGate !== "pm-acceptance") {
+    throw new CoordinationError("coordination.invalid-transition", "The plan retains a retired mandatory acceptance gate. Run mstar plan prepare --workflow <workflow-id> --plan <plan-id> for this plan, then retry plan done with PM acceptance evidence.", { plan_id: planId, required: "pm-acceptance" });
   }
 }
 

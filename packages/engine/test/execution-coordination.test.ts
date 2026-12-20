@@ -1390,6 +1390,18 @@ describe("execution-completion: §3/§4.1 DB completion and its route selection"
         },
       },
       {
+        label: "qc-empty-report-entry",
+        expectQc: true,
+        expectAcceptance: false,
+        adjust: (good) => ({ ...good, qc: { ...good.qc, reports: [good.qc.reports[0], ""] } }),
+        check: (completed, good) => {
+          const completion = completed.data.coordination?.completion;
+          expect(completion?.qc.decision).toBe("Approve");
+          expect(completion?.qc.reports.map((report) => report.path)).toEqual([good.qc.reports[0]]);
+          expect(completion?.acceptance.report?.path).toBe(good.acceptance.report);
+        },
+      },
+      {
         label: "qc-missing-consolidated",
         expectQc: true,
         expectAcceptance: false,
@@ -1458,6 +1470,15 @@ describe("execution-completion: §3/§4.1 DB completion and its route selection"
     } as CoordinationOperation));
     expect(refused.code).toBe("coordination.invalid-transition");
     expect(refused.message).toContain("mstar plan prepare --workflow <workflow-id> --plan <plan-id>");
+    const omitted = await refusalOf(async () => planCall(fixture, OWN_PLAN, "legacy-complete-omitted", await planTokenOf(fixture, OWN_PLAN), {
+      kind: "complete", evidence: {},
+    } as unknown as CoordinationOperation));
+    expect(omitted.code).toBe("coordination.invalid-transition");
+    const imperfect = await refusalOf(async () => planCall(fixture, OWN_PLAN, "legacy-complete-imperfect", await planTokenOf(fixture, OWN_PLAN), {
+      kind: "complete",
+      evidence: { ...evidence, acceptance: { gate: "mandatory", decision: "fail", report: "" } },
+    } as unknown as CoordinationOperation));
+    expect(imperfect.code).toBe("coordination.invalid-transition");
     const prepared = await preparePlan(fixture, OWN_PLAN, "legacy-recover", { acceptanceGate: "pm-acceptance" });
     expect(prepared.data.coordination?.prepared?.findings_cleanup).toBe("zero-residual");
     expect(prepared.data.plan.metadata).toEqual(before.plan.metadata);
@@ -1588,6 +1609,29 @@ describe("execution-completion: §3/§4.1 DB completion and its route selection"
     } as CoordinationOperation);
     expect(inReviewCompleted.data.plan.status).toBe("Done");
   }, 120000);
+
+  test("a missing completion report file warns and completes without hashing it", async () => {
+    const fixture = await realStandaloneFixture("complete-missing-file");
+    const { context, sourceSha } = fixture;
+    await preparePlan(fixture, OWN_PLAN, "prepare-missing-file", {
+      worktreePath: fixture.worktree,
+      workingBranch: `feature/${OWN_PLAN}`,
+    });
+    await progressPlan(fixture, OWN_PLAN, "progress-missing-file", "InProgress");
+    const good = completionEvidence(context, sourceSha);
+    rmSync(good.qc.reports[0]);
+    const completed = await planCall(fixture, OWN_PLAN, "complete-missing-file", await planTokenOf(fixture, OWN_PLAN), {
+      kind: "complete",
+      evidence: good,
+    } as CoordinationOperation);
+    expect(completed.data.plan.status).toBe("Done");
+    const advisory = completed.recovery?.warnings.find((warning) => warning.code === "completion.evidence-advisory");
+    expect(advisory?.path).toBe(good.qc.reports[0]);
+    expect(advisory?.message).toContain("qc.reports[0]");
+    const completion = completed.data.coordination?.completion;
+    expect(completion?.qc.reports.map((report) => report.path)).toEqual([good.qc.reports[1]]);
+    expect(completion?.acceptance.report?.path).toBe(good.acceptance.report);
+  }, 30000);
 
   test("completion evidence outside the plan area stays a hard refusal", async () => {
     const fixture = await realStandaloneFixture("complete-path-outside");
@@ -2165,6 +2209,19 @@ describe("execution-evidence-scalars: strict enum/field admission", () => {
         } as CoordinationOperation),
       ),
     ).toMatchObject({ code: "coordination.forbidden-field", details: { unexpected: ["unexpected"] } });
+    expect(footprint(context)).toEqual(before);
+
+    // A non-array qc.reports is malformed input, not a missing report path.
+    const malformedReports = { ...good, qc: { ...good.qc, reports: "not-an-array" as unknown as string[] } };
+    const malformedToken = await planTokenOf(fixture, OWN_PLAN);
+    expect(
+      await refusalOf(() =>
+        planCall(fixture, OWN_PLAN, "complete-malformed-reports", malformedToken, {
+          kind: "complete",
+          evidence: malformedReports,
+        } as CoordinationOperation),
+      ),
+    ).toMatchObject({ code: "coordination.invalid-input" });
     expect(footprint(context)).toEqual(before);
 
     // The corrected ordinary evidence completes.

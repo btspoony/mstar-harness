@@ -18,8 +18,8 @@
  */
 import type { DeliveryRoute } from "../kernel/contracts.js";
 export type { DeliveryRoute };
-import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
-import { dirname, isAbsolute, join } from "node:path";
+import { closeSync, constants, existsSync, fstatSync, openSync, readSync } from "node:fs";
+import { dirname, isAbsolute, join, sep } from "node:path";
 import { DocumentError, getDocument, type DocumentDetail, type DocumentRef, type DocumentRootKind } from "../kernel/documents.js";
 import {
   CoordinationError,
@@ -72,6 +72,8 @@ import {
   rowStatusOf,
   standaloneDeliveryAnchors,
   storedCoordinationViolations,
+  type CompletionAdvisoryWarning,
+  type EvidencePathRef,
   type ValidatedCompletionEvidence,
 } from "../domains/workflow/coordination-transitions.js";
 import {
@@ -2050,23 +2052,76 @@ type CompletionEvidenceRefs = {
   acceptance: CompletionRecord["acceptance"];
 };
 
+function pathIsWithin(root: string, child: string): boolean {
+  return child === root || child.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
+}
+
+/**
+ * Completion evidence must stay absolute and inside the plan area; a missing
+ * file is advisory and cannot be hashed, so it is omitted from the record.
+ */
+function auditCompletionEvidencePaths(
+  roots: readonly string[],
+  refs: readonly EvidencePathRef[],
+): { existing: EvidencePathRef[]; warnings: CompletionAdvisoryWarning[] } {
+  const allowed = roots.join(" or ");
+  const existing: EvidencePathRef[] = [];
+  const warnings: CompletionAdvisoryWarning[] = [];
+  for (const { field, path } of refs) {
+    const details = { field, value: path, allowed: roots };
+    if (!isAbsolute(path)) {
+      // reachability: manual — the message names the runtime field, value and roots, so no statically provable command can live in it; the transport recovery channel names plan show
+      throw new CoordinationError(
+        "coordination.invalid-input",
+        `Evidence value in ${field} is not an absolute path: ${JSON.stringify(path)}; evidence must be an absolute path inside ${allowed}`,
+        details,
+      );
+    }
+    const abs = canonicalizeNearestExisting(path);
+    if (!roots.some((root) => pathIsWithin(root, abs))) {
+      // reachability: manual — the message names the runtime field, value and roots, so no statically provable command can live in it; the transport recovery channel names plan show
+      throw new CoordinationError(
+        "coordination.path-mismatch",
+        `Evidence value in ${field} is outside the plan area: ${JSON.stringify(abs)}; evidence must be an absolute path inside ${allowed}`,
+        { ...details, value: abs },
+      );
+    }
+    if (existsSync(abs)) existing.push({ field, path });
+    else {
+      warnings.push({
+        code: "completion.evidence-advisory",
+        path: abs,
+        message: `Evidence value in ${field} does not exist: ${JSON.stringify(abs)}; completion omits that unhashed file from the record.`,
+      });
+    }
+  }
+  return { existing, warnings };
+}
+
 /** see docs/specs/architecture/store-authority.md
  * §E the recorded evidence of one completion, hashed from disk. It runs BEFORE
  * SQLite ownership because hashing reads files (§4.1), and the returned refs are
  * the provenance the completion record commits.
  */
-function completionEvidenceRefs(evidence: ValidatedCompletionEvidence): CompletionEvidenceRefs {
+function completionEvidenceRefs(evidence: ValidatedCompletionEvidence, existing: readonly EvidencePathRef[]): CompletionEvidenceRefs {
+  const present = new Set(existing.map((ref) => ref.field));
   return {
     qc: {
       ...(evidence.qc_decision === null ? {} : { decision: evidence.qc_decision }),
-      reports: evidence.qc_reports.map(evidenceRefOf),
-      ...(evidence.qc_consolidated === null ? {} : { consolidated: evidenceRefOf(evidence.qc_consolidated) }),
+      reports: evidence.qc_reports.flatMap((path, index) =>
+        present.has(`qc.reports[${index}]`) ? [evidenceRefOf(path)] : [],
+      ),
+      ...(evidence.qc_consolidated === null || !present.has("qc.consolidated")
+        ? {}
+        : { consolidated: evidenceRefOf(evidence.qc_consolidated) }),
     },
     acceptance: {
       ...(evidence.acceptance_gate === null ? {} : { gate: evidence.acceptance_gate }),
       ...(evidence.acceptance_decision === null ? {} : { decision: evidence.acceptance_decision }),
-      ...(evidence.acceptance_report === null ? {} : { report: evidenceRefOf(evidence.acceptance_report) }),
-    } as CompletionRecord["acceptance"],
+      ...(evidence.acceptance_report === null || !present.has("acceptance.report")
+        ? {}
+        : { report: evidenceRefOf(evidence.acceptance_report) }),
+    },
   };
 }
 
@@ -2510,8 +2565,9 @@ async function captureCompletionWitnesses(
     });
   }
   const planAreas = planAreaRoots(controlHarnessRoot(context), read.planId);
-  assertEvidenceInsidePlanArea(planAreas, evidence.evidence_refs);
-  const evidenceRefs = completionEvidenceRefs(evidence);
+  const audit = auditCompletionEvidencePaths(planAreas, evidence.evidence_refs);
+  warnings.push(...audit.warnings);
+  const evidenceRefs = completionEvidenceRefs(evidence, audit.existing);
   // see docs/specs/architecture/store-authority.md - A report-only row consults no Git and records no fulfilment payload: its
   // registered completion_policy is a registration-time declaration (§1).
   if (route === "report-only") return { git: [], planAreas, evidenceRefs, findings, warnings };
@@ -2573,9 +2629,9 @@ function completeInTransaction(
   const evidence = readCompletionEvidence(operation.evidence);
   const prepared = effectivePrepareConfig(witness.view);
   assertCompletionReviewDecision(evidence, planId, prepared.qa_gate);
-  // see docs/specs/architecture/store-authority.md - Revalidate aliases/existence after the proof gap, before committing captured
-  // evidence. Body hashes stay outside SQLite ownership and committed replays.
-  assertEvidenceInsidePlanArea(witnesses.planAreas, evidence.evidence_refs);
+  // see docs/specs/architecture/store-authority.md - Revalidate aliases and containment after the proof gap, before committing
+  // captured evidence. Body hashes stay outside SQLite ownership and committed replays.
+  auditCompletionEvidencePaths(witnesses.planAreas, evidence.evidence_refs);
   const refs = witnesses.evidenceRefs;
   const scope = route === "report-only" ? null : planScopeOf(witness.view, planId);
   const record: CompletionRecord = {

@@ -245,9 +245,8 @@ export type CompletionRecord = {
   review_base: string | null;
   review_head: string | null;
   qc: { decision?: string; reports: EvidenceRef[]; consolidated?: EvidenceRef };
-  // Absent acceptance members are omitted at runtime; the report type keeps
-  // existing completion readers compiling while partial evidence is advisory.
-  acceptance: { gate?: string; decision?: string; report: EvidenceRef };
+  // Absent acceptance members are omitted at runtime when evidence is partial.
+  acceptance: { gate?: string; decision?: string; report?: EvidenceRef };
   delivery?: { base_sha: string; result_sha: string; layer_ref: string };
   completed_by: string;
   completed_at: string;
