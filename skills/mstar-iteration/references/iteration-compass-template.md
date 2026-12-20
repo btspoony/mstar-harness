@@ -42,13 +42,13 @@ Record architect **include/omit rationale** here: technical complexity, remainin
 
 ## Prototype baseline
 
-> Filled only after the §1.2.5 checkpoint. The confirmed revision is the acceptance baseline every visual criterion (evidence type `screenshot/video`) names in its `Prototype revision` cell and every capture record compares against — a nonvisual criterion (`test`, `trace`, `manual checklist`) keeps `N/A` there and owes no capture — and design context rather than a frozen spec or runnable acceptance evidence.
+> Filled only after the §1.2.5 checkpoint. The confirmed revision is the acceptance baseline every visual criterion (evidence type `screenshot/video`) names in `Prototype revision`; nonvisual criteria keep `N/A` there and owe no capture.
 
 - Retained prototype: <package-relative `prototypes/` path and revision>
 - Disposition: <explicit user confirmation of this revision, or autonomous disposition with rationale; link the retained evidence>
-- Acceptance baseline: <the confirmed revision plans declare as `prototype_revision`, which each visual criterion (evidence type `screenshot/video`) names in its `Prototype revision` cell; a nonvisual criterion keeps `N/A` there>
+- Acceptance baseline: <confirmed revision plans declare as `prototype_revision`; nonvisual criteria keep `N/A`>
 - Feedback/decisions and contributor inputs: <retained record or summary>
-- Formal compass/plans/specs reflect this baseline; material design changes reopen §1.2.5 before authoring/lock continues.
+- Formal documents reflect this baseline; material design changes reopen §1.2.5.
 
 ## Plans
 
@@ -96,6 +96,8 @@ This table tracks **iteration delivery nodes**, not store `milestones` records. 
 | `target_branch` | <PR target after iteration-close> |
 
 ## PR stack
+
+> Header accepted as `Accountable plan` or `Plan`; missing local layer refs or header mismatch are advisory `recovery.warnings[]` at `plan done`.
 
 | # | Accountable plan | Repo / PR | Branch refs | Witnessed base → head | Build | Readiness | Size | Merge evidence |
 |---|---|---|---|---|---|---|---|---|
@@ -162,7 +164,7 @@ Notes:
 | `pr_merge_policy` | Yes | Phase 1 at direction lock: exactly `reviewed-auto`, `reviewed-bot` or `owner-gated`, confirmed with the user (`interactive`) or recommended with recorded rationale (`autonomous`), never defaulted. PR delivery dispatches its review path on it (`reviewed-auto` = local `mstar-pr-loop`; `reviewed-bot` = monitor the attached bot's own review, never start a local loop); Workflow Close Out requires the merge authorization it names (`mstar-roles/references/project-manager/pr-delivery.md`「Merge authorization」). |
 | `plans` (frontmatter) | Recommended | Phase 1 (initial), Phase 2 (add new) |
 | `## Plans` table | Yes | Phase 2 (sync status), Phase 3 (final) |
-| `## PR stack` | Yes (iteration delivery) | Layer publication: one row per layer from the first review-ready layer on; the primary coordinator alone writes it → `mstar-iteration/references/pr-stack.md` |
+| `## PR stack` | Yes (iteration delivery) | Layer publication: one row per layer from the first review-ready layer on; header `Accountable plan` or `Plan`; the primary coordinator alone writes it → `mstar-iteration/references/pr-stack.md` |
 | `## Milestones` | Recommended | Phase 1, Phase 2 (update) |
 | `## Acceptance Criteria` | Yes | Phase 1 |
 | `## Non-Goals` | Yes | Phase 1; each entry carries its rationale |

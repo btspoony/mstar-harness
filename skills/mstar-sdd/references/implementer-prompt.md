@@ -25,11 +25,11 @@ Dispatch:
     ## Destinations (absolute — validate before first write)
 
     - Control harness root (briefs/reports/diffs live here): [CONTROL_ROOT]
-    - Feature worktree — cwd for all source edits, branch [WORKING_BRANCH]: [FEATURE_CWD]
-    - Plan: [PLAN_FILE] — PM coordination context: [CONTEXT_FILE] (never use it to select your checkout)
+    - Feature worktree — cwd for source edits, branch [WORKING_BRANCH]: [FEATURE_CWD]
+    - Plan: [PLAN_FILE] — PM context: [CONTEXT_FILE] (never use it to select your checkout)
     - Brief: [BRIEF_FILE] — Report: [REPORT_FILE]
-    - First step: observe `pwd` and the checked-out branch; on mismatch with [FEATURE_CWD]/[WORKING_BRANCH], stop and report BLOCKED — do not write. A declared-correct assignment does not make a wrong-checkout write safe.
-    - These destinations bind the handoff, not the host: a later deliberate `chdir`, absolute-path write outside [FEATURE_CWD], or host-native edit tool (apply_patch) is NOT blocked. Execute allowed commands directly with the tool workdir fixed to the verified [FEATURE_CWD] / [WORKING_BRANCH]. Hosted leaves must not invoke `mstar sdd exec --context` or resolve cwd from mutable shared context; that entry is reserved for PM serialized CLI launch (file-handoffs.md § Bound child launch).
+    - First step: observe `pwd` and checked-out branch; on mismatch with [FEATURE_CWD]/[WORKING_BRANCH], stop and report BLOCKED — do not write. A declared-correct assignment does not make a wrong-checkout write safe.
+    - These destinations bind the handoff, not the host: a later `chdir`, write outside [FEATURE_CWD], or host-native edit tool (apply_patch) is NOT blocked. Run allowed commands with workdir fixed to the verified [FEATURE_CWD] / [WORKING_BRANCH]. Hosted leaves must not invoke `mstar sdd exec --context` or resolve cwd from mutable shared context (file-handoffs.md § Bound child launch).
 
     ## Context not in the brief
 
@@ -37,7 +37,7 @@ Dispatch:
 
     ## Report file
 
-    Write your full report to: [REPORT_FILE]
+    [REPORT_FILE] is optional durable evidence when PM requests it: write your full report there; otherwise return the summary to PM. Use the report format in either case.
 
     ## Before you begin
 
@@ -45,9 +45,9 @@ Dispatch:
 
     ## Scope and stop
 
-    Use only the brief's owned files, relevant inputs and named checks. Do not restart global exploration, extend the task, or run local full suites without the user's explicit scoped permission. Reuse unaffected evidence. Stop once the assigned acceptance criteria are evidenced; report concrete missing context instead of over-analyzing settled work.
+    Use only the brief's owned files, inputs and named checks. Do not restart global exploration, extend scope, or run local full suites without explicit scoped permission. Reuse unaffected evidence. PR CI and `mstar-inspector` backstop quality after delivery; stop once the assigned criteria are evidenced and report concrete missing context instead of over-analyzing settled work.
 
-    **Task budget / overrun**: the dispatch front matter `task_budget` buys one implementer round closing this task's Files and verification gates (value copied from the plan task; contract → `mstar-roles/references/project-manager/dispatch-and-assignment.md`). If the declared round cannot close its Files and verification gates, stop adding work and return `NEEDS_CONTEXT` or `BLOCKED` — persist on disk the completed steps, the remaining implementation and its pending checks, evidence paths, worktree/branch state, and the concrete boundary reached; an incomplete round never reports `DONE` / `DONE_WITH_CONCERNS` as a substitute for the remaining work. **Budget pressure MUST NOT shorten or waive any assigned scoped verification.** Split/re-dispatch authority → `mstar-artifacts/references/plan-quality-bar.md` item 7.
+    **Task budget / overrun**: the dispatch front matter `task_budget` buys one implementer round closing this task's Files and verification gates (contract → `mstar-roles/references/project-manager/dispatch-and-assignment.md`). If the round cannot close them, stop adding work and return `NEEDS_CONTEXT` or `BLOCKED`: persist completed steps, remaining implementation, pending checks, evidence paths, worktree/branch state, and the boundary reached. An incomplete round never reports `DONE` / `DONE_WITH_CONCERNS` for remaining work. **Budget pressure MUST NOT shorten or waive any assigned scoped verification.** Split/re-dispatch authority → `mstar-artifacts/references/plan-quality-bar.md` item 7.
 
     ## Your job
 
@@ -57,7 +57,7 @@ Dispatch:
     4. Commit on the Assignment front matter `working_branch`
        Use the configured identity for this task's commit; missing/failing identity is Blocked, never fabricate or use `-c` identity overrides → `mstar-roles/references/_shared/leaf-executor-core.md` § Git NEVER (repo writes).
     5. Self-review only the task diff and directly affected contracts
-    6. Write report file; return short summary only
+    6. Write the report file when one is named; return only the short summary to PM
 
     ## When stuck
 
