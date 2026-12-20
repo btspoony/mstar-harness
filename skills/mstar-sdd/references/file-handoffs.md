@@ -114,7 +114,7 @@ Hosted subagents are not cwd-bound by the launcher, so their dispatch prompt car
 
 ## Fix loop
 
-Fix subagent appends a new `## Verification round: <concrete label>` to the same `task-N-report.md` with the complete affected executable test triple or applicable `scoped-check` block and actual output (warnings remain findings). Reuse unaffected evidence with its original range and applicability. Re-dispatch the owning reviewer for the assigned finding/fix delta when evidence is present.
+When a durable `task-N-report.md` is in use, the fix subagent appends a new `## Verification round: <concrete label>` to it with the complete affected executable test triple or applicable `scoped-check` block and actual output (warnings remain findings). When direct execution has no durable report, require that fix evidence in the implementer's returned summary and pass it to the owning reviewer. Reuse unaffected evidence with its original range and applicability. Re-dispatch the owning reviewer for the assigned finding/fix delta when evidence is present.
 
 Fix rounds apply the same mechanics as plan-level QC fix waves (`SKILL.md` · "After all tasks"): unverified rounds count, affected finding/fix-delta re-entry, capped cross-round excerpt, honest non-convergence. From round ≥2 the excerpt of prior findings/dispositions goes in the fix dispatch brief; the round tally lands in `$SDD_DIR/progress.md` when a ledger is used.
 
