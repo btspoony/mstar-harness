@@ -291,6 +291,133 @@ describe("verify command family", () => {
     expect(dupRes.code).toBe("verify.attempt-duplicate");
   });
 
+  test("verify.init, packet, and record support standalone goal flags and lazy auto-init", async () => {
+    const f = fixture();
+    const ctx = invocation(f.root);
+    const goalFile = path.join(f.root, "goal-contract.md");
+    writeFileSync(goalFile, "Standalone goal from file.\n", "utf8");
+
+    const inlineInit = await executeCommand("verify.init", {
+      workflow: "wf-goal",
+      goal: "Standalone inline goal.",
+      harness: f.harness,
+    }, ctx);
+    expect(inlineInit.status).toBe("ok");
+    const inlineManifest = dataOf(inlineInit).manifest as {
+      plan_id: string;
+      verification_cadence: string;
+      goal_contract: string;
+    };
+    expect(inlineManifest.plan_id).toBe("ad-hoc");
+    expect(inlineManifest.verification_cadence).toBe("ad-hoc");
+    expect(inlineManifest.goal_contract).toBe("Standalone inline goal.");
+
+    const fileInit = await executeCommand("verify.init", {
+      workflow: "wf-goal-file",
+      goalFile,
+      harness: f.harness,
+    }, ctx);
+    expect(fileInit.status).toBe("ok");
+    const fileManifest = dataOf(fileInit).manifest as { goal_contract: string };
+    expect(fileManifest.goal_contract).toContain("Standalone goal from file.");
+
+    const persistedPacket = await executeCommand("verify.packet", {
+      workflow: "wf-goal",
+      cp: "CP1",
+      observationText: "clean standalone observation",
+      harness: f.harness,
+    }, ctx);
+    expect(persistedPacket.status).toBe("ok");
+    const persistedPacketPath = dataOf(persistedPacket).packet_path;
+    expect(typeof persistedPacketPath).toBe("string");
+    expect(readFileSync(String(persistedPacketPath), "utf8")).toContain("Standalone inline goal.");
+
+    const lazyPacket = await executeCommand("verify.packet", {
+      workflow: "wf-lazy-pkt",
+      cp: "CP1",
+      observationText: "lazy observation",
+      goal: "Lazy packet goal.",
+      harness: f.harness,
+    }, ctx);
+    expect(lazyPacket.status).toBe("ok");
+    const lazyPacketData = dataOf(lazyPacket);
+    const lazyPacketWarnings = lazyPacketData.warnings as string[];
+    expect(lazyPacketWarnings.some((w) => w.includes("Auto-initialized"))).toBe(true);
+    expect(readFileSync(String(lazyPacketData.packet_path), "utf8")).toContain("Lazy packet goal.");
+
+    const lazyRecord = await executeCommand("verify.record", {
+      workflow: "wf-lazy-rec",
+      cp: "CP1",
+      verdict: "on-track",
+      summary: "lazy record",
+      goalFile,
+      harness: f.harness,
+    }, ctx);
+    expect(lazyRecord.status).toBe("ok");
+    const lazyRecordWarnings = dataOf(lazyRecord).warnings as string[];
+    expect(lazyRecordWarnings.some((w) => w.includes("Auto-initialized"))).toBe(true);
+
+    const statusRes = await executeCommand("verify.status", {
+      workflow: "wf-lazy-rec",
+      harness: f.harness,
+    }, ctx);
+    expect(statusRes.status).toBe("ok");
+    const statusData = dataOf(statusRes);
+    expect(statusData.goal_contract).toContain("Standalone goal from file.");
+    expect(statusData.open_memos).toEqual([]);
+    expect(statusData.attempts_count).toBe(1);
+  });
+
+  test("preserves hard refusals for standalone verification workspaces", async () => {
+    const f = fixture();
+    const ctx = invocation(f.root);
+
+    await executeCommand("verify.init", {
+      workflow: "wf-hard",
+      goal: "Hard refusal goal.",
+      harness: f.harness,
+    }, ctx);
+
+    const conflict = await executeCommand("verify.init", {
+      workflow: "wf-hard",
+      plan: "named-plan",
+      harness: f.harness,
+    }, ctx);
+    expect(conflict.status).toBe("refused");
+    expect(conflict.code).toBe("verify.manifest-conflict");
+    expect(conflict.exitCode).toBe(1);
+
+    const first = await executeCommand("verify.record", {
+      workflow: "wf-hard",
+      cp: "CP1",
+      verdict: "on-track",
+      attemptId: "att-fixed",
+      harness: f.harness,
+    }, ctx);
+    expect(first.status).toBe("ok");
+
+    const duplicate = await executeCommand("verify.record", {
+      workflow: "wf-hard",
+      cp: "CP1",
+      verdict: "on-track",
+      attemptId: "att-fixed",
+      harness: f.harness,
+    }, ctx);
+    expect(duplicate.status).toBe("refused");
+    expect(duplicate.code).toBe("verify.attempt-duplicate");
+    expect(duplicate.exitCode).toBe(1);
+
+    const contaminated = await executeCommand("verify.packet", {
+      workflow: "wf-hard",
+      cp: "CP1",
+      observation: f.contaminatedObs,
+      harness: f.harness,
+    }, ctx);
+    expect(contaminated.status).toBe("refused");
+    expect(contaminated.code).toBe("verify.packet-contaminated");
+    expect(contaminated.exitCode).toBe(1);
+  });
+
   test("verify.resolve-memo refuses invalid recovery and auto-binds same-CP on-track recovery", async () => {
     const f = fixture();
     const ctx = invocation(f.root);

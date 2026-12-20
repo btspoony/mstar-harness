@@ -30,6 +30,8 @@ type VerifyInput = {
   workflow?: string;
   plan?: string;
   planFile?: string;
+  goal?: string;
+  goalFile?: string;
   baseSha?: string;
   cp?: string;
   observation?: string;
@@ -58,8 +60,10 @@ type VerifyInput = {
 const inputSchemas: Record<VerifyVerb, z.ZodType<VerifyInput>> = {
   init: z.object({
     workflow: nonBlank,
-    plan: nonBlank,
+    plan: nonBlank.optional(),
     planFile: absolutePath.optional(),
+    goal: nonBlank.optional(),
+    goalFile: absolutePath.optional(),
     baseSha: nonBlank.optional(),
     harness: z.string().optional(),
   }).strict() as z.ZodType<VerifyInput>,
@@ -73,6 +77,8 @@ const inputSchemas: Record<VerifyVerb, z.ZodType<VerifyInput>> = {
     inSlice: z.string().optional(),
     deferred: z.string().optional(),
     attemptId: nonBlank.optional(),
+    goal: nonBlank.optional(),
+    goalFile: absolutePath.optional(),
     harness: z.string().optional(),
   }).strict() as z.ZodType<VerifyInput>,
   record: z.object({
@@ -80,6 +86,8 @@ const inputSchemas: Record<VerifyVerb, z.ZodType<VerifyInput>> = {
     cp: nonBlank,
     cpSha: nonBlank.optional(),
     verdict: z.enum(VERIFICATION_VERDICTS),
+    goal: nonBlank.optional(),
+    goalFile: absolutePath.optional(),
     report: absolutePath.optional(),
     summary: z.string().optional(),
     packet: absolutePath.optional(),
@@ -244,8 +252,10 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
       return ok(id, initVerification({
         harnessRoot,
         workflowId: data.workflow ?? "",
-        planId: data.plan ?? "",
+        ...(data.plan === undefined ? {} : { planId: data.plan }),
         ...(data.planFile === undefined ? {} : { planFilePath: data.planFile }),
+        ...(data.goal === undefined ? {} : { goal: data.goal }),
+        ...(data.goalFile === undefined ? {} : { goalFile: data.goalFile }),
         ...(data.baseSha === undefined ? {} : { baseSha: data.baseSha }),
         cwd: context.cwd,
       }));
@@ -262,6 +272,8 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
         ...(data.inSlice === undefined ? {} : { inSliceClaims: data.inSlice }),
         ...(data.deferred === undefined ? {} : { deferredExclusions: data.deferred }),
         ...(data.attemptId === undefined ? {} : { attemptId: data.attemptId }),
+        ...(data.goal === undefined ? {} : { goal: data.goal }),
+        ...(data.goalFile === undefined ? {} : { goalFile: data.goalFile }),
       }));
     }
     if (verb === "record") {
@@ -270,6 +282,8 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
         workflowId: data.workflow ?? "",
         cp: data.cp ?? "",
         verdict: data.verdict as VerificationVerdict,
+        ...(data.goal === undefined ? {} : { goal: data.goal }),
+        ...(data.goalFile === undefined ? {} : { goalFile: data.goalFile }),
         ...(data.cpSha === undefined ? {} : { cpSha: data.cpSha }),
         ...(data.report === undefined ? {} : { reportPath: data.report }),
         ...(data.summary === undefined ? {} : { summary: data.summary }),
@@ -318,13 +332,15 @@ const contract: Record<VerifyVerb, {
     path: ["verify", "init"],
     options: [
       { key: "workflow", flags: "--workflow <id>", required: true },
-      { key: "plan", flags: "--plan <id>", required: true },
+      { key: "plan", flags: "--plan <id>", required: false, help: "Optional; defaults to ad-hoc when --plan-file is also omitted." },
       { key: "planFile", flags: "--plan-file <abs-path>", required: false, help: "Defaults to <harness>/plans/<plan>.md when omitted." },
+      { key: "goal", flags: "--goal <text>", required: false, help: "Inline Goal Contract; without a plan file the workspace initializes as ad-hoc." },
+      { key: "goalFile", flags: "--goal-file <abs-path>", required: false, help: "Goal Contract file; --goal takes precedence when both are given." },
       { key: "baseSha", flags: "--base-sha <sha>", required: false, help: "Defaults to plan ## Async Verification base_sha, git rev-parse HEAD, or unpinned." },
       { key: "harness", flags: "--harness <dir>", required: false },
     ],
     effects: ["read", "write"],
-    description: "Initialize or refresh verification state under <harness>/evidence/<workflow-id>/; soft-lands final/none/unset cadences as ad-hoc.",
+    description: "Initialize or refresh verification state under <harness>/evidence/<workflow-id>/; initializes ad-hoc when --plan-file is omitted and soft-lands final/none/unset cadences as ad-hoc.",
   },
   packet: {
     path: ["verify", "packet"],
@@ -338,6 +354,8 @@ const contract: Record<VerifyVerb, {
       { key: "inSlice", flags: "--in-slice <text>", required: false, help: "Auto-extracted from the matching CP line in the plan when omitted." },
       { key: "deferred", flags: "--deferred <text>", required: false, help: "Auto-extracted from the matching CP line in the plan when omitted." },
       { key: "attemptId", flags: "--attempt-id <id>", required: false },
+      { key: "goal", flags: "--goal <text>", required: false, help: "Goal Contract for a lazy-init ad-hoc workspace when no plan exists." },
+      { key: "goalFile", flags: "--goal-file <abs-path>", required: false, help: "Goal Contract file for a lazy-init ad-hoc workspace; --goal takes precedence." },
       { key: "harness", flags: "--harness <dir>", required: false },
     ],
     effects: ["read", "write"],
@@ -353,6 +371,8 @@ const contract: Record<VerifyVerb, {
       { key: "report", flags: "--report <abs-path>", required: false, help: "Optional report file path; inline --summary can be used instead." },
       { key: "summary", flags: "--summary <text>", required: false, help: "Short attempt summary rendered in digest.md." },
       { key: "packet", flags: "--packet <abs-path>", required: false },
+      { key: "goal", flags: "--goal <text>", required: false, help: "Goal Contract for a lazy-init ad-hoc workspace when no plan exists." },
+      { key: "goalFile", flags: "--goal-file <abs-path>", required: false, help: "Goal Contract file for a lazy-init ad-hoc workspace; --goal takes precedence." },
       { key: "baseObservation", flags: "--base-observation <abs-path>", required: false },
       { key: "cpObservation", flags: "--cp-observation <abs-path>", required: false },
       { key: "attemptId", flags: "--attempt-id <id>", required: false },

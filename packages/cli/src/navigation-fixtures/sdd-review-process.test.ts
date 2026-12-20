@@ -351,12 +351,19 @@ export const PROBES: Record<string, Probe> = {
       return envelope;
     },
     refused: async (f) => {
-      const report = join(f.scratch, "verify-missing-manifest-report.md");
-      writeFileSync(report, "verified\n");
-      const envelope = await refused(run(f, "verify.record", {
-        workflow: f.workflowId, cp: "CP1", cpSha: "abc123", verdict: "on-track", report, harness: f.harness,
+      const syncPlan = join(f.scratch, "verify-rec-dup-plan.md");
+      writeFileSync(
+        syncPlan,
+        "---\nverification_cadence: sync-checkpoint\nverification_surface: cli\ngoal_contract_revision: gc-1\n---\n\n## Goal Contract\n\nVerify CLI.\n\n## Verification Checkpoints\n\n- CP1: Basic check\n",
+      );
+      await ok(run(f, "verify.init", { workflow: f.workflowId, plan: f.planId, planFile: syncPlan, harness: f.harness }));
+      await ok(run(f, "verify.record", {
+        workflow: f.workflowId, cp: "CP1", cpSha: "abc123", verdict: "on-track", attemptId: "att-fixed", harness: f.harness,
       }));
-      assert.equal(envelope.code, "verify.manifest-not-found");
+      const envelope = await refused(run(f, "verify.record", {
+        workflow: f.workflowId, cp: "CP1", cpSha: "abc123", verdict: "on-track", attemptId: "att-fixed", harness: f.harness,
+      }));
+      assert.equal(envelope.code, "verify.attempt-duplicate");
       return envelope;
     },
   },
