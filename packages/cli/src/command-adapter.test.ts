@@ -1,8 +1,10 @@
 import { encodeExecutionSessionRef } from "@mstar-harness/engine/workflow";
 import { serializeExecutionValue, type ExecutionIdentity } from "@mstar-harness/engine/kernel";
-import { executeCommand, getCommandDefinitions, getCommandSchemas, type InvocationContext } from "@mstar-harness/commands";
+import { executeCommand, getCommandDefinitions, getCommandSchemas, type CommandEnvelope, type InvocationContext } from "@mstar-harness/commands";
 import { mapParserError, mintedIdentityScopeProblem, readStdinPayload, registerCliCommands, renderCommandContract, resolveCliSessionIdentity } from "./command-adapter";
+import { cliStatusForEnvelope, type RexStatusUpdate } from "./rex-status";
 import { PassThrough } from "node:stream";
+import { join } from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
 import { Command } from "commander";
 test("issue payload help uses registry field requiredness", () => {
@@ -357,3 +359,148 @@ for (const flag of ["--execution", "--coordinator"] as const) {
     expect(details?.helpRoute).toBe("mstar workflow resume --help");
   });
 }
+
+function okEnvelope(command: string): CommandEnvelope {
+  return { version: 1, command, status: "ok", code: `${command}.ok`, exitCode: 0, data: {} };
+}
+
+function refusedEnvelope(command: string): CommandEnvelope {
+  return { version: 1, command, status: "refused", code: `${command}.refused`, exitCode: 2, message: "blocked by policy" };
+}
+
+describe("Rex status envelope mapping", () => {
+  test("maps successful non-terminal commands to working", () => {
+    for (const command of ["plan.progress", "workflow.resume", "iteration.status"]) {
+      expect(cliStatusForEnvelope(command, okEnvelope(command))).toMatchObject({ state: "working" });
+    }
+  });
+
+  test("maps refusal and usage envelopes to blocked", () => {
+    for (const status of ["refused", "usage"] as const) {
+      const envelope: CommandEnvelope = status === "refused"
+        ? refusedEnvelope("plan.progress")
+        : { version: 1, command: "plan.progress", status, code: "command.invalid-input", exitCode: 2, message: "invalid input" };
+      expect(cliStatusForEnvelope("plan.progress", envelope)).toMatchObject({ state: "blocked" });
+    }
+  });
+
+  test("maps unexpected error envelopes to error", () => {
+    const envelope: CommandEnvelope = {
+      version: 1, command: "plan.progress", status: "error", code: "command.internal", exitCode: 1, message: "unexpected action failure",
+    };
+    expect(cliStatusForEnvelope("plan.progress", envelope)).toMatchObject({ state: "error" });
+  });
+
+  for (const command of ["plan.done", "workflow.close", "iteration.close"]) {
+    test(`maps successful ${command} to done`, () => {
+      expect(cliStatusForEnvelope(command, okEnvelope(command))).toMatchObject({ state: "done" });
+    });
+
+    test(`does not map a refused ${command} to done`, () => {
+      expect(cliStatusForEnvelope(command, refusedEnvelope(command))).toMatchObject({ state: "blocked" });
+    });
+  }
+});
+
+type StatusAdapterResult = {
+  name: string;
+  updates: RexStatusUpdate[];
+  stdout: string;
+  exitCode: number | string | null | undefined;
+};
+
+function runRegisteredStatusCases(): StatusAdapterResult[] {
+  const cases = [
+    { name: "working", command: "plan.progress", envelope: okEnvelope("plan.progress") },
+    { name: "blocked", command: "plan.progress", envelope: refusedEnvelope("plan.progress") },
+    { name: "error", command: "plan.progress", throws: true },
+    { name: "plan.done", command: "plan.done", envelope: okEnvelope("plan.done") },
+    { name: "workflow.close", command: "workflow.close", envelope: okEnvelope("workflow.close") },
+    { name: "iteration.close", command: "iteration.close", envelope: okEnvelope("iteration.close") },
+  ];
+  // The child must mock the status module before loading the adapter, so these imports stay dynamic.
+  const script = `
+    import { mock } from "bun:test";
+    import { Command } from "commander";
+    import { z } from "zod";
+    const statusPath = ${JSON.stringify(join(import.meta.dir, "rex-status.ts"))};
+    const actual = await import(statusPath);
+    const updates = [];
+    mock.module(statusPath, () => ({
+      ...actual,
+      emitRexStatus(update) { updates.push(update); },
+    }));
+    const { registerCliCommands } = await import(${JSON.stringify(join(import.meta.dir, "command-adapter.ts"))});
+    const results = [];
+    for (const entry of ${JSON.stringify(cases)}) {
+      const definition = {
+        id: entry.command,
+        cli: { path: ["status-test"], arguments: [], options: [] },
+        input: z.object({}),
+        output: z.any(),
+        effects: [],
+        description: "status acceptance fixture",
+        async execute() {
+          if (entry.throws) throw new Error("unexpected action failure");
+          return entry.envelope;
+        },
+      };
+      const program = new Command();
+      program.name("mstar").exitOverride();
+      registerCliCommands(program, [definition], {
+        cwd: process.cwd(),
+        controlRoot: process.cwd(),
+        versions: { engine: null, cli: null, plugin: null, host: null, platform: null },
+      });
+      const lines = [];
+      const log = console.log;
+      console.log = (...values) => { lines.push(values.map(String).join(" ")); };
+      process.exitCode = 0;
+      try {
+        await program.parseAsync(["node", "mstar", "status-test"], { from: "node" });
+      } finally {
+        console.log = log;
+      }
+      results.push({ name: entry.name, updates: [...updates], stdout: lines.join(""), exitCode: process.exitCode });
+      updates.length = 0;
+      process.exitCode = 0;
+    }
+    console.log(JSON.stringify(results));
+  `;
+  const result = Bun.spawnSync([process.execPath, "--eval", script], {
+    cwd: import.meta.dir,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  if (result.exitCode !== 0) {
+    throw new Error(`status adapter child failed: ${new TextDecoder().decode(result.stderr)}`);
+  }
+  return JSON.parse(new TextDecoder().decode(result.stdout)) as StatusAdapterResult[];
+}
+
+test("the registered CLI emits lifecycle updates while stdout stays a command envelope", () => {
+  const results = runRegisteredStatusCases();
+  const expectedStates: Record<string, string> = {
+    working: "working",
+    blocked: "blocked",
+    error: "error",
+    "plan.done": "done",
+    "workflow.close": "done",
+    "iteration.close": "done",
+  };
+  for (const result of results) {
+    expect(result.updates.some((update) => update.state === "working")).toBe(true);
+    expect(result.updates.at(-1)).toMatchObject({ state: expectedStates[result.name] });
+    const envelope = JSON.parse(result.stdout) as Record<string, unknown>;
+    if (result.name === "error") {
+      expect(envelope).toMatchObject({ command: "plan.progress", status: "error", code: "command.internal", exitCode: 1 });
+      expect(result.exitCode).toBe(1);
+    } else if (result.name === "blocked") {
+      expect(envelope).toMatchObject({ command: "plan.progress", status: "refused", exitCode: 2 });
+      expect(result.exitCode).toBe(2);
+    } else {
+      expect(envelope).toMatchObject({ command: result.name, status: "ok", exitCode: 0 });
+      expect(result.exitCode).toBe(0);
+    }
+  }
+});
