@@ -1268,7 +1268,12 @@ export function initVerification(input: InitVerificationInput): InitVerification
   const goalContract = resolveGoalContract(input.goal, input.goalFile);
   const hasExplicitPlanFile = typeof input.planFilePath === "string" && input.planFilePath.trim() !== "";
   const explicitPlanId = input.planId?.trim() ?? "";
-  const safePlanId = safeComponent(hasExplicitPlanFile ? explicitPlanId : explicitPlanId || "ad-hoc", "planId");
+  const resolvedPlanId =
+    explicitPlanId ||
+    (hasExplicitPlanFile
+      ? planIdFromFile(input.planFilePath!) || basename(input.planFilePath!).replace(/\.md$/, "")
+      : "ad-hoc");
+  const safePlanId = safeComponent(resolvedPlanId, "planId");
   const defaultPlanFile =
     !hasExplicitPlanFile && explicitPlanId !== ""
       ? join(resolve(input.harnessRoot), "plans", `${safePlanId}.md`)
@@ -1537,7 +1542,7 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
 
     let planBody: string | null = null;
     let goalContractBody = manifest.goal_contract?.trim() ?? "";
-    if (manifest.plan_path.trim() !== "" && existsSync(manifest.plan_path)) {
+    if (manifest.plan_path.trim() !== "") {
       const parsed = parsePlanDocument(manifest.plan_path);
       planBody = parsed.body;
       const goalContractLines = extractLevel2SectionRaw(planBody, "Goal Contract");

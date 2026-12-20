@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -156,6 +156,44 @@ describe("verification runtime", () => {
     expect(second.manifest.attempts.length).toBe(1);
     expect(second.manifest.base_sha).toBe("base111");
     expect(second.manifest.created_at).toBe(first.manifest.created_at);
+  });
+
+  test("initVerification derives plan_id from planFilePath when planId is omitted", () => {
+    const harness = makeTempDir("derived-plan-id");
+    const planPath = writeText(join(harness, "plans", "p-sync.md"), syncPlanMarkdown());
+
+    const fromFrontmatter = initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-derived-plan-id",
+      planFilePath: planPath,
+    });
+    expect(fromFrontmatter.manifest.plan_id).toBe("p-sync");
+    expect(fromFrontmatter.manifest.plan_path.endsWith(join("plans", "p-sync.md"))).toBe(true);
+    expect(fromFrontmatter.manifest.verification_cadence).toBe("sync-checkpoint");
+    expect(fromFrontmatter.manifest.declared_checkpoints).toEqual(["CP1", "CP2"]);
+    expect(fromFrontmatter.warnings).toEqual([]);
+
+    const noPlanIdPlan = writeText(
+      join(harness, "plans", "custom-plan.md"),
+      "---\nverification_surface: api\nverification_cadence: sync-checkpoint\n---\n## Verification Checkpoints\n- CP1: probe ok\n",
+    );
+    const fromBasename = initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-derived-basename",
+      planFilePath: noPlanIdPlan,
+    });
+    expect(fromBasename.manifest.plan_id).toBe("custom-plan");
+    expect(fromBasename.manifest.declared_checkpoints).toEqual(["CP1"]);
+
+    expectVerificationError(
+      () =>
+        initVerification({
+          harnessRoot: harness,
+          workflowId: "wf-missing-derived",
+          planFilePath: join(harness, "plans", "does-not-exist.md"),
+        }),
+      "verify.invalid-input",
+    );
   });
 
   test("initVerification reads <harness>/plans/<planId>.md by default and keeps missing-plan goals ad-hoc", () => {
@@ -490,6 +528,40 @@ describe("verification runtime", () => {
     });
     expect(packet.warnings).toEqual([]);
     expect(readFileSync(packet.packet_path, "utf8")).toContain("## Goal Contract");
+  });
+
+  test("buildVerificationPacket refuses a plan-backed manifest when its plan file is missing", () => {
+    const harness = makeTempDir("missing-plan-packet");
+    const planPath = writeText(join(harness, "plans", "p-sync.md"), syncPlanMarkdown());
+    initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-missing-plan",
+      planId: "p-sync",
+      planFilePath: planPath,
+    });
+    rmSync(planPath);
+
+    expectVerificationError(
+      () =>
+        buildVerificationPacket({
+          harnessRoot: harness,
+          workflowId: "wf-missing-plan",
+          cp: "CP1",
+          observationText: "clean observation",
+        }),
+      "verify.invalid-input",
+    );
+    expect(readdirSync(join(harness, "evidence", "wf-missing-plan", "packets"))).toEqual([]);
+
+    initVerification({ harnessRoot: harness, workflowId: "wf-adhoc-packet", goal: "Ad-hoc goal." });
+    const adHocPacket = buildVerificationPacket({
+      harnessRoot: harness,
+      workflowId: "wf-adhoc-packet",
+      cp: "CP1",
+      observationText: "clean observation",
+    });
+    expect(adHocPacket.attempt_id).toBe("att-001");
+    expect(readFileSync(adHocPacket.packet_path, "utf8")).toContain("Ad-hoc goal.");
   });
 
   test("buildVerificationPacket auto-extracts scope, splits hard leaks from soft warnings, and accepts inline text", () => {

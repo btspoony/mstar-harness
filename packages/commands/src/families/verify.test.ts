@@ -258,6 +258,26 @@ describe("verify command family", () => {
     expect(goalManifest.declared_checkpoints).toEqual([]);
   });
 
+  test("verify.init derives plan id from --plan-file when --plan is omitted", async () => {
+    const f = fixture();
+    const ctx = invocation(f.root);
+
+    const res = await executeCommand("verify.init", {
+      workflow: "wf-plan-file-only",
+      planFile: f.syncPlan,
+      harness: f.harness,
+    }, ctx);
+    expect(res.status).toBe("ok");
+    const manifest = dataOf(res).manifest as {
+      plan_id: string;
+      verification_cadence: string;
+      declared_checkpoints: string[];
+    };
+    expect(manifest.plan_id).toBe("sync-plan");
+    expect(manifest.verification_cadence).toBe("sync-checkpoint");
+    expect(manifest.declared_checkpoints).toEqual(["CP1", "CP2"]);
+  });
+
   test("verify.packet builds a clean blind packet, supports inline text and soft-lint warnings, and refuses hard leaks", async () => {
     const f = fixture();
     const ctx = invocation(f.root);
