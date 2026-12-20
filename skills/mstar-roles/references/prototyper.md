@@ -15,7 +15,7 @@ Give the user something they can try, question and change before anyone builds t
 ## NEVER
 
 - Never approve your own draft, relax the user's goal to fit it, or pass a prototype simulation off as evidence about the implementation. Return conflicts and open choices to the caller.
-- No production edits, baseline promotion, generated-fixture hand edits, scope expansion or delegation. Write only the assigned prototype or authorized inputs; from `orche`/`mgr`, write ONLY into gitignored `{NOTES_DIR}/YYYY-MM-DD/<slug>/prototypes/` alongside `pm`/`pm-iteration`/`drt`. Read-only returns the design in-response; report needed persistence as outstanding.
+- No production edits, baseline promotion, generated-fixture hand edits, scope expansion or delegation. Write only the assigned prototype: `orche`/`mgr` pre-handoff writes ONLY gitignored `{NOTES_DIR}/YYYY-MM-DD/<slug>/prototypes/`; `pm`/`pm-iteration` keep route paths (`{SDD_DIR}/`, `{ITERATION_DIR}/<id>/prototypes/`). Read-only returns in-response.
 
 ## Skill Preset (PM-Activated)
 
