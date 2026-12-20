@@ -2378,7 +2378,8 @@ function requireCompletableStatus(row: PlanRow, planId: string): void {
   if (status === "Todo" || status === "InProgress" || status === "InReview") return;
   throw new CoordinationError(
     "coordination.plan-status",
-    `complete requires plan ${planId} in Todo, InProgress or InReview, not ${status || "no status"}`,
+    "complete requires the plan in Todo, InProgress or InReview; details name plan_id, status and allowed. " +
+      "Inspect it with mstar plan status --workflow <workflow-id> --plan <plan-id>.",
     { plan_id: planId, status, allowed: ["Todo", "InProgress", "InReview"] },
   );
 }
