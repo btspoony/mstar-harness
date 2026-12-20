@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -1335,5 +1335,696 @@ describe("verification runtime", () => {
     expect(clearedFinal.applicable).toBe(false);
     expect(clearedFinal.ok).toBe(true);
     expect(clearedFinal.open_memos).toEqual([]);
+  });
+
+  test("standalone init/packet/record/status persist prototype anchor and surface it in digest and inspect", () => {
+    const harness = makeTempDir("proto-standalone");
+    const goalFilePath = writeText(join(harness, "inputs", "goal.md"), "Verify dashboard layout.\n");
+    const protoPath = writeText(join(harness, "inputs", "proto.html"), "<html><body>SENTINEL_RAW_HTML</body></html>\n");
+
+    const missingStatus = inspectVerification({ harnessRoot: harness, workflowId: "wf-proto-missing" });
+    expect(missingStatus.exists).toBe(false);
+    expect(missingStatus.prototype_revision).toBeNull();
+    expect(missingStatus.prototype_file).toBeNull();
+
+    const init = initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-proto",
+      goalFile: goalFilePath,
+      prototypeFile: protoPath,
+      prototypeRevision: "  proto-v2  ",
+      cwd: harness,
+    });
+    expect(init.manifest.prototype_revision).toBe("proto-v2");
+    expect(init.manifest.prototype_file).toBe(protoPath);
+    const digest = readFileSync(init.digest_path, "utf8");
+    expect(digest).toContain("- prototype_revision: proto-v2");
+    expect(digest).toContain(`- prototype_file: ${protoPath}`);
+
+    const packet = buildVerificationPacket({
+      harnessRoot: harness,
+      workflowId: "wf-proto",
+      cp: "CP1",
+      observationText: "rendered ok",
+    });
+    expect(packet.prototype_revision).toBe("proto-v2");
+    expect(packet.prototype_file).toBe(protoPath);
+    const packetBody = readFileSync(packet.packet_path, "utf8");
+    expect(packetBody).toContain("- prototype_revision: proto-v2");
+    expect(packetBody).toContain(`- prototype_file: ${protoPath}`);
+    expect(packetBody).toContain("## Prototype Baseline");
+    const goalIdx = packetBody.indexOf("## Goal Contract");
+    const baselineIdx = packetBody.indexOf("## Prototype Baseline");
+    const obsIdx = packetBody.indexOf("## Observations");
+    expect(goalIdx).toBeGreaterThan(-1);
+    expect(baselineIdx).toBeGreaterThan(goalIdx);
+    expect(obsIdx).toBeGreaterThan(baselineIdx);
+    expect(packetBody.slice(baselineIdx, obsIdx)).toContain("- prototype_revision: proto-v2");
+    expect(packetBody.slice(baselineIdx, obsIdx)).toContain(`- prototype_file: ${protoPath}`);
+    expect(packetBody).not.toContain("SENTINEL_RAW_HTML");
+
+    recordVerification({
+      harnessRoot: harness,
+      workflowId: "wf-proto",
+      cp: "CP1",
+      cpSha: "sha-proto-1",
+      verdict: "on-track",
+      packetPath: packet.packet_path,
+      cwd: harness,
+    });
+
+    const status = inspectVerification({ harnessRoot: harness, workflowId: "wf-proto" });
+    expect(status.prototype_revision).toBe("proto-v2");
+    expect(status.prototype_file).toBe(protoPath);
+    expect(status.manifest!.prototype_revision).toBe("proto-v2");
+    expect(status.manifest!.prototype_file).toBe(protoPath);
+
+    const reinit = initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-proto",
+      cwd: harness,
+    });
+    expect(reinit.reinitialized).toBe(true);
+    expect(reinit.manifest.prototype_revision).toBe("proto-v2");
+    expect(reinit.manifest.prototype_file).toBe(protoPath);
+  });
+
+  test("lazy auto-init on packet and record persists prototype flags and defaults revision to ad-hoc", () => {
+    const harness = makeTempDir("proto-lazy");
+    const protoPath = writeText(join(harness, "proto", "screen.html"), "<div>RAW_SENTINEL</div>\n");
+
+    const pkt = buildVerificationPacket({
+      harnessRoot: harness,
+      workflowId: "wf-lazy-pkt-proto",
+      cp: "CP1",
+      observationText: "clean output",
+      prototypeFile: protoPath,
+    });
+    expect(pkt.prototype_revision).toBe("ad-hoc");
+    expect(pkt.prototype_file).toBe(protoPath);
+    const pktStatus = inspectVerification({ harnessRoot: harness, workflowId: "wf-lazy-pkt-proto" });
+    expect(pktStatus.prototype_revision).toBe("ad-hoc");
+    expect(pktStatus.prototype_file).toBe(protoPath);
+    expect(readFileSync(pktStatus.digest_path, "utf8")).toContain(`- prototype_file: ${protoPath}`);
+
+    const rec = recordVerification({
+      harnessRoot: harness,
+      workflowId: "wf-lazy-rec-proto",
+      cp: "CP1",
+      cpSha: "sha-rec-1",
+      verdict: "on-track",
+      prototypeFile: protoPath,
+      cwd: harness,
+    });
+    expect(rec.warnings).toContain("Auto-initialized ad-hoc verification workspace.");
+    const recStatus = inspectVerification({ harnessRoot: harness, workflowId: "wf-lazy-rec-proto" });
+    expect(recStatus.prototype_revision).toBe("ad-hoc");
+    expect(recStatus.prototype_file).toBe(protoPath);
+
+    initVerification({ harnessRoot: harness, workflowId: "wf-upgrade-na", cwd: harness });
+    const upgraded = initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-upgrade-na",
+      prototypeFile: protoPath,
+      cwd: harness,
+    });
+    expect(upgraded.reinitialized).toBe(true);
+    expect(upgraded.manifest.prototype_revision).toBe("ad-hoc");
+    expect(upgraded.manifest.prototype_file).toBe(protoPath);
+  });
+
+  test("validates prototypeRevision and prototypeFile inputs before creating state", () => {
+    const harness = makeTempDir("proto-validate");
+    const protoDir = join(harness, "proto-dir");
+    mkdirSync(protoDir, { recursive: true });
+    const missingProto = join(harness, "missing.html");
+
+    for (const blank of ["", "   "]) {
+      expectVerificationError(
+        () => initVerification({ harnessRoot: harness, workflowId: "wf-bad", prototypeRevision: blank }),
+        "verify.invalid-input",
+      );
+      expectVerificationError(
+        () => initVerification({ harnessRoot: harness, workflowId: "wf-bad", prototypeFile: blank }),
+        "verify.invalid-input",
+      );
+    }
+
+    expectVerificationError(
+      () => initVerification({ harnessRoot: harness, workflowId: "wf-bad", prototypeFile: "relative/proto.html" }),
+      "verify.invalid-input",
+    );
+    expectVerificationError(
+      () => initVerification({ harnessRoot: harness, workflowId: "wf-bad", prototypeFile: missingProto }),
+      "verify.invalid-input",
+    );
+    expectVerificationError(
+      () => initVerification({ harnessRoot: harness, workflowId: "wf-bad", prototypeFile: protoDir }),
+      "verify.invalid-input",
+    );
+    expectVerificationError(
+      () =>
+        buildVerificationPacket({
+          harnessRoot: harness,
+          workflowId: "wf-bad",
+          cp: "CP1",
+          observationText: "ok",
+          prototypeFile: missingProto,
+        }),
+      "verify.invalid-input",
+    );
+    expectVerificationError(
+      () =>
+        recordVerification({
+          harnessRoot: harness,
+          workflowId: "wf-bad",
+          cp: "CP1",
+          verdict: "on-track",
+          prototypeRevision: "   ",
+        }),
+      "verify.invalid-input",
+    );
+    expect(existsSync(join(harness, "evidence", "wf-bad"))).toBe(false);
+
+    if (typeof process.getuid === "function" && process.getuid() !== 0) {
+      const unreadable = writeText(join(harness, "unreadable.html"), "<html>secret</html>\n");
+      chmodSync(unreadable, 0o000);
+      try {
+        expectVerificationError(
+          () => initVerification({ harnessRoot: harness, workflowId: "wf-bad", prototypeFile: unreadable }),
+          "verify.invalid-input",
+        );
+        expect(existsSync(join(harness, "evidence", "wf-bad"))).toBe(false);
+      } finally {
+        chmodSync(unreadable, 0o644);
+      }
+    }
+  });
+
+  test("plan-backed init supports optional prototypeFile and explicit revision when frontmatter is N/A, and refuses mismatches", () => {
+    const harness = makeTempDir("proto-plan-backed");
+    const syncPlanPath = writeText(join(harness, "plans", "p-sync.md"), syncPlanMarkdown());
+    const protoPath = writeText(join(harness, "proto", "view.html"), "<html><body>PLAN_PROTO_BODY</body></html>\n");
+
+    const conflictInit = expectVerificationError(
+      () =>
+        initVerification({
+          harnessRoot: harness,
+          workflowId: "wf-plan-conflict",
+          planId: "p-sync",
+          planFilePath: syncPlanPath,
+          prototypeRevision: "proto-9",
+        }),
+      "verify.manifest-conflict",
+    );
+    expect(conflictInit.details.plan_prototype_revision).toBe("proto-2");
+    expect(conflictInit.details.requested_prototype_revision).toBe("proto-9");
+    expect(conflictInit.message).toContain("mstar verify status --workflow wf-plan-conflict");
+    expect(existsSync(join(harness, "evidence", "wf-plan-conflict"))).toBe(false);
+
+    const okInit = initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-plan-ok",
+      planId: "p-sync",
+      planFilePath: syncPlanPath,
+      prototypeFile: protoPath,
+    });
+    expect(okInit.manifest.prototype_revision).toBe("proto-2");
+    expect(okInit.manifest.prototype_file).toBe(protoPath);
+
+    const reinit = initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-plan-ok",
+      planId: "p-sync",
+      planFilePath: syncPlanPath,
+    });
+    expect(reinit.reinitialized).toBe(true);
+    expect(reinit.manifest.prototype_file).toBe(protoPath);
+
+    const pktConflict = expectVerificationError(
+      () =>
+        buildVerificationPacket({
+          harnessRoot: harness,
+          workflowId: "wf-plan-ok",
+          cp: "CP1",
+          observationText: "ok",
+          prototypeRevision: "proto-9",
+        }),
+      "verify.manifest-conflict",
+    );
+    expect(pktConflict.message).toContain("mstar verify status --workflow wf-plan-ok");
+
+    const recConflict = expectVerificationError(
+      () =>
+        recordVerification({
+          harnessRoot: harness,
+          workflowId: "wf-plan-ok",
+          cp: "CP1",
+          verdict: "on-track",
+          prototypeRevision: "proto-9",
+        }),
+      "verify.manifest-conflict",
+    );
+    expect(recConflict.message).toContain("mstar verify status --workflow wf-plan-ok");
+    expect(inspectVerification({ harnessRoot: harness, workflowId: "wf-plan-ok" }).attempts_count).toBe(0);
+
+    const asyncPlanPath = writeText(join(harness, "plans", "p-async.md"), asyncPlanMarkdown());
+    const naInit = initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-plan-na",
+      planId: "p-async",
+      planFilePath: asyncPlanPath,
+      prototypeRevision: "proto-explicit-1",
+      prototypeFile: protoPath,
+    });
+    expect(naInit.manifest.prototype_revision).toBe("proto-explicit-1");
+    expect(naInit.manifest.prototype_file).toBe(protoPath);
+
+    const naReinit = initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-plan-na",
+      planId: "p-async",
+      planFilePath: asyncPlanPath,
+    });
+    expect(naReinit.manifest.prototype_revision).toBe("proto-explicit-1");
+    expect(naReinit.manifest.prototype_file).toBe(protoPath);
+  });
+
+  test("plan-backed init and re-init default prototype_revision to ad-hoc when frontmatter is N/A and only prototypeFile is supplied", () => {
+    const harness = makeTempDir("proto-plan-adhoc");
+    const asyncPlanPath = writeText(join(harness, "plans", "p-async-na.md"), asyncPlanMarkdown());
+    const protoPath = writeText(join(harness, "proto", "plan-proto.html"), "<html><body>PLAN_ADHOC</body></html>\n");
+
+    const initWithFile = initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-plan-adhoc-init",
+      planId: "p-async-na",
+      planFilePath: asyncPlanPath,
+      prototypeFile: protoPath,
+    });
+    expect(initWithFile.manifest.prototype_revision).toBe("ad-hoc");
+    expect(initWithFile.manifest.prototype_file).toBe(protoPath);
+    expect(readFileSync(initWithFile.digest_path, "utf8")).toContain("- prototype_revision: ad-hoc");
+    expect(readFileSync(initWithFile.digest_path, "utf8")).toContain(`- prototype_file: ${protoPath}`);
+
+    const plainInit = initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-plan-adhoc-reinit",
+      planId: "p-async-na",
+      planFilePath: asyncPlanPath,
+    });
+    expect(plainInit.manifest.prototype_revision).toBe("N/A");
+    expect(plainInit.manifest.prototype_file).toBeNull();
+
+    const upgradedReinit = initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-plan-adhoc-reinit",
+      planId: "p-async-na",
+      planFilePath: asyncPlanPath,
+      prototypeFile: protoPath,
+    });
+    expect(upgradedReinit.reinitialized).toBe(true);
+    expect(upgradedReinit.manifest.prototype_revision).toBe("ad-hoc");
+    expect(upgradedReinit.manifest.prototype_file).toBe(protoPath);
+    expect(readFileSync(upgradedReinit.digest_path, "utf8")).toContain("- prototype_revision: ad-hoc");
+    expect(readFileSync(upgradedReinit.digest_path, "utf8")).toContain(`- prototype_file: ${protoPath}`);
+  });
+
+  test("older manifests omitting prototype_file default to null and packet does not contaminate on prototype path or body", () => {
+    const harness = makeTempDir("proto-old-and-blind");
+    const manifestPath = join(harness, "evidence", "wf-old-proto", "manifest.json");
+    writeText(
+      manifestPath,
+      JSON.stringify({
+        version: 1,
+        workflow_id: "wf-old-proto",
+        plan_id: "ad-hoc",
+        plan_path: "",
+        verification_surface: "unspecified",
+        verification_cadence: "ad-hoc",
+        goal_contract_revision: "ad-hoc",
+        prototype_revision: "N/A",
+        goal_contract: "Legacy goal",
+        base_sha: null,
+        declared_checkpoints: [],
+        async_config: null,
+        worktrees: [],
+        attempts: [],
+        memos: [],
+        created_at: "2026-01-01T00:00:00.000Z",
+        updated_at: "2026-01-01T00:00:00.000Z",
+      }),
+    );
+
+    const inspected = inspectVerification({ harnessRoot: harness, workflowId: "wf-old-proto" });
+    expect(inspected.prototype_revision).toBe("N/A");
+    expect(inspected.prototype_file).toBeNull();
+    expect(inspected.manifest!.prototype_file).toBeNull();
+
+    const tsProto = writeText(join(harness, "proto", "widget.ts"), "diff --git a/x b/x\nRAW_TS_SENTINEL\n");
+    const reviewProto = writeText(join(harness, "review", "review-proto.html"), "<h1>RAW_HTML_SENTINEL</h1>\n");
+
+    const pktTs = buildVerificationPacket({
+      harnessRoot: harness,
+      workflowId: "wf-old-proto",
+      cp: "CP1",
+      observationText: "clean",
+      prototypeFile: tsProto,
+    });
+    expect(pktTs.warnings).toEqual([]);
+    expect(pktTs.prototype_revision).toBe("ad-hoc");
+    expect(pktTs.prototype_file).toBe(tsProto);
+    const bodyTs = readFileSync(pktTs.packet_path, "utf8");
+    expect(bodyTs).not.toContain("RAW_TS_SENTINEL");
+    expect(bodyTs).not.toContain("diff --git");
+    expect(bodyTs).toContain(`- prototype_file: ${tsProto}`);
+
+    const afterTsStatus = inspectVerification({ harnessRoot: harness, workflowId: "wf-old-proto" });
+    expect(afterTsStatus.prototype_revision).toBe("ad-hoc");
+    expect(afterTsStatus.prototype_file).toBe(tsProto);
+    expect(afterTsStatus.manifest!.prototype_revision).toBe("ad-hoc");
+    expect(afterTsStatus.manifest!.prototype_file).toBe(tsProto);
+    const tsDigest = readFileSync(afterTsStatus.digest_path, "utf8");
+    expect(tsDigest).toContain("- prototype_revision: ad-hoc");
+    expect(tsDigest).toContain(`- prototype_file: ${tsProto}`);
+
+    const pktReview = buildVerificationPacket({
+      harnessRoot: harness,
+      workflowId: "wf-old-proto",
+      cp: "CP2",
+      observationText: "clean",
+      prototypeFile: reviewProto,
+    });
+    expect(pktReview.warnings).toEqual([]);
+    const bodyReview = readFileSync(pktReview.packet_path, "utf8");
+    expect(bodyReview).not.toContain("RAW_HTML_SENTINEL");
+    expect(bodyReview).toContain(`- prototype_file: ${reviewProto}`);
+
+    const afterStatus = inspectVerification({ harnessRoot: harness, workflowId: "wf-old-proto" });
+    expect(afterStatus.prototype_revision).toBe("ad-hoc");
+    expect(afterStatus.prototype_file).toBe(reviewProto);
+    expect(afterStatus.manifest!.prototype_revision).toBe("ad-hoc");
+    expect(afterStatus.manifest!.prototype_file).toBe(reviewProto);
+    const reviewDigest = readFileSync(afterStatus.digest_path, "utf8");
+    expect(reviewDigest).toContain("- prototype_revision: ad-hoc");
+    expect(reviewDigest).toContain(`- prototype_file: ${reviewProto}`);
+
+    initVerification({ harnessRoot: harness, workflowId: "wf-existing-rec-proto", cwd: harness });
+    const beforeRecStatus = inspectVerification({ harnessRoot: harness, workflowId: "wf-existing-rec-proto" });
+    expect(beforeRecStatus.prototype_revision).toBe("N/A");
+    expect(beforeRecStatus.prototype_file).toBeNull();
+
+    const recProto = recordVerification({
+      harnessRoot: harness,
+      workflowId: "wf-existing-rec-proto",
+      cp: "CP1",
+      cpSha: "sha-rec-upgrade",
+      verdict: "on-track",
+      prototypeFile: reviewProto,
+      cwd: harness,
+    });
+    expect(recProto.warnings).toEqual([]);
+    const afterRecStatus = inspectVerification({ harnessRoot: harness, workflowId: "wf-existing-rec-proto" });
+    expect(afterRecStatus.prototype_revision).toBe("ad-hoc");
+    expect(afterRecStatus.prototype_file).toBe(reviewProto);
+    expect(afterRecStatus.manifest!.prototype_revision).toBe("ad-hoc");
+    expect(afterRecStatus.manifest!.prototype_file).toBe(reviewProto);
+    const recDigest = readFileSync(afterRecStatus.digest_path, "utf8");
+    expect(recDigest).toContain("- prototype_revision: ad-hoc");
+    expect(recDigest).toContain(`- prototype_file: ${reviewProto}`);
+  });
+
+  test("buildVerificationPacket refuses explicit prototypeRevision conflicting with plan frontmatter when manifest revision is N/A", () => {
+    const harness = makeTempDir("proto-pkt-plan-conflict");
+    const planPath = writeText(
+      join(harness, "plans", "p-na.md"),
+      [
+        "---",
+        "plan_id: p-na",
+        "verification_surface: api",
+        "verification_cadence: sync-checkpoint",
+        "goal_contract_revision: r1",
+        "---",
+        "",
+        "## Goal Contract",
+        "",
+        "- G1: Test conflict check",
+        "",
+        "## Verification Checkpoints",
+        "",
+        "- CP1: probe=ok",
+        "",
+      ].join("\n"),
+    );
+    initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-pkt-plan-conflict",
+      planId: "p-na",
+      planFilePath: planPath,
+    });
+    writeText(
+      planPath,
+      [
+        "---",
+        "plan_id: p-na",
+        "verification_surface: api",
+        "verification_cadence: sync-checkpoint",
+        "goal_contract_revision: r1",
+        "prototype_revision: proto-plan-v3",
+        "---",
+        "",
+        "## Goal Contract",
+        "",
+        "- G1: Test conflict check",
+        "",
+        "## Verification Checkpoints",
+        "",
+        "- CP1: probe=ok",
+        "",
+      ].join("\n"),
+    );
+
+    const err = expectVerificationError(
+      () =>
+        buildVerificationPacket({
+          harnessRoot: harness,
+          workflowId: "wf-pkt-plan-conflict",
+          cp: "CP1",
+          observationText: "ok",
+          prototypeRevision: "proto-wrong",
+        }),
+      "verify.manifest-conflict",
+    );
+    expect(err.details.plan_prototype_revision).toBe("proto-plan-v3");
+    expect(err.details.requested_prototype_revision).toBe("proto-wrong");
+    expect(err.message).toContain("mstar verify status --workflow wf-pkt-plan-conflict");
+    expect(readdirSync(join(harness, "evidence", "wf-pkt-plan-conflict", "packets"))).toEqual([]);
+  });
+
+  test("repairs N/A prototype_revision with existing prototype_file to ad-hoc even when flags are omitted", () => {
+    const harness = makeTempDir("proto-repair-na");
+    const protoPath = writeText(join(harness, "proto", "legacy.html"), "<div>LEGACY</div>\n");
+
+    const pktManifestPath = join(harness, "evidence", "wf-repair-pkt", "manifest.json");
+    writeText(
+      pktManifestPath,
+      JSON.stringify({
+        version: 1,
+        workflow_id: "wf-repair-pkt",
+        plan_id: "ad-hoc",
+        plan_path: "",
+        verification_surface: "unspecified",
+        verification_cadence: "ad-hoc",
+        goal_contract_revision: "ad-hoc",
+        prototype_revision: "N/A",
+        prototype_file: protoPath,
+        goal_contract: "Legacy goal",
+        base_sha: null,
+        declared_checkpoints: [],
+        async_config: null,
+        worktrees: [],
+        attempts: [],
+        memos: [],
+        created_at: "2026-01-01T00:00:00.000Z",
+        updated_at: "2026-01-01T00:00:00.000Z",
+      }),
+    );
+
+    const pkt = buildVerificationPacket({
+      harnessRoot: harness,
+      workflowId: "wf-repair-pkt",
+      cp: "CP1",
+      observationText: "clean",
+    });
+    expect(pkt.prototype_revision).toBe("ad-hoc");
+    expect(pkt.prototype_file).toBe(protoPath);
+    expect(readFileSync(pkt.packet_path, "utf8")).toContain("- prototype_revision: ad-hoc");
+    const pktStatus = inspectVerification({ harnessRoot: harness, workflowId: "wf-repair-pkt" });
+    expect(pktStatus.prototype_revision).toBe("ad-hoc");
+    expect(pktStatus.prototype_file).toBe(protoPath);
+    expect(readFileSync(pktStatus.digest_path, "utf8")).toContain("- prototype_revision: ad-hoc");
+
+    const recManifestPath = join(harness, "evidence", "wf-repair-rec", "manifest.json");
+    writeText(
+      recManifestPath,
+      JSON.stringify({
+        version: 1,
+        workflow_id: "wf-repair-rec",
+        plan_id: "ad-hoc",
+        plan_path: "",
+        verification_surface: "unspecified",
+        verification_cadence: "ad-hoc",
+        goal_contract_revision: "ad-hoc",
+        prototype_revision: "N/A",
+        prototype_file: protoPath,
+        goal_contract: "Legacy goal",
+        base_sha: null,
+        declared_checkpoints: [],
+        async_config: null,
+        worktrees: [],
+        attempts: [],
+        memos: [],
+        created_at: "2026-01-01T00:00:00.000Z",
+        updated_at: "2026-01-01T00:00:00.000Z",
+      }),
+    );
+
+    recordVerification({
+      harnessRoot: harness,
+      workflowId: "wf-repair-rec",
+      cp: "CP1",
+      cpSha: "sha-repair-1",
+      verdict: "on-track",
+      cwd: harness,
+    });
+    const recStatus = inspectVerification({ harnessRoot: harness, workflowId: "wf-repair-rec" });
+    expect(recStatus.prototype_revision).toBe("ad-hoc");
+    expect(recStatus.prototype_file).toBe(protoPath);
+    expect(readFileSync(recStatus.digest_path, "utf8")).toContain("- prototype_revision: ad-hoc");
+  });
+
+  test("treats ad-hoc prototype_revision as unpinned so init, packet, and record can upgrade once and reject subsequent mismatches", () => {
+    const harness = makeTempDir("proto-upgrade-adhoc");
+    const protoPath = writeText(join(harness, "proto", "screen.html"), "<div>PROTO</div>\n");
+
+    initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-adhoc-init",
+      prototypeFile: protoPath,
+      cwd: harness,
+    });
+    const initUpgraded = initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-adhoc-init",
+      prototypeRevision: "proto-v2",
+      cwd: harness,
+    });
+    expect(initUpgraded.reinitialized).toBe(true);
+    expect(initUpgraded.manifest.prototype_revision).toBe("proto-v2");
+    expect(initUpgraded.manifest.prototype_file).toBe(protoPath);
+    expect(readFileSync(initUpgraded.digest_path, "utf8")).toContain("- prototype_revision: proto-v2");
+    expectVerificationError(
+      () =>
+        initVerification({
+          harnessRoot: harness,
+          workflowId: "wf-adhoc-init",
+          prototypeRevision: "proto-v3",
+          cwd: harness,
+        }),
+      "verify.manifest-conflict",
+    );
+
+    initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-adhoc-pkt",
+      prototypeFile: protoPath,
+      cwd: harness,
+    });
+    const pktUpgraded = buildVerificationPacket({
+      harnessRoot: harness,
+      workflowId: "wf-adhoc-pkt",
+      cp: "CP1",
+      observationText: "clean",
+      prototypeRevision: "proto-v2",
+    });
+    expect(pktUpgraded.prototype_revision).toBe("proto-v2");
+    expect(readFileSync(pktUpgraded.packet_path, "utf8")).toContain("- prototype_revision: proto-v2");
+    const pktStatus = inspectVerification({ harnessRoot: harness, workflowId: "wf-adhoc-pkt" });
+    expect(pktStatus.prototype_revision).toBe("proto-v2");
+    expect(readFileSync(pktStatus.digest_path, "utf8")).toContain("- prototype_revision: proto-v2");
+    expectVerificationError(
+      () =>
+        buildVerificationPacket({
+          harnessRoot: harness,
+          workflowId: "wf-adhoc-pkt",
+          cp: "CP2",
+          observationText: "clean",
+          prototypeRevision: "proto-v3",
+        }),
+      "verify.manifest-conflict",
+    );
+
+    initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-adhoc-rec",
+      prototypeFile: protoPath,
+      cwd: harness,
+    });
+    recordVerification({
+      harnessRoot: harness,
+      workflowId: "wf-adhoc-rec",
+      cp: "CP1",
+      cpSha: "sha-up-1",
+      verdict: "on-track",
+      prototypeRevision: "proto-v2",
+      cwd: harness,
+    });
+    const recStatus = inspectVerification({ harnessRoot: harness, workflowId: "wf-adhoc-rec" });
+    expect(recStatus.prototype_revision).toBe("proto-v2");
+    expect(readFileSync(recStatus.digest_path, "utf8")).toContain("- prototype_revision: proto-v2");
+    expectVerificationError(
+      () =>
+        recordVerification({
+          harnessRoot: harness,
+          workflowId: "wf-adhoc-rec",
+          cp: "CP2",
+          cpSha: "sha-up-2",
+          verdict: "on-track",
+          prototypeRevision: "proto-v3",
+          cwd: harness,
+        }),
+      "verify.manifest-conflict",
+    );
+
+    const asyncPlanPath = writeText(join(harness, "plans", "p-async-up.md"), asyncPlanMarkdown());
+    initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-adhoc-plan",
+      planId: "p-async-up",
+      planFilePath: asyncPlanPath,
+      prototypeFile: protoPath,
+      cwd: harness,
+    });
+    const planUpgraded = initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-adhoc-plan",
+      planId: "p-async-up",
+      planFilePath: asyncPlanPath,
+      prototypeRevision: "proto-v2",
+      cwd: harness,
+    });
+    expect(planUpgraded.manifest.prototype_revision).toBe("proto-v2");
+    expectVerificationError(
+      () =>
+        initVerification({
+          harnessRoot: harness,
+          workflowId: "wf-adhoc-plan",
+          planId: "p-async-up",
+          planFilePath: asyncPlanPath,
+          prototypeRevision: "proto-v3",
+          cwd: harness,
+        }),
+      "verify.manifest-conflict",
+    );
   });
 });
