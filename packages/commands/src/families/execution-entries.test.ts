@@ -96,7 +96,9 @@ async function fixture(planId = PLAN, title = "Entry plan", fields: Record<strin
   const base = mkdtempSync(join(tmpdir(), "execution-entries-"));
   roots.push(base);
   execFileSync("git", ["init", "-q", "-b", "main"], { cwd: base, stdio: ["ignore", "ignore", "ignore"] });
-  execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"], { cwd: base });
+  execFileSync("git", ["config", "user.name", "Test"], { cwd: base });
+  execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: base });
+  execFileSync("git", ["commit", "-q", "--allow-empty", "-m", "init"], { cwd: base });
   writeFileSync(join(base, ".mstarc"), `[collaboration]\nmode=local\nrepo_id=fixture-${base.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").slice(-110)}\n`);
   const harness = join(base, ".mstar");
   mkdirSync(join(harness, "plans"), { recursive: true });
@@ -1110,6 +1112,8 @@ describe("the independent-review regressions", () => {
       expect(changed).toMatchObject({ status: "ok", code: "workflow.resume.ok" });
       expect((okData(changed).steps as { replayedTransition?: unknown; bindReason?: string }).replayedTransition).toBeUndefined();
       expect((okData(changed).steps as { bindReason?: string }).bindReason).toBe("different natural reason");
+      const bindRow = store.db.prepare("select result_json from execution_operations where workflow_id = ? and plan_id is null and operation_id like '%.bind' order by rowid desc limit 1").get(PLAN) as { result_json: string } | undefined;
+      expect(bindRow !== undefined ? JSON.parse(bindRow.result_json) : undefined).toMatchObject({ reason: "different natural reason" });
     } finally {
       store.close();
     }

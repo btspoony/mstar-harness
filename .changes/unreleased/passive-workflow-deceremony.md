@@ -1,6 +1,6 @@
 ---
 category: Changed
-packages: root
+packages: root, engine, commands
 ---
 
 - Made workflow startup and progress **passive and low-ceremony**: `plan run` and `iteration run` automatically bind the caller's session and safely auto-prepare derivable feature checkouts, `workflow resume --reason` works on a fresh running bind, `plan progress` defaults omitted `evidence_paths` to `[]`, `plan done` completes directly from `Todo`, `InProgress`, or `InReview` with optional `--file`, and `roles.direct` supports inline `--role` and `--request-kind` without a temporary Assignment file (while `--assignment` stays authoritative).

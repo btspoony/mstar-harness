@@ -573,6 +573,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           }), "utf8").digest("hex").slice(0, 16);
           const preparationOperation = input.operation === undefined ? `${operation}.prepare.${preparationDigest}` : `${operation}.prepare`;
           const hasPreparation = explicitPreparation || autoScope !== undefined;
+          const autoPrepareWarnings: Array<{ code: string; message: string }> = [];
           if (hasPreparation) {
             const prepared = await executePlan("plan.prepare", {
               workflow: planId,
@@ -585,11 +586,15 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
             }, context);
             if (prepared.status !== "ok") {
               if (explicitPreparation) return publicEnvelope(id, prepared);
+              autoPrepareWarnings.push({
+                code: "plan.auto-prepare-skipped",
+                message: `auto-derived plan.prepare refused (${prepared.code}): ${prepared.message}`,
+              });
             } else {
               preparation = withoutTokens(prepared.data);
             }
           }
-          const admissionWarnings = options?.admissionWarnings ?? [];
+          const admissionWarnings = [...(options?.admissionWarnings ?? []), ...autoPrepareWarnings];
           const next = scopedNext([
             ["mstar", "plan", "status", "--workflow", planId, "--plan", planId],
           ], scopeOf(context, input.harness));
@@ -1425,7 +1430,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           ? await executePlan("workflow.resume.bind", {
               workflow,
               operation: `${operation}.bind`,
-              ...(lifecycle === "running" && input.operation !== undefined && input.reason !== undefined ? { reason: input.reason } : {}),
+              ...(typeof steps.bindReason === "string" ? { reason: steps.bindReason } : {}),
               ...(input.harness === undefined ? {} : { harness: input.harness }),
             }, context)
           : await executePlan("workflow.resume.bind", { resumeRef: input.resumeRef!, operation: `${operation}.bind`, ...(input.harness === undefined ? {} : { harness: input.harness }) }, context);
