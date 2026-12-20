@@ -22,7 +22,7 @@ Fix absolute destinations for each dispatch (Assignment front matter `worktree_p
    }
    ```
 
-   All paths absolute; `planFile`/`sddDir` inside the control harness; `featureCwd` must be the assigned worktree on `workingBranch` and canonicalize to the Git-derived main worktree root.
+   All paths absolute; `planFile`/`sddDir` inside the control harness; `featureCwd` must be the assigned distinct feature worktree on `workingBranch`, while the declared control root (`controlHarnessRoot`) canonicalizes to the Git-derived main worktree root.
 3. *(Optional)* `mstar sdd task-brief <plan-file> <N> --context "$SDD_DIR/context.json"` materializes `{SDD_DIR}/task-N-brief.md` with front matter (`plan_id`, `task`, `goal_contract_revision`, `satisfies`, `files`) and the verbatim task slice; it refuses a task without a visible `Satisfies:` line or a plan without `goal_contract_revision`. A direct dispatch carrying the same task slice and owned files is equivalent for execution.
 4. Record `BASE_SHA` when a diff package/review will use it (`git -C "$FEATURE_CWD" rev-parse HEAD` before dispatch). For dependent tasks, integrate reviewed prerequisite commits first and record ancestry per `mstar-sdd` § Ready-task scheduling.
 5. Dispatch implementer with: one-line scene; absolute brief path or the task slice + owned files; interfaces/decisions the plan cannot imply; absolute report path if PM wants durable evidence (`$SDD_DIR/task-N-report.md`); absolute control root, feature cwd, branch and plan paths; session mode (`fresh` or `sticky` → **`sticky-implementer-session.md`**). Include inherited plan id and destinations only — never session JSON/path, token, revision, or operation id.
