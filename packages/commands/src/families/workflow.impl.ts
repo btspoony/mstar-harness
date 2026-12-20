@@ -1497,6 +1497,8 @@ export function deriveFeatureCheckoutScope(input: {
   if (branch === undefined || branch === "HEAD") return undefined;
   if (PROTECTED_BRANCHES.has(branch)) return undefined;
   if (input.protectedBranches?.includes(branch)) return undefined;
+  const controlCommonDir = probe(input.harnessRoot, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  if (controlCommonDir === undefined || canonicalTarget(controlCommonDir) !== commonDir) return undefined;
   const controlBranch = probe(input.harnessRoot, ["rev-parse", "--abbrev-ref", "HEAD"]);
   if (controlBranch === undefined || controlBranch === "HEAD" || branch === controlBranch) return undefined;
   return { worktreePath: toplevel, workingBranch: branch };

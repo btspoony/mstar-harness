@@ -467,9 +467,9 @@ describe("workflow envelopes carry next", () => {
 
   test("a repeated reopen by the recovered active coordinator never renames the revoked predecessor", async () => {
     // The reviewed recovery installs a new ACTIVE coordinator while the former
-    // holder's row stays revoked. A later reopen by that active coordinator is a
-    // refused reopen of a running lifecycle whose LIVE seat is its own: the
-    // revoked predecessor is history, not a replacement to advertise.
+    // holder's row stays revoked. A later resume by that active coordinator
+    // binds cleanly and continues at plan status; the revoked predecessor is
+    // history, not a replacement to advertise.
     // see packages/engine/src/domains/workflow/execution-store.ts (readInactiveCoordinatorSessions keeps revoked rows)
     const harnessDir = await harness();
     const store = await openStore({ harnessDir }, "write");

@@ -660,6 +660,36 @@ describe("mstar iteration run", () => {
     });
   });
 
+  test("skips auto-prepare when invoked from a linked feature worktree of a different repository", async () => {
+    await setupHarness(async (harness) => {
+      for (const id of [PLAN_A, PLAN_B]) {
+        const planPath = join(harness, "plans", `${id}.md`);
+        writeFileSync(planPath, readFileSync(planPath, "utf8").replace(/^working_branch:\s*main$/m, "working_branch: feat/iter-auto"));
+      }
+      const foreignRepo = mkdtempSync(join(tmpdir(), "mstar-iteration-foreign-repo-"));
+      const foreignWorktree = mkdtempSync(join(tmpdir(), "mstar-iteration-foreign-wt-"));
+      rmSync(foreignWorktree, { recursive: true, force: true });
+      try {
+        execFileSync("git", ["init", "-b", "main"], { cwd: foreignRepo, stdio: "ignore" });
+        execFileSync("git", ["config", "user.name", "Fixture User"], { cwd: foreignRepo, stdio: "ignore" });
+        execFileSync("git", ["config", "user.email", "fixture@example.com"], { cwd: foreignRepo, stdio: "ignore" });
+        writeFileSync(join(foreignRepo, "README.md"), "# Foreign repo\n");
+        execFileSync("git", ["add", "README.md"], { cwd: foreignRepo, stdio: "ignore" });
+        execFileSync("git", ["commit", "-m", "init"], { cwd: foreignRepo, stdio: "ignore" });
+        execFileSync("git", ["worktree", "add", "-b", "feat/iter-auto", foreignWorktree, "main"], { cwd: foreignRepo, stdio: "ignore" });
+
+        const reg = runCli(registerArgs(harness), foreignWorktree);
+        expect(reg.exitCode, reg.stdout).toBe(0);
+        const data = envelope(reg).data as { binding?: unknown; preparations?: Array<{ planId: string }> };
+        expect(data.binding).toBeDefined();
+        expect(data.preparations).toBeUndefined();
+      } finally {
+        rmSync(foreignWorktree, { recursive: true, force: true });
+        rmSync(foreignRepo, { recursive: true, force: true });
+      }
+    });
+  });
+
   test("usage errors exit 2 without artifacts; help exits 0", async () => {
     await setupHarness((harness, { root, snapshot }) => {
       const base = registerArgs(harness);

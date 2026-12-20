@@ -1142,7 +1142,7 @@ describe("the independent-review regressions", () => {
     expect(okData(shadowed)).toMatchObject({ replayed: true, steps: { replayedTransition: { kind: "reopen" } } });
   });
 
-  test("a fresh running lifecycle accepts --reason on bind while keeping pinned changed-reason refused", async () => {
+  test("a fresh running lifecycle accepts --reason on bind, replays idempotently, and refuses changed or added reasons", async () => {
     const world = await fixture();
     await runPlan(world);
     const bound = await executeCommand("workflow.resume", { workflow: PLAN, reason: "fresh bind note", operation: "fresh-probe", harness: world.harness }, { ...context(), cwd: world.base });
@@ -1150,6 +1150,33 @@ describe("the independent-review regressions", () => {
     expect((okData(bound).steps as { bindReason?: string }).bindReason).toBe("fresh bind note");
     expect(await readOperationReceipt({ harnessDir: world.harness }, "fresh-probe.running")).toBeNull();
     expect(await readOperationReceipt({ harnessDir: world.harness }, "fresh-probe.reopen")).toBeNull();
+    const bindReceipt = await readOperationReceipt({ harnessDir: world.harness }, "fresh-probe.bind");
+    expect(bindReceipt?.result).toMatchObject({ reason: "fresh bind note" });
+
+    const replay = await executeCommand("workflow.resume", { workflow: PLAN, reason: "fresh bind note", operation: "fresh-probe", harness: world.harness }, { ...context(), cwd: world.base });
+    expect(replay).toMatchObject({ status: "ok", code: "workflow.resume.ok" });
+    expect(okData(replay)).toMatchObject({ replayed: true, steps: { bindReason: "fresh bind note" } });
+
+    const changedBindReason = await executeCommand("workflow.resume", { workflow: PLAN, reason: "changed bind note", operation: "fresh-probe", harness: world.harness }, { ...context(), cwd: world.base });
+    expect(changedBindReason).toMatchObject({ status: "usage", code: "command.invalid-input" });
+
+    const unbound = await fixture();
+    const registered = await executeWorkflow("plan.run.register", {
+      workflow: PLAN,
+      planId: PLAN,
+      planTitle: "Entry plan",
+      planFile: join(unbound.harness, "plans", `${PLAN}.md`),
+      deliveryKind: "development",
+      branchBase: "main",
+      branchWork: "feature/entry",
+      branchTarget: "main",
+      harness: unbound.harness,
+    }, { ...context(), cwd: unbound.base });
+    expect(registered.status).toBe("ok");
+    const noReason = await executeCommand("workflow.resume", { workflow: PLAN, operation: "no-reason-probe", harness: unbound.harness }, { ...context(), cwd: unbound.base });
+    expect(noReason).toMatchObject({ status: "ok", code: "workflow.resume.ok" });
+    const addedReason = await executeCommand("workflow.resume", { workflow: PLAN, reason: "added note", operation: "no-reason-probe", harness: unbound.harness }, { ...context(), cwd: unbound.base });
+    expect(addedReason).toMatchObject({ status: "usage", code: "command.invalid-input" });
 
     const closed = await executeCommand("workflow.close", { workflow: PLAN, outcome: "failed", reason: "fixture stop", harness: world.harness }, { ...context(), cwd: world.base });
     expect(closed.status).toBe("ok");
