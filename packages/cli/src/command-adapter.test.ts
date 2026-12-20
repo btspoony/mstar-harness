@@ -369,9 +369,9 @@ function refusedEnvelope(command: string): CommandEnvelope {
 }
 
 describe("Rex status envelope mapping", () => {
-  test("maps successful non-terminal write commands to working", () => {
-    for (const command of ["plan.progress", "workflow.resume", "iteration.status"]) {
-      expect(cliStatusForEnvelope(command, okEnvelope(command), ["write"])).toMatchObject({ state: "working" });
+  test("maps successful non-terminal write commands to idle", () => {
+    for (const command of ["plan.progress", "workflow.resume", "iteration.run"]) {
+      expect(cliStatusForEnvelope(command, okEnvelope(command), ["write"])).toMatchObject({ state: "idle" });
     }
   });
 
@@ -417,7 +417,7 @@ type StatusAdapterResult = {
 
 function runRegisteredStatusCases(): StatusAdapterResult[] {
   const cases = [
-    { name: "working", command: "plan.progress", effects: ["write"], envelope: okEnvelope("plan.progress") },
+    { name: "idle", command: "plan.progress", effects: ["write"], envelope: okEnvelope("plan.progress") },
     { name: "blocked", command: "plan.progress", effects: ["write"], envelope: refusedEnvelope("plan.progress") },
     { name: "error", command: "plan.progress", effects: ["write"], throws: true },
     { name: "plan.done", command: "plan.done", effects: ["write"], envelope: okEnvelope("plan.done") },
@@ -426,8 +426,9 @@ function runRegisteredStatusCases(): StatusAdapterResult[] {
     { name: "readonly", command: "session.origin", effects: ["read"], envelope: okEnvelope("session.origin"), raw: "raw-command-output" },
     { name: "admission-refusal", command: "plan.progress", effects: ["write"], requiresInput: true },
     { name: "raw", command: "status.raw", effects: ["write"], envelope: okEnvelope("status.raw"), raw: "raw-command-output" },
+    { name: "decode-error", command: "plan.progress", effects: ["write"], decodeThrows: true },
   ];
-  // The child mocks status emission and the admitted-execute rejection seam before loading the adapter.
+  // The child must mock the status module before loading the adapter, so these imports stay dynamic.
   const script = `
     import { mock } from "bun:test";
     import { Command } from "commander";
@@ -439,23 +440,9 @@ function runRegisteredStatusCases(): StatusAdapterResult[] {
       ...actual,
       emitRexStatus(update) { updates.push(update); },
     }));
-    const commands = { ...await import("@mstar-harness/commands/lazy") };
-    const admitCommandInput = commands.admitCommandInput;
-    let activeEntry;
-    mock.module("@mstar-harness/commands/lazy", () => ({
-      ...commands,
-      admitCommandInput(...args) {
-        if (activeEntry?.throws) {
-          const definition = args[0];
-          return { success: true, execute: (context) => definition.execute({}, context) };
-        }
-        return admitCommandInput(...args);
-      },
-    }));
     const { registerCliCommands } = await import(${JSON.stringify(join(import.meta.dir, "command-adapter.ts"))});
     const results = [];
     for (const entry of ${JSON.stringify(cases)}) {
-      activeEntry = entry;
       const definition = {
         id: entry.command,
         cli: { path: ["status-test"], arguments: [], options: [] },
@@ -463,7 +450,10 @@ function runRegisteredStatusCases(): StatusAdapterResult[] {
         output: z.any(),
         effects: entry.effects,
         description: "status acceptance fixture",
-        decodeCliInput(input) { return input; },
+        decodeCliInput(input) {
+          if (entry.decodeThrows) throw new Error("unexpected decode failure");
+          return input;
+        },
         renderCliOutput() { return entry.raw; },
         async execute() {
           if (entry.throws) throw new Error("unexpected action failure");
@@ -509,20 +499,21 @@ function runRegisteredStatusCases(): StatusAdapterResult[] {
 test("the registered CLI emits lifecycle updates while preserving JSON and raw stdout contracts", () => {
   const results = runRegisteredStatusCases();
   const expectedStates: Record<string, string> = {
-    working: "working",
+    idle: "idle",
     blocked: "blocked",
     error: "error",
     "plan.done": "done",
     "workflow.close": "done",
     "iteration.close": "done",
     "admission-refusal": "blocked",
-    raw: "working",
+    raw: "idle",
+    "decode-error": "error",
   };
   for (const result of results) {
     if (result.name === "readonly") {
       expect(result.updates).toEqual([]);
     } else {
-      if (result.name !== "admission-refusal") {
+      if (result.name !== "admission-refusal" && result.name !== "decode-error") {
         expect(result.updates.some((update) => update.state === "working")).toBe(true);
       }
       expect(result.updates.at(-1)).toMatchObject({ state: expectedStates[result.name] });
@@ -530,8 +521,16 @@ test("the registered CLI emits lifecycle updates while preserving JSON and raw s
 
     if (result.name === "error") {
       expect(result.updates.map((update) => update.state)).toEqual(["working", "error"]);
+      const envelope = JSON.parse(result.stdout) as Record<string, unknown>;
+      expect(envelope).toMatchObject({ command: result.command, status: "error", code: "command.internal", exitCode: 1 });
+      expect(result.exitCode).toBe(1);
+      expect(result.thrown).toBeUndefined();
+      continue;
+    }
+    if (result.name === "decode-error") {
+      expect(result.updates.map((update) => update.state)).toEqual(["error"]);
       expect(result.stdout).toBe("");
-      expect(result.thrown).toBe("unexpected action failure");
+      expect(result.thrown).toBe("unexpected decode failure");
       continue;
     }
     if (result.name === "readonly" || result.name === "raw") {

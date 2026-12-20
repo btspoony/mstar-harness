@@ -118,6 +118,7 @@ describe("Rex OSC 7501 emitter", () => {
   });
 
   test("uses the injected environment for gating without changing process.env", () => {
+    const originalRexBlock = process.env.REX_BLOCK;
     const writes: string[] = [];
     emitRexStatus({ state: "done" }, {
       env: { REX_BLOCK: "injected-block", MSTAR_REX_STATUS: "1" },
@@ -131,6 +132,7 @@ describe("Rex OSC 7501 emitter", () => {
       write(chunk: string) { writes.push(chunk); },
     });
     expect(writes).toEqual([]);
+    expect(process.env.REX_BLOCK).toBe(originalRexBlock);
   });
 
   for (const value of ["", "1", "on"]) {
