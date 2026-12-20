@@ -74,7 +74,7 @@ describe("Rex OSC 7501 encoder", () => {
   });
 
   test("caps long title and msg text cleanly without splitting UTF-8", () => {
-    const longText = `prefix:${"🙂".repeat(10_000)}`;
+    const longText = `prefix:${"\u{1F642}".repeat(10_000)}`;
     for (const field of ["title", "msg"] as const) {
       const update: RexStatusUpdate = field === "title"
         ? { state: "working", title: longText }
@@ -89,9 +89,11 @@ describe("Rex OSC 7501 encoder", () => {
   });
 
   test("encodes non-ASCII text as standard UTF-8 base64", () => {
-    const fields = parseStatus(encodeRexStatus({ state: "working", title: "运行中 🚀", msg: "等待确认" }, "mstar"));
-    expect(decodeField(fields.title)).toBe("运行中 🚀");
-    expect(decodeField(fields.msg)).toBe("等待确认");
+    const title = "\u8FD0\u884C\u4E2D \u{1F680}";
+    const msg = "\u7B49\u5F85\u786E\u8BA4";
+    const fields = parseStatus(encodeRexStatus({ state: "working", title, msg }, "mstar"));
+    expect(decodeField(fields.title)).toBe(title);
+    expect(decodeField(fields.msg)).toBe(msg);
   });
 });
 
@@ -115,6 +117,17 @@ describe("Rex OSC 7501 emitter", () => {
     }
   });
 
+  for (const value of ["", "1", "on"]) {
+    test(`emits when MSTAR_REX_STATUS=${JSON.stringify(value)}`, () => {
+      process.env.REX_BLOCK = "block-test";
+      process.env.MSTAR_REX_STATUS = value;
+      const writes: string[] = [];
+      emitRexStatus({ state: "done" }, { write(chunk: string) { writes.push(chunk); } });
+      expect(writes).toHaveLength(1);
+      expect(parseStatus(writes[0]!)).toMatchObject({ id: "mstar", app: "mstar", state: "done" });
+    });
+  }
+
   for (const value of ["0", "off"]) {
     test(`emits nothing when MSTAR_REX_STATUS=${value}`, () => {
       process.env.REX_BLOCK = "block-test";
@@ -135,6 +148,52 @@ describe("Rex OSC 7501 emitter", () => {
       expect(writes).toEqual([]);
     });
   }
+
+  test("prefers an open tty over TTY stderr", () => {
+    enableStatus();
+    const ttyWrites: string[] = [];
+    const stderrWrites: string[] = [];
+    emitRexStatus({ state: "working" }, {
+      openTty() { return { write(chunk: string) { ttyWrites.push(chunk); } }; },
+      stderr: { isTTY: true, write(chunk: string) { stderrWrites.push(chunk); } },
+    });
+    expect(ttyWrites).toHaveLength(1);
+    expect(parseStatus(ttyWrites[0]!)).toMatchObject({ id: "mstar", app: "mstar", state: "working" });
+    expect(stderrWrites).toEqual([]);
+  });
+
+  test("stays silent when no tty opens and stderr is not a TTY", () => {
+    enableStatus();
+    const stderrWrites: string[] = [];
+    emitRexStatus({ state: "working" }, {
+      openTty() { return null; },
+      stderr: { isTTY: false, write(chunk: string) { stderrWrites.push(chunk); } },
+    });
+    expect(stderrWrites).toEqual([]);
+  });
+
+  test("falls back to TTY stderr when opening the tty fails", () => {
+    enableStatus();
+    const stderrWrites: string[] = [];
+    expect(() => emitRexStatus({ state: "blocked", kind: "permission" }, {
+      openTty() { throw Object.assign(new Error("no controlling tty"), { code: "ENXIO" }); },
+      stderr: { isTTY: true, write(chunk: string) { stderrWrites.push(chunk); } },
+    })).not.toThrow();
+    expect(stderrWrites).toHaveLength(1);
+    expect(parseStatus(stderrWrites[0]!)).toMatchObject({ id: "mstar", app: "mstar", state: "blocked", kind: "permission" });
+  });
+
+  test("swallows tty and stderr write errors", () => {
+    enableStatus();
+    expect(() => emitRexStatus({ state: "done" }, {
+      openTty() { return { write() { throw Object.assign(new Error("tty write failed"), { code: "EIO" }); } }; },
+      stderr: { isTTY: true, write() { throw Object.assign(new Error("stderr write failed"), { code: "EIO" }); } },
+    })).not.toThrow();
+    expect(() => emitRexStatus({ state: "done" }, {
+      openTty() { return null; },
+      stderr: { isTTY: true, write() { throw Object.assign(new Error("stderr write failed"), { code: "EIO" }); } },
+    })).not.toThrow();
+  });
 
   test("swallows sink write errors", () => {
     enableStatus();
