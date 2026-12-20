@@ -57,9 +57,10 @@ describe("orche pack selection", () => {
     expect(hostRows[0]!.page).toBe("`references/channel.md`");
   });
 
-  test("non-host rows route only the report, wish-handoff and dispatch closure tokens", () => {
+  test("non-host rows route only the report, wish-handoff, dispatch and anchor closure tokens", () => {
     const nonHost = rows.filter((row) => !row.condition.includes("`host-"));
     expect(nonHost.map((row) => row.page).sort()).toEqual([
+      "`references/anchor-prepare.md`",
       "`references/dispatch.md`",
       "`references/report.md`",
       "`references/wish-handoff.md`",
@@ -67,6 +68,68 @@ describe("orche pack selection", () => {
     expect(nonHost.find((row) => row.page === "`references/report.md`")?.condition).toContain("`report`");
     expect(nonHost.find((row) => row.page === "`references/wish-handoff.md`")?.condition).toContain("`wish`");
     expect(nonHost.find((row) => row.page === "`references/dispatch.md`")?.condition).toContain("`dispatch`");
+    expect(nonHost.find((row) => row.page === "`references/anchor-prepare.md`")?.condition).toContain("`anchor`");
+  });
+});
+
+// see skills/orche/references/anchor-prepare.md, skills/mstar-prepare/SKILL.md,
+// skills/mgr/SKILL.md, skills/mstar-dispatch-gates/SKILL.md
+describe("orche anchor-prepare and bounded prototyper contract", () => {
+  const readDoc = (rel: string) => readFileSync(join(ROOT, rel), "utf8");
+  const orcheCard = readDoc("skills/orche/SKILL.md");
+  const anchorPrepare = readDoc("skills/orche/references/anchor-prepare.md");
+  const wishHandoff = readDoc("skills/orche/references/wish-handoff.md");
+  const dispatch = readDoc("skills/orche/references/dispatch.md");
+  const mgrSkill = readDoc("skills/mgr/SKILL.md");
+  const dispatchGates = readDoc("skills/mstar-dispatch-gates/SKILL.md");
+  const prepareSkill = readDoc("skills/mstar-prepare/SKILL.md");
+
+  test("mstar-prepare declares Layer 3 lifecycle independence and splits upstream anchor from plan lock", () => {
+    expect(prepareSkill).toContain("Lifecycle-independent (Layer 3 pure domain method)");
+    expect(prepareSkill).toMatch(/Upstream Anchor Framing/i);
+    expect(prepareSkill).toMatch(/Downstream Plan-Lock Binding/i);
+    expect(prepareSkill).toContain("{NOTES_DIR}/YYYY-MM-DD/<slug>/{goal-contract.md, prototypes/}");
+  });
+
+  test("anchor-prepare defines adaptive 3-stage flow, heuristic trigger, dual orchestration and revision loop", () => {
+    expect(orcheCard).toMatch(/references\/anchor-prepare\.md=anchor/);
+    expect(orcheCard).toMatch(/wish -> \[anchor\/prototype\] -> handoff/);
+    expect(anchorPrepare).toMatch(/wish -> \[anchor\/prototype\] -> handoff/);
+    expect(anchorPrepare).toMatch(/prototyper/i);
+    expect(anchorPrepare).toMatch(/mstar roles direct --request-kind prototype --mode writable/);
+    expect(anchorPrepare).toMatch(/\{NOTES_DIR\}\/YYYY-MM-DD\/<slug>\/prototypes\//);
+    expect(anchorPrepare).toMatch(/Pure docs, narrow fixes, or internal refactors/i);
+    expect(anchorPrepare).toMatch(/blind `verifier` pre-check/i);
+    expect(anchorPrepare).toMatch(/p1 -> p2 -> confirmed pN/);
+    expect(anchorPrepare).toMatch(/r1->r2/);
+  });
+
+  test("wish-handoff and dispatch forward confirmed Anchor Bundle pointers", () => {
+    for (const doc of [wishHandoff, dispatch]) {
+      expect(doc).toContain("anchor_dir");
+      expect(doc).toContain("goal_contract_path");
+      expect(doc).toContain("prototype_path");
+    }
+    expect(wishHandoff).toContain("references/anchor-prepare.md");
+    expect(dispatch).toContain("references/anchor-prepare.md");
+  });
+
+  test("Layer 0 dispatch-gates and mgr preserve zero product/store writes while enabling bounded prototype orchestration", () => {
+    const orcheRow = dispatchGates
+      .split("\n")
+      .find((line) => line.startsWith("| `orche` |"));
+    const mgrRow = dispatchGates
+      .split("\n")
+      .find((line) => line.startsWith("| `mgr` |"));
+    expect(orcheRow).toBeDefined();
+    expect(mgrRow).toBeDefined();
+    const orcheCells = (orcheRow ?? "").split("|").map((cell) => cell.trim());
+    expect(orcheCells[2]).toMatch(/bounded `drt` `prototyper`/i);
+    expect(orcheCells[2]).toMatch(/gitignored `\{NOTES_DIR\}\/YYYY-MM-DD\/<slug>\/prototypes\/`/);
+    expect(orcheCells.slice(3, 7)).toEqual(["no", "no", "no", "no"]);
+    expect(mgrRow).toMatch(/multi-screen prototype \+ blind `verifier` pre-check/i);
+    expect(mgrSkill).toMatch(/Multi-screen prototype pre-check/i);
+    expect(mgrSkill).toMatch(/gitignored `\{NOTES_DIR\}\/YYYY-MM-DD\/<slug>\/prototypes\/`/);
   });
 });
 
