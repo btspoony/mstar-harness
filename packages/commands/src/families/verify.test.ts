@@ -624,4 +624,179 @@ describe("verify command family", () => {
       expect(isCoordinatorSeatCommand(`verify.${verb}`)).toBe(false);
     }
   });
+
+  test("supports standalone prototype anchor flags, blind pointer packets, and status surfacing", async () => {
+    const f = fixture();
+    const ctx = invocation(f.root);
+    const goalFile = path.join(f.root, "goal-proto.md");
+    const prototypeFile = path.join(f.root, "prototype.html");
+    const sentinel = "RAW_PROTOTYPE_SENTINEL_DO_NOT_INLINE";
+    writeFileSync(goalFile, "Match the standalone prototype layout and actions.\n", "utf8");
+    writeFileSync(prototypeFile, `<!doctype html><html><body><div>${sentinel}</div></body></html>\n`, "utf8");
+
+    const initRes = await executeCommand("verify.init", {
+      workflow: "wf-proto-standalone",
+      goalFile,
+      prototypeFile,
+      prototypeRevision: "proto-rev-1",
+      harness: f.harness,
+    }, ctx);
+    expect(initRes.status).toBe("ok");
+    const initManifest = dataOf(initRes).manifest as {
+      plan_id: string;
+      verification_cadence: string;
+      prototype_revision: string;
+      prototype_file: string;
+    };
+    expect(initManifest.plan_id).toBe("ad-hoc");
+    expect(initManifest.verification_cadence).toBe("ad-hoc");
+    expect(initManifest.prototype_revision).toBe("proto-rev-1");
+    expect(initManifest.prototype_file).toBe(prototypeFile);
+
+    const packetRes = await executeCommand("verify.packet", {
+      workflow: "wf-proto-standalone",
+      cp: "CP1",
+      observationText: "rendered header and action buttons",
+      harness: f.harness,
+    }, ctx);
+    expect(packetRes.status).toBe("ok");
+    const packetData = dataOf(packetRes);
+    expect(packetData.prototype_revision).toBe("proto-rev-1");
+    expect(packetData.prototype_file).toBe(prototypeFile);
+    const packetBody = readFileSync(String(packetData.packet_path), "utf8");
+    expect(packetBody).toContain("- prototype_revision: proto-rev-1");
+    expect(packetBody).toContain(`- prototype_file: ${prototypeFile}`);
+    expect(packetBody).toContain("## Prototype Baseline");
+    expect(packetBody).not.toContain(sentinel);
+
+    const recordRes = await executeCommand("verify.record", {
+      workflow: "wf-proto-standalone",
+      cp: "CP1",
+      verdict: "on-track",
+      summary: "matches prototype baseline",
+      harness: f.harness,
+    }, ctx);
+    expect(recordRes.status).toBe("ok");
+
+    const statusRes = await executeCommand("verify.status", {
+      workflow: "wf-proto-standalone",
+      harness: f.harness,
+    }, ctx);
+    expect(statusRes.status).toBe("ok");
+    const statusData = dataOf(statusRes);
+    expect(statusData.prototype_revision).toBe("proto-rev-1");
+    expect(statusData.prototype_file).toBe(prototypeFile);
+  });
+
+  test("defaults prototype_revision to ad-hoc on lazy verify.packet and verify.record with prototypeFile only", async () => {
+    const f = fixture();
+    const ctx = invocation(f.root);
+    const prototypeFile = path.join(f.root, "lazy-prototype.html");
+    const sentinel = "LAZY_PROTOTYPE_HTML_SENTINEL";
+    writeFileSync(prototypeFile, `<main>${sentinel}</main>\n`, "utf8");
+
+    const packetRes = await executeCommand("verify.packet", {
+      workflow: "wf-proto-lazy-pkt",
+      cp: "CP1",
+      observationText: "lazy packet observation",
+      goal: "Lazy packet with prototype pointer.",
+      prototypeFile,
+      harness: f.harness,
+    }, ctx);
+    expect(packetRes.status).toBe("ok");
+    const packetData = dataOf(packetRes);
+    expect(packetData.prototype_revision).toBe("ad-hoc");
+    expect(packetData.prototype_file).toBe(prototypeFile);
+    const packetBody = readFileSync(String(packetData.packet_path), "utf8");
+    expect(packetBody).toContain("## Prototype Baseline");
+    expect(packetBody).toContain("- prototype_revision: ad-hoc");
+    expect(packetBody).toContain(`- prototype_file: ${prototypeFile}`);
+    expect(packetBody).not.toContain(sentinel);
+
+    const recordRes = await executeCommand("verify.record", {
+      workflow: "wf-proto-lazy-rec",
+      cp: "CP1",
+      verdict: "on-track",
+      summary: "lazy record with prototype pointer",
+      goal: "Lazy record with prototype pointer.",
+      prototypeFile,
+      harness: f.harness,
+    }, ctx);
+    expect(recordRes.status).toBe("ok");
+
+    const statusRes = await executeCommand("verify.status", {
+      workflow: "wf-proto-lazy-rec",
+      harness: f.harness,
+    }, ctx);
+    expect(statusRes.status).toBe("ok");
+    const statusData = dataOf(statusRes);
+    expect(statusData.prototype_revision).toBe("ad-hoc");
+    expect(statusData.prototype_file).toBe(prototypeFile);
+  });
+
+  test("validates prototype anchor inputs and refuses plan prototype_revision conflicts with recovery", async () => {
+    const f = fixture();
+    const ctx = invocation(f.root);
+    const missingPrototype = path.join(f.root, "does-not-exist.html");
+
+    const relativeFile = await executeCommand("verify.init", {
+      workflow: "wf-proto-bad",
+      goal: "Bad relative path.",
+      prototypeFile: "relative/prototype.html",
+      harness: f.harness,
+    }, ctx);
+    expect(relativeFile.status).toBe("usage");
+    expect(relativeFile.code).toBe("command.invalid-input");
+    expect(relativeFile.exitCode).toBe(2);
+
+    const blankRevision = await executeCommand("verify.packet", {
+      workflow: "wf-proto-bad",
+      cp: "CP1",
+      observationText: "obs",
+      prototypeRevision: "   ",
+      harness: f.harness,
+    }, ctx);
+    expect(blankRevision.status).toBe("usage");
+    expect(blankRevision.code).toBe("command.invalid-input");
+    expect(blankRevision.exitCode).toBe(2);
+
+    const missingFile = await executeCommand("verify.record", {
+      workflow: "wf-proto-bad",
+      cp: "CP1",
+      verdict: "on-track",
+      prototypeFile: missingPrototype,
+      harness: f.harness,
+    }, ctx);
+    expect(missingFile.status).toBe("refused");
+    expect(missingFile.code).toBe("verify.invalid-input");
+    expect(missingFile.exitCode).toBe(1);
+
+    const conflict = await executeCommand("verify.init", {
+      workflow: "wf-proto-conflict",
+      plan: "plan-sync",
+      planFile: f.syncPlan,
+      prototypeRevision: "proto-wrong",
+      harness: f.harness,
+    }, ctx);
+    expect(conflict.status).toBe("refused");
+    expect(conflict.code).toBe("verify.manifest-conflict");
+    expect(conflict.exitCode).toBe(1);
+    expect(recoveryOf(conflict)).toContain("mstar verify status --workflow wf-proto-conflict");
+    const conflictDetails = ("details" in conflict && conflict.details !== null && typeof conflict.details === "object")
+      ? conflict.details as Record<string, unknown>
+      : {};
+    expect(conflictDetails.plan_prototype_revision).toBe("proto-1");
+    expect(conflictDetails.requested_prototype_revision).toBe("proto-wrong");
+  });
+
+  test("exposes --prototype-revision and --prototype-file options on verify init, packet, and record", () => {
+    const defs = getVerifyCommandDefinitions();
+    for (const verb of ["init", "packet", "record"]) {
+      const def = defs.find((entry) => entry.id === `verify.${verb}`);
+      expect(def).toBeDefined();
+      const flags = def?.cli.options.map((option) => option.flags) ?? [];
+      expect(flags).toContain("--prototype-revision <rev>");
+      expect(flags).toContain("--prototype-file <abs-path>");
+    }
+  });
 });

@@ -32,6 +32,8 @@ type VerifyInput = {
   planFile?: string;
   goal?: string;
   goalFile?: string;
+  prototypeRevision?: string;
+  prototypeFile?: string;
   baseSha?: string;
   cp?: string;
   observation?: string;
@@ -64,6 +66,8 @@ const inputSchemas: Record<VerifyVerb, z.ZodType<VerifyInput>> = {
     planFile: absolutePath.optional(),
     goal: nonBlank.optional(),
     goalFile: absolutePath.optional(),
+    prototypeRevision: nonBlank.optional(),
+    prototypeFile: absolutePath.optional(),
     baseSha: nonBlank.optional(),
     harness: z.string().optional(),
   }).strict() as z.ZodType<VerifyInput>,
@@ -79,6 +83,8 @@ const inputSchemas: Record<VerifyVerb, z.ZodType<VerifyInput>> = {
     attemptId: nonBlank.optional(),
     goal: nonBlank.optional(),
     goalFile: absolutePath.optional(),
+    prototypeRevision: nonBlank.optional(),
+    prototypeFile: absolutePath.optional(),
     harness: z.string().optional(),
   }).strict() as z.ZodType<VerifyInput>,
   record: z.object({
@@ -88,6 +94,8 @@ const inputSchemas: Record<VerifyVerb, z.ZodType<VerifyInput>> = {
     verdict: z.enum(VERIFICATION_VERDICTS),
     goal: nonBlank.optional(),
     goalFile: absolutePath.optional(),
+    prototypeRevision: nonBlank.optional(),
+    prototypeFile: absolutePath.optional(),
     report: absolutePath.optional(),
     summary: z.string().optional(),
     packet: absolutePath.optional(),
@@ -195,7 +203,7 @@ function failed(
     recovery: error.code === "verify.manifest-not-found"
       ? "Initialize verification state with mstar verify init --workflow <workflow-id> --plan <plan-id>, then retry."
       : error.code === "verify.manifest-conflict"
-        ? "Inspect the existing manifest with mstar verify status --workflow <workflow-id>, then rerun mstar verify init --workflow <workflow-id> --plan <plan-id> with the matching plan id and cadence or use a distinct --workflow id."
+        ? "Inspect the existing manifest with mstar verify status --workflow <workflow-id>, then rerun mstar verify init --workflow <workflow-id> --plan <plan-id> with the matching plan id, cadence, and prototype revision, or use a distinct --workflow id."
         : error.code === "verify.packet-contaminated"
           ? "Capture a clean observation without source files, diff headers, or review reports, then retry mstar verify packet --workflow <workflow-id> --cp <CPk> --observation <abs-path> (or --observation-text <text>, or --base-observation <abs-path> --cp-observation <abs-path> for async-sidecar)."
           : error.code === "verify.attempt-duplicate"
@@ -256,6 +264,8 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
         ...(data.planFile === undefined ? {} : { planFilePath: data.planFile }),
         ...(data.goal === undefined ? {} : { goal: data.goal }),
         ...(data.goalFile === undefined ? {} : { goalFile: data.goalFile }),
+        ...(data.prototypeRevision === undefined ? {} : { prototypeRevision: data.prototypeRevision }),
+        ...(data.prototypeFile === undefined ? {} : { prototypeFile: data.prototypeFile }),
         ...(data.baseSha === undefined ? {} : { baseSha: data.baseSha }),
         cwd: context.cwd,
       }));
@@ -274,6 +284,8 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
         ...(data.attemptId === undefined ? {} : { attemptId: data.attemptId }),
         ...(data.goal === undefined ? {} : { goal: data.goal }),
         ...(data.goalFile === undefined ? {} : { goalFile: data.goalFile }),
+        ...(data.prototypeRevision === undefined ? {} : { prototypeRevision: data.prototypeRevision }),
+        ...(data.prototypeFile === undefined ? {} : { prototypeFile: data.prototypeFile }),
       }));
     }
     if (verb === "record") {
@@ -284,6 +296,8 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
         verdict: data.verdict as VerificationVerdict,
         ...(data.goal === undefined ? {} : { goal: data.goal }),
         ...(data.goalFile === undefined ? {} : { goalFile: data.goalFile }),
+        ...(data.prototypeRevision === undefined ? {} : { prototypeRevision: data.prototypeRevision }),
+        ...(data.prototypeFile === undefined ? {} : { prototypeFile: data.prototypeFile }),
         ...(data.cpSha === undefined ? {} : { cpSha: data.cpSha }),
         ...(data.report === undefined ? {} : { reportPath: data.report }),
         ...(data.summary === undefined ? {} : { summary: data.summary }),
@@ -336,6 +350,8 @@ const contract: Record<VerifyVerb, {
       { key: "planFile", flags: "--plan-file <abs-path>", required: false, help: "Optional; explicit plan path override. Without it, --plan reads <harness>/plans/<plan>.md when that file exists, otherwise initializes ad-hoc." },
       { key: "goal", flags: "--goal <text>", required: false, help: "Inline Goal Contract; without a plan file the workspace initializes as ad-hoc." },
       { key: "goalFile", flags: "--goal-file <abs-path>", required: false, help: "Goal Contract file; --goal takes precedence when both are given." },
+      { key: "prototypeRevision", flags: "--prototype-revision <rev>", required: false, help: "Prototype baseline revision; defaults to ad-hoc when --prototype-file is given without a plan." },
+      { key: "prototypeFile", flags: "--prototype-file <abs-path>", required: false, help: "Absolute path to an existing readable prototype baseline file (pointer only, never inlined into blind packets)." },
       { key: "baseSha", flags: "--base-sha <sha>", required: false, help: "Defaults to plan ## Async Verification base_sha, git rev-parse HEAD, or unpinned." },
       { key: "harness", flags: "--harness <dir>", required: false },
     ],
@@ -356,6 +372,8 @@ const contract: Record<VerifyVerb, {
       { key: "attemptId", flags: "--attempt-id <id>", required: false },
       { key: "goal", flags: "--goal <text>", required: false, help: "Goal Contract for a lazy-init ad-hoc workspace when no plan exists." },
       { key: "goalFile", flags: "--goal-file <abs-path>", required: false, help: "Goal Contract file for a lazy-init ad-hoc workspace; --goal takes precedence." },
+      { key: "prototypeRevision", flags: "--prototype-revision <rev>", required: false, help: "Prototype baseline revision for packet/lazy-init; defaults to ad-hoc when --prototype-file is given without a plan." },
+      { key: "prototypeFile", flags: "--prototype-file <abs-path>", required: false, help: "Absolute path to an existing readable prototype baseline file (pointer only, never inlined into blind packets)." },
       { key: "harness", flags: "--harness <dir>", required: false },
     ],
     effects: ["read", "write"],
@@ -373,6 +391,8 @@ const contract: Record<VerifyVerb, {
       { key: "packet", flags: "--packet <abs-path>", required: false },
       { key: "goal", flags: "--goal <text>", required: false, help: "Goal Contract for a lazy-init ad-hoc workspace when no plan exists." },
       { key: "goalFile", flags: "--goal-file <abs-path>", required: false, help: "Goal Contract file for a lazy-init ad-hoc workspace; --goal takes precedence." },
+      { key: "prototypeRevision", flags: "--prototype-revision <rev>", required: false, help: "Prototype baseline revision for lazy-init or conflict checking; defaults to ad-hoc when --prototype-file is given without a plan." },
+      { key: "prototypeFile", flags: "--prototype-file <abs-path>", required: false, help: "Absolute path to an existing readable prototype baseline file (pointer only, never inlined into blind packets)." },
       { key: "baseObservation", flags: "--base-observation <abs-path>", required: false },
       { key: "cpObservation", flags: "--cp-observation <abs-path>", required: false },
       { key: "attemptId", flags: "--attempt-id <id>", required: false },
