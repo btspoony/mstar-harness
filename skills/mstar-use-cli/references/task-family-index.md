@@ -1,10 +1,10 @@
 # Task → command family index
 
-> **Load when:** choosing which `mstar`/`mstar-harness` family answers a task, or reading the retired-verb map after a usage refusal.
+> **Load when:** choosing an `mstar`/`mstar-harness` family, or checking retired verbs.
 
 ## Index
 
-Start with the intended ordinary action, not a preflight chain: the coordinator's reference/token/operation id derive when unambiguous; explicit constraints validate. Address row actions with --plan (select workflow when needed). Missing source/config facts use prepare; defaults need no ceremony.
+Start with the intended action, not a preflight chain: ref/token/operation id derive when unambiguous; explicit values validate. Pass --plan for row actions (select workflow when needed); prepare fills missing facts, defaults need no ceremony.
 The CLI publishes each command's owning skill (`details.skill` on refusals; `Skill:` in `--help`); read that skill for semantics. This table owns task→family grouping only.
 
 Red: safety/merge/store locks, `verify.packet-contaminated`, `coordination.steering-unresolved`. Yellow (`recovery.warnings[]`): QC/PM Acceptance, plan-quality lints, compass headers, missing CPs/manifest, `delivery.merge-unverified-locally`.
@@ -35,7 +35,7 @@ Red: safety/merge/store locks, `verify.packet-contaminated`, `coordination.steer
 | Register the workflow's dedicated delivery checkout or an operation checkout (never creates one) | `mstar worktree register` |
 | Post-merge worktree and branch cleanup (dry-run first) | `mstar worktree cleanup` |
 | SDD helpers: workspace, brief, branch diff package, bound launch | `mstar sdd workspace`, `mstar sdd task-brief`, `mstar sdd review-package`, `mstar sdd check-context`, `mstar sdd exec` |
-| Verification runtime (non-seat; MCP `mstar_verify`), standalone/lazy-init (`--goal`/`--goal-file`, no `store.db`/plan): manifest, blind packet, optional report, memo disposition, soft-lint | `mstar verify init`, `mstar verify packet`, `mstar verify record`, `mstar verify resolve-memo`, `mstar verify status` |
+| Verification runtime (non-seat; MCP `mstar_verify`), standalone/lazy-init (`--goal`/`--goal-file`/`--prototype-revision`/`--prototype-file`, no `store.db`/plan; `prototype_file` in `status`/`digest.md`; `verify.manifest-conflict` on plan mismatch) | `mstar verify init`, `mstar verify packet`, `mstar verify record`, `mstar verify resolve-memo`, `mstar verify status` |
 | Resolve a direct role closure inline (`--role`/`--request-kind`, no temp Assignment file; `--assignment` authoritative) or from an Assignment | `mstar roles direct` |
 | Evaluate a phase-transition gate; probe push cadence | `mstar iteration next`, `mstar iteration push-check` |
 | Resolve the harness / plan / SDD / workflow / project / specs / knowledge / adr dirs; check that resolved result paths are committable and process state stays in the control root | `mstar harness paths`, `mstar harness paths --check` |
