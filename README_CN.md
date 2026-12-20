@@ -41,20 +41,31 @@ Morning Star 6.0 是一款面向 12 款 AI 编程工具的确定性多代理交�
 
 | 宿主 | MCP | 角色子代理 | 运行时门禁与 Hooks | 跨会话 `orche` | UI |
 | --- | :---: | :---: | :---: | :---: | :---: |
-| **dsh** | 🔧 Profile | ✅ Agent Teams | ✅ 原生门禁 | ✅ Agent Teams + 🔧 `herdr` / `rex` | ✅ 侧边栏 |
-| **omp** | ✅ | ✅ | ✅ 原生协调器 | ✅ `agent://` + 🔧 `herdr` / `rex` | — |
-| **OpenCode** | ✅ | ✅ | ✅ 工具门禁 | 🔧 `herdr` / `rex` | — |
-| **ZCode** | ✅ | ✅ | ✅ CLI Hooks | 🔧 `herdr` / `rex` | — |
-| **Cursor** | ✅ | ✅ 可续接 | — | 🔧 `herdr` / `rex` | — |
-| **Codex** | ✅ | 🔧 CLI 初始化 | — | 🔧 `herdr` / `rex` | — |
-| **Antigravity（agy）** | ✅ | 🔧 CLI 初始化 | — | 🔧 `herdr` / `rex` | — |
-| **Kimi Code** | ✅ | 🔧 内置 + Swarm | — | 🔧 `herdr` / `rex` | — |
-| **StepCode** | ✅ | 🔧 角色 / 通用 | — | 🔧 `herdr` / `rex` | — |
-| **Devin** | ✅ | ✅ CLI / 云端 | ✅ 云端隔离 | ✅ 云端 + 🔧 `herdr` / `rex` | — |
-| **Qoder** | ✅ | ✅ | ✅ CLI Hooks | 🔧 `herdr` / `rex` | — |
-| **Claude Code** | 🔧 手动配置 | 🧪 待实测 | — | 🔧 `herdr` / `rex` | — |
+| **dsh** | 🔧 Profile | ✅ Agent Teams | ✅ 原生门禁 | ✅ Agent Teams + 🔧 外部渠道 | ✅ 侧边栏 |
+| **omp** | ✅ | ✅ | ✅ 原生协调器 | ✅ `agent://` + 🔧 外部渠道 | — |
+| **OpenCode** | ✅ | ✅ | ✅ 工具门禁 | 🔧 外部渠道 | — |
+| **ZCode** | ✅ | ✅ | ✅ CLI Hooks | 🔧 外部渠道 | — |
+| **Cursor** | ✅ | ✅ 可续接 | — | 🔧 外部渠道 | — |
+| **Codex** | ✅ | 🔧 CLI 初始化 | — | 🔧 外部渠道 | — |
+| **Antigravity（agy）** | ✅ | 🔧 CLI 初始化 | — | 🔧 外部渠道 | — |
+| **Kimi Code** | ✅ | 🔧 内置 + Swarm | — | 🔧 外部渠道 | — |
+| **StepCode** | ✅ | 🔧 角色 / 通用 | — | 🔧 外部渠道 | — |
+| **Devin** | ✅ | ✅ CLI / 云端 | ✅ 云端隔离 | ✅ 云端 + 🔧 外部渠道 | — |
+| **Qoder** | ✅ | ✅ | ✅ CLI Hooks | 🔧 外部渠道 | — |
+| **Claude Code** | 🔧 手动配置 | 🧪 待实测 | — | 🔧 外部渠道 | — |
 
-图例：✅ 原生内置 · 🔧 需初始化 / 手动配置 / 通过 `herdr` / `herdr-core` / `rex` 驱动 · 🧪 待实测 · — 共享本地 Dashboard 与 CI 兜底。
+图例：✅ 原生内置 · 🔧 需初始化 / 手动配置 / 外部 `orche` 渠道（见下表） · 🧪 待实测 · — 共享本地 Dashboard 与 CI 兜底。
+
+### 跨会话 `orche` 渠道
+
+| 渠道 | 类型 | 检测 / 寻址 | 适用宿主 | 说明 |
+| --- | :---: | --- | --- | --- |
+| **Orca（`orca`）** | 🔧 运行时 | `$ORCA_TERMINAL_HANDLE` / `TERM_PROGRAM=Orca` | 全部 12 款（`agent launch` / CLI 回退） | 双平面：聊天 + 终端、邮件优先（`orchestration send`）、可选 `worker-start` |
+| **Rex（`rex`）** | 🔧 终端复用 | `$REX_BLOCK` / `rex whoami --json` | 全部 12 款（CLI） | 分屏、`block.event` paste / `rex send`、OSC 7501 状态 |
+| **Herdr（`herdr` / `herdr-core`）** | 🔧 终端复用 | `HERDR_ENV=1` / `$HC_TERMINAL_ID` | 全部 12 款（CLI） | 分屏 / 后台任务（`hc run --bg`）、`read` / `wait` / `get` |
+| **dsh Agent Teams** | ✅ 原生内置 | `team_task_*` / `send_message` | `dsh` | 原生队友与子代理；可配合外部渠道驱动 CLI |
+| **omp `agent://`** | ✅ 原生内置 | `agent://<id>` | `omp` | 原生 peer 与历史 URI；可配合外部渠道驱动 CLI |
+| **Devin 云端** | ✅ 原生内置 | `devin_ticket_manage` / `devin_session_create` | `Devin` | 隔离云端子 VM，通过 git ref 交接 |
 
 各宿主快速安装（完整参数见 [`INSTALL.md`](INSTALL.md)）：
 

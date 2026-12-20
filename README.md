@@ -40,20 +40,31 @@ Install through each host's native plugin manager, or run `@mstar-harness/cli in
 
 | Host | MCP | Role Subagents | Runtime Hooks & Gates | Cross-Session `orche` | UI |
 | --- | :---: | :---: | :---: | :---: | :---: |
-| **dsh** | 🔧 Profile | ✅ Agent Teams | ✅ Native gates | ✅ Agent Teams + 🔧 `herdr` / `rex` | ✅ Sidebar |
-| **omp** | ✅ | ✅ | ✅ Coordinator | ✅ `agent://` + 🔧 `herdr` / `rex` | — |
-| **OpenCode** | ✅ | ✅ | ✅ Tool gates | 🔧 `herdr` / `rex` | — |
-| **ZCode** | ✅ | ✅ | ✅ CLI hooks | 🔧 `herdr` / `rex` | — |
-| **Cursor** | ✅ | ✅ Resumable | — | 🔧 `herdr` / `rex` | — |
-| **Codex** | ✅ | 🔧 CLI init | — | 🔧 `herdr` / `rex` | — |
-| **Antigravity (`agy`)** | ✅ | 🔧 CLI init | — | 🔧 `herdr` / `rex` | — |
-| **Kimi Code** | ✅ | 🔧 Built-in + Swarm | — | 🔧 `herdr` / `rex` | — |
-| **StepCode** | ✅ | 🔧 Roles / generic | — | 🔧 `herdr` / `rex` | — |
-| **Devin** | ✅ | ✅ CLI / Cloud | ✅ Cloud isolation | ✅ Cloud + 🔧 `herdr` / `rex` | — |
-| **Qoder** | ✅ | ✅ | ✅ CLI hooks | 🔧 `herdr` / `rex` | — |
-| **Claude Code** | 🔧 Manual | 🧪 Pending | — | 🔧 `herdr` / `rex` | — |
+| **dsh** | 🔧 Profile | ✅ Agent Teams | ✅ Native gates | ✅ Agent Teams + 🔧 External | ✅ Sidebar |
+| **omp** | ✅ | ✅ | ✅ Coordinator | ✅ `agent://` + 🔧 External | — |
+| **OpenCode** | ✅ | ✅ | ✅ Tool gates | 🔧 External | — |
+| **ZCode** | ✅ | ✅ | ✅ CLI hooks | 🔧 External | — |
+| **Cursor** | ✅ | ✅ Resumable | — | 🔧 External | — |
+| **Codex** | ✅ | 🔧 CLI init | — | 🔧 External | — |
+| **Antigravity (`agy`)** | ✅ | 🔧 CLI init | — | 🔧 External | — |
+| **Kimi Code** | ✅ | 🔧 Built-in + Swarm | — | 🔧 External | — |
+| **StepCode** | ✅ | 🔧 Roles / generic | — | 🔧 External | — |
+| **Devin** | ✅ | ✅ CLI / Cloud | ✅ Cloud isolation | ✅ Cloud + 🔧 External | — |
+| **Qoder** | ✅ | ✅ | ✅ CLI hooks | 🔧 External | — |
+| **Claude Code** | 🔧 Manual | 🧪 Pending | — | 🔧 External | — |
 
-Legend: ✅ built-in/native · 🔧 setup/CLI/`herdr` / `herdr-core` / `rex` · 🧪 pending verification · — shared Local Dashboard & CI backstop.
+Legend: ✅ built-in/native · 🔧 setup/CLI/external `orche` channel (table below) · 🧪 pending verification · — shared Local Dashboard & CI backstop.
+
+### Cross-Session `orche` Channels
+
+| Channel | Kind | Detect / Address | Supported Hosts | Notes |
+| --- | :---: | --- | --- | --- |
+| **Orca (`orca`)** | 🔧 Runtime | `$ORCA_TERMINAL_HANDLE` / `TERM_PROGRAM=Orca` | All 12 (`agent launch` / CLI fallback) | Dual-plane: chat + terminal, mail-first (`orchestration send`), optional `worker-start` |
+| **Rex (`rex`)** | 🔧 Terminal mux | `$REX_BLOCK` / `rex whoami --json` | All 12 (CLI) | Split panes, `block.event` paste / `rex send`, OSC 7501 status |
+| **Herdr (`herdr` / `herdr-core`)** | 🔧 Terminal mux | `HERDR_ENV=1` / `$HC_TERMINAL_ID` | All 12 (CLI) | Pane / background jobs (`hc run --bg`), `read` / `wait` / `get` |
+| **dsh Agent Teams** | ✅ Built-in | `team_task_*` / `send_message` | `dsh` | Native teammates & subagents; pairs with external channels for CLIs |
+| **omp `agent://`** | ✅ Built-in | `agent://<id>` | `omp` | Native peer & history URIs; pairs with external channels for CLIs |
+| **Devin Cloud** | ✅ Built-in | `devin_ticket_manage` / `devin_session_create` | `Devin` | Isolated cloud child VMs with git ref handoff |
 
 Quick install per host (full options in [`INSTALL.md`](INSTALL.md)):
 
