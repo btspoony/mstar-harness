@@ -781,6 +781,8 @@ describe("verify command family", () => {
     expect(conflict.status).toBe("refused");
     expect(conflict.code).toBe("verify.manifest-conflict");
     expect(conflict.exitCode).toBe(1);
+    expect(recoveryOf(conflict)).not.toContain("rerun mstar verify init");
+    expect(recoveryOf(conflict)).toContain("rerun the same command");
     expect(recoveryOf(conflict)).toContain("mstar verify status --workflow wf-proto-conflict");
     expect(recoveryOf(conflict)).toContain("prototype revision");
     const conflictDetails = ("details" in conflict && conflict.details !== null && typeof conflict.details === "object")

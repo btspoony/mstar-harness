@@ -1610,6 +1610,46 @@ describe("verification runtime", () => {
     expect(naReinit.manifest.prototype_file).toBe(protoPath);
   });
 
+  test("plan-backed init and re-init default prototype_revision to ad-hoc when frontmatter is N/A and only prototypeFile is supplied", () => {
+    const harness = makeTempDir("proto-plan-adhoc");
+    const asyncPlanPath = writeText(join(harness, "plans", "p-async-na.md"), asyncPlanMarkdown());
+    const protoPath = writeText(join(harness, "proto", "plan-proto.html"), "<html><body>PLAN_ADHOC</body></html>\n");
+
+    const initWithFile = initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-plan-adhoc-init",
+      planId: "p-async-na",
+      planFilePath: asyncPlanPath,
+      prototypeFile: protoPath,
+    });
+    expect(initWithFile.manifest.prototype_revision).toBe("ad-hoc");
+    expect(initWithFile.manifest.prototype_file).toBe(protoPath);
+    expect(readFileSync(initWithFile.digest_path, "utf8")).toContain("- prototype_revision: ad-hoc");
+    expect(readFileSync(initWithFile.digest_path, "utf8")).toContain(`- prototype_file: ${protoPath}`);
+
+    const plainInit = initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-plan-adhoc-reinit",
+      planId: "p-async-na",
+      planFilePath: asyncPlanPath,
+    });
+    expect(plainInit.manifest.prototype_revision).toBe("N/A");
+    expect(plainInit.manifest.prototype_file).toBeNull();
+
+    const upgradedReinit = initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-plan-adhoc-reinit",
+      planId: "p-async-na",
+      planFilePath: asyncPlanPath,
+      prototypeFile: protoPath,
+    });
+    expect(upgradedReinit.reinitialized).toBe(true);
+    expect(upgradedReinit.manifest.prototype_revision).toBe("ad-hoc");
+    expect(upgradedReinit.manifest.prototype_file).toBe(protoPath);
+    expect(readFileSync(upgradedReinit.digest_path, "utf8")).toContain("- prototype_revision: ad-hoc");
+    expect(readFileSync(upgradedReinit.digest_path, "utf8")).toContain(`- prototype_file: ${protoPath}`);
+  });
+
   test("older manifests omitting prototype_file default to null and packet does not contaminate on prototype path or body", () => {
     const harness = makeTempDir("proto-old-and-blind");
     const manifestPath = join(harness, "evidence", "wf-old-proto", "manifest.json");
@@ -1659,6 +1699,15 @@ describe("verification runtime", () => {
     expect(bodyTs).not.toContain("diff --git");
     expect(bodyTs).toContain(`- prototype_file: ${tsProto}`);
 
+    const afterTsStatus = inspectVerification({ harnessRoot: harness, workflowId: "wf-old-proto" });
+    expect(afterTsStatus.prototype_revision).toBe("ad-hoc");
+    expect(afterTsStatus.prototype_file).toBe(tsProto);
+    expect(afterTsStatus.manifest!.prototype_revision).toBe("ad-hoc");
+    expect(afterTsStatus.manifest!.prototype_file).toBe(tsProto);
+    const tsDigest = readFileSync(afterTsStatus.digest_path, "utf8");
+    expect(tsDigest).toContain("- prototype_revision: ad-hoc");
+    expect(tsDigest).toContain(`- prototype_file: ${tsProto}`);
+
     const pktReview = buildVerificationPacket({
       harnessRoot: harness,
       workflowId: "wf-old-proto",
@@ -1672,8 +1721,37 @@ describe("verification runtime", () => {
     expect(bodyReview).toContain(`- prototype_file: ${reviewProto}`);
 
     const afterStatus = inspectVerification({ harnessRoot: harness, workflowId: "wf-old-proto" });
-    expect(afterStatus.prototype_revision).toBe("N/A");
-    expect(afterStatus.prototype_file).toBeNull();
+    expect(afterStatus.prototype_revision).toBe("ad-hoc");
+    expect(afterStatus.prototype_file).toBe(reviewProto);
+    expect(afterStatus.manifest!.prototype_revision).toBe("ad-hoc");
+    expect(afterStatus.manifest!.prototype_file).toBe(reviewProto);
+    const reviewDigest = readFileSync(afterStatus.digest_path, "utf8");
+    expect(reviewDigest).toContain("- prototype_revision: ad-hoc");
+    expect(reviewDigest).toContain(`- prototype_file: ${reviewProto}`);
+
+    initVerification({ harnessRoot: harness, workflowId: "wf-existing-rec-proto", cwd: harness });
+    const beforeRecStatus = inspectVerification({ harnessRoot: harness, workflowId: "wf-existing-rec-proto" });
+    expect(beforeRecStatus.prototype_revision).toBe("N/A");
+    expect(beforeRecStatus.prototype_file).toBeNull();
+
+    const recProto = recordVerification({
+      harnessRoot: harness,
+      workflowId: "wf-existing-rec-proto",
+      cp: "CP1",
+      cpSha: "sha-rec-upgrade",
+      verdict: "on-track",
+      prototypeFile: reviewProto,
+      cwd: harness,
+    });
+    expect(recProto.warnings).toEqual([]);
+    const afterRecStatus = inspectVerification({ harnessRoot: harness, workflowId: "wf-existing-rec-proto" });
+    expect(afterRecStatus.prototype_revision).toBe("ad-hoc");
+    expect(afterRecStatus.prototype_file).toBe(reviewProto);
+    expect(afterRecStatus.manifest!.prototype_revision).toBe("ad-hoc");
+    expect(afterRecStatus.manifest!.prototype_file).toBe(reviewProto);
+    const recDigest = readFileSync(afterRecStatus.digest_path, "utf8");
+    expect(recDigest).toContain("- prototype_revision: ad-hoc");
+    expect(recDigest).toContain(`- prototype_file: ${reviewProto}`);
   });
 
   test("buildVerificationPacket refuses explicit prototypeRevision conflicting with plan frontmatter when manifest revision is N/A", () => {

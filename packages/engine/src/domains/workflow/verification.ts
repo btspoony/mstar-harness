@@ -1553,7 +1553,13 @@ export function initVerification(input: InitVerificationInput): InitVerification
       const nextPrototypeRevision =
         planPrototypeRevision !== "N/A"
           ? planPrototypeRevision
-          : prototypeRevision ?? (existing.prototype_revision !== "" ? existing.prototype_revision : "N/A");
+          : prototypeRevision !== undefined
+            ? prototypeRevision
+            : existing.prototype_revision !== "" && existing.prototype_revision !== "N/A"
+              ? existing.prototype_revision
+              : prototypeFile !== undefined
+                ? "ad-hoc"
+                : "N/A";
       manifest = {
         ...existing,
         plan_path: resolvedPath,
@@ -1570,7 +1576,9 @@ export function initVerification(input: InitVerificationInput): InitVerification
       reinitialized = true;
     } else {
       const initialPrototypeRevision =
-        planPrototypeRevision !== "N/A" ? planPrototypeRevision : prototypeRevision ?? "N/A";
+        planPrototypeRevision !== "N/A"
+          ? planPrototypeRevision
+          : prototypeRevision ?? (prototypeFile !== undefined ? "ad-hoc" : "N/A");
       manifest = {
         version: 1,
         workflow_id: input.workflowId,
@@ -1604,6 +1612,38 @@ export function initVerification(input: InitVerificationInput): InitVerification
       warnings,
     };
   });
+}
+
+function resolvePrototypeUpdate(args: {
+  manifest: VerificationManifest;
+  prototypeRevision: string | undefined;
+  prototypeFile: string | undefined;
+  planPrototypeRevision?: string;
+}): {
+  prototypeRevision: string;
+  prototypeFile: string | null;
+  changed: boolean;
+} {
+  const existingPrototypeRevision =
+    args.manifest.prototype_revision !== "" && args.manifest.prototype_revision !== "N/A"
+      ? args.manifest.prototype_revision
+      : null;
+  const planRevision =
+    args.planPrototypeRevision !== undefined &&
+    args.planPrototypeRevision !== "" &&
+    args.planPrototypeRevision !== "N/A"
+      ? args.planPrototypeRevision
+      : null;
+  const prototypeFile = args.prototypeFile ?? args.manifest.prototype_file;
+  const prototypeRevision =
+    args.prototypeRevision ??
+    existingPrototypeRevision ??
+    planRevision ??
+    (args.prototypeFile !== undefined ? "ad-hoc" : args.manifest.prototype_revision || "N/A");
+  const changed =
+    prototypeRevision !== args.manifest.prototype_revision ||
+    prototypeFile !== args.manifest.prototype_file;
+  return { prototypeRevision, prototypeFile, changed };
 }
 
 /** Build an isolated blind verification packet containing only Goal Contract and observations. */
@@ -1657,8 +1697,9 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
   const goalContract = resolveGoalContract(input.goal, input.goalFile);
 
   return withManifestLock(paths, () => {
+    const manifestExisted = existsSync(paths.manifestPath);
     let manifest: VerificationManifest;
-    if (existsSync(paths.manifestPath)) {
+    if (manifestExisted) {
       manifest = readManifest(paths);
       if (
         prototypeRevision !== undefined &&
@@ -1721,10 +1762,11 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
     }
 
     let planBody: string | null = null;
+    let planPrototypeRevision: string | undefined;
     let goalContractBody = manifest.goal_contract?.trim() ?? "";
     if (manifest.plan_path.trim() !== "") {
       const parsed = parsePlanDocument(manifest.plan_path);
-      const { prototypeRevision: planPrototypeRevision } = extractCadenceAndSurface(parsed.frontmatter);
+      planPrototypeRevision = extractCadenceAndSurface(parsed.frontmatter).prototypeRevision;
       if (
         prototypeRevision !== undefined &&
         planPrototypeRevision !== "N/A" &&
@@ -1743,20 +1785,30 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
       goalContractBody =
         goalContractLines === null ? "" : stripHtmlComments(goalContractLines.join("\n")).trim();
     }
+    const protoUpdate = resolvePrototypeUpdate({
+      manifest,
+      prototypeRevision,
+      prototypeFile,
+      planPrototypeRevision,
+    });
+    const effectivePrototypeRevision = protoUpdate.prototypeRevision;
+    const effectivePrototypeFile = protoUpdate.prototypeFile;
+    if (
+      manifestExisted &&
+      (prototypeRevision !== undefined || prototypeFile !== undefined) &&
+      protoUpdate.changed
+    ) {
+      manifest.prototype_revision = effectivePrototypeRevision;
+      manifest.prototype_file = effectivePrototypeFile;
+      manifest.updated_at = new Date().toISOString();
+      writeFileAtomic(paths.manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+      writeFileAtomic(paths.digestPath, renderDigest(manifest));
+    }
     mkdirSync(paths.packetsDir, { recursive: true });
     const extracted =
       planBody === null ? { inSlice: null, deferred: null } : extractCheckpointScope(planBody, safeCp);
     const inSliceClaims = input.inSliceClaims?.trim() || extracted.inSlice || "N/A";
     const deferredExclusions = input.deferredExclusions?.trim() || extracted.deferred || "N/A";
-    const existingPrototypeRevision =
-      manifest.prototype_revision !== "" && manifest.prototype_revision !== "N/A"
-        ? manifest.prototype_revision
-        : null;
-    const effectivePrototypeFile = prototypeFile ?? manifest.prototype_file;
-    const effectivePrototypeRevision =
-      prototypeRevision ??
-      existingPrototypeRevision ??
-      (effectivePrototypeFile !== null ? "ad-hoc" : manifest.prototype_revision || "N/A");
     const prototypeLines: string[] = [`- prototype_revision: ${effectivePrototypeRevision}`];
     if (effectivePrototypeFile !== null) {
       prototypeLines.push(`- prototype_file: ${effectivePrototypeFile}`);
@@ -1839,8 +1891,10 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
 
   return withManifestLock(paths, () => {
     const warnings: string[] = [];
+    const manifestExisted = existsSync(paths.manifestPath);
+    let planPrototypeRevision: string | undefined;
     let manifest: VerificationManifest;
-    if (existsSync(paths.manifestPath)) {
+    if (manifestExisted) {
       manifest = readManifest(paths);
       if (
         prototypeRevision !== undefined &&
@@ -1855,6 +1909,27 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
           manifest.prototype_revision,
           prototypeRevision,
         );
+      }
+      if (
+        (prototypeRevision !== undefined || prototypeFile !== undefined) &&
+        manifest.plan_path.trim() !== "" &&
+        existsSync(manifest.plan_path)
+      ) {
+        const parsed = parsePlanDocument(manifest.plan_path);
+        planPrototypeRevision = extractCadenceAndSurface(parsed.frontmatter).prototypeRevision;
+        if (
+          prototypeRevision !== undefined &&
+          planPrototypeRevision !== "N/A" &&
+          prototypeRevision !== planPrototypeRevision
+        ) {
+          throwPrototypeRevisionConflict(
+            input.workflowId,
+            paths.manifestPath,
+            "plan_prototype_revision",
+            planPrototypeRevision,
+            prototypeRevision,
+          );
+        }
       }
     } else {
       manifest = createAdHocManifest({
@@ -1935,6 +2010,19 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
       writeFileAtomic(memoPath, formatMemoFile(manifest, memo, attempt));
       manifest.memos.push(memo);
       message = formatChannelMessage(manifest, memo, attempt);
+    }
+
+    if (manifestExisted && (prototypeRevision !== undefined || prototypeFile !== undefined)) {
+      const protoUpdate = resolvePrototypeUpdate({
+        manifest,
+        prototypeRevision,
+        prototypeFile,
+        planPrototypeRevision,
+      });
+      if (protoUpdate.changed) {
+        manifest.prototype_revision = protoUpdate.prototypeRevision;
+        manifest.prototype_file = protoUpdate.prototypeFile;
+      }
     }
 
     manifest.updated_at = now;

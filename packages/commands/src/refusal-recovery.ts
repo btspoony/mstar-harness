@@ -807,7 +807,7 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
   },
   "verify.manifest-status": ({ details }) => ({
     argv: [withHarness(["mstar", "verify", "status", "--workflow", text(details?.workflow_id, "<workflow-id>")], details)],
-    prose: "Inspect the existing manifest, then rerun mstar verify init with the matching plan id, cadence, and prototype revision or use a distinct --workflow id.",
+    prose: "Inspect the existing manifest, then rerun the same command with the matching plan id, cadence, and prototype revision, or use a distinct --workflow id.",
   }),
   "verify.packet-clean": ({ details }) => ({
     argv: [withHarness(["mstar", "verify", "packet", "--workflow", text(details?.workflow_id, "<workflow-id>"), "--cp", text(details?.cp, "<CPk>"), "--observation-text", "<text>"], details)],
