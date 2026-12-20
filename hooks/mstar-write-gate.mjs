@@ -12,7 +12,7 @@ var __esm = (fn, res, err) => () => {
   return res;
 };
 
-// packages/engine/dist/chunks/index-kv4vkfps.js
+// packages/engine/dist/chunks/index-ry0j9jvx.js
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -173,7 +173,7 @@ function validatePlanProgress2(value, what = "coordination.progress") {
   if (!isNonEmptyString2(value.summary)) {
     violations.push(invalid("coordination.row.progress-field", `${what}.summary must be a non-empty string`));
   }
-  if (!Array.isArray(value.evidence_paths) || !value.evidence_paths.every(isNonEmptyString2)) {
+  if (value.evidence_paths !== undefined && (!Array.isArray(value.evidence_paths) || !value.evidence_paths.every(isNonEmptyString2))) {
     violations.push(invalid("coordination.row.progress-field", `${what}.evidence_paths must be an array of paths`));
   }
   if (value.track_branches !== undefined) {
@@ -242,20 +242,29 @@ function validateCompletionRecord(value, what, route) {
   if (!(reportOnly && value.worktree_path === null) && (!isNonEmptyString2(value.worktree_path) || !isAbsolute(value.worktree_path))) {
     violations.push(invalid("coordination.row.completion-field", `${what}.worktree_path must be an absolute source checkout${reportOnly ? " or null" : ""}`));
   }
-  if (!isPlainObject2(value.qc) || value.qc.decision !== "Approve" && value.qc.decision !== "Approve with residuals" || !Array.isArray(value.qc.reports) || value.qc.reports.length === 0) {
-    violations.push(invalid("coordination.row.completion-field", `${what}.qc must record approved QC reports`));
+  if (!isPlainObject2(value.qc)) {
+    violations.push(invalid("coordination.row.completion-field", `${what}.qc must record QC evidence`));
   } else {
     for (const key of Object.keys(value.qc)) {
       if (!["decision", "reports", "consolidated"].includes(key)) {
         violations.push(invalid("coordination.row.completion-field", `${what}.qc has unexpected key: ${key}`));
       }
     }
-    for (const [index, report] of value.qc.reports.entries())
-      violations.push(...validateEvidenceRef(report, `${what}.qc.reports[${index}]`));
-    violations.push(...validateEvidenceRef(value.qc.consolidated, `${what}.qc.consolidated`));
+    if (value.qc.decision !== undefined && value.qc.decision !== "Approve" && value.qc.decision !== "Approve with residuals") {
+      violations.push(invalid("coordination.row.completion-field", `${what}.qc.decision must record an approving decision when present`));
+    }
+    if (!Array.isArray(value.qc.reports)) {
+      violations.push(invalid("coordination.row.completion-field", `${what}.qc.reports must be an array`));
+    } else {
+      for (const [index, report] of value.qc.reports.entries())
+        violations.push(...validateEvidenceRef(report, `${what}.qc.reports[${index}]`));
+    }
+    if (value.qc.consolidated !== undefined) {
+      violations.push(...validateEvidenceRef(value.qc.consolidated, `${what}.qc.consolidated`));
+    }
   }
   const acceptance = storedAcceptanceOf2(value);
-  if (acceptance === undefined || acceptance.gate !== "mandatory" && acceptance.gate !== "pm-acceptance" || acceptance.decision !== "pass") {
+  if (acceptance === undefined) {
     violations.push(invalid("coordination.row.completion-field", `${what}.acceptance must record passing acceptance evidence`));
   } else {
     for (const key of Object.keys(acceptance)) {
@@ -263,7 +272,15 @@ function validateCompletionRecord(value, what, route) {
         violations.push(invalid("coordination.row.completion-field", `${what}.acceptance has unexpected key: ${key}`));
       }
     }
-    violations.push(...validateEvidenceRef(acceptance.report, `${what}.acceptance.report`));
+    if (acceptance.gate !== undefined && acceptance.gate !== "mandatory" && acceptance.gate !== "pm-acceptance") {
+      violations.push(invalid("coordination.row.completion-field", `${what}.acceptance.gate must record an acceptance gate when present`));
+    }
+    if (acceptance.decision !== undefined && acceptance.decision !== "pass") {
+      violations.push(invalid("coordination.row.completion-field", `${what}.acceptance.decision must record a passing decision when present`));
+    }
+    if (acceptance.report !== undefined) {
+      violations.push(...validateEvidenceRef(acceptance.report, `${what}.acceptance.report`));
+    }
   }
   const delivery = storedDeliveryOf(value);
   if (route !== "integration" && value.delivery !== undefined) {
@@ -4447,7 +4464,7 @@ var CoordinationError2, writeAuthorizations, PLAN_PROGRESS_STATUSES2, SHA256_HEX
 # Tracked results live under .agents/ and .mstarc declares the layout.
 .mstar/
 `, GITIGNORE_PROCESS_ENTRIES;
-var init_index_kv4vkfps = __esm(() => {
+var init_index_ry0j9jvx = __esm(() => {
   CoordinationError2 = class CoordinationError2 extends Error {
     code;
     details;
@@ -6884,9 +6901,9 @@ var init_index_kv4vkfps = __esm(() => {
       status: { required: true, type: "string", description: "Progress state", values: ["InProgress", "InReview", "Blocked"] },
       summary: { required: true, type: "string", description: "Current progress or blocker summary" },
       evidence_paths: {
-        required: true,
+        required: false,
         type: "string[]",
-        description: "Canonical absolute artifact paths for this plan",
+        description: "Canonical absolute artifact paths for this plan; absent defaults to []",
         itemsNonblank: true
       },
       track_branches: {
@@ -7007,7 +7024,7 @@ var init_index_kv4vkfps = __esm(() => {
 `).filter((line) => line.startsWith(".mstar/") || line.startsWith("!.mstar/")).map((line) => line.trim());
 });
 
-// packages/engine/dist/chunks/index-e28ngn16.js
+// packages/engine/dist/chunks/index-q2g5329k.js
 import { createRequire } from "node:module";
 import { createHash as createHash2, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -10031,8 +10048,8 @@ update remote_observations
       code = 'remote.reobserve-required', snapshot_json = null
   where snapshot_json is not null;
 `, COLLABORATION_CATALOG_FREE_SCHEMA, COLLABORATION_REPOSITORY_SCOPE_SCHEMA, COLLABORATION_MIGRATIONS2, COLLABORATION_REMOTE_TABLES, COLLABORATION_OUTBOX_TABLES, COLLABORATION_V7_TABLES, COLLABORATION_CATALOG_TABLES, COLLABORATION_V8_TABLES, COLLABORATION_V11_TABLES, COLLABORATION_DROPPED_TABLES, COLLABORATION_TABLES, COLLABORATION_V1_COLUMNS2, COLLABORATION_COLUMNS2, COLLABORATION_V2_COLUMNS, COLLABORATION_OUTBOX_COLUMNS, COLLABORATION_MOVE_COLUMNS, COLLABORATION_ROUTE_COLUMNS, COLLABORATION_V3_COLUMNS, COLLABORATION_V4_COLUMNS, COLLABORATION_V5_ROUTE_COLUMNS, COLLABORATION_V6_COLUMNS, COLLABORATION_V7_COLUMNS, COLLABORATION_V8_COLUMNS, COLLABORATION_V9_COLUMNS, COLLABORATION_V10_COLUMNS, COLLABORATION_V11_COLUMNS2, COLLABORATION_CURRENT_COLUMNS2, COLLABORATION_KEY_LAYOUT_V2, COLLABORATION_KEY_LAYOUT_OUTBOX, COLLABORATION_KEY_LAYOUT, COLLABORATION_KEY_LAYOUT_MOVE, COLLABORATION_KEY_LAYOUT_ROUTE, COLLABORATION_KEY_LAYOUT_CURRENT, COLLABORATION_KEY_LAYOUT_PROJECTS, COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS, COLLABORATION_KEY_LAYOUT_CATALOG_HOME, COLLABORATION_KEY_LAYOUT_REPOSITORY_SCOPE, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH, COLLABORATION_MOVE_TABLES, COLLABORATION_V6_TABLES, COLLABORATION_V3_TABLES, COLLABORATION_V2_TABLES, COLLABORATION_V1_TABLES, PASS_THROUGH_STORE_CODES, TRANSACTION_CONTROL_KEYWORDS, CARRIED_BINDING_COLUMNS, CARRIED_INTENT_COLUMNS, SELECTOR_COMMIT, REMOTE_CACHE_RECOVERY_TABLES, RECOVERY_FORBIDDEN_FORM, RECOVERY_FORBIDDEN_REPLACE;
-var init_index_e28ngn16 = __esm(() => {
-  init_index_kv4vkfps();
+var init_index_q2g5329k = __esm(() => {
+  init_index_ry0j9jvx();
   RUNTIME_GLOBAL = globalThis;
   SCHEMA_VERSION_TABLE_SQL2 = "create table schema_version(" + "version integer primary key," + "name text not null unique," + "checksum text not null," + "applied_at text not null)";
   MIGRATIONS2 = [
@@ -10989,7 +11006,7 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
   RECOVERY_FORBIDDEN_REPLACE = /(?:^|;)\s*replace\s+into\b/;
 });
 
-// packages/engine/dist/chunks/index-0n6kf4t9.js
+// packages/engine/dist/chunks/index-q6zvnqfc.js
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 function corruptExecution(detail) {
   return new StoreError2("store.corrupt", `${detail}; the execution authority cannot be verified`);
@@ -11102,9 +11119,9 @@ function createUnitOfWork2() {
   };
 }
 var ownedTransactions, unitOfWork2, STORED_COMPOSITE_KINDS;
-var init_index_0n6kf4t9 = __esm(() => {
-  init_index_kv4vkfps();
-  init_index_e28ngn16();
+var init_index_q6zvnqfc = __esm(() => {
+  init_index_ry0j9jvx();
+  init_index_q2g5329k();
   ownedTransactions = new AsyncLocalStorage2;
   unitOfWork2 = createUnitOfWork2();
   STORED_COMPOSITE_KINDS = new Set([
@@ -11114,10 +11131,10 @@ var init_index_0n6kf4t9 = __esm(() => {
   ]);
 });
 
-// packages/engine/dist/chunks/index-k0cbdp46.js
+// packages/engine/dist/chunks/index-q73w4v7q.js
 var providerId2, sha256Digest2, issueRef2, moveHandoffDocumentSchema2;
-var init_index_k0cbdp46 = __esm(() => {
-  init_index_kv4vkfps();
+var init_index_q73w4v7q = __esm(() => {
+  init_index_ry0j9jvx();
   providerId2 = string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a lowercase UUID");
   sha256Digest2 = string().regex(/^[0-9a-f]{64}$/, "a canonical lowercase SHA-256 digest");
   issueRef2 = string().regex(/^mstar:issue:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a portable mstar:issue:<uuid> reference");
@@ -11151,13 +11168,13 @@ var init_index_k0cbdp46 = __esm(() => {
   }).strict();
 });
 
-// packages/engine/dist/chunks/index-9es1d4qn.js
+// packages/engine/dist/chunks/index-kqyptcg2.js
 var gitObjectId, rfc3339, providerScope, providerIssueIdentity, scopeCapabilities, scopeOutcome, scopeCheck, mstarSubjectFields, occurrenceRecord, closureEvidence, importedRecordSpellings, importedRecord, transitionRecord, relationRecord, provenanceKinds, provenanceRecord, subjectHistory, issueSubject, portableSubject, remoteIssue, milestoneDocument, snapshotProjectDocument, remoteSnapshotSchema2, frozenEvent, remoteBindDocumentSchema2, remoteObserveDocumentSchema2, remoteAdoptionDocumentSchema2, confirmedOutcome, unconfirmedOutcome, conflictOutcome, notSentOutcome, receiptEnvelopeFields, remoteReceiptDocumentSchema2, remoteReconcileDocumentSchema2, migrationIssueDocument, remoteMigrationManifestSchema2, remoteBatchReceiptDocumentSchema2, remoteResolutionDocumentSchema2, remoteForkObservationDocumentSchema2, IMPORTED_RECORD_FIELDS, IMPORTED_RECORD_KEYS, TERMINAL, INSTANT_SECONDS_END;
-var init_index_9es1d4qn = __esm(() => {
-  init_index_kv4vkfps();
-  init_index_k0cbdp46();
-  init_index_e28ngn16();
-  init_index_0n6kf4t9();
+var init_index_kqyptcg2 = __esm(() => {
+  init_index_ry0j9jvx();
+  init_index_q73w4v7q();
+  init_index_q2g5329k();
+  init_index_q6zvnqfc();
   gitObjectId = string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, "a Git object id");
   rfc3339 = string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/, "a UTC RFC 3339 instant");
   providerScope = object({
@@ -11468,11 +11485,11 @@ var init_index_9es1d4qn = __esm(() => {
   INSTANT_SECONDS_END = "YYYY-MM-DDTHH:MM:SS".length;
 });
 
-// packages/engine/dist/chunks/index-bp7sye3m.js
+// packages/engine/dist/chunks/index-y9secj23.js
 var DISPOSITIONS, ISSUE_KIND_MAP, ISSUE_SEVERITY_MAP, TERMINAL2, OTHER_RETIRED_DISPOSITION_SQL;
-var init_index_bp7sye3m = __esm(() => {
-  init_index_kv4vkfps();
-  init_index_e28ngn16();
+var init_index_y9secj23 = __esm(() => {
+  init_index_ry0j9jvx();
+  init_index_q2g5329k();
   DISPOSITIONS = vocabularyMap2(ISSUE_DISPOSITIONS2);
   ISSUE_KIND_MAP = vocabularyMap2(ISSUE_KINDS2);
   ISSUE_SEVERITY_MAP = vocabularyMap2(ISSUE_SEVERITIES2);
@@ -11480,32 +11497,32 @@ var init_index_bp7sye3m = __esm(() => {
   OTHER_RETIRED_DISPOSITION_SQL = TERMINAL_DISPOSITIONS2.filter((value) => value !== "resolved").map((value) => `'${value}'`).join(",");
 });
 
-// packages/engine/dist/chunks/index-k8107vqe.js
-var init_index_k8107vqe = __esm(() => {
-  init_index_kv4vkfps();
-  init_index_e28ngn16();
-  init_index_0n6kf4t9();
-  init_index_9es1d4qn();
-  init_index_bp7sye3m();
+// packages/engine/dist/chunks/index-b3pbr6vb.js
+var init_index_b3pbr6vb = __esm(() => {
+  init_index_ry0j9jvx();
+  init_index_q2g5329k();
+  init_index_q6zvnqfc();
+  init_index_kqyptcg2();
+  init_index_y9secj23();
 });
 
 // hooks/src/mstar-write-gate.ts
 import { execFileSync as execFileSync4 } from "node:child_process";
-import { lstatSync as lstatSync4, readFileSync as readFileSync6, realpathSync as realpathSync4, statSync as statSync4, writeSync } from "node:fs";
+import { lstatSync as lstatSync4, readFileSync as readFileSync6, realpathSync as realpathSync4, statSync as statSync4, writeSync as writeSync2 } from "node:fs";
 import { basename as basename8, delimiter, dirname as dirname9, isAbsolute as isAbsolute4, join as join8, relative as relative6, resolve as resolve8, sep as sep4 } from "node:path";
 
 // packages/engine/dist/domains/workflow/index.js
-init_index_kv4vkfps();
-init_index_e28ngn16();
-init_index_0n6kf4t9();
+init_index_ry0j9jvx();
+init_index_q2g5329k();
+init_index_q6zvnqfc();
 
-// packages/engine/dist/chunks/index-0f3kj9bb.js
-init_index_kv4vkfps();
-init_index_e28ngn16();
-init_index_0n6kf4t9();
+// packages/engine/dist/chunks/index-8nfdkphy.js
+init_index_ry0j9jvx();
+init_index_q2g5329k();
+init_index_q6zvnqfc();
 
-// packages/engine/dist/chunks/index-w33sem0s.js
-init_index_kv4vkfps();
+// packages/engine/dist/chunks/index-xdvhcapy.js
+init_index_ry0j9jvx();
 var GOAL_CONTRACT_PARTS = ["Goal", "Target users", "Expected behavior change", "Non-goals", "Success signals", "Assumptions"];
 var GOAL_CONTRACT_PART_LIST = GOAL_CONTRACT_PARTS.map((part) => `### ${part}`).join(", ");
 var TRACE_COLUMNS = ["ID", "Contract revision", "Goal items", "Evidence type", "Prototype revision", "Definition"];
@@ -11526,10 +11543,10 @@ var TRACE_SEPARATOR_REFUSAL = {
   }
 };
 
-// packages/engine/dist/chunks/index-rv7ap6fm.js
-init_index_kv4vkfps();
+// packages/engine/dist/chunks/index-w8jpp0z8.js
+init_index_ry0j9jvx();
 
-// packages/engine/dist/chunks/index-0f3kj9bb.js
+// packages/engine/dist/chunks/index-8nfdkphy.js
 import { existsSync as existsSync4, readFileSync as readFileSync5, readdirSync as readdirSync2, realpathSync } from "node:fs";
 import { dirname as dirname7, join as join7, resolve as resolve7, sep as sep3 } from "node:path";
 import { basename as basename6, isAbsolute as isAbsolute22, join as join33, relative as relative4, resolve as resolve23, sep as sep32 } from "node:path";
@@ -12427,21 +12444,21 @@ var DROPPED_KEYS = ["bytes", "lines", "records", "historical", "unrecognized"];
 var DROPPED_KEY_ORDER = [...DROPPED_KEYS].sort();
 
 // packages/engine/dist/application/index.js
-init_index_kv4vkfps();
-init_index_e28ngn16();
-init_index_0n6kf4t9();
-init_index_9es1d4qn();
-init_index_k0cbdp46();
-init_index_bp7sye3m();
-init_index_k8107vqe();
+init_index_ry0j9jvx();
+init_index_q2g5329k();
+init_index_q6zvnqfc();
+init_index_kqyptcg2();
+init_index_q73w4v7q();
+init_index_y9secj23();
+init_index_b3pbr6vb();
 
-// packages/engine/dist/chunks/index-mx0snzjg.js
-init_index_kv4vkfps();
+// packages/engine/dist/chunks/index-vyhem026.js
+init_index_ry0j9jvx();
 var MAX_DOCUMENT_BYTES2 = 1024 * 1024;
 var NO_PATHS = new Set;
 
-// packages/engine/dist/chunks/index-r8pzyb2z.js
-init_index_kv4vkfps();
+// packages/engine/dist/chunks/index-1jm11ptk.js
+init_index_ry0j9jvx();
 var RULES = [
   { category: "exact-pin", re: new RegExp(String.raw`["']?([@A-Za-z][\w./-]*)["']?\s*(?:=|:)\s*["'](v?\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.]+)?)["']`, "g"), name: (match) => match[1] },
   { category: "range", re: /["']?([@A-Za-z][\w./-]*)["']?\s*(?:=|:)\s*["'][\^~]=?\s?(v?\d+\.\d+(?:\.\d+)*)["']/g, name: (match) => match[1] },
@@ -12497,14 +12514,14 @@ var SCENARIO_RESULT_FIELDS = ["Contract result", "Prototype result"];
 var SCENARIO_FIELD_NAMES = [...SCENARIO_BASELINE_FIELDS, ...SCENARIO_RESULT_FIELDS, "Artifact"];
 var SCENARIO_FIELD_KEYS = new Map(SCENARIO_FIELD_NAMES.map((name) => [name.toLowerCase(), name]));
 
-// packages/engine/dist/chunks/index-gjxerg6q.js
-init_index_kv4vkfps();
-init_index_e28ngn16();
+// packages/engine/dist/chunks/index-rmszdaef.js
+init_index_ry0j9jvx();
+init_index_q2g5329k();
 
-// packages/engine/dist/chunks/index-45rjve31.js
-init_index_kv4vkfps();
-init_index_e28ngn16();
-init_index_9es1d4qn();
+// packages/engine/dist/chunks/index-qmk6g5hr.js
+init_index_ry0j9jvx();
+init_index_q2g5329k();
+init_index_kqyptcg2();
 
 // packages/engine/dist/application/index.js
 var COMPASS_READ_LIMIT_BYTES = 1 << 20;
@@ -12552,6 +12569,81 @@ var LANE_REFUSAL_CODES = new Set([
   "remote.unavailable"
 ]);
 
+// hooks/src/rex-status.mjs
+import { closeSync as closeSync3, openSync as openSync3, writeSync } from "node:fs";
+var CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f]/g;
+function capUtf8(value, maxBytes) {
+  let bytes = 0;
+  let end = 0;
+  for (const character of value) {
+    const size = Buffer.byteLength(character, "utf8");
+    if (bytes + size > maxBytes)
+      break;
+    bytes += size;
+    end += character.length;
+  }
+  return value.slice(0, end);
+}
+function encodeText(value, maxBytes) {
+  const clean = value.replace(CONTROL_CHARACTERS, "");
+  return Buffer.from(capUtf8(clean, maxBytes), "utf8").toString("base64");
+}
+function encodeHookStatus(update) {
+  const pairs = ["id=mstar/hook", "app=mstar", `state=${update.state}`];
+  if (update.state === "blocked" && update.kind !== undefined)
+    pairs.push(`kind=${update.kind}`);
+  if (update.title !== undefined)
+    pairs.push(`title=${encodeText(update.title, 192)}`);
+  if (update.msg !== undefined)
+    pairs.push(`msg=${encodeText(update.msg, 2048)}`);
+  return `\x1B]7501;${pairs.join(":")}\x1B\\`;
+}
+function openTty() {
+  const fd = openSync3("/dev/tty", "w");
+  return {
+    write(chunk) {
+      writeSync(fd, chunk);
+    },
+    close() {
+      closeSync3(fd);
+    }
+  };
+}
+function emitHookStatus(update, io = {}) {
+  const env = io.env ?? process.env;
+  if (!env.REX_BLOCK || env.MSTAR_REX_STATUS === "0" || env.MSTAR_REX_STATUS === "off")
+    return;
+  const payload = encodeHookStatus(update);
+  try {
+    if (io.write !== undefined) {
+      io.write(payload);
+      return;
+    }
+    let tty;
+    try {
+      tty = (io.openTty ?? openTty)();
+    } catch {
+      tty = null;
+    }
+    if (tty !== null) {
+      try {
+        tty.write(payload);
+      } catch {} finally {
+        try {
+          tty.close?.();
+        } catch {}
+      }
+      return;
+    }
+    const stderr = io.stderr ?? process.stderr;
+    if (stderr.isTTY === true) {
+      try {
+        stderr.write(payload);
+      } catch {}
+    }
+  } catch {}
+}
+
 // hooks/src/mstar-write-gate.ts
 var SKILL_POINTER = "skill: mstar-artifacts/references/status-and-residuals.md";
 var ENFORCEMENT_LINE = "Enforcement: hard — this repo opts in via .mstarc/compass; disable for this session with MSTAR_WRITE_GATE=off.";
@@ -12592,22 +12684,24 @@ async function readExecutionWriteRoute(harnessDir) {
   }
 }
 function blockAuthorityWrite(toolName, display, violations) {
-  writeSync(2, `[Morning Star write gate] blocked ${toolName} to ${display}
+  emitHookStatus({ state: "blocked", kind: "permission" });
+  writeSync2(2, `[Morning Star write gate] blocked ${toolName} to ${display}
 `);
   for (const violation of violations) {
-    writeSync(2, `${violationLine(violation)} (${SKILL_POINTER})
+    writeSync2(2, `${violationLine(violation)} (${SKILL_POINTER})
 `);
   }
-  writeSync(2, `${AUTHORITY_LINE}
+  writeSync2(2, `${AUTHORITY_LINE}
 `);
   process.exit(2);
 }
 function blockDocumentWrite(toolName, display, violations) {
-  writeSync(2, `[Morning Star write gate] blocked ${toolName} to ${display}
+  emitHookStatus({ state: "blocked", kind: "permission" });
+  writeSync2(2, `[Morning Star write gate] blocked ${toolName} to ${display}
 `);
-  writeSync(2, `${formatStatusWriteBlockReason(violations, SKILL_POINTER)}
+  writeSync2(2, `${formatStatusWriteBlockReason(violations, SKILL_POINTER)}
 `);
-  writeSync(2, `${ENFORCEMENT_LINE}
+  writeSync2(2, `${ENFORCEMENT_LINE}
 `);
   process.exit(2);
 }
@@ -12847,11 +12941,12 @@ function blockTamperLock(toolName, display, reason) {
     code: TAMPER_LOCK_CODE,
     message: `${display} is protected by an active tamper-lock (${displaySafe(reason)})`
   };
-  writeSync(2, `[Morning Star write gate] blocked ${toolName} to ${display}
+  emitHookStatus({ state: "blocked", kind: "permission" });
+  writeSync2(2, `[Morning Star write gate] blocked ${toolName} to ${display}
 `);
-  writeSync(2, `${violationLine(violation)} (${TAMPER_LOCK_SKILL_POINTER})
+  writeSync2(2, `${violationLine(violation)} (${TAMPER_LOCK_SKILL_POINTER})
 `);
-  writeSync(2, `${TAMPER_LOCK_RECOVERY_LINE}
+  writeSync2(2, `${TAMPER_LOCK_RECOVERY_LINE}
 `);
   process.exit(2);
 }
@@ -12862,11 +12957,12 @@ function blockTamperLockSymlinkRefused(toolName, display, code, message) {
     code,
     message: displaySafe(message)
   };
-  writeSync(2, `[Morning Star write gate] blocked ${toolName} to ${display}
+  emitHookStatus({ state: "blocked", kind: "permission" });
+  writeSync2(2, `[Morning Star write gate] blocked ${toolName} to ${display}
 `);
-  writeSync(2, `${violationLine(violation)} (${TAMPER_LOCK_SKILL_POINTER})
+  writeSync2(2, `${violationLine(violation)} (${TAMPER_LOCK_SKILL_POINTER})
 `);
-  writeSync(2, `${TAMPER_LOCK_RECOVERY_LINE}
+  writeSync2(2, `${TAMPER_LOCK_RECOVERY_LINE}
 `);
   process.exit(2);
 }
@@ -12878,11 +12974,12 @@ function blockTamperLockManifestInvalid(toolName, display, detail) {
     message: `${TAMPER_LOCK_MANIFEST_REL} is invalid (${displaySafe(detail)})`,
     fix: TAMPER_LOCK_MANIFEST_FIX
   };
-  writeSync(2, `[Morning Star write gate] blocked ${toolName} to ${display}
+  emitHookStatus({ state: "blocked", kind: "permission" });
+  writeSync2(2, `[Morning Star write gate] blocked ${toolName} to ${display}
 `);
-  writeSync(2, `${violationLine(violation)} (${TAMPER_LOCK_SKILL_POINTER})
+  writeSync2(2, `${violationLine(violation)} (${TAMPER_LOCK_SKILL_POINTER})
 `);
-  writeSync(2, `${TAMPER_LOCK_MANIFEST_RECOVERY_LINE}
+  writeSync2(2, `${TAMPER_LOCK_MANIFEST_RECOVERY_LINE}
 `);
   process.exit(2);
 }

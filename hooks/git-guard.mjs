@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import { emitHookStatus } from "./src/rex-status.mjs";
 
 function readStdinJson() {
   try {
@@ -26,6 +27,7 @@ function gitOut(args, cwd) {
 }
 
 function deny(reason) {
+  emitHookStatus({ state: "blocked", kind: "permission" });
   process.stdout.write(
     JSON.stringify({
       hookSpecificOutput: {

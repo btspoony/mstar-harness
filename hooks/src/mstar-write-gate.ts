@@ -76,6 +76,7 @@ import {
 } from "@mstar-harness/engine/workflow";
 import { resolveExecutionReadRoute } from "@mstar-harness/engine/application";
 import type { ValidationResult } from "@mstar-harness/engine/kernel";
+import { emitHookStatus } from "./rex-status.mjs";
 
 const SKILL_POINTER = "skill: mstar-artifacts/references/status-and-residuals.md";
 const ENFORCEMENT_LINE =
@@ -163,6 +164,7 @@ function blockAuthorityWrite(
   display: string,
   violations: ValidationResult[],
 ): never {
+  emitHookStatus({ state: "blocked", kind: "permission" });
   writeSync(2, `[Morning Star write gate] blocked ${toolName} to ${display}\n`);
   for (const violation of violations) {
     writeSync(2, `${violationLine(violation)} (${SKILL_POINTER})\n`);
@@ -176,6 +178,7 @@ function blockDocumentWrite(
   display: string,
   violations: ValidationResult[],
 ): never {
+  emitHookStatus({ state: "blocked", kind: "permission" });
   writeSync(2, `[Morning Star write gate] blocked ${toolName} to ${display}\n`);
   writeSync(2, `${formatStatusWriteBlockReason(violations, SKILL_POINTER)}\n`);
   writeSync(2, `${ENFORCEMENT_LINE}\n`);
@@ -449,6 +452,7 @@ function blockTamperLock(toolName: string, display: string, reason: string): nev
     code: TAMPER_LOCK_CODE,
     message: `${display} is protected by an active tamper-lock (${displaySafe(reason)})`,
   };
+  emitHookStatus({ state: "blocked", kind: "permission" });
   writeSync(2, `[Morning Star write gate] blocked ${toolName} to ${display}\n`);
   writeSync(2, `${violationLine(violation)} (${TAMPER_LOCK_SKILL_POINTER})\n`);
   writeSync(2, `${TAMPER_LOCK_RECOVERY_LINE}\n`);
@@ -462,6 +466,7 @@ function blockTamperLockSymlinkRefused(toolName: string, display: string, code: 
     code,
     message: displaySafe(message),
   };
+  emitHookStatus({ state: "blocked", kind: "permission" });
   writeSync(2, `[Morning Star write gate] blocked ${toolName} to ${display}\n`);
   writeSync(2, `${violationLine(violation)} (${TAMPER_LOCK_SKILL_POINTER})\n`);
   writeSync(2, `${TAMPER_LOCK_RECOVERY_LINE}\n`);
@@ -476,6 +481,7 @@ function blockTamperLockManifestInvalid(toolName: string, display: string, detai
     message: `${TAMPER_LOCK_MANIFEST_REL} is invalid (${displaySafe(detail)})`,
     fix: TAMPER_LOCK_MANIFEST_FIX,
   };
+  emitHookStatus({ state: "blocked", kind: "permission" });
   writeSync(2, `[Morning Star write gate] blocked ${toolName} to ${display}\n`);
   writeSync(2, `${violationLine(violation)} (${TAMPER_LOCK_SKILL_POINTER})\n`);
   writeSync(2, `${TAMPER_LOCK_MANIFEST_RECOVERY_LINE}\n`);
