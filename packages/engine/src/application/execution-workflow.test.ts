@@ -1614,6 +1614,42 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expect(await workflowFootprint(fixture.context)).toEqual(before);
   });
 
+  test("a dangling target ref still hard-refuses the completed close", async () => {
+    const fixture = await workflowFixture("merge-dangling-target");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    await workflowMutation(fixture, "op-dangling-target-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    commitDelivery(fixture, "delivery work");
+    const dangling = "d".repeat(40);
+    writeText(join(fixture.repoRoot, ".git", "refs", "heads", "main"), `${dangling}\n`);
+    const before = await workflowFootprint(fixture.context);
+    const refused = await refusalOf(() =>
+      workflowMutation(fixture, "op-dangling-target-close", { kind: "lifecycle", status: "completed", reason: "done" }),
+    );
+    expect(refused.code).toBe("coordination.invalid-transition");
+    expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    expect(JSON.stringify(refused.details)).toContain("neither refs/remotes/origin/main nor refs/heads/main");
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+  });
+
+  test("an unreadable development history read still hard-refuses the completed close", async () => {
+    const fixture = await workflowFixture("merge-unreadable-history");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    await workflowMutation(fixture, "op-unreadable-history-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    const broken = commitDelivery(fixture, "intermediate delivery commit");
+    writeText(join(fixture.planPath, "delivery-2.txt"), "second delivery commit\n");
+    runGit(["add", "-A"], fixture.planPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "second delivery commit"], fixture.planPath);
+    rmSync(join(fixture.repoRoot, ".git", "objects", broken.slice(0, 2), broken.slice(2)));
+    const before = await workflowFootprint(fixture.context);
+    const refused = await refusalOf(() =>
+      workflowMutation(fixture, "op-unreadable-history-close", { kind: "lifecycle", status: "completed", reason: "done" }),
+    );
+    expect(refused.code).toBe("coordination.invalid-transition");
+    expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    expect(JSON.stringify(refused.details)).toContain("could not be read in");
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+  });
+
   test("missing compound delivery evidence still hard-refuses the completed close", async () => {
     const fixture = await workflowFixture("merge-compound-missing");
     setRowStatus(fixture.context, PLAN_ID, "Done");
@@ -1935,7 +1971,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
   });
 
-  test("a merge landing that later deleted a delivered path does not close", async () => {
+  test("a merge landing that later deleted a delivered path closes with delivery.merge-unverified-locally", async () => {
     const fixture = await workflowFixture("iteration-merge-deleted", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     const baseCommit = headOf(fixture.repoRoot);
@@ -1971,7 +2007,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expectMergeUnverifiedWarning(closed, "main", targetHead);
   });
 
-  test("a landed squash followed by a deleted delivered path does not close", async () => {
+  test("a landed squash followed by a deleted delivered path closes with delivery.merge-unverified-locally", async () => {
     const fixture = await workflowFixture("iteration-squash-deleted", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     writeText(join(fixture.integrationPath, "layer.txt"), "the delivered layer\n");
@@ -2000,7 +2036,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expectMergeUnverifiedWarning(closed, "main", targetHead, ["the accepted delivery content is not carried at the main tip"]);
   });
 
-  test("a reconciliation after a deleted delivered path does not close", async () => {
+  test("a reconciliation after a deleted delivered path closes with delivery.merge-unverified-locally", async () => {
     const fixture = await workflowFixture("iteration-reconcile-deleted", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     const baseCommit = headOf(fixture.repoRoot);
@@ -2079,7 +2115,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
   });
 
-  test("a multi-layer landing that later deleted an earlier layer path does not close", async () => {
+  test("a multi-layer landing that later deleted an earlier layer path closes with delivery.merge-unverified-locally", async () => {
     const fixture = await workflowFixture("iteration-multi-layer-deleted", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     const baseCommit = headOf(fixture.repoRoot);
@@ -2243,7 +2279,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expect(closed.data.workflows.some((workflow) => workflow.state.id === WORKFLOW_ID)).toBe(false);
   });
 
-  test("an iteration close rejects an unrelated side branch whose tree equals the target", async () => {
+  test("an iteration close warns on an unrelated side branch whose tree equals the target", async () => {
     const fixture = await workflowFixture("iteration-reconcile-side", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     writeText(join(fixture.integrationPath, "layer.txt"), "the delivered layer\n");
@@ -2281,7 +2317,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     ]);
   });
 
-  test("an iteration close rejects a reconciliation merge that drops the accepted delivery content", async () => {
+  test("an iteration close warns on a reconciliation merge that drops the accepted delivery content", async () => {
     const fixture = await workflowFixture("iteration-reconcile-dropped", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     writeText(join(fixture.integrationPath, "layer.txt"), "the delivered layer\n");
@@ -2314,7 +2350,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expectMergeUnverifiedWarning(closed, "main", targetHead, ["the accepted delivery content is not carried by main"]);
   });
 
-  test("an iteration close rejects a pre-fork target tree that equals the accepted tree", async () => {
+  test("an iteration close warns on a pre-fork target tree that equals the accepted tree", async () => {
     const fixture = await workflowFixture("iteration-reconcile-prefork-tree", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the
@@ -2364,7 +2400,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expectMergeUnverifiedWarning(closed, "main", targetHead, ["the accepted delivery content is not carried by main"]);
   });
 
-  test("an iteration close rejects a same-tree fork reachable only through a side branch", async () => {
+  test("an iteration close warns on a same-tree fork reachable only through a side branch", async () => {
     const fixture = await workflowFixture("iteration-fork-side-parent", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     writeText(join(fixture.integrationPath, "layer.txt"), "the landed layer\n");
@@ -2398,7 +2434,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     ]);
   });
 
-  test("a recorded close delta does not let a reconciliation that drops a delivered path close", async () => {
+  test("a recorded close delta warns on a reconciliation that drops a delivered path", async () => {
     const fixture = await workflowFixture("iteration-delta-dropped", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     writeText(join(fixture.integrationPath, "layer.txt"), "the delivered layer\n");
@@ -2437,7 +2473,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expectMergeUnverifiedWarning(closed, "main", targetHead, ["the accepted delivery content is not carried by main"]);
   });
 
-  test("a recorded close delta does not let a pre-fork old tree close", async () => {
+  test("a recorded close delta warns on a pre-fork old tree", async () => {
     const fixture = await workflowFixture("iteration-delta-prefork", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     writeText(join(fixture.repoRoot, "shared.txt"), "shared content\n");
@@ -2500,7 +2536,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expect(await workflowFootprint(fixture.context)).toEqual(before);
   });
 
-  test("an iteration close refuses a target commit with a different tree", async () => {
+  test("an iteration close warns on a target commit with a different tree", async () => {
     const fixture = await workflowFixture("iteration-squash-mismatch", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     seedDeliveryHeadRef(fixture);
@@ -2523,7 +2559,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     ]);
   });
 
-  test("an iteration close rejects an old side-branch tree outside the fork ancestry", async () => {
+  test("an iteration close warns on an old side-branch tree outside the fork ancestry", async () => {
     const fixture = await workflowFixture("iteration-squash-old-side-tree", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     const root = headOf(fixture.repoRoot);
@@ -2564,7 +2600,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     ]);
   });
 
-  test("an iteration close rejects a side-branch tree forked after the delivery fork", async () => {
+  test("an iteration close warns on a side-branch tree forked after the delivery fork", async () => {
     const fixture = await workflowFixture("iteration-squash-post-fork-side-tree", [], "iteration");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     writeText(join(fixture.repoRoot, "base.txt"), "base\n");
@@ -2665,6 +2701,45 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     const stated = JSON.stringify(refused.details);
     expect(stated).toContain("could not be read in");
     expect(stated).not.toContain("no non-merge commit on main's first-parent line after the fork carries the same tree");
+    expect(await workflowFootprint(fixture.context)).toEqual(before);
+  });
+
+  test("an iteration close hard-refuses when accepted content range is unreadable", async () => {
+    const fixture = await workflowFixture("iteration-unreadable-accepted-range", [], "iteration");
+    setRowStatus(fixture.context, PLAN_ID, "Done");
+    writeText(join(fixture.integrationPath, "layer.txt"), "the delivered layer\n");
+    runGit(["add", "layer.txt"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "layer one"], fixture.integrationPath);
+    const accepted = publishDeliveryRef(fixture);
+    seedDeliveryHeadRef(fixture);
+    const emptyTree = execFileSync("git", ["mktree"], { cwd: fixture.repoRoot, input: "", encoding: "utf8" }).trim();
+    const orphanBase = execFileSync(
+      "git",
+      ["-c", "user.email=t@t", "-c", "user.name=t", "commit-tree", emptyTree, "-m", "unrelated pinned base"],
+      { cwd: fixture.repoRoot, encoding: "utf8" },
+    ).trim();
+    withRaw(fixture.context, (db) => {
+      const row = db.prepare("select state_json from execution_workflows where workflow_id = ?").get(WORKFLOW_ID) as { state_json: string };
+      const state = parsedJson(row.state_json);
+      state.delivery = { ...(state.delivery as Record<string, unknown>), base_sha: orphanBase };
+      db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(state), WORKFLOW_ID);
+    });
+    commitMain(fixture, "target work");
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "--no-commit", "main"], fixture.integrationPath);
+    runGit(["rm", "-q", "-f", "layer.txt"], fixture.integrationPath);
+    runGit(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "reconcile matching target tree"], fixture.integrationPath);
+    publishDeliveryRef(fixture);
+    expect(gitStatus(["merge-base", "--is-ancestor", accepted, headOf(fixture.integrationPath)], fixture.repoRoot)).toBe(0);
+
+    const before = await workflowFootprint(fixture.context);
+    const refused = await refusalOf(() =>
+      workflowMutation(fixture, "op-iteration-unreadable-range-close", { kind: "lifecycle", status: "completed", reason: "done" }),
+    );
+    expect(refused.code).toBe("coordination.invalid-transition");
+    expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    const stated = JSON.stringify(refused.details);
+    expect(stated).toContain("could not read the accepted delivery range");
+    expect(stated).not.toContain("were dropped");
     expect(await workflowFootprint(fixture.context)).toEqual(before);
   });
 
