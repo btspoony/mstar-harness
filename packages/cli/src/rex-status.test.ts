@@ -117,6 +117,22 @@ describe("Rex OSC 7501 emitter", () => {
     }
   });
 
+  test("uses the injected environment for gating without changing process.env", () => {
+    const writes: string[] = [];
+    emitRexStatus({ state: "done" }, {
+      env: { REX_BLOCK: "injected-block", MSTAR_REX_STATUS: "1" },
+      write(chunk: string) { writes.push(chunk); },
+    });
+    expect(writes).toHaveLength(1);
+    expect(parseStatus(writes[0]!)).toMatchObject({ id: "mstar", app: "mstar", state: "done" });
+    writes.length = 0;
+    emitRexStatus({ state: "done" }, {
+      env: { REX_BLOCK: "injected-block", MSTAR_REX_STATUS: "0" },
+      write(chunk: string) { writes.push(chunk); },
+    });
+    expect(writes).toEqual([]);
+  });
+
   for (const value of ["", "1", "on"]) {
     test(`emits when MSTAR_REX_STATUS=${JSON.stringify(value)}`, () => {
       process.env.REX_BLOCK = "block-test";

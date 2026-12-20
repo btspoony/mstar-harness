@@ -375,8 +375,8 @@ describe("Rex status envelope mapping", () => {
     }
   });
 
-  test("does not emit working for a successful read-only command", () => {
-    expect(cliStatusForEnvelope("plan.status", okEnvelope("plan.status"), [])).toBeUndefined();
+  test("does not emit working for read-only session.origin", () => {
+    expect(cliStatusForEnvelope("session.origin", okEnvelope("session.origin"), ["read"])).toBeUndefined();
   });
 
   test("maps refusal and usage envelopes to blocked", () => {
@@ -408,6 +408,7 @@ describe("Rex status envelope mapping", () => {
 
 type StatusAdapterResult = {
   name: string;
+  command: string;
   updates: RexStatusUpdate[];
   stdout: string;
   thrown?: string;
@@ -422,11 +423,11 @@ function runRegisteredStatusCases(): StatusAdapterResult[] {
     { name: "plan.done", command: "plan.done", effects: ["write"], envelope: okEnvelope("plan.done") },
     { name: "workflow.close", command: "workflow.close", effects: ["write"], envelope: okEnvelope("workflow.close") },
     { name: "iteration.close", command: "iteration.close", effects: ["write"], envelope: okEnvelope("iteration.close") },
-    { name: "readonly", command: "plan.status", effects: [], envelope: okEnvelope("plan.status") },
+    { name: "readonly", command: "session.origin", effects: ["read"], envelope: okEnvelope("session.origin"), raw: "raw-command-output" },
     { name: "admission-refusal", command: "plan.progress", effects: ["write"], requiresInput: true },
-    { name: "raw", command: "session.origin", effects: ["write"], envelope: okEnvelope("session.origin"), raw: "raw-command-output" },
+    { name: "raw", command: "status.raw", effects: ["write"], envelope: okEnvelope("status.raw"), raw: "raw-command-output" },
   ];
-  // The child must mock the status module before loading the adapter, so these imports stay dynamic.
+  // The child mocks status emission and the admitted-execute rejection seam before loading the adapter.
   const script = `
     import { mock } from "bun:test";
     import { Command } from "commander";
@@ -438,9 +439,23 @@ function runRegisteredStatusCases(): StatusAdapterResult[] {
       ...actual,
       emitRexStatus(update) { updates.push(update); },
     }));
+    const commands = { ...await import("@mstar-harness/commands/lazy") };
+    const admitCommandInput = commands.admitCommandInput;
+    let activeEntry;
+    mock.module("@mstar-harness/commands/lazy", () => ({
+      ...commands,
+      admitCommandInput(...args) {
+        if (activeEntry?.throws) {
+          const definition = args[0];
+          return { success: true, execute: (context) => definition.execute({}, context) };
+        }
+        return admitCommandInput(...args);
+      },
+    }));
     const { registerCliCommands } = await import(${JSON.stringify(join(import.meta.dir, "command-adapter.ts"))});
     const results = [];
     for (const entry of ${JSON.stringify(cases)}) {
+      activeEntry = entry;
       const definition = {
         id: entry.command,
         cli: { path: ["status-test"], arguments: [], options: [] },
@@ -448,12 +463,12 @@ function runRegisteredStatusCases(): StatusAdapterResult[] {
         output: z.any(),
         effects: entry.effects,
         description: "status acceptance fixture",
-        decodeCliInput(input) {
-          if (entry.throws) throw new Error("unexpected action failure");
-          return input;
-        },
+        decodeCliInput(input) { return input; },
         renderCliOutput() { return entry.raw; },
-        async execute() { return entry.envelope; },
+        async execute() {
+          if (entry.throws) throw new Error("unexpected action failure");
+          return entry.envelope;
+        },
       };
       const program = new Command();
       program.name("mstar").exitOverride();
@@ -474,7 +489,7 @@ function runRegisteredStatusCases(): StatusAdapterResult[] {
       } finally {
         console.log = log;
       }
-      results.push({ name: entry.name, updates: [...updates], stdout: lines.join(""), thrown, exitCode: process.exitCode });
+      results.push({ name: entry.name, command: entry.command, updates: [...updates], stdout: lines.join(""), thrown, exitCode: process.exitCode });
       updates.length = 0;
       process.exitCode = 0;
     }
@@ -507,20 +522,20 @@ test("the registered CLI emits lifecycle updates while preserving JSON and raw s
     if (result.name === "readonly") {
       expect(result.updates).toEqual([]);
     } else {
-      if (result.name !== "error" && result.name !== "admission-refusal") {
+      if (result.name !== "admission-refusal") {
         expect(result.updates.some((update) => update.state === "working")).toBe(true);
       }
       expect(result.updates.at(-1)).toMatchObject({ state: expectedStates[result.name] });
     }
 
     if (result.name === "error") {
-      expect(result.updates).toHaveLength(1);
+      expect(result.updates.map((update) => update.state)).toEqual(["working", "error"]);
       expect(result.stdout).toBe("");
       expect(result.thrown).toBe("unexpected action failure");
       continue;
     }
-    if (result.name === "raw") {
-      expect(result.stdout).toBe("raw-command-output\n");
+    if (result.name === "readonly" || result.name === "raw") {
+      expect(result.stdout).toBe("raw-command-output");
       expect(result.exitCode).toBe(0);
       continue;
     }
@@ -528,13 +543,13 @@ test("the registered CLI emits lifecycle updates while preserving JSON and raw s
     const envelope = JSON.parse(result.stdout) as Record<string, unknown>;
     if (result.name === "admission-refusal") {
       expect(result.updates.some((update) => update.state === "working")).toBe(false);
-      expect(envelope).toMatchObject({ command: "plan.progress", status: "usage", exitCode: 2 });
+      expect(envelope).toMatchObject({ command: result.command, status: "usage", exitCode: 2 });
       expect(result.exitCode).toBe(2);
     } else if (result.name === "blocked") {
-      expect(envelope).toMatchObject({ command: "plan.progress", status: "refused", exitCode: 2 });
+      expect(envelope).toMatchObject({ command: result.command, status: "refused", exitCode: 2 });
       expect(result.exitCode).toBe(2);
     } else {
-      expect(envelope).toMatchObject({ command: result.name, status: "ok", exitCode: 0 });
+      expect(envelope).toMatchObject({ command: result.command, status: "ok", exitCode: 0 });
       expect(result.exitCode).toBe(0);
     }
   }
