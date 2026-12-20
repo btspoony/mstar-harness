@@ -3,6 +3,10 @@
 This directory holds both the hand-authored hero architecture SVGs and the Archify-generated
 workflow diagrams.
 
+## Social preview
+
+`social-preview.png` is the repository's 1280×640 social preview image.
+
 ## Hand-authored hero assets
 
 `hero.svg` (EN) and `hero.zh.svg` (ZH) are standalone, dual-theme SVGs (`viewBox="0 0 1200 660"`).
@@ -66,8 +70,8 @@ rendered pages then need hand post-processing, which the generator has no flag f
    become the media-query arms step 4 already establishes: dark values stay on the base rule and the
    light values move into `@media screen and (prefers-color-scheme: light)`.
 7. Verify all SVGs parse:
-   `python3 -c "import xml.etree.ElementTree as ET; [ET.parse(p) for p in ['assets/hero.svg','assets/hero.zh.svg','assets/workflow.svg','assets/workflow.zh.svg']]; print('ok')"`
-   Parsing proves well-formedness only, not palette selection: open all four SVGs under a light and
+   `python3 -c "import xml.etree.ElementTree as ET; [ET.parse(p) for p in ['assets/hero.svg','assets/hero.zh.svg','assets/workflow.svg','assets/workflow.zh.svg','packages/dsh/docs/preview.svg','packages/dsh/docs/preview.zh.svg']]; print('ok')"`
+   Parsing proves well-formedness only, not palette selection: open all six SVGs under a light and
    a dark OS theme, and under GitHub's light and dark themes, because an embedded SVG may inherit
    the host page's scheme.
 
@@ -76,6 +80,10 @@ committed, and a stale delivery receipt makes `archify check` report a provenanc
 it and re-run the finalize.
 
 ## Manual sync obligation
+
+`packages/dsh/docs/preview.svg` and `packages/dsh/docs/preview.zh.svg` must remain byte-for-byte
+identical to `assets/hero.svg` and `assets/hero.zh.svg`, respectively; update each copy whenever
+its hero changes.
 
 Editing a candidate without re-running the pipeline above leaves `README.md`'s `<img>` and the
 committed pages showing the previous render. No automatic check catches that yet: drift-lint only
