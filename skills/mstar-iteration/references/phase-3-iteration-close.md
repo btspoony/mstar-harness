@@ -15,7 +15,7 @@ PM 在全部 plan `Done` 后于 **delivery worktree**（`delivery_worktree_path`
 
 进入 §3.1 前补齐缺失结构（PM 最小规范化，不改无关内容）：YAML frontmatter（`iteration_id`/`start_date`/`status`）、`## Decisions`/`## Open Questions`、`## Roadmap Position`、`## Quality Gate Summary`、`## Corpus Promotion Summary`、`## Iteration Retrospective (minimal)`、`## PR stack`（按实际 refs/PR 重建 → `pr-stack.md`「Records」；表头容忍 `Plan` 与 `Accountable plan`）。最终只写 frontmatter `status: completed` + `end_date`。
 
-## 3.1 Close entry checklist（仅 Red 硬阻断）
+## 3.1 Close entry checklist（HARD GATE）
 
 仅三类 Red 硬阻断：安全/合并/存储完整性、明确盲包污染、显式打开未处置 Steering Memo；文档/compound 完整性未满足记 `recovery.warnings[]` 软着陆；打印后进入 §3.2：
 
