@@ -3,6 +3,10 @@
 This directory holds both the hand-authored hero architecture SVGs and the Archify-generated
 workflow diagrams.
 
+## Social preview
+
+`social-preview.png` is the repository's 1280×640 social preview image.
+
 ## Hand-authored hero assets
 
 `hero.svg` (EN) and `hero.zh.svg` (ZH) are standalone, dual-theme SVGs (`viewBox="0 0 1200 660"`).
