@@ -10,7 +10,8 @@ description: "Lifecycle and authorization authority. Use for lifecycle, authoriz
 ## 与其它 `mstar-*` skill 的加载契约
 
 - 本 skill 持有 lifecycle / authorization、状态机、Done、门禁、路由与 Boot；identity / preset 归 **`mstar-roles`**；四身份权责矩阵归 **`mstar-dispatch-gates`**。
-- Layer 3 纯领域方法（`mstar-verification`、`mstar-audit`、`mstar-wish`、`mstar-prepare`、`mstar-coding-behavior`、`mstar-design-md`、`mstar-design-system`、`mstar-doc-corpus`、`mstar-knowledge`、`mstar-prose`、`mstar-solution-options`、`mstar-skill-authoring`、`mstar-feedback`、`mstar-e2e`）声明 `Lifecycle-independent (Layer 3 pure domain method)`，按需加载、不要求 core-first；生命周期专题消费它们时以指针引用。standalone task pack（`mstar-wish`）走 **`references/entry-contract.md` § Standalone task-pack boot**，需要 lifecycle / authorization / role / host 时交接 lead。每任务只加载 **1–3** 个专题；`none` 保留 identity、shared-leaf authorization、anti-recursion 与 evidence obligations。
+- Layer 3 纯领域方法（声明 `Lifecycle-independent (Layer 3 pure domain method)`，按需加载、不要求 core-first）：`mstar-verification`、`mstar-audit`、`mstar-wish`、`mstar-prepare`、`mstar-coding-behavior`、`mstar-design-md`、`mstar-design-system`、`mstar-doc-corpus`、`mstar-knowledge`；
+- 同层续：`mstar-prose`、`mstar-solution-options`、`mstar-skill-authoring`、`mstar-feedback`、`mstar-e2e`、`mstar-collaboration`、`mstar-pr-loop`、`mstar-conventions`、`mstar-use-cli`。生命周期专题以指针引用；standalone task pack（`mstar-wish`）走 **`references/entry-contract.md`** § Standalone task-pack boot，需 lifecycle/authorization/role/host 时交接 lead。每任务加载 **1–3** 专题；`none` 保留身份与证据义务。
 ## Standalone harness（`mstar-*` 自洽）
 
 规则 → **`references/execution-contract.md` § Standalone harness**；新增 skill / command / 加载依赖时读取。
@@ -39,8 +40,8 @@ Boot chain → **`references/entry-contract.md`**；角色追加读物 → **`ms
 
 `Todo` → `InProgress` → `InReview` → `Done` | `Blocked`
 
-- Done sign-off belongs solely to the primary project-manager after evidence-backed PM Acceptance; the authoritative row write uses that coordinator's direct complete operation with independent QC, acceptance and declared-route proof. Leaf agents never write Done.
-- The primary coordinator uses revisable prepare, progress and direct complete; no per-row PM identity/bind/claim, sealed Assignment or transfer protocol. Default cleanup is allow-residual. Ordinary metadata/defaults need no ceremonial prepare record.
+- Done 仅归 primary project-manager（经 evidence-backed PM Acceptance 与 direct complete，不含 leaf）。
+- 仅使用可修订 prepare/progress/complete，无 per-row lease/bind 或 transfer；默认 allow-residual。
 
 ACTIVE 字段、四 authority lane、discard / legacy → **`references/execution-contract.md` § Execution state**。
 
@@ -61,7 +62,7 @@ Explore 替代、只读辅助与转包 → **`references/routing-and-long-task.m
 | Skill | 职责 |
 |-------|------|
 | `mstar-harness-core` | 入口、状态机、护栏 |
-| `mstar-use-cli` | CLI 契约 |
+| `mstar-use-cli` | Layer 3 CLI 契约 |
 | `mstar-prepare` | Layer 3 上游锚点与下游锁 plan 绑定（`orche`/`mgr`/`pm`/`pm-iteration`） |
 | `mstar-phase-gates` | Prepare/Execute 门禁 |
 | `mstar-solution-options` | owner-choice 方案 |
@@ -70,9 +71,9 @@ Explore 替代、只读辅助与转包 → **`references/routing-and-long-task.m
 | `mstar-dispatch-gates` | 派发、反递归 |
 | `mstar-sdd` | SDD 交接、审查 |
 | `mstar-branch-worktree` | 分支、worktree |
-| `mstar-conventions` | 路径、产物 |
+| `mstar-conventions` | Layer 3 路径、产物 |
 | `mstar-artifacts` | plan、review、store |
-| `mstar-collaboration` | issue、milestone |
+| `mstar-collaboration` | Layer 3 仓库协作（issue/milestone/Linear/remote） |
 | `mstar-design-md` | DESIGN.md |
 | `mstar-design-system` | prototype handoff and baseline parity |
 | `mstar-verification` | evidence collection and independent product judgment |
@@ -84,10 +85,8 @@ Explore 替代、只读辅助与转包 → **`references/routing-and-long-task.m
 | `mstar-prose` | HEAD 可解性 |
 | `mstar-audit` | codebase/PR/security |
 | `mstar-wish` | product wish |
-| `mstar-pr-loop` | PR review→fix |
+| `mstar-pr-loop` | Layer 3 PR review→fix |
 | `mstar-e2e` | 独立 E2E |
-| `mstar-collaboration` | Linear mirror |
-| `mstar-collaboration` | remote provider |
 | `mstar-roles` | 角色、preset |
 | `mstar-host` | 宿主检测与适配 |
 

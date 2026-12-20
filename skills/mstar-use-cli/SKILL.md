@@ -11,7 +11,7 @@ It is deliberately silent in one direction. Command help is generated from the s
 
 ## Load Order
 
-On a `lead` startup or a `standard`-preset load read `mstar-harness-core`, then the owning topical skill, then this CLI transport contract; a `direct` unit loads the owning topical skill from the selected closure, then this contract, taking Mode/Authority/Evidence from `drt` § Direct protocol. Add `mstar-host` only when host tool shapes decide launch behavior; without a CLI there is no execution route to follow — managed execution requires a reachable engine, so install or bootstrap it and re-run the refused verb instead of reconstructing the write by hand.
+Lifecycle-independent (Layer 3 pure domain method). Load on demand after the owning topical or method skill whenever running or interpreting `mstar` / `mstar-harness` commands; read `mstar-harness-core` only on demand for a lifecycle or authorization conflict. Add `mstar-host` only when host tool shapes decide launch behavior; without a CLI there is no execution route to follow — managed execution requires a reachable engine, so install or bootstrap it and re-run the refused verb instead of reconstructing the write by hand.
 
 ## Scope
 
@@ -43,9 +43,7 @@ Use `references/preconditions.md` when the intended verb refuses for a required 
 
 ### 3. Lifecycle shape
 
-The primary coordinator's ordinary prepare/progress/complete operations replace ownership-transfer completion. Iteration complete verifies the already-performed serial merge; standalone development verifies registered source without the delivery group; report-only follows its registered policy without fabricated Git or a fulfilment payload. All retain QC/PM Acceptance and their distinct outer delivery/close obligations. No per-row execution lease or bind exists.
-
-Complete writes Done/evidence/ownership atomically and releases an applicable delivery merge exclusion; exact replay preserves timestamps. Retry the same intended action with current facts rather than introducing another protocol. Parameters/recovery → references/plan-and-workflow.md.
+The primary coordinator's prepare/progress/complete verbs replace ownership-transfer completion, writing Done/evidence/ownership atomically with idempotent replay. Verb shapes, route rules, and recovery → `references/plan-and-workflow.md`.
 
 ## Decision Rules
 

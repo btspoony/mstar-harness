@@ -7,21 +7,21 @@ description: "Use only when the user explicitly starts a review→fix loop on an
 
 ## Load Order
 
-Read `mstar-harness-core` first, then the required set: `mstar-audit` (`pr` variant → `mstar-audit/references/pr-review.md`), `mstar-roles/references/project-manager/pr-delivery.md`, `mstar-branch-worktree`, `mstar-dispatch-gates`.
+Lifecycle-independent (Layer 3 pure domain method). Load on demand from the calling identity; read `mstar-harness-core` only on demand for a lifecycle or authorization conflict. Review method: `mstar-audit` (`pr` variant → `mstar-audit/references/pr-review.md`). Load on demand when dispatching fixes, enforcing push cadence, or consuming `reviewed-auto` merge auth: `mstar-roles/references/project-manager/pr-delivery.md`, `mstar-branch-worktree`, `mstar-dispatch-gates`.
 
-The external review-seat channel is optional; the default path stays complete without it. PM orchestrates, implementers fix, review seats remain read-only.
+The external review-seat channel is optional. PM orchestrates, implementers fix, review seats stay read-only.
 
 ## Scope
 
-Enter only on the user's explicit request to loop review → fix on an existing ready PR, or when the active iteration recorded `pr_merge_policy: reviewed-auto` at its Phase 1. Not under `reviewed-bot`: that policy makes an attached review bot the PR's review producer, so this loop must not start, and its findings are triaged like any third-party reviewer's under `mstar-roles/references/project-manager/pr-delivery.md`「Review paths and surfaces」. This is not routine review, and the loop never starts on its own initiative.
+The review→fix loop is lifecycle-independent (no `store.db`, plan, or `Done` required on an explicit user/`orche`/`mgr` run); seat, fix, and push permissions obey Layer 0 (`mstar-dispatch-gates`). Enter only on explicit request to loop review→fix on an existing ready PR, or when an active iteration recorded `pr_merge_policy: reviewed-auto` at Phase 1. Never under `reviewed-bot`: an attached review bot owns review production there, so findings are triaged under `mstar-roles/references/project-manager/pr-delivery.md`「Review paths and surfaces」. This is not routine review and never self-starts.
 
-Under a recorded `reviewed-auto` this loop is that iteration's review gate, and its `ship it` row is the merge authorization `mstar-roles/references/project-manager/pr-delivery.md`「Merge authorization」reads. Outside such a recorded policy a `ship it` exit authorizes nothing: no merge, no lifecycle Done.
+Under a recorded Layer 2 `reviewed-auto`, this loop is the iteration's review gate and its `ship it` row grants merge auth per `mstar-roles/references/project-manager/pr-delivery.md`「Merge authorization」. Outside it, `ship it` authorizes neither merge nor lifecycle Done.
 
-- Resolve `pr:<n>` preferentially, otherwise a branch with an open PR. If resolution fails or the PR is not ready, refuse with the actual cause and accepted forms: `pr:<n>` or a branch with an open, ready PR; supply that target or make the existing PR ready, then retry this entry.
-- Accept one optional tier: `quick`, `default` or `deep`; otherwise use the review's own inference ladder (§ Review depth (tiers)), not a loop-specific default.
-- Default round budget is `max_rounds = 3` (explicitly overridable via user/caller instruction, e.g. `max_rounds=5`). When the budget is exhausted or interrupted before `ship it`, stop as Blocked with a crisp summary (latest report path, residual findings, and exact blocker) and name the user action needed to resume or raise the cap.
+- Resolve `pr:<n>`, else a branch with an open PR. On failure or draft PR, refuse with actual cause and accepted forms (`pr:<n>` or open, ready PR branch); supply target or mark ready and retry.
+- Optional tier: `quick`, `default`, or `deep`; else use § Review depth (tiers).
+- Default `max_rounds = 3` (overridable, e.g. `max_rounds=5`). If exhausted or interrupted before `ship it`, stop Blocked with latest report path, residual findings, exact blocker, and resume action.
 
-The loop does not own CI babysitting, third-party review threads (those an external reviewer/bot opened, which the iteration's review path / its separately discovered babysit helper triages) or the merge-ready gate; the review's own thread lifecycle (step 3: resolve this flow's `fixed` threads, fold its superseded bodies) is not that. Never submit `APPROVE` or `REQUEST_CHANGES`, merge a PR, or close a finding-capture issue. A deferred-PR tracking issue must still be closed through the existing closure authority at that PR's review completion (`mstar-audit` → `mstar-audit/references/pr-review.md` § Batch sibling PRs). A `ship it` exit is review-loop success, never lifecycle Done, and it authorizes a merge only where a recorded `pr_merge_policy: reviewed-auto` names it as that authorization.
+This loop does not own CI babysitting, third-party threads, or the merge-ready gate (step 3 manages only this flow's `fixed` threads and superseded bodies). Never submit `APPROVE`/`REQUEST_CHANGES`, merge a PR, or close a finding-capture issue. Deferred-PR tracking issues close via the existing closure authority at PR review completion (`mstar-audit/references/pr-review.md` § Batch sibling PRs).
 
 ## Workflow
 

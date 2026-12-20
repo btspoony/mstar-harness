@@ -5,7 +5,7 @@ description: harness 路径约定：`{HARNESS_DIR}`/`{PLAN_DIR}`/`{SDD_DIR}`/`{A
 
 ## Load order（必读顺序）
 
-Read `mstar-harness-core` first on a `lead` startup or a `standard`-preset load; a `direct` unit loads this skill from the selected closure and takes Mode/Authority/Evidence from `drt` § Direct protocol. Optional by action: `mstar-artifacts`, `mstar-collaboration`, `mstar-branch-worktree`, `mstar-review-qc`, `mstar-sdd`.
+Lifecycle-independent (Layer 3 pure domain method). Load on demand from any identity or method resolving harness/corpus paths and `.mstarc`; read `mstar-harness-core` only on demand for a lifecycle or authorization conflict. Optional: `mstar-artifacts`, `mstar-collaboration`, `mstar-branch-worktree`, `mstar-review-qc`, `mstar-sdd`.
 
 ## Workflow
 
@@ -58,7 +58,7 @@ INI 子集、目录键、`enforcement` 优先级与相邻配置查找 → **`ref
 
 ## Execution / issue store 路径与权威分界
 
-四条 authority lane：Git documents（knowledge/specs/ADR/changelog）、collaboration/provider work items（repository issues/milestones 与 0..1 Linear binding）、`planboard.md`（短期指针，无状态权威）、disposable execution store。字段权威与 registration transaction → **`mstar-artifacts`**；missing store 拒绝 `store.not-initialized` → **`mstar-use-cli/references/checks-and-lints.md`**；staged store 拒绝 ordinary mutations 与 authority-shaped reads（`store.not-active`），仅展示 authority state → **`mstar-use-cli/references/status-and-registers.md`**；issue/milestone 仓库级规则 → **`mstar-collaboration`**。
+四条 authority lane：Git documents（knowledge/specs/ADR/changelog）、collaboration/provider work items（issues/milestones 与 0..1 Linear binding）、`planboard.md`（短期指针）、disposable execution store。字段与 registration → **`mstar-artifacts`**；missing store 拒 `store.not-initialized` → **`mstar-use-cli/references/checks-and-lints.md`**；staged store 拒普通变更（`store.not-active`）→ **`mstar-use-cli/references/status-and-registers.md`**；issue/milestone → **`mstar-collaboration`**。
 
 ### Markdown 索引退役（contract §4）
 
@@ -106,7 +106,7 @@ Plans are written to **`{PLAN_DIR}`** when persistent plan tracking is enabled. 
 
 ## Evidence
 
-正确结果 = `mstar harness paths` 输出与符号表一致；`mstar plan status` / `mstar status validate` 返回对应执行行与 root register；plan authored 文件存在于 `{PLAN_DIR}`；tracked 正文经 `listDocuments` / `getDocument` 在解析根与 frontmatter 下一致发现；gitignore/AGENTS 分层符合 canonical references。迁移源 `status.json` / snapshot 不构成 ACTIVE 证据。
+`mstar harness paths` 与符号表一致；`mstar plan status` / `mstar status validate` 返回对应行与 root register；plan 文件落 `{PLAN_DIR}`；tracked 正文经 `listDocuments`/`getDocument` 一致发现；gitignore/AGENTS 符合 references。`status.json`/snapshot 不构成 ACTIVE 证据。
 
 ## References
 

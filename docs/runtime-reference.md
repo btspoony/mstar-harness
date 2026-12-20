@@ -64,9 +64,9 @@ Topic skills, grouped by what they own:
 | `mstar-dispatch-gates` | Layer 0 identity × permission matrix, delegation boundaries, anti-recursion |
 | `mstar-sdd` | Subagent-driven per-task implementation and review |
 | `mstar-branch-worktree` | Branches, worktrees, QC / PM Acceptance checkout alignment |
-| `mstar-conventions` | Harness paths, discovery, `.mstarc`, plan conventions |
+| `mstar-conventions` | Layer 3 pure domain method (`Lifecycle-independent`): harness paths, discovery, `.mstarc`, plan conventions |
 | `mstar-artifacts` | Plans, review bundles, registers, issue severity and lifecycle |
-| `mstar-collaboration` | Roadmap content, issue capture, milestone records |
+| `mstar-collaboration` | Layer 3 pure domain method (`Lifecycle-independent`): roadmap content, issue capture, milestone records, optional Linear/remote mode entry |
 | `mstar-review-qc` | QC seat orchestration, residual handling |
 | `mstar-coding-behavior` | Implementation discipline, diagnosis, review practice |
 | `mstar-design-md` | DESIGN.md design tokens and the UI plan gate |
@@ -76,9 +76,9 @@ Topic skills, grouped by what they own:
 | `mstar-skill-authoring` | Skill authoring gate |
 | `mstar-prose` | Prose judged against HEAD: leaked-session narration, keep rules, and where durable rationale goes instead |
 | `mstar-audit` | Read-only audit variants: codebase, tests, PR review |
-| `mstar-pr-loop` | Opt-in PR review → fix loop until `ship it`; also the local iteration merge-ready review path under a recorded `reviewed-auto` (never under `reviewed-bot`) |
+| `mstar-pr-loop` | Layer 3 pure domain method (`Lifecycle-independent`): opt-in PR review → fix loop until `ship it`; also the local iteration merge-ready review path under a recorded `reviewed-auto` (never under `reviewed-bot`) |
 | `mstar-e2e` | Pure domain method for explicit E2E, browser, device and installed-deployment verification (`external-e2e` cadence) |
-| `mstar-use-cli` | CLI reference: families, flags, exit and refusal codes |
+| `mstar-use-cli` | Layer 3 pure domain method (`Lifecycle-independent`): CLI reference (families, flags, exit and refusal codes) |
 | `mstar-feedback` | On-demand export of one task's feedback: task boundary, source-labelled sanitized preview, fresh local save, no publish |
 | `orche` | Top-level cross-session orchestrator entry: launch/patrol/steer/aggregate/relay; no tracked edits, lifecycle rows, waivers, or merge execution (PR Merge Sign-Off is opt-in Owner-delegated only, bound to exact PR + head SHA with mandatory deterministic gates) |
 | `mgr` | Middle-layer lead entry: persistent multi-`drt` non-delivery orchestration |
