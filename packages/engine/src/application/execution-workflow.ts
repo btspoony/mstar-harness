@@ -586,8 +586,9 @@ function replayedWorkflowReceipt(
   replayed: ExecutionReceipt<ExecutionState>,
   input: { workflowId: string; warnings: readonly ResolutionWarning[] },
 ): ExecutionReceipt<ExecutionState> {
+  const { operationRecovery, ...recorded } = replayed;
   return {
-    ...replayed,
+    ...recorded,
     recovery: workflowRecovery({
       workflowId: input.workflowId,
       outcome: "already-satisfied",
@@ -598,7 +599,7 @@ function replayedWorkflowReceipt(
         code: "execution.receipt-replayed",
         message: "the recorded receipt of this operation id is served; nothing was written and no further command is needed " +
           "\u2014 the served receipt is this operation's committed result.",
-      }],
+      }, ...(operationRecovery?.warnings ?? [])],
     }),
   };
 }
@@ -2426,12 +2427,21 @@ export async function mutateExecutionWorkflow(
       ...(operation.kind === "delivery-worktree" && operation.reason !== undefined ? { reason: operation.reason } : {}),
       ...(carried === undefined ? {} : { holder_live_warning: carried }),
     };
+    const recovery = workflowRecovery({
+      workflowId,
+      outcome: "applied",
+      applied: [amendmentComponentOf(operation) ?? `${operation.kind} on workflow ${workflowId}`],
+      commitState: "committed",
+      resolvedFrom: [{ path: workflowOperationField(operation), source: "intent.request" }],
+      warnings: [...warnings, ...applied.warnings],
+    });
+    // see docs/specs/architecture/store-authority.md - Persist operationRecovery only when warnings are present so zero-warning slim receipts stay bounded and warning-bearing closes replay their advisories.
     writeOperationReceipt(tx, {
       operationId: resolved.call.operationId,
       requestHash,
       workflowId: witness.workflowId,
       planId: null,
-      receipt,
+      receipt: { ...receipt, ...(recovery.warnings.length === 0 ? {} : { operationRecovery: recovery }) },
       now: at,
       slim: true,
     });
@@ -2445,14 +2455,7 @@ export async function mutateExecutionWorkflow(
       ...(applied.membershipLost ? { data: readExecutionStateGraph(tx).data } : {}),
       operationId: resolved.call.operationId,
       replayed: false,
-      recovery: workflowRecovery({
-        workflowId,
-        outcome: "applied",
-        applied: [amendmentComponentOf(operation) ?? `${operation.kind} on workflow ${workflowId}`],
-        commitState: "committed",
-        resolvedFrom: [{ path: workflowOperationField(operation), source: "intent.request" }],
-        warnings: [...warnings, ...applied.warnings],
-      }),
+      recovery,
     };
   });
 }
@@ -2712,9 +2715,12 @@ function applyWorkflowOperation(input: {
     case "phase":
       applyPhaseTransition({ header, rows, workflowId, operation, evidence });
       break;
-    case "lifecycle":
-      membershipLost = applyLifecycleTransition({ header, rows, witness: effective, workflowId, operation, at });
+    case "lifecycle": {
+      const transition = applyLifecycleTransition({ header, rows, witness: effective, workflowId, operation, at });
+      membershipLost = transition.membershipLost;
+      warnings = transition.warnings;
       break;
+    }
     case "execution-policy":
       header.execution_policy = applyExecutionPolicy(workflowId, operation.policy);
       break;
@@ -3121,7 +3127,7 @@ function applyLifecycleTransition(input: {
   workflowId: string;
   operation: Extract<WorkflowExecutionOperation, { kind: "lifecycle" }>;
   at: string;
-}): boolean {
+}): { membershipLost: boolean; warnings: readonly ResolutionWarning[] } {
   const { header, rows, witness, workflowId, operation, at } = input;
   const status = operation.status;
   if (header.status === status) {
@@ -3130,13 +3136,14 @@ function applyLifecycleTransition(input: {
     // as they were, and losing the outstanding ACTIVE registry row is the whole
     // effect — the residue a crash or a foreign writer left behind. A running
     // restatement remains the ordinary no-op it was.
-    return (WORKFLOW_TERMINAL_STATUSES as readonly string[]).includes(status);
+    return { membershipLost: (WORKFLOW_TERMINAL_STATUSES as readonly string[]).includes(status), warnings: [] };
   }
   if (!(WORKFLOW_TERMINAL_STATUSES as readonly string[]).includes(status)) {
     header.status = status;
     delete header.ended_at;
-    return false;
+    return { membershipLost: false, warnings: [] };
   }
+  let warnings: readonly ResolutionWarning[] = [];
   if (status === "completed") {
     const notDone = rows.filter((row) => rowStatusOf(row) !== "Done");
     if (notDone.length > 0) {
@@ -3148,7 +3155,8 @@ function applyLifecycleTransition(input: {
         },
       );
     }
-    const violations = verifyDeliveryEvidence({ ...(header as unknown as WorkflowSnapshot), plans: [...rows] });
+    const verified = verifyDeliveryEvidence({ ...(header as unknown as WorkflowSnapshot), plans: [...rows] });
+    const violations = verified.violations;
     if (violations.length > 0) {
       const primary = violations[0];
       throw invalidWorkflowTransition(
@@ -3171,6 +3179,7 @@ function applyLifecycleTransition(input: {
         },
       );
     }
+    warnings = verified.warnings;
   }
   const dangling = danglingOwnership(witness);
   if (dangling.length > 0) {
@@ -3187,7 +3196,7 @@ function applyLifecycleTransition(input: {
   }
   header.status = status;
   header.ended_at = at;
-  return true;
+  return { membershipLost: true, warnings };
 }
 
 /** see docs/specs/architecture/store-authority.md

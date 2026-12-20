@@ -214,7 +214,9 @@ describe("plan command family", () => {
     expect(parsed.success).toBe(true);
     if (parsed.success) expect(parsed.data.file).toBe(valid.file);
     expect(definition.input.safeParse({ ...valid, evidence: { evidence_paths: [] } }).success).toBe(false);
-    expect(definition.input.safeParse({ plan: "plan-a" }).success).toBe(false);
+    const omittedFile = definition.input.safeParse({ plan: "plan-a" });
+    expect(omittedFile.success).toBe(true);
+    if (omittedFile.success) expect(omittedFile.data.file).toBeUndefined();
     expect(contract.input.properties).toHaveProperty("file");
     expect(contract.payloadSchemas).toBeDefined();
     for (const verb of ["progress", "issue-add", "issue-close"] as const) {
@@ -1078,8 +1080,8 @@ describe("plan command family", () => {
           operation: "navigation-unreviewed-row", file: evidenceFile(world.root, unreviewed.evidence),
         } as never, unreviewed.ctx),
         assert: (envelope) => {
-          expect(envelope).toMatchObject({ code: "coordination.plan-status", details: { status: "Todo" } });
-          expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "plan", "progress"]);
+          expect(envelope).toMatchObject({ status: "ok", code: "plan.done.ok" });
+          expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "workflow", "close"]);
         },
       },
       {
@@ -1561,12 +1563,36 @@ describe("plan residual-add / residual-close composite commands", () => {
     expect(String(details.recovery)).toContain("same --operation id");
   });
 
-  test("a coordination.layer-unpublished refusal maps to the compass-row repair, not to re-submitted evidence", async () => {
+  async function prepareIntegrationLayer(data: { root: string; harness: string; workflow: string; plan: string; ctx: InvocationContext }, label: string) {
+    const baseSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: data.root, encoding: "utf8" }).trim();
+    const wt = path.join(data.root, `wt-${label}`);
+    const branch = `feat/${label}`;
+    execFileSync("git", ["worktree", "add", "-q", "-b", branch, wt, "main"], { cwd: data.root });
+    writeFileSync(path.join(wt, `${label}.txt`), `${label}\n`);
+    execFileSync("git", ["add", `${label}.txt`], { cwd: wt });
+    execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", `feat: ${label}`], { cwd: wt });
+    const layerRef = `iteration-stack/${data.workflow}/s1`;
+    const deliveryWt = path.join(data.root, `wt-delivery-${label}`);
+    execFileSync("git", ["worktree", "add", "-q", "--detach", deliveryWt, baseSha], { cwd: data.root });
+    const deliveryReg = await definition("worktree.register").execute({
+      workflow: data.workflow, path: deliveryWt, delivery: true,
+      reason: `fixture delivery checkout for ${label}`, harness: data.harness,
+    } as never, data.ctx);
+    if (deliveryReg.status !== "ok") throw new Error(`fixture: worktree.register failed: ${JSON.stringify(deliveryReg)}`);
+    execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", `merge: ${label}`, branch], { cwd: deliveryWt });
+    const resultSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: deliveryWt, encoding: "utf8" }).trim();
+    execFileSync("git", ["update-ref", `refs/heads/${layerRef}`, resultSha], { cwd: data.root });
+    const prepared = await definition("plan.prepare").execute({
+      workflow: data.workflow, plan: data.plan, harness: data.harness,
+      worktreePath: wt, workingBranch: branch,
+    } as never, data.ctx);
+    if (prepared.status !== "ok") throw new Error(`fixture: plan.prepare failed: ${JSON.stringify(prepared)}`);
+    return { baseSha, resultSha, layerRef };
+  }
+
+  test("an unpublished earlier layer soft-lands with completion.layer-advisory", async () => {
     const data = await residualFixture("layer-unpublished-recovery", { earlierPlans: ["p-earlier"] });
-    // Register the compass pointer and write a compass whose `## Plans` marks an
-    // EARLIER plan Done with no `## PR stack` row: the completion refuses before
-    // any evidence or Git proof, so this exercises the transport mapping only.
-    // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
+    const layer = await prepareIntegrationLayer(data, "unpublished");
     const compassRef = "iterations/iter-layer/delivery-compass.md";
     const compassPath = path.join(data.harness, compassRef);
     mkdirSync(path.dirname(compassPath), { recursive: true });
@@ -1586,35 +1612,21 @@ describe("plan residual-add / residual-close composite commands", () => {
     } finally {
       store.close();
     }
-    const refused = await definition("plan.done").execute({
+    const completed = await definition("plan.done").execute({
       workflow: data.workflow,
       plan: data.plan,
       harness: data.harness,
       operation: "layer-unpublished-1",
-      deliveryBaseSha: "a".repeat(40),
-      deliveryResultSha: "b".repeat(40),
-      deliveryLayerRef: "iteration-stack/wf-test/s1",
-      file: evidenceFile(data.root, {
-        qc: { decision: "Approve", reports: ["/tmp/qc.md"], consolidated: "/tmp/qc-consolidated.md" },
-        acceptance: { gate: "pm-acceptance", decision: "pass", report: "/tmp/qa.md" },
-      }),
+      deliveryBaseSha: layer.baseSha,
+      deliveryResultSha: layer.resultSha,
+      deliveryLayerRef: layer.layerRef,
     } as never, data.ctx);
-    expect(refused).toMatchObject({ status: "refused", code: "coordination.layer-unpublished" });
-    // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
-    expect(refused.next).toBeUndefined();
-    const details = refused.status === "refused" ? refused.details : undefined;
-    const recovery = typeof details?.recovery === "string" ? details.recovery : "";
-    expect(recovery).toContain("## PR stack");
-    expect(recovery).toContain("retry mstar plan done");
-    // The cause is a missing RECORD, so the repair is the row, not more evidence.
-    // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
-    expect(recovery).not.toContain("Delivery-route evidence");
-    expect(recovery).not.toContain("mstar workflow evidence");
-    // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
-    expect(recovery).toContain("--delivery-base-sha");
-    expect(recovery).toContain("--delivery-result-sha");
-    expect(recovery).toContain("--delivery-layer-ref");
-    expect(recovery).toContain("same --operation id");
+    expect(completed).toMatchObject({ status: "ok", code: "plan.done.ok" });
+    if (completed.status !== "ok") throw new Error("expected plan.done ok");
+    const recovery = (completed.data as { recovery?: { warnings?: Array<{ code?: string; message?: string }> } }).recovery;
+    const warning = (recovery?.warnings ?? []).find((entry) => entry.code === "completion.layer-advisory");
+    expect(warning).toBeDefined();
+    expect(warning?.message ?? "").toContain("## PR stack");
   });
 
   test("a complete on the integration route states the performed delivery values, and no unknown cause retries the same write", async () => {
@@ -1756,7 +1768,7 @@ describe("plan residual-add / residual-close composite commands", () => {
       workflow: world.workflow, plan: world.plan, harness: world.harness, operation: "retired-gate-selectors",
       file: evidenceFile(path.dirname(world.harness), world.evidence),
     } as never, world.ctx);
-    expect(refused).toMatchObject({ code: "coordination.invalid-transition", details: { required: "mandatory" } });
+    expect(refused).toMatchObject({ code: "coordination.invalid-transition", details: { required: "pm-acceptance" } });
     // see packages/commands/src/families/plan.ts (coordination.invalid-transition)
     expect(refused.next?.[0]).toEqual(expect.arrayContaining([
       "mstar", "plan", "prepare", "--workflow", world.workflow, "--plan", world.plan,
@@ -1787,11 +1799,9 @@ describe("plan residual-add / residual-close composite commands", () => {
     expect(refused.message).toContain("supply all three, or none");
   });
 
-  test("a coordination.layer-build-unproven refusal maps to the Build-cell repair", async () => {
+  test("an unproven earlier-layer Build cell soft-lands with completion.layer-advisory", async () => {
     const data = await residualFixture("layer-build-unproven-recovery", { earlierPlans: ["p-earlier"] });
-    // The earlier plan's row exists and names a real PR, so only the Build cell
-    // is owed; the transport must not send the caller back for a row or evidence.
-    // see skills/mstar-iteration/references/pr-stack.md \u00a7 Records
+    const layer = await prepareIntegrationLayer(data, "build-unproven");
     const compassRef = "iterations/iter-layer/delivery-compass.md";
     const compassPath = path.join(data.harness, compassRef);
     mkdirSync(path.dirname(compassPath), { recursive: true });
@@ -1817,30 +1827,21 @@ describe("plan residual-add / residual-close composite commands", () => {
     } finally {
       store.close();
     }
-    const refused = await definition("plan.done").execute({
+    const completed = await definition("plan.done").execute({
       workflow: data.workflow,
       plan: data.plan,
       harness: data.harness,
       operation: "layer-build-unproven-1",
-      deliveryBaseSha: "a".repeat(40),
-      deliveryResultSha: "b".repeat(40),
-      deliveryLayerRef: "iteration-stack/wf-test/s1",
-      file: evidenceFile(data.root, {
-        qc: { decision: "Approve", reports: ["/tmp/qc.md"], consolidated: "/tmp/qc-consolidated.md" },
-        acceptance: { gate: "pm-acceptance", decision: "pass", report: "/tmp/qa.md" },
-      }),
+      deliveryBaseSha: layer.baseSha,
+      deliveryResultSha: layer.resultSha,
+      deliveryLayerRef: layer.layerRef,
     } as never, data.ctx);
-    expect(refused).toMatchObject({ status: "refused", code: "coordination.layer-build-unproven" });
-    const details = refused.status === "refused" ? refused.details : undefined;
-    const recovery = typeof details?.recovery === "string" ? details.recovery : "";
-    expect(recovery).toContain("`Build` cell");
-    expect(recovery).toContain("pass (<command>)");
-    expect(recovery).toContain("retry mstar plan done");
-    expect(recovery).toContain("--delivery-base-sha");
-    expect(recovery).toContain("--delivery-result-sha");
-    expect(recovery).toContain("--delivery-layer-ref");
-    expect(recovery).toContain("same --operation id");
-    expect(recovery).not.toContain("Delivery-route evidence");
+    expect(completed).toMatchObject({ status: "ok", code: "plan.done.ok" });
+    if (completed.status !== "ok") throw new Error("expected plan.done ok");
+    const recovery = (completed.data as { recovery?: { warnings?: Array<{ code?: string; message?: string }> } }).recovery;
+    const warning = (recovery?.warnings ?? []).find((entry) => entry.code === "completion.layer-advisory");
+    expect(warning).toBeDefined();
+    expect(warning?.message ?? "").toContain("Build");
   });
 });
 

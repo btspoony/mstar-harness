@@ -218,17 +218,24 @@ async function toLifecycle(state: Fixture, status: "running" | "paused" | "faile
 }
 
 /** see docs/specs/architecture/agent-navigation.md — A sibling plan row whose `metadata.cleanup_protective_worktree_paths` retains one checkout. */
-async function seedProtectiveRow(state: Fixture, workflowId: string, status: "running" | "paused" | "failed" | "stopped", checkout: string): Promise<void> {
+async function seedProtectiveRow(
+  state: Fixture,
+  workflowId: string,
+  status: "running" | "paused" | "failed" | "stopped",
+  checkout: string,
+  options?: { closeable?: boolean },
+): Promise<void> {
   // The same operator holds both lifecycles, so the retaining row's own reopen is see docs/specs/architecture/agent-navigation.md
   // admissible for the identity the published step runs under.
   const execution = { ...state.context, caller: { sessionId: COORDINATOR, role: "coordinator" as const, workflowId, planId: null } };
+  const closeable = options?.closeable === true;
   const created = await createExecutionWorkflow(execution, {
     entry: { id: workflowId, type: "plan", started_at: STARTED_AT, dir: `workflows/${workflowId}` } as never,
     snapshot: {
       schema_version: 1, id: workflowId, type: "plan", status: "running", started_at: STARTED_AT, updated_at: STARTED_AT,
-      branch: { base: "main", target: "main" },
+      ...(closeable ? { delivery_kind: "development", branch: { base: "main", work: "main", target: "main" } } : { branch: { base: "main", target: "main" } }),
       plans: [{ id: `plan-${workflowId}`, title: "Retaining plan", file: `plans/plan-${workflowId}.md`, status: "Done",
-        metadata: { cleanup_protective_worktree_paths: [checkout] } }],
+        metadata: { ...(closeable ? { worktree_path: state.root } : {}), cleanup_protective_worktree_paths: [checkout] } }],
     } as never,
     expected: (await readExecutionState(state.context)).token,
     operationId: `create-${workflowId}`,
@@ -1152,23 +1159,35 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
 
 /** see docs/specs/architecture/agent-navigation.md —
  * The deliberately inadmissible row (AC-3): the step the registry registers for
- * the PAUSED retention, executed while the retaining lifecycle is still RUNNING.
- * Its first command is the reopen, which that state does not admit, so the engine
- * must refuse. An accepted run would mean the state policy is decorative.
+ * the PAUSED retention, executed after the retaining lifecycle reaches COMPLETED.
+ * Its first command is the resume/reopen, which a completed lifecycle does not
+ * admit, so the engine must refuse. An accepted run would mean the state policy
+ * is decorative. (A fresh running lifecycle intentionally accepts
+ * `workflow resume --reason <text>` as a coordinator bind note.)
  */
 async function runInadmissibleRow(): Promise<MatrixRow> {
   const code = "cleanup.refuse.protective-path";
-  const producingState = "paused (step run in running)";
+  const producingState = "paused (step run in completed)";
   const state = await fixture();
   try {
     const checkout = candidateCheckout(state, "protected");
-    await seedProtectiveRow(state, "wf-retaining", "running", checkout);
+    await seedProtectiveRow(state, "wf-retaining", "running", checkout, { closeable: true });
     const carrier = cli(["worktree", "cleanup", "--workflow", state.workflowId, "--harness", state.harness], state.root);
     const reasons = decisions(carrier);
     if (!reasons.includes(code)) {
       return { code, producingState, registered: true, argv: [], executed: [], ok: false,
         detail: `the negative row did not reach ${code}: ${reasons.join(", ") || "no decision row"}` };
     }
+    const evidenceFile = join(state.scratch, "wf-retaining-delivery.json");
+    writeFileSync(evidenceFile, JSON.stringify({ compound: { outcome: "skipped", reason: "matrix fixture" } }));
+    const recorded = cli(["workflow", "evidence", "--workflow", "wf-retaining", "--file", evidenceFile, "--harness", state.harness], state.root);
+    if (recorded.status !== "ok") {
+      return { code, producingState, registered: true, argv: [], executed: [], ok: false,
+        detail: `could not record delivery evidence for wf-retaining: ${recorded.code}` };
+    }
+    // Close the retaining lifecycle so the paused step's resume hits the terminal gate.
+    // see packages/commands/src/families/execution-entries.ts (workflow.resume-completed)
+    await toLifecycleOf(state, "wf-retaining", "completed");
     // The paused step, selected explicitly: its admissibility is paused -> running. see docs/specs/architecture/agent-navigation.md
     const argv = recoveryArgv(code, { workflow_id: "wf-retaining", plan_id: "plan-wf-retaining", path: checkout, status: "paused" });
     if (argv === undefined) {
@@ -1183,10 +1202,12 @@ async function runInadmissibleRow(): Promise<MatrixRow> {
       last = cli(filled.slice(1), state.root);
       if (last.status !== "ok") break;
     }
-    const refused = last !== undefined && last.status !== "ok";
+    const refused = last !== undefined && last.status !== "ok" && last.code === "workflow.resume-completed";
     return {
       code, producingState, registered: true, argv: argv.map((one) => one.join(" ")), executed, ok: refused,
-      detail: refused ? undefined : "an inadmissible step was accepted; the state policy is not enforced",
+      detail: refused ? undefined : last?.status !== "ok"
+        ? `expected workflow.resume-completed, got ${last?.code ?? "no response"}: ${last?.message ?? ""}`
+        : "an inadmissible step was accepted; the state policy is not enforced",
     };
   } finally {
     release(state);
@@ -1363,7 +1384,7 @@ export async function runMatrix(): Promise<readonly MatrixRow[]> {
     }
   }
   rows.push(await runInadmissibleRow().catch((error: unknown): MatrixRow => ({
-    code: "cleanup.refuse.protective-path", producingState: "paused (step run in running)", registered: true,
+    code: "cleanup.refuse.protective-path", producingState: "paused (step run in completed)", registered: true,
     argv: [], executed: [], ok: false, detail: `negative row could not run: ${error instanceof Error ? error.message : String(error)}`,
   })));
   return rows;

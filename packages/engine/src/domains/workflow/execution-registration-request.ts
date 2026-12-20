@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
+import type { ValidationResult } from "../../kernel/core.js";
 import { CoordinationError, isPlainObject } from "../../kernel/coordination-primitives.js";
 import { assertSafePathComponent, canonicalizeNearestExisting } from "../../kernel/path.js";
 import { parseCompassFrontmatter, validateCompassFrontmatter } from "./iteration.js";
@@ -294,24 +295,35 @@ export function assertRegisteredPlanDocuments(workflow: RegistrationWorkflow): v
 }
 
 /**
+ * True for soft plan-quality lint codes (`lint.plan-quality.*`) that surface as
+ * admission warnings rather than blocking workflow registration.
+ */
+export function isPlanQualityWarningCode(code: string): boolean {
+  return code.startsWith("lint.plan-quality.");
+}
+
+/**
  * The one plan-admission proof both producers run for a genuinely new
  * registration, after the operation replay and before any write
  * (docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md): the plan schema, the quality bar and the Goal
- * Contract verdict in one result. A refusal names every violation's stable
- * code, the affected declaration and the supported correction under
- * `details.violations`, so the caller only maps the throw to its own refusal
- * surface.
+ * Contract verdict in one result. Violations under `lint.plan-quality.*` are
+ * returned as advisory warnings; any other violation (`lint.plan.*` frontmatter,
+ * Goal Contract, trace, prototype or cadence checks) still refuses with
+ * `details.violations`.
  */
-export function assertPlanAdmission(planText: string, source: string): void {
+export function assertPlanAdmission(planText: string, source: string): ValidationResult[] {
   const verdict = planQualityBar(planText);
-  if (verdict.ok) return;
+  if (verdict.ok) return [];
+  const warnings = verdict.violations.filter((entry) => isPlanQualityWarningCode(entry.code));
+  const blocking = verdict.violations.filter((entry) => !isPlanQualityWarningCode(entry.code));
+  if (blocking.length === 0) return warnings;
   throw new CoordinationError(
     "coordination.invalid-input",
     `plan admission refused at ${source}: ` +
-      verdict.violations
+      blocking
         .map((entry) => `[${entry.code}] ${entry.message}${entry.fix === undefined ? "" : ` (fix: ${entry.fix})`}`)
         .join("; "),
-    { violations: verdict.violations },
+    { violations: blocking, ...(warnings.length === 0 ? {} : { warnings }) },
   );
 }
 

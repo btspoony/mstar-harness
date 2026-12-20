@@ -414,12 +414,11 @@ describe("mstar workflow close — the multiple-squash delivery", () => {
     expect(await servedRoot(fixture)).toHaveLength(0);
   }, 30_000);
 
-  test("an aggregate that stops before the last landing refuses the close with the paths it lacks", async () => {
+  test("an aggregate that stops before the last landing soft-lands close with delivery.merge-unverified-locally", async () => {
     const fixture = await activeFixture("mstar-close-partial-aggregate");
     await registerAndBind(fixture, "development");
     const { first, tip } = landTwoSquashes(fixture);
     await driveToDone(fixture, tip);
-    const before = await storedHeader(fixture);
 
     const evidence = join(fixture.root, "partial-evidence.json");
     writeJson(evidence, { compound: { outcome: "created" }, merge: { commits: [first] } });
@@ -429,18 +428,20 @@ describe("mstar workflow close — the multiple-squash delivery", () => {
     );
     expect(recorded.exitCode, recorded.stdout).toBe(0);
 
-    const refused = runCli(closeArgs(fixture, ["--reason", "too early"]), { cwd: fixture.root, env: identityEnv() });
-    expect(refused.exitCode).toBe(1);
-    expect(envelope(refused).code).toBe("coordination.invalid-transition");
-    const stated = JSON.stringify(envelope(refused).details);
-    expect(stated).toContain("PHASE6_DELIVERY_MERGE_UNPROVEN");
-    expect(stated).toContain("does not carry the delivery's changed paths");
-    expect(stated).toContain("fix.txt");
-    expect(stated).toContain("mstar workflow evidence");
-    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4g — the refused close wrote
-    // nothing: the lifecycle keeps running and the register keeps serving it.
-    expect(await storedHeader(fixture)).toEqual(before);
-    expect(await servedRoot(fixture)).toHaveLength(1);
+    const closed = runCli(closeArgs(fixture, ["--reason", "too early"]), { cwd: fixture.root, env: identityEnv() });
+    expect(closed.exitCode, closed.stdout).toBe(0);
+    expect(envelope(closed)).toMatchObject({ status: "ok", code: "workflow.close.ok" });
+    const closeData = dataOf(closed) as {
+      recovery?: { warnings?: Array<{ code?: string; message?: string }> };
+      receipt?: { recovery?: { warnings?: unknown } };
+    };
+    const mergeWarnings = (closeData.recovery?.warnings ?? []).filter((entry) => entry.code === "delivery.merge-unverified-locally");
+    expect(mergeWarnings).toHaveLength(1);
+    expect(mergeWarnings[0]?.message ?? "").toContain("does not carry the delivery's changed paths");
+    expect(mergeWarnings[0]?.message ?? "").toContain("fix.txt");
+    expect(closeData.receipt?.recovery?.warnings).toBeUndefined();
+    expect((await storedHeader(fixture)).status).toBe("completed");
+    expect(await servedRoot(fixture)).toHaveLength(0);
   }, 30_000);
 });
 
@@ -564,7 +565,10 @@ test("historical mandatory completion replays only its exact receipt", async () 
     writeJson(file, value);
     return runCli([...operationArgs, "--file", file], { cwd: fixture.root, env: identityEnv() });
   };
-  const refused = submit(evidence);
+  const refused = submit(
+    { ...evidence, acceptance: { ...evidence.acceptance, gate: 123 as unknown as string } },
+    ["plan", "done", "--plan", PLAN_ID, "--harness", fixture.harness, "--operation", "legacy-malformed"],
+  );
   expect(refused.exitCode).not.toBe(0);
   expect(envelope(refused).code).toBe("coordination.invalid-input");
 
@@ -609,7 +613,8 @@ test("historical mandatory completion replays only its exact receipt", async () 
   const changed = submit({ ...evidence, acceptance: { ...evidence.acceptance, report: `${fixture.acceptanceReport}.other` } });
   expect(envelope(changed).code).toBe("execution.operation-conflict");
   const fresh = submit(evidence, [...args.slice(0, -1), "new-complete"]);
-  expect(envelope(fresh).code).toBe("coordination.invalid-input");
+  expect(fresh.exitCode).toBe(1);
+  expect(envelope(fresh)).toMatchObject({ code: "coordination.plan-status", details: { status: "Done" } });
 }, 30_000);
 
 describe("mstar plan done — a refusal names the verb that actually advances it", () => {
@@ -1453,7 +1458,24 @@ async function rewriteCompletionAcceptanceToQa(fixture: Fixture): Promise<void> 
 }
 
 describe("mstar workflow close — rewritten iteration delivery recovery", () => {
-  test("a rewritten landed layer refuses close, recovers through --accept-rewritten, replays and closes completed", async () => {
+  test("a rewritten landed layer soft-lands close with delivery.merge-unverified-locally", async () => {
+    const fixture = await rewriteIterationFixture("mstar-close-rewrite-soft");
+    const { env } = fixture;
+    const closeArgs = ["workflow", "close", "--workflow", fixture.workflow, "--reason", "delivery complete", "--harness", fixture.harness];
+    const closed = runCli(closeArgs, { cwd: fixture.root, env });
+    expect(closed.exitCode, closed.stdout).toBe(0);
+    expect(envelope(closed)).toMatchObject({ status: "ok", code: "workflow.close.ok" });
+    const closeData = dataOf(closed) as {
+      recovery?: { warnings?: Array<{ code?: string; message?: string }> };
+      receipt?: { recovery?: { warnings?: unknown } };
+    };
+    const mergeWarnings = (closeData.recovery?.warnings ?? []).filter((entry) => entry.code === "delivery.merge-unverified-locally");
+    expect(mergeWarnings).toHaveLength(1);
+    expect(closeData.receipt?.recovery?.warnings).toBeUndefined();
+    expect((await storedHeader(fixture, fixture.workflow)).status).toBe("completed");
+  }, 60_000);
+
+  test("a rewritten landed layer recovers through --accept-rewritten, replays and closes completed", async () => {
     const fixture = await rewriteIterationFixture("mstar-close-rewrite");
     const { env } = fixture;
     const closeArgs = ["workflow", "close", "--workflow", fixture.workflow, "--reason", "delivery complete", "--harness", fixture.harness];
@@ -1464,29 +1486,6 @@ describe("mstar workflow close — rewritten iteration delivery recovery", () =>
       accepted_floor: { head_ref: fixture.previousRef, head_sha: fixture.previous },
       base_sha: fixture.base,
     });
-
-    const refused = runCli(closeArgs, { cwd: fixture.root, env });
-    expect(refused.exitCode).toBe(1);
-    expect(envelope(refused)).toMatchObject({
-      status: "refused",
-      code: "coordination.invalid-transition",
-      details: {
-        code: "PHASE6_DELIVERY_MERGE_UNPROVEN",
-        snapshot_repair_supported: false,
-        snapshot_rewrite_supported: true,
-      },
-    });
-    expect(recoveryOf(refused)).toContain(
-      "mstar workflow delivery-snapshot --workflow <workflow-id> --head-ref <ref> --head-sha <sha> --accept-rewritten --reason <text>",
-    );
-    expect(recoveryOf(refused)).not.toContain("--head-sha <sha> --reason");
-    const next = jsonOf(refused).next;
-    if (!Array.isArray(next) || !Array.isArray(next[0])) throw new Error("close refusal emitted no next argv");
-    expect(next[0]).toEqual([
-      "mstar", "workflow", "delivery-snapshot", "--workflow", fixture.workflow,
-      "--head-ref", "<ref>", "--head-sha", "<sha>", "--accept-rewritten", "--reason", "<text>", "--harness", fixture.harness,
-    ]);
-    expect(await storedDelivery(fixture, fixture.workflow)).toEqual(initialDelivery);
 
     const snapshotArgs = [
       "workflow", "delivery-snapshot", "--workflow", fixture.workflow,
@@ -1512,12 +1511,12 @@ describe("mstar workflow close — rewritten iteration delivery recovery", () =>
     expect(envelope(strict).code).toBe("coordination.invalid-transition");
     expect(await storedDelivery(fixture, fixture.workflow)).toEqual(initialDelivery);
 
-    const rewrittenArgs = next[0]!.slice(1).map((token) => {
-      if (token === "<ref>") return fixture.landedRef;
-      if (token === "<sha>") return fixture.landed;
-      if (token === "<text>") return "the delivery line was rewritten after acceptance";
-      return token;
-    });
+    const rewrittenArgs = [
+      "workflow", "delivery-snapshot", "--workflow", fixture.workflow,
+      "--head-ref", fixture.landedRef, "--head-sha", fixture.landed,
+      "--accept-rewritten", "--reason", "the delivery line was rewritten after acceptance",
+      "--harness", fixture.harness,
+    ];
     const operationArgs = [...rewrittenArgs, "--operation", "cli-rewrite-1"];
     const recovered = runCli(operationArgs, { cwd: fixture.root, env });
     expect(recovered.exitCode, recovered.stdout).toBe(0);

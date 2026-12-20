@@ -16,7 +16,7 @@ function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
 }
 
-test("workflow.close PHASE6 snapshot repair emits real ref/sha argv and nested continuation executes ok", async () => {
+test("workflow.close PHASE6 snapshot-replaced iteration closes with delivery.merge-unverified-locally", async () => {
   const f = await newFixture();
   const worktree = mkdtempSync(join(tmpdir(), "nav-snapshot-"));
   try {
@@ -38,6 +38,7 @@ test("workflow.close PHASE6 snapshot repair emits real ref/sha argv and nested c
     const reviewedRef = `iteration-stack/${world.workflow}/s2`;
     git(f.root, "update-ref", `refs/heads/${reviewedRef}`, reviewed);
     git(f.root, "-c", "user.email=fixture@example.test", "-c", "user.name=Fixture", "merge", "-q", "--no-ff", "-m", "land layer two", reviewedRef);
+    const mainHead = git(f.root, "rev-parse", "HEAD");
     git(integration, "-c", "user.email=fixture@example.test", "-c", "user.name=Fixture", "commit", "-q", "--allow-empty", "-m", "close successor");
     const tip = git(integration, "rev-parse", "HEAD");
     const tipRef = `iteration-stack/${world.workflow}/s3`;
@@ -56,20 +57,13 @@ test("workflow.close PHASE6 snapshot repair emits real ref/sha argv and nested c
     const closed = await run(f, "workflow.close", {
       workflow: world.workflow, reason: "fixture close", harness: f.harness,
     }, { sessionId: "runtime-coordinator" });
-    expect(closed).toMatchObject({
-      status: "refused",
-      code: "coordination.invalid-transition",
-      details: { code: "PHASE6_DELIVERY_MERGE_UNPROVEN", snapshot_repair_supported: true },
-    });
-    expect(closed.next?.[0]).toEqual([
-      "mstar", "workflow", "delivery-snapshot", "--workflow", world.workflow,
-      "--head-ref", "<ref>", "--head-sha", "<sha>", "--reason", "<text>", "--harness", f.harness,
-    ]);
-    const repairArgv = fillHoles(closed.next![0]!, f, { "<ref>": reviewedRef, "<sha>": reviewed, "<session-id>": f.sessionId });
-    const repaired = envelope(runCli(repairArgv, f.root, f.sessionId).stdout);
-    expect(repaired.status, `${repairArgv.join(" ")} -> ${repaired.code}: ${repaired.message}`).toBe("ok");
-    expect(repaired.next?.length).toBeGreaterThan(0);
-    for (const next of repaired.next!) {
+    expect(closed).toMatchObject({ status: "ok", code: "workflow.close.ok" });
+    if (closed.status !== "ok") throw new Error("expected workflow.close ok");
+    const warnings = ((closed.data as { recovery?: { warnings?: Array<{ code?: string; message?: string; details?: Record<string, unknown> }> } }).recovery?.warnings) ?? [];
+    const warning = warnings.find((entry) => entry.code === "delivery.merge-unverified-locally");
+    expect(warning).toBeDefined();
+    expect(warning?.details).toMatchObject({ target_branch: "main", observed_head_sha: mainHead, workflow_id: world.workflow });
+    for (const next of closed.next ?? []) {
       const nested = fillHoles(next, f, { "<session-id>": f.sessionId, "<plan-id>": f.planId, "<workflow-id>": f.workflowId });
       const nestedResult = envelope(runCli(nested, f.root, f.sessionId).stdout);
       expect(nestedResult.status, `${nested.join(" ")} -> ${nestedResult.code}: ${nestedResult.message}`).toBe("ok");
@@ -80,7 +74,7 @@ test("workflow.close PHASE6 snapshot repair emits real ref/sha argv and nested c
 }, 120000);
 
 
-test("workflow.close PHASE6 rewrite recovery emits --accept-rewritten argv and nested continuation executes ok", async () => {
+test("workflow.close PHASE6 rewritten landed layer closes with delivery.merge-unverified-locally", async () => {
   const f = await newFixture();
   const worktree = mkdtempSync(join(tmpdir(), "nav-rewrite-"));
   try {
@@ -102,6 +96,7 @@ test("workflow.close PHASE6 rewrite recovery emits --accept-rewritten argv and n
     const landedRef = `iteration-stack/${world.workflow}/s2`;
     git(f.root, "update-ref", `refs/heads/${landedRef}`, landed);
     git(f.root, "-c", "user.email=fixture@example.test", "-c", "user.name=Fixture", "merge", "-q", "--no-ff", "-m", "land rewritten layer", landedRef);
+    const mainHead = git(f.root, "rev-parse", "HEAD");
     const store = await openStore({ harnessDir: f.harness }, "write");
     try {
       const row = store.db.prepare("select state_json from execution_workflows where workflow_id = ?").get(world.workflow) as { state_json?: string };
@@ -123,24 +118,13 @@ test("workflow.close PHASE6 rewrite recovery emits --accept-rewritten argv and n
     const closed = await run(f, "workflow.close", {
       workflow: world.workflow, reason: "fixture close", harness: f.harness,
     }, { sessionId: "runtime-coordinator" });
-    expect(closed).toMatchObject({
-      status: "refused",
-      code: "coordination.invalid-transition",
-      details: {
-        code: "PHASE6_DELIVERY_MERGE_UNPROVEN",
-        snapshot_repair_supported: false,
-        snapshot_rewrite_supported: true,
-      },
-    });
-    expect(closed.next?.[0]).toEqual([
-      "mstar", "workflow", "delivery-snapshot", "--workflow", world.workflow,
-      "--head-ref", "<ref>", "--head-sha", "<sha>", "--accept-rewritten", "--reason", "<text>", "--harness", f.harness,
-    ]);
-    const rewriteArgv = fillHoles(closed.next![0]!, f, { "<ref>": landedRef, "<sha>": landed, "<session-id>": f.sessionId });
-    const recovered = envelope(runCli(rewriteArgv, f.root, f.sessionId).stdout);
-    expect(recovered.status, `${rewriteArgv.join(" ")} -> ${recovered.code}: ${recovered.message}`).toBe("ok");
-    expect(recovered.next?.length).toBeGreaterThan(0);
-    for (const next of recovered.next!) {
+    expect(closed).toMatchObject({ status: "ok", code: "workflow.close.ok" });
+    if (closed.status !== "ok") throw new Error("expected workflow.close ok");
+    const warnings = ((closed.data as { recovery?: { warnings?: Array<{ code?: string; message?: string; details?: Record<string, unknown> }> } }).recovery?.warnings) ?? [];
+    const warning = warnings.find((entry) => entry.code === "delivery.merge-unverified-locally");
+    expect(warning).toBeDefined();
+    expect(warning?.details).toMatchObject({ target_branch: "main", observed_head_sha: mainHead, workflow_id: world.workflow });
+    for (const next of closed.next ?? []) {
       const nested = fillHoles(next, f, { "<session-id>": f.sessionId, "<plan-id>": f.planId, "<workflow-id>": f.workflowId });
       const nestedResult = envelope(runCli(nested, f.root, f.sessionId).stdout);
       expect(nestedResult.status, `${nested.join(" ")} -> ${nestedResult.code}: ${nestedResult.message}`).toBe("ok");

@@ -117,18 +117,21 @@ export function assertGitObjectId(value: unknown, what: string): string {
 /** One submitted evidence value and the payload field that carried it. */
 export type EvidencePathRef = { field: string; path: string };
 
+export type CompletionAdvisoryWarning = { code: string; path?: string; message: string };
+
 export type ValidatedCompletionEvidence = {
   source_sha: string | null;
   review_base: string | null;
   review_head: string | null;
-  qc_decision: "Approve" | "Approve with residuals";
+  qc_decision: "Approve" | "Approve with residuals" | null;
   qc_reports: string[];
-  qc_consolidated: string;
-  acceptance_gate: "pm-acceptance";
-  acceptance_decision: "pass";
-  acceptance_report: string;
+  qc_consolidated: string | null;
+  acceptance_gate: "pm-acceptance" | null;
+  acceptance_decision: "pass" | null;
+  acceptance_report: string | null;
   /** Every evidence value with its payload field, so a path refusal can name it. */
   evidence_refs: EvidencePathRef[];
+  warnings: CompletionAdvisoryWarning[];
 };
 
 export function readCompletionEvidence(value: unknown): ValidatedCompletionEvidence {
@@ -147,23 +150,78 @@ export function readCompletionEvidence(value: unknown): ValidatedCompletionEvide
   const sourceSha = value.source_sha === undefined ? null : assertGitObjectId(value.source_sha, "source_sha");
   const reviewBase = value.review_base === undefined ? null : assertGitObjectId(value.review_base, "review_base");
   const reviewHead = value.review_head === undefined ? null : assertGitObjectId(value.review_head, "review_head");
-  if (!isPlainObject(value.qc)) throw new CoordinationError("coordination.invalid-input", "Completion evidence must include QC evidence. Inspect workflow state with mstar status validate.");
-  assertExactKeys(value.qc, ["decision", "reports", "consolidated"], "completion evidence qc");
-  const qc = value.qc;
-  if (qc.decision !== "Approve" && qc.decision !== "Approve with residuals") {
-    throw new CoordinationError("coordination.invalid-input", "Invalid QC decision: Approve or Approve with residuals is required. Inspect workflow state with mstar status validate.");
+  const warnings: CompletionAdvisoryWarning[] = [];
+  const qcIssues: string[] = [];
+  let qcDecision: ValidatedCompletionEvidence["qc_decision"] = null;
+  let qcReports: string[] = [];
+  let qcConsolidated: string | null = null;
+  if (value.qc === undefined) {
+    qcIssues.push("qc is absent");
+  } else {
+    if (!isPlainObject(value.qc)) {
+      throw new CoordinationError("coordination.invalid-input", "Invalid completion evidence: qc must be an object when supplied. Inspect workflow state with mstar status validate.");
+    }
+    assertExactKeys(value.qc, ["decision", "reports", "consolidated"], "completion evidence qc");
+    const qc = value.qc;
+    if (qc.decision === undefined) qcIssues.push("decision is missing");
+    else if (typeof qc.decision !== "string") {
+      throw new CoordinationError("coordination.invalid-input", "Invalid QC decision: decision must be a string when supplied. Inspect workflow state with mstar status validate.");
+    } else if (qc.decision === "Approve" || qc.decision === "Approve with residuals") qcDecision = qc.decision;
+    else qcIssues.push(`decision ${JSON.stringify(qc.decision)} is not approving`);
+    if (qc.reports === undefined) qcIssues.push("reports is missing");
+    else if (!Array.isArray(qc.reports) || !qc.reports.every((entry): entry is string => typeof entry === "string")) {
+      throw new CoordinationError("coordination.invalid-input", "Invalid QC evidence: qc.reports must be an array of report paths when supplied. Inspect workflow state with mstar status validate.");
+    } else if (qc.reports.length === 0) qcIssues.push("reports is empty");
+    else {
+      qcReports = qc.reports.filter(isNonEmptyString);
+      if (qcReports.length !== qc.reports.length) qcIssues.push("reports contains a missing report path");
+    }
+    if (qc.consolidated === undefined) qcIssues.push("consolidated is missing");
+    else if (typeof qc.consolidated !== "string") {
+      throw new CoordinationError("coordination.invalid-input", "Invalid QC evidence: qc.consolidated must be a report path string when supplied. Inspect workflow state with mstar status validate.");
+    } else if (!isNonEmptyString(qc.consolidated)) qcIssues.push("consolidated is missing");
+    else qcConsolidated = qc.consolidated;
   }
-  if (!Array.isArray(qc.reports) || qc.reports.length === 0 || !qc.reports.every(isNonEmptyString)) {
-    throw new CoordinationError("coordination.invalid-input", "Invalid QC evidence: qc.reports must name at least one report. Inspect workflow state with mstar status validate.");
+  const acceptanceIssues: string[] = [];
+  let acceptanceGate: ValidatedCompletionEvidence["acceptance_gate"] = null;
+  let acceptanceDecision: ValidatedCompletionEvidence["acceptance_decision"] = null;
+  let acceptanceReport: string | null = null;
+  if (value.acceptance === undefined) {
+    acceptanceIssues.push("acceptance is absent");
+  } else {
+    if (!isPlainObject(value.acceptance)) {
+      throw new CoordinationError("coordination.invalid-input", "Invalid completion evidence: acceptance must be an object when supplied. Inspect workflow state with mstar status validate.");
+    }
+    assertExactKeys(value.acceptance, ["gate", "decision", "report"], "completion evidence acceptance");
+    const acceptance = value.acceptance;
+    if (acceptance.gate === undefined) acceptanceIssues.push("gate is missing");
+    else if (typeof acceptance.gate !== "string") {
+      throw new CoordinationError("coordination.invalid-input", "Invalid acceptance evidence: acceptance.gate must be a string when supplied. Inspect workflow state with mstar status validate.");
+    } else if (acceptance.gate === "pm-acceptance") acceptanceGate = "pm-acceptance";
+    else acceptanceIssues.push(`gate ${JSON.stringify(acceptance.gate)} is not pm-acceptance`);
+    if (acceptance.decision === undefined) acceptanceIssues.push("decision is missing");
+    else if (typeof acceptance.decision !== "string") {
+      throw new CoordinationError("coordination.invalid-input", "Invalid acceptance evidence: acceptance.decision must be a string when supplied. Inspect workflow state with mstar status validate.");
+    } else if (acceptance.decision === "pass") acceptanceDecision = "pass";
+    else acceptanceIssues.push(`decision ${JSON.stringify(acceptance.decision)} is not pass`);
+    if (acceptance.report === undefined) acceptanceIssues.push("report is missing");
+    else if (typeof acceptance.report !== "string") {
+      throw new CoordinationError("coordination.invalid-input", "Invalid acceptance evidence: acceptance.report must be a report path string when supplied. Inspect workflow state with mstar status validate.");
+    } else if (!isNonEmptyString(acceptance.report)) acceptanceIssues.push("report is missing");
+    else acceptanceReport = acceptance.report;
   }
-  if (!isNonEmptyString(qc.consolidated)) throw new CoordinationError("coordination.invalid-input", "Invalid QC evidence: qc.consolidated must name the plan QC decision report. Inspect workflow state with mstar status validate.");
-  if (!isPlainObject(value.acceptance)) throw new CoordinationError("coordination.invalid-input", "Invalid completion evidence: the PM acceptance report is missing; the recovery is mstar plan done --workflow <workflow-id> --plan <plan-id> --file <absolute-evidence.json>.");
-  assertExactKeys(value.acceptance, ["gate", "decision", "report"], "completion evidence acceptance");
-  if (value.acceptance.gate !== "pm-acceptance" || value.acceptance.decision !== "pass" || !isNonEmptyString(value.acceptance.report)) {
-    throw new CoordinationError("coordination.invalid-input", "Acceptance evidence requires acceptance.gate pm-acceptance, acceptance.decision pass and a PM acceptance report; correct the completion evidence and retry plan done.");
+  if (qcIssues.length > 0) {
+    warnings.push({
+      code: "completion.qc-advisory",
+      message: `Completion records no approved local QC evidence: ${qcIssues.join(", ")}. Supply qc {decision, reports, consolidated} with an approving decision, at least one report and a consolidated report path.`,
+    });
   }
-  const acceptanceGate = value.acceptance.gate;
-  const acceptanceReport = value.acceptance.report;
+  if (acceptanceIssues.length > 0) {
+    warnings.push({
+      code: "completion.acceptance-advisory",
+      message: `Completion records no passing PM Acceptance evidence: ${acceptanceIssues.join(", ")}. Supply acceptance {gate, decision, report} with gate pm-acceptance, decision pass and a report path.`,
+    });
+  }
   const extra = value.evidence_paths === undefined ? [] : value.evidence_paths;
   if (!Array.isArray(extra) || !extra.every(isNonEmptyString)) {
     // A caller with four paths needs to know WHICH entry is not a path, so the
@@ -182,22 +240,23 @@ export function readCompletionEvidence(value: unknown): ValidatedCompletionEvide
     );
   }
   const evidenceRefs: EvidencePathRef[] = [
-    ...(qc.reports as string[]).map((path, index) => ({ field: `qc.reports[${index}]`, path })),
-    { field: "qc.consolidated", path: qc.consolidated },
-    { field: "acceptance.report", path: acceptanceReport },
+    ...qcReports.map((path, index) => ({ field: `qc.reports[${index}]`, path })),
+    ...(qcConsolidated === null ? [] : [{ field: "qc.consolidated", path: qcConsolidated }]),
+    ...(acceptanceReport === null ? [] : [{ field: "acceptance.report", path: acceptanceReport }]),
     ...(extra as string[]).map((path, index) => ({ field: `evidence_paths[${index}]`, path })),
   ];
   return {
     source_sha: sourceSha,
     review_base: reviewBase,
     review_head: reviewHead,
-    qc_decision: qc.decision as ValidatedCompletionEvidence["qc_decision"],
-    qc_reports: [...qc.reports] as string[],
-    qc_consolidated: qc.consolidated,
+    qc_decision: qcDecision,
+    qc_reports: qcReports,
+    qc_consolidated: qcConsolidated,
     acceptance_gate: acceptanceGate,
-    acceptance_decision: "pass",
+    acceptance_decision: acceptanceDecision,
     acceptance_report: acceptanceReport,
     evidence_refs: evidenceRefs,
+    warnings,
   };
 }
 
@@ -206,8 +265,9 @@ export function assertCompletionReviewDecision(
   planId: string,
   acceptanceGate: "mandatory" | "pm-acceptance",
 ): void {
-  if (evidence.acceptance_gate !== acceptanceGate) {
-    throw new CoordinationError("coordination.invalid-transition", "The plan retains a retired mandatory acceptance gate. Run mstar plan prepare --workflow <workflow-id> --plan <plan-id> for this plan, then retry plan done with PM acceptance evidence.", { plan_id: planId, required: acceptanceGate });
+  // see docs/adr/implemented/process/2026-11-11-acceptance-carrier-rename.md — prepared gate check rejects legacy mandatory rows
+  if (acceptanceGate !== "pm-acceptance") {
+    throw new CoordinationError("coordination.invalid-transition", "The plan retains a retired mandatory acceptance gate. Run mstar plan prepare --workflow <workflow-id> --plan <plan-id> for this plan, then retry plan done with PM acceptance evidence.", { plan_id: planId, required: "pm-acceptance" });
   }
 }
 

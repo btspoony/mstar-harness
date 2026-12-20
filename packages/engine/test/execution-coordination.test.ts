@@ -45,6 +45,7 @@ import {
   readExecutionState,
   type ExecutionCaller,
   type ExecutionContext,
+  type ExecutionPlanView,
   type ExecutionPlanWitness,
   type ExecutionReceipt,
   type ExecutionSessionRef,
@@ -689,6 +690,17 @@ describe("execution-prepare-progress: §3/§4.1 DB prepare and progress", () => 
     expect(planTokens[OWN_PLAN]).toBeDefined();
   });
 
+  test("progress accepts omitted evidence_paths and records an empty list", async () => {
+    const fixture = await seededWorkflow("progress-omitted-evidence-paths");
+    const token = await planTokenOf(fixture, OWN_PLAN);
+    const result = await planCall(fixture, OWN_PLAN, "progress-no-paths", token, {
+      kind: "progress",
+      progress: { status: "InProgress", summary: "no evidence paths supplied" },
+    } as unknown as CoordinationOperation);
+    expect(result.data.plan.status).toBe("InProgress");
+    expect(result.data.coordination?.progress?.evidence_paths).toEqual([]);
+  }, 30000);
+
   test("prepare refuses a caller of another workflow without recording an action", async () => {
     const fixture = await seededWorkflow("prepare-outsiders");
     const { context, coordinatorCaller } = fixture;
@@ -1321,22 +1333,124 @@ describe("execution-completion: §3/§4.1 DB completion and its route selection"
     await preparePlan(fixture, OWN_PLAN, "corrected-prepare", config);
     await progressPlan(fixture, OWN_PLAN, "acceptance-progress", "InProgress");
     const good = completionEvidence(context, sourceSha);
-    for (const acceptance of [
-      { ...good.acceptance, gate: "mandatory" },
-      { ...good.acceptance, report: "" },
-      { ...good.acceptance, decision: "fail" },
-    ]) {
-      const error = await refusalOf(async () => planCall(fixture, OWN_PLAN, "invalid-acceptance", await planTokenOf(fixture, OWN_PLAN), {
-        kind: "complete", evidence: { ...good, acceptance },
-      } as unknown as CoordinationOperation));
-      expect(error.code).toBe("coordination.invalid-input");
-    }
     const result = await planCall(fixture, OWN_PLAN, "valid-acceptance", await planTokenOf(fixture, OWN_PLAN), {
       kind: "complete", evidence: good,
     } as CoordinationOperation);
     expect(result.data.plan.status).toBe("Done");
     expect(result.data.coordination?.completion?.acceptance.gate).toBe("pm-acceptance");
   }, 30000);
+
+  test("absent QC and acceptance evidence soft-lands with advisory warnings and records no fabricated values", async () => {
+    const fixture = await realStandaloneFixture("evidence-absent-advisory");
+    const { context } = fixture;
+    await preparePlan(fixture, OWN_PLAN, "prepare-absent", {
+      worktreePath: fixture.worktree,
+      workingBranch: `feature/${OWN_PLAN}`,
+    });
+    await progressPlan(fixture, OWN_PLAN, "progress-absent", "InProgress");
+    const completed = await planCall(fixture, OWN_PLAN, "complete-absent-evidence", await planTokenOf(fixture, OWN_PLAN), {
+      kind: "complete",
+      evidence: {},
+    } as unknown as CoordinationOperation);
+    expect(completed.data.plan.status).toBe("Done");
+    expect(completed.recovery?.warnings.some((warning) => warning.code === "completion.qc-advisory")).toBe(true);
+    expect(completed.recovery?.warnings.some((warning) => warning.code === "completion.acceptance-advisory")).toBe(true);
+    const completion = completed.data.coordination?.completion;
+    expect(completion?.qc).toEqual({ reports: [] });
+    expect(completion?.acceptance).toEqual({});
+  }, 30000);
+
+  test("imperfect QC and acceptance evidence soft-lands with warnings and records supplied metadata truthfully", async () => {
+    type CompletionEvidenceValue = {
+      source_sha: string;
+      review_base: string;
+      review_head: string;
+      qc: { decision: "Approve"; reports: string[]; consolidated: string };
+      acceptance: { gate: "pm-acceptance"; decision: "pass"; report: string };
+    };
+    type PlanCallValue = ExecutionReceipt<ExecutionPlanView>;
+    const cases: Array<{
+      label: string;
+      expectQc: boolean;
+      expectAcceptance: boolean;
+      adjust: (good: CompletionEvidenceValue) => unknown;
+      check: (completed: PlanCallValue, good: CompletionEvidenceValue) => void;
+    }> = [
+      {
+        label: "qc-empty-reports",
+        expectQc: true,
+        expectAcceptance: false,
+        adjust: (good) => ({ ...good, qc: { ...good.qc, reports: [] } }),
+        check: (completed) => {
+          const completion = completed.data.coordination?.completion;
+          expect(completion?.qc.decision).toBe("Approve");
+          expect(completion?.qc.reports).toEqual([]);
+          expect(completion?.qc.consolidated?.path).toBeTypeOf("string");
+          expect(completion?.acceptance.gate).toBe("pm-acceptance");
+        },
+      },
+      {
+        label: "qc-empty-report-entry",
+        expectQc: true,
+        expectAcceptance: false,
+        adjust: (good) => ({ ...good, qc: { ...good.qc, reports: [good.qc.reports[0], ""] } }),
+        check: (completed, good) => {
+          const completion = completed.data.coordination?.completion;
+          expect(completion?.qc.decision).toBe("Approve");
+          expect(completion?.qc.reports.map((report) => report.path)).toEqual([good.qc.reports[0]]);
+          expect(completion?.acceptance.report?.path).toBe(good.acceptance.report);
+        },
+      },
+      {
+        label: "qc-missing-consolidated",
+        expectQc: true,
+        expectAcceptance: false,
+        adjust: (good) => ({ ...good, qc: { ...good.qc, consolidated: "" } }),
+        check: (completed, good) => {
+          const completion = completed.data.coordination?.completion;
+          expect(completion?.qc.decision).toBe("Approve");
+          expect(completion?.qc.reports.map((report) => report.path)).toEqual(good.qc.reports);
+          expect(completion?.qc.consolidated).toBeUndefined();
+          expect(completion?.acceptance.report?.path).toBe(good.acceptance.report);
+        },
+      },
+      {
+        label: "qc-reject-acceptance-fail",
+        expectQc: true,
+        expectAcceptance: true,
+        adjust: (good) => ({
+          ...good,
+          qc: { ...good.qc, decision: "Reject" },
+          acceptance: { gate: "mandatory", decision: "fail", report: "" },
+        }),
+        check: (completed, good) => {
+          const completion = completed.data.coordination?.completion;
+          expect(completion?.qc.decision).toBeUndefined();
+          expect(completion?.qc.reports.map((report) => report.path)).toEqual(good.qc.reports);
+          expect(completion?.qc.consolidated?.path).toBe(good.qc.consolidated);
+          expect(completion?.acceptance).toEqual({});
+        },
+      },
+    ];
+    for (const entry of cases) {
+      const fixture = await realStandaloneFixture(`imperfect-evidence-${entry.label}`);
+      const { context, sourceSha } = fixture;
+      await preparePlan(fixture, OWN_PLAN, `prepare-${entry.label}`, {
+        worktreePath: fixture.worktree,
+        workingBranch: `feature/${OWN_PLAN}`,
+      });
+      await progressPlan(fixture, OWN_PLAN, `progress-${entry.label}`, "InProgress");
+      const good = completionEvidence(context, sourceSha);
+      const completed = await planCall(fixture, OWN_PLAN, `complete-${entry.label}`, await planTokenOf(fixture, OWN_PLAN), {
+        kind: "complete",
+        evidence: entry.adjust(good),
+      } as unknown as CoordinationOperation);
+      expect(completed.data.plan.status).toBe("Done");
+      expect(completed.recovery?.warnings.some((warning) => warning.code === "completion.qc-advisory")).toBe(entry.expectQc);
+      expect(completed.recovery?.warnings.some((warning) => warning.code === "completion.acceptance-advisory")).toBe(entry.expectAcceptance);
+      entry.check(completed, good);
+    }
+  }, 60000);
 
   test("an active historical mandatory row recovers through ordinary prepare", async () => {
     const fixture = await realStandaloneFixture("legacy-acceptance");
@@ -1356,6 +1470,15 @@ describe("execution-completion: §3/§4.1 DB completion and its route selection"
     } as CoordinationOperation));
     expect(refused.code).toBe("coordination.invalid-transition");
     expect(refused.message).toContain("mstar plan prepare --workflow <workflow-id> --plan <plan-id>");
+    const omitted = await refusalOf(async () => planCall(fixture, OWN_PLAN, "legacy-complete-omitted", await planTokenOf(fixture, OWN_PLAN), {
+      kind: "complete", evidence: {},
+    } as unknown as CoordinationOperation));
+    expect(omitted.code).toBe("coordination.invalid-transition");
+    const imperfect = await refusalOf(async () => planCall(fixture, OWN_PLAN, "legacy-complete-imperfect", await planTokenOf(fixture, OWN_PLAN), {
+      kind: "complete",
+      evidence: { ...evidence, acceptance: { gate: "mandatory", decision: "fail", report: "" } },
+    } as unknown as CoordinationOperation));
+    expect(imperfect.code).toBe("coordination.invalid-transition");
     const prepared = await preparePlan(fixture, OWN_PLAN, "legacy-recover", { acceptanceGate: "pm-acceptance" });
     expect(prepared.data.coordination?.prepared?.findings_cleanup).toBe("zero-residual");
     expect(prepared.data.plan.metadata).toEqual(before.plan.metadata);
@@ -1430,43 +1553,106 @@ describe("execution-completion: §3/§4.1 DB completion and its route selection"
     expect(refused.message).toContain("plan done");
   }, 30000);
 
-  test("a Todo row refuses on status with otherwise-valid proof, and InProgress completes in one write", async () => {
-    const fixture = await realStandaloneFixture("complete-status-window");
+  test("Todo, InProgress and InReview rows complete directly while Blocked stays refused", async () => {
+    const todo = await realStandaloneFixture("complete-status-todo");
+    await preparePlan(todo, OWN_PLAN, "prepare-todo", {
+      worktreePath: todo.worktree,
+      workingBranch: `feature/${OWN_PLAN}`,
+    });
+    const todoEvidence = completionEvidence(todo.context, todo.sourceSha);
+    const todoCompleted = await planCall(todo, OWN_PLAN, "complete-todo", await planTokenOf(todo, OWN_PLAN), {
+      kind: "complete",
+      evidence: todoEvidence,
+    } as CoordinationOperation);
+    expect(todoCompleted.data.plan.status).toBe("Done");
+    expect(todoCompleted.recovery?.warnings).toEqual([]);
+
+    const blocked = await realStandaloneFixture("complete-status-blocked");
+    await preparePlan(blocked, OWN_PLAN, "prepare-blocked", {
+      worktreePath: blocked.worktree,
+      workingBranch: `feature/${OWN_PLAN}`,
+    });
+    await progressPlan(blocked, OWN_PLAN, "progress-window-blocked", "Blocked");
+    const blockedEvidence = completionEvidence(blocked.context, blocked.sourceSha);
+    const blockedToken = await planTokenOf(blocked, OWN_PLAN);
+    const beforeBlocked = footprint(blocked.context);
+    const blockedRefusal = await refusalOf(() =>
+      planCall(blocked, OWN_PLAN, "complete-blocked", blockedToken, { kind: "complete", evidence: blockedEvidence } as CoordinationOperation),
+    );
+    expect(blockedRefusal.code).toBe("coordination.plan-status");
+    expect(footprint(blocked.context)).toEqual(beforeBlocked);
+
+    const inProgress = await realStandaloneFixture("complete-status-inprogress");
+    await preparePlan(inProgress, OWN_PLAN, "prepare-inprogress", {
+      worktreePath: inProgress.worktree,
+      workingBranch: `feature/${OWN_PLAN}`,
+    });
+    await progressPlan(inProgress, OWN_PLAN, "progress-window-start", "InProgress");
+    const inProgressCompleted = await planCall(inProgress, OWN_PLAN, "complete-inprogress", await planTokenOf(inProgress, OWN_PLAN), {
+      kind: "complete",
+      evidence: completionEvidence(inProgress.context, inProgress.sourceSha),
+    } as CoordinationOperation);
+    expect(inProgressCompleted.replayed).toBe(false);
+    expect(inProgressCompleted.data.plan.status).toBe("Done");
+    expect(inProgressCompleted.data.coordination?.completion?.completed_at).toBeTypeOf("string");
+
+    const inReview = await realStandaloneFixture("complete-status-inreview");
+    await preparePlan(inReview, OWN_PLAN, "prepare-inreview", {
+      worktreePath: inReview.worktree,
+      workingBranch: `feature/${OWN_PLAN}`,
+    });
+    await progressPlan(inReview, OWN_PLAN, "progress-inreview-start", "InProgress");
+    await progressPlan(inReview, OWN_PLAN, "progress-inreview", "InReview");
+    const inReviewCompleted = await planCall(inReview, OWN_PLAN, "complete-inreview", await planTokenOf(inReview, OWN_PLAN), {
+      kind: "complete",
+      evidence: completionEvidence(inReview.context, inReview.sourceSha),
+    } as CoordinationOperation);
+    expect(inReviewCompleted.data.plan.status).toBe("Done");
+  }, 120000);
+
+  test("a missing completion report file warns and completes without hashing it", async () => {
+    const fixture = await realStandaloneFixture("complete-missing-file");
     const { context, sourceSha } = fixture;
-    // Ordinary config only: source facts for the real checkout, no ceremony.
-    await preparePlan(fixture, OWN_PLAN, "prepare-window", {
+    await preparePlan(fixture, OWN_PLAN, "prepare-missing-file", {
       worktreePath: fixture.worktree,
       workingBranch: `feature/${OWN_PLAN}`,
     });
-    const evidence = completionEvidence(context, sourceSha);
-
-    // From Todo with otherwise-valid evidence: only STATUS is invalid.
-    const todoToken = await planTokenOf(fixture, OWN_PLAN);
-    const beforeTodo = footprint(context);
-    const todoRefusal = await refusalOf(() =>
-      planCall(fixture, OWN_PLAN, "complete-todo", todoToken, { kind: "complete", evidence } as CoordinationOperation),
-    );
-    expect(todoRefusal.code).toBe("coordination.plan-status");
-    expect(footprint(context)).toEqual(beforeTodo);
-
-    // From Blocked: the same status refusal.
-    await progressPlan(fixture, OWN_PLAN, "progress-window-blocked", "Blocked");
-    const blockedToken = await planTokenOf(fixture, OWN_PLAN);
-    const blockedRefusal = await refusalOf(() =>
-      planCall(fixture, OWN_PLAN, "complete-blocked", blockedToken, { kind: "complete", evidence } as CoordinationOperation),
-    );
-    expect(blockedRefusal.code).toBe("coordination.plan-status");
-
-    // InProgress → Done entailed in one write unit; no separate InReview call.
-    await progressPlan(fixture, OWN_PLAN, "progress-window-start", "InProgress");
-    const startToken = await planTokenOf(fixture, OWN_PLAN);
-    const completed = await planCall(fixture, OWN_PLAN, "complete-inprogress", startToken, {
+    await progressPlan(fixture, OWN_PLAN, "progress-missing-file", "InProgress");
+    const good = completionEvidence(context, sourceSha);
+    rmSync(good.qc.reports[0]);
+    const completed = await planCall(fixture, OWN_PLAN, "complete-missing-file", await planTokenOf(fixture, OWN_PLAN), {
       kind: "complete",
-      evidence,
+      evidence: good,
     } as CoordinationOperation);
-    expect(completed.replayed).toBe(false);
     expect(completed.data.plan.status).toBe("Done");
-    expect(completed.data.coordination?.completion?.completed_at).toBeTypeOf("string");
+    const advisory = completed.recovery?.warnings.find((warning) => warning.code === "completion.evidence-advisory");
+    expect(advisory?.path).toBe(good.qc.reports[0]);
+    expect(advisory?.message).toContain("qc.reports[0]");
+    const completion = completed.data.coordination?.completion;
+    expect(completion?.qc.reports.map((report) => report.path)).toEqual([good.qc.reports[1]]);
+    expect(completion?.acceptance.report?.path).toBe(good.acceptance.report);
+  }, 30000);
+
+  test("completion evidence outside the plan area stays a hard refusal", async () => {
+    const fixture = await realStandaloneFixture("complete-path-outside");
+    const { context, sourceSha } = fixture;
+    await preparePlan(fixture, OWN_PLAN, "prepare-outside", {
+      worktreePath: fixture.worktree,
+      workingBranch: `feature/${OWN_PLAN}`,
+    });
+    await progressPlan(fixture, OWN_PLAN, "progress-outside", "InProgress");
+    const outside = join(dirname(context.harnessDir), "outside-qc.md");
+    writeFileSync(outside, "# outside evidence\n");
+    const good = completionEvidence(context, sourceSha);
+    const before = footprint(context);
+    const refusal = await refusalOf(async () =>
+      planCall(fixture, OWN_PLAN, "complete-outside", await planTokenOf(fixture, OWN_PLAN), {
+        kind: "complete",
+        evidence: { ...good, qc: { ...good.qc, reports: [outside] } },
+      } as CoordinationOperation),
+    );
+    expect(refusal.code).toBe("coordination.path-mismatch");
+    expect(footprint(context)).toEqual(before);
   }, 30000);
 
   test("an iteration row requires the delivery result and names the missing fact", async () => {
@@ -2023,6 +2209,18 @@ describe("execution-evidence-scalars: strict enum/field admission", () => {
         } as CoordinationOperation),
       ),
     ).toMatchObject({ code: "coordination.forbidden-field", details: { unexpected: ["unexpected"] } });
+    expect(footprint(context)).toEqual(before);
+
+    const malformedReports = { ...good, qc: { ...good.qc, reports: "not-an-array" as unknown as string[] } };
+    const malformedToken = await planTokenOf(fixture, OWN_PLAN);
+    expect(
+      await refusalOf(() =>
+        planCall(fixture, OWN_PLAN, "complete-malformed-reports", malformedToken, {
+          kind: "complete",
+          evidence: malformedReports,
+        } as CoordinationOperation),
+      ),
+    ).toMatchObject({ code: "coordination.invalid-input" });
     expect(footprint(context)).toEqual(before);
 
     // The corrected ordinary evidence completes.

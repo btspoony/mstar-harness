@@ -460,19 +460,16 @@ describe("workflow envelopes carry next", () => {
       operation: `fixture-op-${++fixtureOpSeq}`,
       workflow: "wf-adopted", reason: "fixture second reopen", harness: harnessDir,
     }, sessionContext());
-    expect(repeated).toMatchObject({ status: "usage", code: "command.invalid-input" });
-    expect("message" in repeated ? repeated.message : "").toContain("--reason does not match");
-    const repeatedRecovery = repeated.details !== undefined && typeof repeated.details.recovery === "string" ? repeated.details.recovery : "";
-    const repeatedText = `${repeatedRecovery} ${JSON.stringify(repeated.next)}`;
-    expect(repeatedText).toContain("mstar plan status");
-    expect(repeatedText).not.toMatch(/session recover|workflow register|plan bind/);
+    expect(repeated).toMatchObject({ status: "refused", code: "execution.session-unavailable" });
+    expect(repeated.next?.[0]).toEqual(expect.arrayContaining(["mstar", "workflow", "resume", "--prior-session", "former-holder"]));
+    expect(repeated.next?.[0]).not.toContain("plan");
   });
 
   test("a repeated reopen by the recovered active coordinator never renames the revoked predecessor", async () => {
     // The reviewed recovery installs a new ACTIVE coordinator while the former
-    // holder's row stays revoked. A later reopen by that active coordinator is a
-    // refused reopen of a running lifecycle whose LIVE seat is its own: the
-    // revoked predecessor is history, not a replacement to advertise.
+    // holder's row stays revoked. A later resume by that active coordinator
+    // binds cleanly and continues at plan status; the revoked predecessor is
+    // history, not a replacement to advertise.
     // see packages/engine/src/domains/workflow/execution-store.ts (readInactiveCoordinatorSessions keeps revoked rows)
     const harnessDir = await harness();
     const store = await openStore({ harnessDir }, "write");
@@ -499,13 +496,13 @@ describe("workflow envelopes carry next", () => {
     } finally {
       store.close();
     }
-    const refused = await executeCommand("workflow.resume", {
+    const resumed = await executeCommand("workflow.resume", {
       operation: `fixture-op-${++fixtureOpSeq}`,
       workflow: "wf-recovered", reason: "fixture repeat reopen", harness: harnessDir,
     }, { ...context(), sessionId: "recovered-holder" });
-    expect(refused).toMatchObject({ status: "usage", code: "command.invalid-input" });
-    const seatText = `${typeof refused.details?.recovery === "string" ? refused.details.recovery : ""} ${JSON.stringify(refused.next)}`;
-    expect(seatText).toContain("mstar plan status");
+    expect(resumed).toMatchObject({ status: "ok", code: "workflow.resume.ok" });
+    expect(resumed.next?.[0]?.slice(0, 3)).toEqual(["mstar", "plan", "status"]);
+    const seatText = `${JSON.stringify(resumed.status === "ok" ? resumed.data : undefined)} ${JSON.stringify(resumed.next)}`;
     expect(seatText).not.toContain("former-holder");
     expect(seatText).not.toContain("--prior-session");
   });
@@ -845,8 +842,7 @@ function closeRefused(harnessDir: string, workflow: string, ctx: InvocationConte
 }
 
 describe("accepted-snapshot repair advertisement", () => {
-  test("a running iteration whose target lost the accepted content names the snapshot repair", async () => {
-    // see packages/engine/src/domains/workflow/coordination.ts (snapshotRepairSupported)
+  test("a running iteration whose target lost the accepted content closes with delivery.merge-unverified-locally", async () => {
     const workflow = "iter-snapshot";
     const world = await deliveryDroppedWorld(workflow);
     await insertWorkflow(world.harnessDir, {
@@ -856,21 +852,16 @@ describe("accepted-snapshot repair advertisement", () => {
       delivery: world.delivery,
     }, { sessionId: SESSION, state: "active" });
     await insertPlanRow(world.harnessDir, workflow, "row-plan", "Done");
-    const refused = await closeRefused(world.harnessDir, workflow, world.ctx);
-    expect(refused).toMatchObject({
-      status: "refused",
-      code: "coordination.invalid-transition",
-      details: { code: "PHASE6_DELIVERY_MERGE_UNPROVEN", snapshot_repair_supported: true, snapshot_rewrite_supported: false },
-    });
-    expect(refused.next?.[0]).toEqual([
-      "mstar", "workflow", "delivery-snapshot", "--workflow", workflow,
-      "--head-ref", "<ref>", "--head-sha", "<sha>", "--reason", "<text>", "--harness", world.harnessDir,
-    ]);
-    expect(String(refused.details?.recovery ?? "")).toContain("delivery-snapshot");
-    expect(String(refused.details?.recovery ?? "")).not.toContain("--accept-rewritten");
+    const closed = await closeRefused(world.harnessDir, workflow, world.ctx);
+    expect(closed).toMatchObject({ status: "ok", code: "workflow.close.ok" });
+    if (closed.status !== "ok") throw new Error("expected workflow.close ok");
+    const warnings = ((closed.data as { recovery?: { warnings?: Array<{ code?: string; message?: string }> } }).recovery?.warnings) ?? [];
+    const warning = warnings.find((entry) => entry.code === "delivery.merge-unverified-locally");
+    expect(warning).toBeDefined();
+    expect(warning?.message ?? "").toContain("main");
   });
 
-  test("a rewritten landed layer advertises only the explicit recovery", async () => {
+  test("a rewritten landed layer closes with delivery.merge-unverified-locally", async () => {
     const workflow = "iter-rewrite-ad";
     const world = await rewrittenLandedWorld(workflow);
     await insertWorkflow(world.harnessDir, {
@@ -880,19 +871,13 @@ describe("accepted-snapshot repair advertisement", () => {
       delivery: world.delivery,
     }, { sessionId: SESSION, state: "active" });
     await insertPlanRow(world.harnessDir, workflow, "row-plan", "Done");
-    const refused = await closeRefused(world.harnessDir, workflow, world.ctx);
-    expect(refused).toMatchObject({
-      status: "refused",
-      code: "coordination.invalid-transition",
-      details: { code: "PHASE6_DELIVERY_MERGE_UNPROVEN", snapshot_repair_supported: false, snapshot_rewrite_supported: true },
-    });
-    expect(refused.next).toEqual([[
-      "mstar", "workflow", "delivery-snapshot", "--workflow", workflow,
-      "--head-ref", "<ref>", "--head-sha", "<sha>", "--accept-rewritten", "--reason", "<text>", "--harness", world.harnessDir,
-    ]]);
-    const recovery = String(refused.details?.recovery ?? "");
-    expect(recovery).toContain("--accept-rewritten");
-    expect(recovery).not.toContain("--head-sha <sha> --reason");
+    const closed = await closeRefused(world.harnessDir, workflow, world.ctx);
+    expect(closed).toMatchObject({ status: "ok", code: "workflow.close.ok" });
+    if (closed.status !== "ok") throw new Error("expected workflow.close ok");
+    const warnings = ((closed.data as { recovery?: { warnings?: Array<{ code?: string; message?: string }> } }).recovery?.warnings) ?? [];
+    const warning = warnings.find((entry) => entry.code === "delivery.merge-unverified-locally");
+    expect(warning).toBeDefined();
+    expect(warning?.message ?? "").toContain("main");
   });
 
   test("a development plan's unproven merge never advertises the iteration-only repair", async () => {

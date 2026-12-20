@@ -249,14 +249,15 @@ describe("command discovery", () => {
     ]));
   });
 
-  test("plan.done requires its evidence file and still publishes the optional delivery group", async () => {
+  test("plan.done treats its evidence file as optional and still publishes the optional delivery group", async () => {
     const envelope = await executeCommand("schema", { command: "plan.done" }, context());
     if (envelope.status !== "ok") throw new Error(`expected schema result, got ${envelope.status}`);
     const { descriptor } = (envelope.data as { kind: "command"; descriptor: {
       input: Record<string, unknown>;
       cli: { options: readonly { key: string; help?: string }[] };
     } });
-    expect(descriptor.input.required).toEqual(expect.arrayContaining(["file"]));
+    const required = Array.isArray(descriptor.input.required) ? descriptor.input.required : [];
+    expect(required).not.toContain("file");
     expect(descriptor.input.dependentRequired).toBeUndefined();
     for (const key of ["deliveryBaseSha", "deliveryResultSha", "deliveryLayerRef"]) {
       expect(descriptor.cli.options.some((option) => option.key === key)).toBe(true);

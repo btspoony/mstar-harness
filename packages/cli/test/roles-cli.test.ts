@@ -1086,4 +1086,40 @@ describe("mstar roles direct — thin direct startup closure", () => {
     const envelope = cliEnvelope(result, "refused", "roles.direct.requestKind.unknown");
     expect(((envelope.details as { fix?: string }).fix)).toContain("documentation");
   });
+
+  test("inline --role and --request-kind resolve without a temp Assignment file while --assignment stays authoritative", () => {
+    const inline = runCli(
+      ["roles", "direct", "--role", "fullstack-dev", "--request-kind", "implementation", "--mode", "writable", ...roots],
+      { cwd: REPO_ROOT },
+    );
+    expect(inline.exitCode, inline.stdout).toBe(0);
+    const inlineData = cliEnvelope(inline, "ok", "roles.direct.ok").data as {
+      roleId: string;
+      source: string;
+      mode: string;
+      assignment?: unknown;
+    };
+    expect(inlineData).toMatchObject({ roleId: "fullstack-dev", source: "explicit", mode: "writable" });
+    expect(inlineData.assignment).toBeUndefined();
+
+    withTempDir("mstar-roles-inline-auth-", (dir) => {
+      const assignmentFile = join(dir, "assignment.md");
+      writeFileSync(
+        assignmentFile,
+        "---\nexecute_as: frontend-dev\nexecution_mode: inline\ntask_category: ui\n---\n\n# Assignment\n",
+      );
+      const conflict = runCli(
+        ["roles", "direct", "--assignment", assignmentFile, "--role", "fullstack-dev", ...roots],
+        { cwd: REPO_ROOT },
+      );
+      expect(conflict.exitCode).toBe(1);
+      cliEnvelope(conflict, "refused", "roles.direct.assignment.role-conflict");
+
+      const mixed = runCli(
+        ["roles", "direct", "--assignment", assignmentFile, "--request-kind", "implementation", ...roots],
+        { cwd: REPO_ROOT },
+      );
+      expect(mixed.exitCode).toBe(2);
+    });
+  });
 });

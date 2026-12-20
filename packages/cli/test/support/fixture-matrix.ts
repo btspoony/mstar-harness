@@ -229,7 +229,7 @@ PROBES["plan.issue-close"] = {
 };
 PROBES["plan.done"] = {
   ok: async (f) => { const w = await reportOnlyWorld(f, "InReview" as never); return ok(run(f, "plan.done", { workflow: w.workflow, plan: w.planId, harness: f.harness, file: w.evidenceFile }, { sessionId: "coordinator-a" })); },
-  refused: async (f) => { const w = await reportOnlyWorld(f, "Todo"); return refused(run(f, "plan.done", { workflow: w.workflow, plan: w.planId, harness: f.harness, file: w.evidenceFile }, { sessionId: "coordinator-a" })); },
+  refused: async (f) => { const w = await reportOnlyWorld(f, "Done"); return refused(run(f, "plan.done", { workflow: w.workflow, plan: w.planId, harness: f.harness, file: w.evidenceFile }, { sessionId: "coordinator-a" })); },
 };
 PROBES["workflow.status"] = {
   ok: async (f) => { const w = await boundWorkflow(f); return ok(run(f, "workflow.status", { workflow: w.workflow, harness: f.harness }, { sessionId: "runtime-coordinator" })); },

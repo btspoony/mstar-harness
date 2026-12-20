@@ -953,10 +953,10 @@ describe("folded MCP command families", () => {
     });
   });
 
-  test("the folded plan done line states its file-carried evidence", async () => {
+  test("the folded plan done line keeps file optional", async () => {
     await withClient(async (_client, tools) => {
       const plan = tools.find((tool) => tool.name === "mstar_plan");
-      expect(plan?.description).toContain("- done: plan, file");
+      expect(plan?.description).toContain("- done: plan, harness");
       expect(plan?.description).not.toContain("- complete:");
     });
   });

@@ -189,13 +189,15 @@ describe("mstar iteration run", () => {
     await setupHarness(async (harness) => {
       const first = runCli(registerArgs(harness));
       expect(first.exitCode).toBe(0);
+      expect((envelope(first).data as { binding?: unknown }).binding).toBeDefined();
+      expect(JSON.stringify((envelope(first).data as { binding?: unknown }).binding)).not.toContain('"token"');
       const before = await registeredState(harness);
 
       const retry = runCli(registerArgs(harness));
       expect(retry.exitCode).toBe(0);
       expect(envelope(retry)).toMatchObject({ command: "iteration.run", status: "ok", code: "iteration.run.ok" });
-      const withoutCreated = (data: unknown) => receiptStable({ ...(data as Record<string, unknown>), created: undefined });
-      expect(withoutCreated(envelope(retry).data)).toEqual(withoutCreated(envelope(first).data));
+      const receiptOnly = (data: unknown) => receiptStable({ ...(data as Record<string, unknown>), created: undefined, binding: undefined });
+      expect(receiptOnly(envelope(retry).data)).toEqual(receiptOnly(envelope(first).data));
       expect(await registeredState(harness)).toEqual(before);
     });
   });
@@ -242,13 +244,13 @@ describe("mstar iteration run", () => {
       const before = await registeredState(harness);
       expect(before.data.workflows.map((view) => view.state.id)).toEqual([WORKFLOW_ID]);
 
-      const withoutCreated = (data: unknown) => receiptStable({ ...(data as Record<string, unknown>), created: undefined });
+      const receiptOnly = (data: unknown) => receiptStable({ ...(data as Record<string, unknown>), created: undefined, binding: undefined });
 
       // see packages/engine/src/domains/workflow/execution-registration-request.ts - The committed operation id replays, so deleting a row document afterwards cannot re-open admission for the same intent.
       for (const id of [PLAN_A, PLAN_B]) rmSync(join(harness, "plans", `${id}.md`));
       const rowless = runCli(registerArgs(harness, ["--operation", operation]));
       expect(rowless.exitCode, rowless.stdout).toBe(0);
-      expect(withoutCreated(envelope(rowless).data)).toEqual(withoutCreated(envelope(first).data));
+      expect(receiptOnly(envelope(rowless).data)).toEqual(receiptOnly(envelope(first).data));
 
       // see packages/commands/src/families/workflow.impl.ts — a new operation id has no receipt, so the deleted rows refuse it again.
       const refusedNew = runCli(registerArgs(harness, ["--operation", "op-iteration-register-contract-new"]));
@@ -259,7 +261,7 @@ describe("mstar iteration run", () => {
       rmSync(compassPath(harness));
       const compassless = runCli(registerArgs(harness, ["--operation", operation]));
       expect(compassless.exitCode, compassless.stdout).toBe(0);
-      expect(withoutCreated(envelope(compassless).data)).toEqual(withoutCreated(envelope(first).data));
+      expect(receiptOnly(envelope(compassless).data)).toEqual(receiptOnly(envelope(first).data));
       expect(await registeredState(harness)).toEqual(before);
     });
   });
@@ -616,13 +618,75 @@ describe("mstar iteration run", () => {
     });
   });
 
-  test("a distinct registration intent refuses an occupied ACTIVE workflow identity", async () => {
+  test("a distinct operation on an already-bound iteration transitions in place without creating a second workflow", async () => {
     await setupHarness(async (harness) => {
       expect(runCli(registerArgs(harness)).exitCode).toBe(0);
-      const before = await registeredState(harness);
       const distinct = runCli(registerArgs(harness, ["--operation", "op-iteration-run-distinct"]));
-      expect(distinct.exitCode).toBe(1);
-      expect(await registeredState(harness)).toEqual(before);
+      expect(distinct.exitCode).toBe(0);
+      expect(envelope(distinct).data).toMatchObject({ iteration: WORKFLOW_ID, phase: "phase-2-execute", applied: true });
+      expect((await registeredState(harness)).data.workflows.map((view) => view.state.id)).toEqual([WORKFLOW_ID]);
+    });
+  });
+
+  test("auto-binds the caller so follow-up plan progress succeeds without workflow resume and auto-prepares linked feature checkouts", async () => {
+    await setupHarness(async (harness) => {
+      for (const id of [PLAN_A, PLAN_B]) {
+        const planPath = join(harness, "plans", `${id}.md`);
+        writeFileSync(planPath, readFileSync(planPath, "utf8").replace(/^working_branch:\s*main$/m, "working_branch: feat/iter-auto"));
+      }
+      const repo = dirname(harness);
+      const linked = mkdtempSync(join(tmpdir(), "mstar-iteration-linked-"));
+      rmSync(linked, { recursive: true, force: true });
+      execFileSync("git", ["worktree", "add", "-b", "feat/iter-auto", linked, "main"], { cwd: repo, stdio: "ignore" });
+      try {
+        const reg = runCli(registerArgs(harness), linked);
+        expect(reg.exitCode, reg.stdout).toBe(0);
+        const data = envelope(reg).data as { binding?: unknown; preparations?: Array<{ planId: string }> };
+        expect(data.binding).toBeDefined();
+        expect(JSON.stringify(data.binding)).not.toContain('"token"');
+        expect(data.preparations?.map((entry) => entry.planId)).toEqual([PLAN_A, PLAN_B]);
+
+        const progress = runCli([
+          "plan", "progress",
+          "--workflow", WORKFLOW_ID,
+          "--plan", PLAN_A,
+          "--progress", JSON.stringify({ status: "InProgress", summary: "started directly" }),
+          "--harness", harness,
+        ], linked);
+        expect(progress.exitCode, progress.stdout).toBe(0);
+      } finally {
+        execFileSync("git", ["worktree", "remove", "--force", linked], { cwd: repo, stdio: "ignore" });
+      }
+    });
+  });
+
+  test("skips auto-prepare when invoked from a linked feature worktree of a different repository", async () => {
+    await setupHarness(async (harness) => {
+      for (const id of [PLAN_A, PLAN_B]) {
+        const planPath = join(harness, "plans", `${id}.md`);
+        writeFileSync(planPath, readFileSync(planPath, "utf8").replace(/^working_branch:\s*main$/m, "working_branch: feat/iter-auto"));
+      }
+      const foreignRepo = mkdtempSync(join(tmpdir(), "mstar-iteration-foreign-repo-"));
+      const foreignWorktree = mkdtempSync(join(tmpdir(), "mstar-iteration-foreign-wt-"));
+      rmSync(foreignWorktree, { recursive: true, force: true });
+      try {
+        execFileSync("git", ["init", "-b", "main"], { cwd: foreignRepo, stdio: "ignore" });
+        execFileSync("git", ["config", "user.name", "Fixture User"], { cwd: foreignRepo, stdio: "ignore" });
+        execFileSync("git", ["config", "user.email", "fixture@example.com"], { cwd: foreignRepo, stdio: "ignore" });
+        writeFileSync(join(foreignRepo, "README.md"), "# Foreign repo\n");
+        execFileSync("git", ["add", "README.md"], { cwd: foreignRepo, stdio: "ignore" });
+        execFileSync("git", ["commit", "-m", "init"], { cwd: foreignRepo, stdio: "ignore" });
+        execFileSync("git", ["worktree", "add", "-b", "feat/iter-auto", foreignWorktree, "main"], { cwd: foreignRepo, stdio: "ignore" });
+
+        const reg = runCli(registerArgs(harness), foreignWorktree);
+        expect(reg.exitCode, reg.stdout).toBe(0);
+        const data = envelope(reg).data as { binding?: unknown; preparations?: Array<{ planId: string }> };
+        expect(data.binding).toBeDefined();
+        expect(data.preparations).toBeUndefined();
+      } finally {
+        rmSync(foreignWorktree, { recursive: true, force: true });
+        rmSync(foreignRepo, { recursive: true, force: true });
+      }
     });
   });
 

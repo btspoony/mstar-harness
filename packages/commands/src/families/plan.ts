@@ -35,6 +35,7 @@ const inputSchema = z.object({
   harness: z.string().optional(),
   expect: z.union([z.string().min(1), z.number().int().nonnegative()]).optional(),
   operation: z.string().min(1).optional(),
+  reason: z.string().min(1).optional(),
   worktreePath: z.string().min(1).optional(),
   workingBranch: z.string().min(1).optional(),
   findingsCleanup: z.enum(["zero-residual", "allow-residual"]).optional(),
@@ -332,11 +333,6 @@ function planRefusedNext(
   // The provider lane settles the effect; no plan argv repeats it.
   // see packages/engine/src/application/execution-coordination.ts (runCollaborationComposite)
   if (code.startsWith("collaboration.")) return undefined;
-  // A compass row is coordination.layer-unpublished's prerequisite, and an
-  // unrecognized cause's repair is whatever its refusal states: no unknown
-  // non-bind cause defaults to a retry of the refused write, which would only
-  // recreate the refusal.
-  // see packages/engine/src/application/execution-coordination.ts (assertEarlierLayersPublished)
   return undefined;
 }
 
@@ -396,18 +392,8 @@ async function failure(id: string, error: unknown, call: Call): Promise<CommandE
     // for that cause: `details.code` is consultDeliveryEvidence's own violation
     // code, `details.required` is the row's configured acceptance gate. Re-running
     // `plan done` only helps when the payload was the problem.
-    recovery: id === "plan.done.record" && code === "coordination.layer-unpublished"
-      // The refusal proves a RECORD is missing, not that a PR is: the repair is
-      // the compass row, and the same completion then succeeds.
-      // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
-      ? "Record the layer row for each plan named by the refusal in the compass `## PR stack` table: a real layer PR, `\u2014` for an empty integration range, or the iteration's already-open aggregate PR reused per plan. Then retry mstar plan done --workflow <workflow-id> --plan <plan-id> --file <absolute-evidence.json> with the same --operation id, reusing the --delivery-base-sha, --delivery-result-sha and --delivery-layer-ref values you already supplied; this is the same completion, never a bare retry that re-triggers the SHA validation."
-      : id === "plan.done.record" && code === "coordination.layer-build-unproven"
-        // The row exists but its build is unproven, so the repair is that cell;
-        // the same completion then succeeds.
-        // see docs/adr/implemented/process/2026-12-01-layer-build-and-landing-gates.md
-        ? "Fill the `Build` cell of each plan named by the refusal in the compass `## PR stack` table with `pass (<command>)` after that layer's build succeeds. Then retry mstar plan done --workflow <workflow-id> --plan <plan-id> --file <absolute-evidence.json> with the same --operation id, reusing the --delivery-base-sha, --delivery-result-sha and --delivery-layer-ref values you already supplied; this is the same completion, never a bare retry that re-triggers the SHA validation."
-      : id === "plan.done.record" && code === "coordination.steering-unresolved"
-        ? "Inspect open memos with mstar verify status --workflow <workflow-id>, then resolve each open Steering Memo with mstar verify resolve-memo --workflow <workflow-id> --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived> (optionally add --recovery-attempt <attempt-id> or --reason <text>), and retry mstar plan done --workflow <workflow-id> --plan <plan-id> --file <absolute-evidence.json>."
+    recovery: id === "plan.done.record" && code === "coordination.steering-unresolved"
+        ? "Inspect open memos with mstar verify status --workflow <workflow-id>, then resolve each open Steering Memo with mstar verify resolve-memo --workflow <workflow-id> --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived> (optionally add --recovery-attempt <attempt-id> or --reason <text>), and retry mstar plan done --workflow <workflow-id> --plan <plan-id>."
       : id === "plan.done.record" && code === "coordination.invalid-transition" && details?.code === "PHASE6_DELIVERY_KIND_UNREGISTERED"
         ? "The workflow declares no delivery kind, and the kind is fixed at registration. Close it honestly with mstar workflow close --workflow <workflow-id> --outcome failed --reason <text>, then register a replacement workflow with the correct declared delivery kind."
         : id === "plan.done.record" && code === "coordination.invalid-transition" && details?.code === "PHASE6_DELIVERY_EVIDENCE_INCOMPLETE"
@@ -661,6 +647,7 @@ export async function executePlan(id: string, input: PlanInput, context: Invocat
         workflowId: input.workflow,
         ...(input.expect === undefined ? {} : { expected: input.expect as ExecutionToken }),
         operationId: input.operation ?? randomUUID(),
+        ...(input.reason === undefined ? {} : { reason: input.reason }),
       });
       return ok(id, receipt, planOkNext(id, receipt, call));
     }
