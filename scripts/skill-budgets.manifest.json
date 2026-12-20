@@ -210,6 +210,7 @@
   { "file": "skills/mstar-wish/references/command-entries/amazing-wish.md", "maxLines": 10, "maxChars": 1100 },
   { "file": "skills/mstar-wish/references/wish-prompt.md", "maxLines": 40, "maxChars": 4100 },
   { "file": "skills/orche/SKILL.md", "maxLines": 50, "maxChars": 3050 },
+  { "file": "skills/orche/references/anchor-prepare.md", "maxLines": 40, "maxChars": 3650 },
   { "file": "skills/orche/references/channel.md", "maxLines": 60, "maxChars": 4100 },
   { "file": "skills/orche/references/dispatch.md", "maxLines": 30, "maxChars": 4050 },
   { "file": "skills/orche/references/report.md", "maxLines": 30, "maxChars": 1800 },
