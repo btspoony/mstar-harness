@@ -128,17 +128,43 @@ function resolveVerifyHarness(context: InvocationContext, override?: string): st
   return resolveProcessHarnessDir(context.cwd, selector);
 }
 
-function failed(id: string, error: unknown, context: InvocationContext): CommandEnvelope<never> {
+type VerifyRefusalContext = Readonly<{ workflow?: string; harness?: string }>;
+
+function withVerifyContext(
+  details: Record<string, unknown> | undefined,
+  refusalContext: VerifyRefusalContext | undefined,
+): Record<string, unknown> | undefined {
+  if (refusalContext === undefined) return details;
+  const workflowId = refusalContext.workflow !== undefined && refusalContext.workflow.trim() !== ""
+    ? refusalContext.workflow
+    : undefined;
+  const harness = refusalContext.harness !== undefined && refusalContext.harness.trim() !== ""
+    ? refusalContext.harness
+    : undefined;
+  if (workflowId === undefined && harness === undefined) return details;
+  const merged: Record<string, unknown> = { ...(details ?? {}) };
+  if (merged.workflow_id === undefined && workflowId !== undefined) merged.workflow_id = workflowId;
+  if (merged.harness === undefined && harness !== undefined) merged.harness = harness;
+  return merged;
+}
+
+function failed(
+  id: string,
+  error: unknown,
+  context: InvocationContext,
+  refusalContext?: VerifyRefusalContext,
+): CommandEnvelope<never> {
   if (!(error instanceof VerificationError)) {
     const { code, details } = engineErrorFacts(error);
     if (code === undefined) return unexpectedThrowFailure(id, error, context);
+    const mergedDetails = withVerifyContext(details, refusalContext);
     return refusalEnvelope({
       command: id,
       status: "refused",
       code,
       exitCode: 1,
       message: error instanceof Error ? error.message : String(error),
-      ...(details === undefined ? {} : { details }),
+      ...(mergedDetails === undefined ? {} : { details: mergedDetails }),
       recovery: "Inspect the reported error and current verification state with mstar verify status --workflow <workflow-id> --harness <dir> (or verify the control root with mstar harness paths).",
     });
   }
@@ -149,7 +175,7 @@ function failed(id: string, error: unknown, context: InvocationContext): Command
     code: error.code,
     exitCode: 1,
     message: error.message,
-    details: error.details,
+    details: withVerifyContext(error.details, refusalContext),
     recovery: error.code === "verify.manifest-not-found"
       ? "Initialize verification state with mstar verify init --workflow <workflow-id> --plan <plan-id>, then retry."
       : error.code === "verify.manifest-conflict"
@@ -191,6 +217,7 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
   const parsed = schema.safeParse(input);
   if (!parsed.success) return invalidInput(id, parsed.error, input);
   const data = parsed.data;
+  let resolvedHarness: string | undefined;
   try {
     const harnessRoot = resolveVerifyHarness(context, data.harness);
     if (harnessRoot === null) {
@@ -204,6 +231,7 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
         recovery: "Pass --harness <dir> pointing to the control root directory, or inspect registered paths with mstar harness paths, then retry.",
       });
     }
+    resolvedHarness = harnessRoot;
     if (verb === "init") {
       return ok(id, initVerification({
         harnessRoot,
@@ -263,7 +291,10 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
       ...(data.planFile === undefined ? {} : { planFilePath: data.planFile }),
     }));
   } catch (error) {
-    return failed(id, error, context);
+    return failed(id, error, context, {
+      ...(data.workflow === undefined ? {} : { workflow: data.workflow }),
+      ...(resolvedHarness === undefined ? {} : { harness: resolvedHarness }),
+    });
   }
 }
 

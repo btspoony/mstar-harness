@@ -810,7 +810,7 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     prose: "Inspect the existing manifest, then rerun mstar verify init with the matching plan id and cadence or use a distinct --workflow id.",
   }),
   "verify.packet-clean": ({ details }) => ({
-    argv: [withHarness(["mstar", "verify", "packet", "--workflow", text(details?.workflow_id, "<workflow-id>"), "--cp", text(details?.cp, "<CPk>"), "--observation", "<abs-path>"], details)],
+    argv: [withHarness(["mstar", "verify", "status", "--workflow", text(details?.workflow_id, "<workflow-id>")], details)],
     prose: "Capture a clean observation without source files, diff headers, or review reports, then retry with --observation <abs-path> (or --observation-text <text>, or --base-observation <abs-path> --cp-observation <abs-path> for async-sidecar).",
   }),
   "verify.attempt-status": ({ details }) => ({
@@ -818,7 +818,7 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     prose: "Inspect recorded attempts, then retry mstar verify record with a fresh --attempt-id or omit --attempt-id to auto-allocate the next sequence id.",
   }),
   "verify.resolve-memo-retry": ({ details }) => ({
-    argv: [withHarness(["mstar", "verify", "resolve-memo", "--workflow", text(details?.workflow_id, "<workflow-id>"), "--memo", text(details?.memo_id, "<memo-id>"), "--disposition", "fixed-and-reverified", "--reason", "<text>"], details)],
+    argv: [withHarness(["mstar", "verify", "status", "--workflow", text(details?.workflow_id, "<workflow-id>")], details)],
     prose: "For fixed-and-reverified, either record a post-failure on-track attempt for the same CP (optionally pass --recovery-attempt <attempt-id>) or pass a non-empty --reason <text>; then retry resolving the Steering Memo.",
   }),
 };
