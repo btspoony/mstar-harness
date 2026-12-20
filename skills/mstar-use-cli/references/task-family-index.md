@@ -20,10 +20,10 @@ The CLI publishes each command's owning skill itself: a refusal envelope carries
 | Return a `failed`/`stopped` lifecycle to `running` on the same id under explicit operator authorization (`completed` is never reopened) | `mstar workflow resume` |
 | Validate a coordination document before trusting or replacing it | `mstar status validate` |
 | Read the open-issue rollup; enforce a plan's findings-cleanup mode over the issues linked to it | `mstar issue tech-debt`, `mstar plan findings-cleanup` |
-| Initialize a fresh execution store; advance the collaboration schema; or run a collaboration backup/restore (file-era inputs use the published prior release line bridge in `docs/migration-6.0.md`) | `mstar store init`, `mstar store upgrade`, `mstar store backup`, `mstar store collaboration restore` |
-| Recover from a discarded execution store | `mstar store init` (execution state is never imported, exported or restored) |
-| Recover from an unsupported or unreadable execution store | preserve its bytes and evidence, then a fresh same-repository clone: create `<clone>/.mstar`, `mstar store collaboration adopt --expect-store <id>`, `mstar harness init <clone>`, `mstar store init --harness <clone>/.mstar` |
-| Read/write/list/delete retained persisted documents (`review` / unrelated `json`); the `residuals` kind refuses and the root/snapshot kinds are outside this surface | `mstar persist get`, `mstar persist write`, `mstar persist list`, `mstar persist delete` |
+| Initialize a fresh store; upgrade collaboration schema; backup/restore (`docs/migration-6.0.md` for file-era inputs) | `mstar store init`, `mstar store upgrade`, `mstar store backup`, `mstar store collaboration restore` |
+| Recover from a discarded execution store | `mstar store init` (never imported/exported/restored) |
+| Recover from an unsupported or unreadable store | preserve bytes, clone repo, `mstar store collaboration adopt --expect-store <id>`, `mstar harness init <clone>`, `mstar store init --harness <clone>/.mstar` |
+| Read/write/list/delete persisted docs (`review` / `json`; `residuals` refused) | `mstar persist get`, `mstar persist write`, `mstar persist list`, `mstar persist delete` |
 | Launch argv under a fresh local execution identity; recover a stopped coordinator or explicitly named plan owner (never resume) | `mstar session run`, `mstar workflow resume --recover` |
 | Land or check a QC seat report | `mstar review validate-qc-report` |
 | Validate an Assignment before dispatch | `mstar roles dispatch` |
@@ -33,6 +33,7 @@ The CLI publishes each command's owning skill itself: a refusal envelope carries
 | Register the workflow's dedicated delivery checkout or an operation checkout (never creates one) | `mstar worktree register` |
 | Post-merge worktree and branch cleanup (dry-run first) | `mstar worktree cleanup` |
 | SDD helpers: workspace, brief, branch diff package, bound launch | `mstar sdd workspace`, `mstar sdd task-brief`, `mstar sdd review-package`, `mstar sdd check-context`, `mstar sdd exec` |
+| Deterministic verification runtime (non-seat; MCP `mstar_verify`): manifest, blind packet, optional-report verdict, forgiving memo disposition, soft-lint status | `mstar verify init`, `mstar verify packet`, `mstar verify record`, `mstar verify resolve-memo`, `mstar verify status` |
 | Evaluate a phase-transition gate; probe push cadence | `mstar iteration next`, `mstar iteration push-check` |
 | Resolve the harness / plan / SDD / workflow / project / specs / knowledge / adr dirs; check that resolved result paths are committable and process state stays in the control root | `mstar harness paths`, `mstar harness paths --check` |
 | Read/export or mutate issues in the repository collaboration issue store (`add` / `list` / `show` / `occurrence` / `triage` / `close` / `move` / `waive` / `duplicate` / `supersede` / `link` / `export`) | `mstar issue …` |

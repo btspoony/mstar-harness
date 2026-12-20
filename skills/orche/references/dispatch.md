@@ -1,27 +1,28 @@
 # Orchestration dispatch and verification cadence
 
-Open during `handoff` or lead-design review for multiple leads or cadence beyond `final`. `orche` recommends and launches; `pm`/`pm-iteration` own delivery; `mgr` owns persistent non-delivery orchestration.
+Open during `wish`, `handoff`, or lead-design review. `orche` recommends and launches; `pm`/`pm-iteration` own delivery; `mgr` owns persistent non-delivery orchestration.
 
 ## Multi-PM parallel multi-worktree dispatch
 
-When a Lead Design splits into decoupled tracks that can advance concurrently without ownership conflict, prefer parallel `pm` sessions over one serial lead:
+When a Lead Design splits into decoupled tracks without ownership conflict, prefer parallel `pm` sessions over one serial lead:
 
-- **Disjoint ownership only.** Each track names owned and forbidden sibling paths; no two concurrent tracks edit one file or shared registry. Shared registries or ordered dependencies stay with one owner or serialize (`Batch 1 → merge → Batch 2`).
-- **One worktree and branch per track.** Create a sibling worktree (`../<repo>.worktrees/<date>-<slug>`) from the target base on a dedicated branch. Never share a worktree, branch or uncommitted tree across concurrent writers; keep the primary checkout untouched.
-- **Hub-and-spoke handoff.** Record track id, worktree/branch, owned/forbidden paths, dependencies/merge order and validation surface in `00-overview.md` + self-contained `track-<id>-<slug>.md` per track (N=1: single `<slug>-lead-design.md`). Hand each track to its own `pm` with absolute paths to `00-overview.md` + its track brief.
-- **Sequencing stays explicit.** Record concurrent tracks, dependency or integration-merge waits, and who reconciles shared files after a merge. `orche` patrols and aggregates; it never implements, executes merges, or marks a track Done (opt-in PR merge sign-off follows `references/wish-handoff.md`).
+- **Disjoint ownership.** Name owned and forbidden sibling paths per track; no two concurrent tracks edit one file or shared registry (`Batch 1 -> merge -> Batch 2`).
+- **One worktree/branch per track.** Sibling worktree (`../<repo>.worktrees/<date>-<slug>`) from target base on a dedicated branch; never share a worktree/branch across writers; leave primary checkout untouched.
+- **Hub-and-spoke handoff.** Record track id, worktree/branch, owned/forbidden paths, merge order and validation surface in `00-overview.md` + `track-<id>-<slug>.md` (N=1: `<slug>-lead-design.md`); give each `pm` absolute paths.
+- **Explicit sequencing.** Track dependencies, integration waits, and post-merge reconciliation. `orche` patrols and aggregates; it never implements, merges, or marks Done (opt-in PR merge sign-off: `references/wish-handoff.md`).
 
-## Goal-driven Checkpoint & Sidecar Manager (`mgr`) recommendation matrix
+## Verification Topology & Checkpoint/`mgr` default thresholds
 
-Declare `verification_surface` (`visual` | `behavioral` | `none`) × `verification_cadence` (`final` | `sync-checkpoint` | `async-sidecar` | `external-e2e`); the matrix recommends cadence and `mgr` allocation.
+Declare `verification_surface` (`visual` | `behavioral` | `none`) x `verification_cadence` (`final` | `sync-checkpoint` | `async-sidecar` | `external-e2e`). Apply these reasoning defaults (adjust on risk, never as rigid ceremony) in every Wish Report and Lead Design:
 
-| Goal profile | Cadence | `mgr` allocation | What it means |
+| Goal profile | Default cadence | `mgr` / fallback | What it means |
 |---|---|---|---|
-| `none` or unit-testable `behavioral`; low risk, short horizon, no UI/visual fidelity | `final` | No sidecar | Normal `pm` lifecycle; evidence is collected at completion/acceptance. |
-| Short 1–2 task `visual`/prototype-fidelity, complex interactive `behavioral`, or one high-risk refactor | `sync-checkpoint` | Single lead (`pm`); no continuous `mgr` unless independent audit requested | Verify synchronously at 1–2 named task/checkpoint boundaries; `pm` waits before advancing the dependent task. |
-| Long `visual`/UI/prototype-fidelity or complex interactive `behavioral` (≥3 tasks), iteration-scale, or long-running multi-track work | `async-sidecar` | Co-launch `pm` + `mgr`; `mgr` runs detached-worktree Base-vs-CP-k verification continuously | `mgr` dispatches independent Collector and read-only Verifier seats in generated detached validation worktrees, reviews each checkpoint while `pm` implements, and sends Steering Memos only on confirmed drift (Owner escalation on goal/assumption break). `pm` never blocks on polling. |
-| Explicitly authorized real-environment, browser, device or installed-deployment verification | `external-e2e` | Only via separately authorized `mstar-e2e` workflow (`/amazing-e2e-check`) | Routine development acceptance does not authorize E2E; the plan's evidence points to the authorized run. |
+| Pure docs, small fixes, or unit-testable utilities (`none` or trivial `behavioral`) | `final` | No sidecar | Normal `pm` lifecycle; evidence collected at completion/acceptance. |
+| 1-2 tasks with UI, key behavioral contracts, or cross-module interface pivots | `sync-checkpoint` | `pm` runs fresh blind `verifier` at declared CP boundaries | Synchronous CP check: `mstar verify init -> packet -> verifier -> record`; `pm` waits only on gated dependents. |
+| `pm-iteration`, multi-track parallel, or `>=3` tasks with UI or complex interactive behavior | `async-sidecar` | Co-launch independent `mgr` (detached Base vs CP-k + fresh blind `verifier`) | `mgr` runs `mstar verify`, sends Steering Memos only on confirmed drift, and escalates goal breaks to Owner; `pm` never blocks polling. |
+| Explicitly authorized real-environment/browser/device/deployed checks | `external-e2e` | Separately authorized `mstar-e2e` (`/amazing-e2e-check`) | Routine acceptance never authorizes E2E. |
 
-- The plan declaration is authoritative; this matrix is the recommendation `orche` records in the Lead Design and `handoff` first message. Do not launch a sidecar when `final` suffices.
-- A `sync-checkpoint` or `async-sidecar` `visual` plan needs a confirmed `prototype_revision` baseline; an `async-sidecar` owner is always `mgr`, while `pm` keeps lifecycle rows, PM Acceptance, `Done` and merges.
-- Policy → `mstar-phase-gates/references/verification.md`; sidecar contract → `mstar-verification/references/shared/async-sidecar.md` and `mgr/references/async-shadow-verification.md`; permission matrix → `mstar-dispatch-gates` § Layer 0.
+- **Single-session fallback (no external channel).** When no cross-session channel (`herdr`/`herdr-core`/`omp`/`dsh`) is active, explicitly downgrade `async-sidecar` recommendations to `sync-checkpoint` (`pm` invokes fresh read-only `verifier` subagent at declared CP boundaries) -- never fail dead or fall back to `final`.
+- **Two-stage `plan(locked) -> mgr` handshake.** Stage 1 (`handoff`): write Lead Design with locked `Verification Topology` (`surface x cadence`, preliminary checkpoints/scenarios, `mgr` strategy) and launch `pm` (or co-launch `mgr` in `awaiting-lock` mode). Stage 2 (`plan(locked)`): `pm` reports `workflow_id`, `plan_id`, `plan_path`, `base_sha`, `branch` to `orche`; `orche` immediately activates/launches `mgr` with those exact anchors + `pm` channel address.
+- **Baselines & ownership.** `visual` `sync-checkpoint`/`async-sidecar` needs a confirmed `prototype_revision`. `mgr` owns `async-sidecar` capture, `mstar verify` and memos; `pm` keeps plan rows, Acceptance, `Done`, and merges. No UI dashboard/sidebar views exist for checkpoints/sidecars.
+- Policy -> `mstar-phase-gates/references/verification.md`; sidecar -> `mstar-verification/references/shared/async-sidecar.md`, `mgr/references/async-shadow-verification.md`; permissions -> `mstar-dispatch-gates` § Layer 0.

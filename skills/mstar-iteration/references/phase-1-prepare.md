@@ -146,29 +146,30 @@ plans: []
 
 ## 1.6 Review & Edit chain（delivery worktree 前强制）
 
-**Phase 1 在 PM lock 前不算完成**；创建 delivery worktree 前须满足以下全部条件（Phase 1 产物均为默认 gitignored 本地工件，主 checkout 不切分支、不建 feature commit，也不带入 delivery worktree）：
+**Phase 1 在 PM lock 前不算完成**；创建 delivery worktree 前须满足以下全部条件（Phase 1 产物默认 gitignored 本地工件；主 checkout 不切分支/建 feature commit/带入 delivery worktree）：
 
-- **Assignment preflight**：每次派发角色前执行 `references/command-shared-invariants.md` 的 preflight 检查（`enforcement: hard` 时失败即阻断）。
+- **Assignment preflight**：派发前跑 `references/command-shared-invariants.md` preflight（`enforcement: hard` 阻断）。
 - **派发顺序**（`mstar-dispatch-gates`）：
   1. §1.2.5 原型 checkpoint 已通过并反映在正式文档中。
   2. 记录 `architect` include/omit 理由（复杂跨模块/API/状态变更或原型后仍有技术缺口时选中；PM 直接负责产品编辑）。
-  3. 实际选中的角色按序编辑：**`architect`（若选中）→ `writing-specialist`（必选，最后）**。共享文档串行编辑；不造假 skip receipt，不写入 `{KNOWLEDGE_DIR}/`。
-  4. `writing-specialist` 完成 corpus hygiene（`iteration-corpus-hygiene.md`、`iteration-artifact-boundaries.md`）并核查全部标记与未决问题（遗漏的技术标记退回 PM 重选，writer 不静默替代）。
+  3. 选中角色按序串行改共享文档：**`architect`（若选）→`writing-specialist`（必选，最后）**；不造假 skip receipt，不写 `{KNOWLEDGE_DIR}/`。
+  4. `writing-specialist` 完成 corpus hygiene（`iteration-corpus-hygiene.md`、`iteration-artifact-boundaries.md`）并查标记/未决项（漏技术标记退回 PM 重选，不静默替代）。
   5. PM 设 compass `status: locked` 并确认各 plan Prepare gate。
 - **派发输入与标记清除**：提供草稿/compass、prototype 基线、前期结论、选人理由、decisions、owned open questions、non-goals 与标记清单。被调用角色清除自身标记或附理由转 `PM`（非阻塞），并在 Completion Report 报出计数。
 - **编辑归因**：lock 前对照本地 gitignored per-edit attribution record 核对实际 ISO 时间、席位、可观测模型（或 `unknown`）与范围；漏记补记实际修正时间并标注此前未观测，不倒填时间或把真实出处贴进受追踪文档（`mstar-artifacts/references/plan-files-and-reports.md` § Edit attribution）。
-- **常见反模式**：原型通过前写正式文档、复用旧版本确认、未 opt-in 切换 autonomous、省略有缺口的角色、伪造 skip receipt、并行编辑共享文档。
+- **常见反模式**：原型通过前写正式文档、复用旧确认、未 opt-in 切 autonomous、省有缺口角色、伪造 skip receipt、并行改共享文档。
 
-### Phase 1 completion checklist（入口在 delivery-worktree 步骤前打印）
+### Phase 1 completion checklist（delivery-worktree 前打印）
 
-- [ ] Direction lock 已写入 compass（`interactive` 或显式 opt-in 的 `autonomous`）
-- [ ] 当前 revision 原型已保留并获真实确认（或 reasoned autonomous disposition），已声明为验收基线
-- [ ] ACTIVE workflow 已注册且锚点齐全；本会话持有 coordinator 席位并已执行 `direction-lock` host action
-- [ ] `architect` 选/省理由已记；选中角色已返回且 `writing-specialist` 收尾；无遗留 specialist 标记或阻塞问题；未新增 `{KNOWLEDGE_DIR}/`
-- [ ] PM 设 compass `status: locked` 且各 plan Prepare gate 通过
-- [ ] `iteration_base_branch` / `target_branch` 已在 compass 与 ACTIVE workflow 锁定
-- [ ] `pr_merge_policy`（`reviewed-auto` | `reviewed-bot` | `owner-gated`）已写入 frontmatter 及 `## Decisions`（含 `source`）
+- [ ] Direction lock 已写 compass（`interactive`/显式 `autonomous`）
+- [ ] 当前 revision 原型已保留并确认（或 autonomous disposition），作验收基线
+- [ ] ACTIVE workflow 已注册，持 coordinator 席位并跑 `direction-lock`
+- [ ] `architect` 选/省理由已记、`writing-specialist` 收尾、无遗留标记/阻塞、无新增 `{KNOWLEDGE_DIR}/`
+- [ ] compass `status: locked`，各 plan Prepare gate 通过
+- [ ] `iteration_base_branch`/`target_branch` 在 compass/ACTIVE workflow 锁定
+- [ ] `pr_merge_policy` 写入 frontmatter 及 `## Decisions`（含 `source`）
+- [ ] 各 plan 声明 `verification_surface`/`verification_cadence`（`mstar-phase-gates/references/verification.md`：docs/unit→`final`、1-2 UI/契约→`sync-checkpoint`+`verifier`、iteration/多轨/≥3 UI→`async-sidecar`+`mgr`、无通道→`async-sidecar`降为`sync-checkpoint`）
 
-随后走 **`phase-2-worktree-lease.md` §2.3** checklist 步骤 1–6 及尾部 `phase-1-lock` anchor（本文件不触发 `phase-1-lock`；无 branch push 前置），完成后勾选：
+随后走 **`phase-2-worktree-lease.md` §2.3** 步骤 1–6 及 `phase-1-lock` anchor（本文件不触发；无 branch push 前置），完成后勾选：
 
-- [ ] Detached delivery worktree 已在注册 base commit 建立并记录为 `delivery_worktree_path`
+- [ ] Detached delivery worktree 在注册 base 建并记为 `delivery_worktree_path`

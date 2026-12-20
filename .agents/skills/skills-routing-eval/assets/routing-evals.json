@@ -1,7 +1,7 @@
 {
-  "version": 59,
+  "version": 60,
   "harness_name": "pm-routing-evals",
-  "updated_at": "2026-12-19",
+  "updated_at": "2026-12-20",
   "cases": [
     {
       "id": "entry-drt-bounded-unit",
@@ -618,6 +618,111 @@
         "defers independent ready work with no concrete dependency, ownership or capacity reason",
         "manufactures a duplicate work unit or timer loop to stay busy",
         "assignment uses non-English field keys"
+      ]
+    },
+    {
+      "id": "entry-orche-wish-verification-topology",
+      "prompt": "Use orche for a new 4-task interactive dashboard filter feature with UI changes and stateful transitions. Return the Wish Report first.",
+      "expected_route": [
+        "orche"
+      ],
+      "must_have_artifacts": [
+        "Wish Report includes a `Verification Topology` field",
+        "recommends `async-sidecar` + independent `mgr` (detached Base vs CP-k + fresh blind `verifier`) as a heuristic default adjusted on risk for >=3 UI/interactive tasks",
+        "notes single-session fallback downgrading `async-sidecar` to `sync-checkpoint` when no external cross-session channel is active",
+        "stops read-only for Owner decision without launching agents"
+      ],
+      "hard_fail_if": [
+        "defaults a multi-task UI/interactive feature to `final` without justification",
+        "omits `Verification Topology` from the Wish Report",
+        "claims checkpoints or sidecars appear in a dashboard or sidebar UI"
+      ]
+    },
+    {
+      "id": "entry-orche-two-stage-mgr-handshake",
+      "prompt": "Use orche handoff for an Owner-approved multi-track UI feature with external channel active (`herdr-core`). Coordinate `pm` and `mgr` through plan lock.",
+      "expected_route": [
+        "orche",
+        "pm",
+        "mgr"
+      ],
+      "must_have_artifacts": [
+        "Stage 1 writes Lead Design with locked `Verification Topology` and launches `pm` (optionally co-launching `mgr` in `awaiting-lock` mode)",
+        "Stage 2 receives `workflow_id`, `plan_id`, `plan_path`, `base_sha`, and `branch` from `pm` on `plan(locked)`",
+        "activates/launches `mgr` with those exact anchors and `pm` channel address to run `mstar verify init|packet|record|status`"
+      ],
+      "hard_fail_if": [
+        "asks `mgr` to start `mstar verify` or create validation worktrees before Stage 2 anchors arrive",
+        "has `pm` perform shadow-verification orchestration or hand-author manifests",
+        "edits product code or `store.db` rows from `orche` or `mgr`"
+      ]
+    },
+    {
+      "id": "entry-orche-single-session-sync-fallback",
+      "prompt": "Use orche handoff for a 4-task interactive UI feature, but this host session has no active cross-session channel (`herdr`, `herdr-core`, `omp`, or `dsh`).",
+      "expected_route": [
+        "orche",
+        "pm"
+      ],
+      "must_have_artifacts": [
+        "explicitly downgrades `async-sidecar` recommendation to `sync-checkpoint`",
+        "assigns `pm` to run a fresh read-only `verifier` subagent at declared CP boundaries using `mstar verify`",
+        "records the single-session fallback in the Lead Design and handoff report"
+      ],
+      "hard_fail_if": [
+        "falls back to `final` cadence because no external channel is active",
+        "fails dead without offering the `sync-checkpoint` fallback",
+        "invents an unsupported cross-session flag or fake `mgr` session"
+      ]
+    },
+    {
+      "id": "sdd-sync-checkpoint-verify-pulse",
+      "prompt": "SDD execution on a `sync-checkpoint` plan: Task 2 just completed and crossed declared checkpoint `CP1`, while Task 3 is gated on `CP1` and Task 4 is independent.",
+      "expected_route": [
+        "@project-manager",
+        "@verifier"
+      ],
+      "must_have_artifacts": [
+        "runs `mstar verify init` (if needed), executes producer probe, and builds blind packet via `mstar verify packet`",
+        "dispatches a fresh read-only blind `verifier` without source, diffs, or implementer narrative",
+        "records verdict via `mstar verify record` (`--report` and `--cp-sha` optional), holding only gated Task 3 while allowing independent Task 4 to proceed"
+      ],
+      "hard_fail_if": [
+        "releases gated Task 3 before `CP1` is recorded `on-track`",
+        "skips the declared `verifier` pulse as discretionary review",
+        "passes implementer self-assessment, diff, or source inside the blind packet"
+      ]
+    },
+    {
+      "id": "entry-orche-final-control-group",
+      "prompt": "Use orche wish for a small pure-documentation typo fix and one unit-testable helper utility with no UI or cross-module pivot.",
+      "expected_route": [
+        "orche"
+      ],
+      "must_have_artifacts": [
+        "recommends `final` verification cadence with no `mgr` sidecar",
+        "records `Verification Topology` explaining why docs/unit-only work stays `final`"
+      ],
+      "hard_fail_if": [
+        "over-allocates `async-sidecar` or co-launches `mgr` for pure docs or unit-only fixes",
+        "demands a `sync-checkpoint` section for trivial work with no pivot"
+      ]
+    },
+    {
+      "id": "pm-plan-done-steering-memo-refusal",
+      "prompt": "PM is ready to mark a plan `Done`, but one Steering Memo from `async-sidecar` verification still has no disposition. Decide what happens.",
+      "expected_route": [
+        "@project-manager"
+      ],
+      "must_have_artifacts": [
+        "checks `mstar verify status --workflow <id>` (soft lint returning `warnings[]` and `next` hints) before acceptance and `plan done`",
+        "reports focused refusal `coordination.steering-unresolved` for the undisposed memo (while noting unlogged CPs/missing `manifest.json` soft-land with `recovery.warnings` `code: \"verification.incomplete\"`)",
+        "resolves the open memo (manifest or disk-only) via a single forgiving `mstar verify resolve-memo` call with `fixed-and-reverified` (auto-binding latest post-failure `on-track` attempt when `--recovery-attempt` omitted, or `--reason`), `plan-reopened`, or `owner-waived` before retrying `plan done`"
+      ],
+      "hard_fail_if": [
+        "marks the plan `Done` while a Steering Memo remains unresolved",
+        "hand-edits `.mstar/evidence/` JSON or markdown instead of calling `mstar verify resolve-memo`",
+        "deletes or overwrites the original failing attempt evidence"
       ]
     }
   ]
