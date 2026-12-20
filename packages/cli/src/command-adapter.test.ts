@@ -289,7 +289,7 @@ async function runRegisteredCli(argv: readonly string[]): Promise<Record<string,
     await program.parseAsync(["node", "mstar", ...argv], { from: "node" });
   } finally {
     console.log = log;
-    process.exitCode = previousExitCode;
+    process.exitCode = previousExitCode ?? 0;
   }
   return JSON.parse(lines.join("")) as Record<string, unknown>;
 }
@@ -345,7 +345,7 @@ async function runCliMappingParserErrors(argv: readonly string[]): Promise<Recor
     lines.push(JSON.stringify(usage ?? {}));
   } finally {
     console.log = log;
-    process.exitCode = previousExitCode;
+    process.exitCode = previousExitCode ?? 0;
   }
   return JSON.parse(lines.join("")) as Record<string, unknown>;
 }

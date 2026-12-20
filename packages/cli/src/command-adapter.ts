@@ -8,6 +8,7 @@ import {
   type CommandDefinition,
   type CommandSchemaDescriptor,
   type CommandEnvelope,
+  type CommandEffect,
   type CommandEffects,
   type InvocationContext,
 } from "@mstar-harness/commands/lazy";
@@ -15,6 +16,7 @@ import { assertSafeSessionId, validateExecutionIdentity, type ExecutionIdentity 
 import { unionBranchSchemas } from "./schema-branches.js";
 import { openBrowserBounded } from "./browser-opener.js";
 import { detectInstalledPluginVersion } from "./plugin-version-alignment";
+import { cliStatusForEnvelope, emitRexStatus } from "./rex-status";
 import type { Scope, Target } from "./types";
 
 // see packages/commands/src/lazy.ts (commandFamilyLoaders) — the workflow domain
@@ -45,6 +47,21 @@ export function usageEnvelope(command: string, message: string, details?: Record
 export function writeEnvelope(envelope: CommandEnvelope, _signal?: NodeJS.Signals): void {
   console.log(JSON.stringify(envelope));
   process.exitCode = envelope.exitCode;
+}
+
+function emitCliEnvelopeStatus(commandId: string, envelope: CommandEnvelope, effects: readonly CommandEffect[]): void {
+  const update = cliStatusForEnvelope(commandId, envelope, effects);
+  if (update !== undefined) emitRexStatus(update);
+}
+
+function writeCliEnvelope(
+  commandId: string,
+  envelope: CommandEnvelope,
+  effects: readonly CommandEffect[],
+  signal?: NodeJS.Signals,
+): void {
+  writeEnvelope(envelope, signal);
+  emitCliEnvelopeStatus(commandId, envelope, effects);
 }
 
 /**
@@ -1003,7 +1020,7 @@ export function registerCliCommands(
   program.parseAsync = ((...args: Parameters<typeof parse>) => {
     const refusal = unknownCommandHelpRefusal(program, args[0] ?? process.argv, definitions);
     if (refusal === null) return parse(...args);
-    writeEnvelope(refusal);
+    writeCliEnvelope(refusal.command, refusal, []);
     return Promise.resolve(program);
   }) as typeof program.parseAsync;
   for (const definition of definitions) {
@@ -1034,14 +1051,14 @@ export function registerCliCommands(
               .filter((diagnostic) => typeof diagnostic.path !== "string" || !Object.keys(definition.payloads ?? {}).some(
                 (field) => diagnostic.path === field || diagnostic.path?.startsWith(`${field}.`),
               ));
-          writeEnvelope(usageEnvelope(definition.id, "Invalid command payload.", {
+          writeCliEnvelope(definition.id, usageEnvelope(definition.id, "Invalid command payload.", {
             diagnostics: [...payload.diagnostics, ...admissionDiagnostics],
-          }, definition.usageRecovery));
+          }, definition.usageRecovery), definition.effects);
           return;
         }
         const input = definition.decodeCliInput?.(payload.input);
         if (definition.decodeCliInput !== undefined && input === null) {
-          writeEnvelope(usageEnvelope(definition.id, "Invalid command input."));
+          writeCliEnvelope(definition.id, usageEnvelope(definition.id, "Invalid command input."), definition.effects);
           return;
         }
         const sessionOption = definition.cli.options.find((option) => option.context === "sessionId");
@@ -1055,7 +1072,7 @@ export function registerCliCommands(
             sessionIdentity = resolveCliSessionIdentity(collected[sessionOption.key]);
           } catch (error) {
             if (error instanceof CliIdentityError) {
-              writeEnvelope(usageEnvelope(definition.id, error.message, { identity: { code: error.code } }));
+              writeCliEnvelope(definition.id, usageEnvelope(definition.id, error.message, { identity: { code: error.code } }), definition.effects);
               return;
             }
             throw error;
@@ -1063,9 +1080,9 @@ export function registerCliCommands(
           const minted = sessionIdentity.executionIdentity;
           const scopeProblem = await mintedIdentityScopeProblem(minted, collected, definition.id);
           if (scopeProblem !== undefined && minted !== undefined) {
-            writeEnvelope(usageEnvelope(definition.id, scopeProblem, {
+            writeCliEnvelope(definition.id, usageEnvelope(definition.id, scopeProblem, {
               identity: { code: "command.identity-scope-mismatch", workflow: minted.workflowId },
-            }));
+            }), definition.effects);
             return;
           }
         }
@@ -1086,20 +1103,25 @@ export function registerCliCommands(
           undefined,
           context,
         );
+        if (admitted.success && definition.effects.includes("write")) emitRexStatus({ state: "working" });
         const envelope = admitted.success ? await admitted.execute(context) : admitted.envelope;
         // see packages/commands/src/types.ts (renderCliOutput) - a shell-command result prints as raw stdout; every other success keeps the JSON envelope.
         const raw = admitted.success ? definition.renderCliOutput?.(input ?? payload.input, envelope) : undefined;
         if (raw !== undefined) {
           console.log(raw);
           process.exitCode = envelope.exitCode;
+          emitCliEnvelopeStatus(definition.id, envelope, definition.effects);
           return;
         }
-        writeEnvelope(envelope, received);
+        writeCliEnvelope(definition.id, envelope, definition.effects, received);
         if (definition.effects.includes("service") && envelope.status === "ok") {
           // The service runs until it is stopped: the signal that stopped it — not
           // the start receipt — is the process's own exit status (128+n).
           process.exitCode = 128 + (constants.signals[await waitForStop()] ?? 0);
         }
+      } catch (error) {
+        emitRexStatus({ state: "error" });
+        throw error;
       } finally {
         process.removeListener("SIGINT", onSigint);
         process.removeListener("SIGTERM", onSigterm);
