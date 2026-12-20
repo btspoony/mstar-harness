@@ -125,6 +125,7 @@ export type VerificationManifest = {
   verification_cadence: VerificationCadence;
   goal_contract_revision: string;
   prototype_revision: string;
+  goal_contract: string | null;
   base_sha: string | null;
   declared_checkpoints: string[];
   async_config: VerificationAsyncConfig | null;
@@ -138,8 +139,10 @@ export type VerificationManifest = {
 export type InitVerificationInput = {
   harnessRoot: string;
   workflowId: string;
-  planId: string;
+  planId?: string;
   planFilePath?: string;
+  goal?: string;
+  goalFile?: string;
   baseSha?: string;
   cwd?: string;
 };
@@ -164,6 +167,8 @@ export type BuildVerificationPacketInput = {
   inSliceClaims?: string;
   deferredExclusions?: string;
   attemptId?: string;
+  goal?: string;
+  goalFile?: string;
 };
 
 export type BuildVerificationPacketResult = {
@@ -192,6 +197,8 @@ export type RecordVerificationInput = {
   counterexample?: string;
   gap?: string;
   scope?: string;
+  goal?: string;
+  goalFile?: string;
   cwd?: string;
 };
 
@@ -202,6 +209,7 @@ export type RecordVerificationResult = {
   manifest_path: string;
   digest_path: string;
   diff_index_path: string | null;
+  warnings: string[];
 };
 
 export type ResolveSteeringMemoInput = {
@@ -246,6 +254,8 @@ export type InspectVerificationResult = {
   diff_index_path: string | null;
   manifest: VerificationManifest | null;
   open_memos: string[];
+  goal_contract: string | null;
+  attempts_count: number;
   gate: VerificationGateResult | null;
   warnings: string[];
   next: string[][];
@@ -292,6 +302,16 @@ function resolveGitHeadSha(cwd: string): string {
     return sha !== "" ? sha : "unpinned";
   } catch {
     return "unpinned";
+  }
+}
+
+function resolveGitHeadShaOrNull(cwd: string): string | null {
+  try {
+    const out = gitOutput(cwd, ["rev-parse", "HEAD"]);
+    const sha = out?.toString("utf8").trim() ?? "";
+    return sha !== "" ? sha : null;
+  } catch {
+    return null;
   }
 }
 
@@ -443,6 +463,13 @@ function ensureReadableFile(filePath: string, field: string): string {
       path: resolved,
     });
   }
+}
+
+function resolveGoalContract(goal: string | undefined, goalFile: string | undefined): string | null {
+  const inline = goal?.trim();
+  if (inline) return inline;
+  const file = goalFile?.trim();
+  return file ? ensureReadableFile(file, "goalFile") : null;
 }
 
 function stripHtmlComments(text: string): string {
@@ -635,7 +662,7 @@ function isValidManifest(value: unknown): value is VerificationManifest {
     typeof obj.plan_id === "string" &&
     obj.plan_id.trim() !== "" &&
     typeof obj.plan_path === "string" &&
-    obj.plan_path.trim() !== "" &&
+    (obj.goal_contract === undefined || obj.goal_contract === null || typeof obj.goal_contract === "string") &&
     (VERIFICATION_CADENCES as readonly unknown[]).includes(obj.verification_cadence) &&
     Array.isArray(obj.declared_checkpoints) &&
     Array.isArray(obj.attempts) &&
@@ -666,6 +693,7 @@ function readManifest(paths: EvidencePaths): VerificationManifest {
       manifest_path: paths.manifestPath,
     });
   }
+  if (typeof parsed.goal_contract !== "string") parsed.goal_contract = null;
   return parsed;
 }
 
@@ -717,6 +745,10 @@ function cell(value: string | null | undefined): string {
 
 function renderDigest(manifest: VerificationManifest): string {
   const openCount = manifest.memos.filter((m) => m.status === "open").length;
+  const goalContractSummary =
+    manifest.goal_contract === null || manifest.goal_contract.trim() === ""
+      ? "N/A"
+      : manifest.goal_contract.replace(/\r?\n/g, " ").trim();
   const lines: string[] = [
     `# Verification Digest: ${manifest.workflow_id}`,
     "",
@@ -725,6 +757,7 @@ function renderDigest(manifest: VerificationManifest): string {
     `- verification_surface: ${manifest.verification_surface}`,
     `- goal_contract_revision: ${manifest.goal_contract_revision}`,
     `- prototype_revision: ${manifest.prototype_revision}`,
+    `- goal_contract: ${goalContractSummary}`,
     `- base_sha: ${manifest.base_sha ?? "N/A"}`,
     `- declared_checkpoints: ${manifest.declared_checkpoints.length > 0 ? manifest.declared_checkpoints.join(", ") : "N/A"}`,
     `- attempts: ${manifest.attempts.length}`,
@@ -1150,6 +1183,42 @@ function extractCadenceAndSurface(frontmatter: Record<string, unknown>): {
   return { cadence, surface, goalContractRevision, prototypeRevision };
 }
 
+function createAdHocManifest(args: {
+  workflowId: string;
+  planId?: string;
+  goalContract: string | null;
+  baseSha?: string;
+  cwd?: string;
+  now: string;
+}): VerificationManifest {
+  return {
+    version: 1,
+    workflow_id: args.workflowId,
+    plan_id: args.planId?.trim() || "ad-hoc",
+    plan_path: "",
+    verification_surface: "unspecified",
+    verification_cadence: "ad-hoc",
+    goal_contract_revision: "ad-hoc",
+    prototype_revision: "N/A",
+    goal_contract: args.goalContract,
+    base_sha: args.baseSha?.trim() || resolveGitHeadShaOrNull(args.cwd ?? process.cwd()),
+    declared_checkpoints: [],
+    async_config: null,
+    worktrees: [],
+    attempts: [],
+    memos: [],
+    created_at: args.now,
+    updated_at: args.now,
+  };
+}
+
+function writeManifestWorkspace(paths: EvidencePaths, manifest: VerificationManifest): void {
+  mkdirSync(paths.packetsDir, { recursive: true });
+  mkdirSync(paths.steeringDir, { recursive: true });
+  writeFileAtomic(paths.manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+  writeFileAtomic(paths.digestPath, renderDigest(manifest));
+}
+
 function missingCheckpointsFor(
   manifest: VerificationManifest | null,
   cadence: VerificationCadence,
@@ -1196,11 +1265,70 @@ function missingCheckpointsFor(
 /** Initialize or idempotently refresh verification state, soft-landing non-checkpoint cadences as ad-hoc. */
 export function initVerification(input: InitVerificationInput): InitVerificationResult {
   const paths = evidencePaths(input.harnessRoot, input.workflowId);
-  const safePlanId = safeComponent(input.planId, "planId");
-  const candidatePlanPath =
-    typeof input.planFilePath === "string" && input.planFilePath.trim() !== ""
-      ? input.planFilePath
-      : join(resolve(input.harnessRoot), "plans", `${safePlanId}.md`);
+  const goalContract = resolveGoalContract(input.goal, input.goalFile);
+  const hasExplicitPlanFile = typeof input.planFilePath === "string" && input.planFilePath.trim() !== "";
+
+  if (!hasExplicitPlanFile) {
+    const safePlanId = safeComponent(input.planId?.trim() || "ad-hoc", "planId");
+    return withManifestLock(paths, () => {
+      const now = new Date().toISOString();
+      let manifest: VerificationManifest;
+      let reinitialized = false;
+
+      if (existsSync(paths.manifestPath)) {
+        const existing = readManifest(paths);
+        if (existing.plan_id !== safePlanId || existing.verification_cadence !== "ad-hoc") {
+          throw new VerificationError(
+            "verify.manifest-conflict",
+            "Existing verification manifest belongs to a different plan_id or verification_cadence.",
+            {
+              manifest_path: paths.manifestPath,
+              existing_plan_id: existing.plan_id,
+              requested_plan_id: safePlanId,
+              existing_cadence: existing.verification_cadence,
+              requested_cadence: "ad-hoc",
+            },
+          );
+        }
+        manifest = {
+          ...existing,
+          plan_path: "",
+          verification_surface: "unspecified",
+          goal_contract_revision: "ad-hoc",
+          prototype_revision: "N/A",
+          goal_contract: goalContract ?? existing.goal_contract,
+          base_sha: input.baseSha?.trim() || existing.base_sha || resolveGitHeadShaOrNull(input.cwd ?? process.cwd()),
+          declared_checkpoints: [],
+          async_config: null,
+          updated_at: now,
+        };
+        reinitialized = true;
+      } else {
+        manifest = createAdHocManifest({
+          workflowId: input.workflowId,
+          planId: safePlanId,
+          goalContract,
+          baseSha: input.baseSha,
+          cwd: input.cwd,
+          now,
+        });
+      }
+
+      writeManifestWorkspace(paths, manifest);
+
+      return {
+        manifest,
+        manifest_path: paths.manifestPath,
+        digest_path: paths.digestPath,
+        evidence_root: paths.evidenceRoot,
+        reinitialized,
+        warnings: [],
+      };
+    });
+  }
+
+  const safePlanId = safeComponent(input.planId?.trim() ?? "", "planId");
+  const candidatePlanPath = input.planFilePath!;
   const { frontmatter, body, resolvedPath } = parsePlanDocument(candidatePlanPath);
   const { cadence: rawCadence, surface, goalContractRevision, prototypeRevision } = extractCadenceAndSurface(frontmatter);
   const warnings: string[] = [];
@@ -1262,6 +1390,7 @@ export function initVerification(input: InitVerificationInput): InitVerification
         verification_surface: surface,
         goal_contract_revision: goalContractRevision,
         prototype_revision: prototypeRevision,
+        goal_contract: goalContract ?? existing.goal_contract,
         base_sha: input.baseSha?.trim() || existing.base_sha || baseSha,
         declared_checkpoints: declaredCheckpoints,
         async_config: asyncConfig,
@@ -1278,6 +1407,7 @@ export function initVerification(input: InitVerificationInput): InitVerification
         verification_cadence: cadence,
         goal_contract_revision: goalContractRevision,
         prototype_revision: prototypeRevision,
+        goal_contract: goalContract,
         base_sha: baseSha,
         declared_checkpoints: declaredCheckpoints,
         async_config: asyncConfig,
@@ -1306,12 +1436,13 @@ export function initVerification(input: InitVerificationInput): InitVerification
 /** Build an isolated blind verification packet containing only Goal Contract and observations. */
 export function buildVerificationPacket(input: BuildVerificationPacketInput): BuildVerificationPacketResult {
   const paths = evidencePaths(input.harnessRoot, input.workflowId);
-  const manifest = readManifest(paths);
   const cp = input.cp?.trim() ?? "";
   if (cp === "") {
     throw new VerificationError("verify.invalid-input", "cp must be a non-empty checkpoint identifier.", { field: "cp" });
   }
   const safeCp = safeComponent(cp, "cp");
+  const existingManifest = existsSync(paths.manifestPath) ? readManifest(paths) : null;
+  const cadenceHint = existingManifest?.verification_cadence ?? "ad-hoc";
   const warnings: string[] = [];
 
   const observations: Array<{ heading: string; content: string }> = [];
@@ -1325,7 +1456,7 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
       throw new VerificationError(
         "verify.invalid-input",
         "Paired observation requires both baseObservationPath and cpObservationPath.",
-        { field: hasBase ? "cpObservationPath" : "baseObservationPath", verification_cadence: manifest.verification_cadence },
+        { field: hasBase ? "cpObservationPath" : "baseObservationPath", verification_cadence: cadenceHint },
       );
     }
     const baseObs = inspectObservationFile(input.baseObservationPath!, "baseObservationPath");
@@ -1344,88 +1475,112 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
     throw new VerificationError(
       "verify.invalid-input",
       "Provide --observation <abs-path>, --observation-text <text>, or paired --base-observation <abs-path> --cp-observation <abs-path>.",
-      { field: manifest.verification_cadence === "async-sidecar" ? "baseObservationPath" : "observationPath", verification_cadence: manifest.verification_cadence },
+      { field: cadenceHint === "async-sidecar" ? "baseObservationPath" : "observationPath", verification_cadence: cadenceHint },
     );
   }
 
-  const diskAttemptIds = packetAttemptIdsOnDisk(paths.packetsDir);
-  const attemptId =
-    input.attemptId !== undefined
-      ? safeComponent(input.attemptId, "attemptId")
-      : nextSequenceId(
-          [...manifest.attempts.map((a) => a.attempt_id), ...diskAttemptIds],
-          "att",
-        );
+  const goalContract = resolveGoalContract(input.goal, input.goalFile);
 
-  if (manifest.attempts.some((a) => a.attempt_id === attemptId)) {
-    throw new VerificationError("verify.attempt-duplicate", "attempt_id already exists in verification manifest.", {
-      attempt_id: attemptId,
-    });
-  }
-  if (
-    diskAttemptIds.includes(attemptId.toLowerCase()) ||
-    packetHasAttemptIdOnDisk(paths.packetsDir, attemptId)
-  ) {
-    throw new VerificationError("verify.attempt-duplicate", "attempt_id already exists in a verification packet on disk.", {
-      attempt_id: attemptId,
-      packets_dir: paths.packetsDir,
-    });
-  }
+  return withManifestLock(paths, () => {
+    let manifest: VerificationManifest;
+    if (existsSync(paths.manifestPath)) {
+      manifest = readManifest(paths);
+    } else {
+      manifest = createAdHocManifest({
+        workflowId: input.workflowId,
+        goalContract,
+        cwd: process.cwd(),
+        now: new Date().toISOString(),
+      });
+      writeManifestWorkspace(paths, manifest);
+      warnings.push("Auto-initialized ad-hoc verification workspace.");
+    }
 
-  mkdirSync(paths.packetsDir, { recursive: true });
-  const packetPath = join(paths.packetsDir, `${safeCp}-${attemptId}.md`);
-  if (existsSync(packetPath)) {
-    throw new VerificationError("verify.attempt-duplicate", "Verification packet already exists for this cp and attempt_id.", {
-      cp: safeCp,
-      attempt_id: attemptId,
+    const diskAttemptIds = packetAttemptIdsOnDisk(paths.packetsDir);
+    const attemptId =
+      input.attemptId !== undefined
+        ? safeComponent(input.attemptId, "attemptId")
+        : nextSequenceId(
+            [...manifest.attempts.map((a) => a.attempt_id), ...diskAttemptIds],
+            "att",
+          );
+
+    if (manifest.attempts.some((a) => a.attempt_id === attemptId)) {
+      throw new VerificationError("verify.attempt-duplicate", "attempt_id already exists in verification manifest.", {
+        attempt_id: attemptId,
+      });
+    }
+    if (
+      diskAttemptIds.includes(attemptId.toLowerCase()) ||
+      packetHasAttemptIdOnDisk(paths.packetsDir, attemptId)
+    ) {
+      throw new VerificationError("verify.attempt-duplicate", "attempt_id already exists in a verification packet on disk.", {
+        attempt_id: attemptId,
+        packets_dir: paths.packetsDir,
+      });
+    }
+
+    mkdirSync(paths.packetsDir, { recursive: true });
+    const packetPath = join(paths.packetsDir, `${safeCp}-${attemptId}.md`);
+    if (existsSync(packetPath)) {
+      throw new VerificationError("verify.attempt-duplicate", "Verification packet already exists for this cp and attempt_id.", {
+        cp: safeCp,
+        attempt_id: attemptId,
+        packet_path: packetPath,
+      });
+    }
+
+    let planBody: string | null = null;
+    let goalContractBody = manifest.goal_contract?.trim() ?? "";
+    if (manifest.plan_path.trim() !== "" && existsSync(manifest.plan_path)) {
+      const parsed = parsePlanDocument(manifest.plan_path);
+      planBody = parsed.body;
+      const goalContractLines = extractLevel2SectionRaw(planBody, "Goal Contract");
+      goalContractBody =
+        goalContractLines === null ? "" : stripHtmlComments(goalContractLines.join("\n")).trim();
+    }
+    const extracted =
+      planBody === null ? { inSlice: null, deferred: null } : extractCheckpointScope(planBody, safeCp);
+    const inSliceClaims = input.inSliceClaims?.trim() || extracted.inSlice || "N/A";
+    const deferredExclusions = input.deferredExclusions?.trim() || extracted.deferred || "N/A";
+
+    const lines: string[] = [
+      `# Verification Packet: ${safeCp} (${attemptId})`,
+      "",
+      `- workflow_id: ${manifest.workflow_id}`,
+      `- plan_id: ${manifest.plan_id}`,
+      `- cp: ${safeCp}`,
+      `- attempt_id: ${attemptId}`,
+      `- verification_cadence: ${manifest.verification_cadence}`,
+      `- goal_contract_revision: ${manifest.goal_contract_revision}`,
+      `- prototype_revision: ${manifest.prototype_revision || "N/A"}`,
+      `- in_slice_claims: ${inSliceClaims}`,
+      `- deferred_exclusions: ${deferredExclusions}`,
+      "",
+      "## Goal Contract",
+      "",
+      goalContractBody,
+      "",
+      "## Observations",
+      "",
+    ];
+    for (const obs of observations) {
+      lines.push(obs.heading, "", obs.content.trimEnd(), "");
+    }
+
+    writeFileAtomic(packetPath, lines.join("\n"));
+
+    return {
       packet_path: packetPath,
-    });
-  }
-
-  const { body } = parsePlanDocument(manifest.plan_path);
-  const goalContractLines = extractLevel2SectionRaw(body, "Goal Contract");
-  const goalContractBody =
-    goalContractLines === null ? "" : stripHtmlComments(goalContractLines.join("\n")).trim();
-  const extracted = extractCheckpointScope(body, safeCp);
-  const inSliceClaims = input.inSliceClaims?.trim() || extracted.inSlice || "N/A";
-  const deferredExclusions = input.deferredExclusions?.trim() || extracted.deferred || "N/A";
-
-  const lines: string[] = [
-    `# Verification Packet: ${safeCp} (${attemptId})`,
-    "",
-    `- workflow_id: ${manifest.workflow_id}`,
-    `- plan_id: ${manifest.plan_id}`,
-    `- cp: ${safeCp}`,
-    `- attempt_id: ${attemptId}`,
-    `- verification_cadence: ${manifest.verification_cadence}`,
-    `- goal_contract_revision: ${manifest.goal_contract_revision}`,
-    `- prototype_revision: ${manifest.prototype_revision || "N/A"}`,
-    `- in_slice_claims: ${inSliceClaims}`,
-    `- deferred_exclusions: ${deferredExclusions}`,
-    "",
-    "## Goal Contract",
-    "",
-    goalContractBody,
-    "",
-    "## Observations",
-    "",
-  ];
-  for (const obs of observations) {
-    lines.push(obs.heading, "", obs.content.trimEnd(), "");
-  }
-
-  writeFileAtomic(packetPath, lines.join("\n"));
-
-  return {
-    packet_path: packetPath,
-    attempt_id: attemptId,
-    cp: safeCp,
-    workflow_id: manifest.workflow_id,
-    plan_id: manifest.plan_id,
-    goal_contract_revision: manifest.goal_contract_revision,
-    prototype_revision: manifest.prototype_revision || "N/A",
-    warnings,
-  };
+      attempt_id: attemptId,
+      cp: safeCp,
+      workflow_id: manifest.workflow_id,
+      plan_id: manifest.plan_id,
+      goal_contract_revision: manifest.goal_contract_revision,
+      prototype_revision: manifest.prototype_revision || "N/A",
+      warnings,
+    };
+  });
 }
 
 /** Record an immutable verification attempt, emit a Steering Memo on drift/break, and regenerate digest outputs. */
@@ -1455,9 +1610,23 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
   const cpObservationPath =
     input.cpObservationPath !== undefined ? resolve(input.cpObservationPath) : null;
   if (cpObservationPath !== null) ensureReadableFile(cpObservationPath, "cpObservationPath");
+  const goalContract = resolveGoalContract(input.goal, input.goalFile);
 
   return withManifestLock(paths, () => {
-    const manifest = readManifest(paths);
+    const warnings: string[] = [];
+    let manifest: VerificationManifest;
+    if (existsSync(paths.manifestPath)) {
+      manifest = readManifest(paths);
+    } else {
+      manifest = createAdHocManifest({
+        workflowId: input.workflowId,
+        goalContract,
+        cwd: input.cwd ?? process.cwd(),
+        now: new Date().toISOString(),
+      });
+      writeManifestWorkspace(paths, manifest);
+      warnings.push("Auto-initialized ad-hoc verification workspace.");
+    }
     const attemptId =
       input.attemptId !== undefined
         ? safeComponent(input.attemptId, "attemptId")
@@ -1545,6 +1714,7 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
       manifest_path: paths.manifestPath,
       digest_path: paths.digestPath,
       diff_index_path: diffIndexPath,
+      warnings,
     };
   });
 }
@@ -2045,6 +2215,8 @@ export function inspectVerification(input: InspectVerificationInput): InspectVer
     diff_index_path: existsSync(paths.diffIndexPath) ? paths.diffIndexPath : null,
     manifest,
     open_memos: openMemos,
+    goal_contract: manifest?.goal_contract ?? null,
+    attempts_count: manifest?.attempts.length ?? 0,
     gate,
     warnings,
     next,
