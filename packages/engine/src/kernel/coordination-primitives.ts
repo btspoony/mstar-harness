@@ -54,6 +54,8 @@ export const COORDINATION_ERROR_CODES = [
   "coordination.layer-unpublished",
   // see skills/mstar-iteration/references/pr-stack.md
   "coordination.layer-build-unproven",
+  // see skills/mstar-phase-gates/references/verification.md
+  "coordination.steering-unresolved",
 ] as const;
 
 export type CoordinationErrorCode = (typeof COORDINATION_ERROR_CODES)[number];

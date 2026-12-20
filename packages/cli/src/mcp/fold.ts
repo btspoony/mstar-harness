@@ -67,6 +67,7 @@ export const FAMILY_PURPOSE: Readonly<Record<string, string>> = {
   "issue-sync": "Import the repository's bound Linear issues into this store, and push local issues out to it; import is read-only toward the provider, push records only confirmed writes and reconciles an unconfirmed create by correlation marker.",
   store: "CLI-only execution and collaboration store operator commands; run them through the mstar CLI.",
   sdd: "SDD task evidence: workspace, task briefs, review packages, context and exec.",
+  verify: "Independent verification runtime: initialize evidence state, build blind packets, record verdicts, resolve Steering Memos and inspect status.",
   audit: "Codebase audit: report a codebase audit run, or scan a repository by kind (secret-scan | supply-chain).",
   worktree: "Worktree isolation: registration, entry/plan checks, QC alignment and guarded cleanup.",
   review: "Review process: create or consume a run record, prepare materials, size, seat prompt, budget, tally, report path, verify, validate a QC seat report and clean up review worktrees; map an execution mode to QC seats and assert tri identity.",

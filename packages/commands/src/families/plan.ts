@@ -304,6 +304,9 @@ function planRefusedNext(
     // see packages/commands/src/families/navigation.ts (issueCloseArgvs)
     return scopedNext(issueCloseArgvs(workflow, plan, findings.length === 0 ? ["<issue-id>"] : findings), scope);
   }
+  if (id === "plan.done.record" && code === "coordination.steering-unresolved") {
+    return scopedNext([["mstar", "verify", "resolve-memo", "--workflow", workflow, "--memo", "<memo-id>", "--disposition", "<disposition>"]], scope);
+  }
   // A stale issue revision is repaired by the issue read that carries the current one.
   // see packages/commands/src/families/issue.ts (issue.revision-conflict recovery)
   if (code === "issue.revision-conflict") return scopedNext([["mstar", "issue", "show", "--id", call.input.issue ?? "<issue-id>"]], scope);
@@ -403,6 +406,8 @@ async function failure(id: string, error: unknown, call: Call): Promise<CommandE
         // the same completion then succeeds.
         // see docs/adr/implemented/process/2026-12-01-layer-build-and-landing-gates.md
         ? "Fill the `Build` cell of each plan named by the refusal in the compass `## PR stack` table with `pass (<command>)` after that layer's build succeeds. Then retry mstar plan done --workflow <workflow-id> --plan <plan-id> --file <absolute-evidence.json> with the same --operation id, reusing the --delivery-base-sha, --delivery-result-sha and --delivery-layer-ref values you already supplied; this is the same completion, never a bare retry that re-triggers the SHA validation."
+      : id === "plan.done.record" && code === "coordination.steering-unresolved"
+        ? "Inspect open memos with mstar verify status --workflow <workflow-id>, then resolve each open Steering Memo with mstar verify resolve-memo --workflow <workflow-id> --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived> (optionally add --recovery-attempt <attempt-id> or --reason <text>), and retry mstar plan done --workflow <workflow-id> --plan <plan-id> --file <absolute-evidence.json>."
       : id === "plan.done.record" && code === "coordination.invalid-transition" && details?.code === "PHASE6_DELIVERY_KIND_UNREGISTERED"
         ? "The workflow declares no delivery kind, and the kind is fixed at registration. Close it honestly with mstar workflow close --workflow <workflow-id> --outcome failed --reason <text>, then register a replacement workflow with the correct declared delivery kind."
         : id === "plan.done.record" && code === "coordination.invalid-transition" && details?.code === "PHASE6_DELIVERY_EVIDENCE_INCOMPLETE"

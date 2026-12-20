@@ -1,0 +1,407 @@
+import path from "node:path";
+import { resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
+import {
+  MEMO_DISPOSITIONS,
+  VERIFICATION_VERDICTS,
+  VerificationError,
+  buildVerificationPacket,
+  initVerification,
+  inspectVerification,
+  recordVerification,
+  resolveSteeringMemo,
+} from "@mstar-harness/engine/workflow";
+import type { MemoDisposition, VerificationVerdict } from "@mstar-harness/engine/workflow";
+import { z } from "zod";
+import { commandEnvelopeSchema, refusalEnvelope } from "../envelope.js";
+import { decodeInputDiagnostics } from "../input-diagnostics.js";
+import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
+import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
+
+const nonBlank = z.string().refine((value) => value.trim() !== "", "must be a non-empty string");
+const absolutePath = z.string().superRefine((value, ctx) => {
+  if (value.trim() === "") ctx.addIssue("must be a non-empty string");
+  else if (!path.isAbsolute(value)) ctx.addIssue("must be an absolute path");
+});
+
+const verbs = ["init", "packet", "record", "resolve-memo", "status"] as const;
+type VerifyVerb = (typeof verbs)[number];
+
+type VerifyInput = {
+  workflow?: string;
+  plan?: string;
+  planFile?: string;
+  baseSha?: string;
+  cp?: string;
+  observation?: string;
+  observationText?: string;
+  baseObservation?: string;
+  cpObservation?: string;
+  inSlice?: string;
+  deferred?: string;
+  attemptId?: string;
+  cpSha?: string;
+  verdict?: VerificationVerdict;
+  report?: string;
+  summary?: string;
+  packet?: string;
+  counterexample?: string;
+  gap?: string;
+  scope?: string;
+  memo?: string;
+  disposition?: MemoDisposition;
+  recoveryAttempt?: string;
+  reason?: string;
+  harness?: string;
+};
+
+// see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md §1 — each verb publishes only the fields it consumes; a sibling verb's field is refused by admission.
+const inputSchemas: Record<VerifyVerb, z.ZodType<VerifyInput>> = {
+  init: z.object({
+    workflow: nonBlank,
+    plan: nonBlank,
+    planFile: absolutePath.optional(),
+    baseSha: nonBlank.optional(),
+    harness: z.string().optional(),
+  }).strict() as z.ZodType<VerifyInput>,
+  packet: z.object({
+    workflow: nonBlank,
+    cp: nonBlank,
+    observation: absolutePath.optional(),
+    observationText: z.string().optional(),
+    baseObservation: absolutePath.optional(),
+    cpObservation: absolutePath.optional(),
+    inSlice: z.string().optional(),
+    deferred: z.string().optional(),
+    attemptId: nonBlank.optional(),
+    harness: z.string().optional(),
+  }).strict() as z.ZodType<VerifyInput>,
+  record: z.object({
+    workflow: nonBlank,
+    cp: nonBlank,
+    cpSha: nonBlank.optional(),
+    verdict: z.enum(VERIFICATION_VERDICTS),
+    report: absolutePath.optional(),
+    summary: z.string().optional(),
+    packet: absolutePath.optional(),
+    baseObservation: absolutePath.optional(),
+    cpObservation: absolutePath.optional(),
+    attemptId: nonBlank.optional(),
+    counterexample: z.string().optional(),
+    gap: z.string().optional(),
+    scope: z.string().optional(),
+    harness: z.string().optional(),
+  }).strict() as z.ZodType<VerifyInput>,
+  "resolve-memo": z.object({
+    workflow: nonBlank,
+    memo: nonBlank,
+    disposition: z.enum(MEMO_DISPOSITIONS),
+    recoveryAttempt: nonBlank.optional(),
+    reason: z.string().optional(),
+    harness: z.string().optional(),
+  }).strict() as z.ZodType<VerifyInput>,
+  status: z.object({
+    workflow: nonBlank,
+    planFile: absolutePath.optional(),
+    harness: z.string().optional(),
+  }).strict() as z.ZodType<VerifyInput>,
+};
+
+function ok(id: string, data: unknown): CommandEnvelope {
+  return { version: 1, command: id, status: "ok", code: `${id}.ok`, exitCode: 0, data };
+}
+
+function invalidInput(id: string, error: z.ZodError, input: unknown): CommandEnvelope<never> {
+  return refusalEnvelope({
+    command: id,
+    status: "usage",
+    code: "command.invalid-input",
+    exitCode: 2,
+    message: "Invalid command input",
+    diagnostics: decodeInputDiagnostics(error, input),
+  });
+}
+
+function resolveVerifyHarness(context: InvocationContext, override?: string): string | null {
+  const selector = override !== undefined && override.trim() !== ""
+    ? override
+    : context.controlRoot ?? undefined;
+  return resolveProcessHarnessDir(context.cwd, selector);
+}
+
+type VerifyRefusalContext = Readonly<{ workflow?: string; cp?: string; memo?: string; harness?: string }>;
+
+function withVerifyContext(
+  details: Record<string, unknown> | undefined,
+  refusalContext: VerifyRefusalContext | undefined,
+): Record<string, unknown> | undefined {
+  if (refusalContext === undefined) return details;
+  const workflowId = refusalContext.workflow !== undefined && refusalContext.workflow.trim() !== ""
+    ? refusalContext.workflow
+    : undefined;
+  const cp = refusalContext.cp !== undefined && refusalContext.cp.trim() !== ""
+    ? refusalContext.cp
+    : undefined;
+  const memoId = refusalContext.memo !== undefined && refusalContext.memo.trim() !== ""
+    ? refusalContext.memo
+    : undefined;
+  const harness = refusalContext.harness !== undefined && refusalContext.harness.trim() !== ""
+    ? refusalContext.harness
+    : undefined;
+  if (workflowId === undefined && cp === undefined && memoId === undefined && harness === undefined) return details;
+  const merged: Record<string, unknown> = { ...(details ?? {}) };
+  if (merged.workflow_id === undefined && workflowId !== undefined) merged.workflow_id = workflowId;
+  if (merged.cp === undefined && cp !== undefined) merged.cp = cp;
+  if (merged.memo_id === undefined && memoId !== undefined) merged.memo_id = memoId;
+  if (merged.harness === undefined && harness !== undefined) merged.harness = harness;
+  return merged;
+}
+
+function failed(
+  id: string,
+  error: unknown,
+  context: InvocationContext,
+  refusalContext?: VerifyRefusalContext,
+): CommandEnvelope<never> {
+  if (!(error instanceof VerificationError)) {
+    const { code, details } = engineErrorFacts(error);
+    if (code === undefined) return unexpectedThrowFailure(id, error, context);
+    const mergedDetails = withVerifyContext(details, refusalContext);
+    return refusalEnvelope({
+      command: id,
+      status: "refused",
+      code,
+      exitCode: 1,
+      message: error instanceof Error ? error.message : String(error),
+      ...(mergedDetails === undefined ? {} : { details: mergedDetails }),
+      recovery: "Inspect the reported error and current verification state with mstar verify status --workflow <workflow-id> --harness <dir> (or verify the control root with mstar harness paths).",
+    });
+  }
+  // reachability: manual — each VerificationError code names the exact verb recovery matching the live verify --help flags.
+  return refusalEnvelope({
+    command: id,
+    status: "refused",
+    code: error.code,
+    exitCode: 1,
+    message: error.message,
+    details: withVerifyContext(error.details, refusalContext),
+    recovery: error.code === "verify.manifest-not-found"
+      ? "Initialize verification state with mstar verify init --workflow <workflow-id> --plan <plan-id>, then retry."
+      : error.code === "verify.manifest-conflict"
+        ? "Inspect the existing manifest with mstar verify status --workflow <workflow-id>, then rerun mstar verify init --workflow <workflow-id> --plan <plan-id> with the matching plan id and cadence or use a distinct --workflow id."
+        : error.code === "verify.packet-contaminated"
+          ? "Capture a clean observation without source files, diff headers, or review reports, then retry mstar verify packet --workflow <workflow-id> --cp <CPk> --observation <abs-path> (or --observation-text <text>, or --base-observation <abs-path> --cp-observation <abs-path> for async-sidecar)."
+          : error.code === "verify.attempt-duplicate"
+            ? "Inspect recorded attempts with mstar verify status --workflow <workflow-id>, then retry with a fresh --attempt-id or omit --attempt-id to auto-allocate the next sequence id."
+            : error.code === "verify.memo-not-found"
+              ? "Inspect recorded Steering Memos with mstar verify status --workflow <workflow-id>, then retry mstar verify resolve-memo --workflow <workflow-id> --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived>."
+              : error.code === "verify.memo-already-resolved"
+                ? "Inspect the resolved memo with mstar verify status --workflow <workflow-id>; resolved memos are immutable, so record a new attempt with mstar verify record --workflow <workflow-id> --cp <CPk> --verdict <verdict> if verification changed."
+                : error.code === "verify.recovery-invalid"
+                  ? "For fixed-and-reverified, either record a post-failure on-track attempt for the same CP (optionally pass --recovery-attempt <attempt-id>) or pass a non-empty --reason <text>; then retry mstar verify resolve-memo --workflow <workflow-id> --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived>."
+                  : id === "verify.init"
+                    ? "Correct the inputs and rerun mstar verify init --workflow <workflow-id> --plan <plan-id>."
+                    : id === "verify.packet"
+                      ? "Correct the inputs and rerun mstar verify packet --workflow <workflow-id> --cp <CPk> --observation <abs-path> (or --observation-text <text>, or --base-observation <abs-path> --cp-observation <abs-path> for async-sidecar)."
+                      : id === "verify.record"
+                        ? "Correct the inputs and rerun mstar verify record --workflow <workflow-id> --cp <CPk> --verdict <on-track|impl-drift|goal-or-assumption-break|evidence-missing>."
+                        : id === "verify.resolve-memo"
+                          ? "Correct the inputs and rerun mstar verify resolve-memo --workflow <workflow-id> --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived>."
+                          : "Correct the inputs and rerun mstar verify status --workflow <workflow-id>.",
+  });
+}
+
+async function execute(id: string, input: VerifyInput, context: InvocationContext): Promise<CommandEnvelope> {
+  const verb = id.slice("verify.".length) as VerifyVerb;
+  const schema = inputSchemas[verb];
+  if (schema === undefined) {
+    return refusalEnvelope({
+      command: id,
+      status: "usage",
+      code: "command.invalid-input",
+      exitCode: 2,
+      message: `Unsupported verify command: ${id}`,
+    });
+  }
+  const parsed = schema.safeParse(input);
+  if (!parsed.success) return invalidInput(id, parsed.error, input);
+  const data = parsed.data;
+  let resolvedHarness: string | undefined;
+  try {
+    const harnessRoot = resolveVerifyHarness(context, data.harness);
+    if (harnessRoot === null) {
+      return refusalEnvelope({
+        command: id,
+        status: "refused",
+        code: "verify.harness-unresolved",
+        exitCode: 1,
+        message: "Could not resolve a harness directory for verification state.",
+        details: { cwd: context.cwd },
+        recovery: "Pass --harness <dir> pointing to the control root directory, or inspect registered paths with mstar harness paths, then retry.",
+      });
+    }
+    resolvedHarness = harnessRoot;
+    if (verb === "init") {
+      return ok(id, initVerification({
+        harnessRoot,
+        workflowId: data.workflow ?? "",
+        planId: data.plan ?? "",
+        ...(data.planFile === undefined ? {} : { planFilePath: data.planFile }),
+        ...(data.baseSha === undefined ? {} : { baseSha: data.baseSha }),
+        cwd: context.cwd,
+      }));
+    }
+    if (verb === "packet") {
+      return ok(id, buildVerificationPacket({
+        harnessRoot,
+        workflowId: data.workflow ?? "",
+        cp: data.cp ?? "",
+        ...(data.observation === undefined ? {} : { observationPath: data.observation }),
+        ...(data.observationText === undefined ? {} : { observationText: data.observationText }),
+        ...(data.baseObservation === undefined ? {} : { baseObservationPath: data.baseObservation }),
+        ...(data.cpObservation === undefined ? {} : { cpObservationPath: data.cpObservation }),
+        ...(data.inSlice === undefined ? {} : { inSliceClaims: data.inSlice }),
+        ...(data.deferred === undefined ? {} : { deferredExclusions: data.deferred }),
+        ...(data.attemptId === undefined ? {} : { attemptId: data.attemptId }),
+      }));
+    }
+    if (verb === "record") {
+      return ok(id, recordVerification({
+        harnessRoot,
+        workflowId: data.workflow ?? "",
+        cp: data.cp ?? "",
+        verdict: data.verdict as VerificationVerdict,
+        ...(data.cpSha === undefined ? {} : { cpSha: data.cpSha }),
+        ...(data.report === undefined ? {} : { reportPath: data.report }),
+        ...(data.summary === undefined ? {} : { summary: data.summary }),
+        ...(data.packet === undefined ? {} : { packetPath: data.packet }),
+        ...(data.baseObservation === undefined ? {} : { baseObservationPath: data.baseObservation }),
+        ...(data.cpObservation === undefined ? {} : { cpObservationPath: data.cpObservation }),
+        ...(data.attemptId === undefined ? {} : { attemptId: data.attemptId }),
+        ...(data.counterexample === undefined ? {} : { counterexample: data.counterexample }),
+        ...(data.gap === undefined ? {} : { gap: data.gap }),
+        ...(data.scope === undefined ? {} : { scope: data.scope }),
+        cwd: context.cwd,
+      }));
+    }
+    if (verb === "resolve-memo") {
+      return ok(id, resolveSteeringMemo({
+        harnessRoot,
+        workflowId: data.workflow ?? "",
+        memoId: data.memo ?? "",
+        disposition: data.disposition as MemoDisposition,
+        ...(data.recoveryAttempt === undefined ? {} : { recoveryAttemptId: data.recoveryAttempt }),
+        ...(data.reason === undefined ? {} : { reason: data.reason }),
+      }));
+    }
+    return ok(id, inspectVerification({
+      harnessRoot,
+      workflowId: data.workflow ?? "",
+      ...(data.planFile === undefined ? {} : { planFilePath: data.planFile }),
+    }));
+  } catch (error) {
+    return failed(id, error, context, {
+      ...(data.workflow === undefined ? {} : { workflow: data.workflow }),
+      ...(data.cp === undefined ? {} : { cp: data.cp }),
+      ...(data.memo === undefined ? {} : { memo: data.memo }),
+      ...(resolvedHarness === undefined ? {} : { harness: resolvedHarness }),
+    });
+  }
+}
+
+const contract: Record<VerifyVerb, {
+  path: string[];
+  options: { key: string; flags: string; required: boolean; help?: string }[];
+  effects: CommandDefinition["effects"];
+  description: string;
+}> = {
+  init: {
+    path: ["verify", "init"],
+    options: [
+      { key: "workflow", flags: "--workflow <id>", required: true },
+      { key: "plan", flags: "--plan <id>", required: true },
+      { key: "planFile", flags: "--plan-file <abs-path>", required: false, help: "Defaults to <harness>/plans/<plan>.md when omitted." },
+      { key: "baseSha", flags: "--base-sha <sha>", required: false, help: "Defaults to plan ## Async Verification base_sha, git rev-parse HEAD, or unpinned." },
+      { key: "harness", flags: "--harness <dir>", required: false },
+    ],
+    effects: ["read", "write"],
+    description: "Initialize or refresh verification state under <harness>/evidence/<workflow-id>/; soft-lands final/none/unset cadences as ad-hoc.",
+  },
+  packet: {
+    path: ["verify", "packet"],
+    options: [
+      { key: "workflow", flags: "--workflow <id>", required: true },
+      { key: "cp", flags: "--cp <CPk>", required: true },
+      { key: "observation", flags: "--observation <abs-path>", required: false, help: "Observation file for sync-checkpoint or ad-hoc verification." },
+      { key: "observationText", flags: "--observation-text <text>", required: false, help: "Inline observation text alternative to --observation." },
+      { key: "baseObservation", flags: "--base-observation <abs-path>", required: false, help: "Baseline observation file for paired async-sidecar verification." },
+      { key: "cpObservation", flags: "--cp-observation <abs-path>", required: false, help: "Checkpoint observation file for paired async-sidecar verification." },
+      { key: "inSlice", flags: "--in-slice <text>", required: false, help: "Auto-extracted from the matching CP line in the plan when omitted." },
+      { key: "deferred", flags: "--deferred <text>", required: false, help: "Auto-extracted from the matching CP line in the plan when omitted." },
+      { key: "attemptId", flags: "--attempt-id <id>", required: false },
+      { key: "harness", flags: "--harness <dir>", required: false },
+    ],
+    effects: ["read", "write"],
+    description: "Build an isolated blind verification packet containing only the Goal Contract and observations, returning soft-lint warnings on borderline markers.",
+  },
+  record: {
+    path: ["verify", "record"],
+    options: [
+      { key: "workflow", flags: "--workflow <id>", required: true },
+      { key: "cp", flags: "--cp <CPk>", required: true },
+      { key: "cpSha", flags: "--cp-sha <sha>", required: false, help: "Defaults to git rev-parse HEAD or unpinned." },
+      { key: "verdict", flags: "--verdict <on-track|impl-drift|goal-or-assumption-break|evidence-missing>", required: true },
+      { key: "report", flags: "--report <abs-path>", required: false, help: "Optional report file path; inline --summary can be used instead." },
+      { key: "summary", flags: "--summary <text>", required: false, help: "Short attempt summary rendered in digest.md." },
+      { key: "packet", flags: "--packet <abs-path>", required: false },
+      { key: "baseObservation", flags: "--base-observation <abs-path>", required: false },
+      { key: "cpObservation", flags: "--cp-observation <abs-path>", required: false },
+      { key: "attemptId", flags: "--attempt-id <id>", required: false },
+      { key: "counterexample", flags: "--counterexample <text>", required: false },
+      { key: "gap", flags: "--gap <text>", required: false },
+      { key: "scope", flags: "--scope <text>", required: false },
+      { key: "harness", flags: "--harness <dir>", required: false },
+    ],
+    effects: ["read", "write"],
+    description: "Record an immutable verification attempt, emit a Steering Memo on drift or assumption break, and refresh digest artifacts.",
+  },
+  "resolve-memo": {
+    path: ["verify", "resolve-memo"],
+    options: [
+      { key: "workflow", flags: "--workflow <id>", required: true },
+      { key: "memo", flags: "--memo <memo-id>", required: true },
+      { key: "disposition", flags: "--disposition <fixed-and-reverified|plan-reopened|owner-waived>", required: true },
+      { key: "recoveryAttempt", flags: "--recovery-attempt <attempt-id>", required: false, help: "Optional for fixed-and-reverified; auto-binds latest post-failure on-track attempt for the same CP when omitted." },
+      { key: "reason", flags: "--reason <text>", required: false, help: "Recommended rationale for plan-reopened/owner-waived, or fallback note when fixed-and-reverified has no post-failure on-track attempt." },
+      { key: "harness", flags: "--harness <dir>", required: false },
+    ],
+    effects: ["read", "write"],
+    description: "Resolve an open Steering Memo with auto-bound or explicit recovery proof, or rationale, while keeping failing attempts immutable.",
+  },
+  status: {
+    path: ["verify", "status"],
+    options: [
+      { key: "workflow", flags: "--workflow <id>", required: true },
+      { key: "planFile", flags: "--plan-file <abs-path>", required: false },
+      { key: "harness", flags: "--harness <dir>", required: false },
+    ],
+    effects: ["read"],
+    description: "Inspect verification manifest state, disk-scanned open Steering Memos, soft-lint warnings, and next command hints.",
+  },
+};
+
+export function getVerifyCommandDefinitions(): readonly CommandDefinition[] {
+  return verbs.map((verb): CommandDefinition<VerifyInput, unknown> => {
+    const id = `verify.${verb}`;
+    const shape = contract[verb];
+    return {
+      id,
+      cli: { path: shape.path, arguments: [], options: shape.options },
+      input: inputSchemas[verb],
+      rootInputs: ["harness"],
+      output: commandEnvelopeSchema,
+      effects: shape.effects,
+      description: shape.description,
+      execute: (input, context) => execute(id, input, context),
+    };
+  });
+}

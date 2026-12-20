@@ -62,6 +62,12 @@ import type { WorkflowEntry } from "../domains/workflow/status.js";
 import type { WorkflowSnapshot } from "../domains/workflow/workflow.js";
 import { deliveryBranchOf } from "../domains/workflow/workflow.js";
 import { deliveryAnchors } from "../domains/workflow/coordination-transitions.js";
+import {
+  buildVerificationPacket,
+  initVerification,
+  recordVerification,
+  resolveSteeringMemo,
+} from "../domains/workflow/verification.js";
 import { planFrontMatter } from "../plan-frontmatter.test-support.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-execution-workflow-"));
@@ -8367,5 +8373,344 @@ describe("execution-workflow: \u00A73 the operation-checkout record", () => {
     } finally {
       setSystemTime();
     }
+  });
+});
+
+describe("execution-workflow: verification cadence gate on plan done", () => {
+  async function verificationPlanFixture(label: string, planContent: string) {
+    const { fixture, sourcePath, harness } = await claimFixture(label);
+    const planPath = join(harness, "plans", `${PLAN_ID}.md`);
+    writeText(planPath, planContent);
+    const prepared = await mutateExecutionPlan(domainContext(fixture.context, fixture.coordinatorCaller), {
+      operationId: `op-${label}-prepare`,
+      planId: PLAN_ID,
+      operation: { kind: "prepare", config: { worktreePath: sourcePath, workingBranch: SOURCE_BRANCH } },
+    });
+    await mutateExecutionPlan(domainContext(fixture.context, fixture.coordinatorCaller), {
+      operationId: `op-${label}-start`,
+      planId: PLAN_ID,
+      operation: { kind: "progress", progress: { status: "InProgress", summary: "ready", evidence_paths: [] } },
+    });
+    const sourceSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: sourcePath, encoding: "utf8" }).trim();
+    const reports = ["qc.md", "qc-consolidated.md", "qa.md"].map((name) => join(harness, "plans", PLAN_ID, name));
+    reports.forEach((path) => writeText(path, "# Verification gate fixture evidence\n"));
+    const completeRequest = (opId: string) => ({
+      operationId: opId,
+      planId: PLAN_ID,
+      operation: {
+        kind: "complete" as const,
+        evidence: {
+          source_sha: sourceSha,
+          review_base: sourceSha,
+          review_head: sourceSha,
+          qc: { decision: "Approve" as const, reports: [reports[0]!], consolidated: reports[1]! },
+          acceptance: { gate: "pm-acceptance" as const, decision: "pass" as const, report: reports[2]! },
+        },
+      },
+    });
+    return { fixture, harness, planPath, sourceSha, prepared, completeRequest };
+  }
+
+  const syncPlanDoc = [
+    "---",
+    `plan_id: ${PLAN_ID}`,
+    "verification_surface: api",
+    "verification_cadence: sync-checkpoint",
+    "goal_contract_revision: r1",
+    "---",
+    "",
+    "## Goal Contract",
+    "",
+    "- G1: Return 200 ok",
+    "",
+    "## Verification Checkpoints",
+    "",
+    "- CP1: goals=G1; probe=GET /health returns 200",
+    "",
+  ].join("\n");
+
+  const asyncPlanDoc = [
+    "---",
+    `plan_id: ${PLAN_ID}`,
+    "verification_surface: cli",
+    "verification_cadence: async-sidecar",
+    "goal_contract_revision: r1",
+    "---",
+    "",
+    "## Goal Contract",
+    "",
+    "- G1: Keep CLI exit code 0",
+    "",
+    "## Async Verification",
+    "",
+    "- base_sha: base000",
+    "- bootstrap: bun install",
+    "- probe: run CLI smoke",
+    "- scenarios: default-case",
+    "- redaction: none",
+    "",
+  ].join("\n");
+
+  test("sync-checkpoint plan emits cadence-active warning on prepare and soft-lands incomplete plan done with warning", async () => {
+    const { fixture, prepared, completeRequest } = await verificationPlanFixture(
+      "verify-sync-gate",
+      syncPlanDoc,
+    );
+    expect(prepared.recovery?.warnings.some((w) => w.code === "verification.cadence-active")).toBe(true);
+    expect(prepared.recovery?.warnings[0]?.message).toContain("mstar verify init");
+
+    const softCompleted = await mutateExecutionPlan(
+      domainContext(fixture.context, fixture.coordinatorCaller),
+      completeRequest("op-sync-soft"),
+    );
+    expect(softCompleted.data.plan.status).toBe("Done");
+    expect(softCompleted.recovery?.warnings.some((w) => w.code === "verification.incomplete")).toBe(true);
+    expect(softCompleted.recovery?.warnings[0]?.message).toContain("CP1");
+    expect(softCompleted.recovery?.warnings[0]?.message).toContain(`mstar verify status --workflow ${WORKFLOW_ID}`);
+
+    const clean = await verificationPlanFixture("verify-sync-clean", syncPlanDoc);
+    initVerification({ harnessRoot: clean.harness, workflowId: WORKFLOW_ID, planId: PLAN_ID, planFilePath: clean.planPath });
+    const obsPath = join(clean.harness, "obs", "cp1.txt");
+    const reportPath = join(clean.harness, "reports", "cp1.md");
+    writeText(obsPath, "HTTP 200 ok\n");
+    writeText(reportPath, "CP1 verified on-track.\n");
+    const pkt = buildVerificationPacket({ harnessRoot: clean.harness, workflowId: WORKFLOW_ID, cp: "CP1", observationPath: obsPath });
+    recordVerification({
+      harnessRoot: clean.harness,
+      workflowId: WORKFLOW_ID,
+      cp: "CP1",
+      cpSha: clean.sourceSha,
+      verdict: "on-track",
+      packetPath: pkt.packet_path,
+      reportPath,
+    });
+
+    const completed = await mutateExecutionPlan(
+      domainContext(clean.fixture.context, clean.fixture.coordinatorCaller),
+      clean.completeRequest("op-sync-pass"),
+    );
+    expect(completed.data.plan.status).toBe("Done");
+    expect(completed.recovery?.warnings.some((w) => w.code === "verification.incomplete")).toBe(false);
+  });
+
+  test("open impl-drift memo blocks plan done until fixed-and-reverified with same-CP on-track recovery", async () => {
+    const { fixture, harness, planPath, sourceSha, completeRequest } = await verificationPlanFixture(
+      "verify-memo-gate",
+      syncPlanDoc,
+    );
+    initVerification({ harnessRoot: harness, workflowId: WORKFLOW_ID, planId: PLAN_ID, planFilePath: planPath });
+    const failReport = join(harness, "reports", "cp1-fail.md");
+    writeText(failReport, "Returned 500.\n");
+    const drift = recordVerification({
+      harnessRoot: harness,
+      workflowId: WORKFLOW_ID,
+      cp: "CP1",
+      cpSha: sourceSha,
+      verdict: "impl-drift",
+      reportPath: failReport,
+      counterexample: "Expected 200 got 500",
+    });
+    expect(drift.memo).not.toBeNull();
+
+    const refusal = await refusalOf(() =>
+      mutateExecutionPlan(domainContext(fixture.context, fixture.coordinatorCaller), completeRequest("op-memo-refuse")),
+    );
+    expect(refusal.code).toBe("coordination.steering-unresolved");
+    expect(refusal.message).toContain("mstar verify resolve-memo");
+    expect(refusal.details).toMatchObject({ open_memos: [drift.memo!.memo_id] });
+
+    const passReport = join(harness, "reports", "cp1-pass.md");
+    writeText(passReport, "Returned 200.\n");
+    const recovery = recordVerification({
+      harnessRoot: harness,
+      workflowId: WORKFLOW_ID,
+      cp: "CP1",
+      cpSha: sourceSha,
+      verdict: "on-track",
+      reportPath: passReport,
+    });
+    resolveSteeringMemo({
+      harnessRoot: harness,
+      workflowId: WORKFLOW_ID,
+      memoId: drift.memo!.memo_id,
+      disposition: "fixed-and-reverified",
+      recoveryAttemptId: recovery.attempt.attempt_id,
+    });
+
+    const completed = await mutateExecutionPlan(
+      domainContext(fixture.context, fixture.coordinatorCaller),
+      completeRequest("op-memo-pass"),
+    );
+    expect(completed.data.plan.status).toBe("Done");
+  });
+
+  test("hand-written open steering memo on disk refuses plan done", async () => {
+    const { fixture, harness, planPath, sourceSha, completeRequest } = await verificationPlanFixture(
+      "verify-disk-memo-gate",
+      syncPlanDoc,
+    );
+    initVerification({ harnessRoot: harness, workflowId: WORKFLOW_ID, planId: PLAN_ID, planFilePath: planPath });
+    const passReport = join(harness, "reports", "cp1-pass.md");
+    writeText(passReport, "CP1 passed.\n");
+    recordVerification({
+      harnessRoot: harness,
+      workflowId: WORKFLOW_ID,
+      cp: "CP1",
+      cpSha: sourceSha,
+      verdict: "on-track",
+      reportPath: passReport,
+    });
+    writeText(
+      join(harness, "evidence", WORKFLOW_ID, "steering", "hand-memo.md"),
+      "---\nmemo_id: hand-01\nstatus: open\n---\n\n# Unresolved\n",
+    );
+
+    const refusal = await refusalOf(() =>
+      mutateExecutionPlan(domainContext(fixture.context, fixture.coordinatorCaller), completeRequest("op-disk-memo-refuse")),
+    );
+    expect(refusal.code).toBe("coordination.steering-unresolved");
+    expect(refusal.details).toMatchObject({ open_memos: ["hand-01"] });
+
+    const resolved = resolveSteeringMemo({
+      harnessRoot: harness,
+      workflowId: WORKFLOW_ID,
+      memoId: "hand-01",
+      disposition: "owner-waived",
+      reason: "Reviewed and waived by owner",
+    });
+    expect(resolved.memo.status).toBe("resolved");
+
+    const completed = await mutateExecutionPlan(
+      domainContext(fixture.context, fixture.coordinatorCaller),
+      completeRequest("op-disk-memo-recovered"),
+    );
+    expect(completed.data.plan.status).toBe("Done");
+  });
+
+  test("async-sidecar plan soft-lands incomplete single-obs completion with warning and clears warning after paired pass", async () => {
+    const { fixture, harness, planPath, sourceSha, prepared, completeRequest } = await verificationPlanFixture(
+      "verify-async-gate",
+      asyncPlanDoc,
+    );
+    expect(prepared.recovery?.warnings.some((w) => w.code === "verification.cadence-active")).toBe(true);
+    initVerification({ harnessRoot: harness, workflowId: WORKFLOW_ID, planId: PLAN_ID, planFilePath: planPath });
+    const reportPath = join(harness, "reports", "sidecar.md");
+    writeText(reportPath, "Single observation only.\n");
+    recordVerification({
+      harnessRoot: harness,
+      workflowId: WORKFLOW_ID,
+      cp: "sidecar-1",
+      cpSha: sourceSha,
+      verdict: "on-track",
+      reportPath,
+    });
+
+    const softCompleted = await mutateExecutionPlan(
+      domainContext(fixture.context, fixture.coordinatorCaller),
+      completeRequest("op-async-soft"),
+    );
+    expect(softCompleted.data.plan.status).toBe("Done");
+    expect(softCompleted.recovery?.warnings.some((w) => w.code === "verification.incomplete")).toBe(true);
+    expect(softCompleted.recovery?.warnings[0]?.message).toContain("sidecar");
+
+    const paired = await verificationPlanFixture("verify-async-paired", asyncPlanDoc);
+    initVerification({ harnessRoot: paired.harness, workflowId: WORKFLOW_ID, planId: PLAN_ID, planFilePath: paired.planPath });
+    const pairedReport = join(paired.harness, "reports", "sidecar-paired.md");
+    writeText(pairedReport, "Paired pass.\n");
+    const baseObs = join(paired.harness, "obs", "base.txt");
+    const cpObs = join(paired.harness, "obs", "cp.txt");
+    writeText(baseObs, "exit=0\n");
+    writeText(cpObs, "exit=0\n");
+    const pkt = buildVerificationPacket({
+      harnessRoot: paired.harness,
+      workflowId: WORKFLOW_ID,
+      cp: "sidecar-2",
+      baseObservationPath: baseObs,
+      cpObservationPath: cpObs,
+    });
+    recordVerification({
+      harnessRoot: paired.harness,
+      workflowId: WORKFLOW_ID,
+      cp: "sidecar-2",
+      cpSha: paired.sourceSha,
+      verdict: "on-track",
+      packetPath: pkt.packet_path,
+      reportPath: pairedReport,
+      baseObservationPath: baseObs,
+      cpObservationPath: cpObs,
+    });
+
+    const completed = await mutateExecutionPlan(
+      domainContext(paired.fixture.context, paired.fixture.coordinatorCaller),
+      paired.completeRequest("op-async-pass"),
+    );
+    expect(completed.data.plan.status).toBe("Done");
+    expect(completed.recovery?.warnings.some((w) => w.code === "verification.incomplete")).toBe(false);
+  });
+
+  test("final cadence plan completes unaffected by verification runtime", async () => {
+    const finalPlanDoc = [
+      "---",
+      `plan_id: ${PLAN_ID}`,
+      "verification_surface: cli",
+      "verification_cadence: final",
+      "---",
+      "",
+      "# Final Plan",
+      "",
+    ].join("\n");
+    const { fixture, prepared, completeRequest } = await verificationPlanFixture("verify-final-gate", finalPlanDoc);
+    expect(prepared.recovery?.warnings).toEqual([]);
+    const completed = await mutateExecutionPlan(
+      domainContext(fixture.context, fixture.coordinatorCaller),
+      completeRequest("op-final-pass"),
+    );
+    expect(completed.data.plan.status).toBe("Done");
+    expect(completed.recovery?.warnings).toEqual([]);
+  });
+
+  test("open steering memo on final-cadence ad-hoc workspace blocks plan done until resolved", async () => {
+    const finalPlanDoc = [
+      "---",
+      `plan_id: ${PLAN_ID}`,
+      "verification_surface: cli",
+      "verification_cadence: final",
+      "---",
+      "",
+      "# Final Plan",
+      "",
+    ].join("\n");
+    const { fixture, harness, planPath, sourceSha, completeRequest } = await verificationPlanFixture(
+      "verify-final-memo-gate",
+      finalPlanDoc,
+    );
+    initVerification({ harnessRoot: harness, workflowId: WORKFLOW_ID, planId: PLAN_ID, planFilePath: planPath });
+    const drift = recordVerification({
+      harnessRoot: harness,
+      workflowId: WORKFLOW_ID,
+      cp: "CP1",
+      cpSha: sourceSha,
+      verdict: "impl-drift",
+      counterexample: "Ad-hoc drift blocks done",
+    });
+
+    const refusal = await refusalOf(() =>
+      mutateExecutionPlan(domainContext(fixture.context, fixture.coordinatorCaller), completeRequest("op-final-memo-refuse")),
+    );
+    expect(refusal.code).toBe("coordination.steering-unresolved");
+    expect(refusal.details).toMatchObject({ open_memos: [drift.memo!.memo_id] });
+
+    resolveSteeringMemo({
+      harnessRoot: harness,
+      workflowId: WORKFLOW_ID,
+      memoId: drift.memo!.memo_id,
+      disposition: "owner-waived",
+      reason: "Reviewed and waived by owner",
+    });
+    const completed = await mutateExecutionPlan(
+      domainContext(fixture.context, fixture.coordinatorCaller),
+      completeRequest("op-final-memo-pass"),
+    );
+    expect(completed.data.plan.status).toBe("Done");
   });
 });

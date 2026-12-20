@@ -85,6 +85,10 @@ export const RECOVERY_INTENTS = [
   "worktree.cleanup",
   "review.prepare",
   "review.prepare-recover",
+  "verify.manifest-status",
+  "verify.packet-clean",
+  "verify.attempt-status",
+  "verify.resolve-memo-retry",
   // see packages/commands/src/refusal-recovery.ts (terminal) — these arms become typed terminal actions: one repair each, no fake argv.
   "collab.cutover-conflict",
   "collab.cutover-required",
@@ -344,6 +348,10 @@ const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
   // in-flight operation by its own identity, then resume can continue.
   // see packages/engine/src/domains/workflow/run-resume.ts (resumeCheckpoint)
   sharedGuard("resume.ambiguous-operation", "packages/engine/src/domains/workflow/run-resume.ts", "in-flight-operation", "sdd.settle-operation"),
+  sharedGuard("verify.manifest-conflict", "packages/engine/src/domains/workflow/verification.ts", "verify-manifest", "verify.manifest-status"),
+  sharedGuard("verify.packet-contaminated", "packages/engine/src/domains/workflow/verification.ts", "verify-packet", "verify.packet-clean"),
+  sharedGuard("verify.attempt-duplicate", "packages/engine/src/domains/workflow/verification.ts", "verify-attempt", "verify.attempt-status"),
+  sharedGuard("verify.recovery-invalid", "packages/engine/src/domains/workflow/verification.ts", "verify-recovery", "verify.resolve-memo-retry"),
   // A recorded comparison whose ends share no history: choose a range whose two
   // ends share history and rerun the same review run.
   // see packages/commands/src/families/review.impl.ts (rangeUsable)

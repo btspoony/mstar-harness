@@ -29,6 +29,7 @@ export { getIssueCommandDefinitions } from "./families/issue.js";
 export { getIssueSyncCommandDefinitions } from "./families/issue-sync.js";
 export { getStoreCommandDefinitions } from "./families/store.js";
 export { getSddCommandDefinitions } from "./families/sdd.js";
+export { getVerifyCommandDefinitions } from "./families/verify.js";
 export { getCommandSchemas, getPayloadSchema, getSchemaCommandDefinitions } from "./families/schema.js";
 export { getValidationCommandDefinitions } from "./families/validation.js";
 export { getAuditCommandDefinitions } from "./families/audit.js";

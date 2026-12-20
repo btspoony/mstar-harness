@@ -14,6 +14,7 @@ import { getIssueCommandDefinitions } from "./families/issue.js";
 import { getMilestoneCommandDefinitions } from "./families/milestone.js";
 import { getIssueSyncCommandDefinitions } from "./families/issue-sync.js";
 import { getSddCommandDefinitions } from "./families/sdd.js";
+import { getVerifyCommandDefinitions } from "./families/verify.js";
 import { getValidationCommandDefinitions } from "./families/validation.js";
 import { getAuditCommandDefinitions } from "./families/audit.js";
 import { getReviewCommandDefinitions } from "./families/review.js";
@@ -58,6 +59,7 @@ const catalogWithoutSchema: CommandDefinition[] = [
   ...getStoreCommandDefinitions(),
   ...getExecutionLedgerCommandDefinitions(),
   ...getSddCommandDefinitions(),
+  ...getVerifyCommandDefinitions(),
   ...getAuditCommandDefinitions(),
   ...getValidationCommandDefinitions(),
   ...getReviewCommandDefinitions(),

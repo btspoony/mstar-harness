@@ -20,7 +20,7 @@
  * Run: `bun run matrix:refusal-recovery` (`--json` for the machine form).
  */
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { ensureCollaborationAuthority, mutateExecutionWorkflow } from "../packages/engine/src/application/index.js";
@@ -1071,6 +1071,77 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
           "--progress", JSON.stringify({ status: "InProgress", summary: "matrix recovered holder", evidence_paths: [] }),
           "--operation", "matrix-recovered-progress", "--harness", state.harness,
         ], state.root, { MSTAR_HOST_SESSION_ID: "matrix-recovered" }).status === "ok",
+      };
+    },
+  },
+  "verify.manifest-conflict": {
+    "verify-manifest": async (state) => {
+      const planFile = join(state.harness, "plans", `${PLAN_ID}.md`);
+      const wfId = "wf-verify-conflict";
+      const init = cli(["verify", "init", "--workflow", wfId, "--plan", PLAN_ID, "--plan-file", planFile, "--harness", state.harness], state.root);
+      if (init.status !== "ok") throw new Error(`matrix: verify init refused: ${init.code}`);
+      const carrier = cli(["verify", "init", "--workflow", wfId, "--plan", "other-plan", "--plan-file", planFile, "--harness", state.harness], state.root);
+      return {
+        carrier, seen: carrier.code === "verify.manifest-conflict",
+        facts: { "<workflow-id>": wfId },
+        cleared: () => cli(["verify", "status", "--workflow", wfId, "--harness", state.harness], state.root).status === "ok",
+      };
+    },
+  },
+  "verify.packet-contaminated": {
+    "verify-packet": async (state) => {
+      const planFile = join(state.harness, "plans", `${PLAN_ID}.md`);
+      const wfId = "wf-verify-packet";
+      const init = cli(["verify", "init", "--workflow", wfId, "--plan", PLAN_ID, "--plan-file", planFile, "--harness", state.harness], state.root);
+      if (init.status !== "ok") throw new Error(`matrix: verify init refused: ${init.code}`);
+      const badObs = join(state.scratch, "bad.diff");
+      const cleanObs = join(state.scratch, "clean.txt");
+      writeFileSync(badObs, "diff --git a/x.ts b/x.ts\n");
+      writeFileSync(cleanObs, "runtime status ok\n");
+      const carrier = cli(["verify", "packet", "--workflow", wfId, "--cp", "CP1", "--observation", badObs, "--harness", state.harness], state.root);
+      return {
+        carrier, seen: carrier.code === "verify.packet-contaminated",
+        facts: { "<workflow-id>": wfId, "<CPk>": "CP1", "<abs-path>": cleanObs, "<text>": "runtime status ok" },
+        cleared: () => {
+          const status = cli(["verify", "status", "--workflow", wfId, "--harness", state.harness], state.root);
+          const packetsDir = join(state.harness, "evidence", wfId, "packets");
+          return status.status === "ok" && existsSync(packetsDir) && readdirSync(packetsDir).some((name) => name.endsWith(".md"));
+        },
+      };
+    },
+  },
+  "verify.attempt-duplicate": {
+    "verify-attempt": async (state) => {
+      const planFile = join(state.harness, "plans", `${PLAN_ID}.md`);
+      const wfId = "wf-verify-attempt";
+      const init = cli(["verify", "init", "--workflow", wfId, "--plan", PLAN_ID, "--plan-file", planFile, "--harness", state.harness], state.root);
+      if (init.status !== "ok") throw new Error(`matrix: verify init refused: ${init.code}`);
+      const first = cli(["verify", "record", "--workflow", wfId, "--cp", "CP1", "--verdict", "on-track", "--attempt-id", "att-001", "--harness", state.harness], state.root);
+      if (first.status !== "ok") throw new Error(`matrix: verify record refused: ${first.code}`);
+      const carrier = cli(["verify", "record", "--workflow", wfId, "--cp", "CP1", "--verdict", "on-track", "--attempt-id", "att-001", "--harness", state.harness], state.root);
+      return {
+        carrier, seen: carrier.code === "verify.attempt-duplicate",
+        facts: { "<workflow-id>": wfId },
+        cleared: () => cli(["verify", "status", "--workflow", wfId, "--harness", state.harness], state.root).status === "ok",
+      };
+    },
+  },
+  "verify.recovery-invalid": {
+    "verify-recovery": async (state) => {
+      const planFile = join(state.harness, "plans", `${PLAN_ID}.md`);
+      const wfId = "wf-verify-recovery";
+      const init = cli(["verify", "init", "--workflow", wfId, "--plan", PLAN_ID, "--plan-file", planFile, "--harness", state.harness], state.root);
+      if (init.status !== "ok") throw new Error(`matrix: verify init refused: ${init.code}`);
+      const drift = cli(["verify", "record", "--workflow", wfId, "--cp", "CP1", "--verdict", "impl-drift", "--summary", "drift", "--harness", state.harness], state.root);
+      const memoId = String((drift.data?.memo as { memo_id?: string } | undefined)?.memo_id ?? "memo-001");
+      const carrier = cli(["verify", "resolve-memo", "--workflow", wfId, "--memo", memoId, "--disposition", "fixed-and-reverified", "--harness", state.harness], state.root);
+      return {
+        carrier, seen: carrier.code === "verify.recovery-invalid",
+        facts: { "<workflow-id>": wfId, "<memo-id>": memoId, "<text>": "verified in matrix" },
+        cleared: () => {
+          const status = cli(["verify", "status", "--workflow", wfId, "--harness", state.harness], state.root);
+          return status.status === "ok" && Array.isArray(status.data?.open_memos) && (status.data.open_memos as unknown[]).length === 0;
+        },
       };
     },
   },
