@@ -6,7 +6,31 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { emitHookStatus } from "./src/rex-status.mjs";
+
+function emitHookStatus(update) {
+  if (!process.env.REX_BLOCK || process.env.MSTAR_REX_STATUS === "0" || process.env.MSTAR_REX_STATUS === "off") return;
+  const pairs = ["id=mstar/hook", "app=mstar", `state=${update.state}`];
+  if (update.state === "blocked" && update.kind !== undefined) pairs.push(`kind=${update.kind}`);
+  const payload = `\x1b]7501;${pairs.join(":")}\x1b\\`;
+  let fd;
+  try {
+    fd = fs.openSync("/dev/tty", "w");
+  } catch {
+    fd = undefined;
+  }
+  if (fd !== undefined) {
+    try {
+      fs.writeSync(fd, payload);
+    } catch {
+    } finally {
+      try { fs.closeSync(fd); } catch {}
+    }
+    return;
+  }
+  if (process.stderr.isTTY === true) {
+    try { process.stderr.write(payload); } catch {}
+  }
+}
 
 function readStdinJson() {
   try {

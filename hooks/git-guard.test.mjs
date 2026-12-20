@@ -81,7 +81,9 @@ function runGuardStatus(command, options = {}) {
     writeFileSync(inputPath, JSON.stringify({ tool_name: "Bash", cwd, tool_input: { command } }));
     const result = spawnSync(
       "/bin/sh",
-      ["-c", 'exec script -q /dev/null /bin/sh -c "$MSTAR_HOOK_TEST_COMMAND" < /dev/null'],
+      ["-c", process.platform === "darwin"
+        ? 'exec script -q /dev/null /bin/sh -c "$MSTAR_HOOK_TEST_COMMAND" < /dev/null'
+        : 'exec script -q -e -c "$MSTAR_HOOK_TEST_COMMAND" /dev/null'],
       {
         cwd,
         env: {

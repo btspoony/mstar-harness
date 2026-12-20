@@ -428,7 +428,6 @@ function runRegisteredStatusCases(): StatusAdapterResult[] {
     { name: "raw", command: "status.raw", effects: ["write"], envelope: okEnvelope("status.raw"), raw: "raw-command-output" },
     { name: "decode-error", command: "plan.progress", effects: ["write"], decodeThrows: true },
   ];
-  // The child must mock the status module before loading the adapter, so these imports stay dynamic.
   const script = `
     import { mock } from "bun:test";
     import { Command } from "commander";

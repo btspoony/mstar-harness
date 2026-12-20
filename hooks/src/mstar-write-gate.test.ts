@@ -134,7 +134,9 @@ function runGateWithTty(
   writeFileSync(inputPath, typeof payload === "string" ? payload : JSON.stringify(payload));
   const proc = spawnSync(
     "/bin/sh",
-    ["-c", 'exec script -q /dev/null /bin/sh -c "$MSTAR_HOOK_TEST_COMMAND" < /dev/null'],
+    ["-c", process.platform === "darwin"
+      ? 'exec script -q /dev/null /bin/sh -c "$MSTAR_HOOK_TEST_COMMAND" < /dev/null'
+      : 'exec script -q -e -c "$MSTAR_HOOK_TEST_COMMAND" /dev/null'],
     {
       env: {
         ...env,
