@@ -7,7 +7,7 @@ For `orche`,`mgr`,`pm`. Read carrier skill/schema for flags; never invent.
 3. **Launch** (`orche`/`mgr`): unique-name bg at cwd;read id(no predict);task in prompt(unaccepted:read once).
 4. **Send:** bounded(purpose,gaps,expected);`sent` on acceptance.
 5. **Observe:** inspect before retry; never blind-resend.
-6. **Patrol (opt,RO):** event/timer(no sleep);back off,cancel at end,no nudge.
+6. **Patrol (opt,RO):** event/timer(no sleep);back off,cancel at end,never nudge healthy runs.
 7. **Cleanup:** release only yours;leave user sessions;close worktrees per contract.
 
 ## States
