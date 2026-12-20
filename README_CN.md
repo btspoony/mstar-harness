@@ -41,20 +41,20 @@ Morning Star 6.0 是一款面向 12 款 AI 编程工具的确定性多代理交�
 
 | 宿主 | MCP | 角色子代理 | 运行时门禁与 Hooks | 跨会话 `orche` | UI |
 | --- | :---: | :---: | :---: | :---: | :---: |
-| **dsh** | 🔧 Profile | ✅ Agent Teams | ✅ 原生门禁 | ✅ Agent Teams + 🔧 `herdr` | ✅ 侧边栏 |
-| **omp** | ✅ | ✅ | ✅ 原生协调器 | ✅ `agent://` + 🔧 `herdr` | — |
-| **OpenCode** | ✅ | ✅ | ✅ 工具门禁 | 🔧 `herdr` | — |
-| **ZCode** | ✅ | ✅ | ✅ CLI Hooks | 🔧 `herdr` | — |
-| **Cursor** | ✅ | ✅ 可续接 | — | 🔧 `herdr` | — |
-| **Codex** | ✅ | 🔧 CLI 初始化 | — | 🔧 `herdr` | — |
-| **Antigravity（agy）** | ✅ | 🔧 CLI 初始化 | — | 🔧 `herdr` | — |
-| **Kimi Code** | ✅ | 🔧 内置 + Swarm | — | 🔧 `herdr` | — |
-| **StepCode** | ✅ | 🔧 角色 / 通用 | — | 🔧 `herdr` | — |
-| **Devin** | ✅ | ✅ CLI / 云端 | ✅ 云端隔离 | ✅ 云端 + 🔧 `herdr` | — |
-| **Qoder** | ✅ | ✅ | ✅ CLI Hooks | 🔧 `herdr` | — |
-| **Claude Code** | 🔧 手动配置 | 🧪 待实测 | — | 🔧 `herdr` | — |
+| **dsh** | 🔧 Profile | ✅ Agent Teams | ✅ 原生门禁 | ✅ Agent Teams + 🔧 `herdr` / `rex` | ✅ 侧边栏 |
+| **omp** | ✅ | ✅ | ✅ 原生协调器 | ✅ `agent://` + 🔧 `herdr` / `rex` | — |
+| **OpenCode** | ✅ | ✅ | ✅ 工具门禁 | 🔧 `herdr` / `rex` | — |
+| **ZCode** | ✅ | ✅ | ✅ CLI Hooks | 🔧 `herdr` / `rex` | — |
+| **Cursor** | ✅ | ✅ 可续接 | — | 🔧 `herdr` / `rex` | — |
+| **Codex** | ✅ | 🔧 CLI 初始化 | — | 🔧 `herdr` / `rex` | — |
+| **Antigravity（agy）** | ✅ | 🔧 CLI 初始化 | — | 🔧 `herdr` / `rex` | — |
+| **Kimi Code** | ✅ | 🔧 内置 + Swarm | — | 🔧 `herdr` / `rex` | — |
+| **StepCode** | ✅ | 🔧 角色 / 通用 | — | 🔧 `herdr` / `rex` | — |
+| **Devin** | ✅ | ✅ CLI / 云端 | ✅ 云端隔离 | ✅ 云端 + 🔧 `herdr` / `rex` | — |
+| **Qoder** | ✅ | ✅ | ✅ CLI Hooks | 🔧 `herdr` / `rex` | — |
+| **Claude Code** | 🔧 手动配置 | 🧪 待实测 | — | 🔧 `herdr` / `rex` | — |
 
-图例：✅ 原生内置 · 🔧 需初始化 / 手动配置 / 通过 `herdr` 或 `herdr-core` 驱动 · 🧪 待实测 · — 共享本地 Dashboard 与 CI 兜底。
+图例：✅ 原生内置 · 🔧 需初始化 / 手动配置 / 通过 `herdr` / `herdr-core` / `rex` 驱动 · 🧪 待实测 · — 共享本地 Dashboard 与 CI 兜底。
 
 各宿主快速安装（完整参数见 [`INSTALL.md`](INSTALL.md)）：
 
