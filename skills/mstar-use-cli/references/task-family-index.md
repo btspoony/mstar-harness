@@ -4,8 +4,10 @@
 
 ## Index
 
-Start with the intended ordinary action, not a universal preflight chain. The acquired primary coordinator's own reference/current scope token/operation id may be derived where unambiguous; explicit constraints validate. Address row actions with --plan and select workflow when needed. Genuine missing configuration/source facts use revisable prepare; defaults do not require a ceremonial record.
-The CLI publishes each command's owning skill itself: a refusal envelope carries `details.skill` and `mstar <family> <verb> --help` ends with a `Skill:` line — read that skill for the semantics. This table owns task→family grouping only.
+Start with the intended ordinary action, not a preflight chain: the coordinator's reference/token/operation id derive when unambiguous; explicit constraints validate. Address row actions with --plan (select workflow when needed). Missing source/config facts use prepare; defaults need no ceremony.
+The CLI publishes each command's owning skill (`details.skill` on refusals; `Skill:` in `--help`); read that skill for semantics. This table owns task→family grouping only.
+
+Red: safety/merge/store locks, `verify.packet-contaminated`, `coordination.steering-unresolved`. Yellow (`recovery.warnings[]`): QC/PM Acceptance, plan-quality lints, compass headers, missing CPs/manifest, `delivery.merge-unverified-locally`.
 
 | Task | Family |
 |---|---|
@@ -13,10 +15,10 @@ The CLI publishes each command's owning skill itself: a refusal envelope carries
 | Bootstrap/resume the workflow coordinator only | `mstar workflow resume` |
 | Revise row source metadata and acceptance/cleanup configuration (the Prepare view and its amendments) | `mstar plan prepare` |
 | Update progress; capture findings on this plan as linked issues; close one with its disposition | `mstar plan progress`, `mstar plan issue-add`, `mstar plan issue-close` |
-| Record Done directly from QC/PM Acceptance and declared-route proof | `mstar plan done` |
+| Record Done directly from QC/PM Acceptance and declared-route proof (Yellow warns; open Steering Memos hard-refuse) | `mstar plan done` |
 | Register a standalone plan workflow; record delivery evidence | `mstar plan run`, `mstar workflow evidence` |
-| Run/register an iteration one-shot; read its authored and execution status; query the phase gate; check push cadence | `mstar iteration run`, `mstar iteration status`, `mstar iteration next`, `mstar iteration push-check` |
-| Close one finished lifecycle (terminal workflow state + root unregister in the current authority) | `mstar workflow close` |
+| Run/register an iteration; read status; query phase gate; check push cadence | `mstar iteration run`, `mstar iteration status`, `mstar iteration next`, `mstar iteration push-check` |
+| Close one finished lifecycle (terminal workflow state + root unregister; squashed landing warns) | `mstar workflow close` |
 | Return a `failed`/`stopped` lifecycle to `running` on the same id under explicit operator authorization (`completed` is never reopened) | `mstar workflow resume` |
 | Validate a coordination document before trusting or replacing it | `mstar status validate` |
 | Read the open-issue rollup; enforce a plan's findings-cleanup mode over the issues linked to it | `mstar issue tech-debt`, `mstar plan findings-cleanup` |
@@ -33,7 +35,8 @@ The CLI publishes each command's owning skill itself: a refusal envelope carries
 | Register the workflow's dedicated delivery checkout or an operation checkout (never creates one) | `mstar worktree register` |
 | Post-merge worktree and branch cleanup (dry-run first) | `mstar worktree cleanup` |
 | SDD helpers: workspace, brief, branch diff package, bound launch | `mstar sdd workspace`, `mstar sdd task-brief`, `mstar sdd review-package`, `mstar sdd check-context`, `mstar sdd exec` |
-| Deterministic verification runtime (non-seat; MCP `mstar_verify`): manifest, blind packet, optional-report verdict, forgiving memo disposition, soft-lint status | `mstar verify init`, `mstar verify packet`, `mstar verify record`, `mstar verify resolve-memo`, `mstar verify status` |
+| Verification runtime (non-seat; MCP `mstar_verify`), standalone/lazy-init (`--goal`/`--goal-file`, no `store.db`/plan): manifest, blind packet, optional report, memo disposition, soft-lint | `mstar verify init`, `mstar verify packet`, `mstar verify record`, `mstar verify resolve-memo`, `mstar verify status` |
+| Resolve a direct role closure inline (`--role`/`--request-kind`, no temp Assignment file; `--assignment` authoritative) or from an Assignment | `mstar roles direct` |
 | Evaluate a phase-transition gate; probe push cadence | `mstar iteration next`, `mstar iteration push-check` |
 | Resolve the harness / plan / SDD / workflow / project / specs / knowledge / adr dirs; check that resolved result paths are committable and process state stays in the control root | `mstar harness paths`, `mstar harness paths --check` |
 | Read/export or mutate issues in the repository collaboration issue store (`add` / `list` / `show` / `occurrence` / `triage` / `close` / `move` / `waive` / `duplicate` / `supersede` / `link` / `export`) | `mstar issue …` |
@@ -54,6 +57,6 @@ The CLI publishes each command's owning skill itself: a refusal envelope carries
 | Discover one command or payload contract | `mstar schema` |
 | Draft an offline redacted issue report | `mstar harness report` |
 
-Per-family detail — refusal codes, JSON envelopes, sequence walkthroughs — is in the references listed at the end. Validator and lint families are indexed in `references/checks-and-lints.md`.
-Removed routes are cleanly absent, never halting handlers: the parser refuses the status residual/backlog verbs and the removed plan verbs (including `plan residual-add` / `residual-close`) as unknown commands — exit `2`, `command.invalid-input`; the retired `persist … residuals` kind is refused by its input schema the same way (exit `2`, `command.invalid-input`). Capture and disposition use `mstar plan issue-add` / `mstar plan issue-close` (or the unscoped `mstar issue` routes), never aliases.
+Per-family detail (refusals, envelopes, sequences) → references below; validators/lints → `references/checks-and-lints.md`.
+Removed routes are absent, not halt handlers: residual/backlog and removed plan verbs (incl. `residual-add`/`residual-close`) refuse as unknown (exit `2`, `command.invalid-input`), as does `persist … residuals`. Capture/disposition use `mstar plan issue-add`/`issue-close` or `mstar issue`, never aliases.
 
