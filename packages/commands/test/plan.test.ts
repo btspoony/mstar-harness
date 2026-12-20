@@ -214,7 +214,9 @@ describe("plan command family", () => {
     expect(parsed.success).toBe(true);
     if (parsed.success) expect(parsed.data.file).toBe(valid.file);
     expect(definition.input.safeParse({ ...valid, evidence: { evidence_paths: [] } }).success).toBe(false);
-    expect(definition.input.safeParse({ plan: "plan-a" }).success).toBe(false);
+    const omittedFile = definition.input.safeParse({ plan: "plan-a" });
+    expect(omittedFile.success).toBe(true);
+    if (omittedFile.success) expect(omittedFile.data.file).toBeUndefined();
     expect(contract.input.properties).toHaveProperty("file");
     expect(contract.payloadSchemas).toBeDefined();
     for (const verb of ["progress", "issue-add", "issue-close"] as const) {

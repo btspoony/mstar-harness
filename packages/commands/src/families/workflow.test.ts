@@ -460,12 +460,9 @@ describe("workflow envelopes carry next", () => {
       operation: `fixture-op-${++fixtureOpSeq}`,
       workflow: "wf-adopted", reason: "fixture second reopen", harness: harnessDir,
     }, sessionContext());
-    expect(repeated).toMatchObject({ status: "usage", code: "command.invalid-input" });
-    expect("message" in repeated ? repeated.message : "").toContain("--reason does not match");
-    const repeatedRecovery = repeated.details !== undefined && typeof repeated.details.recovery === "string" ? repeated.details.recovery : "";
-    const repeatedText = `${repeatedRecovery} ${JSON.stringify(repeated.next)}`;
-    expect(repeatedText).toContain("mstar plan status");
-    expect(repeatedText).not.toMatch(/session recover|workflow register|plan bind/);
+    expect(repeated).toMatchObject({ status: "refused", code: "execution.session-unavailable" });
+    expect(repeated.next?.[0]).toEqual(expect.arrayContaining(["mstar", "workflow", "resume", "--prior-session", "former-holder"]));
+    expect(repeated.next?.[0]).not.toContain("plan");
   });
 
   test("a repeated reopen by the recovered active coordinator never renames the revoked predecessor", async () => {
@@ -499,13 +496,13 @@ describe("workflow envelopes carry next", () => {
     } finally {
       store.close();
     }
-    const refused = await executeCommand("workflow.resume", {
+    const resumed = await executeCommand("workflow.resume", {
       operation: `fixture-op-${++fixtureOpSeq}`,
       workflow: "wf-recovered", reason: "fixture repeat reopen", harness: harnessDir,
     }, { ...context(), sessionId: "recovered-holder" });
-    expect(refused).toMatchObject({ status: "usage", code: "command.invalid-input" });
-    const seatText = `${typeof refused.details?.recovery === "string" ? refused.details.recovery : ""} ${JSON.stringify(refused.next)}`;
-    expect(seatText).toContain("mstar plan status");
+    expect(resumed).toMatchObject({ status: "ok", code: "workflow.resume.ok" });
+    expect(resumed.next?.[0]?.slice(0, 3)).toEqual(["mstar", "plan", "status"]);
+    const seatText = `${JSON.stringify(resumed.status === "ok" ? resumed.data : undefined)} ${JSON.stringify(resumed.next)}`;
     expect(seatText).not.toContain("former-holder");
     expect(seatText).not.toContain("--prior-session");
   });

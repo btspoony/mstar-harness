@@ -14,7 +14,7 @@ import { executeSessionRecover } from "./session.js";
 import { executeStatusWorkflowClose } from "./status.js";
 import { executePlan } from "./plan.js";
 import { withLeafSeat } from "../identity-supplies.js";
-import { committedRegistrationReceipt, executeWorkflow, workflowRefusalNext } from "./workflow.impl.js";
+import { committedRegistrationReceipt, deriveFeatureCheckoutScope, executeWorkflow, workflowRefusalNext } from "./workflow.impl.js";
 import type { WorkflowInput } from "./workflow.js";
 import { scopedNext, withNavigation, type NavigationOutcome, type NavigationScope } from "./navigation.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
@@ -292,7 +292,7 @@ const planStatusInput = z.object({
 const planDoneInput = z.object({
   plan: z.string().min(1),
   workflow: z.string().min(1).optional(),
-  file: z.string().min(1),
+  file: z.string().min(1).optional(),
   deliveryBaseSha: z.string().min(1).optional(),
   deliveryResultSha: z.string().min(1).optional(),
   deliveryLayerRef: z.string().min(1).optional(),
@@ -381,7 +381,14 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         // without --operation replays the same bind/prepare receipts instead of
         // minting new ones for one target.
         // see packages/engine/src/domains/workflow/execution-registration.ts
-        const composeRun = async (planId: string, registration: unknown): Promise<CommandEnvelope> => {
+        const composeRun = async (
+          planId: string,
+          registration: unknown,
+          options?: {
+            anchors?: { branchBase?: string; branchWork?: string; branchTarget?: string };
+            admissionWarnings?: ReadonlyArray<{ code: string; message: string }>;
+          },
+        ): Promise<CommandEnvelope> => {
           const operation = input.operation
             ?? (registration !== null && typeof registration === "object" && "operationId" in registration && typeof registration.operationId === "string" ? registration.operationId : randomUUID());
           // The registration records the creator; the coordinator binding is what
@@ -394,36 +401,50 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           }, context);
           if (binding.status !== "ok") return publicEnvelope(id, binding);
           let preparation: unknown;
+          const explicitPreparation = input.worktreePath !== undefined || input.workingBranch !== undefined
+            || input.findingsCleanup !== undefined;
+          const derivedScope = !explicitPreparation && options?.anchors !== undefined
+            ? deriveFeatureCheckoutScope({
+              cwd: context.cwd,
+              harnessRoot: resolved.root,
+              protectedBranches: [options.anchors.branchBase, options.anchors.branchTarget],
+            })
+            : undefined;
+          const autoScope = derivedScope !== undefined && (options?.anchors?.branchWork === undefined || derivedScope.workingBranch === options.anchors.branchWork)
+            ? derivedScope
+            : undefined;
+          const effectiveWorktreePath = input.worktreePath ?? autoScope?.worktreePath;
+          const effectiveWorkingBranch = input.workingBranch ?? autoScope?.workingBranch;
           // The preparation payload is part of the operation identity: an identical
           // retry replays it, a changed payload gets a new id instead of colliding
           // with the registration-derived one.
           // see packages/engine/src/application/execution-coordination.ts
           const preparationDigest = createHash("sha256").update(JSON.stringify({
-            worktreePath: input.worktreePath ?? null,
-            workingBranch: input.workingBranch ?? null,
+            worktreePath: effectiveWorktreePath ?? null,
+            workingBranch: effectiveWorkingBranch ?? null,
             findingsCleanup: input.findingsCleanup ?? null,
           }), "utf8").digest("hex").slice(0, 16);
           const preparationOperation = input.operation === undefined ? `${operation}.prepare.${preparationDigest}` : `${operation}.prepare`;
-          const hasPreparation = input.worktreePath !== undefined || input.workingBranch !== undefined
-            || input.findingsCleanup !== undefined;
+          const hasPreparation = explicitPreparation || autoScope !== undefined;
           if (hasPreparation) {
             const prepared = await executePlan("plan.prepare", {
               workflow: planId,
               plan: planId,
-              ...(input.worktreePath === undefined ? {} : { worktreePath: input.worktreePath }),
-              ...(input.workingBranch === undefined ? {} : { workingBranch: input.workingBranch }),
+              ...(effectiveWorktreePath === undefined ? {} : { worktreePath: effectiveWorktreePath }),
+              ...(effectiveWorkingBranch === undefined ? {} : { workingBranch: effectiveWorkingBranch }),
               ...(input.findingsCleanup === undefined ? {} : { findingsCleanup: input.findingsCleanup }),
               ...(input.harness === undefined ? {} : { harness: input.harness }),
               operation: preparationOperation,
             }, context);
-            if (prepared.status !== "ok") return publicEnvelope(id, prepared);
-            preparation = withoutTokens(prepared.data);
+            if (prepared.status !== "ok") {
+              if (explicitPreparation) return publicEnvelope(id, prepared);
+            } else {
+              preparation = withoutTokens(prepared.data);
+            }
           }
+          const admissionWarnings = options?.admissionWarnings ?? [];
           const next = scopedNext([
             ["mstar", "plan", "status", "--workflow", planId, "--plan", planId],
-            ...(preparation === undefined
-              ? [["mstar", "plan", "prepare", "--workflow", planId, "--plan", planId, "--worktree-path", "<absolute-path>", "--working-branch", "<branch>"]]
-              : []),
           ], scopeOf(context, input.harness));
           return ok(id, {
             workflowId: planId,
@@ -431,6 +452,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
             registration: withoutTokens(registration),
             binding: withoutTokens("data" in binding ? binding.data : undefined),
             ...(preparation === undefined ? {} : { preparation }),
+            ...(admissionWarnings.length === 0 ? {} : { recovery: { warnings: admissionWarnings } }),
           }, next);
         };
         let registration: DerivedPlanRegistration;
@@ -577,13 +599,27 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         // registration replay must not depend on the document's current bytes.
         // see packages/engine/src/domains/workflow/execution-registration-request.ts
         const replayExpected = existing.some((workflow) => workflow.state.id === planId);
+        const admissionWarnings: Array<{ code: string; message: string }> = [];
         if (!replayExpected) {
           try {
-            assertPlanAdmission(readFileSync(registration.plan.file, "utf8"), `plan ${planId}`);
+            const warnings = assertPlanAdmission(readFileSync(registration.plan.file, "utf8"), `plan ${planId}`);
+            for (const warning of warnings) {
+              admissionWarnings.push({
+                code: warning.code,
+                message: warning.fix === undefined ? warning.message : `${warning.message} (fix: ${warning.fix})`,
+              });
+            }
           } catch (error) {
             const details = error !== null && typeof error === "object" && "details" in error ? error.details : undefined;
             const violations = details !== null && typeof details === "object" && "violations" in details ? details.violations : [];
-            return refused(id, "plan.run-quality", "the selected plan document fails the plan quality bar", "Correct the reported plan violations, then retry mstar plan run --plan-file <absolute-plan.md>.", { violations });
+            const warnings = details !== null && typeof details === "object" && "warnings" in details ? details.warnings : undefined;
+            return refused(
+              id,
+              "plan.run-quality",
+              "the selected plan document fails the plan quality bar",
+              "Correct the reported plan violations, then retry mstar plan run --plan-file <absolute-plan.md>.",
+              { violations, ...(Array.isArray(warnings) && warnings.length > 0 ? { warnings } : {}) },
+            );
           }
         }
         // The registration's replay identity is the INTENT: a caller-supplied
@@ -606,7 +642,10 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         };
         const registrationResult = await executeWorkflow("plan.run.register", registerInput, context);
         if (registrationResult.status !== "ok") return publicEnvelope(id, registrationResult);
-        return await composeRun(planId, registrationResult.data);
+        return await composeRun(planId, registrationResult.data, {
+          anchors: { branchBase, branchWork, branchTarget },
+          admissionWarnings,
+        });
       },
     },
     {
@@ -723,7 +762,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
       effects: ["write"],
       requirements: (["cli", "mcp"] as const).flatMap((route) => [
         { name: "plan", ownership: "caller" as const, route, required: true },
-        { name: "file", ownership: "caller" as const, route, required: true, constraint: "absolute completion evidence JSON holding QC reports, the consolidated QC decision and the PM Acceptance pass report" },
+        { name: "file", ownership: "caller" as const, route, required: false, constraint: "optional absolute completion evidence JSON holding QC reports, the consolidated QC decision and the PM Acceptance pass report; when omitted, completion proceeds with truthful advisory warnings" },
         { name: "operation", ownership: "caller" as const, route, required: false, constraint: "optional pinned completion replay id" },
       ]),
       description: "Record plan completion after the engine re-proves QC and PM Acceptance evidence, and report implementation completion and delivery completion as SEPARATE facts. It never merges, publishes, or closes the workflow.",
@@ -873,7 +912,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         const completed = await executePlan("plan.done.record", {
           workflow: completionWorkflow,
           plan: input.plan,
-          file: input.file,
+          ...(input.file === undefined ? { evidence: {} } : { file: input.file }),
           ...(input.deliveryBaseSha === undefined ? {} : { deliveryBaseSha: input.deliveryBaseSha }),
           ...(input.deliveryResultSha === undefined ? {} : { deliveryResultSha: input.deliveryResultSha }),
           ...(input.deliveryLayerRef === undefined ? {} : { deliveryLayerRef: input.deliveryLayerRef }),
@@ -893,7 +932,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           : undefined;
         const workflowId = input.workflow ?? receiptView;
         const completion = (delivery: Record<string, unknown>) => ({
-          implementation: { complete: true, evidence: input.file },
+          implementation: { complete: true, evidence: input.file ?? null },
           delivery,
         });
         const resolved = resolveProcessHarnessDir(context.cwd, input.harness);
@@ -1126,14 +1165,11 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         const steps: Record<string, unknown> = {};
         if (lifecycle === "running" && input.reason !== undefined) {
           // A retry of a recorded reopen or paused-lifecycle transition is
-          // recognized from its committed receipt READ-ONLY; no transition is
-          // run as a probe. A fresh running lifecycle with an irrelevant reason
-          // is still refused.
+          // recognized from its committed receipt READ-ONLY; a fresh running
+          // bind with --reason binds cleanly instead of returning a usage refusal.
+          // Pinned-operation changed-reason stays refused.
           // see packages/engine/src/domains/workflow/execution-store.ts
           if (input.operation === undefined) {
-            // An unpinned retry locates the newest actual resume transition
-            // READ-ONLY; only an exact reason match replays, and nothing is written.
-            // see packages/engine/src/domains/workflow/execution-store.ts
             if (decoded !== undefined) {
               const authority = await readExecutionState({ harnessDir: resolved.root });
               if (decoded.workflowId !== workflow || decoded.storeId !== authority.storeId || decoded.epoch !== authority.epoch
@@ -1151,34 +1187,43 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
                 : "Correct the store or runtime condition with mstar status validate, then retry the same resume.");
             }
             const recordedReason = latest !== null && typeof latest.result === "object" && latest.result !== null && "reason" in latest.result ? latest.result.reason : undefined;
-            if (latest === null || latest.workflowId !== workflow || recordedReason !== input.reason) {
-              return usage(id, "--reason does not match a recorded resume transition; a fresh running lifecycle binds without --reason");
+            if (latest !== null && latest.workflowId === workflow && recordedReason === input.reason) {
+              return ok(id, {
+                workflowId: workflow,
+                status: "running",
+                steps: { replayedTransition: { kind: latest.kind, replayed: true, receipt: withoutTokens(latest.result) } },
+                replayed: true,
+              }, scopedNext([["mstar", "plan", "status", "--workflow", workflow, "--plan", "<plan-id>"]], scopeOf(context, input.harness)));
             }
-            return ok(id, {
-              workflowId: workflow,
-              status: "running",
-              steps: { replayedTransition: { kind: latest.kind, replayed: true, receipt: withoutTokens(latest.result) } },
-              replayed: true,
-            }, scopedNext([["mstar", "plan", "status", "--workflow", workflow, "--plan", "<plan-id>"]], scopeOf(context, input.harness)));
+            steps.bindReason = input.reason;
+          } else {
+            let lifecycleReceipt;
+            let reopenReceipt;
+            let bindReceipt;
+            try {
+              lifecycleReceipt = await readOperationReceipt({ harnessDir: resolved.root }, `${input.operation}.running`);
+              reopenReceipt = lifecycleReceipt === null ? await readOperationReceipt({ harnessDir: resolved.root }, `${input.operation}.reopen`) : null;
+              bindReceipt = lifecycleReceipt === null && reopenReceipt === null ? await readOperationReceipt({ harnessDir: resolved.root }, `${input.operation}.bind`) : null;
+            } catch (error) {
+              const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : "workflow.resume-receipt-unreadable";
+              return refused(id, code, error instanceof Error ? error.message : String(error), code === "store.corrupt"
+                ? "Restore the execution store before replaying the resume; inspect the authority with mstar status validate."
+                : "Correct the store or runtime condition with mstar status validate, then retry the same resume.");
+            }
+            const recorded = lifecycleReceipt ?? reopenReceipt;
+            const recordedReason = recorded !== null && typeof recorded.result === "object" && recorded.result !== null
+              && "reason" in recorded.result ? recorded.result.reason : undefined;
+            if (recorded !== null) {
+              if (recorded.workflowId !== workflow || recordedReason !== input.reason) {
+                return usage(id, "--reason does not match the recorded transition's intent; a changed reason needs a new operation", "The lifecycle is already running; read the row with mstar plan status --workflow <workflow-id> --plan <plan-id>, or express the new effect under a fresh --operation.");
+              }
+              steps.replayedTransition = { kind: lifecycleReceipt !== null ? "lifecycle" : "reopen", replayed: true, receipt: withoutTokens(recorded.result) };
+            } else if (bindReceipt !== null) {
+              return usage(id, "--reason does not match the recorded transition's intent; a changed reason needs a new operation", "The lifecycle is already running; read the row with mstar plan status --workflow <workflow-id> --plan <plan-id>, or express the new effect under a fresh --operation.");
+            } else {
+              steps.bindReason = input.reason;
+            }
           }
-          let lifecycleReceipt;
-          let reopenReceipt;
-          try {
-            lifecycleReceipt = await readOperationReceipt({ harnessDir: resolved.root }, `${input.operation}.running`);
-            reopenReceipt = lifecycleReceipt === null ? await readOperationReceipt({ harnessDir: resolved.root }, `${input.operation}.reopen`) : null;
-          } catch (error) {
-            const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : "workflow.resume-receipt-unreadable";
-            return refused(id, code, error instanceof Error ? error.message : String(error), code === "store.corrupt"
-              ? "Restore the execution store before replaying the resume; inspect the authority with mstar status validate."
-              : "Correct the store or runtime condition with mstar status validate, then retry the same resume.");
-          }
-          const recorded = lifecycleReceipt ?? reopenReceipt;
-          const recordedReason = recorded !== null && typeof recorded.result === "object" && recorded.result !== null
-            && "reason" in recorded.result ? recorded.result.reason : undefined;
-          if (recorded === null || recorded.workflowId !== workflow || recordedReason !== input.reason) {
-            return usage(id, "--reason does not match the recorded transition's intent; a changed reason needs a new operation", "The lifecycle is already running; read the row with mstar plan status --workflow <workflow-id> --plan <plan-id>, or express the new effect under a fresh --operation.");
-          }
-          steps.replayedTransition = { kind: lifecycleReceipt !== null ? "lifecycle" : "reopen", replayed: true, receipt: withoutTokens(recorded.result) };
         }
         if (lifecycle === "paused") {
           if (input.reason === undefined) return usage(id, "a paused lifecycle needs --reason to return to running");

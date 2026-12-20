@@ -611,8 +611,22 @@ describe("mstar workflow \u2014 documented invocation", () => {
     const bound = bindCoordinator(fixture, WORKFLOW_ID, await workflowTokenOf(fixture));
 
     const firstToken = await workflowTokenOf(fixture);
+    const stopped = runCli(
+      workflowVerbArgs("close", fixture, bound, firstToken, "lifecycle-stop", [
+        "--outcome",
+        "failed",
+        "--reason",
+        "fixture stop before pinned reopen",
+      ]),
+      fixture,
+      identity,
+    );
+    expect(stopped.exitCode).toBe(0);
     const accepted = runCli(
-      workflowVerbArgs("resume", fixture, bound, firstToken, "lifecycle-op-1", []),
+      workflowVerbArgs("resume", fixture, bound, firstToken, "lifecycle-op-1", [
+        "--reason",
+        "first intent",
+      ]),
       fixture,
       identity,
     );

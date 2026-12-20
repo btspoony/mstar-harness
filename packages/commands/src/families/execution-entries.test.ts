@@ -6,7 +6,7 @@ import { encodeExecutionSessionRef, readExecutionAuthority, readExecutionState, 
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { executeCommand, getCommandDefinitions } from "../definitions.js";
 import { assertClassifiedEnvelope, assertFamilyInventory, assertWrapperOutcome } from "./navigation-family.test-support.js";
 import { executeWorkflow } from "./workflow.impl.js";
@@ -1107,7 +1107,9 @@ describe("the independent-review regressions", () => {
       expect(after).toBe(count);
       expect((await readExecutionState({ harnessDir: world.harness })).data).toEqual(beforeRetry);
       const changed = await executeCommand("workflow.resume", { workflow: PLAN, reason: "different natural reason", harness: world.harness }, { ...context(), cwd: world.base });
-      expect(changed).toMatchObject({ status: "usage" });
+      expect(changed).toMatchObject({ status: "ok", code: "workflow.resume.ok" });
+      expect((okData(changed).steps as { replayedTransition?: unknown; bindReason?: string }).replayedTransition).toBeUndefined();
+      expect((okData(changed).steps as { bindReason?: string }).bindReason).toBe("different natural reason");
     } finally {
       store.close();
     }
@@ -1140,15 +1142,21 @@ describe("the independent-review regressions", () => {
     expect(okData(shadowed)).toMatchObject({ replayed: true, steps: { replayedTransition: { kind: "reopen" } } });
   });
 
-  test("a fresh running lifecycle with an irrelevant reason refuses without a write", async () => {
+  test("a fresh running lifecycle accepts --reason on bind while keeping pinned changed-reason refused", async () => {
     const world = await fixture();
     await runPlan(world);
-    const before = (await readExecutionState({ harnessDir: world.harness })).data;
-    const refused = await executeCommand("workflow.resume", { workflow: PLAN, reason: "no transition", operation: "fresh-probe", harness: world.harness }, { ...context(), cwd: world.base });
-    expect(refused).toMatchObject({ status: "usage" });
+    const bound = await executeCommand("workflow.resume", { workflow: PLAN, reason: "fresh bind note", operation: "fresh-probe", harness: world.harness }, { ...context(), cwd: world.base });
+    expect(bound).toMatchObject({ status: "ok", code: "workflow.resume.ok" });
+    expect((okData(bound).steps as { bindReason?: string }).bindReason).toBe("fresh bind note");
     expect(await readOperationReceipt({ harnessDir: world.harness }, "fresh-probe.running")).toBeNull();
     expect(await readOperationReceipt({ harnessDir: world.harness }, "fresh-probe.reopen")).toBeNull();
-    expect((await readExecutionState({ harnessDir: world.harness })).data).toEqual(before);
+
+    const closed = await executeCommand("workflow.close", { workflow: PLAN, outcome: "failed", reason: "fixture stop", harness: world.harness }, { ...context(), cwd: world.base });
+    expect(closed.status).toBe("ok");
+    const reopened = await executeCommand("workflow.resume", { workflow: PLAN, reason: "first intent", operation: "pinned-probe", harness: world.harness }, { ...context(), cwd: world.base });
+    expect(reopened.status).toBe("ok");
+    const conflict = await executeCommand("workflow.resume", { workflow: PLAN, reason: "changed reason", operation: "pinned-probe", harness: world.harness }, { ...context(), cwd: world.base });
+    expect(conflict).toMatchObject({ status: "usage", code: "command.invalid-input" });
   });
 
   test("a corrupt recorded receipt surfaces the named store refusal at workflow.resume", async () => {
@@ -1548,5 +1556,70 @@ describe("execution cohort navigation inventory", () => {
     const result = await executeCommand("workflow.status", { workflow: PLAN, harness: world.harness }, { ...context(), cwd: world.base });
     expect(["ok", "refused"]).toContain(result.status);
     assertClassifiedEnvelope(result);
+  });
+});
+
+describe("zero-ceremony startup, soft plan-quality and optional plan.done file", () => {
+  test("plan.run soft-lands lint.plan-quality.* as recovery.warnings[] while keeping lint.plan.* hard", async () => {
+    const world = await fixture();
+    const planPath = join(world.harness, "plans", `${PLAN}.md`);
+    writeFileSync(planPath, planDocument(`# Entry plan\n\nTBD placeholder note.\n\n${CONTRACT}`));
+    const ran = await runPlan(world);
+    expect(ran.status).toBe("ok");
+    const warnings = ((okData(ran).recovery as { warnings?: Array<{ code: string }> } | undefined)?.warnings ?? []);
+    expect(warnings.some((entry) => entry.code === "lint.plan-quality.placeholder")).toBe(true);
+    expect(JSON.stringify(ran.next ?? [])).not.toContain("workflow resume");
+    expect(JSON.stringify(ran.next ?? [])).not.toContain("plan prepare");
+  });
+
+  test("plan.run auto-prepares from a linked feature checkout and skips invention on control checkout", async () => {
+    const controlWorld = await fixture("plan-control", "Control plan", {});
+    const controlRun = await executeCommand("plan.run", {
+      planFile: "plans/plan-control.md", plan: "plan-control", branchWork: "feat/control-work", branchTarget: "main", harness: controlWorld.harness,
+    }, { ...context(), cwd: controlWorld.base });
+    expect(controlRun.status).toBe("ok");
+    expect(okData(controlRun).preparation).toBeUndefined();
+    expect(JSON.stringify(controlRun.next ?? [])).not.toContain("plan prepare");
+
+    const linkedWorld = await fixture("plan-linked", "Linked plan", {});
+    const linked = join(dirname(linkedWorld.base), `${basename(linkedWorld.base)}-wt`);
+    execFileSync("git", ["worktree", "add", "-b", "feat/linked-work", linked, "main"], { cwd: linkedWorld.base, stdio: "ignore" });
+    try {
+      const linkedRun = await executeCommand("plan.run", {
+        planFile: "plans/plan-linked.md", plan: "plan-linked", branchWork: "feat/linked-work", branchTarget: "main", harness: linkedWorld.harness,
+      }, { ...context(), cwd: linked });
+      expect(linkedRun.status).toBe("ok");
+      const prep = okData(linkedRun).preparation as { data?: { plan?: { metadata?: { worktree_path?: string; working_branch?: string } } } } | undefined;
+      expect(prep).toBeDefined();
+      expect(prep?.data?.plan?.metadata?.working_branch).toBe("feat/linked-work");
+      expect(JSON.stringify(linkedRun.next ?? [])).not.toContain("workflow resume");
+      expect(JSON.stringify(linkedRun.next ?? [])).not.toContain("plan prepare");
+    } finally {
+      execFileSync("git", ["worktree", "remove", "--force", linked], { cwd: linkedWorld.base, stdio: "ignore" });
+    }
+  });
+
+  test("plan.done accepts omitted --file, surfaces advisory warnings and keeps terminal replay", async () => {
+    const world = await fixture("plan-no-file", "No-file plan", { delivery_kind: "verification/report-only", completion_policy: "report-only acceptance" });
+    const ran = await executeCommand("plan.run", {
+      planFile: "plans/plan-no-file.md", plan: "plan-no-file", harness: world.harness,
+    }, { ...context(), cwd: world.base });
+    expect(ran.status).toBe("ok");
+    const done = await executeCommand("plan.done", {
+      workflow: "plan-no-file", plan: "plan-no-file", harness: world.harness, operation: "done-no-file",
+    }, { ...context(), cwd: world.base });
+    expect(done.status).toBe("ok");
+    const data = okData(done);
+    expect((data.completion as { implementation: { complete: boolean; evidence: unknown } }).implementation).toEqual({ complete: true, evidence: null });
+    const warningCodes = ((data.recovery as { warnings?: Array<{ code: string }> } | undefined)?.warnings ?? []).map((entry) => entry.code);
+    expect(warningCodes).toContain("completion.qc-advisory");
+    expect(warningCodes).toContain("completion.acceptance-advisory");
+    const closed = await executeCommand("workflow.close", { workflow: "plan-no-file", reason: "done", harness: world.harness }, { ...context(), cwd: world.base });
+    expect(closed.status).toBe("ok");
+    const replay = await executeCommand("plan.done", {
+      workflow: "plan-no-file", plan: "plan-no-file", harness: world.harness, operation: "done-no-file",
+    }, { ...context(), cwd: world.base });
+    expect(replay.status).toBe("ok");
+    expect(okData(replay)).toMatchObject({ terminal: true, replayed: true });
   });
 });

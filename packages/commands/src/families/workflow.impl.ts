@@ -1,8 +1,9 @@
+import { execFileSync } from "node:child_process";
 import { lstatSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { mutateExecutionWorkflow, reopenExecutionWorkflow } from "@mstar-harness/engine/application";
-import { WORKFLOW_DELIVERY_KINDS, WORKFLOW_LIFECYCLE_STATUSES, WORKFLOW_OPERATION_CHECKOUT_STATES, canonicalTarget, resolveIterationDir, resolvePlanDir, resolveProcessHarnessDir, redactSecrets } from "@mstar-harness/engine/kernel";
+import { WORKFLOW_DELIVERY_KINDS, WORKFLOW_LIFECYCLE_STATUSES, WORKFLOW_OPERATION_CHECKOUT_STATES, canonicalTarget, extractFrontmatterAndBody, parseDocumentFrontmatterEntries, resolveIterationDir, resolvePlanDir, resolveProcessHarnessDir, redactSecrets } from "@mstar-harness/engine/kernel";
 import type { ActivationAttestation, ExecutionIdentity, ExecutionToken, WorkflowDeliveryEvidence, WorkflowExecutionOperation, WorkflowExecutionPolicy, WorkflowOperationCheckoutState } from "@mstar-harness/engine/kernel";
 import { PREPARE_PHASE, adoptTerminalWorkflow, assertPlanAdmission, createFsStore, decodeExecutionSessionRef, derivePlanRegistration, discardExecutionWorkflow, executionContextFor, holdsLiveCoordinatorSession, isMissingPlanDocumentError, parseCompassFrontmatterText, readExecutionAuthority, readExecutionState, readInactiveCoordinatorSessions, readOperationReceipt, lookupRegistrationRetry, readRegistrationIntent, promotionGapDisposition, registerShippedExecution, registrationReceiptData, repairTerminalDeliveryEvidence, setArtifactStore, stableJson, validateCompassFrontmatter } from "@mstar-harness/engine/workflow";
 import type { RegistrationWorkflow } from "@mstar-harness/engine/workflow";
@@ -1449,6 +1450,73 @@ function authorCompassFacts(compassPath: string, updates: Record<string, string>
   return { ok: true };
 }
 
+function stripTokens(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stripTokens);
+  if (value === null || typeof value !== "object") return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (key === "token" || key === "workflowToken" || key === "planTokens") continue;
+    out[key] = stripTokens(entry);
+  }
+  return out;
+}
+
+const PROTECTED_BRANCHES = new Set(["main", "master", "develop", "dev"]);
+
+/**
+ * Derive a safe `{ worktreePath, workingBranch }` scope when `cwd` is a linked
+ * Git feature checkout on a non-protected branch distinct from the control
+ * checkout branch and any declared base or target branch. Returns `undefined`
+ * for the control checkout, detached HEAD, protected branches, or non-Git dirs.
+ */
+export function deriveFeatureCheckoutScope(input: {
+  cwd: string;
+  harnessRoot: string;
+  protectedBranches?: ReadonlyArray<string | undefined>;
+}): { worktreePath: string; workingBranch: string } | undefined {
+  const probe = (dir: string, args: string[]): string | undefined => {
+    try {
+      const out = execFileSync("git", ["-C", dir, "--no-optional-locks", ...args], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        timeout: 5_000,
+        env: { ...process.env, LC_ALL: "C", LANG: "C" },
+      }).trim();
+      return out === "" ? undefined : out;
+    } catch {
+      return undefined;
+    }
+  };
+  const routing = probe(input.cwd, ["rev-parse", "--path-format=absolute", "--show-toplevel", "--absolute-git-dir", "--git-common-dir"])?.split("\n");
+  if (routing === undefined || routing.length < 3) return undefined;
+  const toplevel = canonicalTarget(routing[0]!);
+  const gitDir = canonicalTarget(routing[1]!);
+  const commonDir = canonicalTarget(routing[2]!);
+  if (gitDir === commonDir) return undefined;
+  const branch = probe(toplevel, ["rev-parse", "--abbrev-ref", "HEAD"]);
+  if (branch === undefined || branch === "HEAD") return undefined;
+  if (PROTECTED_BRANCHES.has(branch)) return undefined;
+  if (input.protectedBranches?.includes(branch)) return undefined;
+  const controlBranch = probe(input.harnessRoot, ["rev-parse", "--abbrev-ref", "HEAD"]);
+  if (controlBranch === undefined || controlBranch === "HEAD" || branch === controlBranch) return undefined;
+  return { worktreePath: toplevel, workingBranch: branch };
+}
+
+function rowDeclaredBranchWork(file: string): string | undefined {
+  try {
+    const extraction = extractFrontmatterAndBody(readFileSync(file, "utf8"));
+    if (!extraction.fenced || extraction.frontmatter === "") return undefined;
+    const entry = parseDocumentFrontmatterEntries(extraction.frontmatter, file).get("working_branch");
+    if (entry === undefined || entry.kind !== "scalar" || entry.rawText === "") return undefined;
+    const raw = entry.rawText;
+    const value = raw.length >= 2 && (raw[0] === '"' || raw[0] === "'") && raw[raw.length - 1] === raw[0] ? raw.slice(1, -1) : raw;
+    const directive = /^create\s+(\S+)\s+from\s+(\S+)$/i.exec(value);
+    return directive?.[1] ?? (!/\s/.test(value) ? value : undefined);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * `iteration.run`: one compass in, one execution decision out. New-registration
  * retries replay the registration receipt before any phase intent; an existing
@@ -1760,8 +1828,17 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
       // The shared admission is the write authority's own proof, taken here before the compass gains the
       // explicit facts: a refused contract leaves the document byte-identical and never renames it.
       // see packages/engine/src/domains/workflow/execution-registration-request.ts (assertRegisteredPlanDocuments)
+      const admissionWarnings: Array<{ code: string; message: string }> = [];
       try {
-        for (const row of rows) assertPlanAdmission(readFileSync(row.file, "utf8"), `plan row ${JSON.stringify(row.id)}`);
+        for (const row of rows) {
+          const warnings = assertPlanAdmission(readFileSync(row.file, "utf8"), `plan row ${JSON.stringify(row.id)}`);
+          for (const warning of warnings) {
+            admissionWarnings.push({
+              code: warning.code,
+              message: warning.fix === undefined ? warning.message : `${warning.message} (fix: ${warning.fix})`,
+            });
+          }
+        }
       } catch (error) {
         return await engineRefusal(id, error, { context, harness: input.harness }, iteration);
       }
@@ -1804,7 +1881,55 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
         }
         return await engineRefusal(id, error, { context, harness: input.harness }, iteration);
       }
-      return ok(id, { ...receipt, iteration, phase: PREPARE_PHASE, created: true }, iterationNextRead(root, iteration));
+      let binding: unknown;
+      const preparations: Array<{ planId: string; preparation: unknown }> = [];
+      if (context.sessionId !== undefined && context.sessionId.trim() !== "") {
+        const { executePlan } = await import("./plan.js");
+        const bound = await executePlan("workflow.resume.bind", {
+          workflow: iteration,
+          operation: `${receipt.operationId}.bind`,
+          ...(input.harness === undefined ? {} : { harness: input.harness }),
+        }, context);
+        if (bound.status === "ok") {
+          binding = stripTokens(bound.data);
+          const derivedScope = deriveFeatureCheckoutScope({
+            cwd: context.cwd,
+            harnessRoot: root,
+            protectedBranches: [branchBase, branchTarget],
+          });
+          if (derivedScope !== undefined) {
+            for (const row of rows) {
+              const declaredWork = rowDeclaredBranchWork(row.file);
+              if (declaredWork !== undefined && declaredWork !== derivedScope.workingBranch) continue;
+              const digest = createHash("sha256").update(JSON.stringify({
+                planId: row.id,
+                worktreePath: derivedScope.worktreePath,
+                workingBranch: derivedScope.workingBranch,
+              }), "utf8").digest("hex").slice(0, 16);
+              const prepared = await executePlan("plan.prepare", {
+                workflow: iteration,
+                plan: row.id,
+                worktreePath: derivedScope.worktreePath,
+                workingBranch: derivedScope.workingBranch,
+                operation: `${receipt.operationId}.prepare.${digest}`,
+                ...(input.harness === undefined ? {} : { harness: input.harness }),
+              }, context);
+              if (prepared.status === "ok") {
+                preparations.push({ planId: row.id, preparation: stripTokens(prepared.data) });
+              }
+            }
+          }
+        }
+      }
+      return ok(id, {
+        ...receipt,
+        iteration,
+        phase: PREPARE_PHASE,
+        created: true,
+        ...(binding === undefined ? {} : { binding }),
+        ...(preparations.length === 0 ? {} : { preparations }),
+        ...(admissionWarnings.length === 0 ? {} : { recovery: { warnings: admissionWarnings } }),
+      }, iterationNextRead(root, iteration));
     }
     // see packages/engine/src/domains/workflow/execution-registration.ts — a registration retry only LOOKS UP the receipt
     // under the current intent's own fingerprint: a changed intent behind the same id is a conflict, not a replay.
