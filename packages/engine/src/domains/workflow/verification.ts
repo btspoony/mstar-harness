@@ -493,6 +493,11 @@ function validatePrototypeRevision(value: string | undefined): string | undefine
   return trimmed;
 }
 
+function isPinnedPrototypeRevision(value: string): boolean {
+  const trimmed = value.trim();
+  return trimmed !== "" && trimmed !== "N/A" && trimmed !== "ad-hoc";
+}
+
 function validatePrototypeFile(value: string | undefined): string | undefined {
   if (value === undefined) return undefined;
   const trimmed = typeof value === "string" ? value.trim() : "";
@@ -1410,8 +1415,7 @@ export function initVerification(input: InitVerificationInput): InitVerification
         }
         if (
           prototypeRevision !== undefined &&
-          existing.prototype_revision !== "" &&
-          existing.prototype_revision !== "N/A" &&
+          isPinnedPrototypeRevision(existing.prototype_revision) &&
           prototypeRevision !== existing.prototype_revision
         ) {
           throwPrototypeRevisionConflict(
@@ -1425,11 +1429,11 @@ export function initVerification(input: InitVerificationInput): InitVerification
         const nextPrototypeRevision =
           prototypeRevision !== undefined
             ? prototypeRevision
-            : existing.prototype_revision !== "" && existing.prototype_revision !== "N/A"
+            : isPinnedPrototypeRevision(existing.prototype_revision)
               ? existing.prototype_revision
-              : prototypeFile !== undefined
+              : (prototypeFile ?? existing.prototype_file) !== null
                 ? "ad-hoc"
-                : "N/A";
+                : existing.prototype_revision || "N/A";
         manifest = {
           ...existing,
           plan_path: "",
@@ -1538,8 +1542,7 @@ export function initVerification(input: InitVerificationInput): InitVerification
       }
       if (
         prototypeRevision !== undefined &&
-        existing.prototype_revision !== "" &&
-        existing.prototype_revision !== "N/A" &&
+        isPinnedPrototypeRevision(existing.prototype_revision) &&
         prototypeRevision !== existing.prototype_revision
       ) {
         throwPrototypeRevisionConflict(
@@ -1555,11 +1558,11 @@ export function initVerification(input: InitVerificationInput): InitVerification
           ? planPrototypeRevision
           : prototypeRevision !== undefined
             ? prototypeRevision
-            : existing.prototype_revision !== "" && existing.prototype_revision !== "N/A"
+            : isPinnedPrototypeRevision(existing.prototype_revision)
               ? existing.prototype_revision
-              : prototypeFile !== undefined
+              : (prototypeFile ?? existing.prototype_file) !== null
                 ? "ad-hoc"
-                : "N/A";
+                : existing.prototype_revision || "N/A";
       manifest = {
         ...existing,
         plan_path: resolvedPath,
@@ -1624,10 +1627,9 @@ function resolvePrototypeUpdate(args: {
   prototypeFile: string | null;
   changed: boolean;
 } {
-  const existingPrototypeRevision =
-    args.manifest.prototype_revision !== "" && args.manifest.prototype_revision !== "N/A"
-      ? args.manifest.prototype_revision
-      : null;
+  const existingPrototypeRevision = isPinnedPrototypeRevision(args.manifest.prototype_revision)
+    ? args.manifest.prototype_revision
+    : null;
   const planRevision =
     args.planPrototypeRevision !== undefined &&
     args.planPrototypeRevision !== "" &&
@@ -1639,7 +1641,7 @@ function resolvePrototypeUpdate(args: {
     args.prototypeRevision ??
     existingPrototypeRevision ??
     planRevision ??
-    (args.prototypeFile !== undefined ? "ad-hoc" : args.manifest.prototype_revision || "N/A");
+    (prototypeFile !== null ? "ad-hoc" : args.manifest.prototype_revision || "N/A");
   const changed =
     prototypeRevision !== args.manifest.prototype_revision ||
     prototypeFile !== args.manifest.prototype_file;
@@ -1703,8 +1705,7 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
       manifest = readManifest(paths);
       if (
         prototypeRevision !== undefined &&
-        manifest.prototype_revision !== "" &&
-        manifest.prototype_revision !== "N/A" &&
+        isPinnedPrototypeRevision(manifest.prototype_revision) &&
         prototypeRevision !== manifest.prototype_revision
       ) {
         throwPrototypeRevisionConflict(
@@ -1793,11 +1794,7 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
     });
     const effectivePrototypeRevision = protoUpdate.prototypeRevision;
     const effectivePrototypeFile = protoUpdate.prototypeFile;
-    if (
-      manifestExisted &&
-      (prototypeRevision !== undefined || prototypeFile !== undefined) &&
-      protoUpdate.changed
-    ) {
+    if (manifestExisted && protoUpdate.changed) {
       manifest.prototype_revision = effectivePrototypeRevision;
       manifest.prototype_file = effectivePrototypeFile;
       manifest.updated_at = new Date().toISOString();
@@ -1898,8 +1895,7 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
       manifest = readManifest(paths);
       if (
         prototypeRevision !== undefined &&
-        manifest.prototype_revision !== "" &&
-        manifest.prototype_revision !== "N/A" &&
+        isPinnedPrototypeRevision(manifest.prototype_revision) &&
         prototypeRevision !== manifest.prototype_revision
       ) {
         throwPrototypeRevisionConflict(
@@ -2012,7 +2008,7 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
       message = formatChannelMessage(manifest, memo, attempt);
     }
 
-    if (manifestExisted && (prototypeRevision !== undefined || prototypeFile !== undefined)) {
+    if (manifestExisted) {
       const protoUpdate = resolvePrototypeUpdate({
         manifest,
         prototypeRevision,

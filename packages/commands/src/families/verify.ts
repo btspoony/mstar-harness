@@ -203,7 +203,7 @@ function failed(
     recovery: error.code === "verify.manifest-not-found"
       ? "Initialize verification state with mstar verify init --workflow <workflow-id> --plan <plan-id>, then retry."
       : error.code === "verify.manifest-conflict"
-        ? "Inspect the existing manifest with mstar verify status --workflow <workflow-id>, then rerun the same command with the matching plan id, cadence, and prototype revision, or use a distinct --workflow id."
+        ? "Inspect the existing manifest with mstar verify status --workflow <workflow-id>, then rerun the same command with matching flags (for example matching --prototype-revision, or matching plan id and cadence on init), or use a distinct --workflow id."
         : error.code === "verify.packet-contaminated"
           ? "Capture a clean observation without source files, diff headers, or review reports, then retry mstar verify packet --workflow <workflow-id> --cp <CPk> --observation <abs-path> (or --observation-text <text>, or --base-observation <abs-path> --cp-observation <abs-path> for async-sidecar)."
           : error.code === "verify.attempt-duplicate"
