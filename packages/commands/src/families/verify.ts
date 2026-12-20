@@ -332,15 +332,15 @@ const contract: Record<VerifyVerb, {
     path: ["verify", "init"],
     options: [
       { key: "workflow", flags: "--workflow <id>", required: true },
-      { key: "plan", flags: "--plan <id>", required: false, help: "Optional; defaults to ad-hoc when --plan-file is also omitted." },
-      { key: "planFile", flags: "--plan-file <abs-path>", required: false, help: "Defaults to <harness>/plans/<plan>.md when omitted." },
+      { key: "plan", flags: "--plan <id>", required: false, help: "Optional; when --plan-file is omitted, reads <harness>/plans/<plan>.md if it exists, otherwise initializes an ad-hoc workspace." },
+      { key: "planFile", flags: "--plan-file <abs-path>", required: false, help: "Optional; explicit plan path override. Without it, --plan reads <harness>/plans/<plan>.md when that file exists, otherwise initializes ad-hoc." },
       { key: "goal", flags: "--goal <text>", required: false, help: "Inline Goal Contract; without a plan file the workspace initializes as ad-hoc." },
       { key: "goalFile", flags: "--goal-file <abs-path>", required: false, help: "Goal Contract file; --goal takes precedence when both are given." },
       { key: "baseSha", flags: "--base-sha <sha>", required: false, help: "Defaults to plan ## Async Verification base_sha, git rev-parse HEAD, or unpinned." },
       { key: "harness", flags: "--harness <dir>", required: false },
     ],
     effects: ["read", "write"],
-    description: "Initialize or refresh verification state under <harness>/evidence/<workflow-id>/; initializes ad-hoc when --plan-file is omitted and soft-lands final/none/unset cadences as ad-hoc.",
+    description: "Initialize or refresh verification state under <harness>/evidence/<workflow-id>/; loads <harness>/plans/<plan>.md for --plan when --plan-file is omitted and the file exists, otherwise initializes ad-hoc, and soft-lands final/none/unset cadences as ad-hoc.",
   },
   packet: {
     path: ["verify", "packet"],

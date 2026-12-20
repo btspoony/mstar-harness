@@ -1267,9 +1267,16 @@ export function initVerification(input: InitVerificationInput): InitVerification
   const paths = evidencePaths(input.harnessRoot, input.workflowId);
   const goalContract = resolveGoalContract(input.goal, input.goalFile);
   const hasExplicitPlanFile = typeof input.planFilePath === "string" && input.planFilePath.trim() !== "";
+  const explicitPlanId = input.planId?.trim() ?? "";
+  const safePlanId = safeComponent(hasExplicitPlanFile ? explicitPlanId : explicitPlanId || "ad-hoc", "planId");
+  const defaultPlanFile =
+    !hasExplicitPlanFile && explicitPlanId !== ""
+      ? join(resolve(input.harnessRoot), "plans", `${safePlanId}.md`)
+      : null;
+  const candidatePlanPath =
+    hasExplicitPlanFile ? input.planFilePath! : defaultPlanFile !== null && existsSync(defaultPlanFile) ? defaultPlanFile : null;
 
-  if (!hasExplicitPlanFile) {
-    const safePlanId = safeComponent(input.planId?.trim() || "ad-hoc", "planId");
+  if (candidatePlanPath === null) {
     return withManifestLock(paths, () => {
       const now = new Date().toISOString();
       let manifest: VerificationManifest;
@@ -1327,8 +1334,6 @@ export function initVerification(input: InitVerificationInput): InitVerification
     });
   }
 
-  const safePlanId = safeComponent(input.planId?.trim() ?? "", "planId");
-  const candidatePlanPath = input.planFilePath!;
   const { frontmatter, body, resolvedPath } = parsePlanDocument(candidatePlanPath);
   const { cadence: rawCadence, surface, goalContractRevision, prototypeRevision } = extractCadenceAndSurface(frontmatter);
   const warnings: string[] = [];

@@ -158,6 +158,35 @@ describe("verification runtime", () => {
     expect(second.manifest.created_at).toBe(first.manifest.created_at);
   });
 
+  test("initVerification reads <harness>/plans/<planId>.md by default and keeps missing-plan goals ad-hoc", () => {
+    const harness = makeTempDir("default-plan");
+    writeText(join(harness, "plans", "p-sync.md"), syncPlanMarkdown());
+
+    const planBacked = initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-default",
+      planId: "p-sync",
+    });
+    expect(planBacked.manifest.plan_id).toBe("p-sync");
+    expect(planBacked.manifest.plan_path.endsWith(join("plans", "p-sync.md"))).toBe(true);
+    expect(planBacked.manifest.verification_cadence).toBe("sync-checkpoint");
+    expect(planBacked.manifest.declared_checkpoints).toEqual(["CP1", "CP2"]);
+    expect(planBacked.warnings).toEqual([]);
+
+    const adHoc = initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-goal-only",
+      planId: "p-missing",
+      goal: "Goal without a default plan file.",
+      cwd: harness,
+    });
+    expect(adHoc.manifest.plan_id).toBe("p-missing");
+    expect(adHoc.manifest.plan_path).toBe("");
+    expect(adHoc.manifest.verification_cadence).toBe("ad-hoc");
+    expect(adHoc.manifest.declared_checkpoints).toEqual([]);
+    expect(adHoc.manifest.goal_contract).toBe("Goal without a default plan file.");
+  });
+
   test("initVerification soft-lands final/none/unset cadences and empty checkpoints, and refuses conflicts", () => {
     const harness = makeTempDir("init-soft");
     const finalPlan = writeText(

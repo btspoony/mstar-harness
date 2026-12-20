@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { executeCommand, isCoordinatorSeatCommand } from "../index.js";
+import { executeCommand, getVerifyCommandDefinitions, isCoordinatorSeatCommand } from "../index.js";
 import { foldedFamilyToolName } from "../coordinator-seat.js";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
 
@@ -204,6 +204,58 @@ describe("verify command family", () => {
     expect(conflictRes.status).toBe("refused");
     expect(conflictRes.code).toBe("verify.manifest-conflict");
     expect(conflictRes.exitCode).toBe(1);
+  });
+
+  test("verify.init loads <harness>/plans/<plan>.md when --plan-file is omitted and falls back to ad-hoc for goals", async () => {
+    const f = fixture();
+    const ctx = invocation(f.root);
+    const defaultPlan = path.join(f.harness, "plans", "plan-sync.md");
+    mkdirSync(path.dirname(defaultPlan), { recursive: true });
+    writeFileSync(defaultPlan, readFileSync(f.syncPlan, "utf8"), "utf8");
+
+    const initDef = getVerifyCommandDefinitions().find((def) => def.id === "verify.init");
+    const planFileOption = initDef?.cli.options.find((option) => option.key === "planFile");
+    expect(planFileOption?.required).toBe(false);
+    expect(planFileOption?.help).toContain("<harness>/plans/<plan>.md");
+    expect(planFileOption?.help).toContain("exists");
+
+    const planRes = await executeCommand("verify.init", {
+      workflow: "wf-default-plan",
+      plan: "plan-sync",
+      harness: f.harness,
+    }, ctx);
+    expect(planRes.status).toBe("ok");
+    const planManifest = dataOf(planRes).manifest as {
+      plan_id: string;
+      plan_path: string;
+      verification_cadence: string;
+      verification_surface: string;
+      declared_checkpoints: string[];
+    };
+    expect(planManifest.plan_id).toBe("plan-sync");
+    expect(planManifest.plan_path.endsWith(path.join("plans", "plan-sync.md"))).toBe(true);
+    expect(planManifest.verification_cadence).toBe("sync-checkpoint");
+    expect(planManifest.verification_surface).toBe("cli");
+    expect(planManifest.declared_checkpoints).toEqual(["CP1", "CP2"]);
+
+    const goalRes = await executeCommand("verify.init", {
+      workflow: "wf-goal-no-plan",
+      goal: "Goal with no default plan file.",
+      harness: f.harness,
+    }, ctx);
+    expect(goalRes.status).toBe("ok");
+    const goalManifest = dataOf(goalRes).manifest as {
+      plan_id: string;
+      plan_path: string;
+      verification_cadence: string;
+      goal_contract: string;
+      declared_checkpoints: string[];
+    };
+    expect(goalManifest.plan_id).toBe("ad-hoc");
+    expect(goalManifest.plan_path).toBe("");
+    expect(goalManifest.verification_cadence).toBe("ad-hoc");
+    expect(goalManifest.goal_contract).toBe("Goal with no default plan file.");
+    expect(goalManifest.declared_checkpoints).toEqual([]);
   });
 
   test("verify.packet builds a clean blind packet, supports inline text and soft-lint warnings, and refuses hard leaks", async () => {
