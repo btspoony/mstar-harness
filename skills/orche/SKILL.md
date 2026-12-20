@@ -19,7 +19,7 @@ description: "Use for `orche` feature driving, launching/patrolling/relaying `pm
 ## Workflow
 
 1. **Entry** (no `wish` keyword): goal -> `references/wish-handoff.md` (`mstar-wish` + `dispatch` topology); stop for Owner. Patrol/launch/handoff -> skip `wish`. Implement/plan -> refuse, name `drt`/`pm`/`architect`.
-2. **Route & Channel.** Sidecar/audit/E2E/research -> `mgr`; delivery -> `pm`/`pm-iteration`; unit -> `drt`. Open `references/channel.md` on host signal (no channel -> `sync-checkpoint` + fresh `verifier`, never `final`). Two-stage handshake: `handoff` launches `pm` (+optional `mgr` `awaiting-lock`); on `plan(locked)` `pm` sends `workflow_id`/`plan_id`/`plan_path`/`base_sha`/`branch` and `orche` activates `mgr`.
+2. **Route & Channel.** Sidecar/audit/E2E/research -> `mgr`; delivery -> `pm`/`pm-iteration`; unit -> `drt`. Open `references/channel.md` on host signal (no channel -> downgrade `async-sidecar` to `sync-checkpoint` + fresh `verifier`, never `final`). Two-stage handshake: `handoff` launches `pm` (+optional `mgr` `awaiting-lock`); on `plan(locked)` `pm` sends `workflow_id`/`plan_id`/`plan_path`/`base_sha`/`branch` and `orche` activates `mgr`.
 3. **Patrol.** Startup: ask Owner to delegate PR Merge Sign-Off (opt-in only, never silent default -> `references/wish-handoff.md`). Timeout != failure; inspect before retry.
 4. **Send/Steer/Handoff.** Claim `sent` if accepted; steer drift, report through `report`; Owner-decided `handoff`, never auto.
 
