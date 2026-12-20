@@ -13,18 +13,18 @@ Applies to Phase 2 (after Phase 1 via `pm-iteration`). Worktree isolation defaul
 ## 2.0 前置条件（五道闸）
 
 1. ACTIVE `execution_plans` 至少一条 plan `status` ≠ `Done`，且 `execution_registry` 含该 iteration（`mstar status validate` / `mstar plan status`）。
-2. **Pre-implement gate = GO**：plan 已 locked、tasks ready（`mstar-phase-gates`）。
+2. **Pre-implement gate = GO**：plan 已 locked、tasks ready（`mstar-phase-gates`）；安全缺漏由 auto-prepare 补齐。
 3. 用户意图为 continue Autonomous Execute。
 4. **Branch metadata gate**：确认 `--entry` 的 branch 元数据事实（`branch.base`/`branch.target` 已注册，无退役 `metadata.spec_integration_branch`/`metadata.merge_target`）。缺失则 STOP，按 §2.3 补齐，不默认 `main`/`master`。
 5. **Worktree and concurrent-write safety**：独立 delivery checkout 与 feature checkouts 已备妥（`--entry` 校验 main-residency 与 recorded delivery checkout）。状态经控制 `{HARNESS_DIR}/store.db` 公共动词读写；计划/Assignment/SDD 用绝对控制路径；leaf Assignment 含绝对 `worktree_path`/`working_branch`/`plan_path`/`sdd_dir`；独立可写任务满足 L1/L2 隔离。
 
 > **Engine-check pointer:** `mstar worktree verify --workflow <id> --entry` owns the workflow-entry facts (branch metadata, main residency, recorded delivery checkout, merge-lease state); per-plan L1 uses `mstar worktree verify --workflow <id> --plan <plan-id>`. Isolation contract → `mstar-branch-worktree`.
 
-任一闸未通过则停回 Phase 1 或 Prepare。**全部行已 Done 但 `PR stack` 未发齐时**：跳过五道闸与 implement，执行 delivery-only 恢复——对账未发布 range 与精确 refs，补完/核实每个 plan 的 compound disposition 并提交到 layer ref，重测 range 后按 `pr-stack.md` 发布，再进入 all-Done 转换。
+任一闸未通过则停回 Phase 1 或 Prepare。**全部行已 Done 但 `PR stack` 未发齐时**：跳过五道闸与 implement，执行 delivery-only 恢复——对账未发布 range/refs，补完 compound disposition 并提交到 layer ref，重测后按 `pr-stack.md` 发布，再进入 all-Done 转换。
 
 ## 2.1 Progress tracking（自有任务板，不用宿主 Todo 工具）
 
-每个 wave 前在 `{HARNESS_DIR}/store.db`、`{PLAN_DIR}`、`{SDD_DIR}/progress.md` 记录目标，不调宿主 Todo 工具（`mstar-host` § `3. Plan & /goal Projections (No Host Todo Tools)`）：记录当前 `plan_id`、下一批 gates、分支 checkpoint；仅剩 1 个非 Done plan 时记 `phase-3-iteration-close`（open 至 §3.5）；首个 layer PR 发布时记 `delivery-chain`，整链证明后记 `workflow-close`（`references/command-shared-invariants.md` § Progress tracking）。
+每个 wave 前记录目标（不调宿主 Todo 工具，`mstar-host` § `3. Plan & /goal Projections (No Host Todo Tools)`）：当前 `plan_id`、下一批 gates、分支 checkpoint；仅剩 1 个非 Done plan 时记 `phase-3-iteration-close`；首个 layer PR 发布时记 `delivery-chain`，整链证明后记 `workflow-close`（`references/command-shared-invariants.md` § Progress tracking）。
 
 ## 2.2 Read backlog
 
@@ -103,20 +103,20 @@ PR tracker 结果按 `result-settled` 消费一次并派发所属 implementer（
 5. 一次性派发全部已授权 ready batch；仅 delivery merge 串行。
 6. 无已授权动作则 native wait 一次，记 wait reason：`dependency` / `ownership` / `capacity` / `user-blocked` / `no-ready-work`。
 
-结果仅在 transcript/ledger 记一行（reason、作用域、已派发 ID 或 wait/block reason）；不对不变的空 ready 集合重复自证或轮询。既有安全条件不变（background leaf transport、idle ≠ 完成、不盗用/重复已占有工作、PR tracker 仅观察 triage、opaque `execution_policy` 不冒充引擎线性调度器）。
+结果仅在 transcript/ledger 记一行（reason、作用域、已派发 ID 或 wait/block reason）；不对不变的空 ready 集合重复自证或轮询。安全条件不变（idle ≠ 完成、不盗用/重复已占有工作、PR tracker 仅观察 triage、opaque `execution_policy` 不冒充引擎线性调度器）。
 
 对本轮每个 active `plan_id`（默认可交错/并行）：
 
-1. **Configure/source facts**：`mstar worktree verify --workflow <id> --plan <plan-id>` 校验源 checkout/branch；缺漏走 `mstar plan prepare`（默认 PM Acceptance / `allow-residual`；legacy `mandatory` 行亦经 prepare 更新 → `mstar-roles/references/project-manager/acceptance.md`）。
-2. **Start**：可写派发前经 `mstar plan progress` 记 `Todo → InProgress`。
-3. **Implement → InReview**（默认 `execution_mode: sdd`，hotfix 可 `inline`）：载入 `mstar-sdd`，依次执行 `mstar sdd workspace <plan-id>` → `task-brief`（记 `BASE_SHA`）→ 单一 fresh implementer（只给路径）→ `review-package BASE HEAD` → 若选中则 fresh task reviewer → 修净后更新 `{SDD_DIR}/progress.md`、`mstar plan progress` 与主 plan checkbox，释放就绪后继。`capped`/`timed_out` 恢复 → `mstar-harness-core/references/run-outcome.md`。
-4. **QC → PM Acceptance**：保持 `InReview`；跑完选中 QC 席位（`{SDD_DIR}/review/` + `qc-consolidated.md` + 主 plan 摘要）与 PM Acceptance → `mstar-roles/references/project-manager/acceptance.md`。
+1. **Configure/source facts**：`mstar worktree verify --workflow <id> --plan <plan-id>` 校验源 checkout/branch；安全缺漏由 auto-prepare 补齐，显式修订走 `mstar plan prepare`（默认 PM Acceptance / `allow-residual` → `mstar-roles/references/project-manager/acceptance.md`）。
+2. **Start**：可写派发前经 `mstar plan progress` 或直接状态推进离开 `Todo`（`evidence_paths` optional，默认 `[]`；无强制中间调用）。
+3. **Implement → InReview**（默认 `execution_mode: sdd`，hotfix 可 `inline`）：载入 `mstar-sdd` 直接执行——fresh implementer + 任务切片/owned files（`mstar sdd workspace`/`task-brief`/`review-package` 与 `progress.md` 为可选助手）→ 选中时 fresh task reviewer → 修净后记录行状态并释放就绪后继。`capped`/`timed_out` 恢复 → `mstar-harness-core/references/run-outcome.md`。
+4. **QC → PM Acceptance**：保持 `InReview`；跑完选中 QC 席位（`{SDD_DIR}/review/` + `qc-consolidated.md` + 主 plan 摘要）与 PM Acceptance → `mstar-roles/references/project-manager/acceptance.md`。本地报告是 advisory：`plan done` 时提供则如实记录，缺失或 lint 不完美写 `recovery.warnings[]` 继续；open 未处置 Steering Memo 硬拒绝。
 5. **Direct completion after real serial merge**：
    - 在 clean detached delivery checkout 执行一次 `git -C <delivery-worktree-path> merge --no-ff --no-edit <reviewed-source-sha>`（用已配置 git 身份；缺失报 Blocked），保留真实两父 `[base, source]` 合并（若更早 batch 已集成，须安排最终 batch 产生真实合并而非 no-op）。
    - 建 layer ref 前在最终结果树通过双门：`mstar worktree verify --delivery-check <json>` 与 build probe，并在 pending `PR stack` 行写 `Build: pass (<command>)`；随后创建/推进 `iteration-stack/<workflow-id>/sNN` 并调用 `mstar plan done`（附 `--delivery-base-sha/--delivery-result-sha/--delivery-layer-ref`）。
    - 引擎核验两父、detached checkout 与祖先链后原子写 `Done` 并推进 `delivery.head_ref`。冲突时留在 `InReview` 解决或 abort，不造假 `Done`；响应丢失时按原 SHAs 重试 `plan done`，不重复 merge。
 6. **Per-plan compound**：`Done` 后在 delivery worktree 执行 compound disposition（Q1–Q8）并写入 plan `## Review Gate Summary`。仅当产生 tracked `{KNOWLEDGE_DIR}`/`CONCEPTS.md` 变更时提交并推进 layer ref，随后在最终 HEAD 复检双门并刷新 `Build` 行；reasoned `skipped` 或无改动不建空 commit。
-7. **Publish the layer**：按 `pr-stack.md`「Sizing」「Opening」「Tracking」量测 range、push layer ref、开 PR 并启 PR tracker。若更早 `Done` plan 缺 `PR stack` 行，下次 `plan done` 报 `coordination.layer-unpublished`，补行后重试即可。
+7. **Publish the layer**：按 `pr-stack.md`「Sizing」「Opening」「Tracking」量测 range、push layer ref、开 PR 并启 PR tracker。`## PR stack` 容忍 `Plan` / `Accountable plan` 表头；更早 `Done` plan 缺本地 layer ref 或表头不匹配属 Yellow（advisory `recovery.warnings[]`），补行/发布即可，不阻断完成。
 8. **Cross-plan 进度同步**：更新 `delivery-compass.md` 的 `## Plans` 状态列。
 9. **Next ready row/wave**：回到步骤 1。
 
@@ -132,7 +132,7 @@ PR tracker 结果按 `result-settled` 消费一次并派发所属 implementer（
 
 派发纪律 → `mstar-dispatch-gates` · `mstar-sdd` · `mstar-host` § 1。
 
-- **SDD 默认**：独立 ready tasks 并行（各自 fresh implementer + 隔离 worktree）；sticky 可选（记录在 `{SDD_DIR}/implementer-session.json`，不作 Assignment front matter → `mstar-sdd/references/sticky-implementer-session.md`）；dispatch prompt 只给路径；Assignment 含 `execution_mode: sdd`、绝对 `sdd_dir`/`worktree_path`/`working_branch`/`plan_path`；不把整份 plan 塞进单个 leaf 冒充 SDD；全部 task 后 `mstar sdd review-package MERGE_BASE HEAD` 交 plan QC。
+- **SDD 默认**：独立 ready tasks 并行（各自 fresh implementer + 隔离 worktree）；sticky 可选（记录在 `{SDD_DIR}/implementer-session.json`，不作 Assignment front matter → `mstar-sdd/references/sticky-implementer-session.md`）；dispatch prompt 只给路径/任务切片；Assignment 含 `execution_mode: sdd`、绝对 `sdd_dir`/`worktree_path`/`working_branch`/`plan_path`；不把整份 plan 塞进单个 leaf 冒充 SDD；全部 task 后按需生成 `mstar sdd review-package MERGE_BASE HEAD` 交 plan QC。
 - **Lead 边界**：PM 产品编辑遵循 `mstar-roles/references/project-manager.md` § PM Execution Boundary；写出 Assignment 但 `Subagent invokes issued: 0` 为 dispatch incomplete，补发 invoke 而不由 PM 顶替；QC 席位按 `mstar review seats`（`mstar-review-qc`）；`Findings cleanup` 默认 `allow-residual`。
 
 ## Feature worktree (per plan)

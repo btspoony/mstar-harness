@@ -37,13 +37,13 @@ Dispatch:
 
     ## Report file
 
-    Write your full report to: [REPORT_FILE] — follow the fresh implementer prompt's report format (`implementer-prompt.md` § Report format), including the residuals-disclosure row.
+    [REPORT_FILE] is optional durable evidence when PM requests it: write your full report there in the fresh implementer report format (`implementer-prompt.md` § Report format), including residuals disclosure; otherwise return the summary directly.
 
     ## Scope and stop
 
-    Use only the brief's owned files, relevant inputs and named checks. Do not restart global exploration, extend the task, or run local full suites without the user's explicit scoped permission. Reuse unaffected evidence. Stop once the assigned acceptance criteria are evidenced; report concrete missing context instead of over-analyzing settled work.
+    Use only the brief's owned files, inputs and named checks. Do not restart global exploration, extend scope, or run local full suites without explicit scoped permission. Reuse unaffected evidence. PR CI and `mstar-inspector` backstop quality after delivery; stop once the assigned criteria are evidenced and report concrete missing context instead of over-analyzing settled work.
 
-    **Task budget / overrun**: the resumed Assignment front matter declares **`task_budget`** for THIS task — one implementer round closing its Files and verification gates (value copied from the plan task; a previous task's budget is not inherited as authorization for this task — a continuation is not an automatic budget extension). If the declared round cannot close its Files and verification gates, stop adding work and return `NEEDS_CONTEXT` or `BLOCKED` — persist on disk the completed steps, the remaining implementation and its pending checks, evidence paths, worktree/branch state, and the concrete boundary reached; an incomplete round never reports `DONE` / `DONE_WITH_CONCERNS` as a substitute for the remaining work. **Budget pressure MUST NOT shorten or waive any assigned scoped verification.** Split/re-dispatch authority → `mstar-artifacts/references/plan-quality-bar.md` item 7.
+    **Task budget / overrun**: the resumed Assignment front matter declares **`task_budget`** for THIS task — one implementer round closing its Files and verification gates (a previous task's budget is not inherited — continuation is not an automatic extension). If the round cannot close them, stop adding work and return `NEEDS_CONTEXT` or `BLOCKED`: persist completed steps, remaining implementation, pending checks, evidence paths, worktree/branch state, and the boundary reached. An incomplete round never reports `DONE` / `DONE_WITH_CONCERNS` for remaining work. **Budget pressure MUST NOT shorten or waive any assigned scoped verification.** Split/re-dispatch authority → `mstar-artifacts/references/plan-quality-bar.md` item 7.
 
     ## Your job
 
@@ -52,7 +52,7 @@ Dispatch:
     3. Run only assigned affected unit tests or applicable scoped-check evidence; use file-handoffs.md § Optional retained output, retain unaffected prior evidence, and cite any retained log path in the report
     4. Commit on the Assignment front matter `working_branch`
        Use the configured identity for this task's commit; missing/failing identity is Blocked, never fabricate or use `-c` identity overrides → `mstar-roles/references/_shared/leaf-executor-core.md` § Git NEVER (repo writes).
-    5. Write report file with actual evidence; return short summary only
+    5. Write the report file when one is named (with actual evidence); return only the short summary to PM
 
     ## When stuck
 

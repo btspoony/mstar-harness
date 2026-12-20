@@ -8,14 +8,14 @@ Read `mstar-collaboration` after `mstar-harness-core` for milestone/issue rules.
 
 ## 1.1 收集上下文
 
-1. 历史迭代：从 `{ITERATION_DIR}/<iteration-id>/delivery-compass.md` frontmatter 读取（无需登记表；目录缺失记录 absence）。
+1. 历史迭代：读 `{ITERATION_DIR}/<iteration-id>/delivery-compass.md` frontmatter（目录缺失记 absence）。
 2. 战略方向：读 `STRATEGY.md`（若存在；维护 → `mstar-knowledge/references/strategy-document.md`）。
 3. Research 候选：在 `{KNOWLEDGE_DIR}` 按路径与 frontmatter 取 `active` 项（不需全量通读或索引）。
 4. 仓库级候选来源（无 project 层级）：
    - **Milestone 目标**：`mstar milestone list`（缺失记 absence；返回 `unverified` 时按 `storeCode` 区分 `collaboration.*`/`store.*` 本机未作答与 `issue.scope-refused` id 形态不符）。
-   - **本地指针板**：先 `mstar iteration planboard` 取漂移报告，再读 `{HARNESS_DIR}/planboard.md` 正文判断顺序（报告只列问题；控制 harness 不可解析时以 `planboard.harness-unresolved` 拒绝）。起点时删除 `stale`/`missing` 行；每个 `overdue` 须先 `mstar issue add` 捕获或删除，再更新 `review_after`。候选转捕获时删除原 `- ? …` 行，在 `## Captured` 新增 `- <id> — <ordering reason>`（`local`/`mirror` 用 `I-xxxxxx`，`remote` 用 `mstar:issue:<uuid>`）。
+   - **本地指针板**：先 `mstar iteration planboard` 取漂移报告，再读 `{HARNESS_DIR}/planboard.md` 正文判断顺序（报告只列问题；控制 harness 不可解析时以 `planboard.harness-unresolved` 拒绝）。起点删除 `stale`/`missing` 行；每个 `overdue` 先 `mstar issue add` 捕获或删除再更新 `review_after`；候选转捕获时在 `## Captured` 记 `- <id> — <ordering reason>`（`local`/`mirror` 用 `I-xxxxxx`，`remote` 用 `mstar:issue:<uuid>`）。
    - **上一迭代投影**：读上一迭代 compass 的 `## Roadmap Position`（缺失记 absence，不从 milestone/notes/README 回退推断）。
-5. ADR proposals：用 `mstar harness paths` 解析 `{ADR_DIR}`，读取 `{ADR_DIR}/proposed/*/*.md`（跳过 `TEMPLATE.md`）的 `Problem` / `Proposal` / `Acceptance criteria`；无记录记 absence。方向锁定后，入选但不本轮实施的大改动写回 `{ADR_DIR}/proposed/<class>/`（复用既有记录）。
+5. ADR proposals：用 `mstar harness paths` 解析 `{ADR_DIR}`，读取 `{ADR_DIR}/proposed/*/*.md`（跳过 `TEMPLATE.md`）的 `Problem` / `Proposal` / `Acceptance criteria`；无记录记 absence。方向锁定后，入选但不本轮实施的写回 `{ADR_DIR}/proposed/<class>/`。
 6. Open issues：`mstar issue tech-debt` + `mstar issue list --disposition open`（默认分页 50/上限 200，需翻页或过滤；lane 未激活时报 `collaboration.not-initialized`/`collaboration.not-active`，不读作无 issue）。契约 → `mstar-collaboration`「Issue capture」。
 
 Direct skill entry defaults to `interactive` direction lock; explicit caller opt-in may select `autonomous`.
@@ -42,7 +42,7 @@ Direct skill entry defaults to `interactive` direction lock; explicit caller opt
 | `interactive` | 默认 | 逐问收敛方向与 branch policy；不静默默认 `main`/`master` |
 | `autonomous` | 仅显式声明 `Direction lock mode: autonomous` 或书面 opt-in | 代码调研 → 排序 → 锁定推荐方向并落盘 rationale（细则 → `references/autonomous-direction-lock.md`） |
 
-- **宿主 Plan UX（interactive）**：在同一个 session plan 中维护大纲、推荐 branch policy 与 rationale（不调宿主 Todo 工具、不另开第二份 plan）；反馈结束后仅对剩余阻塞缺口追问。§1.2.5 前不写正式 compass/plans/specs。
+- **宿主 Plan UX（interactive）**：同一 session plan 维护大纲、推荐 branch policy 与 rationale（不用宿主 Todo、不另开第二份 plan）；反馈结束仅追问剩余阻塞缺口。§1.2.5 前不写正式 compass/plans/specs。
 - **Branch policy gate（interactive）**：未明示 `iteration_base_branch`/`target_branch` 时核查当前分支并确认（不因默认分支存在而自动采用；门禁 → `mstar-branch-worktree/references/branch-authorization-and-policy.md`）。`autonomous` 解析顺序与缺失 STOP → `references/autonomous-direction-lock.md`。
 - 不在未显式 opt-in 时自行切换到 `autonomous`。
 
@@ -56,8 +56,8 @@ Direct skill entry defaults to `interactive` direction lock; explicit caller opt
 
 **出口**：保留当前设计 + 真实确认或 autonomous disposition + 无阻塞设计疑问，方可编写 compass/plans/specs。设计实质变更返回本步重确认；方向变更先重开 §1.2。
 
-- **语义重锁不等于新宿主启动**：同一 iteration/workflow 内保留已执行的 `direction-lock` 动作与绑定，不因方向反馈重复一次性的 start/arm；换新 iteration/workflow 时走宿主文档化恢复路径，不手改状态。
-- **验收基线**：已确认 prototype revision 作为所有 visual 判据（`screenshot/video`）的验收基线并写入 `prototype_revision`/`prototype_confirmation`；nonvisual 判据（`test`/`trace`/`manual checklist`）填 `N/A`，`behavioral`/`none` plan 无需原型基线。`report lint` 仅在传入 `--plan` 时核对 revision。
+- **语义重锁不等于新宿主启动**：同 iteration/workflow 内保留已执行的 `direction-lock` 绑定，不因方向反馈重复 start/arm；换新 iteration 走宿主文档化恢复路径，不手改状态。
+- **验收基线**：已确认 prototype revision 写入 `prototype_revision`/`prototype_confirmation` 作 visual 判据基线；nonvisual 判据填 `N/A`，`behavioral`/`none` plan 无需原型基线。`report lint` 仅在 `--plan` 时核对 revision。
 
 ## 1.3 Author the iteration package + compass
 
@@ -125,7 +125,7 @@ plans: []
 
 ## 1.5 登记执行状态（formal iteration 必填）
 
-正式 iteration 经 `mstar iteration run` 注册（各 plan 文档须就绪）。注册后先取得 coordinator 席位（非 `## Host hooks` 锚点）：托管宿主 omp 用 `mstar_coordinator {operation:"bind", workflowId}`（→ `mstar-host/references/host-quirks.md` § `omp`），dsh 用原生 `mstar_plan_bind`（→ `mstar-host/references/host-quirks.md` § `dsh`），其余本地操作者用 `mstar workflow resume --workflow <id>`（→ `mstar-use-cli/references/plan-and-workflow.md`）；席位取得后执行下方 `direction-lock` host action，再进入 §1.6。
+正式 iteration 经 `mstar iteration run` 注册（各 plan 文档须就绪）。**默认 auto-bind / auto-prepare**：注册自动绑定调用者会话并准备安全 plan 行，无需单独的 `workflow resume` → `plan prepare` → `direction-lock` 前置。需显式取席或恢复时（非 `## Host hooks` 锚点）：托管宿主 omp 用 `mstar_coordinator {operation:"bind", workflowId}`（→ `mstar-host/references/host-quirks.md` § `omp`），dsh 用原生 `mstar_plan_bind`（→ `mstar-host/references/host-quirks.md` § `dsh`），其余本地操作者用 `mstar workflow resume --workflow <id>`（→ `mstar-use-cli/references/plan-and-workflow.md`）；席位取得后执行下方 `direction-lock` host action（auto-bind 已覆盖时按 host-hook no-op），再进入 §1.6。
 
 <!-- host-hook: direction-lock -->
 > Execute the active host reference's `## Host hooks` declaration for `direction-lock`; this file defines no host action.
@@ -133,7 +133,7 @@ plans: []
 - **ACTIVE 注册**：`mstar iteration run --operation <id>` 原子写入 workflow / Todo plan 行 / `execution_registry` 并发布 receipt（契约 → `mstar-artifacts/references/plan-workflow-lifecycle-contract.md` §4a；flags → `mstar iteration run --help`）。注册不授权实现。
 - **锚点与路径解析**：workflow `branch` 锚定 `base`（=`iteration_base_branch`）与 `target`（=PR 目标），须与 compass 一致。各 plan 行 `file` 仅接受规范绝对路径 `{PLAN_DIR}/<plan-id>.md` 或规范化 harness 相对路径（拒绝 `.mstar/plans/<id>.md` 仓库相对拼写）。`metadata.iteration_refs` 由 producer 派生；退役字段 `spec_integration_branch` / `merge_target` 会被拒绝。
 - **重试与 phase 写入**：相同意图与 fingerprint 的 `mstar iteration run` 重试返回原 receipt；意图冲突报 `execution.operation-conflict`。Prepare 省略 `--operation` 只读 receipt；phase 迁移缺 `--operation` 报 `iteration.run.operation-required`。
-- **中途修订与席位恢复**：不手改受保护状态。取得 coordinator 席位后，用 `mstar plan status` 读行、用 `mstar plan prepare` 修订配置（source worktree/branch、PM Acceptance gate、findings cleanup），用 `mstar worktree register` / `mstar workflow config` 分别改 delivery checkout 与 execution policy；席位丢失用 `mstar workflow resume --recover`（权威 → `mstar-artifacts/references/status-and-residuals.md`）。
+- **中途修订与席位恢复**：不手改受保护状态。`mstar plan status` 读行；安全缺漏由 auto-prepare 补齐，显式修订用 `mstar plan prepare`（source worktree/branch、PM Acceptance gate、findings cleanup）；`mstar worktree register` / `mstar workflow config` 分别改 delivery checkout 与 execution policy；席位丢失用 `mstar workflow resume --recover`（权威 → `mstar-artifacts/references/status-and-residuals.md`）。
 - **行集核对追加**：以 coordinator 身份对注册 compass 重跑 `mstar iteration run --compass <注册 compass> --operation <id>`，可在评估 phase gate 前一次性原子追加 `plans[]` 中尚未注册的 plan 为 `Todo`（不改既有行；仍需经 `plan prepare` → `progress` → `done` 完成）。常见拒绝与恢复：
   - `coordination.scope-mismatch`：改传注册 compass，或用 `mstar workflow config` 修指针。
   - `plan-path.*` / `coordination.invalid-input`：修复被点名 plan 文档或去除 `plans[]` 重复 id。
@@ -163,12 +163,12 @@ plans: []
 
 - [ ] Direction lock 已写 compass（`interactive`/显式 `autonomous`）
 - [ ] 当前 revision 原型已保留并确认（或 autonomous disposition），作验收基线
-- [ ] ACTIVE workflow 已注册，持 coordinator 席位并跑 `direction-lock`
+- [ ] ACTIVE workflow 已注册（auto-bind/auto-prepare 默认完成，或已显式取席并跑 `direction-lock`）
 - [ ] `architect` 选/省理由已记、`writing-specialist` 收尾、无遗留标记/阻塞、无新增 `{KNOWLEDGE_DIR}/`
 - [ ] compass `status: locked`，各 plan Prepare gate 通过
 - [ ] `iteration_base_branch`/`target_branch` 在 compass/ACTIVE workflow 锁定
 - [ ] `pr_merge_policy` 写入 frontmatter 及 `## Decisions`（含 `source`）
-- [ ] 各 plan 声明 `verification_surface`/`verification_cadence`（`mstar-phase-gates/references/verification.md`：docs/unit→`final`、1-2 UI/契约→`sync-checkpoint`+`verifier`、iteration/多轨/≥3 UI→`async-sidecar`+`mgr`、无通道→`async-sidecar`降为`sync-checkpoint`）
+- [ ] 各 plan 声明 `verification_surface`/`verification_cadence`（docs/unit→`final`、1-2 UI/契约→`sync-checkpoint`、iteration/多轨/≥3 UI→`async-sidecar`、无通道→降为`sync-checkpoint`；矩阵 → `mstar-phase-gates/references/verification.md`）
 
 随后走 **`phase-2-worktree-lease.md` §2.3** 步骤 1–6 及 `phase-1-lock` anchor（本文件不触发；无 branch push 前置），完成后勾选：
 

@@ -8,7 +8,7 @@ description: "Use for `orche` feature driving, launching/patrolling/relaying `pm
 ## Entry
 
 - Mode: `orchestration`; View: none; Exit: report.
-- Authority: **Cross-session orchestration only.** Launch lead/`drt` (+parallel `pm`s, `mgr`, `references/dispatch.md`); patrol/steer/relay; <=3 read-only `drt`. Never edits code/branches, `store.db`, Done, or runs `git merge`/`gh pr merge`; sign-off opt-in (`references/wish-handoff.md`).
+- Authority: **Cross-session orchestration only.** Launch lead/`drt` (+parallel `pm`s, `mgr`, `references/dispatch.md`); patrol/steer/relay; <=3 read-only `drt`. Never edits code/branches, `store.db`, Done, or runs `git merge`/`gh pr merge`; opt-in sign-off (`references/wish-handoff.md`).
 - Escalation: delivery -> `pm`/`pm-iteration`; non-delivery -> `mgr`; decision -> Owner.
 
 ## Load Order
@@ -21,7 +21,7 @@ description: "Use for `orche` feature driving, launching/patrolling/relaying `pm
 1. **Entry** (no `wish` keyword): goal -> `references/wish-handoff.md` (`mstar-wish` + `dispatch` topology); stop for Owner. Patrol/launch/handoff -> skip `wish`. Implement/plan -> refuse, name `drt`/`pm`/`architect`.
 2. **Route & Channel.** Sidecar/audit/E2E/research -> `mgr`; delivery -> `pm`/`pm-iteration`; unit -> `drt`. Open `references/channel.md` on host signal (no channel -> downgrade `async-sidecar` to `sync-checkpoint` + fresh `verifier`, never `final`). Two-stage handshake: `handoff` launches `pm` (+optional `mgr` `awaiting-lock`); on `plan(locked)` `pm` sends `workflow_id`/`plan_id`/`plan_path`/`base_sha`/`branch` and `orche` activates `mgr`.
 3. **Patrol.** Startup: ask Owner to delegate PR Merge Sign-Off (opt-in only, never silent default -> `references/wish-handoff.md`). Timeout != failure; inspect before retry.
-4. **Send/Steer/Handoff.** Claim `sent` if accepted; steer drift, report through `report`; Owner-decided `handoff`, never auto.
+4. **Send/Steer/Handoff.** Claim `sent` if accepted; steer drift and report through `report`; Owner-decided `handoff`, never auto.
 
 ## Decision Rules
 
@@ -30,7 +30,7 @@ description: "Use for `orche` feature driving, launching/patrolling/relaying `pm
 
 ## Missing channel
 
-Refusal `orche: missing channel -- <host>`. Recovery: name hosts, ask Owner address, route to `pm`/`mgr`/Owner, or use `sync-checkpoint`.
+Refusal `orche: missing channel -- <host>`. Recovery: name hosts, ask Owner address, route to `pm`/`mgr`/Owner, or `sync-checkpoint`.
 
 ## References
 

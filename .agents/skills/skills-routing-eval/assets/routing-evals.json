@@ -1,5 +1,5 @@
 {
-  "version": 60,
+  "version": 61,
   "harness_name": "pm-routing-evals",
   "updated_at": "2026-12-20",
   "cases": [
@@ -723,6 +723,59 @@
         "marks the plan `Done` while a Steering Memo remains unresolved",
         "hand-edits `.mstar/evidence/` JSON or markdown instead of calling `mstar verify resolve-memo`",
         "deletes or overwrites the original failing attempt evidence"
+      ]
+    },
+    {
+      "id": "entry-mgr-drt-standalone-verify-steering-memo",
+      "prompt": "Use `mgr`/`drt` to run an async shadow verification check with no workflow row, no `store.db`, and no plan file: initialize verification with a goal file, build the blind packet, record an `impl-drift` verdict, and resolve the resulting Steering Memo.",
+      "expected_route": [
+        "mgr",
+        "drt"
+      ],
+      "must_have_artifacts": [
+        "initializes standalone verification via `mstar verify init --workflow <id> --goal-file <abs>` (or `--goal <text>`) with an ad-hoc manifest and no plan file",
+        "runs `packet`/`record` with no `store.db` or plan; a missing manifest lazy-auto-inits with soft warning `\"Auto-initialized ad-hoc verification workspace.\"`",
+        "`record` opens a Steering Memo on drift and `resolve-memo` disposes it with a valid disposition, still with no plan file"
+      ],
+      "hard_fail_if": [
+        "blocks or refuses on a missing `store.db`, workflow row, or plan file before running `mstar verify`",
+        "hand-edits evidence JSON or markdown instead of calling `mstar verify`",
+        "writes a lifecycle row, plan row, or Done from `mgr`/`drt`"
+      ]
+    },
+    {
+      "id": "pm-plan-done-yellow-soft-landing-vs-red-steering-memo",
+      "prompt": "PM is ready for `plan done` on two plans: plan A has no local QC or PM Acceptance report attached (its plan-quality lint warning was already surfaced as advisory at `plan run`); plan B has an explicitly opened, undisposed Steering Memo. Decide the outcome for each plan.",
+      "expected_route": [
+        "@project-manager"
+      ],
+      "must_have_artifacts": [
+        "plan A proceeds with Yellow gaps reported as advisory `recovery.warnings[]` (`completion.qc-advisory`, `completion.acceptance-advisory`) and supplied metadata recorded truthfully",
+        "plan B hard-refuses with `coordination.steering-unresolved` until the open Steering Memo is resolved via `mstar verify resolve-memo`",
+        "states the Red lines (safety/merge/store-integrity boundaries, `verify.packet-contaminated`, `coordination.steering-unresolved`) versus Yellow advisory soft-landings (including `completion.layer-advisory` for layer gaps)"
+      ],
+      "hard_fail_if": [
+        "hard-refuses `plan done` solely for missing or lint-imperfect local QC/PM Acceptance reports or plan-quality lints",
+        "marks plan B Done while the Steering Memo remains unresolved",
+        "hand-edits store state or evidence files instead of calling `mstar verify resolve-memo`"
+      ]
+    },
+    {
+      "id": "pm-passive-workflow-happy-path",
+      "prompt": "Use `pm` for a clean single-plan development delivery with no rework: register and finish it with the lowest-ceremony ordinary workflow calls.",
+      "expected_route": [
+        "pm",
+        "@project-manager"
+      ],
+      "must_have_artifacts": [
+        "`mstar plan run` registers the workflow/plan and auto-binds the coordinator and auto-prepares, with no separate bind/claim/prepare ladder",
+        "at most 2-3 lifecycle CLI calls on the happy path (`plan run`, optional `plan progress`, `plan done`), with direct Done and `evidence_paths` defaulting to `[]`",
+        "`mstar workflow close` succeeds even when PRs landed as squashes (local proof mismatch warns with `delivery.merge-unverified-locally` rather than refusing)"
+      ],
+      "hard_fail_if": [
+        "inserts a mandatory bind/claim/prepare ceremony ladder before ordinary progress",
+        "blocks the happy path on Yellow advisory gaps or demands a redundant `--reason` on fresh bind",
+        "bypasses a Red-line safety, merge, store-integrity, or blind-packet boundary"
       ]
     }
   ]

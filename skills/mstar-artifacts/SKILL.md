@@ -26,8 +26,8 @@ Read `mstar-harness-core` first on a `lead` startup or a `standard`-preset load;
 - **ACTIVE workflow / plan state**: `execution_workflows`, `execution_plans`, workflow-wide `execution_integration_leases`, coordinator `execution_sessions` and registered `execution_inputs` in the store; read through `mstar plan status` / `mstar status validate`. Rows contain ordinary source metadata/configuration/progress/completion; per-row execution leases are removed. Main/control is Git-derived.
 - **Migration sources / retained history**: read-only root/snapshot/session inputs; no execution route and no live writer exists for them; they are never imported.
 - **Persist surface**: the user-facing persist family and engine `ArtifactKind` accept `review` and `json` only. No internal status/snapshot file writer or runtime file-state fallback remains.
-- **Retired project registers**: legacy file-era residual registers are migration history only; the current build reads none, and a repository still holding them follows the published prior release line pre-upgrade bridge in `docs/migration-6.0.md` before upgrading. **Open items are repository issues in the collaboration lane** (`collaboration.db`, or the bound provider under `remote`) → **`mstar-collaboration`「Issue capture」**.
-- **Canonical**: capture confirmed findings as **issues** (plan-linked `mstar plan issue-add`, unscoped `mstar issue add`; recurrence appends an occurrence); the register is not a write target. Execution state is active-only: legacy execution input is discarded, never imported. Never dual-write.
+- **Retired project registers**: legacy file-era residual registers are history only; the build reads none, and a repository still holding them follows the prior-release bridge in `docs/migration-6.0.md` before upgrading. **Open items are repository issues in the collaboration lane** (`collaboration.db`, or the bound provider under `remote`) → **`mstar-collaboration`「Issue capture」**.
+- **Canonical**: capture confirmed findings as **issues** (plan-linked `mstar plan issue-add`, unscoped `mstar issue add`; recurrence appends an occurrence); execution state is active-only: legacy execution input is discarded, never imported. Never dual-write. **`plan done` Red/Yellow**: local QC / PM Acceptance reports are advisory/soft-landing — supplied reports record truthful metadata, absent or lint-imperfect reports warn via `recovery.warnings[]` (PR CI + `mstar-inspector` + Steering Memo backstop quality); an explicitly opened, undisposed Steering Memo (`coordination.steering-unresolved`) remains a hard stop.
 
 > **Engine check:** run `mstar status validate` (ACTIVE authority and summaries, never CAS tokens; no path argument). On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
@@ -49,7 +49,7 @@ Current field semantics, severity mapping, findings cleanup and issue closure �
 
 ## Workflow
 
-Write the main plan under `{PLAN_DIR}` — resolve every path symbol before writing (`.mstarc`, then `mstar harness paths`); never compose the default path, including for `{KNOWLEDGE_DIR}` / `{SPECS_DIR}` / `{ADR_DIR}` — → primary coordinator advances its explicitly selected rows through ordinary domain operations → raw review bundle and durable summaries → capture confirmed findings as linked issues → direct complete with QC/PM Acceptance and declared-route proof → the workflow's outer delivery/close obligations. ACTIVE identity/session/token defaults may be derived when unambiguous; explicit constraints still validate. Registration/unregistration stays workflow-owned on the ACTIVE store route (lifecycle contract §4a).
+Write the main plan under `{PLAN_DIR}` — resolve every path symbol before writing (`.mstarc`, then `mstar harness paths`); never compose the default path — → primary coordinator advances selected rows through ordinary domain operations → raw review bundle and durable summaries → capture findings as linked issues → direct complete with QC/PM Acceptance and declared-route proof → outer delivery/close obligations. ACTIVE identity/session/token defaults may be derived when unambiguous; explicit constraints still validate. Registration/unregistration stays workflow-owned on the ACTIVE store route (lifecycle contract §4a).
 
 ## Decision Rules
 
@@ -64,7 +64,7 @@ Write the main plan under `{PLAN_DIR}` — resolve every path symbol before writ
 
 ## References
 
-- `references/plan-files-and-reports.md` — 命名 plan / review bundle、排 QC 波次或写 durable summary 时打开；主 plan / review bundle 命名、QC 波次、durable summaries
-- `references/status-and-residuals.md` — 读写 ACTIVE 执行字段、登记 coordinator progress/completion、捕获 issue 或判 severity/lifecycle 时打开；ACTIVE execution fields, coordinator configuration/progress/completion, issue capture and current severity/lifecycle
-- `references/knowledge-and-designs.md` — 落盘或定位过程产物、判断某产物属过程产物还是三层语料时打开；过程产物边界（`{ITERATION_DIR}` / `{PLAN_DIR}` / `{SDD_DIR}` / `{NOTES_DIR}` / residuals）与执行 plan 输入链接（`GitInputPin`）；三层语料（knowledge / specs / adr）契约 → **`mstar-doc-corpus`**
-- `references/plan-workflow-lifecycle-contract.md` — 注册 workflow、声明 delivery kind、判断某阶段欠什么证据，或 skill 正文与 lifecycle 语义冲突时打开；plan-level workflow lifecycle contract: delivery-kind declaration, stages, evidence contracts, engine seams, migration sources
+- `references/plan-files-and-reports.md` — 命名 plan / review bundle、排 QC 波次或写 durable summary 时打开
+- `references/status-and-residuals.md` — 读写 ACTIVE 执行字段、登记 progress/completion、捕获 issue 或判 severity/lifecycle 时打开
+- `references/knowledge-and-designs.md` — 落盘/定位过程产物、判断其边界或执行 plan 输入链接（`GitInputPin`）时打开；三层语料契约 → **`mstar-doc-corpus`**
+- `references/plan-workflow-lifecycle-contract.md` — 注册 workflow、声明 delivery kind、判断阶段证据或 skill 与 lifecycle 语义冲突时打开

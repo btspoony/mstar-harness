@@ -71,6 +71,7 @@ mstar workflow close --workflow <id> --session-ref <wire> \
 Read the action-local receipt: the close acts on store rows, not file bytes, and a refusal leaves the protected documents unchanged.
 
 - dangling leases or unfinished plan rows refuse;
+- a squashed landing whose local Git proof cannot match soft-lands the completed close with `recovery.warnings[]` (`code: "delivery.merge-unverified-locally"`, naming target branch and observed HEAD SHA);
 - incomplete or absent delivery evidence for the registered kind refuses, and the workflow row stays running with its root entry still registered;
 - a **coordinated** workflow refuses a session-less close — it reports that the workflow is coordinated and that the close needs the authority that owns it. Only that workflow's own coordinator can close it; a plan session's reference is not sufficient. The close carries its own reason; the retired file-route `--ended-at` input is a usage refusal.
 - An uncoordinated workflow closes with or without the coordinator's authority.

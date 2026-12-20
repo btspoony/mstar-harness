@@ -11,10 +11,10 @@ Execute 到 close 全程有效（resume/drive 与 autonomous 共有的行）：
 | 禁止（PM 线程） | 必须 |
 |-----------------|------|
 | Product-code edits, test authoring or QC execution (Phase 2) outside the stay-in-lead row of `mstar-roles/references/project-manager.md` § PM Execution Boundary | Follow that rule table (lead only under its stay-in-lead row; otherwise dispatch implementer/QC specialists); only bounded PM acceptance checks are direct → `mstar-roles/references/project-manager/acceptance.md` |
-| **多 task plan 用 inline 大包派发**（整份 plan / T1–Tn 贴进一个 dev Assignment） | **SDD**：`mstar-sdd` per-task 循环 — `mstar sdd task-brief` → implementer → `mstar sdd review-package` → task reviewer（仅选中时）→ `progress.md` |
-| 只写 Assignment 就进入下一 gate | 同轮发出对应 invoke（paste-only 判据 → **`mstar-host`** § `1. Delegation & Role Binding`） |
-| 最后一个 plan `Done` 后跳过 iteration-close，或在该点宣称交付完成；单层「Merge-ready checklist」exit、单层 merge 或整链未证明即宣称交付完成 | 最后 1 个 plan `Done` 后先对账未发布的执行范围（必要时按 §2.0 恢复发布）再进 iteration-close（§3.0→§3.5）；已发布的层可在 close 前后落地，close-delta 层须在 close 之后、且全部 code layer PR MERGED on `branch.target` 并 fetch 之后才开；每层 PR 按 `mstar-roles/references/project-manager/pr-delivery.md` 逐层走到 merge，整链证明后 Workflow Close Out |
-| PR 修复时产品代码修改（不满足 bounded-lead 条件） | 按 `mstar-roles/references/project-manager.md` § PM Execution Boundary：**dispatch** `fullstack-dev` / `ops-engineer` |
+| **多 task plan 用 inline 大包派发**（整份 plan / T1–Tn 贴进一个 dev Assignment） | **SDD direct execution**（`mstar-sdd`）：任务切片/owned files 直接派发 fresh implementer → 选中时 fresh task reviewer → 按需 diff package；`task-brief`/`progress.md` 为可选助手；PR CI + `mstar-inspector` 兜底 |
+| 只写 Assignment 就进入下一 gate | 同轮发出对应 invoke（判据 → **`mstar-host`** § `1. Delegation & Role Binding`） |
+| 最后一个 plan `Done` 后跳过 iteration-close，或在该点宣称交付完成；单层「Merge-ready checklist」exit、单层 merge 或整链未证明即宣称交付完成 | 最后 1 个 plan `Done` 后先对账未发布范围（必要时按 §2.0 恢复发布）再进 iteration-close；已发布层可在 close 前后落地，close-delta 层须在 close 后、全部 code layer PR MERGED on `branch.target` 并 fetch 后开；每层按 `mstar-roles/references/project-manager/pr-delivery.md` 走到 merge，整链证明后 Workflow Close Out |
+| PR 修复时产品代码修改（不满足 bounded-lead 条件） | 按 `mstar-roles/references/project-manager.md` § PM Execution Boundary：**dispatch** `fullstack-dev`/`ops-engineer` |
 
 派发细则 → **`mstar-dispatch-gates`** + **`mstar-host`**。Phase 3 细则 → **`mstar-iteration/references/phase-3-iteration-close.md`** + **`mstar-doc-corpus`**。`capped`/`timed_out` 或中断后的 checkpoint/resume、origin 继承与 unsupported 披露 → **`mstar-harness-core/references/run-outcome.md`** § Per-limit facts。
 
