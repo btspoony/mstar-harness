@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -113,14 +113,15 @@ function asyncPlanMarkdown(): string {
 }
 
 describe("verification runtime", () => {
-  test("initVerification supports auto plan resolution, defaults, and idempotent re-init", () => {
+  test("initVerification supports plan-backed defaults and idempotent re-init", () => {
     const harness = makeTempDir("sync-init");
-    writeText(join(harness, "plans", "p-sync.md"), syncPlanMarkdown());
+    const planPath = writeText(join(harness, "plans", "p-sync.md"), syncPlanMarkdown());
 
     const first = initVerification({
       harnessRoot: harness,
       workflowId: "wf-sync",
       planId: "p-sync",
+      planFilePath: planPath,
       baseSha: "base111",
     });
     expect(first.reinitialized).toBe(false);
@@ -149,11 +150,79 @@ describe("verification runtime", () => {
       harnessRoot: harness,
       workflowId: "wf-sync",
       planId: "p-sync",
+      planFilePath: planPath,
     });
     expect(second.reinitialized).toBe(true);
     expect(second.manifest.attempts.length).toBe(1);
     expect(second.manifest.base_sha).toBe("base111");
     expect(second.manifest.created_at).toBe(first.manifest.created_at);
+  });
+
+  test("initVerification derives plan_id from planFilePath when planId is omitted", () => {
+    const harness = makeTempDir("derived-plan-id");
+    const planPath = writeText(join(harness, "plans", "p-sync.md"), syncPlanMarkdown());
+
+    const fromFrontmatter = initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-derived-plan-id",
+      planFilePath: planPath,
+    });
+    expect(fromFrontmatter.manifest.plan_id).toBe("p-sync");
+    expect(fromFrontmatter.manifest.plan_path.endsWith(join("plans", "p-sync.md"))).toBe(true);
+    expect(fromFrontmatter.manifest.verification_cadence).toBe("sync-checkpoint");
+    expect(fromFrontmatter.manifest.declared_checkpoints).toEqual(["CP1", "CP2"]);
+    expect(fromFrontmatter.warnings).toEqual([]);
+
+    const noPlanIdPlan = writeText(
+      join(harness, "plans", "custom-plan.md"),
+      "---\nverification_surface: api\nverification_cadence: sync-checkpoint\n---\n## Verification Checkpoints\n- CP1: probe ok\n",
+    );
+    const fromBasename = initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-derived-basename",
+      planFilePath: noPlanIdPlan,
+    });
+    expect(fromBasename.manifest.plan_id).toBe("custom-plan");
+    expect(fromBasename.manifest.declared_checkpoints).toEqual(["CP1"]);
+
+    expectVerificationError(
+      () =>
+        initVerification({
+          harnessRoot: harness,
+          workflowId: "wf-missing-derived",
+          planFilePath: join(harness, "plans", "does-not-exist.md"),
+        }),
+      "verify.invalid-input",
+    );
+  });
+
+  test("initVerification reads <harness>/plans/<planId>.md by default and keeps missing-plan goals ad-hoc", () => {
+    const harness = makeTempDir("default-plan");
+    writeText(join(harness, "plans", "p-sync.md"), syncPlanMarkdown());
+
+    const planBacked = initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-default",
+      planId: "p-sync",
+    });
+    expect(planBacked.manifest.plan_id).toBe("p-sync");
+    expect(planBacked.manifest.plan_path.endsWith(join("plans", "p-sync.md"))).toBe(true);
+    expect(planBacked.manifest.verification_cadence).toBe("sync-checkpoint");
+    expect(planBacked.manifest.declared_checkpoints).toEqual(["CP1", "CP2"]);
+    expect(planBacked.warnings).toEqual([]);
+
+    const adHoc = initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-goal-only",
+      planId: "p-missing",
+      goal: "Goal without a default plan file.",
+      cwd: harness,
+    });
+    expect(adHoc.manifest.plan_id).toBe("p-missing");
+    expect(adHoc.manifest.plan_path).toBe("");
+    expect(adHoc.manifest.verification_cadence).toBe("ad-hoc");
+    expect(adHoc.manifest.declared_checkpoints).toEqual([]);
+    expect(adHoc.manifest.goal_contract).toBe("Goal without a default plan file.");
   });
 
   test("initVerification soft-lands final/none/unset cadences and empty checkpoints, and refuses conflicts", () => {
@@ -215,9 +284,284 @@ describe("verification runtime", () => {
     );
 
     expectVerificationError(
-      () => initVerification({ harnessRoot: harness, workflowId: "wf-missing", planId: "does-not-exist" }),
+      () =>
+        initVerification({
+          harnessRoot: harness,
+          workflowId: "wf-missing",
+          planId: "does-not-exist",
+          planFilePath: join(harness, "plans", "does-not-exist.md"),
+        }),
       "verify.invalid-input",
     );
+  });
+
+  test("standalone initVerification initializes ad-hoc workspace from goal and goalFile without plans or store", () => {
+    const harness = makeTempDir("standalone-init");
+    const goalText = "### Goal\n\nRun verification without a plan file.";
+    const first = initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-standalone",
+      goal: `  ${goalText}  `,
+      baseSha: "base-standalone",
+    });
+    expect(first.reinitialized).toBe(false);
+    expect(first.manifest.plan_id).toBe("ad-hoc");
+    expect(first.manifest.plan_path).toBe("");
+    expect(first.manifest.verification_cadence).toBe("ad-hoc");
+    expect(first.manifest.verification_surface).toBe("unspecified");
+    expect(first.manifest.goal_contract_revision).toBe("ad-hoc");
+    expect(first.manifest.prototype_revision).toBe("N/A");
+    expect(first.manifest.goal_contract).toBe(goalText);
+    expect(first.manifest.base_sha).toBe("base-standalone");
+    expect(first.manifest.declared_checkpoints).toEqual([]);
+    expect(first.manifest.async_config).toBeNull();
+    expect(existsSync(first.manifest_path)).toBe(true);
+    expect(existsSync(first.digest_path)).toBe(true);
+    expect(readFileSync(first.digest_path, "utf8")).toContain("Run verification without a plan file.");
+    expect(existsSync(join(harness, "plans"))).toBe(false);
+    expect(existsSync(join(harness, "store.db"))).toBe(false);
+
+    const goalFileText = "### Goal\n\nGoal loaded from file.\n";
+    const goalFilePath = writeText(join(harness, "inputs", "goal.md"), goalFileText);
+    const fromFile = initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-standalone-file",
+      planId: "  custom-plan  ",
+      goalFile: goalFilePath,
+      cwd: harness,
+    });
+    expect(fromFile.manifest.plan_id).toBe("custom-plan");
+    expect(fromFile.manifest.goal_contract).toBe(goalFileText);
+    expect(fromFile.manifest.base_sha).toBeNull();
+    expect(existsSync(join(harness, "store.db"))).toBe(false);
+
+    const refreshed = initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-standalone-file",
+      planId: "custom-plan",
+      cwd: harness,
+    });
+    expect(refreshed.reinitialized).toBe(true);
+    expect(refreshed.manifest.goal_contract).toBe(goalFileText);
+    expect(refreshed.manifest.created_at).toBe(fromFile.manifest.created_at);
+
+    expectVerificationError(
+      () => initVerification({ harnessRoot: harness, workflowId: "wf-standalone-file", planId: "other-plan", cwd: harness }),
+      "verify.manifest-conflict",
+    );
+  });
+
+  test("buildVerificationPacket lazy-initializes ad-hoc workspace, embeds goal, and keeps contamination refusals stateless", () => {
+    const harness = makeTempDir("standalone-packet");
+    const contaminated = writeText(join(harness, "obs", "qc-notes.md"), "looks clean\n");
+    expectVerificationError(
+      () => buildVerificationPacket({ harnessRoot: harness, workflowId: "wf-lazy-pkt", cp: "CP1", observationPath: contaminated }),
+      "verify.packet-contaminated",
+    );
+    expect(existsSync(join(harness, "evidence", "wf-lazy-pkt", "manifest.json"))).toBe(false);
+    expect(existsSync(join(harness, "evidence", "wf-lazy-pkt"))).toBe(false);
+
+    const sourceFile = writeText(join(harness, "src", "app.ts"), "export const value = 1;\n");
+    const linkPath = join(harness, "obs", "clean-link.txt");
+    symlinkSync(sourceFile, linkPath);
+    expectVerificationError(
+      () => buildVerificationPacket({ harnessRoot: harness, workflowId: "wf-lazy-pkt", cp: "CP1", observationPath: linkPath }),
+      "verify.packet-contaminated",
+    );
+    expect(existsSync(join(harness, "evidence", "wf-lazy-pkt"))).toBe(false);
+
+    const goalText = "### Goal\n\nLazy packet goal.";
+    const packet = buildVerificationPacket({
+      harnessRoot: harness,
+      workflowId: "wf-lazy-pkt",
+      cp: "CP1",
+      observationText: "clean observation text",
+      goal: goalText,
+    });
+    expect(packet.warnings).toContain("Auto-initialized ad-hoc verification workspace.");
+    const body = readFileSync(packet.packet_path, "utf8");
+    expect(body).toContain("## Goal Contract");
+    expect(body).toContain(goalText);
+    expect(body).toContain("clean observation text");
+    expect(body).toContain("in_slice_claims: N/A");
+    expect(body).toContain("deferred_exclusions: N/A");
+    const manifestPath = join(harness, "evidence", "wf-lazy-pkt", "manifest.json");
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+      goal_contract: string | null;
+      plan_id: string;
+      verification_cadence: string;
+    };
+    expect(manifest.plan_id).toBe("ad-hoc");
+    expect(manifest.verification_cadence).toBe("ad-hoc");
+    expect(manifest.goal_contract).toBe(goalText);
+
+    expectVerificationError(
+      () =>
+        buildVerificationPacket({
+          harnessRoot: harness,
+          workflowId: "wf-lazy-pkt",
+          cp: "CP1",
+          observationText: "duplicate",
+          attemptId: packet.attempt_id,
+        }),
+      "verify.attempt-duplicate",
+    );
+
+    const inspected = inspectVerification({ harnessRoot: harness, workflowId: "wf-lazy-pkt" });
+    expect(inspected.exists).toBe(true);
+    expect(inspected.goal_contract).toBe(goalText);
+    expect(inspected.attempts_count).toBe(0);
+    expect(inspected.manifest!.attempts).toEqual([]);
+    expect(inspected.open_memos).toEqual([]);
+    expect(existsSync(join(harness, "store.db"))).toBe(false);
+  });
+
+  test("recordVerification lazy-initializes ad-hoc workspace and reports standalone inspect state with kept memo refusals", () => {
+    const harness = makeTempDir("standalone-record");
+    const goalText = "### Goal\n\nLazy record goal.\n";
+    const goalFilePath = writeText(join(harness, "inputs", "goal.md"), goalText);
+    const drift = recordVerification({
+      harnessRoot: harness,
+      workflowId: "wf-lazy-rec",
+      cp: "CP1",
+      cpSha: "sha-1",
+      verdict: "impl-drift",
+      summary: "drift observed",
+      counterexample: "output mismatched goal",
+      goalFile: goalFilePath,
+      cwd: harness,
+    });
+    expect(drift.warnings).toContain("Auto-initialized ad-hoc verification workspace.");
+    expect(drift.attempt.attempt_id).toBe("att-001");
+    expect(drift.memo?.status).toBe("open");
+    expect(existsSync(join(harness, "evidence", "wf-lazy-rec", "manifest.json"))).toBe(true);
+    expect(existsSync(join(harness, "store.db"))).toBe(false);
+
+    const openState = inspectVerification({ harnessRoot: harness, workflowId: "wf-lazy-rec" });
+    expect(openState.goal_contract).toBe(goalText);
+    expect(openState.attempts_count).toBe(1);
+    expect(openState.manifest!.attempts.length).toBe(1);
+    expect(openState.open_memos).toEqual([drift.memo!.memo_id]);
+
+    expectVerificationError(
+      () =>
+        resolveSteeringMemo({
+          harnessRoot: harness,
+          workflowId: "wf-lazy-rec",
+          memoId: drift.memo!.memo_id,
+          disposition: "fixed-and-reverified",
+        }),
+      "verify.recovery-invalid",
+    );
+    const recovery = recordVerification({
+      harnessRoot: harness,
+      workflowId: "wf-lazy-rec",
+      cp: "CP1",
+      cpSha: "sha-2",
+      verdict: "on-track",
+      summary: "recovered",
+      cwd: harness,
+    });
+    expect(recovery.warnings).toEqual([]);
+    const resolved = resolveSteeringMemo({
+      harnessRoot: harness,
+      workflowId: "wf-lazy-rec",
+      memoId: drift.memo!.memo_id,
+      disposition: "fixed-and-reverified",
+    });
+    expect(resolved.memo.status).toBe("resolved");
+    expect(resolved.memo.recovery_attempt_id).toBe(recovery.attempt.attempt_id);
+
+    expectVerificationError(
+      () =>
+        resolveSteeringMemo({
+          harnessRoot: harness,
+          workflowId: "wf-lazy-rec",
+          memoId: drift.memo!.memo_id,
+          disposition: "owner-waived",
+          reason: "changed mind",
+        }),
+      "verify.memo-already-resolved",
+    );
+    const closedState = inspectVerification({ harnessRoot: harness, workflowId: "wf-lazy-rec" });
+    expect(closedState.open_memos).toEqual([]);
+    expect(closedState.attempts_count).toBe(2);
+    expect(closedState.goal_contract).toBe(goalText);
+  });
+
+  test("old manifests without goal_contract remain readable with empty plan_path", () => {
+    const harness = makeTempDir("old-manifest");
+    const manifestPath = join(harness, "evidence", "wf-old", "manifest.json");
+    writeText(
+      manifestPath,
+      JSON.stringify({
+        version: 1,
+        workflow_id: "wf-old",
+        plan_id: "ad-hoc",
+        plan_path: "",
+        verification_surface: "unspecified",
+        verification_cadence: "ad-hoc",
+        goal_contract_revision: "ad-hoc",
+        prototype_revision: "N/A",
+        base_sha: null,
+        declared_checkpoints: [],
+        async_config: null,
+        worktrees: [],
+        attempts: [],
+        memos: [],
+        created_at: "2026-01-01T00:00:00.000Z",
+        updated_at: "2026-01-01T00:00:00.000Z",
+      }),
+    );
+    const inspected = inspectVerification({ harnessRoot: harness, workflowId: "wf-old" });
+    expect(inspected.exists).toBe(true);
+    expect(inspected.manifest!.goal_contract).toBeNull();
+    expect(inspected.goal_contract).toBeNull();
+    expect(inspected.attempts_count).toBe(0);
+    expect(inspected.open_memos).toEqual([]);
+
+    const packet = buildVerificationPacket({
+      harnessRoot: harness,
+      workflowId: "wf-old",
+      cp: "CP1",
+      observationText: "clean observation",
+    });
+    expect(packet.warnings).toEqual([]);
+    expect(readFileSync(packet.packet_path, "utf8")).toContain("## Goal Contract");
+  });
+
+  test("buildVerificationPacket refuses a plan-backed manifest when its plan file is missing", () => {
+    const harness = makeTempDir("missing-plan-packet");
+    const planPath = writeText(join(harness, "plans", "p-sync.md"), syncPlanMarkdown());
+    initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-missing-plan",
+      planId: "p-sync",
+      planFilePath: planPath,
+    });
+    rmSync(planPath);
+
+    expectVerificationError(
+      () =>
+        buildVerificationPacket({
+          harnessRoot: harness,
+          workflowId: "wf-missing-plan",
+          cp: "CP1",
+          observationText: "clean observation",
+        }),
+      "verify.invalid-input",
+    );
+    expect(readdirSync(join(harness, "evidence", "wf-missing-plan", "packets"))).toEqual([]);
+
+    initVerification({ harnessRoot: harness, workflowId: "wf-adhoc-packet", goal: "Ad-hoc goal." });
+    const adHocPacket = buildVerificationPacket({
+      harnessRoot: harness,
+      workflowId: "wf-adhoc-packet",
+      cp: "CP1",
+      observationText: "clean observation",
+    });
+    expect(adHocPacket.attempt_id).toBe("att-001");
+    expect(readFileSync(adHocPacket.packet_path, "utf8")).toContain("Ad-hoc goal.");
   });
 
   test("buildVerificationPacket auto-extracts scope, splits hard leaks from soft warnings, and accepts inline text", () => {
