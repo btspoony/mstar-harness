@@ -128,7 +128,7 @@ function resolveVerifyHarness(context: InvocationContext, override?: string): st
   return resolveProcessHarnessDir(context.cwd, selector);
 }
 
-type VerifyRefusalContext = Readonly<{ workflow?: string; harness?: string }>;
+type VerifyRefusalContext = Readonly<{ workflow?: string; cp?: string; memo?: string; harness?: string }>;
 
 function withVerifyContext(
   details: Record<string, unknown> | undefined,
@@ -138,12 +138,20 @@ function withVerifyContext(
   const workflowId = refusalContext.workflow !== undefined && refusalContext.workflow.trim() !== ""
     ? refusalContext.workflow
     : undefined;
+  const cp = refusalContext.cp !== undefined && refusalContext.cp.trim() !== ""
+    ? refusalContext.cp
+    : undefined;
+  const memoId = refusalContext.memo !== undefined && refusalContext.memo.trim() !== ""
+    ? refusalContext.memo
+    : undefined;
   const harness = refusalContext.harness !== undefined && refusalContext.harness.trim() !== ""
     ? refusalContext.harness
     : undefined;
-  if (workflowId === undefined && harness === undefined) return details;
+  if (workflowId === undefined && cp === undefined && memoId === undefined && harness === undefined) return details;
   const merged: Record<string, unknown> = { ...(details ?? {}) };
   if (merged.workflow_id === undefined && workflowId !== undefined) merged.workflow_id = workflowId;
+  if (merged.cp === undefined && cp !== undefined) merged.cp = cp;
+  if (merged.memo_id === undefined && memoId !== undefined) merged.memo_id = memoId;
   if (merged.harness === undefined && harness !== undefined) merged.harness = harness;
   return merged;
 }
@@ -293,6 +301,8 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
   } catch (error) {
     return failed(id, error, context, {
       ...(data.workflow === undefined ? {} : { workflow: data.workflow }),
+      ...(data.cp === undefined ? {} : { cp: data.cp }),
+      ...(data.memo === undefined ? {} : { memo: data.memo }),
       ...(resolvedHarness === undefined ? {} : { harness: resolvedHarness }),
     });
   }

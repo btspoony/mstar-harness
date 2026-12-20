@@ -20,7 +20,7 @@
  * Run: `bun run matrix:refusal-recovery` (`--json` for the machine form).
  */
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { ensureCollaborationAuthority, mutateExecutionWorkflow } from "../packages/engine/src/application/index.js";
@@ -1101,8 +1101,12 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
       const carrier = cli(["verify", "packet", "--workflow", wfId, "--cp", "CP1", "--observation", badObs, "--harness", state.harness], state.root);
       return {
         carrier, seen: carrier.code === "verify.packet-contaminated",
-        facts: { "<workflow-id>": wfId, "<CPk>": "CP1", "<abs-path>": cleanObs },
-        cleared: () => cli(["verify", "status", "--workflow", wfId, "--harness", state.harness], state.root).status === "ok",
+        facts: { "<workflow-id>": wfId, "<CPk>": "CP1", "<abs-path>": cleanObs, "<text>": "runtime status ok" },
+        cleared: () => {
+          const status = cli(["verify", "status", "--workflow", wfId, "--harness", state.harness], state.root);
+          const packetsDir = join(state.harness, "evidence", wfId, "packets");
+          return status.status === "ok" && existsSync(packetsDir) && readdirSync(packetsDir).some((name) => name.endsWith(".md"));
+        },
       };
     },
   },
