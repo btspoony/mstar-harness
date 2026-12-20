@@ -4,7 +4,7 @@
 
 ## Load Order
 
-Read `mstar-collaboration` after `mstar-harness-core` for milestone/issue rules. Run `mstar-prepare` once for the shared outcome: §1.1 gathers context, §1.2 settles direction, §1.2.5 checkpoints the prototype, and §1.3–§1.6 author, register, and lock; each plan inherits shared decisions and runs its own Prepare gate.
+Read `mstar-collaboration`. With an Owner-confirmed `orche` Anchor Bundle (`goal_contract_revision`, `prototype_revision`, `prototype_confirmation: owner-confirmed`), inherit by reference and skip Research/Goal/Prototype interviews; else run Layer 3 `mstar-prepare` inline (§1.1–§1.6). Per-plan Prepare gates apply.
 
 ## 1.1 收集上下文
 
@@ -48,7 +48,7 @@ Direct skill entry defaults to `interactive` direction lock; explicit caller opt
 
 ### 1.2.5 Prototype checkpoint — before formal authoring
 
-在 `{ITERATION_DIR}/<iteration-id>/prototypes/` 执行 `mstar-prepare` § Workflow 3–5 与 § Decision Rules。PM 呈现并记录结果；`prototyper` 与只读 `verifier` 不代为批准、不触发 §1.5、不进入 §1.6 编辑链。
+有已确认 `orche` Anchor Bundle 时按引用继承、免重跑；否则在 `{ITERATION_DIR}/<iteration-id>/prototypes/` 跑 `mstar-prepare` § Workflow 3–5。PM 记录；`prototyper`/`verifier` 不代为批准、不触 §1.5/§1.6。
 
 - **Interactive**：保留可读 HTML 原型（非 UI 也展示流程/状态/前后对比），按反馈修订至用户显式确认**当前 revision**；记录路径、revision、反馈史与确认。
 - **Autonomous（仅显式 opt-in）**：保留 HTML/Markdown/JSON 及格式 rationale 与独立 autonomous disposition；不代替 `owner-confirmed`。缺必需 owner 决策时记为阻塞并在锁 plan 前补齐。

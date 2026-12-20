@@ -1,6 +1,6 @@
 # Prepare gates: specify → clarify → plan
 
-正式 `development`（独立 plan 或迭代）在首次准备或实质变更时，由 PM 执行 **`mstar-prepare`**（详细流程归该 skill）。下列门禁检验同一轮工作的产物，不做第二轮访谈；plan 质量 lint 等 Yellow 项失败时写 `recovery.warnings[]` 软着陆，只有 Red 边界阻断。`verification/report-only` 保持原有门禁；热修先按 § Hotfix 例外分流。
+正式 `development`（独立 plan 或迭代）在首次准备或实质变更时采用 inherit-or-author：若 `orche` 已交接 Owner 确认的上游 Anchor Bundle，PM 按引用继承 `goal_contract_revision`、`prototype_revision` 与 `prototype_confirmation: owner-confirmed` 并跳过重复 Research/Goal/Prototype 访谈；若无上游 Anchor 直接启动，则内联执行 Layer 3 **`mstar-prepare`**（详细流程归该 skill）。下列门禁检验同一轮工作的产物，不做第二轮访谈；plan 质量 lint 等 Yellow 项失败时写 `recovery.warnings[]` 软着陆，只有 Red 边界阻断。`verification/report-only` 保持原有门禁；热修先按 § Hotfix 例外分流。
 
 - **`specify`** — 问题陈述、用户价值、范围/非目标、DoD 草案。
 - **`clarify`** — 关键歧义清单与结论；高影响歧义必须收敛，否则 `Blocked`。

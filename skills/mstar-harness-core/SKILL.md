@@ -10,7 +10,7 @@ description: "Lifecycle and authorization authority. Use for lifecycle, authoriz
 ## 与其它 `mstar-*` skill 的加载契约
 
 - 本 skill 持有 lifecycle / authorization、状态机、Done、门禁、路由与 Boot；identity / preset 归 **`mstar-roles`**；四身份权责矩阵归 **`mstar-dispatch-gates`**。
-- Layer 3 纯领域方法（`mstar-verification`、`mstar-audit`、`mstar-wish`、`mstar-coding-behavior`、`mstar-design-md`、`mstar-design-system`、`mstar-doc-corpus`、`mstar-knowledge`、`mstar-prose`、`mstar-solution-options`、`mstar-skill-authoring`、`mstar-feedback`、`mstar-e2e`）声明 `Lifecycle-independent (Layer 3 pure domain method)`，按需加载、不要求 core-first；生命周期专题消费它们时以指针引用。standalone task pack（`mstar-wish`）走 **`references/entry-contract.md` § Standalone task-pack boot**，需要 lifecycle / authorization / role / host 时交接 lead。每任务只加载 **1–3** 个专题；`none` 保留 identity、shared-leaf authorization、anti-recursion 与 evidence obligations。
+- Layer 3 纯领域方法（`mstar-verification`、`mstar-audit`、`mstar-wish`、`mstar-prepare`、`mstar-coding-behavior`、`mstar-design-md`、`mstar-design-system`、`mstar-doc-corpus`、`mstar-knowledge`、`mstar-prose`、`mstar-solution-options`、`mstar-skill-authoring`、`mstar-feedback`、`mstar-e2e`）声明 `Lifecycle-independent (Layer 3 pure domain method)`，按需加载、不要求 core-first；生命周期专题消费它们时以指针引用。standalone task pack（`mstar-wish`）走 **`references/entry-contract.md` § Standalone task-pack boot**，需要 lifecycle / authorization / role / host 时交接 lead。每任务只加载 **1–3** 个专题；`none` 保留 identity、shared-leaf authorization、anti-recursion 与 evidence obligations。
 ## Standalone harness（`mstar-*` 自洽）
 
 规则 → **`references/execution-contract.md` § Standalone harness**；新增 skill / command / 加载依赖时读取。
@@ -62,7 +62,7 @@ Explore 替代、只读辅助与转包 → **`references/routing-and-long-task.m
 |-------|------|
 | `mstar-harness-core` | 入口、状态机、护栏 |
 | `mstar-use-cli` | CLI 契约 |
-| `mstar-prepare` | PM 准备单计划或迭代开发：从用户目标、原型到可证伪的验收判据 |
+| `mstar-prepare` | Layer 3 上游锚点与下游锁 plan 绑定（`orche`/`mgr`/`pm`/`pm-iteration`） |
 | `mstar-phase-gates` | Prepare/Execute 门禁 |
 | `mstar-solution-options` | owner-choice 方案 |
 | `mstar-feedback` | 单任务反馈导出 |
@@ -123,4 +123,4 @@ Explore 替代、只读辅助与转包 → **`references/routing-and-long-task.m
 
 验收模糊、评审冲突、重复失败或根因不收敛 → 升级报告（状态、方案、推荐路径）。
 
-专题规则见各自 `SKILL.md` 与上表索引。
+专题规则见上表。

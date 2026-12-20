@@ -6,7 +6,7 @@ The Boot chain loads the startup kernel: `mstar-harness-core` → `mstar-harness
 |-------|--------------------|
 | Route selection or first dispatch | `mstar-dispatch-gates`; `mstar-host` + active host reference; `mstar-conventions`; `references/project-manager/operating-contract.md` § Host Dispatch Rule / Dispatch preconditions / PM Task Board Contract |
 | Prepare / Execute gate | `mstar-phase-gates`; `references/project-manager/operating-contract.md` § Phase Gates / Phase Routing Pre-Flight |
-| Prepare or materially revise a development outcome (`prepare`, standalone or iteration) | `mstar-prepare` and `references/project-manager/routing-and-dev-allocation.md` § Verification framing, alongside the phase gate. Exclude compressed hotfixes and unchanged resumes. |
+| Prepare or materially revise a development outcome (`prepare`, standalone or iteration) | `mstar-prepare` (inherit-or-author: reuse an Owner-confirmed `orche` Anchor Bundle's `goal_contract_revision`, `prototype_revision`, `prototype_confirmation: owner-confirmed` and skip duplicate Research/Goal/Prototype interviews; else run Layer 3 `mstar-prepare` inline) and `references/project-manager/routing-and-dev-allocation.md` § Verification framing, alongside the phase gate. Exclude hotfixes and unchanged resumes. |
 | Authoring product documents (PRD, user stories, prioritization, research synthesis) | `mstar-doc-corpus` |
 | Prepare involves DESIGN.md (design-intent input or gate) | `mstar-design-md` |
 | Presenting an implementation solution to the owner | `mstar-solution-options` |
@@ -20,7 +20,7 @@ The Boot chain loads the startup kernel: `mstar-harness-core` → `mstar-harness
 | CLI command or refusal | `mstar-use-cli` |
 | CLI / plugin version drift | `mstar-harness-core/references/execution-contract.md` § Version alignment |
 
-This table is the action-load correctness control referenced by the ADR; each row names the owning reference.
+Each row names the owning reference.
 
 **Not required:** `mstar-coding-behavior` for orchestration-only PM work.
 
@@ -96,13 +96,11 @@ Pick one `Primary` route per Assignment; attach additional gates as needed.
 
 Detailed conflict priority and dev allocation → `references/project-manager/routing-and-dev-allocation.md`.
 
-**Dev spread default, non-bypass constraints, dispatch rules, phase gates, Task Board, QC lifecycle and report formats:** `references/project-manager/operating-contract.md`. Read the owning section at the action named in the table above.
-
 ---
 
 ## Operating contract
 
-`references/project-manager/operating-contract.md` is the canonical home for the PM rules that are not identity or startup routing. It carries the original non-bypass constraints, host dispatch rule, PM-specific NEVER rules, phase gates, pre-flight checks, dispatch preconditions, Task Board contract, QC/findings lifecycle and report formats.
+`references/project-manager/operating-contract.md` owns Dev spread default, non-bypass constraints, host dispatch rule, PM NEVER rules, phase gates, pre-flight, dispatch preconditions, Task Board, QC/findings lifecycle and report formats. Read the owning section per the table above.
 
 ---
 
