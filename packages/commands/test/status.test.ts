@@ -346,12 +346,31 @@ describe("status command family", () => {
   });
 
   // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f — the merge proof repairs per violation.
-  test("the close recovery for a delivery proof names its repairs, and another transition keeps the generic one", () => {
-    const proof = workflowCloseRecovery("coordination.invalid-transition", { code: "PHASE6_DELIVERY_MERGE_UNPROVEN", recovery: ["fetch the target"] });
-    expect(proof).toContain("mstar workflow evidence");
-    expect(proof).toContain("in landing order");
+  test("the close recovery for a delivery proof avoids stale merge payloads and honors snapshot flags", () => {
+    const proof = workflowCloseRecovery("coordination.invalid-transition", {
+      code: "PHASE6_DELIVERY_MERGE_UNPROVEN",
+      recovery: ["Fetch the target branch into the recorded checkout and retry the close."],
+    });
+    expect(proof).toContain("Verify the target branch and recorded checkout");
     expect(proof).toContain("mstar workflow close");
     expect(proof).toContain("--outcome stopped");
+    expect(proof).not.toContain("mstar workflow evidence");
+    expect(proof).not.toContain("in landing order");
+    expect(proof).not.toContain("delivery-snapshot");
+
+    const repaired = workflowCloseRecovery("coordination.invalid-transition", {
+      code: "PHASE6_DELIVERY_MERGE_UNPROVEN",
+      snapshot_repair_supported: true,
+    });
+    expect(repaired).toContain("mstar workflow delivery-snapshot");
+    expect(repaired).not.toContain("--accept-rewritten");
+
+    const rewritten = workflowCloseRecovery("coordination.invalid-transition", {
+      code: "PHASE6_DELIVERY_MERGE_UNPROVEN",
+      snapshot_rewrite_supported: true,
+    });
+    expect(rewritten).toContain("--accept-rewritten");
+
     // see packages/commands/src/families/status.ts (workflowCloseRecovery) — every other invalid transition
     // keeps the lifecycle sentence.
     const other = workflowCloseRecovery("coordination.invalid-transition", { code: "PHASE5_ROW_NOT_DONE" });

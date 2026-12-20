@@ -1,6 +1,7 @@
+import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { basename } from "node:path";
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { basename, isAbsolute, join, relative } from "node:path";
 import { z } from "zod";
 import { findingsCleanupGate } from "@mstar-harness/engine/collaboration";
 import { WORKFLOW_DELIVERY_KINDS, extractFrontmatterAndBody, openStore, parseDocumentFrontmatterEntries, resolveProcessHarnessDir, serializeExecutionValue } from "@mstar-harness/engine/kernel";
@@ -21,6 +22,152 @@ import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../t
 
 function errorCodeOf(error: unknown): string | undefined {
   return error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : undefined;
+}
+
+type DerivedGitState = { branch: string | null; head_sha: string | null };
+type DerivedEvidenceState = { open_memos: string[]; attempts: number };
+
+const DERIVED_GIT_TIMEOUT_MS = 10_000;
+
+function isSafeSegment(value: string): boolean {
+  return value.trim() !== "" && value !== "." && value !== ".." && !value.includes("/") && !value.includes("\\") && !value.includes("\0");
+}
+
+function isContainedPath(target: string, root: string): boolean {
+  const rel = relative(root, target);
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
+function runReadOnlyGit(cwd: string, args: readonly string[]): string | null {
+  const result = spawnSync("git", ["-C", cwd, ...args], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: DERIVED_GIT_TIMEOUT_MS,
+    env: { ...process.env, LC_ALL: "C", LANG: "C", GIT_OPTIONAL_LOCKS: "0" },
+  });
+  if (result.error !== undefined || result.status !== 0) return null;
+  const trimmed = (result.stdout ?? "").trim();
+  return trimmed === "" ? null : trimmed;
+}
+
+function readDerivedGit(worktreePath: unknown): DerivedGitState | null {
+  if (typeof worktreePath !== "string" || worktreePath.trim() === "") return null;
+  try {
+    if (!statSync(worktreePath).isDirectory()) return null;
+  } catch {
+    return null;
+  }
+  if (runReadOnlyGit(worktreePath, ["rev-parse", "--show-toplevel"]) === null) return null;
+  const branch = runReadOnlyGit(worktreePath, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
+  const headSha = runReadOnlyGit(worktreePath, ["rev-parse", "--verify", "HEAD"]);
+  return { branch, head_sha: headSha };
+}
+
+function isSteeringMemoOpen(content: string): { open: boolean; memoId: string | null } {
+  const { frontmatter, body, fenced } = extractFrontmatterAndBody(content);
+  const header = fenced ? frontmatter : body.split(/\r?\n##\s+/)[0] ?? "";
+  const open = /^(?:[-*+]\s+)?(?:\*\*)?status(?:\*\*)?\s*:\s*["']?open["']?\s*$/im.test(header);
+  if (!open) return { open: false, memoId: null };
+  const idMatch = /^(?:[-*+]\s+)?(?:\*\*)?memo_id(?:\*\*)?\s*:\s*["']?([^"'\r\n]+?)["']?\s*$/im.exec(header);
+  return { open: true, memoId: idMatch?.[1]?.trim() ?? null };
+}
+
+function readDerivedEvidence(harnessDir: string, workflowId: string): DerivedEvidenceState | null {
+  if (!isSafeSegment(workflowId)) return null;
+  let realHarness: string;
+  let realEvidence: string;
+  const evidenceDir = join(harnessDir, "evidence", workflowId);
+  try {
+    realHarness = realpathSync(harnessDir);
+    if (!statSync(evidenceDir).isDirectory()) return null;
+    realEvidence = realpathSync(evidenceDir);
+    if (!isContainedPath(realEvidence, realHarness)) return null;
+  } catch {
+    return null;
+  }
+
+  const openIds = new Set<string>();
+  let attempts = 0;
+  let manifestReadable = false;
+  let steeringReadable = false;
+
+  const manifestPath = join(evidenceDir, "manifest.json");
+  if (existsSync(manifestPath)) {
+    try {
+      const realManifest = realpathSync(manifestPath);
+      if (isContainedPath(realManifest, realEvidence) && statSync(realManifest).isFile()) {
+        const parsed = JSON.parse(readFileSync(realManifest, "utf8")) as unknown;
+        if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+          const record = parsed as Record<string, unknown>;
+          manifestReadable = true;
+          attempts = Array.isArray(record.attempts) ? record.attempts.length : 0;
+          if (Array.isArray(record.memos)) {
+            for (const memo of record.memos) {
+              if (memo !== null && typeof memo === "object" && !Array.isArray(memo)) {
+                const row = memo as Record<string, unknown>;
+                if (row.status === "open" && typeof row.memo_id === "string" && row.memo_id.trim() !== "") {
+                  openIds.add(row.memo_id);
+                }
+              }
+            }
+          }
+        }
+      }
+    } catch {
+      manifestReadable = false;
+    }
+  }
+
+  const steeringDir = join(evidenceDir, "steering");
+  if (existsSync(steeringDir)) {
+    try {
+      const realSteering = realpathSync(steeringDir);
+      if (isContainedPath(realSteering, realEvidence) && statSync(realSteering).isDirectory()) {
+        steeringReadable = true;
+        for (const entry of readdirSync(realSteering)) {
+          if (!entry.endsWith(".md")) continue;
+          const memoPath = join(realSteering, entry);
+          try {
+            const realMemo = realpathSync(memoPath);
+            if (!isContainedPath(realMemo, realSteering) || !statSync(realMemo).isFile()) continue;
+            const check = isSteeringMemoOpen(readFileSync(realMemo, "utf8"));
+            if (check.open) {
+              openIds.add(check.memoId || entry.slice(0, -3));
+            }
+          } catch {
+            continue;
+          }
+        }
+      }
+    } catch {
+      steeringReadable = false;
+    }
+  }
+
+  if (!manifestReadable && !steeringReadable) return null;
+  return { open_memos: [...openIds].sort(), attempts };
+}
+
+function readDerivedSddPresence(harnessDir: string, planId: string): { present: boolean } | null {
+  if (!isSafeSegment(planId)) return null;
+  const sddDir = join(harnessDir, "sdd", planId);
+  try {
+    const realHarness = realpathSync(harnessDir);
+    if (!statSync(sddDir).isDirectory()) return null;
+    const realSdd = realpathSync(sddDir);
+    if (!isContainedPath(realSdd, realHarness)) return null;
+    return { present: true };
+  } catch {
+    return null;
+  }
+}
+
+function readDerivedSddPlanIds(harnessDir: string, planIds: readonly string[]): string[] {
+  const present = new Set<string>();
+  for (const planId of planIds) {
+    if (readDerivedSddPresence(harnessDir, planId)?.present === true) present.add(planId);
+  }
+  return [...present].sort();
 }
 
 function statusReadRecovery(code: string): string {
@@ -820,6 +967,11 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         const status = plan.status;
         const metadata = (plan.metadata ?? {}) as Record<string, unknown>;
         const scope = scopeOf(context, input.harness);
+        const derived = {
+          git: readDerivedGit(metadata.worktree_path),
+          evidence: readDerivedEvidence(resolved.root, workflowId),
+          sdd: readDerivedSddPresence(resolved.root, input.plan),
+        };
         return ok(id, {
           workflowId,
           plan: { id: plan.id, title: plan.title, file: plan.file, status, metadata: plan.metadata },
@@ -834,6 +986,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
             ? { ...findings, mode: preparedCleanup, effectiveMode: preparedCleanup }
             : { ...findings, whatIf: true, mode: input.mode, effectiveMode: preparedCleanup },
           workflow: { id: workflowId, status: workflow.state.status, type: workflow.state.type, phase: workflow.state.phase },
+          derived,
         }, scopedNext(planStatusNext(workflowId, input.plan, status, workflow.plans.find((row) => String(row.plan.id) === input.plan)?.deliveryRoute === "integration"), scope));
       },
     },
@@ -1103,12 +1256,22 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
             ], scopeOf(context, input.harness));
             const terminalCheck = input.closeCheck === true ? await closeCheckVerdict(id, resolved.root, input.workflow, scopeOf(context, input.harness)) : undefined;
             if (terminalCheck !== undefined && "status" in terminalCheck) return terminalCheck;
+            const terminalDeliveryCheckout = (retained as { delivery_worktree_path?: unknown } | undefined)?.delivery_worktree_path;
+            const terminalPlanCheckout = (retained?.plans ?? [])
+              .map((row) => (row.metadata !== null && typeof row.metadata === "object" ? (row.metadata as Record<string, unknown>).worktree_path : undefined))
+              .find((value): value is string => typeof value === "string" && value.trim() !== "");
+            const derived = {
+              git: readDerivedGit(terminalDeliveryCheckout) ?? readDerivedGit(terminalPlanCheckout),
+              evidence: readDerivedEvidence(resolved.root, input.workflow),
+              sdd_plan_ids: readDerivedSddPlanIds(resolved.root, rows.map((row) => String(row.id))),
+            };
             return ok(id, {
               workflow: { id: terminal.id, status: terminal.status },
               terminal: true,
               coordinator: null,
               plans: rows,
               coverage: null,
+              derived,
               ...(terminalCheck === undefined ? {} : terminalCheck),
             }, terminalNext);
           }
@@ -1134,12 +1297,22 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           ...(status === "completed" ? [["mstar", "workflow", "cleanup", "--workflow", input.workflow, "--reason", "<text>"]] : []),
           ["mstar", "status", "validate"],
         ], scopeOf(context, input.harness));
+        const activeDeliveryCheckout = (workflow.state as { delivery_worktree_path?: unknown }).delivery_worktree_path;
+        const activePlanCheckout = workflow.plans
+          .map((row) => (row.plan.metadata !== null && typeof row.plan.metadata === "object" ? (row.plan.metadata as Record<string, unknown>).worktree_path : undefined))
+          .find((value): value is string => typeof value === "string" && value.trim() !== "");
+        const derived = {
+          git: readDerivedGit(activeDeliveryCheckout) ?? readDerivedGit(activePlanCheckout),
+          evidence: readDerivedEvidence(resolved.root, input.workflow),
+          sdd_plan_ids: readDerivedSddPlanIds(resolved.root, rows.map((row) => String(row.id))),
+        };
         return ok(id, {
           workflow: { id: workflow.state.id, status, type: workflow.state.type, phase: workflow.state.phase ?? null, deliveryKind: workflow.state.delivery_kind ?? null },
           coordinator: workflow.coordinator?.sessionId ?? null,
           plans: rows,
           coverage,
           terminal: false,
+          derived,
           ...(closeCheck === undefined ? {} : closeCheck),
         }, next);
       },
@@ -1417,12 +1590,18 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         }, context);
         if (closed.status !== "ok") return publicCloseRefusal(id, closed, workflow, input, context);
         const data = closed.data !== null && typeof closed.data === "object" ? closed.data as Record<string, unknown> : {};
+        const closedData = withoutTokens(data) as Record<string, unknown>;
+        const closedRecovery = closedData.recovery !== null && typeof closedData.recovery === "object"
+          ? closedData.recovery as { warnings?: unknown }
+          : undefined;
+        const closeWarnings = Array.isArray(closedRecovery?.warnings) ? closedRecovery.warnings : [];
         return ok(id, {
           workflowId: workflow,
           status: data.status ?? "completed",
           outcome: "completed",
           alreadyClosed: data.alreadyClosed === true,
-          receipt: withoutTokens(data),
+          receipt: closedData,
+          ...(closeWarnings.length === 0 ? {} : { recovery: { warnings: closeWarnings } }),
         }, scopedNext([["mstar", "status", "validate"]], scopeOf(context, input.harness)));
       },
     },
