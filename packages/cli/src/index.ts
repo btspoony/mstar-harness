@@ -1,11 +1,22 @@
 #!/usr/bin/env node
 import fs from "node:fs";
-import { resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
-import { refusalEnvelope } from "@mstar-harness/commands/lazy";
+import os from "node:os";
+import { resolveProcessHarnessDir, resolveProjectRoot } from "@mstar-harness/engine/kernel";
+import { agyAgentsRoot, refusalEnvelope, type CommandDefinition, type CommandEnvelope } from "@mstar-harness/commands/lazy";
 import { Command, CommanderError, Option } from "commander";
 import path from "node:path";
 import pc from "picocolors";
 import { getAdapter } from "./adapters";
+import {
+  validateRetiredAgyProductAgent,
+  validateRetiredAgyQaAgent,
+  validateRetiredAgyQc3Agent,
+} from "./adapters/agy-agent-files";
+import {
+  validateRetiredCodexProductAgent,
+  validateRetiredCodexQaAgent,
+  validateRetiredCodexQc3Agent,
+} from "./adapters/codex-agent-files";
 import { buildModelAssignments } from "./assignment";
 import { cliDefinitionsFor, mapParserError, registerCliCommands, writeEnvelope } from "./command-adapter";
 import {
@@ -254,7 +265,7 @@ program
   .option("--pm-model <model>", "Optional: model for project-manager (advanced override)")
   .option("--strategic-models <a,b,c>", "Optional: models for architect/prompt-engineer")
   .option("--dev-models <a,b,c>", "Optional: models for fullstack-dev/fullstack-dev-2/frontend-dev")
-  .option("--qc-models <a,b,c>", "Optional: models for qc trio")
+  .option("--qc-models <a,b,c>", "Optional: models for qc seats")
   .option("--other-models <a,b,c>", "Optional: models for remaining roles")
   .action(async (options: InitOptions & { fallbacks?: boolean; globalCli?: boolean }) => {
     await runInit({ ...options, noFallbacks: options.fallbacks === false, noGlobalCli: options.globalCli === false });
@@ -273,13 +284,106 @@ const controlRoot = resolveProcessHarnessDir(invocationCwd);
 
 // see packages/cli/src/command-adapter.ts (cliDefinitionsFor): only the invoked
 // family registers, so an unrelated read does not initialize every domain.
-const definitions = await cliDefinitionsFor(process.argv);
+const definitions = withRetiredAgentDoctorCheck(await cliDefinitionsFor(process.argv));
 registerCliCommands(program, definitions, {
   cwd: invocationCwd,
   controlRoot,
   versions: reportSurfaceVersions,
 });
 registerMcpCommand(program);
+
+function collectRetiredAgentFindings(target: string, scope: Scope, projectRoot: string): string[] {
+  if (target === "codex") {
+    const agentsDir = scope === "global"
+      ? path.join(os.homedir(), ".codex", "agents")
+      : path.join(projectRoot, ".codex", "agents");
+    return [
+      ...validateRetiredCodexQaAgent(path.join(agentsDir, "qa-engineer.toml"), scope),
+      ...validateRetiredCodexProductAgent(path.join(agentsDir, "product-manager.toml"), scope),
+      ...validateRetiredCodexQc3Agent(path.join(agentsDir, "qc-specialist-3.toml"), scope),
+    ];
+  }
+  if (target === "agy") {
+    const agentsDir = scope === "global"
+      ? agyAgentsRoot()
+      : path.join(projectRoot, ".agents", "agents");
+    return [
+      ...validateRetiredAgyQaAgent(path.join(agentsDir, "qa-engineer.md"), scope),
+      ...validateRetiredAgyProductAgent(path.join(agentsDir, "product-manager.md"), scope),
+      ...validateRetiredAgyQc3Agent(path.join(agentsDir, "qc-specialist-3.md"), scope),
+    ];
+  }
+  return [];
+}
+
+function augmentDoctorEnvelopeWithRetiredAgents(
+  envelope: CommandEnvelope,
+  target: "codex" | "agy",
+  scope: Scope,
+  cwd: string,
+): CommandEnvelope {
+  const retiredAgents = collectRetiredAgentFindings(target, scope, resolveProjectRoot(cwd));
+  if (retiredAgents.length === 0) return envelope;
+  const recoveryHint = `mstar-harness init --target ${target} --scope ${scope}`;
+  if (envelope.status === "ok") {
+    const baseData = envelope.data !== null && typeof envelope.data === "object"
+      ? envelope.data as Record<string, unknown>
+      : {};
+    const existingErrors = Array.isArray(baseData.errors) ? baseData.errors as string[] : [];
+    const errors = [...existingErrors, ...retiredAgents];
+    return refusalEnvelope({
+      command: "doctor",
+      status: "refused",
+      code: "doctor.unhealthy",
+      exitCode: 1,
+      message: `${errors.length} issue(s)`,
+      details: { ...baseData, errors, retiredAgents },
+      recovery: `Run: ${recoveryHint}`,
+    });
+  }
+  if (envelope.status === "refused" && envelope.code === "doctor.unhealthy") {
+    const baseDetails = envelope.details !== undefined ? envelope.details : {};
+    const existingErrors = Array.isArray(baseDetails.errors) ? baseDetails.errors as string[] : [];
+    const errors = [...existingErrors, ...retiredAgents];
+    const existingRecovery = typeof baseDetails.recovery === "string" ? baseDetails.recovery : "";
+    const recovery = existingRecovery.includes(recoveryHint)
+      ? existingRecovery
+      : existingRecovery === ""
+        ? `Run: ${recoveryHint}`
+        : `${existingRecovery} Run: ${recoveryHint}`;
+    return refusalEnvelope({
+      command: "doctor",
+      status: "refused",
+      code: "doctor.unhealthy",
+      exitCode: 1,
+      message: `${errors.length} issue(s)`,
+      details: { ...baseDetails, errors, retiredAgents },
+      recovery,
+    });
+  }
+  return envelope;
+}
+
+// see packages/commands/src/families/local.ts (doctor): retired-agent checks run
+// in the CLI wrapper so explicit and auto-detected invocations share one path.
+function withRetiredAgentDoctorCheck(
+  rawDefinitions: readonly CommandDefinition[],
+): readonly CommandDefinition[] {
+  return rawDefinitions.map((entry) => {
+    if (entry.id !== "doctor") return entry;
+    return {
+      ...entry,
+      async execute(input, context) {
+        const envelope = await entry.execute(input, context);
+        const parsed = input as { target?: unknown; scope?: unknown };
+        const target = typeof parsed.target === "string" ? parsed.target : "";
+        const scope: Scope = parsed.scope === "global" ? "global" : "project";
+        if (target !== "codex" && target !== "agy") return envelope;
+        return augmentDoctorEnvelopeWithRetiredAgents(envelope, target, scope, context.cwd);
+      },
+    };
+  });
+}
 
 function parseBareDoctorInvocation(argv: readonly string[]): { bare: true; scope?: Scope; args: string[] } | { bare: false } {
   const args = argv.slice(2);
@@ -384,7 +488,7 @@ if (bareDoctor.bare) {
         version: 1,
         command: "doctor",
         status: "ok",
-        code: "ok",
+        code: "doctor.ok",
         exitCode: 0,
         data: details,
       });

@@ -11,7 +11,7 @@ import {
 import { runCliCommand } from "../exec";
 import type { AgentAdapter, InstallInitFlags, Scope } from "../types";
 import { readHarnessVersion, resolveProjectRoot } from "../utils";
-import { ensureAgyAgentFiles, retireAgyProductAgent, retireAgyQc3Agent } from "./agy-agent-files";
+import { ensureAgyAgentFiles, retireAgyProductAgent, retireAgyQaAgent, retireAgyQc3Agent } from "./agy-agent-files";
 import { ensureHostPresent } from "./host-presence";
 import {
   HARNESS_REPO_PATH,
@@ -113,6 +113,7 @@ async function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFla
     notes.push(GLOBAL_COMMAND_SKILLS_NOTE);
   }
   notes.push(...ensureAgyAgentFiles(agyAgentSourceDir(), agyAgentTargetDir(scope), dryRun, scope));
+  notes.push(...retireAgyQaAgent(path.join(agyAgentTargetDir(scope), "qa-engineer.md"), dryRun));
   notes.push(...retireAgyProductAgent(path.join(agyAgentTargetDir(scope), "product-manager.md"), dryRun));
   notes.push(...retireAgyQc3Agent(path.join(agyAgentTargetDir(scope), "qc-specialist-3.md"), dryRun));
 
