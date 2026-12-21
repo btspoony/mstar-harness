@@ -1,11 +1,11 @@
 /** see skills/mstar-review-qc/SKILL.md
  * qcreview — QC 席位报告契约（review-seat return side）。
  *
- * spec: `mstar-review-qc` SKILL.md § 席位预算与截断（该节 callout 声明的
- * `qc validate-report`）、`report-template.md` § Frontmatter / § Report body
- * template / § Findings（verdict 词表与报告形状逐字来源）、
- * `qc-specialist-shared.md` § Budget and stopping / § Targeted re-review
- * （就地 revalidation 刷新当前状态，报告只有一份计数）。
+ * spec: `skills/mstar-review-qc/SKILL.md` § 席位预算与截断（该节 callout 声明的
+ * `mstar review validate-qc-report`）、`skills/mstar-roles/references/qc-specialist-shared.md`
+ * § QC Report Frontmatter (Required) / § Verdict Rules / § Role Mission（Budget and stopping）/
+ * § Targeted re-review (same report file)（verdict 词表与报告形状见 § Verdict Rules 引用的报告模板；
+ * 就地 revalidation 刷新当前状态，报告只有一份计数）。
  *
  * 机器可判定的十一条规则（violation code 前缀一律 `qcreview.report.`）：
  * 1. `missing-frontmatter` — 报告必须以 `---` 围栏 frontmatter 开头。
@@ -40,7 +40,7 @@ import { lines_missing_fence, parseReportFrontmatter } from "./prreview.js";
 export { MSTAR_REVIEW_V1_PAYLOAD_SCHEMA } from "../../kernel/qcreview-schema.js";
 
 /**
- * Verdict 词表 —— 逐字取自 `report-template.md` § Report body template。
+ * Verdict 词表 —— 逐字取自 `skills/mstar-roles/references/qc-specialist/report-template.md` § Report body template。
  * `Unconfirmed` 是证据通道失败态（不是"未审"），预算截断不得用它。
  */
 export const QC_VERDICTS = ["Approve", "Request Changes", "Needs Discussion", "Unconfirmed"] as const;
@@ -48,16 +48,16 @@ export const QC_VERDICTS = ["Approve", "Request Changes", "Needs Discussion", "U
 /** 席位报告 verdict 取值（`QC_VERDICTS` 成员）。 */
 export type QcVerdict = (typeof QC_VERDICTS)[number];
 
-/** see skills/mstar-review-qc/SKILL.md - Frontmatter 必填字段（`report-template.md` \u00a7 Frontmatter，经 `qc-specialist-shared.md`）。 */
+/** see skills/mstar-roles/references/qc-specialist-shared.md - Frontmatter 必填字段（§ QC Report Frontmatter (Required)）。 */
 const REPORT_FIELDS = ["report_kind", "reviewer", "reviewer_index", "plan_id", "verdict", "generated_at"] as const;
 
-/** see skills/mstar-review-qc/SKILL.md - `generated_at` 为日历日期 `YYYY-MM-DD`（模板给出 `"2026-09-14"` 形状）。 */
+/** see skills/mstar-roles/references/qc-specialist-shared.md - `generated_at` 为日历日期 `YYYY-MM-DD`（§ QC Report Frontmatter (Required)）。 */
 const REPORT_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-/** see skills/mstar-review-qc/SKILL.md - `## Summary` 四行计数与 `## Findings` 四个 severity 分区，模板顺序。 */
+/** see skills/mstar-roles/references/qc-specialist/report-template.md - `## Summary` 四行计数与 `## Findings` 四个 severity 分区，模板顺序。 */
 const REPORT_SEVERITIES = ["Critical", "Warning", "Suggestion", "Unconfirmed"] as const;
 type ReportSeverity = (typeof REPORT_SEVERITIES)[number];
-/** see skills/mstar-review-qc/SKILL.md - The public payload schema lives in a leaf module to keep imports acyclic. */
+/** see packages/engine/src/kernel/qcreview-schema.ts - The public payload schema lives in a leaf module to keep imports acyclic. */
 
 
 /** see skills/mstar-review-qc/SKILL.md
@@ -134,7 +134,7 @@ function namesSeverity(text: string, severity: ReportSeverity): boolean {
  * `## Summary` 各 severity 的**当前**计数 —— 最后一个命中行的最后一个数值单元格。
  * 报告只有一份状态：`## Summary` 与 `## Findings` 始终描述当前轮次，就地
  * revalidation 刷新两者，`## Revalidation` 只记录过程与逐 finding 处置、不另立
- * 计数（`qc-specialist-shared.md` § Targeted re-review）。规则 9（Summary ↔
+ * 计数（`skills/mstar-roles/references/qc-specialist-shared.md` § Targeted re-review (same report file)）。规则 9（Summary ↔
  * Findings 对账）与规则 10（verdict ↔ 计数）因此共用这一份读数。
  * 真实报告在计数单元格里带上 finding ID 与一句话标题 —— 单元格取首个整数；
  * 计数行缺失或值非数字的 severity 视为不可判定，依赖它的规则静默。
