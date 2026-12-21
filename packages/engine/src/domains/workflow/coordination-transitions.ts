@@ -334,12 +334,20 @@ export function deliveryLineTarget(snapshot: WorkflowSnapshot): string | undefin
 
 export type StandaloneDeliveryAnchors = { sourceBranch: string; targetBranch: string; worktreePath: string };
 
+export function standaloneDeliveryBranches(snapshot: WorkflowSnapshot, planId: string): { sourceBranch: string; targetBranch: string } {
+  const sourceBranch = deliveryBranchOf(snapshot.branch);
+  const targetBranch = snapshot.branch?.target;
+  if (!isNonEmptyString(sourceBranch) || !isNonEmptyString(targetBranch)) {
+    throw new CoordinationError("coordination.invalid-transition", "Standalone development requires registered delivery and target branches. Inspect workflow and plan registration with mstar status validate.", { plan_id: planId, delivery_branch: sourceBranch, target_branch: targetBranch });
+  }
+  return { sourceBranch, targetBranch };
+}
+
 export function standaloneDeliveryAnchors(snapshot: WorkflowSnapshot, planId: string): StandaloneDeliveryAnchors {
   const row = snapshot.plans.find((candidate) => candidate.id === planId);
   const worktreePath = isPlainObject(row?.metadata) ? row.metadata.worktree_path : undefined;
-  const sourceBranch = deliveryBranchOf(snapshot.branch);
-  const targetBranch = snapshot.branch?.target;
-  if (!isNonEmptyString(sourceBranch) || !isNonEmptyString(targetBranch) || !isNonEmptyString(worktreePath)) {
+  const { sourceBranch, targetBranch } = standaloneDeliveryBranches(snapshot, planId);
+  if (!isNonEmptyString(worktreePath)) {
     throw new CoordinationError("coordination.invalid-transition", "Standalone development requires registered delivery and target branches and a row worktree. Inspect workflow and plan registration with mstar status validate.", { plan_id: planId, delivery_branch: sourceBranch, target_branch: targetBranch, worktree_path: worktreePath });
   }
   return { sourceBranch, targetBranch, worktreePath };

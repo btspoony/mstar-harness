@@ -71,6 +71,7 @@ import {
   requireProgressStatus,
   rowStatusOf,
   standaloneDeliveryAnchors,
+  standaloneDeliveryBranches,
   storedCoordinationViolations,
   type CompletionAdvisoryWarning,
   type EvidencePathRef,
@@ -1980,6 +1981,13 @@ function earlierLayerAdvisories(
  */
 type PlanScope = { worktreePath: string; workingBranch: string };
 
+function hasNoRecordedPlanScope(view: ExecutionPlanView): boolean {
+  const metadata = isPlainObject((view.plan as Record<string, unknown>).metadata)
+    ? ((view.plan as Record<string, unknown>).metadata as Record<string, unknown>)
+    : {};
+  return !isNonEmptyString(metadata.worktree_path) && !isNonEmptyString(metadata.working_branch);
+}
+
 function planScopeOf(view: ExecutionPlanView, planId: string): PlanScope {
   const metadata = isPlainObject((view.plan as Record<string, unknown>).metadata)
     ? ((view.plan as Record<string, unknown>).metadata as Record<string, unknown>)
@@ -2572,6 +2580,15 @@ async function captureCompletionWitnesses(
   // see docs/specs/architecture/store-authority.md - A report-only row consults no Git and records no fulfilment payload: its
   // registered completion_policy is a registration-time declaration (§1).
   if (route === "report-only") return { git: [], planAreas, evidenceRefs, findings, warnings };
+  if (route === "development" && hasNoRecordedPlanScope(before.data)) {
+    const anchors = standaloneDeliveryBranches(snapshot, read.planId);
+    warnings.push({
+      code: "plan.scope-advisory",
+      path: controlHarnessRoot(context),
+      message: `plan ${read.planId} completed without a recorded worktree/branch prepare scope; registered delivery source is ${anchors.sourceBranch}.`,
+    });
+    return { git: [], planAreas, evidenceRefs, findings, warnings };
+  }
   const scope = planScopeOf(before.data, read.planId);
   if (route === "development") {
     const anchors = standaloneDeliveryAnchors(snapshot, read.planId);
@@ -2634,7 +2651,9 @@ function completeInTransaction(
   // captured evidence. Body hashes stay outside SQLite ownership and committed replays.
   auditCompletionEvidencePaths(witnesses.planAreas, evidence.evidence_refs);
   const refs = witnesses.evidenceRefs;
-  const scope = route === "report-only" ? null : planScopeOf(witness.view, planId);
+  const scope = route === "report-only" || (route === "development" && hasNoRecordedPlanScope(witness.view))
+    ? null
+    : planScopeOf(witness.view, planId);
   const record: CompletionRecord = {
     source_branch: scope === null ? null : scope.workingBranch,
     source_sha: evidence.source_sha,
@@ -2649,20 +2668,25 @@ function completeInTransaction(
     evidence_file: typeof operation.evidence_file === "string" ? operation.evidence_file : null,
   };
   if (route === "development") {
-    const anchors = standaloneDeliveryAnchors(snapshot, planId);
-    if (scope!.workingBranch !== anchors.sourceBranch) {
-      throw new CoordinationError(
-        "coordination.scope-mismatch",
-        // see docs/specs/architecture/store-authority.md - Literal by contract (Rule #341 class 4): a message advertising a command cannot interpolate values.
-        "The plan's recorded working branch must match the workflow's registered delivery source. This refusal's details name the two values as expected and actual. " +
-        "Correct the registered anchor with mstar workflow config --workflow <workflow-id> --branch-work <branch> --reason <text>, or re-record the row scope with mstar plan prepare. Inspect the plan with mstar plan status.",
-        { plan_id: planId, expected: anchors.sourceBranch, actual: scope!.workingBranch },
-      );
+    if (scope === null) {
+      const anchors = standaloneDeliveryBranches(snapshot, planId);
+      record.source_branch = anchors.sourceBranch;
+    } else {
+      const anchors = standaloneDeliveryAnchors(snapshot, planId);
+      if (scope.workingBranch !== anchors.sourceBranch) {
+        throw new CoordinationError(
+          "coordination.scope-mismatch",
+          // see docs/specs/architecture/store-authority.md - Literal by contract (Rule #341 class 4): a message advertising a command cannot interpolate values.
+          "The plan's recorded working branch must match the workflow's registered delivery source. This refusal's details name the two values as expected and actual. " +
+          "Correct the registered anchor with mstar workflow config --workflow <workflow-id> --branch-work <branch> --reason <text>, or re-record the row scope with mstar plan prepare. Inspect the plan with mstar plan status.",
+          { plan_id: planId, expected: anchors.sourceBranch, actual: scope.workingBranch },
+        );
+      }
+      const proven = assertSourceReviewProof(scope.worktreePath, evidence, anchors.sourceBranch, planId);
+      record.source_sha = proven.source_sha;
+      record.review_base = proven.review_base;
+      record.review_head = proven.review_head;
     }
-    const proven = assertSourceReviewProof(scope!.worktreePath, evidence, anchors.sourceBranch, planId);
-    record.source_sha = proven.source_sha;
-    record.review_base = proven.review_base;
-    record.review_head = proven.review_head;
   } else if (route === "integration") {
     const anchors = deliveryAnchors(snapshot, planId);
     const requested = operation.delivery!;

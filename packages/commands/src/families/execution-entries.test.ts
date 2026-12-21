@@ -1967,4 +1967,33 @@ describe("zero-ceremony startup, soft plan-quality and optional plan.done file",
     const retryWf = "workflows" in retryAuthority.data ? retryAuthority.data.workflows.find((entry) => entry.state.id === "plan-compound-op-retry") : undefined;
     expect(retryWf?.state.delivery?.compound).toEqual({ outcome: "updated", reason: "attempt 2" });
   });
+
+  test("main-checkout standalone development plan completes in 3 calls without worktree or plan prepare", async () => {
+    const world = await fixture("plan-main-no-wt", "Main checkout plan");
+    const run = await executeCommand("plan.run", {
+      planFile: "plans/plan-main-no-wt.md",
+      plan: "plan-main-no-wt",
+      branchWork: "feat/no-wt",
+      branchTarget: "main",
+      harness: world.harness,
+    }, { ...context(), cwd: world.base });
+    expect(run.status).toBe("ok");
+    expect(okData(run).preparation).toBeUndefined();
+
+    const done = await executeCommand("plan.done", {
+      plan: "plan-main-no-wt",
+      harness: world.harness,
+    }, { ...context(), cwd: world.base });
+    expect(done.status).toBe("ok");
+    const doneWarnings = (okData(done).recovery as { warnings?: Array<{ code: string }> } | undefined)?.warnings ?? [];
+    expect(doneWarnings.some((entry) => entry.code === "plan.scope-advisory")).toBe(true);
+
+    const closed = await executeCommand("workflow.close", {
+      workflow: "plan-main-no-wt",
+      harness: world.harness,
+    }, { ...context(), cwd: world.base });
+    expect(closed).toMatchObject({ status: "ok", code: "workflow.close.ok" });
+    const closeWarnings = (okData(closed).recovery as { warnings?: Array<{ code: string }> } | undefined)?.warnings ?? [];
+    expect(closeWarnings.some((entry) => entry.code === "delivery.compound-advisory")).toBe(true);
+  });
 });

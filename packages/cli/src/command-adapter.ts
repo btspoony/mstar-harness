@@ -867,9 +867,9 @@ function configureLeaf(command: Command, definition: CommandDefinition): void {
       // The option's own help line: the declared supply disclosure when one
       // exists, else the bare key name.
       // see packages/commands/src/families/schema.ts
-      const tokenKinds = requirements
+      const tokenKinds = [...new Set(requirements
         .filter((entry) => entry.name === option.key || entry.name.startsWith(`${option.key} (`))
-        .flatMap((entry) => entry.tokenKind === undefined ? [] : [`token kind: ${entry.tokenKind}${entry.name === option.key ? "" : ` ${entry.help ?? ""}`}`]);
+        .flatMap((entry) => entry.tokenKind === undefined ? [] : [`token kind: ${entry.tokenKind}${entry.name === option.key ? "" : ` ${entry.help ?? ""}`}`]))];
       const description = [option.help ?? option.key, ...tokenKinds].join("; ");
       const appendValue = option.variadic
         ? (value: string, previous: string[] = []) => [...previous, value]

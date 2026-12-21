@@ -828,7 +828,6 @@ function deliveryCheckoutOf(
   if (readable.length === 0) {
     if (
       snapshot.type === "plan"
-      && candidates.length > 0
       && isNonEmptyString(fallbackCheckout)
       && isAbsolute(fallbackCheckout)
       && existsSync(fallbackCheckout)
