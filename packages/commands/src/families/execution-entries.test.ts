@@ -1844,4 +1844,127 @@ describe("zero-ceremony startup, soft plan-quality and optional plan.done file",
     const receiptRecovery = (data.receipt as { recovery?: { warnings?: unknown } } | undefined)?.recovery;
     expect(receiptRecovery?.warnings).toBeUndefined();
   });
+
+  test("workflow.close refuses explicit compound flags on ineligible workflows and surfaces authority errors", async () => {
+    const reportWorld = await fixture("plan-report-compound", "Report compound plan", {
+      delivery_kind: "verification/report-only",
+      completion_policy: "evidence-backed report",
+      working_branch: "feature/report-compound",
+      main_worktree_branch: "main",
+    });
+    expect((await executeCommand("plan.run", {
+      planFile: "plans/plan-report-compound.md", plan: "plan-report-compound", harness: reportWorld.harness,
+    }, { ...context(), cwd: reportWorld.base })).status).toBe("ok");
+    const onReport = await executeCommand("workflow.close", {
+      workflow: "plan-report-compound", compoundOutcome: "skipped", compoundReason: "not applicable", harness: reportWorld.harness,
+    }, { ...context(false), cwd: reportWorld.base });
+    expect(onReport).toMatchObject({ status: "refused", code: "coordination.invalid-input" });
+    if (onReport.status === "ok") throw new Error("expected refusal on report-only workflow");
+    expect(onReport.message).toContain("verification/report-only");
+    expect(onReport.message).toContain("Omit --compound-outcome");
+
+    const openWorld = await fixture("plan-open-compound", "Open compound plan");
+    expect((await executeCommand("plan.run", {
+      planFile: "plans/plan-open-compound.md", plan: "plan-open-compound", harness: openWorld.harness,
+    }, { ...context(), cwd: openWorld.base })).status).toBe("ok");
+    const onOpen = await executeCommand("workflow.close", {
+      workflow: "plan-open-compound", compoundOutcome: "created", harness: openWorld.harness,
+    }, { ...context(false), cwd: openWorld.base });
+    expect(onOpen).toMatchObject({ status: "refused", code: "coordination.invalid-transition" });
+    if (onOpen.status === "ok") throw new Error("expected refusal with non-Done row");
+    expect(onOpen.message).toContain("plan-open-compound");
+    expect(onOpen.message).toContain("Finish the open plan rows first");
+
+    const missing = await executeCommand("workflow.close", {
+      workflow: "missing-compound-wf", compoundOutcome: "created", harness: openWorld.harness,
+    }, { ...context(false), cwd: openWorld.base });
+    expect(missing).toMatchObject({ status: "refused", code: "coordination.workflow-not-found" });
+    if (missing.status === "ok") throw new Error("expected workflow-not-found refusal");
+    expect(missing.message).toContain("omit --compound-outcome/--compound-reason");
+
+    const closed = await reportOnlyClosedWorld();
+    const onClosed = await executeCommand("workflow.close", {
+      workflow: PLAN, compoundOutcome: "created", harness: closed.world.harness,
+    }, { ...context(false), cwd: closed.world.base });
+    expect(onClosed).toMatchObject({ status: "refused", code: "coordination.workflow-not-found" });
+  });
+
+  test("workflow.close routes malformed sessionRef through refusal and avoids compound write conflicts on retry", async () => {
+    const world = await completedWorld();
+    const evidence = join(world.harness, "plans", "completion.json");
+    writeFileSync(evidence, JSON.stringify({
+      qc: { decision: "Approve", reports: [join(world.harness, "plans", "qc.md")], consolidated: join(world.harness, "plans", "qc-consolidated.md") },
+      acceptance: { gate: "pm-acceptance", decision: "pass", report: join(world.harness, "plans", "acceptance.md") },
+    }));
+    expect((await executeCommand("plan.done", { workflow: PLAN, plan: PLAN, file: evidence, harness: world.harness }, { ...context(), cwd: world.base })).status).toBe("ok");
+
+    const malformed = await executeCommand("workflow.close", {
+      workflow: PLAN, compoundOutcome: "skipped", compoundReason: "first note", sessionRef: "not-a-valid-session-ref", harness: world.harness,
+    }, { ...context(), cwd: world.base });
+    expect(malformed).toMatchObject({ status: "refused", code: "execution.canonical-value" });
+
+    const deliveryFile = join(world.base, "initial-compound.json");
+    writeFileSync(deliveryFile, JSON.stringify({ compound: { outcome: "skipped", reason: "first note" } }));
+    expect((await executeCommand("workflow.evidence", {
+      workflow: PLAN, file: deliveryFile, operation: "seed-compound", harness: world.harness,
+    }, { ...context(), cwd: world.base })).status).toBe("ok");
+
+    const opCount = async () => {
+      const handle = await openStore({ harnessDir: world.harness }, "read");
+      try {
+        return (handle.db.prepare("select count(*) as n from execution_operations where workflow_id = ?").get(PLAN) as { n: number }).n;
+      } finally {
+        handle.close();
+      }
+    };
+    const beforeSame = await opCount();
+    const sameRetry = await executeCommand("workflow.close", {
+      workflow: PLAN, operation: "close-retry", compoundOutcome: "skipped", compoundReason: "first note", sessionRef: "not-a-valid-session-ref", harness: world.harness,
+    }, { ...context(), cwd: world.base });
+    expect(sameRetry).toMatchObject({ status: "refused" });
+    expect(await opCount()).toBe(beforeSame);
+
+    const revised = await executeCommand("workflow.close", {
+      workflow: PLAN, operation: "close-retry", compoundOutcome: "updated", compoundReason: "revised note", harness: world.harness,
+    }, { ...context(), cwd: world.base });
+    expect(revised).toMatchObject({ status: "ok", code: "workflow.close.ok" });
+    const warnings = (okData(revised).recovery as { warnings?: Array<{ code: string }> } | undefined)?.warnings ?? [];
+    expect(warnings.some((entry) => entry.code === "delivery.compound-advisory")).toBe(false);
+
+    const retryWorld = await fixture("plan-compound-op-retry", "Compound op retry plan");
+    const retryWt = featureWorktree(retryWorld, "feat/op-retry", "wt-op-retry");
+    expect((await executeCommand("plan.run", {
+      planFile: "plans/plan-compound-op-retry.md", plan: "plan-compound-op-retry", branchWork: "feat/op-retry", branchTarget: "main", harness: retryWorld.harness,
+    }, { ...context(), cwd: retryWt })).status).toBe("ok");
+    expect((await executeCommand("plan.done", {
+      workflow: "plan-compound-op-retry", plan: "plan-compound-op-retry", harness: retryWorld.harness,
+    }, { ...context(), cwd: retryWt })).status).toBe("ok");
+
+    const badSession = await executeCommand("workflow.close", {
+      workflow: "plan-compound-op-retry", operation: "same-op", compoundOutcome: "skipped", compoundReason: "first attempt", sessionRef: "bad-ref", harness: retryWorld.harness,
+    }, { ...context(), cwd: retryWorld.base });
+    expect(badSession).toMatchObject({ status: "refused", code: "execution.canonical-value" });
+
+    const firstStore = await openStore({ harnessDir: retryWorld.harness }, "write");
+    try {
+      const row = firstStore.db.prepare("select state_json from execution_workflows where workflow_id = ?").get("plan-compound-op-retry") as { state_json: string };
+      const state = JSON.parse(row.state_json) as { branch?: { target?: string } };
+      if (state.branch !== undefined) state.branch.target = "nonexistent-target-branch";
+      firstStore.db.prepare("update execution_workflows set state_json = ? where workflow_id = ?").run(JSON.stringify(state), "plan-compound-op-retry");
+    } finally {
+      firstStore.close();
+    }
+    const firstAttempt = await executeCommand("workflow.close", {
+      workflow: "plan-compound-op-retry", operation: "same-op", compoundOutcome: "skipped", compoundReason: "attempt 1", harness: retryWorld.harness,
+    }, { ...context(), cwd: retryWorld.base });
+    expect(firstAttempt).toMatchObject({ status: "refused" });
+    const revisedAttempt = await executeCommand("workflow.close", {
+      workflow: "plan-compound-op-retry", operation: "same-op", compoundOutcome: "updated", compoundReason: "attempt 2", harness: retryWorld.harness,
+    }, { ...context(), cwd: retryWorld.base });
+    expect(revisedAttempt).toMatchObject({ status: "refused" });
+    expect(revisedAttempt.code).not.toBe("execution.operation-conflict");
+    const retryAuthority = await readExecutionAuthority({ harnessDir: retryWorld.harness }, { workflowId: "plan-compound-op-retry" });
+    const retryWf = "workflows" in retryAuthority.data ? retryAuthority.data.workflows.find((entry) => entry.state.id === "plan-compound-op-retry") : undefined;
+    expect(retryWf?.state.delivery?.compound).toEqual({ outcome: "updated", reason: "attempt 2" });
+  });
 });

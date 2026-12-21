@@ -5,7 +5,7 @@ import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { z } from "zod";
 import { mutateExecutionWorkflow } from "@mstar-harness/engine/application";
 import { findingsCleanupGate } from "@mstar-harness/engine/collaboration";
-import { WORKFLOW_COMPOUND_OUTCOMES, WORKFLOW_DELIVERY_KINDS, extractFrontmatterAndBody, parseDocumentFrontmatterEntries, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
+import { DocumentFrontmatterError, WORKFLOW_COMPOUND_OUTCOMES, WORKFLOW_DELIVERY_KINDS, extractFrontmatterAndBody, parseDocumentFrontmatterEntries, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import type { ExecutionIdentity, WorkflowSnapshot } from "@mstar-harness/engine/kernel";
 import { assertPlanAdmission, canonicalRegisteredPlanPath, decodeExecutionSessionRef, derivePlanRegistration, evaluatePostMergeCloseFromExecutionAuthority, executionContextFor, isMissingPlanDocumentError, lookupRegistrationRetry, readRegistrationIntent, readExecutionAuthority, readExecutionCleanupState, readExecutionPlanAdmission, readExecutionState, readLatestTransitionReceipt, readOperationReceipt } from "@mstar-harness/engine/workflow";
 import type { DerivedPlanRegistration, RegistrationRetryLookup } from "@mstar-harness/engine/workflow";
@@ -23,6 +23,10 @@ import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../t
 
 function errorCodeOf(error: unknown): string | undefined {
   return error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : undefined;
+}
+
+function planRegistrationErrorCode(error: unknown): string {
+  return errorCodeOf(error) ?? (error instanceof DocumentFrontmatterError ? "plan.run-quality" : "workflow.register.title-constraint");
 }
 
 type DerivedGitState = { branch: string | null; head_sha: string | null };
@@ -637,7 +641,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
             ? await committedRegistrationReceipt(resolved.root, input.operation)
             : undefined;
           if (stored === undefined) {
-            const code = errorCodeOf(error) ?? (error instanceof Error && error.name === "DocumentFrontmatterError" ? "plan.run-quality" : "workflow.register.title-constraint");
+            const code = planRegistrationErrorCode(error);
             return refused(id, code, error instanceof Error ? error.message : String(error), "Correct the selected plan document or its declared id/title, then retry mstar plan run --plan-file <absolute-plan.md>.");
           }
           const conflict = (why: string) => refused(id, "execution.operation-conflict", `operation '${String(input.operation)}' is committed for a different registration than the selected plan '${selectedPlan}': ${why}`, "Rerun the committed operation with mstar plan run --plan-file <absolute-plan.md> --operation <committed-operation-id>, or pass a new --operation id for a new intent.");
@@ -700,7 +704,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           }
           if (retry.kind === "conflict") return conflict("its caller, delivery facts or plan row changed");
           if (retry.kind === "absent") {
-            const code = errorCodeOf(error) ?? (error instanceof Error && error.name === "DocumentFrontmatterError" ? "plan.run-quality" : "workflow.register.title-constraint");
+            const code = planRegistrationErrorCode(error);
             return refused(id, code, error instanceof Error ? error.message : String(error), "Correct the selected plan document or its declared id/title, then retry mstar plan run --plan-file <absolute-plan.md>.");
           }
           return await composeRun(stored.workflowId, { operationId: retry.receipt.operationId, workflowId: retry.receipt.workflowId });
@@ -1576,6 +1580,93 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         if (input.compoundOutcome !== undefined) {
           const resolved = await root(context, input.harness, id);
           if ("status" in resolved) return resolved;
+          let matched: Workflows[number] | undefined;
+          try {
+            const authority = await readExecutionAuthority({ harnessDir: resolved.root }, { workflowId: workflow });
+            matched = "workflows" in authority.data
+              ? (authority.data.workflows as Workflows).find((entry) => entry.state.id === workflow)
+              : undefined;
+          } catch (error) {
+            const facts = engineErrorFacts(error);
+            const code = facts.code ?? "workflow.close-refused";
+            const recovery = code === "coordination.workflow-not-found"
+              ? "Check the workflow id with mstar status validate, or omit --compound-outcome/--compound-reason when retrying a closed workflow."
+              : "Correct the reported execution-authority read failure, then rerun mstar workflow close.";
+            return publicCloseRefusal(
+              id,
+              refused(id, code, error instanceof Error ? error.message : String(error), recovery, facts.details),
+              workflow,
+              input,
+              context,
+            );
+          }
+          if (matched === undefined) {
+            return publicCloseRefusal(
+              id,
+              refused(
+                id,
+                "coordination.workflow-not-found",
+                `No ACTIVE workflow '${workflow}' was found to record --compound-outcome.`,
+                "Check the workflow id with mstar status validate, or omit --compound-outcome/--compound-reason when retrying a closed workflow.",
+                { workflow_id: workflow },
+              ),
+              workflow,
+              input,
+              context,
+            );
+          }
+          if (matched.state.type !== "plan" || matched.state.delivery_kind !== "development") {
+            return publicCloseRefusal(
+              id,
+              refused(
+                id,
+                "coordination.invalid-input",
+                `--compound-outcome and --compound-reason apply only to a standalone development plan workflow; workflow '${workflow}' is type '${matched.state.type}' with delivery_kind '${matched.state.delivery_kind ?? "none"}'.`,
+                `Omit --compound-outcome and --compound-reason, then rerun mstar workflow close --workflow ${workflow}.`,
+                { workflow_id: workflow, type: matched.state.type, delivery_kind: matched.state.delivery_kind ?? null },
+              ),
+              workflow,
+              input,
+              context,
+            );
+          }
+          if (matched.state.status !== "running") {
+            return publicCloseRefusal(
+              id,
+              refused(
+                id,
+                "coordination.invalid-transition",
+                `--compound-outcome and --compound-reason apply only to a running workflow; workflow '${workflow}' is '${matched.state.status}'.`,
+                `Omit --compound-outcome and --compound-reason, or reopen first with mstar workflow resume --workflow ${workflow}.`,
+                { workflow_id: workflow, status: matched.state.status },
+              ),
+              workflow,
+              input,
+              context,
+            );
+          }
+          const notDone = matched.plans.filter((row) => row.plan.status !== "Done");
+          if (matched.plans.length === 0 || notDone.length > 0) {
+            const detail = matched.plans.length === 0
+              ? "it holds no plan rows"
+              : `non-Done row(s): ${notDone.map((row) => `${String(row.plan.id ?? "<unknown>")}=${String(row.plan.status ?? "<unknown>")}`).join(", ")}`;
+            return publicCloseRefusal(
+              id,
+              refused(
+                id,
+                "coordination.invalid-transition",
+                `--compound-outcome and --compound-reason require all plan rows in workflow '${workflow}' to be Done; ${detail}.`,
+                `Finish the open plan rows first (or omit --compound-outcome and --compound-reason), then rerun mstar workflow close --workflow ${workflow}.`,
+                {
+                  workflow_id: workflow,
+                  ...(notDone.length === 0 ? {} : { not_done: notDone.map((row) => ({ id: String(row.plan.id ?? ""), status: String(row.plan.status ?? "") })) }),
+                },
+              ),
+              workflow,
+              input,
+              context,
+            );
+          }
           if (context.sessionId === undefined || context.sessionId.trim() === "") {
             return refused(
               id,
@@ -1584,22 +1675,15 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
               "Acquire a coordinator identity for this workflow, then rerun mstar workflow close.",
             );
           }
-          let canRecordCompound = false;
-          try {
-            const authority = await readExecutionAuthority({ harnessDir: resolved.root }, { workflowId: workflow });
-            const matched = "workflows" in authority.data
-              ? (authority.data.workflows as Workflows).find((entry) => entry.state.id === workflow)
-              : undefined;
-            const allDone = matched !== undefined && matched.plans.every((row) => row.plan.status === "Done");
-            canRecordCompound = matched !== undefined
-              && matched.state.type === "plan"
-              && matched.state.delivery_kind === "development"
-              && matched.state.status === "running"
-              && allDone;
-          } catch {
-            canRecordCompound = false;
-          }
-          if (canRecordCompound) {
+          const compound = {
+            outcome: input.compoundOutcome,
+            ...(input.compoundReason === undefined ? {} : { reason: input.compoundReason }),
+          };
+          const existingCompound = matched.state.delivery?.compound;
+          const compoundMatches = existingCompound !== undefined
+            && existingCompound.outcome === compound.outcome
+            && existingCompound.reason === compound.reason;
+          if (!compoundMatches) {
             const acquired = context.executionIdentity;
             const executionContext = executionContextFor(
               { harnessDir: resolved.root },
@@ -1608,16 +1692,17 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
                 context,
               ),
             );
-            const ref = input.sessionRef === undefined ? undefined : decodeExecutionSessionRef(input.sessionRef);
-            const compound = {
-              outcome: input.compoundOutcome,
-              ...(input.compoundReason === undefined ? {} : { reason: input.compoundReason }),
-            };
+            // see packages/engine/src/application/execution-workflow.ts - payload-scoped id avoids execution.operation-conflict on a revised retry.
+            const compoundDigest = createHash("sha256")
+              .update(JSON.stringify({ outcome: compound.outcome, reason: compound.reason ?? null }), "utf8")
+              .digest("hex")
+              .slice(0, 16);
             try {
+              const ref = input.sessionRef === undefined ? undefined : decodeExecutionSessionRef(input.sessionRef);
               await mutateExecutionWorkflow(executionContext, {
                 workflowId: workflow,
                 ...(ref === undefined ? {} : { session: ref }),
-                operationId: input.operation === undefined ? `${randomUUID()}.compound` : `${input.operation}.compound`,
+                operationId: input.operation === undefined ? `${randomUUID()}.compound.${compoundDigest}` : `${input.operation}.compound.${compoundDigest}`,
                 operation: { kind: "delivery", delivery: { compound } },
               });
             } catch (error) {

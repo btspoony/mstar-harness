@@ -67,13 +67,17 @@ function isDetailsRecord(value: unknown): value is Record<string, unknown> {
  * keeps the control-root instruction. Answering either with the other's
  * recovery would tell an operator to repair something that is fine.
  *
- * The delivery proof is the exception: for `PHASE6_DELIVERY_MERGE_UNPROVEN`
- * (an unreadable checkout or unresolved target ref), the recovery directs the
- * operator to restore local Git readability or close `--outcome stopped`, and
- * appends a `delivery-snapshot` instruction only when the engine reports that
- * repair branch applies.
+ * The delivery proof is the exception: for `PLAN_DELIVERY_MERGE_UNPROVEN` and
+ * `PHASE6_DELIVERY_MERGE_UNPROVEN` (an unreadable checkout or unresolved target
+ * ref), the recovery directs the operator to restore local Git readability or
+ * close `--outcome stopped`; only iteration `PHASE6_DELIVERY_MERGE_UNPROVEN`
+ * appends a `delivery-snapshot` instruction when the engine reports that repair
+ * branch applies.
  */
 export function workflowCloseRecovery(code: string, details: Record<string, unknown> | undefined): string {
+  if (details?.code === "PLAN_DELIVERY_MERGE_UNPROVEN") {
+    return "Verify the target branch and recorded checkout are readable in Git, then retry the close; if the close cannot be proven locally, record that outcome with mstar workflow close --workflow <workflow-id> --outcome stopped --reason <why>.";
+  }
   if (details?.code === "PHASE6_DELIVERY_MERGE_UNPROVEN") {
     // see packages/engine/src/domains/workflow/coordination.ts (snapshotRepairAdmissibility) - each
     // recovery sentence is named only where the engine proved that branch applies.
