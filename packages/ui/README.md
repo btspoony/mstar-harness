@@ -51,12 +51,10 @@ import {
   MS_THEME_ATTRIBUTE, MS_CONTAINER_NAME, MS_CONTAINER_CLASS, MS_TONES,
   // the dictionary and its provider
   LocaleProvider, useCopy, copyFor, en, zh,
-  // the ten screens
-  Overview, Focus, Issues, IssueDetail, Workflows, WorkflowDetail,
-  Iterations, IterationDetail, Projects, ProjectDetail,
+  // the screens
+  Overview, Issues, IssueDetail, Milestones,
   // the transforms, the resolvers and the address-bar pair
-  overviewModel, focusModel, issueListModel, workflowListModel,
-  iterationListModel, projectListModel,
+  overviewModel, issueListModel, milestonesModel, milestonesArm,
   resolveMember, resolveRecord, resolveSubjectMember,
   parseIssueQuery, issueQuery,
 } from "@mstar-harness/ui";
@@ -131,7 +129,7 @@ right and is wrong.
 8. **The locale is yours to choose and persist.** Wrap the tree in `<LocaleProvider locale={…}>`. The
    dictionary is imported, not fetched, so there is no loading state; an unrecognised locale string
    falls back to `en`. `useCopy()` returns the whole tree — hand each screen its own section
-   (`copy.overview`, `copy.focus`, …) through that screen's `*Copy` prop.
+   (`copy.overview`, `copy.issues`, `copy.milestones`, …) through that screen's `*Copy` prop.
 
 9. **Derive the models once per read, not once per render.** Every `*Model` function walks the
    whole DTO (`issueListModel` maps every row, `overviewModel` maps every workflow). Call them when a
@@ -151,9 +149,9 @@ src/
   index.ts            the public surface (this file's export list)
   styles/             tokens.css, base.css, product.css, and their guard
   view-model/         pure transforms: state (the absence resolver), status, format,
-                      overview, focus, issues, workflows, iterations, projects, session
-  components/         the sixteen primitives
-  screens/            the ten screens
+                      overview, issues, milestones, collaboration, session
+  components/         shared primitives
+  screens/            Overview, Issues, IssueDetail, Milestones
   locale/             en, zh, the provider, and the parity guard
 ```
 

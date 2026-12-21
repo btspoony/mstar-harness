@@ -2,7 +2,6 @@ import type { PropsLocale, PropsRuntime, TranslateNS } from '@deepseek-ai/dsh-cl
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { PropsStore } from '@deepseek-ai/dsh-client-store'
 import css from './panel.module.css'
-import type { MstarWorkflowPickerClient } from './workflow-picker-client.ts'
 import type { MstarPanelSnapshotClient } from './panel-snapshot-client.ts'
 import type { UseSessions } from './use-mstar-workflow-picker.ts'
 import { createPanelStore, isPanelDestination, type PanelDestination } from './panel-store.ts'
@@ -23,7 +22,6 @@ export interface MstarPanelBodyProps
   sessionId?: SessionId
   /** Host session-list selector hook (the global standard seat). */
   useSessions?: UseSessions
-  picker?: MstarWorkflowPickerClient
   /** The store-backed snapshot client, bound by the plugin entry. Absent only in a composition that injects no transport. */
   panelSnapshot?: MstarPanelSnapshotClient
   /** The host's locale runtime, so the product's copy follows the host language. */
