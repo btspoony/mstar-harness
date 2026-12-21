@@ -337,23 +337,13 @@ describe("execution-cli-read — the CLI answers execution-source reads by route
     expect(jsonOf(noStoreStatus).code).toBe("store.not-initialized");
   });
 
-  test("dashboard views answer from the ACTIVE projection instead of refusing", async () => {
+  test("dashboard collaboration views serve while retired execution views refuse as unknown", async () => {
     const fixture = await activeFixture("cli-read-dashboard");
     plantLeftoverSnapshot(fixture);
 
-    // The projection serves ACTIVE-authority rows through the read boundary;
-    // the retired root/snapshot bytes are never consulted. (The refusal this
-    // view once raised was removed with the ACTIVE projection capture.)
-    const projected = await readDashboardView({ context: fixture.context, view: "workflows" });
-    expect(projected.projection.freshness).toBe("current");
-    // The served row is the DB truth, not the planted snapshot's lie: the file
-    // claims "completed" with a leased plan; the authority says running, no lease.
-    expect(projected.data.items).toEqual([
-      expect.objectContaining({
-        id: WORKFLOW_ID,
-        plans: [expect.objectContaining({ planId: "20260920-execution-read-plan", leases: [] })],
-      }),
-    ]);
+    for (const view of ["workflows", "workflow-detail", "iterations", "iteration-detail", "runtime"]) {
+      await expect(readDashboardView({ context: fixture.context, view: view as never })).rejects.toMatchObject({ exitCode: 2 });
+    }
     const issues = await readDashboardView({ context: fixture.context, view: "issues" });
     expect(Array.isArray(issues.data.items)).toBe(true);
     expect(issues.storeRevision).toBe(0);
@@ -409,12 +399,9 @@ describe("execution-cross-domain", () => {
     expect(gate.exitCode).toBe(1);
     expect(jsonOf(gate)).toMatchObject({ status: "refused", code: "coordination.check-refused", details: { underlyingCode: "store.corrupt" } });
 
-    // The dashboard's projection boundary is not an authority on an unreadable
-    // store either -- for the execution view or any other.
-    const projected = await readDashboardView({ context: fixture.context, view: "workflows" }).catch((error: unknown) => error);
-    expect(
-      projected !== null && typeof projected === "object" && "code" in projected ? projected.code : undefined,
-    ).toBe("store.corrupt");
+    // Retired execution dashboard views are rejected as unknown; collaboration
+    // views stay readable when the execution store is corrupted.
+    await expect(readDashboardView({ context: fixture.context, view: "workflows" as never })).rejects.toMatchObject({ exitCode: 2 });
     const issues = await readDashboardView({ context: fixture.context, view: "issues" });
     expect(issues.data).toBeDefined();
 

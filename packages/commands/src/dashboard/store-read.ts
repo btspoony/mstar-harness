@@ -15,20 +15,13 @@ export { MAX_DASHBOARD_SEARCH_LENGTH, dashboardFailure, dashboardFilters, readDa
 export const DASHBOARD_API_VIEWS = {
   "/api/issues": "issues",
   "/api/issue-flow": "issue-flow",
-  "/api/workflows": "workflows",
-  "/api/iterations": "iterations",
-  // see packages/engine/src/application/store-read.ts - collaboration-only, so it answers without an execution store.
   "/api/milestones": "milestones",
-  // see packages/engine/src/application/store-read.ts - the current execution graph, paged; execution-only, so it needs no corpus scan.
-  "/api/runtime": "runtime",
   "/api/overview": "overview",
 } as const;
 
 /** Detail resource → contract §6 view. */
 const DASHBOARD_DETAIL_VIEWS: Record<string, DashboardView> = {
   issues: "issue-detail",
-  workflows: "workflow-detail",
-  iterations: "iteration-detail",
 };
 
 /**

@@ -377,15 +377,6 @@ export async function startDashboard(options: StartDashboardOptions): Promise<Ru
       }
       const envelope = await readDashboardView({ context, view: route.view as DashboardView, params, id: route.id });
       if (envelope.data === null) {
-        // A workflow row lives in the execution projection alone: with no valid
-        // generation it cannot be read at all, so the honest answer is the
-        // envelope itself (its projection block carries the disclosure the view
-        // renders) rather than a 404 claiming the record does not exist. A null
-        // payload alongside a published generation is a genuinely absent record.
-        if (route.view === "workflow-detail" && envelope.projection.generation === null) {
-          sendJson(res, 200, envelope, requestHead);
-          return;
-        }
         sendJson(res, 404, fail("not-found", "no such record"), requestHead);
         return;
       }

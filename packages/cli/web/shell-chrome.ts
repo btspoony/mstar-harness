@@ -1,8 +1,8 @@
 import type { Copy } from "@mstar-harness/ui";
 
-import { PRIMARY_DESTINATIONS, RUNTIME, type Route } from "./route";
+import { PRIMARY_DESTINATIONS, type Route } from "./route";
 
-/** The entries the navigation shows: the four primary destinations, in product order. */
+/** The entries the navigation shows: the three primary collaboration destinations, in product order. */
 export const NAV_DESTINATIONS = PRIMARY_DESTINATIONS;
 export type NavDestination = (typeof NAV_DESTINATIONS)[number];
 
@@ -19,30 +19,19 @@ export type ShellChrome = {
   navItems: readonly { id: NavDestination; label: string }[];
   skipLink: string;
   footer: string;
-  /** `1224 store revision` — the projection generation the read was served at. */
+  /** `1224 store revision` — the store revision the read was served at. */
   storeRevision: (generation: number) => string;
   /** The footer's leading open-issue count. */
   openIssueCount: (n: number) => string;
 };
 
 function navLabel(copy: Copy, id: NavDestination): string {
-  return id === "runtime" ? copy.runtime.pageTitle : copy.shell.nav[id];
+  return copy.shell.nav[id];
 }
 
-/**
- * What a detail's breadcrumb calls the page it returns to.
- *
- * The crumb is that page's own entry label, never a fixed one: a workflow is linked from
- * the Runtime graph, from its own browser, from the Overview card and from an iteration's
- * page, so a crumb that always read "Workflows" would name a page the click no longer
- * lands on. A record target reads as the record it is — its own singular name — never as
- * the browser that happens to list it.
- */
+/** What a detail's breadcrumb calls the page it returns to. */
 export function returnLabel(copy: Copy, route: Route): string {
   switch (route.name) {
-    case "runtime":
-      if (route.browser === null) return copy.runtime.pageTitle;
-      return route.browser === "workflows" ? copy.shell.nav.workflows : copy.shell.nav.iterations;
     case "overview":
       return copy.overview.pageTitle;
     case "issues":
@@ -50,10 +39,6 @@ export function returnLabel(copy: Copy, route: Route): string {
       return copy.issues.pageTitle;
     case "milestones":
       return copy.shell.nav.milestones;
-    case "workflow":
-      return copy.workflowDetail.breadcrumb.current;
-    case "iteration":
-      return copy.iterationDetail.breadcrumb.current;
   }
 }
 
@@ -88,7 +73,6 @@ const NAV_ROUTE: Record<NavDestination, Route> = {
   overview: { name: "overview" },
   issues: { name: "issues" },
   milestones: { name: "milestones" },
-  runtime: RUNTIME,
 };
 
 /** The route one navigation entry addresses. */
@@ -96,23 +80,13 @@ export function navRoute(id: NavDestination): Route {
   return NAV_ROUTE[id];
 }
 
-/**
- * The nav entry a route belongs to, or `null` for a destination-less route.
- *
- * A workflow and an iteration are reached through the Runtime destination's browsers,
- * so they light Runtime: the record is execution data, which is what that destination
- * is about.
- */
+/** The nav entry a route belongs to, or `null` for a destination-less route. */
 export function navItemFor(route: Route | { name: string }): NavDestination | null {
   switch (route.name) {
     case "overview":
       return "overview";
     case "issue":
       return "issues";
-    case "workflow":
-    case "iteration":
-    case "runtime":
-      return "runtime";
     case "issues":
     case "milestones":
       return route.name;

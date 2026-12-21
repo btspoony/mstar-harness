@@ -24,47 +24,27 @@ import { StrictMode, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   DEFAULT_ISSUE_QUERY,
-  DEFAULT_ITERATION_FILTERS,
-  DEFAULT_WORKFLOW_FILTERS,
   EmptyState,
   IssueDetail,
   Issues,
-  IterationDetail,
-  Iterations,
   LocaleProvider,
   MS_CONTAINER_CLASS,
   MS_PANE_HEAD_CLASS,
   MS_THEME_ATTRIBUTE,
   Milestones,
   Nav,
-  Notice,
   Overview,
-  Pager,
-  Runtime,
-  WorkflowDetail,
-  Workflows,
   useCopy,
-  type IterationFilters,
   type IssueQuery,
   type Locale,
-  type WorkflowFilters,
 } from "@mstar-harness/ui";
 
 import "./shell.css";
 
+import type { ReadProjection } from "@mstar-harness/engine/application";
 import type { IssuePage } from "@mstar-harness/engine/kernel";
 
-import { ABSENT_PROJECTION } from "./absent-projection";
 import { browserStore, resolveLocale, resolveTheme, storeLocale, storeTheme, type Theme } from "./prefs";
-import {
-  iterationDetailCopy,
-  iterationDetailOutcome,
-  iterationsCopy,
-  iterationsOutcome,
-  readIterationDetail,
-  readIterations,
-  type IterationDetailOutcome,
-} from "./iterations-data";
 import { keepPreviousOnLoad, startRead } from "./keep-previous";
 import {
   ISSUE_FILTER_OPTIONS,
@@ -101,41 +81,21 @@ import {
   type MilestonesOutcome,
 } from "./milestones-data";
 import {
-  readWorkflowDetail,
-  readWorkflows,
-  workflowDetailCatalogNotice,
-  workflowDetailCopy,
-  workflowDetailOutcome,
-  workflowsCatalogNotice,
-  workflowsCopy,
-  workflowsOutcome,
-  type WorkflowDetailOutcome,
-} from "./workflows-data";
-import {
-  RUNTIME_PAGE_SIZE,
-  readRuntime,
-  runtimeCopy,
-  runtimeOutcome,
-  type RuntimeOutcome,
-} from "./runtime-data";
-import {
   detailReturnTarget,
   escapeTarget,
   initialAddress,
+  normalizeHash,
   parseRoute,
   recordedOrigin,
   routeFilters,
   routeHash,
-  RUNTIME,
   type Address,
   type Route,
-  type RuntimeBrowser,
 } from "./route";
 import {
   isNavDestination,
   navItemFor,
   navRoute,
-  returnLabel,
   shellChrome,
   skipToMain,
 } from "./shell-chrome";
@@ -296,23 +256,6 @@ function useAssignableIssues(
   return { read, retry: () => setRetryToken((token) => token + 1) };
 }
 
-function useIterationsRaw(): Parameters<typeof iterationsOutcome>[0] | null {
-  const [raw, setRaw] = useState<Parameters<typeof iterationsOutcome>[0] | null>(null);
-  useEffect(() => {
-    const controller = new AbortController();
-    let current = true;
-    setRaw(null);
-    void readIterations(fetch, controller.signal).then((result) => {
-      if (current) setRaw(result);
-    });
-    return () => {
-      current = false;
-      controller.abort();
-    };
-  }, []);
-  return raw;
-}
-
 function useIssues(query: IssueQuery, enabled = true, refreshToken = 0): IssuesOutcome {
   const [outcome, setOutcome] = useState<IssuesOutcome>({ kind: "loading" });
   const key = `${query.filters.disposition}|${query.filters.kind}|${query.filters.severity}|${query.filters.q}|${query.offset}`;
@@ -444,6 +387,20 @@ function issueQueryString(query: IssueQuery): string {
   return issuesPath(query).split("?")[1] ?? "";
 }
 
+/**
+ * A 404 carries no envelope, while `IssueDetail` inspects `projection.generation`
+ * only after checking `data === null` (`absent` arm). Keep this minimal shape local
+ * to the sole remaining detail screen.
+ */
+const ABSENT_ISSUE_PROJECTION: ReadProjection = {
+  observed: true,
+  generation: 1,
+  freshness: "current",
+  builtAt: null,
+  checkedAt: "",
+  diagnostics: [],
+};
+
 /** One issue, behind its own read. */
 function IssueDetailDestination(props: { id: string }) {
   const copy = useCopy();
@@ -476,283 +433,15 @@ function IssueDetailDestination(props: { id: string }) {
 
   return (
     <IssueDetail
-      // `absent` has no envelope of its own: the record is not there, which is the
-      // `absent` arm rather than an unreadable one. The projection passed alongside
-      // is the list's honest "no generation" value only when a read failed, and a
-      // 404 never carries one — so the screen is handed a null payload, which the
-      // package-wide ruling reads as absent.
       read={
         outcome.kind === "absent"
-          ? { data: null, projection: ABSENT_PROJECTION }
+          ? { data: null, projection: ABSENT_ISSUE_PROJECTION }
           : outcome.read
       }
       copy={issueDetailCopy(copy)}
       onBack={() => {
         const target = detailReturnTarget(parseRoute(window.location.hash), openedFrom());
         if (target !== null) navigate(target.route, target.query, "push");
-      }}
-    />
-  );
-}
-
-/** The Workflows list, behind its own read. */
-function WorkflowsDestination(props: { address: Address }) {
-  const [raw, setRaw] = useState<Parameters<typeof workflowsOutcome>[0] | null>(null);
-  const [filters, setFilters] = useState<WorkflowFilters>(DEFAULT_WORKFLOW_FILTERS);
-  const copy = useCopy();
-  useEffect(() => {
-    const controller = new AbortController();
-    let current = true;
-    void readWorkflows(fetch, controller.signal).then((result) => {
-      if (current) setRaw(result);
-    });
-    return () => {
-      current = false;
-      controller.abort();
-    };
-  }, []);
-
-  const outcome = workflowsOutcome(raw ?? { status: "loading" }, filters);
-  if (outcome.kind === "loading") return null;
-  if (outcome.kind === "failed") {
-    return (
-      <EmptyState
-        arm="unavailable"
-        labelWord={copy.state.unavailable.labelWord}
-        heading={copy.workflows.pageTitle}
-        body={copy.state.unavailable.body}
-        reason={outcome.message}
-      />
-    );
-  }
-
-  const catalogNotice = workflowsCatalogNotice(outcome, copy);
-
-  return (
-    <>
-      {catalogNotice === null ? null : <Notice lead={catalogNotice.lead} reason={catalogNotice.reason} />}
-      <Workflows
-        model={outcome.model}
-        {...(raw !== null && raw.status === "ready" && raw.envelope.storeRevision !== null
-          ? { storeRevision: raw.envelope.storeRevision }
-          : {})}
-        filters={filters}
-        onFiltersChange={setFilters}
-        copy={workflowsCopy(copy)}
-        onOpen={(id) => {
-          navigate({ name: "workflow", id }, props.address.query, "push");
-        }}
-      />
-    </>
-  );
-}
-
-/** One workflow, behind its own read. */
-function WorkflowDetailDestination(props: { id: string }) {
-  const [outcome, setOutcome] = useState<WorkflowDetailOutcome>({ kind: "loading" });
-  const copy = useCopy();
-  useEffect(() => {
-    const controller = new AbortController();
-    let current = true;
-    setOutcome({ kind: "loading" });
-    void readWorkflowDetail(fetch, props.id, controller.signal).then((result) => {
-      if (current) setOutcome(workflowDetailOutcome(result));
-    });
-    return () => {
-      current = false;
-      controller.abort();
-    };
-  }, [props.id]);
-
-  if (outcome.kind === "loading") return null;
-  if (outcome.kind === "failed") {
-    return (
-      <EmptyState
-        arm="unavailable"
-        labelWord={copy.state.unavailable.labelWord}
-        heading={copy.workflowDetail.executionHeading}
-        body={copy.state.unavailable.body}
-        reason={outcome.message}
-      />
-    );
-  }
-
-  const catalogNotice = workflowDetailCatalogNotice(outcome, copy);
-  // see packages/cli/web/route.ts (`detailReturnTarget`) — a record has one address
-  // whichever page linked it, so the entry the reader left is what Back follows.
-  const back = detailReturnTarget(parseRoute(window.location.hash), openedFrom());
-
-  return (
-    <>
-      {catalogNotice === null ? null : <Notice lead={catalogNotice.lead} reason={catalogNotice.reason} />}
-      <WorkflowDetail
-        model={outcome.model}
-        copy={workflowDetailCopy(copy, back === null ? undefined : returnLabel(copy, back.route))}
-        onBack={() => {
-          if (back !== null) navigate(back.route, back.query, "push");
-        }}
-      />
-    </>
-  );
-}
-
-/** The Iterations list, behind its own read. */
-function IterationListScreen(props: { onOpen?: (id: string) => void }) {
-  // The read is kept raw, so the model can be rebuilt from the data in hand. A filter
-  // change must NOT re-fetch: it only re-derives the rows, which is what the screen
-  // promises by keeping the filter state here.
-  const raw = useIterationsRaw();
-  const [filters, setFilters] = useState<IterationFilters>(DEFAULT_ITERATION_FILTERS);
-  const copy = useCopy();
-
-  // The model is derived at render time, so a filter change re-derives the rows from
-  // the envelope already in hand instead of issuing a second read.
-  const outcome = iterationsOutcome(raw ?? { status: "loading" }, filters);
-
-  if (outcome.kind === "loading") return null;
-  if (outcome.kind === "failed") {
-    return (
-      <EmptyState
-        arm="unavailable"
-        labelWord={copy.state.unavailable.labelWord}
-        heading={copy.iterations.pageTitle}
-        body={copy.state.unavailable.body}
-        reason={outcome.message}
-      />
-    );
-  }
-
-  return (
-    <Iterations
-      model={outcome.model}
-      copy={iterationsCopy(copy)}
-      filters={filters}
-      onFiltersChange={setFilters}
-      {...(props.onOpen === undefined ? {} : { onOpen: props.onOpen })}
-    />
-  );
-}
-
-function IterationsDestination(props: { address: Address }) {
-  return (
-    <IterationListScreen
-      onOpen={(id) => navigate({ name: "iteration", id }, props.address.query, "push")}
-    />
-  );
-}
-
-function RuntimeNav(props: { browser: RuntimeBrowser | null }) {
-  const copy = useCopy();
-  return (
-    <Nav
-      items={[
-        { id: "graph", label: copy.runtime.pageTitle },
-        { id: "workflows", label: copy.shell.nav.workflows },
-        { id: "iterations", label: copy.shell.nav.iterations },
-      ]}
-      activeId={props.browser ?? "graph"}
-      label={copy.runtime.pageTitle}
-      onSelect={(id) => {
-        if (id === "workflows" || id === "iterations") navigate({ name: "runtime", browser: id }, "", "push");
-        else navigate(RUNTIME, "", "push");
-      }}
-    />
-  );
-}
-
-function RuntimeDestination(props: { address: Address }) {
-  const copy = useCopy();
-  const [offset, setOffset] = useState(0);
-  const [outcome, setOutcome] = useState<RuntimeOutcome>({ kind: "loading" });
-  useEffect(() => {
-    const controller = new AbortController();
-    let current = true;
-    // see packages/cli/web/keep-previous.ts - the graph pages under the dashboard's one
-    // paged-read rule, so Next/Previous keeps the page in hand painted.
-    setOutcome(startRead);
-    void readRuntime(fetch, offset, controller.signal).then((result) => {
-      if (current) setOutcome((previous) => keepPreviousOnLoad(previous, runtimeOutcome(result)));
-    });
-    return () => {
-      current = false;
-      controller.abort();
-    };
-  }, [offset]);
-
-  if (outcome.kind === "loading") return null;
-  if (outcome.kind === "failed") {
-    return (
-      <EmptyState
-        arm="unavailable"
-        labelWord={copy.state.unavailable.labelWord}
-        heading={copy.runtime.pageTitle}
-        body={copy.state.unavailable.body}
-        reason={outcome.message}
-      />
-    );
-  }
-
-  return (
-    <Runtime
-      model={outcome.model}
-      copy={runtimeCopy(copy)}
-      onOpenWorkflow={(id) => navigate({ name: "workflow", id }, props.address.query, "push")}
-      pager={
-        <Pager
-          total={outcome.model.total}
-          offset={offset}
-          pageSize={RUNTIME_PAGE_SIZE}
-          onOffsetChange={setOffset}
-          previousLabel={copy.common.previous}
-          nextLabel={copy.common.next}
-          rangeLabel={copy.issues.range}
-        />
-      }
-    />
-  );
-}
-
-/** One iteration, behind its own read. */
-function IterationDetailDestination(props: { id: string; address: Address }) {
-  const [outcome, setOutcome] = useState<IterationDetailOutcome>({ kind: "loading" });
-  const copy = useCopy();
-  useEffect(() => {
-    const controller = new AbortController();
-    let current = true;
-    setOutcome({ kind: "loading" });
-    void readIterationDetail(fetch, props.id, controller.signal).then((result) => {
-      if (current) setOutcome(iterationDetailOutcome(result));
-    });
-    return () => {
-      current = false;
-      controller.abort();
-    };
-  }, [props.id]);
-
-  if (outcome.kind === "loading") return null;
-  if (outcome.kind === "failed") {
-    return (
-      <EmptyState
-        arm="unavailable"
-        labelWord={copy.state.unavailable.labelWord}
-        heading={copy.iterationDetail.compassHeading}
-        body={copy.state.unavailable.body}
-        reason={outcome.message}
-      />
-    );
-  }
-
-  const back = detailReturnTarget(parseRoute(window.location.hash), openedFrom());
-
-  return (
-    <IterationDetail
-      model={outcome.model}
-      copy={iterationDetailCopy(copy, back === null ? undefined : returnLabel(copy, back.route))}
-      onBack={() => {
-        if (back !== null) navigate(back.route, back.query, "push");
-      }}
-      onOpenWorkflow={(id) => {
-        navigate({ name: "workflow", id }, props.address.query, "push");
       }}
     />
   );
@@ -870,25 +559,8 @@ function Destination(props: {
       return <IssuesDestination address={props.address} />;
     case "milestones":
       return <MilestonesDestination />;
-    case "runtime":
-      return (
-        <>
-          <RuntimeNav browser={route.browser} />
-          {route.browser === "workflows" ? (
-            <WorkflowsDestination address={props.address} />
-          ) : route.browser === "iterations" ? (
-            <IterationsDestination address={props.address} />
-          ) : (
-            <RuntimeDestination address={props.address} />
-          )}
-        </>
-      );
     case "issue":
       return <IssueDetailDestination id={route.id} />;
-    case "workflow":
-      return <WorkflowDetailDestination id={route.id} />;
-    case "iteration":
-      return <IterationDetailDestination id={route.id} address={props.address} />;
   }
 }
 
@@ -922,8 +594,17 @@ function Shell(props: {
   const facts = visibleFooterFacts(footerFacts, factsKey);
 
   useEffect(() => {
+    const initialNormalized = normalizeHash(window.location.hash);
+    if (initialNormalized !== null) {
+      window.history.replaceState(null, "", initialNormalized);
+      setAddress(parseRoute(initialNormalized));
+    }
     const onHashChange = (): void => {
-      setAddress(parseRoute(window.location.hash));
+      const normalized = normalizeHash(window.location.hash);
+      if (normalized !== null) {
+        window.history.replaceState(null, "", normalized);
+      }
+      setAddress(parseRoute(normalized ?? window.location.hash));
       window.scrollTo({ top: 0 });
     };
     window.addEventListener("hashchange", onHashChange);

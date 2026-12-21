@@ -1,8 +1,9 @@
 /**
  * see packages/cli/web/route.test.ts - The URL contract (compass D27). Every route the product can address, and the
- * three behaviours that make it a contract rather than a parser: retired
- * destinations are unrecognised input, the query string is the filters' home,
- * and the parent a detail returns to keeps that query intact.
+ * behaviours that make it a contract rather than a parser: retired
+ * destinations are unrecognised input and normalize to `#overview`, the query
+ * string is the filters' home, and the parent a detail returns to keeps that
+ * query intact.
  */
 import { describe, expect, test } from "bun:test";
 
@@ -10,8 +11,8 @@ import { issueQuery, parseIssueQuery } from "@mstar-harness/ui";
 
 import {
   PRIMARY_DESTINATIONS,
-  RUNTIME_BROWSERS,
   detailReturnTarget,
+  normalizeHash,
   parentAddress,
   parentOf,
   parseRoute,
@@ -25,22 +26,13 @@ describe("every destination in the table", () => {
     expect(parseRoute("#overview").route).toEqual({ name: "overview" });
   });
 
-  test("the four primary destinations are overview, issues, milestones and runtime", () => {
+  test("the three primary destinations are overview, issues and milestones", () => {
     expect(parseRoute("#issues").route).toEqual({ name: "issues" });
     expect(parseRoute("#milestones").route).toEqual({ name: "milestones" });
-    expect(parseRoute("#runtime").route).toEqual({ name: "runtime", browser: null });
     for (const name of PRIMARY_DESTINATIONS) {
       expect(routeHash(parseRoute(`#${name}`).route)).toBe(`#${name}`);
     }
-    expect(PRIMARY_DESTINATIONS).toEqual(["overview", "issues", "milestones", "runtime"]);
-  });
-
-  test("the two list browsers are nested under Runtime, not destinations of their own", () => {
-    for (const browser of RUNTIME_BROWSERS) {
-      expect(parseRoute(`#runtime/${browser}`).route).toEqual({ name: "runtime", browser });
-      expect(routeHash(parseRoute(`#runtime/${browser}`).route)).toBe(`#runtime/${browser}`);
-    }
-    expect(parseRoute("#runtime/plans").route).toEqual({ name: "runtime", browser: null });
+    expect(PRIMARY_DESTINATIONS).toEqual(["overview", "issues", "milestones"]);
   });
 
   test("a retired destination's address is unrecognised input, not a route", () => {
@@ -50,8 +42,14 @@ describe("every destination in the table", () => {
       "#projects",
       "#project/engine",
       "#project/engine/issues",
+      "#runtime",
+      "#runtime/workflows",
+      "#runtime/iterations",
       "#workflows",
+      "#workflow/wf-1",
       "#iterations",
+      "#iteration/iter-1",
+      "#focus",
       "#roadmap",
     ]) {
       expect(parseRoute(hash).route).toEqual({ name: "overview" });
@@ -59,10 +57,38 @@ describe("every destination in the table", () => {
     }
   });
 
-  test("details keep a singular resource segment and an id", () => {
+  test("retired, malformed, and unknown hashes normalize cleanly to #overview", () => {
+    for (const hash of [
+      "#runtime",
+      "#runtime/workflows",
+      "#runtime/iterations",
+      "#workflows",
+      "#workflow/wf-1",
+      "#iterations",
+      "#iteration/iter-1",
+      "#focus",
+      "#bogus",
+      "#bogus?severity=high",
+      "#issue/%E0%A4%A",
+    ]) {
+      expect(normalizeHash(hash)).toBe("#overview");
+    }
+    for (const hash of [
+      "",
+      "#",
+      "#/",
+      "#overview",
+      "#issues",
+      "#issues?severity=high",
+      "#milestones",
+      "#issue/I-000870",
+    ]) {
+      expect(normalizeHash(hash)).toBeNull();
+    }
+  });
+
+  test("issue detail keeps a singular resource segment and an id", () => {
     expect(parseRoute("#issue/I-000870").route).toEqual({ name: "issue", id: "I-000870" });
-    expect(parseRoute("#workflow/issue-project-move").route).toEqual({ name: "workflow", id: "issue-project-move" });
-    expect(parseRoute("#iteration/iter-1").route).toEqual({ name: "iteration", id: "iter-1" });
   });
 
   test("an id is percent-decoded, and a malformed one lands on the default", () => {
@@ -109,14 +135,6 @@ describe("the query string is the filters' home", () => {
 describe("parents, for Escape and the breadcrumb", () => {
   test("a detail returns to its list", () => {
     expect(parentOf({ name: "issue", id: "I-1" })).toEqual({ name: "issues" });
-    expect(parentOf({ name: "workflow", id: "w" })).toEqual({ name: "runtime", browser: "workflows" });
-    expect(parentOf({ name: "iteration", id: "i" })).toEqual({ name: "runtime", browser: "iterations" });
-  });
-
-  test("a browser returns to the Runtime graph, which is one step from the landing destination", () => {
-    expect(parentOf({ name: "runtime", browser: "workflows" })).toEqual({ name: "runtime", browser: null });
-    expect(parentOf({ name: "runtime", browser: "iterations" })).toEqual({ name: "runtime", browser: null });
-    expect(parentOf({ name: "runtime", browser: null })).toEqual({ name: "overview" });
   });
 
   test("a list returns to the landing destination", () => {
@@ -157,59 +175,40 @@ describe("Escape and the breadcrumb are the same move, from two controls", () =>
 });
 
 describe("a record's Back steps out one level, never to another record", () => {
-  test("a detail opened from a browser returns to that browser", () => {
-    expect(detailReturnTarget(parseRoute("#workflow/w1"), { name: "runtime", browser: "workflows" })).toEqual({
-      route: { name: "runtime", browser: "workflows" },
+  test("a detail opened from a non-detail route returns to that route", () => {
+    expect(detailReturnTarget(parseRoute("#issue/I-1"), { name: "overview" })).toEqual({
+      route: { name: "overview" },
       query: "",
     });
-    expect(detailReturnTarget(parseRoute("#workflow/w1"), { name: "runtime", browser: null })).toEqual({
-      route: { name: "runtime", browser: null },
-      query: "",
-    });
-  });
-
-  test("a record origin is rejected, so a detail falls back to the browser that lists it", () => {
-    expect(detailReturnTarget(parseRoute("#workflow/w1"), { name: "iteration", id: "i1" })).toEqual({
-      route: { name: "runtime", browser: "workflows" },
+    expect(detailReturnTarget(parseRoute("#issue/I-1"), { name: "issues" })).toEqual({
+      route: { name: "issues" },
       query: "",
     });
   });
 
-  test("only a forward navigation into a record from a browser records an origin", () => {
-    expect(recordedOrigin({ name: "workflow", id: "w1" }, { name: "runtime", browser: "workflows" })).toEqual({
-      name: "runtime",
-      browser: "workflows",
-    });
-    expect(recordedOrigin({ name: "workflow", id: "w1" }, { name: "iteration", id: "i1" })).toBeNull();
-    expect(recordedOrigin({ name: "runtime", browser: "workflows" }, { name: "workflow", id: "w1" })).toBeNull();
-  });
-
-  test("iteration detail, open workflow, Back: the record pair is exited, not cycled", () => {
-    const onIteration = parseRoute("#iteration/i1");
-    const iterationOrigin = recordedOrigin(onIteration.route, parseRoute("#runtime/iterations").route);
-    expect(iterationOrigin).toEqual({ name: "runtime", browser: "iterations" });
-
-    const onWorkflow = parseRoute("#workflow/w1");
-    const workflowOrigin = recordedOrigin(onWorkflow.route, onIteration.route);
-    expect(workflowOrigin).toBeNull();
-
-    expect(detailReturnTarget(onWorkflow, workflowOrigin)).toEqual({
-      route: { name: "runtime", browser: "workflows" },
+  test("a record origin is rejected, so a detail falls back to the list that owns it", () => {
+    expect(detailReturnTarget(parseRoute("#issue/I-1"), { name: "issue", id: "I-2" })).toEqual({
+      route: { name: "issues" },
       query: "",
     });
+  });
+
+  test("only a forward navigation into a record from a non-detail route records an origin", () => {
+    expect(recordedOrigin({ name: "issue", id: "I-1" }, { name: "issues" })).toEqual({ name: "issues" });
+    expect(recordedOrigin({ name: "issue", id: "I-1" }, { name: "issue", id: "I-2" })).toBeNull();
+    expect(recordedOrigin({ name: "issues" }, { name: "issue", id: "I-1" })).toBeNull();
   });
 });
 
-describe("the route model emits no project destination", () => {
-  test("no emitted hash names a project or projects page", () => {
+describe("the route model emits no retired destination", () => {
+  test("no emitted hash names a retired page", () => {
     for (const route of [
       { name: "overview" as const },
       { name: "issues" as const },
       { name: "milestones" as const },
-      { name: "runtime" as const, browser: null },
       { name: "issue" as const, id: "I-1" },
     ]) {
-      expect(routeHash(route)).not.toMatch(/^#\/?(project|projects)\b/);
+      expect(routeHash(route)).not.toMatch(/^#\/?(project|projects|runtime|workflow|workflows|iteration|iterations|focus)\b/);
     }
   });
 });

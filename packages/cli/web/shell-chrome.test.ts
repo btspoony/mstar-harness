@@ -55,9 +55,10 @@ describe("the skip link moves focus, it does not navigate", () => {
 });
 
 describe("the navigation entries are the product's, in the product's language", () => {
-  test("Overview, Issues, Milestones and Runtime are the nav entries", () => {
-    expect(NAV_DESTINATIONS).toEqual(["overview", "issues", "milestones", "runtime"]);
+  test("Overview, Issues and Milestones are the only nav entries", () => {
+    expect(NAV_DESTINATIONS).toEqual(["overview", "issues", "milestones"]);
     expect(NAV_DESTINATIONS).not.toContain("projects");
+    expect(NAV_DESTINATIONS).not.toContain("runtime");
   });
 
   test("every entry is labelled from the dictionary, in both languages", () => {
@@ -72,22 +73,16 @@ describe("the navigation entries are the product's, in the product's language", 
     );
   });
 
-  test("Runtime's entry wears its screen's own title", () => {
-    for (const locale of ["en", "zh"] as const) {
-      const copy = copyFor(locale);
-      const runtime = shellChrome(copy).navItems.find((item) => item.id === "runtime");
-      expect(runtime?.label).toBe(copy.runtime.pageTitle);
-      expect(runtime?.label.trim()).not.toBe("");
-    }
-  });
-
   test("every entry routes to its own destination", () => {
     for (const id of NAV_DESTINATIONS) {
       expect(navRoute(id).name).toBe(id);
       expect(navItemFor(navRoute(id))).toBe(id);
     }
+    expect(navItemFor({ name: "issue", id: "I-1" })).toBe("issues");
+    expect(navItemFor({ name: "runtime" })).toBeNull();
     expect(isNavDestination("not-a-destination")).toBe(false);
     expect(isNavDestination("projects")).toBe(false);
+    expect(isNavDestination("runtime")).toBe(false);
   });
 
   test("no English shell string survives a Chinese render", () => {
@@ -107,24 +102,12 @@ describe("the navigation entries are the product's, in the product's language", 
   });
 });
 
-describe("a record's crumb names the record, not the browser that lists it", () => {
-  test("a workflow and an iteration target read as the record's own singular name", () => {
-    const copy = copyFor("en");
-    expect(returnLabel(copy, { name: "workflow", id: "w1" })).toBe(copy.workflowDetail.breadcrumb.current);
-    expect(returnLabel(copy, { name: "iteration", id: "i1" })).toBe(copy.iterationDetail.breadcrumb.current);
-    expect(returnLabel(copy, { name: "workflow", id: "w1" })).not.toBe(copy.shell.nav.workflows);
-    expect(returnLabel(copy, { name: "iteration", id: "i1" })).not.toBe(copy.shell.nav.iterations);
-  });
-
-  test("a browser target still reads as the destination it is", () => {
-    const copy = copyFor("en");
-    expect(returnLabel(copy, { name: "runtime", browser: "workflows" })).toBe(copy.shell.nav.workflows);
-    expect(returnLabel(copy, { name: "runtime", browser: null })).toBe(copy.runtime.pageTitle);
-  });
-
+describe("a record's crumb names the destination it returns to", () => {
   test("a milestones target reads as the Milestones destination", () => {
     const copy = copyFor("en");
     expect(returnLabel(copy, { name: "milestones" })).toBe(copy.shell.nav.milestones);
+    expect(returnLabel(copy, { name: "issues" })).toBe(copy.issues.pageTitle);
+    expect(returnLabel(copy, { name: "overview" })).toBe(copy.overview.pageTitle);
   });
 });
 
@@ -145,20 +128,28 @@ describe("the shell's markup uses those pieces", () => {
   });
 
   test("opening a detail keeps the reader's filters, and the scheme follows the theme", () => {
-    expect(mainSource.match(/navigate\(\{ name: "(issue|workflow|iteration)", id \}, "", "push"\)/g)).toBeNull();
+    expect(mainSource.match(/navigate\(\{ name: "issue", id \}, "", "push"\)/g)).toBeNull();
     expect(mainSource).toContain("document.documentElement.style.colorScheme = theme");
     expect(readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "shell.html"), "utf8")).toContain(
       "content=\"light dark\"",
     );
   });
 
-  test("the shell mounts Milestones and carries no project selector or project screens", () => {
+  test("the shell mounts Milestones and carries no retired screens", () => {
     expect(mainSource).toContain("<Milestones");
     expect(mainSource).not.toContain("ProjectDetail");
     expect(mainSource).not.toContain("ProjectsDestination");
+    expect(mainSource).not.toContain("RuntimeDestination");
+    expect(mainSource).not.toContain("WorkflowsDestination");
+    expect(mainSource).not.toContain("IterationsDestination");
     expect(mainSource).not.toContain("selectProject");
     expect(mainSource).not.toContain("addressProject");
     expect(mainSource).not.toContain("copy.shell.scope");
     expect(mainSource).not.toContain("window.location.search");
+  });
+
+  test("the shell normalizes retired hashes via history.replaceState", () => {
+    expect(mainSource).toContain("normalizeHash(window.location.hash)");
+    expect(mainSource).toContain("window.history.replaceState(null, \"\",");
   });
 });
