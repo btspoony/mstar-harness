@@ -1659,12 +1659,27 @@ export function validateClosure(
   return { ok: violations.length === 0, violations };
 }
 
+/** Derive effective triggers for a direct unit without mutating caller input.
+ * Tracked writable units imply `repo-write`; `prototyper` drafts default to
+ * non-branch notes writes and select `mstar-branch-worktree` only when the
+ * caller supplies `repo-write` explicitly. */
+export function effectiveDirectTriggers(
+  roleId: string,
+  mode: DirectMode,
+  suppliedTriggers: readonly string[],
+): string[] {
+  if (mode !== "writable" || suppliedTriggers.includes("repo-write")) return [...suppliedTriggers];
+  if (roleId === "prototyper") return [...suppliedTriggers];
+  return [...suppliedTriggers, "repo-write"];
+}
+
 /** One bounded direct unit: recomputes the permitted selection from the
  * request's effective task facts and preset, then validates the role-bound
  * closure against the corpus. `mode: "writable"` proves the `repo-write` fact
- * and selection derives it without mutating the request. A closure that
- * differs from the selection is refused, so a caller cannot bypass trigger or
- * preset policy by supplying an otherwise-valid closure. */
+ * for tracked writers (not `prototyper` notes drafts unless supplied) and
+ * selection derives it without mutating the request. A closure that differs
+ * from the selection is refused, so a caller cannot bypass trigger or preset
+ * policy by supplying an otherwise-valid closure. */
 export function runBoundedUnit(
   roleId: string,
   closure: readonly SelectedCapability[],
@@ -1734,7 +1749,7 @@ export function runBoundedUnit(
   const [invalid] = validateClosure(roleId, closure, options).violations;
   if (invalid !== undefined) return { ok: false, refusal: invalid };
   // A writable unit writes tracked files, so its mode proves the repo-write
-  // fact; the caller's request is copied, never mutated.
+  // fact except for prototyper notes drafts; the caller's request is copied.
   // see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md
   const suppliedTriggers = request.taskFacts.triggers ?? [];
   if (isReadOnlyAssignmentRole(roleId) && (request.mode !== "read-only" || suppliedTriggers.includes("repo-write"))) {
@@ -1744,9 +1759,10 @@ export function runBoundedUnit(
       "use --mode read-only without the repo-write trigger; request an implementer for changes or ops-engineer for authorized environment checks",
     );
   }
+  const effectiveTriggers = effectiveDirectTriggers(roleId, request.mode, suppliedTriggers);
   const taskFacts: TaskFacts =
-    request.mode === "writable" && !suppliedTriggers.includes("repo-write")
-      ? { ...request.taskFacts, triggers: [...suppliedTriggers, "repo-write"] }
+    effectiveTriggers.length !== suppliedTriggers.length
+      ? { ...request.taskFacts, triggers: effectiveTriggers }
       : request.taskFacts;
   const selection = selectCapabilityClosure(
     roleId,
@@ -1762,7 +1778,7 @@ export function runBoundedUnit(
     return refuse(
       "roles.direct.closure.unselected",
       `closure for "${roleId}" loads "${unselected.target}" which selection for the request's effective task facts and preset "${request.presetDecision}" does not permit`,
-      `select the closure from selectCapabilityClosure with the request's effective task facts (mode "writable" implies the repo-write trigger) and pass it unchanged`,
+      `select the closure from selectCapabilityClosure with the request's effective task facts (mode "writable" implies repo-write for tracked writers; prototyper notes drafts omit it unless explicitly supplied) and pass it unchanged`,
     );
   }
   const omitted = selection.closure.find((row) => !supplied.has(selectionKey(row)));
@@ -1770,7 +1786,7 @@ export function runBoundedUnit(
     return refuse(
       "roles.direct.closure.incomplete",
       `closure for "${roleId}" omits "${omitted.target}" which the selected closure requires for the request's effective task facts and preset "${request.presetDecision}"`,
-      `select the closure from selectCapabilityClosure with the request's effective task facts (mode "writable" implies the repo-write trigger) and pass it unchanged`,
+      `select the closure from selectCapabilityClosure with the request's effective task facts (mode "writable" implies repo-write for tracked writers; prototyper notes drafts omit it unless explicitly supplied) and pass it unchanged`,
     );
   }
   const expectedKeys = selection.closure.map(selectionKey);

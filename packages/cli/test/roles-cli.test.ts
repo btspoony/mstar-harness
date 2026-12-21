@@ -184,10 +184,25 @@ describe("mstar roles direct — thin direct startup closure", () => {
   test("prototype handoff and read-only goal judgment do not select implementation or QC", () => {
     const start = (...args: string[]) => runCli(["roles", "direct", ...args, ...roots], { cwd: REPO_ROOT });
     const prototype = start("--request-kind", "prototype", "--mode", "writable");
-    expect(cliEnvelope(prototype, "ok", "roles.direct.ok").data).toMatchObject({
-      roleId: "prototyper", mode: "writable",
-      closure: expect.arrayContaining([expect.objectContaining({ target: "mstar-design-system" })]),
-    });
+    const prototypeData = cliEnvelope(prototype, "ok", "roles.direct.ok").data as {
+      roleId: string;
+      mode: string;
+      triggers: string[];
+      closure: Array<{ target: string }>;
+    };
+    expect(prototypeData.roleId).toBe("prototyper");
+    expect(prototypeData.mode).toBe("writable");
+    expect(prototypeData.triggers).not.toContain("repo-write");
+    const prototypeTargets = prototypeData.closure.map(({ target }) => target);
+    expect(prototypeTargets).toContain("mstar-design-system");
+    expect(prototypeTargets).not.toContain("mstar-branch-worktree");
+    const prototypeTracked = start("--request-kind", "prototype", "--mode", "writable", "--trigger", "repo-write");
+    const prototypeTrackedData = cliEnvelope(prototypeTracked, "ok", "roles.direct.ok").data as {
+      triggers: string[];
+      closure: Array<{ target: string }>;
+    };
+    expect(prototypeTrackedData.triggers).toContain("repo-write");
+    expect(prototypeTrackedData.closure.map(({ target }) => target)).toContain("mstar-branch-worktree");
     const verification = start("--request-kind", "goal-verification");
     const data = cliEnvelope(verification, "ok", "roles.direct.ok").data as { closure: Array<{ target: string; chapter?: string }> };
     expect(data).toMatchObject({ roleId: "verifier", mode: "read-only" });

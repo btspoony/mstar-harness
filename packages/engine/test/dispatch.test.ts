@@ -2581,3 +2581,67 @@ describe("readAssignmentSource — provenance, terminal refusals, file-type guar
     expect(result.fix).toContain("inert");
   });
 });
+
+describe("prototyper non-branch notes-write path", () => {
+  test("gitignored control-domain prototyper notes writes omit branch forms while tracked writes stay gated", () => {
+    const root = mkdtempSync(join(tmpdir(), "dispatch-proto-notes-"));
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: root, stdio: ["ignore", "ignore", "ignore"] });
+    try {
+      git("init", "-q", "-b", "main");
+      git("config", "user.name", "Fixture");
+      git("config", "user.email", "fixture@example.invalid");
+      writeFileSync(join(root, ".gitignore"), ".mstar/\n");
+      git("add", ".gitignore");
+      git("commit", "-qm", "fixture");
+      const notesDraft = assignment({
+        execute_as: "prototyper",
+        working_branch: undefined,
+        write_domain: "control",
+        worktree_path: root,
+        control_write_paths: [".mstar/notes/2026-12-21/demo/prototypes/"],
+        task_budget: "one round",
+        enforcement: "hard",
+      });
+      expect(validateAssignmentFields(notesDraft).ok).toBe(true);
+      expect(composeDispatchGate(notesDraft, { cwd: root }).ok).toBe(true);
+
+      const trackedProto = assignment({
+        execute_as: "prototyper",
+        working_branch: undefined,
+        write_domain: "control",
+        worktree_path: root,
+        control_write_paths: ["tracked.txt"],
+        task_budget: "one round",
+        enforcement: "hard",
+      });
+      expect(composeDispatchGate(trackedProto, { cwd: root }).violations.map((v) => v.code)).toContain(
+        "dispatch.control-write.target-committable",
+      );
+
+      const workProto = assignment({
+        execute_as: "prototyper",
+        working_branch: undefined,
+        write_domain: "work",
+        task_budget: "one round",
+      });
+      expect(validateAssignmentFields(workProto).violations.map((v) => v.code)).toContain(
+        "assignment.field.branch-missing",
+      );
+
+      const devControl = assignment({
+        execute_as: "fullstack-dev",
+        working_branch: undefined,
+        write_domain: "control",
+        worktree_path: root,
+        control_write_paths: [".mstar/notes/2026-12-21/demo/prototypes/"],
+        task_budget: "one round",
+      });
+      const devCodes = validateAssignmentFields(devControl).violations.map((v) => v.code);
+      expect(devCodes).toContain("assignment.field.control-write-missing-branch");
+      expect(devCodes).toContain("assignment.field.branch-missing");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

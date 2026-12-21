@@ -421,7 +421,13 @@ export function renderCommandContract(
   for (const [ownership, label] of [["caller", "Caller-supplied"], ["derivable", "Derived"]] as const) {
     const entries = descriptor.requirements.filter((entry) => entry.ownership === ownership && entry.route === route);
     if (entries.length === 0) continue;
-    const parts = entries.map((entry) => {
+    const byField = new Map<string, string[]>();
+    for (const entry of entries) {
+      let descriptions = byField.get(entry.name);
+      if (descriptions === undefined) {
+        descriptions = [];
+        byField.set(entry.name, descriptions);
+      }
       const description = [
         entry.help,
         entry.constraint === undefined ? undefined : `constraint: ${entry.constraint}`,
@@ -429,8 +435,11 @@ export function renderCommandContract(
         entry.forbiddenWhen === undefined ? undefined : `must be absent when ${entry.forbiddenWhen.field}${entry.forbiddenWhen.equals !== undefined ? `=${JSON.stringify(entry.forbiddenWhen.equals)}` : entry.forbiddenWhen.present === false ? " is absent" : " is present"}`,
         entry.allowedValues === undefined ? undefined : `allowed values: ${entry.allowedValues.map((value) => JSON.stringify(value)).join(" | ")}`,
       ].filter((value): value is string => value !== undefined).join("; ");
-      return description === "" ? entry.name : `${entry.name} (${description})`;
-    });
+      if (description !== "" && !descriptions.includes(description)) descriptions.push(description);
+    }
+    const parts = [...byField.entries()].map(([name, descriptions]) =>
+      descriptions.length === 0 ? name : `${name} (${descriptions.join("; ")})`,
+    );
     lines.push(`${label}: ${parts.join(", ")}`);
   }
   const groups = new Map<string, {
