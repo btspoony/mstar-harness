@@ -1260,7 +1260,6 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
       }
     }
   };
-  await probeMergedPr(needsPrProof.filter((candidate) => LAYER_REF.test(candidate.branch)));
   if (layerBranches.length > 0 || probeOpenPrs) {
     const origin = await gitProbe(invocation, ["remote", "get-url", "origin"], main.root);
     const slug = githubRepoOf(origin);
@@ -1305,7 +1304,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
     }
   }
   const openPrRefused = (branch: string) => openPullRequestBases === null ? layerBranches.includes(branch) : openPullRequestBases.includes(branch);
-  await probeMergedPr(needsPrProof.filter((candidate) => !LAYER_REF.test(candidate.branch) && !openPrRefused(candidate.branch)));
+  await probeMergedPr(needsPrProof.filter((candidate) => !openPrRefused(candidate.branch)));
   const facts: CleanupFacts = { targets, worktrees: records, snapshots, defaultBranch, mergedLocalBranches, localEvidence, remoteEvidence, openPullRequestBases, openPullRequestProbeRefs: layerBranches };
   // see skills/mstar-branch-worktree/references/worktree-cleanup.md — a detached checkout is removable only while its live
   // tip is held by a ref this run keeps: a deleted local ref has proven merge evidence (an ancestor of a protected base),
