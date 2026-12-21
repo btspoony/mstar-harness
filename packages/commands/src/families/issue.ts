@@ -579,6 +579,17 @@ function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
     ...(verb === "move" && key === "out"
       ? { help: "Absolute path where this side writes the handoff document the other checkout needs next; create-only." }
       : {}),
+    ...(key === "actor" ? { help: "Actor role performing the issue operation (project-manager | mgr)." } : {}),
+    ...(key === "payload" && payloadType[verb] !== undefined ? { help: `Inline JSON payload (schema: mstar schema ${payloadType[verb]}).` } : {}),
+    ...(key === "file" && payloadType[verb] !== undefined ? { help: "Absolute path to a UTF-8 JSON file (alternative to --payload)." } : {}),
+    ...(key === "disposition" ? { help: "Filter or target issue disposition." } : {}),
+    ...(key === "kind" ? { help: "Filter issues by kind." } : {}),
+    ...(key === "severity" ? { help: "Filter issues by severity." } : {}),
+    ...(key === "query" ? { help: "Substring search filter applied to issue records." } : {}),
+    ...(key === "limit" ? { help: "Maximum number of issue records to return." } : {}),
+    ...(key === "offset" ? { help: "Number of issue records to skip before returning results." } : {}),
+    ...(key === "id" && verb === "export" ? { help: "Optional issue id to export a single issue instead of a page." } : {}),
+    ...(key === "harness" ? { help: "Control harness root directory containing store.db and issues." } : {}),
     ...(key === "operationId" && mutationOperationHelp !== undefined ? { help: mutationOperationHelp } : {}),
   }));
   const isMutation = payloadType[verb] !== undefined;
@@ -665,7 +676,7 @@ export function getIssueCommandDefinitions(): readonly CommandDefinition[] {
     cliDefinition("issue.batch"),
     {
       id: "issue.tech-debt",
-      cli: { path: ["issue", "tech-debt"], arguments: [], options: [{ key: "harness", flags: "--harness <path>", required: false }] },
+      cli: { path: ["issue", "tech-debt"], arguments: [], options: [{ key: "harness", flags: "--harness <path>", required: false, help: "Control harness root directory containing store.db and issues." }] },
       input: techDebtInput,
       output: commandEnvelopeSchema,
       effects: ["read"],

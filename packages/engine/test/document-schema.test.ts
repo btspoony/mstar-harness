@@ -617,7 +617,7 @@ describe("validateDocumentFrontmatter — plan prototype declarations", () => {
     expect(validateDocumentFrontmatter("plan", doc(prototypeFm(surface, "p1", "owner-confirmed")), "plan")).toEqual({ ok: true, violations: [] });
   });
 
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Omission stays optional for a nonvisual plan,
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - Omission stays optional for a nonvisual plan,
   // but a line that declares the baseline names a revision: an empty, whitespace-only or quoted-empty value declares
   // nothing and is refused under every surface.
   test.each(["visual", "behavioral", "none"])("%s refuses a declared blank prototype revision", (surface) => {
@@ -643,7 +643,7 @@ describe("validateDocumentFrontmatter — plan prototype declarations", () => {
     expect(validateDocumentFrontmatter("plan", doc(prototypeFm("none")), "plan")).toEqual({ ok: true, violations: [] });
   });
 
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A declared revision is a baseline under any mode,
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A declared revision is a baseline under any mode,
   // so `N/A` still owes the owner's confirmation for it.
   test("none with a declared prototype revision requires its owner confirmation", () => {
     const v = onlyViolation(validateDocumentFrontmatter("plan", doc(prototypeFm("none", "p1")), "plan"));
@@ -708,7 +708,7 @@ describe("validateDocumentFrontmatter — Goal Contract declarations", () => {
     expect(v.message).toContain("ISO-8601");
   });
 
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A revision id is TEXT: an unquoted
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A revision id is TEXT: an unquoted
   // numeric-looking id decodes as a number, and `1.10` would then equal `1.1`.
   test("an unquoted numeric-looking revision refuses with quote guidance", () => {
     const fm = PLAN_FM.replace("goal_contract_revision: r1", "goal_contract_revision: 1.10").replace(

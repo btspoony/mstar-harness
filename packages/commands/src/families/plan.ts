@@ -807,8 +807,24 @@ const payloadSchemaFor = (field: keyof typeof inputSchema.shape) => inputSchema.
  * options, stated only where the ACTIVE route consumes them.
  */
 const PLAN_EXPECT_HELP = `CAS expectation: ${TOKEN_SUPPLIES.plan}`;
+const PLAN_SHARED_OPTION_HELP: Readonly<Record<string, string>> = {
+  workflow: "Addressed workflow id owning the plan row.",
+  plan: "Plan id to update within the addressed workflow.",
+  worktreePath: "Absolute path to the task worktree for the plan row.",
+  workingBranch: "Git branch checked out in the task worktree.",
+  findingsCleanup: "Findings-cleanup policy for the plan row (zero-residual | allow-residual).",
+  operation: "Optional replay identity for idempotent execution writes.",
+  harness: "Control harness root directory containing store.db and plans.",
+  file: "Absolute path to a UTF-8 JSON payload file.",
+  issue: "Issue id within the addressed plan row.",
+  disposition: "Closure disposition for the addressed issue.",
+  expectIssue: "Expected current issue revision for optimistic concurrency.",
+  evidence: "Inline JSON closure evidence payload (alternative to --file).",
+};
+
 function optionHelpFor(verb: PlanVerb): Partial<Record<string, string>> {
   if (verb === "prepare") return {
+    ...PLAN_SHARED_OPTION_HELP,
     // see packages/commands/src/families/process.ts (cleanupWorktrees) — the keep-claim and its clear path are one pair:
     // a protective-path retention in `mstar worktree cleanup` names this flag, and repeating it is a no-op.
     protectWorktreePath: "Absolute worktree path to keep even when ownership would release it; write it as its own prepare call, separate from --worktree-path, --working-branch and --findings-cleanup.",
@@ -817,6 +833,7 @@ function optionHelpFor(verb: PlanVerb): Partial<Record<string, string>> {
     sessionRef: `optional session transport: ${SESSION_REF_SUPPLIES}`,
   };
   if (verb === "progress") return {
+    ...PLAN_SHARED_OPTION_HELP,
     // The value is the JSON progress object, not a bare status word: the accepted
     // shape is the engine's `validatePlanProgress` contract, published as PlanProgress.
     progress: "JSON progress object with status (InProgress|InReview|Blocked), summary and evidence_paths; read the shape with mstar schema PlanProgress",
@@ -824,6 +841,7 @@ function optionHelpFor(verb: PlanVerb): Partial<Record<string, string>> {
     sessionRef: `optional session transport: ${SESSION_REF_SUPPLIES}`,
   };
   if (verb === "issue-add") return {
+    ...PLAN_SHARED_OPTION_HELP,
     // The item contract is the engine's CaptureInput registry, which the schema see packages/engine/src/kernel/contracts.ts
     // command already publishes.
     entries: "JSON array of repository-scoped capture entries, one object per finding; read the entry fields with mstar schema CaptureInput",
@@ -831,7 +849,11 @@ function optionHelpFor(verb: PlanVerb): Partial<Record<string, string>> {
     expect: PLAN_EXPECT_HELP,
     sessionRef: `optional session transport: ${SESSION_REF_SUPPLIES}`,
   };
-  return { expect: PLAN_EXPECT_HELP, sessionRef: `optional session transport: ${SESSION_REF_SUPPLIES}` };
+  return {
+    ...PLAN_SHARED_OPTION_HELP,
+    expect: PLAN_EXPECT_HELP,
+    sessionRef: `optional session transport: ${SESSION_REF_SUPPLIES}`,
+  };
 }
 export function getPlanCommandDefinitions(): readonly CommandDefinition[] {
   // P1 input narrowing: each verb publishes exactly the fields its handler
@@ -858,8 +880,8 @@ export function getPlanCommandDefinitions(): readonly CommandDefinition[] {
       path: ["plan", "findings-cleanup"],
       arguments: [{ key: "planId", required: true, variadic: false }],
       options: [
-        { key: "harness", flags: "--harness <path>", required: false },
-        { key: "mode", flags: "--mode <mode>", required: false },
+        { key: "harness", flags: "--harness <path>", required: false, help: "Control harness root directory containing store.db and issues." },
+        { key: "mode", flags: "--mode <mode>", required: false, help: "Gate mode override (zero-residual | allow-residual)." },
       ],
     },
     input: z.object({ planId: z.string().min(1), harness: z.string().optional(), mode: z.enum(["zero-residual", "allow-residual"]).optional() }),
@@ -922,7 +944,7 @@ export function getPlanCommandDefinitions(): readonly CommandDefinition[] {
               ...(optionHelp === undefined ? {} : { help: optionHelp }),
             };
           }),
-          { key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" as const },
+          { key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" as const, help: "Acquired coordinator session identity override (defaults to inherited env)." },
         ],
       },
       input: verbSchema,

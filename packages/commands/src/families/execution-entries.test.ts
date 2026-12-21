@@ -39,7 +39,7 @@ afterAll(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: t
 
 type Fixture = Readonly<{ base: string; harness: string }>;
 
-/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - An owner-confirmed Goal Contract: every fixture plan carries a complete one. */
+/** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - An owner-confirmed Goal Contract: every fixture plan carries a complete one. */
 const CONTRACT = [
   "## Goal Contract",
   "### Goal",
@@ -68,7 +68,7 @@ const CONTRACT_DECLARATIONS = [
   "goal_contract_confirmed_at: 2026-12-11",
 ];
 
-/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The criterion row repeats the plan revision, so a renewed case states it in the contract it writes. */
+/** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - The criterion row repeats the plan revision, so a renewed case states it in the contract it writes. */
 function contractWithRevision(revision: string): string {
   return CONTRACT.replace("| AC-1 | r1 |", `| AC-1 | ${revision} |`);
 }
@@ -77,17 +77,17 @@ function planDocument(body: string, declarations: readonly string[] = CONTRACT_D
   // The requested declaration set and body section are the fixture's state,
   // never the renderer's default: whatever the shared renderer supplies is
   // replaced.
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md
   const declared = planFrontMatter(PLAN, body, { delivery_kind: "development", goal_contract: "" }).replace(/^goal_contract_.*$\n?/gm, "");
   return declarations.length === 0 ? declared : declared.replace(/^status:/m, `${declarations.join("\n")}\nstatus:`);
 }
 
-/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The renderer's `## Goal Contract` body through the next level-1/2 heading, so the fixture states no contract whatever the default renderer supplies. */
+/** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - The renderer's `## Goal Contract` body through the next level-1/2 heading, so the fixture states no contract whatever the default renderer supplies. */
 function withoutGoalContract(text: string): string {
   return text.replace(/^## Goal Contract[^\n]*\n[\s\S]*?(?=^#{1,2} |(?![\s\S]))/m, "");
 }
 
-/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md — a plan stating no Goal Contract, whatever the shared renderer supplies by default. */
+/** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md — a plan stating no Goal Contract, whatever the shared renderer supplies by default. */
 function contractlessPlan(planId: string, title: string): string {
   return withoutGoalContract(planFrontMatter(planId, `# ${title}\n\nTBD\n`, { delivery_kind: "development" })).replace(/^goal_contract_.*$\n?/gm, "");
 }
@@ -1537,7 +1537,7 @@ describe("the independent-review regressions", () => {
     expect(recovered.recovery).toBeUndefined();
     const first = recovered.registration;
 
-    // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The committed intent is the replay authority: a later edit to the plan bytes cannot re-open admission for the same registration.
+    // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - The committed intent is the replay authority: a later edit to the plan bytes cannot re-open admission for the same registration.
     writeFileSync(planPath, contractlessPlan(PLAN, "Entry plan"));
     expect(okData(await runPlan(world)).registration).toEqual(first);
     expect(await workflowIds(world.harness)).toEqual([PLAN]);

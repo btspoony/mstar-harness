@@ -9,9 +9,48 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import ts from "typescript5";
+import { getCommandDefinitions } from "../packages/commands/src/definitions";
 import { applyAllowlist, argvFailure, countViolations, exitCodeFor, formatStaleAllowlist, parseAllowlist, extractCliGrammar, findRefusalWrappers, objectAlternatives, recoveryFailure, ALTERNATIVE_LIMIT, DECLARED_INTERPOLATION_VALUES, DECLARED_SAFE_INTERPOLATIONS, type AllowlistEntry, type CliGrammar, type RefusalFinding, type RefusalWrapperDescriptor } from "./lint-refusal-quality";
 
 export type HelpReachabilityFinding = RefusalFinding;
+
+export const CORE_WORKFLOW_FAMILIES: ReadonlySet<string> = new Set([
+  "plan", "workflow", "verify", "review", "iteration", "roles", "milestone", "issue", "sdd", "pr",
+]);
+
+export interface OptionHelpCommandShape {
+  id: string;
+  cli: {
+    path: readonly string[];
+    options: readonly { key: string; flags: string; help?: string }[];
+  };
+}
+
+/** Reject missing or raw-key-equal option help text across core workflow CLI families. */
+export function scanCoreOptionHelp(definitions: readonly OptionHelpCommandShape[]): HelpReachabilityFinding[] {
+  const findings: HelpReachabilityFinding[] = [];
+  for (const definition of definitions) {
+    const family = definition.cli.path[0];
+    if (!family || !CORE_WORKFLOW_FAMILIES.has(family)) continue;
+    const verb = definition.cli.path.join(" ");
+    for (const option of definition.cli.options) {
+      const help = option.help?.trim() ?? "";
+      if (help.length > 0 && help !== option.key) continue;
+      const issue = help.length === 0
+        ? "is missing human-readable help text"
+        : `uses raw option key "${option.key}" as help text`;
+      findings.push({
+        file: "packages/commands/src/definitions.ts",
+        line: 1,
+        column: 1,
+        classification: "capability-unreachable",
+        reason: `core-option-help: "${verb}" (${definition.id}) option "${option.key}" (${option.flags}) ${issue}. Fix hint: add a concise human-readable \`help\` description in the owning command definition under packages/commands/src/families/ (#365).`,
+        snippet: `${verb} ${option.flags} (key=${option.key})`,
+      });
+    }
+  }
+  return findings;
+}
 
 /** The manual-recovery marker prefix (em-dash U+2014), mirroring the hash-gates authorized-gate marker. */
 const MANUAL_MARKER_PREFIX = "// reachability: manual \u2014";
@@ -475,7 +514,10 @@ function walkFiles(path: string): string[] {
   return readdirSync(path).flatMap((name) => { const child = resolve(path, name); return statSync(child).isDirectory() ? walkFiles(child) : child.endsWith(".ts") && !child.endsWith(".test.ts") ? [child] : []; });
 }
 
-export function run(argv: string[] = process.argv.slice(2), options: { root?: string; dirs?: readonly string[] } = {}): number {
+export function run(
+  argv: string[] = process.argv.slice(2),
+  options: { root?: string; dirs?: readonly string[]; definitions?: readonly OptionHelpCommandShape[] } = {},
+): number {
   const root = options.root ?? resolve(import.meta.dir, "..");
   const dirs = options.dirs ?? ["packages/engine/src", "packages/commands/src"];
   const args = argv;
@@ -489,6 +531,8 @@ export function run(argv: string[] = process.argv.slice(2), options: { root?: st
       const scanned = [...scanRecoveryText(source, rel, grammar), ...scanDeclaredCapabilities(source, rel, grammar)];
       findings.push(...applyManualMarkers(ts.createSourceFile(rel, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS), source, scanned));
     }
+    if (options.definitions !== undefined) findings.push(...scanCoreOptionHelp(options.definitions));
+    else if (options.dirs === undefined) findings.push(...scanCoreOptionHelp(getCommandDefinitions()));
     let allowlist: AllowlistEntry[];
     try { allowlist = parseAllowlist(readFileSync(resolve(root, "scripts/lint-help-reachability.allowlist.json"), "utf8")); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") allowlist = []; else throw error; }

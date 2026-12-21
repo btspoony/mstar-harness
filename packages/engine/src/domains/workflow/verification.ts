@@ -2504,7 +2504,7 @@ export function inspectVerification(input: InspectVerificationInput): InspectVer
   const effectivePlanFile =
     input.planFilePath !== undefined
       ? input.planFilePath
-      : manifest !== null && existsSync(manifest.plan_path)
+      : manifest !== null && manifest.plan_path.trim() !== ""
         ? manifest.plan_path
         : undefined;
   const effectivePlanId =

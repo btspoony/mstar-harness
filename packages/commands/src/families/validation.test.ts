@@ -701,7 +701,7 @@ describe("lint --type report --plan", () => {
     expect(result.status).toBe("ok");
   });
 
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Only visual-e2e owes capture records, so a
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - Only visual-e2e owes capture records, so a
   // nonvisual plan leaves incidental Scenario prose alone even when it declares a prototype design baseline.
   const SCENARIO_PROSE = "## Task 1 report\n\nScenario: first paint looked right.\n\nChanged the renderer and checked the visible layout by eye.\n";
 
@@ -837,7 +837,7 @@ describe("lint --type report --plan", () => {
     expect(details).toContain("prototype_revision");
   });
 
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Only a confirmed revision is a baseline, so a
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - Only a confirmed revision is a baseline, so a
   // report compared with an unconfirmed declaration is refused rather than certified.
   test("a plan declaring an unconfirmed prototype baseline refuses the scenario instead of certifying it", async () => {
     const result = await withTree(

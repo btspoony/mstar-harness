@@ -63,7 +63,6 @@ function statusForCode(code: string): number {
   if (code.endsWith(".revision-conflict")) return 409;
   if (
     code.startsWith("store.") ||
-    code.startsWith("projection.") ||
     code.startsWith("collaboration.") ||
     code.startsWith("execution.") ||
     code.startsWith("remote.")

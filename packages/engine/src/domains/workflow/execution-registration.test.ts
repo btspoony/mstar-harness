@@ -1042,7 +1042,7 @@ describe("execution-registration \u2014 recovery-first registration", () => {
 });
 
 /* ------------------------------------------------------------------------ *
- * Shared plan admission (docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md)
+ * Shared plan admission (docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md)
  * ------------------------------------------------------------------------ */
 
 describe("assertPlanAdmission", () => {

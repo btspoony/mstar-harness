@@ -6,7 +6,6 @@
   "containerBreakpoints": [
     "max-width: 479px",
     "max-width: 619px",
-    "max-width: 899px",
-    "min-width: 1100px"
+    "max-width: 899px"
   ]
 }

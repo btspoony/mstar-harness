@@ -24,14 +24,14 @@ export function getIterationCommandDefinitions(): readonly CommandDefinition[] {
       cli: {
         path: ["iteration", "run"], arguments: [],
         options: [
-          { key: "compass", flags: "--compass <path>", required: true },
-          { key: "branchBase", flags: "--branch-base <branch>", required: false },
-          { key: "branchTargetIteration", flags: "--branch-target-iteration <branch>", required: false },
-          { key: "deliveryHead", flags: "--delivery-head <ref>", required: false },
-          { key: "mergePolicy", flags: "--merge-policy <policy>", required: false },
-          { key: "operation", flags: "--operation <id>", required: false },
-          { key: "harness", flags: "--harness <path>", required: false },
-          { key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" },
+          { key: "compass", flags: "--compass <path>", required: true, help: "Reviewed delivery compass path, harness-relative pointer, or bare iteration id." },
+          { key: "branchBase", flags: "--branch-base <branch>", required: false, help: "Optional override for the compass iteration_base_branch." },
+          { key: "branchTargetIteration", flags: "--branch-target-iteration <branch>", required: false, help: "Optional override for the compass target_branch." },
+          { key: "deliveryHead", flags: "--delivery-head <ref>", required: false, help: "Close exit item 5 delivery head ref probe on an existing iteration." },
+          { key: "mergePolicy", flags: "--merge-policy <policy>", required: false, help: "Optional fallback when the compass omits pr_merge_policy." },
+          { key: "operation", flags: "--operation <id>", required: false, help: "Replay identity; required for phase writes and plan-row appends." },
+          { key: "harness", flags: "--harness <path>", required: false, help: "Control harness root directory containing store.db and iterations." },
+          { key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId", help: "Acquired coordinator session identity override (defaults to inherited env)." },
         ],
       },
       input: z.object({
@@ -63,8 +63,8 @@ export function getIterationCommandDefinitions(): readonly CommandDefinition[] {
       cli: {
         path: ["iteration", "status"], arguments: [],
         options: [
-          { key: "iteration", flags: "--iteration <id>", required: true },
-          { key: "harness", flags: "--harness <path>", required: false },
+          { key: "iteration", flags: "--iteration <id>", required: true, help: "Exact iteration id whose ACTIVE execution row is read." },
+          { key: "harness", flags: "--harness <path>", required: false, help: "Control harness root directory containing store.db." },
         ],
       },
       input: z.object({ iteration: z.string().min(1), harness: z.string().optional() }).strict(),
@@ -84,10 +84,10 @@ export function getIterationCommandDefinitions(): readonly CommandDefinition[] {
       cli: {
         path: ["iteration", "next"], arguments: [],
         options: [
-          { key: "iteration", flags: "--iteration <id>", required: true },
-          { key: "target", flags: "--target <branch>", required: false },
-          { key: "deliveryHead", flags: "--delivery-head <ref>", required: false },
-          { key: "harness", flags: "--harness <path>", required: false },
+          { key: "iteration", flags: "--iteration <id>", required: true, help: "Exact iteration id whose registered phase gate is evaluated." },
+          { key: "target", flags: "--target <branch>", required: false, help: "Optional PR base branch probe for the close exit checklist item." },
+          { key: "deliveryHead", flags: "--delivery-head <ref>", required: false, help: "Optional delivery head ref probe for the close exit checklist item." },
+          { key: "harness", flags: "--harness <path>", required: false, help: "Control harness root directory containing store.db." },
         ],
       },
       input: z.object({ iteration: z.string().min(1), target: z.string().optional(), deliveryHead: z.string().optional(), harness: z.string().optional() }).strict(),
@@ -108,10 +108,10 @@ export function getIterationCommandDefinitions(): readonly CommandDefinition[] {
       cli: {
         path: ["iteration", "push-check"], arguments: [],
         options: [
-          { key: "iteration", flags: "--iteration <id>", required: true },
-          { key: "ciRunning", flags: "--ci-running", required: false },
-          { key: "reviewWave", flags: "--review-wave", required: false },
-          { key: "pr", flags: "--pr <n>", required: false },
+          { key: "iteration", flags: "--iteration <id>", required: true, help: "Iteration id this push-check verdict is reported against." },
+          { key: "ciRunning", flags: "--ci-running", required: false, help: "Report whether CI checks are currently running." },
+          { key: "reviewWave", flags: "--review-wave", required: false, help: "Report whether a review wave is currently active." },
+          { key: "pr", flags: "--pr <n>", required: false, help: "Pull request number to scan for active mstar-inspector check-runs." },
         ],
       },
       input: z.object({
@@ -139,7 +139,7 @@ export function getIterationCommandDefinitions(): readonly CommandDefinition[] {
     },
     {
       id: "iteration.planboard",
-      cli: { path: ["iteration", "planboard"], arguments: [], options: [{ key: "harness", flags: "--harness <abs>", required: false }] },
+      cli: { path: ["iteration", "planboard"], arguments: [], options: [{ key: "harness", flags: "--harness <abs>", required: false, help: "Absolute control harness root directory containing planboard.md." }] },
       input: z.object({ harness: z.string().optional() }),
       output,
       effects: ["read"],

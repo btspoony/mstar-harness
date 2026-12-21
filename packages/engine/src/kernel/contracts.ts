@@ -2616,7 +2616,6 @@ export type StoreReadSourcesShape<
 /** View query descriptor executed inside `withStoreRead`. */
 export type StoreReadQuery<T, TSources = StoreReadSourcesShape> = {
   view: string;
-  needsProjection: boolean;
   documents: "required" | "not-requested";
   collaboration: { scope: CollaborationScope; required: boolean } | null;
   execution: "not-requested" | "required" | "optional";

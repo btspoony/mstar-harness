@@ -347,7 +347,6 @@ describe("engine dependency boundaries — kernel/ and broken storage/cross-auth
       "application/cross-authority-move.ts",
       "domains/issue/milestone-store.ts",
       "application/store-read.ts",
-      "application/projection.ts",
       "application/authority-route.ts",
       "application/store-activation.ts",
       "domains/workflow/execution-discard.ts",
@@ -366,6 +365,5 @@ describe("engine dependency boundaries — kernel/ and broken storage/cross-auth
     expect(importsOf("domains/collaboration/collaboration-remote.ts").some((s) => /execution-store|issue\.js|cross-authority-move|collaboration-migration/.test(s))).toBe(false);
     expect(importsOf("application/collaboration-operations.ts").some((s) => /execution-store|issue\.js/.test(s))).toBe(false);
     expect(importsOf("domains/workflow/execution-store.ts").some((s) => /store-activation/.test(s))).toBe(false);
-    expect(importsOf("application/projection.ts").some((s) => /store-read/.test(s))).toBe(false);
   });
 });

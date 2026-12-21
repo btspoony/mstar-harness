@@ -1046,18 +1046,18 @@ function hasEvidenceDetail(value: string): boolean {
   return detail.length > 0 && !/^(?:n\/a|none|tbd|todo|tba|unknown|skipped|not[- ]run|\.\.\.|\u2026|<[^>]+>)$/i.test(detail);
 }
 
-/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A capture is judged against the contract and
+/** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A capture is judged against the contract and
  * the prototype revision separately, so each scenario names both baselines and a result for each. */
 const SCENARIO_BASELINE_FIELDS = ["Criterion", "Contract revision", "Prototype revision"] as const;
 const SCENARIO_RESULT_FIELDS = ["Contract result", "Prototype result"] as const;
 const SCENARIO_RESULTS = ["match", "mismatch", "missing"] as const;
-/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Field labels are matched
+/** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - Field labels are matched
  * case-insensitively but stored under the constant spelling, so a differently cased duplicate is
  * still one field and every downstream lookup sees the same key. */
 const SCENARIO_FIELD_NAMES = [...SCENARIO_BASELINE_FIELDS, ...SCENARIO_RESULT_FIELDS, "Artifact"] as const;
 const SCENARIO_FIELD_KEYS = new Map<string, string>(SCENARIO_FIELD_NAMES.map((name) => [name.toLowerCase(), name]));
 
-/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Which plan declaration each scenario baseline is compared with;
+/** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - Which plan declaration each scenario baseline is compared with;
  * `Criterion` names the plan's own criterion id, so it has no plan-declared value to compare, and the confirmation
  * state is not a revision a record can name. */
 const SCENARIO_BASELINE_DECLARATIONS: Readonly<Record<string, "contractRevision" | "prototypeRevision">> = {
@@ -1139,7 +1139,7 @@ function scenarioEvidenceViolations(activeText: string, baselines?: PlanEvidence
   type Block = { name: string; fields: Map<string, string[]> };
   const blocks: Block[] = [];
   let block: Block | undefined;
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A fenced block ends only on its own marker: a shorter or
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A fenced block ends only on its own marker: a shorter or
   // differently marked run inside it is content, so the fields it shows are not record fields. A four-space or tab
   // indented sample is content for the same reason, so neither a fenced nor an indented example supplies a record.
   let openingFence: { char: string; length: number } | undefined;
@@ -1167,7 +1167,7 @@ function scenarioEvidenceViolations(activeText: string, baselines?: PlanEvidence
       paragraphOpen = false;
       continue;
     }
-    // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - An indented line opens code only outside an open
+    // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - An indented line opens code only outside an open
     // paragraph, because Markdown continues a paragraph instead of opening code; a list item stays prose at any depth.
     if (indented && !paragraphOpen && !/^(?:[-*+]|\d+[.)])\s/.test(trimmed)) {
       inIndentedCode = true;
@@ -1178,7 +1178,7 @@ function scenarioEvidenceViolations(activeText: string, baselines?: PlanEvidence
       openingFence = { char: fenceRun[1]![0]!, length: fenceRun[1]!.length };
       paragraphOpen = false;
     } else if (setextUnderline) {
-      // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A Setext underline makes this line heading text (not a
+      // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A Setext underline makes this line heading text (not a
       // field), so a record ends here exactly as it ends at an ATX heading; a blank line before `---` keeps it a rule, not a heading.
       block = undefined;
       paragraphOpen = false;
@@ -1205,7 +1205,7 @@ function scenarioEvidenceViolations(activeText: string, baselines?: PlanEvidence
     for (const name of SCENARIO_BASELINE_FIELDS) {
       const values = record.fields.get(name) ?? [];
       const value = values[0] ?? "";
-      // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - `missing` is the result value for an absent capture, never a
+      // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - `missing` is the result value for an absent capture, never a
       // named baseline: it states nothing the record was compared with.
       const concrete = values.length === 1 && hasEvidenceDetail(value) && !/^missing$/i.test(inlineCodeValue(value));
       const code = `lint.sdd-evidence.scenario-${name.toLowerCase().replaceAll(" ", "-")}`;
@@ -1221,7 +1221,7 @@ function scenarioEvidenceViolations(activeText: string, baselines?: PlanEvidence
       }
       const declaration = SCENARIO_BASELINE_DECLARATIONS[name];
       const expected = declaration === undefined || baselines === undefined ? "" : baselines[declaration];
-      // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A supplied plan's baseline is the comparison: a plan that
+      // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A supplied plan's baseline is the comparison: a plan that
       // declares no prototype revision cannot certify the prototype arm, so the record is refused rather than compared with nothing.
       if (declaration === "prototypeRevision" && baselines !== undefined && expected.trim() === "") {
         violations.push(
@@ -1233,7 +1233,7 @@ function scenarioEvidenceViolations(activeText: string, baselines?: PlanEvidence
         );
         continue;
       }
-      // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A declared revision is a baseline only once the owner
+      // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A declared revision is a baseline only once the owner
       // confirmed it, so a record naming an unconfirmed declaration is refused rather than certified by it.
       if (declaration === "prototypeRevision" && baselines !== undefined && !baselines.prototypeConfirmed) {
         violations.push(
@@ -1246,7 +1246,7 @@ function scenarioEvidenceViolations(activeText: string, baselines?: PlanEvidence
         );
         continue;
       }
-      // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Inline-code formatting is presentation, so every
+      // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - Inline-code formatting is presentation, so every
       // value a record carries is compared as written: revisions against the plan, the artifact and results against the enum.
       if (expected === "" || inlineCodeValue(expected) === inlineCodeValue(value)) continue;
       violations.push(
@@ -1281,10 +1281,10 @@ function scenarioEvidenceViolations(activeText: string, baselines?: PlanEvidence
         ),
       );
     }
-    // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The absent-artifact sentinel is a value, so its case names
+    // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - The absent-artifact sentinel is a value, so its case names
     // the same absence a baseline placeholder does; only the exact word is the sentinel, so a path keeps its own casing.
     if (!artifactValid || !/^missing$/i.test(inlineCodeValue(artifacts[0]!))) continue;
-    // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A prototype change resets both results to
+    // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A prototype change resets both results to
     // missing; a capture whose artifact is absent matched neither baseline, so a remaining match is stale.
     for (const name of SCENARIO_RESULT_FIELDS) {
       if (invalidResults.has(name)) continue;

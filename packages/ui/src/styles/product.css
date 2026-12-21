@@ -528,54 +528,6 @@
 
 .ms-container .pane-body .section-stack { display: flex; flex-direction: column; gap: 0; }
 
-.ms-container .planboard {
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
-  column-gap: 18px; row-gap: 2px;
-  border-top: 1px solid var(--ms-border-hairline);
-}
-
-@container (min-width: 1100px) {
-.ms-container .planboard { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-
-}
-
-.ms-container .planboard.planboard-wide {
-  border-top: 1px solid var(--ms-border-hairline);
-}
-
-.ms-container .planboard-col { min-width: 0; padding: 7px 0 8px; }
-
-@container (min-width: 1100px) {
-.ms-container .planboard-col { padding-right: 10px; border-right: 1px solid var(--ms-border-hairline); }
-
-.ms-container .planboard-col:last-child { border-right: 0; padding-right: 0; }
-
-}
-
-.ms-container .planboard-col + .planboard-col { border-left: 0; }
-
-.ms-container .planboard-head {
-  display: flex; align-items: center; gap: 5px; height: 20px;
-  font-family: var(--ms-font-mono); font-size: 10px; color: var(--ms-text-muted);
-}
-
-.ms-container .planboard-head .num { margin-left: auto; }
-
-.ms-container .planboard-plan { display: flex; align-items: center; gap: 5px; height: 26px; min-width: 0; }
-
-.ms-container .planboard-plan .dot { width: 5px; height: 5px; }
-
-.ms-container .planboard-plan .p-id {
-  font-family: var(--ms-font-mono); font-size: var(--ms-fs-11); color: var(--ms-text-primary);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
-}
-
-.ms-container .planboard-plan .p-prog { margin-left: auto; flex: none; font-family: var(--ms-font-mono); font-size: 10px; color: var(--ms-text-muted); }
-
-.ms-container .planboard-plan .bar { width: 26px; flex: none; }
-
-.ms-container .planboard-more { font-family: var(--ms-font-mono); font-size: 10px; color: var(--ms-text-muted); height: 20px; display: flex; align-items: center; padding-left: 11px; }
-
 .ms-container .subtabs {
   display: flex; align-items: center; gap: 2px; margin-bottom: 10px;
   border-bottom: 1px solid var(--ms-border-hairline);
@@ -749,12 +701,6 @@
 .ms-container .search { flex: 1 1 100%; min-width: 0; }
 
 .ms-container .filters-meta { flex: 0 0 auto; margin-left: auto; }
-
-.ms-container .planboard { grid-template-columns: minmax(0, 1fr); column-gap: 0; }
-
-.ms-container .planboard-col { border-right: 0; border-bottom: 1px solid var(--ms-border-hairline); padding-bottom: 6px; }
-
-.ms-container .planboard-col:last-child { border-bottom: 0; }
 
 .ms-container .subtabs { overflow-x: auto; scrollbar-width: none; }
 

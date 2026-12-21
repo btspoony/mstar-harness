@@ -67,7 +67,7 @@ function compassPath(harness: string, ref = COMPASS_REF): string {
   return join(harness, ref);
 }
 
-/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - An owner-confirmed Goal Contract: every registered row document admits under the shared gate. */
+/** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - An owner-confirmed Goal Contract: every registered row document admits under the shared gate. */
 const GOAL_CONTRACT = [
   "## Goal Contract",
   "### Goal",
@@ -94,19 +94,19 @@ const CONTRACT_DECLARATIONS = [
 function planDocument(id: string, declarations: readonly string[] = CONTRACT_DECLARATIONS): string {
   // The requested declaration set is the fixture's state, never the renderer's
   // default: whatever the shared renderer supplies is replaced.
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md
   const revision = /^goal_contract_revision:\s*(\S+)/m.exec(declarations.join("\n"))?.[1] ?? "r1";
   const body = `# Plan ${id}\n\n${GOAL_CONTRACT}\n\n## Acceptance Criteria\n\n| ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition |\n|---|---|---|---|---|---|\n| AC-1 | ${revision} | G1 | test | N/A | The fixture plan registers. |\n`;
   const declared = planFrontMatter(id, body, { goal_contract: "" }).replace(/^goal_contract_.*$\n?/gm, "");
   return declarations.length === 0 ? declared : declared.replace(/^status:/m, `${declarations.join("\n")}\nstatus:`);
 }
 
-/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The renderer's `## Goal Contract` body through the next level-1/2 heading, so the fixture states no contract whatever the default renderer supplies. */
+/** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - The renderer's `## Goal Contract` body through the next level-1/2 heading, so the fixture states no contract whatever the default renderer supplies. */
 function withoutGoalContract(text: string): string {
   return text.replace(/^## Goal Contract[^\n]*\n[\s\S]*?(?=^#{1,2} |(?![\s\S]))/m, "");
 }
 
-/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md — a row document stating no Goal Contract, whatever the shared renderer supplies by default. */
+/** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md — a row document stating no Goal Contract, whatever the shared renderer supplies by default. */
 function contractlessDocument(id: string): string {
   return withoutGoalContract(planFrontMatter(id, `# Plan ${id}\n`)).replace(/^goal_contract_.*$\n?/gm, "");
 }

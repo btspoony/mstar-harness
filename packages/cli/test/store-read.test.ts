@@ -166,7 +166,6 @@ describe("a document edit during the read is never paired with a stale page", ()
   function documentQuery(run: (context: StoreContext) => { title: string }) {
     return {
       view: "document-race",
-      needsProjection: false,
       documents: "required" as const,
       collaboration: null,
       execution: "not-requested" as const,

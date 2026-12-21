@@ -31,13 +31,13 @@
  * unless the Assignment carries an explicit `branch_policy: direct on
  * <branch> — <reason>` exception: `mstar-branch-worktree` SKILL.md
  * § "Git 功能分支门禁（业务仓库）" § 默认规则.
- * - N→seat mapping — sdd → 3 , inline → 1
- * (qc.md), targeted re-review → listed seats: `mstar-dispatch-gates`
- * SKILL.md § "QC tri-review（SDD 强制）" / "QC 单席（例外）" / "QC
- * targeted re-review" + `mstar-roles` SKILL.md "QC reviewer" 参数表.
- * - Tri identity — initial wave exactly `qc-specialist` / `qc-specialist-2`
- * / `qc-specialist-3`: `mstar-dispatch-gates` SKILL.md § "QC tri-review"
- * + `mstar-roles` SKILL.md QC reviewer 参数表.
+ * - N→seat mapping — sdd → 1–2 (pr-bot-aware: 0 with active PR bot and no
+ *   declared risks; default qc1; dual override qc1 + qc2), inline → 1
+ *   (qc.md), targeted re-review → listed seats (1–2): `mstar-dispatch-gates`
+ *   SKILL.md + `mstar-roles` SKILL.md "QC reviewer" 参数表.
+ * - Dual identity — initial dual wave exactly `qc-specialist` /
+ *   `qc-specialist-2`: `mstar-dispatch-gates` SKILL.md + `mstar-roles` SKILL.md
+ *   QC reviewer 参数表.
  * - Anti-recursion — leaf executor MUST NOT invoke a Task/subagent whose
  * role binding (`subagent_type` / `agent` / `subagent`) equals its own
  * `execute_as` (NEVER red line): `mstar-dispatch-gates` SKILL.md

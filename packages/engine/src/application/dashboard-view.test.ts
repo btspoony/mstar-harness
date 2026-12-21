@@ -305,9 +305,7 @@ describe("overview read-model contract", () => {
   test("overview is a repository collaboration-only view: no projection refresh, no execution store, no selector", () => {
     const query = queryDashboard("overview");
     expect(query.view).toBe("overview");
-    // see docs/specs/architecture/store-authority.md - It joins non-projected collaboration tables (issues, milestones),
-    // so it takes no refresh and never opens the execution authority.
-    expect(query.needsProjection).toBe(false);
+    // see docs/specs/architecture/store-authority.md - Joins collaboration tables only; never opens execution authority.
     expect(query.documents).toBe("not-requested");
     expect(query.execution).toBe("not-requested");
     expect(query.collaboration).not.toBeNull();
