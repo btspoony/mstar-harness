@@ -801,6 +801,7 @@ describe("changelog category sections", () => {
     const hosts = VERSION_SURFACES.map((surface) => surface.label)
       .filter((label) => label.endsWith(" plugin"))
       .map((label) => label.slice(0, -" plugin".length));
+    const marketplaces = VERSION_SURFACES.filter((surface) => surface.label.endsWith(" marketplace manifest")).length;
     expect(packages.length).toBeGreaterThan(0);
     expect(hosts.length).toBeGreaterThan(0);
     for (const target of rootTargets) {
@@ -811,7 +812,7 @@ describe("changelog category sections", () => {
       } else {
         expect(body).toContain("monorepo 根");
         expect(body).toContain("Agent Plugins 清单");
-        expect(body.match(/marketplace 清单/g)).toHaveLength(3);
+        expect(body.match(/marketplace 清单/g)).toHaveLength(marketplaces);
       }
       for (const pkg of packages) expect(body).toContain(pkg);
       for (const host of hosts) expect(body).toContain(host);
