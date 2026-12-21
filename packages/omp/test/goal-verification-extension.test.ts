@@ -706,6 +706,70 @@ describe("goal-verification prepareSlow arming and Goal-confirmed handoff", () =
     expect(harness.setModelCalls).toEqual([SLOW, COORDINATOR]);
   });
 
+  test("contradictory frontmatter confirmation or stale cross-surface revision does not trigger", async () => {
+    const repo = buildRepo();
+    const harness = await createHarness({ cwd: repo.main });
+    pluginSettings = { prepareSlow: true };
+
+    await readPrepareSkill(harness);
+    const bundleDir = join(repo.main, ".mstar", "notes", "2026-12-21", "contradictory-anchor");
+    mkdirSync(bundleDir, { recursive: true });
+    const contractPath = join(bundleDir, "goal-contract.md");
+
+    for (const draft of [
+      planDocument({
+        revision: "r1",
+        confirmation_source: "owner-confirmed",
+        confirmation: "pending",
+      }),
+      planDocument({
+        revision: "r1",
+        confirmation_source: "pending",
+        confirmation: "owner-confirmed",
+      }),
+      [
+        "---",
+        "goal_contract_revision: r1",
+        "goal_contract_confirmed_revision: r1",
+        "goal_contract_confirmation: owner-confirmed",
+        "---",
+        "",
+        "# Goal Contract (r2)",
+      ].join("\n"),
+      [
+        "---",
+        "revision: r1",
+        "confirmation: owner-confirmed",
+        "---",
+        "",
+        "# Goal Contract (r2)",
+      ].join("\n"),
+      [
+        "# Goal Contract (r2)",
+        "goal_contract_revision: r2",
+        "goal_contract_confirmed_revision: r1",
+        "goal_contract_confirmation: owner-confirmed",
+      ].join("\n"),
+    ]) {
+      writeFileSync(contractPath, draft);
+      await emitTurnEnd(harness);
+      expect(harness.setModelCalls).toEqual([SLOW]);
+      expect(harness.current()).toEqual(SLOW);
+    }
+
+    writeFileSync(
+      contractPath,
+      [
+        "# Goal Contract (r2)",
+        "goal_contract_revision: r2",
+        "goal_contract_confirmed_revision: r2",
+        "goal_contract_confirmation: owner-confirmed",
+      ].join("\n"),
+    );
+    await emitTurnEnd(harness);
+    expect(harness.setModelCalls).toEqual([SLOW, COORDINATOR]);
+  });
+
   test("pre-existing owner-confirmed Anchor Bundle before armPrepare does not spuriously trigger", async () => {
     const repo = buildRepo();
     const preExisting = join(repo.main, ".mstar", "notes", "2026-12-20", "existing-anchor");

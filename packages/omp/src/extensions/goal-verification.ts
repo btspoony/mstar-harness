@@ -99,7 +99,7 @@ const ISO_DATE_DIR_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ANCHOR_BUNDLE_FILE = "goal-contract.md";
 const CODE_FENCE_RE = /^\s{0,3}(`{3,}|~{3,})/;
 const BODY_REVISION_FIELD_RE =
-  /^\s*(?:[-*]\s+)?(?:\*\*)?(goal_contract_revision|goal\s+contract\s+revision|confirmed_revision|confirmed\s+revision|revision)(?::\*\*|\*\*:|:)\s*(?:\*\*)?`?(r\d+)`?(?:\*\*)?(?:\s|$|[.,;)])/i;
+  /^\s*(?:[-*]\s+)?(?:\*\*)?(goal_contract_confirmed_revision|goal\s+contract\s+confirmed\s+revision|goal_contract_revision|goal\s+contract\s+revision|confirmed_revision|confirmed\s+revision|revision)(?::\*\*|\*\*:|:)\s*(?:\*\*)?`?(r\d+)`?(?:\*\*)?(?:\s|$|[.,;)])/i;
 const BODY_REVISION_HEADING_RE =
   /^\s*#{1,6}\s+.*\bgoal\s+contract\b.*[\s(@-]`?(r\d+)`?(?:[\s)-]|$)/i;
 const BODY_CONFIRMATION_FIELD_RE =
@@ -148,47 +148,37 @@ function bodyLinesOutsideFences(content: string): string[] {
 }
 
 function isOwnerConfirmedAnchorBundle(content: string): boolean {
-  if (isOwnerConfirmedPlan(content)) return true;
-
-  const fields = topLevelFrontmatter(content);
-  if (fields !== null) {
-    const fmConfirmed =
-      fields.confirmation === "owner-confirmed" || fields.confirmation_source === "owner-confirmed";
-    const revision = isNonEmptyString(fields.revision)
-      ? fields.revision
-      : isNonEmptyString(fields.goal_contract_revision)
-        ? fields.goal_contract_revision
-        : undefined;
-    const confirmedRevision =
-      fields.confirmed_revision !== undefined
-        ? fields.confirmed_revision
-        : fields.goal_contract_confirmed_revision;
-    if (confirmedRevision !== undefined && revision !== undefined && confirmedRevision !== revision) {
-      return false;
-    }
-    if (fmConfirmed && revision !== undefined) return true;
-    if (
-      fields.goal_contract_confirmation !== undefined &&
-      fields.goal_contract_confirmation !== "owner-confirmed"
-    ) {
-      return false;
-    }
-    if (fields.confirmation !== undefined && fields.confirmation !== "owner-confirmed") {
-      return false;
-    }
-  }
-
   const declaredRevisions = new Set<string>();
   const confirmedRevisions = new Set<string>();
   let hasPositiveConfirmation = false;
   let hasNegatedConfirmation = false;
+
+  const fields = topLevelFrontmatter(content);
+  if (fields !== null) {
+    for (const key of ["goal_contract_confirmation", "confirmation", "confirmation_source"] as const) {
+      const value = fields[key];
+      if (value === undefined) continue;
+      if (value !== "owner-confirmed") return false;
+      hasPositiveConfirmation = true;
+    }
+    for (const key of ["revision", "goal_contract_revision"] as const) {
+      const value = fields[key];
+      if (isNonEmptyString(value)) declaredRevisions.add(value.toLowerCase());
+    }
+    for (const key of ["confirmed_revision", "goal_contract_confirmed_revision"] as const) {
+      const value = fields[key];
+      if (value === undefined) continue;
+      if (!isNonEmptyString(value)) return false;
+      confirmedRevisions.add(value.toLowerCase());
+    }
+  }
 
   for (const line of bodyLinesOutsideFences(content)) {
     const revField = BODY_REVISION_FIELD_RE.exec(line);
     if (revField !== null) {
       const key = revField[1]!.toLowerCase().replace(/\s+/g, "_");
       const rev = revField[2]!.toLowerCase();
-      if (key === "confirmed_revision") confirmedRevisions.add(rev);
+      if (key.endsWith("confirmed_revision")) confirmedRevisions.add(rev);
       else declaredRevisions.add(rev);
     } else {
       const revHeading = BODY_REVISION_HEADING_RE.exec(line);
@@ -208,10 +198,13 @@ function isOwnerConfirmedAnchorBundle(content: string): boolean {
 
   if (hasNegatedConfirmation || !hasPositiveConfirmation) return false;
   if (declaredRevisions.size === 0 && confirmedRevisions.size === 0) return false;
-  if (declaredRevisions.size > 0 && confirmedRevisions.size > 0) {
+  if (confirmedRevisions.size > 0 && declaredRevisions.size > 0) {
+    if (confirmedRevisions.size !== declaredRevisions.size) return false;
     for (const rev of confirmedRevisions) {
       if (!declaredRevisions.has(rev)) return false;
     }
+  } else if (declaredRevisions.size > 1) {
+    return false;
   }
   return true;
 }
