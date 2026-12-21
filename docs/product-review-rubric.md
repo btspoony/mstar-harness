@@ -39,6 +39,6 @@ No human-rated example set has been recorded for revision `r1`, and no judge-hum
 | Rubric revision | `r1` |
 | Human-rated anchor set | `none recorded` |
 | Judge-human agreement | `none recorded` — scores without recorded agreement are `uncalibrated` |
-| Fixed-cohort adoption evidence | pending; adoption follows the [model-calibrated maintenance ADR](adr/implemented/testing/2026-12-10-model-calibrated-harness-maintenance.md) |
+| Fixed-cohort adoption evidence | retired as a gate — optional uncalibrated advisory rubric per the [RC7 light-ceremony convergence ADR](adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md) |
 
-To calibrate a later revision: keep human-rated examples and anchor explanations separate from blind inputs, split tuning and held-out cases, freeze ratings, compare per dimension over comparable pairs, and report agreements, abstentions and exclusions separately. Without measured agreement, label results `uncalibrated`; when disagreement concentrates on a dimension, revisit its anchors. Growing or calibrating the anchor set is a harness change and follows the model-calibrated protocol named above.
+Calibration is optional and retired as a promotion gate. If a later revision elects to calibrate an anchor set, keep human-rated examples and anchor explanations separate from blind inputs, split tuning and held-out cases, freeze ratings, compare per dimension over comparable pairs, and report agreements, abstentions and exclusions separately. Without measured agreement, label results `uncalibrated`; when disagreement concentrates on a dimension, revisit its anchors.

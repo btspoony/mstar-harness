@@ -48,16 +48,16 @@ Direct skill entry defaults to `interactive` direction lock; explicit caller opt
 
 ### 1.2.5 Prototype checkpoint — before formal authoring
 
-有已确认 `orche` Anchor Bundle 时按引用继承、免重跑；否则在 `{ITERATION_DIR}/<iteration-id>/prototypes/` 跑 `mstar-prepare` § Workflow 3–5。PM 记录；`prototyper`/`verifier` 不代为批准、不触 §1.5/§1.6。
+有已确认 `orche` Anchor Bundle 时按引用继承、免重跑；否则按目标形态判定（对齐 `orche/references/anchor-prepare.md`，zero forced ceremony）：
 
-- **Interactive**：保留可读 HTML 原型（非 UI 也展示流程/状态/前后对比），按反馈修订至用户显式确认**当前 revision**；记录路径、revision、反馈史与确认。
-- **Autonomous（仅显式 opt-in）**：保留 HTML/Markdown/JSON 及格式 rationale 与独立 autonomous disposition；不代替 `owner-confirmed`。缺必需 owner 决策时记为阻塞并在锁 plan 前补齐。
-- **Plan mode**：文档可写后即在同一 session plan 链接临时 HTML，确认前反馈结束不算批准；受限 invoke 或交付准备列在同载体待 Build/exit 处理（`mstar-host/references/plan-mode-bridge.md`）。
+- **Visual UI / 多屏 UX / 高歧义体验**：在 `{ITERATION_DIR}/<iteration-id>/prototypes/` 跑 `mstar-prepare` § Workflow 3–5 保留可读 HTML 原型；`interactive` 须显式确认当前 revision，`autonomous`（仅显式 opt-in）保留 HTML/Markdown/JSON 及 rationale 与 disposition。
+- **开放行为契约 / CLI UX**：推荐轻量 Goal Contract + 可选文本/transcript/状态预览，不强求 HTML 原型。**非 UI / backend / refactor / doc 迭代**：跳过 HTML 原型与 `prototyper`，记 `N/A` 后直接进入 §1.3（不造仪式原型）。
+- **Plan mode**：需原型时在同 session plan 链接临时 HTML，确认前反馈结束不算批准（`mstar-host/references/plan-mode-bridge.md`）。
 
-**出口**：保留当前设计 + 真实确认或 autonomous disposition + 无阻塞设计疑问，方可编写 compass/plans/specs。设计实质变更返回本步重确认；方向变更先重开 §1.2。
+**出口**：UI 目标保留已确认当前设计（或 autonomous disposition）且无阻塞疑问；非 UI 记 `N/A`。实质变更重确认；方向变更重开 §1.2。
 
-- **语义重锁不等于新宿主启动**：同 iteration/workflow 内保留已执行的 `direction-lock` 绑定，不因方向反馈重复 start/arm；换新 iteration 走宿主文档化恢复路径，不手改状态。
-- **验收基线**：已确认 prototype revision 写入 `prototype_revision`/`prototype_confirmation` 作 visual 判据基线；nonvisual 判据填 `N/A`，`behavioral`/`none` plan 无需原型基线。`report lint` 仅在 `--plan` 时核对 revision。
+- **语义重锁不等于新宿主启动**：同 iteration/workflow 内保留已执行的 `direction-lock` 绑定；换新 iteration 走宿主文档化恢复路径。
+- **验收基线**：已确认 prototype revision 写入 `prototype_revision`/`prototype_confirmation` 作 visual 基线；nonvisual/`behavioral`/`none` 填 `N/A`。
 
 ## 1.3 Author the iteration package + compass
 

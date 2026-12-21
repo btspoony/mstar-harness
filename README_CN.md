@@ -41,7 +41,7 @@ Morning Star 6.0 是一款面向 12 款 AI 编程工具的确定性多代理交�
 
 | 宿主 | MCP | 角色子代理 | 运行时门禁与 Hooks | 跨会话 `orche` | UI |
 | --- | :---: | :---: | :---: | :---: | :---: |
-| **dsh** | 🔧 Profile | ✅ Agent Teams | ✅ 原生门禁 | ✅ Agent Teams + 🔧 外部渠道 | ✅ 侧边栏 |
+| **dsh** | 🔧 Profile | ✅ Agent Teams | ✅ 原生门禁 | 🔧 外部渠道 | ✅ 侧边栏 |
 | **omp** | ✅ | ✅ | ✅ 原生协调器 | 🔧 外部渠道 | — |
 | **OpenCode** | ✅ | ✅ | ✅ 工具门禁 | 🔧 外部渠道 | — |
 | **ZCode** | ✅ | ✅ | ✅ CLI Hooks | 🔧 外部渠道 | — |
@@ -50,7 +50,7 @@ Morning Star 6.0 是一款面向 12 款 AI 编程工具的确定性多代理交�
 | **Antigravity（agy）** | ✅ | 🔧 CLI 初始化 | — | 🔧 外部渠道 | — |
 | **Kimi Code** | ✅ | 🔧 内置 + Swarm | — | 🔧 外部渠道 | — |
 | **StepCode** | ✅ | 🔧 角色 / 通用 | — | 🔧 外部渠道 | — |
-| **Devin** | ✅ | ✅ CLI / 云端 | ✅ 云端隔离 | ✅ 云端 + 🔧 外部渠道 | — |
+| **Devin** | ✅ | ✅ CLI / 云端 | ✅ 云端隔离 | 🔧 外部渠道 | — |
 | **Qoder** | ✅ | ✅ | ✅ CLI Hooks | 🔧 外部渠道 | — |
 | **Claude Code** | 🔧 手动配置 | 🧪 待实测 | — | 🔧 外部渠道 | — |
 
@@ -65,8 +65,6 @@ Morning Star 6.0 是一款面向 12 款 AI 编程工具的确定性多代理交�
 | **Herdr（`herdr` / `herdr-core`）** | 🔧 终端复用 | `HERDR_ENV=1` / `$HC_TERMINAL_ID` | 全部 12 款（CLI） | 分屏 / 后台任务（`hc run --bg`）、`read` / `wait` / `get` |
 | **Rex（`rex`）** | 🔧 终端复用 | `$REX_BLOCK` / `rex whoami --json` | 全部 12 款（CLI） | 分屏、`block.event` paste / `rex send`、OSC 7501 状态 |
 | **Orca（`orca`）** | 🔧 运行时 | `$ORCA_TERMINAL_HANDLE` / `TERM_PROGRAM=Orca` | 全部 12 款（`agent launch` / CLI 回退） | 双平面：聊天 + 终端、邮件优先（`orchestration send`）、可选 `worker-start` |
-| **dsh Agent Teams** | ✅ 原生内置 | `team_task_*` / `send_message` | `dsh` | 原生队友与子代理；可配合外部渠道驱动 CLI |
-| **Devin 云端** | ✅ 原生内置 | `devin_ticket_manage` / `devin_session_create` | `Devin` | 隔离云端子 VM，通过 git ref 交接 |
 
 各宿主快速安装（完整参数见 [`INSTALL.md`](INSTALL.md)）：
 

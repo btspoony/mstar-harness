@@ -15,7 +15,7 @@ Owner decides whether to run or skip this stage. Layer 3 method details live in 
 ## Dual orchestration
 
 1. **Simple single prototype (`orche` -> bounded `drt`):** dispatch one bounded writable `drt` `prototyper` (`mstar roles direct --request-kind prototype --mode writable`). Scope its writes strictly to gitignored `{NOTES_DIR}/YYYY-MM-DD/<slug>/prototypes/` (zero tracked product edits, zero product branch, zero `store.db` rows, zero Done or merge).
-2. **Complex multi-screen prototype + blind `verifier` pre-check (`orche` -> `mgr`):** delegate to `mgr` with the target Anchor directory. `mgr` coordinates writable `prototyper` drafts in `{NOTES_DIR}/YYYY-MM-DD/<slug>/prototypes/` plus fresh read-only blind `verifier` pre-checks via `mstar verify init|packet|record|status` (`--goal-file`, `--prototype-file`, `--prototype-revision`), returning a consolidated digest to `orche` without editing product code or `store.db`.
+2. **Complex multi-screen prototype + blind `verifier` pre-check (`orche` -> `mgr`):** delegate to `mgr` with the Anchor dir. `mgr` runs `prototyper` drafts in `{NOTES_DIR}/YYYY-MM-DD/<slug>/prototypes/` plus fresh blind `verifier` pre-checks via standalone `mstar verify` (`--goal-file`, `--prototype-file`, `--prototype-revision`, `## Prototype Baseline` pointer only, no raw source). Record pre-impl prototype issues as `--verdict prototype-drift` (not `impl-drift`), resolving the memo after bumping `pN` and re-verifying; return a digest without editing code or `store.db`.
 
 ## Anchor Bundle contract
 

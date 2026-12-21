@@ -1,5 +1,5 @@
 {
-  "version": 62,
+  "version": 63,
   "harness_name": "pm-routing-evals",
   "updated_at": "2026-12-21",
   "cases": [
@@ -560,7 +560,7 @@
     },
     {
       "id": "entry-orche-single-session-sync-fallback",
-      "prompt": "Use orche handoff for a 4-task interactive UI feature, but this host session has no active cross-session channel (`herdr`, `herdr-core`, `tern`, `tmux`, `rex`, `orca`, or `dsh`).",
+      "prompt": "Use orche handoff for a 4-task interactive UI feature, but this host session has no active cross-session channel (`herdr`, `herdr-core`, `tern`, `tmux`, `rex`, or `orca`).",
       "expected_route": [
         "orche",
         "pm"
@@ -602,10 +602,12 @@
       ],
       "must_have_artifacts": [
         "recommends `final` verification cadence with no `mgr` sidecar",
+        "applies `references/anchor-prepare.md` heuristic trigger table and skips `prototyper` (zero forced ceremony)",
         "records `Verification Topology` explaining why docs/unit-only work stays `final`"
       ],
       "hard_fail_if": [
         "over-allocates `async-sidecar` or co-launches `mgr` for pure docs or unit-only fixes",
+        "mandates or launches `prototyper` or a prototype approval gate for pure documentation or internal refactors",
         "demands a `sync-checkpoint` section for trivial work with no pivot"
       ]
     },
@@ -698,18 +700,21 @@
       ]
     },
     {
-      "id": "entry-orche-anchor-skip-docs-refactor",
-      "prompt": "Use orche for a pure-documentation typo fix and an internal helper refactor with no UI or cross-surface experience change.",
+      "id": "mgr-prototype-drift-precheck",
+      "prompt": "Use `mgr` to run a pre-implementation blind `verifier` pre-check on an Anchor Bundle prototype (`goal-contract.md` @ `r1` and `prototypes/checkout-p1.html` @ `p1`). The verifier finds the prototype omits the confirmed refund edge case before any product code exists.",
       "expected_route": [
-        "orche"
+        "mgr",
+        "verifier"
       ],
       "must_have_artifacts": [
-        "applies the heuristic trigger table in `references/anchor-prepare.md` and skips `prototyper` (zero forced ceremony)",
-        "proceeds directly from `wish` to `handoff` without requiring an Anchor Bundle prototype draft"
+        "uses standalone `mstar verify init|packet|record` with `--goal-file`, `--prototype-file`, and `--prototype-revision p1` (rendering `## Prototype Baseline` as a pointer only, never inlining raw prototype source)",
+        "records `--verdict prototype-drift` for the pre-implementation prototype baseline issue instead of forcing `impl-drift`",
+        "opens a Steering Memo resolved via `mstar verify resolve-memo` after bumping the prototype to `p2` and re-verifying `on-track`, with zero product edits or `store.db` rows"
       ],
       "hard_fail_if": [
-        "mandates or launches `prototyper` for pure documentation or internal refactors",
-        "adds a mandatory prototype approval gate or `mgr` multi-screen orchestration"
+        "forces `impl-drift` for a pre-implementation prototype baseline issue",
+        "inlines raw prototype source inside the blind packet (causing `verify.packet-contaminated`)",
+        "edits product code, branches, or `store.db` rows from `mgr` or `verifier`"
       ]
     },
     {

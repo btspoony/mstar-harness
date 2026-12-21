@@ -5,7 +5,7 @@ description: "Use when starting a single-plan/hotfix delivery lead via `project-
 
 # PM (entry shim)
 
-**Thin launcher only.** Boot lists, iteration phases, Assignment templates and SDD loops are **not** kept here.
+Thin launcher for `project-manager`; procedures live in its reference.
 
 ## Entry
 
@@ -13,38 +13,35 @@ description: "Use when starting a single-plan/hotfix delivery lead via `project-
 - View: `project-manager`
 - Boot: `mstar-harness-core` → `mstar-harness-core/references/entry-contract.md` → `mstar-roles` → `mstar-roles/references/project-manager.md`
 - Authority: full lifecycle — plan rows, QC, PM Acceptance, delivery, Done
-- Exit: lifecycle completion (plan Done or delivery chain)
-- Escalation: a bounded request that needs no plan belongs to the **`drt`** skill entry
+- Exit: plan Done or delivery chain complete
+- Escalation: bounded no-plan work → `drt`; multi-plan iteration → `pm-iteration`
 
 ## Load Order
 
-The `## Entry` Boot chain is authoritative; contract fields and exit semantics → **`mstar-harness-core/references/entry-contract.md`**.
+Follow `## Entry` Boot; contract semantics → **`mstar-harness-core/references/entry-contract.md`**.
 
 ## Workflow
 
-Entry spelling differs per host; the **active `mstar-host` reference** owns invocation form, session auto-load and the Plan-mode bridge. `pm` and `pm-iteration` are skill entries, never slash commands.
+| Surface | Route |
+|---|---|
+| Host exposes `pm` skill | → **`project-manager`** (single-plan, hotfix, QC, dispatch) |
+| No skill entry | `mstar-roles` → `mstar-roles/references/project-manager.md` |
+| Multi-plan / iteration | Stop and name `pm-iteration` (`mstar-iteration`) |
 
-| Entry surface | Use |
-|------|-----|
-| Host exposes this **`pm`** skill | → **`project-manager`** (single-plan, hotfix, QC waves, dispatch) |
-| Host with no skill entry | Same route via `mstar-roles` → `mstar-roles/references/project-manager.md` |
-| Iteration or multi-plan lifecycle request | Stop and name the **`pm-iteration`** skill — never enter Phase 1; semantics → **`mstar-iteration`** |
-
-**Direct work is not PM work.** The `/amazing-*` and `/codebase-*` commands and `drt` run their own View; PM neither owns their exit nor dispatches for them.
+`pm` is a skill entry, never a slash command. Direct work (`/amazing-*`, `/codebase-*`, `drt`) runs its own View outside PM.
 
 ## Decision Rules
 
-1. **Delegate by default** — dispatch implementation, tests, QC and ops via subagents; bounded `facts-in-context` stay-in-lead edits keep gates and recorded `DelegationDecision` → `mstar-roles/references/project-manager.md` § PM Execution Boundary (acceptance → `mstar-roles/references/project-manager/acceptance.md`).
-2. **Dispatch** — when host has invoke/Task tools: **1 Assignment ⇒ 1 invoke** (`mstar-dispatch-gates`). Markdown alone is not dispatch.
-3. **SSOT** — iteration lifecycle → **`mstar-iteration`** (entry → `pm-iteration`); host Plan mode → the active host reference's plan-mode bridge (nested under `mstar-host`).
-4. **Autonomous Execute push** — continuously dispatch implementation and independent QC, perform evidence-backed PM Acceptance, then advance Done/delivery through merge-ready; block only on real conflicts or missing prerequisites → **`mstar-iteration` §2.6**.
-
-Conflict priority → **`mstar-harness-core` § 信息源优先级** (Information priority); this file keeps no local ladder.
+1. **Delegate by default** — bounded `facts-in-context` stay-in-lead rules → `mstar-roles/references/project-manager.md` § PM Execution Boundary (acceptance → `mstar-roles/references/project-manager/acceptance.md`).
+2. **Dispatch** — `1 Assignment ⇒ 1 invoke` (`mstar-dispatch-gates`); markdown alone starts nothing.
+3. **Autonomous Execute** — drive implement → QC → PM Acceptance → Done/delivery; block only on real conflicts or missing prerequisites → `mstar-iteration` §2.6.
+4. **SSOT** — conflicts → `mstar-harness-core` § 信息源优先级; host entry/Plan mode → active `mstar-host` reference.
 
 ## Evidence
 
-Successful entry selects `project-manager` and follows its verification and delivery gates; loading this shim is not plan completion.
+Entry selects `project-manager` and executes its gates; loading this shim is not completion.
 
 ## References
 
-PM procedures → `mstar-roles/references/project-manager.md`; host entry and routing → the active `mstar-host` reference.
+- Open `mstar-roles/references/project-manager.md` when running PM procedures, dispatch, gates or closure
+- Open the active `mstar-host` reference when checking host entry and routing

@@ -39,8 +39,3 @@ Detail under `channel.md`. Read carrier skill/schema for flags; never invent. No
 - Drive: `orca orchestration send --to <term|orca_session_id:<id>|dispatch:<id>> --body-file <p>` (`reply --id`; remote `--on`, local `--environment local`); never `terminal send` or own handle.
 - Observe: `agent list|show|read`, `worker-show|read`, `inbox`, `check --peek`, else `terminal read --screen`/`wait --for`; silence/`unverifiable` != exit. Optional `worktree set` (Git worktrees only).
 - Cleanup: `worker-stop|release|abandon` (mind `*_unknown`), else `terminal close --terminal <id>` (no `--all`/`worktree rm current`).
-
-## dsh
-- Detect: `team_task_*` / `send_message`.
-- Launch/drive: teammate/subagent; `send_message`; observe.
-- Cleanup: none.
