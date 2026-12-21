@@ -53,14 +53,15 @@ describe("orche pack selection", () => {
     const hostRows = rows.filter((row) => row.condition.includes("`host-"));
     expect(hostRows).toHaveLength(1);
     const found = hostRows[0]!.condition.match(/`host-[a-z0-9-]+`/g) ?? [];
-    expect(found.sort()).toEqual(["`host-dsh`", "`host-herdr`", "`host-herdr-core`", "`host-omp`", "`host-orca`", "`host-rex`"].sort());
+    expect(found.sort()).toEqual(["`host-dsh`", "`host-herdr`", "`host-herdr-core`", "`host-orca`", "`host-rex`", "`host-tern`", "`host-tmux`"].sort());
     expect(hostRows[0]!.page).toBe("`references/channel.md`");
   });
 
-  test("non-host rows route only the report, wish-handoff, dispatch and anchor closure tokens", () => {
+  test("non-host rows route only the report, wish-handoff, dispatch, anchor and carriers closure tokens", () => {
     const nonHost = rows.filter((row) => !row.condition.includes("`host-"));
     expect(nonHost.map((row) => row.page).sort()).toEqual([
       "`references/anchor-prepare.md`",
+      "`references/carriers.md`",
       "`references/dispatch.md`",
       "`references/report.md`",
       "`references/wish-handoff.md`",
@@ -69,6 +70,7 @@ describe("orche pack selection", () => {
     expect(nonHost.find((row) => row.page === "`references/wish-handoff.md`")?.condition).toContain("`wish`");
     expect(nonHost.find((row) => row.page === "`references/dispatch.md`")?.condition).toContain("`dispatch`");
     expect(nonHost.find((row) => row.page === "`references/anchor-prepare.md`")?.condition).toContain("`anchor`");
+    expect(nonHost.find((row) => row.page === "`references/carriers.md`")?.condition).toContain("`carriers`");
   });
 });
 

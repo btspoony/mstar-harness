@@ -41,7 +41,7 @@ Install through each host's native plugin manager, or run `@mstar-harness/cli in
 | Host | MCP | Role Subagents | Runtime Hooks & Gates | Cross-Session `orche` | UI |
 | --- | :---: | :---: | :---: | :---: | :---: |
 | **dsh** | 🔧 Profile | ✅ Agent Teams | ✅ Native gates | ✅ Agent Teams + 🔧 External | ✅ Sidebar |
-| **omp** | ✅ | ✅ | ✅ Coordinator | ✅ `agent://` + 🔧 External | — |
+| **omp** | ✅ | ✅ | ✅ Coordinator | 🔧 External | — |
 | **OpenCode** | ✅ | ✅ | ✅ Tool gates | 🔧 External | — |
 | **ZCode** | ✅ | ✅ | ✅ CLI hooks | 🔧 External | — |
 | **Cursor** | ✅ | ✅ Resumable | — | 🔧 External | — |
@@ -59,11 +59,12 @@ Legend: ✅ built-in/native · 🔧 setup/CLI/external `orche` channel (table be
 
 | Channel | Kind | Detect / Address | Supported Hosts | Notes |
 | --- | :---: | --- | --- | --- |
-| **Orca (`orca`)** | 🔧 Runtime | `$ORCA_TERMINAL_HANDLE` / `TERM_PROGRAM=Orca` | All 12 (`agent launch` / CLI fallback) | Dual-plane: chat + terminal, mail-first (`orchestration send`), optional `worker-start` |
-| **Rex (`rex`)** | 🔧 Terminal mux | `$REX_BLOCK` / `rex whoami --json` | All 12 (CLI) | Split panes, `block.event` paste / `rex send`, OSC 7501 status |
+| **Tern (`tern`)** | 🔧 Terminal mux | `TERM_PROGRAM=tern` / `$TERN_PANE` | All 12 (CLI) | `tern split` / `tern new` returns block id; `send paste` + `send keys enter`, `capture` / `wait` / `process`, `close` only the created block |
+| **tmux (`tmux`)** | 🔧 Terminal mux | `$TMUX` / `$TMUX_PANE` | All 12 (CLI) | `$TMUX` first, else Tern; `split-window` / `new-window -P -F '#{pane_id}'`, literal `send-keys -l` + `Enter`, `capture-pane`, `kill-pane` only the created pane |
 | **Herdr (`herdr` / `herdr-core`)** | 🔧 Terminal mux | `HERDR_ENV=1` / `$HC_TERMINAL_ID` | All 12 (CLI) | Pane / background jobs (`hc run --bg`), `read` / `wait` / `get` |
+| **Rex (`rex`)** | 🔧 Terminal mux | `$REX_BLOCK` / `rex whoami --json` | All 12 (CLI) | Split panes, `block.event` paste / `rex send`, OSC 7501 status |
+| **Orca (`orca`)** | 🔧 Runtime | `$ORCA_TERMINAL_HANDLE` / `TERM_PROGRAM=Orca` | All 12 (`agent launch` / CLI fallback) | Dual-plane: chat + terminal, mail-first (`orchestration send`), optional `worker-start` |
 | **dsh Agent Teams** | ✅ Built-in | `team_task_*` / `send_message` | `dsh` | Native teammates & subagents; pairs with external channels for CLIs |
-| **omp `agent://`** | ✅ Built-in | `agent://<id>` | `omp` | Native peer & history URIs; pairs with external channels for CLIs |
 | **Devin Cloud** | ✅ Built-in | `devin_ticket_manage` / `devin_session_create` | `Devin` | Isolated cloud child VMs with git ref handoff |
 
 Quick install per host (full options in [`INSTALL.md`](INSTALL.md)):
