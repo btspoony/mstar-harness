@@ -2529,6 +2529,7 @@ export const VERIFY_VERDICT_PARITY_FILES = [
   "skills/mstar-verification/references/shared/async-sidecar.md",
   "skills/mstar-verification/references/evaluation/blind-review.md",
   "skills/mstar-roles/references/project-manager/acceptance.md",
+  "skills/orche/references/anchor-prepare.md",
 ] as const;
 
 export type VerifyVerdictsParityResult = {
