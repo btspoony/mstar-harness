@@ -8,6 +8,20 @@ Package-specific histories: [`packages/cli/CHANGELOG.md`](packages/cli/CHANGELOG
 
 ## [Unreleased]
 
+## [6.0.0] - 2026-12-21
+
+### Changed
+
+- **Added Guard 20 for user-facing documentation:** `scripts/drift-lint.ts` now validates `mstar` / `mstar-harness` / `npx @mstar-harness/cli` CLI citations and `mstar_*` MCP names in the root and package READMEs, `INSTALL.md`, `CONCEPTS.md`, `docs/commands.md`, `docs/runtime-reference.md`, and `docs/reusable-lint-workflow.md` against the live command catalogue and tool profiles, while excluding the `INSTALL.md` 5-series retired-command table, migration docs, archived/rejected ADRs, and changelogs.
+- **Corrected 5.0 documentation drift for 6.0:** Aligned `INSTALL.md`, `README.md`/`README_CN.md`, `CONCEPTS.md`, `docs/commands.md`, `docs/runtime-reference.md`, `docs/reusable-lint-workflow.md`, and the `packages/dsh` README pair on retired Codex shells, dual-wave QC, the maintenance tool profile, `host plugin`, `harness report`, repository-scoped collaboration, Qoder's four hooks, the 3-tab collaboration-only panel, live command ids, `@v6` reusable lint examples, and refreshed README pairing hashes.
+- **Host reference split and slimmer `pm-iteration` Boot:** Split `mstar-host` quirks into per-host files under `skills/mstar-host/references/hosts/` plus `enforcement-matrix.md` and `run-origin-disclosure.md`, and moved verbose protocol prose into `skills/mstar-host/references/capability-protocol.md` so the `pm-iteration` Boot footprint stays at or below 42,700 characters across all 12 supported hosts (including `dsh` and `omp`) without dropping rules or invariants.
+- **Shared doctor, Qoder packaging, and verification guard updates:** Unified shared doctor checks across hosts, aligned Qoder plugin packaging projections with the split `mstar-host` references, expanded drift-lint Guard 17 verify-verdict parity to cover `anchor-prepare.md`, and cleaned obsolete verify/discard recovery branches and stale strings.
+- **Light-ceremony docs and contract alignment:** Removed retired frontmatter requirements (`PM Task Board coverage`, `Why batching is safe`) and `report-to-status` hard-gate contradictions in favor of the `mstar-phase-gates` Red/Yellow model; replaced `--status stopped` with `--outcome stopped` across `skills/**`; aligned `plan-quality-bar.md`, `docs/migration-6.0.md`, `docs/runtime-reference.md`, `docs/specs/architecture/store-authority.md`, and the standing RC7 ADR with `assertPlanAdmission` and zero-projection collaboration views; marked compass `start_date` optional; clarified `"two confirmations"` applies only when unresolved threads > 0; added `[--plan <id>]` to `verify record`/`verify status` snippets; updated `CONCEPTS.md` (`host-gate-paths.ts` path, retired file-era docs, and two-seat QC wording).
+
+### Version alignment
+
+- Bump every release surface (monorepo root, @mstar-harness/cli, @mstar-harness/engine, @mstar-harness/commands, @mstar-harness/ui, @mstar-harness/opencode-v2, @mstar-harness/dsh, @mstar-harness/omp, Cursor plugin, Codex plugin, Kimi plugin, Devin plugin, ZCode plugin, omp plugin, Claude plugin, Antigravity plugin, Qoder plugin, StepCode plugin, Agent Plugins manifest, Claude marketplace manifest, ZCode marketplace manifest, StepCode marketplace manifest): **→ 6.0.0**
+
 ## [6.0.0-rc.7] - 2026-12-21
 
 ### Breaking

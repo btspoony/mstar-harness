@@ -6,6 +6,20 @@
 
 ## [Unreleased]
 
+## [6.0.0] - 2026-12-21
+
+### Changed
+
+- **面向用户文档新增 Guard 20：** `scripts/drift-lint.ts` 现校验根与包 README、`INSTALL.md`、`CONCEPTS.md`、`docs/commands.md`、`docs/runtime-reference.md` 与 `docs/reusable-lint-workflow.md` 中的 `mstar` / `mstar-harness` / `npx @mstar-harness/cli` CLI 引用和 `mstar_*` MCP 名称，对照实时命令目录与工具配置，同时排除 `INSTALL.md` 的 5-series 退役命令表、迁移文档、归档/已否决 ADR 与 changelog。
+- **修正 5.0 文档漂移以对齐 6.0：** 同步 `INSTALL.md`、`README.md`/`README_CN.md`、`CONCEPTS.md`、`docs/commands.md`、`docs/runtime-reference.md`、`docs/reusable-lint-workflow.md` 与 `packages/dsh` README 对：已退役 Codex 壳层、双席 QC、maintenance 工具配置、`host plugin`、`harness report`、仓库级协作、Qoder 四个 hook、3 页签纯协作面板、实时命令 id、`@v6` 可复用 lint 示例与刷新后的 README 配对哈希。
+- **宿主参考拆分与 `pm-iteration` Boot 瘦身：** 将 `mstar-host` 宿主差异拆分为 `skills/mstar-host/references/hosts/` 下的分宿主文件以及 `enforcement-matrix.md`、`run-origin-disclosure.md`，并将冗长协议细节移至 `skills/mstar-host/references/capability-protocol.md`，在不丢失任何规则与不变量的前提下，使全部 12 个支持宿主（含 `dsh`、`omp`）的 `pm-iteration` Boot 字符数均 ≤ 42,700。
+- **共享 doctor、Qoder 打包与校验门禁更新：** 统一跨宿主共享 doctor 检查，使 Qoder 插件打包投影与拆分后的 `mstar-host` 参考保持一致，将 drift-lint Guard 17 的 verify verdict 一致性检查扩展至 `anchor-prepare.md`，并清理废弃的 verify/discard 恢复分支与过期文案。
+- **轻仪式文档与契约对齐：** 移除已退役的 frontmatter 字段要求（`PM Task Board coverage`、`Why batching is safe`）以及 `report-to-status` 硬门禁矛盾，统一为 `mstar-phase-gates` Red/Yellow 模型；将 `skills/**` 中的 `--status stopped` 全部替换为 `--outcome stopped`；对齐 `plan-quality-bar.md`、`docs/migration-6.0.md`、`docs/runtime-reference.md`、`docs/specs/architecture/store-authority.md` 与现行 RC7 ADR 对 `assertPlanAdmission` 及零投影协作视图的描述；将 compass `start_date` 标注为可选；明确仅当未解决 thread > 0 时才需两次确认；为 `verify record`/`verify status` 示例补齐 `[--plan <id>]`；修正 `CONCEPTS.md`（`host-gate-paths.ts` 路径、已退役文件时代文档与双席位 QC 表述）。
+
+### 版本对齐
+
+- 提升全部发布面（monorepo 根、@mstar-harness/cli、@mstar-harness/engine、@mstar-harness/commands、@mstar-harness/ui、@mstar-harness/opencode-v2、@mstar-harness/dsh、@mstar-harness/omp、Cursor 插件、Codex 插件、Kimi 插件、Devin 插件、ZCode 插件、omp 插件、Claude 插件、Antigravity 插件、Qoder 插件、StepCode 插件、Agent Plugins 清单、Claude marketplace 清单、ZCode marketplace 清单、StepCode marketplace 清单）：**→ 6.0.0**。
+
 ## [6.0.0-rc.7] - 2026-12-21
 
 ### Breaking
