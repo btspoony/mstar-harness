@@ -727,6 +727,15 @@ describe("goal-verification prepareSlow arming and Goal-confirmed handoff", () =
         confirmation_source: "pending",
         confirmation: "owner-confirmed",
       }),
+      planDocument({
+        goal_contract_revision: "R1",
+        goal_contract_confirmed_revision: "r1",
+        goal_contract_confirmation: "owner-confirmed",
+      }),
+      planDocument({
+        confirmation_source: "owner-confirmed",
+        goal_contract_confirmed_revision: "r1",
+      }),
       [
         "---",
         "goal_contract_revision: r1",

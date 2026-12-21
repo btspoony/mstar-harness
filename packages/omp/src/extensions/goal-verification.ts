@@ -163,13 +163,13 @@ function isOwnerConfirmedAnchorBundle(content: string): boolean {
     }
     for (const key of ["revision", "goal_contract_revision"] as const) {
       const value = fields[key];
-      if (isNonEmptyString(value)) declaredRevisions.add(value.toLowerCase());
+      if (isNonEmptyString(value)) declaredRevisions.add(value);
     }
     for (const key of ["confirmed_revision", "goal_contract_confirmed_revision"] as const) {
       const value = fields[key];
       if (value === undefined) continue;
       if (!isNonEmptyString(value)) return false;
-      confirmedRevisions.add(value.toLowerCase());
+      confirmedRevisions.add(value);
     }
   }
 
@@ -197,8 +197,8 @@ function isOwnerConfirmedAnchorBundle(content: string): boolean {
   }
 
   if (hasNegatedConfirmation || !hasPositiveConfirmation) return false;
-  if (declaredRevisions.size === 0 && confirmedRevisions.size === 0) return false;
-  if (confirmedRevisions.size > 0 && declaredRevisions.size > 0) {
+  if (declaredRevisions.size === 0) return false;
+  if (confirmedRevisions.size > 0) {
     if (confirmedRevisions.size !== declaredRevisions.size) return false;
     for (const rev of confirmedRevisions) {
       if (!declaredRevisions.has(rev)) return false;
