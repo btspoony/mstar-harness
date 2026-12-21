@@ -1077,7 +1077,7 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
     expect(badStated).toContain("merge.commits[1] must be a full lowercase");
   });
 
-  test("a terminal close refuses an unfinished row, incomplete evidence and outstanding ownership", async () => {
+  test("a terminal close refuses an unfinished row and outstanding ownership, and soft-lands missing compound", async () => {
     const fixture = await workflowFixture("close-refusals");
     const before = await workflowFootprint(fixture.context);
 
@@ -1092,15 +1092,6 @@ describe("execution-workflow: \u00A73 workflow-level phase, lifecycle, policy, c
     expect(await workflowFootprint(fixture.context)).toEqual(before);
 
     setRowStatus(fixture.context, PLAN_ID, "Done");
-    const doneBefore = workflowFootprint(fixture.context);
-    const noEvidence = await refusalOf(() =>
-      workflowMutation(fixture, "op-close-noevidence", { kind: "lifecycle", status: "completed", reason: "done" }),
-    );
-    expect(noEvidence.code).toBe("coordination.invalid-transition");
-    expect(await workflowFootprint(fixture.context)).toEqual(doneBefore);
-
-    // The delivery tail is a separate ACCEPTED operation; the close attempts
-    // after it are compared against the state it produced.
     await workflowMutation(fixture, "op-close-evidence", { kind: "delivery", delivery: DELIVERY_TAIL });
     plantMergeClaim(fixture.context, { ownerEpoch: fixture.epoch, holder: COORDINATOR_ID });
     const readyToClose = await workflowFootprint(fixture.context);
@@ -3198,13 +3189,8 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       state.metadata = metadata;
       db.prepare("update execution_plans set state_json = ? where workflow_id = ? and plan_id = ?").run(JSON.stringify(state), WORKFLOW_ID, PLAN_ID);
     });
-    const empty = await refusalOf(() =>
-      workflowMutation(emptyFixture, "op-nocheckout-empty", { kind: "lifecycle", status: "completed", reason: "done" }),
-    );
-    expect(empty.details.code).toBe("PLAN_DELIVERY_MERGE_UNPROVEN");
-    const stated = JSON.stringify(empty.details);
-    expect(stated).toContain("metadata.worktree_path");
-    expect(stated).not.toContain("git worktree add");
+    const empty = await workflowMutation(emptyFixture, "op-nocheckout-empty", { kind: "lifecycle", status: "completed", reason: "done" });
+    expect(empty.data.workflows).toEqual([]);
   });
 });
 

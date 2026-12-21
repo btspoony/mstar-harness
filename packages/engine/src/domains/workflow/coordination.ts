@@ -818,7 +818,7 @@ function deliveryCheckoutOf(
   wording: DeliveryProofWording,
   extraCheckouts: readonly string[] = [],
   fallbackCheckout?: string,
-): { checkout: string; target: string; fallbackFromDeleted?: boolean } | { violations: ValidationResult[] } {
+): { checkout: string; target: string; fallbackReason?: "deleted" | "unrecorded" } | { violations: ValidationResult[] } {
   const code = snapshot.type === "plan" ? "PLAN_DELIVERY_MERGE_UNPROVEN" : "PHASE6_DELIVERY_MERGE_UNPROVEN";
   const recorded = (snapshot.plans ?? [])
     .map((row) => (isPlainObject(row.metadata) ? row.metadata.worktree_path : undefined))
@@ -835,7 +835,7 @@ function deliveryCheckoutOf(
     ) {
       const target = deliveryRef(fallbackCheckout, targetBranch, true);
       if (target !== undefined) {
-        return { checkout: fallbackCheckout, target, fallbackFromDeleted: true };
+        return { checkout: fallbackCheckout, target, fallbackReason: candidates.length > 0 ? "deleted" : "unrecorded" };
       }
     }
     return {
@@ -918,7 +918,7 @@ function deliveryMergeViolations(
     targetTail: "; a recorded merge commit cannot substitute for the missing target ref.",
   }, [], options?.controlCheckout);
   if ("violations" in base) return { kind: "hard", violations: base.violations };
-  const { checkout, target, fallbackFromDeleted } = base;
+  const { checkout, target, fallbackReason } = base;
   const hardMerge = (message: string): DeliveryProofOutcome => ({
     kind: "hard",
     violations: mergeUnproven(
@@ -1065,7 +1065,7 @@ function deliveryMergeViolations(
   return {
     kind: "unproven",
     violations: mergeUnproven(
-      `Workflow '${workflowId}' cannot prove its delivery merge${fallbackFromDeleted === true ? " (recorded worktree was removed on disk; checked control checkout)" : ""}: ${unproven.join("; ")}`,
+      `Workflow '${workflowId}' cannot prove its delivery merge${fallbackReason === "deleted" ? " (recorded worktree was removed on disk; checked control checkout)" : fallbackReason === "unrecorded" ? " (no plan worktree was recorded; checked control checkout)" : ""}: ${unproven.join("; ")}`,
       `Fetch the target branch into the plan checkout and retry the close; if ${deliveryBranch} has no ref there, restore or fetch refs/heads/${deliveryBranch} first, then ${record}. A recorded commit must carry the delivery's own diff \u2014 with several recorded commits the last one must carry every path the delivery changed \u2014 and a squash that resolved conflicts differently has no local proof \u2014 record that outcome instead with 'mstar workflow close --workflow ${workflowId} --outcome stopped --reason <why>'.`,
       "PLAN_DELIVERY_MERGE_UNPROVEN",
     ),

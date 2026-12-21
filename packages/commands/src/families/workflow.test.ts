@@ -922,16 +922,12 @@ describe("accepted-snapshot repair advertisement", () => {
       delivery: { compound: { outcome: "created" } },
     }, { sessionId: SESSION, state: "active" });
     await insertPlanRow(harnessDir, workflow, "row-plan", "Done");
-    const refused = await closeRefused(harnessDir, workflow, { ...sessionContext(), cwd: dirname(harnessDir) });
-    expect(refused).toMatchObject({
-      status: "refused",
-      code: "coordination.invalid-transition",
-      details: { code: "PLAN_DELIVERY_MERGE_UNPROVEN" },
-    });
-    expect(refused.details?.snapshot_repair_supported).toBeUndefined();
-    expect(refused.next).toBeUndefined();
-    expect(String(refused.details?.recovery ?? "")).not.toContain("delivery-snapshot");
-    expect(JSON.stringify(refused)).not.toContain("PHASE6_");
+    const result = await executeCommand("workflow.close", { workflow, reason: "fixture close", harness: harnessDir }, { ...sessionContext(), cwd: dirname(harnessDir) });
+    expect(result).toMatchObject({ status: "ok", code: "workflow.close.ok", exitCode: 0 });
+    const warnings = ((result.data as { recovery?: { warnings?: Array<{ code: string }> } } | undefined)?.recovery?.warnings) ?? [];
+    expect(warnings.some((entry) => entry.code === "delivery.merge-unverified-locally")).toBe(true);
+    expect(JSON.stringify(result)).not.toContain("delivery-snapshot");
+    expect(JSON.stringify(result)).not.toContain("PHASE6_");
   });
 
   test("an iteration without an accepted floor never advertises the snapshot repair", async () => {
