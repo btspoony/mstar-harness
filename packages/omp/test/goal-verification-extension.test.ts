@@ -578,4 +578,71 @@ describe("goal-verification prepareSlow arming and Goal-confirmed handoff", () =
     await emitTurnEnd(harness);
     expect(harness.setModelCalls).toEqual([SLOW]);
   });
+
+  test("newly owner-confirmed Layer 3 Anchor Bundle goal-contract.md restores the prior model once", async () => {
+    const repo = buildRepo();
+    const bundleDir = join(repo.main, ".mstar", "notes", "2026-12-21", "sample-anchor");
+    mkdirSync(bundleDir, { recursive: true });
+    const contractPath = join(bundleDir, "goal-contract.md");
+    writeFileSync(
+      contractPath,
+      planDocument({
+        goal_contract_revision: "r1",
+        goal_contract_confirmed_revision: "r1",
+        goal_contract_confirmation: "pending",
+      }),
+    );
+    const harness = await createHarness({ cwd: repo.main });
+    pluginSettings = { prepareSlow: true };
+
+    await readPrepareSkill(harness);
+    await emitTurnEnd(harness);
+    expect(harness.setModelCalls).toEqual([SLOW]);
+
+    writeFileSync(contractPath, planDocument(CONFIRMED_FIELDS));
+    await emitTurnEnd(harness);
+    expect(harness.setModelCalls).toEqual([SLOW, COORDINATOR]);
+    expect(harness.current()).toEqual(COORDINATOR);
+
+    const secondBundle = join(repo.main, ".mstar", "notes", "2026-12-21", "second-anchor");
+    mkdirSync(secondBundle, { recursive: true });
+    writePlan(secondBundle, "goal-contract.md", CONFIRMED_FIELDS);
+    await emitTurnEnd(harness);
+    expect(harness.setModelCalls).toEqual([SLOW, COORDINATOR]);
+  });
+
+  test("pre-existing owner-confirmed Anchor Bundle before armPrepare does not spuriously trigger", async () => {
+    const repo = buildRepo();
+    const preExisting = join(repo.main, ".mstar", "notes", "2026-12-20", "existing-anchor");
+    mkdirSync(preExisting, { recursive: true });
+    writePlan(preExisting, "goal-contract.md", CONFIRMED_FIELDS);
+    const harness = await createHarness({ cwd: repo.main });
+    pluginSettings = { prepareSlow: true };
+
+    await readPrepareSkill(harness);
+    await emitTurnEnd(harness);
+    expect(harness.setModelCalls).toEqual([SLOW]);
+    expect(harness.current()).toEqual(SLOW);
+
+    const freshBundle = join(repo.main, ".mstar", "notes", "2026-12-21", "fresh-anchor");
+    mkdirSync(freshBundle, { recursive: true });
+    writePlan(freshBundle, "goal-contract.md", CONFIRMED_FIELDS);
+    await emitTurnEnd(harness);
+    expect(harness.setModelCalls).toEqual([SLOW, COORDINATOR]);
+  });
+
+  test("missing plans dir does not block Anchor Bundle handoff", async () => {
+    const repo = buildRepo();
+    rmSync(repo.plans, { recursive: true, force: true });
+    const harness = await createHarness({ cwd: repo.main });
+    pluginSettings = { prepareSlow: true };
+
+    await readPrepareSkill(harness);
+    const bundleDir = join(repo.main, ".mstar", "notes", "2026-12-21", "notes-only");
+    mkdirSync(bundleDir, { recursive: true });
+    writePlan(bundleDir, "goal-contract.md", CONFIRMED_FIELDS);
+    await emitTurnEnd(harness);
+
+    expect(harness.setModelCalls).toEqual([SLOW, COORDINATOR]);
+  });
 });

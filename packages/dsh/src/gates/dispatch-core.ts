@@ -25,7 +25,13 @@ import type {
 } from '@mstar-harness/engine/kernel'
 import type { AssignmentSourceResult } from '@mstar-harness/engine/workflow'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
-import { asRecord, liveConfigValue, ROOT_SESSION_DISPATCH_BINDING, sessionCwdOf } from './_shared.ts'
+import {
+  asRecord,
+  liveConfigValue,
+  MGR_CHILD_DISPATCH_BINDING,
+  ROOT_SESSION_DISPATCH_BINDING,
+  sessionCwdOf,
+} from './_shared.ts'
 import type { Config } from './_shared.ts'
 import { isRootLikeAgent } from './steering.ts'
 import type { SessionHint } from './workflow-selection.ts'
@@ -70,26 +76,42 @@ function callingSessionOf(agent: unknown): 'root' | 'child' | 'unresolvable' {
   return isRootLikeAgent(agent) ? 'root' : 'child'
 }
 
+function isAuthorizedMgrChild(config: Config, agent: unknown): boolean {
+  const header = asRecord(asRecord(asRecord(agent)?.session)?.header)
+  if (header === undefined) return false
+  if (typeof header.parentSession !== 'string' || header.parentSession.trim() === '') return false
+  if (header.origin !== undefined && header.origin !== 'subagent') return false
+  const depth = header.delegationDepth
+  if (depth !== undefined && (typeof depth !== 'number' || depth !== 1)) return false
+  const preset = typeof header.agentPreset === 'string' ? header.agentPreset.trim() : ''
+  if (preset === '') return false
+  const configuredMgrPreset = config.rolePresets?.[MGR_CHILD_DISPATCH_BINDING]?.trim()
+  if (configuredMgrPreset !== undefined && configuredMgrPreset !== '') {
+    return preset === configuredMgrPreset
+  }
+  return preset === MGR_CHILD_DISPATCH_BINDING
+}
+
 /**
  * The anti-recursion CALLER for one dispatch — DERIVED from the calling
  * session, never invented:
  *
- * 1. a CHILD session (or a session the gate cannot read) → EMPTY, whatever
- *    `dispatchBinding` says, so the engine's
- *    `dispatch.anti-recursion.empty-binding` fails closed. A leaf must not
- *    dispatch, and no configuration may lift that;
- * 2. a ROOT session → an explicit `dispatchBinding` (settings / profile) wins
- *    verbatim, and an explicitly blank value stays blank and fails closed;
- * 3. no explicit value on a ROOT session → the coordinator identity
- *    (`ROOT_SESSION_DISPATCH_BINDING`) — a root session in this harness IS the
- *    coordinating agent, so this is an identity read, not a guess.
- *
- * Consequence: a deployment whose coordinator is NOT the root session cannot be
- * served by this field — the binding is a ROOT-session identity, never
- * inherited by a child.
+ * 1. an unresolvable session (no `session.header`) → EMPTY, failing closed
+ *    with `dispatch.anti-recursion.empty-binding`;
+ * 2. an authorized direct `mgr` child session (host-stamped `agentPreset`
+ *    matching `config.rolePresets.mgr`, or `'mgr'` when unconfigured, at
+ *    direct child depth) → `MGR_CHILD_DISPATCH_BINDING` (`'mgr'`), ignoring
+ *    `dispatchBinding` so a child never borrows a root identity and `mgr`
+ *    cannot recursively dispatch `mgr` (`dispatch.anti-recursion.self-type`);
+ * 3. every other CHILD session (`drt` leaf, arbitrary child, grandchild,
+ *    non-subagent origin) → EMPTY, whatever `dispatchBinding` says;
+ * 4. a ROOT session → an explicit `dispatchBinding` wins verbatim (blank
+ *    fails closed), else `ROOT_SESSION_DISPATCH_BINDING`.
  */
 export function dispatchCallerOf(config: Config, agent: unknown): string {
-  if (callingSessionOf(agent) !== 'root') return ''
+  const lineage = callingSessionOf(agent)
+  if (lineage === 'unresolvable') return ''
+  if (lineage === 'child') return isAuthorizedMgrChild(config, agent) ? MGR_CHILD_DISPATCH_BINDING : ''
   const explicit = liveConfigValue(config.dispatchBinding)
   return explicit !== undefined ? explicit : ROOT_SESSION_DISPATCH_BINDING
 }

@@ -765,6 +765,125 @@ describe('the anti-recursion caller is DERIVED from the calling session, never i
     expect(decision.kind).toBe('deny')
     expect(decision.kind === 'deny' && decision.reason).toContain('dispatch.anti-recursion.empty-binding')
   })
+
+  it('an authorized direct mgr child session returns mgr and dispatches leaf seats under hard enforcement', async () => {
+    const mgrChild = {
+      session: {
+        header: {
+          parentSession: 'root-session',
+          origin: 'subagent',
+          delegationDepth: 1,
+          agentPreset: 'mstar-mgr',
+        },
+      },
+    }
+    expect(dispatchCallerOf({ rolePresets: { mgr: 'mstar-mgr' } }, mgrChild)).toBe('mgr')
+    expect(dispatchCallerOf({ rolePresets: { mgr: 'mstar-mgr' }, dispatchBinding: 'project-manager' }, mgrChild)).toBe('mgr')
+
+    const defaultMgrChild = {
+      session: {
+        header: {
+          parentSession: 'root-session',
+          origin: 'subagent',
+          delegationDepth: 1,
+          agentPreset: 'mgr',
+        },
+      },
+    }
+    expect(dispatchCallerOf({}, defaultMgrChild)).toBe('mgr')
+    expect(dispatchCallerOf({ rolePresets: { mgr: 'mstar-mgr' } }, defaultMgrChild)).toBe('')
+
+    const app = booted = await bootApp({ enforcement: 'hard', rolePresets: { mgr: 'mstar-mgr' } })
+    const verifierPrompt = [
+      '---',
+      'execute_as: verifier',
+      'task_category: verification',
+      'task_budget: 1',
+      '---',
+      '## Assignment',
+      'Verify candidate output.',
+    ].join('\n')
+    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(verifierPrompt, mgrChild), defaultAllow)
+    expect(decision).toEqual({ kind: 'allow' })
+  })
+
+  it('an authorized mgr child dispatching execute_as: mgr is refused with dispatch.anti-recursion.self-type', async () => {
+    const mgrChild = {
+      session: {
+        header: {
+          parentSession: 'root-session',
+          origin: 'subagent',
+          delegationDepth: 1,
+          agentPreset: 'mstar-mgr',
+        },
+      },
+    }
+    const app = booted = await bootApp({ enforcement: 'hard', rolePresets: { mgr: 'mstar-mgr' } })
+    const mgrSelfPrompt = [
+      '---',
+      'execute_as: mgr',
+      'task_category: orchestration',
+      '---',
+      '## Assignment',
+      'Self recursion attempt.',
+    ].join('\n')
+    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(mgrSelfPrompt, mgrChild), defaultAllow)
+    expect(decision.kind).toBe('deny')
+    expect(decision.kind === 'deny' && decision.reason).toContain('dispatch.anti-recursion.self-type')
+  })
+
+  it('unauthorized child sessions (drt leaf, grandchild, non-subagent origin, unresolvable) stay fail-closed with empty-binding', async () => {
+    const drtLeaf = {
+      session: {
+        header: {
+          parentSession: 'root-session',
+          origin: 'subagent',
+          delegationDepth: 1,
+          agentPreset: 'mstar-drt',
+        },
+      },
+    }
+    const grandchildMgr = {
+      session: {
+        header: {
+          parentSession: 'mgr-session',
+          origin: 'subagent',
+          delegationDepth: 2,
+          agentPreset: 'mstar-mgr',
+        },
+      },
+    }
+    const sideSession = {
+      session: {
+        header: {
+          parentSession: 'root-session',
+          origin: 'side',
+          delegationDepth: 1,
+          agentPreset: 'mstar-mgr',
+        },
+      },
+    }
+    const config = { rolePresets: { mgr: 'mstar-mgr' }, dispatchBinding: 'mgr' }
+    expect(dispatchCallerOf(config, drtLeaf)).toBe('')
+    expect(dispatchCallerOf(config, grandchildMgr)).toBe('')
+    expect(dispatchCallerOf(config, sideSession)).toBe('')
+    expect(dispatchCallerOf(config, { session: {} })).toBe('')
+
+    const app = booted = await bootApp({ enforcement: 'hard', ...config })
+    const verifierPrompt = [
+      '---',
+      'execute_as: verifier',
+      'task_category: verification',
+      '---',
+      '## Assignment',
+      'Attempted dispatch claiming caller mgr in prose.',
+    ].join('\n')
+    for (const caller of [drtLeaf, grandchildMgr, sideSession, { session: {} }]) {
+      const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(verifierPrompt, caller), defaultAllow)
+      expect(decision.kind).toBe('deny')
+      expect(decision.kind === 'deny' && decision.reason).toContain('dispatch.anti-recursion.empty-binding')
+    }
+  })
 })
 
 /* ---------------------------------- hostile inputs ---------------------------------- */

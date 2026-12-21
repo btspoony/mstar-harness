@@ -180,8 +180,8 @@ export const INCOMPATIBLE_LOADED_ENGINE_RECOVERY =
   "The loaded entry below is the build that answered, and this process keeps the extension registration it already " +
   "loaded: refreshing repository sources changes nothing here. Refresh the installed @mstar-harness/omp package to a " +
   "build that reads this store schema, then start a NEW host process so the registration is loaded from it — a new " +
-  "chat/session in the same process is not equivalent. This registration-lifetime guidance is based on the readable " +
-  "OMP 18.3 SDK, not proof of unknown live 18.8 replacement mechanics. The new host session acquires its own native " +
+  "chat/session in the same process is not equivalent. This registration-lifetime guidance is based on the installed " +
+  "@oh-my-pi/pi-coding-agent SDK contract rather than unverified live process-replacement behavior. The new host " +
   "identity and never inherits an existing coordinator binding, so an existing holder is replaced only through the " +
   "supported recovery with authorization to stop the exact prior holder and its stop attestation/proof. Where an " +
   "independently acquired session identity is acceptable, the separately launched public MCP coordinator route serves " +
