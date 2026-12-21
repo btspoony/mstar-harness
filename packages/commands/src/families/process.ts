@@ -1060,7 +1060,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   // and the recognisable `-c mstar-cleanup.phase=<phase>` gives the probe an identity distinct from the partition sweep
   // (`git worktree list`), so a caller can tell which phase a read belongs to without counting reads. Git ignores the
   // unset config key, so the inventory the read returns is identical to a bare `git worktree list --porcelain`.
-  const probeWorktreeBranches = async (phase: "opening" | "phase" | "post-removal" | "detached"): Promise<Map<string, { branch: string | null; head: string; locked: boolean }>> => {
+  const probeWorktreeBranches = async (phase: "opening" | "phase" | "post-removal" | "detached" | "branch-deletion"): Promise<Map<string, { branch: string | null; head: string; locked: boolean }>> => {
     let raw: string;
     try {
       raw = await cleanupGit(invocation, ["-c", `mstar-cleanup.phase=${phase}`, "worktree", "list", "--porcelain"], main.root);
@@ -1504,6 +1504,10 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
       && localEvidence.some((entry) => entry.branch === target.branch && entry.tip === target.tip && entry.base === evidenceBase && entry.prMerged);
     const deleteSquashBranch = async (tip: string): Promise<boolean> => {
       if (!squashProven) return false;
+      const inventory = await probeWorktreeBranches("branch-deletion");
+      if ([...inventory.values()].some((entry) => entry.branch === row.ref)) {
+        throw cleanupRefused(`cannot delete branch ${row.ref}: it is now checked out in a worktree, so cleanup retained it; detach or remove that checkout, then rerun mstar worktree cleanup.`);
+      }
       const reply = await processReply(invocation, ["git", "update-ref", "-d", `refs/heads/${row.ref}`, tip], main.root);
       return reply.exitCode === 0;
     };
