@@ -107,37 +107,18 @@ right and is wrong.
    between the two, and it must use these two functions so an unknown enum value still falls back to
    the default instead of being forwarded to a read that would refuse it.
 
-4. **A project-scoped surface never falls back to the store-wide list.** `ProjectDetail`'s Issues and
-   Iterations features receive their content as `ReactNode` props, so nothing in the type system
-   stops a host from passing an unfiltered list under a project chip. That is the caller's
-   obligation: inside a project page, a list is that project's records or an absence arm — never the
-   store-wide list, which would be a wrong answer presented as a right one (IA §4).
-
-5. **The project scope chip's clear affordance means "navigate away from the project".** The chip is
-   labelled and carries `data-ms-scope-clear="<projectId>"`; `ProjectDetail` has no handler for it,
-   because the honest meaning is leaving the project page rather than un-scoping it in place. Wire it
-   to that navigation.
-
-6. **`ProjectDetail` takes its two scoped lists as `ReactNode`.** Compose them yourself (they are
-   `Issues` and `Iterations`, scoped), and keep obligation 4.
-
-7. **`ProjectDetail` fixes its feature tabs.** Roadmap, Issues, Iterations, in that order, with
-   Roadmap permanently the default — the constants are `PROJECT_FEATURES` and
-   `DEFAULT_PROJECT_FEATURE`. Do not auto-select the first non-empty feature: the page must have the
-   same shape for every project, and an absent roadmap must stay visible as an absence.
-
-8. **The locale is yours to choose and persist.** Wrap the tree in `<LocaleProvider locale={…}>`. The
+4. **The locale is yours to choose and persist.** Wrap the tree in `<LocaleProvider locale={…}>`. The
    dictionary is imported, not fetched, so there is no loading state; an unrecognised locale string
    falls back to `en`. `useCopy()` returns the whole tree — hand each screen its own section
    (`copy.overview`, `copy.issues`, `copy.milestones`, …) through that screen's `*Copy` prop.
 
-9. **Derive the models once per read, not once per render.** Every `*Model` function walks the
-   whole DTO (`issueListModel` maps every row, `overviewModel` maps every workflow). Call them when a
-   read lands, and memoise against that read — a host that re-derives inside a render pays O(rows) on
-   every keystroke, and a search box that re-reads per character pays it twice. Debounce the search
-   before it reaches a read; derive after the read, never during typing.
+5. **Derive the models once per read, not once per render.** Every `*Model` function walks the
+   whole DTO (`issueListModel` maps every row). Call them when a read lands, and memoise against
+   that read — a host that re-derives inside a render pays O(rows) on every keystroke, and a search
+   box that re-reads per character pays it twice. Debounce the search before it reaches a read;
+   derive after the read, never during typing.
 
-10. **A single-record read's `null` means absent.** If your transport can fail a read, it must answer
+6. **A single-record read's `null` means absent.** If your transport can fail a read, it must answer
    the `unavailable` arm with the store's reason rather than a `null` payload — the resolvers treat
    `null` as "the subject declares nothing here", and collapsing the two would make one fact have two
    answers again.
