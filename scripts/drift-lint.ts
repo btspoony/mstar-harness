@@ -141,6 +141,19 @@
  * steps are their own process (`mstar-audit`, `mstar-knowledge`) are exempt
  * by path. Guard-or-clear-error: a failed `git ls-files` reports the guard as
  * skipped, and an unreadable file becomes one named row.
+ * 17. skills corpus — verify verdicts parity (`checkVerifyVerdictsParity`):
+ * imports `VERIFICATION_VERDICTS` directly from
+ * `packages/engine/src/domains/workflow/verification.ts` and verifies every
+ * verdict token appears in the four core verification skills.
+ * 18. docs parity — `orche` carrier parity (`checkOrcheCarrierParity`):
+ * parses `## <Carrier>` headings from `skills/orche/references/carriers.md`
+ * and verifies the `Cross-Session \`orche\` Channels` / `跨会话 \`orche\` 渠道`
+ * tables in `README.md` and `README_CN.md` list exactly the declared carriers.
+ * 19. code citations — proposed ADR citations (`checkProposedAdrCodeCitations`):
+ * scans non-test, non-changelog source files under `packages/<pkg>/src/` and
+ * `scripts/` (excluding `*.test.*`, `*.spec.*`, `*.generated.*`, `dist/`,
+ * `node_modules/`, and `scripts/drift-lint.ts`) for proposed-ADR `.md` path
+ * citations and fails if any cited file does not exist under `repoRoot`.
  *
  * The forward callout citation check also validates the **binary prefix**
  * of every backticked CLI
@@ -198,6 +211,7 @@ import {
 } from "../packages/engine/src/domains/lint/index.ts";
 import type { ParagraphAnchoringResult } from "../packages/engine/src/domains/lint/index.ts";
 import { AUDIT_CATEGORIES } from "../packages/engine/src/domains/review-qc/index.ts";
+import { VERIFICATION_VERDICTS } from "../packages/engine/src/domains/workflow/verification.ts";
 
 /** see packages/engine/src/domains/lint/markdown-links.ts `checkMarkdownLinks` — this
  * repository's own generated mirrors and assembled changelogs are not
@@ -2508,6 +2522,433 @@ export function findOversizedTestFiles(repoRoot: string): Array<{ file: string; 
   }
 }
 
+export const VERIFY_VERDICT_PARITY_FILES = [
+  "skills/mgr/references/async-shadow-verification.md",
+  "skills/mstar-roles/references/verifier.md",
+  "skills/mstar-roles/references/verifier-methods.md",
+  "skills/mstar-verification/references/shared/async-sidecar.md",
+] as const;
+
+export type VerifyVerdictsParityResult = {
+  filesChecked: number;
+  verdictsChecked: number;
+  failures: string[];
+};
+
+function containsVerdictToken(text: string, token: string): boolean {
+  const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![A-Za-z0-9_-])${escaped}(?![A-Za-z0-9_-])`).test(text);
+}
+
+/**
+ * Guard 17 — verify verdicts parity: every token in `VERIFICATION_VERDICTS`
+ * must appear as a bounded token in each core verification skill file.
+ */
+export function checkVerifyVerdictsParity(
+  repoRoot: string,
+  options?: {
+    files?: readonly string[];
+    verdicts?: readonly string[];
+  },
+): VerifyVerdictsParityResult {
+  const files = options?.files ?? VERIFY_VERDICT_PARITY_FILES;
+  const verdicts = options?.verdicts ?? VERIFICATION_VERDICTS;
+  const failures: string[] = [];
+  for (const rel of files) {
+    let text: string;
+    try {
+      text = readFileSync(join(repoRoot, rel), "utf8");
+    } catch (error) {
+      failures.push(
+        `Guard 17 verify-verdicts-parity: ${rel} is missing or unreadable (${(error as Error).message}) - restore the file or update VERIFY_VERDICT_PARITY_FILES in scripts/drift-lint.ts`,
+      );
+      continue;
+    }
+    const missing = verdicts.filter((verdict) => !containsVerdictToken(text, verdict));
+    if (missing.length > 0) {
+      failures.push(
+        `Guard 17 verify-verdicts-parity: ${rel} omits VERIFICATION_VERDICTS token(s) ${missing
+          .map((verdict) => `"${verdict}"`)
+          .join(", ")} - add the missing verdict(s) to match packages/engine/src/domains/workflow/verification.ts`,
+      );
+    }
+  }
+  return { filesChecked: files.length, verdictsChecked: verdicts.length, failures };
+}
+
+export const ORCH_CARRIERS_DOC = "skills/orche/references/carriers.md";
+export const ORCH_CHANNEL_READMES = ["README.md", "README_CN.md"] as const;
+
+export type OrcheCarrierParityResult = {
+  declaredCarriers: string[];
+  readmesChecked: number;
+  rowsChecked: number;
+  failures: string[];
+};
+
+function updateSimpleFence(
+  line: string,
+  current: { char: string; len: number } | null,
+): { char: string; len: number } | null {
+  const match = line.match(/^[ ]{0,3}(`{3,}|~{3,})(.*)$/);
+  if (!match) return current;
+  const marker = match[1];
+  const rest = match[2];
+  if (current === null) return { char: marker[0], len: marker.length };
+  if (marker[0] === current.char && marker.length >= current.len && rest.trim() === "") return null;
+  return current;
+}
+
+function normalizeCarrierName(raw: string): string {
+  return raw
+    .replace(/\([^)]*\)/g, "")
+    .replace(/（[^）]*）/g, "")
+    .replace(/[`*]/g, "")
+    .trim()
+    .toLowerCase();
+}
+
+/**
+ * Parse declared `## <Carrier>` headings from `skills/orche/references/carriers.md`.
+ */
+export function parseDeclaredOrcheCarriers(markdown: string): string[] {
+  const carriers: string[] = [];
+  const seen = new Set<string>();
+  let fence: { char: string; len: number } | null = null;
+  for (const line of markdown.split(/\r?\n/)) {
+    const nextFence = updateSimpleFence(line, fence);
+    if (nextFence !== fence) {
+      fence = nextFence;
+      continue;
+    }
+    if (fence !== null) continue;
+    const match = line.match(/^##\s+(.+?)\s*#*\s*$/);
+    if (!match) continue;
+    const id = normalizeCarrierName(match[1]);
+    if (id !== "" && !seen.has(id)) {
+      seen.add(id);
+      carriers.push(id);
+    }
+  }
+  return carriers;
+}
+
+function extractReadmeOrcheChannelSection(
+  markdown: string,
+): { found: boolean; rows: Array<{ line: number; cell: string; ids: string[] }> } {
+  const lines = markdown.split(/\r?\n/);
+  const headingRe = /^###\s+(?:Cross-Session\s+`orche`\s+Channels|跨会话\s+`orche`\s+渠道)\s*$/;
+  let fence: { char: string; len: number } | null = null;
+  let headingIdx = -1;
+  for (let i = 0; i < lines.length; i += 1) {
+    const nextFence = updateSimpleFence(lines[i], fence);
+    if (nextFence !== fence) {
+      fence = nextFence;
+      continue;
+    }
+    if (fence !== null) continue;
+    if (headingRe.test(lines[i].trim())) {
+      headingIdx = i;
+      break;
+    }
+  }
+  if (headingIdx === -1) return { found: false, rows: [] };
+
+  const tableLines: Array<{ line: number; text: string }> = [];
+  for (let i = headingIdx + 1; i < lines.length; i += 1) {
+    const trimmed = lines[i].trim();
+    if (trimmed === "") {
+      if (tableLines.length > 0) break;
+      continue;
+    }
+    if (/^#{1,6}\s+/.test(trimmed)) break;
+    if (!trimmed.startsWith("|")) {
+      if (tableLines.length > 0) break;
+      continue;
+    }
+    tableLines.push({ line: i + 1, text: trimmed });
+  }
+
+  const rows: Array<{ line: number; cell: string; ids: string[] }> = [];
+  // see scripts/drift-lint.ts § 18 — skip the header row and alignment separator row when present.
+  const dataLines = tableLines.length >= 2 && /^\|[\s:-]+\|/.test(tableLines[1].text) ? tableLines.slice(2) : tableLines;
+  for (const row of dataLines) {
+    const cells = row.text.split("|").slice(1);
+    const firstCell = (cells[0] ?? "").trim();
+    const backticked = [...firstCell.matchAll(/`([^`]+)`/g)].map((m) => m[1].trim().toLowerCase()).filter(Boolean);
+    const ids = backticked.length > 0 ? backticked : [normalizeCarrierName(firstCell)].filter(Boolean);
+    rows.push({ line: row.line, cell: firstCell, ids });
+  }
+  return { found: true, rows };
+}
+
+/**
+ * Guard 18 — `orche` carrier parity between `skills/orche/references/carriers.md`
+ * and the `Cross-Session \`orche\` Channels` tables in `README.md` / `README_CN.md`.
+ */
+export function checkOrcheCarrierParity(
+  repoRoot: string,
+  options?: {
+    carriersDoc?: string;
+    readmes?: readonly string[];
+  },
+): OrcheCarrierParityResult {
+  const carriersDoc = options?.carriersDoc ?? ORCH_CARRIERS_DOC;
+  const readmes = options?.readmes ?? ORCH_CHANNEL_READMES;
+  const failures: string[] = [];
+
+  let carriersText: string;
+  try {
+    carriersText = readFileSync(join(repoRoot, carriersDoc), "utf8");
+  } catch (error) {
+    return {
+      declaredCarriers: [],
+      readmesChecked: 0,
+      rowsChecked: 0,
+      failures: [
+        `Guard 18 orche-carrier-parity: ${carriersDoc} is missing or unreadable (${(error as Error).message}) - restore ${carriersDoc} so declared carriers can be checked`,
+      ],
+    };
+  }
+
+  const declaredCarriers = parseDeclaredOrcheCarriers(carriersText);
+  if (declaredCarriers.length === 0) {
+    return {
+      declaredCarriers,
+      readmesChecked: 0,
+      rowsChecked: 0,
+      failures: [
+        `Guard 18 orche-carrier-parity: ${carriersDoc} declares no \`## <Carrier>\` headings - declare each supported carrier as a level-2 heading`,
+      ],
+    };
+  }
+
+  const declaredSet = new Set(declaredCarriers);
+  let readmesChecked = 0;
+  let rowsChecked = 0;
+
+  for (const readme of readmes) {
+    let text: string;
+    try {
+      text = readFileSync(join(repoRoot, readme), "utf8");
+    } catch (error) {
+      failures.push(
+        `Guard 18 orche-carrier-parity: ${readme} is missing or unreadable (${(error as Error).message}) - restore ${readme} or update ORCH_CHANNEL_READMES in scripts/drift-lint.ts`,
+      );
+      continue;
+    }
+    readmesChecked += 1;
+    const section = extractReadmeOrcheChannelSection(text);
+    if (!section.found) {
+      failures.push(
+        `Guard 18 orche-carrier-parity: ${readme} is missing the \`### Cross-Session \`orche\` Channels\` / \`### 跨会话 \`orche\` 渠道\` heading - restore the section table matching ${carriersDoc}`,
+      );
+      continue;
+    }
+    if (section.rows.length === 0) {
+      failures.push(
+        `Guard 18 orche-carrier-parity: ${readme} has an empty \`orche\` channel table - populate rows matching ${carriersDoc} (${declaredCarriers.join(", ")})`,
+      );
+      continue;
+    }
+
+    const seenInReadme = new Map<string, number>();
+    for (const row of section.rows) {
+      rowsChecked += 1;
+      if (row.ids.length === 0) {
+        failures.push(
+          `Guard 18 orche-carrier-parity: ${readme}:${row.line} has an empty channel cell - list a declared carrier from ${carriersDoc} (${declaredCarriers.join(", ")})`,
+        );
+        continue;
+      }
+      for (const id of row.ids) {
+        if (!declaredSet.has(id)) {
+          failures.push(
+            `Guard 18 orche-carrier-parity: ${readme}:${row.line} lists undeclared carrier "${id}" (cell: ${row.cell}) - remove it or declare \`## ${id}\` in ${carriersDoc}`,
+          );
+          continue;
+        }
+        const prevLine = seenInReadme.get(id);
+        if (prevLine !== undefined) {
+          failures.push(
+            `Guard 18 orche-carrier-parity: ${readme}:${row.line} duplicates carrier "${id}" (already listed on line ${prevLine}) - keep one entry per carrier matching ${carriersDoc}`,
+          );
+        } else {
+          seenInReadme.set(id, row.line);
+        }
+      }
+    }
+
+    const missing = declaredCarriers.filter((id) => !seenInReadme.has(id));
+    if (missing.length > 0) {
+      failures.push(
+        `Guard 18 orche-carrier-parity: ${readme} omits declared carrier(s) ${missing
+          .map((id) => `"${id}"`)
+          .join(", ")} from ${carriersDoc} - add the missing row(s) to the \`orche\` channel table`,
+      );
+    }
+  }
+
+  return { declaredCarriers, readmesChecked, rowsChecked, failures };
+}
+
+const PROPOSED_ADR_SOURCE_EXTS = [
+  ".ts",
+  ".tsx",
+  ".mts",
+  ".cts",
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+  ".sh",
+  ".bash",
+  ".zsh",
+  ".py",
+  ".rs",
+  ".go",
+  ".css",
+  ".html",
+  ".json",
+  ".yaml",
+  ".yml",
+  ".toml",
+  ".md",
+] as const;
+
+const PROPOSED_ADR_EXCLUDED_FILE_RE = /\.(?:test|spec|generated)\.[^./]+$/i;
+const PROPOSED_ADR_CHANGELOG_RE = /^CHANGELOG.*\.md$/i;
+const PROPOSED_ADR_CITATION_RE = new RegExp(["docs", "adr", "proposed", "[A-Za-z0-9._/-]+\\.md"].join("\\/"), "g");
+
+export type ProposedAdrCodeCitationResult = {
+  filesScanned: number;
+  citationsChecked: number;
+  failures: string[];
+};
+
+function isExcludedProposedAdrSourceFile(rel: string): boolean {
+  const normalized = rel.replace(/\\/g, "/");
+  if (normalized === "scripts/drift-lint.ts") return true;
+  const parts = normalized.split("/");
+  if (parts.includes("dist") || parts.includes("node_modules")) return true;
+  const name = parts[parts.length - 1] ?? "";
+  if (PROPOSED_ADR_EXCLUDED_FILE_RE.test(name)) return true;
+  if (PROPOSED_ADR_CHANGELOG_RE.test(name)) return true;
+  return !PROPOSED_ADR_SOURCE_EXTS.some((ext) => name.endsWith(ext));
+}
+
+function collectProposedAdrScanFiles(repoRoot: string): { rootsFound: number; files: string[]; readFailures: string[] } {
+  const files: string[] = [];
+  const readFailures: string[] = [];
+  let rootsFound = 0;
+
+  const visit = (absDir: string): void => {
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(absDir, { withFileTypes: true });
+    } catch (error) {
+      readFailures.push(
+        `Guard 19 proposed-adr-code-citation: failed to read directory ${relative(repoRoot, absDir)} (${(error as Error).message})`,
+      );
+      return;
+    }
+    for (const entry of entries) {
+      const full = join(absDir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name === "dist" || entry.name === "node_modules") continue;
+        visit(full);
+      } else if (entry.isFile()) {
+        const rel = relative(repoRoot, full).replace(/\\/g, "/");
+        if (!isExcludedProposedAdrSourceFile(rel)) files.push(rel);
+      }
+    }
+  };
+
+  const packagesDir = join(repoRoot, "packages");
+  if (existsSync(packagesDir)) {
+    let pkgEntries: Dirent[] = [];
+    try {
+      pkgEntries = readdirSync(packagesDir, { withFileTypes: true });
+      rootsFound += 1;
+    } catch (error) {
+      readFailures.push(`Guard 19 proposed-adr-code-citation: failed to read packages/ (${(error as Error).message})`);
+    }
+    for (const pkg of pkgEntries) {
+      if (!pkg.isDirectory()) continue;
+      const srcDir = join(packagesDir, pkg.name, "src");
+      if (existsSync(srcDir) && statSync(srcDir).isDirectory()) visit(srcDir);
+    }
+  }
+
+  const scriptsDir = join(repoRoot, "scripts");
+  if (existsSync(scriptsDir) && statSync(scriptsDir).isDirectory()) {
+    rootsFound += 1;
+    visit(scriptsDir);
+  }
+
+  return { rootsFound, files: files.sort(), readFailures };
+}
+
+/**
+ * Guard 19 — verify every `docs/adr/proposed/...md` path cited in non-test,
+ * non-changelog code under `packages/*\/src/` and `scripts/` exists on disk.
+ */
+export function checkProposedAdrCodeCitations(repoRoot: string): ProposedAdrCodeCitationResult {
+  const { rootsFound, files, readFailures } = collectProposedAdrScanFiles(repoRoot);
+  if (rootsFound === 0) {
+    return {
+      filesScanned: 0,
+      citationsChecked: 0,
+      failures: [
+        "Guard 19 proposed-adr-code-citation: neither packages/ nor scripts/ exists under repoRoot - run from the repository root",
+      ],
+    };
+  }
+
+  const failures: string[] = [...readFailures];
+  let citationsChecked = 0;
+
+  for (const rel of files) {
+    let text: string;
+    try {
+      text = readFileSync(join(repoRoot, rel), "utf8");
+    } catch (error) {
+      failures.push(
+        `Guard 19 proposed-adr-code-citation: failed to read ${rel} (${(error as Error).message}) - fix file permissions or remove the unreadable file`,
+      );
+      continue;
+    }
+    const lines = text.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i];
+      PROPOSED_ADR_CITATION_RE.lastIndex = 0;
+      for (const match of line.matchAll(PROPOSED_ADR_CITATION_RE)) {
+        const cited = match[0];
+        citationsChecked += 1;
+        if (cited.split("/").includes("..")) {
+          failures.push(
+            `Guard 19 proposed-adr-code-citation: ${rel}:${i + 1} cites invalid path traversal "${cited}" - replace with a valid repo-relative ADR path`,
+          );
+          continue;
+        }
+        let isFile = false;
+        try {
+          isFile = statSync(join(repoRoot, cited)).isFile();
+        } catch {
+          isFile = false;
+        }
+        if (!isFile) {
+          failures.push(
+            `Guard 19 proposed-adr-code-citation: ${rel}:${i + 1} cites missing "${cited}" - update the citation to an existing docs/adr/ file or remove the stale pointer`,
+          );
+        }
+      }
+    }
+  }
+
+  return { filesScanned: files.length, citationsChecked, failures };
+}
+
 function reportOversizedTests(): void {
   for (const { file, lines } of findOversizedTestFiles(root)) {
     console.warn(`advisory: oversized test file ${file} (${lines} lines; threshold 2000)`);
@@ -3027,6 +3468,18 @@ if (import.meta.main) {
   const retiredStageHits = checkRetiredStageNames(retiredStage.files);
   for (const row of retiredStageHits.hits) fail(row);
 
+  /* see scripts/drift-lint.ts § 17 — verify verdicts parity */
+  const verifyVerdicts = checkVerifyVerdictsParity(root);
+  for (const row of verifyVerdicts.failures) fail(row);
+
+  /* see scripts/drift-lint.ts § 18 — orche carrier parity */
+  const orcheCarriers = checkOrcheCarrierParity(root);
+  for (const row of orcheCarriers.failures) fail(row);
+
+  /* see scripts/drift-lint.ts § 19 — proposed ADR code citations */
+  const proposedAdrCitations = checkProposedAdrCodeCitations(root);
+  for (const row of proposedAdrCitations.failures) fail(row);
+
 /* ------------------------------------------------------------------ */
 /* Guard 14: gate-surface self-approval (allowlists + budget manifest) */
 /* ------------------------------------------------------------------ */
@@ -3097,6 +3550,24 @@ if (import.meta.main) {
       : "skipped (git ls-files failed)"
   }`;
 
+  const verifyVerdictsSummary = `Guard 17 verify verdicts parity ${verifyVerdicts.filesChecked} files checked, ${verifyVerdicts.verdictsChecked} verdicts, ${
+    verifyVerdicts.failures.length === 0
+      ? "OK"
+      : `FAIL (${verifyVerdicts.failures.length} violation${verifyVerdicts.failures.length === 1 ? "" : "s"})`
+  }`;
+
+  const orcheCarriersSummary = `Guard 18 orche carrier parity ${orcheCarriers.declaredCarriers.length} carriers, ${orcheCarriers.readmesChecked} READMEs, ${orcheCarriers.rowsChecked} rows, ${
+    orcheCarriers.failures.length === 0
+      ? "OK"
+      : `FAIL (${orcheCarriers.failures.length} violation${orcheCarriers.failures.length === 1 ? "" : "s"})`
+  }`;
+
+  const proposedAdrSummary = `Guard 19 proposed ADR code citations ${proposedAdrCitations.filesScanned} files scanned, ${proposedAdrCitations.citationsChecked} citations, ${
+    proposedAdrCitations.failures.length === 0
+      ? "OK"
+      : `FAIL (${proposedAdrCitations.failures.length} violation${proposedAdrCitations.failures.length === 1 ? "" : "s"})`
+  }`;
+
   reportOversizedTests();
   reportRuleDuplication(ruleDuplication);
   reportParagraphAnchoring(paragraphAnchoring);
@@ -3104,12 +3575,12 @@ if (import.meta.main) {
     console.error(`drift-lint: ${failures.length} violation(s) found\n`);
     for (const f of failures) console.error(`  ✗ ${f}`);
     console.error(
-      `\nchecked ${calloutsChecked} Engine-check callouts (${cliCitationsChecked} CLI citations prefix-checked against ${binNames.length} declared bins; ${useCliScan.filesScanned} use-cli skill files with ${useCliScan.cliCitationsChecked} full-text citations) against ${unionExports.size} engine exports and ${cliCommands.size} CLI commands; ${categoryTokensChecked} audit category tokens; README bilingual pairing ${bilingualStatus}; ${ephemeralFilesScanned} skill files (${ephemeralCitationsFound} ephemeral citations); ${rolesSummary}; ${fiveQuestion.checked} runtime mstar-* skills pass five-question lint (${fiveQuestion.failures.length} violations); provenance scan ${provenance.filesScanned} repo text files (${provenance.citationsFound} provenance citations); ${markdownLinksSummary}; ${skillBudgetsSummary}; ${ruleDuplicationSummary}; ${paragraphAnchoringSummary}; ${adrSummary}; ${skillIndexSummary}; ${referenceSummary}; ${retiredStageSummary}; ${gateSurfaceSummary}`,
+      `\nchecked ${calloutsChecked} Engine-check callouts (${cliCitationsChecked} CLI citations prefix-checked against ${binNames.length} declared bins; ${useCliScan.filesScanned} use-cli skill files with ${useCliScan.cliCitationsChecked} full-text citations) against ${unionExports.size} engine exports and ${cliCommands.size} CLI commands; ${categoryTokensChecked} audit category tokens; README bilingual pairing ${bilingualStatus}; ${ephemeralFilesScanned} skill files (${ephemeralCitationsFound} ephemeral citations); ${rolesSummary}; ${fiveQuestion.checked} runtime mstar-* skills pass five-question lint (${fiveQuestion.failures.length} violations); provenance scan ${provenance.filesScanned} repo text files (${provenance.citationsFound} provenance citations); ${markdownLinksSummary}; ${skillBudgetsSummary}; ${ruleDuplicationSummary}; ${paragraphAnchoringSummary}; ${adrSummary}; ${skillIndexSummary}; ${referenceSummary}; ${retiredStageSummary}; ${verifyVerdictsSummary}; ${orcheCarriersSummary}; ${proposedAdrSummary}; ${gateSurfaceSummary}`,
     );
     process.exit(1);
   }
 
   console.log(
-    `drift-lint: OK — ${calloutsChecked} Engine-check callouts reference real exports (${unionExports.size}) and CLI commands (${cliCommands.size}); ${cliCitationsChecked} CLI citations prefix-checked against ${binNames.length} declared bins (${useCliScan.filesScanned} use-cli skill files, ${useCliScan.cliCitationsChecked} full-text citations); engine spec citations resolve; ${categoryTokensChecked} audit category tokens match AUDIT_CATEGORIES; README bilingual pairing ${bilingualStatus}; ${ephemeralFilesScanned} skill files clean of ephemeral citations; ${rolesSummary}; ${fiveQuestion.checked} runtime mstar-* skills pass five-question lint (${fiveQuestion.failures.length} violations); provenance scan ${provenance.filesScanned} repo text files (${provenance.citationsFound} provenance citations); ${markdownLinksSummary}; ${skillBudgetsSummary}; ${ruleDuplicationSummary}; ${paragraphAnchoringSummary}; ${adrSummary}; ${skillIndexSummary}; ${referenceSummary}; ${retiredStageSummary}; ${gateSurfaceSummary}`,
+    `drift-lint: OK — ${calloutsChecked} Engine-check callouts reference real exports (${unionExports.size}) and CLI commands (${cliCommands.size}); ${cliCitationsChecked} CLI citations prefix-checked against ${binNames.length} declared bins (${useCliScan.filesScanned} use-cli skill files, ${useCliScan.cliCitationsChecked} full-text citations); engine spec citations resolve; ${categoryTokensChecked} audit category tokens match AUDIT_CATEGORIES; README bilingual pairing ${bilingualStatus}; ${ephemeralFilesScanned} skill files clean of ephemeral citations; ${rolesSummary}; ${fiveQuestion.checked} runtime mstar-* skills pass five-question lint (${fiveQuestion.failures.length} violations); provenance scan ${provenance.filesScanned} repo text files (${provenance.citationsFound} provenance citations); ${markdownLinksSummary}; ${skillBudgetsSummary}; ${ruleDuplicationSummary}; ${paragraphAnchoringSummary}; ${adrSummary}; ${skillIndexSummary}; ${referenceSummary}; ${retiredStageSummary}; ${verifyVerdictsSummary}; ${orcheCarriersSummary}; ${proposedAdrSummary}; ${gateSurfaceSummary}`,
   );
 }
