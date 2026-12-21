@@ -4,21 +4,21 @@ Runtime: `mstar verify` (`init|packet|record|status`).
 
 ## Input boundary
 
-Accept the three inputs/exclusions in `mstar-roles/references/verifier-methods.md` § Blind packet: confirmed Goal Contract/revision, prototype/`N/A`, and one entry per locked criterion.
+Accept the 3-input packet — or 4-input async sidecar packet (`../shared/async-sidecar.md` § Blind diff verification) — per `mstar-roles/references/verifier-methods.md` § Blind packet: Goal Contract/rev, prototype/`N/A` (`## Prototype Baseline` pointer via `--prototype-file`/`--prototype-revision`, no raw source), and locked criteria (standard) or Base + CP-k bundles plus In-slice/Deferred claims (sidecar).
 
-The packet excludes source, diffs, identities, plan narrative, task reports, self-assessments, QC opinions, producer verdicts, previous judgments or scores, operator ratings and feedback exports. Preserve the user-visible inputs and transitions needed to reproduce the judgment; redaction must not remove the decisive fact.
+Exclude source, diffs, identities, plan/task narrative, self-assessments, QC opinions, prior verdicts/scores, operator ratings and feedback exports; preserve decisive user-visible inputs/transitions.
 
 ## Eligibility
 
-A blind judgment requires a fresh, uninvolved session. PM records the reviewer's model-family identity or unavailability, session independence and truncation separately from the packet.
+Requires a fresh, uninvolved session. PM records model-family identity/unavailability, session independence and truncation out of band.
 
-If prior involvement, author identity, solution rationale, diffs, earlier verdicts, a suggested score, human label or feedback export leaks in, or the packet is truncated, disclose the reason and uncovered claims and request a clean reassignment. If family or session independence is unobservable, record that limitation. Never label ongoing consultation blind.
+On leaked excluded inputs or truncation, disclose reason and uncovered claims and request clean reassignment. If independence is unobservable, record that limitation; never label ongoing consultation blind.
 
 ## Procedure
 
-1. Check packet completeness and contamination before judging. A missing criterion is `missing`, not a product failure.
-2. State falsifying observations from the confirmed contract, then freeze claim rows using `methodology.md` and `visual.md` where applicable.
-3. Assign optional ratings only after observations are frozen. Do not inspect producer ratings, human labels or other judges' conclusions.
-4. Return the claim rows, coverage counts, limitations and any optional dimensional ratings. No total score.
+1. Check completeness and contamination first; a missing criterion is `missing`, not product failure.
+2. State falsifiers from the confirmed contract; freeze claim rows via `methodology.md` and `visual.md`.
+3. Optional ratings follow `scoring-rubric.md` (`uncalibrated`, non-gating; offline calibration retired) only after rows freeze.
+4. Return claim rows, coverage counts, limitations, optional ratings (no total), and — for `mstar verify record` — one state: `on-track` | `impl-drift` | `prototype-drift` | `goal-or-assumption-break` | `evidence-missing` (`prototype-drift` for pre-impl prototype issues).
 
-A weak or missing test is an evidence gap, not proof the product fails. A human rating may cover an abstained dimension on exactly the same evidence, but never a missing criterion or the blind conclusion.
+A weak/missing test is an evidence gap. A human rating may cover an `abstained` dimension on the same evidence, never a missing criterion or blind conclusion.

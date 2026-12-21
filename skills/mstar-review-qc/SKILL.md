@@ -42,7 +42,7 @@ Dual override 的 initial wave 需要两个角色 ID 分别为 `qc-specialist`�
 - **`Findings cleanup: zero-residual`**（显式 opt-in）：可修的 Warning / Suggestion / Critical 走 fix-now + targeted re-review，不留作 open issue 配 `Approve with residuals` 收口；`nit` 当场修或丢弃（不捕获）。仅真 blocker-defer 可留 open（不含 `critical`，`critical` 须当场修复或走显式 risk acceptance 并按 §4 关闭）。
 - **`Findings cleanup: allow-residual`**（默认）：阻断项修复后仍有 Warning / Suggestion 或技术债时，在离 `InReview` 前捕获为该 plan 的 linked open issues；`Approve with residuals` 仅在无 open `Critical` 时可用。汇总与各报告面披露 open 清单（issue id + severity + tracking location；close 面另含 blocker-defer 标记；无 open 时写 `N/A — none open`）。
 - `severity` 枚举以 `mstar-artifacts/references/status-and-residuals.md` 为准；关闭由 issue-store contract §4 的关闭权威独立执行（`resolved` / `waived` / `duplicate` / `superseded`；计划内 `mstar plan issue-close`），捕获不等于关闭。
-- 主 plan 仅作人类索引，不作唯一 SSOT。按当前 cleanup 模式未捕获确认 findings（`allow-residual`）或未清干净可修 findings（`zero-residual`）时，plan 不能进入 `Done`。
+- 主 plan 仅作索引，非唯一 SSOT。Red 硬阻断仅限未解 `Critical`、`zero-residual` opt-in 未清 findings（`coordination.findings-open`）或未处置 Steering Memo（`coordination.steering-unresolved`）；`allow-residual` 下缺失本地 QC/披露软着陆为 Yellow `recovery.warnings[]`（`completion.qc-advisory` / `completion.acceptance-advisory` → **`mstar-phase-gates`**）。
 
 ### Finding 关闭与验证
 
@@ -67,7 +67,7 @@ Dual override 的 initial wave 需要两个角色 ID 分别为 `qc-specialist`�
 - **截断报告保留 verdict**：席位触达预算并声明 `Truncated coverage:` 时，其 verdict 仍有效，不升级为 `Unconfirmed`（`Unconfirmed` 专指证据通道失败）。
 - **未覆盖范围阻断批准**：verdict 只覆盖已审范围；Assignment 范围未完整覆盖时 gate decision 不能为 `Approve`。PM 二选一：按 targeted re-review 补完未覆盖范围，或显式收窄 `Review range` 并把依据记入 `qc-consolidated.md` 后再收敛，其余截断范围如实标为 `unreviewed`。
 
-> **Engine check:** run `mstar review validate-qc-report <report.md>` on each seat report (and `mstar roles dispatch <assignment-file>` for the Assignment-side round-bounding gate — `budget` + `return_shape` on review / audit rounds, plus the canonical `task_budget` capacity field on non-review / non-audit rounds; field guidance → `mstar-roles/references/project-manager/dispatch-and-assignment.md`; the review caps above are unchanged; engine `validateQcReport`). On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+> **Engine check:** run `mstar review validate-qc-report <report.md>` on dispatched seat reports (`validateQcReport`; skipped when `--pr-bot` + `--risks none` selects 0 seats; lint warnings soft-land as `completion.qc-advisory`), and `mstar roles dispatch <assignment-file>` (`budget` + `return_shape` or `task_budget` → `mstar-roles/references/project-manager/dispatch-and-assignment.md`). On `roles dispatch` `fail`, fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 ## 证据规则（PM · consolidated 输入）
 
