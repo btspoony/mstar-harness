@@ -114,7 +114,7 @@ export type PhaseGateResult = {
 /** see skills/mstar-iteration/SKILL.md - Narrowed shape of a valid compass frontmatter (mirrors the zod 4 schema semantics previously used). */
 type CompassShape = {
   iteration_id: string;
-  start_date: string;
+  start_date?: string;
   status: string;
   iteration_base_branch: string;
   target_branch: string;
@@ -163,7 +163,15 @@ function validateCompassShape(doc: Record<string, unknown>): CompassShapeResult 
   };
 
   expectString("iteration_id", { min: 1 });
-  expectString("start_date", { regex: DATE_RE });
+
+  const start_date = doc.start_date;
+  if (start_date !== undefined) {
+    if (typeof start_date !== "string") {
+      issues.push({ path: ["start_date"], message: `expected string, received ${typeName(start_date)}` });
+    } else if (!DATE_RE.test(start_date)) {
+      issues.push({ path: ["start_date"], message: `string must match ${DATE_RE}` });
+    }
+  }
 
   const status = doc.status;
   if (typeof status !== "string" || !(COMPASS_STATUSES as readonly string[]).includes(status)) {
@@ -205,7 +213,7 @@ function validateCompassShape(doc: Record<string, unknown>): CompassShapeResult 
     ok: true,
     data: {
       iteration_id: doc.iteration_id as string,
-      start_date: doc.start_date as string,
+      ...(start_date !== undefined ? { start_date: start_date as string } : {}),
       status: status as string,
       iteration_base_branch: doc.iteration_base_branch as string,
       target_branch: doc.target_branch as string,
@@ -225,9 +233,8 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 /**
  * Validate a parsed delivery-compass.md frontmatter (mstar-iteration §1.3 +
- * iteration-compass-template.md Fields guide). `end_date` is required only
- * when `status: completed` (Phase 3 §3.4) and is a violation while the
- * iteration is still `active`/`locked`.
+ * iteration-compass-template.md Fields guide). `start_date` and `end_date` are
+ * optional; when provided, each must match `YYYY-MM-DD`.
  */
 export function validateCompassFrontmatter(doc: unknown): GateResult {
   if (!isPlainObject(doc)) {
@@ -237,7 +244,7 @@ export function validateCompassFrontmatter(doc: unknown): GateResult {
         violation(
           "medium",
           "COMPASS_INVALID_FIELD",
-          "Compass frontmatter must be a YAML object with iteration_id / start_date / status / iteration_base_branch / target_branch (template: mstar-iteration \u00a71.3)",
+          "Compass frontmatter must be a YAML object with iteration_id / status / iteration_base_branch / target_branch (template: mstar-iteration \u00a71.3)",
           "Fix the frontmatter of {ITERATION_DIR}/<iteration-id>/delivery-compass.md",
         ),
       ],
@@ -258,29 +265,7 @@ export function validateCompassFrontmatter(doc: unknown): GateResult {
       }),
     };
   }
-  const violations: ValidationResult[] = [];
-  const { status, end_date } = parsed.data;
-  if (status === "completed" && end_date === undefined) {
-    violations.push(
-      violation(
-        "high",
-        "COMPASS_END_DATE_REQUIRED",
-        "Compass frontmatter status is 'completed' but end_date is missing \u2014 end_date is required at iteration-close (mstar-iteration \u00a73.4, template Fields guide)",
-        "Add `end_date: YYYY-MM-DD` to the frontmatter",
-      ),
-    );
-  }
-  if (status !== "completed" && end_date !== undefined) {
-    violations.push(
-      violation(
-        "medium",
-        "COMPASS_END_DATE_NOT_ALLOWED",
-        `Compass frontmatter sets end_date while status is '${status}' \u2014 end_date is only written at iteration-close (mstar-iteration \u00a73.4)`,
-        "Remove end_date until iteration-close",
-      ),
-    );
-  }
-  return { ok: violations.length === 0, violations };
+  return { ok: true, violations: [] };
 }
 
 /** see skills/mstar-iteration/SKILL.md - Plan ids registered in compass frontmatter `plans` (non-empty strings only). */

@@ -7,6 +7,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
+import { BLOCKING_MOVE_PHASES_SQL } from "./collaboration-baseline.js";
 import { SEVERITY_ORDER, type GateResult, type Severity, type ValidationResult } from "./core.js";
 import {
   parseDocumentFrontmatterEntries,
@@ -2202,8 +2203,8 @@ export function blockingMoveFor(
 ): Readonly<{ operationId: string; phase: IssueMovePhase }> | null {
   const row = db
     .prepare(
-      "select operation_id, phase from issue_moves where role = 'source' and source_issue_id = ? " +
-        "and phase in ('staged','verified','switched')",
+      `select operation_id, phase from issue_moves where role = 'source' and source_issue_id = ? ` +
+        `and phase in (${BLOCKING_MOVE_PHASES_SQL})`,
     )
     .get(sourceIssueId) as Record<string, unknown> | undefined;
   if (row === undefined) return null;
@@ -2231,8 +2232,8 @@ export function blockingMoveForRef(
 ): Readonly<{ operationId: string; phase: IssueMovePhase }> | null {
   const row = db
     .prepare(
-      "select operation_id, phase from issue_moves where role = 'source' and issue_ref = ? " +
-        "and phase in ('staged','verified','switched')",
+      `select operation_id, phase from issue_moves where role = 'source' and issue_ref = ? ` +
+        `and phase in (${BLOCKING_MOVE_PHASES_SQL})`,
     )
     .get(issueRef) as Record<string, unknown> | undefined;
   if (row === undefined) return null;
@@ -2357,7 +2358,7 @@ export function frozenMoveRefusal(db: StoreDb, cause: unknown, recordId?: string
   const message = cause instanceof Error ? cause.message : String(cause);
   if (!message.includes("issue.move-in-progress")) return null;
   const rows = db
-    .prepare(`select ${MOVE_COLUMNS} from issue_moves where role = 'source' and phase in ('staged','verified','switched') order by created_at`)
+    .prepare(`select ${MOVE_COLUMNS} from issue_moves where role = 'source' and phase in (${BLOCKING_MOVE_PHASES_SQL}) order by created_at`)
     .all() as Array<Record<string, unknown>>;
   if (rows.length === 0) return null;
   const records = rows.map(moveRowToRecord);
