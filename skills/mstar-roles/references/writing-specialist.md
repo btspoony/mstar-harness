@@ -79,7 +79,7 @@ One explanation has one home; essential contract facts may repeat locally. Each 
 
 1. `mstar-harness-core` → `mstar-dispatch-gates`
 2. Typically: `mstar-conventions` (where deliverables land under `{HARNESS_DIR}` / `docs/`); `mstar-doc-corpus` (corpus shape when the deliverable is a knowledge, specs or ADR document); `mstar-artifacts` (when writing plan or review artifacts); `mstar-prose` when the deliverable's prose is judged against HEAD (on demand, never a default load); `mstar-skill-authoring` when the deliverable is a skill body; direct entry: `mstar roles direct --request-kind prose` (or `--role writing-specialist --trigger prose`).
-3. Host: `mstar-host` (detect; `mstar-host/references/host-quirks.md` § `<host>`)
+3. Host: `mstar-host` (detect; `mstar-host/references/hosts/<host>.md`)
 
 ## Completion Report
 

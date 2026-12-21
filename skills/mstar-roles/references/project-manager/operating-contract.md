@@ -19,7 +19,7 @@ When the task board has `>=2` parallelizable independent backend/fullstack units
 
 On invoke-based hosts (any host exposing a callable invoke/delegation tool), Assignment Markdown alone is not dispatch — the turn is incomplete until matching invokes are emitted (counting rule, ordering, batch readiness, and paste-only failure → `mstar-host` § 1).
 
-> **Dispatch channel:** the active host's mounted layer picks the channel, seat budget, and wake discipline → `mstar-host/references/host-quirks.md` § `<host>`.
+> **Dispatch channel:** the active host's mounted layer picks the channel, seat budget, and wake discipline → `mstar-host/references/hosts/<host>.md`.
 
 On native-workflow hosts, iteration progress runs on workflow snapshots, dispatch gates, and child settle notifications (`result-settled`) rather than a goal-round loop. Dispatch ready independent work before waiting; waiting is right only when a child already owns that unit (avoid duplicate dispatch against the same worktree). Procedure → `mstar-iteration/references/phase-2-worktree-lease.md` §2.4; templates → `references/project-manager/dispatch-and-assignment.md`.
 
@@ -111,7 +111,7 @@ Before the first implement dispatch of a non-trivial plan, every condition below
 ## PM Task Board Contract (Non-Trivial Plan)
 
 - Map each board task (ID/owner/deps) to its Assignment; every implement Assignment declares `PM Task Board coverage`.
-- The plan row is delivery authority and the board is a coordination projection — mirror one task per Assignment and keep both aligned (host board protocol → `mstar-host/references/host-quirks.md`).
+- The plan row is delivery authority and the board is a coordination projection — mirror one task per Assignment and keep both aligned (host board protocol → `mstar-host/references/hosts/<host>.md`).
 - Reconcile board/row drift in the same round with the row as authority; avoid dispatching from the board alone.
 - Default batch size is 1–2 coverage IDs per dispatch; `>=3` needs `Why batching is safe`, and a single-batch dispatch states why the plan fits one batch.
 

@@ -23,7 +23,7 @@ Read `mstar-harness-core` first on a `lead` startup or a `standard`-preset load;
 - **After `Request Changes` (default)**：targeted re-review 只派 raised blocking findings 的席位（N = 1–2），各席在当前波次报告的 `## Revalidation` 原位更新（首波 `qcN.md`，full dual 新波次后为 `qcN-rev2.md`），不另开波次。命名 → `mstar-artifacts/references/plan-files-and-reports.md` § QC 触发时机。
 - **Dual re-review**（仅显式 `--dual` override）：仅当两席都有受影响 findings；`QC re-review: full dual-review` 只表示席位数，不扩大范围，并用新波次文件名（`qcN-rev2.md`、`qc-consolidated-rev2.md`）保留首波。
 
-> **Dispatch channel:** selected QC seats are read-only and settle in one round; channel selection, report-file routing, seat budget and wake discipline belong to the active host reference and `mstar-host/references/host-quirks.md` § `<host>`.
+> **Dispatch channel:** selected QC seats are read-only and settle in one round; channel selection, report-file routing, seat budget and wake discipline belong to the active host reference (`mstar-host/references/hosts/<host>.md`).
 
 > **Engine check:** run `mstar review seats <assignment-file> [--mode sdd|inline|targeted] [--risks <list|none>] [--handoffs <list|none>] [--dual "<owner>: <reason>"] [--pr-bot] [--reviewers <role1,...>]` (engine `selectReview`, `executionModeToN`, `assertDualIdentity`) to resolve the seat count and lens rows above and assert dual identity. `--risks` is required for `sdd`; `none` records that the round assessed none. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 

@@ -139,7 +139,7 @@ export default function coordinatorExtension(pi: ExtensionAPI): void {
   });
 
   /**
-   * see skills/mstar-host/references/host-quirks.md - shell coordinator binds
+   * see skills/mstar-host/references/hosts/omp.md - shell coordinator binds
    * are blocked in favor of `mstar_coordinator`; other shell calls carry the
    * host identity as a leading export prefix.
    */

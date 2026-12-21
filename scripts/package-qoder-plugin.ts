@@ -6,7 +6,9 @@ import { RELEASE_VERSION_RE } from "./release-surfaces.ts";
 
 const root = resolve(import.meta.dir, "..");
 const hostReferences = new Set([
-  "skills/mstar-host/references/host-quirks.md",
+  "skills/mstar-host/references/hosts/qoder.md",
+  "skills/mstar-host/references/enforcement-matrix.md",
+  "skills/mstar-host/references/run-origin-disclosure.md",
   "skills/mstar-host/references/plan-mode-bridge.md",
 ]);
 const explicitFiles = [
@@ -26,17 +28,33 @@ function replaceRequired(source: string, pattern: RegExp, replacement: string): 
 }
 
 /**
- * Keep only the `# Host Quirks` preamble and the `## qoder` section so foreign
- * host sections never enter the packaged Qoder plugin.
- * see skills/mstar-host/references/host-quirks.md
+ * Keep only the Qoder row of the enforcement matrix so foreign host names
+ * never enter the packaged Qoder plugin.
  */
-export function qoderHostQuirks(source: string): string {
-  const preambleMatch = /^([\s\S]*?)(?=^## )/m.exec(source);
-  const qoderMatch = /^## qoder\n[\s\S]*?(?=\n## |(?![\s\S]))/m.exec(source);
-  if (!preambleMatch || !qoderMatch) {
-    throw new Error("The shared mstar-host skill no longer matches the Qoder package projection; update scripts/package-qoder-plugin.ts.");
+export function qoderEnforcementMatrix(source: string): string {
+  const lines = source.split(/\r?\n/);
+  const headerIdx = lines.findIndex((line) => line.startsWith("| Host / Surface |"));
+  const qoderRow = lines.find((line) => line.startsWith("| `qoder` |"));
+  if (headerIdx < 0 || !lines[headerIdx + 1] || !qoderRow) {
+    throw new Error("The shared enforcement matrix no longer matches the Qoder package projection; update scripts/package-qoder-plugin.ts.");
   }
-  return `${preambleMatch[1]!.trimEnd()}\n\n${qoderMatch[0].trimEnd()}\n`;
+  return `${lines.slice(0, headerIdx + 2).join("\n")}\n${qoderRow}\n`;
+}
+
+/**
+ * Keep only the CLI child and Qoder rows of the run-origin disclosure table
+ * so foreign host names never enter the packaged Qoder plugin.
+ */
+export function qoderRunOriginDisclosure(source: string): string {
+  const lines = source.split(/\r?\n/);
+  const headerIdx = lines.findIndex((line) => line.startsWith("| Entry |"));
+  const cliRow = lines.find((line) => line.startsWith("| CLI child "));
+  const qoderRow = lines.find((line) => line.startsWith("| `qoder` |"));
+  if (headerIdx < 0 || !lines[headerIdx + 1] || !cliRow || !qoderRow) {
+    throw new Error("The shared run-origin disclosure table no longer matches the Qoder package projection; update scripts/package-qoder-plugin.ts.");
+  }
+  const preamble = "Hosted-subagent adapters inject no `MSTAR_RUN_ORIGIN` and measure no elapsed; Qoder declares remaining capacity unsupported. Plan resume stays lead-side CLI, host session resume is separate, and `unverified` means no observed host fact.";
+  return `${lines[0]}\n\n${preamble}\n\n${lines[headerIdx]}\n${lines[headerIdx + 1]}\n${cliRow}\n${qoderRow}\n`;
 }
 
 function engineNodeFloor(): string {
@@ -47,8 +65,8 @@ function engineNodeFloor(): string {
 }
 
 export function qoderHostSkill(source: string, nodeFloor: string = engineNodeFloor()): string {
-  let result = replaceRequired(source, /^description: .*$/m, 'description: "Host capability and entry adapter for Qoder. Read references/host-quirks.md."');
-  result = replaceRequired(result, /## Detect active host\n[\s\S]*?(?=## Runtime Capability Protocol)/, "## Detect active host\n\nThis package targets Qoder. Confirm the session identifies its host as Qoder, then read `references/host-quirks.md`. Run `mstar host detect --signals qoder` when an engine check is available.\n\n");
+  let result = replaceRequired(source, /^description: .*$/m, 'description: "Host capability and entry adapter for Qoder. Read references/hosts/qoder.md."');
+  result = replaceRequired(result, /## Detect active host\n[\s\S]*?(?=## Runtime Capability Protocol)/, "## Detect active host\n\nThis package targets Qoder. Confirm the session identifies its host as Qoder, then read `references/hosts/qoder.md`. Run `mstar host detect --signals qoder` when an engine check is available.\n\n");
   result = replaceRequired(
     result,
     /## Runtime Capability Protocol\n[\s\S]*?(?=## Decision Rules)/,
@@ -73,17 +91,19 @@ export function qoderHostSkill(source: string, nodeFloor: string = engineNodeFlo
 export function qoderSkillDocument(file: string, source: string, nodeFloor?: string): string {
   let result = file === "skills/mstar-host/SKILL.md"
     ? qoderHostSkill(source, nodeFloor)
-    : file === "skills/mstar-host/references/host-quirks.md"
-      ? qoderHostQuirks(source)
-      : source;
+    : file === "skills/mstar-host/references/enforcement-matrix.md"
+      ? qoderEnforcementMatrix(source)
+      : file === "skills/mstar-host/references/run-origin-disclosure.md"
+        ? qoderRunOriginDisclosure(source)
+        : source;
   result = result.replace(/^> \*\*On dsh:\*\*.*\n+/gm, "").replace(/^- \*\*On dsh（HARD）.*\n/gm, "");
-  result = result.replace(/\(detect; `mstar-host\/references\/host-quirks\.md` § `<host>`\)/g, "(detect; `mstar-host/references/host-quirks.md` § `qoder`)");
+  result = result.replace(/\(detect; `mstar-host\/references\/hosts\/<host>\.md`\)/g, "(detect; `mstar-host/references/hosts/qoder.md`)");
   if (file === "skills/mstar-harness-core/SKILL.md") {
-    result = replaceRequired(result, /^\| `mstar-host` \| .*$/m, "| `mstar-host` | Qoder 宿主适配（`mstar-host/references/host-quirks.md` / `plan-mode-bridge.md`） |");
+    result = replaceRequired(result, /^\| `mstar-host` \| .*$/m, "| `mstar-host` | Qoder 宿主适配（`mstar-host/references/hosts/qoder.md` / `plan-mode-bridge.md`） |");
   } else if (file === "skills/mstar-roles/references/project-manager.md") {
     result = replaceRequired(result, /^\| Host-hook anchor \|.*$/m, "| Host-hook anchor | Qoder declares no native host-hook action. |");
   } else if (file === "skills/mstar-roles/references/project-manager/operating-contract.md") {
-    result = result.replace(" (dsh Agent Teams board protocol → **`mstar-host`** → `mstar-host/references/host-quirks.md` § `dsh`)", "");
+    result = result.replace(" (dsh Agent Teams board protocol → **`mstar-host`** → `mstar-host/references/hosts/dsh.md`)", "");
   } else if (file === "skills/mstar-iteration/references/phase-1-prepare.md") {
     result = replaceRequired(result, /托管宿主 omp 用[^\n]*?；席位取得后/, "Qoder 使用 `mstar workflow resume --workflow <id>`（形状 → **`mstar-use-cli`** `mstar-use-cli/references/plan-and-workflow.md`）；席位取得后");
   } else if (file === "skills/mstar-sdd/references/sticky-implementer-session.md") {
@@ -96,7 +116,7 @@ export function qoderSkillDocument(file: string, source: string, nodeFloor?: str
     result = replaceRequired(
       result,
       /## Host Plan-Control Delta\n[\s\S]*$/,
-      "## Host Plan-Control Delta\n\nQoder uses `EnterPlanMode` / `ExitPlanMode`. Follow this shared bridge directly with `AskUserQuestion` (no host Todo tools), and read `references/host-quirks.md` for Qoder session permissions.\n",
+      "## Host Plan-Control Delta\n\nQoder uses `EnterPlanMode` / `ExitPlanMode`. Follow this shared bridge directly with `AskUserQuestion` (no host Todo tools), and read `references/hosts/qoder.md` for Qoder session permissions.\n",
     );
   } else if (file === "skills/mstar-audit/references/codebase-audit.md") {
     result = replaceRequired(result, /^- For the security category .*$/m, "- For the security category (or a security cluster), also give the **absolute path** to `references/security-review.md` alongside the playbook path. Include short **must check** and **not evidence** lists derived from those references.");
@@ -115,7 +135,7 @@ export function qoderSkillDocument(file: string, source: string, nodeFloor?: str
     result = result.replace(" (omp: the seat's card / `read agent://<id>`; a result that already reached the main agent is a completion whatever the card says)", " (a result that reached the main agent is complete)");
     result = replaceRequired(result, /^\*\*Host difference\*\* — nudging needs .*$/m, "**Host difference** — nudge a running seat only when the current Qoder session exposes a supported message operation. Otherwise keep the tier, shared cap and remaining budget in the dispatch prompt, and read overrun declarations from the returned result.");
   } else if (file === "skills/mstar-audit/references/command-entries/amazing-pr-review.md") {
-    result = result.replace("; on dsh, the `deep` tier's seats run the native `workflow` script `mstar-pr-seats` (`mstar-host/references/host-quirks.md` § `dsh`, `packages/dsh/workflows/`)", "");
+    result = result.replace("; on dsh, the `deep` tier's seats run the native `workflow` script `mstar-pr-seats` (`mstar-host/references/hosts/dsh.md`, `packages/dsh/workflows/`)", "");
   } else if (file === "skills/mstar-iteration/references/pr-helper-discovery.md") {
     result = replaceRequired(result, /^\| `babysit` \/ `\*-babysit` \|.*$/m, "| `babysit` / `*-babysit` | Discover available skills by name through the Qoder session. |");
     result = replaceRequired(result, /^\| `greploop`（optional） \|.*$/m, "| `greploop`（optional） | Discover by name through the Qoder session; only adopt when the repo uses Greptile / has greploop. |");
@@ -148,7 +168,7 @@ export function qoderSkillDocument(file: string, source: string, nodeFloor?: str
     result = result.replace(/# omp agent \/ Cursor subagent_type \/ OpenCode subagent → mstar-host C5/g, "# Qoder Agent subagent_type → mstar-host");
     result = result.replace(/# omp\/Cursor name/g, "# task label");
   }
-  const foreignReference = /(?:mstar-host\/)?references\/(?:agy|codex|cursor|devin|dsh|kimi|omp|opencode|zcode)(?:[-\w]*)?\.md/i.exec(result);
+  const foreignReference = /(?:mstar-host\/)?references\/(?:hosts\/)?(?:agy|codex|cursor|devin|dsh|kimi|omp|opencode|stepcode|zcode)(?:[-\w]*)?\.md/i.exec(result);
   if (foreignReference) throw new Error(`Qoder package has an unavailable host reference in ${file}: ${foreignReference[0]}. Update its package projection and retry.`);
   const otherHost = /\b(?:agy|opencode|dsh|codex|zcode|kimi|devin|omp|antigravity|stepcode)\b/i.exec(result)
     ?? /\bCursor\b|(?:~\/|\/)\.cursor\//.exec(result);

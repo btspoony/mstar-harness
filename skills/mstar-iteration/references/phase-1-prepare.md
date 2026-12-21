@@ -125,7 +125,7 @@ plans: []
 
 ## 1.5 登记执行状态（formal iteration 必填）
 
-正式 iteration 经 `mstar iteration run` 注册（各 plan 文档须就绪）。**默认 auto-bind / auto-prepare**：注册自动绑定调用者会话并准备安全 plan 行，无需单独的 `workflow resume` → `plan prepare` → `direction-lock` 前置。需显式取席或恢复时（非 `## Host hooks` 锚点）：托管宿主 omp 用 `mstar_coordinator {operation:"bind", workflowId}`（→ `mstar-host/references/host-quirks.md` § `omp`），dsh 用原生 `mstar_plan_bind`（→ `mstar-host/references/host-quirks.md` § `dsh`），其余本地操作者用 `mstar workflow resume --workflow <id>`（→ `mstar-use-cli/references/plan-and-workflow.md`）；席位取得后执行下方 `direction-lock` host action（auto-bind 已覆盖时按 host-hook no-op），再进入 §1.6。
+正式 iteration 经 `mstar iteration run` 注册（各 plan 文档须就绪）。**默认 auto-bind / auto-prepare**：注册自动绑定调用者会话并准备安全 plan 行，无需单独的 `workflow resume` → `plan prepare` → `direction-lock` 前置。需显式取席或恢复时（非 `## Host hooks` 锚点）：托管宿主 omp 用 `mstar_coordinator {operation:"bind", workflowId}`（→ `mstar-host/references/hosts/omp.md`），dsh 用原生 `mstar_plan_bind`（→ `mstar-host/references/hosts/dsh.md`），其余本地操作者用 `mstar workflow resume --workflow <id>`（→ `mstar-use-cli/references/plan-and-workflow.md`）；席位取得后执行下方 `direction-lock` host action（auto-bind 已覆盖时按 host-hook no-op），再进入 §1.6。
 
 <!-- host-hook: direction-lock -->
 > Execute the active host reference's `## Host hooks` declaration for `direction-lock`; this file defines no host action.

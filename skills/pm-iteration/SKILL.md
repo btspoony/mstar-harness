@@ -9,7 +9,7 @@ description: "Iteration entry: start, resume or drive a multi-plan iteration lif
 
 - Mode: `lead`
 - View: `project-manager`
-- Boot: `mstar-harness-core` → `mstar-harness-core/references/entry-contract.md` → `mstar-roles` → `mstar-roles/references/project-manager.md` → `mstar-iteration` → `mstar-host` → active host reference (Plan-mode bridge when active) → `mstar-iteration/references/command-shared-invariants.md`
+- Boot: `mstar-harness-core` → `mstar-harness-core/references/entry-contract.md` → `mstar-roles` → `mstar-roles/references/project-manager.md` → `mstar-iteration` → `mstar-host` → `mstar-host/references/hosts/<host>.md` (active host only; Plan-mode bridge when active) → `mstar-iteration/references/command-shared-invariants.md`
 - Authority: full iteration lifecycle — direction lock, plan rows, QC, PM Acceptance, delivery chain, Done, Workflow Close Out
 - Exit: iteration closed and Workflow Close Out complete, or resumable Phase 1 stop after lock
 - Escalation: single plan/hotfix → `pm`; bounded direct work → `drt`
@@ -44,4 +44,4 @@ Iteration id, mode, direction, branch policy, `pr_merge_policy`, plan list, role
 
 - Open `references/entry-modes.md` when resolving resume, autonomous or interactive Phase 1 modes
 - Open `mstar-iteration` when running lifecycle routes
-- Open the active `mstar-host` reference when checking host entry or Plan-mode bridge
+- Open the active `mstar-host/references/hosts/<host>.md` when checking host entry, or `mstar-host/references/plan-mode-bridge.md` in Plan mode

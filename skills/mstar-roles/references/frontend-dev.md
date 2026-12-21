@@ -63,7 +63,7 @@ A direct unit’s inputs are the caller’s bounded scope, the AC list published
 1. `mstar-harness-core` → `mstar-coding-behavior` → `mstar-dispatch-gates`
 2. Typically: `mstar-conventions` (paths + spec metadata)
 3. On demand: `mstar-branch-worktree` (repo writes); `mstar-phase-gates` (Execute / hotfix when referenced in assignment); `mstar-design-md` (styled UI — read DESIGN.md tokens before writing components); `mstar-design-system` (converging the implementation onto an existing baseline); `mstar-verification` § Execution (assigned evidence-collection action, including the final `verification_surface: visual` capture task); `mstar-use-cli` (task must run or interpret CLI commands — path resolution, a verification command, reading a refusal or exit code)
-4. Host: `mstar-host` (detect; `mstar-host/references/host-quirks.md` § `<host>`)
+4. Host: `mstar-host` (detect; `mstar-host/references/hosts/<host>.md`)
 
 ## Completion Report
 

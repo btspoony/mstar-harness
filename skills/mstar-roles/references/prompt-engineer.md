@@ -56,7 +56,7 @@ When creating a new skill, making a major skill rewrite, changing frontmatter `d
 2. Harness-text editing trigger (activation implies): read the topic skills you touch — at minimum `mstar-phase-gates`, `mstar-conventions`, `mstar-artifacts`, `mstar-branch-worktree`, `mstar-review-qc`, plus host adapters — but not the implementer-discipline skills this seat does not load (`mstar-coding-behavior`); the exception is that skill's own text when it is the seat's edit target, read as an edit target under the guard above, never loaded as a discipline preset; this keeps prompts aligned with SSOT without re-duplicating rules
 3. New skill / major skill rewrite / trigger-description change (activation implies): MUST read `mstar-skill-authoring` before editing
 4. Typically: `mstar-conventions` (path symbols in examples); `mstar-use-cli` (round runs or interprets CLI commands — the roles / skill lints this role invokes, reading a validator's exit code)
-5. Host: `mstar-host` (detect; `mstar-host/references/host-quirks.md` § `<host>`)
+5. Host: `mstar-host` (detect; `mstar-host/references/hosts/<host>.md`)
 
 ## Completion Report
 

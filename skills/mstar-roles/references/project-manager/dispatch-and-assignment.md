@@ -197,7 +197,7 @@ Do **not** waive worktree because default-gitignored `plans/` are missing under 
 
 ## Host-Specific Note
 
-For host behavior details (dispatch turn shape, paste-only failure mode, invoke-count discipline), read `mstar-host` (§ `1. Delegation & Role Binding` and `mstar-host/references/host-quirks.md` § `<host>`) as host SSOT for dispatch.
+For host behavior details (dispatch turn shape, paste-only failure mode, invoke-count discipline), read `mstar-host` (§ `1. Delegation & Role Binding` and `mstar-host/references/hosts/<host>.md`) as host SSOT for dispatch.
 
 An Assignment targeting project-manager is a dispatch defect: PM is the sole primary-session coordinator, never a subagent or secondary per-row primary.
 

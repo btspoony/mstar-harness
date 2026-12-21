@@ -189,7 +189,7 @@ describe('mstar:harness-rules global section + mstar:engine-status context ', ()
     booted = await bootApp({ seedV2: true })
     const without = await assembleWithEngineStatus(booted.ctx)
     const withoutText = without.sections.find((s) => s.name === HARNESS_RULES_SECTION_NAME)!.text
-    // see skills/mstar-host/references/host-quirks.md — without Team mode, no board/carrier contract is injected.
+    // see skills/mstar-host/references/hosts/dsh.md — without Team mode, no board/carrier contract is injected.
     expect(withoutText).not.toContain('delegation:')
     expect(withoutText).not.toContain('team_task_')
     expect(withoutText).not.toContain('carrier:')
@@ -199,7 +199,7 @@ describe('mstar:harness-rules global section + mstar:engine-status context ', ()
     booted.ctx.provide('agentTeams' as never, { isEnabled: () => false, setEnabled: () => {} } as never)
     const withTeam = await assembleWithEngineStatus(booted.ctx)
     const withText = withTeam.sections.find((s) => s.name === HARNESS_RULES_SECTION_NAME)!.text
-    // see skills/mstar-host/references/host-quirks.md — channel, YAML front-matter header, and single-carrier rule.
+    // see skills/mstar-host/references/hosts/dsh.md — channel, YAML front-matter header, and single-carrier rule.
     expect(withText).toContain('delegation: Agent Teams is mounted')
     expect(withText).toContain('one durable teammate per writable track')
     expect(withText).toContain('`subagent` / `subagent_fork` creates that teammate')

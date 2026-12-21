@@ -79,7 +79,7 @@ function validatePluginTree(pluginRoot: string): string[] {
   } catch {
     errors.push(`Cannot verify omp MCP session identity extension registration in ${packageManifest}; update @mstar-harness/omp.`);
   }
-  const hostRef = path.join(pluginRoot, "skills", "mstar-host", "references", "host-quirks.md");
+  const hostRef = path.join(pluginRoot, "skills", "mstar-host", "references", "hosts", "omp.md");
   if (!fs.existsSync(hostRef)) errors.push(`Missing omp host reference: ${hostRef}`);
   return errors;
 }

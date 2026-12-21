@@ -175,8 +175,8 @@ describe("resolveSkillRoot", () => {
     expect(resolveSkillRoot("zcode", { skill: "mstar-host", rel: "references/zcode.md" })).toBe(
       "./skills/mstar-host/references/zcode.md",
     );
-    expect(resolveSkillRoot("stepcode", { skill: "mstar-host", rel: "references/host-quirks.md" })).toBe(
-      "./skills/mstar-host/references/host-quirks.md",
+    expect(resolveSkillRoot("stepcode", { skill: "mstar-host", rel: "references/hosts/stepcode.md" })).toBe(
+      "./skills/mstar-host/references/hosts/stepcode.md",
     );
   });
 

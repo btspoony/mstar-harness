@@ -1,6 +1,6 @@
 # Host Plan-Mode Bridge
 
-Load **`mstar-harness-core`** first, then **`mstar-host`**, the active section of `references/host-quirks.md`, and this bridge whenever any host Plan mode is active. Before creating or registering any durable plan state, also load **`mstar-conventions`** and **`mstar-artifacts`** (plus **`mstar-phase-gates`** for non-hotfix Prepare gates). On conflict, **`mstar-harness-core`** wins.
+Load **`mstar-harness-core`** first, then **`mstar-host`**, the active `references/hosts/<host>.md`, and this bridge whenever any host Plan mode is active. Before creating or registering any durable plan state, also load **`mstar-conventions`** and **`mstar-artifacts`** (plus **`mstar-phase-gates`** for non-hotfix Prepare gates). On conflict, **`mstar-harness-core`** wins.
 
 ## Dual-write SSOT and priority
 

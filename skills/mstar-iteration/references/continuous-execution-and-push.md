@@ -7,7 +7,7 @@
 - **Autonomous stop point（每层 merge 授权）**：`owner-gated` 停在 merge-ready 等**人类 owner** 书面批准（可一次命名当前 ready prefix，条件 → `references/pr-stack.md`「Landing」）；`reviewed-auto` / `reviewed-bot` 达标后由 PM 合并。三种情况下授权都来自政策与「Merge authorization」，非 agent 自判。
 - 不因流程常问「是否继续」—— **决策、记录、dispatch**。
 - 汇报/Completion Report 后下一条须是 **dispatch 或下一 gate**，不以确认问句收束。
-- **Dispatch channel/wake:** 由活跃宿主决定（读 `mstar-host` 及 `mstar-host/references/host-quirks.md` § `<host>`）；One Assignment = one delegation。
+- **Dispatch channel/wake:** 由活跃宿主决定（读 `mstar-host` 及 `mstar-host/references/hosts/<host>.md`）；One Assignment = one delegation。
 - 未知查 `mstar-*`；仅 `Blocked`、secrets、范围缺口、缺 branch metadata 或多轮未 merge-ready 升级用户。
 - tracker 报告无法解决的 blocker → 收回由 coordinator 按 `references/pr-stack.md`「Tracking」处置并记录。
 - Actual Git 与记录不符 → 经 `mstar plan prepare` / `progress` 如实修正，不手改状态。

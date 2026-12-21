@@ -22,7 +22,7 @@ Detail: **`references/file-handoffs.md`**.
 
 > **Engine check:** optional helpers `mstar sdd workspace <plan-id>` / `mstar sdd task-brief <plan-file> <task-number>` / `mstar sdd review-package <base> <head>` (engine `assertBaseSha`, `sddWorkspace`, `taskBrief`, `reviewPackage`) drive steps 2/3/4. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
-> **Dispatch channel:** implementer, selected-reviewer and plan-QC dispatches follow the active host's mounted delegation channel; channel choice, sticky-session support and read-only fan-out belong to the active `mstar-host` reference and `mstar-host/references/host-quirks.md` § `<host>`, with sticky continuation → `references/sticky-implementer-session.md` § Host mapping.
+> **Dispatch channel:** implementer, selected-reviewer and plan-QC dispatches follow the active host's mounted delegation channel; channel choice, sticky-session support and read-only fan-out belong to the active `mstar-host` reference (`mstar-host/references/hosts/<host>.md`), with sticky continuation → `references/sticky-implementer-session.md` § Host mapping.
 
 ## Implementer statuses
 
