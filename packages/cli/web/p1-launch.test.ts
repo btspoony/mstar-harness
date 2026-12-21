@@ -17,9 +17,10 @@ describe("P1: the launch address carries routing only", () => {
     expect(initialAddress("")).toEqual({ route: { name: "overview" }, query: "" });
   });
 
-  test("a retired project launch hash lands on Overview, not a project page", () => {
-    expect(initialAddress("#project/ui/issues")).toEqual({ route: { name: "overview" }, query: "" });
-    expect(initialAddress("#projects")).toEqual({ route: { name: "overview" }, query: "" });
+  test("retired launch hashes land on Overview", () => {
+    for (const hash of ["#project/ui/issues", "#projects", "#runtime", "#workflows", "#iterations", "#focus"]) {
+      expect(initialAddress(hash)).toEqual({ route: { name: "overview" }, query: "" });
+    }
   });
 });
 

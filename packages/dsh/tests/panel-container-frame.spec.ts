@@ -31,34 +31,12 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { MS_CONTAINER_CLASS, MS_PANE_BODY_CLASS, MS_PANE_HEAD_CLASS } from '@mstar-harness/ui'
 import { PanelShell } from '../src/client/panel/panel-shell.tsx'
-import type { PanelSnapshot } from '../src/panel/panel-snapshot.ts'
-
-/** The smallest snapshot the shell renders a destination from. */
-const workflowFixture = {
-  id: 'wf-frame',
-  type: 'plan',
-  status: 'running',
-  phase: 'phase-2-execute',
-  branch: { base: 'main', source: 'feature/frame', target: 'main' },
-  plans: [{ planId: 'p-frame', status: 'InProgress', progress: null }],
-}
-const snapshot = {
-  enforcement: { hard: false, source: 'compass' },
-  knowledge: null,
-  selection: { kind: 'active', workflowId: 'wf-frame', dir: 'workflows/wf-frame' },
-  iteration: { state: 'not-applicable', reason: 'unused in this case' },
-  workflowFixture,
-} as unknown as PanelSnapshot
 
 const html = renderToStaticMarkup(createElement(PanelShell, {
-  snapshot,
-  workflow: { state: 'read', data: workflowFixture as never },
-  destination: 'focus',
+  destination: 'overview',
   locale: 'en',
   navLabel: 'Morning Star Workflow',
   onSelect: () => {},
-  select: null,
-  delivery: null,
 }))
 
 /** The class list of the element carrying one contract attribute. */

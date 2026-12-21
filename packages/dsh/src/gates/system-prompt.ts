@@ -229,7 +229,7 @@ function harnessRulesText(harnessDir: string | null, enforcement: EnforcementFla
     'This session runs under the Morning Star (mstar) harness: prompts and tool calls are governed by the harness gates and rules.',
     `enforcement: ${enforcement.hard ? 'hard' : 'soft'}`,
     `harness dir: ${stripInterpolationHazard(harnessDir ?? 'none')}`,
-    'Before non-trivial work, read the skill `skill://mstar-harness-core` — the authoritative harness entry point (mstar-harness-core first, then topic skills).',
+    'For lifecycle, routing, authorization, or delivery work, read `skill://mstar-harness-core` — the authoritative harness entry point. Standalone Layer 3 pure domain skills load on demand without requiring `mstar-harness-core` first.',
     DSH_DELIVERY_DISCIPLINE,
     ...(teamMounted ? [TEAM_DELEGATION_CONTRACT] : []),
   ].join('\n')

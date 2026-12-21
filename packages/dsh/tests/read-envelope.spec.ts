@@ -1,23 +1,7 @@
-/**
- * The collaboration observation this panel reads from the envelope, and the four
- * answers it derives: the Overview downgrade, the list refusal, the Workflows
- * catalog disclosure and the absent Issues trend.
- *
- * The gap helpers are shared with the dashboard through `@mstar-harness/ui`, so
- * both hosts answer one observation the same way; this suite pins the shared
- * answers and the panel's own derivations.
- *
- * A `null` gap means "not disclosed", never "healthy" — every arm below keeps
- * that distinction.
- *
- * see packages/ui/src/view-model/collaboration.ts
- */
-
 import { describe, expect, it } from 'bun:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { IssueFlow, OverviewDTO, ReadEnvelope } from '@mstar-harness/engine/application'
-import { en as uiEn } from '@mstar-harness/ui'
 import {
   collaborationGap,
   issueFlowSeriesOf,
@@ -25,42 +9,23 @@ import {
   refusalState,
   requiredCollaborationRefusal,
 } from '../src/client/panel/read-envelope.ts'
-import { overviewMemberOf, PanelShell } from '../src/client/panel/panel-shell.tsx'
+import { PanelShell } from '../src/client/panel/panel-shell.tsx'
 import { parseDashboardViewRead } from '../src/client/panel/panel-snapshot-client.ts'
 import type { MstarDashboardViewState } from '../src/client/panel/use-mstar-dashboard-view.ts'
 
-/** see packages/dsh/src/client/panel/read-envelope.ts - the gap carries the store's own `code`, so these two are synthetic and no assertion depends on a real catalog entry. */
 const PARTIAL_CODE = 'test.partial-catalog'
 const UNAVAILABLE_CODE = 'test.unreachable-authority'
-
 const SCOPE = { kind: 'catalog', key: 'catalog' }
 
-/**
- * The observation arms one envelope can carry.
- *
- * `absent` is an ARM, never a value: that envelope has no `collaboration` member at
- * all (see `observationOf`), which is the shape a transport predating the member
- * delivers - see packages/dsh/src/client/panel/panel-snapshot-client.ts.
- */
 type ObservationArm = 'complete' | 'partial' | 'unavailable' | 'null' | 'absent'
 
-const ARMS: readonly ObservationArm[] = ['complete', 'partial', 'unavailable', 'null', 'absent']
-
-/** see packages/dsh/src/client/panel/read-envelope.ts - the disclosed shapes; `absent` has no entry because it has no member. */
 const OBSERVATIONS = {
   complete: { completeness: 'complete', scope: SCOPE, asOf: '2026-01-01T00:00:00.000Z', authority: { source: 'local' }, revision: 3 },
   partial: { completeness: 'partial', scope: SCOPE, asOf: '2026-01-01T00:00:00.000Z', authority: { source: 'local' }, revision: 3, code: PARTIAL_CODE },
   unavailable: { completeness: 'unavailable', scope: SCOPE, asOf: null, authority: null, code: UNAVAILABLE_CODE },
-  /** see packages/dsh/src/client/panel/read-envelope.ts - an explicit `null` member is the engine's "no observation" shape. */
   null: null,
 } as const
 
-/**
- * see packages/dsh/src/client/panel/read-envelope.ts - the `undefined` arm.
- * One envelope's observation: the arm's member, or NO KEY for `absent`.
- * A defaulted parameter cannot express that arm - passing `undefined` applies the
- * default and answers the `null` arm instead.
- */
 function observationOf(arm: ObservationArm): { collaboration: unknown } | Record<string, never> {
   return arm === 'absent' ? {} : { collaboration: OBSERVATIONS[arm] }
 }
@@ -84,7 +49,6 @@ const FLOW: IssueFlow = {
   incompleteHistory: false,
 }
 
-/** see packages/dsh/src/client/panel/read-envelope.ts - `overviewPayload` rewrites exactly these three members when a gap is disclosed. */
 function overviewDTO(): OverviewDTO {
   return {
     residuals: { state: 'read', data: { open: 2, bySeverity: { critical: 0, high: 1, medium: 1, low: 0, nit: 0 } } },
@@ -93,7 +57,7 @@ function overviewDTO(): OverviewDTO {
   }
 }
 
-describe('collaborationGap - the named gap, or "not disclosed"', () => {
+describe('collaborationGap — named gap or not disclosed', () => {
   it('reports the named gap of a partial or unavailable observation', () => {
     expect(collaborationGap(envelopeOf({}, 'partial'))).toEqual({ completeness: 'partial', code: PARTIAL_CODE })
     expect(collaborationGap(envelopeOf({}, 'unavailable'))).toEqual({
@@ -109,24 +73,15 @@ describe('collaborationGap - the named gap, or "not disclosed"', () => {
   })
 })
 
-describe('an envelope with NO collaboration member is "not disclosed"', () => {
-  it('the absent arm really lacks the member, so it is not the null arm renamed', () => {
+describe('an envelope with no collaboration member is not disclosed', () => {
+  it('keeps the absent arm distinct from null', () => {
     const envelope = envelopeOf({}, 'absent')
-    // see packages/dsh/src/client/panel/read-envelope.ts - without this the two arms
-    // below would test one branch twice: a defaulted parameter turns an explicit
-    // `undefined` into `null`, which is the defect this arm exists to prevent.
     expect('collaboration' in envelope).toBe(false)
     expect(collaborationGap(envelope)).toBeNull()
     expect(requiredCollaborationRefusal(envelope)).toBeNull()
   })
 
-  it('keeps the member absent through the transport that delivers it', () => {
-    // see packages/dsh/src/client/panel/panel-snapshot-client.ts - parseDashboardViewRead
-    // passes an engine envelope through on `'data' in envelope` alone, so a pre-split
-    // engine answer reaches the panel with no observation at all. What makes this
-    // able to fail: dropping `collaborationGap`'s `undefined` arm (or answering an
-    // absent member as `unavailable`) turns every collaboration destination into a
-    // refusal on such an envelope, and the drift lock's `absent` arm goes red too.
+  it('keeps the member absent through parseDashboardViewRead', () => {
     const read = parseDashboardViewRead({ ok: true, value: { kind: 'ok', envelope: { data: {}, projection: PROJECTION } } })
     if (read.kind !== 'ok') throw new Error(`expected a settled read, got ${read.kind}`)
     expect('collaboration' in read.envelope).toBe(false)
@@ -135,8 +90,8 @@ describe('an envelope with NO collaboration member is "not disclosed"', () => {
   })
 })
 
-describe('requiredCollaborationRefusal - the sentence names the cause', () => {
-  it('states the completeness the authority answered AND the store code', () => {
+describe('requiredCollaborationRefusal — names cause', () => {
+  it('states the completeness and store code', () => {
     const sentence = requiredCollaborationRefusal(envelopeOf({}, 'partial'))
     expect(sentence).toContain('partial')
     expect(sentence).toContain(PARTIAL_CODE)
@@ -147,8 +102,8 @@ describe('requiredCollaborationRefusal - the sentence names the cause', () => {
   })
 })
 
-describe('refusalState - a settled read with a gap is a refusal', () => {
-  it('turns a readable payload into the refusal it is, keeping the sentence', () => {
+describe('refusalState — turns a gapped read into a refusal', () => {
+  it('turns a readable payload into a refusal while preserving the sentence', () => {
     const refused = refusalState(readOf(envelopeOf({}, 'partial')))
     expect(refused.kind).toBe('unavailable')
     if (refused.kind !== 'unavailable') return
@@ -163,7 +118,7 @@ describe('refusalState - a settled read with a gap is a refusal', () => {
   })
 })
 
-describe('overviewPayload - the collaboration members degrade together', () => {
+describe('overviewPayload — degrades collaboration members together', () => {
   it('marks every readable collaboration member unavailable under one gap', () => {
     const payload = overviewPayload(envelopeOf(overviewDTO(), 'partial'))
     for (const member of [payload.residuals, payload.milestones, payload.issueFlow]) {
@@ -175,9 +130,6 @@ describe('overviewPayload - the collaboration members degrade together', () => {
   })
 
   it('leaves a member that already answered its own arm alone', () => {
-    // see packages/dsh/src/client/panel/read-envelope.ts - `overviewPayload` degrades
-    // only a readable member the collaboration gap could withhold; an unavailable
-    // milestone member already carries its own reason.
     const payload = overviewPayload(envelopeOf(
       { ...overviewDTO(), milestones: { state: 'unavailable' as const, reason: 'milestone read failed' } },
       'partial',
@@ -194,128 +146,44 @@ describe('overviewPayload - the collaboration members degrade together', () => {
   })
 })
 
-describe('issueFlowSeriesOf - the trend stands behind a disclosed observation only', () => {
+describe('issueFlowSeriesOf — trend requires a disclosed observation', () => {
   it('draws the series of a complete read with a real history', () => {
     const series = issueFlowSeriesOf(readOf(envelopeOf(FLOW, 'complete')))
     expect(series?.points).toHaveLength(2)
     expect(series?.recordedOpen).toBe(FLOW.currentOpen)
   })
 
-  it('answers null under a gap, under a short history and when no read settled', () => {
+  it('answers null under a gap, under a short history, and when no read settled', () => {
     expect(issueFlowSeriesOf(readOf(envelopeOf(FLOW, 'partial')))).toBeNull()
     expect(issueFlowSeriesOf(readOf(envelopeOf({ ...FLOW, buckets: FLOW.buckets.slice(0, 1) }, 'complete')))).toBeNull()
     expect(issueFlowSeriesOf({ kind: 'waiting' })).toBeNull()
   })
 })
 
-describe('overviewMemberOf - Focus takes the downgraded payload', () => {
-  it('degrades the repository panels under the same gap the Overview destination uses', () => {
-    const { member, phase } = overviewMemberOf(readOf(envelopeOf(overviewDTO(), 'partial')))
-    expect(phase).toBe('loaded')
-    if (member.state !== 'read') throw new Error(`expected a read member, got ${member.state}`)
-    expect(member.data.residuals.state).toBe('unavailable')
-    expect(member.data.milestones.state).toBe('unavailable')
-    expect(member.data.issueFlow.state).toBe('unavailable')
-  })
-
-  it('keeps a complete observation readable', () => {
-    const { member } = overviewMemberOf(readOf(envelopeOf(overviewDTO(), 'complete')))
-    if (member.state !== 'read') throw new Error(`expected a read member, got ${member.state}`)
-    expect(member.data.residuals.state).toBe('read')
-    expect(member.data.issueFlow.state).toBe('read')
-  })
-})
-
-const SNAPSHOT = {
-  enforcement: { hard: false, source: 'compass' },
-  knowledge: null,
-  selection: null,
-  iteration: { state: 'not-applicable', reason: 'standalone' },
-}
-
-const WORKFLOW = { id: 'wf-1', type: 'plan', status: 'running', phase: null, branch: { base: 'main', source: 's', target: 'main' }, plans: [] }
-
-const WORKFLOW_RECORD = {
-  id: 'wf-1', type: 'plan', status: 'running', phase: null,
-  branch: { base: 'main', source: 's', target: 'main' },
-  startedAt: null, updatedAt: null, plans: [], document: null, badges: [],
-}
-
-const ITERATION_RECORD = {
-  iterationId: 'iter-1', document: null, compass: null, workflow: null,
-  executionLifecycle: 'active', plans: [], gateStep: 2, badges: [],
-}
-
-function shell(options: {
-  destination: 'runtime' | 'issues'
-  browser?: 'workflows' | 'iterations' | null
-  body?: MstarDashboardViewState
-  detail?: { view: string; id: string; state: MstarDashboardViewState } | null
-}): string {
-  return renderToStaticMarkup(createElement(PanelShell, {
-    snapshot: SNAPSHOT,
-    workflow: { state: 'read', data: WORKFLOW },
-    destination: options.destination,
-    browser: options.browser ?? null,
-    locale: 'en',
-    navLabel: 'Morning Star Workflow',
-    onSelect: () => {},
-    onBrowse: () => {},
-    select: null,
-    ...(options.body === undefined ? {} : { body: options.body }),
-    ...(options.detail === undefined ? {} : { detail: options.detail }),
-    onOpen: () => {},
-    onBack: () => {},
-  } as never))
-}
-
-describe('the Workflows browser discloses the catalog gap instead of refusing', () => {
-  it('keeps the rows and states the same notice the CLI host shows', () => {
-    const markup = shell({
-      destination: 'runtime',
-      browser: 'workflows',
-      body: readOf(envelopeOf({ items: [], total: 0 }, 'partial')),
-      detail: null,
-    })
-    // see packages/dsh/src/client/panel/destinations.tsx - the Workflows browser
-    // discloses an optional gap and keeps its rows; only a refusal loses them.
-    expect(markup).toContain('data-ms-screen="workflows"')
-    expect(markup).toContain(uiEn.state.unavailable.body)
-    expect(markup).toContain(PARTIAL_CODE)
-  })
-
-  it('carries the same notice onto the record a row opens', () => {
-    const markup = shell({
-      destination: 'runtime',
-      browser: 'workflows',
-      body: readOf(envelopeOf({ items: [], total: 0 }, 'complete')),
-      detail: { view: 'workflow-detail', id: 'wf-1', state: readOf(envelopeOf(WORKFLOW_RECORD, 'partial')) },
-    })
-    expect(markup).toContain('data-ms-screen="workflow-detail"')
-    expect(markup).toContain(uiEn.state.unavailable.body)
-    expect(markup).toContain(PARTIAL_CODE)
-  })
-
-  it('says nothing above the rows when the observation is complete', () => {
-    const list = shell({
-      destination: 'runtime',
-      browser: 'workflows',
-      body: readOf(envelopeOf({ items: [], total: 0 }, 'complete')),
-      detail: null,
-    })
-    expect(list).toContain('data-ms-screen="workflows"')
-    expect(list).not.toContain(PARTIAL_CODE)
-    expect(list).not.toContain(uiEn.state.unavailable.body)
-  })
-})
-
-describe('the reads whose rows require collaboration fail closed', () => {
+describe('collaboration reads fail closed', () => {
   const refusal = requiredCollaborationRefusal(envelopeOf({}, 'partial')) as string
+
+  function shell(options: {
+    destination: 'issues' | 'milestones'
+    body?: MstarDashboardViewState
+    detail?: { view: 'issue-detail'; id: string; state: MstarDashboardViewState } | null
+  }): string {
+    return renderToStaticMarkup(createElement(PanelShell, {
+      destination: options.destination,
+      locale: 'en',
+      navLabel: 'Morning Star Workflow',
+      onSelect: () => {},
+      ...(options.body === undefined ? {} : { body: options.body }),
+      ...(options.detail === undefined ? {} : { detail: options.detail }),
+      onOpen: () => {},
+      onBack: () => {},
+    } as never))
+  }
 
   it('the Issues list states the refusal instead of an empty list', () => {
     const markup = shell({
       destination: 'issues',
-      body: readOf(envelopeOf({ items: [], total: 0, projectCount: 0 }, 'partial')),
+      body: readOf(envelopeOf({ items: [], total: 0 }, 'partial')),
     })
     expect(markup).toContain(refusal)
     expect(markup).not.toContain('data-ms-screen="issues"')
@@ -331,23 +199,12 @@ describe('the reads whose rows require collaboration fail closed', () => {
     expect(markup).not.toContain('data-ms-absence')
   })
 
-  it('the iteration detail is a refusal, never a record', () => {
+  it('the milestones board states the refusal instead of an empty board', () => {
     const markup = shell({
-      destination: 'runtime',
-      browser: 'iterations',
-      detail: { view: 'iteration-detail', id: 'iter-1', state: readOf(envelopeOf(ITERATION_RECORD, 'partial')) },
+      destination: 'milestones',
+      body: readOf(envelopeOf({ milestones: [], issues: [], unassignedIssues: 0 }, 'partial')),
     })
     expect(markup).toContain(refusal)
-    expect(markup).not.toContain('data-ms-screen="iteration-detail"')
-  })
-
-  it('the same iteration detail renders as a record on a complete observation', () => {
-    const markup = shell({
-      destination: 'runtime',
-      browser: 'iterations',
-      detail: { view: 'iteration-detail', id: 'iter-1', state: readOf(envelopeOf(ITERATION_RECORD, 'complete')) },
-    })
-    expect(markup).toContain('data-ms-screen="iteration-detail"')
-    expect(markup).not.toContain(refusal)
+    expect(markup).not.toContain('data-ms-screen="milestones"')
   })
 })

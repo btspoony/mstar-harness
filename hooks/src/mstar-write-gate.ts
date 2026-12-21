@@ -53,9 +53,14 @@
 // \uXXXX string escapes to raw UTF-8 in the bundle, and the hook executes
 // under node, which decodes them correctly (bundle smoke renders the case).
 
-import { execFileSync } from "node:child_process";
 import { lstatSync, readFileSync, realpathSync, statSync, writeSync } from "node:fs";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import {
+  canonicalizePath as canonicalizeExistingPath,
+  displaySafe,
+  readStdinJson,
+  resolveGitToplevel,
+} from "./_shared";
 import {
   EXECUTION_DIRECT_WRITE_CODE,
   MAX_STATUS_CONTENT_LENGTH,
@@ -93,7 +98,6 @@ const TAMPER_LOCK_RECOVERY_LINE =
   "Tamper-lock active: unlock by clearing MSTAR_LOCKED_PATHS or updating .mstar/locked-paths.json outside this turn, or disable for this session with MSTAR_WRITE_GATE=off.";
 const TAMPER_LOCK_MANIFEST_RECOVERY_LINE =
   "Tamper-lock fail-closed: repair or remove .mstar/locked-paths.json outside the implementation turn, or disable for this session with MSTAR_WRITE_GATE=off.";
-const GIT_TOPLEVEL_TIMEOUT_MS = 2000;
 const CASE_INSENSITIVE_FS = process.platform === "darwin" || process.platform === "win32";
 
 // ---------------------------------------------------------------------------
@@ -213,27 +217,6 @@ function errnoCodeOf(error: unknown): string {
     : "";
 }
 
-function resolveGitToplevel(cwd: string): string | null {
-  const env = { ...process.env };
-  delete env.GIT_DIR;
-  delete env.GIT_WORK_TREE;
-  delete env.GIT_COMMON_DIR;
-  delete env.GIT_INDEX_FILE;
-  try {
-    const out = execFileSync("git", ["rev-parse", "--show-toplevel"], {
-      cwd,
-      env,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: GIT_TOPLEVEL_TIMEOUT_MS,
-    }).trim();
-    if (out !== "") return resolve(out);
-  } catch {
-    return null;
-  }
-  return null;
-}
-
 function tryRealpathDir(dirPath: string): string | null {
   try {
     const real = realpathSync(dirPath);
@@ -289,14 +272,6 @@ function resolveManifestRootForDir(dir: string, cache: Map<string, string | null
   const resolvedRoot = resolveGitToplevel(existingDir) ?? ancestorManifest;
   cache.set(cacheKey, resolvedRoot);
   return resolvedRoot;
-}
-
-function canonicalizeExistingPath(filePath: string): string {
-  try {
-    return realpathSync(filePath);
-  } catch {
-    return resolve(filePath);
-  }
 }
 
 function isInsideRelative(rel: string): boolean {
@@ -525,33 +500,11 @@ function blockDecision(
 // accumulating fs probes toward the 10 s hook timeout.
 const MAX_GATED_TARGETS = 32;
 
-/** Display-safe path text: control characters (which the engine's `[^/]+`
- * canonical-rel patterns admit) are hex-escaped so the stderr block header
- * stays one line and cannot forge violation-looking lines. */
-function displaySafe(text: string): string {
-  return text.replace(/[\x00-\x1f\x7f]/g, (ch) => `\\x${ch.charCodeAt(0).toString(16).padStart(2, "0")}`);
-}
-
 /** The block header's target text: harness-relative when the target sits
  * inside its harness root, otherwise the absolute path (display-safe). */
 function displayTarget(targetPath: string, harnessDir: string): string {
   const rel = relative(harnessDir, targetPath);
   return displaySafe(rel && !rel.startsWith("..") && !isAbsolute(rel) ? rel : targetPath);
-}
-
-function readStdinJson(): Record<string, unknown> {
-  try {
-    // Tolerant stdin read (house style, git-guard.mjs): empty or
-    // unparseable stdin is an empty envelope; a closed fd 0 throws and is
-    // treated the same way.
-    const raw = readFileSync(0, "utf8");
-    if (!raw.trim()) return {};
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null) return {};
-    return parsed as Record<string, unknown>;
-  } catch {
-    return {};
-  }
 }
 
 /**

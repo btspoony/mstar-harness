@@ -13,15 +13,9 @@
 import { describe, expect, test } from "bun:test";
 
 import type { OverviewCopy } from "../screens/Overview.tsx";
-import type { FocusCopy } from "../screens/Focus.tsx";
 import type { IssuesCopy } from "../screens/Issues.tsx";
 import type { IssueDetailCopy } from "../screens/IssueDetail.tsx";
-import type { WorkflowsCopy } from "../screens/Workflows.tsx";
-import type { WorkflowDetailCopy } from "../screens/WorkflowDetail.tsx";
-import type { IterationsCopy } from "../screens/Iterations.tsx";
-import type { IterationDetailCopy } from "../screens/IterationDetail.tsx";
 import type { MilestonesCopy } from "../screens/Milestones.tsx";
-import type { RuntimeCopy } from "../screens/Runtime.tsx";
 import { en, zh, type Copy } from "./index.ts";
 
 /**
@@ -35,15 +29,6 @@ import { en, zh, type Copy } from "./index.ts";
 function screens(copy: Copy) {
   const overview: OverviewCopy = {
     ...copy.overview,
-    absence: {
-      "not-applicable": copy.state["not-applicable"],
-      absent: copy.state.absent,
-      empty: copy.state.empty,
-      unavailable: copy.state.unavailable,
-    },
-  };
-  const focus: FocusCopy = {
-    ...copy.focus,
     absence: {
       "not-applicable": copy.state["not-applicable"],
       absent: copy.state.absent,
@@ -67,33 +52,6 @@ function screens(copy: Copy) {
       absent: { ...copy.state.absent, heading: copy.issueDetail.identityHeading },
     },
   };
-  const workflows: WorkflowsCopy = {
-    ...copy.workflows,
-    empty: { ...copy.state.empty, heading: copy.workflows.pageTitle },
-    unavailable: { ...copy.state.unavailable, heading: copy.workflows.pageTitle },
-    absent: { ...copy.state.absent, heading: copy.workflows.pageTitle },
-  };
-  const workflowDetail: WorkflowDetailCopy = {
-    ...copy.workflowDetail,
-    absence: {
-      "not-applicable": { ...copy.state["not-applicable"], heading: copy.workflowDetail.documentHeading },
-      absent: { ...copy.state.absent, heading: copy.workflowDetail.documentHeading },
-      empty: { ...copy.state.empty, heading: copy.workflowDetail.documentHeading },
-      unavailable: { ...copy.state.unavailable, heading: copy.workflowDetail.documentHeading },
-    },
-  };
-  const iterations: IterationsCopy = {
-    ...copy.iterations,
-    notStarted: copy.workflowDetail.fields.notStarted,
-    empty: { ...copy.state.empty, heading: copy.iterations.pageTitle },
-    absent: { ...copy.state.absent, heading: copy.iterations.pageTitle },
-    unavailable: { ...copy.state.unavailable, heading: copy.iterations.pageTitle },
-  };
-  const iterationDetail: IterationDetailCopy = {
-    ...copy.iterationDetail,
-    unavailable: { ...copy.state.unavailable, heading: copy.iterationDetail.documentHeading },
-    absent: { ...copy.state.absent, heading: copy.iterationDetail.documentHeading },
-  };
   const milestones: MilestonesCopy = {
     ...copy.milestones,
     absence: {
@@ -102,13 +60,7 @@ function screens(copy: Copy) {
       "not-applicable": { ...copy.state["not-applicable"], heading: copy.milestones.milestonesHeading },
     },
   };
-  const runtime: RuntimeCopy = {
-    ...copy.runtime,
-    empty: { ...copy.state.empty, heading: copy.runtime.pageTitle },
-    unavailable: { ...copy.state.unavailable, heading: copy.runtime.pageTitle },
-    absent: { ...copy.state.absent, heading: copy.runtime.pageTitle },
-  };
-  return { overview, focus, runtime, issues, issueDetail, workflows, workflowDetail, iterations, iterationDetail, milestones };
+  return { overview, issues, issueDetail, milestones };
 }
 
 describe("every screen's copy contract is satisfied by both locales", () => {

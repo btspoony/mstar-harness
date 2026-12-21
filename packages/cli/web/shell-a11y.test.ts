@@ -13,8 +13,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { WorkflowDTO, WorkflowListDTO } from "@mstar-harness/engine/application";
-import { Workflows, copyFor, workflowListModel, type WorkflowsCopy } from "@mstar-harness/ui";
+import type { IssuePage } from "@mstar-harness/engine/kernel";
+import { Issues, copyFor, issueListModel, type IssueQuery } from "@mstar-harness/ui";
+import { issuesCopy } from "./issues-data";
 
 const webDir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -52,41 +53,54 @@ describe("truncation is reachable without a mouse", () => {
     expect(mainSource.includes("title=")).toBe(false);
   });
 
-  test("a long cell in the ported tables carries the focusable affordance", () => {
-    const long = "A workflow title long enough that the table has to truncate it somewhere in the middle";
-    const items = [
-      {
-        id: "wf-1",
-        type: "plan",
-        status: "running",
-        phase: null,
-        startedAt: null,
-        endedAt: null,
-        updatedAt: "2026-10-25T05:00:00.000Z",
-        branch: { base: "main", source: "w", integration: "w", target: "main" },
-        document: { path: "plans/wf-1.md", commit: null, sha256: "a".repeat(64), title: long, documentKind: "plan" },
-        plans: [],
-        badges: [],
-      } as unknown as WorkflowDTO,
-    ];
+  test("a long cell in the issue list carries the focusable affordance", () => {
+    const long = "An issue title long enough that the table has to truncate it somewhere in the middle";
+    const page: IssuePage = {
+      items: [
+        {
+          id: "I-000001",
+          title: long,
+          severity: "high",
+          kind: "bug",
+          disposition: "open",
+          milestoneId: null,
+          milestoneName: null,
+          owner: null,
+          occurrenceCount: 1,
+          registeredAt: "2026-10-25",
+          closedAt: null,
+          revision: 1,
+          updatedAt: "2026-10-25T05:00:00.000Z",
+        },
+      ],
+      total: 1,
+      limit: 25,
+      offset: 0,
+      hasMore: false,
+      storeRevision: 1,
+    } as unknown as IssuePage;
     const projection = {
+      observed: true,
       generation: 1,
       freshness: "current" as const,
       builtAt: null,
       checkedAt: "",
       diagnostics: [],
     };
-    const copy: WorkflowsCopy = {
-      ...copyFor("en").workflows,
-      empty: { ...copyFor("en").state.empty, heading: "Workflows" },
-      unavailable: { ...copyFor("en").state.unavailable, heading: "Workflows" },
-      absent: { ...copyFor("en").state.absent, heading: "Workflows" },
+    const query: IssueQuery = {
+      filters: { disposition: "open", kind: "", severity: "", q: "" },
+      offset: 0,
     };
-    const model = workflowListModel({
-      data: { items, total: 1 } as WorkflowListDTO,
-      projection,
-    });
-    const html = renderToStaticMarkup(createElement(Workflows, { model, copy }));
+    const model = issueListModel({ data: page, projection }, query);
+    const html = renderToStaticMarkup(
+      createElement(Issues, {
+        model,
+        query,
+        copy: issuesCopy(copyFor("en")),
+        options: { disposition: ["open"], kind: ["bug"], severity: ["high"] },
+        onQueryChange: () => {},
+      }),
+    );
 
     // The same string is content, `data-ms-full` and `title`; the first two are what
     // a keyboard user reaches, so both must be present.

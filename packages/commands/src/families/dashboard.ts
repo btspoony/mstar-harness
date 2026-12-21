@@ -163,7 +163,7 @@ export function getDashboardCommandDefinitions(): readonly CommandDefinition[] {
     input: inputSchema,
     output: commandEnvelopeSchema,
     effects: ["service"],
-    description: "Start the Morning Star dashboard on 127.0.0.1: read views, plus one bounded milestone write route (revision CAS); the listener lasts for the MCP connection.",
+    description: "Start the Morning Star collaboration dashboard on 127.0.0.1: Overview, Issues, and Milestones views, plus one bounded milestone write route (revision CAS); the listener lasts for the MCP connection.",
     requirements: [
       { name: "port", ownership: "derivable", route: "cli", required: false, constraint: "defaults to 0 (an available local port)" },
       { name: "port", ownership: "derivable", route: "mcp", required: false, constraint: "defaults to 0 (an available local port)" },

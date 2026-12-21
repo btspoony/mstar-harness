@@ -342,29 +342,29 @@ rules that use them. The token contract test proves the two lists agree.
   is `0 20px` while its pane nav is `0 12px`, so neither host invents its edge. The host's own
   tab strip stays the pane's top edge; the band starts below it.
 
+- The standalone dashboard and the dsh host share **three collaboration destinations**:
+  `Overview`, `Issues`, and `Milestones` (plus the `IssueDetail` record view). Execution
+  views (`Runtime`, `Workflows`, `WorkflowDetail`, `Iterations`, `IterationDetail`, and
+  `Focus`) are retired and removed from the prototype, navigation bars, and `@mstar-harness/ui`.
+
 ### Narrow list treatment (the prototype is silent here)
 
-The prototype defines **one** narrow-table precedent — `WorkflowDetail` hiding columns 2
-and 5 below 619px — and no narrow treatment at all for the four list screens. Silence is not
-a licence to ship the wide table squeezed, so the product chooses:
-
-**Priority columns below the floor, declared widths from the prototype, and a scroll floor as
-the net.** The **column order is the prototype's too** (`prototype.html:1183-1197`): ID, Title,
-Kind, Severity, Disposition, Last activity. The retired project tier is gone from the issue
-table and its filter bar; a product-only fact never displaces the prototype's sequence.
-`Workflows` and `Iterations` follow their own prototype tables the same way. Concretely, every
-list table declares a px width for all but one column; that one flexible column (the title)
-takes the rest, and the widths are **the prototype's own values copied verbatim**: id 86,
-title flexible, kind 112, severity 100, disposition 104, last activity 116. Workflows is
-282/flex/200/150/140/190; Iterations 250/flex/190/96/130/64. They are declared on a
-`<colgroup>`, which is the element `table-layout: fixed` actually reads — a width on each
-`<th>` reproduces the same thing only when the browser agrees, and a cell that drills two
-levels deep does not.
+The prototype defines narrow-table collapse through `data-narrow-cols="2"` below 619px.
+For the `Issues` list screen, **priority columns below the floor, declared widths from the
+prototype, and a scroll floor as the net** govern layout. The **column order is the
+prototype's too**: ID, Title, Kind, Severity, Disposition, Last activity. The retired project
+tier is gone from the issue table and its filter bar; a product-only fact never displaces the
+prototype's sequence. Concretely, the issue list table declares a px width for all but one
+column; that one flexible column (the title) takes the rest, and the widths are **the
+prototype's own values copied verbatim**: id 86, title flexible, kind 112, severity 100,
+disposition 104, last activity 116. They are declared on a `<colgroup>`, which is the element
+`table-layout: fixed` actually reads — a width on each `<th>` reproduces the same thing only
+when the browser agrees, and a cell that drills two levels deep does not.
 
 | Band (container) | What the list does |
 | --- | --- |
 | **≥ 900px** | All columns. Declared widths; the flexible title column gets the remainder (measured at 1900: 786px of title in an 1398px table, no scroll). |
-| **620–899px** | The prototype's six columns, and the table keeps a floor of `declared widths + 88px` for the flexible column. Below `reflow-table` the collapse is the prototype's own mechanism: the table carries `data-narrow-cols="2"` (or `3`), and `@container` hides `:nth-child(n+3)` on both the header and the body, while the facts the hidden columns carried move into `.row-meta` **inside the record's first cell**. That is one record in one `<tr>`, not a spanning second row — the prototype never adds one, and neither does the product. The prototype's sidebar at 720px shows the same six columns. At 720 the card holds 678px (663px on a classic-scrollbar platform), and every list's floor sits above it — Issues floors at 518px of declared widths + 88 = 606px — so the **card body scrolls sideways** rather than squeezing: every prototype column stays whole and reachable while the card and the page never overflow (`render-gate.test.ts` pins that scroll for Issues, Workflows and Iterations at 720, and for Issues at 620).
+| **620–899px** | The prototype's six columns, and the table keeps a floor of `declared widths + 88px` for the flexible column. Below `reflow-table` the collapse is the prototype's own mechanism: the table carries `data-narrow-cols="2"` (or `3`), and `@container` hides `:nth-child(n+3)` on both the header and the body, while the facts the hidden columns carried move into `.row-meta` **inside the record's first cell**. That is one record in one `<tr>`, not a spanning second row — the prototype never adds one, and neither does the product. The prototype's sidebar at 720px shows the same six columns. At 720 the card holds 678px (663px on a classic-scrollbar platform), and Issues floors at 518px of declared widths + 88 = 606px — so the **card body scrolls sideways** rather than squeezing when narrower: every prototype column stays whole and reachable while the card and the page never overflow.
   The floor is `declared + 88`: the 88 is the flexible column's own measure (~13 characters at
   13px — a title's first words rather than its first letter), not a per-list scroll margin, and
   the card it keeps a margin against is the **classic-scrollbar** one: the dsh seat scrolls with
@@ -429,37 +429,23 @@ a squeezed head set a two-glyph title as one glyph per line (measured: a 30.4px,
 
 - **The Overview has two forms, and the wide one is two columns.** Above 900px of container it
   is the prototype's grid, `minmax(0, 1.85fr) minmax(0, 1fr)` (`prototype.html:317-318`, measured
-  898/486 at a 1400px content width): active workflow then the issue-flow trend on the left,
-  residuals then milestones on the right, the latest iteration across both. Below the floor it is
-  the sidebar's single run in the same reading order, where each card is full width (694px in the
-  prototype's 720px shell; 680px in the product's, after its own 20px gutters).
+  898/486 at a 1400px content width): the issue-flow trend on the left, open residual issues
+  then milestones on the right. Below the floor it is the sidebar's single run in the same
+  reading order, where each card is full width (694px in the prototype's 720px shell; 680px in
+  the product's, after its own 20px gutters).
   Reading the sidebar presentation alone is how this became one column: the prototype folds
   nothing, and its narrow form is a different *presentation*, not a breakpoint of the same one.
-  The ratio is a gate anchor at 1900 and 1280, and the fold is anchored at 720.
-
-- **A workflow's plans are a table, not a progress line.** The Overview's active-workflow card is
-  the prototype's summary line (id, type, phase, `Open workflow`), its branch chain, and a
-  five-column table — `Plan | Title | Status | Progress | Done` (`prototype.html:836-932`) — with
-  one row per plan. Five columns stay five at 720px: the table scrolls inside its card rather than
-  dropping a column, because a workflow's plan list has no second line to move a fact to. Every
-  row is exactly `--ms-row-h` tall in both bands.
-  `Progress` prints the store's own note. The engine records it as free text
-  (`coordination.progress.summary`), so `3/6` is drawn as a fraction with its bar only when the
-  note *is* one; prose is shown as prose, and an empty note reads `Records no progress.` rather
-  than a bar at an invented percentage. A plan with no recorded status reads the same sentence
-  treatment as every other absent value, never a blank cell.
 
 - **The trend is the read's, and it degrades through the shared arms.** The issue-flow card draws
   two cumulative step lines from `overview.issueFlow` — captured solid, retired dashed, so
   greyscale keeps the distinction — with first/middle/last date labels, the legend's two open
-  counts, the dated-history gap note, and the same buckets as a `Dated history` table inside a
-  disclosure. Nothing is recomputed in the view layer. Fewer than two dated buckets is the empty
-  arm; a failed read is the unavailable arm with the store's reason. An empty chart is never
-  drawn for either.
+  counts, and the dated-history gap note. Nothing is recomputed in the view layer. Fewer than
+  two dated buckets is the empty arm; a failed read is the unavailable arm with the store's
+  reason. An empty chart is never drawn for either.
 - **The residual tally is a compact two-column grid, not a list.** The five severities flow
   two per row — critical/high, medium/low, nit — severity on the left with its tone dot and a
   fixed 88px label measure, count right-aligned (`margin-inline-start: auto`), one hairline per
-  row; below the 480px stack floor it is one column (`prototype.html:2430-2440`). Its heading
+  row; below the 480px stack floor it is one column (`prototype.html:331-332`). Its heading
   carries the grouping descriptor `by severity` in the panel's meta slot instead of a title
   line of its own; the overview is repository-scoped, with no project total.
 - A component that cannot degrade below a floor **states the floor** rather than squeezing
@@ -484,8 +470,8 @@ produced three rounds of "close but not the same": column widths that were plaus
 than the declared ones, a second line as a spanning row, a title one step too large. The
 sheet is the only artefact that cannot drift from itself, so the implementation renders the
 prototype's own class names (`.panel`, `.panel-head`, `.table`, `.table-wrap`, `colgroup`,
-`.row-meta`, `.status tone-*`, `.nav-btn`, `.filters`, `.filter-field`, `.search`, `.gate-*`,
-`.res-*`, `.wf-*`, `.chart-*`) against it.
+`.row-meta`, `.status tone-*`, `.nav-btn`, `.filters`, `.filter-field`, `.search`,
+`.res-*`, `.chart-*`) against it.
 
 Consequence for edits: a surface is changed by changing the prototype and regenerating the
 sheet, not by adding a rule here. When a product-only surface has no prototype counterpart

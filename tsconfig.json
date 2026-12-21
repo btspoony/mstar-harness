@@ -8,6 +8,6 @@
     "types": ["node"],
     "noEmit": true
   },
-  "include": ["packages/opencode/src/mstar.ts", "tools/**/*.ts", "hooks/**/*.ts"],
+  "include": ["hooks/**/*.ts"],
   "exclude": ["hooks/**/*.test.ts"]
 }

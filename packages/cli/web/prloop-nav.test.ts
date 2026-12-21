@@ -37,6 +37,7 @@ describe("F5: Escape means one step out, only where there is a step out", () => 
 
   test("in a list's search box it does nothing", () => {
     expect(escapeTarget(parseRoute("#issues?q=tone"))).toBeNull();
+    expect(escapeTarget(parseRoute("#milestones"))).toBeNull();
     expect(escapeTarget(parseRoute("#runtime/workflows"))).toBeNull();
     expect(escapeTarget(parseRoute("#runtime/iterations"))).toBeNull();
     expect(escapeTarget(parseRoute("#overview"))).toBeNull();

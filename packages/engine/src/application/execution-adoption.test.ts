@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { adoptTerminalWorkflow, readExecutionState, type ExecutionContext } from "../domains/workflow/execution-store.js";
 import type { ActivationAttestation } from "./store-activation.js";
 import { initializeStore, openStore, type StoreContext } from "../kernel/store-db.js";
-import { queryDashboard, withStoreRead } from "./store-read.js";
 
 /** Injected current runtime for a `node` consumer: at/above the declared floor. */
 const atOrAboveRuntime = (() => {
@@ -130,12 +129,6 @@ describe("terminal workflow adoption", () => {
     expect(changedOperation.code).toBe("execution.adoption-refused");
     expect(changedOperation.message).toContain("already has a terminal-adoption record");
     expect((await readExecutionState(context)).data.terminalAdoptions).toEqual(applied.data.terminalAdoptions);
-    const dashboard = await withStoreRead(context, queryDashboard("workflows"));
-    expect(dashboard.data.terminalUnregistered).toBeUndefined();
-    // The dashboard projection carries the adoption facts, not the CAS token.
-    expect(dashboard.data.terminalAdoptions).toEqual(
-      applied.data.terminalAdoptions?.map(({ token: _token, ...entry }) => entry),
-    );
   });
 
   test("leaves an already-terminal header's own status and ended_at exactly untouched", async () => {

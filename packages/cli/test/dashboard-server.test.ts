@@ -16,10 +16,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { addMilestone, captureIssue, closeIssue, listIssues, queryMilestones, updateMilestone } from "@mstar-harness/engine/application/issue";
-import { createExecutionWorkflow, readExecutionAuthority } from "@mstar-harness/engine/workflow";
+import { addMilestone, captureIssue, closeIssue, listIssues, updateMilestone } from "@mstar-harness/engine/application/issue";
 import { initializeCollaborationStore, initializeStore, openStore, resolveCollaborationLocation, writeCollaborationBinding, type CaptureInput, type StoreContext } from "@mstar-harness/engine/kernel";
-import { refreshProjections, withStoreRead } from "@mstar-harness/engine/application";
 import { startDashboard, type RunningDashboard } from "@mstar-harness/commands/dashboard";
 import { dashboardCss, dashboardHtml, dashboardJs } from "../../commands/src/dashboard/assets.generated";
 
@@ -97,21 +95,6 @@ async function seedIssue(context: StoreContext, title: string, severity: Capture
       reason: "Fixture acceptance met", references: ["fixture"], alignmentRef: "QA gate: Approve — fixture",
     }, { actor: "project-manager", operationId: `close-${title}`, expectedRevision: captured.revision });
   }
-}
-
-/** A real active workflow, created through the public execution boundary. */
-async function declareWorkflow(context: StoreContext, id: string): Promise<void> {
-  const authority = await readExecutionAuthority(context);
-  await createExecutionWorkflow({
-    ...context, caller: { role: "coordinator", sessionId: "dashboard-fixture", workflowId: id },
-  }, {
-    expected: authority.token, operationId: `create-${id}`,
-    entry: { id, type: "plan", started_at: RECORDED_AT, dir: `workflows/${id}` },
-    snapshot: {
-      schema_version: 1, id, type: "plan", status: "running",
-      started_at: RECORDED_AT, updated_at: RECORDED_AT, plans: [],
-    },
-  });
 }
 
 const tokensByPort = new Map<string, string>();
@@ -343,7 +326,7 @@ describe("API over a real store", () => {
   });
 
   test("POST to a read route is refused: writes belong to the one milestone route", async () => {
-    for (const pathname of ["/api/issues", "/api/workflows"]) {
+    for (const pathname of ["/api/issues", "/api/overview", "/api/issue-flow"]) {
       const res = await raw(new URL(pathname, server.url).href, { method: "POST", headers: { "content-type": "application/json" } });
       expect(res.status).toBe(405);
       const body = JSON.parse(res.body) as { error: { code: string; message: string } };
@@ -436,25 +419,20 @@ describe("API over a real store", () => {
     expect(body.error.message).toContain("{REDACTED}");
   });
 
-  test("execution-only workflow projection stays current when collaboration disappears", async () => {
-    const { dir, context } = await workspace("stale-projection-");
-    await declareWorkflow(context, "wf-stale-projection");
-    const staleServer = await start(dir);
-    try {
-      const published = await raw(new URL("/api/workflows", staleServer.url).href);
-      expect(published.status).toBe(200);
-      unlinkSync(resolveCollaborationLocation(context).dbPath);
-      const res = await raw(new URL("/api/workflows", staleServer.url).href);
-      expect(res.status).toBe(200);
-      const envelope = JSON.parse(res.body) as {
-        projection: { freshness: string; diagnostics: Array<{ sourceKey: string }> };
-        data: { items: Array<{ id: string }> };
-      };
-      expect(envelope.projection.freshness).toBe("current");
-      expect(envelope.projection.diagnostics.map((diagnostic) => diagnostic.sourceKey)).not.toContain("catalog");
-      expect(envelope.data.items.map((item) => item.id)).toContain("wf-stale-projection");
-    } finally {
-      await staleServer.close();
+  test("retired execution routes return structured 404", async () => {
+    for (const pathname of [
+      "/api/workflows",
+      "/api/workflows/wf-bookmarked",
+      "/api/iterations",
+      "/api/iterations/iter-bookmarked",
+      "/api/runtime",
+      "/api/runtime?limit=2",
+    ]) {
+      const res = await raw(new URL(pathname, server.url).href);
+      expect([pathname, res.status]).toEqual([pathname, 404]);
+      const body = JSON.parse(res.body) as { error?: { code?: string }; data?: unknown };
+      expect(body.data).toBeUndefined();
+      expect(body.error?.code).toBe("not-found");
     }
   });
 });
@@ -478,83 +456,20 @@ describe("dashboard collaboration disclosure", () => {
     }
   });
 
-  test("an execution-only list serves its rows without reading collaboration", async () => {
-    const { dir, context } = await workspace("collaboration-optional-");
-    unlinkSync(resolveCollaborationLocation(context).dbPath);
+  test("collaboration reads answer without an execution store", async () => {
+    const { dir } = await workspace("collaboration-no-execution-");
+    for (const name of ["store.db", "store.db-wal", "store.db-shm"]) {
+      rmSync(join(dir, ".mstar", name), { force: true });
+    }
     const server = await start(dir);
     try {
-      const res = await raw(new URL("/api/workflows", server.url).href);
-      expect(res.status).toBe(200);
-      const envelope = JSON.parse(res.body) as {
-        data: { items: unknown[]; total: number };
-        storeRevision: number | null;
-        collaboration: { completeness: string; code: string } | null;
-        execution: unknown;
-      };
-      expect(Array.isArray(envelope.data.items)).toBe(true);
-      expect(envelope.data.total).toBe(envelope.data.items.length);
-      expect(envelope.collaboration).toBeNull();
-      expect(envelope.storeRevision).toBeNull();
-      expect(envelope.execution).not.toBeNull();
+      for (const pathname of ["/api/overview", "/api/issues", "/api/issue-flow", "/api/milestones"]) {
+        const res = await raw(new URL(pathname, server.url).href);
+        expect([pathname, res.status]).toEqual([pathname, 200]);
+      }
     } finally {
       await server.close();
     }
-  });
-});
-
-describe("dashboard runtime view", () => {
-  let server: RunningDashboard;
-  beforeAll(async () => {
-    const { dir, context } = await workspace("runtime-");
-    for (const id of ["wf-runtime-a", "wf-runtime-b", "wf-runtime-c"]) await declareWorkflow(context, id);
-    server = await start(dir);
-  });
-  afterAll(() => server.close());
-
-  test("GET /api/runtime answers one page of the current execution graph", async () => {
-    const first = await raw(new URL("/api/runtime?limit=2", server.url).href);
-    expect(first.status).toBe(200);
-    const firstEnvelope = JSON.parse(first.body) as {
-      data: {
-        items: Array<{ id: string; type: string; status: string; plans: unknown[] }>;
-        total: number;
-        terminalUnregistered: unknown[];
-        terminalAdoptions: unknown[];
-      };
-      storeRevision: number | null;
-      collaboration: unknown;
-      execution: { asOf: string };
-      projection: { observed: boolean; generation: number | null };
-    };
-    // see packages/engine/src/domains/workflow/execution-store.ts - The registry order is creation order, so the first page is
-    // the first two.
-    expect(firstEnvelope.data.items.map((item) => item.id)).toEqual(["wf-runtime-a", "wf-runtime-b"]);
-    expect(firstEnvelope.data.total).toBe(3);
-    expect(firstEnvelope.data.items[0]).toMatchObject({ type: "plan", status: "running", plans: [] });
-    expect(firstEnvelope.data.terminalUnregistered).toEqual([]);
-    expect(firstEnvelope.data.terminalAdoptions).toEqual([]);
-    // see docs/specs/architecture/store-authority.md - Execution-only: the read names its own observation and observes neither
-    // the projection nor the collaboration lane.
-    expect(firstEnvelope.execution).toEqual({ asOf: expect.any(String) });
-    expect(firstEnvelope.projection).toMatchObject({ observed: false, generation: null });
-    expect(firstEnvelope.collaboration).toBeNull();
-    expect(firstEnvelope.storeRevision).toBeNull();
-
-    const last = await raw(new URL("/api/runtime?limit=2&offset=2", server.url).href);
-    expect(last.status).toBe(200);
-    const lastEnvelope = JSON.parse(last.body) as { data: { items: Array<{ id: string }>; total: number } };
-    expect(lastEnvelope.data.total).toBe(3);
-    expect(lastEnvelope.data.items.map((item) => item.id)).toEqual(["wf-runtime-c"]);
-  });
-
-  test("a query parameter the runtime view does not define is a usage refusal", async () => {
-    // see docs/adr/archived/feature/2026-10-06-dashboard-projects-view.md - `runtime` takes `limit`/`offset` only: a project
-    // selector belongs to the collaboration views, so it is refused by name rather than ignored.
-    const res = await raw(new URL("/api/runtime?project=proj-a", server.url).href);
-    expect(res.status).toBe(400);
-    const body = JSON.parse(res.body) as { error: { code: string; message: string } };
-    expect(body.error.code).toBe("usage");
-    expect(body.error.message).toContain('"project" is not a supported runtime query parameter');
   });
 });
 
@@ -866,84 +781,6 @@ describe("the retired roadmap route", () => {
   });
 });
 
-describe("workflow detail and the projection generation", () => {
-  test("a bookmarked workflow detail answers the published empty generation, never an unavailable record", async () => {
-    // ACTIVE disposition: the pre-activation "no published generation"
-    // envelope is retired. An ACTIVE authority with no workflows publishes a
-    // current empty generation, so a bookmarked id is a structured 404 inside
-    // it and the list answers the same fact as an unlisted page.
-    const { dir } = await workspace("workflow-unavailable-");
-    const server = await start(dir);
-    try {
-      const res = await raw(new URL("/api/workflows/wf-bookmarked", server.url).href);
-      expect(res.status).toBe(404);
-      const envelope = JSON.parse(res.body) as { data?: unknown; error?: { code?: string } };
-      expect(envelope.data).toBeUndefined();
-      expect(envelope.error?.code).toBe("not-found");
-      const list = await raw(new URL("/api/workflows", server.url).href);
-      expect(list.status).toBe(200);
-      expect((JSON.parse(list.body) as { data: { items: unknown[] } }).data.items).toEqual([]);
-    } finally {
-      await server.close();
-    }
-  });
-
-  test("a malformed corpus document answers the list routes and fails only the detail it addresses", async () => {
-    const { dir, context } = await workspace("corpus-degradation-");
-    await declareWorkflow(context, "wf-demo");
-    // A malformed knowledge document: no document-backed view addresses that root.
-    mkdirSync(join(dir, ".agents", "knowledge"), { recursive: true });
-    writeFileSync(join(dir, ".agents", "knowledge", "broken.md"), "---\nsource: {ITERATION_ID}\n---\n");
-
-    const server = await start(dir);
-    try {
-      for (const route of ["/api/workflows", "/api/iterations", "/api/overview"]) {
-        const res = await raw(new URL(route, server.url).href);
-        expect({ route, status: res.status }).toEqual({ route, status: 200 });
-      }
-      const workflows = await raw(new URL("/api/workflows", server.url).href);
-      expect((JSON.parse(workflows.body) as { data: { items: Array<{ id: string }> } }).data.items.map((item) => item.id)).toEqual([
-        "wf-demo",
-      ]);
-
-      // A malformed sibling compass under the root the views do read degrades the list, and only the
-      // detail that addresses that document reports the failure.
-      mkdirSync(join(dir, ".mstar", "iterations", "iter-broken"), { recursive: true });
-      writeFileSync(
-        join(dir, ".mstar", "iterations", "iter-broken", "delivery-compass.md"),
-        "---\niteration_id: {ITERATION_ID}\nstatus: active\nstart_date: 2026-09-01\n---\n",
-      );
-      const iterations = await raw(new URL("/api/iterations", server.url).href);
-      expect(iterations.status).toBe(200);
-      const detail = await raw(new URL("/api/iterations/iter-broken", server.url).href);
-      expect(detail.status).toBe(503);
-      const refusal = JSON.parse(detail.body) as { error: { code: string; message: string } };
-      expect(refusal.error.code).toBe("store.read-corpus-unavailable");
-      expect(refusal.error.message).toContain("iter-broken/delivery-compass.md");
-    } finally {
-      await server.close();
-    }
-  });
-
-  test("with a published generation an unknown id is still a structured 404", async () => {
-    const { dir, context } = await workspace("workflow-published-");
-    await declareWorkflow(context, "wf-demo");
-    const server = await start(dir);
-    try {
-      const found = await raw(new URL("/api/workflows/wf-demo", server.url).href);
-      expect(found.status).toBe(200);
-      expect((JSON.parse(found.body) as { data: { id: string } }).data.id).toBe("wf-demo");
-      const missing = await raw(new URL("/api/workflows/wf-absent", server.url).href);
-      expect(missing.status).toBe(404);
-      const body = JSON.parse(missing.body) as { data?: unknown; error?: { code: string } };
-      expect(body.data).toBeUndefined();
-      expect(body.error?.code).toBe("not-found");
-    } finally {
-      await server.close();
-    }
-  });
-});
-
 describe("boundary and lifecycle", () => {
 
   test("a staged collaboration authority refuses reads with collaboration.not-active (never an empty page)", async () => {
@@ -963,22 +800,6 @@ describe("boundary and lifecycle", () => {
       expect(body.error.message).not.toContain(dir);
       expect(body.error.message).not.toContain(TEST_HOME);
       expect(body.error.message).not.toMatch(/\.db\b/);
-    } finally {
-      await server.close();
-    }
-  });
-
-  test("a missing execution store refuses workflow reads with store.not-initialized", async () => {
-    const { dir } = await workspace("missing-");
-    for (const name of ["store.db", "store.db-wal", "store.db-shm"]) {
-      rmSync(join(dir, ".mstar", name), { force: true });
-    }
-    const server = await start(dir);
-    try {
-      const res = await raw(new URL("/api/workflows", server.url).href);
-      expect(res.status).toBe(503);
-      const body = JSON.parse(res.body) as { error: { code: string } };
-      expect(body.error.code).toBe("store.not-initialized");
     } finally {
       await server.close();
     }
@@ -1142,36 +963,10 @@ describe("inlined-artifact serving (built CLI, no source asset directory)", () =
   );
 });
 describe("hostile invocation-cwd dotenv", () => {
-  test("the built dashboard CLI ignores projection test controls from cwd .env", async () => {
+  test("the built dashboard CLI ignores decoy MSTAR_HARNESS_DIR from cwd .env", async () => {
     const { dir, context } = await workspace("hostile-dotenv-");
-    const workflowId = "wf-hostile-dotenv";
-    const planId = "plan-hostile-dotenv";
-    const authority = await readExecutionAuthority(context);
-    await createExecutionWorkflow({
-      ...context, caller: { role: "coordinator", sessionId: "dashboard-hostile-dotenv", workflowId },
-    }, {
-      expected: authority.token, operationId: "create-hostile-dotenv-workflow",
-      entry: { id: workflowId, type: "plan", started_at: RECORDED_AT, dir: `workflows/${workflowId}` },
-      snapshot: {
-        schema_version: 1, id: workflowId, type: "plan", status: "running",
-        started_at: RECORDED_AT, updated_at: RECORDED_AT,
-        plans: [{ id: planId, title: "Hostile dotenv plan", file: `${planId}.md`, status: "Todo" }],
-      },
-    });
-    const initial = await refreshProjections(context);
-    const beforeHandle = await openStore(context, "read");
-    let before: { revision: number; generation: number; planRows: Record<string, unknown>[] };
-    try {
-      before = {
-        revision: (beforeHandle.db.prepare("select revision from store_meta where id = 1").get() as { revision: number }).revision,
-        generation: (beforeHandle.db.prepare("select generation from projection_meta where id = 1").get() as { generation: number }).generation,
-        planRows: beforeHandle.db.prepare("select * from projection_plans order by plan_id").all() as Record<string, unknown>[],
-      };
-    } finally { beforeHandle.close(); }
-    expect(initial.generation).toBe(before.generation);
-    expect(before.planRows.map((row) => row.plan_id)).toEqual([planId]);
+    await seedIssue(context, "hostile-dotenv-issue", "high");
 
-    const churn = JSON.stringify({ kind: "update-row", workflowId, planId });
     // why: The hostile `.env` sits in the fixture checkout's own root: the fixed
     // root comes from `<dir>/.mstar` via Git, and a retired `MSTAR_HARNESS_DIR`
     // pin (here a decoy root with no store) must not redirect it.
@@ -1179,19 +974,16 @@ describe("hostile invocation-cwd dotenv", () => {
     mkdirSync(join(decoy, ".mstar"), { recursive: true });
     writeFileSync(join(dir, ".env"), [
       "MSTAR_STORE_TEST_RUNNER=1",
-      `MSTAR_PROJECTION_DB_CHURN='${churn}'`,
       "MSTAR_PROJECTION_TEST_AUTHORITY_READ_ERROR=induced",
       `MSTAR_HARNESS_DIR=${join(decoy, ".mstar")}`,
       "",
     ].join("\n"));
     const env = { ...process.env, HOME: TEST_HOME };
-    for (const key of ["MSTAR_STORE_TEST_RUNNER", "MSTAR_PROJECTION_DB_CHURN", "MSTAR_PROJECTION_TEST_AUTHORITY_READ_ERROR", "MSTAR_HARNESS_DIR"]) delete env[key];
+    for (const key of ["MSTAR_STORE_TEST_RUNNER", "MSTAR_PROJECTION_TEST_AUTHORITY_READ_ERROR", "MSTAR_HARNESS_DIR"]) delete env[key];
 
     const cliDir = join(import.meta.dir, "..");
     const bundle = join(cliDir, "dist", "mstar-harness.js");
     expect(existsSync(bundle)).toBe(true);
-    // why: The child runs from the fixture checkout, so the only root it can serve
-    // is `<dir>/.mstar`; the decoy pin in the cwd `.env` must be ignored.
     const child = spawn("bun", [bundle, "dashboard", "--port", "0"], {
       cwd: dir, env, stdio: ["ignore", "pipe", "pipe"],
     });
@@ -1228,15 +1020,12 @@ describe("hostile invocation-cwd dotenv", () => {
         child.once("error", (error) => { clearTimeout(timer); reject(error); });
         child.once("exit", (code) => { clearTimeout(timer); reject(new Error(`dashboard exited early (${code}); output: ${output}`)); });
       });
-      const apiUrl = new URL("/api/workflows", dashboardUrl);
+      const apiUrl = new URL("/api/issues", dashboardUrl);
       apiUrl.searchParams.set("token", new URL(dashboardUrl).searchParams.get("token")!);
-      // Bound the real HTTP request independently of the process startup and shutdown bounds.
       const response = await fetch(apiUrl, { signal: AbortSignal.timeout(10_000) });
       expect(response.status).toBe(200);
-      const envelope = await response.json() as { projection: { freshness: string; generation: number }; data: { items: Array<{ id: string }> } };
-      expect(envelope.projection.freshness).toBe("current");
-      expect(envelope.projection.generation).toBe(before.generation);
-      expect(envelope.data.items.map((item) => item.id)).toEqual([workflowId]);
+      const envelope = await response.json() as { data: { items: Array<{ title: string }> } };
+      expect(envelope.data.items.map((item) => item.title)).toEqual(["hostile-dotenv-issue"]);
     } finally {
       child.kill("SIGTERM");
       const exit = await new Promise<string | null>((resolve) => {
@@ -1245,15 +1034,5 @@ describe("hostile invocation-cwd dotenv", () => {
       });
       if (exit === "timeout") child.kill("SIGKILL");
     }
-
-    const afterHandle = await openStore(context, "read");
-    try {
-      const after = {
-        revision: (afterHandle.db.prepare("select revision from store_meta where id = 1").get() as { revision: number }).revision,
-        generation: (afterHandle.db.prepare("select generation from projection_meta where id = 1").get() as { generation: number }).generation,
-        planRows: afterHandle.db.prepare("select * from projection_plans order by plan_id").all() as Record<string, unknown>[],
-      };
-      expect(after).toEqual(before);
-    } finally { afterHandle.close(); }
   }, { timeout: 60_000 });
 });

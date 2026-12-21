@@ -2,8 +2,6 @@
 
 ## Morning Star Harness Core
 
-Any code agent working in this repository must read the `mstar-harness-core` skill before starting any non-trivial task, including relevant files in its `references/` directory.
+`mstar-harness-core` is the single source of truth for lifecycle gates, routing, authorization, host entry behavior, skill loading order, and execution invariants across all `mstar-*` skills.
 
-`mstar-harness-core` is the single source of truth for lifecycle gates, routing, host entry behavior, skill loading order, and execution invariants across all `mstar-*` skills.
-
-All other execution behavior remains defined by `mstar-harness-core`.
+Read `mstar-harness-core` (and relevant files in its `references/` directory) before lifecycle, routing, authorization, or non-trivial delivery tasks. Standalone Layer 3 pure domain methods (skills declaring `Lifecycle-independent (Layer 3 pure domain method)`) load on demand without requiring `mstar-harness-core` first; consult `mstar-harness-core` only if a lifecycle or authorization conflict arises.

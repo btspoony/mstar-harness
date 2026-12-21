@@ -1,17 +1,7 @@
 import { parseIssueQuery, type IssueQuery } from "@mstar-harness/ui";
 
-/** The four primary destinations, in navigation order. */
-export const PRIMARY_DESTINATIONS = ["overview", "issues", "milestones", "runtime"] as const;
-
-/**
- * The two list browsers nested under Runtime, in navigation order.
- *
- * They are the lists the Runtime destination owns: the execution graph is what the
- * screen shows first, and the stored workflow and iteration records are its drilldowns.
- * They are not primary destinations, so they have no navigation entry of their own.
- */
-export const RUNTIME_BROWSERS = ["workflows", "iterations"] as const;
-export type RuntimeBrowser = (typeof RUNTIME_BROWSERS)[number];
+/** The three primary collaboration destinations, in navigation order. */
+export const PRIMARY_DESTINATIONS = ["overview", "issues", "milestones"] as const;
 
 /** A destination and the query string it arrived with. */
 export type Address = { readonly route: Route; readonly query: string };
@@ -21,27 +11,19 @@ export type Route =
   | { name: "overview" }
   | { name: "issues" }
   | { name: "milestones" }
-  | { name: "runtime"; browser: RuntimeBrowser | null }
-  | { name: "issue"; id: string }
-  | { name: "workflow"; id: string }
-  | { name: "iteration"; id: string };
+  | { name: "issue"; id: string };
 
 /** The landing route: `#`, `#/` and anything unrecognised. */
 export const OVERVIEW: Route = { name: "overview" };
 
-/** The Runtime graph itself: the destination's first screen, and the browsers' parent. */
-export const RUNTIME: Route = { name: "runtime", browser: null };
-
 const DETAIL_PARENT = {
   issue: { name: "issues" },
-  workflow: { name: "runtime", browser: "workflows" },
-  iteration: { name: "runtime", browser: "iterations" },
 } as const satisfies Record<string, Route>;
 
 type DetailSegment = keyof typeof DETAIL_PARENT;
 
 function isDetailSegment(value: string): value is DetailSegment {
-  return value === "issue" || value === "workflow" || value === "iteration";
+  return value === "issue";
 }
 
 /**
@@ -52,10 +34,6 @@ function isDetailSegment(value: string): value is DetailSegment {
  */
 export function isDetailRoute(route: Route): boolean {
   return isDetailSegment(route.name);
-}
-
-function isRuntimeBrowser(value: string): value is RuntimeBrowser {
-  return (RUNTIME_BROWSERS as readonly string[]).includes(value);
 }
 
 /**
@@ -89,7 +67,8 @@ function decodeSegment(segment: string): string | null {
 /**
  * The route a hash addresses.
  *
- * Unrecognised input — including `#roadmap` — is the landing destination. The
+ * Unrecognised and retired input — including `#runtime`, `#workflows`,
+ * `#iterations`, `#focus`, and `#roadmap` — is the landing destination. The
  * parser never guesses a nearest match: a wrong route that renders is worse than a
  * landing page that is honest about where the reader is.
  */
@@ -105,11 +84,6 @@ function parseSegments(segments: readonly string[]): Route {
 
   if (first === "overview") return OVERVIEW;
   if (first === "issues" || first === "milestones") return { name: first };
-
-  if (first === "runtime") {
-    const second = segments[1];
-    return second !== undefined && isRuntimeBrowser(second) ? { name: "runtime", browser: second } : RUNTIME;
-  }
 
   if (isDetailSegment(first)) {
     const rawId = segments[1];
@@ -134,17 +108,26 @@ export function routeHash(route: Route, query = ""): string {
     switch (route.name) {
       case "overview":
         return "#overview";
-      case "runtime":
-        return route.browser === null ? "#runtime" : `#runtime/${route.browser}`;
       case "issue":
-      case "workflow":
-      case "iteration":
         return `#${route.name}/${encodeURIComponent(route.id)}`;
       default:
         return `#${route.name}`;
     }
   })();
   return query === "" ? base : `${base}?${query}`;
+}
+
+/**
+ * The canonical hash to replace in the address bar when a retired, malformed, or
+ * unknown hash falls back to `#overview`, or `null` when the hash is already valid.
+ */
+export function normalizeHash(hash: string): string | null {
+  if (hash === "" || hash === "#" || hash === "#/") return null;
+  const { route, query } = parseRoute(hash);
+  if (route.name !== "overview") return null;
+  const canonical = routeHash(route, query);
+  if (hash === "#overview" || hash === canonical) return null;
+  return "#overview";
 }
 
 /** The address the page opens at. The hash is the only routing channel. */
@@ -165,22 +148,15 @@ export function parentAddress(address: Address): Address | null {
 }
 
 /**
- * Where a detail returns: the browser it was opened from, or its address parent.
- *
- * A record can be opened from more than the list that owns it — the Runtime graph
- * links its workflows, the Overview card links the active one, an iteration's page
- * links the workflow running it. All of those are the *same* record address, so the
- * route alone cannot say which page the reader came from; the caller passes the route
- * of the entry it navigated away from (`origin`), and that is where Back goes.
+ * Where a detail returns: the list it was opened from, or its address parent.
  *
  * Two cases, in order:
  *
- *  1. a recorded browser origin — the page that linked the record. Only a route that is
+ *  1. a recorded non-detail origin — the page that linked the record. Only a route that is
  *     not itself a record qualifies (`isDetailRoute`), so a record never becomes another
- *     record's, or its own, return target; an accepted origin can never equal this record,
- *     which rules out a bounce between two linked records;
- *  2. the static parent — the browser that owns the record — for a reload, a hand-typed
- *     hash, a record opened from another record, or a link from outside the product.
+ *     record's, or its own, return target;
+ *  2. the static parent — the list that owns the record — for a reload, a hand-typed
+ *     hash, or a link from outside the product.
  */
 export function detailReturnTarget(address: Address, origin?: Route | null): Address | null {
   if (
@@ -197,11 +173,8 @@ export function detailReturnTarget(address: Address, origin?: Route | null): Add
 /**
  * The origin a forward navigation records, or `null`.
  *
- * The history entry's origin is what lets Back return to the page that linked a record.
- * Only a record opened from a page that is not itself a record records one: a record
- * opened from another record records nothing, so Back from it steps out one level to the
- * browser that owns it instead of bouncing between the two records. `detailReturnTarget`
- * applies the same rule when it reads the origin back.
+ * Only a record opened from a page that is not itself a record records an origin.
+ * `detailReturnTarget` applies the same rule when it reads the origin back.
  */
 export function recordedOrigin(next: Route, current: Route): Route | null {
   return isDetailRoute(next) && !isDetailRoute(current) ? current : null;
@@ -211,19 +184,13 @@ export function recordedOrigin(next: Route, current: Route): Route | null {
  * What Escape does at one address.
  *
  * It means "one step out", which exists only on a detail — the routes that name a single
- * record. On a destination, a browser or the landing page there is nothing to step out
- * of, and the key must do nothing: in a search box the reader's intent is to clear the
- * input, and navigating away discarded the filters they were typing.
- *
- * On a detail it is the same move the breadcrumb makes, through the same function: two
- * controls that answer "one step out" from the same page must not disagree about where
- * that is.
+ * record. On a destination or the landing page there is nothing to step out of, and the
+ * key must do nothing: in a search box the reader's intent is to clear the input, and
+ * navigating away discarded the filters they were typing.
  */
 export function escapeTarget(address: Address, origin?: Route | null): Address | null {
   switch (address.route.name) {
     case "issue":
-    case "workflow":
-    case "iteration":
       return detailReturnTarget(address, origin);
     default:
       return null;
@@ -238,21 +205,13 @@ export function routeFilters(address: Address): IssueQuery {
 /**
  * The parent a record returns to — Escape and the breadcrumb — or `null` at the
  * landing destination.
- *
- * The static fallback of `detailReturnTarget`: a workflow and an iteration are owned by
- * the browser nested under Runtime, so that is where a record with no recorded origin
- * returns. The Runtime graph itself returns to the landing destination.
  */
 export function parentOf(route: Route): Route | null {
   switch (route.name) {
     case "overview":
       return null;
     case "issue":
-    case "workflow":
-    case "iteration":
       return DETAIL_PARENT[route.name];
-    case "runtime":
-      return route.browser === null ? OVERVIEW : RUNTIME;
     default:
       return OVERVIEW;
   }

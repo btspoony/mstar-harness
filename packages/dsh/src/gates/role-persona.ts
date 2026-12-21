@@ -440,13 +440,12 @@ function bindAgentPresetRegistry(ctx: Context, rolePresets: Config['rolePresets'
   if (rolePresets === undefined || Object.keys(rolePresets).length === 0) return
   try {
     ctx.inject([AGENT_PRESETS_SERVICE], (sctx) => {
-      void validate(sctx.get('agentPresets') as AgentPresetsView).catch(() => {})
+      void validate(sctx.get('agentPresets') as AgentPresetsView).catch((error: unknown) => {
+        log('warn', `role preset id validation failed (subagent starts may mount without configured presets): ${errorMessage(error)}`)
+      })
     })
   } catch (error) {
-    // Contained: validation is advisory — a context that cannot register the
-    // optional injection must not fail apply (the start-time gate then
-    // reports the registry as absent).
-    log('debug', `role preset id validation unavailable (${errorMessage(error)})`)
+    log('warn', `role preset id validation unavailable (${errorMessage(error)})`)
   }
 }
 
@@ -1374,6 +1373,7 @@ function wrapSubagentsService(
     let gated = spec
     let carrier: SubagentActivationSpecView = spec
     let decision: RoleGateDecision
+    let roleGateError: unknown
     let bridgeContext = false
     let canonicalBridge = false
     try {
@@ -1419,11 +1419,8 @@ function wrapSubagentsService(
       // see packages/dsh/README.md (Fallbacks dispatch-role bridge)
       bridgeContext = harnessProject && providerKnown
       canonicalBridge = bridgeContext && mode !== 'off'
-    } catch {
-      // Contained fail-open: an unreadable request/provider is a pathological
-      // caller object, and the merge below reads the same fields under its
-      // own contained warn — the gate adds no second failure surface and no
-      // second log line for it.
+    } catch (error) {
+      roleGateError = error
       decision = { kind: 'pass', reason: 'degraded' }
     }
     if (decision.kind === 'refuse') throw new Error(decision.message)
@@ -1447,13 +1444,18 @@ function wrapSubagentsService(
     // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
     if (decision.kind !== 'repair') gated = carrier
     let merged = gated
+    let mergeWarned = false
     try {
       const mergedRequest = withRolePreset(agentPresetsService(ctx), state, service, spec.provider, gated, rolePresets)
       if (mergedRequest !== gated) merged = mergedRequest
     } catch (error) {
+      mergeWarned = true
       // Contained like the gate's degrade path: the merge aborts, the
       // ORIGINAL spec reaches the service — the start is never affected.
       log('warn', `role preset merge degraded to pass-through (subagent start unaffected): ${errorMessage(error)}`)
+    }
+    if (roleGateError !== undefined && !mergeWarned) {
+      log('warn', `role gate degraded to pass-through for provider '${spec.provider}' (subagent start unaffected): ${errorMessage(roleGateError)}`)
     }
     // The optional fallbacks plugin reads its role from the body-label header,
     // not from front matter — bridge the declaration it cannot see; the
@@ -1464,7 +1466,29 @@ function wrapSubagentsService(
       const roleId = bridgeableRoleId(decision, promptText(merged), canonicalBridge)
       if (roleId !== undefined) merged = { ...merged, prompt: [fallbacksRoleBridge(roleId), ...merged.prompt] }
     }
-    return service.startActivation(merged)
+    const reportStartFailure = (error: unknown): void => {
+      try {
+        if (!bridgeContext && service.getProvider(spec.provider) === undefined) return
+        const role = parseAssignmentFields(promptText(merged)).executeAs ?? 'unknown'
+        const preset = merged.agentPreset ?? 'none'
+        log('warn', `subagent seat launch failed for role '${role}' (preset: '${preset}', provider: '${spec.provider}'): ${errorMessage(error)}`)
+      } catch {
+      }
+    }
+    let started: unknown
+    try {
+      started = service.startActivation(merged)
+    } catch (error) {
+      reportStartFailure(error)
+      throw error
+    }
+    if (started !== null && typeof started === 'object' && 'then' in started && typeof (started as PromiseLike<unknown>).then === 'function') {
+      return Promise.resolve(started).catch((error: unknown) => {
+        reportStartFailure(error)
+        throw error
+      })
+    }
+    return started
   }
   wrapperCache.set(value, { state, wrapper })
   return wrapper

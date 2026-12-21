@@ -25,10 +25,9 @@
  */
 import { type KeyboardEvent } from "react";
 
-import { formatClock, type ProjectionNotice } from "../view-model/format.ts";
+import { formatClock } from "../view-model/format.ts";
 import { EmptyState, type AbsenceArm } from "../components/EmptyState.tsx";
 import { IssueFlowChart } from "../components/IssueFlowChart.tsx";
-import { Notice } from "../components/Notice.tsx";
 import { Panel, PanelBody, PanelFoot, PanelHead } from "../components/Panel.tsx";
 import { ProgressBar } from "../components/ProgressBar.tsx";
 import { StatusDot } from "../components/StatusDot.tsx";
@@ -44,9 +43,6 @@ export type OverviewCopy = {
    * see packages/ui/design-system/prototype.html
    */
   screenSubtitle: (open: number, clock: string | null) => string;
-  /** `built 13:56:02` — when the projection was built, or the word for "never". */
-  identityBuilt: (at: string) => string;
-  identityBuiltUnknown: string;
   /** `read 13:58:04` — when this read happened. */
   identityRead: (at: string) => string;
 
@@ -74,16 +70,6 @@ export type OverviewCopy = {
   /** The ` · 9 open` tail of the same trailing cell. */
   milestoneOpenCount: (open: number) => string;
   milestoneOpen: (open: number) => string;
-  projection: { current: string; stale: string; unavailable: string };
-  /** The bounded absence notice: counts, at most three named sources, the rest. */
-  projectionNotice: {
-    affected: (sources: number) => string;
-    missing: (sources: number) => string;
-    samples: (samples: readonly string[]) => string;
-    omitted: (sources: number) => string;
-    /** The degraded read named no source: state the fact, never a zero count. */
-    generic: string;
-  };
   /** The four absence arms' own words and copy families (IA §5). */
   absence: {
     "not-applicable": { labelWord: string; body: string };
@@ -106,22 +92,6 @@ export type OverviewProps = {
    */
   onOpenIssues?: (severity: string) => void;
 };
-
-/**
- * The bounded absence notice (I-001078 / D15): distinct affected and missing
- * source counts, at most three named sources, and how many are not named. Raw
- * diagnostics, paths and an unbounded list never reach this line.
- */
-function projectionNoticeText(notice: ProjectionNotice | null, copy: OverviewCopy): string {
-  if (notice === null) return copy.projectionNotice.generic;
-  const parts = [
-    copy.projectionNotice.affected(notice.affected),
-    copy.projectionNotice.missing(notice.missing),
-    notice.samples.length === 0 ? null : copy.projectionNotice.samples(notice.samples),
-    notice.omitted === 0 ? null : copy.projectionNotice.omitted(notice.omitted),
-  ];
-  return parts.filter((part): part is string => part !== null).join(" · ");
-}
 
 /** Render one absence arm from the arm the model already resolved. */
 function Absence(props: {
@@ -246,7 +216,7 @@ export function Overview(props: OverviewProps) {
               model.issueFlow.value.recordedOpen,
               // The prototype's head ends with the read's own clock. `checkedAt` is that
               // fact: when this read happened, not when the page was painted.
-              model.projection.checkedAt === "" ? null : formatClock(model.projection.checkedAt),
+              model.checkedAt === "" ? null : formatClock(model.checkedAt),
             )}
           </p>
         ) : null}
@@ -376,47 +346,33 @@ export function Overview(props: OverviewProps) {
 
       </div>
 
-      {/* 6 — the one page-validity fact. Never dropped, and stated in the prototype's
-          own line: `.identity-line` is a hairline-topped mono row, not a muted sentence
-          under the grid. */}
-      <div className="identity-line" data-ms-projection={model.projection.kind}>
-        {props.identity === undefined ? null : (
-          <>
-            <span>{props.identity.packageName}</span>
-            <b className="id-strong">v{props.identity.version}</b>
-            <span className="sep" aria-hidden="true">
-              ·
-            </span>
-            {props.identity.harnessDir === undefined ? null : (
-              <>
-                <span className="id-strong">{props.identity.harnessDir}</span>
+      {props.identity === undefined && model.checkedAt === "" ? null : (
+        <div className="identity-line">
+          {props.identity === undefined ? null : (
+            <>
+              <span>{props.identity.packageName}</span>
+              <b className="id-strong">v{props.identity.version}</b>
+              {props.identity.harnessDir === undefined ? null : (
+                <>
+                  <span className="sep" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="id-strong">{props.identity.harnessDir}</span>
+                </>
+              )}
+            </>
+          )}
+          {model.checkedAt === "" ? null : (
+            <>
+              {props.identity === undefined ? null : (
                 <span className="sep" aria-hidden="true">
                   ·
                 </span>
-              </>
-            )}
-          </>
-        )}
-        <span>{copy.projection[model.projection.kind]}</span>
-        {/* The prototype ends the line with when the projection was built and when this
-            read happened. Both are facts about the read, not counters. */}
-        <span className="sep" aria-hidden="true">
-          ·
-        </span>
-        <span data-ms-projection-built={model.projection.builtAt ?? undefined}>
-          {model.projection.builtAt === null
-            ? copy.identityBuiltUnknown
-            : copy.identityBuilt(formatClock(model.projection.builtAt))}
-        </span>
-        <span className="sep" aria-hidden="true">
-          ·
-        </span>
-        <span data-ms-projection-read="">
-          {copy.identityRead(formatClock(model.projection.checkedAt))}
-        </span>
-      </div>
-      {model.projection.kind === "current" ? null : (
-        <Notice reason={projectionNoticeText(model.projection.notice, copy)} tone="warning" />
+              )}
+              <span data-ms-read-at="">{copy.identityRead(formatClock(model.checkedAt))}</span>
+            </>
+          )}
+        </div>
       )}
     </article>
   );

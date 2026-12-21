@@ -884,4 +884,53 @@ describe('role persona seam probe — probeRolePersonaSeam', () => {
     // The apply-bound channel label is still pinned.
     expect(ROLE_PERSONA_LOGGER).toBe('mstar/role-persona')
   })
+
+  it('(p9) seat launch rejection on a known provider emits a visible warn naming role, preset, and provider while re-throwing', async () => {
+    const { app, provider } = await bootWithProvider('fake-spawn')
+    const startFailure = new Error('agent-preset/not-found: preset unavailable')
+    const originalStart = provider.start.bind(provider)
+    provider.start = async () => {
+      throw startFailure
+    }
+
+    const { captured, restore } = captureLogs()
+    try {
+      await expect(startActivationViaNativeChannel(app, specFor('fake-spawn', textPrompt(ASSIGNMENT_PROMPT))))
+        .rejects.toThrow('agent-preset/not-found: preset unavailable')
+      const warns = captured.filter(([level]) => level === 'warn')
+      expect(warns).toHaveLength(1)
+      expect(warns[0]![1]).toContain('subagent seat launch failed')
+      expect(warns[0]![1]).toContain(EXECUTE_AS)
+      expect(warns[0]![1]).toContain(PRESET_ID)
+      expect(warns[0]![1]).toContain('fake-spawn')
+      expect(warns[0]![1]).toContain('agent-preset/not-found')
+    } finally {
+      provider.start = originalStart
+      restore()
+    }
+  })
+
+  it('(p10) synchronous seat launch throw on a known provider emits a visible warn and re-throws', async () => {
+    const { app, provider } = await bootWithProvider('fake-spawn')
+    const raw = app.ctx.subagents as unknown as FakeSubagentService
+    const original = raw.startActivation.bind(raw)
+    raw.startActivation = () => {
+      throw new Error('sync mount failure')
+    }
+
+    const { captured, restore } = captureLogs()
+    try {
+      const wrapped = (await readSubagents(app.ctx)) as { startActivation: (spec: unknown) => unknown }
+      expect(() => wrapped.startActivation(specFor('fake-spawn', textPrompt(ASSIGNMENT_PROMPT)))).toThrow('sync mount failure')
+      const warns = captured.filter(([level]) => level === 'warn')
+      expect(warns).toHaveLength(1)
+      expect(warns[0]![1]).toContain('subagent seat launch failed')
+      expect(warns[0]![1]).toContain(EXECUTE_AS)
+      expect(warns[0]![1]).toContain('sync mount failure')
+      expect(provider.starts).toHaveLength(0)
+    } finally {
+      raw.startActivation = original
+      restore()
+    }
+  })
 })
