@@ -8,6 +8,23 @@ Package-specific histories: [`packages/cli/CHANGELOG.md`](packages/cli/CHANGELOG
 
 ## [Unreleased]
 
+## [6.0.1] - 2026-12-21
+
+### Changed
+
+- **Canonical release preparation:** `AGENTS.md` now names the Release prep workflow (`.github/workflows/release-prep.yml`) as the canonical release-preparation path and keeps local `bun run release:prepare` as an offline/debugging fallback only.
+- **Release prep token handling and recovery:** the Release prep workflow accepts an optional `RELEASE_PREP_TOKEN` secret with `GITHUB_TOKEN` fallback on checkout and PR steps, and documents how to recover when a bot-authored PR stalls in `action_required`.
+- **Repository-scoped `orche` issue writes:** `orche` may perform explicitly authorized repository-scoped `issue` and `milestone` writes, while Layer 2 plan-scoped writes, execution-store rows, branches, `Done`, and merge execution remain `project-manager`-only; the collaboration skill matrix and an ADR record the boundary.
+- **Squash-merge local branch cleanup:** local branch cleanup accepts verified exact-tip PR incarnation evidence (`{branch, tip, base}` with `prMerged: true`) and refuses moved, unmatched, missing, or unmerged proof; removal of a squash-proven non-ancestor uses expected-OID `git update-ref -d` instead of `git branch -D`.
+- **Orphaned UI session view-model removed:** deleted the unused `packages/ui/src/view-model/session.ts` module and its root re-export without changing the public UI API.
+- **Bundled git-guard hook:** `hooks/git-guard.mjs` is now built from `hooks/src/git-guard.ts` through the hook build and shares `emitHookStatus` with the other hook sources, dropping duplicate packaging special-cases.
+- **Documentation and diagnostics polish:** aligned the MCP example action, tmux `kill-window` and Devin VM isolation notes (paired EN/ZH), the PM acceptance readback lead-in, and the iteration plan-row diagnostic wording with shipped behavior.
+- **Minimal dispatch keys and slimmer `drt`:** dispatch guidance now leads with the minimal intent keys, and `skills/drt/SKILL.md` is tightened under its budget with the request-kind and trigger lookup tables moved to `skills/drt/references/closure-and-request-kinds.md`.
+
+### Version alignment
+
+- Bump every release surface (monorepo root, @mstar-harness/cli, @mstar-harness/engine, @mstar-harness/commands, @mstar-harness/ui, @mstar-harness/opencode-v2, @mstar-harness/dsh, @mstar-harness/omp, Cursor plugin, Codex plugin, Kimi plugin, Devin plugin, ZCode plugin, omp plugin, Claude plugin, Antigravity plugin, Qoder plugin, StepCode plugin, Agent Plugins manifest, Claude marketplace manifest, ZCode marketplace manifest, StepCode marketplace manifest): **→ 6.0.1**
+
 ## [6.0.0] - 2026-12-21
 
 ### Changed
