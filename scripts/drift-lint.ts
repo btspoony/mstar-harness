@@ -154,6 +154,14 @@
  * `scripts/` (excluding `*.test.*`, `*.spec.*`, `*.generated.*`, `dist/`,
  * `node_modules/`, and `scripts/drift-lint.ts`) for proposed-ADR `.md` path
  * citations and fails if any cited file does not exist under `repoRoot`.
+ * 20. user-facing docs — retired CLI and MCP references
+ * (`checkUserFacingDocReferences`): scans `mstar ...`, `mstar-harness ...` and
+ * `npx [-y] @mstar-harness/cli[@<ver>] ...` invocations in inline code and
+ * shell fences against the live CLI inventory and declared bins; validates
+ * `mstar_*` MCP family tools against the live tool-profile families plus
+ * declared host-native tools; and rejects known retired dotted command ids
+ * and flags. Historical migration docs, the `INSTALL.md` 5-series section,
+ * archived/rejected ADRs and changelogs are structurally excluded.
  *
  * The forward callout citation check also validates the **binary prefix**
  * of every backticked CLI
@@ -177,6 +185,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync, type Dirent } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { getCommandDefinitions } from "../packages/commands/src/definitions.ts";
+import { MAINTENANCE_TOOL_PROFILE, RUNTIME_TOOL_PROFILE } from "../packages/commands/src/tool-profiles.ts";
 import { checkAdrTree, summarizeAdrCheck, type AdrCheckResult } from "./adr-check.ts";
 import { commentMask } from "./ascii-literal-utils.ts";
 import {
@@ -2952,6 +2961,179 @@ export function checkProposedAdrCodeCitations(repoRoot: string): ProposedAdrCode
   return { filesScanned: files.length, citationsChecked, failures };
 }
 
+const USER_FACING_ROOT_DOCS = [
+  "INSTALL.md",
+  "README.md",
+  "README_CN.md",
+  "CONCEPTS.md",
+  "docs/commands.md",
+  "docs/runtime-reference.md",
+  "docs/reusable-lint-workflow.md",
+] as const;
+const USER_FACING_PACKAGE_DOCS = ["README.md", "README.zh.md", "INSTALL.md"] as const;
+const SHELL_FENCE_RE = /^\s*```(?:bash|sh|shell|zsh)\b/;
+const FENCE_RE = /^\s*```/;
+const INSTALLER_CLI_COMMANDS = ["init", "mcp"] as const;
+const RETIRED_CLI_FLAGS: Readonly<Record<string, true>> = { "--discard-legacy": true };
+const RETIRED_COMMAND_IDS: Readonly<Record<string, true>> = {
+  "harness.scaffold": true,
+  "path.resolve": true,
+  "path.check": true,
+  "plan.show": true,
+  "plan.complete": true,
+  "plan.bind": true,
+  "session.recover": true,
+  "workflow.register": true,
+  "workflow.phase": true,
+  "workflow.execution-policy": true,
+  "iteration.register": true,
+  "iteration.gate": true,
+  "iteration.push-cadence": true,
+  "worktree.check": true,
+  "status.findings-cleanup": true,
+  "status.tech-debt": true,
+  "planboard.check": true,
+  "workflow-note.coverage": true,
+  "workflow-note.append": true,
+  "skill.lint": true,
+  "design-md.validate": true,
+  "compound.validate": true,
+  "dispatch.validate": true,
+  "qc.validate-report": true,
+  "plugin.validate": true,
+};
+const NATIVE_HOST_TOOL_NAMES: Readonly<Record<string, true>> = {
+  mstar_plan_bind: true,
+  mstar_execution_clear: true,
+  mstar_coordinator: true,
+};
+
+export type UserFacingDocReferenceResult = {
+  filesScanned: number;
+  cliCitationsChecked: number;
+  mcpNamesChecked: number;
+  commandIdsChecked: number;
+  failures: string[];
+};
+
+function collectUserFacingDocFiles(repoRoot: string): { files: string[]; failures: string[] } {
+  const files: string[] = [];
+  const failures: string[] = [];
+  for (const rel of USER_FACING_ROOT_DOCS) {
+    if (existsSync(join(repoRoot, rel))) files.push(rel);
+    else failures.push(`Guard 20 user-facing-doc-references: missing ${rel}`);
+  }
+  const packagesDir = join(repoRoot, "packages");
+  if (!existsSync(packagesDir)) {
+    failures.push("Guard 20 user-facing-doc-references: missing packages/ directory");
+    return { files, failures };
+  }
+  for (const entry of readdirSync(packagesDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    for (const name of USER_FACING_PACKAGE_DOCS) {
+      const rel = `packages/${entry.name}/${name}`;
+      if (existsSync(join(repoRoot, rel))) files.push(rel);
+    }
+  }
+  return { files: files.sort(), failures };
+}
+
+function maskInstallUpgradeSection(rel: string, text: string): string {
+  if (rel !== "INSTALL.md") return text;
+  let skipping = false;
+  return text.split(/\r?\n/).map((line) => {
+    if (/^##\s+Upgrading from the 5-series\b/.test(line)) {
+      skipping = true;
+      return "";
+    }
+    if (skipping && /^##\s+/.test(line)) skipping = false;
+    return skipping ? "" : line;
+  }).join("\n");
+}
+
+/**
+ * Guard 20 — user-facing docs must cite live CLI commands, MCP family tools,
+ * and dotted command ids. Historical migration material is excluded by scan
+ * roots and by the explicit INSTALL 5-series section boundary.
+ */
+export function checkUserFacingDocReferences(
+  repoRoot: string,
+  opts: { cliCommands: Set<string>; binNames: string[] },
+): UserFacingDocReferenceResult {
+  const failures: string[] = [];
+  let cliCitationsChecked = 0;
+  let mcpNamesChecked = 0;
+  let commandIdsChecked = 0;
+  const guardCliCommands = new Set([...opts.cliCommands, ...INSTALLER_CLI_COMMANDS]);
+  const mcpToolNames = new Set(
+    [...RUNTIME_TOOL_PROFILE, ...MAINTENANCE_TOOL_PROFILE]
+      .map((id) => `mstar_${id.split(".")[0]!.replace(/-/g, "_")}`),
+  );
+  const collection = collectUserFacingDocFiles(repoRoot);
+  failures.push(...collection.failures);
+
+  for (const rel of collection.files) {
+    let text: string;
+    try {
+      text = readFileSync(join(repoRoot, rel), "utf8");
+    } catch (error) {
+      failures.push(`Guard 20 user-facing-doc-references: failed to read ${rel} (${(error as Error).message})`);
+      continue;
+    }
+    const lines = maskInstallUpgradeSection(rel, text).split(/\r?\n/);
+    let inShellFence = false;
+    for (let index = 0; index < lines.length; index += 1) {
+      const line = lines[index]!;
+      const trimmed = line.trim();
+      if (FENCE_RE.test(trimmed)) {
+        inShellFence = SHELL_FENCE_RE.test(trimmed);
+        continue;
+      }
+      const normalized = line.replace(/\bnpx\s+(?:-y\s+)?@mstar-harness\/cli(?:@[^\s`]+)?/g, "mstar");
+      const citationText = inShellFence
+        ? `\`${normalized.trim().replace(/^\$\s+/, "").replace(/^sudo\s+/, "")}\``
+        : normalized;
+      const cited = checkCliCitationsInText(rel, citationText, {
+        cliCommands: guardCliCommands,
+        binNames: opts.binNames,
+        lineBase: index,
+      });
+      cliCitationsChecked += cited.cliCitationsChecked;
+      failures.push(...cited.failures.map((row) => row.replace(" citation references ", " references ")));
+
+      for (const match of normalized.matchAll(/`(mstar_[a-z0-9_]+)`/g)) {
+        const name = match[1]!;
+        mcpNamesChecked += 1;
+        if (!/\b(?:no|not|never|without)\b/i.test(normalized) && !mcpToolNames.has(name) && !Object.hasOwn(NATIVE_HOST_TOOL_NAMES, name)) {
+          failures.push(`${rel}:${index + 1} references unknown MCP tool "${name}"`);
+        }
+      }
+      for (const match of normalized.matchAll(/`([a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+)`/g)) {
+        const id = match[1]!;
+        commandIdsChecked += 1;
+        if (Object.hasOwn(RETIRED_COMMAND_IDS, id)) {
+          failures.push(`${rel}:${index + 1} references retired command id "${id}"`);
+        }
+      }
+      if (!/\b(?:removed|retired|retires|no longer)\b/i.test(normalized)) {
+        for (const flag of Object.keys(RETIRED_CLI_FLAGS)) {
+          if (normalized.includes(flag)) {
+            failures.push(`${rel}:${index + 1} references retired CLI flag "${flag}"`);
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    filesScanned: collection.files.length,
+    cliCitationsChecked,
+    mcpNamesChecked,
+    commandIdsChecked,
+    failures,
+  };
+}
+
 function reportOversizedTests(): void {
   for (const { file, lines } of findOversizedTestFiles(root)) {
     console.warn(`advisory: oversized test file ${file} (${lines} lines; threshold 2000)`);
@@ -3483,6 +3665,10 @@ if (import.meta.main) {
   const proposedAdrCitations = checkProposedAdrCodeCitations(root);
   for (const row of proposedAdrCitations.failures) fail(row);
 
+  /* see scripts/drift-lint.ts § 20 — user-facing doc references */
+  const userFacingDocs = checkUserFacingDocReferences(root, { cliCommands, binNames });
+  for (const row of userFacingDocs.failures) fail(row);
+
 /* ------------------------------------------------------------------ */
 /* Guard 14: gate-surface self-approval (allowlists + budget manifest) */
 /* ------------------------------------------------------------------ */
@@ -3570,6 +3756,13 @@ if (import.meta.main) {
       ? "OK"
       : `FAIL (${proposedAdrCitations.failures.length} violation${proposedAdrCitations.failures.length === 1 ? "" : "s"})`
   }`;
+
+  const userFacingDocsSummary = `Guard 20 user-facing doc references ${userFacingDocs.filesScanned} files scanned, ${userFacingDocs.cliCitationsChecked} CLI citations, ${userFacingDocs.mcpNamesChecked} MCP names, ${userFacingDocs.commandIdsChecked} command ids, ${
+    userFacingDocs.failures.length === 0
+      ? "OK"
+      : `FAIL (${userFacingDocs.failures.length} violation${userFacingDocs.failures.length === 1 ? "" : "s"})`
+  }`;
+  console.log(userFacingDocsSummary);
 
   reportOversizedTests();
   reportRuleDuplication(ruleDuplication);

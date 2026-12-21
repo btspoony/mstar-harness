@@ -94,6 +94,7 @@ import {
   parseDeclaredOrcheCarriers,
   checkOrcheCarrierParity,
   checkProposedAdrCodeCitations,
+  checkUserFacingDocReferences,
 } from "./drift-lint.ts";
 
 /** The retired `(when available)` marker, derived from the live one so this
@@ -3511,6 +3512,88 @@ describe("checkOrcheCarrierParity — Guard 18 orche carrier parity", () => {
       const missingHeading = checkOrcheCarrierParity(dir, { readmes: ["README_CN.md"] });
       expect(missingHeading.failures.length).toBe(1);
       expect(missingHeading.failures[0]).toContain("missing the");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("checkUserFacingDocReferences — Guard 20 user-facing doc references", () => {
+  const REPO_ROOT = join(import.meta.dir, "..");
+  const inventory = () => {
+    const { cliCommands, failures } = buildCanonicalCommandInventory(REPO_ROOT);
+    expect(failures).toEqual([]);
+    const { binNames, failures: binFailures } = readDeclaredBins(join(REPO_ROOT, "packages/cli/package.json"));
+    expect(binFailures).toEqual([]);
+    return { cliCommands, binNames };
+  };
+  const writeRepo = (dir: string, install: string, packageReadme = ""): void => {
+    for (const rel of [
+      "README.md",
+      "README_CN.md",
+      "CONCEPTS.md",
+      "docs/commands.md",
+      "docs/runtime-reference.md",
+      "docs/reusable-lint-workflow.md",
+    ]) {
+      mkdirSync(join(dir, rel, ".."), { recursive: true });
+      writeFileSync(join(dir, rel), "", "utf8");
+    }
+    mkdirSync(join(dir, "packages/sample"), { recursive: true });
+    writeFileSync(join(dir, "INSTALL.md"), install, "utf8");
+    writeFileSync(join(dir, "packages/sample/README.md"), packageReadme, "utf8");
+  };
+
+  test("retired CLI, MCP, dotted command ids, and flags fail with file and line", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-guard20-"));
+    try {
+      writeRepo(dir, [
+        "# Install",
+        "`mstar report`",
+        "`mstar-harness report`",
+        "`npx -y @mstar-harness/cli@6.0.0 report`",
+        "`mstar_report`",
+        "`skill.lint`",
+        "`qc.validate-report`",
+        "`store init --discard-legacy`",
+        "```bash",
+        "mstar plugin validate",
+        "```",
+      ].join("\n"));
+      const result = checkUserFacingDocReferences(dir, inventory());
+      for (const token of ["mstar report", "mstar-harness report", "mstar_report", "skill.lint", "qc.validate-report", "--discard-legacy", "plugin validate"]) {
+        expect(result.failures.some((row) => row.includes(token))).toBe(true);
+      }
+      expect(result.failures.some((row) => row.includes("INSTALL.md:2"))).toBe(true);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:10"))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("live references pass and the INSTALL 5-series migration section is excluded", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-guard20-"));
+    try {
+      writeRepo(dir, [
+        "# Install",
+        "`mstar harness report`",
+        "`npx -y @mstar-harness/cli@6.0.0 harness report`",
+        "`mstar_harness`",
+        "`plan.status`",
+        "```bash",
+        "mstar status validate",
+        "```",
+        "The server publishes no `mstar_store` tool.",
+        "## Upgrading from the 5-series",
+        "`mstar report`",
+        "`mstar_report`",
+        "`store init --discard-legacy`",
+        "## Report command",
+        "`mstar harness report`",
+      ].join("\n"), "`mstar_plan_bind`, `mstar_execution_clear`, and `mstar_coordinator` are native host tools.");
+      const result = checkUserFacingDocReferences(dir, inventory());
+      expect(result.filesScanned).toBeGreaterThan(0);
+      expect(result.failures).toEqual([]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
