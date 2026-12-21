@@ -2734,8 +2734,10 @@ describe("mstar worktree cleanup — a legacy completion without a review base",
  * `gh` PATH shim: logs every child argv to a JSONL file, then answers
  * `gh pr list` by base-filtering `MSTAR_GH_PR_LIST` (JSON string) and
  * applying its `--limit`, fails when `MSTAR_GH_FAIL` is set, or fails the
- * second and later calls when `MSTAR_GH_FAIL_LATER` is set. Any other
- * gh argv exits 127 — see skills/mstar-branch-worktree/references/worktree-cleanup.md.
+ * second and later calls when `MSTAR_GH_FAIL_LATER` is set. Merged-list
+ * answers can also append `MSTAR_GH_MERGED_PR_COUNT` generated unrelated
+ * rows and one `MSTAR_GH_MERGED_PR_EXACT` JSON row without a large env
+ * payload. Any other gh argv exits 127 — see skills/mstar-branch-worktree/references/worktree-cleanup.md.
  */
 function installGhShim(home: string): { shimDir: string; logPath: string; env: Record<string, string> } {
   const shimDir = join(home, "gh-shim");
@@ -2770,11 +2772,20 @@ if (isPrList) {
     ? process.env.MSTAR_GH_MERGED_PR_LIST ?? "[]"
     : process.env.MSTAR_GH_PR_LIST ?? "[]";
   if (prState !== "merged" && process.env.MSTAR_GH_PR_LIST_2 !== undefined && priorPrCalls >= 1) raw = process.env.MSTAR_GH_PR_LIST_2;
-  const rows = JSON.parse(raw)
+  const rows = JSON.parse(raw);
+  if (prState === "merged") {
+    const count = Number(process.env.MSTAR_GH_MERGED_PR_COUNT ?? "0");
+    const base = at("--base") ?? "";
+    for (let index = 0; index < count; index++) {
+      rows.push({ headRefName: \`feature/unrelated-\${index}\`, headRefOid: String(index).padStart(40, "0"), baseRefName: base, mergedAt: "2026-11-01T00:00:00Z" });
+    }
+    if (process.env.MSTAR_GH_MERGED_PR_EXACT) rows.push(JSON.parse(process.env.MSTAR_GH_MERGED_PR_EXACT));
+  }
+  const filtered = rows
     .filter((row) => at("--base") === undefined || row.baseRefName === at("--base"))
     .filter((row) => at("--head") === undefined || row.headRefName === at("--head"));
   const limit = Number(at("--limit") ?? "0");
-  process.stdout.write(JSON.stringify(limit > 0 ? rows.slice(0, limit) : rows));
+  process.stdout.write(JSON.stringify(limit > 0 ? filtered.slice(0, limit) : filtered));
   process.exit(0);
 }
 process.exit(127);
@@ -2933,20 +2944,16 @@ describe("mstar worktree cleanup — iteration-stack layer refs", () => {
       git(["commit", "-q", "-m", "squash work"], tmp);
       const tip = git(["rev-parse", "HEAD"], tmp);
       git(["worktree", "remove", tmp], fx.root);
-      const unrelated = Array.from({ length: 1000 }, (_, index) => ({
-        headRefName: `feature/unrelated-${index}`,
-        headRefOid: String(index).padStart(40, "0"),
-        baseRefName: fx.mainBranch,
-        mergedAt: "2026-11-01T00:00:00Z",
-      }));
-      const merged = JSON.stringify([
-        ...unrelated,
-        { headRefName: layer, headRefOid: tip, baseRefName: fx.mainBranch, mergedAt: "2026-12-01T00:00:00Z" },
-      ]);
       const run = runCli(["worktree", "cleanup", "--workflow", "iter-1", "--harness", fx.root], fx.root, {
         ...shim.env,
         MSTAR_GH_PR_LIST: "[]",
-        MSTAR_GH_MERGED_PR_LIST: merged,
+        MSTAR_GH_MERGED_PR_COUNT: "1000",
+        MSTAR_GH_MERGED_PR_EXACT: JSON.stringify({
+          headRefName: layer,
+          headRefOid: tip,
+          baseRefName: fx.mainBranch,
+          mergedAt: "2026-12-01T00:00:00Z",
+        }),
       });
       expect(run.exitCode, run.stdout + run.stderr).toBe(0);
       expect(decisionRows(run)).toContain(`remove | local-branch | ${layer} | cleanup.remove.merged`);
