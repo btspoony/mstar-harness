@@ -451,7 +451,7 @@ if (bareDoctor.bare) {
     }));
   } else if (detected.length === 1) {
     const single = detected[0]!;
-    await parseCli([process.argv[0]!, process.argv[1]!, "doctor", "--target", single.target, "--scope", single.scope]);
+    void parseCli([process.argv[0]!, process.argv[1]!, "doctor", "--target", single.target, "--scope", single.scope]);
   } else {
     const doctorDef = definitions.find((entry) => entry.id === "doctor");
     if (doctorDef === undefined) {
@@ -507,5 +507,5 @@ if (bareDoctor.bare) {
     }
   }
 } else {
-  await parseCli(process.argv);
+  void parseCli(process.argv);
 }
