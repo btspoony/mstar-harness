@@ -71,8 +71,6 @@ export interface MstarPanelSnapshotConnection {
 export interface PanelSnapshotTarget {
   readonly sessionId: string
   readonly cwd: string
-  readonly workflowId?: string
-  readonly iterationId?: string
 }
 
 /**
@@ -89,24 +87,16 @@ function str(value: unknown): string | null {
 }
 
 /**
- * Is this the digest envelope the seat reads UNGUARDED? Every member the adapter
- * dereferences must be here, or the whole panel throws on a version-skewed or
- * truncated answer.
+ * Is this the digest envelope the seat reads unguarded? Validates the
+ * `enforcement` and `selection` members before accepting the payload.
  */
 function isDigestEnvelope(value: unknown): boolean {
   if (value === null || typeof value !== 'object') return false
-  const row = value as { enforcement?: unknown; selection?: unknown; iteration?: unknown }
-  // `enforcement: null` is a MEMBER the server could not read, not a broken
-  // payload: the shared screen renders "unavailable" for it. Treating it as
-  // fatal hid the whole digest (selection, knowledge, iteration) behind one
-  // failed read.
+  const row = value as { enforcement?: unknown; selection?: unknown }
   const enforcement = row.enforcement as { hard?: unknown } | null | undefined
   if (enforcement !== null && (typeof enforcement !== 'object' || typeof enforcement.hard !== 'boolean')) return false
   const selection = row.selection
-  if (selection !== null && typeof selection !== 'object') return false
-  const iteration = row.iteration as { state?: unknown } | null | undefined
-  if (iteration === null || typeof iteration !== 'object') return false
-  return iteration.state === 'ok' || iteration.state === 'not-applicable' || iteration.state === 'unavailable'
+  return selection === null || typeof selection === 'object'
 }
 
 /**
@@ -165,8 +155,6 @@ export class MstarPanelSnapshotClient {
   async readDigest(target: PanelSnapshotTarget): Promise<PanelSnapshotRead> {
     if (this.connection === undefined) return { kind: 'unavailable', reason: 'no-connection' }
     const args: Record<string, string> = { sessionId: target.sessionId, cwd: target.cwd }
-    if (target.workflowId !== undefined) args.workflowId = target.workflowId
-    if (target.iterationId !== undefined) args.iterationId = target.iterationId
     const controller = new AbortController()
     const deadline = setTimeout(() => controller.abort(), PANEL_READ_DEADLINE_MS)
     try {
