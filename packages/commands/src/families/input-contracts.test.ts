@@ -259,7 +259,11 @@ describe("owned support-family input contracts", () => {
     expect(roles.requirements).toContainEqual(expect.objectContaining({
       alternatives: expect.objectContaining({ cardinality: "at-most-one" }),
     }));
+    expect(roles.requirements).toContainEqual(expect.objectContaining({
+      alternatives: expect.objectContaining({ cardinality: "at-least-one" }),
+    }));
     expect(roles.requirements).toContainEqual(expect.objectContaining({ forbiddenWhen: { field: "facts", equals: true } }));
+    expect(roles.requirements.filter((entry) => entry.route === "cli" && entry.name === "assignment")).toHaveLength(1);
     const resume = getCommandSchemas([definitionOf("sdd.resume")])[0]!;
     expect(resume.requirements).toContainEqual(expect.objectContaining({
       name: "reconciled",
@@ -271,6 +275,18 @@ describe("owned support-family input contracts", () => {
       required: true,
       condition: { field: "phase", equals: "settled" },
     }));
+    const checkpointOutcomes = checkpoint.requirements.filter((entry) => entry.route === "cli" && entry.name === "outcome");
+    expect(checkpointOutcomes).toHaveLength(1);
+    expect(checkpointOutcomes[0]).toMatchObject({
+      required: true,
+      condition: { field: "phase", equals: "settled" },
+      forbiddenWhen: { field: "phase", equals: "started" },
+    });
+    const seatPrompt = getCommandSchemas([definitionOf("review.seat-prompt")])[0]!;
+    const stageEntries = seatPrompt.requirements.filter((entry) => entry.route === "cli" && entry.name === "stage");
+    expect(stageEntries.every((entry) => Array.isArray(entry.allowedValues) && entry.allowedValues.length > 0)).toBe(true);
+    expect(stageEntries).toContainEqual(expect.objectContaining({ required: true, allowedValues: ["1", "2"] }));
+    expect(stageEntries).toContainEqual(expect.objectContaining({ required: true, condition: { field: "collectFolded", equals: true }, allowedValues: ["2"] }));
   });
 
   test("a forbidden field publishes one diagnostic and reaches handler envelopes", async () => {

@@ -423,7 +423,7 @@ async function execute(id: string, input: IssueInput, invocation: InvocationCont
         error.details = {
           recovery:
             `Run \`mstar issue move --id ${addressed} --to-authority <repo-key> --payload '{"reason":"<text>"}' ` +
-            `--expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor project-manager\`.`,
+            `--expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor <project-manager|mgr>\`.`,
         };
         throw error;
       }
@@ -557,7 +557,7 @@ function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
       (isBatch && (key === "file" || key === "actor")) ||
       (verb === "show" && key === "id") ||
       (expectedRevisionVerbs[verb] === true && key === "expect" && verb !== "move"),
-    ...(requiresIssueId && key === "id" ? { help: "Current issue id from `mstar issue show --id <id>`." } : {}),
+    ...(requiresIssueId && key === "id" ? { help: verb === "show" ? "Issue id to inspect (list issue ids with `mstar issue list`)." : "Current issue id from `mstar issue list`." } : {}),
     ...(isBatch && key === "file"
       ? { help: "Absolute path to the batch manifest, or - for stdin; the manifest shape publishes as payloadSchemas.inputDocument." }
       : {}),
@@ -625,7 +625,21 @@ function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
       ? `apply one manifest of add/occurrence/triage/close/reopen/move/link/assign-milestone operations in one transaction; ` +
         `the manifest shape publishes as payloadSchemas.inputDocument and carries at most ${ISSUE_BATCH_LIMIT} operations, ` +
         `each keeping its single-item payload schema. Actor vocabulary: project-manager, mgr.`
-      : `${verb} issue operation; ${payloadType[verb] === undefined ? "no JSON payload" : `payload schema: mstar schema ${payloadType[verb]}`}. ${requiresIssueId ? "Requires the issue id from `mstar issue show --id <id>`." : ""} ${expectedRevisionVerbs[verb] === true ? "Requires `--expect` with the current revision from `mstar issue show --id <id>`." : ""} ${verb === "move" ? "Requires `--expect-store` with the current `storeRevision` from `mstar issue list`, except with `--discard`, which honours the record's revision alone." : ""} Actor vocabulary: project-manager, mgr.`,
+      : [
+          `${verb} issue operation; ${payloadType[verb] === undefined ? "no JSON payload" : `payload schema: mstar schema ${payloadType[verb]}`}.`,
+          ...(verb === "show"
+            ? ["Requires the issue id (list issue ids with `mstar issue list`)."]
+            : requiresIssueId
+              ? ["Requires the issue id from `mstar issue list`."]
+              : []),
+          ...(expectedRevisionVerbs[verb] === true
+            ? ["Requires `--expect` with the current revision from `mstar issue show --id <id>`."]
+            : []),
+          ...(verb === "move"
+            ? ["Requires `--expect-store` with the current `storeRevision` from `mstar issue list`, except with `--discard`, which honours the record's revision alone."]
+            : []),
+          ...(readVerbs[verb] === true ? [] : ["Actor vocabulary: project-manager, mgr."]),
+        ].join(" "),
     requirements,
     output: commandEnvelopeSchema,
     effects: readVerbs[verb] === true ? ["read"] : ["write"],

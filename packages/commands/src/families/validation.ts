@@ -53,18 +53,21 @@ export type Input = {
 export type Violation = GateResult["violations"][number] & { line?: number };
 
 // see packages/commands/src/families/validation.impl.ts (roles.direct) — the mode rule is part of the admitted record, so a foreign selector refuses in the first envelope and discovery publishes the same alternatives; explicit `--role` keeps its precedence inside both request and Assignment modes.
-const rolesDirectRequirements: readonly CommandRequirement[] = (["cli", "mcp"] as const).flatMap((route) => [
+const rolesDirectRequirements: readonly CommandRequirement[] = (["cli", "mcp"] as const).flatMap((route) =>
   // see packages/commands/src/families/validation.impl.ts (roles.direct) - `--facts` answers from the compiled trigger tables and returns before any other field is read.
-  ...["role", "requestKind", "trigger", "skillPresets", "mode", "intent", "preset", "assignment", "host", "rolesDir", "skillsDir"].map((name) => ({
+  // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md §1 - attach the two alternative groups onto existing entries so each field renders once while admission enforces every rule unchanged.
+  ["role", "requestKind", "trigger", "skillPresets", "mode", "intent", "preset", "assignment", "host", "rolesDir", "skillsDir"].map((name) => ({
     name,
     ownership: "caller" as const,
     route,
     forbiddenWhen: { field: "facts", equals: true },
+    ...(name === "assignment"
+      ? { alternatives: { cardinality: "at-most-one" as const, members: [{ name: "assignment" }, { name: "requestKind" }] } }
+      : name === "role"
+        ? { alternatives: { cardinality: "at-least-one" as const, members: [{ name: "facts", whenTrue: true }, { name: "assignment" }, { name: "role" }, { name: "requestKind" }] } }
+        : {}),
   })),
-  // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md §1 - an Assignment dispatch resolves its method from the Assignment, never from request kinds; one selector group keeps a no-selector call and a foreign field in the same envelope.
-  { name: "assignment", ownership: "caller" as const, route, alternatives: { cardinality: "at-most-one" as const, members: [{ name: "assignment" }, { name: "requestKind" }] } },
-  { name: "assignment", ownership: "caller" as const, route, alternatives: { cardinality: "at-least-one" as const, members: [{ name: "facts", whenTrue: true }, { name: "assignment" }, { name: "role" }, { name: "requestKind" }] } },
-]);
+);
 
 export const verbs = ["roles.dispatch", "worktree.verify", "worktree.qc-alignment", "review.seats", "lint", "roles.validate", "roles.direct", "review.validate-qc-report"] as const;
 const worktreeCheckSchema = z.object({ planId: z.string().optional(), plan: z.string().optional(), workflow: z.string().optional(), harness: z.string().optional(), mainBranch: z.string().optional(), entry: z.boolean().optional(), l2: z.boolean().optional(), controlClean: z.boolean().optional(), tracks: tracksSchema.optional(), deliveryCheck: deliveryCheckSchema.optional() });
