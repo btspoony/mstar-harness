@@ -45,7 +45,14 @@ import {
   applyCollaborationRepositoryScope,
   type CollaborationRepositoryScopeReceipt,
 } from "./collaboration-repository-scope.js";
-import { COLLABORATION_BASELINE_SQL } from "./collaboration-baseline.js";
+import {
+  BLOCKING_MOVE_PHASES_SQL,
+  COLLABORATION_BASELINE_SQL,
+  ISSUE_MOVES_BLOCKING_SOURCE_ISSUE_INDEX_SQL,
+  REMOTE_OUTBOX_UNSETTLED_INDEX_SQL,
+  REMOTE_OUTBOX_UNSETTLED_PREDICATE_SQL,
+} from "./collaboration-baseline.js";
+export { BLOCKING_MOVE_PHASES_SQL };
 import {
   READ_OPEN_ATTEMPTS,
   READ_OPEN_BACKOFF_MS,
@@ -622,12 +629,12 @@ create table issue_moves(
 );
 create index issue_moves_record on issue_moves(role, issue_ref, phase);
 create unique index issue_moves_blocking on issue_moves(issue_ref)
-  where role = 'source' and phase in ('staged','verified','switched');
+  where role = 'source' and phase in (${BLOCKING_MOVE_PHASES_SQL});
 create trigger issues_move_guard_update
 before update on issues
 when exists (
   select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched') and m.source_issue_id = old.id
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL}) and m.source_issue_id = old.id
 )
 begin
   select raise(abort, 'issue.move-in-progress');
@@ -636,7 +643,7 @@ create trigger issues_move_guard_delete
 before delete on issues
 when exists (
   select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched') and m.source_issue_id = old.id
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL}) and m.source_issue_id = old.id
 )
 begin
   select raise(abort, 'issue.move-in-progress');
@@ -645,7 +652,7 @@ create trigger relations_move_guard_insert
 before insert on relations
 when exists (
   select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched')
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL})
     and m.source_issue_id in (new.from_issue, new.to_issue)
 )
 begin
@@ -655,7 +662,7 @@ create trigger relations_move_guard_update
 before update on relations
 when exists (
   select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched')
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL})
     and m.source_issue_id in (old.from_issue, old.to_issue, new.from_issue, new.to_issue)
 )
 -- note: the publisher's own edge rewrite is the one admitted exception: its row committed
@@ -671,7 +678,7 @@ create trigger issue_sync_state_move_guard_insert
 before insert on issue_sync_state
 when exists (
   select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched') and m.source_issue_id = new.local_id
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL}) and m.source_issue_id = new.local_id
 )
 begin
   select raise(abort, 'issue.move-in-progress');
@@ -680,7 +687,7 @@ create trigger issue_sync_state_move_guard_update
 before update on issue_sync_state
 when exists (
   select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched')
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL})
     and m.source_issue_id in (old.local_id, new.local_id)
 )
 begin
@@ -689,7 +696,7 @@ end;
 create trigger issue_sync_state_move_guard_delete before delete on issue_sync_state
 when exists (
   select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched')
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL})
     and m.source_issue_id = old.local_id
 )
 begin
@@ -703,7 +710,7 @@ end;
 create trigger relations_move_guard_delete before delete on relations
 when exists (
   select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched')
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL})
     and m.source_issue_id in (old.from_issue, old.to_issue)
 )
 and not exists (
@@ -1449,7 +1456,7 @@ const COLLABORATION_KEY_LAYOUT_MOVE: readonly KeyLayout[] = [
     uniqueIndexes: [
       {
         columns: ["issue_ref"],
-        where: "where role = 'source' and phase in ('staged','verified','switched')",
+        where: `where role = 'source' and phase in (${BLOCKING_MOVE_PHASES_SQL})`,
       },
     ],
     checks: [
@@ -2575,13 +2582,9 @@ export function hasConfirmedReceipt(db: StoreDb, operationId: string): boolean {
  */
 export function hasReceiptLedger(db: StoreDb): boolean {
   return (
-    Number(
-      (
-        db.prepare("select count(*) as n from sqlite_master where type = 'table' and name = 'remote_outbox_receipts'").get() as
-          | { n?: unknown }
-          | undefined
-      )?.n ?? 0,
-    ) > 0
+    db
+      .prepare("select 1 as found from sqlite_master where type = 'table' and name = 'remote_outbox_receipts' limit 1")
+      .get() !== undefined
   );
 }
 
@@ -2633,34 +2636,72 @@ async function replaceDerivedLaneBelow(
     resolved_by: unknown;
   };
   type UnsettledRow = OutboxRow & Readonly<{ repair: ConflictRepairHop }>;
-  let recorded: { version: number; meta: CollaborationMeta; unsettled: UnsettledRow[] };
+  let recorded: { version: number; meta: CollaborationMeta; unsettledCount: number; unsettled: UnsettledRow[] };
   try {
     const version = validateCollaborationMigrations(readAppliedMigrations(db, false));
     if (version >= below) return undefined;
-    const outboxPresent = db
-      .prepare("select count(*) as n from sqlite_master where type = 'table' and name = 'remote_outbox'")
-      .get() as { n?: unknown };
+    const outboxPresent =
+      db
+        .prepare("select 1 as found from sqlite_master where type = 'table' and name = 'remote_outbox' limit 1")
+        .get() !== undefined;
     const receiptsPresent = hasReceiptLedger(db);
-    const unsettled: UnsettledRow[] =
-      Number(outboxPresent?.n ?? 0) === 0
-        ? []
-        : (db
-            .prepare(
-              "select operation_id, generation, state, created_at, resolved_by " +
-                "from remote_outbox where state not in ('confirmed','abandoned') order by created_at, operation_id",
-            )
-            .all() as OutboxRow[])
-            .filter((row) => !(receiptsPresent && conflictRepairSettled(db, row, receiptsPresent)))
-            .map((row) => ({
-              ...row,
-              repair:
-                row.state === "conflict"
-                  ? conflictRepairHop(db, row, row.operation_id, typeof row.resolved_by === "string" ? row.resolved_by : null, receiptsPresent)
-                  : ({ kind: "absent" } as const),
-            }));
+    let unsettledCount = 0;
+    const unsettled: UnsettledRow[] = [];
+    if (outboxPresent) {
+      const oldestOfState = db.prepare(
+        "select operation_id, generation, state, created_at, resolved_by " +
+          `from remote_outbox where state = ? and ${REMOTE_OUTBOX_UNSETTLED_PREDICATE_SQL} order by created_at, operation_id limit 1`,
+      );
+      const countOfState = db.prepare(
+        `select count(*) as n from remote_outbox where state = ? and ${REMOTE_OUTBOX_UNSETTLED_PREDICATE_SQL}`,
+      );
+      for (const state of ["enqueued", "unconfirmed"] as const) {
+        const count = Number((countOfState.get(state) as { n?: unknown } | undefined)?.n ?? 0);
+        if (count === 0) continue;
+        unsettledCount += count;
+        const oldest = oldestOfState.get(state) as OutboxRow | undefined;
+        if (oldest !== undefined) unsettled.push({ ...oldest, repair: { kind: "absent" } });
+      }
+      const conflicts = db
+        .prepare(
+          "select operation_id, generation, state, created_at, resolved_by " +
+            `from remote_outbox where state = 'conflict' and ${REMOTE_OUTBOX_UNSETTLED_PREDICATE_SQL} order by created_at, operation_id`,
+        )
+        .all() as OutboxRow[];
+      let oldestConflict: OutboxRow | undefined;
+      for (const row of conflicts) {
+        if (receiptsPresent && conflictRepairSettled(db, row, receiptsPresent)) continue;
+        unsettledCount += 1;
+        if (oldestConflict === undefined) oldestConflict = row;
+      }
+      if (oldestConflict !== undefined) {
+        unsettled.push({
+          ...oldestConflict,
+          repair: conflictRepairHop(
+            db,
+            oldestConflict,
+            oldestConflict.operation_id,
+            typeof oldestConflict.resolved_by === "string" ? oldestConflict.resolved_by : null,
+            receiptsPresent,
+          ),
+        });
+      }
+      unsettled.sort((a, b) =>
+        a.created_at < b.created_at
+          ? -1
+          : a.created_at > b.created_at
+            ? 1
+            : a.operation_id < b.operation_id
+              ? -1
+              : a.operation_id > b.operation_id
+                ? 1
+                : 0,
+      );
+    }
     recorded = {
       version,
       meta: readMeta(db),
+      unsettledCount,
       unsettled,
     };
   } finally {
@@ -2760,7 +2801,7 @@ async function replaceDerivedLaneBelow(
     const oldest = recorded.unsettled[0]!;
     throw new StoreError(
       "remote.effect-pending",
-      `The remote cache at ${dbPath} holds ${String(recorded.unsettled.length)} unsettled outbox intent(s); such an
+      `The remote cache at ${dbPath} holds ${String(recorded.unsettledCount)} unsettled outbox intent(s); such an
         intent may already have taken effect at the provider, so the cache is not replaced. Settle every state
         listed below, then rerun the same bind. The lines are in row-age order, which is not a dispatch order:
         dispatch blocking is scoped to the same generation, and a reviewed repair is exempt from its own
@@ -2768,7 +2809,7 @@ async function replaceDerivedLaneBelow(
         older dispatch; a blocked dispatch names the intent that blocks it:
         ${lines.join("\n        ")}
         Nothing was replaced.`,
-      { oldestOperationId: oldest.operation_id, unsettledCount: recorded.unsettled.length },
+      { oldestOperationId: oldest.operation_id, unsettledCount: recorded.unsettledCount },
     );
   }
   return { storeId: recorded.meta.storeId, epoch: recorded.meta.epoch };
@@ -3197,6 +3238,8 @@ export function applyCollaborationLadder(
   const current = COLLABORATION_MIGRATIONS[COLLABORATION_MIGRATIONS.length - 1]!.version;
   if (appliedMax === current) {
     assertCurrentSchema(db, dbPath);
+    db.exec(ISSUE_MOVES_BLOCKING_SOURCE_ISSUE_INDEX_SQL);
+    db.exec(REMOTE_OUTBOX_UNSETTLED_INDEX_SQL);
     return { fromVersion: current, issuesBackfilled: 0, repositoryScope: null };
   }
   let issuesBackfilled = 0;
@@ -3335,6 +3378,8 @@ export function applyCollaborationLadder(
     );
   }
   assertCurrentSchema(db, dbPath);
+  db.exec(ISSUE_MOVES_BLOCKING_SOURCE_ISSUE_INDEX_SQL);
+  db.exec(REMOTE_OUTBOX_UNSETTLED_INDEX_SQL);
   return { fromVersion: appliedMax, issuesBackfilled, repositoryScope };
 }
 

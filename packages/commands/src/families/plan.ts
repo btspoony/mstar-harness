@@ -3,7 +3,7 @@ import { mutateExecutionPlan } from "@mstar-harness/engine/application";
 import { findingsCleanupGate } from "@mstar-harness/engine/collaboration";
 import { resolveProcessHarnessDir, TERMINAL_DISPOSITIONS, issuePayloadSchema } from "@mstar-harness/engine/kernel";
 import type { ExecutionIdentity, ExecutionToken, PlanCoordinationOperation } from "@mstar-harness/engine/kernel";
-import { bindExecutionSession, createFsStore, readExecutionAuthority, decodeExecutionSessionRef, executionContextFor, readExecutionPlan, resumeExecutionSession, setArtifactStore } from "@mstar-harness/engine/workflow";
+import { bindExecutionSession, createFsStore, readExecutionAuthority, decodeExecutionSessionRef, executionContextFor, readExecutionPlan, readExecutionPlanAdmission, resumeExecutionSession, setArtifactStore } from "@mstar-harness/engine/workflow";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -394,13 +394,11 @@ async function failure(id: string, error: unknown, call: Call): Promise<CommandE
     // `plan done` only helps when the payload was the problem.
     recovery: id === "plan.done.record" && code === "coordination.steering-unresolved"
         ? "Inspect open memos with mstar verify status --workflow <workflow-id>, then resolve each open Steering Memo with mstar verify resolve-memo --workflow <workflow-id> --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived> (optionally add --recovery-attempt <attempt-id> or --reason <text>), and retry mstar plan done --workflow <workflow-id> --plan <plan-id>."
-      : id === "plan.done.record" && code === "coordination.invalid-transition" && details?.code === "PHASE6_DELIVERY_KIND_UNREGISTERED"
-        ? "The workflow declares no delivery kind, and the kind is fixed at registration. Close it honestly with mstar workflow close --workflow <workflow-id> --outcome failed --reason <text>, then register a replacement workflow with the correct declared delivery kind."
-        : id === "plan.done.record" && code === "coordination.invalid-transition" && details?.code === "PHASE6_DELIVERY_EVIDENCE_INCOMPLETE"
-        // A development completion needs its compound disposition recorded
-        // first; a report-only policy is fixed at registration and has no
-        // fulfilment payload, so no acceptance evidence substitutes for it.
-        ? "Record the missing delivery evidence named by the refusal — a development workflow needs its compound disposition — with mstar workflow evidence --workflow <workflow-id> --file <absolute-json>, then retry plan done. A missing report-only completion policy cannot be added after registration; close that workflow as failed and register a replacement with --completion-policy."
+      : id === "plan.done.record" && code === "coordination.invalid-transition" && details?.code === "PLAN_DELIVERY_KIND_UNREGISTERED"
+        ? "The plan workflow declares no delivery kind, and the kind is fixed at registration. Close it honestly with mstar workflow close --workflow <workflow-id> --outcome failed --reason <text>, then register a replacement workflow with the correct declared delivery kind."
+        : id === "plan.done.record" && code === "coordination.invalid-transition" && details?.code === "PLAN_DELIVERY_EVIDENCE_INCOMPLETE"
+        // see packages/engine/src/domains/workflow/workflow.ts (consultDeliveryEvidence)
+        ? "Record the missing branch anchor(s) named by the refusal with mstar workflow config --workflow <workflow-id> --branch-work <branch> --branch-target <branch> --reason <text>, then retry plan done. A missing report-only completion policy cannot be added after registration; close that workflow as failed and register a replacement with --completion-policy."
         : id === "plan.done.record" && code === "coordination.invalid-transition" && typeof details?.required === "string"
           ? "The plan retains a retired mandatory gate. Run mstar plan prepare --workflow <workflow-id> --plan <plan-id>, which records pm-acceptance, then retry plan done with PM acceptance evidence."
           : (id === "plan.done.record" || id === "plan.progress") && isEvidencePathField(details?.field)
@@ -691,12 +689,50 @@ export async function executePlan(id: string, input: PlanInput, context: Invocat
     // A coordinator intent reaches the ACTIVE operation by ANY of the three
     // supported transports: an explicit `--workflow` (with `--plan`, the same
     // default `show` applies), a minted launch identity, or a session
-    // reference. No extra ceremony is required — the coordinator is the only
-    // remaining seat.
+    // reference. `plan.prepare` additionally auto-resolves an unambiguous
+    // `--workflow` from `--plan` when omitted.
     // see docs/adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md (one intent is one command)
+    let resolvedPrepareWorkflow: string | undefined;
+    if (
+      id === "plan.prepare"
+      && input.sessionRef === undefined
+      && context.executionIdentity === undefined
+      && input.workflow === undefined
+      && input.plan !== undefined
+    ) {
+      const lookupRoot = resolveProcessHarnessDir(context.cwd, input.harness);
+      if (lookupRoot === null) {
+        return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "no control harness resolved; supply an absolute harness" });
+      }
+      const admission = await readExecutionPlanAdmission({ harnessDir: lookupRoot }, input.plan);
+      if (admission.kind === "absent") {
+        return refusalEnvelope({
+          command: id,
+          status: "refused",
+          code: "coordination.plan-not-found",
+          exitCode: 1,
+          message: `plan ${input.plan} is not an ACTIVE plan row`,
+          details: { plan_id: input.plan },
+          recovery: "Read registered workflows with mstar status validate, then pass the owning --workflow and --plan.",
+        });
+      }
+      if (admission.kind === "ambiguous") {
+        return refusalEnvelope({
+          command: id,
+          status: "refused",
+          code: "plan.prepare-ambiguous",
+          exitCode: 1,
+          message: `plan ${input.plan} resolves to ${admission.workflowIds.length} workflows`,
+          details: { plan_id: input.plan, workflows: admission.workflowIds },
+          recovery: "Pass the owning --workflow explicitly with mstar plan prepare --workflow <workflow-id> --plan <plan-id>.",
+        });
+      }
+      resolvedPrepareWorkflow = admission.workflowId;
+    }
     const activeRoute = input.sessionRef !== undefined ||
       context.executionIdentity !== undefined ||
-      input.workflow !== undefined;
+      input.workflow !== undefined ||
+      resolvedPrepareWorkflow !== undefined;
     if (!activeRoute) {
       return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "operation requires the addressed workflow: bind the coordinator, pass --workflow, or launch the child with its verified binding" });
     }
@@ -714,7 +750,7 @@ export async function executePlan(id: string, input: PlanInput, context: Invocat
     if (root === null) return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "no control harness resolved; supply an absolute harness" });
     setArtifactStore(createFsStore(root));
     const acquired = context.executionIdentity;
-    const workflowId = ref?.workflowId ?? acquired?.workflowId ?? input.workflow;
+    const workflowId = ref?.workflowId ?? acquired?.workflowId ?? input.workflow ?? resolvedPrepareWorkflow;
     if (workflowId === undefined) {
       return refusalEnvelope({ command: id, status: "usage", code: "command.invalid-input", exitCode: 2, message: "active plan operation needs the addressed workflow: bind the coordinator, pass --workflow, or launch the child with its verified binding" });
     }

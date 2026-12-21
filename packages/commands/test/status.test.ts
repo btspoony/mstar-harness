@@ -371,6 +371,19 @@ describe("status command family", () => {
     });
     expect(rewritten).toContain("--accept-rewritten");
 
+    // see packages/commands/src/families/status.ts (workflowCloseRecovery) — standalone plan merge proofs
+    // never advertise iteration-only delivery-snapshot recovery even when snapshot flags are present.
+    const standalone = workflowCloseRecovery("coordination.invalid-transition", {
+      code: "PLAN_DELIVERY_MERGE_UNPROVEN",
+      snapshot_repair_supported: true,
+      snapshot_rewrite_supported: true,
+    });
+    expect(standalone).toContain("Verify the target branch and recorded checkout");
+    expect(standalone).toContain("mstar workflow close");
+    expect(standalone).toContain("--outcome stopped");
+    expect(standalone).not.toContain("delivery-snapshot");
+    expect(standalone).not.toContain("--accept-rewritten");
+
     // see packages/commands/src/families/status.ts (workflowCloseRecovery) — every other invalid transition
     // keeps the lifecycle sentence.
     const other = workflowCloseRecovery("coordination.invalid-transition", { code: "PHASE5_ROW_NOT_DONE" });

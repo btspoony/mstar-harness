@@ -538,7 +538,7 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
   "plan.run-quality": {
     "plan-quality": async (state) => {
       const planFile = join(state.harness, "plans", "plan-quality.md");
-      writeFileSync(planFile, planFrontMatter("plan-quality", "# Quality plan\n\nbody\n", { goal_contract: "" }));
+      writeFileSync(planFile, "---\nplan_id: plan-quality\nbad: [unclosed\n---\n# Quality plan\n\nbody\n");
       const carrier = cli([
         "plan", "run", "--plan-file", planFile,
         "--branch-work", "feature/matrix", "--branch-base", "main", "--branch-target", "main",

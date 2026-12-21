@@ -202,40 +202,34 @@ describe("mstar iteration run", () => {
     });
   });
 
-  test("a row document with no confirmed Goal Contract refuses the new registration", async () => {
+  test("a row document with no confirmed Goal Contract admits with advisory warnings", async () => {
     await setupHarness(async (harness) => {
-      // see packages/engine/src/domains/workflow/execution-registration-request.ts - Iteration registration runs the same admission as standalone, so a row the standalone route would refuse cannot register through an iteration.
+      // see packages/engine/src/domains/workflow/execution-registration-request.ts - Iteration registration runs the same light-ceremony admission as standalone: missing Goal Contract prose is advisory, not a hard block.
       writeFileSync(join(harness, "plans", `${PLAN_A}.md`), contractlessDocument(PLAN_A));
-      const refused = runCli(registerArgs(harness, ["--operation", "op-iteration-admission-missing"]));
-      expect(refused.exitCode, refused.stdout).toBe(1);
-      expect(envelope(refused).code).toBe("coordination.invalid-input");
-      expect(message(refused)).toContain("lint.plan.goal-contract.missing");
-      expect((await registeredState(harness)).data.workflows).toEqual([]);
+      const admitted = runCli(registerArgs(harness, ["--operation", "op-iteration-admission-missing"]));
+      expect(admitted.exitCode, admitted.stdout).toBe(0);
+      expect(envelope(admitted)).toMatchObject({ command: "iteration.run", status: "ok", code: "iteration.run.ok" });
+      expect((await registeredState(harness)).data.workflows.map((view) => view.state.id)).toEqual([WORKFLOW_ID]);
     });
   });
 
-  test("a revision the owner has not confirmed refuses and names the renewal", async () => {
+  test("a revision the owner has not confirmed admits instead of hard-blocking", async () => {
     await setupHarness(async (harness) => {
       writeFileSync(join(harness, "plans", `${PLAN_A}.md`), planDocument(
         PLAN_A,
         CONTRACT_DECLARATIONS.map((line) => line.replace("goal_contract_revision: r1", "goal_contract_revision: r2")),
       ));
-      const refused = runCli(registerArgs(harness, ["--operation", "op-iteration-admission-stale"]));
-      expect(refused.exitCode, refused.stdout).toBe(1);
-      expect(envelope(refused).code).toBe("coordination.invalid-input");
-      expect(message(refused)).toContain("lint.plan.goal-contract.stale");
-      expect(message(refused)).toContain("goal_contract_confirmed_revision: r2");
-      expect((await registeredState(harness)).data.workflows).toEqual([]);
+      const admitted = runCli(registerArgs(harness, ["--operation", "op-iteration-admission-stale"]));
+      expect(admitted.exitCode, admitted.stdout).toBe(0);
+      expect(envelope(admitted)).toMatchObject({ command: "iteration.run", status: "ok", code: "iteration.run.ok" });
+      expect((await registeredState(harness)).data.workflows.map((view) => view.state.id)).toEqual([WORKFLOW_ID]);
     });
   });
 
-  test("confirming the row contracts admits and a committed registration replays after its documents are deleted", async () => {
+  test("a malformed row refuses and a valid registration replays after its documents are deleted", async () => {
     await setupHarness(async (harness) => {
       const operation = "op-iteration-register-contract";
-      writeFileSync(join(harness, "plans", `${PLAN_A}.md`), planDocument(
-        PLAN_A,
-        CONTRACT_DECLARATIONS.map((line) => line.replace("goal_contract_revision: r1", "goal_contract_revision: r2")),
-      ));
+      writeFileSync(join(harness, "plans", `${PLAN_A}.md`), `---\nplan_id: ${PLAN_A}\nbad: [unclosed\n---\n# Bad\n`);
       expect(runCli(registerArgs(harness, ["--operation", operation])).exitCode).toBe(1);
 
       writeFileSync(join(harness, "plans", `${PLAN_A}.md`), planDocument(PLAN_A, CONTRACT_DECLARATIONS.map((line) => line.replace(": r1", ": r2"))));
@@ -581,13 +575,12 @@ describe("mstar iteration run", () => {
       // see packages/commands/src/families/workflow.impl.ts — the compass omits pr_merge_policy and the caller supplies it, so without a pre-authoring admission the document is written and renamed before the row is refused.
       const original = compassFrontmatter(WORKFLOW_ID).replace("pr_merge_policy: reviewed-auto\n", "");
       writeFileSync(compassPath(harness), original);
-      writeFileSync(join(harness, "plans", `${PLAN_A}.md`), contractlessDocument(PLAN_A));
+      writeFileSync(join(harness, "plans", `${PLAN_A}.md`), `---\nplan_id: ${PLAN_A}\nbad: [unclosed\n---\n# Bad\n`);
       const compassIdentity = statSync(compassPath(harness));
 
       const refused = runCli([...registerArgs(harness), "--merge-policy", "reviewed-auto"]);
       expect(refused.exitCode, refused.stdout).toBe(1);
-      expect(envelope(refused).code).toBe("coordination.invalid-input");
-      expect(message(refused)).toContain("lint.plan.goal-contract.missing");
+      expect(message(refused)).toContain("unsupported flow array");
 
       // see packages/commands/src/families/workflow.impl.ts — the file's bytes and its own inode/mtime are the proof that no write or rename happened.
       const unchanged = statSync(compassPath(harness));

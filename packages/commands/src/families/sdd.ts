@@ -86,9 +86,8 @@ const requirementsByVerb: Partial<Record<(typeof verbs)[number], readonly Comman
   checkpoint: (["cli", "mcp"] as const).flatMap((route) => [
     { name: "task", ownership: "caller" as const, route, required: true, condition: { field: "phase", equals: "settled" } },
     { name: "operation", ownership: "caller" as const, route, required: true, condition: { field: "phase", equals: "settled" } },
-    { name: "outcome", ownership: "caller" as const, route, required: true, condition: { field: "phase", equals: "settled" } },
-    // see packages/engine/src/domains/workflow/run-resume.ts (recordResumeBoundary) - a started boundary records no outcome.
-    { name: "outcome", ownership: "caller" as const, route, forbiddenWhen: { field: "phase", equals: "started" } },
+    // see packages/engine/src/domains/workflow/run-resume.ts (recordResumeBoundary) - a settled boundary requires outcome while a started boundary forbids it.
+    { name: "outcome", ownership: "caller" as const, route, required: true, condition: { field: "phase", equals: "settled" }, forbiddenWhen: { field: "phase", equals: "started" } },
   ]),
   resume: (["cli", "mcp"] as const).flatMap((route) => [
     // see packages/engine/src/domains/workflow/run-resume.ts (resetResumeCheckpoint) - the certification belongs only to a reset, and `reset` must be true for that path.

@@ -13588,3 +13588,71 @@ test("a released reservation's rolled-back entry is never dispatchable", async (
     expect(await intentPhases(cache.context, operationId)).toEqual(["declined"]);
   }, 30_000);
 });
+
+describe("partial indexes for blocking moves and unsettled outbox probes", () => {
+  test("fresh and upgraded current-version stores carry both partial indexes idempotently", async () => {
+    const repo = makeRepo("https://example.test/org/partial-indexes.git");
+    const context = contextAt(repo);
+    const location = locationAt(repo);
+    await initializeCollaborationStore(location);
+    activate(location.dbPath);
+
+    const readIndexNames = (dbPath: string): string[] => {
+      const db = new DatabaseSync(dbPath);
+      try {
+        return (
+          db
+            .prepare("select name from sqlite_master where type = 'index' and name in ('issue_moves_blocking_source_issue', 'remote_outbox_unsettled') order by name")
+            .all() as Array<{ name: string }>
+        ).map((row) => row.name);
+      } finally {
+        db.close();
+      }
+    };
+
+    expect(readIndexNames(location.dbPath)).toEqual([
+      "issue_moves_blocking_source_issue",
+      "remote_outbox_unsettled",
+    ]);
+
+    const db = new DatabaseSync(location.dbPath);
+    try {
+      const movePlan = (
+        db
+          .prepare(
+            "explain query plan select 1 from issue_moves m where m.role = 'source' and m.phase in ('staged','verified','switched') and m.source_issue_id = ?",
+          )
+          .all("iss-1") as Array<{ detail: string }>
+      )
+        .map((row) => row.detail)
+        .join(" ");
+      expect(movePlan).toContain("issue_moves_blocking_source_issue");
+
+      const outboxPlan = (
+        db
+          .prepare(
+            "explain query plan select operation_id, generation, state, created_at, resolved_by from remote_outbox where state = 'enqueued' and state in ('enqueued','unconfirmed','conflict') order by created_at, operation_id limit 1",
+          )
+          .all() as Array<{ detail: string }>
+      )
+        .map((row) => row.detail)
+        .join(" ");
+      expect(outboxPlan).toContain("remote_outbox_unsettled");
+
+      db.exec("drop index issue_moves_blocking_source_issue");
+      db.exec("drop index remote_outbox_unsettled");
+    } finally {
+      db.close();
+    }
+
+    expect(readIndexNames(location.dbPath)).toEqual([]);
+
+    const upgraded = await upgradeCollaborationStore(context, "ops-engineer");
+    expect(upgraded.fromVersion).toBe(LANE_CURRENT_VERSION);
+    expect(upgraded.toVersion).toBe(LANE_CURRENT_VERSION);
+    expect(readIndexNames(location.dbPath)).toEqual([
+      "issue_moves_blocking_source_issue",
+      "remote_outbox_unsettled",
+    ]);
+  });
+});

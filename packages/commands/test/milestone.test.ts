@@ -246,5 +246,47 @@ test("milestone.assign authorizes mgr, refuses leaf seats with both lead seats, 
  },invocation(cwd));
  expect(assigned.status,JSON.stringify(assigned)).toBe("ok");
  if(assigned.status!=="ok") return;
- expect(assigned.data).toMatchObject({issueId:"I-000601",revision:2,created:false});
+ expect(assigned.data).toMatchObject({issueId:"I-000601",revision:2,created:false,operationId:"assign-mgr"});
+});
+
+test("milestone write verbs auto-generate operation UUID and derive expectStore when omitted while keeping explicit CAS strict", async () => {
+ const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+ for (const verb of ["milestone.add", "milestone.update", "milestone.assign"] as const) {
+  const def = getMilestoneCommandDefinitions().find((row) => row.id === verb);
+  if (def === undefined) throw new Error(`missing definition ${verb}`);
+  for (const key of ["operation", "expectStore"] as const) {
+   expect(def.cli.options.find((option) => option.key === key)?.required).toBe(false);
+   for (const route of ["cli", "mcp"] as const) {
+    expect(def.requirements.find((row) => row.route === route && row.name === key)?.required).toBe(false);
+   }
+  }
+ }
+ const cwd = join(root, "optional-ergonomics");
+ const harness = join(cwd, ".mstar");
+ mkdirSync(cwd, { recursive: true });
+ await laneFixture(cwd, harness);
+ await withCollaborationWrite({ harnessDir: harness }, (handle) => {
+  handle.db.prepare("insert into issues(id,title,kind,severity,impact,acceptance,created_at,updated_at,identity_key,issue_ref) values('I-000701','Ergonomic issue','bug','high','impact','acceptance','now','now','I-000701','mstar:issue:00000000-0000-4000-8000-000000000701')").run();
+ });
+ const added = await executeCommand("milestone.add", { name: "Auto", ordinal: 0, harness }, invocation(cwd));
+ expect(added.status, JSON.stringify(added)).toBe("ok");
+ if (added.status !== "ok") return;
+ const addedData = added.data as { milestoneId: string; storeRevision: number; operationId: string };
+ expect(addedData.operationId).toMatch(uuidRe);
+ const updated = await executeCommand("milestone.update", { id: addedData.milestoneId, name: "Auto 2", harness }, invocation(cwd));
+ expect(updated.status, JSON.stringify(updated)).toBe("ok");
+ if (updated.status !== "ok") return;
+ const updatedData = updated.data as { storeRevision: number; operationId: string };
+ expect(updatedData.operationId).toMatch(uuidRe);
+ expect(updatedData.storeRevision).toBeGreaterThan(addedData.storeRevision);
+ const assigned = await executeCommand("milestone.assign", {
+  issue: "I-000701", id: addedData.milestoneId, reason: "auto assign", expectIssue: 1, actor: "project-manager", harness,
+ }, invocation(cwd));
+ expect(assigned.status, JSON.stringify(assigned)).toBe("ok");
+ if (assigned.status !== "ok") return;
+ expect((assigned.data as { operationId: string }).operationId).toMatch(uuidRe);
+ const stale = await executeCommand("milestone.update", {
+  id: addedData.milestoneId, name: "Stale", expectStore: 0, harness,
+ }, invocation(cwd));
+ expect(stale).toMatchObject({ status: "refused", code: "milestone.revision-conflict" });
 });

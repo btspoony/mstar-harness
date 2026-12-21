@@ -1185,5 +1185,12 @@ describe("issue command family", () => {
         expect(req.constraint).toContain("mgr");
       }
     }
+
+    const show = definition("issue.show");
+    expect(show.description).not.toContain("mstar issue show");
+    expect(show.cli.options.find((opt) => opt.key === "id")?.help).not.toContain("mstar issue show");
+    for (const id of ["issue.show", "issue.list", "issue.export"]) {
+      expect(definition(id).description).not.toContain("Actor vocabulary");
+    }
   });
 });

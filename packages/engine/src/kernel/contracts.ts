@@ -7,6 +7,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
+import { BLOCKING_MOVE_PHASES_SQL } from "./collaboration-baseline.js";
 import { SEVERITY_ORDER, type GateResult, type Severity, type ValidationResult } from "./core.js";
 import {
   parseDocumentFrontmatterEntries,
@@ -1618,7 +1619,7 @@ function closureRuleSelected(disposition: string, field: string): boolean {
 }
 
 const OBSOLETE_RECOVERY =
-  "Run `mstar issue close --id <id> --disposition obsolete --file <closure-evidence.json> --actor project-manager " +
+  "Run `mstar issue close --id <id> --disposition obsolete --file <closure-evidence.json> --actor <project-manager|mgr> " +
   "--expect <revision>` with a nonblank reason and at least one removal reference in references: the traceable " +
   "removal commit for the named subject plus the check that its symbol/path has no replacement caller at the " +
   "execution HEAD.";
@@ -1998,7 +1999,7 @@ export function terminalReopenRoute(showId: string): string {
     `Inspect the issue with \`mstar issue show --id ${showId}\`. Reopening a terminal issue is a deliberate ` +
     `change, never a default step: read the registered inputs with \`mstar issue reopen --help\` or ` +
     `\`mstar schema IssueReopen\`; the reason is that JSON payload's field, supplied with --payload or --file ` +
-    `alongside --actor project-manager and the issue's current revision as --expect.`
+    `alongside --actor <project-manager|mgr> and the issue's current revision as --expect.`
   );
 }
 
@@ -2202,8 +2203,8 @@ export function blockingMoveFor(
 ): Readonly<{ operationId: string; phase: IssueMovePhase }> | null {
   const row = db
     .prepare(
-      "select operation_id, phase from issue_moves where role = 'source' and source_issue_id = ? " +
-        "and phase in ('staged','verified','switched')",
+      `select operation_id, phase from issue_moves where role = 'source' and source_issue_id = ? ` +
+        `and phase in (${BLOCKING_MOVE_PHASES_SQL})`,
     )
     .get(sourceIssueId) as Record<string, unknown> | undefined;
   if (row === undefined) return null;
@@ -2231,8 +2232,8 @@ export function blockingMoveForRef(
 ): Readonly<{ operationId: string; phase: IssueMovePhase }> | null {
   const row = db
     .prepare(
-      "select operation_id, phase from issue_moves where role = 'source' and issue_ref = ? " +
-        "and phase in ('staged','verified','switched')",
+      `select operation_id, phase from issue_moves where role = 'source' and issue_ref = ? ` +
+        `and phase in (${BLOCKING_MOVE_PHASES_SQL})`,
     )
     .get(issueRef) as Record<string, unknown> | undefined;
   if (row === undefined) return null;
@@ -2357,7 +2358,7 @@ export function frozenMoveRefusal(db: StoreDb, cause: unknown, recordId?: string
   const message = cause instanceof Error ? cause.message : String(cause);
   if (!message.includes("issue.move-in-progress")) return null;
   const rows = db
-    .prepare(`select ${MOVE_COLUMNS} from issue_moves where role = 'source' and phase in ('staged','verified','switched') order by created_at`)
+    .prepare(`select ${MOVE_COLUMNS} from issue_moves where role = 'source' and phase in (${BLOCKING_MOVE_PHASES_SQL}) order by created_at`)
     .all() as Array<Record<string, unknown>>;
   if (rows.length === 0) return null;
   const records = rows.map(moveRowToRecord);

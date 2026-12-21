@@ -657,6 +657,12 @@ export function declaresWriteIntent(fields: AssignmentFields): boolean {
   );
 }
 
+/** see skills/mstar-roles/references/prototyper.md - True when a `prototyper` Assignment writes gitignored control-domain paths (no tracked branch write required). */
+function isPrototyperNotesWrite(fields: AssignmentFields): boolean {
+  const role = (fields.executeAs ?? "").replace(/^@/, "").trim().split(/\s+/)[0]?.toLowerCase() ?? "";
+  return role === "prototyper" && fields.writeDomain === "control" && (fields.controlWritePaths?.length ?? 0) > 0;
+}
+
 /**
  * Validate an Assignment's header fields (mstar-dispatch-gates Assignment
  * field contract + mstar-branch-worktree branch-form contract).
@@ -775,7 +781,7 @@ export function validateAssignmentFields(assignmentText: string, opts: ValidateA
         violations.push(violation("high", "assignment.field.control-write-missing-worktree",
           "control-domain assignment requires Worktree path", 'add "worktree_path: <control checkout path>" to the Assignment front matter'));
       }
-      if (describeAbsence(fields.workingBranch) !== undefined && describeAbsence(fields.branchPolicy) !== undefined) {
+      if (!isPrototyperNotesWrite(fields) && describeAbsence(fields.workingBranch) !== undefined && describeAbsence(fields.branchPolicy) !== undefined) {
         violations.push(violation("high", "assignment.field.control-write-missing-branch",
           "control-domain assignment requires a branch form", `add exactly one of the front matter keys working_branch / branch_policy: ${BRANCH_FORMS_HINT}`));
       }
@@ -885,14 +891,16 @@ export function validateAssignmentFields(assignmentText: string, opts: ValidateA
     const forms = branchFormsFromFields(fields);
 
     if (formCount === 0) {
-      violations.push(
-        violation(
-          "high",
-          "assignment.field.branch-missing",
-          "writable assignment must contain exactly one branch form",
-          `add exactly one of the front matter keys working_branch / branch_policy: ${BRANCH_FORMS_HINT}`,
-        ),
-      );
+      if (!isPrototyperNotesWrite(fields)) {
+        violations.push(
+          violation(
+            "high",
+            "assignment.field.branch-missing",
+            "writable assignment must contain exactly one branch form",
+            `add exactly one of the front matter keys working_branch / branch_policy: ${BRANCH_FORMS_HINT}`,
+          ),
+        );
+      }
     } else if (formCount > 1) {
       violations.push(
         violation(

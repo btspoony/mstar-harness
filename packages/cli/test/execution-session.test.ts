@@ -1693,15 +1693,12 @@ describe("mstar plan — direct coordinator prepare and completion (standalone d
     expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "workflow", "config"]);
   }, 30_000);
 
-  test("a plan.done refusal for a row with no recorded scope recovers through plan prepare, not the anchor repair", async () => {
+  test("a standalone development plan.done with no recorded scope soft-lands with plan.scope-advisory", async () => {
     const fixture = await activeDeliveryFixture("mstar-completion-no-scope");
     const identity = coordinatorIdentity();
     registerThroughAuthority(fixture, identity);
     activeBind(fixture, identity, "bind-no-scope");
 
-    // Prepare is optional, so the row records no worktree/branch scope: the
-    // refusal is the missing-scope cause of `coordination.scope-mismatch`, whose
-    // details carry `worktree_path`/`working_branch` rather than `expected`/`actual`.
     const startPath = join(fixture.root, "no-scope-start.json");
     writeJson(startPath, { status: "InProgress", summary: "no scope start", evidence_paths: [fixture.acceptanceReport] });
     expect(runCli(
@@ -1719,21 +1716,18 @@ describe("mstar plan — direct coordinator prepare and completion (standalone d
       acceptance: { gate: "pm-acceptance", decision: "pass", report: fixture.acceptanceReport },
     });
 
-    const refused = runCli(
+    const completed = runCli(
       ["plan", "done", "--plan", PLAN_ID, "--file", evidencePath, "--harness", fixture.harnessDir],
       fixture,
       identity,
     );
-    expect(refused.exitCode).toBe(1);
-    const envelope = jsonOf(refused);
-    expect(envelope.code).toBe("coordination.scope-mismatch");
-    const details = objectMember(envelope, "details");
-    expect(details).toMatchObject({ worktree_path: null, working_branch: null });
-    // see packages/commands/src/families/plan.ts (planRefusedNext): with no anchor to compare, the row records its scope through prepare.
-    expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "plan", "prepare"]);
-    // The continuation names the resolved selectors, not placeholders.
-    // see packages/commands/src/families/plan.ts (coordination.scope-mismatch)
-    expect(envelope.next?.[0]).toEqual(expect.arrayContaining(["--workflow", WORKFLOW_ID, "--plan", PLAN_ID]));
+    expect(completed.exitCode).toBe(0);
+    const envelope = jsonOf(completed);
+    expect(envelope.code).toBe("plan.done.ok");
+    const data = objectMember(envelope, "data");
+    const recovery = objectMember(data, "recovery");
+    const warnings = Array.isArray(recovery.warnings) ? recovery.warnings as Array<{ code?: string }> : [];
+    expect(warnings.some((entry) => entry.code === "plan.scope-advisory")).toBe(true);
   }, 30_000);
 
   test("the removed transfer verbs are absent from the command surface", async () => {

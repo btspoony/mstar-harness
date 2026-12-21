@@ -46,7 +46,7 @@ export function requirementsFor(verb: Verb): CommandDefinition["requirements"] {
   const contract = contracts[verb];
   return (["cli", "mcp"] as const).flatMap((route) => [
       ...contract.args.filter(({ required }) => required).map(({ key }) => ({ name: key, ownership: "caller" as const, route, required: true })),
-      ...contract.options.filter(({ required }) => required).map(({ key }) => ({ name: key, ownership: "caller" as const, route, required: true })),
+      ...contract.options.filter(({ required, key }) => required && !(verb === "seat-prompt" && key === "stage")).map(({ key }) => ({ name: key, ownership: "caller" as const, route, required: true })),
       ...(verb === "tally" ? [
         { name: "stopped", ownership: "caller" as const, route, required: false, constraint: "non-blank single line; presence derives the incomplete verdict" },
         // Required at execution, not at admission: the family's one
@@ -80,7 +80,7 @@ export function requirementsFor(verb: Verb): CommandDefinition["requirements"] {
         { name: "tier", ownership: "derivable" as const, route, required: false, constraint: "defaults to default" },
         { name: "security", ownership: "derivable" as const, route, required: false, constraint: "defaults to false" },
         { name: "collectFolded", ownership: "derivable" as const, route, required: false, constraint: "defaults to false; when true requires stage 2 and diffFile and cannot be a security seat" },
-        { name: "stage", ownership: "caller" as const, route, required: false, allowedValues: ["1", "2"] },
+        { name: "stage", ownership: "caller" as const, route, required: true, allowedValues: ["1", "2"] },
         { name: "stage", ownership: "caller" as const, route, required: true, condition: { field: "collectFolded", equals: true }, allowedValues: ["2"] },
         { name: "diffFile", ownership: "caller" as const, route, required: true, condition: { field: "collectFolded", equals: true } },
         { name: "security", ownership: "caller" as const, route, required: false, condition: { field: "collectFolded", equals: true }, allowedValues: [false] },

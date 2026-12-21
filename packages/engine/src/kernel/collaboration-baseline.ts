@@ -1,3 +1,16 @@
+/** SQL literal list of non-terminal `issue_moves.phase` values that freeze a source issue. */
+export const BLOCKING_MOVE_PHASES_SQL = "'staged','verified','switched'";
+
+export const ISSUE_MOVES_BLOCKING_SOURCE_ISSUE_INDEX_SQL =
+  `create index if not exists issue_moves_blocking_source_issue on issue_moves(source_issue_id) where role = 'source' and phase in (${BLOCKING_MOVE_PHASES_SQL})`;
+
+const UNSETTLED_OUTBOX_STATES_SQL = "'enqueued','unconfirmed','conflict'";
+
+export const REMOTE_OUTBOX_UNSETTLED_PREDICATE_SQL = `state in (${UNSETTLED_OUTBOX_STATES_SQL})`;
+
+export const REMOTE_OUTBOX_UNSETTLED_INDEX_SQL =
+  `create index if not exists remote_outbox_unsettled on remote_outbox(state, created_at, operation_id) where ${REMOTE_OUTBOX_UNSETTLED_PREDICATE_SQL}`;
+
 /**
  * One fresh 6.0 collaboration store baseline (schema v12).
  *
@@ -298,7 +311,8 @@ CREATE INDEX issues_milestone_disposition
   on issues(milestone_id, disposition)
   where milestone_id is not null;
 CREATE UNIQUE INDEX issue_moves_blocking on issue_moves(issue_ref)
-  where role = 'source' and phase in ('staged','verified','switched');
+  where role = 'source' and phase in (${BLOCKING_MOVE_PHASES_SQL});
+${ISSUE_MOVES_BLOCKING_SOURCE_ISSUE_INDEX_SQL};
 CREATE INDEX issue_moves_record on issue_moves(role, issue_ref, phase);
 CREATE UNIQUE INDEX remote_issue_identities_provider on remote_issue_identities(generation, provider_issue_id);
 CREATE UNIQUE INDEX remote_issue_identities_ref on remote_issue_identities(generation, issue_ref) where issue_ref is not null;
@@ -306,13 +320,14 @@ CREATE INDEX remote_outbox_batches_binding on remote_outbox_batches(generation, 
 CREATE INDEX remote_outbox_batch on remote_outbox(batch_id, operation_id);
 CREATE INDEX remote_outbox_pending
   on remote_outbox(generation, state, created_at, operation_id);
+${REMOTE_OUTBOX_UNSETTLED_INDEX_SQL};
 CREATE INDEX remote_outbox_migration_key
   on remote_outbox(generation, migration_key) where migration_key is not null;
 CREATE TRIGGER issues_move_guard_update
 before update on issues
 when exists (
   select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched') and m.source_issue_id = old.id
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL}) and m.source_issue_id = old.id
 )
 begin
   select raise(abort, 'issue.move-in-progress');
@@ -321,7 +336,7 @@ CREATE TRIGGER issues_move_guard_delete
 before delete on issues
 when exists (
   select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched') and m.source_issue_id = old.id
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL}) and m.source_issue_id = old.id
 )
 begin
   select raise(abort, 'issue.move-in-progress');
@@ -330,7 +345,7 @@ CREATE TRIGGER relations_move_guard_insert
 before insert on relations
 when exists (
   select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched')
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL})
     and m.source_issue_id in (new.from_issue, new.to_issue)
 )
 begin
@@ -340,7 +355,7 @@ CREATE TRIGGER relations_move_guard_update
 before update on relations
 when exists (
   select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched')
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL})
     and m.source_issue_id in (old.from_issue, old.to_issue, new.from_issue, new.to_issue)
 )
 and not exists (
@@ -353,7 +368,7 @@ end;
 CREATE TRIGGER relations_move_guard_delete before delete on relations
 when exists (
   select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched')
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL})
     and m.source_issue_id in (old.from_issue, old.to_issue)
 )
 and not exists (
@@ -367,7 +382,7 @@ CREATE TRIGGER issue_sync_state_move_guard_insert
 before insert on issue_sync_state
 when exists (
   select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched') and m.source_issue_id = new.local_id
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL}) and m.source_issue_id = new.local_id
 )
 begin
   select raise(abort, 'issue.move-in-progress');
@@ -376,7 +391,7 @@ CREATE TRIGGER issue_sync_state_move_guard_update
 before update on issue_sync_state
 when exists (
   select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched')
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL})
     and m.source_issue_id in (old.local_id, new.local_id)
 )
 begin
@@ -385,7 +400,7 @@ end;
 CREATE TRIGGER issue_sync_state_move_guard_delete before delete on issue_sync_state
 when exists (
   select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched')
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL})
     and m.source_issue_id = old.local_id
 )
 begin

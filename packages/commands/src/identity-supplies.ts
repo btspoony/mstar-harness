@@ -8,12 +8,14 @@ import type { ExecutionIdentity } from "@mstar-harness/engine/kernel";
  * The MCP clause names the real routes on purpose: a shared MCP server is a
  * child process with no host-proven caller identity, so a caller-declared
  * `sessionId` is refused unless the launcher opted in
- * (`mstar mcp --trust-caller-session-id`, off by default). Only three
- * operations have a host-proven native tool today; everything else runs
- * through the CLI, and plan prepare/progress/complete have no native tool yet.
+ * (`mstar mcp --trust-caller-session-id`, off by default). Only two
+ * operations have a host-proven native tool today (`mstar_plan_bind` and
+ * `mstar_execution_clear`); audit report validation runs through the shared
+ * `mstar audit validate` / `mstar_audit` action `validate`, and plan
+ * prepare/progress/complete have no native tool yet.
  */
 export const IDENTITY_SUPPLIES =
-  "CLI: pass --session-id or set MSTAR_HOST_SESSION_ID (dsh shells also export DSH_SESSION_ID, which the CLI reads); MCP: pass sessionId on a connection launched with --trust-caller-session-id \u2014 the shipped dsh and omp launcher rows pass it, and there the value is a bearer identity that selects the caller's own coordinator binding; on a connection that did not opt in, use the dsh native tool that covers the operation (workflow resume, audit report validation and execution clear) or run the CLI command";
+  "CLI: pass --session-id or set MSTAR_HOST_SESSION_ID (dsh shells also export DSH_SESSION_ID, which the CLI reads); MCP: pass sessionId on a connection launched with --trust-caller-session-id \u2014 the shipped dsh and omp launcher rows pass it, and there the value is a bearer identity that selects the caller's own coordinator binding; on a connection that did not opt in, use the dsh native tool that covers the operation (workflow resume and execution clear) or run the CLI command";
 
 /**
  * How a caller constrains each execution token kind: tokens are transport

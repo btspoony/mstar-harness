@@ -219,7 +219,7 @@ function failed(
                     : id === "verify.packet"
                       ? "Correct the inputs and rerun mstar verify packet --workflow <workflow-id> --cp <CPk> --observation <abs-path> (or --observation-text <text>, or --base-observation <abs-path> --cp-observation <abs-path> for async-sidecar)."
                       : id === "verify.record"
-                        ? "Correct the inputs and rerun mstar verify record --workflow <workflow-id> --cp <CPk> --verdict <on-track|impl-drift|goal-or-assumption-break|evidence-missing>."
+                        ? "Correct the inputs and rerun mstar verify record --workflow <workflow-id> --cp <CPk> --verdict <on-track|impl-drift|prototype-drift|goal-or-assumption-break|evidence-missing>."
                         : id === "verify.resolve-memo"
                           ? "Correct the inputs and rerun mstar verify resolve-memo --workflow <workflow-id> --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived>."
                           : "Correct the inputs and rerun mstar verify status --workflow <workflow-id>.",
@@ -385,7 +385,7 @@ const contract: Record<VerifyVerb, {
       { key: "workflow", flags: "--workflow <id>", required: true },
       { key: "cp", flags: "--cp <CPk>", required: true },
       { key: "cpSha", flags: "--cp-sha <sha>", required: false, help: "Defaults to git rev-parse HEAD or unpinned." },
-      { key: "verdict", flags: "--verdict <on-track|impl-drift|goal-or-assumption-break|evidence-missing>", required: true },
+      { key: "verdict", flags: `--verdict <${VERIFICATION_VERDICTS.join("|")}>`, required: true, help: "Use prototype-drift for pre-implementation prototype baseline issues instead of impl-drift." },
       { key: "report", flags: "--report <abs-path>", required: false, help: "Optional report file path; inline --summary can be used instead." },
       { key: "summary", flags: "--summary <text>", required: false, help: "Short attempt summary rendered in digest.md." },
       { key: "packet", flags: "--packet <abs-path>", required: false },

@@ -539,6 +539,17 @@ describe("folded MCP command families", () => {
     expect(missing).toEqual([]);
   });
 
+  test("FAMILY_PURPOSE names live capabilities without retired verbs or ledger leaks", () => {
+    expect(FAMILY_PURPOSE.iteration).not.toMatch(/\bregistration\b|\biteration\.register\b/i);
+    expect(FAMILY_PURPOSE.plan).not.toMatch(/\bbind\b|\bledger\b/i);
+    expect(FAMILY_PURPOSE.plan).toContain("advisory warnings");
+    expect(FAMILY_PURPOSE.session).not.toMatch(/\brecover\b|\bsession\.recover\b/i);
+    expect(FAMILY_PURPOSE.workflow).not.toMatch(/\bregister\b|\bworkflow\.register\b/i);
+    expect(FAMILY_PURPOSE.audit).toContain("validate");
+    expect(FAMILY_PURPOSE.dashboard).not.toMatch(/read-only/i);
+    expect(FAMILY_PURPOSE.dashboard).toContain("milestone write");
+  });
+
   test("store publishes no MCP tool or actions", async () => {
     const storeIds = definitions.map((definition) => definition.id).filter((id) => id.startsWith("store."));
     expect(storeIds.length).toBeGreaterThan(0);
