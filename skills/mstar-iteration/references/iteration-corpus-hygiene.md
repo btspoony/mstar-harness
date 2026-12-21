@@ -1,6 +1,6 @@
 # Iteration corpus hygiene（writing-specialist · §1.6）
 
-> **When**: Phase 1 §1.6 — mandatory **writing-specialist**, after PM's draft, its own product edits and any included `architect` round have landed. If a specialist round reopens, writer closes the revised corpus again.
+> **When**: Phase 1 §1.6 — optional **writing-specialist** (last if selected), after PM's draft, product edits and any `architect` round. If a round reopens and writing-specialist is selected, it re-closes.
 > **Boundaries**: `iteration-artifact-boundaries.md` — no new knowledge at start; prototypes remain under `prototypes/`, their confirmed revision the acceptance baseline for visual and behavioral criteria, formal iteration drafts under `guides/` or `specs/`.
 
 ## Scope

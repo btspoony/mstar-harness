@@ -1,8 +1,8 @@
 # ADR: RC7 light-ceremony convergence across verification, workflow, UI, and review
 
-Status: implemented — passive workflow advisories, standalone `mstar verify`, collaboration-only dashboard views, and two-seat PR-bot-aware QC are the standing RC7 contract; the former `2026-12-11` proposed ADR is archived as superseded.
+Status: implemented — passive workflow advisories, standalone `mstar verify`, collaboration-only dashboard views, and two-seat PR-bot-aware QC are the standing RC7 contract; the former `2026-12-11` proposed ADR is rejected as superseded.
 Date: 2026-12-21
-Supersedes: ../../archived/process/2026-12-11-goal-driven-delivery.md
+Supersedes: ../../rejected/process/2026-12-11-goal-driven-delivery.md
 Scope: `mstar verify`, passive workflow lifecycle (`plan.run`, `plan.done`, `plan.prepare`, `workflow.close`, `milestone.*`), dashboard/UI/DSH collaboration-only views, hooks/host/agent alignment, and two-seat PR-bot-aware review selection (`mstar review seats`).
 
 ## Problem
@@ -23,7 +23,7 @@ The RC7 light-ceremony contract resolves all four areas with clean cuts and no c
 - Goal Contracts, confirmed prototype revisions, and independent blind product review remain supported as lightweight artifacts — anchored upstream under `{NOTES_DIR}/YYYY-MM-DD/<slug>/` when authored via Layer 3 `mstar-prepare` and verified through standalone `mstar verify init|packet|record|resolve-memo|status` (with no `store.db` or plan file required).
 - `mstar verify record` includes the `prototype-drift` verdict for pre-implementation prototype baseline issues without forcing `impl-drift`, and shares `assertPrototypeRevisionMatches` for revision consistency checks.
 - Heavy offline human-rated anchor calibration and fixed-cohort adoption evidence are retired as promotion gates. The five-dimension rubric (`docs/product-review-rubric.md`) and rating-record template (`docs/product-review-rating-record.md`) remain optional advisory documents labeled `uncalibrated` when used without recorded agreement; no score gates completion or merge.
-- `docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md` moves to `docs/adr/archived/process/` with `Status: implemented`, `Archived: 2026-12-21`, and `Superseded-by:` pointing here.
+- `docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md` moves to `docs/adr/rejected/process/` with `Status: rejected`, a frozen body, and `Superseded-by:` pointing here (per `adr.md`, `proposed/` records transition to `rejected/` and never archive).
 
 ### 2. Three-step light-ceremony passive workflow
 
@@ -61,7 +61,7 @@ The RC7 light-ceremony contract resolves all four areas with clean cuts and no c
 
 ## Consequences
 
-- **ADR tree coherence.** One implemented standing decision covers RC7 light-ceremony convergence; the `2026-12-11` record is preserved as archived history with matching two-way `Supersedes:` / `Superseded-by:` pointers.
+- **ADR tree coherence.** One implemented standing decision covers RC7 light-ceremony convergence; the `2026-12-11` proposal is preserved as a frozen `rejected/` record with matching two-way `Supersedes:` / `Superseded-by:` pointers, and the live implemented ADRs (`2026-09-17-bounded-review-seats.md`, `2026-12-06-zero-ceremony-intent-kernel.md`) match the two-seat `--dual` contract.
 - **Lower delivery friction without losing backstops.** Clean plans proceed through the 3-step passive workflow (`plan run`, optional `plan progress`, `plan done`) plus `workflow close` with inline compound flags; non-parse lint, missing compound evidence, and deleted merged worktrees emit visible Yellow warnings, while PR CI, review bots, Red-line refusals, and Steering Memos remain enforced.
 - **Simpler UI and review surfaces.** Collaboration dashboards depend solely on the collaboration authority (`needsProjection: false`), and local QC scales from `0` to `2` seats based on PR-bot presence and declared risks.
 - **Migration cost.** Callers passing `--tri` or naming `qc-specialist-3` / `mstar-qc-tri` / `dispatch.tri-identity.invalid` fail immediately and must switch to `--dual` / `qc-specialist-2` / `mstar-qc-dual` / `dispatch.dual-identity.invalid`; scripts calling retired execution dashboard routes (`/api/runtime`, `/api/workflows`, `/api/iterations`) must use the CLI status commands instead.

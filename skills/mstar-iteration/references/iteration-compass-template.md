@@ -30,7 +30,7 @@ plans: []
 |---|----------|-----------|--------|
 | D1 | <settled decision> | <why it was settled this way> | user instruction / grill-me / autonomous ranking |
 
-Record architect **include/omit rationale** here: technical complexity, remaining gaps, and prototype contributions reused; PM owns the product editing directly. Selection/lock obligations → `phase-1-prepare.md` §1.6; writing-specialist is always the final editing round.
+Record architect and writing-specialist **include/omit rationale** here: technical complexity, remaining gaps, and prototype contributions reused; PM owns the product editing directly. Selection/lock obligations → `phase-1-prepare.md` §1.6; writing-specialist is optional (last when selected).
 
 ## Open Questions
 

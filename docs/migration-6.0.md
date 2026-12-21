@@ -183,7 +183,7 @@ The three-extension surface and setting are documented in the [omp package READM
 
 ## Goal Contract, prototype baseline, and blind product review
 
-Prepare can freeze the owner's intent before specifications rewrite it, and plans keep criteria, tasks and evidence traceable to it. The former [goal-driven delivery ADR](adr/archived/process/2026-12-11-goal-driven-delivery.md) is archived as superseded by [RC7 light-ceremony convergence](adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md), which unifies blind verification onto standalone `mstar verify` (with `prototype-drift` and `{NOTES_DIR}` Anchor Bundles) and retires offline human-rated anchor calibration and fixed-cohort adoption mandates as promotion gates. The Goal Contract, prototype baseline, and blind review conventions operate as follows.
+Prepare can freeze the owner's intent before specifications rewrite it, and plans keep criteria, tasks and evidence traceable to it. The former [goal-driven delivery ADR](adr/rejected/process/2026-12-11-goal-driven-delivery.md) is rejected as superseded by [RC7 light-ceremony convergence](adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md), which unifies blind verification onto standalone `mstar verify` (with `prototype-drift` and `{NOTES_DIR}` Anchor Bundles) and retires offline human-rated anchor calibration and fixed-cohort adoption mandates as promotion gates. The Goal Contract, prototype baseline, and blind review conventions operate as follows.
 
 ### Goal Contract and trace
 

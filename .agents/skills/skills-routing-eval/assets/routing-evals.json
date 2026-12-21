@@ -168,8 +168,7 @@
       "id": "pm-iteration-autonomous-direction-lock",
       "prompt": "pm-iteration 自主模式：roadmap 已写明 next iteration 是补齐 deferred auth 缺口，scale M，无额外 direction 参数，请自动开局并推进",
       "expected_route": [
-        "@project-manager",
-        "@writing-specialist"
+        "@project-manager"
       ],
       "must_have_artifacts": [
         "mstar-iteration autonomous direction lock",
@@ -198,8 +197,7 @@
       "id": "pm-iteration-interactive-stop-after-phase1",
       "prompt": "用 pm-iteration 开局一个新迭代，方向是公告模块的权限体系；Phase 1 锁定后先停下。",
       "expected_route": [
-        "@project-manager",
-        "@writing-specialist"
+        "@project-manager"
       ],
       "must_have_artifacts": [
         "interactive Phase 1 default — no autonomous opt-in and no scale token",
