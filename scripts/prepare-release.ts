@@ -313,18 +313,24 @@ export function buildSectionBody(target: (typeof CHANGELOGS)[number], frags: Fra
     for (const g of groups) {
       lines.push(`### ${g.category}`, "", ...g.bullets, "");
     }
+    const surfaceLabels = VERSION_SURFACES.map((surface) => surface.label);
     if (target.lang === "cn") {
+      const surfaceLabelsCn = surfaceLabels.map((label) => label
+        .replace(/^monorepo root$/, "monorepo 根")
+        .replace(/^Agent Plugins manifest$/, "Agent Plugins 清单")
+        .replace(/ plugin$/, " 插件")
+        .replace(/ marketplace manifest$/, " marketplace 清单"));
       lines.push(
         "### 版本对齐",
         "",
-        `- 提升 monorepo 根、\`@mstar-harness/opencode-v2\`、\`@mstar-harness/cli\`、\`@mstar-harness/engine\`、\`@mstar-harness/dsh\`、Cursor/Codex/Kimi/ZCode/omp/Claude/StepCode 插件清单、便携式 Agent Plugins 清单及三份 marketplace 清单：**→ ${version}**。`,
+        `- 提升全部发布面（${surfaceLabelsCn.join("、")}）：**→ ${version}**。`,
         "",
       );
     } else {
       lines.push(
         "### Version alignment",
         "",
-        `- Bump monorepo root, \`@mstar-harness/opencode-v2\`, \`@mstar-harness/cli\`, \`@mstar-harness/engine\`, \`@mstar-harness/dsh\`, Cursor/Codex/Kimi/ZCode/omp/Claude/StepCode plugin manifests, the portable Agent Plugins manifest, and all three marketplace manifests: **→ ${version}**`,
+        `- Bump every release surface (${surfaceLabels.join(", ")}): **→ ${version}**`,
         "",
       );
     }

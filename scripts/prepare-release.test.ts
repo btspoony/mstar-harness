@@ -792,4 +792,30 @@ describe("changelog category sections", () => {
     expect(validateFragmentCategory(undefined, "f.md")).toEqual([]);
     for (const category of CATEGORY_ORDER) expect(validateFragmentCategory(category, "f.md")).toEqual([]);
   });
+
+  test("Version alignment names every surface family in VERSION_SURFACES in both languages", () => {
+    const version = "9.9.9";
+    const rootTargets = CHANGELOGS.filter((target) => target.pkg === "root");
+    expect(rootTargets.map((target) => target.lang).sort()).toEqual(["cn", "en"]);
+    const packages = VERSION_SURFACES.map((surface) => surface.label).filter((label) => label.startsWith("@mstar-harness/"));
+    const hosts = VERSION_SURFACES.map((surface) => surface.label)
+      .filter((label) => label.endsWith(" plugin"))
+      .map((label) => label.slice(0, -" plugin".length));
+    const marketplaces = VERSION_SURFACES.filter((surface) => surface.label.endsWith(" marketplace manifest")).length;
+    expect(packages.length).toBeGreaterThan(0);
+    expect(hosts.length).toBeGreaterThan(0);
+    for (const target of rootTargets) {
+      const body = buildSectionBody(target, [], version);
+      expect(body).toContain(`**→ ${version}**`);
+      if (target.lang === "en") {
+        for (const surface of VERSION_SURFACES) expect(body).toContain(surface.label);
+      } else {
+        expect(body).toContain("monorepo 根");
+        expect(body).toContain("Agent Plugins 清单");
+        expect(body.match(/marketplace 清单/g)).toHaveLength(marketplaces);
+      }
+      for (const pkg of packages) expect(body).toContain(pkg);
+      for (const host of hosts) expect(body).toContain(host);
+    }
+  });
 });

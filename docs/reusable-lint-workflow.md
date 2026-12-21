@@ -2,7 +2,7 @@
 
 A consumer repository can run the Morning Star lint checks without installing
 the CLI locally. Add one caller job that references
-`btspoony/mstar-harness/.github/workflows/lint.yml@v5`. The called workflow
+`btspoony/mstar-harness/.github/workflows/lint.yml@v6`. The called workflow
 checks out the consumer repository, installs the pinned
 `@mstar-harness/cli` release, and runs the selected checks.
 
@@ -36,7 +36,7 @@ The authoritative input and command contract is
   workflow level.
 - Select only checks whose targets or corpora exist in the consumer checkout.
 - Use the exact published CLI release that matches the workflow ref. A
-  floating major ref such as `@v5` moves when a new stable release ships.
+  floating major ref such as `@v6` moves when a new stable release ships.
 - The workflow supplies its own Ubuntu runner, checkout, and Node setup. The
   caller does not add a checkout step or install the CLI.
 
@@ -44,7 +44,7 @@ The authoritative input and command contract is
 
 This example runs on pull requests and pushes. It uses the CLI version shown in
 the repository's current documented example. Before copying it, confirm the
-exact release currently pointed to by `v5` and use that version if `v5` has
+exact release currently pointed to by `v6` and use that version if `v6` has
 moved.
 
 ```yaml
@@ -59,10 +59,10 @@ permissions:
 
 jobs:
   lint:
-    uses: btspoony/mstar-harness/.github/workflows/lint.yml@v5
+    uses: btspoony/mstar-harness/.github/workflows/lint.yml@v6
     with:
       checks: code,markdown
-      version: 5.0.2
+      version: 6.0.0
 ```
 
 `uses:` belongs on the job, never on a step. `checks` and `version` are the
@@ -82,7 +82,7 @@ prerelease status. An older version normally fails because its tag points at
 another commit, while multiple tags on the same commit can pass.
 
 The release flow creates the exact `vX.Y.Z` tag first and moves `v<major>` only
-for stable releases. As a policy, `@v5` should track the current stable
+for stable releases. As a policy, `@v6` should track the current stable
 release. To pin a prerelease, use its exact prerelease workflow ref with the
 matching `version`.
 
@@ -175,12 +175,12 @@ directory it is given:
 ```yaml
 jobs:
   lint:
-    uses: btspoony/mstar-harness/.github/workflows/lint.yml@v5
+    uses: btspoony/mstar-harness/.github/workflows/lint.yml@v6
     with:
       checks: adr,specs,markdown
       profile: mstar
       target: docs
-      version: 5.0.2
+      version: 6.0.0
 ```
 
 The workflow lints the ADR tree, the specs tree, and the Markdown under
@@ -279,7 +279,7 @@ workflow ref together to a release that advertises the needed capability.
 
 | Symptom | Cause | Recovery |
 |---------|-------|----------|
-| `lint.yml was called at ... but v<version> is tagged at ...` | The caller ref and `version` do not resolve to the same commit. | Set `version` to the exact release currently pointed to by the referenced tag. For `@v5`, update it when `v5` moves. |
+| `lint.yml was called at ... but v<version> is tagged at ...` | The caller ref and `version` do not resolve to the same commit. | Set `version` to the exact release currently pointed to by the referenced tag. For `@v6`, update it when `v6` moves. |
 | `v<version> is not a published tag` | The exact CLI release tag does not exist. | Use a published exact version; do not use `latest`, a range, or an unpublished release. |
 | A corpus check cannot resolve its directory | The selected corpus is missing or `.mstarc` points at a missing path. | Add the corpus, declare the correct `adr_dir`, `specs_dir`, or `knowledge_dir`, or remove that check from `checks`. |
 | `checks must be a subset of ...` | A name is unsupported, the list is empty, or it contains a physical newline. | Use a non-empty comma-separated subset of `code`, `adr`, `specs`, `knowledge`, `skill`, `markdown`. |

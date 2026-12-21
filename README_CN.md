@@ -173,10 +173,10 @@ mstar-harness harness report                # 脱敏问题报告草稿
 ```yaml
 jobs:
   lint:
-    uses: btspoony/mstar-harness/.github/workflows/lint.yml@v5
+    uses: btspoony/mstar-harness/.github/workflows/lint.yml@v6
     with:
       checks: code
-      version: "<X.Y.Z>"  # 与 @v5 对应的精确发布版本
+      version: "<X.Y.Z>"  # 与 @v6 对应的精确发布版本
 ```
 
 ## 文档

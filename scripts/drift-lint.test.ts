@@ -94,6 +94,7 @@ import {
   parseDeclaredOrcheCarriers,
   checkOrcheCarrierParity,
   checkProposedAdrCodeCitations,
+  checkUserFacingDocReferences,
 } from "./drift-lint.ts";
 
 /** The retired `(when available)` marker, derived from the live one so this
@@ -3511,6 +3512,201 @@ describe("checkOrcheCarrierParity — Guard 18 orche carrier parity", () => {
       const missingHeading = checkOrcheCarrierParity(dir, { readmes: ["README_CN.md"] });
       expect(missingHeading.failures.length).toBe(1);
       expect(missingHeading.failures[0]).toContain("missing the");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("checkUserFacingDocReferences — Guard 20 user-facing doc references", () => {
+  const REPO_ROOT = join(import.meta.dir, "..");
+  const inventory = () => {
+    const { cliCommands, failures } = buildCanonicalCommandInventory(REPO_ROOT);
+    expect(failures).toEqual([]);
+    const { binNames, failures: binFailures } = readDeclaredBins(join(REPO_ROOT, "packages/cli/package.json"));
+    expect(binFailures).toEqual([]);
+    return { cliCommands, binNames };
+  };
+  const writeRepo = (dir: string, install: string, packageReadme = ""): void => {
+    for (const rel of [
+      "README.md",
+      "README_CN.md",
+      "CONCEPTS.md",
+      "docs/commands.md",
+      "docs/runtime-reference.md",
+      "docs/reusable-lint-workflow.md",
+    ]) {
+      mkdirSync(join(dir, rel, ".."), { recursive: true });
+      writeFileSync(join(dir, rel), "", "utf8");
+    }
+    mkdirSync(join(dir, "packages/sample"), { recursive: true });
+    writeFileSync(join(dir, "INSTALL.md"), install, "utf8");
+    writeFileSync(join(dir, "packages/sample/README.md"), packageReadme, "utf8");
+    writeFileSync(join(dir, "docs/migration-5.0.md"), "`mstar report` `mstar_report` `store init --discard-legacy`\n", "utf8");
+    writeFileSync(join(dir, "CHANGELOG.md"), "`mstar report` `mstar_report` `store init --discard-legacy`\n", "utf8");
+  };
+
+  test("retired CLI, MCP, dotted command ids, and flags fail with file and line", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-guard20-"));
+    try {
+      writeRepo(dir, [
+        "# Install",
+        "`mstar report`",
+        "`mstar-harness report`",
+        "`npx -y @mstar-harness/cli@6.0.0 report`",
+        "`mstar_report`",
+        "`skill.lint`",
+        "`qc.validate-report`",
+        "`store init --discard-legacy`",
+        "```bash",
+        "mstar plugin validate",
+        "```",
+      ].join("\n"));
+      const result = checkUserFacingDocReferences(dir, inventory());
+      for (const token of ["mstar report", "mstar-harness report", "mstar_report", "skill.lint", "qc.validate-report", "--discard-legacy", "plugin validate"]) {
+        expect(result.failures.some((row) => row.includes(token))).toBe(true);
+      }
+      expect(result.failures.some((row) => row.includes("INSTALL.md:2"))).toBe(true);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:4") && row.includes("mstar report"))).toBe(true);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:10"))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("live references pass and only the INSTALL 5-series retired table is excluded", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-guard20-"));
+    try {
+      writeRepo(dir, [
+        "# Install",
+        "`mstar harness report`",
+        "`npx -y @mstar-harness/cli@6.0.0 harness report`",
+        "`mstar_harness`",
+        "`plan.status`",
+        "```bash",
+        "mstar status validate",
+        "```",
+        "The server publishes no `mstar_store` tool.",
+        "## Upgrading from the 5-series",
+        "| Retired (5-series) | Current (6-series) |",
+        "| --- | --- |",
+        "| `mstar report` | `mstar harness report` |",
+        "| `mstar_report` | `mstar_harness` |",
+        "| `store init --discard-legacy` | `store init` |",
+        "## Report command",
+        "`mstar harness report`",
+      ].join("\n"), "`mstar_plan_bind`, `mstar_execution_clear`, and `mstar_coordinator` are native host tools.");
+      const result = checkUserFacingDocReferences(dir, inventory());
+      expect(result.filesScanned).toBeGreaterThan(0);
+      expect(result.failures).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("current guidance after the retired table is still scanned", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-guard20-"));
+    try {
+      writeRepo(dir, [
+        "## Upgrading from the 5-series",
+        "| Retired (5-series) | Current (6-series) |",
+        "| --- | --- |",
+        "| `mstar report` | `mstar harness report` |",
+        "## Report command",
+        "`mstar report`",
+      ].join("\n"));
+      const result = checkUserFacingDocReferences(dir, inventory());
+      expect(result.failures).toEqual([expect.stringContaining("INSTALL.md:6")]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("quoted npx, prefixed MCP names, argument dotted ids, pipelines, and suffix negation are handled", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-guard20-"));
+    try {
+      writeRepo(dir, [
+        "`npx -y \"@mstar-harness/cli@$VERSION\" report`",
+        "`mcp__mstar__mstar_report`",
+        "`skill.lint --watch`",
+        "`mstar_report` is not published.",
+        "`mstar_report` is no longer published.",
+        "`mstar_report` was removed.",
+        "`mstar_report` without redaction.",
+        "`mstar_report` never writes.",
+        "```bash",
+        "echo ready | mstar report",
+        "```",
+      ].join("\n"));
+      const result = checkUserFacingDocReferences(dir, inventory());
+      expect(result.failures.some((row) => row.includes("INSTALL.md:1") && row.includes("mstar report"))).toBe(true);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:2") && row.includes("mstar_report"))).toBe(true);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:3") && row.includes("skill.lint"))).toBe(true);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:4"))).toBe(false);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:5"))).toBe(false);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:6"))).toBe(false);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:7") && row.includes("mstar_report"))).toBe(true);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:8") && row.includes("mstar_report"))).toBe(true);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:10") && row.includes("mstar report"))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("bounded negation verbs are accepted without masking unrelated clauses", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-guard20-"));
+    try {
+      writeRepo(dir, [
+        "Never use `mstar_report`.",
+        "Do not call `mstar_report`.",
+        "Do not run `store init --discard-legacy`.",
+        "Do not use the `mstar_report` tool.",
+        "The `status` view is no longer live. Pass --discard-legacy only for legacy inputs.",
+      ].join("\n"));
+      const result = checkUserFacingDocReferences(dir, inventory());
+      expect(result.failures.some((row) => row.includes("INSTALL.md:1"))).toBe(false);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:2"))).toBe(false);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:3"))).toBe(false);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:4"))).toBe(false);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:5") && row.includes("--discard-legacy"))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("unrelated negation words do not mask retired names or flags", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-guard20-"));
+    try {
+      writeRepo(dir, [
+        "The runtime exposes no alias for `mstar_report`.",
+        "The runtime exposes no alias for `store init --discard-legacy`.",
+        "Do not use `mstar_report`.",
+        "The server publishes no `mstar_store` tool.",
+      ].join("\n"));
+      const result = checkUserFacingDocReferences(dir, inventory());
+      expect(result.failures.some((row) => row.includes("INSTALL.md:1") && row.includes("mstar_report"))).toBe(true);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:2") && row.includes("--discard-legacy"))).toBe(true);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:3"))).toBe(false);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:4"))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("token-local negation does not mask other mentions and shell lines scan every command", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-guard20-"));
+    try {
+      writeRepo(dir, [
+        "Use `--no-cache` before `mstar_report`.",
+        "Do not use `mstar_report`.",
+        "```bash",
+        "mstar status validate && mstar report",
+        "```",
+      ].join("\n"));
+      const result = checkUserFacingDocReferences(dir, inventory());
+      expect(result.failures.some((row) => row.includes("INSTALL.md:1") && row.includes("mstar_report"))).toBe(true);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:2"))).toBe(false);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:4") && row.includes("mstar report"))).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
