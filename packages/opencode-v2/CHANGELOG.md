@@ -1,6 +1,23 @@
 # @mstar-harness/opencode-v2 Changelog
 
 
+## [6.0.0-rc.7] - 2026-12-21
+
+### Fixed
+
+- Updated **reviewer agent shells** (`agents/code-reviewer.md`, `agents/qc-specialist*.md`) to replace deleted v5 `qc validate-report` and `dispatch validate` bash allow entries with live v6 `review validate-qc-report`, `roles dispatch`, and `audit validate` (both `mstar` and `mstar-harness` prefixes).
+- Hardened **`hooks/git-guard.mjs`** to evaluate each `commit`/`push` invocation's own `-C` directory hint independently against default-branch protection and to block `git checkout .` / `git checkout HEAD .` (and `<treeish> .` / `./`) working-tree discards while preserving legitimate branch switches and the existing 3-key stdout denial contract.
+- Updated **`hooks/src/session-context.ts`** to report storeless `.mstar/` directories cleanly as standalone workspaces (no `store.not-initialized` stderr noise) and acknowledge Layer 3 standalone skills; extracted shared zero-engine-dependency pure Node-stdlib helpers into **`hooks/src/_shared.ts`** and rebuilt committed `hooks/*.mjs` bundles.
+- Removed nonexistent retired v1 `packages/opencode` and `tools/**/*.ts` entries from root **`tsconfig.json`**.
+- Updated **`@mstar-harness/omp`** (`goal-verification.ts`) to recognize confirmed Layer 3 `mstar-prepare` Anchor Bundles under `{NOTES_DIR}/YYYY-MM-DD/<slug>/goal-contract.md` and replaced stale SDK version wording in `coordinator-identity.ts`.
+- Aligned **`@mstar-harness/opencode-v2`** (`AGENTS.md`) and **`@mstar-harness/dsh`** (`system-prompt.ts`) with on-demand Layer 3 standalone skills; cleaned up obsolete duplicate-packaging comments in `coordinator-seat.ts`.
+- Enabled authorized **`mgr` child sessions** in **`@mstar-harness/dsh`** (`dispatch-core.ts`, `_shared.ts`) to dispatch leaf seats while keeping `drt`, grandchild, non-subagent, and unresolvable sessions fail-closed (`dispatch.anti-recursion.empty-binding`) and blocking `mgr -> mgr` recursion (`dispatch.anti-recursion.self-type`).
+- Added visible seat launch and mount failure diagnostics in **`@mstar-harness/dsh`** (`role-persona.ts`, `agent-flow.ts`) so preset validation errors, degraded role-gate catches, and activation throws/rejections are warned and recorded instead of silently swallowed.
+
+- Version alignment with harness **6.0.0-rc.7**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.0.0-rc.7**.
+
 ## [6.0.0-rc.6] - 2026-12-21
 
 - Version alignment with harness **6.0.0-rc.6**.
