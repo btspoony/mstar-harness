@@ -17,7 +17,7 @@ For `orche`, `mgr`, `pm`. Read carrier skill/schema for flags; never invent.
 Open `references/carriers.md` on the `carriers` trigger: carrier detection, launch/drive/observe commands, and owned-target cleanup. Ready target: `hc templates`; `herdr --kind`; `orca agent installed`. Precedence: `$TMUX` first, else Tern native; no mixed-carrier fallback; ids and commands stay in the carrier.
 
 ## Host mapping
-`mux` = `herdr`/`herdr-core`/`tern`/`tmux`/`rex`/`orca`; `omp` -> own CLI via `mux` (no native carrier); `opencode`/`codex` (`hc`: `--no-daemon`) -> self; `cursor` -> `cursor`/`cursor-agent`; `kimi`/`claude`/`agy`/`devin`/`qoder` -> own CLI (Orca `agy` -> `antigravity`, `agent installed` SSOT, else `terminal create --command`); `stepcode`/`zcode` -> host CLI via `mux`; `dsh` -> Agent Teams (+ `mux` for CLIs); unmapped/GUI -> none (report no channel, never substitute; in-session).
+`mux` = `herdr`/`herdr-core`/`tern`/`tmux`/`rex`/`orca`; `omp`/`dsh`/`devin` -> own CLI via `mux` (no native `orche` carrier); `opencode`/`codex` (`hc`: `--no-daemon`) -> self; `cursor` -> `cursor`/`cursor-agent`; `kimi`/`claude`/`agy`/`qoder` -> own CLI (Orca `agy` -> `antigravity`, `agent installed` SSOT, else `terminal create --command`); `stepcode`/`zcode` -> host CLI via `mux`; unmapped/GUI -> none (report no channel, never substitute; in-session).
 
 ## Recovery
 - **Check:** name leg; `herdr`: stop outside; `hc`: ask once; `tern`: `tern ls --json`; `tmux`: `tmux list-panes -t <id>`; `tmux display-message -p -t <id> '#{pane_dead} #{pane_current_command}'`; `rex`: `whoami`/`$REX_BLOCK` -> `rex ls --json`, ask once; `orca`: `status` fails -> `orca open`/in-session; `unverifiable`/`stop_unknown` -> `worker-show`, no blind retry.

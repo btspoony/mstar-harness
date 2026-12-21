@@ -53,7 +53,7 @@ describe("orche pack selection", () => {
     const hostRows = rows.filter((row) => row.condition.includes("`host-"));
     expect(hostRows).toHaveLength(1);
     const found = hostRows[0]!.condition.match(/`host-[a-z0-9-]+`/g) ?? [];
-    expect(found.sort()).toEqual(["`host-dsh`", "`host-herdr`", "`host-herdr-core`", "`host-orca`", "`host-rex`", "`host-tern`", "`host-tmux`"].sort());
+    expect(found.sort()).toEqual(["`host-herdr`", "`host-herdr-core`", "`host-orca`", "`host-rex`", "`host-tern`", "`host-tmux`"].sort());
     expect(hostRows[0]!.page).toBe("`references/channel.md`");
   });
 

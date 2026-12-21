@@ -14,7 +14,7 @@ description: "Use for `orche` feature driving, launching/patrolling/relaying `pm
 ## Load Order
 
 - Standalone task pack: stop and hand off lifecycle/auth.
-- Closure: `skill=orche; unconditional=SKILL.md; excluded=mstar-harness-core+mstar-roles+mstar-host; memory=relevant-only; references/channel.md=host-herdr-core+host-herdr+host-rex+host-orca+host-tern+host-tmux+host-dsh; references/carriers.md=carriers; references/report.md=report; references/wish-handoff.md=wish+handoff; references/dispatch.md=dispatch; references/anchor-prepare.md=anchor`
+- Closure: `skill=orche; unconditional=SKILL.md; excluded=mstar-harness-core+mstar-roles+mstar-host; memory=relevant-only; references/channel.md=host-herdr-core+host-herdr+host-rex+host-orca+host-tern+host-tmux; references/carriers.md=carriers; references/report.md=report; references/wish-handoff.md=wish+handoff; references/dispatch.md=dispatch; references/anchor-prepare.md=anchor`
 
 ## Workflow
 
@@ -36,7 +36,7 @@ Refusal `orche: missing channel -- <host>`. Recovery: name hosts, ask Owner addr
 
 | Condition | Open |
 |---|---|
-| `host-herdr-core` / `host-herdr` / `host-rex` / `host-orca` / `host-tern` / `host-tmux` / `host-dsh` | `references/channel.md` |
+| `host-herdr-core` / `host-herdr` / `host-rex` / `host-orca` / `host-tern` / `host-tmux` | `references/channel.md` |
 | `carriers` | `references/carriers.md` |
 | `report` | `references/report.md` |
 | `wish` / `handoff` | `references/wish-handoff.md` |
