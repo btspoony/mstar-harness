@@ -1477,6 +1477,23 @@ describe("the independent-review regressions", () => {
     expect(retry.status).toBe("ok");
   });
 
+  test("plan.run refuses a malformed plan frontmatter document with plan.run-quality", async () => {
+    const world = await fixture("plan-malformed", "Bad plan");
+    writeFileSync(
+      join(world.harness, "plans", "plan-malformed.md"),
+      "---\nplan_id: plan-malformed\nbad: [unclosed\n---\n# Bad plan\n",
+    );
+    const result = await executeCommand("plan.run", {
+      planFile: "plans/plan-malformed.md",
+      plan: "plan-malformed",
+      branchWork: "feature/entry",
+      branchTarget: "main",
+      harness: world.harness,
+    }, { ...context(), cwd: world.base });
+    expect(result.status).toBe("refused");
+    expect(result.code).toBe("plan.run-quality");
+  });
+
   test("plan.run admits incomplete, unconfirmed or stale Goal Contract with advisory warnings", async () => {
     const warningCodes = (envelope: CommandEnvelope): string[] => {
       if (envelope.status !== "ok") return [];

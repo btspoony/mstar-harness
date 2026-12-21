@@ -637,7 +637,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
             ? await committedRegistrationReceipt(resolved.root, input.operation)
             : undefined;
           if (stored === undefined) {
-            const code = errorCodeOf(error) ?? "workflow.register.title-constraint";
+            const code = errorCodeOf(error) ?? (error instanceof Error && error.name === "DocumentFrontmatterError" ? "plan.run-quality" : "workflow.register.title-constraint");
             return refused(id, code, error instanceof Error ? error.message : String(error), "Correct the selected plan document or its declared id/title, then retry mstar plan run --plan-file <absolute-plan.md>.");
           }
           const conflict = (why: string) => refused(id, "execution.operation-conflict", `operation '${String(input.operation)}' is committed for a different registration than the selected plan '${selectedPlan}': ${why}`, "Rerun the committed operation with mstar plan run --plan-file <absolute-plan.md> --operation <committed-operation-id>, or pass a new --operation id for a new intent.");
@@ -700,7 +700,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           }
           if (retry.kind === "conflict") return conflict("its caller, delivery facts or plan row changed");
           if (retry.kind === "absent") {
-            const code = errorCodeOf(error) ?? "workflow.register.title-constraint";
+            const code = errorCodeOf(error) ?? (error instanceof Error && error.name === "DocumentFrontmatterError" ? "plan.run-quality" : "workflow.register.title-constraint");
             return refused(id, code, error instanceof Error ? error.message : String(error), "Correct the selected plan document or its declared id/title, then retry mstar plan run --plan-file <absolute-plan.md>.");
           }
           return await composeRun(stored.workflowId, { operationId: retry.receipt.operationId, workflowId: retry.receipt.workflowId });

@@ -237,9 +237,9 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     risk: "destructive-or-privileged",
     owner: "project-manager",
     trigger: "registers a plan row and its execution authority",
-    protectedRisk: "a plan row registered on a workflow the caller does not own, or with a failing quality bar",
+    protectedRisk: "a plan row registered on a workflow the caller does not own, or with an unreadable or invalid plan document",
     recovery: { registrationId: "plan.run-quality" },
-    testSelector: "packages/commands/src/families/execution-entries.test.ts::plan.run refuses an incomplete, unconfirmed or stale Goal Contract before any write",
+    testSelector: "packages/commands/src/families/execution-entries.test.ts::plan.run refuses a malformed plan frontmatter document with plan.run-quality",
   },
   {
     id: "plan.done",
