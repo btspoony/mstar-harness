@@ -25,6 +25,7 @@ import {
   ROLE_OWNED_PREFIX,
   PRESET_INDEPENDENT_CAPABILITIES,
   TRIGGER_IMPLICATIONS,
+  effectiveDirectTriggers,
   resolveAssignmentDispatch,
   resolveDirectRequest,
   resolveRoleBinding,
@@ -1900,5 +1901,31 @@ describe("closure chapter type", () => {
     }).not.toThrow();
     expect(result?.ok).toBe(false);
     if (result !== undefined) expect(refusalCodes(result)).toContain("roles.capability.chapter.type");
+  });
+});
+
+describe("effectiveDirectTriggers — non-branch prototyper notes writes", () => {
+  test("prototyper writable drafts omit repo-write unless explicitly supplied while tracked writers still imply it", () => {
+    expect(effectiveDirectTriggers("prototyper", "writable", ["design-system"])).toEqual(["design-system"]);
+    expect(effectiveDirectTriggers("prototyper", "writable", ["design-system", "repo-write"])).toEqual(["design-system", "repo-write"]);
+    expect(effectiveDirectTriggers("frontend-dev", "writable", ["ui"])).toEqual(["ui", "repo-write"]);
+    expect(effectiveDirectTriggers("fullstack-dev", "writable", [])).toEqual(["repo-write"]);
+    expect(effectiveDirectTriggers("frontend-dev", "read-only", ["ui"])).toEqual(["ui"]);
+
+    const skillsRoot = join(import.meta.dir, "..", "..", "..", "skills");
+    const rolesDir = join(skillsRoot, "mstar-roles");
+    const draft = selectCapabilityClosure("prototyper", { triggers: effectiveDirectTriggers("prototyper", "writable", ["design-system"]) }, "direct");
+    expect(draft.ok).toBe(true);
+    if (!draft.ok) return;
+    expect(draft.closure.map((row) => row.target)).not.toContain("mstar-branch-worktree");
+    const run = runBoundedUnit("prototyper", draft.closure, { mode: "writable", presetDecision: "direct", taskFacts: { triggers: ["design-system"] } }, { rolesDir, skillsRoot });
+    expect(run.ok).toBe(true);
+
+    const tracked = selectCapabilityClosure("prototyper", { triggers: effectiveDirectTriggers("prototyper", "writable", ["design-system", "repo-write"]) }, "direct");
+    expect(tracked.ok).toBe(true);
+    if (!tracked.ok) return;
+    expect(tracked.closure.map((row) => row.target)).toContain("mstar-branch-worktree");
+    const trackedRun = runBoundedUnit("prototyper", tracked.closure, { mode: "writable", presetDecision: "direct", taskFacts: { triggers: ["design-system", "repo-write"] } }, { rolesDir, skillsRoot });
+    expect(trackedRun.ok).toBe(true);
   });
 });

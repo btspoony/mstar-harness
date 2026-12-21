@@ -1,6 +1,7 @@
 # ADR: Goal-contracted, prototype-bound delivery with independent blind product review
 
-Status: proposed — the owner selected this strategy after a read-only goal-drift investigation; the Goal Contract, confirmed prototype baseline and independent blind product review runtime stages plus the five-dimension rubric and rating-record template are delivered, while human-rated anchor calibration and fixed-cohort adoption evidence and promotion remain pending; scores remain uncalibrated
+Status: rejected — superseded by docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md; Goal Contract, prototype baseline, and blind review stages landed in the runtime, while the proposed offline anchor calibration and fixed-cohort adoption mandates were rejected as promotion gates
+Superseded-by: ../../implemented/process/2026-12-21-rc7-light-ceremony-convergence.md
 Date: 2026-12-11
 Scope: development plans from Prepare through PM Acceptance: how owner intent is frozen, how acceptance criteria and tasks derive from it, what a prototype and visual evidence prove, what an independent product review receives and reports, and how its dimensional scores may be used
 

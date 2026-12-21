@@ -1600,4 +1600,36 @@ describe("owning-skill pointer renderings", () => {
     expect(output).toContain("mstar-use-cli");
     expect(output).toContain("schema --command");
   });
+
+  test("renderCommandContract groups same-field multi-condition requirements without repeating field names", () => {
+    const defs = getCommandDefinitions();
+    for (const id of ["sdd.resume", "sdd.exec", "review.seat-prompt"] as const) {
+      const def = defs.find((candidate) => candidate.id === id);
+      if (def === undefined) throw new Error(`missing definition ${id}`);
+      const rendered = renderCommandContract(def, "cli");
+      const callerLine = rendered.split("\n").find((line) => line.startsWith("Caller-supplied: "));
+      if (callerLine === undefined) continue;
+      const body = callerLine.slice("Caller-supplied: ".length);
+      const fields: string[] = [];
+      let depth = 0;
+      let start = 0;
+      for (let i = 0; i <= body.length; i += 1) {
+        const ch = body[i];
+        if (ch === "(") depth += 1;
+        else if (ch === ")") depth -= 1;
+        else if (i === body.length || (ch === "," && depth === 0)) {
+          const entry = body.slice(start, i).trim();
+          const name = entry.split(/[\s(]/)[0];
+          if (name) fields.push(name);
+          start = i + 1;
+        }
+      }
+      expect(fields.length).toBe(new Set(fields).size);
+    }
+    const resume = defs.find((candidate) => candidate.id === "sdd.resume")!;
+    expect(renderCommandContract(resume, "cli")).toContain("reconciled (must be absent when reset is absent; must be absent when reset=false)");
+    const exec = defs.find((candidate) => candidate.id === "sdd.exec")!;
+    expect(renderCommandContract(exec, "cli")).toContain("task (when operation is present; when taskReview is present)");
+    expect(renderCommandContract(exec, "cli")).toContain("operation (when task is present; when taskReview is present)");
+  });
 });

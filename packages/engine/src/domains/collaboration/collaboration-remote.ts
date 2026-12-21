@@ -4830,9 +4830,9 @@ async function admitManifest(
     );
     for (const batchId of prior) {
       const enqueued = db
-        .prepare("select count(*) as n from remote_outbox where batch_id = ? and state = 'enqueued'")
-        .get(batchId) as { n?: unknown };
-      if (enqueued.n === 0) supersede.run(batchId);
+        .prepare("select 1 as found from remote_outbox where batch_id = ? and state = 'enqueued' limit 1")
+        .get(batchId);
+      if (enqueued === undefined) supersede.run(batchId);
     }
 
     return {

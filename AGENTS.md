@@ -51,13 +51,13 @@ A merge that landed without authorization is fixed forward in a follow-up PR —
 | Commands and host behavior | `commands/` (entries), `packages/commands/` (implementations), `skills/mstar-host/` |
 | Workflow engine | `packages/engine/` |
 | CLI and install/link adapters | `packages/cli/`; follow its local `AGENTS.md` |
-| Host plugins | `packages/opencode/`, `packages/opencode-v2/`, `packages/dsh/`, `packages/omp/`; follow their local `AGENTS.md` files |
+| Host plugins | `packages/opencode-v2/`, `packages/dsh/`, `packages/omp/`; follow their local `AGENTS.md` files |
 | UI and design system | `packages/ui/`; the design is `design-system/prototype.html`, and root `DESIGN.md` summarizes it |
 | Host hooks and rules | `hooks/` (runtime hooks), `rules/` (Cursor entry rules) |
 | Plugin metadata | Host plugin/marketplace manifests; release surfaces are listed in `scripts/release-surfaces.ts` |
 | Decision rationale that outlives the plan | `docs/adr/`; the contract is `skills/mstar-doc-corpus/references/adr.md`, while [its README](docs/adr/README.md) holds this repo's tree and gate |
 
-Edit canonical sources, never the generated `harness-skills/` or `harness-agents/` mirrors that host packages emit through `bundle-assets` (they are gitignored build products and edits there are lost on regeneration); installed plugins resolve bundled assets from their package, not the consumer's working directory. OpenCode's primary `project-manager` shell lives in `packages/opencode/agents/`; shared `agents/` contains subagent shells.
+Edit canonical sources, never the generated `harness-skills/` or `harness-agents/` mirrors that host packages emit through `bundle-assets` (they are gitignored build products and edits there are lost on regeneration); installed plugins resolve bundled assets from their package, not the consumer's working directory. OpenCode's primary `project-manager` shell lives in `packages/opencode-v2/agents/`; shared `agents/` contains subagent shells.
 
 ## Skills and host consistency
 

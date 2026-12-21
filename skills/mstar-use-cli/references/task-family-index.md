@@ -29,7 +29,7 @@ Red: safety/merge/store locks, `verify.packet-contaminated`, `coordination.steer
 | Launch argv under a fresh local execution identity; recover a stopped coordinator or explicitly named plan owner (never resume) | `mstar session run`, `mstar workflow resume --recover` |
 | Land or check a QC seat report | `mstar review validate-qc-report` |
 | Validate an Assignment before dispatch | `mstar roles dispatch` |
-| Select a round's QC seats from its mode, declared risks/handoffs or a tri override; check a reviewer list against the selection | `mstar review seats` |
+| Select a round's QC seats from mode, risks/handoffs, `--pr-bot`, or `--dual`; check a reviewer list against the selection | `mstar review seats` |
 | Check workflow-entry facts (branch anchors, main residency, delivery checkout cleanliness, delivery merge lease) or the L1 / L2 pre-dispatch worktree topology | `mstar worktree verify` (L1 per-plan gains the lease fact; `--entry` is the workflow-level form) |
 | Assert QC / PM Acceptance checkout alignment across seat files | `mstar worktree qc-alignment` |
 | Register the workflow's dedicated delivery checkout or an operation checkout (never creates one) | `mstar worktree register` |

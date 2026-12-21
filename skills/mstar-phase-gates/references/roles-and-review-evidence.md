@@ -19,6 +19,6 @@ per-plan Done 是闭环终点；compound 是每个 development plan `Done` 后�
 
 ## Plan 目录与审查证据（启用 `{PLAN_DIR}` 时）
 
-- `InReview` 后，QC / PM Acceptance 原始报告默认落入 `{SDD_DIR}/review/`（SDD 默认单席 `qc1` + 必需 `qc-consolidated`；具名 risk 追加 lens，tri 为显式 override；inline 单席 `qc.md`）。fix 后默认 targeted re-review。PM 将 durable gate summary 回写主 plan / store.db-backed plan 行（经公共动词），不把 raw reports 当默认 git 产物。
+- `InReview` 后，QC / PM Acceptance 原始报告默认落入 `{SDD_DIR}/review/`（SDD：`--pr-bot` + `risks: []` 为 0 席，无 PR bot 默认单席 `qc1` + `qc-consolidated`；具名 risk 追加 lens，dual 为显式 override；inline 单席 `qc.md`）。fix 后默认 targeted re-review。PM 将 durable gate summary 回写主 plan / store.db-backed plan 行（经公共动词），不把 raw reports 当默认 git 产物。
 - **`plan done` 软着陆**：本地 QC / PM Acceptance 报告属 advisory —— 提供时如实记录元数据，缺失或 lint 不完美时写 `recovery.warnings[]` 而非拒绝，由 PR CI + `mstar-inspector` + Steering Memo 兜底；未处置的 open Steering Memo（`coordination.steering-unresolved`）仍是硬停止。
 - 非阻断项与后续技术债：PM 汇总后经 `mstar plan issue-add` / `mstar issue add` 捕获到 collaboration issue store；关闭用 `mstar plan issue-close` / `mstar issue close | waive | duplicate | supersede`。契约 → `mstar-collaboration`「Issue capture」；severity → `mstar-artifacts/references/status-and-residuals.md`「Residual findings：severity」。

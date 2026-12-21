@@ -115,13 +115,13 @@ describe("validateCompassFrontmatter — compass schema (mstar-iteration §1.3 +
     expect(empty.violations.some((v) => v.message.includes("iteration_id"))).toBe(true);
   });
 
-  test("start_date must be YYYY-MM-DD", () => {
+  test("start_date is optional and format-validated as YYYY-MM-DD when provided", () => {
     for (const bad of ["2026-08-8", "2026/08/08", "not-a-date", ""]) {
       const result = validateCompassFrontmatter(compass({ start_date: bad }));
       expect(result.ok).toBe(false);
       expect(result.violations.some((v) => v.message.includes("start_date"))).toBe(true);
     }
-    expect(validateCompassFrontmatter(compass({ start_date: undefined })).ok).toBe(false);
+    expect(validateCompassFrontmatter(compass({ start_date: undefined })).ok).toBe(true);
   });
 
   test("status must be one of active | locked | completed", () => {
@@ -160,10 +160,10 @@ describe("validateCompassFrontmatter — compass schema (mstar-iteration §1.3 +
     expect(emptyEntry.violations.some((v) => v.message.includes("plans"))).toBe(true);
   });
 
-  test("end_date REQUIRED when status is completed (template Fields guide: Phase 3 §3.4 only)", () => {
+  test("end_date is optional across statuses and format-validated as YYYY-MM-DD when provided", () => {
     const missing = validateCompassFrontmatter(compass({ status: "completed" }));
-    expect(missing.ok).toBe(false);
-    expect(missing.violations.some((v) => v.code === "COMPASS_END_DATE_REQUIRED")).toBe(true);
+    expect(missing.ok).toBe(true);
+    expect(missing.violations).toEqual([]);
     const present = validateCompassFrontmatter(compass({ status: "completed", end_date: "2026-08-10" }));
     expect(present.ok).toBe(true);
     const malformed = validateCompassFrontmatter(compass({ status: "completed", end_date: "2026/08/10" }));
@@ -171,11 +171,11 @@ describe("validateCompassFrontmatter — compass schema (mstar-iteration §1.3 +
     expect(malformed.violations.some((v) => v.message.includes("end_date"))).toBe(true);
   });
 
-  test("end_date forbidden while status is active or locked (only written at iteration-close)", () => {
+  test("end_date is permitted while status is active or locked", () => {
     for (const status of ["active", "locked"]) {
       const result = validateCompassFrontmatter(compass({ status, end_date: "2026-08-10" }));
-      expect(result.ok).toBe(false);
-      expect(result.violations.some((v) => v.code === "COMPASS_END_DATE_NOT_ALLOWED")).toBe(true);
+      expect(result.ok).toBe(true);
+      expect(result.violations).toEqual([]);
     }
   });
 

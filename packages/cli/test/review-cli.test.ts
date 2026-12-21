@@ -1,17 +1,18 @@
 /**
  * CLI `mstar review seats <assignment-file>` — thin engine-backed wrapper
  * over the review-selection projection (`selectReview` through
- * `executionModeToN`), plus the tri-identity assertion for an explicit tri
+ * `executionModeToN`), plus the dual-identity assertion for an explicit dual
  * override and the seat-selection match for a supplied reviewer list.
  *
  * Exit codes: 0 = selection printed, 1 = violations (unknown mode, missing
  * mode/seats, an sdd round without `--risks`, too many seats, a reviewer list
- * that is not the selection, bad tri identity), 2 = usage (missing
+ * that is not the selection, bad dual identity), 2 = usage (missing
  * <assignment-file> arg, slice-2 in-handler convention). `--mode` overrides
  * the Assignment's `Execution mode` header field; `--risks` / `--handoffs`
- * declare the round's selection input (`none` = declared empty); `--tri`
- * requests the full tri wave; `--reviewers` feeds the targeted seats and must
- * equal the selected seats.
+ * declare the round's selection input (`none` = declared empty); `--pr-bot`
+ * drops the default seat when no risks are declared; `--dual` requests the
+ * full dual wave; `--reviewers` feeds the targeted seats and must equal the
+ * selected seats.
  *
  * Each case runs the real CLI as a subprocess against a temp assignment
  * fixture and asserts the exit code + printed selection / violation codes.
@@ -80,8 +81,26 @@ describe("mstar review seats — execution-mode → QC seat count matrix", () =>
       expect(result.exitCode).toBe(0);
       const data = jsonOf(result).data as Record<string, unknown>;
       expect(data.n).toBe(2);
-      expect(data.seats).toEqual(["qc-specialist", "qc-specialist-3"]);
-      expect(data.lenses).toEqual([{ seat: 3, risk: "concurrency" }]);
+      expect(data.seats).toEqual(["qc-specialist", "qc-specialist-2"]);
+      expect(data.lenses).toEqual([{ seat: 2, risk: "concurrency" }]);
+    });
+  });
+
+  test("sdd with --pr-bot and --risks none selects 0 seats, while declared risks select only their lens seats", () => {
+    withAssignment(assignmentWithMode("sdd"), (file) => {
+      const none = runCli(["review", "seats", file, "--risks", "none", "--pr-bot"]);
+      expect(none.exitCode).toBe(0);
+      const noneData = jsonOf(none).data as Record<string, unknown>;
+      expect(noneData.n).toBe(0);
+      expect(noneData.seats).toEqual([]);
+      expect(noneData.prBotPresent).toBe(true);
+
+      const risk = runCli(["review", "seats", file, "--risks", "concurrency", "--pr-bot"]);
+      expect(risk.exitCode).toBe(0);
+      const riskData = jsonOf(risk).data as Record<string, unknown>;
+      expect(riskData.n).toBe(1);
+      expect(riskData.seats).toEqual(["qc-specialist-2"]);
+      expect(riskData.prBotPresent).toBe(true);
     });
   });
 
@@ -134,24 +153,24 @@ describe("mstar review seats — execution-mode → QC seat count matrix", () =>
         "seats",
         file,
         "--reviewers",
-        "qc-specialist,qc-specialist,qc-specialist-3",
+        "qc-specialist,qc-specialist,qc-specialist-2",
       ]);
       expect(result.exitCode).toBe(0);
       expect((jsonOf(result).data as Record<string, unknown>).n).toBe(2);
     });
   });
 
-  test("targeted duplicates crossing the 4-token raw count stay within the band (unique ≤ 3) → exit 0", () => {
+  test("targeted duplicates crossing the 3-token raw count stay within the band (unique ≤ 2) → exit 0", () => {
     withAssignment(assignmentWithMode("targeted"), (file) => {
       const result = runCli([
         "review",
         "seats",
         file,
         "--reviewers",
-        "qc-specialist,qc-specialist,qc-specialist-2,qc-specialist-2,qc-specialist-3",
+        "qc-specialist,qc-specialist,qc-specialist-2,qc-specialist-2",
       ]);
       expect(result.exitCode).toBe(0);
-      expect((jsonOf(result).data as Record<string, unknown>).n).toBe(3);
+      expect((jsonOf(result).data as Record<string, unknown>).n).toBe(2);
     });
   });
 
@@ -171,9 +190,9 @@ describe("mstar review seats — execution-mode → QC seat count matrix", () =>
     });
   });
 
-  test("targeted with 4 reviewers → dispatch.execution-mode.too-many-seats, exit 1", () => {
+  test("targeted with 3 reviewers → dispatch.execution-mode.too-many-seats, exit 1", () => {
     withAssignment(assignmentWithMode("targeted"), (file) => {
-      const result = runCli(["review", "seats", file, "--reviewers", "a,b,c,d"]);
+      const result = runCli(["review", "seats", file, "--reviewers", "a,b,c"]);
       expect(result.exitCode).toBe(1);
       expect(jsonOf(result).code).toBe("dispatch.execution-mode.too-many-seats");
     });
@@ -198,32 +217,48 @@ working_branch: feature/foo
     );
   });
 
-  test("explicit tri override with the three tri seats → 3 seats, exit 0", () => {
+  test("explicit dual override with the two dual seats → 2 seats, exit 0", () => {
     withAssignment(assignmentWithMode("sdd"), (file) => {
       const result = runCli([
         "review", "seats", file,
         "--risks", "none",
-        "--tri", "operator: release gate",
-        "--reviewers", "qc-specialist, qc-specialist-2, qc-specialist-3",
+        "--dual", "operator: release gate",
+        "--reviewers", "qc-specialist, qc-specialist-2",
       ]);
       expect(result.exitCode).toBe(0);
       const data = jsonOf(result).data as Record<string, unknown>;
-      expect(data.n).toBe(3);
+      expect(data.n).toBe(2);
       expect(data.policyOverride).toEqual({ owner: "operator", reason: "release gate" });
     });
   });
 
-  test("tri override with two reviewers → dispatch.tri-identity.invalid, exit 1", () => {
+  test("dual override with --pr-bot still selects both dual seats → 2 seats, exit 0", () => {
     withAssignment(assignmentWithMode("sdd"), (file) => {
-      const result = runCli(["review", "seats", file, "--risks", "none", "--tri", "operator: release gate", "--reviewers", "qc-specialist, qc-specialist-2"]);
-      expect(result.exitCode).toBe(1);
-      expect(jsonOf(result).code).toBe("dispatch.tri-identity.invalid");
+      const result = runCli([
+        "review", "seats", file,
+        "--risks", "none",
+        "--pr-bot",
+        "--dual", "operator: release gate",
+      ]);
+      expect(result.exitCode).toBe(0);
+      const data = jsonOf(result).data as Record<string, unknown>;
+      expect(data.n).toBe(2);
+      expect(data.seats).toEqual(["qc-specialist", "qc-specialist-2"]);
+      expect(data.prBotPresent).toBe(true);
     });
   });
 
-  test("tri override without a reason → review-selection.policy.reason-missing, exit 1", () => {
+  test("dual override with one reviewer → dispatch.dual-identity.invalid, exit 1", () => {
     withAssignment(assignmentWithMode("sdd"), (file) => {
-      const result = runCli(["review", "seats", file, "--risks", "none", "--tri", "operator"]);
+      const result = runCli(["review", "seats", file, "--risks", "none", "--dual", "operator: release gate", "--reviewers", "qc-specialist"]);
+      expect(result.exitCode).toBe(1);
+      expect(jsonOf(result).code).toBe("dispatch.dual-identity.invalid");
+    });
+  });
+
+  test("dual override without a reason → review-selection.policy.reason-missing, exit 1", () => {
+    withAssignment(assignmentWithMode("sdd"), (file) => {
+      const result = runCli(["review", "seats", file, "--risks", "none", "--dual", "operator"]);
       expect(result.exitCode).toBe(1);
       expect(jsonOf(result).code).toBe("review-selection.policy.reason-missing");
     });
@@ -239,7 +274,7 @@ working_branch: feature/foo
 
   test("a reviewer list equal to the selection is accepted", () => {
     withAssignment(assignmentWithMode("sdd"), (file) => {
-      const result = runCli(["review", "seats", file, "--risks", "concurrency", "--reviewers", "qc-specialist-3, qc-specialist"]);
+      const result = runCli(["review", "seats", file, "--risks", "concurrency", "--reviewers", "qc-specialist-2, qc-specialist"]);
       expect(result.exitCode).toBe(0);
       expect((jsonOf(result).data as Record<string, unknown>).n).toBe(2);
     });

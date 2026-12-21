@@ -56,7 +56,7 @@ Methods (`mstar-audit`, `mstar-e2e`, `mstar-verification`, …) state *how*; thi
 
 ## Workflow
 
-派发顺序：承接方读顶部 **IDENTITY / 反模式块** → PM 核对 30 键 kernel（`execute_as`、`task_category`、`task_budget` 或 `budget`+`return_shape`、角色绑定字段；leaf 省略 `delegation`）→ 同消息发满 N 次 invoke（N = `mstar review seats`）→ L1/L2 写隔离 → SDD 按依赖并行 implement + fresh reviewer → `{SDD_DIR}/review/` → plan QC（默认单席；tri 需 override；`inline` 单席；→ **`mstar-review-qc`** § 分派时机）。准备回合与派发回合分离。
+派发顺序：承接方读顶部 **IDENTITY / 反模式块** → PM 核对 30 键 kernel（`execute_as`、`task_category`、`task_budget` 或 `budget`+`return_shape`、角色绑定字段；leaf 省略 `delegation`）→ 同消息发满 N 次 invoke（N = `mstar review seats`）→ L1/L2 写隔离 → SDD 按依赖并行 implement + fresh reviewer → `{SDD_DIR}/review/` → plan QC（`--pr-bot`+`risks: []` 选 0 席，否则单席；dual 需 override；`inline` 单席；→ **`mstar-review-qc`** § 分派时机）。准备回合与派发回合分离。
 
 ## Evidence
 

@@ -152,8 +152,8 @@ plans: []
 - **派发顺序**（`mstar-dispatch-gates`）：
   1. §1.2.5 原型 checkpoint 已通过并反映在正式文档中。
   2. 记录 `architect` include/omit 理由（复杂跨模块/API/状态变更或原型后仍有技术缺口时选中；PM 直接负责产品编辑）。
-  3. 选中角色按序串行改共享文档：**`architect`（若选）→`writing-specialist`（必选，最后）**；不造假 skip receipt，不写 `{KNOWLEDGE_DIR}/`。
-  4. `writing-specialist` 完成 corpus hygiene（`iteration-corpus-hygiene.md`、`iteration-artifact-boundaries.md`）并查标记/未决项（漏技术标记退回 PM 重选，不静默替代）。
+  3. 选中角色按序串行改共享文档：**`architect`（若选）→`writing-specialist`（可选，最后）**；不造假 skip receipt，不写 `{KNOWLEDGE_DIR}/`。
+  4. 选中 `writing-specialist` 时完成 corpus hygiene（`iteration-corpus-hygiene.md`、`iteration-artifact-boundaries.md`）并查标记/未决项；否则由 PM 核查无遗留标记。
   5. PM 设 compass `status: locked` 并确认各 plan Prepare gate。
 - **派发输入与标记清除**：提供草稿/compass、prototype 基线、前期结论、选人理由、decisions、owned open questions、non-goals 与标记清单。被调用角色清除自身标记或附理由转 `PM`（非阻塞），并在 Completion Report 报出计数。
 - **编辑归因**：lock 前对照本地 gitignored per-edit attribution record 核对实际 ISO 时间、席位、可观测模型（或 `unknown`）与范围；漏记补记实际修正时间并标注此前未观测，不倒填时间或把真实出处贴进受追踪文档（`mstar-artifacts/references/plan-files-and-reports.md` § Edit attribution）。
@@ -164,7 +164,7 @@ plans: []
 - [ ] Direction lock 已写 compass（`interactive`/显式 `autonomous`）
 - [ ] 当前 revision 原型已保留并确认（或 autonomous disposition），作验收基线
 - [ ] ACTIVE workflow 已注册（auto-bind/auto-prepare 默认完成，或已显式取席并跑 `direction-lock`）
-- [ ] `architect` 选/省理由已记、`writing-specialist` 收尾、无遗留标记/阻塞、无新增 `{KNOWLEDGE_DIR}/`
+- [ ] `architect`/`writing-specialist` 选/省理由已记、无遗留标记/阻塞、无新增 `{KNOWLEDGE_DIR}/`
 - [ ] compass `status: locked`，各 plan Prepare gate 通过
 - [ ] `iteration_base_branch`/`target_branch` 在 compass/ACTIVE workflow 锁定
 - [ ] `pr_merge_policy` 写入 frontmatter 及 `## Decisions`（含 `source`）

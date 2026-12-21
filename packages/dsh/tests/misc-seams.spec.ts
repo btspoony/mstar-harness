@@ -191,9 +191,8 @@ ${ROLE_MAPPING.map(({ agentId, reference }) => `| \`${agentId}\` | \`${reference
 
 | role_id | reviewer_index | focus | report_suffix |
 | --- | --- | --- | --- |
-| \`qc-specialist\` | \`1\` | Architecture coherence and maintainability risk | \`qc1\` |
-| \`qc-specialist-2\` | \`2\` | Security and correctness risk | \`qc2\` |
-| \`qc-specialist-3\` | \`3\` | Performance and reliability risk | \`qc3\` |
+| \`qc-specialist\` | \`1\` | Architecture, contracts, and maintainability risk | \`qc1\` |
+| \`qc-specialist-2\` | \`2\` | Security, correctness, concurrency, and reliability risk | \`qc2\` |
 `
   await writeFile(join(roles, 'SKILL.md'), skill)
   const refs = new Set(ROLE_MAPPING.map(({ reference }) => basename(reference)))

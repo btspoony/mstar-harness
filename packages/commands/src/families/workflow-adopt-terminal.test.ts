@@ -457,6 +457,7 @@ test("the command transport refuses wrong, malformed and self-settling documents
     }, invocation(malformed.root));
     expect(envelope).toMatchObject({ status: "refused", code: "workflow.resume.attestation-malformed", exitCode: 1 });
     if (envelope.status !== "refused") throw new Error("expected the malformed-document refusal");
+    expect(String(envelope.details?.recovery ?? "")).toContain("adoptionAttestation");
     let actual = "";
     try { JSON.parse(text); } catch (error) { actual = error instanceof Error ? error.message : String(error); }
     expect(actual).not.toBe("");

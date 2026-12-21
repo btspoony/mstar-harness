@@ -122,7 +122,7 @@ Authoritative schema: `packages/engine/src/kernel/document-schema.ts` (`ASSIGNME
 | | `review_risks` (list), `review_handoffs` (list) | SDD review selection inputs (`none` scalar accepted); omitted `review_risks` on `sdd` refuses `review-selection.risks.missing`. |
 | | `execution_mode`, `sdd_dir`, `skill_presets`, `qc_mode` | `execution_mode` (`sdd` / `inline` / `N/A`), absolute `sdd_dir`, PM-activated `skill_presets` (`standard` / list / `none`), `qc_mode` override. |
 | | `review_package_path`, `review_report_path`, `qc_report_path` | Concrete read-only diff path, L2 task review path (`<abs SDD dir>/task-N-review.md`), and QC report path (`N/A` only without a plan row). |
-| | `review_range`, `diff_basis` | QC/QA alignment fields — byte-identical across every seat of one tri / QA set. |
+| | `review_range`, `diff_basis` | QC/QA alignment fields — byte-identical across every seat of one dual / QA set. |
 | | `worktree_path`, `write_domain`, `main_worktree_branch`, `plan_path` | Checkout and L1 isolation fields (`write_domain`: `control` \| `work`; `worktree_path` required under L1 and `write_domain: control`). |
 | | `enforcement`, `plan_id` | Opt-in `enforcement: hard` (omit otherwise); `plan_id` binds the plan row for QC alignment and report-path gates. |
 

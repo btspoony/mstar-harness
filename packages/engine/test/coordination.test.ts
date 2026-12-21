@@ -21,9 +21,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import {
-
   resolveIntentRoot,
-  resolveIntentTarget,
   resolveProcessHarnessDir,
 } from "../src/domains/workflow/coordination.js";
 import { commitExecutionRegistration } from "../src/domains/workflow/execution-registration.js";
@@ -180,10 +178,9 @@ describe("intent resolution — trusted root, explicit target", () => {
     return linked;
   }
 
-  test("the workflow association resolves the root and an explicitly addressed row", async () => {
+  test("the workflow association resolves the root", async () => {
     const fixture = makeFixture();
 
-    // The durable association supplies the root; its own workflow is the target.
     const root = resolveIntentRoot({ cwd: join(fixture.root, "unrelated") }, {
       root: fixture.harness,
       source: "session.envelope",
@@ -191,66 +188,6 @@ describe("intent resolution — trusted root, explicit target", () => {
     expect(root.ok).toBe(true);
     if (!root.ok) throw new Error("a recorded root association must resolve");
     expect(root.root).toBe(fixture.harness);
-
-    const associated = resolveIntentTarget({ root: fixture.harness, association: { workflowId: WORKFLOW_ID } });
-    expect(associated.ok).toBe(true);
-    if (!associated.ok) throw new Error("the association must resolve its workflow");
-    expect(associated.workflowId).toBe(WORKFLOW_ID);
-
-    // An explicit selection wins over the association, with its own provenance.
-    const explicit = resolveIntentTarget({
-      root: fixture.harness,
-      selection: { workflowId: WORKFLOW_ID, planId: PEER_PLAN_ID },
-      association: { workflowId: "wf-somewhere-else" },
-    });
-    expect(explicit.ok).toBe(true);
-    if (!explicit.ok) throw new Error("the explicit selection must resolve the peer row");
-    expect(explicit.planId).toBe(PEER_PLAN_ID);
-    expect(explicit.resolvedFrom).toEqual([
-      { path: "workflowId", source: "intent.explicit" },
-      { path: "planId", source: "intent.explicit" },
-    ]);
-  });
-
-  test("an unassociated target lists its candidates instead of picking one (A22)", async () => {
-    const fixture = makeFixture();
-    const peerWorkflow = "wf-planb";
-    writeJson(join(fixture.harness, "workflows", peerWorkflow, "snapshot.json"), {
-      ...readJson(fixture.snapshotPath),
-      id: peerWorkflow,
-    });
-
-    const ambiguous = resolveIntentTarget({ root: fixture.harness });
-    expect(ambiguous.ok).toBe(false);
-    if (ambiguous.ok) throw new Error("an unassociated root must not select a workflow");
-    expect(ambiguous.problem.code).toBe("coordination.invalid-input");
-    expect(ambiguous.problem.currentFacts).toEqual([
-      `workflow ${WORKFLOW_ID} exists at ${fixture.harness}`,
-      `workflow ${peerWorkflow} exists at ${fixture.harness}`,
-    ]);
-    expect(ambiguous.problem.availableWork).toEqual([
-      `address workflow ${WORKFLOW_ID} explicitly`,
-      `address workflow ${peerWorkflow} explicitly`,
-    ]);
-
-    // A selector the root does not hold is refused — never substituted.
-    const missing = resolveIntentTarget({ root: fixture.harness, selection: { workflowId: "wf-absent" } });
-    expect(missing.ok).toBe(false);
-    if (missing.ok) throw new Error("an absent selector must not be substituted");
-    expect(missing.problem.code).toBe("coordination.workflow-not-found");
-
-    // A sole candidate is still only a LISTED candidate.
-    rmSync(join(fixture.harness, "workflows", peerWorkflow), { recursive: true, force: true });
-    const sole = resolveIntentTarget({ root: fixture.harness });
-    expect(sole.ok).toBe(false);
-    if (sole.ok) throw new Error("a sole candidate is not a selection");
-    expect(sole.problem.availableWork).toEqual([`address workflow ${WORKFLOW_ID} explicitly`]);
-
-    // A plan id that is not a row of the addressed workflow is refused too.
-    const wrongPlan = resolveIntentTarget({ root: fixture.harness, selection: { workflowId: WORKFLOW_ID, planId: "plan-absent" } });
-    expect(wrongPlan.ok).toBe(false);
-    if (wrongPlan.ok) throw new Error("an absent plan row must not be substituted");
-    expect(wrongPlan.problem.code).toBe("coordination.plan-not-found");
   });
 
   test("a trusted root survives a Git fact the process probe cannot read (A24)", async () => {

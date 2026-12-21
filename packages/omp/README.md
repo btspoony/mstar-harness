@@ -2,7 +2,7 @@
 
 Morning Star harness plugin for [omp (Oh My Pi)](https://omp.sh).
 
-Install this package with `omp plugin install` — it bundles the engine **inline** (zero runtime `@mstar-harness/engine` dependency), plus `mstar-*` skills, role agents, the `pm` / `pm-iteration` entries, and the omp runtime gates (status-write and task-dispatch enforcement), so multi-role workflows (PM routing, SDD implement, QC tri-review, iteration lifecycle) work the same way as in the other host plugins.
+Install this package with `omp plugin install` — it bundles the engine **inline** (zero runtime `@mstar-harness/engine` dependency), plus `mstar-*` skills, role agents, the `pm` / `pm-iteration` entries, and the omp runtime gates (status-write and task-dispatch enforcement), so multi-role workflows (PM routing, SDD implement, QC dual-review, iteration lifecycle) work the same way as in the other host plugins.
 
 ## Install
 

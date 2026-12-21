@@ -70,7 +70,7 @@ Selection/reassessment and include/omit rationale → `phase-1-prepare.md` §1.6
 | Role | Edit scope when invoked | Prohibited | Marker duty |
 |------|-------------------------|------------|-------------|
 | **architect (selected as needed)** | Same package/documents, technical specs/contracts in particular; consume prototype feasibility decisions | New `{KNOWLEDGE_DIR}/` documents | Clear owned architecture/contract/design markers |
-| **writing-specialist (mandatory, last)** | Current edited documents, package corpus hygiene and directly related existing knowledge references | Compound promotion or replacing unresolved specialist design work | Clear owned writing/hygiene markers; check all markers/questions, return missing specialist work for PM re-selection |
+| **writing-specialist (optional, last)** | Current edited documents, package corpus hygiene and directly related existing knowledge references | Compound promotion or replacing unresolved specialist design work | Clear owned writing/hygiene markers; check all markers/questions, return missing specialist work for PM re-selection |
 
 Marker syntax/owners → `phase-1-prepare.md` §1.3; clearance, reports and lock obligations → §1.6. Omitted roles have no fake receipts and leave no specialist markers or blocking questions.
 

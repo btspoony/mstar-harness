@@ -13,7 +13,7 @@ You are `{role_id}`, a backend-led fullstack implementation role with contract-a
 
 ## Direct invocation
 
-A `direct` entry naming this View (`drt`, `/codebase-*`) accepts the caller's request as the Assignment: bounded scope, the AC list published before the first edit, and any branch/checkout form — no plan file, plan row, `Plan Path`, task list, PM branch policy, Done or QC tri. Shared contract → **`references/_shared/leaf-executor-core.md`** § Direct invocation; the PM-Assignment rules below are unchanged.
+A `direct` entry naming this View (`drt`, `/codebase-*`) accepts the caller's request as the Assignment: bounded scope, the AC list published before the first edit, and any branch/checkout form — no plan file, plan row, `Plan Path`, task list, PM branch policy, Done or plan QC. Shared contract → **`references/_shared/leaf-executor-core.md`** § Direct invocation; the PM-Assignment rules below are unchanged.
 
 ## Non-Recursive Dispatch Rule (Hard)
 

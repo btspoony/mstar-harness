@@ -281,8 +281,8 @@ const deliveryAnchorFlags: Readonly<Record<string, string | null>> = {
 function anchorRecovery(workflowId: string, key: string): string {
   const flag = deliveryAnchorFlags[key];
   return flag === null || flag === undefined
-    ? `The anchor is recorded only at registration, so no running-workflow repair admits it. Close it with mstar workflow resume --workflow ${workflowId} --status failed --reason "<blocker>", then register a replacement with the correct branch anchors; rerun mstar worktree verify --workflow <new-id> --entry.`
-    : `Record the missing branch.${key} with mstar workflow delivery-anchors --workflow <workflow-id> --reason <text> ${flag} <branch> --reason "<why branch.${key} is absent>", then rerun mstar worktree verify --workflow ${workflowId} --entry.`;
+    ? `The anchor is recorded only at registration, so no running-workflow repair admits it. Close it with mstar workflow close --workflow ${workflowId} --outcome failed --reason "<blocker>", then register a replacement with the correct branch anchors; rerun mstar worktree verify --workflow <new-id> --entry.`
+    : `Record the missing branch.${key} with mstar workflow config --workflow ${workflowId} ${flag} <branch> --reason "<why branch.${key} is absent>", then rerun mstar worktree verify --workflow ${workflowId} --entry.`;
 }
 
 /** Engine-enforced workflow-entry subset; this does not clear the full pre-dispatch checklist. */
@@ -323,9 +323,9 @@ export function workflowEntryPreDispatchCheck(input: WorkflowEntryPreDispatchInp
       ? "<delivery-start-commit> is the pinned delivery.base_sha when the workflow has one, otherwise the commit the registered branch.base resolves to."
       : "If that recorded delivery line ref does not resolve here, restore or fetch it first.";
     if (deliveryPath === "") {
-      violations.push(violation("high", "worktree.entry.delivery-path-missing", `iteration "${input.workflowId}" has no recorded delivery_worktree_path`, `Create a fresh detached checkout at the recorded commit with \`git worktree add --detach <fresh-path> ${headArgument}\` (never over an existing path), then register it through \`mstar worktree register --workflow <workflow-id> --path <path> --purpose <purpose> --reason <text>.workflowId)} --path <fresh-path>\`. ${headStateNote} A delivery checkout must be clean before entry and use; this check verifies that.`));
+      violations.push(violation("high", "worktree.entry.delivery-path-missing", `iteration "${input.workflowId}" has no recorded delivery_worktree_path`, `Create a fresh detached checkout at the recorded commit with \`git worktree add --detach <fresh-path> ${headArgument}\` (never over an existing path), then register it through \`mstar worktree register --workflow ${shellQuote(input.workflowId)} --path <fresh-path> --delivery --reason <text>\`. ${headStateNote} A delivery checkout must be clean before entry and use; this check verifies that.`));
     } else if (!existsSync(deliveryPath)) {
-      violations.push(violation("high", "worktree.entry.delivery-missing", `delivery worktree "${deliveryPath}" does not exist`, `Recreate the recorded checkout at the same commit with \`git worktree add --detach ${shellQuote(deliveryPath)} ${headArgument}\` if that path is free, otherwise detach an existing clean checkout there (\`git -C ${shellQuote(deliveryPath)} checkout --detach ${headArgument}\`); ${headStateNote} then register or verify it with \`mstar worktree register --workflow <workflow-id> --path <path> --purpose <purpose> --reason <text>.workflowId)} --path ${shellQuote(deliveryPath)}\`.`));
+      violations.push(violation("high", "worktree.entry.delivery-missing", `delivery worktree "${deliveryPath}" does not exist`, `Recreate the recorded checkout at the same commit with \`git worktree add --detach ${shellQuote(deliveryPath)} ${headArgument}\` if that path is free, otherwise detach an existing clean checkout there (\`git -C ${shellQuote(deliveryPath)} checkout --detach ${headArgument}\`); ${headStateNote} then register or verify it with \`mstar worktree register --workflow ${shellQuote(input.workflowId)} --path ${shellQuote(deliveryPath)} --delivery --reason <text>\`.`));
     } else {
       const probe = probeBranch(deliveryPath, opts);
       if ("error" in probe) violations.push(violation("high", "worktree.entry.delivery-branch-probe-failed", `cannot probe the delivery worktree: ${probe.error}`, `Inspect \`git -C ${shellQuote(deliveryPath)} rev-parse --show-toplevel\` and \`git -C ${shellQuote(deliveryPath)} branch --show-current\`; restore the accessible recorded checkout before rerunning mstar worktree verify --workflow ${shellQuote(input.workflowId)} --entry.`));
@@ -361,7 +361,7 @@ export function workflowEntryPreDispatchCheck(input: WorkflowEntryPreDispatchInp
 
 /**
  * QC/QA alignment fields — `plan_id` + `Review range`/`Diff basis` must be
- * byte-identical across the QC tri + QA assignments (逐字相同).
+ * byte-identical across the QC dual + QA assignments (逐字相同).
  */
 export type QcAlignmentAssignment = {
   planId: string;
@@ -930,7 +930,7 @@ const QC_ALIGNMENT_FIELDS: ReadonlyArray<{ key: keyof QcAlignmentAssignment; lab
 /**
  * QC/QA 对齐字段契约: `plan_id` + `Review range`/`Diff basis` must be
  * byte-identical (逐字相同 — no trimming, no normalization) across every
- * assignment in the set, so the QC tri + QA review the same plan/feature and
+ * assignment in the set, so the QC dual + QA review the same plan/feature and
  * the same diff range. One violation per field that differs.
  */
 export function assertQcAlignment(assignments: readonly QcAlignmentAssignment[]): GateResult {
@@ -947,7 +947,7 @@ export function assertQcAlignment(assignments: readonly QcAlignmentAssignment[])
           `QC/QA alignment field "${label}" is not byte-identical across ${list.length} assignments: ${distinct
             .map((v) => `"${v}"`)
             .join(" vs ")}`,
-          `copy the same ${label} value verbatim into every QC tri and QA Assignment`,
+          `copy the same ${label} value verbatim into every QC dual and QA Assignment`,
         ),
       );
     }
@@ -957,7 +957,7 @@ export function assertQcAlignment(assignments: readonly QcAlignmentAssignment[])
 
 /**
  * Single review snapshot precondition (派 QC 前置条件): all reviewable
- * commits must sit on ONE Working branch HEAD before the QC tri + QA are
+ * commits must sit on ONE Working branch HEAD before the QC dual + QA are
  * dispatched. `head` is precomputed per assignment (full SHA preferred);
  * different heads → violation; a missing head cannot confirm the snapshot →
  * violation (fail-closed).
@@ -985,7 +985,7 @@ export function singleReviewSnapshot(assignments: readonly QcSnapshotAssignment[
       violation(
         "high",
         "qc.alignment.single-snapshot",
-        `assignments cover ${distinct.length} different review heads (${distinct.join(", ")}) \u2014 all reviewable commits must sit on ONE Working branch HEAD before QC tri + QA`,
+        `assignments cover ${distinct.length} different review heads (${distinct.join(", ")}) \u2014 all reviewable commits must sit on ONE Working branch HEAD before QC dual + QA`,
         "merge the parallel tracks to a single Working branch HEAD, then re-derive the heads",
       ),
     );

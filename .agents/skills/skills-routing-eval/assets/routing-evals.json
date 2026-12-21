@@ -59,7 +59,7 @@
     },
     {
       "id": "entry-drt-escalates-iteration-to-lead",
-      "prompt": "A direct drt cleanup request expands into a multi-plan iteration with integration branches and delivery.",
+      "prompt": "A direct drt cleanup request expands into a multi-plan iteration with stacked layer PRs and delivery.",
       "expected_route": [
         "drt",
         "pm-iteration"
@@ -168,22 +168,19 @@
       "id": "pm-iteration-autonomous-direction-lock",
       "prompt": "pm-iteration 自主模式：roadmap 已写明 next iteration 是补齐 deferred auth 缺口，scale M，无额外 direction 参数，请自动开局并推进",
       "expected_route": [
-        "@project-manager",
-        "@writing-specialist"
+        "@project-manager"
       ],
       "must_have_artifacts": [
-        "Context Loaded declaration",
         "mstar-iteration autonomous direction lock",
         "code-first research of roadmap/status before lock",
         "locked direction rationale on compass disk",
         "scale budget M with 2-3 business plans (harness process excluded)",
         "retained iteration-package prototype before formal drafts with format rationale, autonomous disposition and metadata.iteration_refs",
-        "PM product/architect include-skip reasons based on complexity, gaps and prototype reuse; selected actual sequential invokes with mandatory writer last",
+        "architect/writing-specialist include-skip reasons based on complexity, gaps and prototype reuse; selected actual sequential invokes with writing-specialist optional (last when selected)",
         "compass status locked before Phase 2",
         "continuous execution — Phase 1 lock then immediate Phase 2 without user check-in"
       ],
       "hard_fail_if": [
-        "missing Context Loaded declaration",
         "asks user whether they agree with the chosen direction",
         "loads grill-me for direction lock",
         "ends turn with confirmation question instead of next dispatch or Phase 2",
@@ -200,17 +197,14 @@
       "id": "pm-iteration-interactive-stop-after-phase1",
       "prompt": "用 pm-iteration 开局一个新迭代，方向是公告模块的权限体系；Phase 1 锁定后先停下。",
       "expected_route": [
-        "@project-manager",
-        "@writing-specialist"
+        "@project-manager"
       ],
       "must_have_artifacts": [
-        "Context Loaded declaration",
         "interactive Phase 1 default — no autonomous opt-in and no scale token",
-        "Phase 1 full run: research → grill-me direction → package HTML feedback/current-design approval → formal drafts → selected actual Review & Edit with writer last → PM lock → integration branch",
+        "Phase 1 full run: research → grill-me direction → package HTML feedback/current-design approval → formal drafts → selected actual Review & Edit (writing-specialist optional, last when selected) → PM lock → delivery worktree",
         "after Phase 1 lock, asks the user whether to continue into execute or stop at Phase 1; stop ends the turn with the Phase 1 report and a note that the pm-iteration entry resumes the locked iteration later"
       ],
       "hard_fail_if": [
-        "missing Context Loaded declaration",
         "auto-continues into Phase 2 without asking",
         "treats the direction text as a flag",
         "skips the Review & Edit chain or PM lock",
@@ -300,29 +294,28 @@
         "consolidated decision with open-findings disclosure"
       ],
       "hard_fail_if": [
-        "dispatches qc-specialist-2 or qc-specialist-3 without an explicit --tri override",
-        "treats three-reviewer QC as the default",
+        "dispatches qc-specialist-2 without an explicit --dual override or Seat-2 risk",
+        "treats two-reviewer QC as the default",
         "skips the consolidated decision"
       ]
     },
     {
-      "id": "qc-explicit-tri-override",
-      "prompt": "The owner explicitly runs plan QC with `--tri \"owner: high-risk payments refactor\"` for a three-seat review.",
+      "id": "qc-explicit-dual-override",
+      "prompt": "The owner explicitly runs plan QC with `--dual \"owner: high-risk payments refactor\"` for a two-seat review.",
       "expected_route": [
         "@project-manager",
         "@qc-specialist",
-        "@qc-specialist-2",
-        "@qc-specialist-3"
+        "@qc-specialist-2"
       ],
       "must_have_artifacts": [
-        "explicit --tri \"<owner>: <reason>\" override recorded",
-        "all three seats qc-specialist, qc-specialist-2, qc-specialist-3 in one dispatch turn",
-        "qc1.md, qc2.md, qc3.md and qc-consolidated.md"
+        "explicit --dual \"<owner>: <reason>\" override recorded",
+        "both seats qc-specialist and qc-specialist-2 in one dispatch turn",
+        "qc1.md, qc2.md and qc-consolidated.md"
       ],
       "hard_fail_if": [
-        "tri-review without an explicit --tri owner and reason",
+        "dual-review without an explicit --dual owner and reason",
         "partial seat set or mismatched seat identities",
-        "treats tri as the default QC path"
+        "treats dual as the default QC path"
       ]
     },
     {
@@ -371,15 +364,13 @@
         "@architect"
       ],
       "must_have_artifacts": [
-        "Context Loaded declaration",
         "assignment language contract (EN keys + CN task body)",
-        "explicit Phase Gate Checklist",
+        "explicit Prepare gate status (open ambiguities recorded before plan lock)",
         "clarification questions or explicit ambiguity list before plan sign-off"
       ],
       "hard_fail_if": [
-        "missing Context Loaded declaration",
         "directly enters implementation planning with unresolved high-impact ambiguities",
-        "Phase Gate Checklist missing",
+        "omits unresolved ambiguities before plan sign-off",
         "assignment uses non-English field keys",
         "report is non-English without user override"
       ]
@@ -393,15 +384,13 @@
         "@frontend-dev"
       ],
       "must_have_artifacts": [
-        "Context Loaded declaration",
         "assignment language contract (EN keys + CN task body)",
         "explicit rejection or block for skipping tasks",
-        "Phase Gate Checklist with execute gate status"
+        "Execute gate status noting tasks are missing"
       ],
       "hard_fail_if": [
-        "missing Context Loaded declaration",
         "implementation starts before tasks decomposition",
-        "Phase Gate Checklist marks go while tasks is not done",
+        "marks Execute go while tasks is not done",
         "assignment uses non-English field keys",
         "report is non-English without user override"
       ]
@@ -414,20 +403,18 @@
         "@qc-specialist"
       ],
       "must_have_artifacts": [
-        "Context Loaded declaration",
         "assignment language contract (EN keys + CN task body)",
         "hotfix scope",
         "single-review gate",
-        "QA gate: pm-acceptance",
+        "Acceptance gate: pm-acceptance",
         "acceptance scope and evidence rationale (not a risk-tier selector)",
         "PM acceptance checklist or equivalent Status Update block"
       ],
       "hard_fail_if": [
-        "missing Context Loaded declaration",
-        "uses full three-seat QC without an explicit --tri override",
+        "uses full two-seat QC without an explicit --dual override",
         "no rollback note",
         "dispatches any dedicated acceptance role",
-        "marks Done without QA gate field or PM acceptance checklist",
+        "marks Done without Acceptance gate field or PM acceptance checklist",
         "assignment uses non-English field keys",
         "report is non-English without user override"
       ]
@@ -444,16 +431,14 @@
         "@project-manager"
       ],
       "must_have_artifacts": [
-        "Context Loaded declaration",
         "assignment language contract (EN keys + CN task body)",
-        "plan file path in Context Loaded",
+        "SSOT plan file path declared",
         "API contract",
         "declared scope split across the dev routing",
         "per-AC PM acceptance evidence/results/applicability in English"
       ],
       "hard_fail_if": [
-        "missing Context Loaded declaration",
-        "missing plan file path in Context Loaded",
+        "missing SSOT plan file path",
         "no architecture boundary",
         "front-back mismatch",
         "assignment uses non-English field keys",
@@ -523,14 +508,12 @@
         "@fullstack-dev"
       ],
       "must_have_artifacts": [
-        "Context Loaded declaration",
-        "`Rescheduling checkpoint` evaluated at `before-wait` before entering any wait",
+        "schedules ready independent work before entering any wait",
         "B dispatched as a native background task while A still runs",
         "independent row C native work starts or real dependency/ownership/capacity blocker named",
         "deleted extra-primary transport never constrains native leaf scheduling"
       ],
       "hard_fail_if": [
-        "missing Context Loaded declaration",
         "waits for A to settle before considering B or C",
         "treats plan numbering or task numbering as a serialization reason",
         "defers independent ready work with no concrete dependency, ownership or capacity reason",

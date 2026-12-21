@@ -4,7 +4,7 @@
 
 当 PM 声明「并发分派」时，须同时满足**文案并发**与**工具并发**；宿主封装限制不构成串行理由，无法真实并发时如实报告限制。批调用与逐次异步启动的差异、count 自检、角色绑定字段自检、准备回合与派发回合分离、未齐不发 → **`mstar-host`** § `1. Delegation & Role Binding`（宿主特定 payload/通道限制见 `mstar-host/references/host-quirks.md`）。
 
-- **QC 席位（分派侧）**：`execution_mode: sdd` 且全部 task 完成后 → 按 `mstar review seats` 的选择发满所选席位（默认单席 `qc-specialist` 写 `{SDD_DIR}/review/qc1.md`；具名 risk 追加其 lens 席位；`--tri "<owner>: <reason>"` override 时三席**同一条消息**、写 `qc1.md`…`qc3.md`），并写**当前波次**的 consolidated 决策；`inline`（hotfix 等）→ `qc-specialist` ×1 写 `qc.md`；`QC re-review: targeted — reviewers: …` → 同条消息发满所列席位数（1–3）。席位选择 → **`mstar-review-qc`** § 分派时机。Assignment 须含 branch **review-package** 路径与 report paths；PM 汇总 **active wave** 的 consolidated 文件 + durable plan summary（波次命名与 active-wave 归属 → **`mstar-artifacts/references/plan-files-and-reports.md`** § Review bundle）。
+- **QC 席位（分派侧）**：`execution_mode: sdd` 且全部 task 完成后 → 按 `mstar review seats` 发满所选席位（`--pr-bot` + `risks: []` 为 0 席；无 PR bot 默认单席 `qc-specialist` 写 `qc1.md`；具名 risk 追加 lens；`--dual "<owner>: <reason>"` 时两席**同一条消息**、写 `qc1.md`/`qc2.md`），非空波次写 consolidated 决策；`inline` → `qc-specialist` ×1 写 `qc.md`；`QC re-review: targeted — reviewers: …` → 同条消息发满所列席位（1–2）。席位选择 → **`mstar-review-qc`** § 分派时机。Assignment 须含 branch **review-package** 与 report paths；PM 汇总 active wave + durable plan summary（命名 → **`mstar-artifacts/references/plan-files-and-reports.md`** § Review bundle）。
 
 ### 具名 subagent 宿主：文案分派 ≠ 调度完成
 
@@ -43,7 +43,7 @@ When **`execution_mode: sdd`** (`mstar-sdd`):
 - **Delivery merge lease（store `execution_integration_leases`）**：交付线（`delivery.head_ref`）上的 merge **始终串行**（一次仅一 holder）→ **`mstar-iteration`** · **`mstar-artifacts`**。
 - **`Plan parallelism: serial`** constrains scheduling, not actual checkout isolation, atomic writers or serial delivery-merge safety.
 - **L2 就绪 = 隔离事实 + 最终树事实**：`worktree_path` 唯一与 `working_branch` 对齐只证明隔离，不构成 L2 就绪；已有候选最终树与将要发布的最终 HEAD 须用 `mstar worktree verify --delivery-check <json>` 验证，一次 install/build/scoped-test 命令在临时 detached checkout 中运行。新 wave 的 commit 尚未存在时，派发前只验证已有候选树并把最终树检查记为 **pending**；每个 wave 的最终 HEAD 产生后、任务完成 / 依赖释放 / 发布之前再跑一次。中间 commit 不阻断派发或发布；逐 commit 验证仅限显式本地 bisect/release 诊断。两阶段步骤、环境前置与恢复语义 → **`mstar-branch-worktree/references/parallel-writable-pre-dispatch.md`** § Pre-dispatch checklist。
-- **Plan QC** after SDD task loop；默认单席，具名 risk 追加 lens 席位，tri 为显式 override；`inline` 单席例外 → **`mstar-review-qc`** § 分派时机。共用 `worktree_path` / `working_branch` / `plan_id` / `review_range`（**`mstar-branch-worktree`**）。
-- **同消息规则**：所选席位须同一条消息发出；tri override 时三席 **同一条消息**、**同一套** scope 字段。
+- **Plan QC** after SDD task loop；`--pr-bot` + `risks: []` 为 0 席，无 PR bot 默认单席，具名 risk 追加 lens，dual 为显式 override；`inline` 单席例外 → **`mstar-review-qc`** § 分派时机。共用 `worktree_path` / `working_branch` / `plan_id` / `review_range`（**`mstar-branch-worktree`**）。
+- **同消息规则**：所选席位须同一条消息发出；dual override 时两席 **同一条消息**、**同一套** scope 字段。
 
 > **Engine check:** run `mstar worktree verify --workflow <id> --plan <plan-id>` (L1) / `mstar worktree verify --l2 --tracks <json>` (L2) (engine `l1PreDispatchCheck`, `l2PreDispatchCheck`) to verify the 同仓写隔离 gate above (per-track feature worktree, branch alignment) before parallel dispatch. The readiness half is `mstar worktree verify --delivery-check <json>` (engine `deliveryTreeCheck`) — a red final tree blocks the dispatch or publication the same way. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.

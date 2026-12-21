@@ -12,7 +12,7 @@
  * - Parameter Table contract: `mstar-roles` SKILL.md § Parameter Table
  * (SSOT) — dev track `primary` / `parallel_secondary`; QC reviewer_index
  * unique 1/2/3, each seat with a focus and `qc<index>` report_suffix
- * (`qc1.md`…`qc3.md` under `{SDD_DIR}/review/`).
+ * (`qc1.md`…`qc2.md` under `{SDD_DIR}/review/`).
  * - Load-order contract: `mstar-harness-core` SKILL.md § 与其它 `mstar-*`
  * skill 的加载契约 + `mstar-roles` SKILL.md § Load Order (Spec A2 —
  * single role-selection authority): direct topics declare core-first
@@ -273,14 +273,14 @@ describe("validateRoleMapping", () => {
     }
   });
 
-  test("QC reviewer_index must be exactly {1, 2, 3} across the three seats", () => {
+  test("QC reviewer_index must be exactly {1, 2} across the two seats", () => {
     const dir = tmpRoot("roles-qc-index-");
     try {
       writeMappedFiles(dir, ROLE_MAPPING);
       const badSets: Array<Array<QcReviewerParam["reviewerIndex"]>> = [
-        [1, 1, 3],
-        [1, 2],
-        [1, 2, 4],
+        [1, 1],
+        [1],
+        [1, 3],
       ];
       for (const indices of badSets) {
         const qcReviewers = QC_REVIEWER_PARAMS.map((p, i) => ({ ...p, reviewerIndex: indices[i] ?? 0 }));
@@ -294,7 +294,7 @@ describe("validateRoleMapping", () => {
     }
   });
 
-  test("QC report_suffix must equal qc<reviewer_index> (qc1.md…qc3.md contract)", () => {
+  test("QC report_suffix must equal qc<reviewer_index> (qc1.md…qc2.md contract)", () => {
     const dir = tmpRoot("roles-qc-suffix-");
     try {
       writeMappedFiles(dir, ROLE_MAPPING);
@@ -376,7 +376,7 @@ describe("validateRoleMapping", () => {
     try {
       writeMappedFiles(dir, ROLE_MAPPING);
       expect(validateRoleMapping(dir, { devTrack: DEV_TRACK_PARAMS, qcReviewers: QC_REVIEWER_PARAMS }).ok).toBe(true);
-      expect(new Set(QC_REVIEWER_PARAMS.map((p) => p.reviewerIndex))).toEqual(new Set([1, 2, 3]));
+      expect(new Set(QC_REVIEWER_PARAMS.map((p) => p.reviewerIndex))).toEqual(new Set([1, 2]));
       for (const p of QC_REVIEWER_PARAMS) expect(p.reportSuffix).toBe(`qc${p.reviewerIndex}`);
       expect(SHARED_FAMILIES.map((f) => f.family)).toEqual(["fullstack-dev", "qc-specialist"]);
     } finally {

@@ -294,28 +294,30 @@ export function assertRegisteredPlanDocuments(workflow: RegistrationWorkflow): v
   }
 }
 
-/**
- * True for soft plan-quality lint codes (`lint.plan-quality.*`) that surface as
- * admission warnings rather than blocking workflow registration.
- */
-export function isPlanQualityWarningCode(code: string): boolean {
-  return code.startsWith("lint.plan-quality.");
+// see packages/engine/src/kernel/plan-quality.ts - keep hard fence/syntax/plan_id errors blocking; downgrade ceremony lints to warnings.
+function isHardPlanAdmissionViolation(entry: ValidationResult): boolean {
+  if (entry.code === "lint.plan.frontmatter.absent") return true;
+  if (entry.code === "lint.plan.frontmatter.missing") {
+    return /\bmissing required field plan_id\b/.test(entry.message);
+  }
+  if (entry.code === "lint.plan.frontmatter.invalid") {
+    return /:\s*invalid front matter\b/.test(entry.message) || /\binvalid plan_id\b/.test(entry.message);
+  }
+  return false;
 }
 
 /**
  * The one plan-admission proof both producers run for a genuinely new
- * registration, after the operation replay and before any write
- * (docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md): the plan schema, the quality bar and the Goal
- * Contract verdict in one result. Violations under `lint.plan-quality.*` are
- * returned as advisory warnings; any other violation (`lint.plan.*` frontmatter,
- * Goal Contract, trace, prototype or cadence checks) still refuses with
- * `details.violations`.
+ * registration, after the operation replay and before any write: hard
+ * structural/parse/identity violations refuse with `details.violations`, while
+ * non-parse/ceremony `lint.plan.*` and `lint.plan-quality.*` findings return
+ * as advisory warnings so callers can surface them in `recovery.warnings[]`.
  */
 export function assertPlanAdmission(planText: string, source: string): ValidationResult[] {
   const verdict = planQualityBar(planText);
   if (verdict.ok) return [];
-  const warnings = verdict.violations.filter((entry) => isPlanQualityWarningCode(entry.code));
-  const blocking = verdict.violations.filter((entry) => !isPlanQualityWarningCode(entry.code));
+  const blocking = verdict.violations.filter((entry) => isHardPlanAdmissionViolation(entry));
+  const warnings = verdict.violations.filter((entry) => !isHardPlanAdmissionViolation(entry));
   if (blocking.length === 0) return warnings;
   throw new CoordinationError(
     "coordination.invalid-input",

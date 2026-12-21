@@ -1,6 +1,6 @@
 ---
 name: qc-specialist-2
-description: "Quality Control Specialist (Reviewer #2) - code review (diff, logic, security/correctness). Not a test runner."
+description: "Quality Control Specialist (Reviewer #2) - code review (security, correctness, concurrency, reliability). Not a test runner."
 subagent: true
 mainAgent: false
 model: inherit

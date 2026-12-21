@@ -31,7 +31,7 @@ The explicit autonomous opt-in replaces the interactive direction dialogue. Inte
 
 The default when no active locked iteration exists and the user did not opt into autonomous mode.
 
-Phase 1 is complete only when the current prototype design is approved, the selected Review & Edit roles have returned (writing-specialist last) and PM locks the package — not when the files are first written.
+Phase 1 is complete only when the current prototype design is approved, the selected Review & Edit roles have returned (writing-specialist optional, last when selected) and PM locks the package — not when the files are first written.
 
 1. In a Plan-mode session, execute the active host reference's plan-mode bridge for `mstar-iteration` Phase 1 instead of the non-Plan step, then continue. A session-plan carrier is UX, not a formal draft, and design approval is not Build authorization.
 2. On the non-Plan path, execute `mstar-iteration/references/phase-1-prepare.md` §1.1–§1.6 end to end: research → 2–4 candidates → interactive direction lock through bundled `skills/grill-me/SKILL.md` (seed with `direction`; never auto-lock; never default branch policy to `main`/`master`; confirm `pr_merge_policy` — `reviewed-auto` / `reviewed-bot` / `owner-gated`, never defaulted, recorded in compass frontmatter and `## Decisions` with `source`) → retained prototype approved at its current revision → formal compass/plans → workflow registration + coordinator seat → `direction-lock` host action → selected Review & Edit (architect optional → writing-specialist) → PM lock.

@@ -20,7 +20,7 @@ English / [中文](README_CN.md)
 [![npm: cli](https://img.shields.io/npm/dt/@mstar-harness/cli?style=flat-square&labelColor=black&color=c4f042&label=npm%3A%20cli)](https://www.npmjs.com/package/@mstar-harness/cli)
 [![npm: dsh](https://img.shields.io/npm/dt/@mstar-harness/dsh?style=flat-square&labelColor=black&color=c4f042&label=npm%3A%20dsh)](https://www.npmjs.com/package/@mstar-harness/dsh)
 [![npm: omp](https://img.shields.io/npm/dt/@mstar-harness/omp?style=flat-square&labelColor=black&color=c4f042&label=npm%3A%20omp)](https://www.npmjs.com/package/@mstar-harness/omp)
-[![npm: opencode](https://img.shields.io/npm/dt/@mstar-harness/opencode?style=flat-square&labelColor=black&color=c4f042&label=npm%3A%20opencode)](https://www.npmjs.com/package/@mstar-harness/opencode)
+[![npm: opencode-v2](https://img.shields.io/npm/dt/@mstar-harness/opencode-v2?style=flat-square&labelColor=black&color=c4f042&label=npm%3A%20opencode-v2)](https://www.npmjs.com/package/@mstar-harness/opencode-v2)
 
 </div>
 
@@ -118,7 +118,7 @@ Quick install per host (full options in [`INSTALL.md`](INSTALL.md)):
 
 | Entry | When |
 | --- | --- |
-| `pm` skill / `/pm` | One request or hotfix — clarify gaps, lock a plan, implement on a feature branch, and drive independent QC, PM Acceptance, and Done. Iteration-sized scope hands off to `pm-iteration`. |
+| `pm` skill | One request or hotfix — clarify gaps, lock a plan, implement on a feature branch, and drive independent QC, PM Acceptance, and Done. Iteration-sized scope hands off to `pm-iteration`. |
 | `pm-iteration` skill | A full iteration — lock direction in Phase 1 (or run autonomously with explicit opt-in or scale `S`/`M`/`L`/`XL`), ship layered PRs, and finish through iteration-close and Workflow Close Out. |
 
 ### Direct entries
@@ -128,7 +128,7 @@ Quick install per host (full options in [`INSTALL.md`](INSTALL.md)):
 | Command | When |
 | --- | --- |
 | `/amazing-audit [keywords]` | Read-only prioritized findings report; narrow by category focus (`bug`, `security`, `perf`, `tech-debt`, …) or `prompt` / `harness` model-fit audit. |
-| `/amazing-pr-review [pr\|branch] [quick\|default\|deep]` | Single-seat pre-merge review ending in one verdict: `ship it`, `needs fixes`, `blocked`, or `incomplete`; multi-seat review and posting run under an Owner-authorized lead round. |
+| `/amazing-pr-review [pr\|branch\|scope] [quick]` | Single-seat pre-merge review ending in one verdict: `ship it`, `needs fixes`, `blocked`, or `incomplete`; `default`/`deep`, multi-seat review, and posting run under a lead round (posting requires Owner authorization). |
 | `/amazing-test-audit [scope] [quick\|deep] [campaign]` | Read-only audit of the test surface producing plans to prune, repair, consolidate, or relocate tests. |
 | `/amazing-wish [product\|goal] [constraints]` | Rewrites one product desire into a bold 10×/100× wish with the cheapest falsifying experiment and a reusable prompt. |
 | `/amazing-e2e-check [environment] [scenarios]` | Runs explicitly requested browser, device, or installed-deployment scenarios inside a separate `external-e2e` workflow. |
@@ -148,7 +148,7 @@ Lead review rounds publish GitHub `COMMENT` reviews upon explicit Owner authoriz
 
 ## Planning, Issues & Dashboard
 
-Supporting tracking runs alongside `orche` and Goal/Checkpoints/Verification: `planboard.md` holds short-term priority pointers, and repository-scoped Issues support `local`, `mirror` (with optional Linear sync), and `remote` modes alongside milestones. Run `mstar-harness dashboard` and open the printed `data.url` on `127.0.0.1` for Issues, Workflows, Iterations, Milestones, and Overview ([`docs/runtime-reference.md#cli-contract`](docs/runtime-reference.md#cli-contract)).
+Supporting tracking runs alongside `orche` and Goal/Checkpoints/Verification: `planboard.md` holds short-term priority pointers, and repository-scoped Issues support `local`, `mirror` (with optional Linear sync), and `remote` modes alongside milestones. Run `mstar-harness dashboard` and open the printed `data.url` on `127.0.0.1` for Overview, Issues, and Milestones ([`docs/runtime-reference.md#cli-contract`](docs/runtime-reference.md#cli-contract)).
 
 ## CLI, MCP & CI Lint
 
@@ -177,7 +177,7 @@ jobs:
     uses: btspoony/mstar-harness/.github/workflows/lint.yml@v5
     with:
       checks: code
-      version: 5.0.2
+      version: "<X.Y.Z>"  # exact release matching @v5
 ```
 
 ## Documentation
@@ -191,7 +191,7 @@ jobs:
 
 ## Migration
 
-Upgrade guidance lives in [`docs/migration-6.0.md`](docs/migration-6.0.md) (5.0 → 6.0 changes and upgrade path), [Upgrading from 5.0](INSTALL.md#upgrading-from-5x) (command map and update checks), and [`docs/migration-5.0.md`](docs/migration-5.0.md) (pre-5.0 reviewed cutover).
+Upgrade guidance lives in [`docs/migration-6.0.md`](docs/migration-6.0.md) (5.0 → 6.0 changes and upgrade path), [Upgrading from 5.0](INSTALL.md#upgrading-from-the-5-series) (command map and update checks), and [`docs/migration-5.0.md`](docs/migration-5.0.md) (pre-5.0 reviewed cutover).
 
 ## License
 

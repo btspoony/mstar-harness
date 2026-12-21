@@ -106,6 +106,9 @@ describe("mstar harness init — one-shot harness bootstrap", () => {
       // Tracked results: the harness-layer rule file, the declared corpora and
       // an ADR tree seeded deeply enough to accept the first record.
       expect(existsSync(join(root, ".agents", "AGENTS.md"))).toBe(true);
+      const agentsText = readFileSync(join(root, ".agents", "AGENTS.md"), "utf8");
+      expect(agentsText).not.toContain("status.json");
+      expect(agentsText).not.toContain("@project-manager");
       for (const dir of ["knowledge", "specs"]) expect(existsSync(join(root, ".agents", dir))).toBe(true);
       const adrDir = join(root, ".agents", "adr");
       expect(existsSync(join(adrDir, "README.md"))).toBe(true);

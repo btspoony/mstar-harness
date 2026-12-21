@@ -404,6 +404,7 @@ function validateCompletionRecord(value: unknown, what: string, route: RowValida
     .filter((key) => !allowed.includes(key))
     .map((key) => invalid("coordination.row.completion-field", `${what} has unexpected key: ${key}`));
   const reportOnly = route === "standalone-report-only";
+  const allowMissingScope = reportOnly || route === "standalone-development";
   if (!(reportOnly && value.source_branch === null) && !isNonEmptyString(value.source_branch)) {
     violations.push(invalid("coordination.row.completion-field", `${what}.source_branch must identify the recorded source branch`));
   }
@@ -418,8 +419,8 @@ function validateCompletionRecord(value: unknown, what: string, route: RowValida
   }
   for (const key of ["source_sha", "review_head"]) {
     const item = value[key];
-    if (!(reportOnly && item === null) && (typeof item !== "string" || !GIT_SHA.test(item))) {
-      violations.push(invalid("coordination.row.completion-field", `${what}.${key} must be a full Git object id${reportOnly ? " or null" : ""}`));
+    if (!(allowMissingScope && item === null) && (typeof item !== "string" || !GIT_SHA.test(item))) {
+      violations.push(invalid("coordination.row.completion-field", `${what}.${key} must be a full Git object id${allowMissingScope ? " or null" : ""}`));
     }
   }
   if (
@@ -429,8 +430,8 @@ function validateCompletionRecord(value: unknown, what: string, route: RowValida
   ) {
     violations.push(invalid("coordination.row.completion-field", `${what}.review_base must be a full Git object id or null`));
   }
-  if (!(reportOnly && value.worktree_path === null) && (!isNonEmptyString(value.worktree_path) || !isAbsolute(value.worktree_path))) {
-    violations.push(invalid("coordination.row.completion-field", `${what}.worktree_path must be an absolute source checkout${reportOnly ? " or null" : ""}`));
+  if (!(allowMissingScope && value.worktree_path === null) && (!isNonEmptyString(value.worktree_path) || !isAbsolute(value.worktree_path))) {
+    violations.push(invalid("coordination.row.completion-field", `${what}.worktree_path must be an absolute source checkout${allowMissingScope ? " or null" : ""}`));
   }
   if (!isPlainObject(value.qc)) {
     violations.push(invalid("coordination.row.completion-field", `${what}.qc must record QC evidence`));

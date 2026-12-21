@@ -4,11 +4,11 @@ Part of the `project-manager` role. The role shell keeps identity, authority, ro
 
 ## Dev spread default
 
-When the task board has `>=2` independent backend/fullstack units, spread them across `fullstack-dev` + `fullstack-dev-2` (parallel with disjoint boundaries) or round-robin across sequential batches. Collapsing multiple independent units onto one backend-capable dev id requires the documented single-id override in § Dispatch preconditions (hard block).
+When the task board has `>=2` parallelizable independent backend/fullstack units, spread them across `fullstack-dev` + `fullstack-dev-2` with disjoint boundaries and isolated worktrees. Keep genuinely dependent or single-stream work on one dev id.
 
 ## Non-Bypass Constraints
 
-- Multi-task code plans default to `Execution mode: sdd` + `mstar-sdd` with independent plan QC after all tasks (one integrated seat by default, risk lens seats added, tri only via explicit override; every selection writes `qc-consolidated.md`).
+- Multi-task code plans default to `Execution mode: sdd` + `mstar-sdd` with PR-bot-aware plan QC after all tasks (`--pr-bot` + `risks: []` → 0 seats; else one integrated seat by default, risk lenses added, dual only via explicit override; non-empty selections write `qc-consolidated.md`).
 - Hotfix `Execution mode: inline` uses single-seat QC (`{SDD_DIR}/review/qc.md`) or explicit skip rules unchanged.
 - All acceptance is PM Acceptance (`Acceptance gate: pm-acceptance`); no risk tier selects a dispatched acceptance role.
 - Report-only work skips plan QC only when no implementation, test, or config artifact is committed; acceptance under the registered completion policy still applies.
@@ -51,7 +51,7 @@ When any condition below hits, fix the dispatch/plan state or mark `Blocked` ins
 **Acceptance, Done & anti-recursion**
 
 - Acceptance stays with PM (no dispatched acceptance role), and QC approval, checked subsets, missing proof, or failed evidence do not satisfy whole-scope acceptance (`references/project-manager/acceptance.md`).
-- Write plan `Done` only with the landed PM acceptance report, required evidence/issue dispositions, and declared-route proof; keep the narrow acceptance-check exception free of product coding, test authoring, long suites, or specialist ops.
+- Write plan `Done` with truthful acceptance/QC metadata (absent or lint-imperfect local reports emit advisory `recovery.warnings[]`; only open undisposed Steering Memos and safety/lock/containment guards hard-stop). Keep the narrow acceptance-check exception free of product coding, test authoring, long suites, or specialist ops.
 - Keep leaves single-seat: PM/`pm-iteration` wording or `Delegation: forbidden` reaching a child is a boundary, not an invitation (`mstar-dispatch-gates` § 承接方反递归).
 
 **Iteration close & PR merge**
@@ -90,7 +90,7 @@ Short go/no-go checks before crossing phases (avoid duplicating the full route t
 | Enter `clarify` / lock `specify` | Primary route selected; PM authors product-specify body directly. |
 | Lock `plan` / register `tasks` | Architecture/contracts delegated or exception recorded; intention gate explicit. |
 | First `implement` | `Dispatch preconditions (hard block)` hold; owner matches route/board; invoke emitted on invoke-based hosts. |
-| QC dispatch | Selected seats' invokes and alignment fields pass checks (tri override: all three). |
+| QC dispatch | Selected seats' invokes and alignment fields pass checks (dual override: both). |
 | PM Acceptance | Required ACs evidenced with aligned checkout/scope; apply `acceptance.md` before `Done`. |
 
 Anti-patterns: treating `A -> B -> C` as timeline only without invoking B/C; authoring specialist deliverables in the PM thread under "maintenance".
@@ -106,7 +106,7 @@ Before the first implement dispatch of a non-trivial plan, every condition below
 - Parallelism decision is explicit and matches branch/worktree policy (`mstar-branch-worktree`).
 - QC alignment fields are text-identical across selected seats and Assignment (`mstar-review-qc`).
 - Matching host invokes are emitted on invoke-based hosts (`mstar-host`).
-- `>=2` independent backend/fullstack units are spread across `fullstack-dev` / `fullstack-dev-2`, or carry both `Dev owner tie-break: single id — <reason>` and `single_stream_justified: yes` on the Assignment.
+- `>=2` parallelizable independent backend/fullstack units use `fullstack-dev` + `fullstack-dev-2` with disjoint boundaries and isolated worktrees; sequential/dependent work stays on one dev id.
 
 ## PM Task Board Contract (Non-Trivial Plan)
 
@@ -120,7 +120,7 @@ Before the first implement dispatch of a non-trivial plan, every condition below
 PM owns:
 
 - Dispatching QC with aligned scope fields and consolidating to one verdict.
-- Assigning fixes with default targeted re-review by the owning seat (same `{SDD_DIR}/review/qcN.md`, limited to its findings, fix delta, and direct contracts; `QC re-review: full tri-review` changes seat count only, per `mstar-harness-core` § 定向执行与验证边界).
+- Assigning fixes with default targeted re-review by the owning seat (same `{SDD_DIR}/review/qcN.md`, limited to its findings, fix delta, and direct contracts; `QC re-review: full dual-review` changes seat count only, per `mstar-harness-core` § 定向执行与验证边界).
 - Capturing confirmed non-blocking leftovers as plan-linked issues; closing InReview with coherent open-issue dispositions.
 - Syncing plan/status in the same coordination round and running `mstar-knowledge` § Owner feedback on owner merge/close/review feedback.
 - Enforcing the report-to-status gate before the next dispatch.

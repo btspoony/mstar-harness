@@ -17,5 +17,5 @@
   - **Recall receipt**：记录相关 knowledge/research 输入（复用与被否决策一并注明；无适用输入如实记空）。
   - **ADR 落地**：裁决每个 `ADR-candidate`——跨本轮存活的按 `proposed/TEMPLATE.md` 创建 `{ADR_DIR}/proposed/<class>/`；本轮实施的 `Done` 前经 `## Review Gate Summary` 的 `ADR: <path>` 指向 `implemented/`；被裁掉的候选不再记录。判据 → `mstar-doc-corpus/references/adr.md`。
 - **开发 AC 审查**：锁 plan 前退回把 live API/provider receipt、具名或已认证 host/account、安装后的 plugin/artifact、真机/已部署环境作为开发任务/验收门禁的条目；改写为隔离 fixtures、单元/组件/集成测试或本地构建 CLI/MCP 证明。另行显式授权的独立 `mstar-e2e` workflow 不倒灌开发 plan。
-- **Acceptance-Tests-First + Tamper-Lock（非平凡行为/功能变更）**：实现前先编写并评审可执行的验收/回归测试，用 `MSTAR_LOCKED_PATHS` 或 `.mstar/locked-paths.json`（`hooks/src/mstar-write-gate.ts` + `.github/CODEOWNERS`）锁定验证资产；trivial 与 docs-only 保持轻量。
+- **Acceptance-Tests-First + Tamper-Lock（非平凡行为/功能变更）**：实现前先编写并评审可执行的验收/回归测试，用 `MSTAR_LOCKED_PATHS` 或 `.mstar/locked-paths.json`（`hooks/mstar-write-gate.mjs`，source `hooks/src/mstar-write-gate.ts` + `.github/CODEOWNERS`）锁定验证资产；trivial 与 docs-only 保持轻量。
 - **Verification confirmation**：声明 `visual` 或 `behavioral` 的 plan 须在 front matter 带 owner 确认的 `verification_surface` 与 `verification_confirmation: owner-confirmed`；`visual` 另带确认的 `prototype_revision`，无取证也无行为探针义务时写 `none` + `final`。声明与边界 → **`references/verification.md`**。

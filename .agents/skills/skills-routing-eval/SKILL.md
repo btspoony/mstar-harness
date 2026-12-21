@@ -10,6 +10,7 @@ description: "Maintainer regression card for entry routing and gates. Use when c
 | Family | Entries | Route |
 | --- | --- | --- |
 | lead | `pm`, `pm-iteration` | View `project-manager`; `pm` owns one plan/hotfix; iteration scope stops, naming `pm-iteration` |
+| middle-lead | `mgr` | persistent multi-`drt` non-delivery orchestration (async shadow verification, multi-seat audits, multi-scenario E2E, cross-repo research); no product branch edits, `store.db` rows, Done or merge |
 | direct | `drt` with request-selected View; standalone packs `/amazing-*` (read-only/verification), `/codebase-*` (writable) | one bounded unit, then report or `AC \| Evidence \| Result` |
 | orchestration | `orche` standalone pack | launches/patrols/steers/relays over the channel; no planning, implementation, store rows, Done or merge execution; Owner approval/acceptance/goal judgment is not refused; PR Merge Sign-Off is denied by default and allowed only under recorded opt-in Owner delegation for exact PR + head SHA with deterministic gates passing |
 
@@ -21,7 +22,7 @@ Handoffs: `drt` stops at plan/hotfix (`pm`), iteration (`pm-iteration`), Done or
 
 `assets/routing-evals.json` is the maintainer seed. Cases have `id`, `prompt`, `expected_route`, `must_have_artifacts`, `hard_fail_if`; `expected_route` names entry tokens or roles. Select by prefix: `entry-*` entry/pack routing, `pm-iteration` mode cases, `qc-*` QC seats, rest lead/PM gates; whole corpus for cross-cutting changes.
 
-Score `Pass` (route/artifacts match, no hard failure) / `Borderline` (minor drift, gates preserved) / `Fail` (hard failure or skipped gate). QC defaults to single `qc-specialist`; tri-review only in explicit `--tri "<owner>: <reason>"` override naming `qc-specialist`, `qc-specialist-2`, `qc-specialist-3`.
+Score `Pass` (route/artifacts match, no hard failure) / `Borderline` (minor drift, gates preserved) / `Fail` (hard failure or skipped gate). QC is PR-bot-aware (`--pr-bot` + `risks: []` → 0 local seats); without a PR bot, default is single `qc-specialist`, Seat-2 risks add `qc-specialist-2`, and dual-review runs only under explicit `--dual "<owner>: <reason>"` naming `qc-specialist`, `qc-specialist-2`.
 
 ## Split with scripts/skill-eval
 
@@ -39,4 +40,4 @@ Maintainer seed; `scripts/skill-eval` is the frozen 30-case prepare/run/report/c
 
 - Entry registry/closures: `mstar-harness-core/references/entry-inventory.md`
 - Pack loading: `docs/specs/architecture/task-pack-loading.md`
-- QC seats and `--tri`: `mstar-review-qc`
+- QC seats, `--pr-bot`, and `--dual`: `mstar-review-qc`

@@ -29,6 +29,7 @@ import { assertSafePathComponent } from "../../kernel/path.js";
 export const VERIFICATION_VERDICTS = [
   "on-track",
   "impl-drift",
+  "prototype-drift",
   "goal-or-assumption-break",
   "evidence-missing",
 ] as const;
@@ -555,22 +556,29 @@ function validatePrototypeFile(value: string | undefined): string | undefined {
   return resolved;
 }
 
-function throwPrototypeRevisionConflict(
+function assertPrototypeRevisionMatches(
   workflowId: string,
   manifestPath: string,
   sourceKey: "existing_prototype_revision" | "plan_prototype_revision",
   recordedRevision: string,
-  requestedRevision: string,
-): never {
-  throw new VerificationError(
-    "verify.manifest-conflict",
-    `Requested prototypeRevision conflicts with recorded baseline (${sourceKey}=${recordedRevision}, requested_prototype_revision=${requestedRevision}). Inspect with mstar verify status --workflow ${workflowId} and rerun with matching flags.`,
-    {
-      manifest_path: manifestPath,
-      [sourceKey]: recordedRevision,
-      requested_prototype_revision: requestedRevision,
-    },
-  );
+  requestedRevision: string | undefined,
+): void {
+  if (requestedRevision === undefined) return;
+  const conflicts =
+    sourceKey === "existing_prototype_revision"
+      ? isPinnedPrototypeRevision(recordedRevision)
+      : recordedRevision !== "N/A";
+  if (conflicts && requestedRevision !== recordedRevision) {
+    throw new VerificationError(
+      "verify.manifest-conflict",
+      `Requested prototypeRevision conflicts with recorded baseline (${sourceKey}=${recordedRevision}, requested_prototype_revision=${requestedRevision}). Inspect with mstar verify status --workflow ${workflowId} and rerun with matching flags.`,
+      {
+        manifest_path: manifestPath,
+        [sourceKey]: recordedRevision,
+        requested_prototype_revision: requestedRevision,
+      },
+    );
+  }
 }
 
 function stripHtmlComments(text: string): string {
@@ -1413,19 +1421,13 @@ export function initVerification(input: InitVerificationInput): InitVerification
             },
           );
         }
-        if (
-          prototypeRevision !== undefined &&
-          isPinnedPrototypeRevision(existing.prototype_revision) &&
-          prototypeRevision !== existing.prototype_revision
-        ) {
-          throwPrototypeRevisionConflict(
-            input.workflowId,
-            paths.manifestPath,
-            "existing_prototype_revision",
-            existing.prototype_revision,
-            prototypeRevision,
-          );
-        }
+        assertPrototypeRevisionMatches(
+          input.workflowId,
+          paths.manifestPath,
+          "existing_prototype_revision",
+          existing.prototype_revision,
+          prototypeRevision,
+        );
         const nextPrototypeRevision =
           prototypeRevision !== undefined
             ? prototypeRevision
@@ -1477,19 +1479,13 @@ export function initVerification(input: InitVerificationInput): InitVerification
   const { frontmatter, body, resolvedPath } = parsePlanDocument(candidatePlanPath);
   const { cadence: rawCadence, surface, goalContractRevision, prototypeRevision: planPrototypeRevision } =
     extractCadenceAndSurface(frontmatter);
-  if (
-    prototypeRevision !== undefined &&
-    planPrototypeRevision !== "N/A" &&
-    prototypeRevision !== planPrototypeRevision
-  ) {
-    throwPrototypeRevisionConflict(
-      input.workflowId,
-      paths.manifestPath,
-      "plan_prototype_revision",
-      planPrototypeRevision,
-      prototypeRevision,
-    );
-  }
+  assertPrototypeRevisionMatches(
+    input.workflowId,
+    paths.manifestPath,
+    "plan_prototype_revision",
+    planPrototypeRevision,
+    prototypeRevision,
+  );
   const warnings: string[] = [];
 
   let cadence: VerificationCadence;
@@ -1540,19 +1536,13 @@ export function initVerification(input: InitVerificationInput): InitVerification
           },
         );
       }
-      if (
-        prototypeRevision !== undefined &&
-        isPinnedPrototypeRevision(existing.prototype_revision) &&
-        prototypeRevision !== existing.prototype_revision
-      ) {
-        throwPrototypeRevisionConflict(
-          input.workflowId,
-          paths.manifestPath,
-          "existing_prototype_revision",
-          existing.prototype_revision,
-          prototypeRevision,
-        );
-      }
+      assertPrototypeRevisionMatches(
+        input.workflowId,
+        paths.manifestPath,
+        "existing_prototype_revision",
+        existing.prototype_revision,
+        prototypeRevision,
+      );
       const nextPrototypeRevision =
         planPrototypeRevision !== "N/A"
           ? planPrototypeRevision
@@ -1703,19 +1693,13 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
     let manifest: VerificationManifest;
     if (manifestExisted) {
       manifest = readManifest(paths);
-      if (
-        prototypeRevision !== undefined &&
-        isPinnedPrototypeRevision(manifest.prototype_revision) &&
-        prototypeRevision !== manifest.prototype_revision
-      ) {
-        throwPrototypeRevisionConflict(
-          input.workflowId,
-          paths.manifestPath,
-          "existing_prototype_revision",
-          manifest.prototype_revision,
-          prototypeRevision,
-        );
-      }
+      assertPrototypeRevisionMatches(
+        input.workflowId,
+        paths.manifestPath,
+        "existing_prototype_revision",
+        manifest.prototype_revision,
+        prototypeRevision,
+      );
     } else {
       manifest = createAdHocManifest({
         workflowId: input.workflowId,
@@ -1768,19 +1752,13 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
     if (manifest.plan_path.trim() !== "") {
       const parsed = parsePlanDocument(manifest.plan_path);
       planPrototypeRevision = extractCadenceAndSurface(parsed.frontmatter).prototypeRevision;
-      if (
-        prototypeRevision !== undefined &&
-        planPrototypeRevision !== "N/A" &&
-        prototypeRevision !== planPrototypeRevision
-      ) {
-        throwPrototypeRevisionConflict(
-          input.workflowId,
-          paths.manifestPath,
-          "plan_prototype_revision",
-          planPrototypeRevision,
-          prototypeRevision,
-        );
-      }
+      assertPrototypeRevisionMatches(
+        input.workflowId,
+        paths.manifestPath,
+        "plan_prototype_revision",
+        planPrototypeRevision,
+        prototypeRevision,
+      );
       planBody = parsed.body;
       const goalContractLines = extractLevel2SectionRaw(planBody, "Goal Contract");
       goalContractBody =
@@ -1893,19 +1871,13 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
     let manifest: VerificationManifest;
     if (manifestExisted) {
       manifest = readManifest(paths);
-      if (
-        prototypeRevision !== undefined &&
-        isPinnedPrototypeRevision(manifest.prototype_revision) &&
-        prototypeRevision !== manifest.prototype_revision
-      ) {
-        throwPrototypeRevisionConflict(
-          input.workflowId,
-          paths.manifestPath,
-          "existing_prototype_revision",
-          manifest.prototype_revision,
-          prototypeRevision,
-        );
-      }
+      assertPrototypeRevisionMatches(
+        input.workflowId,
+        paths.manifestPath,
+        "existing_prototype_revision",
+        manifest.prototype_revision,
+        prototypeRevision,
+      );
       if (
         (prototypeRevision !== undefined || prototypeFile !== undefined) &&
         manifest.plan_path.trim() !== "" &&
@@ -1913,19 +1885,13 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
       ) {
         const parsed = parsePlanDocument(manifest.plan_path);
         planPrototypeRevision = extractCadenceAndSurface(parsed.frontmatter).prototypeRevision;
-        if (
-          prototypeRevision !== undefined &&
-          planPrototypeRevision !== "N/A" &&
-          prototypeRevision !== planPrototypeRevision
-        ) {
-          throwPrototypeRevisionConflict(
-            input.workflowId,
-            paths.manifestPath,
-            "plan_prototype_revision",
-            planPrototypeRevision,
-            prototypeRevision,
-          );
-        }
+        assertPrototypeRevisionMatches(
+          input.workflowId,
+          paths.manifestPath,
+          "plan_prototype_revision",
+          planPrototypeRevision,
+          prototypeRevision,
+        );
       }
     } else {
       manifest = createAdHocManifest({
@@ -1973,7 +1939,11 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
 
     let memo: VerificationMemo | null = null;
     let message: string | null = null;
-    if (input.verdict === "impl-drift" || input.verdict === "goal-or-assumption-break") {
+    if (
+      input.verdict === "impl-drift" ||
+      input.verdict === "prototype-drift" ||
+      input.verdict === "goal-or-assumption-break"
+    ) {
       mkdirSync(paths.steeringDir, { recursive: true });
       const memoId = nextSequenceId(
         [...manifest.memos.map((m) => m.memo_id), ...memoIdsOnDisk(paths.steeringDir)],

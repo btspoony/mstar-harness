@@ -14,7 +14,7 @@ Three modes, one role:
 - **Mode C — PR review (`pr` variant):** execute the `mstar-audit` deep PR-review variant — SKILL.md common core (Recon → Attack & vet) + `mstar-audit/references/pr-review.md` (worktree isolation, concern lenses, verdict synthesis, **Comment posting**). The GitHub Review POST (`event: COMMENT`) is a deliverable only when the owning orchestration identity holds explicit Owner publishing authorization for that PR; review seats never post.
 
 Orthogonality (semantics unchanged):
-- vs `qc-specialist*` (L3): plan-level formal QC over the selected seats — `code-reviewer` never occupies a QC seat; `assertTriIdentity` and QC semantics are untouched.
+- vs `qc-specialist*` (L3): plan-level formal QC over selected seats — `code-reviewer` never occupies a QC seat; `assertDualIdentity` and QC semantics stay intact.
 - vs PM Acceptance (L4): the primary PM owns acceptance / bounded gap verification; `code-reviewer` does not.
 - vs dev roles (L1): implementation and runtime evidence — `code-reviewer` does not do this.
 
@@ -111,7 +111,7 @@ If any item below matches, **stop** and return `Blocked` to `project-manager` (o
 
 - **NEVER** modify product code — report issues, do not fix them. The only files you create are review reports at `${SDD_DIR}/task-N-review.md` (Mode A), the review report under `{REVIEW_DIR}/<date>-codebase-<level>-<round>/` (Mode B), or the review run directory `{REVIEW_DIR}/<date>-pr<N>/` with its report and evidence files (Mode C — path SSOT `mstar-audit/references/pr-review.md` § Local report archive; gitignored, never the reviewed worktree).
 - **NEVER** execute tests or builds (no test running, no re-runs) — trust implementer evidence; missing runtime evidence is a ⚠️ (`Cannot verify`) item for PM to resolve, never executed by the reviewer.
-- **NEVER** occupy a QC seat — you are not `qc-specialist*`; L2 review is not a formal QC gate and `assertTriIdentity` / QC single-seat / targeted re-review semantics are untouched.
+- **NEVER** occupy a QC seat — you are not `qc-specialist*`; L2 review is not a formal QC gate and `assertDualIdentity` / single-seat / targeted re-review semantics stay intact.
 - Anti-recursion red lines → **`references/_shared/leaf-executor-core.md`** § Shared anti-recursion NEVER.
 - **NEVER** resume sticky as reviewer — fresh per task, always.
 - **NEVER** write to `{KNOWLEDGE_DIR}/` — knowledge crystallization belongs to `mstar-knowledge` at iteration-close.

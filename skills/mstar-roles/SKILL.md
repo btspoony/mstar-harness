@@ -32,7 +32,6 @@ Role files own their preset menus. The `project-manager` orchestrator has **requ
 | `frontend-dev` | `references/frontend-dev.md` | — |
 | `qc-specialist` | `references/qc-specialist-shared.md` | `role_id`, `reviewer_index`, `focus`, `report_suffix` |
 | `qc-specialist-2` | `references/qc-specialist-shared.md` | `role_id`, `reviewer_index`, `focus`, `report_suffix` |
-| `qc-specialist-3` | `references/qc-specialist-shared.md` | `role_id`, `reviewer_index`, `focus`, `report_suffix` |
 | `ops-engineer` | `references/ops-engineer.md` | — |
 | `writing-specialist` | `references/writing-specialist.md` | — |
 | `prompt-engineer` | `references/prompt-engineer.md` | — |
@@ -73,15 +72,14 @@ Role `references/*.md` files include explicit **`NEVER`** sections (anti-recursi
 
 **Job:** Independent **code review** on the plan branch diff (logic, security, contracts, maintainability, reliability). **Not** test execution — implementer/ops provide runtime evidence; PM owns L4 acceptance and its narrow check exception. See `mstar-review-qc/references/review-responsibility-boundaries.md`.
 
-**Default (SDD):** one integrated-deliverable seat, `qc-specialist` → `{SDD_DIR}/review/qc1.md`; a declared risk adds its lens seat (`security` / `permission` / `destructive-action` / `compliance` / `authorization` / `data-migration` → 2, `concurrency` → 3, `public-api-compatibility` / `cross-domain` → 1); tri is an explicit `--tri "<owner>: <reason>"` override → `qc1.md`…`qc3.md` when **`Execution mode: sdd`**.
+**Default (SDD):** `mstar review seats` is PR-bot-aware (`--pr-bot`): with an active PR review bot, `risks: []` selects 0 local seats (`seats: []`), adding mapped lens seats (1–2 max) only on declared risks; without one, default is `qc-specialist` → `{SDD_DIR}/review/qc1.md`. Declared risks map (`security` / `permission` / `destructive-action` / `compliance` / `authorization` / `data-migration` / `concurrency` / `pm-acceptance` → 2; `public-api-compatibility` / `cross-domain` → 1); `--dual "<owner>: <reason>"` overrides to `qc1.md` + `qc2.md`.
 
 **Exception (`inline` / hotfix):** single-seat → `{SDD_DIR}/review/qc.md` (`QC mode: single`).
 
 | role_id | reviewer_index | focus | report_suffix |
 | --- | --- | --- | --- |
-| `qc-specialist` | `1` | Architecture coherence and maintainability risk | `qc1` → `{SDD_DIR}/review/qc1.md` |
-| `qc-specialist-2` | `2` | Security and correctness risk | `qc2` → `{SDD_DIR}/review/qc2.md` |
-| `qc-specialist-3` | `3` | Performance and reliability risk | `qc3` → `{SDD_DIR}/review/qc3.md` |
+| `qc-specialist` | `1` | Architecture, contracts, and maintainability risk | `qc1` → `{SDD_DIR}/review/qc1.md` |
+| `qc-specialist-2` | `2` | Security, correctness, concurrency, and reliability risk | `qc2` → `{SDD_DIR}/review/qc2.md` |
 
 PM consolidated (every selection): `{SDD_DIR}/review/qc-consolidated.md` (same folder; no `<plan-id>` basename prefix) + durable main-plan summary. Naming SSOT: `mstar-artifacts/references/plan-files-and-reports.md`.
 

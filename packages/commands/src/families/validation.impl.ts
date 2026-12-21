@@ -8,11 +8,11 @@ import type { GateResult } from "@mstar-harness/engine/kernel";
 import { assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, classifySkillLint, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, lintShippedTaskPacks, registeredPackSkills, lintSpecsDoc, lintSpecsTree, lintStrategySections, planEvidenceBaselines, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityAsset, validateCapabilityDeclarations, validateRoleMapping, validateSchemaFields, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
 import type { AdrLintFailure, MarkdownLinkDiagnostic, LintProfile, PlanEvidenceBaselines } from "@mstar-harness/engine/lint";
 import { VERSION_PIN_BASELINE_PATH, VERSION_PIN_BASELINE_STALE_CODE, readVersionPinBaseline, scanVersionPins, staleVersionPinRows, versionPinFix, versionPinMessage, versionPinMigrationNotice, versionPinRepoPath, versionPinStaleFix, versionPinStaleMessage, type VersionPinBaseline } from "@mstar-harness/engine/lint";
-import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIONS, ROLE_CAPABILITY_DECLARATIONS, ROLE_MAPPING, resolveAssignmentDispatch, resolveAssignmentPreset, resolveDirectRequest, runBoundedUnit, selectCapabilityClosure, selectedTargetsResolve } from "@mstar-harness/engine/lint";
+import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIONS, ROLE_CAPABILITY_DECLARATIONS, ROLE_MAPPING, effectiveDirectTriggers, resolveAssignmentDispatch, resolveAssignmentPreset, resolveDirectRequest, runBoundedUnit, selectCapabilityClosure, selectedTargetsResolve } from "@mstar-harness/engine/lint";
 import type { AssignmentDispatch } from "@mstar-harness/engine/lint";
 import type { DirectMode, PresetDecision, UnitIntent } from "@mstar-harness/engine/lint";
 import { validateFindingDoc, validateQcReport } from "@mstar-harness/engine/review-qc";
-import { assertDefaultBranchProtected, assertQcAlignment, assertTriIdentity, assignmentRunLimits, activeLifecyclePlanId, declaredAssignmentBranches, executionModeToN, workflowEntryPreDispatchCheck, assertControlClean, deliveryTreeCheck, hasHarnessRoot, l1PreDispatchCheck, l2PreDispatchCheck, legacyAssignmentShape, legacyFormatViolation, normalizeAssignmentRole, probeCheckoutRoot, parseAssignmentBranchForms, parseAssignmentFields, parseBranchPolicyDirectOnBranch, SddScriptError, readAssignmentSource, validateAssignmentFields, validateControlWriteAssignment, planDeclaredHeaders, PlanPathError, declaresWriteIntent } from "@mstar-harness/engine/workflow";
+import { assertDefaultBranchProtected, assertQcAlignment, assertDualIdentity, assignmentRunLimits, activeLifecyclePlanId, declaredAssignmentBranches, executionModeToN, workflowEntryPreDispatchCheck, assertControlClean, deliveryTreeCheck, hasHarnessRoot, l1PreDispatchCheck, l2PreDispatchCheck, legacyAssignmentShape, legacyFormatViolation, normalizeAssignmentRole, probeCheckoutRoot, parseAssignmentBranchForms, parseAssignmentFields, parseBranchPolicyDirectOnBranch, SddScriptError, readAssignmentSource, validateAssignmentFields, validateControlWriteAssignment, planDeclaredHeaders, PlanPathError, declaresWriteIntent } from "@mstar-harness/engine/workflow";
 import type { AssignmentSourceResult, ActiveLifecycleBranch, QcAlignmentAssignment, ExecutionState } from "@mstar-harness/engine/workflow";
 import { refusalEnvelope } from "../envelope.js";
 import { resolveCliPath } from "../host-health.js";
@@ -61,7 +61,7 @@ function parsePolicyOverride(raw: string | undefined): { owner: string; reason: 
     ? { owner: text, reason: "" }
     : { owner: text.slice(0, colon).trim(), reason: text.slice(colon + 1).trim() };
 }
-/** see packages/engine/src/domains/workflow/dispatch.ts `assertTriIdentity` — a reviewer wave is a set: order and repetition never change which seats are dispatched. */
+/** see packages/engine/src/domains/workflow/dispatch.ts `assertDualIdentity` — a reviewer wave is a set: order and repetition never change which seats are dispatched. */
 function isSelectedSeatSet(supplied: readonly string[], selected: readonly string[]): boolean {
   const distinct = (seats: readonly string[]): string[] => [...new Set(seats.map((seat) => seat.trim().toLowerCase()).filter((seat) => seat !== ""))];
   const got = distinct(supplied);
@@ -1465,7 +1465,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
         const rows: { file: string; assignment: QcAlignmentAssignment }[] = [];
         // A refusal is per FILE and every file's refusal is reported: the verb
-        // checks a QC tri pack, so keeping only the first malformed document
+        // checks a QC dual pack, so keeping only the first malformed document
         // would hide the rest of the same round's defects. The source label is
         // the RESOLVED path — an `Assignment file:` pointer's target, which is
         // the document that actually failed to parse.
@@ -1520,7 +1520,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         return gate.ok ? ok(id, { assignments, ...gateData(gate) }) : rejected(id, gate, "qc.alignment.mismatch");
       }
       case "review.seats": {
-        const named = required(input.assignmentFile, 'usage: review seats <assignment-file> [--mode sdd|inline|targeted] [--reviewers <list>] [--risks <list>] [--handoffs <list>] [--tri "<owner>: <reason>"]');
+        const named = required(input.assignmentFile, 'usage: review seats <assignment-file> [--mode sdd|inline|targeted] [--reviewers <list>] [--risks <list>] [--handoffs <list>] [--dual "<owner>: <reason>"] [--pr-bot]');
         // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — The seat count is read FROM the caller's assignment, whose path the
         // shared rule already required to be absolute on an unnamed workspace.
         const file = absolute(context.cwd, named);
@@ -1540,18 +1540,20 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         const fields = parseAssignmentFields(source.text);
         const mode = input.mode ?? fields.executionMode ?? "";
         const reviewers = input.reviewers ?? [];
+        const prBotPresent = input.prBot === true;
         const result = executionModeToN(mode, {
           seats: reviewers,
           risks: declaredSelectionNames(input.risks ?? fields.reviewRisks),
           handoffs: declaredSelectionNames(input.handoffs ?? fields.reviewHandoffs),
-          policyOverride: parsePolicyOverride(input.tri),
+          policyOverride: parsePolicyOverride(input.dual),
+          prBotPresent,
         });
         const { selection } = result;
         if (!result.ok || selection === undefined) return rejected(id, result, "review.seats.invalid");
-        // see packages/engine/src/domains/workflow/review-selection.ts `ReviewSelection.policyOverride` — the tri wave is the one selection whose composition is fixed by name; every other wave is checked against the selected seats below.
+        // see packages/engine/src/domains/workflow/review-selection.ts `ReviewSelection.policyOverride` — the dual wave is the one selection whose composition is fixed by name; every other wave is checked against the selected seats below.
         if (selection.policyOverride !== undefined) {
-          const tri = assertTriIdentity(reviewers.length === 0 ? selection.seats : reviewers);
-          if (!tri.ok) return rejected(id, tri, "review.seats.tri-identity");
+          const dual = assertDualIdentity(reviewers.length === 0 ? selection.seats : reviewers);
+          if (!dual.ok) return rejected(id, dual, "review.seats.dual-identity");
         }
         // see packages/engine/src/domains/workflow/review-selection.ts `ReviewSelection.seats` — a supplied wave must be the selection's own seats, in the dispatch namespace so the refusal names the operator action.
         if (reviewers.length > 0 && !isSelectedSeatSet(reviewers, selection.seats)) {
@@ -1579,6 +1581,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           lenses: selection.lenses,
           taskReview: selection.taskReview,
           taskReviewReasons: selection.taskReviewReasons,
+          prBotPresent,
           ...(selection.policyOverride === undefined ? {} : { policyOverride: selection.policyOverride }),
         });
       }
@@ -2192,12 +2195,10 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           triggers = resolved.triggers;
           skills = undefined;
         }
-        // why: a writable unit writes tracked files, so its mode proves the
-        // repo-write fact. Deriving it once here keeps the explicit and
-        // Assignment paths on the same facts selection and the runner read,
-        // without mutating the caller's input.
-        // see packages/engine/src/domains/lint/role-capability-packs.ts (runBoundedUnit)
-        if (mode === "writable" && !triggers.includes("repo-write")) triggers = [...triggers, "repo-write"];
+        // why: tracked writable units imply repo-write; prototyper drafts
+        // default to non-branch notes writes unless repo-write is supplied.
+        // see packages/engine/src/domains/lint/role-capability-packs.ts (effectiveDirectTriggers)
+        triggers = effectiveDirectTriggers(roleId, mode, triggers);
         const taskFacts = { triggers, ...(skills === undefined ? {} : { skills }) };
 
         const selection = selectCapabilityClosure(roleId, taskFacts, preset);

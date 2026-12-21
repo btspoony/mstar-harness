@@ -314,7 +314,7 @@ export function deliveryAnchors(snapshot: WorkflowSnapshot, planId: string): Del
   const headRef = snapshot.delivery?.head_ref;
   const worktreePath = snapshot.delivery_worktree_path;
   if (!isNonEmptyString(worktreePath)) {
-    throw deliveryUnresolved("The workflow records no delivery worktree, so the serial merge has no workspace. Record it with `mstar worktree register --workflow <workflow-id> --path <path> --purpose <purpose> --reason <text>`, then retry the completion.", { plan_id: planId, delivery_worktree: worktreePath });
+    throw deliveryUnresolved("The workflow records no delivery worktree, so the serial merge has no workspace. Record it with `mstar worktree register --workflow <workflow-id> --path <path> --delivery --reason <text>`, then retry the completion.", { plan_id: planId, delivery_worktree: worktreePath });
   }
   return isNonEmptyString(headRef) ? { headRef, worktreePath } : { worktreePath };
 }
@@ -334,12 +334,20 @@ export function deliveryLineTarget(snapshot: WorkflowSnapshot): string | undefin
 
 export type StandaloneDeliveryAnchors = { sourceBranch: string; targetBranch: string; worktreePath: string };
 
+export function standaloneDeliveryBranches(snapshot: WorkflowSnapshot, planId: string): { sourceBranch: string; targetBranch: string } {
+  const sourceBranch = deliveryBranchOf(snapshot.branch);
+  const targetBranch = snapshot.branch?.target;
+  if (!isNonEmptyString(sourceBranch) || !isNonEmptyString(targetBranch)) {
+    throw new CoordinationError("coordination.invalid-transition", "Standalone development requires registered delivery and target branches. Inspect workflow and plan registration with mstar status validate.", { plan_id: planId, delivery_branch: sourceBranch, target_branch: targetBranch });
+  }
+  return { sourceBranch, targetBranch };
+}
+
 export function standaloneDeliveryAnchors(snapshot: WorkflowSnapshot, planId: string): StandaloneDeliveryAnchors {
   const row = snapshot.plans.find((candidate) => candidate.id === planId);
   const worktreePath = isPlainObject(row?.metadata) ? row.metadata.worktree_path : undefined;
-  const sourceBranch = deliveryBranchOf(snapshot.branch);
-  const targetBranch = snapshot.branch?.target;
-  if (!isNonEmptyString(sourceBranch) || !isNonEmptyString(targetBranch) || !isNonEmptyString(worktreePath)) {
+  const { sourceBranch, targetBranch } = standaloneDeliveryBranches(snapshot, planId);
+  if (!isNonEmptyString(worktreePath)) {
     throw new CoordinationError("coordination.invalid-transition", "Standalone development requires registered delivery and target branches and a row worktree. Inspect workflow and plan registration with mstar status validate.", { plan_id: planId, delivery_branch: sourceBranch, target_branch: targetBranch, worktree_path: worktreePath });
   }
   return { sourceBranch, targetBranch, worktreePath };

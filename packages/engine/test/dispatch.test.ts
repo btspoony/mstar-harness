@@ -1,6 +1,6 @@
 /**
  * Engine dispatch module — Assignment field validation, default-branch gate,
- * execution-mode → QC seat count, tri identity, anti-recursion precheck.
+ * execution-mode → QC seat count, dual identity, anti-recursion precheck.
  *
  * Spec sources (each test cites the skill/reference section it enforces):
  * - Assignment fields live in the document FRONT MATTER (compass D15) —
@@ -53,7 +53,7 @@ import { join } from "node:path";
 import {
   antiRecursionPrecheck,
   assertDefaultBranchProtected,
-  assertTriIdentity,
+  assertDualIdentity,
   assignmentHeaderRegion,
   assignmentRunLimits,
   composeDispatchGate,
@@ -637,7 +637,7 @@ describe("validateAssignmentFields — review-seat / audit round bounding gate",
   });
 
   test("empty budget value does not satisfy the gate", () => {
-    const violations = budgetViolations(assignment({ execute_as: "qc-specialist-3", ...COMPLETE_ROUND, budget: "" }));
+    const violations = budgetViolations(assignment({ execute_as: "qc-specialist-2", ...COMPLETE_ROUND, budget: "" }));
     expect(violations).toHaveLength(1);
   });
 
@@ -651,7 +651,7 @@ describe("validateAssignmentFields — review-seat / audit round bounding gate",
   });
 
   test("every review seat is gated; other roles are unaffected", () => {
-    for (const seat of ["qc-specialist", "qc-specialist-2", "qc-specialist-3", "code-reviewer"]) {
+    for (const seat of ["qc-specialist", "qc-specialist-2", "code-reviewer"]) {
       expect(roundFieldViolations(assignment({ execute_as: seat }))).toHaveLength(2);
     }
     for (const role of ["fullstack-dev", "architect", "ops-engineer", "scout"]) {
@@ -926,8 +926,19 @@ describe("executionModeToN — N→seat mapping", () => {
     const r = executionModeToN("sdd", { risks: ["concurrency"] });
     expect(r.ok).toBe(true);
     expect(r.n).toBe(2);
-    expect(r.selection?.seats).toEqual(["qc-specialist", "qc-specialist-3"]);
-    expect(r.selection?.lenses).toEqual([{ seat: 3, risk: "concurrency" }]);
+    expect(r.selection?.seats).toEqual(["qc-specialist", "qc-specialist-2"]);
+    expect(r.selection?.lenses).toEqual([{ seat: 2, risk: "concurrency" }]);
+  });
+
+  test("sdd with prBotPresent selects 0 seats for empty risks and only lens seats for declared risks", () => {
+    const none = executionModeToN("sdd", { risks: [], prBotPresent: true });
+    expect(none.ok).toBe(true);
+    expect(none.n).toBe(0);
+    expect(none.selection?.seats).toEqual([]);
+    const risk = executionModeToN("sdd", { risks: ["concurrency"], prBotPresent: true });
+    expect(risk.ok).toBe(true);
+    expect(risk.n).toBe(1);
+    expect(risk.selection?.seats).toEqual(["qc-specialist-2"]);
   });
 
   test("sdd with a protected control selects a task review", () => {
@@ -938,10 +949,10 @@ describe("executionModeToN — N→seat mapping", () => {
     expect(r.selection?.taskReviewReasons).toEqual(["security"]);
   });
 
-  test("sdd with a policy override keeps the tri wave and echoes the override", () => {
+  test("sdd with a policy override keeps the dual wave and echoes the override", () => {
     const r = executionModeToN("sdd", { risks: [], policyOverride: { owner: "operator", reason: "release gate" } });
     expect(r.ok).toBe(true);
-    expect(r.n).toBe(3);
+    expect(r.n).toBe(2);
     expect(r.selection?.policyOverride).toEqual({ owner: "operator", reason: "release gate" });
   });
 
@@ -958,7 +969,7 @@ describe("executionModeToN — N→seat mapping", () => {
   });
 
   test("targeted → listed seat count", () => {
-    const seats = ["qc-specialist", "qc-specialist-3"];
+    const seats = ["qc-specialist", "qc-specialist-2"];
     const r = executionModeToN("targeted", { seats });
     expect(r.ok).toBe(true);
     expect(r.n).toBe(2);
@@ -971,7 +982,7 @@ describe("executionModeToN — N→seat mapping", () => {
   });
 
   test("targeted duplicate seats are deduped before counting : [a,a,b] → 2", () => {
-    const r = executionModeToN("targeted", { seats: ["qc-specialist", "qc-specialist", "qc-specialist-3"] });
+    const r = executionModeToN("targeted", { seats: ["qc-specialist", "qc-specialist", "qc-specialist-2"] });
     expect(r.ok).toBe(true);
     expect(r.n).toBe(2);
   });
@@ -982,16 +993,16 @@ describe("executionModeToN — N→seat mapping", () => {
     expect(r.n).toBe(1);
   });
 
-  test("targeted duplicate-heavy list within the 3-seat band → ok (unique ≤ 3)", () => {
+  test("targeted duplicate-heavy list within the 2-seat band → ok (unique ≤ 2)", () => {
     const r = executionModeToN("targeted", {
-      seats: ["qc-specialist", "qc-specialist", "qc-specialist-2", "qc-specialist-2", "qc-specialist-3"],
+      seats: ["qc-specialist", "qc-specialist", "qc-specialist-2", "qc-specialist-2"],
     });
     expect(r.ok).toBe(true);
-    expect(r.n).toBe(3);
+    expect(r.n).toBe(2);
   });
 
-  test("targeted 4+ DISTINCT seats still → dispatch.execution-mode.too-many-seats", () => {
-    const seats = ["qc-specialist", "qc-specialist-2", "qc-specialist-3", "qc-specialist-4"];
+  test("targeted 3+ DISTINCT seats → dispatch.execution-mode.too-many-seats", () => {
+    const seats = ["qc-specialist", "qc-specialist-2", "qc-specialist-3"];
     const r = executionModeToN("targeted", { seats });
     expect(r.ok).toBe(false);
     expect(r.violations.some((v) => v.code === "dispatch.execution-mode.too-many-seats")).toBe(true);
@@ -1004,15 +1015,15 @@ describe("executionModeToN — N→seat mapping", () => {
     expect(r.violations.some((v) => v.code === "dispatch.execution-mode.missing-seats")).toBe(true);
   });
 
-  test("targeted with exactly 3 seats → 3 (upper band, full tri)", () => {
-    const seats = ["qc-specialist", "qc-specialist-2", "qc-specialist-3"];
+  test("targeted with exactly 2 seats → 2 (upper band, full dual)", () => {
+    const seats = ["qc-specialist", "qc-specialist-2"];
     const r = executionModeToN("targeted", { seats });
     expect(r.ok).toBe(true);
-    expect(r.n).toBe(3);
+    expect(r.n).toBe(2);
   });
 
-  test("targeted with 4+ seats → dispatch.execution-mode.too-many-seats", () => {
-    const seats = ["qc-specialist", "qc-specialist-2", "qc-specialist-3", "qc-specialist-4"];
+  test("targeted with 3+ seats → dispatch.execution-mode.too-many-seats", () => {
+    const seats = ["qc-specialist", "qc-specialist-2", "extra-seat"];
     const r = executionModeToN("targeted", { seats });
     expect(r.ok).toBe(false);
     expect(r.n).toBeUndefined();
@@ -1050,36 +1061,42 @@ describe("executionModeToN — N→seat mapping", () => {
   });
 });
 
-describe("assertTriIdentity — tri identity gate", () => {
-  const TRI = ["qc-specialist", "qc-specialist-2", "qc-specialist-3"];
+describe("assertDualIdentity — dual identity gate", () => {
+  const DUAL = ["qc-specialist", "qc-specialist-2"];
 
   test("exact initial-wave roles pass (any order)", () => {
-    expect(assertTriIdentity([...TRI]).ok).toBe(true);
-    expect(assertTriIdentity([...TRI].reverse()).ok).toBe(true);
+    expect(assertDualIdentity([...DUAL]).ok).toBe(true);
+    expect(assertDualIdentity([...DUAL].reverse()).ok).toBe(true);
   });
 
-  test("missing seat → dispatch.tri-identity.invalid", () => {
-    const r = assertTriIdentity(["qc-specialist", "qc-specialist-2"]);
+  test("missing seat → dispatch.dual-identity.invalid", () => {
+    const r = assertDualIdentity(["qc-specialist"]);
     expect(r.ok).toBe(false);
-    expect(r.violations.some((v) => v.code === "dispatch.tri-identity.invalid")).toBe(true);
+    expect(r.violations.some((v) => v.code === "dispatch.dual-identity.invalid")).toBe(true);
   });
 
-  test("duplicate seat → dispatch.tri-identity.invalid", () => {
-    const r = assertTriIdentity(["qc-specialist", "qc-specialist", "qc-specialist-3"]);
+  test("duplicate seat → dispatch.dual-identity.invalid", () => {
+    const r = assertDualIdentity(["qc-specialist", "qc-specialist"]);
     expect(r.ok).toBe(false);
-    expect(r.violations.some((v) => v.code === "dispatch.tri-identity.invalid")).toBe(true);
+    expect(r.violations.some((v) => v.code === "dispatch.dual-identity.invalid")).toBe(true);
   });
 
-  test("wrong role (e.g. general-purpose reviewer) → dispatch.tri-identity.invalid", () => {
-    const r = assertTriIdentity(["qc-specialist", "qc-specialist-2", "reviewer"]);
+  test("wrong role (e.g. general-purpose reviewer) → dispatch.dual-identity.invalid", () => {
+    const r = assertDualIdentity(["qc-specialist", "reviewer"]);
     expect(r.ok).toBe(false);
-    expect(r.violations.some((v) => v.code === "dispatch.tri-identity.invalid")).toBe(true);
+    expect(r.violations.some((v) => v.code === "dispatch.dual-identity.invalid")).toBe(true);
   });
 
-  test("empty roles → dispatch.tri-identity.invalid", () => {
-    const r = assertTriIdentity([]);
+  test("retired third seat → dispatch.dual-identity.invalid", () => {
+    const r = assertDualIdentity(["qc-specialist", "qc-specialist-2", "qc-specialist-3"]);
     expect(r.ok).toBe(false);
-    expect(r.violations.some((v) => v.code === "dispatch.tri-identity.invalid")).toBe(true);
+    expect(r.violations.some((v) => v.code === "dispatch.dual-identity.invalid")).toBe(true);
+  });
+
+  test("empty roles → dispatch.dual-identity.invalid", () => {
+    const r = assertDualIdentity([]);
+    expect(r.ok).toBe(false);
+    expect(r.violations.some((v) => v.code === "dispatch.dual-identity.invalid")).toBe(true);
   });
 });
 
@@ -2579,5 +2596,69 @@ describe("readAssignmentSource — provenance, terminal refusals, file-type guar
     if (result.ok) throw new Error("unreachable");
     expect(result.code).toBe("dispatch.assignment.ambiguous");
     expect(result.fix).toContain("inert");
+  });
+});
+
+describe("prototyper non-branch notes-write path", () => {
+  test("gitignored control-domain prototyper notes writes omit branch forms while tracked writes stay gated", () => {
+    const root = mkdtempSync(join(tmpdir(), "dispatch-proto-notes-"));
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: root, stdio: ["ignore", "ignore", "ignore"] });
+    try {
+      git("init", "-q", "-b", "main");
+      git("config", "user.name", "Fixture");
+      git("config", "user.email", "fixture@example.invalid");
+      writeFileSync(join(root, ".gitignore"), ".mstar/\n");
+      git("add", ".gitignore");
+      git("commit", "-qm", "fixture");
+      const notesDraft = assignment({
+        execute_as: "prototyper",
+        working_branch: undefined,
+        write_domain: "control",
+        worktree_path: root,
+        control_write_paths: [".mstar/notes/2026-12-21/demo/prototypes/"],
+        task_budget: "one round",
+        enforcement: "hard",
+      });
+      expect(validateAssignmentFields(notesDraft).ok).toBe(true);
+      expect(composeDispatchGate(notesDraft, { cwd: root }).ok).toBe(true);
+
+      const trackedProto = assignment({
+        execute_as: "prototyper",
+        working_branch: undefined,
+        write_domain: "control",
+        worktree_path: root,
+        control_write_paths: ["tracked.txt"],
+        task_budget: "one round",
+        enforcement: "hard",
+      });
+      expect(composeDispatchGate(trackedProto, { cwd: root }).violations.map((v) => v.code)).toContain(
+        "dispatch.control-write.target-committable",
+      );
+
+      const workProto = assignment({
+        execute_as: "prototyper",
+        working_branch: undefined,
+        write_domain: "work",
+        task_budget: "one round",
+      });
+      expect(validateAssignmentFields(workProto).violations.map((v) => v.code)).toContain(
+        "assignment.field.branch-missing",
+      );
+
+      const devControl = assignment({
+        execute_as: "fullstack-dev",
+        working_branch: undefined,
+        write_domain: "control",
+        worktree_path: root,
+        control_write_paths: [".mstar/notes/2026-12-21/demo/prototypes/"],
+        task_budget: "one round",
+      });
+      const devCodes = validateAssignmentFields(devControl).violations.map((v) => v.code);
+      expect(devCodes).toContain("assignment.field.control-write-missing-branch");
+      expect(devCodes).toContain("assignment.field.branch-missing");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

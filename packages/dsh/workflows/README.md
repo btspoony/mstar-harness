@@ -20,17 +20,17 @@ return_shape: structured verdict/findings JSON matching the seat schema; stop wh
 
 Each script's `meta` object declares the dsh `workflow` call metadata: `name` (short kebab-case), `description` (required string), optional `whenToUse` (string), and optional `phases[] = { title, detail? }` matching literal `phase()` / `agent({ phase })` strings.
 
-### 1. Plan QC Tri-Review (`mstar-qc-tri`)
+### 1. Plan QC Dual-Review (`mstar-qc-dual`)
 
-**File** `@mstar-harness/dsh/workflows/mstar-qc-tri.js`
+**File** `@mstar-harness/dsh/workflows/mstar-qc-dual.js`
 
 **`meta`**
 ```json
-{"name":"mstar-qc-tri","description":"Plan QC tri-review: three independent read-only QC seats over one review range, each returning a verdict envelope.","whenToUse":"dsh host, execution_mode: sdd — the changed-scope plan QC tri instead of three subagent dispatches.","phases":[{"title":"qc-tri","detail":"Three concurrent read-only QC seats over the same review range."}]}
+{"name":"mstar-qc-dual","description":"Plan QC dual-review: two independent read-only QC seats over one review range, each returning a verdict envelope.","whenToUse":"dsh host, execution_mode: sdd — the changed-scope plan QC dual instead of two subagent dispatches.","phases":[{"title":"qc-dual","detail":"Two concurrent read-only QC seats over the same review range."}]}
 ```
 
 - **Required `args` (non-empty strings):** `planId`, `planPath`, `range`, `reviewCwd`, `branch`, `sddDir`.
-- **Guards & behavior:** Throws `mstar-qc-tri missing args: ...` on missing/empty required strings. Runs 3 parallel read-only seats (`qc-specialist`, `qc-specialist-2`, `qc-specialist-3`) returning `VERDICT` envelopes (`seat`, `verdict`, `summary`, `findings`). A `null` slot means that child failed — re-dispatch that seat or report `Blocked`; never synthesize a missing verdict.
+- **Guards & behavior:** Throws `mstar-qc-dual missing args: ...` on missing/empty required strings. Runs 2 parallel read-only seats (`qc-specialist`, `qc-specialist-2`) writing `qc1.md` / `qc2.md` and returning `VERDICT` envelopes (`seat`, `verdict`, `summary`, `findings`). A `null` slot means that child failed — re-dispatch that seat or report `Blocked`; never synthesize a missing verdict.
 
 ### 2. Codebase Audit Fan-Out (`mstar-audit-fanout`)
 

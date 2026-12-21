@@ -54,5 +54,5 @@ Global engineering invariants apply to all harness roles; implementation practic
 加载顺序只由 **`references/entry-contract.md`** 的 `### Boot chain` 定义；各角色的追加读物由 **`mstar-roles`** § Load Order 的 preset 菜单拥有。本 skill 只保留三条执行约定：
 
 - **Entry 解析**：Mode / View / Boot 由 entry contract 决定，任何 skill 正文都不复述这条链。
-- **专题 skill**：各自 Load Order 只声明 core-first 加自身前置，从不重述全局链；standalone task pack 使用 entry contract 的 bounded boot。
+- **专题 skill**：生命周期专题声明 core-first 加自身前置；Layer 3 纯领域方法按需独立加载，从不重述全局链。
 - **主题按需**：每任务 **1–3** 个专题 skill，从专题索引取；宿主只适配调用方式。

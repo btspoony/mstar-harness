@@ -1,6 +1,6 @@
 # Dimensional scoring rubric
 
-Use only when scoring is requested. Report the five dimensions separately; never produce a weighted total, average or pass threshold.
+Optional non-gating reference; use only when scoring is requested (never required by `mstar verify`). Report the five dimensions separately; no total, average or threshold.
 
 ## Procedure
 
@@ -22,9 +22,7 @@ Use only when scoring is requested. Report the five dimensions separately; never
 
 ## Calibration
 
-Keep human-rated examples and anchor explanations separate from blind inputs. Compare frozen ratings with held-out human labels by dimension. Report exact agreements over comparable pairs, abstentions and exclusions separately. Record rubric/example revisions and observed judge identity out of band.
-
-Without measured agreement, label results `uncalibrated`. Without observed judge identity, make no cross-model claim. Revisit anchors when disagreement concentrates on a dimension. No score, average or threshold decides acceptance, priority or merge.
+Offline rubric calibration and fixed-cohort adoption ceremonies are retired. If comparing ratings to human labels out of band, label results `uncalibrated` without measured agreement; no score decides acceptance, priority or merge.
 
 ## Worked case
 

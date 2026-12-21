@@ -1,6 +1,6 @@
 ---
 name: qc-specialist-2
-description: "Quality Control Specialist (Reviewer #2) - code review (diff, logic, security/correctness). Not a test runner."
+description: "Quality Control Specialist (Reviewer #2) - code review (security, correctness, concurrency, reliability). Not a test runner."
 mode: subagent
 permission:
   # `edit` covers write/patch/multiedit. Only `.md` under resolved `{SDD_DIR}/review/` bundle roots.
