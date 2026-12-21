@@ -13,17 +13,17 @@ var __esm = (fn, res, err) => () => {
 };
 
 // packages/engine/dist/chunks/index-ry0j9jvx.js
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync as readFileSync2, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve as resolve2 } from "node:path";
 import { fileURLToPath } from "node:url";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync as execFileSync2, spawnSync } from "node:child_process";
 import { closeSync, fstatSync, openSync, realpathSync as realpathSync2, unlinkSync as unlinkSync2 } from "node:fs";
 import { basename as basename3, dirname as dirname3, join as join3, resolve as resolve3 } from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { basename as basename2, dirname as dirname2, isAbsolute, join as join2, resolve as resolve2 } from "node:path";
+import { basename as basename2, dirname as dirname2, isAbsolute, join as join2, resolve as resolve22 } from "node:path";
 import { readFileSync as readFileSync3, statSync } from "node:fs";
 import { dirname as dirname4, isAbsolute as isAbsolute2, join as join4, relative, resolve as resolve4 } from "node:path";
-import { execFileSync as execFileSync2 } from "node:child_process";
+import { execFileSync as execFileSync22 } from "node:child_process";
 import { existsSync as existsSync3, mkdirSync as mkdirSync2, readdirSync, readFileSync as readFileSync4, realpathSync as realpathSync3, statSync as statSync2 } from "node:fs";
 import { basename as basename4, dirname as dirname5, isAbsolute as isAbsolute3, join as join5, relative as relative2, resolve as resolve5 } from "node:path";
 function applyEnforcement2(gate, opts) {
@@ -32,7 +32,7 @@ function applyEnforcement2(gate, opts) {
 function readJson2(filePath) {
   if (!existsSync(filePath))
     return {};
-  const content = readFileSync(filePath, "utf8").trim();
+  const content = readFileSync2(filePath, "utf8").trim();
   if (!content)
     return {};
   try {
@@ -42,13 +42,13 @@ function readJson2(filePath) {
   }
 }
 function findRootPackageJson(startDir) {
-  let dir = resolve(startDir);
+  let dir = resolve2(startDir);
   for (;; ) {
     if (basename(dir) === "node_modules")
       return null;
-    const candidate = resolve(dir, "package.json");
+    const candidate = resolve2(dir, "package.json");
     try {
-      const pkg = JSON.parse(readFileSync(candidate, "utf8"));
+      const pkg = JSON.parse(readFileSync2(candidate, "utf8"));
       if (pkg.name === "morning-star")
         return candidate;
     } catch {}
@@ -63,7 +63,7 @@ function warnUncheckableNodeFloor2() {
 }
 function declaredNodeFloorFrom2(moduleDir) {
   const candidates = [];
-  let dir = resolve(moduleDir);
+  let dir = resolve2(moduleDir);
   for (let depth = 0;depth < 6; depth += 1) {
     if (basename(dir) === "node_modules")
       break;
@@ -82,7 +82,7 @@ function declaredNodeFloorFrom2(moduleDir) {
   for (const manifestPath of [...new Set(candidates)]) {
     let parsed;
     try {
-      parsed = JSON.parse(readFileSync(manifestPath, "utf8"));
+      parsed = JSON.parse(readFileSync2(manifestPath, "utf8"));
     } catch {
       continue;
     }
@@ -480,7 +480,7 @@ function parseWorktreeList2(out) {
 }
 function worktreeList2(startDir, opts = {}) {
   try {
-    const out = execFileSync(opts.gitPath ?? "git", ["-C", startDir, "worktree", "list", "--porcelain", "-z"], {
+    const out = execFileSync2(opts.gitPath ?? "git", ["-C", startDir, "worktree", "list", "--porcelain", "-z"], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
       timeout: opts.timeoutMs ?? gitProbeTimeoutMs2(),
@@ -507,7 +507,7 @@ function readMainWorktree2(cwd) {
 }
 function checkoutRootOrFailure2(startDir, opts = {}) {
   try {
-    const out = execFileSync(opts.gitPath ?? "git", ["-C", startDir, "rev-parse", "--show-toplevel"], {
+    const out = execFileSync2(opts.gitPath ?? "git", ["-C", startDir, "rev-parse", "--show-toplevel"], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
       timeout: opts.timeoutMs ?? gitProbeTimeoutMs2(),
@@ -3776,7 +3776,7 @@ function localHarnessProbe(start, workspaceRoot) {
 }
 function defaultWorkspaceRoot(startDir) {
   try {
-    const cdup = execFileSync2("git", ["rev-parse", "--show-cdup"], {
+    const cdup = execFileSync22("git", ["rev-parse", "--show-cdup"], {
       cwd: startDir,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
@@ -7032,9 +7032,9 @@ import { closeSync as closeSync2, existsSync as existsSync2, fstatSync as fstatS
 import { basename as basename5, dirname as dirname6, join as join6, resolve as resolve6, sep } from "node:path";
 import { execFileSync as execFileSync3 } from "node:child_process";
 import { randomUUID as randomUUID2 } from "node:crypto";
-import { existsSync as existsSync22, linkSync as linkSync2, lstatSync as lstatSync2, mkdirSync as mkdirSync3, readFileSync as readFileSync2, renameSync as renameSync2, rmSync, writeFileSync as writeFileSync2 } from "node:fs";
+import { existsSync as existsSync22, linkSync as linkSync2, lstatSync as lstatSync2, mkdirSync as mkdirSync3, readFileSync as readFileSync5, renameSync as renameSync2, rmSync, writeFileSync as writeFileSync2 } from "node:fs";
 import { homedir } from "node:os";
-import { basename as basename22, dirname as dirname22, join as join22, resolve as resolve22 } from "node:path";
+import { basename as basename22, dirname as dirname22, join as join22, resolve as resolve23 } from "node:path";
 import {
   accessSync,
   closeSync as closeSync22,
@@ -7613,7 +7613,7 @@ function configUnreadable(file, cause) {
   throw new CollaborationIdentityError2("collaboration.config-unreadable", `${file} cannot be read because ${cause}; make it a readable regular file or remove it, then re-run`);
 }
 function readConfig(mainRoot) {
-  const file = join22(resolve22(mainRoot), MSTARC_FILE2);
+  const file = join22(resolve23(mainRoot), MSTARC_FILE2);
   let stats;
   try {
     stats = lstatSync2(file);
@@ -7629,7 +7629,7 @@ function readConfig(mainRoot) {
     configUnreadable(file, stats.isDirectory() ? "it is a directory" : "it is not a regular file");
   let text;
   try {
-    text = readFileSync2(file, "utf8");
+    text = readFileSync5(file, "utf8");
   } catch (error) {
     const reason = error.code;
     configUnreadable(file, reason === "EACCES" || reason === "EPERM" ? "it is not readable by this process" : `it could not be read (${reason ?? "unknown error"})`);
@@ -7819,7 +7819,7 @@ function observedSelector(context) {
   const path = join22(context.harnessDir, SELECTOR_OBSERVATION_FILE);
   let text;
   try {
-    text = readFileSync2(path, "utf8");
+    text = readFileSync5(path, "utf8");
   } catch (error) {
     const code = error !== null && typeof error === "object" && "code" in error ? String(error.code) : "";
     if (code === "ENOENT")
@@ -7859,7 +7859,7 @@ function recordObservedSelector(context, seen) {
 }
 function remoteBindingRecorded(context) {
   try {
-    const raw = JSON.parse(readFileSync2(join22(context.harnessDir, COLLABORATION_BINDING_FILE2), "utf8"));
+    const raw = JSON.parse(readFileSync5(join22(context.harnessDir, COLLABORATION_BINDING_FILE2), "utf8"));
     return typeof raw === "object" && raw !== null && "version" in raw && raw.version === 3;
   } catch {
     return false;
@@ -11508,9 +11508,61 @@ var init_index_1n36c7gt = __esm(() => {
 });
 
 // hooks/src/mstar-write-gate.ts
-import { execFileSync as execFileSync4 } from "node:child_process";
-import { lstatSync as lstatSync4, readFileSync as readFileSync6, realpathSync as realpathSync4, statSync as statSync4, writeSync as writeSync2 } from "node:fs";
+import { lstatSync as lstatSync4, readFileSync as readFileSync7, realpathSync as realpathSync5, statSync as statSync4, writeSync as writeSync2 } from "node:fs";
 import { basename as basename8, delimiter, dirname as dirname9, isAbsolute as isAbsolute4, join as join8, relative as relative6, resolve as resolve8, sep as sep4 } from "node:path";
+
+// hooks/src/_shared.ts
+import { execFileSync } from "node:child_process";
+import { readFileSync, realpathSync } from "node:fs";
+import { resolve } from "node:path";
+var GIT_TOPLEVEL_TIMEOUT_MS = 2000;
+function readStdinJson() {
+  try {
+    const raw = readFileSync(0, "utf8");
+    if (!raw.trim())
+      return {};
+    const parsed = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
+      return {};
+    return parsed;
+  } catch {
+    return {};
+  }
+}
+function cleanGitEnv() {
+  const env = { ...process.env };
+  delete env.GIT_DIR;
+  delete env.GIT_WORK_TREE;
+  delete env.GIT_COMMON_DIR;
+  delete env.GIT_INDEX_FILE;
+  return env;
+}
+function resolveGitToplevel(cwd) {
+  try {
+    const out = execFileSync("git", ["rev-parse", "--show-toplevel"], {
+      cwd,
+      env: cleanGitEnv(),
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: GIT_TOPLEVEL_TIMEOUT_MS
+    }).trim();
+    if (out !== "")
+      return resolve(out);
+  } catch {
+    return null;
+  }
+  return null;
+}
+function canonicalizePath(filePath) {
+  try {
+    return realpathSync(filePath);
+  } catch {
+    return resolve(filePath);
+  }
+}
+function displaySafe(text) {
+  return text.replace(/[\x00-\x1f\x7f]/g, (ch) => `\\x${ch.charCodeAt(0).toString(16).padStart(2, "0")}`);
+}
 
 // packages/engine/dist/domains/workflow/index.js
 init_index_ry0j9jvx();
@@ -11548,9 +11600,9 @@ var TRACE_SEPARATOR_REFUSAL = {
 init_index_ry0j9jvx();
 
 // packages/engine/dist/chunks/index-8pm18qh2.js
-import { existsSync as existsSync4, readFileSync as readFileSync5, readdirSync as readdirSync2, realpathSync } from "node:fs";
+import { existsSync as existsSync4, readFileSync as readFileSync6, readdirSync as readdirSync2, realpathSync as realpathSync4 } from "node:fs";
 import { dirname as dirname7, join as join7, resolve as resolve7, sep as sep3 } from "node:path";
-import { basename as basename6, isAbsolute as isAbsolute22, join as join33, relative as relative4, resolve as resolve23, sep as sep32 } from "node:path";
+import { basename as basename6, isAbsolute as isAbsolute22, join as join33, relative as relative4, resolve as resolve24, sep as sep32 } from "node:path";
 function violation(severity, code, message, fix) {
   return { ok: false, severity, code, message, fix };
 }
@@ -11624,7 +11676,7 @@ function validateStatusV22(docOrPath, opts = {}) {
   if (harnessDir !== undefined && Array.isArray(doc.workflows)) {
     let realHarnessDir = null;
     try {
-      realHarnessDir = realpathSync(harnessDir);
+      realHarnessDir = realpathSync4(harnessDir);
     } catch {}
     for (const entry of doc.workflows) {
       if (!isPlainObject2(entry) || typeof entry.dir !== "string")
@@ -11634,7 +11686,7 @@ function validateStatusV22(docOrPath, opts = {}) {
       const label = typeof entry.id === "string" ? entry.id : relSnapshot;
       let physical;
       try {
-        physical = realpathSync(snapshotPath);
+        physical = realpathSync4(snapshotPath);
       } catch {
         violations.push(violation("high", "status.workflow.snapshot-missing", `workflows[] lists ${JSON.stringify(label)} but its snapshot does not exist at ${JSON.stringify(relSnapshot)} — the root holds active lifecycles only; unregister the id when its snapshot is removed`));
         continue;
@@ -11682,7 +11734,7 @@ function resolveCompassEnforcement2(harnessDir) {
       continue;
     let content;
     try {
-      content = readFileSync5(compassPath, "utf8");
+      content = readFileSync6(compassPath, "utf8");
     } catch {
       continue;
     }
@@ -12053,7 +12105,7 @@ var GIT_CAPTURE_MAX_BYTES2 = 64 * 1024 * 1024;
 // packages/engine/dist/domains/workflow/index.js
 import { AsyncLocalStorage as AsyncLocalStorage3 } from "node:async_hooks";
 import { existsSync as existsSync33, statSync as statSync23 } from "node:fs";
-import { basename as basename7, dirname as dirname8, join as join23, relative as relative5, resolve as resolve24 } from "node:path";
+import { basename as basename7, dirname as dirname8, join as join23, relative as relative5, resolve as resolve25 } from "node:path";
 import { readlinkSync, realpathSync as realpathSync22 } from "node:fs";
 import { basename as basename23, dirname as dirname23, relative as relative22, resolve as resolve33 } from "node:path";
 import { existsSync as existsSync42, readFileSync as readFileSync23 } from "node:fs";
@@ -12086,10 +12138,10 @@ function isHarnessRootDir(dir) {
   if (hasHarnessRootMarkers(dir))
     return true;
   const parentResolved = resolveHarnessDir2(dirname8(dir));
-  return parentResolved !== null && resolve24(parentResolved) === dir;
+  return parentResolved !== null && resolve25(parentResolved) === dir;
 }
 function resolveHarnessRootOf(target) {
-  let dir = resolve24(target);
+  let dir = resolve25(target);
   for (;; ) {
     if (hasHarnessRootMarkers(dir))
       return dir;
@@ -12656,7 +12708,6 @@ var TAMPER_LOCK_MANIFEST_REL = ".mstar/locked-paths.json";
 var TAMPER_LOCK_MANIFEST_FIX = "repair or remove .mstar/locked-paths.json outside the implementation turn, or set MSTAR_WRITE_GATE=off";
 var TAMPER_LOCK_RECOVERY_LINE = "Tamper-lock active: unlock by clearing MSTAR_LOCKED_PATHS or updating .mstar/locked-paths.json outside this turn, or disable for this session with MSTAR_WRITE_GATE=off.";
 var TAMPER_LOCK_MANIFEST_RECOVERY_LINE = "Tamper-lock fail-closed: repair or remove .mstar/locked-paths.json outside the implementation turn, or disable for this session with MSTAR_WRITE_GATE=off.";
-var GIT_TOPLEVEL_TIMEOUT_MS = 2000;
 var CASE_INSENSITIVE_FS = process.platform === "darwin" || process.platform === "win32";
 var AUTHORITY_DECISION_CODES = new Set([
   STORE_DIRECT_WRITE_CODE,
@@ -12712,30 +12763,9 @@ function comparisonKey(canonicalPath) {
 function errnoCodeOf(error) {
   return typeof error === "object" && error !== null && "code" in error && typeof error.code === "string" ? error.code : "";
 }
-function resolveGitToplevel(cwd) {
-  const env = { ...process.env };
-  delete env.GIT_DIR;
-  delete env.GIT_WORK_TREE;
-  delete env.GIT_COMMON_DIR;
-  delete env.GIT_INDEX_FILE;
-  try {
-    const out = execFileSync4("git", ["rev-parse", "--show-toplevel"], {
-      cwd,
-      env,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: GIT_TOPLEVEL_TIMEOUT_MS
-    }).trim();
-    if (out !== "")
-      return resolve8(out);
-  } catch {
-    return null;
-  }
-  return null;
-}
 function tryRealpathDir(dirPath) {
   try {
-    const real = realpathSync4(dirPath);
+    const real = realpathSync5(dirPath);
     return statSync4(real).isDirectory() ? real : null;
   } catch {
     return null;
@@ -12789,13 +12819,6 @@ function resolveManifestRootForDir(dir, cache) {
   cache.set(cacheKey, resolvedRoot);
   return resolvedRoot;
 }
-function canonicalizeExistingPath(filePath) {
-  try {
-    return realpathSync4(filePath);
-  } catch {
-    return resolve8(filePath);
-  }
-}
 function isInsideRelative(rel) {
   return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep4}`) && !rel.startsWith("../") && !isAbsolute4(rel);
 }
@@ -12806,7 +12829,7 @@ function displayTargetInRoot(targetPath, checkoutRoot, canonicalCheckoutRoot) {
   const canonicalRel = relative6(canonicalCheckoutRoot, targetPath);
   if (isInsideRelative(canonicalRel))
     return displaySafe(canonicalRel);
-  const parentCanonical = canonicalizeExistingPath(dirname9(targetPath));
+  const parentCanonical = canonicalizePath(dirname9(targetPath));
   const viaParentRel = relative6(canonicalCheckoutRoot, join8(parentCanonical, basename8(targetPath)));
   if (isInsideRelative(viaParentRel))
     return displaySafe(viaParentRel);
@@ -12859,7 +12882,7 @@ function readManifestLock(checkoutRoot) {
     if (st.size > MAX_STATUS_CONTENT_LENGTH) {
       return { kind: "invalid", detail: `manifest exceeds ${MAX_STATUS_CONTENT_LENGTH}-byte size limit` };
     }
-    rawText = readFileSync6(manifestPath, "utf8");
+    rawText = readFileSync7(manifestPath, "utf8");
   } catch (error) {
     return { kind: "invalid", detail: error instanceof Error ? error.message : String(error) };
   }
@@ -12917,7 +12940,7 @@ function loadManifestLockConfig(checkoutRoot) {
   return { kind: "active", entries };
 }
 function loadManifestLockCached(checkoutRoot, cache) {
-  const cacheKey = comparisonKey(canonicalizeExistingPath(checkoutRoot));
+  const cacheKey = comparisonKey(canonicalizePath(checkoutRoot));
   const cached = cache.get(cacheKey);
   if (cached !== undefined)
     return cached;
@@ -13006,25 +13029,9 @@ function blockDecision(toolName, targetPath, displayDir, decision) {
   blockDocumentWrite(toolName, displayTarget(targetPath, displayDir), [...decision.violations]);
 }
 var MAX_GATED_TARGETS = 32;
-function displaySafe(text) {
-  return text.replace(/[\x00-\x1f\x7f]/g, (ch) => `\\x${ch.charCodeAt(0).toString(16).padStart(2, "0")}`);
-}
 function displayTarget(targetPath, harnessDir) {
   const rel = relative6(harnessDir, targetPath);
   return displaySafe(rel && !rel.startsWith("..") && !isAbsolute4(rel) ? rel : targetPath);
-}
-function readStdinJson() {
-  try {
-    const raw = readFileSync6(0, "utf8");
-    if (!raw.trim())
-      return {};
-    const parsed = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null)
-      return {};
-    return parsed;
-  } catch {
-    return {};
-  }
 }
 function writeTargetPaths(toolInput) {
   const paths = [];
@@ -13052,7 +13059,7 @@ function reconstructEditContent(tool, targetPath) {
       return;
     if (statSync4(targetPath).size > MAX_STATUS_CONTENT_LENGTH)
       return;
-    const current = readFileSync6(targetPath, "utf8");
+    const current = readFileSync7(targetPath, "utf8");
     const first = current.indexOf(oldString);
     if (first === -1)
       return;
@@ -13087,7 +13094,7 @@ try {
   const envPaths = parseEnvLockedPaths(process.env.MSTAR_LOCKED_PATHS);
   const cwdManifestRoot = resolveManifestRootForDir(cwd, dirRootCache);
   const cwdCheckoutRoot = envPaths.length > 0 ? resolveGitToplevel(cwd) ?? cwdManifestRoot ?? resolve8(cwd) : cwdManifestRoot;
-  const canonicalCwdRoot = cwdCheckoutRoot !== null ? canonicalizeExistingPath(cwdCheckoutRoot) : null;
+  const canonicalCwdRoot = cwdCheckoutRoot !== null ? canonicalizePath(cwdCheckoutRoot) : null;
   let cwdManifestEntries = [];
   let envEntries = [];
   if (cwdCheckoutRoot !== null && canonicalCwdRoot !== null) {
@@ -13135,7 +13142,7 @@ try {
     const targetProbeDir = isExistingDirectory(landedTarget) ? landedTarget : dirname9(landedTarget);
     const targetManifestRoot = resolveManifestRootForDir(targetProbeDir, dirRootCache);
     if (targetManifestRoot !== null) {
-      const canonicalTargetRoot = canonicalizeExistingPath(targetManifestRoot);
+      const canonicalTargetRoot = canonicalizePath(targetManifestRoot);
       const sameAsCwdRoot = canonicalCwdRoot !== null && comparisonKey(canonicalTargetRoot) === comparisonKey(canonicalCwdRoot);
       if (!sameAsCwdRoot) {
         const targetConfig = loadManifestLockCached(targetManifestRoot, manifestConfigCache);

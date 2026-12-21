@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 
+// see scripts/package-qoder-plugin.ts: copied standalone without hooks/src/, so emitHookStatus stays inlined until scripts/build-zcode-hooks.ts bundles git-guard.mjs.
 function emitHookStatus(update) {
   if (!process.env.REX_BLOCK || process.env.MSTAR_REX_STATUS === "0" || process.env.MSTAR_REX_STATUS === "off") return;
   const pairs = ["id=mstar/hook", "app=mstar", `state=${update.state}`];
@@ -372,10 +373,45 @@ function inspectDestructiveGit(inv) {
   }
 
   if (inv.sub === "checkout") {
-    if (argv.slice(1).includes("--")) {
+    const args = argv.slice(1);
+    if (args.includes("--")) {
       return destructiveGitReason(
         "git checkout -- <path>",
         "stash or commit changes first, or switch branches without '--' (for example git checkout -b <branch>)",
+      );
+    }
+    if (args.includes("--help") || args.includes("-h")) return null;
+    const checkoutValueOpts = new Set([
+      "-b",
+      "-B",
+      "-U",
+      "--orphan",
+      "--conflict",
+      "--pathspec-from-file",
+      "--unified",
+      "--inter-hunk-context",
+    ]);
+    const positionals = [];
+    for (let i = 0; i < args.length; i += 1) {
+      const token = args[i];
+      if (token.startsWith("--")) {
+        if (!token.includes("=") && checkoutValueOpts.has(token)) i += 1;
+        continue;
+      }
+      if (token.startsWith("-") && token !== "-") {
+        if (checkoutValueOpts.has(token)) i += 1;
+        continue;
+      }
+      positionals.push(token);
+    }
+    if (positionals.some((tok) => {
+      const normalized = path.posix.normalize(tok);
+      return normalized === "." || normalized === "./";
+    })) {
+      const label = positionals.length === 1 ? positionals[0] : `${positionals[0]} ${positionals[1]}`;
+      return destructiveGitReason(
+        `git checkout ${label}`,
+        "stash or commit changes first, or switch branches without a working-tree pathspec (for example git checkout -b <branch>)",
       );
     }
     return null;
@@ -724,49 +760,46 @@ try {
   const pushInvocations = invocations.filter((inv) => inv.sub === "push");
   if (commitInvocations.length === 0 && pushInvocations.length === 0) process.exit(0);
 
-  const gated = invocations.find((inv) => inv.sub === "commit" || inv.sub === "push");
-  const workCwd = gated.dirHint
-    ? path.isAbsolute(gated.dirHint)
-      ? gated.dirHint
-      : path.join(cwd, gated.dirHint)
-    : cwd;
+  for (const inv of commitInvocations) {
+    if (isEnvEnabled(inv.env, "MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT")) continue;
+    const workCwd = inv.dirHint
+      ? path.isAbsolute(inv.dirHint)
+        ? inv.dirHint
+        : path.join(cwd, inv.dirHint)
+      : cwd;
 
-  let root;
-  try {
-    root = gitOut(["rev-parse", "--show-toplevel"], workCwd);
-  } catch {
-    process.exit(0); // not a git repo
-  }
+    let root;
+    try {
+      root = gitOut(["rev-parse", "--show-toplevel"], workCwd);
+    } catch {
+      continue;
+    }
 
-  const unescapedCommit = commitInvocations.some(
-    (inv) => !isEnvEnabled(inv.env, "MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT"),
-  );
-  if (unescapedCommit) {
     let branch = "";
     try {
       branch = gitOut(["rev-parse", "--abbrev-ref", "HEAD"], root);
     } catch {
-      process.exit(0);
+      continue;
     }
-    if (branch && branch !== "HEAD") {
-      // symbolic-ref prints the fully qualified ref (refs/remotes/origin/main)
-      let defaultBranch = "";
-      try {
-        defaultBranch = gitOut(["symbolic-ref", "refs/remotes/origin/HEAD"], root).replace(
-          /^refs\/remotes\/origin\//,
-          "",
-        );
-      } catch {
-        defaultBranch = /^(main|master)$/.test(branch) ? branch : "";
-      }
-      if (defaultBranch && branch === defaultBranch) {
-        deny(
-          `Morning Star branch gate (mstar-branch-worktree): direct commits on the default protected branch \`${branch}\` are blocked. ` +
-            `Work on a feature/working branch (e.g. \`git checkout -b feature/<slug>\`), or — only with an explicit ` +
-            `\`Branch policy: direct on ${branch}\` decision — re-run with MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT=1 ` +
-            `(set it in the session environment, or prefix the command: \`MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT=1 <command>\`).`,
-        );
-      }
+    if (!branch || branch === "HEAD") continue;
+
+    // symbolic-ref prints the fully qualified ref (refs/remotes/origin/main)
+    let defaultBranch = "";
+    try {
+      defaultBranch = gitOut(["symbolic-ref", "refs/remotes/origin/HEAD"], root).replace(
+        /^refs\/remotes\/origin\//,
+        "",
+      );
+    } catch {
+      defaultBranch = /^(main|master)$/.test(branch) ? branch : "";
+    }
+    if (defaultBranch && branch === defaultBranch) {
+      deny(
+        `Morning Star branch gate (mstar-branch-worktree): direct commits on the default protected branch \`${branch}\` are blocked. ` +
+          `Work on a feature/working branch (e.g. \`git checkout -b feature/<slug>\`), or — only with an explicit ` +
+          `\`Branch policy: direct on ${branch}\` decision — re-run with MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT=1 ` +
+          `(set it in the session environment, or prefix the command: \`MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT=1 <command>\`).`,
+      );
     }
   }
 
