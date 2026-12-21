@@ -3632,6 +3632,8 @@ describe("checkUserFacingDocReferences — Guard 20 user-facing doc references",
         "`mstar_report` is not published.",
         "`mstar_report` is no longer published.",
         "`mstar_report` was removed.",
+        "`mstar_report` without redaction.",
+        "`mstar_report` never writes.",
         "```bash",
         "echo ready | mstar report",
         "```",
@@ -3643,7 +3645,9 @@ describe("checkUserFacingDocReferences — Guard 20 user-facing doc references",
       expect(result.failures.some((row) => row.includes("INSTALL.md:4"))).toBe(false);
       expect(result.failures.some((row) => row.includes("INSTALL.md:5"))).toBe(false);
       expect(result.failures.some((row) => row.includes("INSTALL.md:6"))).toBe(false);
-      expect(result.failures.some((row) => row.includes("INSTALL.md:8") && row.includes("mstar report"))).toBe(true);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:7") && row.includes("mstar_report"))).toBe(true);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:8") && row.includes("mstar_report"))).toBe(true);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:10") && row.includes("mstar report"))).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

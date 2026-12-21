@@ -3070,7 +3070,7 @@ function hasNegatedMention(text: string, index: number): boolean {
   const prefix = text.slice(Math.max(0, index - 80), index);
   const suffix = text.slice(index, index + 80);
   return /(?<![\w-])(?:removed|retired|retires|never|without|not|no longer|no)(?![\w-])[^.;]*$/i.test(prefix) ||
-    /^`?[^`]*`?\s*(?:is|are|was|were)?\s*(?:removed|retired|retires|never|without|not|no longer|no)\b/i.test(suffix);
+    /^`?[^`]*`?\s*(?:(?:is|are|was|were)\s+(?:not|never|no longer|removed|retired|retires)|(?:not|no longer|removed|retired|retires))\b/i.test(suffix);
 }
 
 /**
