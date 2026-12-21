@@ -2919,6 +2919,48 @@ describe("mstar worktree cleanup — iteration-stack layer refs", () => {
     }
   }, 60000);
 
+  test("head-scoped merged-PR probe removes an exact squash-merged branch past the 1000-row cap", async () => {
+    const fx = await layerFixture("mstar-cleanup-squash-cap-");
+    const home = dirname(fx.root);
+    const shim = installGhShim(home);
+    try {
+      const layer = "iteration-stack/iter-1/s01";
+      git(["branch", layer], fx.root);
+      const tmp = join(fx.root, "wt-squash-cap");
+      git(["worktree", "add", "-q", tmp, layer], fx.root);
+      writeFileSync(join(tmp, "squash.txt"), "squash\n");
+      git(["add", "-A"], tmp);
+      git(["commit", "-q", "-m", "squash work"], tmp);
+      const tip = git(["rev-parse", "HEAD"], tmp);
+      git(["worktree", "remove", tmp], fx.root);
+      const unrelated = Array.from({ length: 1000 }, (_, index) => ({
+        headRefName: `feature/unrelated-${index}`,
+        headRefOid: String(index).padStart(40, "0"),
+        baseRefName: fx.mainBranch,
+        mergedAt: "2026-11-01T00:00:00Z",
+      }));
+      const merged = JSON.stringify([
+        ...unrelated,
+        { headRefName: layer, headRefOid: tip, baseRefName: fx.mainBranch, mergedAt: "2026-12-01T00:00:00Z" },
+      ]);
+      const run = runCli(["worktree", "cleanup", "--workflow", "iter-1", "--harness", fx.root], fx.root, {
+        ...shim.env,
+        MSTAR_GH_PR_LIST: "[]",
+        MSTAR_GH_MERGED_PR_LIST: merged,
+      });
+      expect(run.exitCode, run.stdout + run.stderr).toBe(0);
+      expect(decisionRows(run)).toContain(`remove | local-branch | ${layer} | cleanup.remove.merged`);
+      const probe = readGhLog(shim.logPath).find((entry) => entry.argv[0] === "pr" && entry.argv[1] === "list");
+      expect(probe).toBeDefined();
+      expect(probe!.argv).toContain("--head");
+      expect(probe!.argv[probe!.argv.indexOf("--head") + 1]).toBe(layer);
+      expect(probe!.argv).toContain("--base");
+      expect(probe!.argv[probe!.argv.indexOf("--base") + 1]).toBe(fx.mainBranch);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  }, 60000);
+
   test("a layer ref of another workflow stays foreign and still gates the probe", async () => {
     const fx = await layerFixture("mstar-cleanup-layer-foreign-");
     const home = dirname(fx.root);
