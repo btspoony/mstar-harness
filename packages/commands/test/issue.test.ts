@@ -1186,22 +1186,22 @@ describe("issue command family", () => {
       expect(leafRefused.message).toContain("project-manager");
       expect(leafRefused.message).toContain("mgr");
       expect(leafRefused.message).toContain("orche");
+      const moveSeatRecovery = issueRecoveryFor(
+        "issue.move",
+        "issue.scope-refused",
+        leafRefused.message,
+        issueId,
+        "<id>",
+      );
+      expect(moveSeatRecovery).toContain("--actor project-manager");
+      expect(moveSeatRecovery).toContain("--actor mgr");
+      expect(moveSeatRecovery).toContain("--actor orche");
     }
 
     const reopenRecovery = issueRecoveryFor("issue.reopen", "issue.scope-refused", "refused", issueId, "<id>");
     expect(reopenRecovery).toContain("--actor project-manager");
     expect(reopenRecovery).toContain("--actor mgr");
     expect(reopenRecovery).toContain("--actor orche");
-    const moveSeatRecovery = issueRecoveryFor(
-      "issue.move",
-      "issue.scope-refused",
-      'Actor "fullstack-dev" does not hold an authorized issue-write seat (project-manager, mgr, orche).',
-      issueId,
-      "<id>",
-    );
-    expect(moveSeatRecovery).toContain("--actor project-manager");
-    expect(moveSeatRecovery).toContain("--actor mgr");
-    expect(moveSeatRecovery).toContain("--actor orche");
     const moveRouteRecovery = issueRecoveryFor("issue.move", "issue.scope-refused", "requires --to-authority", issueId, "<id>");
     expect(moveRouteRecovery).toContain("--to-authority");
     expect(moveRouteRecovery).toContain("mgr");
