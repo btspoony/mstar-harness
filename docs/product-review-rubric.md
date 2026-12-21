@@ -2,7 +2,7 @@
 
 Rubric revision `r1` (2026-12-16). Status: **uncalibrated** — no human-rated anchor set is recorded yet, so every score without recorded agreement is reported as `uncalibrated`.
 
-The decision this rubric serves is the [goal-contracted delivery with independent blind product review](adr/proposed/process/2026-12-11-goal-driven-delivery.md). It is a durable process document only: no judge service, scoring dependency, store row, schema field or command accompanies it. The runtime scoring method is [`scoring-rubric.md`](../skills/mstar-verification/references/evaluation/scoring-rubric.md), and the blind packet and eligibility rules are [`blind-review.md`](../skills/mstar-verification/references/evaluation/blind-review.md).
+The decision this rubric formerly served is archived at [goal-contracted delivery with independent blind product review](adr/archived/process/2026-12-11-goal-driven-delivery.md), superseded by [RC7 light-ceremony convergence](adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md). It is an optional, durable process document only: no judge service, scoring dependency, store row, schema field or command accompanies it, and offline anchor calibration is retired as a promotion gate. The runtime scoring method is [`scoring-rubric.md`](../skills/mstar-verification/references/evaluation/scoring-rubric.md), and the blind packet and eligibility rules are [`blind-review.md`](../skills/mstar-verification/references/evaluation/blind-review.md).
 
 ## Dimensions and observable anchors
 

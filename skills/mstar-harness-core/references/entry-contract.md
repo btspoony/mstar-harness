@@ -6,12 +6,12 @@
 
 | Mode | Owner | Scope |
 |------|-------|-------|
-| `orchestration` | `orche` | Top-level cross-session orchestration: faces the Owner, launches/patrols `pm` / `mgr` / `drt` sessions (including parallel `pm` tracks in isolated sibling worktrees and co-launched `mgr` sidecars per `orche/references/dispatch.md`), aggregates progress/evidence, steers on confirmed drift and relays bounded messages; no product branches, `store.db` plan rows, Done, merge execution or PM Acceptance (PR Merge Sign-Off is opt-in Owner-delegated only per `mstar-dispatch-gates`) |
+| `orchestration` | `orche` | Cross-session orchestration: faces Owner, launches/patrols `pm`/`mgr`/`drt`, steers drift, relays messages; pre-handoff `prototyper` Anchor Bundle carve-out in `{NOTES_DIR}` (`orche/references/anchor-prepare.md`, zero tracked edits). No product branches, `store.db` plan rows, Done or merge execution (PR Merge Sign-Off opt-in Owner-delegated only). |
 | `lead` | `project-manager` via `pm` / `pm-iteration` | Delivery lifecycle only: Prepare, Goal Contract, feature branches, SDD implementation dispatch, QC, PM Acceptance, PR delivery, Workflow Close Out, Done |
 | `middle-lead` | `mgr` | Persistent multi-`drt` non-delivery orchestration: async shadow verification, multi-seat codebase/PR audits, multi-scenario E2E, cross-repo research; no product feature-branch edits, development execution rows, Done or merge |
 | `direct` | one seat | One bounded unit without an orchestrator: read-only, writable or verification |
 
-`orche` is the top-level cross-session identity (`orchestration`): it faces the Owner, launches middle-layer leads (`pm` / `mgr`) or standalone `drt` over the channel, patrols read-only, aggregates progress/evidence, steers on confirmed drift and relays bounded messages; it never edits product branches, writes `store.db` plan rows, executes merges or approves Done, and may issue PR Merge Sign-Off only under recorded opt-in Owner delegation (`orche/references/wish-handoff.md`). Identity × action permissions → **`mstar-dispatch-gates`** § Layer 0.
+`orche` is the top-level cross-session identity (`orchestration`): it faces the Owner, launches `pm`/`mgr`/`drt` (including the pre-handoff `prototyper` Anchor Bundle carve-out in `{NOTES_DIR}`, `orche/references/anchor-prepare.md`), patrols read-only, aggregates progress/evidence, steers drift and relays bounded messages; never edits product branches, writes `store.db` plan rows, executes merges or approves Done (PR Merge Sign-Off only under opt-in Owner delegation). Identity × action permissions → **`mstar-dispatch-gates`** § Layer 0.
 
 Direct sub-kinds: **`direct · read-only`** writes no tracked file or state row and returns a report; **`direct · writable`** writes only inside scope, publishes ACs before editing and ends with `AC | Evidence | Result`; **`direct · verification`** runs only authorized environment checks and returns their evidence.
 

@@ -1,6 +1,6 @@
 # Harness 初始化与 `AGENTS.md` 分层策略（Morning Star）
 
-> **Load order**：使用本参考初始化仓库前，须先 Read `mstar-harness-core` 与 `mstar-conventions`；冲突以 `mstar-harness-core` 为准。
+> **Load order**：`mstar-conventions` 为 Layer 3 独立方法，按需加载；仅涉及 lifecycle/authorization 冲突时再读 `mstar-harness-core`。
 
 ## 目标
 
@@ -12,7 +12,7 @@
 
 ## Bootstrap 最小步骤
 
-1. **Bootstrap 唯一路径 = `mstar harness init` + `mstar store init`**：scaffold 创建 `{HARNESS_DIR}`（固定 `<repo-root>/.mstar/`，整体 gitignored）下的进程目录（`plans/` / `iterations/` / `sdd/` / `reviews/`）与 `{NOTES_DIR}`（默认 `.mstar/notes/`；不建 projects 目录、不登记 project 行），写入仓库根的 tracked `.mstarc`（corpus / 子目录键；**不写** `harness_dir`，仅写与默认不同的键），并按解析结果创建 tracked 语料 `.agents.knowledge|specs|adr`（`{ADR_DIR}` 种子 README + 两个模板 + 四个桶目录）；**不**写 `status.json`，不产出 roadmap Markdown 或 register。
+1. **Bootstrap 唯一路径 = `mstar harness init` + `mstar store init`**：scaffold 创建 `{HARNESS_DIR}`（固定 `<repo-root>/.mstar/`，整体 gitignored）下的进程目录（`plans/` / `iterations/` / `sdd/` / `reviews/`）与 `{NOTES_DIR}`（默认 `.mstar/notes/`；不建 projects 目录、不登记 project 行），写入仓库根的 tracked `.mstarc`（corpus / 子目录键；**不写** `harness_dir`，仅写与默认不同的键），并按解析结果创建 tracked 语料 `.agents/knowledge|specs|adr`（`{ADR_DIR}` 种子 README + 两个模板 + 四个桶目录）；**不**写 `status.json`，不产出 roadmap Markdown 或 register。
 2. Store：ACTIVE root register / plan 行 / leases / sessions 在 store；findings 是仓库级 collaboration issues（`local`/`mirror` 的 `collaboration.db`，`remote` 的 bound provider）；legacy file-era `projects/<id>/residuals.json` register 是迁移历史，当前构建无 reader/writer，升级前用 `docs/migration-6.0.md` 前代版本线 bridge。初始化分工只按 **`mstar-conventions` SKILL.md「初始化 Plan 目录」**：执行状态 active-only，用 `store init` 建 fresh store；旧 execution store 或 file-era inputs 从不 import/retire，恢复工作项后 bridge 或移开重建；`store upgrade` 仅推进已登记 collaboration lane 的 schema，不是例行追加步骤。缺 ACTIVE store 的 harness 没有执行权威——execution 被拒绝（`store.not-initialized`），先 `store init`；门禁（QC/PM Acceptance）仍适用。
 3. per-plan SDD 子目录由 **`mstar-sdd`** → `mstar sdd workspace <plan-id>` 创建（`sdd/` 由 scaffold 建好）。
 4. 项目根 `.gitignore` 追加 Morning Star **进程产物**忽略集（canonical snippet → `mstar-conventions/references/git-tracking-and-gitignore.md`）。

@@ -1,6 +1,8 @@
 # ADR: Goal-contracted, prototype-bound delivery with independent blind product review
 
-Status: proposed — the owner selected this strategy after a read-only goal-drift investigation; the Goal Contract, confirmed prototype baseline and independent blind product review runtime stages plus the five-dimension rubric and rating-record template are delivered, while human-rated anchor calibration and fixed-cohort adoption evidence and promotion remain pending; scores remain uncalibrated
+Status: implemented — archived; Goal Contract, prototype baseline, and blind product-review stages landed, while heavy offline anchor calibration and fixed-cohort adoption mandates are retired under the RC7 light-ceremony convergence ADR
+Archived: 2026-12-21 — superseded by docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md
+Superseded-by: ../../implemented/process/2026-12-21-rc7-light-ceremony-convergence.md
 Date: 2026-12-11
 Scope: development plans from Prepare through PM Acceptance: how owner intent is frozen, how acceptance criteria and tasks derive from it, what a prototype and visual evidence prove, what an independent product review receives and reports, and how its dimensional scores may be used
 
@@ -16,7 +18,7 @@ The result is goal drift that is locally correct at every step: ACs pass, QC app
 
 This is a process gap, not a missing gate. Adding a mandatory seat or a numeric threshold would add ceremony without deciding who owns the product judgment. The decision below keeps every existing authority where it is and changes what evidence reaches PM Acceptance.
 
-## Proposal
+## Decision
 
 ### 1. A Goal Contract is frozen from the owner's input before any product rewriting
 
@@ -147,7 +149,7 @@ Delivered runtime stages, each with its own evidence:
 
 The delivered stages promote nothing in the ADR tree by themselves. The record moves to `implemented/` when the pending anchor calibration and fixed-cohort adoption evidence are delivered.
 
-## Acceptance criteria
+## Consequences
 
 Evidence types: `test`, `trace`, `screenshot`/`video`, `manual checklist`. No prototype revision applies to this record's own criteria; the criterion that introduces prototypes states what it requires of them.
 

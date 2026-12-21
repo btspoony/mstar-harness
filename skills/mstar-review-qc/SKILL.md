@@ -33,7 +33,7 @@ Dual override 的 initial wave 需要两个角色 ID 分别为 `qc-specialist`�
 
 ## Protected controls（选择不改变所有权）
 
-`security` → dispatch gates（声明 security risk 时另加 seat 2）；`permission` → host permission profiles 与 `roles.assignment.*` read-only refusals；`destructive-action` → 默认分支保护、`write_domain: control`、delivery merge lease 与 merge authorization；`compliance` → findings capture / `Findings cleanup` 与 unresolved-thread merge gate；`pm-acceptance` → primary PM（无通过的 acceptance report 即由 `readCompletionEvidence` 拒绝完成）。seat 2 不再常设，`--risks none` 或具名列表记录该决策。
+`security` → dispatch gates；`permission` → host profiles 与 `roles.assignment.*`；`destructive-action` → 默认分支保护、`write_domain: control`、delivery lease 与 merge auth；`compliance` → findings capture / cleanup 与 unresolved-thread gate；`pm-acceptance` → primary PM（缺失或未过报告在 `plan done` 软着陆为 `completion.qc-advisory` / `completion.acceptance-advisory`，仅 `coordination.steering-unresolved` 与安全/锁/containment 硬拒）。seat 2 仅按 risk 或 override 派发。
 
 ## Findings 留档门禁（PM）
 
@@ -46,8 +46,7 @@ Dual override 的 initial wave 需要两个角色 ID 分别为 `qc-specialist`�
 
 ### Finding 关闭与验证
 
-- After a fix, review/acceptance conclusions cite reproducible evidence; the primary `project-manager` closes the issue with verified disposition evidence under issue-store contract §4.
-- `waived` / `duplicate` / `superseded` need explicit justification in the closure evidence (`waived` also requires PM + user/architect alignment).
+- After a fix, cite reproducible evidence; primary PM closes issues under issue-store contract §4 (`waived` / `duplicate` / `superseded` need explicit justification; `waived` needs PM + user/architect alignment).
 
 ## PM consolidated 门禁（摘要）
 
