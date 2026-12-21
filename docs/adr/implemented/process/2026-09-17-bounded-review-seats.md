@@ -35,6 +35,6 @@ Read-only seats had no stop rule: a reviewer could expand until a human steered,
 - A witnessed failure is retained in the AC map even when the report is truncated; coverage is disclosed alongside it, never instead of it.
 - The durable plan summary keeps a compact AC/task-review trace with a report pointer, so raw-bundle cleanup cannot erase the only evidence.
 - The role-specific mandatory-QA landing rule was retired with the separate QA seat; current acceptance ownership and the PM carrier are recorded in `2026-11-08-pm-acceptance.md`. The seat budget, truncation semantics and the selected task-review output rule above remain live.
-- The wave is a recorded selection, so a round's review calls follow from its declaration: one seat by default, one added seat per declared lens, and the tri wave only as an override.
+- The wave is a recorded selection, so a round's review calls follow from its declaration: zero seats with `--pr-bot` on `risks: []`, one seat without a bot, at most two seats with declared-risk lenses, and `--dual` only as an override.
 - A declared risk list is required for `sdd` (including `none`), because a default single seat leaves an undeclared security risk with no reviewer; the declaration is the surviving owner for that failure class.
 - Review-call counts are fixture facts. Token, repeated-read and latency effects stay unmeasured until a live run observes them, and no token saving is claimed from the smaller wave.
