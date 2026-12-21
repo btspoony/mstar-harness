@@ -12,7 +12,7 @@ var __esm = (fn, res, err) => () => {
   return res;
 };
 
-// packages/engine/dist/chunks/index-kv4vkfps.js
+// packages/engine/dist/chunks/index-ry0j9jvx.js
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -156,7 +156,7 @@ function validatePlanProgress2(value, what = "coordination.progress") {
   if (!isNonEmptyString2(value.summary)) {
     violations.push(invalid("coordination.row.progress-field", `${what}.summary must be a non-empty string`));
   }
-  if (!Array.isArray(value.evidence_paths) || !value.evidence_paths.every(isNonEmptyString2)) {
+  if (value.evidence_paths !== undefined && (!Array.isArray(value.evidence_paths) || !value.evidence_paths.every(isNonEmptyString2))) {
     violations.push(invalid("coordination.row.progress-field", `${what}.evidence_paths must be an array of paths`));
   }
   if (value.track_branches !== undefined) {
@@ -225,20 +225,29 @@ function validateCompletionRecord(value, what, route) {
   if (!(reportOnly && value.worktree_path === null) && (!isNonEmptyString2(value.worktree_path) || !isAbsolute(value.worktree_path))) {
     violations.push(invalid("coordination.row.completion-field", `${what}.worktree_path must be an absolute source checkout${reportOnly ? " or null" : ""}`));
   }
-  if (!isPlainObject2(value.qc) || value.qc.decision !== "Approve" && value.qc.decision !== "Approve with residuals" || !Array.isArray(value.qc.reports) || value.qc.reports.length === 0) {
-    violations.push(invalid("coordination.row.completion-field", `${what}.qc must record approved QC reports`));
+  if (!isPlainObject2(value.qc)) {
+    violations.push(invalid("coordination.row.completion-field", `${what}.qc must record QC evidence`));
   } else {
     for (const key of Object.keys(value.qc)) {
       if (!["decision", "reports", "consolidated"].includes(key)) {
         violations.push(invalid("coordination.row.completion-field", `${what}.qc has unexpected key: ${key}`));
       }
     }
-    for (const [index, report] of value.qc.reports.entries())
-      violations.push(...validateEvidenceRef(report, `${what}.qc.reports[${index}]`));
-    violations.push(...validateEvidenceRef(value.qc.consolidated, `${what}.qc.consolidated`));
+    if (value.qc.decision !== undefined && value.qc.decision !== "Approve" && value.qc.decision !== "Approve with residuals") {
+      violations.push(invalid("coordination.row.completion-field", `${what}.qc.decision must record an approving decision when present`));
+    }
+    if (!Array.isArray(value.qc.reports)) {
+      violations.push(invalid("coordination.row.completion-field", `${what}.qc.reports must be an array`));
+    } else {
+      for (const [index, report] of value.qc.reports.entries())
+        violations.push(...validateEvidenceRef(report, `${what}.qc.reports[${index}]`));
+    }
+    if (value.qc.consolidated !== undefined) {
+      violations.push(...validateEvidenceRef(value.qc.consolidated, `${what}.qc.consolidated`));
+    }
   }
   const acceptance = storedAcceptanceOf2(value);
-  if (acceptance === undefined || acceptance.gate !== "mandatory" && acceptance.gate !== "pm-acceptance" || acceptance.decision !== "pass") {
+  if (acceptance === undefined) {
     violations.push(invalid("coordination.row.completion-field", `${what}.acceptance must record passing acceptance evidence`));
   } else {
     for (const key of Object.keys(acceptance)) {
@@ -246,7 +255,15 @@ function validateCompletionRecord(value, what, route) {
         violations.push(invalid("coordination.row.completion-field", `${what}.acceptance has unexpected key: ${key}`));
       }
     }
-    violations.push(...validateEvidenceRef(acceptance.report, `${what}.acceptance.report`));
+    if (acceptance.gate !== undefined && acceptance.gate !== "mandatory" && acceptance.gate !== "pm-acceptance") {
+      violations.push(invalid("coordination.row.completion-field", `${what}.acceptance.gate must record an acceptance gate when present`));
+    }
+    if (acceptance.decision !== undefined && acceptance.decision !== "pass") {
+      violations.push(invalid("coordination.row.completion-field", `${what}.acceptance.decision must record a passing decision when present`));
+    }
+    if (acceptance.report !== undefined) {
+      violations.push(...validateEvidenceRef(acceptance.report, `${what}.acceptance.report`));
+    }
   }
   const delivery = storedDeliveryOf(value);
   if (route !== "integration" && value.delivery !== undefined) {
@@ -4122,7 +4139,7 @@ var CoordinationError2, writeAuthorizations, PLAN_PROGRESS_STATUSES2, SHA256_HEX
 # Tracked results live under .agents/ and .mstarc declares the layout.
 .mstar/
 `, GITIGNORE_PROCESS_ENTRIES;
-var init_index_kv4vkfps = __esm(() => {
+var init_index_ry0j9jvx = __esm(() => {
   CoordinationError2 = class CoordinationError2 extends Error {
     code;
     details;
@@ -6518,9 +6535,9 @@ var init_index_kv4vkfps = __esm(() => {
       status: { required: true, type: "string", description: "Progress state", values: ["InProgress", "InReview", "Blocked"] },
       summary: { required: true, type: "string", description: "Current progress or blocker summary" },
       evidence_paths: {
-        required: true,
+        required: false,
         type: "string[]",
-        description: "Canonical absolute artifact paths for this plan",
+        description: "Canonical absolute artifact paths for this plan; absent defaults to []",
         itemsNonblank: true
       },
       track_branches: {
@@ -6650,7 +6667,7 @@ var init_index_kv4vkfps = __esm(() => {
 `).filter((line) => line.startsWith(".mstar/") || line.startsWith("!.mstar/")).map((line) => line.trim());
 });
 
-// packages/engine/dist/chunks/index-e28ngn16.js
+// packages/engine/dist/chunks/index-q2g5329k.js
 import { createRequire } from "node:module";
 import { createHash as createHash2, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -9674,8 +9691,8 @@ update remote_observations
       code = 'remote.reobserve-required', snapshot_json = null
   where snapshot_json is not null;
 `, COLLABORATION_CATALOG_FREE_SCHEMA, COLLABORATION_REPOSITORY_SCOPE_SCHEMA, COLLABORATION_MIGRATIONS2, COLLABORATION_REMOTE_TABLES, COLLABORATION_OUTBOX_TABLES, COLLABORATION_V7_TABLES, COLLABORATION_CATALOG_TABLES, COLLABORATION_V8_TABLES, COLLABORATION_V11_TABLES, COLLABORATION_DROPPED_TABLES, COLLABORATION_TABLES, COLLABORATION_V1_COLUMNS2, COLLABORATION_COLUMNS2, COLLABORATION_V2_COLUMNS, COLLABORATION_OUTBOX_COLUMNS, COLLABORATION_MOVE_COLUMNS, COLLABORATION_ROUTE_COLUMNS, COLLABORATION_V3_COLUMNS, COLLABORATION_V4_COLUMNS, COLLABORATION_V5_ROUTE_COLUMNS, COLLABORATION_V6_COLUMNS, COLLABORATION_V7_COLUMNS, COLLABORATION_V8_COLUMNS, COLLABORATION_V9_COLUMNS, COLLABORATION_V10_COLUMNS, COLLABORATION_V11_COLUMNS2, COLLABORATION_CURRENT_COLUMNS2, COLLABORATION_KEY_LAYOUT_V2, COLLABORATION_KEY_LAYOUT_OUTBOX, COLLABORATION_KEY_LAYOUT, COLLABORATION_KEY_LAYOUT_MOVE, COLLABORATION_KEY_LAYOUT_ROUTE, COLLABORATION_KEY_LAYOUT_CURRENT, COLLABORATION_KEY_LAYOUT_PROJECTS, COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS, COLLABORATION_KEY_LAYOUT_CATALOG_HOME, COLLABORATION_KEY_LAYOUT_REPOSITORY_SCOPE, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH, COLLABORATION_MOVE_TABLES, COLLABORATION_V6_TABLES, COLLABORATION_V3_TABLES, COLLABORATION_V2_TABLES, COLLABORATION_V1_TABLES, PASS_THROUGH_STORE_CODES, TRANSACTION_CONTROL_KEYWORDS, CARRIED_BINDING_COLUMNS, CARRIED_INTENT_COLUMNS, SELECTOR_COMMIT, REMOTE_CACHE_RECOVERY_TABLES, RECOVERY_FORBIDDEN_FORM, RECOVERY_FORBIDDEN_REPLACE;
-var init_index_e28ngn16 = __esm(() => {
-  init_index_kv4vkfps();
+var init_index_q2g5329k = __esm(() => {
+  init_index_ry0j9jvx();
   RUNTIME_GLOBAL = globalThis;
   SCHEMA_VERSION_TABLE_SQL2 = "create table schema_version(" + "version integer primary key," + "name text not null unique," + "checksum text not null," + "applied_at text not null)";
   MIGRATIONS2 = [
@@ -10632,7 +10649,7 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
   RECOVERY_FORBIDDEN_REPLACE = /(?:^|;)\s*replace\s+into\b/;
 });
 
-// packages/engine/dist/chunks/index-0n6kf4t9.js
+// packages/engine/dist/chunks/index-q6zvnqfc.js
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 function corruptExecution(detail) {
   return new StoreError2("store.corrupt", `${detail}; the execution authority cannot be verified`);
@@ -10734,9 +10751,9 @@ function createUnitOfWork2() {
   };
 }
 var ownedTransactions, unitOfWork2, STORED_COMPOSITE_KINDS;
-var init_index_0n6kf4t9 = __esm(() => {
-  init_index_kv4vkfps();
-  init_index_e28ngn16();
+var init_index_q6zvnqfc = __esm(() => {
+  init_index_ry0j9jvx();
+  init_index_q2g5329k();
   ownedTransactions = new AsyncLocalStorage2;
   unitOfWork2 = createUnitOfWork2();
   STORED_COMPOSITE_KINDS = new Set([
@@ -10746,10 +10763,10 @@ var init_index_0n6kf4t9 = __esm(() => {
   ]);
 });
 
-// packages/engine/dist/chunks/index-w33sem0s.js
+// packages/engine/dist/chunks/index-xdvhcapy.js
 var GOAL_CONTRACT_PARTS, GOAL_CONTRACT_PART_LIST, TRACE_COLUMNS, TRACE_COLUMN_LIST, TRACE_SEPARATOR_ROW, TRACE_SEPARATOR_REFUSAL;
-var init_index_w33sem0s = __esm(() => {
-  init_index_kv4vkfps();
+var init_index_xdvhcapy = __esm(() => {
+  init_index_ry0j9jvx();
   GOAL_CONTRACT_PARTS = ["Goal", "Target users", "Expected behavior change", "Non-goals", "Success signals", "Assumptions"];
   GOAL_CONTRACT_PART_LIST = GOAL_CONTRACT_PARTS.map((part) => `### ${part}`).join(", ");
   TRACE_COLUMNS = ["ID", "Contract revision", "Goal items", "Evidence type", "Prototype revision", "Definition"];
@@ -10771,12 +10788,12 @@ var init_index_w33sem0s = __esm(() => {
   };
 });
 
-// packages/engine/dist/chunks/index-rv7ap6fm.js
-var init_index_rv7ap6fm = __esm(() => {
-  init_index_kv4vkfps();
+// packages/engine/dist/chunks/index-w8jpp0z8.js
+var init_index_w8jpp0z8 = __esm(() => {
+  init_index_ry0j9jvx();
 });
 
-// packages/engine/dist/chunks/index-0f3kj9bb.js
+// packages/engine/dist/chunks/index-8pm18qh2.js
 import { basename as basename6, isAbsolute as isAbsolute2, join as join33, relative as relative3, resolve as resolve23, sep as sep3 } from "node:path";
 function violation2(severity, code, message, fix) {
   return { ok: false, severity, code, message, fix };
@@ -11435,12 +11452,12 @@ async function readExecutionAuthority2(context, selection = {}) {
   return { data: view, token, storeId: state.storeId, epoch: state.epoch };
 }
 var OPERATION_CHECKOUT_KEYS, DELIVERY_COMMIT_RE, GitInputPinError2, COMMIT_PATTERN, SHA256_PATTERN, SESSION_DECODER, GIT_CAPTURE_MAX_BYTES2;
-var init_index_0f3kj9bb = __esm(() => {
-  init_index_kv4vkfps();
-  init_index_e28ngn16();
-  init_index_0n6kf4t9();
-  init_index_w33sem0s();
-  init_index_rv7ap6fm();
+var init_index_8pm18qh2 = __esm(() => {
+  init_index_ry0j9jvx();
+  init_index_q2g5329k();
+  init_index_q6zvnqfc();
+  init_index_xdvhcapy();
+  init_index_w8jpp0z8();
   OPERATION_CHECKOUT_KEYS = [
     "path",
     "purpose",
@@ -11470,12 +11487,12 @@ var init_index_0f3kj9bb = __esm(() => {
 import { AsyncLocalStorage as AsyncLocalStorage3 } from "node:async_hooks";
 var invocation, MAX_OUTPUT_BYTES, REFLOG_DISABLED, REFLOG_ENABLED, MAX_STATUS_CONTENT_LENGTH, STORE_AUTHORITY_FILES, STORE_AUTHORITY_NAMES, fsStoreInstances, NOTE_KEYS, NOTE_KEY_ORDER, MARKER_KEYS, MARKER_KEY_ORDER, DROPPED_KEYS, DROPPED_KEY_ORDER;
 var init_workflow = __esm(() => {
-  init_index_kv4vkfps();
-  init_index_e28ngn16();
-  init_index_0n6kf4t9();
-  init_index_0f3kj9bb();
-  init_index_w33sem0s();
-  init_index_rv7ap6fm();
+  init_index_ry0j9jvx();
+  init_index_q2g5329k();
+  init_index_q6zvnqfc();
+  init_index_8pm18qh2();
+  init_index_xdvhcapy();
+  init_index_w8jpp0z8();
   invocation = new AsyncLocalStorage3;
   MAX_OUTPUT_BYTES = 1024 * 1024;
   REFLOG_DISABLED = new Set(["false", "0", "no", "off"]);

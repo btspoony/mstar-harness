@@ -6,6 +6,47 @@
 
 ## [Unreleased]
 
+## [6.0.0-rc.6] - 2026-12-21
+
+### Added
+
+- 为 `orche` 新增一等 **Orca 跨会话支持**：`host-orca` 解析到唯一的 channel 契约（`skills/orche/references/channel.md`），补齐双平面拉起/驱动/观测/清理规则及 `agy`->`antigravity` 映射，并同步更新 `dispatch.md`、task-pack 规范、启动契约测试与路由评测用例。
+- 调整中英文 `README.md` / `README_CN.md` 宿主矩阵中的外部渠道列为 `External` / `外部渠道`，并新增独立的跨会话 `orche` 渠道表，涵盖 Orca、Rex、Herdr、dsh Agent Teams、omp `agent://` 与 Devin 云端。
+- 为 `orche` 新增一等 **Rex 跨会话支持**：`host-rex` 解析到唯一的 channel 契约，中英文 README 宿主矩阵现已在全部 12 个宿主上统一标注 `herdr` / `rex`。
+- 新增 **Rex OSC 7501 状态上报**，覆盖 CLI 与 hooks，分别使用 `id=mstar` 和 `id=mstar/hook`，且不改变 stdout、JSON 信封、权限决策或退出码。
+- 新增基于文件系统的**验证运行时**（`verify init`、`packet`、`record`、`resolve-memo`、`status`，MCP 工具 `mstar_verify`），证据落在 `<harness>/evidence/<workflow-id>/` 下；提供最小必填参数与智能默认值（自动解析计划路径、Git HEAD SHA、内联 `--observation-text`、可选 `--report` 与 `--summary`），将污染检测拆分为硬拒绝与软告警，支持不可变验证记录、自动 Steering Memo、ad-hoc 软着陆初始化与非席位叶节点可达。
+- 在 `plan.done` 新增 **Steering Memo 门禁**：仅在存在未关闭 Memo 时以 `coordination.steering-unresolved` 拒绝，未完成的验证节奏缺口以结构化 `recovery.warnings`（`verification.incomplete`）软着陆；并在 `plan.prepare` 对声明 `sync-checkpoint` 或 `async-sidecar` 的计划返回 `verification.cadence-active` 提示告警。
+- 为 `mstar verify init`、`mstar verify packet`、`mstar verify record`（以及对应的 MCP `mstar_verify` 工具）新增可选的 `--prototype-revision <rev>` 与 `--prototype-file <abs-path>` 锚点参数，使独立验证工作区无需 plan 文件或 `store.db` 即可绑定原型基线。
+- 在验证 manifest 中持久化 `prototype_file`（读取旧 manifest 时默认补为 `null`）；在未提供 plan 或显式 revision 而传入 `--prototype-file` 时将 `prototype_revision` 默认为 `ad-hoc`，并在 `digest.md`、`verify.packet` 输出与 `verify.status` 顶层输出中暴露这两个字段。
+- 在盲验 packet 中新增仅含指针信息的 `## Prototype Baseline` 小节而不内联原始原型内容，补齐原型参数校验（`command.invalid-input` / `verify.invalid-input`），并在 revision 冲突时返回 `verify.manifest-conflict` 及对应恢复说明。
+
+### Changed
+
+- 将 **`mstar-prepare`** 解耦为 Layer 3 纯领域方法（`Lifecycle-independent`），将上游 Anchor Bundle 构筑（`{NOTES_DIR}/YYYY-MM-DD/<slug>/{goal-contract.md, prototypes/}`）与下游 `pm` / `pm-iteration` 计划锁定绑定分离。
+- 新增可选的 **`orche` `anchor`** 交接前阶段（`skills/orche/references/anchor-prepare.md`）：自适应三段式 `wish -> [anchor/prototype] -> handoff`，内置启发式 `prototyper` 自动推荐（UI/多轨体验类推荐原型；纯文档/内部重构跳过）与双层编排（`orche` 直派受限 `drt` `prototyper` 写入 gitignore 的 `{NOTES_DIR}`，或委派 `mgr` 执行复杂多屏原型加盲审 `verifier` 预检）。
+- 将 **`pm` / `pm-iteration`** 调整为继承或自建模式：收到 Owner 确认的上游 Anchor Bundle 时直接按引用继承 `goal_contract_revision` 与 `prototype_revision` 而不再重复访谈；无上游 Anchor 时仍内联执行 `mstar-prepare`。
+- 在 `mstar-use-cli`、`mstar-verification` 与 `docs/runtime-reference.md` 中同步 **`mstar verify`** 独立原型锚点契约（`--prototype-revision`、`--prototype-file`、`status`/`digest.md` 展示 `prototype_file`、`## Prototype Baseline` 不内联源码、计划冲突拒绝 `verify.manifest-conflict`）；新增 ADR `docs/adr/implemented/process/2026-12-21-anchor-prepare-and-orche-prototyper.md`，并用 4 条 anchor/prepare 回归用例替换 4 条冗余 `pm-iteration` 路由评测用例。
+- 将生命周期技能、CLI 参考与运行时参考对齐 **Passive Workflow** 的 Red/Yellow 分级：仅安全/合并/存储完整性边界、`verify.packet-contaminated` 与 `coordination.steering-unresolved` 硬拒绝；本地 QC/PM Acceptance 报告、plan 质量 lint、compass 表头、缺失 checkpoints 与 squash 落地后的 `workflow close` 一律以 advisory `recovery.warnings[]` 软着陆。
+- 为 `mgr`/`drt` 的 Steering Memo 闭环记录无需 workflow/plan 的独立 `mstar verify`（`--goal`/`--goal-file`，`packet`/`record` 惰性自动初始化）与内联 `mstar roles direct --role|--request-kind`。
+- 新增三条路由评测用例（独立 verify 搭配 Steering Memo、Yellow 软着陆对比 Red Steering Memo 拒绝、passive 快乐路径）、Passive Workflow 实现 ADR，并更新 `docs/runtime-reference.md`。
+- **Layer 3 纯领域方法收口：** 将 `mstar-collaboration`、`mstar-pr-loop`、`mstar-conventions` 与 `mstar-use-cli` 升级为 `Lifecycle-independent (Layer 3 pure domain method)`，同步更新 `mstar-prepare` 简介以覆盖上游 Anchor Bundle 与下游锁 plan 绑定，更新 `mstar-harness-core`（合并重复的 `mstar-collaboration` 索引行）、`mgr` 与 `docs/runtime-reference.md`，并新增 ADR 记录 Layer 2/Layer 3 边界（明确 `mstar-branch-worktree` 与 `mstar-review-qc` 保留在 Layer 2）。
+- **仓库级 issue 写入席位对齐：** 文档化并对齐 `assertIssueWriteSeat` 至 Layer 0 授权 lead 席位（`project-manager` 与 `mgr`），用于仓库级 `mstar issue` / `mstar milestone assign` 写入；Layer 2 计划内 `mstar plan issue-add` / `issue-close`（`issueWriteSeat`）仍仅限 `project-manager`，继续拒绝叶席位、`drt` 与 `orche`。
+- 在 `mstar-wish`、`orche`、`mstar-phase-gates`、`mstar-prepare` 与 `mstar-roles` 中新增**启发式 `Verification Topology` 默认建议**（按风险调整）与**单会话 `sync-checkpoint` 降级路径**（保持 `task-packs.ts` 不相交 closure token，同时在 `wish`/`handoff` 中明确指引加载 `orche/references/dispatch.md`）。
+- 引入 **两阶段 `plan(locked) -> mgr` 激活握手**（`mgr` 支持 `awaiting-lock` 启动），并在验证、SDD、迭代、角色与 CLI 技能中接入轻量易用的 `mstar verify init|packet|record|resolve-memo|status`（MCP `mstar_verify`，非 seat；`record` 支持省略 `--report`/`--cp-sha`，`packet` 对边界信号仅告警，`resolve-memo` 兼容仅磁盘 memo 并自动绑定最新恢复尝试，`status` 为软 lint）、`plan prepare` 提示 `code: "verification.cadence-active"` 以及软着陆 `plan done` 契约（未完成验证走 `recovery.warnings` `code: "verification.incomplete"`；仅未处置 Steering Memo 触发硬拒绝 `coordination.steering-unresolved`）。
+- 清除 `mstar-verification/references/shared/async-sidecar.md` 中过时的 `"adds no engine/CLI command"` 声明，补充 6 条 routing-eval 用例，更新 `docs/runtime-reference.md`（runtime MCP id 数更新为 `85`），并新增 ADR `docs/adr/implemented/process/2026-12-20-verification-runtime-and-orche-activation.md`。
+- 将工作流启动与推进调整为**低仪式被动账本**：`plan run` 与 `iteration run` 自动绑定当前会话并在可安全推导时自动准备特性工作区；`workflow resume --reason` 可直接用于首次绑定运行中的工作流；`plan progress` 在省略 `evidence_paths` 时默认为空数组 `[]`；`plan done` 支持从 `Todo`、`InProgress` 或 `InReview` 直接完成且 `--file` 可选；`roles.direct` 支持内联 `--role` 与 `--request-kind`，无需创建临时 Assignment 文件（`--assignment` 仍保持权威）。
+- 在计划准入与完成阶段实施**红/黄门禁分层**：`lint.plan-quality.*` 与缺失或不完美的 QC、PM 验收及前序层发布记录改为返回真实 `recovery.warnings[]`（`completion.qc-advisory`、`completion.acceptance-advisory`、`completion.layer-advisory`），而安全红线（`coordination.steering-unresolved`、路径包含约束、原子写锁、存储完整性与授权身份）继续保持硬拒绝。
+- 使已完成关闭 `workflow close` **兼容 squash 合并**：当本地 Git 证明无法匹配已解析目标分支上的 squash 或完成后合入时，关闭改为成功并返回包含目标分支与观测 HEAD SHA 的 `delivery.merge-unverified-locally` 警告，同时移除过时的迭代 `merge` 载荷恢复文案，仅在引擎支持标志为真时保留快照修复提示。
+- 为 `plan status`（`derived.git`、`derived.evidence`、`derived.sdd`）与 `workflow status`（`derived.git`、`derived.evidence`、`derived.sdd_plan_ids`）新增**只读被动派生信号**，零存储/文件写入，缺失或不可读时返回 `null`/空集合。
+- 精简 `README.md` 与 `README_CN.md` 中「安装」章节下的 12 宿主能力矩阵（移除重复的安装方式列，改为紧凑 emoji 指示与图例），并将各宿主快速安装拆分为独立的 `CLI` 与原生安装子行。
+- 新增仓库社交预览 PNG，并在 `assets/README.md` 中记录。
+- 更新 dsh 详情页，展示对应的中英文架构主视觉 SVG。
+- 使 **`mstar verify` 可独立运行**：`verify init` 无需 `--plan` 即可初始化 ad-hoc 工作区，并在独立/ad-hoc 工作区持久化 `--goal <text>` / `--goal-file <abs-path>`；`verify.packet` / `verify.record` 在无 manifest 时延迟自动初始化 ad-hoc 工作区，且仅在延迟自动初始化时持久化 Goal Contract（已有工作区不会重写 Goal Contract），无需计划文件或 `store.db`。
+
+### 版本对齐
+
+- 提升 monorepo 根、`@mstar-harness/opencode-v2`、`@mstar-harness/cli`、`@mstar-harness/engine`、`@mstar-harness/dsh`、Cursor/Codex/Kimi/ZCode/omp/Claude/StepCode 插件清单、便携式 Agent Plugins 清单及三份 marketplace 清单：**→ 6.0.0-rc.6**。
+
 ## [6.0.0-rc.5] - 2026-12-19
 
 ### Added

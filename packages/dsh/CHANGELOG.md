@@ -6,6 +6,17 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [6.0.0-rc.6] - 2026-12-21
+
+### Changed
+
+- Added the repository social preview PNG and documented it in `assets/README.md`.
+- Updated the dsh detail pages to show the matching English and Chinese architecture hero SVGs.
+
+- Version alignment with harness **6.0.0-rc.6**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.0.0-rc.6**.
+
 ## [6.0.0-rc.5] - 2026-12-19
 
 ### Changed

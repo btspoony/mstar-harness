@@ -11485,25 +11485,26 @@ var init_index_kqyptcg2 = __esm(() => {
   INSTANT_SECONDS_END = "YYYY-MM-DDTHH:MM:SS".length;
 });
 
-// packages/engine/dist/chunks/index-y9secj23.js
-var DISPOSITIONS, ISSUE_KIND_MAP, ISSUE_SEVERITY_MAP, TERMINAL2, OTHER_RETIRED_DISPOSITION_SQL;
-var init_index_y9secj23 = __esm(() => {
+// packages/engine/dist/chunks/index-3y0j1nbn.js
+var DISPOSITIONS, ISSUE_KIND_MAP, ISSUE_SEVERITY_MAP, TERMINAL2, ISSUE_WRITE_SEATS, OTHER_RETIRED_DISPOSITION_SQL;
+var init_index_3y0j1nbn = __esm(() => {
   init_index_ry0j9jvx();
   init_index_q2g5329k();
   DISPOSITIONS = vocabularyMap2(ISSUE_DISPOSITIONS2);
   ISSUE_KIND_MAP = vocabularyMap2(ISSUE_KINDS2);
   ISSUE_SEVERITY_MAP = vocabularyMap2(ISSUE_SEVERITIES2);
   TERMINAL2 = vocabularyMap2(TERMINAL_DISPOSITIONS2);
+  ISSUE_WRITE_SEATS = new Set(["project-manager", "mgr"]);
   OTHER_RETIRED_DISPOSITION_SQL = TERMINAL_DISPOSITIONS2.filter((value) => value !== "resolved").map((value) => `'${value}'`).join(",");
 });
 
-// packages/engine/dist/chunks/index-b3pbr6vb.js
-var init_index_b3pbr6vb = __esm(() => {
+// packages/engine/dist/chunks/index-1n36c7gt.js
+var init_index_1n36c7gt = __esm(() => {
   init_index_ry0j9jvx();
   init_index_q2g5329k();
   init_index_q6zvnqfc();
   init_index_kqyptcg2();
-  init_index_y9secj23();
+  init_index_3y0j1nbn();
 });
 
 // hooks/src/mstar-write-gate.ts
@@ -11516,7 +11517,7 @@ init_index_ry0j9jvx();
 init_index_q2g5329k();
 init_index_q6zvnqfc();
 
-// packages/engine/dist/chunks/index-8nfdkphy.js
+// packages/engine/dist/chunks/index-8pm18qh2.js
 init_index_ry0j9jvx();
 init_index_q2g5329k();
 init_index_q6zvnqfc();
@@ -11546,7 +11547,7 @@ var TRACE_SEPARATOR_REFUSAL = {
 // packages/engine/dist/chunks/index-w8jpp0z8.js
 init_index_ry0j9jvx();
 
-// packages/engine/dist/chunks/index-8nfdkphy.js
+// packages/engine/dist/chunks/index-8pm18qh2.js
 import { existsSync as existsSync4, readFileSync as readFileSync5, readdirSync as readdirSync2, realpathSync } from "node:fs";
 import { dirname as dirname7, join as join7, resolve as resolve7, sep as sep3 } from "node:path";
 import { basename as basename6, isAbsolute as isAbsolute22, join as join33, relative as relative4, resolve as resolve23, sep as sep32 } from "node:path";
@@ -12449,8 +12450,8 @@ init_index_q2g5329k();
 init_index_q6zvnqfc();
 init_index_kqyptcg2();
 init_index_q73w4v7q();
-init_index_y9secj23();
-init_index_b3pbr6vb();
+init_index_3y0j1nbn();
+init_index_1n36c7gt();
 
 // packages/engine/dist/chunks/index-vyhem026.js
 init_index_ry0j9jvx();

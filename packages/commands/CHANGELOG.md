@@ -6,6 +6,30 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [6.0.0-rc.6] - 2026-12-21
+
+### Added
+
+- Added the filesystem-backed **verification runtime** (`verify init`, `packet`, `record`, `resolve-memo`, `status`, MCP tool `mstar_verify`) under `<harness>/evidence/<workflow-id>/` with minimal required flags, smart defaults (auto-resolved plan path, Git HEAD SHA, inline `--observation-text`, optional `--report` with `--summary`), split hard-leak vs soft-lint contamination checks, immutable attempt logs, automatic Steering Memos, soft-landing ad-hoc initialization, and non-seat leaf accessibility.
+- Added the `plan.done` **Steering Memo gate** refusing only open memos via `coordination.steering-unresolved` while soft-landing incomplete verification cadence gaps as structured `recovery.warnings` (`verification.incomplete`), and added an advisory `verification.cadence-active` warning on `plan.prepare` for `sync-checkpoint` and `async-sidecar` plans.
+- Added optional `--prototype-revision <rev>` and `--prototype-file <abs-path>` anchor flags to `mstar verify init`, `mstar verify packet`, and `mstar verify record` (and the mirrored MCP `mstar_verify` tool) so standalone verification workspaces can bind to a prototype baseline without a plan file or `store.db`.
+- Persisted `prototype_file` in verification manifests (defaulting to `null` when reading older manifests), defaulted `prototype_revision` to `ad-hoc` when `--prototype-file` is supplied without a plan or explicit revision, and surfaced both fields in `digest.md`, `verify.packet` output, and top-level `verify.status` output.
+- Rendered a pointer-only `## Prototype Baseline` section in blind verification packets without inlining raw prototype contents, validated prototype inputs (`command.invalid-input` / `verify.invalid-input`), and refused mismatched revisions with `verify.manifest-conflict` recovery guidance.
+
+### Changed
+
+- **Layer 3 closure for reusable skills:** promoted `mstar-collaboration`, `mstar-pr-loop`, `mstar-conventions`, and `mstar-use-cli` to `Lifecycle-independent (Layer 3 pure domain method)`, aligned `mstar-prepare`'s frontmatter description with upstream Anchor Bundles and downstream plan-lock binding, updated `mstar-harness-core` (collapsing duplicate `mstar-collaboration` index rows), `mgr`, and `docs/runtime-reference.md`, and recorded the Layer 2/Layer 3 boundary ADR (keeping `mstar-branch-worktree` and `mstar-review-qc` in Layer 2).
+- **Repository issue-write actor alignment:** documented and aligned `assertIssueWriteSeat` for authorized lead seats (`project-manager` and `mgr`) on repository-scoped `mstar issue` / `mstar milestone assign` writes while keeping `mstar plan issue-add` / `issue-close` (`issueWriteSeat`) `project-manager`-only and refusing leaf seats, `drt`, and `orche`.
+- Made workflow startup and progress **passive and low-ceremony**: `plan run` and `iteration run` automatically bind the caller's session and safely auto-prepare derivable feature checkouts, `workflow resume --reason` works on a fresh running bind, `plan progress` defaults omitted `evidence_paths` to `[]`, `plan done` completes directly from `Todo`, `InProgress`, or `InReview` with optional `--file`, and `roles.direct` supports inline `--role` and `--request-kind` without a temporary Assignment file (while `--assignment` stays authoritative).
+- Applied a **Red/Yellow gate split** at plan admission and completion: `lint.plan-quality.*` findings and absent or imperfect QC, PM Acceptance, and earlier-layer publication records soft-land as truthful `recovery.warnings[]` (`completion.qc-advisory`, `completion.acceptance-advisory`, `completion.layer-advisory`), while safety boundaries (`coordination.steering-unresolved`, path containment, atomic write locks, store integrity, and authorization identity) remain hard refusals.
+- Made completed `workflow close` **squash-safe**: when local Git proof cannot match a squashed or post-completion landing on a resolvable target branch, the close succeeds with a `delivery.merge-unverified-locally` warning naming the target branch and observed HEAD SHA, and stale iteration `merge` payload recovery text is removed while valid snapshot-repair text remains gated by engine support flags.
+- Added **passive read-only derived signals** to `plan status` (`derived.git`, `derived.evidence`, `derived.sdd`) and `workflow status` (`derived.git`, `derived.evidence`, `derived.sdd_plan_ids`) with zero store or file writes and `null`/empty results when absent or unreadable.
+- Made **`mstar verify` standalone**: `verify init` initializes an ad-hoc workspace without `--plan` and persists `--goal <text>` / `--goal-file <abs-path>` on standalone/ad-hoc workspaces; `verify.packet` / `verify.record` lazily auto-initialize an ad-hoc workspace when no manifest exists and persist the goal only during that lazy auto-init (existing workspaces do not rewrite the goal), never requiring a plan file or `store.db`.
+
+- Version alignment with harness **6.0.0-rc.6**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.0.0-rc.6**.
+
 ## [6.0.0-rc.5] - 2026-12-19
 
 ### Changed
