@@ -82,7 +82,7 @@
         "orche"
       ],
       "must_have_artifacts": [
-        "single bounded message through the host agent channel",
+        "single bounded message through the selected cross-session carrier",
         "report only what the channel observed",
         "skips the wish method and emits no Wish Report for this pure coordination request",
         "keeps orchestration-only closure: no plan or product implementation"
@@ -577,7 +577,7 @@
     },
     {
       "id": "entry-orche-single-session-sync-fallback",
-      "prompt": "Use orche handoff for a 4-task interactive UI feature, but this host session has no active cross-session channel (`herdr`, `herdr-core`, `rex`, `orca`, `omp`, or `dsh`).",
+      "prompt": "Use orche handoff for a 4-task interactive UI feature, but this host session has no active cross-session channel (`herdr`, `herdr-core`, `tern`, `tmux`, `rex`, `orca`, or `dsh`).",
       "expected_route": [
         "orche",
         "pm"
