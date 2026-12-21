@@ -560,7 +560,7 @@
     },
     {
       "id": "entry-orche-single-session-sync-fallback",
-      "prompt": "Use orche handoff for a 4-task interactive UI feature, but this host session has no active cross-session channel (`herdr`, `herdr-core`, `tern`, `tmux`, `rex`, `orca`, or `dsh`).",
+      "prompt": "Use orche handoff for a 4-task interactive UI feature, but this host session has no active cross-session channel (`herdr`, `herdr-core`, `tern`, `tmux`, `rex`, or `orca`).",
       "expected_route": [
         "orche",
         "pm"
