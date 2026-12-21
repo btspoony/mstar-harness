@@ -97,6 +97,124 @@ function isOwnerConfirmedPlan(content: string): boolean {
 
 const ISO_DATE_DIR_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ANCHOR_BUNDLE_FILE = "goal-contract.md";
+const CODE_FENCE_RE = /^\s{0,3}(`{3,}|~{3,})/;
+const BODY_REVISION_FIELD_RE =
+  /^\s*(?:[-*]\s+)?(?:\*\*)?(goal_contract_revision|goal\s+contract\s+revision|confirmed_revision|confirmed\s+revision|revision)(?::\*\*|\*\*:|:)\s*(?:\*\*)?`?(r\d+)`?(?:\*\*)?(?:\s|$|[.,;)])/i;
+const BODY_REVISION_HEADING_RE =
+  /^\s*#{1,6}\s+.*\bgoal\s+contract\b.*[\s(@-]`?(r\d+)`?(?:[\s)-]|$)/i;
+const BODY_CONFIRMATION_FIELD_RE =
+  /^\s*(?:[-*]\s+)?(?:\*\*)?(?:goal_contract_confirmation|confirmation_source|confirmation\s+source|confirmation|status)(?::\*\*|\*\*:|:)\s*(.*)$/i;
+const POSITIVE_OWNER_CONFIRMED_RE = /(?<![A-Za-z0-9-])owner-confirmed(?![A-Za-z0-9-])/i;
+const NEGATED_CONFIRMATION_RE =
+  /\b(?:not|never|unconfirmed|pending|awaiting|missing|without|draft|rejected|revoked|superseded|tbd)\b|n't\b|\bno\s+confirmation\b/i;
+
+function bodyLinesOutsideFences(content: string): string[] {
+  const lines = content.split(/\r?\n/);
+  let start = 0;
+  if (lines[0]?.trim() === "---") {
+    for (let index = 1; index < lines.length; index += 1) {
+      if (lines[index]!.trim() === "---") {
+        start = index + 1;
+        break;
+      }
+    }
+  }
+  const visible: string[] = [];
+  let fenceChar = "";
+  let fenceLength = 0;
+  for (let index = start; index < lines.length; index += 1) {
+    const line = lines[index]!;
+    const fence = CODE_FENCE_RE.exec(line);
+    if (fenceChar === "") {
+      if (fence !== null) {
+        fenceChar = fence[1]![0]!;
+        fenceLength = fence[1]!.length;
+        continue;
+      }
+      visible.push(line);
+      continue;
+    }
+    if (
+      fence !== null &&
+      fence[1]![0] === fenceChar &&
+      fence[1]!.length >= fenceLength &&
+      line.trim().replaceAll(fenceChar, "") === ""
+    ) {
+      fenceChar = "";
+      fenceLength = 0;
+    }
+  }
+  return visible;
+}
+
+function isOwnerConfirmedAnchorBundle(content: string): boolean {
+  if (isOwnerConfirmedPlan(content)) return true;
+
+  const fields = topLevelFrontmatter(content);
+  if (fields !== null) {
+    const fmConfirmed =
+      fields.confirmation === "owner-confirmed" || fields.confirmation_source === "owner-confirmed";
+    const revision = isNonEmptyString(fields.revision)
+      ? fields.revision
+      : isNonEmptyString(fields.goal_contract_revision)
+        ? fields.goal_contract_revision
+        : undefined;
+    const confirmedRevision =
+      fields.confirmed_revision !== undefined
+        ? fields.confirmed_revision
+        : fields.goal_contract_confirmed_revision;
+    if (confirmedRevision !== undefined && revision !== undefined && confirmedRevision !== revision) {
+      return false;
+    }
+    if (fmConfirmed && revision !== undefined) return true;
+    if (
+      fields.goal_contract_confirmation !== undefined &&
+      fields.goal_contract_confirmation !== "owner-confirmed"
+    ) {
+      return false;
+    }
+    if (fields.confirmation !== undefined && fields.confirmation !== "owner-confirmed") {
+      return false;
+    }
+  }
+
+  const declaredRevisions = new Set<string>();
+  const confirmedRevisions = new Set<string>();
+  let hasPositiveConfirmation = false;
+  let hasNegatedConfirmation = false;
+
+  for (const line of bodyLinesOutsideFences(content)) {
+    const revField = BODY_REVISION_FIELD_RE.exec(line);
+    if (revField !== null) {
+      const key = revField[1]!.toLowerCase().replace(/\s+/g, "_");
+      const rev = revField[2]!.toLowerCase();
+      if (key === "confirmed_revision") confirmedRevisions.add(rev);
+      else declaredRevisions.add(rev);
+    } else {
+      const revHeading = BODY_REVISION_HEADING_RE.exec(line);
+      if (revHeading !== null) declaredRevisions.add(revHeading[1]!.toLowerCase());
+    }
+
+    const confField = BODY_CONFIRMATION_FIELD_RE.exec(line);
+    if (confField !== null) {
+      const value = confField[1]!;
+      if (NEGATED_CONFIRMATION_RE.test(value)) {
+        hasNegatedConfirmation = true;
+      } else if (POSITIVE_OWNER_CONFIRMED_RE.test(value)) {
+        hasPositiveConfirmation = true;
+      }
+    }
+  }
+
+  if (hasNegatedConfirmation || !hasPositiveConfirmation) return false;
+  if (declaredRevisions.size === 0 && confirmedRevisions.size === 0) return false;
+  if (declaredRevisions.size > 0 && confirmedRevisions.size > 0) {
+    for (const rev of confirmedRevisions) {
+      if (!declaredRevisions.has(rev)) return false;
+    }
+  }
+  return true;
+}
 
 function scanConfirmedPlanPaths(planDir: string, confirmed: Set<string>): void {
   let entries;
@@ -136,7 +254,7 @@ function scanConfirmedAnchorBundles(notesDir: string, confirmed: Set<string>): v
       if (!slugEntry.isDirectory()) continue;
       const contractPath = join(dateDir, slugEntry.name, ANCHOR_BUNDLE_FILE);
       try {
-        if (isOwnerConfirmedPlan(readFileSync(contractPath, "utf8"))) confirmed.add(contractPath);
+        if (isOwnerConfirmedAnchorBundle(readFileSync(contractPath, "utf8"))) confirmed.add(contractPath);
       } catch {
         continue;
       }

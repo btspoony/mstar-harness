@@ -611,11 +611,109 @@ describe("goal-verification prepareSlow arming and Goal-confirmed handoff", () =
     expect(harness.setModelCalls).toEqual([SLOW, COORDINATOR]);
   });
 
+  test("documented body-only Anchor Bundle restores prior model", async () => {
+    const repo = buildRepo();
+    const harness = await createHarness({ cwd: repo.main });
+    pluginSettings = { prepareSlow: true };
+
+    await readPrepareSkill(harness);
+    const bundleDir = join(repo.main, ".mstar", "notes", "2026-12-21", "body-only");
+    mkdirSync(bundleDir, { recursive: true });
+    writeFileSync(
+      join(bundleDir, "goal-contract.md"),
+      ["# Goal Contract (r1)", "", "**Confirmation**: owner-confirmed", ""].join("\n"),
+    );
+    await emitTurnEnd(harness);
+
+    expect(harness.setModelCalls).toEqual([SLOW, COORDINATOR]);
+    expect(harness.current()).toEqual(COORDINATOR);
+  });
+
+  test("generic frontmatter Anchor Bundle restores prior model", async () => {
+    const repo = buildRepo();
+    const harness = await createHarness({ cwd: repo.main });
+    pluginSettings = { prepareSlow: true };
+
+    await readPrepareSkill(harness);
+    const bundleDir = join(repo.main, ".mstar", "notes", "2026-12-21", "generic-fm");
+    mkdirSync(bundleDir, { recursive: true });
+    writePlan(bundleDir, "goal-contract.md", {
+      revision: "r1",
+      confirmation: "owner-confirmed",
+    });
+    await emitTurnEnd(harness);
+
+    expect(harness.setModelCalls).toEqual([SLOW, COORDINATOR]);
+    expect(harness.current()).toEqual(COORDINATOR);
+  });
+
+  test("Anchor Bundle frontmatter with mismatched confirmed_revision does not trigger", async () => {
+    const repo = buildRepo();
+    const harness = await createHarness({ cwd: repo.main });
+    pluginSettings = { prepareSlow: true };
+
+    await readPrepareSkill(harness);
+    const bundleDir = join(repo.main, ".mstar", "notes", "2026-12-21", "mismatch-fm");
+    mkdirSync(bundleDir, { recursive: true });
+    const contractPath = join(bundleDir, "goal-contract.md");
+    writeFileSync(
+      contractPath,
+      planDocument({
+        revision: "r2",
+        confirmed_revision: "r1",
+        confirmation_source: "owner-confirmed",
+      }),
+    );
+    await emitTurnEnd(harness);
+    expect(harness.setModelCalls).toEqual([SLOW]);
+
+    writeFileSync(
+      contractPath,
+      planDocument({
+        revision: "r2",
+        confirmed_revision: "r2",
+        confirmation_source: "owner-confirmed",
+      }),
+    );
+    await emitTurnEnd(harness);
+    expect(harness.setModelCalls).toEqual([SLOW, COORDINATOR]);
+  });
+
+  test("negated, unconfirmed, or code-fenced Anchor Bundle drafts do not trigger restoration", async () => {
+    const repo = buildRepo();
+    const harness = await createHarness({ cwd: repo.main });
+    pluginSettings = { prepareSlow: true };
+
+    await readPrepareSkill(harness);
+    const bundleDir = join(repo.main, ".mstar", "notes", "2026-12-21", "draft-anchor");
+    mkdirSync(bundleDir, { recursive: true });
+    const contractPath = join(bundleDir, "goal-contract.md");
+
+    for (const draft of [
+      ["# Goal Contract (r1)", "", "**Confirmation**: not yet owner-confirmed", ""].join("\n"),
+      ["# Goal Contract (r1)", "", "**Confirmation**: pending", ""].join("\n"),
+      ["# Goal Contract (r1)", "", "```yaml", "confirmation: owner-confirmed", "```", ""].join("\n"),
+      ["# Goal Contract (r1)", "", "Status: unconfirmed", ""].join("\n"),
+    ]) {
+      writeFileSync(contractPath, draft);
+      await emitTurnEnd(harness);
+      expect(harness.setModelCalls).toEqual([SLOW]);
+      expect(harness.current()).toEqual(SLOW);
+    }
+
+    writeFileSync(contractPath, ["# Goal Contract (r2)", "", "Status: owner-confirmed", ""].join("\n"));
+    await emitTurnEnd(harness);
+    expect(harness.setModelCalls).toEqual([SLOW, COORDINATOR]);
+  });
+
   test("pre-existing owner-confirmed Anchor Bundle before armPrepare does not spuriously trigger", async () => {
     const repo = buildRepo();
     const preExisting = join(repo.main, ".mstar", "notes", "2026-12-20", "existing-anchor");
     mkdirSync(preExisting, { recursive: true });
-    writePlan(preExisting, "goal-contract.md", CONFIRMED_FIELDS);
+    writeFileSync(
+      join(preExisting, "goal-contract.md"),
+      ["# Goal Contract (r1)", "", "**Confirmation**: owner-confirmed", ""].join("\n"),
+    );
     const harness = await createHarness({ cwd: repo.main });
     pluginSettings = { prepareSlow: true };
 

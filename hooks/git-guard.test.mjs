@@ -230,12 +230,18 @@ describe("git-guard destructive git operations", () => {
     "git checkout HEAD -- src/a.ts",
     "git checkout .",
     "git checkout ./",
+    "git checkout ..",
+    "git checkout ../",
     "git checkout HEAD .",
     "git checkout HEAD ./",
+    "git checkout HEAD ..",
     "git checkout main .",
     "git checkout -q HEAD .",
     "git checkout :/",
     "git checkout :/.",
+    "git checkout :/./",
+    "git checkout :(top).",
+    "git checkout :(top)..",
     "git checkout HEAD :/",
     "git checkout HEAD src/a.ts .",
     "git checkout HEAD src/a.ts :/",
@@ -267,6 +273,11 @@ describe("git-guard destructive git operations", () => {
   test("reports the offending checkout pathspec token when 3+ positionals are present", () => {
     expectDenied("git checkout HEAD src/a.ts :/", ["git checkout :/ is blocked"]);
     expectDenied("git checkout HEAD src/a.ts .", ["git checkout . is blocked"]);
+    expectDenied("git checkout ..", ["git checkout .. is blocked"]);
+    expectDenied("git checkout HEAD ..", ["git checkout .. is blocked"]);
+    expectDenied("git checkout :/./", ["git checkout :/./ is blocked"]);
+    expectDenied("git checkout :(top).", ["git checkout :(top). is blocked"]);
+    expectDenied("git checkout :(top)..", ["git checkout :(top).. is blocked"]);
   });
 
   test.each([
@@ -274,6 +285,7 @@ describe("git-guard destructive git operations", () => {
     "git checkout -b feat/x",
     "git checkout main",
     "git checkout -",
+    "git checkout src/file.ts",
     "git checkout --help",
     "git checkout -h",
     "git reset --soft HEAD~1",

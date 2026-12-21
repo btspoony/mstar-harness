@@ -157,6 +157,7 @@ function splitShellSegments(command) {
   let current = "";
   let quote = null;
   let hasToken = false;
+  let inMagicPathspec = false;
 
   const flushToken = () => {
     if (hasToken) {
@@ -164,6 +165,7 @@ function splitShellSegments(command) {
       current = "";
       hasToken = false;
     }
+    inMagicPathspec = false;
   };
 
   const flushSegment = () => {
@@ -228,6 +230,18 @@ function splitShellSegments(command) {
     if ((ch === "&" && command[i + 1] === "&") || (ch === "|" && command[i + 1] === "|")) {
       flushSegment();
       i += 1;
+      continue;
+    }
+    if (ch === "(" && current === ":") {
+      inMagicPathspec = true;
+      current += ch;
+      hasToken = true;
+      continue;
+    }
+    if (ch === ")" && inMagicPathspec) {
+      inMagicPathspec = false;
+      current += ch;
+      hasToken = true;
       continue;
     }
     if (ch === ";" || ch === "|" || ch === "\n" || ch === "(" || ch === ")") {
@@ -405,9 +419,22 @@ function inspectDestructiveGit(inv) {
       positionals.push(token);
     }
     const offending = positionals.find((tok) => {
-      if (tok === ":/" || tok === ":/.") return true;
-      const normalized = path.posix.normalize(tok);
-      return normalized === "." || normalized === "./";
+      if (tok === ":/" || tok === ":/." || tok === ":/./") return true;
+      let candidate = tok;
+      if (candidate.startsWith(":/")) {
+        candidate = candidate.slice(2);
+      } else {
+        const magic = /^:\(([^)]*)\)(.*)$/.exec(candidate);
+        if (magic) {
+          const attrs = magic[1].split(",").map((part) => part.trim());
+          if (attrs.includes("top") && !attrs.includes("exclude")) {
+            candidate = magic[2];
+          }
+        }
+      }
+      if (candidate === "") return true;
+      const normalized = path.posix.normalize(candidate);
+      return normalized === "." || normalized === "./" || normalized === ".." || normalized === "../";
     });
     if (offending !== undefined) {
       return destructiveGitReason(
