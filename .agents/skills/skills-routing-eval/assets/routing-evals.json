@@ -307,7 +307,7 @@
     },
     {
       "id": "qc-explicit-dual-override",
-      "prompt": "The owner explicitly runs plan QC with `--dual \"owner: high-risk payments refactor\"` for a two-seat review (or passes `--pr-bot` with `risks: []` to skip local QC).",
+      "prompt": "The owner explicitly runs plan QC with `--dual \"owner: high-risk payments refactor\"` for a two-seat review.",
       "expected_route": [
         "@project-manager",
         "@qc-specialist",
@@ -315,7 +315,7 @@
       ],
       "must_have_artifacts": [
         "explicit --dual \"<owner>: <reason>\" override recorded",
-        "both seats qc-specialist and qc-specialist-2 in one dispatch turn (or seats: [] under --pr-bot with risks: [])",
+        "both seats qc-specialist and qc-specialist-2 in one dispatch turn",
         "qc1.md, qc2.md and qc-consolidated.md"
       ],
       "hard_fail_if": [

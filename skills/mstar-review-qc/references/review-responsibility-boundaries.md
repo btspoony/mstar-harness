@@ -22,9 +22,9 @@ Acceptance procedure, report and narrow execution exception → `mstar-roles/ref
 | Explicitly user-authorized full local suite | Separate bounded action by implementer/ops; core authorization contract | No |
 | Real-environment browser / device / E2E (a plan's declared local `verification_surface: visual` capture with `verification_cadence: final` is its own final task, not this row) | Explicit independent **`mstar-e2e`** workflow; ops executor | No; not an L4 gate |
 
-**Why:** a dual override runs N=2 parallel seats on a shared `Review cwd`. Build, test, and lint toolchains contend for caches and locks and falsely `Blocked` peer reviewers, so QC stays independent diff review rather than acceptance or runtime execution.
+**Why:** a dual override runs 2 seats on one `Review cwd`. Build/test/lint toolchains contend for caches and locks, so QC stays diff review rather than execution.
 
-**SDD rule:** Three orthogonal defenses: `mstar verify` (behavioral blind review) handles goal fit; L2 `code-reviewer` is opt-in (`taskReview: "none"` unless `--handoffs` / protected control); L3 `mstar review seats` is PR-bot-aware (`--pr-bot` + `risks: []` → `seats: []`; otherwise `qc-specialist`, adding `qc-specialist-2` on Seat-2 risks incl. `concurrency` or `--dual "<owner>: <reason>"`).
+**SDD rule:** Three defenses: `mstar verify` (goal fit); L2 `code-reviewer` opt-in (`taskReview: "none"` unless `--handoffs` / protected control); L3 `mstar review seats`: `--pr-bot` + `risks: []` → `seats: []`, `--pr-bot` + risks → mapped lens seat(s) only (no default `qc-specialist`); no bot → `qc-specialist` (+ `qc-specialist-2` on Seat-2 risks incl. `concurrency`); `--dual "<owner>: <reason>"` → both.
 
 **Non-SDD (`Execution mode: inline`):** hotfix / single-stream — plan QC may be single-seat (`qc.md`) or skipped per PM routing.
 
