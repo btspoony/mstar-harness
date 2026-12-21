@@ -56,7 +56,7 @@ Methods state *how*; this matrix decides *who* may fan out seats, post a review,
 
 ## Workflow
 
-派发顺序：承接方读顶部 **IDENTITY / 反模式块** → PM 核对 30 键 kernel（`execute_as`、`task_category`、`task_budget` 或 `budget`+`return_shape`、角色绑定字段；leaf 省略 `delegation`）→ 同消息发满 N 次 invoke（N = `mstar review seats`）→ L1/L2 写隔离 → SDD 按依赖并行 implement + fresh reviewer → `{SDD_DIR}/review/` → plan QC（`--pr-bot`+`risks: []` 选 0 席，否则单席；dual 需 override；`inline` 单席；→ **`mstar-review-qc`** § 分派时机）。准备回合与派发回合分离。
+派发顺序：承接方读顶部 IDENTITY 块 → PM 先写 6–8 最小意图键（`execute_as`、`task_category`、`working_branch`、`worktree_path`、`task_budget`、`plan_id`；review 用 `budget`+`return_shape`；schema → `dispatch-and-assignment.md`）→ 同消息发满 N 次 invoke（N = `mstar review seats`）→ L1/L2 写隔离 → SDD 按依赖并行 implement+reviewer → `{SDD_DIR}/review/` → plan QC（`--pr-bot`+`risks: []` 选 0 席，否则单席；dual 需 override；`inline` 单席；→ **`mstar-review-qc`** § 分派时机）。
 
 ## Evidence
 
