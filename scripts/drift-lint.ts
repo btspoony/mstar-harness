@@ -160,8 +160,10 @@
  * shell fences against the live CLI inventory and declared bins; validates
  * `mstar_*` MCP family tools against the live tool-profile families plus
  * declared host-native tools; and rejects known retired dotted command ids
- * and flags. Historical migration docs, the `INSTALL.md` 5-series retired-command
- * table, archived/rejected ADRs and changelogs are structurally excluded.
+ * and flags. Dotted command ids use a bounded deny-list of verified 5-series
+ * retirements; CLI and MCP names use the live inventories. Historical migration
+ * docs, the `INSTALL.md` 5-series retired-command table, archived/rejected ADRs
+ * and changelogs are structurally excluded.
  *
  * The forward callout citation check also validates the **binary prefix**
  * of every backticked CLI
@@ -3066,7 +3068,9 @@ function maskInstallRetiredTable(rel: string, text: string): string {
 
 function hasNegatedMention(text: string, index: number): boolean {
   const prefix = text.slice(Math.max(0, index - 80), index);
-  return /(?<![\w-])(?:removed|retired|retires|never|without|not|no longer|no)(?![\w-])[^.;]*$/i.test(prefix);
+  const suffix = text.slice(index, index + 80);
+  return /(?<![\w-])(?:removed|retired|retires|never|without|not|no longer|no)(?![\w-])[^.;]*$/i.test(prefix) ||
+    /^`?[^`]*`?\s*(?:is|are|was|were)?\s*(?:not|never)\b/i.test(suffix);
 }
 
 /**
@@ -3107,12 +3111,12 @@ export function checkUserFacingDocReferences(
         inShellFence = SHELL_FENCE_RE.test(trimmed);
         continue;
       }
-      const normalized = line.replace(/\bnpx\s+(?:-y\s+)?@mstar-harness\/cli(?:@[^\s`]+)?/g, "mstar");
+      const normalized = line.replace(/\bnpx\s+(?:-y\s+)?(["']?)@mstar-harness\/cli(?:@[^\s"']+)?\1/g, "mstar");
       const citationTexts = inShellFence
-        ? normalized.trim().replace(/^\$\s+/, "").replace(/^sudo\s+/, "").split(/\s*(?:&&|\|\||;)\s*/)
+        ? normalized.trim().replace(/^\$\s+/, "").split(/\s*(?:&&|\|\||;|\||&)\s*/)
         : [normalized];
       for (const command of citationTexts) {
-        const citationText = inShellFence ? `\`${command}\`` : command;
+        const citationText = inShellFence ? `\`${command.trim().replace(/^sudo\s+/, "")}\`` : command;
         const cited = checkCliCitationsInText(rel, citationText, {
           cliCommands: guardCliCommands,
           binNames: opts.binNames,
@@ -3122,14 +3126,14 @@ export function checkUserFacingDocReferences(
         failures.push(...cited.failures.map((row) => row.replace(" citation references ", " references ")));
       }
 
-      for (const match of normalized.matchAll(/`(mstar_[a-z0-9_]+)`/g)) {
+      for (const match of normalized.matchAll(/`(?:mcp__mstar__)?(mstar_[a-z0-9_]+)`/g)) {
         const name = match[1]!;
         mcpNamesChecked += 1;
         if (!hasNegatedMention(normalized, match.index ?? 0) && !mcpToolNames.has(name) && !Object.hasOwn(NATIVE_HOST_TOOL_NAMES, name)) {
           failures.push(`${rel}:${index + 1} references unknown MCP tool "${name}"`);
         }
       }
-      for (const match of normalized.matchAll(/`([a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+)`/g)) {
+      for (const match of normalized.matchAll(/`([a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+)(?:\s+[^`]*)?`/g)) {
         const id = match[1]!;
         commandIdsChecked += 1;
         if (Object.hasOwn(RETIRED_COMMAND_IDS, id)) {

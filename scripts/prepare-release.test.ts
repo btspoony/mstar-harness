@@ -806,7 +806,13 @@ describe("changelog category sections", () => {
     for (const target of rootTargets) {
       const body = buildSectionBody(target, [], version);
       expect(body).toContain(`**→ ${version}**`);
-      for (const surface of VERSION_SURFACES) expect(body).toContain(surface.label);
+      if (target.lang === "en") {
+        for (const surface of VERSION_SURFACES) expect(body).toContain(surface.label);
+      } else {
+        expect(body).toContain("monorepo 根");
+        expect(body).toContain("Agent Plugins 清单");
+        expect(body.match(/marketplace 清单/g)).toHaveLength(3);
+      }
       for (const pkg of packages) expect(body).toContain(pkg);
       for (const host of hosts) expect(body).toContain(host);
     }

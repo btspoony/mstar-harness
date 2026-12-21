@@ -3622,6 +3622,29 @@ describe("checkUserFacingDocReferences — Guard 20 user-facing doc references",
     }
   });
 
+  test("quoted npx, prefixed MCP names, argument dotted ids, pipelines, and suffix negation are handled", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-guard20-"));
+    try {
+      writeRepo(dir, [
+        "`npx -y \"@mstar-harness/cli@$VERSION\" report`",
+        "`mcp__mstar__mstar_report`",
+        "`skill.lint --watch`",
+        "`mstar_report` is not published.",
+        "```bash",
+        "echo ready | mstar report",
+        "```",
+      ].join("\n"));
+      const result = checkUserFacingDocReferences(dir, inventory());
+      expect(result.failures.some((row) => row.includes("INSTALL.md:1") && row.includes("mstar report"))).toBe(true);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:2") && row.includes("mstar_report"))).toBe(true);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:3") && row.includes("skill.lint"))).toBe(true);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:4"))).toBe(false);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:6") && row.includes("mstar report"))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("token-local negation does not mask other mentions and shell lines scan every command", () => {
     const dir = mkdtempSync(join(tmpdir(), "drift-guard20-"));
     try {

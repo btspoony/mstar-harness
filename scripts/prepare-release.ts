@@ -315,10 +315,15 @@ export function buildSectionBody(target: (typeof CHANGELOGS)[number], frags: Fra
     }
     const surfaceLabels = VERSION_SURFACES.map((surface) => surface.label);
     if (target.lang === "cn") {
+      const surfaceLabelsCn = surfaceLabels.map((label) => label
+        .replace(/^monorepo root$/, "monorepo 根")
+        .replace(/^Agent Plugins manifest$/, "Agent Plugins 清单")
+        .replace(/ plugin$/, " 插件")
+        .replace(/ marketplace manifest$/, " marketplace 清单"));
       lines.push(
         "### 版本对齐",
         "",
-        `- 提升全部发布面（${surfaceLabels.join("、")}）：**→ ${version}**。`,
+        `- 提升全部发布面（${surfaceLabelsCn.join("、")}）：**→ ${version}**。`,
         "",
       );
     } else {
