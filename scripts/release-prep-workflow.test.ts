@@ -1,6 +1,7 @@
 /**
  * Release prep workflow contract: optional RELEASE_PREP_TOKEN with GITHUB_TOKEN
  * fallback, unchanged permissions/PR flow, and canonical docs with action_required recovery.
+ * see https://github.com/btspoony/mstar-harness/blob/main/.github/workflows/release-prep.yml
  */
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
