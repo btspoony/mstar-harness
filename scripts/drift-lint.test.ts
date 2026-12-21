@@ -3542,6 +3542,8 @@ describe("checkUserFacingDocReferences — Guard 20 user-facing doc references",
     mkdirSync(join(dir, "packages/sample"), { recursive: true });
     writeFileSync(join(dir, "INSTALL.md"), install, "utf8");
     writeFileSync(join(dir, "packages/sample/README.md"), packageReadme, "utf8");
+    writeFileSync(join(dir, "docs/migration-5.0.md"), "`mstar report` `mstar_report` `store init --discard-legacy`\n", "utf8");
+    writeFileSync(join(dir, "CHANGELOG.md"), "`mstar report` `mstar_report` `store init --discard-legacy`\n", "utf8");
   };
 
   test("retired CLI, MCP, dotted command ids, and flags fail with file and line", () => {
@@ -3565,13 +3567,14 @@ describe("checkUserFacingDocReferences — Guard 20 user-facing doc references",
         expect(result.failures.some((row) => row.includes(token))).toBe(true);
       }
       expect(result.failures.some((row) => row.includes("INSTALL.md:2"))).toBe(true);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:4") && row.includes("mstar report"))).toBe(true);
       expect(result.failures.some((row) => row.includes("INSTALL.md:10"))).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  test("live references pass and the INSTALL 5-series migration section is excluded", () => {
+  test("live references pass and only the INSTALL 5-series retired table is excluded", () => {
     const dir = mkdtempSync(join(tmpdir(), "drift-guard20-"));
     try {
       writeRepo(dir, [
@@ -3585,15 +3588,54 @@ describe("checkUserFacingDocReferences — Guard 20 user-facing doc references",
         "```",
         "The server publishes no `mstar_store` tool.",
         "## Upgrading from the 5-series",
-        "`mstar report`",
-        "`mstar_report`",
-        "`store init --discard-legacy`",
+        "| Retired (5-series) | Current (6-series) |",
+        "| --- | --- |",
+        "| `mstar report` | `mstar harness report` |",
+        "| `mstar_report` | `mstar_harness` |",
+        "| `store init --discard-legacy` | `store init` |",
         "## Report command",
         "`mstar harness report`",
       ].join("\n"), "`mstar_plan_bind`, `mstar_execution_clear`, and `mstar_coordinator` are native host tools.");
       const result = checkUserFacingDocReferences(dir, inventory());
       expect(result.filesScanned).toBeGreaterThan(0);
       expect(result.failures).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("current guidance after the retired table is still scanned", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-guard20-"));
+    try {
+      writeRepo(dir, [
+        "## Upgrading from the 5-series",
+        "| Retired (5-series) | Current (6-series) |",
+        "| --- | --- |",
+        "| `mstar report` | `mstar harness report` |",
+        "## Report command",
+        "`mstar report`",
+      ].join("\n"));
+      const result = checkUserFacingDocReferences(dir, inventory());
+      expect(result.failures).toEqual([expect.stringContaining("INSTALL.md:6")]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("token-local negation does not mask other mentions and shell lines scan every command", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-guard20-"));
+    try {
+      writeRepo(dir, [
+        "Use `--no-cache` before `mstar_report`.",
+        "Do not use `mstar_report`.",
+        "```bash",
+        "mstar status validate && mstar report",
+        "```",
+      ].join("\n"));
+      const result = checkUserFacingDocReferences(dir, inventory());
+      expect(result.failures.some((row) => row.includes("INSTALL.md:1") && row.includes("mstar_report"))).toBe(true);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:2"))).toBe(false);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:4") && row.includes("mstar report"))).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

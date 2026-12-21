@@ -796,6 +796,7 @@ describe("changelog category sections", () => {
   test("Version alignment names every surface family in VERSION_SURFACES in both languages", () => {
     const version = "9.9.9";
     const rootTargets = CHANGELOGS.filter((target) => target.pkg === "root");
+    expect(rootTargets.map((target) => target.lang).sort()).toEqual(["cn", "en"]);
     const packages = VERSION_SURFACES.map((surface) => surface.label).filter((label) => label.startsWith("@mstar-harness/"));
     const hosts = VERSION_SURFACES.map((surface) => surface.label)
       .filter((label) => label.endsWith(" plugin"))

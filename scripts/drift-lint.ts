@@ -160,8 +160,8 @@
  * shell fences against the live CLI inventory and declared bins; validates
  * `mstar_*` MCP family tools against the live tool-profile families plus
  * declared host-native tools; and rejects known retired dotted command ids
- * and flags. Historical migration docs, the `INSTALL.md` 5-series section,
- * archived/rejected ADRs and changelogs are structurally excluded.
+ * and flags. Historical migration docs, the `INSTALL.md` 5-series retired-command
+ * table, archived/rejected ADRs and changelogs are structurally excluded.
  *
  * The forward callout citation check also validates the **binary prefix**
  * of every backticked CLI
@@ -3038,23 +3038,41 @@ function collectUserFacingDocFiles(repoRoot: string): { files: string[]; failure
   return { files: files.sort(), failures };
 }
 
-function maskInstallUpgradeSection(rel: string, text: string): string {
+function maskInstallRetiredTable(rel: string, text: string): string {
   if (rel !== "INSTALL.md") return text;
-  let skipping = false;
+  let inUpgradeSection = false;
+  let inRetiredTable = false;
   return text.split(/\r?\n/).map((line) => {
     if (/^##\s+Upgrading from the 5-series\b/.test(line)) {
-      skipping = true;
+      inUpgradeSection = true;
+      inRetiredTable = false;
+      return line;
+    }
+    if (inUpgradeSection && /^##\s+/.test(line)) {
+      inUpgradeSection = false;
+      inRetiredTable = false;
+      return line;
+    }
+    if (!inUpgradeSection) return line;
+    if (/^\|\s*Retired \(5-series\)\s*\|\s*Current \(6-series\)\s*\|/.test(line)) {
+      inRetiredTable = true;
       return "";
     }
-    if (skipping && /^##\s+/.test(line)) skipping = false;
-    return skipping ? "" : line;
+    if (inRetiredTable && /^\s*\|/.test(line)) return "";
+    inRetiredTable = false;
+    return line;
   }).join("\n");
+}
+
+function hasNegatedMention(text: string, index: number): boolean {
+  const prefix = text.slice(Math.max(0, index - 80), index);
+  return /(?<![\w-])(?:removed|retired|retires|never|without|not|no longer|no)(?![\w-])[^.;]*$/i.test(prefix);
 }
 
 /**
  * Guard 20 — user-facing docs must cite live CLI commands, MCP family tools,
  * and dotted command ids. Historical migration material is excluded by scan
- * roots and by the explicit INSTALL 5-series section boundary.
+ * roots and by the explicit INSTALL 5-series retired-command table boundary.
  */
 export function checkUserFacingDocReferences(
   repoRoot: string,
@@ -3080,7 +3098,7 @@ export function checkUserFacingDocReferences(
       failures.push(`Guard 20 user-facing-doc-references: failed to read ${rel} (${(error as Error).message})`);
       continue;
     }
-    const lines = maskInstallUpgradeSection(rel, text).split(/\r?\n/);
+    const lines = maskInstallRetiredTable(rel, text).split(/\r?\n/);
     let inShellFence = false;
     for (let index = 0; index < lines.length; index += 1) {
       const line = lines[index]!;
@@ -3090,21 +3108,24 @@ export function checkUserFacingDocReferences(
         continue;
       }
       const normalized = line.replace(/\bnpx\s+(?:-y\s+)?@mstar-harness\/cli(?:@[^\s`]+)?/g, "mstar");
-      const citationText = inShellFence
-        ? `\`${normalized.trim().replace(/^\$\s+/, "").replace(/^sudo\s+/, "")}\``
-        : normalized;
-      const cited = checkCliCitationsInText(rel, citationText, {
-        cliCommands: guardCliCommands,
-        binNames: opts.binNames,
-        lineBase: index,
-      });
-      cliCitationsChecked += cited.cliCitationsChecked;
-      failures.push(...cited.failures.map((row) => row.replace(" citation references ", " references ")));
+      const citationTexts = inShellFence
+        ? normalized.trim().replace(/^\$\s+/, "").replace(/^sudo\s+/, "").split(/\s*(?:&&|\|\||;)\s*/)
+        : [normalized];
+      for (const command of citationTexts) {
+        const citationText = inShellFence ? `\`${command}\`` : command;
+        const cited = checkCliCitationsInText(rel, citationText, {
+          cliCommands: guardCliCommands,
+          binNames: opts.binNames,
+          lineBase: index,
+        });
+        cliCitationsChecked += cited.cliCitationsChecked;
+        failures.push(...cited.failures.map((row) => row.replace(" citation references ", " references ")));
+      }
 
       for (const match of normalized.matchAll(/`(mstar_[a-z0-9_]+)`/g)) {
         const name = match[1]!;
         mcpNamesChecked += 1;
-        if (!/\b(?:no|not|never|without)\b/i.test(normalized) && !mcpToolNames.has(name) && !Object.hasOwn(NATIVE_HOST_TOOL_NAMES, name)) {
+        if (!hasNegatedMention(normalized, match.index ?? 0) && !mcpToolNames.has(name) && !Object.hasOwn(NATIVE_HOST_TOOL_NAMES, name)) {
           failures.push(`${rel}:${index + 1} references unknown MCP tool "${name}"`);
         }
       }
@@ -3115,11 +3136,10 @@ export function checkUserFacingDocReferences(
           failures.push(`${rel}:${index + 1} references retired command id "${id}"`);
         }
       }
-      if (!/\b(?:removed|retired|retires|no longer)\b/i.test(normalized)) {
-        for (const flag of Object.keys(RETIRED_CLI_FLAGS)) {
-          if (normalized.includes(flag)) {
-            failures.push(`${rel}:${index + 1} references retired CLI flag "${flag}"`);
-          }
+      for (const flag of Object.keys(RETIRED_CLI_FLAGS)) {
+        const flagIndex = normalized.indexOf(flag);
+        if (flagIndex >= 0 && !hasNegatedMention(normalized, flagIndex)) {
+          failures.push(`${rel}:${index + 1} references retired CLI flag "${flag}"`);
         }
       }
     }
@@ -3762,8 +3782,6 @@ if (import.meta.main) {
       ? "OK"
       : `FAIL (${userFacingDocs.failures.length} violation${userFacingDocs.failures.length === 1 ? "" : "s"})`
   }`;
-  console.log(userFacingDocsSummary);
-
   reportOversizedTests();
   reportRuleDuplication(ruleDuplication);
   reportParagraphAnchoring(paragraphAnchoring);
@@ -3771,12 +3789,12 @@ if (import.meta.main) {
     console.error(`drift-lint: ${failures.length} violation(s) found\n`);
     for (const f of failures) console.error(`  ✗ ${f}`);
     console.error(
-      `\nchecked ${calloutsChecked} Engine-check callouts (${cliCitationsChecked} CLI citations prefix-checked against ${binNames.length} declared bins; ${useCliScan.filesScanned} use-cli skill files with ${useCliScan.cliCitationsChecked} full-text citations) against ${unionExports.size} engine exports and ${cliCommands.size} CLI commands; ${categoryTokensChecked} audit category tokens; README bilingual pairing ${bilingualStatus}; ${ephemeralFilesScanned} skill files (${ephemeralCitationsFound} ephemeral citations); ${rolesSummary}; ${fiveQuestion.checked} runtime mstar-* skills pass five-question lint (${fiveQuestion.failures.length} violations); provenance scan ${provenance.filesScanned} repo text files (${provenance.citationsFound} provenance citations); ${markdownLinksSummary}; ${skillBudgetsSummary}; ${ruleDuplicationSummary}; ${paragraphAnchoringSummary}; ${adrSummary}; ${skillIndexSummary}; ${referenceSummary}; ${retiredStageSummary}; ${verifyVerdictsSummary}; ${orcheCarriersSummary}; ${proposedAdrSummary}; ${gateSurfaceSummary}`,
+      `\nchecked ${calloutsChecked} Engine-check callouts (${cliCitationsChecked} CLI citations prefix-checked against ${binNames.length} declared bins; ${useCliScan.filesScanned} use-cli skill files with ${useCliScan.cliCitationsChecked} full-text citations) against ${unionExports.size} engine exports and ${cliCommands.size} CLI commands; ${categoryTokensChecked} audit category tokens; README bilingual pairing ${bilingualStatus}; ${ephemeralFilesScanned} skill files (${ephemeralCitationsFound} ephemeral citations); ${rolesSummary}; ${fiveQuestion.checked} runtime mstar-* skills pass five-question lint (${fiveQuestion.failures.length} violations); provenance scan ${provenance.filesScanned} repo text files (${provenance.citationsFound} provenance citations); ${markdownLinksSummary}; ${skillBudgetsSummary}; ${ruleDuplicationSummary}; ${paragraphAnchoringSummary}; ${adrSummary}; ${skillIndexSummary}; ${referenceSummary}; ${retiredStageSummary}; ${verifyVerdictsSummary}; ${orcheCarriersSummary}; ${proposedAdrSummary}; ${userFacingDocsSummary}; ${gateSurfaceSummary}`,
     );
     process.exit(1);
   }
 
   console.log(
-    `drift-lint: OK — ${calloutsChecked} Engine-check callouts reference real exports (${unionExports.size}) and CLI commands (${cliCommands.size}); ${cliCitationsChecked} CLI citations prefix-checked against ${binNames.length} declared bins (${useCliScan.filesScanned} use-cli skill files, ${useCliScan.cliCitationsChecked} full-text citations); engine spec citations resolve; ${categoryTokensChecked} audit category tokens match AUDIT_CATEGORIES; README bilingual pairing ${bilingualStatus}; ${ephemeralFilesScanned} skill files clean of ephemeral citations; ${rolesSummary}; ${fiveQuestion.checked} runtime mstar-* skills pass five-question lint (${fiveQuestion.failures.length} violations); provenance scan ${provenance.filesScanned} repo text files (${provenance.citationsFound} provenance citations); ${markdownLinksSummary}; ${skillBudgetsSummary}; ${ruleDuplicationSummary}; ${paragraphAnchoringSummary}; ${adrSummary}; ${skillIndexSummary}; ${referenceSummary}; ${retiredStageSummary}; ${verifyVerdictsSummary}; ${orcheCarriersSummary}; ${proposedAdrSummary}; ${gateSurfaceSummary}`,
+    `drift-lint: OK — ${calloutsChecked} Engine-check callouts reference real exports (${unionExports.size}) and CLI commands (${cliCommands.size}); ${cliCitationsChecked} CLI citations prefix-checked against ${binNames.length} declared bins (${useCliScan.filesScanned} use-cli skill files, ${useCliScan.cliCitationsChecked} full-text citations); engine spec citations resolve; ${categoryTokensChecked} audit category tokens match AUDIT_CATEGORIES; README bilingual pairing ${bilingualStatus}; ${ephemeralFilesScanned} skill files clean of ephemeral citations; ${rolesSummary}; ${fiveQuestion.checked} runtime mstar-* skills pass five-question lint (${fiveQuestion.failures.length} violations); provenance scan ${provenance.filesScanned} repo text files (${provenance.citationsFound} provenance citations); ${markdownLinksSummary}; ${skillBudgetsSummary}; ${ruleDuplicationSummary}; ${paragraphAnchoringSummary}; ${adrSummary}; ${skillIndexSummary}; ${referenceSummary}; ${retiredStageSummary}; ${verifyVerdictsSummary}; ${orcheCarriersSummary}; ${proposedAdrSummary}; ${userFacingDocsSummary}; ${gateSurfaceSummary}`,
   );
 }
