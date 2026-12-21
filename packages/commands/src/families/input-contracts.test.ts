@@ -282,7 +282,9 @@ describe("owned support-family input contracts", () => {
       condition: { field: "phase", equals: "settled" },
       forbiddenWhen: { field: "phase", equals: "started" },
     });
-    const seatPrompt = getCommandSchemas([definitionOf("review.seat-prompt")])[0]!;
+    const seatPromptDef = getCommandDefinitions().find((entry) => entry.id === "review.seat-prompt");
+    expect(seatPromptDef).toBeDefined();
+    const seatPrompt = getCommandSchemas([seatPromptDef!])[0]!;
     const stageEntries = seatPrompt.requirements.filter((entry) => entry.route === "cli" && entry.name === "stage");
     expect(stageEntries.every((entry) => Array.isArray(entry.allowedValues) && entry.allowedValues.length > 0)).toBe(true);
     expect(stageEntries).toContainEqual(expect.objectContaining({ required: true, allowedValues: ["1", "2"] }));

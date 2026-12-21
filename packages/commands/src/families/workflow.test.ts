@@ -764,6 +764,7 @@ describe("workflow envelopes carry next", () => {
       undefined,
       WORKFLOW,
       { context: sessionContext(), harness: undefined },
+      undefined,
     );
     expect(reopen?.[0]?.slice(0, 4)).toEqual(["mstar", "workflow", "resume", "--workflow"]);
     expect(reopen?.[0]).not.toContain("--adopt");
@@ -774,6 +775,7 @@ describe("workflow envelopes carry next", () => {
       undefined,
       WORKFLOW,
       { context: sessionContext(), harness: undefined, adopt: true },
+      undefined,
     );
     expect(adopt?.[0]?.slice(0, 4)).toEqual(["mstar", "workflow", "resume", "--adopt"]);
 
@@ -783,6 +785,7 @@ describe("workflow envelopes carry next", () => {
       undefined,
       WORKFLOW,
       { context: sessionContext(), harness: undefined, adopt: true },
+      undefined,
     );
     expect(adoptInvalid?.[0]?.slice(0, 4)).toEqual(["mstar", "workflow", "resume", "--adopt"]);
   });
