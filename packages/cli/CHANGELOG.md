@@ -6,6 +6,24 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [6.0.0-rc.6] - 2026-12-21
+
+### Added
+
+- Added **Rex OSC 7501 status reporting** across the CLI and hooks, with dedicated `id=mstar` and `id=mstar/hook` records and unchanged stdout, JSON envelopes, permission decisions, and exit codes.
+- Added optional `--prototype-revision <rev>` and `--prototype-file <abs-path>` anchor flags to `mstar verify init`, `mstar verify packet`, and `mstar verify record` (and the mirrored MCP `mstar_verify` tool) so standalone verification workspaces can bind to a prototype baseline without a plan file or `store.db`.
+- Persisted `prototype_file` in verification manifests (defaulting to `null` when reading older manifests), defaulted `prototype_revision` to `ad-hoc` when `--prototype-file` is supplied without a plan or explicit revision, and surfaced both fields in `digest.md`, `verify.packet` output, and top-level `verify.status` output.
+- Rendered a pointer-only `## Prototype Baseline` section in blind verification packets without inlining raw prototype contents, validated prototype inputs (`command.invalid-input` / `verify.invalid-input`), and refused mismatched revisions with `verify.manifest-conflict` recovery guidance.
+
+### Changed
+
+- **Layer 3 closure for reusable skills:** promoted `mstar-collaboration`, `mstar-pr-loop`, `mstar-conventions`, and `mstar-use-cli` to `Lifecycle-independent (Layer 3 pure domain method)`, aligned `mstar-prepare`'s frontmatter description with upstream Anchor Bundles and downstream plan-lock binding, updated `mstar-harness-core` (collapsing duplicate `mstar-collaboration` index rows), `mgr`, and `docs/runtime-reference.md`, and recorded the Layer 2/Layer 3 boundary ADR (keeping `mstar-branch-worktree` and `mstar-review-qc` in Layer 2).
+- **Repository issue-write actor alignment:** documented and aligned `assertIssueWriteSeat` for authorized lead seats (`project-manager` and `mgr`) on repository-scoped `mstar issue` / `mstar milestone assign` writes while keeping `mstar plan issue-add` / `issue-close` (`issueWriteSeat`) `project-manager`-only and refusing leaf seats, `drt`, and `orche`.
+
+- Version alignment with harness **6.0.0-rc.6**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.0.0-rc.6**.
+
 ## [6.0.0-rc.5] - 2026-12-19
 
 ### Changed
