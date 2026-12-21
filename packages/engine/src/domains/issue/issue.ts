@@ -1257,7 +1257,8 @@ export function assertTerminalDisposition(disposition: TerminalDisposition): voi
 
 const COORDINATOR_SEAT = "project-manager";
 
-const CAPTURE_SEAT = "project-manager";
+const ISSUE_WRITE_SEATS = new Set(["project-manager", "mgr"]);
+const ISSUE_WRITE_SEAT_LIST = "project-manager, mgr";
 
 /** Derive the audited actor for coordinator-authorized issue capture and closure. */
 export function issueWriteSeat(role: string): string {
@@ -1274,11 +1275,10 @@ export function issueWriteSeat(role: string): string {
  */
 export function assertIssueWriteSeat(actor: string): void {
   const seat = requireNonblank("actor", actor);
-  if (seat !== CAPTURE_SEAT) {
+  if (!ISSUE_WRITE_SEATS.has(seat)) {
     throw new IssueError(
       "issue.scope-refused",
-      `Actor "${actor}" does not hold the ${CAPTURE_SEAT} seat. Capture is restricted to the seat that owns the ` +
-        `confirmed outcome; leaf seats return evidence and never write the store.`,
+      `Actor "${actor}" does not hold an authorized issue-write seat (${ISSUE_WRITE_SEAT_LIST}). Issue writes are restricted to lead seats that own the confirmed outcome; leaf seats return evidence and never write the store.`,
     );
   }
 }

@@ -7,11 +7,11 @@ description: "Single authority for repository-scoped collaboration: issue captur
 
 ## Load Order
 
-Read `mstar-harness-core` first. Paths → `mstar-conventions`; field semantics → `mstar-artifacts/references/status-and-residuals.md`. Mode references: Linear mirror sync → `references/linear-mirror.md`; `remote` provider-authoritative checkout → `references/remote-provider.md`.
+Lifecycle-independent (Layer 3 pure domain method). Load on demand from the calling identity; read `mstar-harness-core` only on demand for a lifecycle or authorization conflict. Paths → `mstar-conventions`; field semantics → `mstar-artifacts/references/status-and-residuals.md`. Mode refs: Linear mirror → `references/linear-mirror.md`; `remote` → `references/remote-provider.md`.
 
 ## Scope
 
-仓库是唯一 collaboration scope：没有 project 层级、项目行、project 选择器或 `_default` 归属。milestone 与 issue 的权威是仓库级 collaboration 记录（→ § Milestone / § Issue capture）；本地研究 notes 与 handoff 写到 `{NOTES_DIR}`（默认 `{HARNESS_DIR}/notes/`，`.mstarc` `notes_dir`），约定 `{NOTES_DIR}/YYYY-MM-DD/<slug>.md`，create-only、gitignored、无 DB 表、无 frontmatter schema、无 engine gate。legacy file-era `projects/<id>/residuals.json` registers are migration history only: the current build has no reader or writer, and the published prior release line pre-upgrade bridge is documented in `docs/migration-6.0.md`; legacy `projects/<id>/references/` research moves to `{NOTES_DIR}`, never into the three-layer corpus. iteration / plan / document 的 identity 与路径来自 Git 文件本身（路径 + frontmatter，`listDocuments` / `getDocument`），不登记在 `{HARNESS_DIR}/store.db`；结构化目标与 issue 关联（→ 下两节）不写文件正文权威。
+仓库是唯一 collaboration scope：无 project 层级、选择器或 `_default` 归属。milestone 与 issue 权威在仓库级 collaboration 记录（→ § Milestone / § Issue capture）；本地 notes/handoff 写 `{NOTES_DIR}`（默认 `{HARNESS_DIR}/notes/`，`.mstarc` `notes_dir`），约定 `{NOTES_DIR}/YYYY-MM-DD/<slug>.md`，create-only、gitignored、无 DB/schema/gate。legacy `projects/<id>/residuals.json` 仅作迁移历史（当前构建无读写器，前代版本线 bridge 见 `docs/migration-6.0.md`）；legacy `projects/<id>/references/` 迁往 `{NOTES_DIR}`。iteration/plan/document identity 来自 Git 文件本身，不登记在 `{HARNESS_DIR}/store.db`。
 
 ## Mode dispatch
 
@@ -24,7 +24,7 @@ Read `mstar-harness-core` first. Paths → `mstar-conventions`; field semantics 
 
 ## Milestone（结构化路线目标）
 
-- **唯一机制**：仓库路线的结构化目标是 collaboration 存储的 milestone 记录 + `issues.milestone_id` 关联——milestone 行在 user-level collaboration 库（`<user home>/.mstar/repos/<host>/<owner>/<repo>/collaboration.db`，以 `mstar harness paths` 输出的 `dbPath` 为准）的仓库级 `milestones` 表（ordinal 与 name 仓库内唯一），local / mirror / remote 三种模式同一落点、无模式分支，不在 `{HARNESS_DIR}/store.db`；local 与 mirror 下该库即权威，remote 下权威是 singleton bound provider、该库是可重建的 observation。`mstar milestone add | update` 写元数据（name / effort_sessions / ordinal / status，CAS 于 store revision；`effort_sessions` 的估算口径与量表 → **`mstar-conventions/references/effort-estimation.md`**，本 skill 不复述）；`mstar milestone assign` 是 issue milestone 归属（`issues.milestone_id`）的唯一设置/变更面（explicit move / clear），授权与 `mstar issue` 直连写入一致：`--actor` 须为 `project-manager` 席位，并以 `--expect-issue` / `--expect-store` 对 issue 与 store revision 做 CAS（同一写事务内校验），不需要 workflow session，也不接受 `--session-id` / `--session-ref`；跨仓库移动走独立的 `mstar issue move --to-authority <repo-key> --payload '{"reason":"..."}'`，与 milestone 归属无关；`list | status` 只读并给出 open / resolved / other-retired rollup。动词与标志以 `mstar milestone --help` 为准，本 skill 不复写。
+- **唯一机制**：仓库结构化目标是 collaboration 库的 milestone + `issues.milestone_id`——行在 user-level `<user home>/.mstar/repos/<host>/<owner>/<repo>/collaboration.db`（以 `mstar harness paths` 的 `dbPath` 为准）`milestones` 表（ordinal/name 唯一），三种模式同落点、不在 `{HARNESS_DIR}/store.db`（local/mirror 为权威，remote 为可重建 observation）。`mstar milestone add | update` 写元数据（CAS 于 store revision；`effort_sessions` 口径 → **`mstar-conventions/references/effort-estimation.md`**）；`mstar milestone assign` 是 `issues.milestone_id` 唯一写面（explicit move / clear），`--actor` 限授权 lead（`project-manager`/`mgr`，见 `mstar-dispatch-gates` § Layer 0；叶席位禁写），`--expect-issue`/`--expect-store` 同事务 CAS，无需 workflow session、不接 `--session-id`/`--session-ref`；跨仓走 `mstar issue move --to-authority <repo-key> --payload '{"reason":"..."}'`；`list | status` 只读含 open/resolved/other-retired rollup。动词/标志见 `mstar milestone --help`。
 - **交付判定**：`delivered` 的必要条件是至少一个关联 issue 且零 open（同事务校验）；交付只经显式状态变更，从不自动触发，也从不关闭 issue。retired（waived / duplicate / superseded）≠ resolved，rollup 分列展示，不把退役计成已完成工作。
 
 ## Issue capture（collaboration lane）
@@ -35,12 +35,12 @@ Read `mstar-harness-core` first. Paths → `mstar-conventions`; field semantics 
 
 **授权（谁捕获）**
 
-> The seat that owns the confirmed outcome captures it: the PM seat (dispatch/consolidation, QC tri, iteration close) and the main agent of a PR-review round at Stage 3 synthesis. Leaf audit/QC seats **return evidence and never write the store** (survey §7 step 4). Capture goes through the `mstar issue` verbs; flags live in `--help` and are never restated in skill texts.
+> The seat that owns the confirmed outcome captures it: the PM seat (dispatch/consolidation, QC tri, iteration close), the `mgr` middle-layer lead (confirmed non-delivery audit/PR findings), and the main agent of a PR-review round at Stage 3 synthesis. Leaf audit/QC seats, `drt`, and `orche` **return evidence and never write the store** (survey §7 step 4). Capture goes through the `mstar issue` verbs; flags live in `--help` and are never restated in skill texts.
 
-- 计划内捕获走 `mstar plan issue-add`（仍在活跃 plan session 内），计划外确认发现走 `mstar issue add`；同一 finding 再次出现用 `mstar issue occurrence` 追加 occurrence —— **不**新开第二个 issue。所有 `mstar issue` 写动词（包括 `link`）均为 actor-only store write（`--actor` + `--operation-id`）；每个写入都要求 payload（`--payload` 或 `--file`），而 `triage`、终态处置和 `link` 的 row-CAS 均要求 `--expect`（缺失时 `issue.revision-conflict`）；具体选项以各命令组 `--help` 为准。
-- **批量事务（一个 verb）。** `mstar issue batch --file <manifest|-> --actor project-manager [--operation-id <id>]` 在一个 collaboration 事务里执行全部七种可组合变更：`add`、`occurrence`、`triage`、`close`、`reopen`、`link`、`assign-milestone`（intra-repository `move` 已删除）。它是 local/mirror 写入面；remote checkout 在开 lane 前拒绝 `collaboration.mode-unavailable`（remote 批量迁移走 `references/remote-provider.md` § Remote batch migration，不在本页）。`id` 是可读 id、`mstar:issue:<uuid>` 或前序 `add` 的 `$<index>`；`expect` 是逐 issue revision 守卫；manifest 含 `assign-milestone` 时 `expectStore` 必填且属于 replay identity。结构错误在开 lane 前一次报完（`details.errors[].index/op/path/code`）。Replay 是 batch 级：同一 operation id + 同一 manifest 返回记录 receipt；不同 manifest 拒绝 `store.operation-conflict`。任一 item 失败回滚全部 item 与 receipt，refusal 保留 body 的 code 并附 `{index, op, issueId}`；`operations` 为 1–100。manifest 形状以 `mstar schema --command issue.batch` 为准，不在此复述字段。
+- 计划内（Layer 2 delivery plan 会话内）捕获走 `mstar plan issue-add`；仓库级计划外确认发现走 `mstar issue add`（无需 workflow session）；同一 finding 复发用 `mstar issue occurrence` 追加。所有 `mstar issue` 写动词（含 `link`）均为 actor-only store write（`--actor` 限 `project-manager`/`mgr`，禁叶席位/`drt`/`orche`，配 `--operation-id`）；每项写需 `--payload` 或 `--file`，`triage`/终态处置/`link` 的 row-CAS 需 `--expect`（缺则 `issue.revision-conflict`）；选项见各 `--help`。
+- **批量事务（一个 verb）。** `mstar issue batch --file <manifest|-> --actor <project-manager|mgr> [--operation-id <id>]` 在一个 collaboration 事务里执行七种变更：`add`、`occurrence`、`triage`、`close`、`reopen`、`link`、`assign-milestone`（无 intra-repo `move`）。仅 local/mirror 可用；remote 拒绝 `collaboration.mode-unavailable`（迁往 `references/remote-provider.md`）。`id` 为可读 id、`mstar:issue:<uuid>` 或 `$<index>`；`expect` 为逐 issue revision 守卫；含 `assign-milestone` 时 `expectStore` 必填。开 lane 前一次报完结构错误（`details.errors[].index/op/path/code`）。Replay 为 batch 级：同 id 同 manifest 返回 receipt，异则 `store.operation-conflict`。失败回滚全部并附 `{index, op, issueId}`；`operations` 1–100；形状见 `mstar schema --command issue.batch`。
 - **删除 = obsolete 关闭。** `delete` 不是 op，也不是别名：退役 issue 用 `{op: "close", disposition: "obsolete", evidence}`——append-only transition，要求非空 reason 与至少一条 removal reference，保留全部 occurrence/transition/relation 且可 reopen。
-- **捕获 ≠ 处置**：关闭是独立授权动作，只由契约 §4 的关闭权威执行（`mstar issue close | waive | duplicate | supersede`，计划内 `mstar plan issue-close`）；捕获席位**不**自授关闭权。`mstar issue link` 的 plan/iteration target 作为来源标签记录，不做目标存在性校验。
+- **捕获 ≠ 处置**：关闭是独立授权动作，只由契约 §4 关闭权威执行（`mstar issue close | waive | duplicate | supersede`；Layer 2 plan 会话内 `mstar plan issue-close`）；捕获席位**不**自授关闭权。`mstar issue link` 的 plan/iteration target 作来源标签记录，不校验目标存在性。
 - **激活边界**：collaboration lane 的 issue store 接受普通捕获/查询并作为唯一权威，仅在 ACTIVE authority 下 —— staged issue store 会被拒（`store.not-active`）；file-era register cutover 已退役，保留的历史输入按 `docs/migration-6.0.md` 的前代版本线 bridge 处理。
 - issue 与 plan 解耦（plan 外的确认发现同样可捕获）；store 的路径与权威分界 → **`mstar-conventions`**。
 
@@ -53,9 +53,9 @@ Legacy `projects/<id>/residuals.json` registers are migration history, not live 
 Live capture and closure use § Issue capture and contract §4 closure authority; PM Acceptance owns verification/disposition for all plans, with specialist evidence as needed. Severity, cleanup and issue closure → **`mstar-artifacts`** `mstar-artifacts/references/status-and-residuals.md`; acceptance → **`mstar-roles/references/project-manager/acceptance.md`**.
 
 
-### Findings cleanup（与 Assignment 联动）
+### Findings cleanup（Layer 2 delivery plan 消费）
 
-- Cleanup mode（`zero-residual | allow-residual`，默认 `allow-residual`）由 `mstar plan prepare` 配置记录（`mstar roles dispatch` 输出同名派生默认值，不作 Assignment front matter 键）；迭代 Phase 2 默认 `allow-residual`。
+- Cleanup mode（`zero-residual | allow-residual`，默认 `allow-residual`）由 `mstar plan prepare` 配置记录（`mstar roles dispatch` 派生默认值）；独立仓库协作不依赖此节。
 - `allow-residual`（默认）：仅 unresolved **critical** 阻止 Approve；离 InReview 前须把每条剩余 open finding 捕获为**本 plan 的 linked open issue**（machine-enum `severity`），并在各决策面披露（issue id + severity + 跟踪位置；close 面另含 blocker-defer 标记）—— 捕获与披露职责全文 → **`mstar-artifacts`**「Findings cleanup modes」。
 - `zero-residual`（显式 opt-in）：可修 findings 当轮 fix → re-review 清干净；仅真 blocker 可 defer 且须已在可追踪载体（milestone 或 issue）登记后续路线（`critical` 不属 defer —— 定义 → **`mstar-artifacts`**「Findings cleanup modes」）；`nit` 必须当场修或删；waived/risk-accepted 必须关闭，不得留 open。
 - mode 全文与 enforcement → **`mstar-artifacts`** `mstar-artifacts/references/status-and-residuals.md`（「Findings cleanup modes」+ 其 engine check）。
@@ -64,8 +64,8 @@ Live capture and closure use § Issue capture and contract §4 closure authority
 
 1. 确认仓库 scope：仓库是唯一 collaboration scope，milestone/issue 直接仓库级读写；需要 Linear mirror 时以 `mstar store collaboration show` 检查单例 binding，缺失则经 `mstar store collaboration bind` 绑定。
 2. 路线目标：结构化目标建 milestone 并显式关联 issue（§ Milestone），不用文件 stub 表达状态。
-3. 捕获 finding：单条走 § Issue capture 的 issue 动词（计划内 `mstar plan issue-add`，计划外 `mstar issue add`）；同一原子事务的多条变更（含 add → link/triage/close 组合）走 `mstar issue batch`；register 是迁移历史，**不再**是写入目标。
-4. 关闭：由契约 §4 的关闭权威执行（`mstar issue close | waive | duplicate | supersede`，计划内 `mstar plan issue-close`）；批量退役/删除走 `close` + `disposition: obsolete`，从不删除行。
+3. 捕获 finding：仓库级走 `mstar issue add`（Layer 2 plan 内 `mstar plan issue-add`）；批量原子变更走 `mstar issue batch`。
+4. 关闭：由 §4 关闭权威执行（`mstar issue close | waive | duplicate | supersede`；Layer 2 plan 内 `mstar plan issue-close`）；批量退役走 `close` + `disposition: obsolete`。
 5. 汇总：`mstar issue tech-debt` 打印 collaboration lane 的 open-issue rollup（`total_open` / `by_severity`）。
 
 ## Decision Rules

@@ -16,13 +16,13 @@ description: "Use when launching an `orche` `handoff` middle-layer lead (optiona
 
 ## Load Order
 
-Read `mstar-harness-core`, then `mstar-harness-core/references/entry-contract.md` and `mstar-dispatch-gates`. Load workload reference: async shadow verification → `mgr/references/async-shadow-verification.md`; multi-seat audit/PR review → `mstar-audit`; multi-scenario E2E → `mstar-e2e`; cross-repo research → workflow below. Channel mechanics → `orche/references/channel.md`.
+Read `mstar-harness-core`, `mstar-harness-core/references/entry-contract.md`, `mstar-dispatch-gates`. By workload: shadow verify → `mgr/references/async-shadow-verification.md`; audit/PR → `mstar-audit`/`mstar-pr-loop`; findings → `mstar-collaboration`; E2E → `mstar-e2e`; channel → `orche/references/channel.md`.
 
 ## Workflows
 
 - **Async shadow verification** -- if `awaiting-lock`, wait for Stage 2 anchors (`workflow_id`, `plan_id`, `plan_path`, `base_sha`, `branch`, `pm` addr). Active or standalone (no workflow/plan), run `mstar verify init|packet|record|status` (`mstar_verify`, `--goal`/`--goal-file`, lazy auto-init on `packet`/`record`, zero `store.db`), manage Base/CP worktrees, dispatch read-only `drt` Collector + blind Verifier (`mstar roles direct --role|--request-kind`), keep digest and Steering Memos; never edit product code/branches.
 - **Multi-screen prototype pre-check** (optional pre-`handoff`) -- coordinate bounded `drt` `prototyper` drafts writing only to gitignored `{NOTES_DIR}/YYYY-MM-DD/<slug>/prototypes/` plus fresh blind `verifier` pre-checks via `mstar verify`, returning one digest to `orche` (zero product/branch/`store.db` edits).
-- **Multi-seat codebase / PR audit** -- bounded read-only `drt` (`execute_as: code-reviewer`) under the selected `mstar-audit` variant; synthesize one report. Post one `COMMENT` review only with explicit Owner auth this round; else local (`comments: n/a-not-authorized`). Never approve or request changes.
+- **Multi-seat codebase / PR audit** -- bounded read-only `drt` (`execute_as: code-reviewer`) under `mstar-audit`/`mstar-pr-loop`; capture confirmed findings via `mstar-collaboration` (`--actor mgr`). One `COMMENT` review only with explicit Owner auth; else local (`comments: n/a-not-authorized`). Never approve or request changes.
 - **Multi-scenario E2E** -- `drt` `ops-engineer` seats only for Owner-named scenarios and authorization (`mstar-e2e`).
 - **Cross-repo research** -- independent read-only `drt` researchers with absolute repo paths; sourced memo.
 

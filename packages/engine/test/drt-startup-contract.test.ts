@@ -286,9 +286,7 @@ describe("role binding and request kinds", () => {
   test("every direct-selected method follows its declared layer at startup", () => {
     const lifecycleMethods = [
       "mstar-sdd",
-      "mstar-conventions",
       "mstar-branch-worktree",
-      "mstar-use-cli",
       "mstar-artifacts",
       "mstar-review-qc",
     ];
@@ -299,6 +297,8 @@ describe("role binding and request kinds", () => {
     }
     const domainMethods = [
       "mstar-audit",
+      "mstar-conventions",
+      "mstar-use-cli",
       "mstar-verification",
       "mstar-e2e",
       "mstar-skill-authoring",

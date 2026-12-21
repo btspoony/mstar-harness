@@ -212,3 +212,39 @@ test("collaboration command evidence: milestone list carries the repository lane
  expect(read.collaboration).toMatchObject({ scope:{kind:"milestone",key:"milestones:repository"}, completeness:"complete" });
  expect(Number.isNaN(Date.parse(read.collaboration.asOf))).toBe(false);
 });
+
+test("milestone.assign authorizes mgr, refuses leaf seats with both lead seats, and publishes actor vocabulary", async () => {
+ const definition=getMilestoneCommandDefinitions().find((row)=>row.id==="milestone.assign");
+ if(definition===undefined) throw new Error("milestone.assign has no command definition");
+ const actorReqs=definition.requirements.filter((row)=>row.name==="actor");
+ expect(actorReqs.map((row)=>row.route).sort()).toEqual(["cli","mcp"]);
+ for (const req of actorReqs) {
+  expect(req.constraint).toContain("project-manager");
+  expect(req.constraint).toContain("mgr");
+ }
+ const cwd=join(root,"mgr-assignment"), harness=join(cwd,".mstar");
+ mkdirSync(cwd,{recursive:true}); await laneFixture(cwd,harness);
+ await withCollaborationWrite({harnessDir:harness},(handle)=>{
+  handle.db.prepare("insert into issues(id,title,kind,severity,impact,acceptance,created_at,updated_at,identity_key,issue_ref) values('I-000601','Mgr issue','bug','high','impact','acceptance','now','now','I-000601','mstar:issue:00000000-0000-4000-8000-000000000601')").run();
+ });
+ const added=await executeCommand("milestone.add",{name:"Mgr milestone",ordinal:0,expectStore:0,operation:"add-mgr",harness},invocation(cwd));
+ expect(added.status,JSON.stringify(added)).toBe("ok");
+ if(added.status!=="ok") return;
+ const milestone=added.data as {milestoneId:string;storeRevision:number};
+ const refused=await executeCommand("milestone.assign",{
+  issue:"I-000601",id:milestone.milestoneId,reason:"leaf attempt",expectIssue:1,expectStore:milestone.storeRevision,operation:"assign-leaf",actor:"fullstack-dev",harness,
+ },invocation(cwd));
+ expect(refused).toMatchObject({status:"refused",code:"issue.scope-refused",exitCode:1});
+ expect(refused.message).toContain("project-manager");
+ expect(refused.message).toContain("mgr");
+ const refusalRecovery=String(refused.details?.recovery ?? "");
+ expect(refusalRecovery).toContain("project-manager");
+ expect(refusalRecovery).toContain("mgr");
+
+ const assigned=await executeCommand("milestone.assign",{
+  issue:"I-000601",id:milestone.milestoneId,reason:"mgr assignment",expectIssue:1,expectStore:milestone.storeRevision,operation:"assign-mgr",actor:"mgr",harness,
+ },invocation(cwd));
+ expect(assigned.status,JSON.stringify(assigned)).toBe("ok");
+ if(assigned.status!=="ok") return;
+ expect(assigned.data).toMatchObject({issueId:"I-000601",revision:2,created:false});
+});

@@ -1113,4 +1113,77 @@ describe("issue command family", () => {
     );
     expect(unreadable).toMatchObject({ status: "refused", code: "issue.invalid-payload", details: { paths: ["file"] } });
   });
+
+  test("mgr actor succeeds on issue.add, issue.occurrence, and issue.batch and definitions expose both lead seats", async () => {
+    const context = await testContext();
+    const added = await executeCommand("issue.add", {
+      payload: capture({ sourceIdentity: "review/mgr", rootCauseKey: "mgr-root", acceptanceKey: "mgr-accept", occurrenceKey: "mgr-occ-1" }),
+      actor: "mgr",
+      operationId: "mgr-add",
+    }, context);
+    expect(added).toMatchObject({ status: "ok", code: "issue.add.ok" });
+    if (added.status !== "ok") return;
+    const issueId = (added.data as { issueId: string }).issueId;
+
+    const occurred = await executeCommand("issue.occurrence", {
+      id: issueId,
+      actor: "mgr",
+      operationId: "mgr-occ",
+      payload: {
+        sourceIdentity: "review/mgr", rootCauseKey: "mgr-root", acceptanceKey: "mgr-accept", occurrenceKey: "mgr-occ-2",
+        sourceKind: "qc", location: "src/example.ts", observedBehavior: "again", evidence: ["repro-2"], discoveredAt: "2026-12-20T00:00:00Z",
+      },
+    }, context);
+    expect(occurred).toMatchObject({ status: "ok", code: "issue.occurrence.ok", data: { issueId, revision: 2 } });
+
+    const manifest = {
+      version: 1,
+      operations: [
+        { op: "add", capture: capture({ sourceIdentity: "review/mgr-batch", rootCauseKey: "mgr-b-root", acceptanceKey: "mgr-b-accept", occurrenceKey: "mgr-b-occ" }) },
+      ],
+    };
+    const file = path.join(context.cwd, "mgr-batch.json");
+    writeFileSync(file, JSON.stringify(manifest));
+    const batched = await executeCommand("issue.batch", { file, actor: "mgr", operationId: "mgr-batch" }, context);
+    expect(batched).toMatchObject({ status: "ok", code: "issue.batch.ok", data: { actor: "mgr" } });
+
+    const leafRefused = await executeCommand("issue.add", {
+      payload: capture({ sourceIdentity: "review/leaf", rootCauseKey: "leaf-root", acceptanceKey: "leaf-accept", occurrenceKey: "leaf-occ" }),
+      actor: "fullstack-dev",
+      operationId: "leaf-add",
+    }, context);
+    expect(leafRefused).toMatchObject({ status: "refused", code: "issue.scope-refused" });
+    if (leafRefused.status === "refused") {
+      expect(leafRefused.message).toContain("project-manager");
+      expect(leafRefused.message).toContain("mgr");
+    }
+
+    const reopenRecovery = issueRecoveryFor("issue.reopen", "issue.scope-refused", "refused", issueId, "<id>");
+    expect(reopenRecovery).toContain("--actor project-manager");
+    expect(reopenRecovery).toContain("--actor mgr");
+    const moveSeatRecovery = issueRecoveryFor(
+      "issue.move",
+      "issue.scope-refused",
+      'Actor "fullstack-dev" does not hold an authorized issue-write seat (project-manager, mgr).',
+      issueId,
+      "<id>",
+    );
+    expect(moveSeatRecovery).toContain("--actor project-manager");
+    expect(moveSeatRecovery).toContain("--actor mgr");
+    const moveRouteRecovery = issueRecoveryFor("issue.move", "issue.scope-refused", "requires --to-authority", issueId, "<id>");
+    expect(moveRouteRecovery).toContain("--to-authority");
+    expect(moveRouteRecovery).toContain("mgr");
+
+    for (const id of ["issue.add", "issue.occurrence", "issue.batch"]) {
+      const cmd = definition(id);
+      expect(cmd.description).toContain("project-manager");
+      expect(cmd.description).toContain("mgr");
+      const actorReqs = cmd.requirements.filter((req) => req.name === "actor");
+      expect(actorReqs.length).toBeGreaterThan(0);
+      for (const req of actorReqs) {
+        expect(req.constraint).toContain("project-manager");
+        expect(req.constraint).toContain("mgr");
+      }
+    }
+  });
 });
