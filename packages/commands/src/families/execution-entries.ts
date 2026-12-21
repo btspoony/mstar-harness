@@ -509,7 +509,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         { name: "deliveryKind", ownership: "caller" as const, route, required: false, constraint: `one of ${WORKFLOW_DELIVERY_KINDS.join(" | ")}; derived from the document's delivery_kind when omitted` },
         { name: "operation", ownership: "caller" as const, route, required: false, constraint: "optional pinned registration replay id" },
       ]),
-      description: "Admit one linted plan document into execution: derive its id, title and pointer, register the workflow and, when a worktree and branch are named, prepare the row in the same invocation. It writes no Done, merge, cleanup or issue, and a retry resolves the same workflow instead of creating a second one.",
+      description: "Admit one plan document into execution: derive its id, title and pointer, register the workflow (surfacing plan-quality findings as advisory recovery.warnings[]) and prepare the row when a worktree and branch are named or auto-derived from the checkout (auto-derive skips emit a warning). It writes no Done, merge, cleanup or issue, and a retry resolves the same workflow instead of creating a second one.",
       async execute(raw, context) {
         const id = "plan.run";
         if (context.leafSeat === true) return leafRefusal(id, "plan run registers a workflow and prepares its plan");
@@ -807,7 +807,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
       output: commandEnvelopeSchema,
       effects: ["read"],
       requirements: (["cli", "mcp"] as const).map((route) => ({ name: "plan", ownership: "caller" as const, route, required: true, constraint: "the plan id to read; the addressed workflow is explicit or uniquely resolved from the plan rows" })),
-      description: "Read one plan row's authoritative state, progress and open-findings verdict plus the lawful next steps. Read-only; an ambiguous plan id refuses instead of selecting the most recent workflow.",
+      description: "Read one plan row's authoritative state, progress, open-findings verdict, and derived git/evidence/SDD presence plus the lawful next steps. Read-only (no CAS token published); an ambiguous plan id refuses instead of selecting the most recent workflow.",
       async execute(raw, context) {
         const id = "plan.status";
         for (const [key, flag] of [["protectWorktreePath", "--protect-worktree-path"], ["unprotectWorktreePath", "--unprotect-worktree-path"]] as const) {
@@ -923,7 +923,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         { name: "file", ownership: "caller" as const, route, required: false, constraint: "optional absolute completion evidence JSON holding QC reports, the consolidated QC decision and the PM Acceptance pass report; when omitted, completion proceeds with truthful advisory warnings" },
         { name: "operation", ownership: "caller" as const, route, required: false, constraint: "optional pinned completion replay id" },
       ]),
-      description: "Record plan completion after the engine re-proves QC and PM Acceptance evidence, and report implementation completion and delivery completion as SEPARATE facts. It never merges, publishes, or closes the workflow.",
+      description: "Record plan completion (optional --file completion evidence JSON; when omitted, completion proceeds with truthful advisory recovery.warnings[] while hard guards such as steering memos still apply), and report implementation completion and delivery completion as SEPARATE facts. It never merges, publishes, or closes the workflow.",
       async execute(raw, context) {
         const id = "plan.done";
         const parsed = planDoneInput.safeParse(raw);
@@ -1130,7 +1130,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
       output: commandEnvelopeSchema,
       effects: ["read"],
       requirements: (["cli", "mcp"] as const).map((route) => ({ name: "workflow", ownership: "caller" as const, route, required: true })),
-      description: "Read one workflow's lifecycle, plan rows, coordinator and retained-note coverage plus the lawful next steps. Read-only and the one leaf-readable workflow action; it publishes no CAS token. With --close-check it also reports the engine's terminal-aware post-merge close verdict, refusing workflow.close-check-failed with every PHASE6_* fact when the lifecycle cannot be closed.",
+      description: "Read one workflow's lifecycle, plan rows, coordinator and retained-note coverage plus the lawful next steps. Read-only and leaf-readable (unlike workflow writes other than workflow note); it publishes no CAS token. With --close-check it also reports the engine's terminal-aware post-merge close verdict, refusing workflow.close-check-failed with every PHASE6_* fact when the lifecycle cannot be closed.",
       async execute(raw, context) {
         const id = "workflow.status";
         const parsed = workflowStatusInput.safeParse(raw);
@@ -1453,7 +1453,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         { name: "reason", ownership: "caller" as const, route, required: false, constraint: "required with --outcome failed or stopped, which record the explicit failure and abandonment terminal" },
         { name: "operation", ownership: "caller" as const, route, required: false, constraint: "optional pinned close replay id" },
       ]),
-      description: "Close one workflow through the existing terminal seam: a completed close re-proves delivery evidence, while --outcome failed or stopped records the explicit failure or abandonment. It never authorizes a merge and never disguises failure as completed.",
+      description: "Close one workflow to its terminal state: a completed close records completion (surfacing optional delivery/evidence gaps as advisory recovery.warnings[]), while --outcome failed or stopped records explicit failure or abandonment. It never authorizes a merge and never disguises failure as completed.",
       async execute(raw, context) {
         const id = "workflow.close";
         if (context.leafSeat === true) return leafRefusal(id, "workflow close records the terminal lifecycle");
