@@ -172,10 +172,10 @@ Reference the reusable CI lint workflow at job level (complete inputs and check 
 ```yaml
 jobs:
   lint:
-    uses: btspoony/mstar-harness/.github/workflows/lint.yml@v5
+    uses: btspoony/mstar-harness/.github/workflows/lint.yml@v6
     with:
       checks: code
-      version: "<X.Y.Z>"  # exact release matching @v5
+      version: "<X.Y.Z>"  # exact release matching @v6
 ```
 
 ## Documentation

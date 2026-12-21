@@ -136,7 +136,7 @@ Custom agent TOMLs must be regular files: Codex can discover a symlinked role bu
 
 Re-run `init --target codex --scope global` (or `project`) to install from the current `~/.mstar/harness/codex/agents/` source. Identical bytes are left untouched. A differing regular file is backed up as `<role>.toml.<uuid>.bak` before atomic replacement; a legacy symlink to the expected harness source is replaced without writing through it. Unrelated symlinks, non-file destinations, and a symlinked agent directory are refused.
 
-On upgrade, `init` moves a recognized retired Morning Star `qa-engineer.toml` shell to a UUID-suffixed `.bak` outside Codex discovery; `doctor` reports a remaining managed shell and the matching `init` command. Unrecognized or customized files and symlinks are preserved and reported: review and migrate any instructions, then move or remove the file yourself if it should no longer be selectable.
+On upgrade, `init` moves a recognized retired Morning Star `qa-engineer.toml`, `product-manager.toml`, or `qc-specialist-3.toml` shell to a UUID-suffixed `.bak` outside Codex discovery; `doctor` reports a remaining managed shell and the matching `init` command. Unrecognized or customized files and symlinks are preserved and reported: review and migrate any instructions, then move or remove the file yourself if it should no longer be selectable.
 
 `init` does not pull an existing source checkout: refresh that checkout first when upgrading agent definitions, then re-run `init`. Project iteration skill symlinks are unchanged. After `doctor --target codex --scope <global|project>` passes, have Codex invoke a named role (for example, `fullstack-dev` on a short read-only task) and confirm that it starts; role discovery alone is insufficient.
 
@@ -191,7 +191,7 @@ Native-only installation (no `init --target devin`):
 2. In **Customize > Plugins**, add `btspoony/mstar-harness` and enable **morning-star-harness** for the Bot.
 3. Give the Bot access to your repository, open its conversation, and enter **`/morning-star-harness:pm`**, then describe the work.
 
-The PM dispatches role tickets on the Bot's tasks board to child sessions; QC uses the seats `mstar review seats` selects, and a full tri wave is an explicit override. The owner approves merges through the Bot's Inbox. Child VMs do not share harness state: report files travel through never-merged handoff refs, and only PM writes workflow state. Follow the [Devin host adapter](skills/mstar-host/references/hosts/devin.md) for the isolation, artifact-import and approval contracts. CLI/Desktop instead uses the plugin's named role subagents.
+The PM dispatches role tickets on the Bot's tasks board to child sessions; QC uses the seats `mstar review seats` selects, and a dual wave (`--dual`) is an explicit override. The owner approves merges through the Bot's Inbox. Child VMs do not share harness state: report files travel through never-merged handoff refs, and only PM writes workflow state. Follow the [Devin host adapter](skills/mstar-host/references/hosts/devin.md) for the isolation, artifact-import and approval contracts. CLI/Desktop instead uses the plugin's named role subagents.
 
 ### Kimi
 
@@ -312,7 +312,7 @@ npx @mstar-harness/cli init --target agy --scope global
 npx @mstar-harness/cli doctor --target agy --scope global
 ```
 
-Project (additionally symlinks the 11 `commands/*.md` entrypoints under `.agents/skills/<name>/SKILL.md`, untracked until you ignore them yourself):
+Project (additionally symlinks the 8 `commands/*.md` entrypoints under `.agents/skills/<name>/SKILL.md`, untracked until you ignore them yourself):
 
 ```bash
 npx @mstar-harness/cli init --target agy --scope project
@@ -388,7 +388,7 @@ Managed MCP launchers use the plugin release, `npx -y @mstar-harness/cli@<versio
 
 There is no separate MCP package, committed per-host stdio bundle, or native bridge.
 
-**Tool profiles.** Every launcher above starts `mcp` with the default `runtime` tool profile, which publishes the executing surface a leaf or coordinator unit calls — `status.validate` and `lint` included. Append `--profile full` to the args array (`"mcp", "--profile", "full"`) to publish the ten maintenance commands as well: `status.findings-cleanup`, `status.tech-debt`, `planboard.check`, `issue-sync.pending` / `apply` / `ingest`, `design-md.validate`, `skill.lint`, `roles.validate`, `plugin.validate`. A maintenance action inside a tool the runtime profile still publishes (`roles.validate`, `status.findings-cleanup`, `status.tech-debt`) refuses as `<id>.profile-hidden`; a family whose every action is maintenance publishes no tool, so `mstar schema --family <family>` (or the MCP call `mstar_schema` with `{"action":"schema","family":"<family>"}`) is how you discover it before reconnecting. For OpenCode, edit `mcp.servers["morning-star"].command` in `opencode.json` — rerunning `mstar init --target opencode` refreshes only the pinned CLI spec and keeps any appended tail, so the reconnect survives a plugin upgrade. Nothing else changes: the shipped host manifests launch without the flag and inherit `runtime`, the `store.*` commands stay CLI-only on both profiles, and a host's own native tools are unaffected by this flag.
+**Tool profiles.** Every launcher above starts `mcp` with the default `runtime` tool profile, which publishes the executing surface a leaf or coordinator unit calls — `status.validate` and `lint` included. Append `--profile full` to the args array (`"mcp", "--profile", "full"`) to publish the twelve maintenance commands as well: `persist.write`, `persist.get`, `persist.list`, `persist.delete`, `plan.findings-cleanup`, `iteration.planboard`, `issue.tech-debt`, `issue-sync.pending` / `apply` / `ingest`, `roles.validate`, and `host.plugin`. A maintenance action inside a tool the runtime profile still publishes (`plan.findings-cleanup`, `iteration.planboard`, `issue.tech-debt`, `roles.validate`, `host.plugin`) refuses as `<id>.profile-hidden`; a family whose every action is maintenance (`mstar_persist` 4, `mstar_issue_sync` 3) publishes no tool, so `mstar schema --family <family>` (or the MCP call `mstar_schema` with `{"action":"schema","family":"<family>"}`) is how you discover it before reconnecting. For OpenCode, edit `mcp.servers["morning-star"].command` in `opencode.json` — rerunning `mstar init --target opencode` refreshes only the pinned CLI spec and keeps any appended tail, so the reconnect survives a plugin upgrade. Nothing else changes: the shipped host manifests launch without the flag and inherit `runtime`, the `store.*` commands stay CLI-only on both profiles, and a host's own native tools are unaffected by this flag.
 
 The MCP context contract is host-neutral: optional `host` selects context validated against existing supported-host definitions; it is not a role or authority grant. `sessionId` denotes the main conversation session. The interface neither requires nor provides per-call child-agent attribution; existing shared-handler workflow ownership, path, state-transition, and CAS checks remain authoritative.
 
@@ -607,7 +607,7 @@ git clone https://github.com/btspoony/mstar-harness.git ~/.mstar/harness
 Point any Agent Plugins v1 conformant client at that directory: root `plugin.json` is the portable manifest and `skills/` is the Agent Skills component. Validate:
 
 ```bash
-npx @mstar-harness/cli plugin validate --root ~/.mstar/harness
+npx @mstar-harness/cli host plugin --root ~/.mstar/harness
 ```
 
 ## Post-install
@@ -674,7 +674,7 @@ The complete list of 4-series entry changes is the release's entry in [CHANGELOG
 
 5.0 moves issues, findings, projects, roadmaps, milestones, and portable catalog identity out of `{HARNESS_DIR}/store.db` into one user-level database per repository, and adds `[collaboration]` mode selection in `.mstarc` (an absent mode selects `local`; `mirror` and `remote` are declared). The move is a reviewed cutover — `store upgrade`, then `store collaboration plan`, `apply`, and `activate` with the operator's stop attestation — not an ordinary upgrade, and a combined store refuses runtime collaboration traffic until it runs. The last released 4.9-series CLI cannot read a cut-over repository's collaboration data: install and reload the 5.0 CLI before you activate.
 
-A combined store at an earlier generation (the last 4.9-series CLI refuses it only after the fence; the current CLI refuses it before) is not published by this build at all. Use the published bridge line named in [the migration record](docs/migration-5.0.md) for the upgrade and the cutover, then this build to adopt and upgrade the lane, and finish with `store init` — plain when no file-era input remains, otherwise `store init --discard-legacy`, which retires the remaining inputs beside the published lane: [the versioned runbook](docs/migration-5.0.md#bridge-from-a-legacy-combined-store).
+A combined store at an earlier generation (the last 4.9-series CLI refuses it only after the fence; the current CLI refuses it before) is not published by this build at all. Use the published 5.0 bridge line named in [the migration record](docs/migration-5.0.md) for the upgrade and the cutover, then this build to adopt and upgrade the lane, and finish with `store init` when no file-era input remains. Leftover file-era inputs block a fresh `store init`: bridge them on the 5.0 release line or move them aside deliberately first — the 6.0 build retires no legacy inputs itself. See [Migrating to Morning Star 6.0](docs/migration-6.0.md) and [the versioned runbook](docs/migration-5.0.md#bridge-from-a-legacy-combined-store).
 
 Step-by-step guide, including remote binding, rebind, backup and restore, and the recovery path for the refusal classes the migration can produce: [docs/migration-5.0.md](docs/migration-5.0.md).
 
@@ -707,18 +707,18 @@ Restart the host. `--no-global-cli` leaves the global CLI untouched: keep using 
 | `audit scaffold` / `audit secret-scan` / `audit supply-chain` | `audit report` / `audit scan secret-scan` / `audit scan supply-chain` |
 | `worktree check` | `worktree verify` |
 
-The retired `status` backlog and archive routes have no replacement verb: issues, milestones and projects are read and written through the `issue`, `milestone` and `project` families, and `mstar-harness schema --family <name>` prints any family's current actions.
+The retired `status` backlog and archive routes have no replacement verb: issues and milestones are read and written through the `issue` and `milestone` families, and `mstar-harness schema --family <name>` prints any family's current actions.
 
-Verify read-only before writing anything: `mstar-harness harness paths --check`, `plan status --plan <id>`, `workflow status --workflow <id>`, `iteration next --iteration <id>`, `doctor --target <host>`, and `schema --family <name>` or `schema --command <id>` for a family's current actions and fields. Keep the recovery copy until those reads answer for the rows you care about. If one of them refuses, stop there, capture the refusal with `mstar-harness report`, and restore your own copy with every writer stopped rather than editing the store by hand. A running host keeps the code it loaded until you restart it.
+Verify read-only before writing anything: `mstar-harness harness paths --check`, `plan status --plan <id>`, `workflow status --workflow <id>`, `iteration next --iteration <id>`, `doctor --target <host>`, and `schema --family <name>` or `schema --command <id>` for a family's current actions and fields. Keep the recovery copy until those reads answer for the rows you care about. If one of them refuses, stop there, capture the refusal with `mstar-harness harness report`, and restore your own copy with every writer stopped rather than editing the store by hand. A running host keeps the code it loaded until you restart it.
 
 ## Report command
 
-`mstar report` generates an offline, redacted issue-report draft. It accepts only explicitly supplied report fields; it does not read credentials, environment variables, files, shell history, or transcripts, and it never submits the issue or makes a network request. Omitted narrative values appear as `absent`; unavailable observed versions appear as `unknown`. Review the generated draft yourself before using it.
+`mstar-harness harness report` generates an offline, redacted issue-report draft. It accepts only explicitly supplied report fields; it does not read credentials, environment variables, files, shell history, or transcripts, and it never submits the issue or makes a network request. Omitted narrative values appear as `absent`; unavailable observed versions appear as `unknown`. Review the generated draft yourself before using it.
 
 CLI example (all values are synthetic):
 
 ```bash
-mstar report \
+mstar-harness harness report \
   --title "Synthetic example" \
   --command "mstar status" \
   --arguments '["--workflow","wf-synthetic"]' \
@@ -728,7 +728,7 @@ mstar report \
   --exit-status 1
 ```
 
-The CLI prints a version-1 JSON envelope containing `issueUrl`, the review prompt, and `redactions` (field plus count). `--arguments` takes JSON string or string-array input; `--version-overrides` takes a JSON object. MCP exposes the same command as `mstar_report`, with the same field names as an input object, for example:
+The CLI prints a version-1 JSON envelope containing `issueUrl`, the review prompt, and `redactions` (field plus count). `--arguments` takes JSON string or string-array input; `--version-overrides` takes a JSON object. MCP exposes the same command as `mstar_harness` with `action: "report"`, with the same field names as an input object, for example:
 
 ```json
 {
