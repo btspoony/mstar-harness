@@ -6,6 +6,23 @@
 
 ## [Unreleased]
 
+## [6.0.1] - 2026-12-21
+
+### Changed
+
+- **发布准备路径收口：** `AGENTS.md` 明确以 Release prep 工作流（`.github/workflows/release-prep.yml`）作为发布准备的标准路径，本地 `bun run release:prepare` 仅保留为离线/调试回退。
+- **发布准备令牌与恢复：** Release prep 工作流在 checkout 与 PR 步骤接受可选的 `RELEASE_PREP_TOKEN` 密钥，未设置时回退到 `GITHUB_TOKEN`，并记录 bot 提交 PR 卡在 `action_required` 时的恢复方式。
+- **`orche` 仓库级 issue 写入：** `orche` 可执行经明确授权的仓库级 `issue` 与 `milestone` 写入，而 Layer 2 计划级写入、执行存储行、分支、`Done` 与合并执行仍仅限 `project-manager`；协作技能矩阵与 ADR 记录该边界。
+- **squash 合并本地分支清理：** 本地分支清理接受经核验的精确 tip PR 化身证据（`{branch, tip, base}` 且 `prMerged: true`），拒绝已移动、不匹配、缺失或未合并的证明；squash 证明的非祖先分支改用带期望 OID 的 `git update-ref -d` 删除，而非 `git branch -D`。
+- **移除孤儿 UI 会话视图模型：** 删除未使用的 `packages/ui/src/view-model/session.ts` 模块及其根导出，不改变公开 UI API。
+- **打包 git-guard hook：** `hooks/git-guard.mjs` 改为由 `hooks/src/git-guard.ts` 经 hook 构建生成，并复用其他 hook 源的 `emitHookStatus`，移除包装脚本中的重复特判。
+- **文档与诊断措辞打磨：** 将 MCP 示例 action、tmux `kill-window` 与 Devin VM 隔离说明（英/中成对）、PM 验收 readback 引导语以及迭代计划行诊断措辞与已发布行为对齐。
+- **最小派发键与 `drt` 精简：** 派发指引改为以最小意图键开头，`skills/drt/SKILL.md` 压缩至预算以内，并将请求类型与触发查表移至 `skills/drt/references/closure-and-request-kinds.md`。
+
+### 版本对齐
+
+- 提升全部发布面（monorepo 根、@mstar-harness/cli、@mstar-harness/engine、@mstar-harness/commands、@mstar-harness/ui、@mstar-harness/opencode-v2、@mstar-harness/dsh、@mstar-harness/omp、Cursor 插件、Codex 插件、Kimi 插件、Devin 插件、ZCode 插件、omp 插件、Claude 插件、Antigravity 插件、Qoder 插件、StepCode 插件、Agent Plugins 清单、Claude marketplace 清单、ZCode marketplace 清单、StepCode marketplace 清单）：**→ 6.0.1**。
+
 ## [6.0.0] - 2026-12-21
 
 ### Changed
