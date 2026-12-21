@@ -1874,6 +1874,10 @@ function pairActivationChild(input: {
     })
     .catch((error: unknown) => {
       resolutions.delete(ref)
+      recordContinuationUnresolved(
+        ref,
+        `activation child "${name}" pairing failed: ${errorMessage(error)}`,
+      )
       sweepUnclaimableChildEnds(pairing)
       log('error', `activation child pairing failed (contained): ${errorMessage(error)}`)
     })

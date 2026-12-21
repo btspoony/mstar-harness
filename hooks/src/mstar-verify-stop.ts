@@ -1,66 +1,21 @@
 // see scripts/build-zcode-hooks.ts
 
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { canonicalizePath, cleanGitEnv, displaySafe, readStdinJson, resolveGitToplevel } from "./_shared";
 import { emitHookStatus } from "./rex-status.mjs";
 
 const AUTONOMOUS_MARKER_FILE = ".mstar-autonomous-stop";
 const COUNTER_DIR_NAME =
   typeof process.getuid === "function" ? `mstar-verify-stop-${process.getuid()}` : "mstar-verify-stop";
-const GIT_TOPLEVEL_TIMEOUT_MS = 2000;
 const CHECK_TIMEOUT_MS = 115000;
 const CHECK_MAX_BUFFER_BYTES = 10 * 1024 * 1024;
 const MAX_TRIES = 3;
 const MAX_STDERR_LINES = 80;
 const MAX_STDERR_BYTES = 8000;
-
-function readStdinJson(): Record<string, unknown> {
-  try {
-    const raw = readFileSync(0, "utf8");
-    if (!raw.trim()) return {};
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
-    return parsed as Record<string, unknown>;
-  } catch {
-    return {};
-  }
-}
-
-function cleanGitEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env };
-  delete env.GIT_DIR;
-  delete env.GIT_WORK_TREE;
-  delete env.GIT_COMMON_DIR;
-  delete env.GIT_INDEX_FILE;
-  return env;
-}
-
-function resolveGitToplevel(cwd: string): string | null {
-  try {
-    const out = execFileSync("git", ["rev-parse", "--show-toplevel"], {
-      cwd,
-      env: cleanGitEnv(),
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: GIT_TOPLEVEL_TIMEOUT_MS,
-    }).trim();
-    if (out !== "") return resolve(out);
-  } catch {
-    return null;
-  }
-  return null;
-}
-
-function canonicalizePath(filePath: string): string {
-  try {
-    return realpathSync(filePath);
-  } catch {
-    return resolve(filePath);
-  }
-}
 
 function isRegularFile(filePath: string): boolean {
   try {
@@ -68,10 +23,6 @@ function isRegularFile(filePath: string): boolean {
   } catch {
     return false;
   }
-}
-
-function displaySafe(text: string): string {
-  return text.replace(/[\x00-\x1f\x7f]/g, (ch) => `\\x${ch.charCodeAt(0).toString(16).padStart(2, "0")}`);
 }
 
 function counterDirPath(): string {

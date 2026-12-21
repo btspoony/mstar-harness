@@ -33,18 +33,22 @@ permission:
     "scc*": allow
     "tokei*": allow
     # Morning Star read-only validators (skills require machine-checked gates)
-    "mstar qc validate-report": allow
-    "mstar qc validate-report *": allow
-    "mstar-harness qc validate-report": allow
-    "mstar-harness qc validate-report *": allow
+    "mstar review validate-qc-report": allow
+    "mstar review validate-qc-report *": allow
+    "mstar-harness review validate-qc-report": allow
+    "mstar-harness review validate-qc-report *": allow
+    "mstar audit validate": allow
+    "mstar audit validate *": allow
+    "mstar-harness audit validate": allow
+    "mstar-harness audit validate *": allow
     "mstar lint": allow
     "mstar lint *": allow
     "mstar-harness lint": allow
     "mstar-harness lint *": allow
-    "mstar dispatch validate": allow
-    "mstar dispatch validate *": allow
-    "mstar-harness dispatch validate": allow
-    "mstar-harness dispatch validate *": allow
+    "mstar roles dispatch": allow
+    "mstar roles dispatch *": allow
+    "mstar-harness roles dispatch": allow
+    "mstar-harness roles dispatch *": allow
     "mstar worktree qc-alignment": allow
     "mstar worktree qc-alignment *": allow
     "mstar-harness worktree qc-alignment": allow

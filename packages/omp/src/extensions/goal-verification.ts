@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionContext, ToolCallEvent } from "@oh-my-pi/pi-coding-agent";
 import { getPluginSettings } from "@oh-my-pi/pi-coding-agent/extensibility/plugins";
-import { readMainWorktree, resolveHarnessDir, resolvePlanDir } from "@mstar-harness/engine/kernel";
+import { readMainWorktree, resolveHarnessDir, resolveNotesDir, resolvePlanDir } from "@mstar-harness/engine/kernel";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -25,7 +25,8 @@ type PendingPrepare = {
   previousModel: HostModel;
   slowModel: HostModel;
   planDir: string | null;
-  confirmedPlanPaths: Set<string>;
+  notesDir: string | null;
+  confirmedPaths: Set<string>;
 };
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -40,15 +41,27 @@ function sameModel(left: HostModel, right: HostModel): boolean {
   return left === right || (left.provider === right.provider && left.id === right.id);
 }
 
-function resolvePlanDirectory(cwd: string): string | null {
+function resolvePrepareDirectories(cwd: string): { planDir: string | null; notesDir: string | null } {
   try {
     const main = readMainWorktree(cwd);
-    if (main === null || !isNonEmptyString(main.root)) return null;
+    if (main === null || !isNonEmptyString(main.root)) return { planDir: null, notesDir: null };
     const harness = resolveHarnessDir(main.root);
-    if (harness === null) return null;
-    return resolvePlanDir(harness);
+    if (harness === null) return { planDir: null, notesDir: null };
+    let planDir: string | null = null;
+    let notesDir: string | null = null;
+    try {
+      planDir = resolvePlanDir(harness);
+    } catch {
+      planDir = null;
+    }
+    try {
+      notesDir = resolveNotesDir(harness);
+    } catch {
+      notesDir = null;
+    }
+    return { planDir, notesDir };
   } catch {
-    return null;
+    return { planDir: null, notesDir: null };
   }
 }
 
@@ -82,14 +95,127 @@ function isOwnerConfirmedPlan(content: string): boolean {
   return isNonEmptyString(revision) && revision === fields.goal_contract_confirmed_revision;
 }
 
-function scanConfirmedPlanPaths(planDir: string): Set<string> | null {
+const ISO_DATE_DIR_RE = /^\d{4}-\d{2}-\d{2}$/;
+const ANCHOR_BUNDLE_FILE = "goal-contract.md";
+const CODE_FENCE_RE = /^\s{0,3}(`{3,}|~{3,})/;
+const BODY_REVISION_FIELD_RE =
+  /^\s*(?:[-*]\s+)?(?:\*\*)?(goal_contract_confirmed_revision|goal\s+contract\s+confirmed\s+revision|goal_contract_revision|goal\s+contract\s+revision|confirmed_revision|confirmed\s+revision|revision)(?::\*\*|\*\*:|:)\s*(?:\*\*)?`?(r\d+)`?(?:\*\*)?(?:\s|$|[.,;)])/i;
+const BODY_REVISION_HEADING_RE =
+  /^\s*#{1,6}\s+.*\bgoal\s+contract\b.*[\s(@-]`?(r\d+)`?(?:[\s)-]|$)/i;
+const BODY_CONFIRMATION_FIELD_RE =
+  /^\s*(?:[-*]\s+)?(?:\*\*)?(?:goal_contract_confirmation|confirmation_source|confirmation\s+source|confirmation|status)(?::\*\*|\*\*:|:)\s*(.*)$/i;
+const POSITIVE_OWNER_CONFIRMED_RE = /(?<![A-Za-z0-9-])owner-confirmed(?![A-Za-z0-9-])/i;
+const NEGATED_CONFIRMATION_RE =
+  /\b(?:not|never|unconfirmed|pending|awaiting|missing|without|draft|rejected|revoked|superseded|tbd)\b|n't\b|\bno\s+confirmation\b/i;
+
+function bodyLinesOutsideFences(content: string): string[] {
+  const lines = content.split(/\r?\n/);
+  let start = 0;
+  if (lines[0]?.trim() === "---") {
+    for (let index = 1; index < lines.length; index += 1) {
+      if (lines[index]!.trim() === "---") {
+        start = index + 1;
+        break;
+      }
+    }
+  }
+  const visible: string[] = [];
+  let fenceChar = "";
+  let fenceLength = 0;
+  for (let index = start; index < lines.length; index += 1) {
+    const line = lines[index]!;
+    const fence = CODE_FENCE_RE.exec(line);
+    if (fenceChar === "") {
+      if (fence !== null) {
+        fenceChar = fence[1]![0]!;
+        fenceLength = fence[1]!.length;
+        continue;
+      }
+      visible.push(line);
+      continue;
+    }
+    if (
+      fence !== null &&
+      fence[1]![0] === fenceChar &&
+      fence[1]!.length >= fenceLength &&
+      line.trim().replaceAll(fenceChar, "") === ""
+    ) {
+      fenceChar = "";
+      fenceLength = 0;
+    }
+  }
+  return visible;
+}
+
+function isOwnerConfirmedAnchorBundle(content: string): boolean {
+  const declaredRevisions = new Set<string>();
+  const confirmedRevisions = new Set<string>();
+  let hasPositiveConfirmation = false;
+  let hasNegatedConfirmation = false;
+
+  const fields = topLevelFrontmatter(content);
+  if (fields !== null) {
+    for (const key of ["goal_contract_confirmation", "confirmation", "confirmation_source"] as const) {
+      const value = fields[key];
+      if (value === undefined) continue;
+      if (value !== "owner-confirmed") return false;
+      hasPositiveConfirmation = true;
+    }
+    for (const key of ["revision", "goal_contract_revision"] as const) {
+      const value = fields[key];
+      if (isNonEmptyString(value)) declaredRevisions.add(value);
+    }
+    for (const key of ["confirmed_revision", "goal_contract_confirmed_revision"] as const) {
+      const value = fields[key];
+      if (value === undefined) continue;
+      if (!isNonEmptyString(value)) return false;
+      confirmedRevisions.add(value);
+    }
+  }
+
+  for (const line of bodyLinesOutsideFences(content)) {
+    const revField = BODY_REVISION_FIELD_RE.exec(line);
+    if (revField !== null) {
+      const key = revField[1]!.toLowerCase().replace(/\s+/g, "_");
+      const rev = revField[2]!.toLowerCase();
+      if (key.endsWith("confirmed_revision")) confirmedRevisions.add(rev);
+      else declaredRevisions.add(rev);
+    } else {
+      const revHeading = BODY_REVISION_HEADING_RE.exec(line);
+      if (revHeading !== null) declaredRevisions.add(revHeading[1]!.toLowerCase());
+    }
+
+    const confField = BODY_CONFIRMATION_FIELD_RE.exec(line);
+    if (confField !== null) {
+      const value = confField[1]!;
+      if (NEGATED_CONFIRMATION_RE.test(value)) {
+        hasNegatedConfirmation = true;
+      } else if (POSITIVE_OWNER_CONFIRMED_RE.test(value)) {
+        hasPositiveConfirmation = true;
+      }
+    }
+  }
+
+  if (hasNegatedConfirmation || !hasPositiveConfirmation) return false;
+  if (declaredRevisions.size === 0) return false;
+  if (confirmedRevisions.size > 0) {
+    if (confirmedRevisions.size !== declaredRevisions.size) return false;
+    for (const rev of confirmedRevisions) {
+      if (!declaredRevisions.has(rev)) return false;
+    }
+  } else if (declaredRevisions.size > 1) {
+    return false;
+  }
+  return true;
+}
+
+function scanConfirmedPlanPaths(planDir: string, confirmed: Set<string>): void {
   let entries;
   try {
     entries = readdirSync(planDir, { withFileTypes: true });
   } catch {
-    return null;
+    return;
   }
-  const confirmed = new Set<string>();
   for (const entry of entries) {
     if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
     const path = join(planDir, entry.name);
@@ -99,6 +225,40 @@ function scanConfirmedPlanPaths(planDir: string): Set<string> | null {
       continue;
     }
   }
+}
+
+function scanConfirmedAnchorBundles(notesDir: string, confirmed: Set<string>): void {
+  let dateEntries;
+  try {
+    dateEntries = readdirSync(notesDir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const dateEntry of dateEntries) {
+    if (!dateEntry.isDirectory() || !ISO_DATE_DIR_RE.test(dateEntry.name)) continue;
+    const dateDir = join(notesDir, dateEntry.name);
+    let slugEntries;
+    try {
+      slugEntries = readdirSync(dateDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const slugEntry of slugEntries) {
+      if (!slugEntry.isDirectory()) continue;
+      const contractPath = join(dateDir, slugEntry.name, ANCHOR_BUNDLE_FILE);
+      try {
+        if (isOwnerConfirmedAnchorBundle(readFileSync(contractPath, "utf8"))) confirmed.add(contractPath);
+      } catch {
+        continue;
+      }
+    }
+  }
+}
+
+function scanConfirmedContractPaths(planDir: string | null, notesDir: string | null): Set<string> {
+  const confirmed = new Set<string>();
+  if (planDir !== null) scanConfirmedPlanPaths(planDir, confirmed);
+  if (notesDir !== null) scanConfirmedAnchorBundles(notesDir, confirmed);
   return confirmed;
 }
 
@@ -137,8 +297,8 @@ export default function goalVerificationExtension(pi: ExtensionAPI): void {
     if (slowModel === undefined || currentModel === undefined) return;
     if (sameModel(slowModel, currentModel)) return;
 
-    const planDir = resolvePlanDirectory(ctx.cwd);
-    const confirmedPlanPaths = planDir === null ? new Set<string>() : scanConfirmedPlanPaths(planDir) ?? new Set<string>();
+    const { planDir, notesDir } = resolvePrepareDirectories(ctx.cwd);
+    const confirmedPaths = scanConfirmedContractPaths(planDir, notesDir);
     let switched = false;
     try {
       switched = await pi.setModel(slowModel);
@@ -146,7 +306,7 @@ export default function goalVerificationExtension(pi: ExtensionAPI): void {
       return;
     }
     if (!switched) return;
-    pending = { sessionId, previousModel: currentModel, slowModel, planDir, confirmedPlanPaths };
+    pending = { sessionId, previousModel: currentModel, slowModel, planDir, notesDir, confirmedPaths };
   };
 
   pi.on("before_subagent_spawn", (event, ctx) => {
@@ -214,13 +374,12 @@ export default function goalVerificationExtension(pi: ExtensionAPI): void {
       pending = null;
       return;
     }
-    if (active.planDir === null) return;
+    if (active.planDir === null && active.notesDir === null) return;
 
-    const confirmed = scanConfirmedPlanPaths(active.planDir);
-    if (confirmed === null) return;
+    const confirmed = scanConfirmedContractPaths(active.planDir, active.notesDir);
     let triggered = false;
     for (const path of confirmed) {
-      if (!active.confirmedPlanPaths.has(path)) {
+      if (!active.confirmedPaths.has(path)) {
         triggered = true;
         break;
       }

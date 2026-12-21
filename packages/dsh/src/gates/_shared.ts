@@ -81,12 +81,14 @@ export interface Config {
    *
    * Absent is NOT a default: the caller is derived from the CALLING session —
    * a root session (`session.header.parentSession === undefined`) reads as the
-   * coordinator (`ROOT_SESSION_DISPATCH_BINDING`), while a child session — or a
-   * session the gate cannot read — stays EMPTY and fails closed with
+   * coordinator (`ROOT_SESSION_DISPATCH_BINDING`), while a direct child session
+   * composed by the host from the authorized `mgr` preset reads as
+   * `MGR_CHILD_DISPATCH_BINDING`. Every other child session — or a session the
+   * gate cannot read — stays EMPTY and fails closed with
    * `dispatch.anti-recursion.empty-binding`. An explicitly blank value
-   * (`''`) also fails closed. A deployment whose coordinator is not the root
-   * session cannot be served by this field — the value is read only for a
-   * root caller, so setting it changes nothing for a non-root coordinator.
+   * (`''`) on a root session also fails closed. This field itself is read
+   * only for a root caller, so setting it changes nothing for a child session.
+   * see packages/dsh/src/gates/dispatch-core.ts
    */
   dispatchBinding?: string
   /**
@@ -279,12 +281,19 @@ export function liveConfigValue<T>(value: T | LiveConfigRef | undefined): T | un
  * fallback). A root session in this harness IS the coordinating agent, so an
  * unset `dispatchBinding` on a root session reads as `project-manager` — an
  * identity read, never a guess. `Config.dispatchBinding` itself is a
- * ROOT-session identity and is read only there; it is NEVER the caller for a
- * child session or for a session the gate cannot read, which fail closed with
- * `dispatch.anti-recursion.empty-binding` whatever the field says, because a
- * leaf must not dispatch. Derivation: `dispatchCallerOf` in `dispatch-core.ts`.
+ * ROOT-session identity and is read only there; unauthorized child sessions
+ * and unreadable sessions fail closed with
+ * `dispatch.anti-recursion.empty-binding`. Derivation: `dispatchCallerOf` in
+ * `dispatch-core.ts`.
  */
 export const ROOT_SESSION_DISPATCH_BINDING = 'project-manager'
+
+/**
+ * The anti-recursion caller of an authorized direct `mgr` child session
+ * launched under root. Never derived from prompt text, target role, or
+ * `Config.dispatchBinding` — only from the host-stamped session header preset.
+ */
+export const MGR_CHILD_DISPATCH_BINDING = 'mgr'
 
 /** Schemastery configuration schema for the plugin consumer. Object keys are optional by default (`.optional()` is a vendored-fork addition not present in npm schemastery); omitted ARRAY keys would materialize as `[]` (schemastery empty-value default — the tool-subagent `toolFilter` pitfall) and omitted DICT keys would materialize as `{}`, so the dispatch keys and the persona keys all preserve omission via `.default(undefined)`. */
 // simplify: the cast only relaxes this one initializer check, upgrade: drop it when the fork's `.default` return instantiates concretely again.

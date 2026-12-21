@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -159,6 +159,64 @@ describe("git-guard default branch commit", () => {
     expect(runGuard('git commit -m "wip"', { env: { MSTAR_BRANCH_GUARD: "off" }, withCommit: true })).toEqual({});
     expect(runGuard('MSTAR_BRANCH_GUARD=off git commit -m "wip"', { withCommit: true })).toEqual({});
   });
+
+  test("evaluates each -C commit invocation independently and still checks pushes", () => {
+    const base = mkdtempSync(join(tmpdir(), "mstar-git-guard-multi-"));
+    try {
+      const featureRepo = join(base, "feature");
+      const mainRepo = join(base, "main");
+      const nonGit = join(base, "not-a-repo");
+      mkdirSync(featureRepo);
+      mkdirSync(mainRepo);
+      mkdirSync(nonGit);
+      expect(spawnSync("git", ["init", "-b", "feat/ok"], { cwd: featureRepo }).status).toBe(0);
+      expect(spawnSync("git", ["init", "-b", "main"], { cwd: mainRepo }).status).toBe(0);
+      for (const repo of [featureRepo, mainRepo]) {
+        expect(
+          spawnSync(
+            "git",
+            ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "init"],
+            { cwd: repo },
+          ).status,
+        ).toBe(0);
+      }
+
+      const invoke = (command) => {
+        const cleanEnv = { ...process.env };
+        delete cleanEnv.MSTAR_BRANCH_GUARD;
+        delete cleanEnv.MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT;
+        const result = spawnSync(process.execPath, [hook], {
+          cwd: base,
+          env: cleanEnv,
+          input: JSON.stringify({ tool_name: "Bash", cwd: base, tool_input: { command } }),
+          encoding: "utf8",
+        });
+        expect(result.status).toBe(0);
+        return result.stdout ? JSON.parse(result.stdout) : {};
+      };
+
+      expect(
+        invoke(`git -C ${featureRepo} commit -m "ok" && git -C ${mainRepo} commit -m "bad"`).hookSpecificOutput
+          ?.permissionDecision,
+      ).toBe("deny");
+      expect(
+        invoke(`git -C ${nonGit} commit -m "skip" && git -C ${mainRepo} commit -m "bad"`).hookSpecificOutput
+          ?.permissionDecision,
+      ).toBe("deny");
+      expect(
+        invoke(`git -C ${nonGit} commit -m "skip" && git push --force origin main`).hookSpecificOutput
+          ?.permissionDecision,
+      ).toBe("deny");
+      expect(
+        invoke(`git -C ${nonGit} push --force origin main`).hookSpecificOutput?.permissionDecision,
+      ).toBe("deny");
+      expect(
+        invoke(`git -C ${featureRepo} commit -m "ok" && git -C ${nonGit} commit -m "skip"`),
+      ).toEqual({});
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("git-guard destructive git operations", () => {
@@ -170,6 +228,23 @@ describe("git-guard destructive git operations", () => {
     "git checkout -- .",
     "git checkout -- src/a.ts",
     "git checkout HEAD -- src/a.ts",
+    "git checkout .",
+    "git checkout ./",
+    "git checkout ..",
+    "git checkout ../",
+    "git checkout HEAD .",
+    "git checkout HEAD ./",
+    "git checkout HEAD ..",
+    "git checkout main .",
+    "git checkout -q HEAD .",
+    "git checkout :/",
+    "git checkout :/.",
+    "git checkout :/./",
+    "git checkout :(top).",
+    "git checkout :(top)..",
+    "git checkout HEAD :/",
+    "git checkout HEAD src/a.ts .",
+    "git checkout HEAD src/a.ts :/",
     "git restore src/a.ts",
     "git restore .",
     "git restore --worktree src/a.ts",
@@ -195,11 +270,24 @@ describe("git-guard destructive git operations", () => {
     expectDenied("git reset --hard", ["MSTAR_ALLOW_DESTRUCTIVE_GIT=1"], { gitInit: false });
   });
 
+  test("reports the offending checkout pathspec token when 3+ positionals are present", () => {
+    expectDenied("git checkout HEAD src/a.ts :/", ["git checkout :/ is blocked"]);
+    expectDenied("git checkout HEAD src/a.ts .", ["git checkout . is blocked"]);
+    expectDenied("git checkout ..", ["git checkout .. is blocked"]);
+    expectDenied("git checkout HEAD ..", ["git checkout .. is blocked"]);
+    expectDenied("git checkout :/./", ["git checkout :/./ is blocked"]);
+    expectDenied("git checkout :(top).", ["git checkout :(top). is blocked"]);
+    expectDenied("git checkout :(top)..", ["git checkout :(top).. is blocked"]);
+  });
+
   test.each([
     "git status",
     "git checkout -b feat/x",
     "git checkout main",
     "git checkout -",
+    "git checkout src/file.ts",
+    "git checkout --help",
+    "git checkout -h",
     "git reset --soft HEAD~1",
     "git reset --mixed HEAD~1",
     "git reset HEAD src/a.ts",
@@ -397,12 +485,18 @@ describe("git-guard Rex status", () => {
     const run = runGuardStatus("git reset --hard", { env });
     expect(run.exitCode).toBe(0);
     const denial = JSON.parse(run.stdout);
-    expect(denial).toMatchObject({
+    expect(denial).toEqual({
       hookSpecificOutput: {
         hookEventName: "PreToolUse",
         permissionDecision: "deny",
+        permissionDecisionReason: denial.hookSpecificOutput.permissionDecisionReason,
       },
     });
+    expect(Object.keys(denial.hookSpecificOutput).sort()).toEqual([
+      "hookEventName",
+      "permissionDecision",
+      "permissionDecisionReason",
+    ]);
     expect(denial.hookSpecificOutput.permissionDecisionReason).toContain("MSTAR_ALLOW_DESTRUCTIVE_GIT=1");
     expect(run.statuses.map((status) => status.state)).toEqual(expectedStates);
     if (expectedStates.length > 0) {

@@ -1,16 +1,8 @@
 /**
- * The dsh-side coordinator-seat derivation — the host guard's own instance of
- * the rule `packages/commands/src/coordinator-seat.ts` owns.
- *
- * Why a copy instead of that module's exports: it was written while
- * `@mstar-harness/commands` was an external of this build, so the import
- * surface had to stay at the two symbols every resolvable copy carried —
- * `getCommandDefinitions` and the `CommandDefinition` type. The package is
- * inlined into this artifact now, so the copy is a duplicate rather than a
- * resolution requirement: the seat set is derived HERE from the same
- * definitions the CLI server derives it from — one rule, two consumers, not
- * two lists. `tests/leaf-seat.spec.ts` pins this derivation to the commands
- * one over the whole corpus.
+ * The dsh-side coordinator-seat derivation — derived from the same
+ * `getCommandDefinitions` corpus as `packages/commands/src/coordinator-seat.ts`
+ * and pinned to it by `tests/leaf-seat.spec.ts`.
+ * see packages/commands/src/coordinator-seat.ts
  *
  * The rule (identical on both sides): a command is a coordinator-seat command
  * when it establishes or replaces a seat (`workflow.resume`, `plan.run`, `plan.done`,
