@@ -1800,6 +1800,21 @@ describe("zero-ceremony startup, soft plan-quality and optional plan.done file",
       evidence: { open_memos: ["memo-disk", "memo-manifest"], attempts: 1 },
       sdd_plan_ids: ["plan-derived"],
     });
+
+    const siblingDir = join(evidenceDir, "sibling-plan");
+    mkdirSync(join(siblingDir, "steering"), { recursive: true });
+    writeFileSync(join(siblingDir, "manifest.json"), JSON.stringify({
+      attempts: [{ attempt_id: "att-sibling" }],
+      memos: [{ memo_id: "memo-sibling", status: "open" }],
+    }));
+    const scopedPlanStatus = okData(await executeCommand("plan.status", { workflow: "plan-derived", plan: "plan-derived", harness: world.harness }, { ...context(false), cwd: world.base }));
+    const aggregatedWorkflowStatus = okData(await executeCommand("workflow.status", { workflow: "plan-derived", harness: world.harness }, { ...context(false), cwd: world.base }));
+    expect(scopedPlanStatus.derived).toMatchObject({
+      evidence: { open_memos: ["memo-disk", "memo-manifest"], attempts: 1 },
+    });
+    expect(aggregatedWorkflowStatus.derived).toMatchObject({
+      evidence: { open_memos: ["memo-disk", "memo-manifest", "memo-sibling"], attempts: 2 },
+    });
   });
 
   test("workflow.close surfaces delivery.merge-unverified-locally on data.recovery.warnings", async () => {

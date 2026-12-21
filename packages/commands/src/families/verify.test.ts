@@ -945,5 +945,20 @@ describe("verify command family", () => {
     expect(rec.status).toBe("ok");
     const attempt = dataOf(rec).attempt as { packet_path: string | null };
     expect(attempt.packet_path).toBe(realpathSync(packetPath));
+
+    const paddedPkt = await executeCommand("verify.packet", {
+      workflow: "wf-pad",
+      cp: "CP2",
+      observation: `  ${f.obsFile}  `,
+      harness: f.harness,
+    }, ctx);
+    expect(paddedPkt.status).toBe("ok");
+
+    const paddedStatus = await executeCommand("verify.status", {
+      workflow: "wf-pad",
+      planFile: `  ${f.syncPlan}  `,
+      harness: f.harness,
+    }, ctx);
+    expect(paddedStatus.status).toBe("ok");
   });
 });

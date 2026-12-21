@@ -174,13 +174,13 @@ function readDerivedEvidence(harnessDir: string, workflowId: string, planId?: st
     return scoped.readable ? { open_memos: [...openIds].sort(), attempts: scoped.attempts } : null;
   }
 
-  let readable = false;
-  let attempts = 0;
   const root = readEvidenceDirState(workflowRootDir, realHarness, openIds);
-  if (root.readable) {
-    readable = true;
-    attempts += root.attempts;
+  if (trimmedPlanId !== "") {
+    return root.readable ? { open_memos: [...openIds].sort(), attempts: root.attempts } : null;
   }
+
+  let readable = root.readable;
+  let attempts = root.attempts;
   try {
     if (statSync(workflowRootDir).isDirectory()) {
       const realRoot = realpathSync(workflowRootDir);

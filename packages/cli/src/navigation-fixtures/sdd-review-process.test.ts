@@ -288,15 +288,20 @@ export const PROBES: Record<string, Probe> = {
     },
     refused: async (f) => {
       const syncPlan = join(f.scratch, "verify-conflict-plan.md");
+      const asyncPlan = join(f.scratch, "verify-conflict-async-plan.md");
       writeFileSync(
         syncPlan,
         "---\nverification_cadence: sync-checkpoint\nverification_surface: cli\ngoal_contract_revision: gc-1\n---\n\n## Goal Contract\n\nVerify CLI.\n\n## Verification Checkpoints\n\n- CP1: Basic check\n",
+      );
+      writeFileSync(
+        asyncPlan,
+        "---\nverification_cadence: async-sidecar\nverification_surface: cli\ngoal_contract_revision: gc-1\n---\n\n## Goal Contract\n\nVerify CLI.\n",
       );
       await ok(run(f, "verify.init", {
         workflow: f.workflowId, plan: f.planId, planFile: syncPlan, harness: f.harness,
       }));
       const envelope = await refused(run(f, "verify.init", {
-        workflow: f.workflowId, plan: "other-plan", planFile: syncPlan, harness: f.harness,
+        workflow: f.workflowId, plan: f.planId, planFile: asyncPlan, harness: f.harness,
       }));
       assert.equal(envelope.code, "verify.manifest-conflict");
       return envelope;

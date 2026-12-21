@@ -249,7 +249,19 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
   }
   const parsed = schema.safeParse(input);
   if (!parsed.success) return invalidInput(id, parsed.error, input);
-  const data = parsed.data;
+  const trimOpt = (value: string | undefined): string | undefined =>
+    value === undefined ? undefined : value.trim();
+  const data = {
+    ...parsed.data,
+    ...(parsed.data.planFile === undefined ? {} : { planFile: trimOpt(parsed.data.planFile) }),
+    ...(parsed.data.goalFile === undefined ? {} : { goalFile: trimOpt(parsed.data.goalFile) }),
+    ...(parsed.data.prototypeFile === undefined ? {} : { prototypeFile: trimOpt(parsed.data.prototypeFile) }),
+    ...(parsed.data.observation === undefined ? {} : { observation: trimOpt(parsed.data.observation) }),
+    ...(parsed.data.baseObservation === undefined ? {} : { baseObservation: trimOpt(parsed.data.baseObservation) }),
+    ...(parsed.data.cpObservation === undefined ? {} : { cpObservation: trimOpt(parsed.data.cpObservation) }),
+    ...(parsed.data.report === undefined ? {} : { report: trimOpt(parsed.data.report) }),
+    ...(parsed.data.packet === undefined ? {} : { packet: trimOpt(parsed.data.packet) }),
+  };
   let resolvedHarness: string | undefined;
   try {
     const harnessRoot = resolveVerifyHarness(context, data.harness);

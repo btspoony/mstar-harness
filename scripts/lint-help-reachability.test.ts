@@ -690,14 +690,17 @@ describe("core workflow option help ratchet", () => {
   test("fails when a core workflow option omits help text", () => {
     const findings = scanCoreOptionHelp([
       { id: "plan.run", cli: { path: ["plan", "run"], options: [{ key: "planFile", flags: "--plan-file <value>" }] } },
+      { id: "roles.dispatch", cli: { path: ["roles", "dispatch"], options: [{ key: "assignment", flags: "--assignment <path>" }] } },
     ]);
-    expect(findings).toHaveLength(1);
-    expect(findings[0]?.file).toBe("packages/commands/src/families/plan.ts");
+    expect(findings).toHaveLength(2);
+    expect(findings[0]?.file).toBe("packages/commands/src/families/execution-entries.ts");
     expect(findings[0]?.classification).toBe("capability-unreachable");
     expect(findings[0]?.reason).toContain("plan run");
     expect(findings[0]?.reason).toContain("planFile");
     expect(findings[0]?.reason).toContain("--plan-file <value>");
     expect(findings[0]?.reason).toContain("Fix hint:");
+    expect(findings[1]?.file).toBe("packages/commands/src/families/validation.ts");
+    expect(findings[1]?.reason).toContain("roles dispatch");
   });
 
   test("fails when a core workflow option uses blank or raw-key help text", () => {
