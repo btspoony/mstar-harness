@@ -54,7 +54,7 @@ The implementer-side capacity contract field on a canonical Assignment — the f
 ## Governance store
 
 ### Staged store
-A `{HARNESS_DIR}/store.db` that exists but is not yet activated. It refuses ordinary execution mutations **and** authority-shaped reads (`store.not-active`) and owns execution state only: issue, milestone and project-identity writes always belong to the collaboration lane (or the bound provider under `remote`), whether or not the execution store is activated. Two staging paths are distinct:
+A `{HARNESS_DIR}/store.db` that exists but is not yet activated. It refuses ordinary execution mutations **and** authority-shaped reads (`store.not-active`) and owns execution state only: issue, milestone and project-identity writes always belong to the collaboration lane (or the bound provider under `remote`), whether or not the execution store is activated. Two live bootstrap/upgrade commands are distinct and do **not** create an inactive staged execution store:
 
 - **Execution store bootstrap.** `mstar store init` creates and activates a fresh execution store at the active schema (it reads no file-era inputs and retires nothing; leftover file-era files must be bridged on the prior release line or moved aside first).
 - **Collaboration lane schema upgrade.** `mstar store upgrade` advances an admitted older collaboration lane to the current schema version (or publishes the lane for this repository scope when none exists); it never imports or upgrades execution state.

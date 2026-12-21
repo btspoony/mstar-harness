@@ -72,10 +72,10 @@ If legacy plan directories already exist, reuse them; avoid dual-structure dupli
 
 ## Hard Blocks
 
-Red/Yellow authority → **`mstar-phase-gates`** (SSOT). Hard stops are limited to:
+Red/Yellow authority → **`mstar-phase-gates`** (SSOT). Core hard stops include:
 
 - Safety, merge, and store-integrity boundaries (no direct feature commits to `main`, no unauthorized PR merges, no bypassed write locks or path constraints)
-- Explicit blind-packet contamination (`verify.packet-contaminated`) and undisposed Steering Memos (`coordination.steering-unresolved`)
+- Explicit blind-packet contamination (`verify.packet-contaminated`), undisposed Steering Memos (`coordination.steering-unresolved`), unresolved blocking findings (`coordination.findings-open` — unresolved Critical / `zero-residual` open findings), and scope mismatch (`coordination.scope-mismatch`)
 - Missing plan file / missing status registration before first implement in active harness projects
 
 Ceremony gaps (missing task board or report-to-status sync, absent/imperfect local QC or acceptance reports, plan-quality lints) soft-land as Yellow advisory `recovery.warnings[]` rather than hard-blocking execution or `plan done`.

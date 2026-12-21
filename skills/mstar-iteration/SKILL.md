@@ -13,7 +13,7 @@ Read `mstar-harness-core` first. Load only the current phase topic: paths → `m
 
 - Primary coordinator owns all iteration rows and dispatches leaf tasks.
 - `iteration run` / `plan run` auto-bind the session and auto-prepare safe rows (revisable; `plan progress` optional).
-- `plan done` soft-lands Yellow gates as `recovery.warnings[]`; only open Steering Memos and safety/merge/store-integrity hard-stop (`mstar-phase-gates`).
+- `plan done` soft-lands Yellow gates as `recovery.warnings[]`; only open Steering Memos, safety/merge/store-integrity boundaries, unresolved blocking findings (`coordination.findings-open`), and scope mismatch (`coordination.scope-mismatch`) hard-stop (`mstar-phase-gates`).
 
 ## Phase route map
 
