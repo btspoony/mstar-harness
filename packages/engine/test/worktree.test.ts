@@ -3,7 +3,7 @@
  * pre-dispatch checklists, main/integration/feature checkout identity,
  * branch alignment probe, QC/QA field alignment.
  *
- * Spec sources (each test cites the skill/spec section it enforces):
+ * see skills/mstar-branch-worktree/SKILL.md (each test cites the section it enforces):
  * - L1/L2 layer split + stacking — main control root + dedicated
  *   integration checkout + per-plan feature worktrees recorded in row
  *   metadata; within-plan parallel writable tracks need their own distinct
@@ -25,9 +25,9 @@
  * `mstar-branch-worktree` `references/parallel-writable-pre-dispatch.md`
  * § "Pre-dispatch checklist (HARD)".
  * - QC/QA alignment — `plan_id` + `Review range`/`Diff basis` byte-identical
- * (逐字相同) across the QC tri + QA assignments; single review snapshot
+ * (逐字相同) across the QC dual + QA assignments; single review snapshot
  * precondition (all reviewable commits on ONE Working branch HEAD before
- * QC tri + QA):
+ * QC dual + QA):
  * SKILL.md § "QC / QA 检出对齐与多 worktree 门禁衔接" § 对齐字段契约 +
  * § "单一待审 Git 快照（派 QC 前置条件）".
  */

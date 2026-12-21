@@ -70,7 +70,7 @@ export const FAMILY_PURPOSE: Readonly<Record<string, string>> = {
   verify: "Independent verification runtime: initialize evidence state, build blind packets, record verdicts, resolve Steering Memos and inspect status.",
   audit: "Codebase audit: report a codebase audit run, scan a repository by kind (secret-scan | supply-chain), or validate a review report for credentials (validate).",
   worktree: "Worktree isolation: registration, entry/plan checks, QC alignment and guarded cleanup.",
-  review: "Review process: create or consume a run record, prepare materials, size, seat prompt, budget, tally, report path, verify, validate a QC seat report and clean up review worktrees; map an execution mode to QC seats and assert tri identity.",
+  review: "Review process: create or consume a run record, prepare materials, size, seat prompt, budget, tally, report path, verify, validate a QC seat report and clean up review worktrees; map an execution mode to QC seats and assert dual identity.",
   lint: "Lint harness artifacts by content type, including compound knowledge documents, DESIGN.md and skills.",
   roles: "Validate the role mapping and load-order corpus, resolve a direct role binding, or validate an Assignment's dispatch fields.",
   pr: "PR state and effects: read-only bot and required-CI settlement probe (checks), read-only merge-gate thread check, and explicit publication of an already prepared review at the resolved head.",

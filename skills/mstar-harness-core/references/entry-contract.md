@@ -51,7 +51,7 @@ The discovery list → **`references/entry-inventory.md` § Entry inventory**; e
 
 ## Procedure and exit evidence
 
-Resolve Mode/View from `## Entry`, honoring explicit binding before request-shape inference, then follow the direct protocol, standalone boot, middle-lead workflow, orchestration protocol or lead chain. Lead enters the core delivery loop. Middle-lead dispatches bounded `drt` seats and publishes its consolidated deliverable/digest. Orchestration launches/patrols/aggregates sessions over the channel and returns an orchestration report. Direct executes one bounded unit and publishes its named artifact; verification evidence states each authorized check's exact command, range and result. Orchestration, direct and middle-lead create no development plan/workflow row, Done, QC tri-review, PM Acceptance or PR delivery chain.
+Resolve Mode/View from `## Entry`, honoring explicit binding before request-shape inference, then follow the direct protocol, standalone boot, middle-lead workflow, orchestration protocol or lead chain. Lead enters the core delivery loop. Middle-lead dispatches bounded `drt` seats and publishes its consolidated deliverable/digest. Orchestration launches/patrols/aggregates sessions over the channel and returns an orchestration report. Direct executes one bounded unit and publishes its named artifact; verification evidence states each authorized check's exact command, range and result. Orchestration, direct and middle-lead create no development plan/workflow row, Done, QC dual-review, PM Acceptance or PR delivery chain.
 
 ## References
 

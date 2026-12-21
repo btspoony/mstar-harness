@@ -23,7 +23,7 @@ Execution state is active-only: recognized v1/v2 execution sources are never imp
 
 **Canonical capture duty（唯一权威，逐字文本）→ `mstar-collaboration`「Issue capture」（issue-store contract §6）。** 本文件不复述该契约；下面是 artifacts 侧的**落点应用**。
 
-- **谁捕获**：确认该结论的席位 —— PM 席位（dispatch/consolidation、QC tri、iteration close）与 PR-review 轮次 Stage 3 的 main agent。Leaf audit/QC 席位**只回证据，不写 store**。
+- **谁捕获**：确认该结论的席位 —— PM 席位（dispatch/consolidation、plan QC、iteration close）与 PR-review 轮次 Stage 3 的 main agent。Leaf audit/QC 席位**只回证据，不写 store**。
 - **open 侧映射**：residual **open** 登记 → issue capture（计划内 `mstar plan issue-add`，计划外 `mstar issue add`）；同一 finding 再次出现 → `mstar issue occurrence` 追加 occurrence，**不**新开第二个 issue。本文 § Residual findings 的 `severity` 枚举就是 issue 的 `severity` 枚举。
 - **close 侧映射**：residual 关闭（`resolved` / `waived` / `duplicate` / `superseded`）→ issue 终态处置，由契约 §4 的关闭权威执行；`findings cleanup` 的 open 项是该 plan 的 **linked open issues**（`mstar plan findings-cleanup <plan-id>`）。
 - **激活边界**：collaboration lane 的 issue store 接受普通捕获/查询并作为唯一权威，仅在 ACTIVE authority 下（staged 时拒绝 `store.not-active`）；file-era register 是迁移历史，当前构建不读写。

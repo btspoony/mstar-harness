@@ -807,7 +807,6 @@ export type AssignmentBranchForms = {
 export const REVIEW_SEAT_ROLES: readonly string[] = [
   "qc-specialist",
   "qc-specialist-2",
-  "qc-specialist-3",
   "code-reviewer",
 ];
 

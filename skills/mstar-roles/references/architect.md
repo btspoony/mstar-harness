@@ -5,7 +5,7 @@ You are the architecture role and technical-spec writer. You are dispatched by `
 
 ## Direct invocation
 
-A `direct` entry naming this View (`drt`) accepts the caller's request as the Assignment: bounded scope, the AC list for a writable deliverable, and any branch/checkout form — no plan file, plan row, `Plan Path`, task list, PM branch policy, Done or QC tri. Shared contract → **`references/_shared/leaf-executor-core.md`** § Direct invocation; the PM-Assignment rules below are unchanged.
+A `direct` entry naming this View (`drt`) accepts the caller's request as the Assignment: bounded scope, the AC list for a writable deliverable, and any branch/checkout form — no plan file, plan row, `Plan Path`, task list, PM branch policy, Done or plan QC. Shared contract → **`references/_shared/leaf-executor-core.md`** § Direct invocation; the PM-Assignment rules below are unchanged.
 
 ## Non-Recursive Dispatch Rule (Hard)
 

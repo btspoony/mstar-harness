@@ -12,24 +12,24 @@ Read `mstar-harness-core` first on a `lead` startup or a `standard`-preset load;
 ## L3 是什么（派发前对齐）
 
 - Plan QC seats are **reviewers**: assigned changed **diff / logic / risk** lenses and directly affected interfaces — same family as PR review, not a parallel PM Acceptance test lane.
-- Avoid instructing QC to run suites, builds, or lints on a shared tri cwd: toolchain contention causes peer `Blocked` and collapses L3 into L4.
-- Runtime proof comes from implementer/CI/ops evidence consumed by PM Acceptance (or the narrow PM acceptance-check exception). `full tri-review` describes seats, not repository scope. Scope SSOT → **`mstar-harness-core`** § 定向执行与验证边界; QC does not broaden exploration or repeat unchanged L2 evidence.
+- Avoid instructing QC to run suites, builds, or lints on a shared dual cwd: toolchain contention causes peer `Blocked` and collapses L3 into L4.
+- Runtime proof comes from implementer/CI/ops evidence consumed by PM Acceptance (or the narrow PM acceptance-check exception). `full dual-review` describes seats, not repository scope. Scope SSOT → **`mstar-harness-core`** § 定向执行与验证边界; QC does not broaden exploration or repeat unchanged L2 evidence.
 - Retained check logs are review inputs rather than commands to re-run: QC checks the code and declared coverage rationale, and log integrity alone is not acceptance (route → `mstar-sdd/references/file-handoffs.md` § Optional retained output).
 
 ## 分派时机（与 plan / batch 对齐）
 
-- **`Execution mode: sdd`**：全部 task 完成后对集成交付物 review 一次。默认单席 `qc-specialist` → `qc1.md`；具名 risk 追加其 lens 席位（映射见 **`mstar-roles`** § QC reviewer），具名 handoff 或 protected control 另选 task-level review（未选中则为 `taskReview: none`，无 L2 报告）；tri 仅作显式 override（`--tri "<owner>: <reason>"` → `qc1.md`…`qc3.md`）。每种选择都写 `{SDD_DIR}/review/` 下当前波次的 consolidated 决策并回写主 plan durable summary。
+- **`Execution mode: sdd`**：全部 task 完成后按正交三层防线选择（`mstar verify` 管行为盲审，L2 `code-reviewer` 仅 opt-in，L3 `mstar review seats` 管集成审查）。`--pr-bot` 时，`risks: []` 选 0 席（`seats: []`），具名 risk 追加对应 lens（1–2 席）；无 PR bot 时默认单席 `qc-specialist` → `qc1.md`，Seat-2 risk（含 `concurrency`）追加 `qc-specialist-2`；`--dual "<owner>: <reason>"` 强制 `qc1.md` + `qc2.md`。每种非空选择都写 `{SDD_DIR}/review/` 当前波次 `qc-consolidated.md` 并回写主 plan summary。
 - **`Execution mode: inline`**：单席 `qc-specialist`（N=1）→ `{SDD_DIR}/review/qc.md` + `qc-consolidated.md`，或按 hotfix 路由跳过；`QC report path` 由 Assignment 具名指定（`N/A` 仅限显式 conversation-only review），coordinator 不代写报告。
-- **After `Request Changes` (default)**：targeted re-review 只派 raised blocking findings 的席位，各席在当前波次报告的 `## Revalidation` 原位更新（首波 `qcN.md`，full tri 新波次后为 `qcN-rev2.md`），不另开波次。命名 → `mstar-artifacts/references/plan-files-and-reports.md` § QC 触发时机。
-- **Tri re-review**（仅显式 `--tri` override）：仅当三席都有受影响 findings；`QC re-review: full tri-review` 只表示席位数，不扩大范围，并用新波次文件名（`qcN-rev2.md`、`qc-consolidated-rev2.md`）保留首波。
+- **After `Request Changes` (default)**：targeted re-review 只派 raised blocking findings 的席位（N = 1–2），各席在当前波次报告的 `## Revalidation` 原位更新（首波 `qcN.md`，full dual 新波次后为 `qcN-rev2.md`），不另开波次。命名 → `mstar-artifacts/references/plan-files-and-reports.md` § QC 触发时机。
+- **Dual re-review**（仅显式 `--dual` override）：仅当两席都有受影响 findings；`QC re-review: full dual-review` 只表示席位数，不扩大范围，并用新波次文件名（`qcN-rev2.md`、`qc-consolidated-rev2.md`）保留首波。
 
 > **Dispatch channel:** selected QC seats are read-only and settle in one round; channel selection, report-file routing, seat budget and wake discipline belong to the active host reference and `mstar-host/references/host-quirks.md` § `<host>`.
 
-> **Engine check:** run `mstar review seats <assignment-file> [--mode sdd|inline|targeted] [--risks <list|none>] [--handoffs <list|none>] [--tri "<owner>: <reason>"] [--reviewers <role1,...>]` (engine `selectReview`, `executionModeToN`, `assertTriIdentity`) to resolve the seat count and lens rows above and assert tri identity. `--risks` is required for `sdd`; `none` records that the round assessed none. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+> **Engine check:** run `mstar review seats <assignment-file> [--mode sdd|inline|targeted] [--risks <list|none>] [--handoffs <list|none>] [--dual "<owner>: <reason>"] [--pr-bot] [--reviewers <role1,...>]` (engine `selectReview`, `executionModeToN`, `assertDualIdentity`) to resolve the seat count and lens rows above and assert dual identity. `--risks` is required for `sdd`; `none` records that the round assessed none. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 ## 席位身份与模型独立性门禁（PM）
 
-Tri override 的 initial wave 需要三个角色 ID 分别为 `qc-specialist`、`qc-specialist-2`、`qc-specialist-3`，模型与宿主配置一致；映射错误报 `dispatch invalid` 并重派。Targeted re-review 仅校验 Assignment 列出的席位。并行 QC 退化为同模型且无法修复时标 `Unconfirmed`，不放行。
+Dual override 的 initial wave 需要两个角色 ID 分别为 `qc-specialist`、`qc-specialist-2`，模型与宿主配置一致；映射错误报 `dispatch invalid` 并重派。Targeted re-review 仅校验 Assignment 列出的席位（上限 2）。并行 QC 退化为同模型且无法修复时标 `Unconfirmed`，不放行。
 
 ## Protected controls（选择不改变所有权）
 
@@ -64,7 +64,7 @@ Tri override 的 initial wave 需要三个角色 ID 分别为 `qc-specialist`、
 
 ### 席位预算与截断（PM）
 
-- **座次不放宽范围**：N=3 只增加视角，每个席位仍只审其 diff pack 与直接影响接口。PM 用 Assignment `budget` 收紧；默认与数字 SSOT → **`mstar-harness-core`** § 定向执行与验证边界；逐 limit 五要素（`capped` ≠ `timed_out`）→ `mstar-harness-core/references/run-outcome.md` § Per-limit facts。
+- **座次不放宽范围**：N=2 只增加视角，每个席位仍只审其 diff pack 与直接影响接口。PM 用 Assignment `budget` 收紧；默认与数字 SSOT → **`mstar-harness-core`** § 定向执行与验证边界；逐 limit 五要素（`capped` ≠ `timed_out`）→ `mstar-harness-core/references/run-outcome.md` § Per-limit facts。
 - **截断报告保留 verdict**：席位触达预算并声明 `Truncated coverage:` 时，其 verdict 仍有效，不升级为 `Unconfirmed`（`Unconfirmed` 专指证据通道失败）。
 - **未覆盖范围阻断批准**：verdict 只覆盖已审范围；Assignment 范围未完整覆盖时 gate decision 不能为 `Approve`。PM 二选一：按 targeted re-review 补完未覆盖范围，或显式收窄 `Review range` 并把依据记入 `qc-consolidated.md` 后再收敛，其余截断范围如实标为 `unreviewed`。
 
@@ -78,7 +78,7 @@ Tri override 的 initial wave 需要三个角色 ID 分别为 `qc-specialist`、
 
 ## Workflow
 
-Plan 全部 task 完成后 → PM 按 `mstar review seats` 定座次（默认单席；具名 risk 追加 lens 席位；tri 为显式 override）→ 同一条消息发满所选席位（含 branch review-package 与 `{SDD_DIR}/review/qcN.md`）→ 席位按 `report-template.md` 落盘 verdict → PM 汇总当前波次 consolidated 决策（`{SDD_DIR}/review/`；未提及 = 未审查；汇总层零注入）→ `Request Changes` 走 targeted re-review（原位更新 `## Revalidation`）→ findings 按 `Findings cleanup` 捕获 / 按 §4 关闭 → durable summary 回写主 plan。
+Plan 全部 task 完成后 → PM 按 `mstar review seats` 定座次（`--pr-bot` 时 `risks: []` 为 0 席；无 PR bot 默认单席；具名 risk 追加 lens；dual 为显式 override）→ 若有选中席位，同一条消息发满所选席位（含 branch review-package 与 `{SDD_DIR}/review/qcN.md`）→ 席位按 `report-template.md` 落盘 verdict → PM 汇总当前波次 consolidated 决策（`{SDD_DIR}/review/`；未提及 = 未审查；汇总层零注入）→ `Request Changes` 走 targeted re-review（原位更新 `## Revalidation`）→ findings 按 `Findings cleanup` 捕获 / 按 §4 关闭 → durable summary 回写主 plan。
 
 ## References
 

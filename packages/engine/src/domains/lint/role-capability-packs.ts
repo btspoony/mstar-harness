@@ -1068,11 +1068,11 @@ export function resolveAssignmentDispatch(
     );
   }
   const qcMode = text(fields.qcMode)?.toLowerCase();
-  if (qcMode !== undefined && qcMode !== "full tri-review" && qcMode !== "single") {
+  if (qcMode !== undefined && qcMode !== "full dual-review" && qcMode !== "single") {
     return refuse(
       "roles.assignment.qcMode.unknown",
       `Assignment qc_mode "${qcMode}" is not a QC mode`,
-      "use full tri-review, single, or N/A",
+      "use full dual-review, single, or N/A",
     );
   }
 

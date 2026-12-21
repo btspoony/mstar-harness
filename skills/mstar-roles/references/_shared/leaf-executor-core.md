@@ -60,7 +60,7 @@ Applies across all leaf executors (role-specific sibling lists stay in each role
 
 ## Direct invocation
 
-Every View named by a `direct` entry (`drt`, `/amazing-*`, `/codebase-*` → `mstar-harness-core/references/entry-inventory.md` § Entry inventory) accepts the caller's request without a PM Assignment. The request supplies bounded scope, the AC list published before the first edit for writable units, and any branch/checkout form. No plan file, workflow row, `Plan Path`, task list, PM branch policy, Done, or QC tri applies.
+Every View named by a `direct` entry (`drt`, `/amazing-*`, `/codebase-*` → `mstar-harness-core/references/entry-inventory.md` § Entry inventory) accepts the caller's request without a PM Assignment. The request supplies bounded scope, the AC list published before the first edit for writable units, and any branch/checkout form. No plan file, workflow row, `Plan Path`, task list, PM branch policy, Done, or plan QC applies.
 
 - Identity lock, write-scope rules, and anti-recursion stay unchanged (`mstar-dispatch-gates` reads a direct call as `Delegation: forbidden`).
 - Ask once, all together, for any missing required fields (including branch form) rather than guessing.

@@ -16,8 +16,8 @@
  */
 import type { GateResult, ValidationResult } from "../../kernel/core.js";
 
-/** The three QC seat ids in ascending seat index: seat N is `QC_SEAT_IDS[N - 1]`. */
-export const QC_SEAT_IDS = ["qc-specialist", "qc-specialist-2", "qc-specialist-3"] as const;
+/** The two QC seat ids in ascending seat index: seat N is `QC_SEAT_IDS[N - 1]`. */
+export const QC_SEAT_IDS = ["qc-specialist", "qc-specialist-2"] as const;
 
 /** A control that no selection may remove; each keeps a named owner outside the review wave. */
 export type ProtectedControl = "security" | "permission" | "destructive-action" | "compliance" | "pm-acceptance";
@@ -51,8 +51,8 @@ export type ReviewHandoff = "interface-handoff" | "expensive-downstream-decision
 /** Every accepted handoff name, in the order the refusal text lists them. */
 export const REVIEW_HANDOFFS: readonly ReviewHandoff[] = ["interface-handoff", "expensive-downstream-decision"];
 
-/** Named risk to the QC seat (1 | 2 | 3) whose focus owns it. */
-export const RISK_LENS: Readonly<Record<ReviewRisk, 1 | 2 | 3>> = {
+/** Named risk to the QC seat (1 | 2) whose focus owns it. */
+export const RISK_LENS: Readonly<Record<ReviewRisk, 1 | 2>> = {
   security: 2,
   permission: 2,
   "destructive-action": 2,
@@ -60,7 +60,7 @@ export const RISK_LENS: Readonly<Record<ReviewRisk, 1 | 2 | 3>> = {
   authorization: 2,
   "data-migration": 2,
   "pm-acceptance": 2,
-  concurrency: 3,
+  concurrency: 2,
   "public-api-compatibility": 1,
   "cross-domain": 1,
 };
@@ -77,14 +77,16 @@ export const PROTECTED_CONTROL_OWNERS: Readonly<Record<ProtectedControl, string>
 /**
  * One round's declaration. `risks` is required for `sdd`, where `[]` records
  * that the round assessed none; `handoffs` names reasons to review one task
- * before integration; `policyOverride` asks for the full tri wave; `seats`
- * lists a `targeted` re-review's seats.
+ * before integration; `policyOverride` asks for the full dual wave;
+ * `prBotPresent` marks an active PR review bot handling routine diff review;
+ * `seats` lists a `targeted` re-review's seats.
  */
 export type ReviewSelectionInput = {
   executionMode: string;
   risks: readonly string[];
   handoffs?: readonly string[];
   policyOverride?: { owner: string; reason: string };
+  prBotPresent?: boolean;
   seats?: readonly string[];
 };
 
@@ -96,7 +98,7 @@ export type ReviewSelectionInput = {
 export type ReviewSelection = {
   scope: "integrated-deliverable";
   seats: readonly string[];
-  lenses: readonly { seat: 1 | 2 | 3; risk: ReviewRisk }[];
+  lenses: readonly { seat: 1 | 2; risk: ReviewRisk }[];
   taskReview: "none" | "selected";
   taskReviewReasons: readonly string[];
   policyOverride?: { owner: string; reason: string };
@@ -158,7 +160,7 @@ function dedupe(names: readonly string[]): string[] {
 
 function selectionFor(
   seats: readonly string[],
-  lenses: readonly { seat: 1 | 2 | 3; risk: ReviewRisk }[],
+  lenses: readonly { seat: 1 | 2; risk: ReviewRisk }[],
   taskReviewReasons: readonly string[],
   policyOverride?: { owner: string; reason: string },
 ): ReviewSelection {
@@ -176,12 +178,13 @@ function selectionFor(
  * Select the review wave for one round: the seats it dispatches, the lenses
  * those seats carry, and whether one task is reviewed before integration.
  *
- * `sdd` reviews the integrated deliverable with one seat; a declared risk adds
- * the seat whose lens owns it; a declared handoff or a protected control adds a
- * task review; a policy override with an owner and a reason selects the full tri
- * wave. `inline` keeps its single seat and refuses review-selection fields, and
- * `targeted` keeps today's one-to-three listed seats. A refusal names the
- * offending value and the accepted set.
+ * `sdd` reviews the integrated deliverable with one seat by default (or zero
+ * seats when `prBotPresent` is true and no risks are declared); a declared risk
+ * adds the seat whose lens owns it; a declared handoff or a protected control
+ * adds a task review; a policy override with an owner and a reason selects the
+ * full dual wave regardless of `prBotPresent`. `inline` keeps its single seat
+ * and refuses review-selection fields, and `targeted` accepts one to two
+ * listed seats. A refusal names the offending value and the accepted set.
  */
 export function selectReview(input: ReviewSelectionInput): GateResult & { selection?: ReviewSelection } {
   const mode = input.executionMode.trim().toLowerCase().split(/\s+/)[0] ?? "";
@@ -233,14 +236,14 @@ export function selectReview(input: ReviewSelectionInput): GateResult & { select
         ],
       };
     }
-    if (seats.length > 3) {
+    if (seats.length > 2) {
       return {
         ok: false,
         violations: [
           violation(
             "dispatch.execution-mode.too-many-seats",
-            `execution mode "targeted" lists ${seats.length} reviewer seats \u2014 at most 3 (targeted re-review seats are the tri seats, N = 1\u20133)`,
-            "list at most three reviewer seats for the targeted re-review",
+            `execution mode "targeted" lists ${seats.length} reviewer seats \u2014 at most 2 (targeted re-review seats are the dual seats, N = 1\u20132)`,
+            "list at most two reviewer seats for the targeted re-review",
           ),
         ],
       };
@@ -275,8 +278,8 @@ export function selectReview(input: ReviewSelectionInput): GateResult & { select
   }
 
   const violations: ValidationResult[] = [];
-  const lenses: { seat: 1 | 2 | 3; risk: ReviewRisk }[] = [];
-  const lensSeats = new Set<1 | 2 | 3>([1]);
+  const lenses: { seat: 1 | 2; risk: ReviewRisk }[] = [];
+  const lensSeats = input.prBotPresent === true ? new Set<1 | 2>() : new Set<1 | 2>([1]);
 
   for (const risk of dedupe(declaredRisks.map((name) => name.trim().toLowerCase()))) {
     if (!isReviewRisk(risk)) {
@@ -316,7 +319,7 @@ export function selectReview(input: ReviewSelectionInput): GateResult & { select
       violations.push(
         violation(
           "review-selection.policy.owner-missing",
-          "the tri-wave override names no owner",
+          "the dual-wave override names no owner",
           'name the owner granting the override, as in an "owner: reason" decision record',
         ),
       );
@@ -325,8 +328,8 @@ export function selectReview(input: ReviewSelectionInput): GateResult & { select
       violations.push(
         violation(
           "review-selection.policy.reason-missing",
-          "the tri-wave override states no reason",
-          "state why this round needs the full tri wave",
+          "the dual-wave override states no reason",
+          "state why this round needs the full dual wave",
         ),
       );
     }
@@ -336,7 +339,7 @@ export function selectReview(input: ReviewSelectionInput): GateResult & { select
 
   const seats =
     override === undefined
-      ? (QC_SEAT_IDS as readonly string[]).filter((_, index) => lensSeats.has((index + 1) as 1 | 2 | 3))
+      ? (QC_SEAT_IDS as readonly string[]).filter((_, index) => lensSeats.has((index + 1) as 1 | 2))
       : [...QC_SEAT_IDS];
 
   return {

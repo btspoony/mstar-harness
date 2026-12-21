@@ -92,7 +92,6 @@ const ROLE_OWNED_IDENTITY: Record<string, readonly string[]> = {
   "project-manager": ["mstar-harness-core"],
   "qc-specialist": [...QC_OWNED],
   "qc-specialist-2": [...QC_OWNED],
-  "qc-specialist-3": [...QC_OWNED],
   verifier: ["references/verifier-methods.md"],
 };
 
@@ -219,7 +218,6 @@ const TASK_CAPABILITIES: Record<string, readonly TaskCapability[]> = {
   "frontend-dev": DEV_CAPABILITIES,
   "qc-specialist": QC_CAPABILITIES,
   "qc-specialist-2": QC_CAPABILITIES,
-  "qc-specialist-3": QC_CAPABILITIES,
   "ops-engineer": [
     ...CORE_STANDARD,
     { target: "mstar-coding-behavior", trigger: "standard" },

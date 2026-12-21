@@ -313,7 +313,7 @@ describe("mstar roles direct — thin direct startup closure", () => {
       const implementation = join(dir, "assignment.md");
       writeFileSync(
         implementation,
-        "---\nexecute_as: fullstack-dev\nexecution_mode: sdd\nskill_presets: none\nqc_mode: full tri-review\nreview_package_path: N/A\nqc_report_path: N/A\n---\n\nBody\n",
+        "---\nexecute_as: fullstack-dev\nexecution_mode: sdd\nskill_presets: none\nqc_mode: full dual-review\nreview_package_path: N/A\nqc_report_path: N/A\n---\n\nBody\n",
       );
       const dispatched = runCli(["roles", "direct", "--assignment", implementation, ...roots], { cwd: REPO_ROOT });
       expect(dispatched.exitCode).toBe(0);

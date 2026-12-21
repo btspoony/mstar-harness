@@ -361,7 +361,7 @@ export function workflowEntryPreDispatchCheck(input: WorkflowEntryPreDispatchInp
 
 /**
  * QC/QA alignment fields — `plan_id` + `Review range`/`Diff basis` must be
- * byte-identical across the QC tri + QA assignments (逐字相同).
+ * byte-identical across the QC dual + QA assignments (逐字相同).
  */
 export type QcAlignmentAssignment = {
   planId: string;
@@ -930,7 +930,7 @@ const QC_ALIGNMENT_FIELDS: ReadonlyArray<{ key: keyof QcAlignmentAssignment; lab
 /**
  * QC/QA 对齐字段契约: `plan_id` + `Review range`/`Diff basis` must be
  * byte-identical (逐字相同 — no trimming, no normalization) across every
- * assignment in the set, so the QC tri + QA review the same plan/feature and
+ * assignment in the set, so the QC dual + QA review the same plan/feature and
  * the same diff range. One violation per field that differs.
  */
 export function assertQcAlignment(assignments: readonly QcAlignmentAssignment[]): GateResult {
@@ -947,7 +947,7 @@ export function assertQcAlignment(assignments: readonly QcAlignmentAssignment[])
           `QC/QA alignment field "${label}" is not byte-identical across ${list.length} assignments: ${distinct
             .map((v) => `"${v}"`)
             .join(" vs ")}`,
-          `copy the same ${label} value verbatim into every QC tri and QA Assignment`,
+          `copy the same ${label} value verbatim into every QC dual and QA Assignment`,
         ),
       );
     }
@@ -957,7 +957,7 @@ export function assertQcAlignment(assignments: readonly QcAlignmentAssignment[])
 
 /**
  * Single review snapshot precondition (派 QC 前置条件): all reviewable
- * commits must sit on ONE Working branch HEAD before the QC tri + QA are
+ * commits must sit on ONE Working branch HEAD before the QC dual + QA are
  * dispatched. `head` is precomputed per assignment (full SHA preferred);
  * different heads → violation; a missing head cannot confirm the snapshot →
  * violation (fail-closed).
@@ -985,7 +985,7 @@ export function singleReviewSnapshot(assignments: readonly QcSnapshotAssignment[
       violation(
         "high",
         "qc.alignment.single-snapshot",
-        `assignments cover ${distinct.length} different review heads (${distinct.join(", ")}) \u2014 all reviewable commits must sit on ONE Working branch HEAD before QC tri + QA`,
+        `assignments cover ${distinct.length} different review heads (${distinct.join(", ")}) \u2014 all reviewable commits must sit on ONE Working branch HEAD before QC dual + QA`,
         "merge the parallel tracks to a single Working branch HEAD, then re-derive the heads",
       ),
     );

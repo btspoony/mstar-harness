@@ -22,11 +22,11 @@ QC/PM Acceptance 原始过程报告默认是 **ephemeral review bundle**，置�
 
 | 类型 | 文件名（相对 `{SDD_DIR}/review/`） |
 |------|--------|
-| QC 席位报告（`Execution mode: sdd`，每个所选席位；seat N → `qcN.md`） | `qc1.md`、`qc2.md`、`qc3.md` |
-| Targeted re-review（更新**当前波次**同一份，`## Revalidation`） | 当前波次的 `qcN.md`（首波 `qcN.md`；full tri 新波次后为对应 `qcN-rev2.md`）；**不另开波次** |
-| Full tri re-review 波次（新波次，首波保留） | `qc1-rev2.md` … `qc3-rev2.md`、`qc-consolidated-rev2.md` |
+| QC 席位报告（`Execution mode: sdd`，每个所选席位；seat N → `qcN.md`） | `qc1.md`、`qc2.md` |
+| Targeted re-review（更新**当前波次**同一份，`## Revalidation`） | 当前波次的 `qcN.md`（首波 `qcN.md`；full dual 新波次后为对应 `qcN-rev2.md`）；**不另开波次** |
+| Full dual re-review 波次（新波次，首波保留） | `qc1-rev2.md`、`qc2-rev2.md`、`qc-consolidated-rev2.md` |
 | QC 单席报告（**`inline` / hotfix 例外**） | `qc.md` |
-| QC 汇总结论（**每种选择**；每波一份） | 首波 `qc-consolidated.md`，full tri 新波次 `qc-consolidated-rev2.md` |
+| QC 汇总结论（**每种选择**；每波一份） | 首波 `qc-consolidated.md`，full dual 新波次 `qc-consolidated-rev2.md` |
 | PM Acceptance report | `pm-acceptance.md` (or an explicitly chosen same-directory basename; named after its gate, not a seat) |
 | L2 task review 报告（task review 被选中时；否则 `taskReview: none`，无 L2 报告） | `../task-N-review.md` |
 | Implementer 报告（**`Execution mode: sdd`**） | `../task-N-report.md` |
@@ -55,7 +55,7 @@ Raw bundle files may disappear after the working context is gone. Before Done, P
   - `Decision`: `Approve` | `Approve with residuals` | `Request Changes` | `Needs Discussion`
   - `Review range / Diff basis`
   - `Review bundle`: `{SDD_DIR}/review/`
-  - `QC inputs`: the **active wave's** selected seat reports (`qc1.md`… / `qc.md`; `qcN-rev2.md` in a full tri re-review wave) + that wave's consolidated decision (`qc-consolidated.md`, or `qc-consolidated-rev2.md`)
+  - `QC inputs`: the **active wave's** selected seat reports (`qc1.md`… / `qc.md`; `qcN-rev2.md` in a full dual re-review wave) + that wave's consolidated decision (`qc-consolidated.md`, or `qc-consolidated-rev2.md`)
   - `Task reviews`: compact per selected task review — task number + review range + earned `Task quality` + report pointer (`task-N-review.md` → `{SDD_DIR}/task-N-review.md`); `N/A — none selected` otherwise. The pointer names the L2 report, never the implementer's `task-N-report.md`
   - `Blocking result`: fixed / none / deferred with reason
   - `Residual findings`: each open issue — id + short title + issue severity + store tracking location + owner/target + blocker-defer flag (`N/A — none open` when none)
@@ -82,12 +82,12 @@ Decision rationale that must outlive the plan is not a durable-summary body: it 
 
 ## QC 触发时机（单 plan · 多 batch）
 
-- **默认（SDD）**：同一 **`plan_id`** 下，交付完成后对**集成交付物**做一次 plan QC（默认单席 `qc1.md`；具名 risk 追加其 lens 席位；tri 为显式 override），**每种选择**都写该波次的 consolidated 决策（命名与波次归属 → § Review bundle）。**不要**在每个中间 batch 重跑完整波次。
+- **默认（SDD）**：同一 **`plan_id`** 下，交付完成后按 `mstar review seats` 对**集成交付物**选席（`--pr-bot` 时 `risks: []` 为 0 席；无 PR bot 默认 `qc1.md`；具名 risk 追加 lens；dual 为显式 override），非空选择写 consolidated 决策。**不要**在每个中间 batch 重跑完整波次。
 - **单席例外**：`Execution mode: inline` / hotfix → 交付完成后 **一次** `qc.md`（`QC mode: single`）。
 - **batch 之间**：依赖实现方（`fullstack-dev*` / `frontend-dev` / `ops-engineer`）按 **`mstar-coding-behavior`** 提供完成证据、主 plan 任务勾选与 PM 协调；需要书面中间意见时，用对话、主 plan 批注或**非完整波次**的定向检查（如单审、架构 review），**不**默认等同「又一轮完整 QC 波次」。
-- **After `Request Changes` (default — targeted re-review)**：PM maps each **blocking** finding to the QC seat that raised it (`source` on R#, consolidated table, or the originating `qcN.md` / `F-###`). Dispatch **only** those reviewers (`QC re-review: targeted — reviewers: qc-specialist, qc-specialist-2, …`). Each re-reviewing QC **updates the current wave's** bundle file (`qc1.md` / `qc2.md` / `qc3.md`, or its `-rev2` counterpart after an explicit `--tri` full tri wave) in place (add `## Revalidation`, refresh verdict / `generated_at`); **do not** start a new wave for targeted re-review. PM **updates the current wave's** consolidated file and durable plan summary.
-- **Three-seat re-review**（仅显式 `--tri` override；默认单席或具名 risk lens）：Only when all three seats have affected findings; Assignment may state **`QC re-review: full tri-review`** for the seat count. Each reviews only its findings and fix delta, never unchanged scope; use **new bundle basenames** (`qc1-rev2.md` … `qc3-rev2.md`, `qc-consolidated-rev2.md`) so wave-1 files stay distinct; PM states **active wave** in consolidated decision and durable plan summary. See `mstar-review-qc` · `mstar-dispatch-gates`.
-- **显式例外**：仅当用户与 PM 书面同意**中间门禁**时，在 Assignment 写清 **`QC gate: incremental — <scope>`**（或等价），并仍须保证该次 QC 的 **`plan_id` + `Review range` / `Diff basis`** 三份一致；**优先**用 `{SDD_DIR}/review/<scope>/` 子目录，避免与终局 `qc1..3.md` 混名。
+- **After `Request Changes` (default — targeted re-review)**：PM maps each **blocking** finding to the QC seat that raised it (`source` on R#, consolidated table, or the originating `qcN.md` / `F-###`). Dispatch **only** those reviewers (`QC re-review: targeted — reviewers: qc-specialist, qc-specialist-2`). Each re-reviewing QC **updates the current wave's** bundle file (`qc1.md` / `qc2.md`, or its `-rev2` counterpart after an explicit `--dual` full dual wave) in place (add `## Revalidation`, refresh verdict / `generated_at`); **do not** start a new wave for targeted re-review. PM **updates the current wave's** consolidated file and durable plan summary.
+- **Two-seat re-review**（仅显式 `--dual` override）：Only when both seats have affected findings; Assignment may state **`QC re-review: full dual-review`** for the seat count. Each reviews only its findings and fix delta, never unchanged scope; use **new bundle basenames** (`qc1-rev2.md`, `qc2-rev2.md`, `qc-consolidated-rev2.md`) so wave-1 files stay distinct; PM states **active wave** in consolidated decision and durable plan summary. See `mstar-review-qc` · `mstar-dispatch-gates`.
+- **显式例外**：仅当用户与 PM 书面同意**中间门禁**时，在 Assignment 写清 **`QC gate: incremental — <scope>`**（或等价），并仍须保证该次 QC 的 **`plan_id` + `Review range` / `Diff basis`** 一致；**优先**用 `{SDD_DIR}/review/<scope>/` 子目录，避免与终局 `qc1..2.md` 混名。
 - **同仓多 worktree 并行 dev**：**推荐**在排各 batch / 各轨 worktree 前确立 **plan 集成分支** 与各轨 topic 线及 **merge 靶**（见 `mstar-branch-worktree` **「推荐默认编排：先建 plan 集成分支，再挂各 worktree」**）。**多 `plan_id` 同属一条 `primary_spec`（Spec 文档）时**：该「集成分支」在计划语义上即 **Spec 集成分支**；各 Plan 的 topic 分支 **merge 回 Spec 集成分支**，**全部 Plans 完成后** 向显式 `target_branch` **走 PR**，见 `mstar-conventions` SKILL.md **「Spec 驱动的分支模型」**。终局（或增量）QC 派单前，PM 仍须满足 **单一待审 `Working branch` / `HEAD`** 或已按上条 **拆 scope**；**不得**假设「整 plan 一次 QC」可只靠某一个开发 worktree 路径覆盖未合并的其他并行轨。
 
 ### 多 `plan_id` 同时 `InReview`（PM 编排）
@@ -96,7 +96,7 @@ Decision rationale that must outlive the plan is not a durable-summary body: it 
 - **并行 vs 串行**：不同 `plan_id` **相互独立**时，可 **并行**派发多组 QC（每组各自的 Assignment 与 `{SDD_DIR}/review/`）；若有真实依赖需串行，须在 Status Update 写明依赖与顺序——**每组仍须按其选择完成 plan QC + PM Acceptance**，不是「一个大 QC」混审。
 - **读 skill**：书写或派发 QC 相关 Assignment 前，PM **必须** Read **`mstar-review-qc`**（编排与 residual）；leaf `qc-specialist*` → **`mstar-roles/references/qc-specialist/`**。见 `mstar-conventions` SKILL.md **QC pre-dispatch gate**。
 
-**QC 落盘与宿主权限**：`qc-specialist` / `qc-specialist-2` / `qc-specialist-3` 在支持路径白名单的宿主上，默认 **仅可** 写入或编辑 Assignment 指定的 **`{SDD_DIR}/review/`** 下 **`.md`**。权限范围应按 Assignment 的绝对报告路径配置；worktree 默认根为 `<parent-of-repo-root>/{repo-basename}.worktrees/`（repo root 为 Git top-level 的 realpath），不据此假定任何相对权限 glob 的解析基准或覆盖范围。报告文件**必须**以 YAML **frontmatter** 开头（键见各 QC agent 提示词）。
+**QC 落盘与宿主权限**：`qc-specialist` / `qc-specialist-2` 在支持路径白名单的宿主上，默认 **仅可** 写入或编辑 Assignment 指定的 **`{SDD_DIR}/review/`** 下 **`.md`**。权限范围应按 Assignment 的绝对报告路径配置；worktree 默认根为 `<parent-of-repo-root>/{repo-basename}.worktrees/`（repo root 为 Git top-level 的 realpath），不据此假定任何相对权限 glob 的解析基准或覆盖范围。报告文件**必须**以 YAML **frontmatter** 开头（键见各 QC agent 提示词）。
 
 **QC 报告与 Git**：默认 raw QC/PM Acceptance bundle **不**执行 `git add` / `git commit`。PM 将 durable gate summary 写入主 plan（authored artifact；默认 gitignored），并在当轮捕获/关闭 store 中的 plan-linked issues。**跨 clone 须持久的** finding 或决策须提升入 tracked `{KNOWLEDGE_DIR}/` / `{SPECS_DIR}/` 或 `{HARNESS_DIR}/AGENTS.md` — **勿**默认 `git add` `status.json` / `workflows/` / `notes/` / `plans/`。若项目显式 opt-in 跟踪审计报告，在 Assignment 写 `Review archive mode: tracked reports` 并使用项目 allow rules。PM 提交显式 opt-in 的 tracked reports 时仅用已配置身份；身份缺失或失败则 **Blocked**，不得编造或逐次提交覆盖身份 → `mstar-roles/references/_shared/leaf-executor-core.md`「Git NEVER (repo writes)」。
 

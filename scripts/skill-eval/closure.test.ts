@@ -361,7 +361,6 @@ describe("skill load closure", () => {
     const refOf = (id: string) => mapping.find((m) => m.agentId === id)?.reference;
     expect(refOf("fullstack-dev")).toBe(refOf("fullstack-dev-2"));
     expect(refOf("qc-specialist")).toBe(refOf("qc-specialist-2"));
-    expect(refOf("qc-specialist-3")).toBe(refOf("qc-specialist-2"));
   });
 
   test("AC3 anchors: load-bearing blocks of the shared leaf block and hubs are present", () => {

@@ -66,7 +66,7 @@ Dry examples:
 
 ```jsonl
 {"unit":"Task 3","execution":"child","reasons":["fresh-inspection"],"reason":"first implementation of the ledger parser needs a fresh inspection"}
-{"unit":"Task 4","execution":"lead","reasons":["facts-in-context"],"reason":"two-sentence tri wording fix; the facts are already in the lead context"}
+{"unit":"Task 4","execution":"lead","reasons":["facts-in-context"],"reason":"two-sentence dual wording fix; the facts are already in the lead context"}
 ```
 
 ---
@@ -120,7 +120,7 @@ Detailed conflict priority and dev allocation → `references/project-manager/ro
 | PM operating rules | `references/project-manager/operating-contract.md` |
 | Routing conflict + dev allocation | `references/project-manager/routing-and-dev-allocation.md` |
 | Dispatch mechanics + anti-recursion + templates | `references/project-manager/dispatch-and-assignment.md` |
-| QC (seats selected by `mstar review seats`; tri only by explicit override) + findings lifecycle | `references/project-manager/qc-and-residuals.md` |
+| QC (seats selected by `mstar review seats`; dual only by explicit override) + findings lifecycle | `references/project-manager/qc-and-residuals.md` |
 | Plan/status initialization + lifecycle | `references/project-manager/plan-management.md` |
 | PM Acceptance procedure, report and bounded execution exception | `references/project-manager/acceptance.md` |
 | Public PR body interface (standalone and iteration delivery) | `references/project-manager/pr-description.md` |

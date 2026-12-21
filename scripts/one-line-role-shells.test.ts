@@ -226,7 +226,7 @@ describe("canonical root leaf shells", () => {
       expect(parseDirective(line)).toEqual({ roleId });
       expect(namedRoleIds(line)).toEqual([roleId]);
       expect(line).not.toMatch(ROUTING_PROCEDURE);
-      if (["code-reviewer", "qc-specialist", "qc-specialist-2", "qc-specialist-3"].includes(roleId)) {
+      if (["code-reviewer", "qc-specialist", "qc-specialist-2"].includes(roleId)) {
         const bash = record(record(frontmatter.permission, roleId).bash, roleId);
         expect(bash["*"]).toBe("deny");
         expect(bash["mstar roles direct*"]).toBe("allow");

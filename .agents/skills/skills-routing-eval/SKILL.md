@@ -21,7 +21,7 @@ Handoffs: `drt` stops at plan/hotfix (`pm`), iteration (`pm-iteration`), Done or
 
 `assets/routing-evals.json` is the maintainer seed. Cases have `id`, `prompt`, `expected_route`, `must_have_artifacts`, `hard_fail_if`; `expected_route` names entry tokens or roles. Select by prefix: `entry-*` entry/pack routing, `pm-iteration` mode cases, `qc-*` QC seats, rest lead/PM gates; whole corpus for cross-cutting changes.
 
-Score `Pass` (route/artifacts match, no hard failure) / `Borderline` (minor drift, gates preserved) / `Fail` (hard failure or skipped gate). QC defaults to single `qc-specialist`; tri-review only in explicit `--tri "<owner>: <reason>"` override naming `qc-specialist`, `qc-specialist-2`, `qc-specialist-3`.
+Score `Pass` (route/artifacts match, no hard failure) / `Borderline` (minor drift, gates preserved) / `Fail` (hard failure or skipped gate). QC is PR-bot-aware (`--pr-bot` + `risks: []` → 0 local seats); without a PR bot, default is single `qc-specialist`, Seat-2 risks add `qc-specialist-2`, and dual-review runs only under explicit `--dual "<owner>: <reason>"` naming `qc-specialist`, `qc-specialist-2`.
 
 ## Split with scripts/skill-eval
 
@@ -39,4 +39,4 @@ Maintainer seed; `scripts/skill-eval` is the frozen 30-case prepare/run/report/c
 
 - Entry registry/closures: `mstar-harness-core/references/entry-inventory.md`
 - Pack loading: `docs/specs/architecture/task-pack-loading.md`
-- QC seats and `--tri`: `mstar-review-qc`
+- QC seats, `--pr-bot`, and `--dual`: `mstar-review-qc`

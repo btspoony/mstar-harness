@@ -10,7 +10,7 @@ description: "Direct leaf entry: one View completes one bounded unit and ends wi
 - Mode: `direct · read-only` | `direct · writable` | `direct · verification`
 - View: the role the direct protocol resolves — an explicit role binding wins (a PM Assignment names it), otherwise the request shape selects one role
 - Authority: the read-only report / tracked writes inside the declared scope / authorized environment checks only
-- Exit: the read-only report (a dispatched review or QC seat writes its Assignment's report path), the `AC | Evidence | Result` table, or the verification evidence report; no Done, plan row or QC tri ownership
+- Exit: the read-only report (a dispatched review or QC seat writes its Assignment's report path), the `AC | Evidence | Result` table, or the verification evidence report; no Done, plan row or plan QC ownership
 - Escalation: `pm` for one plan or hotfix; `pm-iteration` for iteration work
 
 ## Direct protocol
