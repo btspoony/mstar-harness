@@ -3,6 +3,7 @@ import type { Severity } from "../../../kernel/core.js";
 import { createHash } from "node:crypto";
 import type { StoreDb } from "../../../kernel/store-db.js";
 import { REPOSITORY_BINDING_ID, type Disposition, type IssueKind } from "../../../kernel/contracts.js";
+import { BLOCKING_MOVE_PHASES_SQL } from "../../../kernel/collaboration-baseline.js";
 import type { LinearFacetMapping } from "../../../kernel/mstarc.js";
 import {
   isOlderInstant,
@@ -100,7 +101,7 @@ export function selectPushCandidates(db: StoreDb): PushCandidate[] {
         " where provider = 'local'" +
         " and not exists (" +
         "   select 1 from issue_moves m where m.role = 'source'" +
-        "   and m.phase in ('staged','verified','switched') and m.source_issue_id = issues.id" +
+        `   and m.phase in (${BLOCKING_MOVE_PHASES_SQL}) and m.source_issue_id = issues.id` +
         " )" +
         " order by id",
     )

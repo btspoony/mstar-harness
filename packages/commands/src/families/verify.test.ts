@@ -803,4 +803,45 @@ describe("verify command family", () => {
       expect(flags).toContain("--prototype-file <abs-path>");
     }
   });
+
+  test("verify.record accepts prototype-drift for standalone prototype pre-check without forcing impl-drift", async () => {
+    const f = fixture();
+    const ctx = invocation(f.root);
+    const prototypeFile = path.join(f.root, "precheck-prototype.html");
+    writeFileSync(prototypeFile, "<main>precheck draft</main>\n", "utf8");
+
+    const record = await executeCommand("verify.record", {
+      workflow: "wf-proto-drift",
+      cp: "proto-1",
+      cpSha: "sha-precheck-1",
+      verdict: "prototype-drift",
+      goal: "Pre-implementation prototype covers core states.",
+      prototypeFile,
+      summary: "Missing empty state in prototype draft.",
+      harness: f.harness,
+    }, ctx);
+    expect(record.status).toBe("ok");
+    const data = dataOf(record) as {
+      attempt: { verdict: string };
+      memo: { memo_id: string; verdict: string; status: string } | null;
+      digest_path: string;
+    };
+    expect(data.attempt.verdict).toBe("prototype-drift");
+    expect(data.memo).not.toBeNull();
+    expect(data.memo?.verdict).toBe("prototype-drift");
+    expect(data.memo?.status).toBe("open");
+    expect(readFileSync(data.digest_path, "utf8")).toContain("prototype-drift");
+
+    const status = await executeCommand("verify.status", {
+      workflow: "wf-proto-drift",
+      harness: f.harness,
+    }, ctx);
+    expect(status.status).toBe("ok");
+    expect((dataOf(status) as { open_memos: string[] }).open_memos).toEqual([data.memo!.memo_id]);
+
+    const recordDef = getVerifyCommandDefinitions().find((entry) => entry.id === "verify.record");
+    const verdictOption = recordDef?.cli.options.find((option) => option.key === "verdict");
+    expect(verdictOption?.flags).toContain("prototype-drift");
+    expect(verdictOption?.help).toContain("prototype-drift");
+  });
 });
