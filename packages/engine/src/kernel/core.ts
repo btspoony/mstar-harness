@@ -174,7 +174,6 @@ function findRootPackageJson(startDir: string): string | null {
       const pkg = JSON.parse(readFileSync(candidate, "utf8")) as { name?: string };
       if (pkg.name === "morning-star") return candidate;
     } catch {
-      // see packages/engine/src/kernel/core.ts — keep walking up
     }
     const parent = dirname(dir);
     if (parent === dir || basename(parent) === "node_modules") return null;
@@ -207,7 +206,6 @@ export function harnessVersionOrNullFrom(moduleDir: string): string | null {
       const pkg = JSON.parse(readFileSync(ownManifest, "utf8")) as { version?: string };
       if (typeof pkg.version === "string" && pkg.version !== "") return pkg.version;
     } catch {
-      // see packages/engine/src/kernel/core.ts — try next parent level
     }
     dir = parent;
   }

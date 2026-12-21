@@ -187,15 +187,12 @@ export async function writeMilestone(
  *  - an assignment moves an ISSUE as well, so the issue list/picker re-read too.
  */
 export type MilestoneWriteFollowUp = {
-  /** see packages/cli/web/milestones-data.ts - Re-issue the milestone read (the forms' revision and the milestone body). */
   readonly reloadOverview: boolean;
-  /** see packages/cli/web/milestones-data.ts - Re-issue the Issues list and the assign picker. */
   readonly refreshIssues: boolean;
   /** see packages/cli/web/milestones-data.ts - Keep the operator's typed draft (`false` clears it after an accepted write). */
   readonly keepDraft: boolean;
   /** see packages/cli/web/milestones-data.ts - Surface this refusal message, or `null` after an accepted write. */
   readonly refusal: string | null;
-  /** see packages/cli/web/milestones-data.ts - Keep the logical write's operation id/revision for a retry of the same intent. */
   readonly retainOperation: boolean;
 };
 
@@ -219,13 +216,10 @@ export function milestoneWriteFollowUp(
 
 /** The page state one settled milestone write can move. */
 export type MilestonePageState = {
-  /** see packages/cli/web/milestones-data.ts - The milestone read's reload token (the forms' revision and the milestone body). */
   readonly overviewReloadToken: number;
-  /** see packages/cli/web/milestones-data.ts - The Issues list / assign picker refresh token. */
   readonly issuesRefreshToken: number;
   /** see packages/cli/web/milestones-data.ts - What the write surface renders: busy, the store's message, and the draft verdict. */
   readonly writes: { readonly busy: boolean; readonly refusal: string | null; readonly keepDraft: boolean | undefined };
-  /** see packages/cli/web/milestones-data.ts - Whether the logical write's id/revision is retained (a replays-able ambiguous attempt). */
   readonly operationPending: boolean;
 };
 

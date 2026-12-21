@@ -18,16 +18,12 @@ export type PlanboardFinding = {
   code: PlanboardFindingCode;
   line: number | null;
   message: string;
-  /** see packages/engine/src/application/planboard.ts - The issue id an issue-line finding is about. */
   issueId?: string;
-  /** see packages/engine/src/application/planboard.ts - The candidate text an `overdue` finding is about. */
   candidate?: string;
-  /** see packages/engine/src/application/planboard.ts - The issue store's own refusal code, on `unverified`. */
   storeCode?: string;
 };
 
 export type PlanboardFindings = {
-  /** see packages/engine/src/application/planboard.ts - The board file that was read; `null` when it does not exist. */
   path: string | null;
   reviewAfter: string | null;
   /** see packages/engine/src/application/planboard.ts - The board's clean pointers, in file order: the ordering reason of each well-formed captured line and the candidate text of each well-formed candidate line. The findings are drift; this is what the board says. */
@@ -41,16 +37,12 @@ const POINTER = "mstar:issue:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-
 const ISSUE_LINE = new RegExp(`^- ((?:I-[0-9]{6})|(?:${POINTER})) \u2014 (.+)$`);
 const CANDIDATE_LINE = /^- \? (.+?) \u2014 (.+)$/;
 const ISSUE_POINTER = new RegExp(`(?:I-[0-9]{6})|(?:${POINTER})`, "g");
-/** see packages/engine/src/application/planboard.ts - Does this line start with an issue pointer? Compiled once, not per line. */
 const HAS_ISSUE_POINTER = new RegExp(`(?:I-[0-9]{6})|(?:${POINTER})`);
 const REVIEW_AFTER = /^review_after: ([0-9]{4}-[0-9]{2}-[0-9]{2})$/;
-/** see packages/engine/src/application/planboard.ts - An ADR record name, as the ADR tree spells it. */
 const ADR_NAME = /^[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9][a-z0-9-]*(\.md)?$/;
-/** see packages/engine/src/application/planboard.ts - A repository path: one token, no spaces, with a separator or a file extension. */
 const EVIDENCE_PATH = /^[\w.@+-]+(?:\/[\w.@+-]+)+\/?$|^[\w.@+-]+\.(?:[a-z0-9]+)$/i;
 /** see packages/engine/src/application/planboard.ts - The stable portable issue reference, the only address a remote snapshot resolves. */
 const ISSUE_REF = new RegExp(`^${POINTER}$`);
-/** see packages/engine/src/application/planboard.ts - A local display issue id, on its own. */
 const DISPLAY_ISSUE_ID = /^I-[0-9]{6}$/;
 
 type IssueRef = { line: number; id: string; reason: string };
