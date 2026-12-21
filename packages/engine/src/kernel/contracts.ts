@@ -1618,7 +1618,7 @@ function closureRuleSelected(disposition: string, field: string): boolean {
 }
 
 const OBSOLETE_RECOVERY =
-  "Run `mstar issue close --id <id> --disposition obsolete --file <closure-evidence.json> --actor <project-manager|mgr> " +
+  "Run `mstar issue close --id <id> --disposition obsolete --file <closure-evidence.json> --actor <project-manager|mgr|orche> " +
   "--expect <revision>` with a nonblank reason and at least one removal reference in references: the traceable " +
   "removal commit for the named subject plus the check that its symbol/path has no replacement caller at the " +
   "execution HEAD.";
@@ -1998,7 +1998,7 @@ export function terminalReopenRoute(showId: string): string {
     `Inspect the issue with \`mstar issue show --id ${showId}\`. Reopening a terminal issue is a deliberate ` +
     `change, never a default step: read the registered inputs with \`mstar issue reopen --help\` or ` +
     `\`mstar schema IssueReopen\`; the reason is that JSON payload's field, supplied with --payload or --file ` +
-    `alongside --actor <project-manager|mgr> and the issue's current revision as --expect.`
+    `alongside --actor <project-manager|mgr|orche> and the issue's current revision as --expect.`
   );
 }
 

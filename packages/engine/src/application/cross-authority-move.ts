@@ -130,7 +130,7 @@ function noSuchMove(operationId: string, step: string): StoreError {
         `--operation-id you used.`
       : `Start the move with \`mstar issue move --id <issue-id> --to-authority <repo-key> --payload ` +
         `'{"reason":"<text>"}' --expect <issue-revision> --expect-store <store-revision> ` +
-        `--actor <project-manager|mgr> --operation-id ${operationId}\`, then reissue that same command to resume it.`;
+        `--actor <project-manager|mgr|orche> --operation-id ${operationId}\`, then reissue that same command to resume it.`;
   return new StoreError(
     "collaboration.move-phase-invalid",
     `No cross-authority move is recorded in this authority under operation id ${JSON.stringify(operationId)}, so there is ` +

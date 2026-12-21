@@ -38,7 +38,7 @@ export function failure(id: string, error: unknown): CommandEnvelope<never> {
     : id === "milestone.update"
       ? "Read the current milestone and store revision, then retain only the intended patch. Run mstar milestone update --id milestone-id --expect-store 0 --operation retry-id."
       : id === "milestone.assign"
-      ? "Verify the issue and milestone ids and the issue/store revisions the request was planned against, then retry as an authorized lead seat (project-manager or mgr). Run mstar milestone assign --issue issue-id --id milestone-id --reason reason --expect-issue 0 --expect-store 0 --operation retry-id --actor project-manager, or pass --clear instead of --id to unassign."
+      ? "Verify the issue and milestone ids and the issue/store revisions the request was planned against, then retry as an authorized lead seat (project-manager, mgr, or orche). Run mstar milestone assign --issue issue-id --id milestone-id --reason reason --expect-issue 0 --expect-store 0 --operation retry-id --actor project-manager, or pass --clear instead of --id to unassign."
         : "List the repository milestones with mstar milestone list, then retry the requested read.";
   if (error instanceof UsageError) return refusalEnvelope({ command: id, status: "usage", code: "usage", exitCode: 2, message, details: { operation: id }, recovery: fallbackRecovery });
   if (code === undefined) {
@@ -67,9 +67,9 @@ export function failure(id: string, error: unknown): CommandEnvelope<never> {
     : code === "milestone.revision-conflict" ? id === "milestone.add"
       ? "Read the current store revision with mstar milestone list, then rerun the add with mstar milestone add --name <name> --ordinal <n> --expect-store <store-revision> --operation <operation-id>."
       : "Read the current milestone and store revision with mstar milestone status --id <milestone-id>, then rerun the original milestone command with the current store revision."
-    : code === "milestone.open-issues" ? "Close or unassign the milestone's open issues with mstar issue list and mstar milestone assign --issue <issue-id> --clear --reason <reason> --expect-issue <issue-revision> --expect-store <store-revision> --operation <operation-id> --actor <project-manager|mgr>, then retry the status update."
+    : code === "milestone.open-issues" ? "Close or unassign the milestone's open issues with mstar issue list and mstar milestone assign --issue <issue-id> --clear --reason <reason> --expect-issue <issue-revision> --expect-store <store-revision> --operation <operation-id> --actor <project-manager|mgr|orche>, then retry the status update."
     : code === "milestone.invalid-transition" ? "Inspect the milestone state with mstar milestone status --id <milestone-id>, then move it to active first with mstar milestone update --id <milestone-id> --status active --expect-store <store-revision> --operation <operation-id>, then retry the requested transition."
-    : code === "issue.scope-refused" ? "Retry the original milestone command as an authorized lead seat (--actor project-manager or --actor mgr); inspect existing milestones with mstar milestone list."
+    : code === "issue.scope-refused" ? "Retry the original milestone command as an authorized lead seat (--actor project-manager, --actor mgr, or --actor orche); inspect existing milestones with mstar milestone list."
     : code === "issue.not-found" ? "List repository issues with mstar issue list, then retry the original milestone command with an observed issue id."
     : fallbackRecovery;
   return refusalEnvelope({ command: id, status: "refused", code: code ?? `${id}.internal-error`, exitCode: 1, message, details: { operation: id, ...details }, recovery });
@@ -149,7 +149,7 @@ export function getMilestoneCommandDefinitions(): readonly CommandDefinition[] {
         route,
         required: true,
         ...(name === "expectIssue" ? { tokenKind: "revision" as const } : {}),
-        ...(verb === "assign" && name === "actor" ? { constraint: "accepted actor vocabulary is project-manager or mgr" } : {}),
+        ...(verb === "assign" && name === "actor" ? { constraint: "accepted actor vocabulary is project-manager, mgr, or orche" } : {}),
       })),
       ...(isWrite ? [
         { name: "expectStore", ownership: "caller" as const, route, required: false, tokenKind: "revision" as const, constraint: EXPECT_STORE_HELP },
@@ -185,7 +185,7 @@ export function getMilestoneCommandDefinitions(): readonly CommandDefinition[] {
             ...(key === "clear" ? { help: "When true, unassign the issue from its milestone (mutually exclusive with --id)." } : {}),
             ...(key === "reason" ? { help: "Reason recorded with the milestone assignment change." } : {}),
             ...(key === "expectIssue" ? { help: "Expected current issue revision for optimistic concurrency." } : {}),
-            ...(key === "actor" ? { help: "Actor role performing the assignment (project-manager | mgr)." } : {}),
+            ...(key === "actor" ? { help: "Actor role performing the assignment (project-manager | mgr | orche)." } : {}),
             ...(key === "harness" ? { help: "Control harness root directory containing store.db." } : {}),
             ...(verb === "update" && key === "clearEffortSessions" ? { help: "Optional: only true clears effort sessions, and it cannot be combined with --effort-sessions. False does not select a patch." } : {}),
             ...(verb === "update" && key === "effortSessions" ? { help: "Optional effort patch as a count of standard sessions of at least 1; mutually exclusive with --clear-effort-sessions=true." } : {}),
