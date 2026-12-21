@@ -59,8 +59,9 @@ export const PANEL_SNAPSHOT_ENDPOINT = `${MSTAR_PANEL_SNAPSHOT_NAMESPACE}/${MSTA
 /**
  * Wire method of the per-view read → `/api/mstar/dashboardView`.
  *
- * One invocation answers every engine `DashboardView` (`workflow-detail`, the
- * `iterations` list, …), exactly as `/api/<view>` answers the dashboard: the
+ * One invocation answers the active collaboration `DashboardView` reads
+ * (`overview`, `issues`, `milestones`, `issue-detail`, `issue-flow`, …),
+ * exactly as `/api/<view>` answers the dashboard: the
  * screens read the same engine views through their own transport, and the
  * plugin re-reads no store state the dashboard cannot. It rides the SAME typert
  * contribution as `panelSnapshot` (one contribution per package face).

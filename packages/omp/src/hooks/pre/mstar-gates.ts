@@ -72,7 +72,7 @@ function storeDirectWriteRefusal(rawPath: string): { block: true; reason: string
     STORE_DIRECT_WRITE_CODE,
     `${resolve(rawPath)} is the collaboration/execution authority database and is owned by the runtime — a ` +
       "direct hand write is refused (the schema and its WAL are managed in-process). Schema changes go through " +
-      "`mstar store init|upgrade|migrate`, findings through `mstar issue add|close`",
+      "`mstar store init|upgrade`, findings through `mstar issue add|close`",
   );
 }
 

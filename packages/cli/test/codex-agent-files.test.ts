@@ -109,6 +109,7 @@ try {
       validators.validateCodexAgentFile(path.join(source, name), path.join(target, name), ${JSON.stringify(scope)})),
     ...validators.validateRetiredCodexQaAgent(path.join(target, "qa-engineer.toml"), ${JSON.stringify(scope)}),
     ...validators.validateRetiredCodexProductAgent(path.join(target, "product-manager.toml"), ${JSON.stringify(scope)}),
+    ...validators.validateRetiredCodexQc3Agent(path.join(target, "qc-specialist-3.toml"), ${JSON.stringify(scope)}),
   ];
   console.log(JSON.stringify({ errors }));
 } catch (e) { console.log(JSON.stringify({failure: e.message})); }`
@@ -447,4 +448,29 @@ describe("Codex regular agent installation", () => {
       expect(preview.notes.join(" ")).toContain(`Would refuse: Missing Codex project command sources: '${missing}'`);
     } finally { f.cleanup(); }
   });
+  for (const scope of ["global", "project"] as const) {
+    test(`${scope}: detects and retires managed qc-specialist-3 shells and preserves unknown ones`, () => {
+      const f = fixture();
+      try {
+        const dest = path.join(f.root, scope === "project" ? "project" : "", ".codex/agents");
+        fs.mkdirSync(dest, { recursive: true });
+        const target = path.join(dest, "qc-specialist-3.toml");
+        const managed = `name = "qc-specialist-3"\ndescription = "Morning Star QC Reviewer 3: performance, reliability, and structured review reporting."\ndeveloper_instructions = "Use the drt skill and act as qc-specialist-3."\n`;
+        fs.writeFileSync(target, managed);
+        expect(run(f.root, scope, true).errors.join(" ")).toContain("Retired managed QC-3 agent is still selectable");
+        const dry = run(f.root, scope, false, true);
+        expect(dry.notes.join(" ")).toContain("Would retire managed QC-3 agent");
+        expect(fs.existsSync(target)).toBe(true);
+        const applied = run(f.root, scope);
+        expect(applied.notes.join(" ")).toContain("Retired managed QC-3 agent");
+        expect(fs.existsSync(target)).toBe(false);
+        expect(run(f.root, scope, true).errors).toEqual([]);
+        const custom = `name = "qc-specialist-3"\ndeveloper_instructions = "Custom user agent"\n`;
+        fs.writeFileSync(target, custom);
+        expect(run(f.root, scope, true).errors.join(" ")).toContain("Retired QC-3 agent has unknown ownership");
+        expect(run(f.root, scope).notes.join(" ")).toContain("Retired QC-3 agent has unknown ownership");
+        expect(fs.readFileSync(target, "utf8")).toBe(custom);
+      } finally { f.cleanup(); }
+    });
+  }
 });

@@ -1,9 +1,10 @@
 import { compareSemver } from "@mstar-harness/commands/lazy";
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { runCliCommand } from "./exec";
+import type { Scope, Target } from "./types";
 
 export type EnsureGlobalCliOpts = {
   version: string;
@@ -284,4 +285,53 @@ export function formatCliDoctorNote(detected: string | null, expected: string): 
     return `CLI on PATH: ${CLI_NAME} ${detected} (expected ${expected})`;
   }
   return `CLI on PATH: ${CLI_NAME} ${detected} (matching)`;
+}
+
+export type DetectedDoctorTarget = { target: Target; scope: Scope };
+
+/**
+ * Auto-detect configured host targets for bare `mstar doctor` (no `--target`).
+ * Checks project-local markers first when scope is omitted, falling back to
+ * global host roots only when no project-local target is configured.
+ * see packages/commands/src/families/local.ts
+ */
+export function detectDoctorTargets(options: {
+  projectRoot: string;
+  home?: string;
+  scope?: Scope;
+}): DetectedDoctorTarget[] {
+  const home = options.home ?? homedir();
+  const projectCandidates: Array<{ target: Target; markers: string[] }> = [
+    { target: "opencode", markers: [path.join(options.projectRoot, "opencode.json")] },
+    { target: "cursor", markers: [path.join(options.projectRoot, ".cursor-plugin"), path.join(options.projectRoot, ".cursor")] },
+    { target: "codex", markers: [path.join(options.projectRoot, ".codex")] },
+    { target: "agy", markers: [path.join(options.projectRoot, ".agents", "agents")] },
+    { target: "zcode", markers: [path.join(options.projectRoot, ".zcode")] },
+  ];
+  const globalCandidates: Array<{ target: Target; markers: string[] }> = [
+    { target: "opencode", markers: [path.join(home, ".config", "opencode", "opencode.json")] },
+    { target: "cursor", markers: [path.join(home, ".cursor")] },
+    { target: "codex", markers: [path.join(home, ".codex")] },
+    {
+      target: "agy",
+      markers: [
+        path.join(home, ".gemini", "config", "plugins", "morning-star-harness"),
+        path.join(home, ".gemini", "config", "agents"),
+      ],
+    },
+    { target: "omp", markers: [path.join(home, ".omp")] },
+    { target: "dsh", markers: [path.join(home, ".dsh")] },
+    { target: "zcode", markers: [path.join(home, ".zcode")] },
+    { target: "kimi", markers: [path.join(home, ".kimi")] },
+  ];
+  const exists = (markers: string[]) => markers.some((candidate) => fs.existsSync(candidate));
+  if (options.scope === "project") {
+    return projectCandidates.filter((entry) => exists(entry.markers)).map((entry) => ({ target: entry.target, scope: "project" }));
+  }
+  if (options.scope === "global") {
+    return globalCandidates.filter((entry) => exists(entry.markers)).map((entry) => ({ target: entry.target, scope: "global" }));
+  }
+  const projectHits = projectCandidates.filter((entry) => exists(entry.markers)).map((entry) => ({ target: entry.target, scope: "project" as const }));
+  if (projectHits.length > 0) return projectHits;
+  return globalCandidates.filter((entry) => exists(entry.markers)).map((entry) => ({ target: entry.target, scope: "global" as const }));
 }

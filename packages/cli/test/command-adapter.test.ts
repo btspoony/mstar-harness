@@ -1506,6 +1506,30 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
     expect(`${result.stdout}\n${result.stderr}`).toContain(belowFloorNodeVersion);
   }, 20_000);
 
+  test("bare doctor reports target-undetected recovery instead of Missing opencode.json when no host marker exists", () => {
+    const home = tempProject();
+    const projectRoot = tempProject();
+    const result = runDoctorCli(["doctor"], ISOLATED_PATH, home, projectRoot);
+    expect(result.exitCode).toBe(1);
+    const parsed = JSON.parse(result.stdout) as { code?: string; message?: string; details?: { recovery?: string; detectedTargets?: string[] } };
+    expect(parsed.code).toBe("doctor.target-undetected");
+    expect(parsed.details?.detectedTargets).toEqual([]);
+    expect(parsed.details?.recovery).toContain("mstar doctor --target");
+    expect(parsed.message).toContain("mstar doctor --target");
+    expect(result.stdout).not.toContain("Missing opencode.json");
+  }, 20_000);
+
+  test("bare doctor auto-detects a sole project target instead of defaulting to opencode", () => {
+    const home = tempProject();
+    const projectRoot = tempProject();
+    mkdirSync(join(projectRoot, ".codex"), { recursive: true });
+    const result = runDoctorCli(["doctor"], ISOLATED_PATH, home, projectRoot);
+    const parsed = JSON.parse(result.stdout) as { details?: { target?: string; scope?: string } };
+    expect(parsed.details?.target).toBe("codex");
+    expect(parsed.details?.scope).toBe("project");
+    expect(result.stdout).not.toContain("Missing opencode.json");
+  }, 20_000);
+
   test("the scope-split recovery is real: the same flat row does not block a global-scope v2 init", () => {
     const root = tempProject();
     writeFileSync(join(root, "opencode.json"), JSON.stringify({
