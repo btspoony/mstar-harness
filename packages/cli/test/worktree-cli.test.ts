@@ -789,14 +789,14 @@ diff_basis: "${range}"
 }
 
 describe("mstar worktree qc-alignment — QC/QA alignment fields (audit-004)", () => {
-  test("real-shape tri pack: 3 assignments, front matter fields, byte-identical (exit 0)", () => {
+  test("real-shape dual pack: 2 assignments, front matter fields, byte-identical (exit 0)", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
-      for (const name of ["qc1.md", "qc2.md", "qc3.md"]) {
+      for (const name of ["qc1.md", "qc2.md"]) {
         writeFileSync(join(dir, name), qcAssignmentFixture("20260816-audit-004", "merge-base: main + tip: HEAD"));
       }
-      const result = runCli(["worktree", "qc-alignment", join(dir, "qc1.md"), join(dir, "qc2.md"), join(dir, "qc3.md")]);
+      const result = runCli(["worktree", "qc-alignment", join(dir, "qc1.md"), join(dir, "qc2.md")]);
       expect(result.exitCode).toBe(0);
-      expect(cliEnvelope(result, "ok", "worktree.qc-alignment.ok").data?.assignments).toHaveLength(3);
+      expect(cliEnvelope(result, "ok", "worktree.qc-alignment.ok").data?.assignments).toHaveLength(2);
     });
   });
 

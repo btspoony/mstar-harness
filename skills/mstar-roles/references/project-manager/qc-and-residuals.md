@@ -2,7 +2,7 @@
 
 Use this reference when PM is dispatching QC, consolidating review verdicts, or running the findings lifecycle (capture the confirmed ones as issues; close with a disposition).
 
-**Layer SSOT (L1–L4):** `mstar-review-qc/references/review-responsibility-boundaries.md`. Dispatch mechanics → **`mstar-dispatch-gates`**; leaf QC execution → **`references/qc-specialist/`**; PM tri / findings → **`mstar-review-qc`**; capture contract → **`mstar-collaboration`「Issue capture」**.
+**Layer SSOT (L1–L4):** `mstar-review-qc/references/review-responsibility-boundaries.md`. Dispatch mechanics → **`mstar-dispatch-gates`**; leaf QC execution → **`references/qc-specialist/`**; PM triage / findings → **`mstar-review-qc`**; capture contract → **`mstar-collaboration`「Issue capture」**.
 
 **L3 reminder:** QC is independent diff/lens review, never test/build/lint execution in the shared `Review cwd`. Missing runtime evidence goes to PM Acceptance / L1 for scoped disposition, not extra QC commands.
 
@@ -17,7 +17,7 @@ Use this reference when PM is dispatching QC, consolidating review verdicts, or 
 0. Pre-dispatch: read `mstar-review-qc`.
 1. `review-package MERGE_BASE HEAD` → branch diff under `{SDD_DIR}/review/`.
 2. Dispatch the plan QC seats in **one** message; seat selection → **`mstar-review-qc`** § 分派时机; alignment fields text-identical across reports and Assignment.
-3. PM writes the current wave's consolidated decision under `{SDD_DIR}/review/` + main plan durable summary; after fixes → targeted re-review of affected findings and fix delta (the active wave's file, in place); full tri-review only when all three seats have affected findings, written as new wave files (`qcN-rev2.md`, `qc-consolidated-rev2.md`) that never broaden scope.
+3. PM writes the current wave's consolidated decision under `{SDD_DIR}/review/` + main plan durable summary; after fixes → targeted re-review of affected findings and fix delta (the active wave's file, in place); full dual-review only when both seats have affected findings, written as new wave files (`qcN-rev2.md`, `qc-consolidated-rev2.md`) that never broaden scope.
 
 **NEVER** treat the default single seat as covering an undeclared risk: `--risks` must be declared (`none` when assessed), and a declared risk's lens seat must be dispatched.
 
@@ -33,13 +33,13 @@ Use this reference when PM is dispatching QC, consolidating review verdicts, or 
 
 - **NEVER** dispatch plan QC without a **branch** review-package file path (MERGE_BASE..HEAD).
 - **NEVER** dispatch fewer seats than `mstar review seats` selected, or silently skip a declared risk's lens seat.
-- In a tri override, **NEVER** dispatch only QC#2 and QC#3 while skipping QC#1 — the full three-seat wave is required.
+- In a dual override, **NEVER** dispatch only QC#2 while skipping QC#1 — the full two-seat wave is required.
 - **NEVER** consolidate the wave into `Approve` when any QC report's alignment fields differ from Assignment (character-level).
 - **NEVER** write a non-canonical `severity` on a captured issue — the machine enum comes from `mstar-artifacts` (`mstar-artifacts/references/status-and-residuals.md`).
 - **NEVER** under `Findings cleanup: zero-residual`, use `Approve with residuals` or leave an issue open for a fixable finding — fix-now + re-review; an open issue only for true blocker-defer + roadmap.
 - **NEVER** drop finding tracking to chat-only when `Approve with residuals` applies — confirmed findings are captured as issues per the capture contract.
-- **NEVER** treat "two of three QC reports arrived" as sufficient in a tri override — a missing selected seat → `Blocked`.
-- **NEVER** re-dispatch all three after routine fix when only one or two had blockers — **targeted re-review**; the `full tri-review` label changes seats, never the allowed delta.
+- **NEVER** treat "one of two QC reports arrived" as sufficient in a dual override — a missing selected seat → `Blocked`.
+- **NEVER** re-dispatch both seats after routine fix when only one had blockers — **targeted re-review**; the `full dual-review` label changes seats, never the allowed delta.
 - **NEVER** start a new wave for **targeted** re-review; update the current wave's seat report in place (naming → `mstar-artifacts/references/plan-files-and-reports.md` § Review bundle).
 
 ## Consolidated Decision Template

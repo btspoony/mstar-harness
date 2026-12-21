@@ -1,6 +1,6 @@
 /**
  * Engine dispatch module — Assignment field validation, default-branch gate,
- * execution-mode → QC seat count, tri identity, anti-recursion precheck.
+ * execution-mode → QC seat count, dual identity, anti-recursion precheck.
  *
  * Spec sources (semantic SSOT — the skills stay authoritative; this module
  * implements their deterministic rules without forking semantics):
@@ -22,9 +22,9 @@
  * - N→seat mapping is the {@link selectReview} projection (`review-selection.ts`):
  * `sdd` dispatches one seat, a declared risk adds its lens seat, a declared
  * handoff or protected control selects a task review, an explicit policy
- * override keeps the full tri wave; `inline` keeps its single seat and
- * `targeted` its listed seats. Tri identity (`qc-specialist` /
- * `qc-specialist-2` / `qc-specialist-3`) gates the override wave only:
+ * override keeps the full dual wave; `inline` keeps its single seat and
+ * `targeted` its listed seats. Dual identity (`qc-specialist` /
+ * `qc-specialist-2`) gates the override wave only:
  * `docs/adr/implemented/process/2026-09-17-bounded-review-seats.md` +
  * `mstar-roles` SKILL.md "QC reviewer" 参数表.
  * - Review/audit round-bounding fields (`Budget` + `Return shape`, presence
@@ -164,8 +164,10 @@ export type ExecutionModeToNOptions = {
   risks?: readonly string[];
  /** see packages/engine/src/domains/workflow/review-selection.ts `ReviewSelectionInput.handoffs` - reasons to review one task before integration. */
   handoffs?: readonly string[];
- /** see packages/engine/src/domains/workflow/review-selection.ts `ReviewSelectionInput.policyOverride` - an explicit tri-wave override with its owner and reason. */
+ /** see packages/engine/src/domains/workflow/review-selection.ts `ReviewSelectionInput.policyOverride` - an explicit dual-wave override with its owner and reason. */
   policyOverride?: { owner: string; reason: string };
+ /** see packages/engine/src/domains/workflow/review-selection.ts `ReviewSelectionInput.prBotPresent` - true when an active PR review bot covers routine diff review. */
+  prBotPresent?: boolean;
  /** see skills/mstar-dispatch-gates/SKILL.md - Listed reviewer seats for `targeted` re-review (`QC re-review: targeted — reviewers: …`). */
   seats?: readonly string[];
 };
@@ -1175,9 +1177,10 @@ export function assertDefaultBranchProtected(branch: string, opts: DefaultBranch
 
 /**
  * Map an Assignment `Execution mode` to its QC seat count N by the ONE
- * selection rule: `sdd` → one seat plus a seat per declared risk, `inline` → 1,
+ * selection rule: `sdd` → one seat plus a seat per declared risk (zero when
+ * `prBotPresent` is true and no risks are declared), `inline` → 1,
  * `targeted` → the listed reviewer seats, and an explicit policy override → the
- * full tri wave. `n` is the selection's seat count. Missing/unknown modes and a
+ * full dual wave. `n` is the selection's seat count. Missing/unknown modes and a
  * `sdd` round that declares no risk list are violations with the same codes as
  * before.
  * see packages/engine/src/domains/workflow/review-selection.ts `selectReview`
@@ -1190,6 +1193,7 @@ export function executionModeToN(executionMode: string, opts: ExecutionModeToNOp
     risks: opts.risks as readonly string[],
     handoffs: opts.handoffs,
     policyOverride: opts.policyOverride,
+    prBotPresent: opts.prBotPresent,
     seats: opts.seats,
   });
   const { selection } = result;
@@ -1198,20 +1202,20 @@ export function executionModeToN(executionMode: string, opts: ExecutionModeToNOp
 }
 
 /**
- * Assert a reviewer wave is exactly `qc-specialist` / `qc-specialist-2` /
- * `qc-specialist-3`. It gates the explicit tri-wave override; a default or
- * risk-selected wave is not a tri wave and is checked against the selection
- * instead (`review seats`). Any other composition — missing seat, duplicate,
- * or foreign role — fails.
+ * Assert a reviewer wave is exactly `qc-specialist` / `qc-specialist-2`. It
+ * gates the explicit dual-wave override; a default or risk-selected wave is
+ * not a dual wave and is checked against the selection instead (`review
+ * seats`). Any other composition — missing seat, duplicate, or foreign role —
+ * fails.
  * see skills/mstar-roles/SKILL.md § "QC reviewer" 参数表
  */
-export function assertTriIdentity(reviewerRoles: readonly string[]): GateResult {
-  const tri = ["qc-specialist", "qc-specialist-2", "qc-specialist-3"] as const;
+export function assertDualIdentity(reviewerRoles: readonly string[]): GateResult {
+  const dual = ["qc-specialist", "qc-specialist-2"] as const;
   const roles = reviewerRoles.map((r) => r.trim().toLowerCase()).filter((r) => r !== "");
   const valid =
-    roles.length === tri.length &&
-    new Set(roles).size === tri.length &&
-    roles.every((r) => (tri as readonly string[]).includes(r));
+    roles.length === dual.length &&
+    new Set(roles).size === dual.length &&
+    roles.every((r) => (dual as readonly string[]).includes(r));
 
   if (valid) return { ok: true, violations: [] };
   const got = roles.length > 0 ? roles.join(", ") : "(none)";
@@ -1220,9 +1224,9 @@ export function assertTriIdentity(reviewerRoles: readonly string[]): GateResult 
     violations: [
       violation(
         "high",
-        "dispatch.tri-identity.invalid",
-        `tri-review initial wave must be exactly qc-specialist / qc-specialist-2 / qc-specialist-3, got: ${got}`,
-        "dispatch qc-specialist, qc-specialist-2 and qc-specialist-3 for the initial wave",
+        "dispatch.dual-identity.invalid",
+        `dual-review initial wave must be exactly qc-specialist / qc-specialist-2, got: ${got}`,
+        "dispatch qc-specialist and qc-specialist-2 for the initial wave",
       ),
     ],
   };

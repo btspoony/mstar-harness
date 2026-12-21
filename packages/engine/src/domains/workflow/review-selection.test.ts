@@ -34,7 +34,7 @@ function selectionOf(input: ReviewSelectionInput): ReviewSelection {
   return result.selection;
 }
 
-const SPECIFIED_RISK_SEATS: Record<ReviewRisk, 1 | 2 | 3> = {
+const SPECIFIED_RISK_SEATS: Record<ReviewRisk, 1 | 2> = {
   security: 2,
   permission: 2,
   "destructive-action": 2,
@@ -42,15 +42,14 @@ const SPECIFIED_RISK_SEATS: Record<ReviewRisk, 1 | 2 | 3> = {
   "pm-acceptance": 2,
   authorization: 2,
   "data-migration": 2,
-  concurrency: 3,
+  concurrency: 2,
   "public-api-compatibility": 1,
   "cross-domain": 1,
 };
 
-const SEATS_WITH_LENS: Record<1 | 2 | 3, string[]> = {
+const SEATS_WITH_LENS: Record<1 | 2, string[]> = {
   1: ["qc-specialist"],
   2: ["qc-specialist", "qc-specialist-2"],
-  3: ["qc-specialist", "qc-specialist-3"],
 };
 
 const LEAD_FACTS: DelegationFacts = {
@@ -84,7 +83,7 @@ describe("default selection", () => {
 
 describe("risk lenses", () => {
   test("each specified risk selects its own seat and lens", () => {
-    for (const [risk, seat] of Object.entries(SPECIFIED_RISK_SEATS) as [ReviewRisk, 1 | 2 | 3][]) {
+    for (const [risk, seat] of Object.entries(SPECIFIED_RISK_SEATS) as [ReviewRisk, 1 | 2][]) {
       const selection = selectionOf({ executionMode: "sdd", risks: [risk] });
       expect(selection.seats).toEqual(SEATS_WITH_LENS[seat]);
       expect(selection.lenses).toEqual([{ seat, risk }]);
@@ -102,7 +101,26 @@ describe("risk lenses", () => {
 
   test("seats come out ascending however the risks are ordered", () => {
     const selection = selectionOf({ executionMode: "sdd", risks: ["concurrency", "cross-domain", "data-migration"] });
-    expect(selection.seats).toEqual(["qc-specialist", "qc-specialist-2", "qc-specialist-3"]);
+    expect(selection.seats).toEqual(["qc-specialist", "qc-specialist-2"]);
+  });
+
+  test("prBotPresent drops the default seat when no risks are declared and keeps only mapped lens seats for declared risks", () => {
+    expect(selectionOf({ executionMode: "sdd", risks: [], prBotPresent: true }).seats).toEqual([]);
+    expect(selectionOf({ executionMode: "sdd", risks: ["concurrency"], prBotPresent: true })).toMatchObject({
+      seats: ["qc-specialist-2"],
+      lenses: [{ seat: 2, risk: "concurrency" }],
+    });
+    expect(selectionOf({ executionMode: "sdd", risks: ["cross-domain"], prBotPresent: true })).toMatchObject({
+      seats: ["qc-specialist"],
+      lenses: [{ seat: 1, risk: "cross-domain" }],
+    });
+    expect(selectionOf({ executionMode: "sdd", risks: ["cross-domain", "concurrency"], prBotPresent: true })).toMatchObject({
+      seats: ["qc-specialist", "qc-specialist-2"],
+      lenses: [
+        { seat: 1, risk: "cross-domain" },
+        { seat: 2, risk: "concurrency" },
+      ],
+    });
   });
 });
 
@@ -135,21 +153,22 @@ describe("task review", () => {
 });
 
 describe("policy override", () => {
-  test("an override selects the full tri wave and is echoed", () => {
+  test("an override selects the full dual wave and is echoed", () => {
     const policyOverride = { owner: "operator", reason: "cross-team contract change" };
     const selection = selectionOf({ executionMode: "sdd", risks: [], policyOverride });
-    expect(selection.seats).toEqual(["qc-specialist", "qc-specialist-2", "qc-specialist-3"]);
+    expect(selection.seats).toEqual(["qc-specialist", "qc-specialist-2"]);
     expect(selection.policyOverride).toEqual(policyOverride);
   });
 
-  test("an override keeps the declared lens rows but still selects the tri wave", () => {
+  test("an override keeps the declared lens rows and selects the dual wave even when prBotPresent is true", () => {
     const selection = selectionOf({
       executionMode: "sdd",
       risks: ["concurrency"],
+      prBotPresent: true,
       policyOverride: { owner: "operator", reason: "unusual provenance" },
     });
-    expect(selection.seats).toEqual(["qc-specialist", "qc-specialist-2", "qc-specialist-3"]);
-    expect(selection.lenses).toEqual([{ seat: 3, risk: "concurrency" }]);
+    expect(selection.seats).toEqual(["qc-specialist", "qc-specialist-2"]);
+    expect(selection.lenses).toEqual([{ seat: 2, risk: "concurrency" }]);
   });
 
   test("a blank owner or reason is refused", () => {
@@ -223,8 +242,8 @@ describe("unchanged modes", () => {
     expect(codes(selectReview({ executionMode: "targeted", risks: [] }))).toEqual(["dispatch.execution-mode.missing-seats"]);
   });
 
-  test("targeted with four distinct seats is refused", () => {
-    expect(codes(selectReview({ executionMode: "targeted", risks: [], seats: ["a", "b", "c", "d"] }))).toEqual([
+  test("targeted with three distinct seats is refused", () => {
+    expect(codes(selectReview({ executionMode: "targeted", risks: [], seats: ["a", "b", "c"] }))).toEqual([
       "dispatch.execution-mode.too-many-seats",
     ]);
   });

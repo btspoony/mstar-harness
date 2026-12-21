@@ -1,9 +1,10 @@
 /**
- * agent-shell-permission.test.ts — Guard: the three QC seat shells carry one
+ * agent-shell-permission.test.ts — Guard: the two QC seat shells carry one
  * identical `permission` block, and `code-reviewer` (the read-only superset)
  * still carries every key path of that block with the same value. The shells
  * are hand-written, so an edit to one seat's allowlist now fails here instead
  * of silently leaving a peer seat with different authority.
+ * see skills/mstar-roles/references/qc-specialist-shared.md
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -11,7 +12,7 @@ import { describe, expect, test } from "bun:test";
 import { parseDocument } from "yaml";
 
 const ROOT = join(import.meta.dir, "..");
-const QC_SHELLS = ["agents/qc-specialist.md", "agents/qc-specialist-2.md", "agents/qc-specialist-3.md"] as const;
+const QC_SHELLS = ["agents/qc-specialist.md", "agents/qc-specialist-2.md"] as const;
 const SUPERSET_SHELL = "agents/code-reviewer.md";
 
 /** Parsed YAML frontmatter of one agent shell; a shell without a closed block throws. */

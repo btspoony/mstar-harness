@@ -4,13 +4,13 @@
  *
  * Source skills (semantic SSOT — this module implements their deterministic
  * rules, it never redefines them; roadmap §8.5 C2):
- * - `mstar-roles` SKILL.md § Role Reference Mapping — the 14 agent ids →
+ * - `mstar-roles` SKILL.md § Role Reference Mapping — the 13 agent ids →
  * `references/<role>.md` table (shared families `fullstack-dev*` /
  * `qc-specialist*` on ONE shared file per § Maintenance Rules).
  * - `mstar-roles` SKILL.md § Parameter Table (SSOT) — dev track
- * `primary` / `parallel_secondary`; QC seats `reviewer_index` 1/2/3,
+ * `primary` / `parallel_secondary`; QC seats `reviewer_index` 1/2,
  * each with a `focus` and a `qc<index>` `report_suffix` landing at
- * `{SDD_DIR}/review/qc1.md`…`qc3.md`.
+ * `{SDD_DIR}/review/qc1.md`…`qc2.md`.
  * - `mstar-harness-core` SKILL.md § 与其它 `mstar-*` skill 的加载契约 —
  * core stays the lifecycle/authorization semantic authority and owns
  * entry / Boot resolution; the role-selection authority is `mstar-roles`
@@ -72,7 +72,7 @@ export type RoleMappingOptions = {
 };
 
 /**
- * Validate the role mapping + parameter tables against the on-disk skill
+ * see skills/mstar-roles/SKILL.md — Validate the role mapping + parameter tables against the on-disk skill
  * layout (mstar-roles § Role Reference Mapping / § Parameter Table (SSOT)
  * / § Maintenance Rules):
  * - every mapped agent id resolves to `references/<role>.md` under
@@ -82,7 +82,7 @@ export type RoleMappingOptions = {
  * - every parameter row references a mapped role, exactly once;
  * - dev track values are `primary` / `parallel_secondary`;
  * - the QC parameter table contract holds: reviewer_index is exactly
- * {1, 2, 3} across the three seats, each seat has a focus, and
+ * {1, 2} across the two seats, each seat has a focus, and
  * `report_suffix === qc<reviewer_index>`.
  *
  * Violations:
@@ -92,7 +92,7 @@ export type RoleMappingOptions = {
  * - `roles.param.role.missing` — parameter row names an unmapped role
  * - `roles.param.role.duplicate` — role appears in two parameter rows
  * - `roles.param.track` — dev track value not primary/parallel_secondary
- * - `roles.param.qc.index.set` — reviewer_index set ≠ {1, 2, 3} (high)
+ * - `roles.param.qc.index.set` — reviewer_index set ≠ {1, 2} (high)
  * - `roles.param.qc.focus.missing` — QC seat without a focus
  * - `roles.param.qc.suffix` — report_suffix ≠ qc<reviewer_index>
  */
@@ -304,17 +304,17 @@ export function validateRoleMapping(rolesDir: string, options: RoleMappingOption
     }
   }
 
- // 5) QC parameter table contract: reviewer_index exactly {1, 2, 3} with
+ // see skills/mstar-roles/SKILL.md — QC parameter table contract: reviewer_index exactly {1, 2} with
  // matching focus / report_suffix.
   const indices = qcReviewers.map((r) => r.reviewerIndex).sort((a, b) => a - b);
   const unique = new Set(indices);
-  if (indices.length !== 3 || unique.size !== 3 || indices[0] !== 1 || indices[1] !== 2 || indices[2] !== 3) {
+  if (indices.length !== 2 || unique.size !== 2 || indices[0] !== 1 || indices[1] !== 2) {
     violations.push(
       violation(
         "high",
         "roles.param.qc.index.set",
-        `QC reviewer_index must be exactly {1, 2, 3} across the three qc-specialist* seats \u2014 got [${indices.join(", ")}] (mstar-roles \u00a7 Parameter Table (SSOT))`,
-        "assign reviewer_index 1/2/3 to qc-specialist / qc-specialist-2 / qc-specialist-3",
+        `QC reviewer_index must be exactly {1, 2} across the two qc-specialist* seats \u2014 got [${indices.join(", ")}] (mstar-roles \u00a7 Parameter Table (SSOT))`,
+        "assign reviewer_index 1/2 to qc-specialist / qc-specialist-2",
       ),
     );
   }
@@ -334,7 +334,7 @@ export function validateRoleMapping(rolesDir: string, options: RoleMappingOption
         violation(
           "medium",
           "roles.param.qc.suffix",
-          `QC seat "${row.roleId}" report_suffix "${row.reportSuffix}" must equal qc${row.reviewerIndex} \u2014 tri reports land at {SDD_DIR}/review/qc1.md\u2026qc3.md (mstar-roles \u00a7 Parameter Table (SSOT))`,
+          `QC seat "${row.roleId}" report_suffix "${row.reportSuffix}" must equal qc${row.reviewerIndex} \u2014 dual reports land at {SDD_DIR}/review/qc1.md\u2026qc2.md (mstar-roles \u00a7 Parameter Table (SSOT))`,
           `set report_suffix to qc${row.reviewerIndex}`,
         ),
       );

@@ -157,7 +157,7 @@ describe("dsh-workflow-scripts fan-out pool bound (behaviour, host-core-count-in
  */
 const SEAT_SCRIPTS = [
   {
-    name: "mstar-qc-tri",
+    name: "mstar-qc-dual",
     args: {
       planId: "20260101-example",
       planPath: "/tmp/control/.mstar/plans/20260101-example.md",
@@ -166,7 +166,7 @@ const SEAT_SCRIPTS = [
       branch: "feature/example",
       sddDir: "/tmp/control/.mstar/sdd/20260101-example",
     },
-    roles: ["qc-specialist", "qc-specialist-2", "qc-specialist-3"],
+    roles: ["qc-specialist", "qc-specialist-2"],
   },
   {
     name: "mstar-audit-fanout",

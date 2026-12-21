@@ -422,7 +422,7 @@ describe("assignment files resolve through the ONE source resolver", () => {
       const aligned = await runVerb("worktree.qc-alignment", root, { files: [first, second] }, harness);
       expect(aligned.status).toBe("ok");
 
-      const divergent = writePointer("qc3", alignmentDoc("20261125-other"));
+      const divergent = writePointer("qc-div", alignmentDoc("20261125-other"));
       const mismatch = await runVerb("worktree.qc-alignment", root, { files: [first, divergent] }, harness);
       expect(mismatch.status).toBe("refused");
       expect(JSON.stringify(mismatch.details)).toContain("qc.alignment.mismatch");

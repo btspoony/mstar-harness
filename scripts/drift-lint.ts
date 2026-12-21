@@ -2651,7 +2651,6 @@ if (import.meta.main) {
     "DESIGN.dark.md",
     "qc1.md",
     "qc2.md",
-    "qc3.md",
     "qc-consolidated.md",
     "schema.yaml",
   ]);

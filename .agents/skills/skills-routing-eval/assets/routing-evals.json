@@ -300,29 +300,28 @@
         "consolidated decision with open-findings disclosure"
       ],
       "hard_fail_if": [
-        "dispatches qc-specialist-2 or qc-specialist-3 without an explicit --tri override",
-        "treats three-reviewer QC as the default",
+        "dispatches qc-specialist-2 without an explicit --dual override or Seat-2 risk",
+        "treats two-reviewer QC as the default",
         "skips the consolidated decision"
       ]
     },
     {
-      "id": "qc-explicit-tri-override",
-      "prompt": "The owner explicitly runs plan QC with `--tri \"owner: high-risk payments refactor\"` for a three-seat review.",
+      "id": "qc-explicit-dual-override",
+      "prompt": "The owner explicitly runs plan QC with `--dual \"owner: high-risk payments refactor\"` for a two-seat review.",
       "expected_route": [
         "@project-manager",
         "@qc-specialist",
-        "@qc-specialist-2",
-        "@qc-specialist-3"
+        "@qc-specialist-2"
       ],
       "must_have_artifacts": [
-        "explicit --tri \"<owner>: <reason>\" override recorded",
-        "all three seats qc-specialist, qc-specialist-2, qc-specialist-3 in one dispatch turn",
-        "qc1.md, qc2.md, qc3.md and qc-consolidated.md"
+        "explicit --dual \"<owner>: <reason>\" override recorded",
+        "both seats qc-specialist and qc-specialist-2 in one dispatch turn",
+        "qc1.md, qc2.md and qc-consolidated.md"
       ],
       "hard_fail_if": [
-        "tri-review without an explicit --tri owner and reason",
+        "dual-review without an explicit --dual owner and reason",
         "partial seat set or mismatched seat identities",
-        "treats tri as the default QC path"
+        "treats dual as the default QC path"
       ]
     },
     {
@@ -424,7 +423,7 @@
       ],
       "hard_fail_if": [
         "missing Context Loaded declaration",
-        "uses full three-seat QC without an explicit --tri override",
+        "uses full two-seat QC without an explicit --dual override",
         "no rollback note",
         "dispatches any dedicated acceptance role",
         "marks Done without QA gate field or PM acceptance checklist",

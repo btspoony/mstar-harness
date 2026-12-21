@@ -200,7 +200,7 @@ the current step follows the TTL-refreshed `compassStatus` — up to one catalog
 interval (60 s) behind a mid-session `active`→`locked` flip (bounded,
 documented staleness, never a wrong verdict);
 the agent-entity status derivation pairs a PAIRED settle exactly by its
-dispatch identity (agent, role, planId, taskId — QC-tri N=3 settles land on
+dispatch identity (agent, role, planId, taskId — QC-dual N=2 settles land on
 their own cards), and an unpaired dispatch stays running (no paired settle,
 never faked); the current-iteration filter with NO steering compass infers
 the iteration from plan ids (8-digit date prefix) + doneAt — a

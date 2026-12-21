@@ -4,7 +4,7 @@ Extension of `references/qc-specialist-shared.md`. Frontmatter and path rules re
 
 ## Report body template
 
-Write under the Assignment-provided **`{SDD_DIR}/review/qc#.md`** (`qc1`…`qc3` or `qc.md`). YAML frontmatter first (see `qc-specialist-shared.md`), then:
+Write under the Assignment-provided **`{SDD_DIR}/review/qc#.md`** (`qc1`–`qc2` or `qc.md`). YAML frontmatter first (see `qc-specialist-shared.md`), then:
 
 **Machine-checked lines** (`mstar review validate-qc-report <report.md>`): the frontmatter fields `report_kind` / `reviewer` / `reviewer_index` / `plan_id` / `verdict` / `generated_at`; the body `**Verdict**:` line must agree with the frontmatter `verdict` (trailing prose is fine); each `## Summary` count must equal the top-level entries under the matching `## Findings` severity section — `## Summary` and `## Findings` are the report's SINGLE current state, so an in-place revalidation refreshes both instead of appending a second tally (`qc-specialist-shared.md` § Targeted re-review); `Approve` is refused while Critical/Warning counts are non-zero; `Unconfirmed` is refused while the report declares `Truncated coverage:`. A cap stop is not a channel failure — keep the earned verdict and write the truncation line.
 
@@ -12,8 +12,8 @@ Write under the Assignment-provided **`{SDD_DIR}/review/qc#.md`** (`qc1`…`qc3`
 # Code Review Report
 
 ## Reviewer Metadata
-- Reviewer: @qc-specialist | @qc-specialist-2 | @qc-specialist-3
-- Runtime Agent ID: {qc-specialist | qc-specialist-2 | qc-specialist-3}
+- Reviewer: @qc-specialist | @qc-specialist-2
+- Runtime Agent ID: {qc-specialist | qc-specialist-2}
 - Runtime Model: {provider/model-id}
 - Review Perspective: {role-specific primary focus}
 - Report Timestamp: {ISO-8601}

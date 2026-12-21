@@ -164,7 +164,7 @@ describe("skill-only capability asset", () => {
   });
 
   test("the asset resolves the shared family parameters without the role hub", () => {
-    expect(asset.qcReviewerParams.map((row) => row.reviewerIndex).sort()).toEqual([1, 2, 3]);
+    expect(asset.qcReviewerParams.map((row) => row.reviewerIndex).sort()).toEqual([1, 2]);
     for (const row of asset.qcReviewerParams) {
       expect(row.reportSuffix).toBe(`qc${row.reviewerIndex}`);
       expect(row.focus.trim()).not.toBe("");
@@ -430,7 +430,7 @@ describe("structured Assignment dispatch", () => {
         reviewPackagePath: "/tmp/branch.diff",
         reviewReportPath: "/tmp/review/l2.md",
         qcReportPath: "N/A",
-        qcMode: "full tri-review",
+        qcMode: "full dual-review",
         skillPresets: "standard",
       }),
     ).toEqual({
@@ -450,7 +450,7 @@ describe("structured Assignment dispatch", () => {
         executionMode: "sdd",
         reviewPackagePath: "/tmp/branch.diff",
         qcReportPath: "/tmp/review/qc1.md",
-        qcMode: "full tri-review",
+        qcMode: "full dual-review",
       }),
     ).toEqual({
       ok: true,
@@ -478,7 +478,7 @@ describe("structured Assignment dispatch", () => {
         executeAs: "fullstack-dev",
         executionMode: "sdd",
         taskCategory: "logic",
-        qcMode: "full tri-review",
+        qcMode: "full dual-review",
         reviewPackagePath: "N/A",
         qcReportPath: "N/A",
         skillPresets: "none",
@@ -551,7 +551,7 @@ describe("structured Assignment dispatch", () => {
       [{ executeAs: "fullstack-dev", executionMode: "turbo" }, "roles.assignment.executionMode.unknown"],
       [{ executeAs: "fullstack-dev", qcMode: "everything" }, "roles.assignment.qcMode.unknown"],
       [{ executeAs: "fullstack-dev", qcReportPath: "/tmp/qc.md" }, "roles.assignment.qcReport.role"],
-      [{ executeAs: "qc-specialist", executionMode: "sdd", qcMode: "full tri-review" }, "roles.assignment.qcReport.missing"],
+      [{ executeAs: "qc-specialist", executionMode: "sdd", qcMode: "full dual-review" }, "roles.assignment.qcReport.missing"],
       [{ executeAs: "qc-specialist", executionMode: "sdd", qcReportPath: "/tmp/qc.md" }, "roles.assignment.qc.reviewPackage.missing"],
       [{ executeAs: "qc-specialist", qcReportPath: "N/A", planId: "plan-1" }, "roles.assignment.qcReport.planRow"],
       [{ executeAs: "qc-specialist", reviewPackagePath: "/tmp/d.diff", reviewReportPath: "/tmp/l2.md", qcReportPath: "/tmp/qc.md" }, "roles.assignment.qc.reviewReport"],
@@ -630,7 +630,7 @@ describe("structured Assignment dispatch", () => {
     };
 
     const implementation = exitOf(
-      "---\nexecute_as: fullstack-dev\nexecution_mode: sdd\nskill_presets: none\nqc_mode: full tri-review\nreview_package_path: N/A\nqc_report_path: N/A\n---\n",
+      "---\nexecute_as: fullstack-dev\nexecution_mode: sdd\nskill_presets: none\nqc_mode: full dual-review\nreview_package_path: N/A\nqc_report_path: N/A\n---\n",
       ["sdd", "repo-write"],
     );
     expect(implementation.dispatch).toMatchObject({ method: "repo-write", writable: true, preset: "none" });
@@ -650,7 +650,7 @@ describe("structured Assignment dispatch", () => {
     expect(review.targets).not.toContain("references/_shared/leaf-optional-contracts.md");
 
     const qc = exitOf(
-      "---\nexecute_as: qc-specialist\nexecution_mode: sdd\nreview_package_path: /tmp/branch.diff\nqc_report_path: /tmp/review/qc1.md\nqc_mode: full tri-review\n---\n",
+      "---\nexecute_as: qc-specialist\nexecution_mode: sdd\nreview_package_path: /tmp/branch.diff\nqc_report_path: /tmp/review/qc1.md\nqc_mode: full dual-review\n---\n",
       [],
     );
     expect(qc.dispatch).toMatchObject({ method: "qc-report", writable: false, reportPath: "/tmp/review/qc1.md" });
@@ -863,22 +863,6 @@ describe("exact closures per role and task class", () => {
         ["mstar-artifacts"],
         ["mstar-coding-behavior"],
         [qcLens],
-      ],
-    },
-    {
-      role: "qc-specialist-3",
-      triggers: ["paths", "ui"],
-      expected: [
-        ["references/qc-specialist-shared.md", "identity-owned"],
-        [leaf, "identity-owned"],
-        [qcWorkflow, "identity-owned"],
-        [qcChecklist, "identity-owned"],
-        [qcTemplate, "identity-owned"],
-        ["mstar-branch-worktree"],
-        ["mstar-artifacts"],
-        ["mstar-coding-behavior"],
-        ["mstar-conventions"],
-        ["mstar-design-md"],
       ],
     },
     {

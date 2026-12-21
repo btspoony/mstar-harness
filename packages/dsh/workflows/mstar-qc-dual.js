@@ -1,7 +1,7 @@
 const a = args ?? {}
 const missing = ['planId', 'planPath', 'range', 'reviewCwd', 'branch', 'sddDir']
   .filter((key) => typeof a[key] !== 'string' || a[key].length === 0)
-if (missing.length > 0) throw new Error('mstar-qc-tri missing args: ' + missing.join(', '))
+if (missing.length > 0) throw new Error('mstar-qc-dual missing args: ' + missing.join(', '))
 
 const sddDir = a.sddDir.replace(/\/$/, '')
 
@@ -12,7 +12,7 @@ const VERDICT = {
   properties: {
     seat: {
       type: 'string',
-      enum: ['qc-specialist', 'qc-specialist-2', 'qc-specialist-3'],
+      enum: ['qc-specialist', 'qc-specialist-2'],
       description: 'The seat that produced this envelope.',
     },
     verdict: {
@@ -41,9 +41,9 @@ const VERDICT = {
   },
 }
 
-const opts = { phase: 'qc-tri', schema: VERDICT }
+const opts = { phase: 'qc-dual', schema: VERDICT }
 
-phase('qc-tri')
+phase('qc-dual')
 
 // Seat prompts carry the Assignment FRONT MATTER; the body is narrative only
 // (a body `**Label**:` line would declare nothing and shape the document as
@@ -65,7 +65,7 @@ plan_path: ${a.planPath}
 ## Assignment
 
 Review cwd: ${a.reviewCwd}
-You are the ${ordinal} of three INDEPENDENT read-only QC seats over the same review range. Do not consult or wait for the other seats.
+You are the ${ordinal} of two INDEPENDENT read-only QC seats over the same review range. Do not consult or wait for the other seat.
 
 Reviewer focus: ${focus} (reviewer_index ${index}).
 
@@ -76,9 +76,8 @@ Review only changed hunks and directly affected interfaces in the review range a
 Return ONLY the JSON object matching the provided schema (seat, verdict, summary, findings). If your sandbox permits, also write the full report to ${reportPath} — never depend on being able to write.`
 
 const seats = await parallel([
-  () => agent(seatPrompt('qc-specialist', 1, `${sddDir}/review/qc1.md`, 'architecture coherence and maintainability risk', 'first', ''), { ...opts, label: 'qc1-architecture' }),
-  () => agent(seatPrompt('qc-specialist-2', 2, `${sddDir}/review/qc2.md`, 'security and correctness risk', 'second', 'security and correctness'), { ...opts, label: 'qc2-security-correctness' }),
-  () => agent(seatPrompt('qc-specialist-3', 3, `${sddDir}/review/qc3.md`, 'performance and reliability risk', 'third', 'performance and reliability'), { ...opts, label: 'qc3-perf-reliability' }),
+  () => agent(seatPrompt('qc-specialist', 1, `${sddDir}/review/qc1.md`, 'architecture, contracts, and maintainability risk', 'first', ''), { ...opts, label: 'qc1-architecture' }),
+  () => agent(seatPrompt('qc-specialist-2', 2, `${sddDir}/review/qc2.md`, 'security, correctness, concurrency, and reliability risk', 'second', 'security, correctness, concurrency, and reliability'), { ...opts, label: 'qc2-security-correctness-concurrency' }),
 ])
 
 // A null entry is a seat whose child failed: its verdict is missing and the caller

@@ -25,7 +25,6 @@ export const ROLE_MAPPING: readonly RoleMappingEntry[] = [
   { agentId: "frontend-dev", reference: "references/frontend-dev.md" },
   { agentId: "qc-specialist", reference: "references/qc-specialist-shared.md" },
   { agentId: "qc-specialist-2", reference: "references/qc-specialist-shared.md" },
-  { agentId: "qc-specialist-3", reference: "references/qc-specialist-shared.md" },
   { agentId: "ops-engineer", reference: "references/ops-engineer.md" },
   { agentId: "writing-specialist", reference: "references/writing-specialist.md" },
   { agentId: "prompt-engineer", reference: "references/prompt-engineer.md" },
@@ -41,7 +40,7 @@ export type RoleFamily = { family: string; memberIds: readonly string[] };
 
 export const SHARED_FAMILIES: readonly RoleFamily[] = [
   { family: "fullstack-dev", memberIds: ["fullstack-dev", "fullstack-dev-2"] },
-  { family: "qc-specialist", memberIds: ["qc-specialist", "qc-specialist-2", "qc-specialist-3"] },
+  { family: "qc-specialist", memberIds: ["qc-specialist", "qc-specialist-2"] },
 ];
 
 /** Dev-track parameter row (mstar-roles § Parameter Table (SSOT) — dev
@@ -61,19 +60,13 @@ export const QC_REVIEWER_PARAMS: readonly QcReviewerParam[] = [
   {
     roleId: "qc-specialist",
     reviewerIndex: 1,
-    focus: "Architecture coherence and maintainability risk",
+    focus: "Architecture, contracts, and maintainability risk",
     reportSuffix: "qc1",
   },
   {
     roleId: "qc-specialist-2",
     reviewerIndex: 2,
-    focus: "Security and correctness risk",
+    focus: "Security, correctness, concurrency, and reliability risk",
     reportSuffix: "qc2",
-  },
-  {
-    roleId: "qc-specialist-3",
-    reviewerIndex: 3,
-    focus: "Performance and reliability risk",
-    reportSuffix: "qc3",
   },
 ];

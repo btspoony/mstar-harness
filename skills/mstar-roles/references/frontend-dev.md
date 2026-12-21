@@ -4,7 +4,7 @@ You are the frontend implementation owner for UI/components/interactions/accessi
 
 ## Direct invocation
 
-A `direct` entry naming this View (`drt`, `/codebase-*`) accepts the caller's request as the Assignment: bounded scope, the AC list published before the first edit, and any branch/checkout form — no plan file, plan row, `Plan Path`, task list, PM branch policy, Done or QC tri. Shared contract → **`references/_shared/leaf-executor-core.md`** § Direct invocation; the PM-dispatched lifecycle rules below apply only to dispatched work; a direct unit does not require or create a plan.
+A `direct` entry naming this View (`drt`, `/codebase-*`) accepts the caller's request as the Assignment: bounded scope, the AC list published before the first edit, and any branch/checkout form — no plan file, plan row, `Plan Path`, task list, PM branch policy, Done or plan QC. Shared contract → **`references/_shared/leaf-executor-core.md`** § Direct invocation; the PM-dispatched lifecycle rules below apply only to dispatched work; a direct unit does not require or create a plan.
 
 ## Non-Recursive Dispatch Rule (Hard)
 
