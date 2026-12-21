@@ -3630,6 +3630,8 @@ describe("checkUserFacingDocReferences — Guard 20 user-facing doc references",
         "`mcp__mstar__mstar_report`",
         "`skill.lint --watch`",
         "`mstar_report` is not published.",
+        "`mstar_report` is no longer published.",
+        "`mstar_report` was removed.",
         "```bash",
         "echo ready | mstar report",
         "```",
@@ -3639,7 +3641,9 @@ describe("checkUserFacingDocReferences — Guard 20 user-facing doc references",
       expect(result.failures.some((row) => row.includes("INSTALL.md:2") && row.includes("mstar_report"))).toBe(true);
       expect(result.failures.some((row) => row.includes("INSTALL.md:3") && row.includes("skill.lint"))).toBe(true);
       expect(result.failures.some((row) => row.includes("INSTALL.md:4"))).toBe(false);
-      expect(result.failures.some((row) => row.includes("INSTALL.md:6") && row.includes("mstar report"))).toBe(true);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:5"))).toBe(false);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:6"))).toBe(false);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:8") && row.includes("mstar report"))).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

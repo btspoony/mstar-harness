@@ -3070,7 +3070,7 @@ function hasNegatedMention(text: string, index: number): boolean {
   const prefix = text.slice(Math.max(0, index - 80), index);
   const suffix = text.slice(index, index + 80);
   return /(?<![\w-])(?:removed|retired|retires|never|without|not|no longer|no)(?![\w-])[^.;]*$/i.test(prefix) ||
-    /^`?[^`]*`?\s*(?:is|are|was|were)?\s*(?:not|never)\b/i.test(suffix);
+    /^`?[^`]*`?\s*(?:is|are|was|were)?\s*(?:removed|retired|retires|never|without|not|no longer|no)\b/i.test(suffix);
 }
 
 /**
@@ -3111,7 +3111,7 @@ export function checkUserFacingDocReferences(
         inShellFence = SHELL_FENCE_RE.test(trimmed);
         continue;
       }
-      const normalized = line.replace(/\bnpx\s+(?:-y\s+)?(["']?)@mstar-harness\/cli(?:@[^\s"']+)?\1/g, "mstar");
+      const normalized = line.replace(/\bnpx\s+(?:-y\s+)?(["']?)@mstar-harness\/cli(?:@[^\s"'`]+)?\1/g, "mstar");
       const citationTexts = inShellFence
         ? normalized.trim().replace(/^\$\s+/, "").split(/\s*(?:&&|\|\||;|\||&)\s*/)
         : [normalized];
@@ -3126,7 +3126,7 @@ export function checkUserFacingDocReferences(
         failures.push(...cited.failures.map((row) => row.replace(" citation references ", " references ")));
       }
 
-      for (const match of normalized.matchAll(/`(?:mcp__mstar__)?(mstar_[a-z0-9_]+)`/g)) {
+      for (const match of normalized.matchAll(/`(?:mcp__mstar__)?(mstar_[a-z0-9_]+)(?:\s+[^`]*)?`/g)) {
         const name = match[1]!;
         mcpNamesChecked += 1;
         if (!hasNegatedMention(normalized, match.index ?? 0) && !mcpToolNames.has(name) && !Object.hasOwn(NATIVE_HOST_TOOL_NAMES, name)) {
