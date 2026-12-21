@@ -204,7 +204,7 @@ const githubReviewPublisher: ReviewPublisher = {
     return { ok: true, value: result.stdout };
   },
   async findReview({ host, owner, repo, pr, commitId, marker }, context) {
-    // see skills/mstar-audit/references/pr-review.md (Replay) — the marker rides
+    // see skills/mstar-audit/references/pr-review.md — the marker rides
     // in the review body, so a COMPLETE scan proves whether this publication
     // landed. A short page is the only proof of completeness: a capped scan that
     // stopped early could miss the review and let a second one be sent, so an
