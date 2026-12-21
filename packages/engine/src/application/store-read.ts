@@ -1,4 +1,3 @@
-/** see docs/specs/architecture/store-authority.md - Issue-store read boundary: one read handle per request (`withStoreRead`), running each view query inside a single read transaction over committed store data. */
 import { createHash } from "node:crypto";
 import type { DocumentKind } from "../kernel/documents.js";
 import { assertIssueStoreActive } from "../domains/issue/issue.js";

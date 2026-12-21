@@ -8586,7 +8586,7 @@ describe("execution-workflow: verification cadence gate on plan done", () => {
     expect(softCompleted.data.plan.status).toBe("Done");
     expect(softCompleted.recovery?.warnings.some((w) => w.code === "verification.incomplete")).toBe(true);
     expect(softCompleted.recovery?.warnings[0]?.message).toContain("CP1");
-    expect(softCompleted.recovery?.warnings[0]?.message).toContain(`mstar verify status --workflow ${WORKFLOW_ID}`);
+    expect(softCompleted.recovery?.warnings[0]?.message).toContain(`mstar verify status --workflow ${WORKFLOW_ID} --plan ${PLAN_ID}`);
 
     const clean = await verificationPlanFixture("verify-sync-clean", syncPlanDoc);
     initVerification({ harnessRoot: clean.harness, workflowId: WORKFLOW_ID, planId: PLAN_ID, planFilePath: clean.planPath });
@@ -8638,7 +8638,7 @@ describe("execution-workflow: verification cadence gate on plan done", () => {
       mutateExecutionPlan(domainContext(fixture.context, fixture.coordinatorCaller), completeRequest("op-memo-refuse")),
     );
     expect(refusal.code).toBe("coordination.steering-unresolved");
-    expect(refusal.message).toContain("mstar verify resolve-memo");
+    expect(refusal.message).toContain("mstar verify resolve-memo --workflow <workflow-id> --plan <plan-id>");
     expect(refusal.details).toMatchObject({ open_memos: [drift.memo!.memo_id] });
 
     const passReport = join(harness, "reports", "cp1-pass.md");

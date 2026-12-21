@@ -77,11 +77,21 @@ function isSteeringMemoOpen(content: string): { open: boolean; memoId: string | 
   return { open: true, memoId: idMatch?.[1]?.trim() ?? null };
 }
 
-function readDerivedEvidence(harnessDir: string, workflowId: string): DerivedEvidenceState | null {
+const RESERVED_EVIDENCE_SEGMENTS = new Set(["packets", "steering"]);
+
+function readDerivedEvidence(harnessDir: string, workflowId: string, planId?: string): DerivedEvidenceState | null {
   if (!isSafeSegment(workflowId)) return null;
+  const trimmedPlanId = typeof planId === "string" ? planId.trim() : "";
+  const usePlanSubdir =
+    trimmedPlanId !== "" &&
+    trimmedPlanId !== workflowId &&
+    isSafeSegment(trimmedPlanId) &&
+    !RESERVED_EVIDENCE_SEGMENTS.has(trimmedPlanId);
   let realHarness: string;
   let realEvidence: string;
-  const evidenceDir = join(harnessDir, "evidence", workflowId);
+  const evidenceDir = usePlanSubdir
+    ? join(harnessDir, "evidence", workflowId, trimmedPlanId)
+    : join(harnessDir, "evidence", workflowId);
   try {
     realHarness = realpathSync(harnessDir);
     if (!statSync(evidenceDir).isDirectory()) return null;
@@ -508,7 +518,7 @@ const EXECUTION_OPTION_HELP: Readonly<Record<string, string>> = {
   harness: "Control harness root directory containing store.db and plans.",
   operation: "Optional replay identity for idempotent execution writes.",
   workflow: "Addressed workflow id.",
-  mode: "Plan status read mode.",
+  mode: "What-if findings-cleanup gate override (zero-residual | allow-residual) without mutating the row.",
   file: "Absolute path to the UTF-8 JSON evidence file.",
   deliveryBaseSha: "Base commit SHA for the delivered change range.",
   deliveryResultSha: "Result commit SHA for the delivered change range.",
@@ -952,7 +962,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         const scope = scopeOf(context, input.harness);
         const derived = {
           git: readDerivedGit(metadata.worktree_path),
-          evidence: readDerivedEvidence(resolved.root, workflowId),
+          evidence: readDerivedEvidence(resolved.root, workflowId, input.plan),
           sdd: readDerivedSddPresence(resolved.root, input.plan),
         };
         return ok(id, {
@@ -1308,7 +1318,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
               .find((value): value is string => typeof value === "string" && value.trim() !== "");
             const derived = {
               git: readDerivedGit(terminalDeliveryCheckout) ?? readDerivedGit(terminalPlanCheckout),
-              evidence: readDerivedEvidence(resolved.root, input.workflow),
+              evidence: readDerivedEvidence(resolved.root, input.workflow, input.plan),
               sdd_plan_ids: readDerivedSddPlanIds(resolved.root, rows.map((row) => String(row.id))),
             };
             return ok(id, {
@@ -1349,7 +1359,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           .find((value): value is string => typeof value === "string" && value.trim() !== "");
         const derived = {
           git: readDerivedGit(activeDeliveryCheckout) ?? readDerivedGit(activePlanCheckout),
-          evidence: readDerivedEvidence(resolved.root, input.workflow),
+          evidence: readDerivedEvidence(resolved.root, input.workflow, input.plan),
           sdd_plan_ids: readDerivedSddPlanIds(resolved.root, rows.map((row) => String(row.id))),
         };
         return ok(id, {

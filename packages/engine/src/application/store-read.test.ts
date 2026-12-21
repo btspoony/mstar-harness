@@ -1,4 +1,3 @@
-/** see docs/specs/architecture/store-authority.md - Proof for the issue-store read boundary: single read handle per request, snapshot isolation, DTO parity, and unavailable/missing/staged store refusals against real `node:sqlite` stores. */
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import * as nodeFs from "node:fs";

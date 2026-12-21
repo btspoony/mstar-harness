@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { executeCommand, getVerifyCommandDefinitions, isCoordinatorSeatCommand } from "../index.js";
@@ -921,5 +921,29 @@ describe("verify command family", () => {
     expect(resolvedA.status).toBe("ok");
     const statusAAfter = await executeCommand("verify.status", { workflow: "iter-x", plan: "plan-a", harness: f.harness }, ctx);
     expect(dataOf(statusAAfter).open_memos).toEqual([]);
+  });
+
+  test("verify.record accepts whitespace-padded absolute --packet paths matching engine trim", async () => {
+    const f = fixture();
+    const ctx = invocation(f.root);
+    const pkt = await executeCommand("verify.packet", {
+      workflow: "wf-pad",
+      cp: "CP1",
+      observation: f.obsFile,
+      harness: f.harness,
+    }, ctx);
+    expect(pkt.status).toBe("ok");
+    const packetPath = String(dataOf(pkt).packet_path);
+
+    const rec = await executeCommand("verify.record", {
+      workflow: "wf-pad",
+      cp: "CP1",
+      verdict: "on-track",
+      packet: `  ${packetPath}  `,
+      harness: f.harness,
+    }, ctx);
+    expect(rec.status).toBe("ok");
+    const attempt = dataOf(rec).attempt as { packet_path: string | null };
+    expect(attempt.packet_path).toBe(realpathSync(packetPath));
   });
 });

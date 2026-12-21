@@ -2557,7 +2557,7 @@ async function captureCompletionWitnesses(
   if (verifyGate.open_memos.length > 0) {
     throw new CoordinationError(
       "coordination.steering-unresolved",
-      "The plan cannot complete while Steering Memos remain open. Resolve each memo with mstar verify resolve-memo --workflow <workflow-id> --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived>, then retry plan done.",
+      "The plan cannot complete while Steering Memos remain open. Resolve each memo with mstar verify resolve-memo --workflow <workflow-id> --plan <plan-id> --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived>, then retry plan done.",
       {
         workflow_id: snapshot.id,
         plan_id: read.planId,
@@ -2567,10 +2567,11 @@ async function captureCompletionWitnesses(
     );
   }
   if (verifyGate.applicable && !verifyGate.ok) {
+    const planFlag = read.planId !== snapshot.id ? ` --plan ${read.planId}` : "";
     warnings.push({
       code: "verification.incomplete",
       path: verifyGate.manifest_path,
-      message: `Plan declares verification cadence ${verifyGate.cadence ?? "unspecified"} with unresolved gaps (${verifyGate.missing_checkpoints.join(", ") || "manifest missing"}); inspect with mstar verify status --workflow ${snapshot.id}.`,
+      message: `Plan declares verification cadence ${verifyGate.cadence ?? "unspecified"} with unresolved gaps (${verifyGate.missing_checkpoints.join(", ") || "manifest missing"}); inspect with mstar verify status --workflow ${snapshot.id}${planFlag}.`,
     });
   }
   const planAreas = planAreaRoots(controlHarnessRoot(context), read.planId);

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -873,8 +873,9 @@ describe("verification runtime", () => {
       planId: "p-sync",
       planFilePath: join(harness, "plans", "missing.md"),
     });
-    expect(absent.applicable).toBe(false);
-    expect(absent.ok).toBe(true);
+    expect(absent.applicable).toBe(true);
+    expect(absent.ok).toBe(false);
+    expect(absent.missing_checkpoints).toEqual(["manifest-plan-mismatch"]);
 
     const brokenPlan = writeText(join(harness, "plans", "broken.md"), "---\nverification_cadence: [unclosed\n---\n");
     const brokenGate = evaluateVerificationGate({
@@ -2402,6 +2403,276 @@ describe("verification runtime", () => {
       packetPath: pkt.packet_path,
       cwd: harness,
     });
-    expect(validPacketRec.attempt.packet_path).toBe(pkt.packet_path);
+    expect(validPacketRec.attempt.packet_path).toBe(realpathSync(pkt.packet_path));
+  });
+
+  test("evaluateVerificationGate surfaces root-level unscoped memos without leaking other plans (QC-2 F-001)", () => {
+    const harness = makeTempDir("root-memo-check");
+    const planAPath = writeText(join(harness, "plans", "plan-a.md"), syncPlanMarkdown().replace("plan_id: p-sync", "plan_id: plan-a"));
+
+    const unscoped = recordVerification({
+      harnessRoot: harness,
+      workflowId: "iter-1",
+      cp: "CP1",
+      cpSha: "sha-root",
+      verdict: "impl-drift",
+      counterexample: "Omitted planId drift",
+      cwd: harness,
+    });
+    expect(unscoped.memo).not.toBeNull();
+    const gateWithUnscoped = evaluateVerificationGate({
+      harnessRoot: harness,
+      workflowId: "iter-1",
+      planId: "plan-a",
+      planFilePath: planAPath,
+    });
+    expect(gateWithUnscoped.ok).toBe(false);
+    expect(gateWithUnscoped.open_memos).toEqual([unscoped.memo!.memo_id]);
+
+    const diskMemoPath = join(harness, "evidence", "iter-disk", "steering", "memo-777.md");
+    writeText(diskMemoPath, "---\nmemo_id: memo-777\nstatus: open\n---\n\n# Disk root memo\n");
+    const gateWithDiskRoot = evaluateVerificationGate({
+      harnessRoot: harness,
+      workflowId: "iter-disk",
+      planId: "plan-a",
+    });
+    expect(gateWithDiskRoot.ok).toBe(false);
+    expect(gateWithDiskRoot.open_memos).toEqual(["memo-777"]);
+
+    const otherManifestPath = join(harness, "evidence", "iter-other", "manifest.json");
+    writeText(
+      otherManifestPath,
+      JSON.stringify(
+        {
+          version: 1,
+          workflow_id: "iter-other",
+          plan_id: "other-plan",
+          plan_path: "",
+          verification_surface: "unspecified",
+          verification_cadence: "ad-hoc",
+          goal_contract_revision: "ad-hoc",
+          prototype_revision: "N/A",
+          prototype_file: null,
+          goal_contract: null,
+          base_sha: null,
+          declared_checkpoints: [],
+          async_config: null,
+          worktrees: [],
+          attempts: [],
+          memos: [
+            {
+              memo_id: "memo-other",
+              status: "open",
+              cp: "CP1",
+              cp_sha: "sha-other",
+              attempt_id: "att-001",
+              verdict: "impl-drift",
+              memo_path: join(harness, "evidence", "iter-other", "steering", "memo-other.md"),
+              counterexample: "Other plan only",
+              disposition: null,
+              recovery_cp_sha: null,
+              recovery_attempt_id: null,
+              recovery_note: null,
+              created_at: new Date().toISOString(),
+              resolved_at: null,
+            },
+          ],
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        },
+        null,
+        2,
+      ),
+    );
+    const gateOtherIsolated = evaluateVerificationGate({
+      harnessRoot: harness,
+      workflowId: "iter-other",
+      planId: "plan-a",
+    });
+    expect(gateOtherIsolated.ok).toBe(true);
+    expect(gateOtherIsolated.open_memos).toEqual([]);
+  });
+
+  test("memo recovery hints include --plan only when plan_id differs from workflow_id (QC-1 F-001 / QC-2 F-006)", () => {
+    const harness = makeTempDir("memo-plan-hint");
+    const distinct = recordVerification({
+      harnessRoot: harness,
+      workflowId: "iter-hint",
+      planId: "plan-x",
+      cp: "CP1",
+      cpSha: "sha-x",
+      verdict: "impl-drift",
+      counterexample: "Needs --plan",
+      cwd: harness,
+    });
+    const distinctContent = readFileSync(distinct.memo!.memo_path, "utf8");
+    expect(distinctContent).toContain("mstar verify resolve-memo --workflow <workflow-id> --plan plan-x --memo <memo-id>");
+
+    const same = recordVerification({
+      harnessRoot: harness,
+      workflowId: "wf-same",
+      planId: "wf-same",
+      cp: "CP1",
+      cpSha: "sha-s",
+      verdict: "impl-drift",
+      counterexample: "No --plan needed",
+      cwd: harness,
+    });
+    const sameContent = readFileSync(same.memo!.memo_path, "utf8");
+    expect(sameContent).toContain("mstar verify resolve-memo --workflow <workflow-id> --memo <memo-id>");
+    expect(sameContent).not.toContain("--plan wf-same");
+  });
+
+  test("evaluateVerificationGate handles corrupt manifest when plan absent/non-checkpoint and EISDIR read errors (QC-2 F-002)", () => {
+    const harness = makeTempDir("gate-corrupt-absent");
+    writeText(join(harness, "evidence", "wf-bad", "p-1", "manifest.json"), "{broken");
+    const absentCorrupt = evaluateVerificationGate({
+      harnessRoot: harness,
+      workflowId: "wf-bad",
+      planId: "p-1",
+    });
+    expect(absentCorrupt.applicable).toBe(true);
+    expect(absentCorrupt.ok).toBe(false);
+    expect(absentCorrupt.missing_checkpoints).toEqual(["manifest-invalid"]);
+
+    const adHocPlan = writeText(join(harness, "plans", "p-1.md"), "---\nplan_id: p-1\nverification_surface: none\n---\n\n# Plan\n");
+    const nonCpCorrupt = evaluateVerificationGate({
+      harnessRoot: harness,
+      workflowId: "wf-bad",
+      planId: "p-1",
+      planFilePath: adHocPlan,
+    });
+    expect(nonCpCorrupt.applicable).toBe(true);
+    expect(nonCpCorrupt.ok).toBe(false);
+    expect(nonCpCorrupt.missing_checkpoints).toEqual(["manifest-invalid"]);
+
+    const dirAsPlan = join(harness, "plans", "dir-plan.md");
+    mkdirSync(dirAsPlan, { recursive: true });
+    writeText(
+      join(harness, "evidence", "wf-eisdir", "p-eisdir", "manifest.json"),
+      JSON.stringify({
+        version: 1,
+        workflow_id: "wf-eisdir",
+        plan_id: "p-eisdir",
+        plan_path: dirAsPlan,
+        verification_surface: "unspecified",
+        verification_cadence: "ad-hoc",
+        goal_contract_revision: "ad-hoc",
+        prototype_revision: "N/A",
+        prototype_file: null,
+        goal_contract: null,
+        base_sha: null,
+        declared_checkpoints: [],
+        async_config: null,
+        worktrees: [],
+        attempts: [],
+        memos: [
+          {
+            memo_id: "memo-manifest-only",
+            status: "open",
+            cp: "CP1",
+            cp_sha: "sha-e",
+            attempt_id: "att-001",
+            verdict: "impl-drift",
+            memo_path: join(harness, "evidence", "wf-eisdir", "p-eisdir", "steering", "memo-manifest-only.md"),
+            counterexample: "Only in manifest",
+            disposition: null,
+            recovery_cp_sha: null,
+            recovery_attempt_id: null,
+            recovery_note: null,
+            created_at: new Date().toISOString(),
+            resolved_at: null,
+          },
+        ],
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      }),
+    );
+    const eisdirGate = evaluateVerificationGate({
+      harnessRoot: harness,
+      workflowId: "wf-eisdir",
+      planId: "p-eisdir",
+      planFilePath: dirAsPlan,
+    });
+    expect(eisdirGate.applicable).toBe(true);
+    expect(eisdirGate.ok).toBe(false);
+    expect(eisdirGate.missing_checkpoints).toEqual(["plan-unreadable"]);
+    expect(eisdirGate.open_memos).toEqual(["memo-manifest-only"]);
+  });
+
+  test("inspectVerification aligns basename fallback and root-manifest gate evaluation (QC-2 F-003)", () => {
+    const harness = makeTempDir("inspect-align");
+    const noIdPlanPath = writeText(
+      join(harness, "plans", "fallback-name.md"),
+      "---\nverification_surface: logic\nverification_cadence: sync-checkpoint\n---\n\n## Verification Checkpoints\n\n- CP1: Check\n",
+    );
+    const initFallback = initVerification({ harnessRoot: harness, workflowId: "wf-fb", planFilePath: noIdPlanPath });
+    expect(initFallback.evidence_root).toBe(join(harness, "evidence", "wf-fb", "fallback-name"));
+    const inspectedFallback = inspectVerification({ harnessRoot: harness, workflowId: "wf-fb", planFilePath: noIdPlanPath });
+    expect(inspectedFallback.exists).toBe(true);
+    expect(inspectedFallback.evidence_root).toBe(initFallback.evidence_root);
+
+    const rootPlanPath = writeText(
+      join(harness, "plans", "root-plan.md"),
+      syncPlanMarkdown().replace("plan_id: p-sync", "plan_id: root-plan"),
+    );
+    const rootManifestPath = join(harness, "evidence", "wf-root-only", "manifest.json");
+    writeText(
+      rootManifestPath,
+      JSON.stringify({
+        version: 1,
+        workflow_id: "wf-root-only",
+        plan_id: "root-plan",
+        plan_path: rootPlanPath,
+        verification_surface: "logic",
+        verification_cadence: "sync-checkpoint",
+        goal_contract_revision: "1",
+        prototype_revision: "N/A",
+        prototype_file: null,
+        goal_contract: null,
+        base_sha: "sha-base",
+        declared_checkpoints: ["CP1"],
+        async_config: null,
+        worktrees: [],
+        attempts: [
+          {
+            attempt_id: "att-001",
+            cp: "CP1",
+            cp_sha: "sha-1",
+            verdict: "on-track",
+            packet_path: null,
+            report_path: null,
+            summary: null,
+            base_observation_path: null,
+            cp_observation_path: null,
+            counterexample: null,
+            gap: null,
+            reusable_l4_scope: "CP1",
+            recorded_at: new Date().toISOString(),
+          },
+        ],
+        memos: [],
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      }),
+    );
+    const inspectedRoot = inspectVerification({ harnessRoot: harness, workflowId: "wf-root-only" });
+    expect(inspectedRoot.exists).toBe(true);
+    expect(inspectedRoot.gate?.manifest_path).toBe(rootManifestPath);
+    expect(inspectedRoot.gate?.attempts_count).toBe(1);
+    expect(inspectedRoot.gate?.ok).toBe(true);
+    expect(inspectedRoot.gate?.missing_checkpoints).toEqual([]);
+  });
+
+  test("rejects reserved planId subdirectory names packets and steering (QC-2 F-005)", () => {
+    const harness = makeTempDir("reserved-plan-id");
+    expectVerificationError(
+      () => initVerification({ harnessRoot: harness, workflowId: "iter-res", planId: "packets", goal: "Bad" }),
+      "verify.invalid-input",
+    );
+    expectVerificationError(
+      () => initVerification({ harnessRoot: harness, workflowId: "iter-res", planId: "steering", goal: "Bad" }),
+      "verify.invalid-input",
+    );
   });
 });

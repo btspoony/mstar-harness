@@ -35,7 +35,12 @@ describe("iteration family navigation", () => {
     const definition = getCommandDefinitions().find((entry) => entry.id === "iteration.push-check");
     if (definition === undefined) throw new Error("iteration.push-check is not published");
     expect(definition.effects).toEqual(["read", "validate", "process"]);
-    expect(definition.cli.options).toContainEqual({ key: "pr", flags: "--pr <n>", required: false });
+    expect(definition.cli.options).toContainEqual(
+      expect.objectContaining({ key: "pr", flags: "--pr <n>", required: false, help: expect.any(String) }),
+    );
+    const prOption = definition.cli.options.find((entry) => entry.key === "pr");
+    expect(prOption?.help?.trim().length).toBeGreaterThan(0);
+    expect(prOption?.help).not.toBe("pr");
     expect(definition.input.safeParse({ iteration: "i1", pr: 7 }).success).toBe(true);
     expect(definition.input.safeParse({ iteration: "i1", pr: 0 }).success).toBe(false);
     expect(definition.input.safeParse({ iteration: "i1", pr: 1.5 }).success).toBe(false);

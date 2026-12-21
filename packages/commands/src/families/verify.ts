@@ -19,8 +19,9 @@ import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 
 const nonBlank = z.string().refine((value) => value.trim() !== "", "must be a non-empty string");
 const absolutePath = z.string().superRefine((value, ctx) => {
-  if (value.trim() === "") ctx.addIssue("must be a non-empty string");
-  else if (!path.isAbsolute(value)) ctx.addIssue("must be an absolute path");
+  const trimmed = value.trim();
+  if (trimmed === "") ctx.addIssue("must be a non-empty string");
+  else if (!path.isAbsolute(trimmed)) ctx.addIssue("must be an absolute path");
 });
 
 const verbs = ["init", "packet", "record", "resolve-memo", "status"] as const;

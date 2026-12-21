@@ -340,16 +340,28 @@ function safeComponent(value: string, what: string): string {
   return value;
 }
 
+const RESERVED_PLAN_ID_SEGMENTS = new Set(["packets", "steering"]);
+
 function evidencePaths(harnessRoot: string, workflowId: string, planId?: string): EvidencePaths {
   if (typeof harnessRoot !== "string" || harnessRoot.trim() === "") {
     throw new VerificationError("verify.invalid-input", "harnessRoot must be a non-empty path.", { field: "harnessRoot" });
   }
   const safeWorkflowId = safeComponent(workflowId, "workflowId");
   const trimmedPlanId = typeof planId === "string" ? planId.trim() : "";
-  const evidenceRoot =
-    trimmedPlanId !== "" && trimmedPlanId !== safeWorkflowId
-      ? join(resolve(harnessRoot), "evidence", safeWorkflowId, safeComponent(trimmedPlanId, "planId"))
-      : join(resolve(harnessRoot), "evidence", safeWorkflowId);
+  let evidenceRoot: string;
+  if (trimmedPlanId !== "" && trimmedPlanId !== safeWorkflowId) {
+    const safePlanId = safeComponent(trimmedPlanId, "planId");
+    if (RESERVED_PLAN_ID_SEGMENTS.has(safePlanId)) {
+      throw new VerificationError(
+        "verify.invalid-input",
+        `planId cannot use reserved evidence subdirectory name: ${safePlanId}.`,
+        { field: "planId", value: safePlanId },
+      );
+    }
+    evidenceRoot = join(resolve(harnessRoot), "evidence", safeWorkflowId, safePlanId);
+  } else {
+    evidenceRoot = join(resolve(harnessRoot), "evidence", safeWorkflowId);
+  }
   return {
     evidenceRoot,
     packetsDir: join(evidenceRoot, "packets"),
@@ -1057,6 +1069,7 @@ function formatMemoFile(manifest: VerificationManifest, memo: VerificationMemo, 
     memo.verdict === "goal-or-assumption-break"
       ? `Owner Escalation Card ${memo.memo_id}`
       : `Steering Memo ${memo.memo_id}`;
+  const planHint = manifest.plan_id !== manifest.workflow_id ? ` --plan ${manifest.plan_id}` : "";
   const lines = [
     "---",
     `memo_id: ${memo.memo_id}`,
@@ -1089,9 +1102,9 @@ function formatMemoFile(manifest: VerificationManifest, memo: VerificationMemo, 
     "",
     "Resolve this memo using:",
     "",
-    "- `mstar verify resolve-memo --workflow <workflow-id> --memo <memo-id> --disposition fixed-and-reverified` (auto-binds latest post-failure on-track attempt, or pass `--recovery-attempt <attempt-id>` / `--reason <text>`)",
-    "- `mstar verify resolve-memo --workflow <workflow-id> --memo <memo-id> --disposition plan-reopened --reason <reopen-record>`",
-    "- `mstar verify resolve-memo --workflow <workflow-id> --memo <memo-id> --disposition owner-waived --reason <owner-rationale>`",
+    `- \`mstar verify resolve-memo --workflow <workflow-id>${planHint} --memo <memo-id> --disposition fixed-and-reverified\` (auto-binds latest post-failure on-track attempt, or pass \`--recovery-attempt <attempt-id>\` / \`--reason <text>\`)`,
+    `- \`mstar verify resolve-memo --workflow <workflow-id>${planHint} --memo <memo-id> --disposition plan-reopened --reason <reopen-record>\``,
+    `- \`mstar verify resolve-memo --workflow <workflow-id>${planHint} --memo <memo-id> --disposition owner-waived --reason <owner-rationale>\``,
     "",
   ];
   return lines.join("\n");
@@ -1426,7 +1439,7 @@ export function initVerification(input: InitVerificationInput): InitVerification
   const resolvedPlanId =
     explicitPlanId ||
     (hasExplicitPlanFile
-      ? planIdFromFile(input.planFilePath!) || basename(input.planFilePath!).replace(/\.md$/, "")
+      ? planIdFromFilePath(input.planFilePath!)
       : "ad-hoc");
   const safePlanId = safeComponent(resolvedPlanId, "planId");
   const pathPlanId = explicitPlanId !== "" || hasExplicitPlanFile ? safePlanId : undefined;
@@ -1894,9 +1907,15 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
   const reportPath = input.reportPath?.trim() ? resolve(input.reportPath) : null;
   if (reportPath !== null) ensureReadableFile(reportPath, "reportPath");
   const trimmedPacketPath = input.packetPath?.trim() ?? "";
-  const packetPath = trimmedPacketPath !== "" ? resolve(trimmedPacketPath) : null;
-  if (packetPath !== null) {
-    assertPathInsideDir(packetPath, paths.packetsDir, "packetPath", "verification packets directory", "packets_dir");
+  let packetPath: string | null = null;
+  if (trimmedPacketPath !== "") {
+    packetPath = assertPathInsideDir(
+      resolve(trimmedPacketPath),
+      paths.packetsDir,
+      "packetPath",
+      "verification packets directory",
+      "packets_dir",
+    );
     ensureReadableFile(packetPath, "packetPath");
   }
   const obsWarnings: string[] = [];
@@ -2329,10 +2348,70 @@ function tryReadManifestForGate(paths: EvidencePaths): { manifest: VerificationM
   }
 }
 
-function checkOpenMemosWhenPlanAbsent(paths: EvidencePaths, requestedPlanId: string): VerificationGateResult {
-  const { manifest } = tryReadManifestForGate(paths);
+function mergeOpenMemos(scoped: readonly string[], root: readonly string[]): string[] {
+  if (root.length === 0) return [...scoped];
+  return [...new Set([...scoped, ...root])].sort();
+}
+
+function collectRootOpenMemos(
+  harnessRoot: string,
+  workflowId: string,
+  requestedPlanId: string,
+  scopedPaths: EvidencePaths,
+): string[] {
+  const workflowIdTrimmed = workflowId.trim();
+  if (requestedPlanId === "" || requestedPlanId === workflowIdTrimmed) return [];
+  const rootPaths = evidencePaths(harnessRoot, workflowId);
+  if (rootPaths.evidenceRoot === scopedPaths.evidenceRoot) return [];
+  const { manifest: rootManifest, invalid: rootInvalid } = tryReadManifestForGate(rootPaths);
+  if (rootInvalid || rootManifest === null) {
+    return scanOpenMemos(rootPaths.steeringDir, []);
+  }
+  if (
+    rootManifest.plan_id === requestedPlanId ||
+    rootManifest.plan_id === workflowIdTrimmed ||
+    rootManifest.plan_id === "ad-hoc"
+  ) {
+    return scanOpenMemos(rootPaths.steeringDir, rootManifest.memos);
+  }
+  return [];
+}
+
+function checkOpenMemosWhenPlanAbsent(
+  paths: EvidencePaths,
+  requestedPlanId: string,
+  rootOpenMemos: readonly string[],
+): VerificationGateResult {
+  const { manifest, invalid } = tryReadManifestForGate(paths);
   const isPlanMismatch = manifest !== null && requestedPlanId !== "" && manifest.plan_id !== requestedPlanId;
-  const openMemos = scanOpenMemos(paths.steeringDir, isPlanMismatch ? [] : (manifest?.memos ?? []));
+  const openMemos = mergeOpenMemos(
+    scanOpenMemos(paths.steeringDir, invalid || isPlanMismatch ? [] : (manifest?.memos ?? [])),
+    rootOpenMemos,
+  );
+  if (invalid) {
+    return {
+      applicable: true,
+      ok: false,
+      cadence: null,
+      missing_checkpoints: ["manifest-invalid"],
+      open_memos: openMemos,
+      attempts_count: 0,
+      manifest_path: paths.manifestPath,
+      digest_path: paths.digestPath,
+    };
+  }
+  if (isPlanMismatch) {
+    return {
+      applicable: true,
+      ok: false,
+      cadence: manifest.verification_cadence,
+      missing_checkpoints: ["manifest-plan-mismatch"],
+      open_memos: openMemos,
+      attempts_count: manifest.attempts.length,
+      manifest_path: paths.manifestPath,
+      digest_path: paths.digestPath,
+    };
+  }
   if (openMemos.length > 0) {
     return {
       applicable: true,
@@ -2361,8 +2440,9 @@ function checkOpenMemosWhenPlanAbsent(paths: EvidencePaths, requestedPlanId: str
 export function evaluateVerificationGate(input: EvaluateVerificationGateInput): VerificationGateResult {
   const requestedPlanId = input.planId?.trim() ?? "";
   const paths = evidencePaths(input.harnessRoot, input.workflowId, requestedPlanId);
+  const rootOpenMemos = collectRootOpenMemos(input.harnessRoot, input.workflowId, requestedPlanId, paths);
   if (!input.planFilePath) {
-    return checkOpenMemosWhenPlanAbsent(paths, requestedPlanId);
+    return checkOpenMemosWhenPlanAbsent(paths, requestedPlanId, rootOpenMemos);
   }
 
   let raw: string;
@@ -2370,9 +2450,14 @@ export function evaluateVerificationGate(input: EvaluateVerificationGateInput): 
     raw = readFileSync(input.planFilePath, "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException)?.code === "ENOENT") {
-      return checkOpenMemosWhenPlanAbsent(paths, requestedPlanId);
+      return checkOpenMemosWhenPlanAbsent(paths, requestedPlanId, rootOpenMemos);
     }
-    const openMemos = scanOpenMemos(paths.steeringDir, []);
+    const { manifest, invalid } = tryReadManifestForGate(paths);
+    const isPlanMismatch = manifest !== null && requestedPlanId !== "" && manifest.plan_id !== requestedPlanId;
+    const openMemos = mergeOpenMemos(
+      scanOpenMemos(paths.steeringDir, invalid || isPlanMismatch ? [] : (manifest?.memos ?? [])),
+      rootOpenMemos,
+    );
     return {
       applicable: true,
       ok: false,
@@ -2392,8 +2477,12 @@ export function evaluateVerificationGate(input: EvaluateVerificationGateInput): 
     body = split.body;
     frontmatter = split.frontmatter.trim() !== "" ? parseDocumentFrontmatter(split.frontmatter, input.planFilePath) : {};
   } catch {
-    const { manifest } = tryReadManifestForGate(paths);
-    const openMemos = scanOpenMemos(paths.steeringDir, manifest?.memos ?? []);
+    const { manifest, invalid } = tryReadManifestForGate(paths);
+    const isPlanMismatch = manifest !== null && requestedPlanId !== "" && manifest.plan_id !== requestedPlanId;
+    const openMemos = mergeOpenMemos(
+      scanOpenMemos(paths.steeringDir, invalid || isPlanMismatch ? [] : (manifest?.memos ?? [])),
+      rootOpenMemos,
+    );
     return {
       applicable: true,
       ok: false,
@@ -2410,7 +2499,34 @@ export function evaluateVerificationGate(input: EvaluateVerificationGateInput): 
   const { manifest, invalid } = tryReadManifestForGate(paths);
   const isPlanMismatch = manifest !== null && requestedPlanId !== "" && manifest.plan_id !== requestedPlanId;
   if (surface === "none" || (cadence !== "sync-checkpoint" && cadence !== "async-sidecar")) {
-    const openMemos = scanOpenMemos(paths.steeringDir, isPlanMismatch ? [] : (manifest?.memos ?? []));
+    const openMemos = mergeOpenMemos(
+      scanOpenMemos(paths.steeringDir, invalid || isPlanMismatch ? [] : (manifest?.memos ?? [])),
+      rootOpenMemos,
+    );
+    if (invalid) {
+      return {
+        applicable: true,
+        ok: false,
+        cadence,
+        missing_checkpoints: ["manifest-invalid"],
+        open_memos: openMemos,
+        attempts_count: 0,
+        manifest_path: paths.manifestPath,
+        digest_path: paths.digestPath,
+      };
+    }
+    if (isPlanMismatch) {
+      return {
+        applicable: true,
+        ok: false,
+        cadence,
+        missing_checkpoints: ["manifest-plan-mismatch"],
+        open_memos: openMemos,
+        attempts_count: manifest.attempts.length,
+        manifest_path: paths.manifestPath,
+        digest_path: paths.digestPath,
+      };
+    }
     if (openMemos.length > 0) {
       return {
         applicable: true,
@@ -2436,7 +2552,7 @@ export function evaluateVerificationGate(input: EvaluateVerificationGateInput): 
   }
 
   if (invalid) {
-    const openMemos = scanOpenMemos(paths.steeringDir, []);
+    const openMemos = mergeOpenMemos(scanOpenMemos(paths.steeringDir, []), rootOpenMemos);
     return {
       applicable: true,
       ok: false,
@@ -2449,7 +2565,7 @@ export function evaluateVerificationGate(input: EvaluateVerificationGateInput): 
     };
   }
   if (isPlanMismatch) {
-    const openMemos = scanOpenMemos(paths.steeringDir, []);
+    const openMemos = mergeOpenMemos(scanOpenMemos(paths.steeringDir, []), rootOpenMemos);
     return {
       applicable: true,
       ok: false,
@@ -2462,7 +2578,7 @@ export function evaluateVerificationGate(input: EvaluateVerificationGateInput): 
     };
   }
 
-  const openMemos = scanOpenMemos(paths.steeringDir, manifest?.memos ?? []);
+  const openMemos = mergeOpenMemos(scanOpenMemos(paths.steeringDir, manifest?.memos ?? []), rootOpenMemos);
   const missingCheckpoints = missingCheckpointsFor(manifest, cadence, body);
 
   return {
@@ -2491,11 +2607,15 @@ function planIdFromFile(filePath: string): string {
   }
 }
 
+function planIdFromFilePath(filePath: string): string {
+  return planIdFromFile(filePath) || basename(filePath).replace(/\.md$/, "");
+}
+
 /** Inspect verification state, disk-scanned open memos, soft-lint warnings, and next hints. */
 export function inspectVerification(input: InspectVerificationInput): InspectVerificationResult {
   const pathPlanId =
     input.planId?.trim() ||
-    (input.planFilePath !== undefined ? planIdFromFile(input.planFilePath) : "") ||
+    (input.planFilePath !== undefined ? planIdFromFilePath(input.planFilePath) : "") ||
     undefined;
   const paths = evidencePaths(input.harnessRoot, input.workflowId, pathPlanId);
   const exists = existsSync(paths.manifestPath);
@@ -2507,14 +2627,12 @@ export function inspectVerification(input: InspectVerificationInput): InspectVer
       : manifest !== null && manifest.plan_path.trim() !== ""
         ? manifest.plan_path
         : undefined;
-  const effectivePlanId =
-    pathPlanId ?? (manifest?.plan_id ?? "");
   const gate =
     effectivePlanFile !== undefined
       ? evaluateVerificationGate({
           harnessRoot: input.harnessRoot,
           workflowId: input.workflowId,
-          planId: effectivePlanId,
+          planId: pathPlanId ?? "",
           planFilePath: effectivePlanFile,
         })
       : null;
