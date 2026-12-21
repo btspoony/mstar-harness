@@ -18,7 +18,7 @@
  *   iteration), `integration_merge_lease?` (top-level; the v1 root-`metadata`
  *   home is gone), `branch?` / `integration_worktree_path?` (iteration
  *   anchors - the canonical checkout field; the v1 `control_worktree_path`
- *   key survives only as a read alias in `readWorkflowSnapshot`),
+ *   key is rejected by the validator),
  *   `legacy_metadata?` (catch-all for unmapped v1 root-metadata keys),
  *   `compass_ref?` (relative pointer to the iteration delivery compass).
  * - Mutex shape: `validateIntegrationMergeLease` (this module).
@@ -652,95 +652,6 @@ export function validateWorkflowSnapshot(doc: unknown): GateResult {
   return { ok: violations.length === 0, violations };
 }
 
-/**
- * Machine code of the read-time absent-phase derivation diagnostic
- * (`readWorkflowSnapshot`, R3/#293): the document declared no `phase`, and the
- * lifecycle facts derived one. Non-blocking - the derived phase is a read-time
- * view, and the next authorized mutation persists it.
- */
-export const DERIVED_PHASE_CODE = "workflow.snapshot.derived-phase";
-
-/**
- * Result of the canonical snapshot read: the validated snapshot plus the
- * non-blocking diagnostics collected while reading (`workflow.snapshot.
- * legacy-control-worktree-path` for v1-shaped documents, `workflow.snapshot.
- * derived-phase` when an absent iteration phase was derived from lifecycle
- * facts). A read with diagnostics is NOT write permission - writers keep
- * strict validation and emit only the canonical shape.
- */
-export type WorkflowSnapshotRead = {
-  snapshot: WorkflowSnapshot;
-  diagnostics: ValidationResult[];
-};
-
-/**
- * Canonical snapshot reader (`{WORKFLOW_DIR}/<id>/snapshot.json`): reads
- * `dir/snapshot.json`, validates the raw document, normalizes the single
- * permitted legacy alias (`control_worktree_path` →
- * `delivery_worktree_path`) IN MEMORY and returns its medium migration
- * diagnostic separately. Any other validation violation refuses the read
- * (throw) - read acceptance extends only to the migration diagnostic, so
- * this never weakens the strict writer gate. Performs no writes: the
- * source file's bytes are never touched; legacy snapshots migrate on their
- * next authorized read-modify-write through the canonical writer. Missing
- * files, malformed JSON, and non-object documents throw.
- *
- * R3/#293: a running `type: iteration` document that declares NO `phase`
- * (registered by a producer that predates the phase declaration, or by hand)
- * is the `not-prepare` dead end this reader exists to close. The phase is
- * DERIVED from the lifecycle facts the document already holds
- * (`deriveLifecyclePhase`) and returned as a read-time view with the
- * non-blocking `workflow.snapshot.derived-phase` diagnostic - the bytes stay
- * untouched, and the next authorized mutation persists the repair. Nothing is
- * derived for a plan snapshot (no phase concept) or a terminal document.
- */
-export class WorkflowSnapshotValidationError extends Error {
-  constructor(message: string, readonly violations: ValidationResult[]) { super(message); }
-}
-
-export function readWorkflowSnapshot(dir: string): WorkflowSnapshotRead {
-  const snapshotPath = join(dir, WORKFLOW_SNAPSHOT_FILE);
-  if (!existsSync(snapshotPath)) {
-    throw new Error(`workflow snapshot not found: ${snapshotPath}`);
-  }
-  let doc: unknown;
-  try {
-    doc = JSON.parse(readFileSync(snapshotPath, "utf8"));
-  } catch (error) {
-    throw new Error(`Invalid JSON in ${snapshotPath}: ${(error as Error).message}`);
-  }
-  return normalizeWorkflowSnapshot(doc, snapshotPath);
-}
-
-function normalizeWorkflowSnapshot(doc: unknown, snapshotPath: string): WorkflowSnapshotRead {
-  const gate = validateWorkflowSnapshot(doc);
-  if (!gate.ok) {
-    const detail = gate.violations.map((v) => `${v.code}: ${v.message}`).join("; ");
-    throw new WorkflowSnapshotValidationError(`refusing to read invalid workflow snapshot ${snapshotPath}: ${detail}`, gate.violations);
-  }
-  const snapshot = doc as WorkflowSnapshot;
-  const diagnostics: ValidationResult[] = [];
-  if (snapshot.phase === undefined) {
-    // see skills/mstar-harness-core/SKILL.md - R3/#293 - the absent phase is derived from the lifecycle facts, in
-    // memory only. A derived phase is a read-time view: it is reported, never
-    // written here, and a derived FORWARD label (execution ownership already
-    // exists) is never reset to Prepare.
-    const derivation = deriveLifecyclePhase(snapshot);
-    if (derivation.phase !== undefined) {
-      diagnostics.push(
-        violation(
-          "medium",
-          DERIVED_PHASE_CODE,
-          `snapshot ${snapshotPath} declares no phase; the lifecycle facts derive ${derivation.phase} (${derivation.facts.join("; ")})`,
-          "no action needed - the derived phase is a read-time view and the next authorized mutation persists it",
-        ),
-      );
-      return { snapshot: { ...snapshot, phase: derivation.phase }, diagnostics };
-    }
-  }
-  return { snapshot, diagnostics };
-}
-
 /** Terminal enum predicate only; callers validate document shape separately. */
 export function isTerminalSnapshot(doc: WorkflowSnapshot): boolean {
   return (WORKFLOW_TERMINAL_STATUSES as readonly string[]).includes(doc.status);
@@ -798,7 +709,7 @@ export function consultDeliveryEvidence(snapshot: WorkflowSnapshot): ValidationR
         "high",
         "PHASE6_DELIVERY_KIND_UNREGISTERED",
         `Workflow '${workflowId}' is type 'plan' but carries no registered delivery_kind \u2014 a plan workflow declares its delivery kind at registration (mstar-artifacts/references/plan-workflow-lifecycle-contract.md \u00a71), so this snapshot's delivery evidence cannot be consulted`,
-        "Cause: this plan workflow has no registered delivery_kind, so delivery evidence cannot be checked. The kind is fixed at registration and cannot be added to an existing workflow. Close it honestly with `mstar workflow resume --workflow <id> --status failed --reason \"<blocker>\"`, then register a replacement workflow with a new id and the correct declared delivery kind; keep the failed workflow as history.",
+        `Cause: this plan workflow has no registered delivery_kind, so delivery evidence cannot be checked. The kind is fixed at registration and cannot be added to an existing workflow. Close it honestly with \`mstar workflow close --workflow ${workflowId} --outcome failed --reason "<blocker>"\`, then register a replacement workflow with a new id and the correct declared delivery kind; keep the failed workflow as history.`,
       ),
     ];
   }
@@ -830,14 +741,14 @@ export function consultDeliveryEvidence(snapshot: WorkflowSnapshot): ValidationR
     // see packages/commands/src/families/workflow.ts (workflowRefusedNext keys on these members)
     missing: [...missing],
   });
-  const record = `Record the missing evidence with 'mstar workflow evidence --workflow ${workflowId} --file <payload.json>' (add --session <coordinator envelope> for a coordinated workflow)`;
+  const record = `Record the missing evidence with 'mstar workflow evidence --workflow ${workflowId} --file <payload.json>' (add --session-ref <exec-session-ref> or --session-id <id> for a coordinated workflow)`;
   return [
     kind === "development"
       ? incomplete(
           `${record}: the compound disposition (\u00a74c). The PR identity is the registered branch anchors, not a recorded copy, and the merge is proven from local Git \u2014 record \u00a74f's optional provider commit to keep that local proof when the merge was a squash or rebase, and a non-matching local proof soft-lands at the completed close as delivery.merge-unverified-locally. Done rows alone are not delivery evidence`,
         )
       : incomplete(
-          `completion_policy is declared at registration and cannot be added to an existing workflow: close it honestly with 'mstar workflow resume --workflow ${workflowId} --status failed --reason "<blocker>"', then register a replacement with --completion-policy (\u00a71)`,
+          `completion_policy is declared at registration and cannot be added to an existing workflow: close it honestly with 'mstar workflow close --workflow ${workflowId} --outcome failed --reason "<blocker>"', then register a replacement with --completion-policy (\u00a71)`,
         ),
   ];
 }
