@@ -63,6 +63,7 @@ import { readGitInputPin, verifyGitInputPin, type GitInputPin } from "./git-inpu
 import {
   consultDeliveryEvidence,
   deliveryBranchOf,
+  deliveryCompoundWarnings,
   stableJson,
 } from "./workflow.js";
 
@@ -641,7 +642,12 @@ export type DeliveryMergeWarning = ResolutionWarning & Readonly<{
  */
 export type DeliveryEvidenceVerification = Readonly<{
   violations: ValidationResult[];
-  warnings: DeliveryMergeWarning[];
+  warnings: ResolutionWarning[];
+}>;
+
+export type VerifyDeliveryEvidenceOptions = Readonly<{
+  // see packages/engine/src/domains/workflow/coordination.ts (deliveryCheckoutOf)
+  controlCheckout?: string;
 }>;
 
 type DeliveryProofOutcome =
@@ -664,28 +670,32 @@ function mergeUnverifiedWarning(
   };
 }
 
-export function verifyDeliveryEvidence(snapshot: WorkflowSnapshot): DeliveryEvidenceVerification {
+export function verifyDeliveryEvidence(
+  snapshot: WorkflowSnapshot,
+  options?: VerifyDeliveryEvidenceOptions,
+): DeliveryEvidenceVerification {
+  const compoundWarnings = deliveryCompoundWarnings(snapshot);
   const violations = consultDeliveryEvidence(snapshot);
-  if (violations.length > 0) return { violations, warnings: [] };
+  if (violations.length > 0) return { violations, warnings: compoundWarnings };
   // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f —
   // a `development` plan proves its delivery branch reached the target; an
   // iteration proves the chain top of its delivery line reached the target.
   const proof: DeliveryProofOutcome = snapshot.type === "plan"
-    ? (snapshot.delivery_kind === "development" ? deliveryMergeViolations(snapshot) : { kind: "proven" })
+    ? (snapshot.delivery_kind === "development" ? deliveryMergeViolations(snapshot, options) : { kind: "proven" })
     : (snapshot.type === "iteration" ? iterationDeliveryViolations(snapshot) : { kind: "proven" });
-  if (proof.kind === "proven") return { violations: [], warnings: [] };
+  if (proof.kind === "proven") return { violations: [], warnings: compoundWarnings };
   if (proof.kind === "hard") {
     return {
-      violations: proof.violations.map((entry) => entry.code === "PHASE6_DELIVERY_MERGE_UNPROVEN"
+      violations: proof.violations.map((entry) => snapshot.type === "iteration" && entry.code === "PHASE6_DELIVERY_MERGE_UNPROVEN"
         ? deliverableRepair(entry, snapshot)
         : entry),
-      warnings: [],
+      warnings: compoundWarnings,
     };
   }
   const workflowId = isNonEmptyString(snapshot.id) ? snapshot.id : "<unknown>";
   return {
     violations: [],
-    warnings: [mergeUnverifiedWarning(workflowId, proof.targetBranch, proof.observedHeadSha, proof.violations)],
+    warnings: [...compoundWarnings, mergeUnverifiedWarning(workflowId, proof.targetBranch, proof.observedHeadSha, proof.violations)],
   };
 }
 
@@ -777,8 +787,8 @@ function deliverableRepair(entry: ValidationResult, snapshot: WorkflowSnapshot):
   };
 }
 
-function mergeUnproven(message: string, fix: string): ValidationResult[] {
-  return [{ ok: false, severity: "high", code: "PHASE6_DELIVERY_MERGE_UNPROVEN", message, fix }];
+function mergeUnproven(message: string, fix: string, code = "PHASE6_DELIVERY_MERGE_UNPROVEN"): ValidationResult[] {
+  return [{ ok: false, severity: "high", code, message, fix }];
 }
 
 // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f
@@ -807,13 +817,28 @@ function deliveryCheckoutOf(
   targetBranch: string,
   wording: DeliveryProofWording,
   extraCheckouts: readonly string[] = [],
-): { checkout: string; target: string } | { violations: ValidationResult[] } {
+  fallbackCheckout?: string,
+): { checkout: string; target: string; fallbackFromDeleted?: boolean } | { violations: ValidationResult[] } {
+  const code = snapshot.type === "plan" ? "PLAN_DELIVERY_MERGE_UNPROVEN" : "PHASE6_DELIVERY_MERGE_UNPROVEN";
   const recorded = (snapshot.plans ?? [])
     .map((row) => (isPlainObject(row.metadata) ? row.metadata.worktree_path : undefined))
     .filter((path): path is string => isNonEmptyString(path));
   const candidates = [...extraCheckouts, ...recorded].filter(isAbsolute);
   const readable = candidates.filter((path) => existsSync(path));
   if (readable.length === 0) {
+    if (
+      snapshot.type === "plan"
+      && candidates.length > 0
+      && isNonEmptyString(fallbackCheckout)
+      && isAbsolute(fallbackCheckout)
+      && existsSync(fallbackCheckout)
+      && gitRead(fallbackCheckout, ["rev-parse", "--show-toplevel"]) !== undefined
+    ) {
+      const target = deliveryRef(fallbackCheckout, targetBranch, true);
+      if (target !== undefined) {
+        return { checkout: fallbackCheckout, target, fallbackFromDeleted: true };
+      }
+    }
     return {
       violations: mergeUnproven(
         candidates.length === 0
@@ -822,6 +847,7 @@ function deliveryCheckoutOf(
         candidates.length === 0
           ? `Create a checkout of ${deliveryBranch} and record it on a plan row (metadata.worktree_path), then retry the close; if the merge was a squash or rebase, ${wording.record}.`
           : `Rebuild the recorded checkout with 'git worktree add ${candidates[0]} ${deliveryBranch}', then retry the close; if the merge was a squash or rebase, ${wording.record}.`,
+        code,
       ),
     };
   }
@@ -831,6 +857,7 @@ function deliveryCheckoutOf(
       violations: mergeUnproven(
         `Workflow '${workflowId}' cannot prove its delivery merge: ${readable[0]} is not a readable Git checkout`,
         `Rebuild or repair the recorded checkout so it is a readable Git worktree, then retry the close; if the merge was a squash or rebase, ${wording.record}.`,
+        code,
       ),
     };
   }
@@ -844,6 +871,7 @@ function deliveryCheckoutOf(
       violations: mergeUnproven(
         `Workflow '${workflowId}' cannot prove its delivery merge: the ${wording.checkout} ${checkout} has neither refs/remotes/origin/${targetBranch} nor refs/heads/${targetBranch}, so ${deliveryBranch} has no ref to be an ancestor of`,
         `Fetch the target branch into the ${wording.checkout}, then retry the close${wording.targetTail}`,
+        code,
       ),
     };
   }
@@ -870,7 +898,10 @@ function nulSeparated(output: Buffer): string[] {
   return text === "" ? [] : text.split("\0").filter((path) => path !== "");
 }
 
-function deliveryMergeViolations(snapshot: WorkflowSnapshot): DeliveryProofOutcome {
+function deliveryMergeViolations(
+  snapshot: WorkflowSnapshot,
+  options?: VerifyDeliveryEvidenceOptions,
+): DeliveryProofOutcome {
   const workflowId = isNonEmptyString(snapshot.id) ? snapshot.id : "<unknown>";
   const branch = isPlainObject(snapshot.branch) ? snapshot.branch : {};
   // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md
@@ -886,14 +917,15 @@ function deliveryMergeViolations(snapshot: WorkflowSnapshot): DeliveryProofOutco
     record,
     checkout: "plan checkout",
     targetTail: "; a recorded merge commit cannot substitute for the missing target ref.",
-  });
+  }, [], options?.controlCheckout);
   if ("violations" in base) return { kind: "hard", violations: base.violations };
-  const { checkout, target } = base;
+  const { checkout, target, fallbackFromDeleted } = base;
   const hardMerge = (message: string): DeliveryProofOutcome => ({
     kind: "hard",
     violations: mergeUnproven(
       `Workflow '${workflowId}' cannot prove its delivery merge: ${message}`,
       `Fetch ${deliveryBranch} and ${targetBranch} with their full history into ${checkout}, verify Git can read them, then retry; if the merge was a squash or rebase, ${record}.`,
+      "PLAN_DELIVERY_MERGE_UNPROVEN",
     ),
   });
   // see docs/specs/architecture/store-authority.md - A merge commit or fast-forward: the delivery tip is itself upstream.
@@ -1034,8 +1066,9 @@ function deliveryMergeViolations(snapshot: WorkflowSnapshot): DeliveryProofOutco
   return {
     kind: "unproven",
     violations: mergeUnproven(
-      `Workflow '${workflowId}' cannot prove its delivery merge: ${unproven.join("; ")}`,
+      `Workflow '${workflowId}' cannot prove its delivery merge${fallbackFromDeleted === true ? " (recorded worktree was removed on disk; checked control checkout)" : ""}: ${unproven.join("; ")}`,
       `Fetch the target branch into the plan checkout and retry the close; if ${deliveryBranch} has no ref there, restore or fetch refs/heads/${deliveryBranch} first, then ${record}. A recorded commit must carry the delivery's own diff \u2014 with several recorded commits the last one must carry every path the delivery changed \u2014 and a squash that resolved conflicts differently has no local proof \u2014 record that outcome instead with 'mstar workflow close --workflow ${workflowId} --outcome stopped --reason <why>'.`,
+      "PLAN_DELIVERY_MERGE_UNPROVEN",
     ),
     targetBranch,
     observedHeadSha: target,

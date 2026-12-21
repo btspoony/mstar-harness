@@ -629,7 +629,11 @@ export async function repairTerminalDeliveryEvidence(
     // gap leaves no admissible replacement payload; the refusal publishes that
     // fact with the members it found.
     const promotionGaps = openGaps.filter((entry) => !entry.startsWith("delivery.compound"));
-    const repairable = promotionGapDisposition(openGaps) === "delivery-block";
+    const repairable =
+      promotionGaps.length === 0
+      && (openGaps.length > 0
+        || storedDelivery.compound === undefined
+        || (input.delivery.merge !== undefined && storedDelivery.merge === undefined));
     // Per-field: a terminal repair fills only ABSENT fields. An existing merge is
     // preserved when the payload supplies just the missing compound; naming an
     // already recorded field is the overwrite this repair never performs.

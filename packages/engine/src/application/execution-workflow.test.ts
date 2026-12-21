@@ -1609,7 +1609,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       workflowMutation(fixture, "op-unreadable-target-close", { kind: "lifecycle", status: "completed", reason: "done" }),
     );
     expect(refused.code).toBe("coordination.invalid-transition");
-    expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    expect(refused.details.code).toBe("PLAN_DELIVERY_MERGE_UNPROVEN");
     expect(JSON.stringify(refused.details)).toContain("neither refs/remotes/origin/main nor refs/heads/main");
     expect(await workflowFootprint(fixture.context)).toEqual(before);
   });
@@ -1626,7 +1626,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       workflowMutation(fixture, "op-dangling-target-close", { kind: "lifecycle", status: "completed", reason: "done" }),
     );
     expect(refused.code).toBe("coordination.invalid-transition");
-    expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    expect(refused.details.code).toBe("PLAN_DELIVERY_MERGE_UNPROVEN");
     expect(JSON.stringify(refused.details)).toContain("neither refs/remotes/origin/main nor refs/heads/main");
     expect(await workflowFootprint(fixture.context)).toEqual(before);
   });
@@ -1645,22 +1645,18 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       workflowMutation(fixture, "op-unreadable-history-close", { kind: "lifecycle", status: "completed", reason: "done" }),
     );
     expect(refused.code).toBe("coordination.invalid-transition");
-    expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    expect(refused.details.code).toBe("PLAN_DELIVERY_MERGE_UNPROVEN");
     expect(JSON.stringify(refused.details)).toContain("could not be read in");
     expect(await workflowFootprint(fixture.context)).toEqual(before);
   });
 
-  test("missing compound delivery evidence still hard-refuses the completed close", async () => {
+  test("missing compound delivery evidence soft-lands the completed close with delivery.compound-advisory", async () => {
     const fixture = await workflowFixture("merge-compound-missing");
     setRowStatus(fixture.context, PLAN_ID, "Done");
-    const before = await workflowFootprint(fixture.context);
-    const refused = await refusalOf(() =>
-      workflowMutation(fixture, "op-compound-missing-close", { kind: "lifecycle", status: "completed", reason: "done" }),
-    );
-    expect(refused.code).toBe("coordination.invalid-transition");
-    expect(refused.details.code).toBe("PHASE6_DELIVERY_EVIDENCE_INCOMPLETE");
-    expect(JSON.stringify(refused.details)).toContain("delivery.compound");
-    expect(await workflowFootprint(fixture.context)).toEqual(before);
+    const closed = await workflowMutation(fixture, "op-compound-missing-close", { kind: "lifecycle", status: "completed", reason: "done" });
+    const warnings = (closed.recovery?.warnings ?? []) as ReadonlyArray<{ code: string; message: string }>;
+    expect(warnings.some((entry) => entry.code === "delivery.compound-advisory")).toBe(true);
+    expect(JSON.stringify(warnings)).toContain("--compound-outcome");
   });
 
   test("iteration recovery text never suggests a merge payload to workflow evidence", async () => {
@@ -3161,7 +3157,7 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     expect(header.delivery).toMatchObject({ head_ref: DELIVERY_REF, head_sha: floor });
   });
 
-  test("a close with no recorded checkout names a record step, and one with a dead path names the worktree rebuild", async () => {
+  test("a deleted recorded checkout soft-lands via control checkout proof, and no recorded checkout refuses", async () => {
     const fixture = await workflowFixture("merge-no-checkout");
     setRowStatus(fixture.context, PLAN_ID, "Done");
     await workflowMutation(fixture, "op-nocheckout-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
@@ -3171,14 +3167,30 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       state.metadata = { ...(state.metadata as Record<string, unknown>), worktree_path: join(fixture.repoRoot, "wt-gone") };
       db.prepare("update execution_plans set state_json = ? where workflow_id = ? and plan_id = ?").run(JSON.stringify(state), WORKFLOW_ID, PLAN_ID);
     });
-    // A recorded but unreadable path keeps the worktree-rebuild recovery —
-    // see skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f.
-    const deadPath = await refusalOf(() =>
-      workflowMutation(fixture, "op-nocheckout-dead", { kind: "lifecycle", status: "completed", reason: "done" }),
-    );
-    expect(deadPath.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
-    expect(JSON.stringify(deadPath.details)).toContain("git worktree add");
-    withRaw(fixture.context, (db) => {
+    // see packages/engine/src/domains/workflow/coordination.ts (deliveryCheckoutOf)
+    const deadPath = await workflowMutation(fixture, "op-nocheckout-dead", { kind: "lifecycle", status: "completed", reason: "done" });
+    expect(deadPath.data.workflows).toEqual([]);
+
+    // see packages/engine/src/domains/workflow/coordination.ts (mergeUnverifiedWarning)
+    const unmergedFixture = await workflowFixture("merge-no-checkout-unmerged");
+    setRowStatus(unmergedFixture.context, PLAN_ID, "Done");
+    commitDelivery(unmergedFixture, "unmerged delivery commit");
+    await workflowMutation(unmergedFixture, "op-nocheckout-unmerged-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    withRaw(unmergedFixture.context, (db) => {
+      const row = db.prepare("select state_json from execution_plans where workflow_id = ? and plan_id = ?").get(WORKFLOW_ID, PLAN_ID) as { state_json: string };
+      const state = JSON.parse(row.state_json) as Record<string, unknown>;
+      state.metadata = { ...(state.metadata as Record<string, unknown>), worktree_path: join(unmergedFixture.repoRoot, "wt-gone") };
+      db.prepare("update execution_plans set state_json = ? where workflow_id = ? and plan_id = ?").run(JSON.stringify(state), WORKFLOW_ID, PLAN_ID);
+    });
+    const deadUnmerged = await workflowMutation(unmergedFixture, "op-nocheckout-dead-unmerged", { kind: "lifecycle", status: "completed", reason: "done" });
+    const deadWarnings = (deadUnmerged.recovery?.warnings ?? []) as ReadonlyArray<{ code: string }>;
+    expect(deadWarnings.some((entry) => entry.code === "delivery.merge-unverified-locally")).toBe(true);
+
+    // see packages/engine/src/domains/workflow/coordination.ts (deliveryCheckoutOf)
+    const emptyFixture = await workflowFixture("merge-no-checkout-empty");
+    setRowStatus(emptyFixture.context, PLAN_ID, "Done");
+    await workflowMutation(emptyFixture, "op-nocheckout-empty-tail", { kind: "delivery", delivery: DELIVERY_TAIL });
+    withRaw(emptyFixture.context, (db) => {
       const row = db.prepare("select state_json from execution_plans where workflow_id = ? and plan_id = ?").get(WORKFLOW_ID, PLAN_ID) as { state_json: string };
       const state = JSON.parse(row.state_json) as Record<string, unknown>;
       const metadata = { ...(state.metadata as Record<string, unknown>) };
@@ -3186,13 +3198,10 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
       state.metadata = metadata;
       db.prepare("update execution_plans set state_json = ? where workflow_id = ? and plan_id = ?").run(JSON.stringify(state), WORKFLOW_ID, PLAN_ID);
     });
-    // Nothing recorded at all: the recovery is a record step, never a literal
-    // `git worktree add` against an empty candidates[0] — see
-    // skills/mstar-artifacts/references/plan-workflow-lifecycle-contract.md §4f.
     const empty = await refusalOf(() =>
-      workflowMutation(fixture, "op-nocheckout-empty", { kind: "lifecycle", status: "completed", reason: "done" }),
+      workflowMutation(emptyFixture, "op-nocheckout-empty", { kind: "lifecycle", status: "completed", reason: "done" }),
     );
-    expect(empty.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
+    expect(empty.details.code).toBe("PLAN_DELIVERY_MERGE_UNPROVEN");
     const stated = JSON.stringify(empty.details);
     expect(stated).toContain("metadata.worktree_path");
     expect(stated).not.toContain("git worktree add");
@@ -7129,11 +7138,12 @@ describe("execution-workflow: \u00A73 the plan-rows reconciliation", () => {
     const { fixture, files } = await reconcileFixture("plan-rows-refusals");
     const before = await workflowFootprint(fixture.context);
     const inadmissible = writePlanDocument(fixture, "row-e", { goal_contract: "" });
+    writeFileSync(inadmissible, "---\nplan_id: [\n---\n# Unparseable\n");
     writeFileSync(
       fixture.compassPath,
       readFileSync(fixture.compassPath, "utf8").replace(/^plans: \[(.*)\]$/m, (_, listed: string) => `plans: [${listed}, row-e, row-missing]`),
     );
-    const cases: ReadonlyArray<readonly [string, unknown, string]> = [
+    const cases: ReadonlyArray<readonly [string, unknown, string | undefined]> = [
       ["an id the compass does not declare", { kind: "plan-rows", rows: [{ id: "row-unlisted", title: "unlisted", file: join(dirname(files[0]!), "row-unlisted.md") }] }, "coordination.invalid-input"],
       ["an empty batch", { kind: "plan-rows", rows: [] }, "coordination.invalid-input"],
       ["a duplicate id in the batch", { kind: "plan-rows", rows: [{ id: APPENDED[0], title: "one", file: files[0]! }, { id: APPENDED[0], title: "two", file: files[0]! }] }, "coordination.invalid-input"],
@@ -7141,7 +7151,7 @@ describe("execution-workflow: \u00A73 the plan-rows reconciliation", () => {
       ["an empty title", { kind: "plan-rows", rows: [{ id: APPENDED[0], title: "", file: files[0]! }] }, "coordination.invalid-input"],
       ["a forbidden status", { kind: "plan-rows", rows: [{ id: APPENDED[0], title: "one", file: files[0]!, status: "Done" }] }, "coordination.forbidden-field"],
       ["a document that does not exist", { kind: "plan-rows", rows: [{ id: "row-missing", title: "missing", file: join(dirname(files[0]!), "row-missing.md") }] }, "plan-path.not-a-file"],
-      ["a plan the admission refuses", { kind: "plan-rows", rows: [{ id: "row-e", title: "row-e title", file: inadmissible }] }, "coordination.invalid-input"],
+      ["a plan with unparseable frontmatter", { kind: "plan-rows", rows: [{ id: "row-e", title: "row-e title", file: inadmissible }] }, undefined],
       ["an extra operation key", { kind: "plan-rows", rows: [{ id: APPENDED[0], title: "one", file: files[0]! }], phase: "phase-2-execute" }, "coordination.forbidden-field"],
     ];
     for (const [index, [label, operation, code]] of cases.entries()) {

@@ -301,19 +301,20 @@ export async function workflowRefusedNext(
     if (title === undefined) return undefined;
     return scopedNext([registerArgv(call.register)], scope);
   }
-  // The delivery-evidence consultation is the workflow close's own gate. Each
-  // member the refusal names has its own repair: a registered anchor is
-  // recorded, the compound disposition is evidence, and a completion policy is
-  // fixed at registration, so it closes as failed and re-registers.
+  // Standalone plan delivery checks are separate from iteration-only PHASE6_*
+  // close checks: each missing member names its own standalone repair and never
+  // advertises iteration delivery-snapshot commands.
   // see packages/engine/src/domains/workflow/workflow.ts (consultDeliveryEvidence)
-  if (code === "coordination.invalid-transition" && typeof details?.code === "string" && details.code.startsWith("PHASE6_")) {
-    if (details.code === "PHASE6_DELIVERY_EVIDENCE_INCOMPLETE") {
+  if (
+    code === "coordination.invalid-transition"
+    && typeof details?.code === "string"
+    && (details.code.startsWith("PLAN_DELIVERY_") || details.code.startsWith("PHASE6_"))
+  ) {
+    if (details.code === "PLAN_DELIVERY_EVIDENCE_INCOMPLETE") {
       const missing = Array.isArray(details.missing) ? details.missing.filter((entry): entry is string => typeof entry === "string") : [];
       if (missing.some((entry) => entry.startsWith("completion_policy"))) {
         return scopedNext([["mstar", "workflow", "close", "--workflow", workflow, "--outcome", "failed", "--reason", "<text>"]], scope);
       }
-      // see packages/commands/src/families/navigation.ts (scopedNext): the anchors are
-      // emitted at the use site so the continuation is a direct literal.
       if (missing.includes("branch.work") || missing.includes("branch.target")) {
         return scopedNext([["mstar", "workflow", "config", "--workflow", workflow,
           ...(missing.includes("branch.work") ? ["--branch-work", "<branch>"] : []),
@@ -322,8 +323,11 @@ export async function workflowRefusedNext(
       }
       return scopedNext(evidenceArgv(), scope);
     }
-    if (details.code === "PHASE6_DELIVERY_KIND_UNREGISTERED") {
+    if (details.code === "PLAN_DELIVERY_KIND_UNREGISTERED") {
       return scopedNext([["mstar", "workflow", "close", "--workflow", workflow, "--outcome", "failed", "--reason", "<text>"]], scope);
+    }
+    if (details.code === "PLAN_DELIVERY_MERGE_UNPROVEN") {
+      return undefined;
     }
     // The accepted-snapshot repair applies only where the engine proved a running
     // iteration carries a replaceable floor; a rewritten landed layer advertises
@@ -1506,6 +1510,43 @@ export function deriveFeatureCheckoutScope(input: {
   if (controlCommonDir === undefined || canonicalTarget(controlCommonDir) !== commonDir) return undefined;
   const controlBranch = probe(input.harnessRoot, ["rev-parse", "--abbrev-ref", "HEAD"]);
   if (controlBranch === undefined || controlBranch === "HEAD" || branch === controlBranch) return undefined;
+  return { worktreePath: toplevel, workingBranch: branch };
+}
+
+/**
+ * Derive `{ worktreePath, workingBranch }` for a standalone plan when `cwd` is
+ * inside a checkout of the same repository (main or linked) currently checked
+ * out on `expectedBranch`, excluding detached HEAD and protected branches.
+ */
+export function deriveMatchingBranchCheckoutScope(input: {
+  cwd: string;
+  harnessRoot: string;
+  expectedBranch: string;
+  protectedBranches?: ReadonlyArray<string | undefined>;
+}): { worktreePath: string; workingBranch: string } | undefined {
+  const probe = (dir: string, args: string[]): string | undefined => {
+    try {
+      const out = execFileSync("git", ["-C", dir, "--no-optional-locks", ...args], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        timeout: 5_000,
+        env: { ...process.env, LC_ALL: "C", LANG: "C" },
+      }).trim();
+      return out === "" ? undefined : out;
+    } catch {
+      return undefined;
+    }
+  };
+  const routing = probe(input.cwd, ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"])?.split("\n");
+  if (routing === undefined || routing.length < 2) return undefined;
+  const toplevel = canonicalTarget(routing[0]!);
+  const commonDir = canonicalTarget(routing[1]!);
+  const controlCommonDir = probe(input.harnessRoot, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  if (controlCommonDir === undefined || canonicalTarget(controlCommonDir) !== commonDir) return undefined;
+  const branch = probe(toplevel, ["rev-parse", "--abbrev-ref", "HEAD"]);
+  if (branch === undefined || branch === "HEAD" || branch !== input.expectedBranch) return undefined;
+  if (PROTECTED_BRANCHES.has(branch)) return undefined;
+  if (input.protectedBranches?.includes(branch)) return undefined;
   return { worktreePath: toplevel, workingBranch: branch };
 }
 
