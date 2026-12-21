@@ -3069,8 +3069,15 @@ function maskInstallRetiredTable(rel: string, text: string): string {
 function hasNegatedMention(text: string, index: number): boolean {
   const prefix = text.slice(0, index);
   const suffix = text.slice(index, index + 80);
-  return /(?<![\w-])(?:do not use|do not|not|never|without|no longer|no|removed|retired|retires)\s+$/i.test(prefix) ||
+  return /(?<![\w-])(?:do not|never|not|no longer|without|removed|retired|retires|no)(?:\s+(?:use|using|call|run|cite|expose|reference|invoke|the|a|an|old|former|legacy|deprecated|tool|command|option|flag))*\s+$/i.test(prefix) ||
     /^`?[^`]*`?\s*(?:(?:is|are|was|were)\s+(?:not|never|no longer|removed|retired|retires)|(?:not|no longer|removed|retired|retires))\b/i.test(suffix);
+}
+
+function enclosingInlineCodeStart(text: string, index: number): number | null {
+  const before = text.slice(0, index);
+  if ((before.match(/`/g) ?? []).length % 2 === 0) return null;
+  const open = before.lastIndexOf("`");
+  return open >= 0 && text.indexOf("`", index) >= 0 ? open : null;
 }
 
 /**
@@ -3143,8 +3150,8 @@ export function checkUserFacingDocReferences(
       for (const flag of Object.keys(RETIRED_CLI_FLAGS)) {
         const flagIndex = normalized.indexOf(flag);
         if (flagIndex < 0) continue;
-        const openingBacktick = normalized.lastIndexOf("`", flagIndex);
-        if (!hasNegatedMention(normalized, openingBacktick >= 0 ? openingBacktick : flagIndex)) {
+        const openingBacktick = enclosingInlineCodeStart(normalized, flagIndex);
+        if (!hasNegatedMention(normalized, openingBacktick ?? flagIndex)) {
           failures.push(`${rel}:${index + 1} references retired CLI flag "${flag}"`);
         }
       }

@@ -3653,6 +3653,27 @@ describe("checkUserFacingDocReferences — Guard 20 user-facing doc references",
     }
   });
 
+  test("bounded negation verbs are accepted without masking unrelated clauses", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-guard20-"));
+    try {
+      writeRepo(dir, [
+        "Never use `mstar_report`.",
+        "Do not call `mstar_report`.",
+        "Do not run `store init --discard-legacy`.",
+        "Do not use the `mstar_report` tool.",
+        "The `status` view is no longer live. Pass --discard-legacy only for legacy inputs.",
+      ].join("\n"));
+      const result = checkUserFacingDocReferences(dir, inventory());
+      expect(result.failures.some((row) => row.includes("INSTALL.md:1"))).toBe(false);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:2"))).toBe(false);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:3"))).toBe(false);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:4"))).toBe(false);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:5") && row.includes("--discard-legacy"))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("unrelated negation words do not mask retired names or flags", () => {
     const dir = mkdtempSync(join(tmpdir(), "drift-guard20-"));
     try {
