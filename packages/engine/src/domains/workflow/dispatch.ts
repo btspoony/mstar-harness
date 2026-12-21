@@ -180,7 +180,7 @@ const REQUIRED_FIELDS: ReadonlyArray<{ key: "executeAs" | "taskCategory"; label:
   { key: "taskCategory", label: "task_category", code: "task-category" },
 ];
 
-const DELEGATION_RECOVERY = "omit delegation (defaults to forbidden for leaf roles) or set delegation: forbidden";
+const DELEGATION_RECOVERY = "omit delegation (defaults to forbidden for leaf roles)";
 const LEAF_DELEGATION_OK_RE = /^(?:forbidden|n\/a|none)(?:$|[\s(\u2014\u2013:-])/i;
 
 // see packages/engine/src/domains/workflow/review-selection.ts `DelegationReason`

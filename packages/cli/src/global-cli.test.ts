@@ -14,7 +14,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, sy
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { defaultDetectVersion, detectDoctorTargets, ensureGlobalCli, formatCliDoctorNote, formatVersionSkewWarning } from "./global-cli";
+import { detectDoctorTargets } from "@mstar-harness/commands/lazy";
+import { defaultDetectVersion, ensureGlobalCli, formatCliDoctorNote, formatVersionSkewWarning } from "./global-cli";
 import { readHarnessVersion } from "./utils";
 
 // Synthetic version tokens: the helper only needs a well-formed, distinct

@@ -71,7 +71,7 @@ export const PROTECTED_CONTROL_OWNERS: Readonly<Record<ProtectedControl, string>
   permission: "host permission profiles and the `roles.assignment.*` read-only refusals in `resolveAssignmentDispatch`",
   "destructive-action": "default-branch protection, `write_domain: control` checks, the delivery merge lease and merge authorization",
   compliance: "findings capture and `Findings cleanup`, plus the unresolved-thread merge gate",
-  "pm-acceptance": "the primary PM; `readCompletionEvidence` refuses completion without a passing acceptance report",
+  "pm-acceptance": "the primary PM; missing acceptance evidence soft-lands as advisory `completion.acceptance-advisory`",
 };
 
 /**

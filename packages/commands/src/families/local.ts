@@ -11,6 +11,8 @@ import { z } from "zod";
 import { refusalEnvelope } from "../envelope.js";
 import { commandEnvelopeSchema } from "../envelope.js";
 import {
+  collectRetiredAgentFindings,
+  detectDoctorTargets,
   diagnoseAgyHost,
   diagnoseCodexHost,
   diagnoseCursorHost,
@@ -19,6 +21,7 @@ import {
   diagnoseMcpTarget,
   diagnoseOmpHost,
   diagnoseZcodeHost,
+  DOCTOR_TARGETS,
   HARNESS_MARKERS,
   formatPluginVersionDoctorNote,
   parseOmpPluginList,
@@ -28,12 +31,13 @@ import {
   resolveDshProfileDir,
   validateAgentPlugin,
 } from "../host-health.js";
+import type { DoctorScope, DoctorTarget } from "../host-health.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
 import { launchDirectoryRefusal } from "./launch-workspace.js";
 import { diagnoseOpencodeV2Host, OPENCODE_V2_NODE_FLOOR } from "../host-health/opencode-v2.js";
 import { compareSemver } from "../host-health/version-compare.js";
 
-const doctorTargets = ["opencode", "cursor", "codex", "zcode", "omp", "dsh", "kimi", "agy"] as const;
+const doctorTargets = DOCTOR_TARGETS;
 const hostSignals = [
   "run_subagent", "read_subagent", "message_user", "devin_*",
   "invoke_subagent", "define_subagent", "manage_subagents", "ask_question", "update_steps",
@@ -151,6 +155,21 @@ function pluginRoot(explicit: string | undefined, workspace: string): string {
     candidate = parent;
   }
   return candidate;
+}
+
+function doctorRecovery(target: DoctorTarget, scope: DoctorScope, hasRetiredAgents: boolean): string {
+  if (!hasRetiredAgents) return "Resolve the health findings listed in the doctor report. Run mstar doctor.";
+  if (target === "codex") {
+    return scope === "global"
+      ? "Resolve the health findings listed in the doctor report. Run: mstar-harness init --target codex --scope global"
+      : "Resolve the health findings listed in the doctor report. Run: mstar-harness init --target codex --scope project";
+  }
+  if (target === "agy") {
+    return scope === "global"
+      ? "Resolve the health findings listed in the doctor report. Run: mstar-harness init --target agy --scope global"
+      : "Resolve the health findings listed in the doctor report. Run: mstar-harness init --target agy --scope project";
+  }
+  return "Resolve the health findings listed in the doctor report. Run mstar doctor.";
 }
 
 function diagnoseOpencodeTarget(root: string): { location: string; errors: string[]; notes: string[] } {
@@ -657,17 +676,108 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
       cli: {
         path: ["doctor"], arguments: [],
         options: [
-          { key: "target", flags: "--target <target>", required: false, defaultValue: "opencode" },
-          { key: "scope", flags: "--scope <scope>", required: false, defaultValue: "project" },
+          { key: "target", flags: "--target <target>", required: false },
+          { key: "scope", flags: "--scope <scope>", required: false },
         ],
       },
       input: z.object({
-        target: z.enum(doctorTargets).default("opencode"),
-        scope: z.enum(["global", "project"]).default("project"),
+        target: z.enum(doctorTargets).optional(),
+        scope: z.enum(["global", "project"]).optional(),
       }),
       effects: ["read"],
-      description: "Validate Morning Star setup for one supported host target.",
+      description: "Validate Morning Star setup for one or auto-detected supported host target(s).",
       async execute(input, context) {
+        const diagnoseSingleTarget = async (
+          target: DoctorTarget,
+          scope: DoctorScope,
+        ): Promise<CommandEnvelope> => {
+          const projectRoot = projectRootAt(context.cwd);
+          const result = await diagnose(target, scope, projectRoot, context.versions.cli ?? null);
+          // see packages/commands/src/host-health/mcp.ts — MCP configs are global by default;
+          // project-scoped OpenCode uses the project's opencode.json, while dsh uses its profile.
+          const projectOpencodeMcpPath = target === "opencode" && scope === "project"
+            ? path.join(projectRoot, "opencode.json")
+            : undefined;
+          // see packages/commands/src/host-health/mcp.ts — other-scope recovery commands.
+          const otherScope = scope === "project" ? "global" : "project";
+          const otherScopeDoctorCommand = `mstar doctor --target opencode --scope ${otherScope}`;
+          const otherScopeInitCommand = `mstar init --target opencode --scope ${otherScope}`;
+          const mcpHealth = (() => {
+            if (target === "dsh") return diagnoseMcpTarget("dsh", resolveDshProfileDir());
+            const direct = diagnoseMcpTarget(target, os.homedir(), undefined, {
+              ...(target === "omp" && result.location !== harnessRepoPath
+                ? { ompPluginConfig: path.join(result.location, "mcp.json"), expectedCliVersion: context.versions.cli }
+                : {}),
+              ...(projectOpencodeMcpPath === undefined ? {} : { configFilePath: projectOpencodeMcpPath }),
+              ...(target === "opencode" ? { requireNestedV2Shape: true } : {}),
+              otherScopeDoctorCommand,
+              otherScopeInitCommand,
+            });
+            if (target === "agy" && direct.status !== "aligned") {
+              const pluginMcpPath = path.join(result.location, "mcp_config.json");
+              if (fs.existsSync(pluginMcpPath)) {
+                return {
+                  ...diagnoseMcpTarget("agy", os.homedir(), undefined, { configFilePath: pluginMcpPath }),
+                  notes: [...direct.errors.map((error) => `Host-level MCP config: ${error}`)],
+                };
+              }
+            }
+            return direct;
+          })();
+          // see packages/commands/src/host-health/opencode-v2.ts — OpenCode V2 needs native node:sqlite
+          // (Node >= the declared floor); probe PATH independently of this process runtime.
+          const pluginRuntimeErrors: string[] = [];
+          const v2Floor = OPENCODE_V2_NODE_FLOOR;
+          if (target === "opencode" && v2Floor === null) {
+            pluginRuntimeErrors.push(
+              "OpenCode V2 plugin requires a Node with native node:sqlite, but this CLI resolves no declared floor " +
+                "(its manifest declares no `engines.node`), so the PATH node was not checked. " +
+                "Reinstall the CLI (`npm i -g @mstar-harness/cli`) so the manifest that declares the floor is reachable.",
+            );
+          } else if (target === "opencode" && v2Floor !== null) {
+            const nodeProbe = probePathNodeRuntime();
+            if (nodeProbe.unverifiedCause !== null) {
+              pluginRuntimeErrors.push(
+                "OpenCode V2 plugin requires Node >=" + v2Floor + " on PATH (node:sqlite); " + nodeProbe.unverifiedCause + ".",
+              );
+            } else if (compareSemver(nodeProbe.version, v2Floor) < 0) {
+              pluginRuntimeErrors.push(
+                "OpenCode V2 plugin requires Node >=" + v2Floor + " (node:sqlite); the PATH node reports " + nodeProbe.version + ".",
+              );
+            }
+          }
+          const retiredAgents = collectRetiredAgentFindings(target, scope, projectRoot);
+          const hasRetiredAgents = retiredAgents.length > 0;
+          const errors = [...result.errors, ...mcpHealth.errors, ...pluginRuntimeErrors, ...retiredAgents];
+          const data = {
+            ...result,
+            errors,
+            ...(hasRetiredAgents ? { retiredAgents } : {}),
+            notes: [...result.notes, ...mcpHealth.notes],
+            mcpHealth,
+            target,
+            scope,
+            // see packages/commands/src/host-health/plugin-version-alignment.ts — transport owns
+            // per-host discovery; absent hook degrades to the not-installed note.
+            pluginVersionNote: formatPluginVersionDoctorNote(
+              target,
+              context.versions.cli ?? "unknown",
+              context.effects.detectPluginVersion?.({ target, scope }) ?? null,
+            ),
+          };
+          return errors.length === 0
+            ? ok("doctor", data)
+            : refusalEnvelope({
+                command: "doctor",
+                status: "refused",
+                code: "doctor.unhealthy",
+                exitCode: 1,
+                message: `${errors.length} issue(s)`,
+                details: data,
+                recovery: doctorRecovery(target, scope, hasRetiredAgents),
+              });
+        };
+
         // The project-scoped diagnosis reads the project around the invocation:
         // on a connection that declared no workspace that is the HOST's
         // checkout, so the report would describe a project the caller never
@@ -675,89 +785,65 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
         // installation, which is this command's own subject), so only the
         // project half refuses. A declared workspace (`--workspace`, or a
         // pinned root's parent) anchors the resolution at `context.cwd`.
-        const unnamedProject = input.scope === "project"
+        if (input.target !== undefined) {
+          const scope: DoctorScope = input.scope ?? "project";
+          const unnamedProject = scope === "project"
+            ? launchDirectoryRefusal("doctor", context, { subject: "the project root this diagnosis reads" })
+            : undefined;
+          if (unnamedProject !== undefined) return unnamedProject;
+          return diagnoseSingleTarget(input.target, scope);
+        }
+
+        const unnamedProject = input.scope !== "global"
           ? launchDirectoryRefusal("doctor", context, { subject: "the project root this diagnosis reads" })
           : undefined;
         if (unnamedProject !== undefined) return unnamedProject;
-        const projectRoot = projectRootAt(context.cwd);
-        const result = await diagnose(input.target, input.scope, projectRoot, context.versions.cli ?? null);
-        // MCP configs are global by default; project-scoped OpenCode uses the
-        // project's own opencode.json, while dsh composes rows in its profile.
-        const projectOpencodeMcpPath = input.target === "opencode" && input.scope === "project"
-          ? path.join(projectRoot, "opencode.json")
-          : undefined;
-        // Concrete, executable recovery commands for the OTHER scope's file.
-        const otherScope = input.scope === "project" ? "global" : "project";
-        const otherScopeDoctorCommand = `mstar doctor --target opencode --scope ${otherScope}`;
-        const otherScopeInitCommand = `mstar init --target opencode --scope ${otherScope}`;
-        const mcpHealth = (() => {
-          if (input.target === "dsh") return diagnoseMcpTarget("dsh", resolveDshProfileDir());
-          const direct = diagnoseMcpTarget(input.target, os.homedir(), undefined, {
-            ...(input.target === "omp" && result.location !== harnessRepoPath
-              ? { ompPluginConfig: path.join(result.location, "mcp.json"), expectedCliVersion: context.versions.cli }
-              : {}),
-            ...(projectOpencodeMcpPath === undefined ? {} : { configFilePath: projectOpencodeMcpPath }),
-            ...(input.target === "opencode" ? { requireNestedV2Shape: true } : {}),
-            otherScopeDoctorCommand,
-            otherScopeInitCommand,
-          });
-          if (input.target === "agy" && direct.status !== "aligned") {
-            const pluginMcpPath = path.join(result.location, "mcp_config.json");
-            if (fs.existsSync(pluginMcpPath)) {
-              return {
-                ...diagnoseMcpTarget("agy", os.homedir(), undefined, { configFilePath: pluginMcpPath }),
-                notes: [...direct.errors.map((error) => `Host-level MCP config: ${error}`)],
-              };
-            }
-          }
-          return direct;
-        })();
-        // The published V2 plugin runs in OpenCode's Node process and needs
-        // node:sqlite (Node >= the floor this CLI declares) - INSTALL.md:70
-        // promises doctor checks it. Probe the PATH node independently of the
-        // doctor's own process runtime: that runtime is not the one a host
-        // launch resolves. A layout that cannot resolve the floor says so
-        // instead of passing silently.
-        const pluginRuntimeErrors: string[] = [];
-        const v2Floor = OPENCODE_V2_NODE_FLOOR;
-        if (input.target === "opencode" && v2Floor === null) {
-          pluginRuntimeErrors.push(
-            "OpenCode V2 plugin requires a Node with native node:sqlite, but this CLI resolves no declared floor " +
-              "(its manifest declares no `engines.node`), so the PATH node was not checked. " +
-              "Reinstall the CLI (`npm i -g @mstar-harness/cli`) so the manifest that declares the floor is reachable.",
-          );
-        } else if (input.target === "opencode" && v2Floor !== null) {
-          const nodeProbe = probePathNodeRuntime();
-          if (nodeProbe.unverifiedCause !== null) {
-            pluginRuntimeErrors.push(
-              "OpenCode V2 plugin requires Node >=" + v2Floor + " on PATH (node:sqlite); " + nodeProbe.unverifiedCause + ".",
-            );
-          } else if (compareSemver(nodeProbe.version, v2Floor) < 0) {
-            pluginRuntimeErrors.push(
-              "OpenCode V2 plugin requires Node >=" + v2Floor + " (node:sqlite); the PATH node reports " + nodeProbe.version + ".",
-            );
-          }
-        }
-        const errors = [...result.errors, ...mcpHealth.errors, ...pluginRuntimeErrors];
-        const data = {
-          ...result,
-          errors,
-          notes: [...result.notes, ...mcpHealth.notes],
-          mcpHealth,
-          target: input.target,
+        const resolvedProjectRoot = projectRootAt(context.cwd);
+        const detected = detectDoctorTargets({
+          projectRoot: resolvedProjectRoot,
           scope: input.scope,
-          // The transport that owns per-host discovery supplies the installed
-          // version; without the hook the note degrades to the not-installed
-          // text instead of inventing a version.
-          pluginVersionNote: formatPluginVersionDoctorNote(
-            input.target,
-            context.versions.cli ?? "unknown",
-            context.effects.detectPluginVersion?.({ target: input.target, scope: input.scope }) ?? null,
-          ),
-        };
-        return errors.length === 0
-          ? ok("doctor", data)
-          : refusalEnvelope({ command: "doctor", status: "refused", code: "doctor.unhealthy", exitCode: 1, message: `${errors.length} issue(s)`, details: data , recovery: "Resolve the health findings listed in the doctor report. Run mstar doctor."});
+        });
+        if (detected.length === 0) {
+          const undetectedMessage = input.scope === undefined
+            ? "No configured Morning Star host target was detected in this project or home directory."
+            : `No configured Morning Star host target was detected for --scope ${input.scope}.`;
+          return refusalEnvelope({
+            command: "doctor",
+            status: "refused",
+            code: "doctor.target-undetected",
+            exitCode: 1,
+            message: undetectedMessage,
+            details: {
+              detectedTargets: [],
+              supportedTargets: [...doctorTargets],
+              projectRoot: resolvedProjectRoot,
+              ...(input.scope === undefined ? {} : { scope: input.scope }),
+            },
+            recovery: "Specify a host target explicitly: mstar doctor --target <target> --scope <project|global> (supported targets are listed in details.supportedTargets).",
+          });
+        }
+        if (detected.length === 1) {
+          const single = detected[0]!;
+          return diagnoseSingleTarget(single.target, single.scope);
+        }
+        const results = [];
+        for (const entry of detected) {
+          const envelope = await diagnoseSingleTarget(entry.target, entry.scope);
+          results.push({ target: entry.target, scope: entry.scope, status: envelope.status, exitCode: envelope.exitCode, result: envelope });
+        }
+        const unhealthy = results.filter((entry) => entry.exitCode !== 0);
+        const details = { detectedTargets: detected, results };
+        if (unhealthy.length === 0) return ok("doctor", details);
+        const names = unhealthy.map((entry) => `${entry.target} (${entry.scope})`).join(", ");
+        return refusalEnvelope({
+          command: "doctor",
+          status: "refused",
+          code: "doctor.unhealthy",
+          exitCode: 1,
+          message: `${unhealthy.length} of ${results.length} detected target(s) reported issues: ${names}`,
+          details,
+          recovery: "Inspect the reported targets individually with `mstar doctor --target <target> --scope <scope>` and resolve each finding.",
+        });
       },
     }),
     command("host.plugin", {

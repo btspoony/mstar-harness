@@ -39,7 +39,14 @@ export function qoderHostQuirks(source: string): string {
   return `${preambleMatch[1]!.trimEnd()}\n\n${qoderMatch[0].trimEnd()}\n`;
 }
 
-export function qoderHostSkill(source: string): string {
+function engineNodeFloor(): string {
+  const engine = JSON.parse(readFileSync(join(root, "packages/engine/package.json"), "utf8")) as { engines?: { node?: string } };
+  const floor = engine.engines?.node?.trim();
+  if (!floor) throw new Error("The runtime Node floor is missing; fix packages/engine/package.json before packaging.");
+  return floor;
+}
+
+export function qoderHostSkill(source: string, nodeFloor: string = engineNodeFloor()): string {
   let result = replaceRequired(source, /^description: .*$/m, 'description: "Host capability and entry adapter for Qoder. Read references/host-quirks.md."');
   result = replaceRequired(result, /## Detect active host\n[\s\S]*?(?=## Runtime Capability Protocol)/, "## Detect active host\n\nThis package targets Qoder. Confirm the session identifies its host as Qoder, then read `references/host-quirks.md`. Run `mstar host detect --signals qoder` when an engine check is available.\n\n");
   result = replaceRequired(
@@ -54,7 +61,7 @@ export function qoderHostSkill(source: string): string {
       "2. **Clarify:** Use `AskUserQuestion` when available; otherwise ask concise Markdown questions after codebase exploration cannot resolve the ambiguity. Plan approval uses `ExitPlanMode`, never a casual clarify prompt.",
       "3. **Plan & `/goal` Projections (No Host Todo Tools):** Do **not** invoke host Todo tools; track progress in Morning Star's own `{HARNESS_DIR}/store.db`, `{PLAN_DIR}`, and `{SDD_DIR}/progress.md`. Host session plans and `/goal` directives are UX projections only, so `store.db` and `{PLAN_DIR}` remain SSOT and host approval is not harness `Done`. Whenever `/goal` exists, bind its objective to the full lifecycle (`pm-iteration` entry lifecycle or full `per-plan → delivery`), never a sub-stage, and sync changes to the SSOT plan in the same round. When Plan mode is active, load `references/plan-mode-bridge.md`.",
       "4. **Host Hooks (Anchor Contract):** Shared lifecycle skills declare four frozen host-agnostic anchors (`direction-lock`, `phase-1-lock`, `phase-2-entry`, `rescheduling-trigger`) via `<!-- host-hook: <anchor> -->` markers inside `skills/mstar-iteration/`. Qoder declares no native host-hook tool, so treat each anchor as a no-op without inventing calls. **Shared-text boundary:** files outside `mstar-host` and canonical commands use capability wording rather than host names, tool names, field names, or extension filenames.",
-      "5. **Skill Root, Runtime & Install:** Resolve skill assets by plugin-qualified skill name (`morning-star-harness:<name>` → `./skills/<name>/references/...`), or via `mstar host skill-root --host qoder --skill <name>` (`resolveSkillRoot`), rather than reading `skills/<name>/...` from a consumer app cwd. Store-backed Node entrypoints require Node `>=24.18.0` with native `node:sqlite`; MCP launches via `npx @mstar-harness/cli mcp`; install, upgrade, and health belong to `mstar-harness doctor --target qoder`, `INSTALL.md`, and package `README.md`. Where no host-native execution seat exists, coordinated writes use the shared CLI or MCP under an independently acquired execution identity (→ `mstar-use-cli/references/plan-and-workflow.md`).",
+      `5. **Skill Root, Runtime & Install:** Resolve skill assets by plugin-qualified skill name (\`morning-star-harness:<name>\` → \`./skills/<name>/references/...\`), or via \`mstar host skill-root --host qoder --skill <name>\` (\`resolveSkillRoot\`), rather than reading \`skills/<name>/...\` from a consumer app cwd. Store-backed Node entrypoints require Node \`${nodeFloor}\` with native \`node:sqlite\`; MCP launches via \`npx @mstar-harness/cli mcp\`; install, upgrade, and uninstall belong to Qoder's plugin manager (\`qoder plugins install <directory>\` / \`qoder plugins uninstall morning-star-harness\`, or **Extensions → Plugins** in Qoder Desktop), \`INSTALL.md\`, and package \`README.md\`; run \`mstar host detect --signals qoder\` to confirm host detection. Where no host-native execution seat exists, coordinated writes use the shared CLI or MCP under an independently acquired execution identity (→ \`mstar-use-cli/references/plan-and-workflow.md\`).`,
       "",
       "",
     ].join("\n"),
@@ -63,9 +70,9 @@ export function qoderHostSkill(source: string): string {
   return result;
 }
 
-export function qoderSkillDocument(file: string, source: string): string {
+export function qoderSkillDocument(file: string, source: string, nodeFloor?: string): string {
   let result = file === "skills/mstar-host/SKILL.md"
-    ? qoderHostSkill(source)
+    ? qoderHostSkill(source, nodeFloor)
     : file === "skills/mstar-host/references/host-quirks.md"
       ? qoderHostQuirks(source)
       : source;
@@ -210,7 +217,7 @@ export function packageQoderPlugin(outputDir: string): string {
       if (!lstatSync(from).isFile()) throw new Error(`Qoder package input is not a regular file: ${file}`);
       const to = join(stage, file);
       mkdirSync(dirname(to), { recursive: true });
-      if (file.startsWith("skills/") && file.endsWith(".md")) writeFileSync(to, qoderSkillDocument(file, readFileSync(from, "utf8")));
+      if (file.startsWith("skills/") && file.endsWith(".md")) writeFileSync(to, qoderSkillDocument(file, readFileSync(from, "utf8"), engine.engines.node));
       else copyFileSync(from, to);
     }
     copyFileSync(join(root, ".qoder-plugin/README.md"), join(stage, "README.md"));

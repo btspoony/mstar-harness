@@ -139,3 +139,69 @@ describe("harness notes paths", () => {
     }
   });
 });
+
+describe("shared doctor auto-detect and retired-agent checks", () => {
+  test("bare doctor without target refuses doctor.target-undetected when no project marker exists", async () => {
+    const root = tempRepo("mstar-local-doctor-none-");
+    try {
+      const result = await executeLocalCommand("doctor", { scope: "project" }, context(root));
+      expect(result).toMatchObject({ status: "refused", code: "doctor.target-undetected", exitCode: 1 });
+      if (result.status !== "ok" && result.status !== "usage") {
+        expect(result.details?.detectedTargets).toEqual([]);
+        expect(String(result.details?.recovery ?? "")).toContain("mstar doctor --target");
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("bare doctor auto-detects project targets and flags retired codex and agy shells without a CLI wrapper", async () => {
+    const root = tempRepo("mstar-local-doctor-retired-");
+    const savedPath = process.env.PATH;
+    try {
+      process.env.PATH = "";
+      mkdirSync(join(root, ".codex", "agents"), { recursive: true });
+      writeFileSync(
+        join(root, ".codex", "agents", "qa-engineer.toml"),
+        "name = \"qa-engineer\"\ncustom = true\n",
+        "utf8",
+      );
+      mkdirSync(join(root, ".agents", "agents"), { recursive: true });
+      writeFileSync(
+        join(root, ".agents", "agents", "qc-specialist-3.md"),
+        "---\nname: qc-specialist-3\n---\n\ncustom\n",
+        "utf8",
+      );
+      const multi = await executeLocalCommand("doctor", {}, context(root));
+      expect(multi).toMatchObject({ status: "refused", code: "doctor.unhealthy", exitCode: 1 });
+      if (multi.status !== "ok" && multi.status !== "usage") {
+        const results = multi.details?.results as Array<{
+          target: string;
+          scope: string;
+          exitCode: number;
+          result: { details?: { retiredAgents?: string[] } };
+        }>;
+        expect(results.map((entry) => [entry.target, entry.scope, entry.exitCode])).toEqual([
+          ["codex", "project", 1],
+          ["agy", "project", 1],
+        ]);
+        const codexRetired = results.find((entry) => entry.target === "codex")?.result.details?.retiredAgents ?? [];
+        const agyRetired = results.find((entry) => entry.target === "agy")?.result.details?.retiredAgents ?? [];
+        expect(codexRetired.join("\n")).toContain("qa-engineer.toml");
+        expect(agyRetired.join("\n")).toContain("qc-specialist-3.md");
+      }
+
+      rmSync(join(root, ".agents"), { recursive: true, force: true });
+      const single = await executeLocalCommand("doctor", {}, context(root));
+      expect(single).toMatchObject({ status: "refused", code: "doctor.unhealthy", exitCode: 1 });
+      if (single.status !== "ok" && single.status !== "usage") {
+        expect(single.details?.target).toBe("codex");
+        expect(single.details?.scope).toBe("project");
+        expect((single.details?.retiredAgents as string[]).join("\n")).toContain("qa-engineer.toml");
+      }
+    } finally {
+      process.env.PATH = savedPath;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

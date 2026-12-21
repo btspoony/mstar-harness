@@ -360,7 +360,7 @@ function assertWorkflowOperationShape(operation: unknown): asserts operation is 
         }
         if (seen.has(id)) {
           throw invalidWorkflowInput(
-            "a plan-rows batch names the same plan id twice; every reviewed plan row appears once in the compass plans list, then recovery: mstar iteration run --compass <path> --operation <id>.",
+            "a plan-rows batch names the same plan id twice; every reviewed plan row appears once in the compass plans list, then rerun mstar iteration run --compass <path> --operation <id>.",
             { plan_id: id },
           );
         }
@@ -824,7 +824,7 @@ async function readPlanRowsEvidence(
     // leave the repair verb unprovable to the reachability lint.
     throw new CoordinationError(
       "coordination.scope-mismatch",
-      "the registered compass belongs to a different iteration than the addressed workflow; repair the pointer with mstar workflow config --workflow <workflow-id> --compass <path> --reason <text>, then recovery: mstar iteration run --compass <path> --operation <id>.",
+      "the registered compass belongs to a different iteration than the addressed workflow; repair the pointer with mstar workflow config --workflow <workflow-id> --compass <path> --reason <text>, then rerun mstar iteration run --compass <path> --operation <id>.",
       { workflow_id: workflowId, compass_path: compass.path, compass_iteration_id: String(compass.doc.iteration_id) },
     );
   }

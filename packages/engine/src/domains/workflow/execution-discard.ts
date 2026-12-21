@@ -136,12 +136,10 @@ export function discardRefusal(facts: ExecutionDiscardFacts): ExecutionDiscardRe
   const missing = promotionMissing(header, facts.rows);
   if (missing.length > 0) {
     const kind = header.type === "iteration" ? "iteration" : header.delivery_kind ?? header.type;
-    const repair = promotionGapDisposition(missing) === "delivery-block"
-      ? `Record the missing delivery block with \`mstar workflow evidence --workflow ${header.id} --reason <text> ` +
-        "--file <payload.json> (positive header revision CAS), then retry the discard."
-      : "No mutating repair exists for a terminal lifecycle's row, kind or registration gap: the header is history and " +
-        "its rows are never rewritten, reopened or completed after the fact. Preserve the execution store as evidence " +
-        "and escalate to the operator or PM; the discard stays refused.";
+    const repair =
+      "No mutating repair exists for a terminal lifecycle's row, kind or registration gap: the header is history and " +
+      "its rows are never rewritten, reopened or completed after the fact. Preserve the execution store as evidence " +
+      "and escalate to the operator or PM; the discard stays refused.";
     return {
       code: "workflow.discard-promotion-missing",
       message:
@@ -161,20 +159,6 @@ export function discardRefusal(facts: ExecutionDiscardFacts): ExecutionDiscardRe
     };
   }
   return undefined;
-}
-
-/**
- * The ONE disposition a promotion gap earns. Only the development delivery
- * block can still be recorded on a terminal header; a row status/completion
- * record, a delivery kind, a branch anchor or a completion policy is history or
- * registration and is never rewritten after the close.
- */
-export type PromotionGapDisposition = "delivery-block" | "preserve-and-escalate";
-
-export function promotionGapDisposition(missing: readonly string[]): PromotionGapDisposition {
-  return missing.length > 0 && missing.every((entry) => entry.startsWith("delivery.compound"))
-    ? "delivery-block"
-    : "preserve-and-escalate";
 }
 
 /**

@@ -198,7 +198,7 @@ function failed(
       exitCode: 1,
       message: error instanceof Error ? error.message : String(error),
       ...(mergedDetails === undefined ? {} : { details: mergedDetails }),
-      recovery: "Inspect the reported error and current verification state with mstar verify status --workflow <workflow-id> --harness <dir> (or verify the control root with mstar harness paths).",
+      recovery: "Inspect the reported error and current verification state with mstar verify status --workflow <workflow-id> --plan <plan-id> --harness <dir> (omit --plan when workflow and plan match, or verify the control root with mstar harness paths).",
     });
   }
   // reachability: manual — each VerificationError code names the exact verb recovery matching the live verify --help flags.
@@ -210,28 +210,28 @@ function failed(
     message: error.message,
     details: withVerifyContext(error.details, refusalContext),
     recovery: error.code === "verify.manifest-not-found"
-      ? "Initialize verification state with mstar verify init --workflow <workflow-id> --plan <plan-id>, then retry."
+      ? "Initialize verification state with mstar verify init --workflow <workflow-id> --plan <plan-id> (scoping evidence to <workflow-id>/<plan-id> when distinct), then retry."
       : error.code === "verify.manifest-conflict"
-        ? "Inspect the existing manifest with mstar verify status --workflow <workflow-id>, then rerun the same command with matching flags (for example matching --prototype-revision, or matching plan id and cadence on init), or use a distinct --workflow id."
+        ? "Inspect the existing manifest with mstar verify status --workflow <workflow-id> [--plan <plan-id>], then rerun the same command with matching flags (for example matching --prototype-revision, or matching plan id and cadence on init), or use a distinct --workflow id."
         : error.code === "verify.packet-contaminated"
-          ? "Capture a clean observation without source files, diff headers, or review reports, then retry mstar verify packet --workflow <workflow-id> --cp <CPk> --observation <abs-path> (or --observation-text <text>, or --base-observation <abs-path> --cp-observation <abs-path> for async-sidecar)."
+          ? "Capture a clean observation without source files, diff headers, or review reports, then retry mstar verify packet --workflow <workflow-id> [--plan <plan-id>] --cp <CPk> --observation <abs-path> (or --observation-text <text>, or --base-observation <abs-path> --cp-observation <abs-path> for async-sidecar)."
           : error.code === "verify.attempt-duplicate"
-            ? "Inspect recorded attempts with mstar verify status --workflow <workflow-id>, then retry with a fresh --attempt-id or omit --attempt-id to auto-allocate the next sequence id."
+            ? "Inspect recorded attempts with mstar verify status --workflow <workflow-id> [--plan <plan-id>], then retry with a fresh --attempt-id or omit --attempt-id to auto-allocate the next sequence id."
             : error.code === "verify.memo-not-found"
-              ? "Inspect recorded Steering Memos with mstar verify status --workflow <workflow-id>, then retry mstar verify resolve-memo --workflow <workflow-id> --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived>."
+              ? "Inspect recorded Steering Memos with mstar verify status --workflow <workflow-id> [--plan <plan-id>], then retry mstar verify resolve-memo --workflow <workflow-id> [--plan <plan-id>] --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived>."
               : error.code === "verify.memo-already-resolved"
-                ? "Inspect the resolved memo with mstar verify status --workflow <workflow-id>; resolved memos are immutable, so record a new attempt with mstar verify record --workflow <workflow-id> --cp <CPk> --verdict <verdict> if verification changed."
+                ? "Inspect the resolved memo with mstar verify status --workflow <workflow-id> [--plan <plan-id>]; resolved memos are immutable, so record a new attempt with mstar verify record --workflow <workflow-id> [--plan <plan-id>] --cp <CPk> --verdict <verdict> if verification changed."
                 : error.code === "verify.recovery-invalid"
-                  ? "For fixed-and-reverified, either record a post-failure on-track attempt for the same CP (optionally pass --recovery-attempt <attempt-id>) or pass a non-empty --reason <text>; then retry mstar verify resolve-memo --workflow <workflow-id> --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived>."
+                  ? "For fixed-and-reverified, either record a post-failure on-track attempt for the same CP (optionally pass --recovery-attempt <attempt-id>) or pass a non-empty --reason <text>; then retry mstar verify resolve-memo --workflow <workflow-id> [--plan <plan-id>] --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived>."
                   : id === "verify.init"
                     ? "Correct the inputs and rerun mstar verify init --workflow <workflow-id> --plan <plan-id>."
                     : id === "verify.packet"
-                      ? "Correct the inputs and rerun mstar verify packet --workflow <workflow-id> --cp <CPk> --observation <abs-path> (or --observation-text <text>, or --base-observation <abs-path> --cp-observation <abs-path> for async-sidecar)."
+                      ? "Correct the inputs and rerun mstar verify packet --workflow <workflow-id> [--plan <plan-id>] --cp <CPk> --observation <abs-path> (or --observation-text <text>, or --base-observation <abs-path> --cp-observation <abs-path> for async-sidecar)."
                       : id === "verify.record"
-                        ? "Correct the inputs and rerun mstar verify record --workflow <workflow-id> --cp <CPk> --verdict <on-track|impl-drift|prototype-drift|goal-or-assumption-break|evidence-missing>."
+                        ? "Correct the inputs and rerun mstar verify record --workflow <workflow-id> [--plan <plan-id>] --cp <CPk> --verdict <on-track|impl-drift|prototype-drift|goal-or-assumption-break|evidence-missing>."
                         : id === "verify.resolve-memo"
-                          ? "Correct the inputs and rerun mstar verify resolve-memo --workflow <workflow-id> --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived>."
-                          : "Correct the inputs and rerun mstar verify status --workflow <workflow-id>.",
+                          ? "Correct the inputs and rerun mstar verify resolve-memo --workflow <workflow-id> [--plan <plan-id>] --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived>."
+                          : "Correct the inputs and rerun mstar verify status --workflow <workflow-id> [--plan <plan-id>].",
   });
 }
 

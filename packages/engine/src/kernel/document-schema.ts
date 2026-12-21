@@ -575,7 +575,7 @@ export function validateDocumentFrontmatterExtraction(
             "high",
             "document.frontmatter.invalid",
             `${source}:${delegationEntry.line}: invalid delegation \u2014 accepted values: a non-blank scalar, not ${shape}`,
-            "omit delegation (defaults to forbidden for leaf roles) or set delegation: forbidden",
+            "omit delegation (defaults to forbidden for leaf roles)",
           ),
         );
       } else if (isBlankScalar || isEmptyMap) {
@@ -584,7 +584,7 @@ export function validateDocumentFrontmatterExtraction(
             "high",
             "document.frontmatter.missing",
             `${source}:${delegationEntry.line}: missing required field delegation`,
-            "omit delegation (defaults to forbidden for leaf roles) or set delegation: forbidden",
+            "omit delegation (defaults to forbidden for leaf roles)",
           ),
         );
       }

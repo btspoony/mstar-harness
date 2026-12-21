@@ -107,6 +107,10 @@ describe("Qoder release package", () => {
       const hostSkill = readFileSync(join(hostRoot, "SKILL.md"), "utf8");
       expect(hostSkill).toContain("references/host-quirks.md");
       expect(hostSkill).toContain("references/plan-mode-bridge.md");
+      expect(hostSkill).toContain(`Node \`${engine.engines.node}\``);
+      expect(hostSkill).toContain("qoder plugins install <directory>");
+      expect(hostSkill).toContain("mstar host detect --signals qoder");
+      expect(hostSkill).not.toContain("doctor --target qoder");
       expect(hostSkill).not.toContain("references/zcode.md");
       expect(existsSync(join(hostRoot, "references/host-quirks.md"))).toBe(true);
       expect(existsSync(join(hostRoot, "references/plan-mode-bridge.md"))).toBe(true);

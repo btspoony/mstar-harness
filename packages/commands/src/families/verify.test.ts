@@ -961,4 +961,119 @@ describe("verify command family", () => {
     }, ctx);
     expect(paddedStatus.status).toBe("ok");
   });
+
+  test("verify refusal recoveries name --plan <plan-id> where accepted and <workflow-id>/<plan-id> on manifest-not-found", async () => {
+    const f = fixture();
+    const ctx = invocation(f.root);
+    const recoveryOf = (res: { status: string; recovery?: string; details?: Record<string, unknown> }): string =>
+      typeof res.recovery === "string"
+        ? res.recovery
+        : typeof res.details?.recovery === "string"
+          ? res.details.recovery
+          : "";
+
+    const missing = await executeCommand("verify.resolve-memo", {
+      workflow: "wf-missing",
+      plan: "plan-a",
+      memo: "memo-001",
+      disposition: "owner-waived",
+      reason: "none",
+      harness: f.harness,
+    }, ctx);
+    expect(missing).toMatchObject({ status: "refused", code: "verify.manifest-not-found" });
+    expect(recoveryOf(missing)).toContain("--plan <plan-id>");
+    expect(recoveryOf(missing)).toContain("<workflow-id>/<plan-id>");
+
+    await executeCommand("verify.init", {
+      workflow: "wf-rec-msg",
+      plan: "plan-sync",
+      planFile: f.syncPlan,
+      harness: f.harness,
+    }, ctx);
+
+    const conflict = await executeCommand("verify.init", {
+      workflow: "wf-rec-msg",
+      plan: "plan-sync",
+      prototypeRevision: "p9",
+      harness: f.harness,
+    }, ctx);
+    expect(conflict).toMatchObject({ status: "refused", code: "verify.manifest-conflict" });
+    expect(recoveryOf(conflict)).toContain("--plan plan-sync");
+
+    const contaminated = await executeCommand("verify.packet", {
+      workflow: "wf-rec-msg",
+      plan: "plan-sync",
+      cp: "CP1",
+      observation: f.contaminatedObs,
+      harness: f.harness,
+    }, ctx);
+    expect(contaminated).toMatchObject({ status: "refused", code: "verify.packet-contaminated" });
+    expect(recoveryOf(contaminated)).toContain("--plan plan-sync");
+
+    const first = await executeCommand("verify.record", {
+      workflow: "wf-rec-msg",
+      plan: "plan-sync",
+      cp: "CP1",
+      verdict: "impl-drift",
+      attemptId: "att-1",
+      summary: "drift",
+      harness: f.harness,
+    }, ctx);
+    expect(first.status).toBe("ok");
+    const memoId = String((dataOf(first).memo as { memo_id: string }).memo_id);
+
+    const dup = await executeCommand("verify.record", {
+      workflow: "wf-rec-msg",
+      plan: "plan-sync",
+      cp: "CP1",
+      verdict: "on-track",
+      attemptId: "att-1",
+      harness: f.harness,
+    }, ctx);
+    expect(dup).toMatchObject({ status: "refused", code: "verify.attempt-duplicate" });
+    expect(recoveryOf(dup)).toContain("--plan plan-sync");
+
+    const memoMissing = await executeCommand("verify.resolve-memo", {
+      workflow: "wf-rec-msg",
+      plan: "plan-sync",
+      memo: "memo-does-not-exist",
+      disposition: "owner-waived",
+      reason: "none",
+      harness: f.harness,
+    }, ctx);
+    expect(memoMissing).toMatchObject({ status: "refused", code: "verify.memo-not-found" });
+    expect(recoveryOf(memoMissing)).toContain("--plan <plan-id>");
+
+    const invalidRecovery = await executeCommand("verify.resolve-memo", {
+      workflow: "wf-rec-msg",
+      plan: "plan-sync",
+      memo: memoId,
+      disposition: "fixed-and-reverified",
+      recoveryAttempt: "att-missing",
+      harness: f.harness,
+    }, ctx);
+    expect(invalidRecovery).toMatchObject({ status: "refused", code: "verify.recovery-invalid" });
+    expect(recoveryOf(invalidRecovery)).toContain("--plan plan-sync");
+
+    const resolved = await executeCommand("verify.resolve-memo", {
+      workflow: "wf-rec-msg",
+      plan: "plan-sync",
+      memo: memoId,
+      disposition: "owner-waived",
+      reason: "accepted",
+      harness: f.harness,
+    }, ctx);
+    expect(resolved.status).toBe("ok");
+
+    const alreadyResolved = await executeCommand("verify.resolve-memo", {
+      workflow: "wf-rec-msg",
+      plan: "plan-sync",
+      memo: memoId,
+      disposition: "owner-waived",
+      reason: "again",
+      harness: f.harness,
+    }, ctx);
+    expect(alreadyResolved).toMatchObject({ status: "refused", code: "verify.memo-already-resolved" });
+    expect(recoveryOf(alreadyResolved)).toContain("--plan <plan-id>");
+  });
 });
