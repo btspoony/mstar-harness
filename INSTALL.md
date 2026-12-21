@@ -732,6 +732,7 @@ The CLI prints a version-1 JSON envelope containing `issueUrl`, the review promp
 
 ```json
 {
+  "action": "report",
   "title": "Synthetic example",
   "command": "mstar status",
   "arguments": ["--workflow", "wf-synthetic"],
