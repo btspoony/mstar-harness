@@ -1222,6 +1222,15 @@ describe("mstar worktree cleanup — apply executes exactly the current remove r
       expect(rows).toContain("refuse | local-branch | iteration-stack/wf-9/s01 | cleanup.refuse.open-pr-base");
       expect(rows).not.toContain("remove | local-branch | iteration-stack/wf-9/s01");
       expect(git(["for-each-ref", "refs/heads/iteration-stack/wf-9/s01"], fx.root)).not.toBe("");
+      // see skills/mstar-branch-worktree/references/worktree-cleanup.md — the
+      // only non-ancestor layer candidate is refused as an open PR base, so
+      // the merged-PR proof probe never runs for it.
+      const mergedProbes = readGhLog(shim.logPath).filter((entry) => {
+        if (entry.argv[0] !== "pr" || entry.argv[1] !== "list") return false;
+        const stateIndex = entry.argv.indexOf("--state");
+        return entry.argv[stateIndex + 1] === "merged";
+      });
+      expect(mergedProbes, `merged-PR probes: ${JSON.stringify(mergedProbes.map((entry) => entry.argv))}`).toHaveLength(0);
     } finally {
       rmSync(fx.root, { recursive: true, force: true });
     }
