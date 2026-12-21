@@ -1278,7 +1278,7 @@ export function assertIssueWriteSeat(actor: string): void {
   if (!ISSUE_WRITE_SEATS.has(seat)) {
     throw new IssueError(
       "issue.scope-refused",
-      `Actor "${actor}" does not hold an authorized repository-scoped issue-write seat (${ISSUE_WRITE_SEAT_LIST}). Issue writes are restricted to lead seats that own the confirmed outcome; leaf seats return evidence and never write the store.`,
+      `Actor "${actor}" does not hold an authorized issue-write seat (${ISSUE_WRITE_SEAT_LIST}). Repository-scoped issue writes are restricted to lead seats that own the confirmed outcome; leaf seats return evidence and never write the store.`,
     );
   }
 }
