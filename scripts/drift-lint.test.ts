@@ -3653,6 +3653,25 @@ describe("checkUserFacingDocReferences — Guard 20 user-facing doc references",
     }
   });
 
+  test("unrelated negation words do not mask retired names or flags", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-guard20-"));
+    try {
+      writeRepo(dir, [
+        "The runtime exposes no alias for `mstar_report`.",
+        "The runtime exposes no alias for `store init --discard-legacy`.",
+        "Do not use `mstar_report`.",
+        "The server publishes no `mstar_store` tool.",
+      ].join("\n"));
+      const result = checkUserFacingDocReferences(dir, inventory());
+      expect(result.failures.some((row) => row.includes("INSTALL.md:1") && row.includes("mstar_report"))).toBe(true);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:2") && row.includes("--discard-legacy"))).toBe(true);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:3"))).toBe(false);
+      expect(result.failures.some((row) => row.includes("INSTALL.md:4"))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("token-local negation does not mask other mentions and shell lines scan every command", () => {
     const dir = mkdtempSync(join(tmpdir(), "drift-guard20-"));
     try {

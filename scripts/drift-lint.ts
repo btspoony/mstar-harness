@@ -3067,9 +3067,9 @@ function maskInstallRetiredTable(rel: string, text: string): string {
 }
 
 function hasNegatedMention(text: string, index: number): boolean {
-  const prefix = text.slice(Math.max(0, index - 80), index);
+  const prefix = text.slice(0, index);
   const suffix = text.slice(index, index + 80);
-  return /(?<![\w-])(?:removed|retired|retires|never|without|not|no longer|no)(?![\w-])[^.;]*$/i.test(prefix) ||
+  return /(?<![\w-])(?:do not use|do not|not|never|without|no longer|no|removed|retired|retires)\s+$/i.test(prefix) ||
     /^`?[^`]*`?\s*(?:(?:is|are|was|were)\s+(?:not|never|no longer|removed|retired|retires)|(?:not|no longer|removed|retired|retires))\b/i.test(suffix);
 }
 
@@ -3142,7 +3142,9 @@ export function checkUserFacingDocReferences(
       }
       for (const flag of Object.keys(RETIRED_CLI_FLAGS)) {
         const flagIndex = normalized.indexOf(flag);
-        if (flagIndex >= 0 && !hasNegatedMention(normalized, flagIndex)) {
+        if (flagIndex < 0) continue;
+        const openingBacktick = normalized.lastIndexOf("`", flagIndex);
+        if (!hasNegatedMention(normalized, openingBacktick >= 0 ? openingBacktick : flagIndex)) {
           failures.push(`${rel}:${index + 1} references retired CLI flag "${flag}"`);
         }
       }
