@@ -757,16 +757,11 @@ select.ctl { cursor: pointer; max-width: 180px; }
     <button class="proto-btn" data-screen="overview" aria-pressed="true" data-t="screen.overview">Overview</button>
     <button class="proto-btn" data-screen="issues" aria-pressed="false" data-t="screen.issues">Issues</button>
     <button class="proto-btn" data-screen="issue-detail" aria-pressed="false" data-t="screen.issueDetail">Issue detail</button>
-    <button class="proto-btn" data-screen="workflows" aria-pressed="false" data-t="screen.workflows">Workflows</button>
-    <button class="proto-btn" data-screen="workflow-detail" aria-pressed="false" data-t="screen.workflowDetail">Workflow detail</button>
-    <button class="proto-btn" data-screen="iterations" aria-pressed="false" data-t="screen.iterations">Iterations</button>
-    <button class="proto-btn" data-screen="iteration-detail" aria-pressed="false" data-t="screen.iterationDetail">Iteration detail</button>
     <button class="proto-btn" data-screen="milestones" aria-pressed="false" data-t="screen.milestones">Milestones</button>
-    <button class="proto-btn" data-screen="runtime" aria-pressed="false" data-t="screen.runtime">Runtime</button>
   </div>
   <div class="proto-group">
     <span class="proto-group-label" data-t="proto.dsh">dsh</span>
-    <button class="proto-btn" data-screen="sidebar-focus" aria-pressed="false" data-t="screen.sidebarFocus">Sidebar · focus</button>
+    <button class="proto-btn" data-screen="sidebar-overview" aria-pressed="false" data-t="screen.sidebarOverview">Sidebar · overview</button>
     <button class="proto-btn" data-screen="sidebar-issues" aria-pressed="false" data-t="screen.sidebarIssues">Sidebar · issues</button>
     <button class="proto-btn" data-screen="sidebar-narrow" aria-pressed="false" data-t="screen.sidebarNarrow">Sidebar · narrow</button>
     <button class="proto-btn" data-screen="sidebar-milestones" aria-pressed="false" data-t="screen.sidebarMilestones">Sidebar · milestones</button>
@@ -792,7 +787,6 @@ select.ctl { cursor: pointer; max-width: 180px; }
       <button class="nav-btn" data-dest="overview" data-t="nav.overview" aria-current="page">Overview</button>
       <button class="nav-btn" data-dest="issues" data-t="nav.issues">Issues</button>
       <button class="nav-btn" data-dest="milestones" data-t="nav.milestones">Milestones</button>
-      <button class="nav-btn" data-dest="runtime" data-t="nav.runtime">Runtime</button>
     </nav>
     <div class="header-right">
       <div class="seg" role="group" aria-label="Language" data-lang-group>
@@ -821,99 +815,6 @@ select.ctl { cursor: pointer; max-width: 180px; }
 
       <div class="overview-grid">
         <div class="ov-col">
-<!-- active workflow + plan board -->
-        <section class="panel ov-workflow" aria-labelledby="ov-wf-title">
-          <div class="panel-head">
-            <h2 class="panel-title" id="ov-wf-title" data-t="ov.activeWorkflow">Active workflow</h2>
-            <span class="panel-meta">
-              <span><span class="num mono">7</span> <span data-t="f.plansLower">plans</span></span>
-              <span aria-hidden="true">·</span>
-              <span class="status tone-running is-strong"><span class="dot"></span><span class="label">running</span></span>
-            </span>
-          </div>
-          <div class="panel-body">
-            <div class="wf-summary">
-              <span class="wf-id">issue-project-move</span>
-              <span class="muted t-11" data-t="f.type">Type</span>
-              <span class="chip">plan</span>
-              <span class="status tone-strong"><span class="dot"></span><span class="label mono">phase-2-execute</span></span>
-              <button class="link" style="margin-left:auto" data-go-screen="workflow-detail" data-t="ov.openWorkflow">Open workflow</button>
-            </div>
-            <div class="branch-line">
-              <span class="branch-anchor"><span data-t="f.base">Base</span> <b>main</b></span>
-              <span class="branch-arrow" aria-hidden="true">→</span>
-              <span class="branch-anchor"><span data-t="f.workBranch">Work branch</span> <b>issue-project-move</b></span>
-              <span class="branch-arrow" aria-hidden="true">→</span>
-              <span class="branch-anchor"><span data-t="f.integration">Integration</span> <b>issue-project-move</b></span>
-              <span class="branch-arrow" aria-hidden="true">→</span>
-              <span class="branch-anchor"><span data-t="f.target">Target</span> <b>main</b></span>
-            </div>
-          </div>
-          <table class="table">
-            <colgroup><col style="width:35%"><col style="width:27%"><col style="width:16%"><col style="width:13%"><col style="width:9%"></colgroup>
-            <thead>
-              <tr>
-                <th data-t="f.plan">Plan</th>
-                <th data-t="f.title">Title</th>
-                <th data-t="f.status">Status</th>
-                <th data-t="f.progress">Progress</th>
-                <th data-t="f.done">Done</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr class="is-link" data-go-screen="workflow-detail">
-                <td class="mono t-12">20YYMMDD-issue-project-move</td>
-                <td class="t-title secondary">Move issue ownership into the project domain</td>
-                <td><span class="status tone-inprogress"><span class="dot"></span><span class="label mono">InProgress</span></span></td>
-                <td><span class="num mono t-12">3/6</span> <span class="bar" style="display:inline-block;width:32px;vertical-align:middle;margin-left:4px"><i style="width:50%"></i></span></td>
-                <td><span class="muted mono t-11">—</span></td>
-              </tr>
-              <tr class="is-link" data-go-screen="workflow-detail">
-                <td class="mono t-12">20YYMMDD-issue-flow-restyle</td>
-                <td class="t-title secondary">Restyle the issue-flow chart</td>
-                <td><span class="status tone-inreview"><span class="dot"></span><span class="label mono">InReview</span></span></td>
-                <td><span class="num mono t-12">4/4</span> <span class="bar" style="display:inline-block;width:32px;vertical-align:middle;margin-left:4px"><i style="width:100%"></i></span></td>
-                <td><span class="muted mono t-11">—</span></td>
-              </tr>
-              <tr class="is-link" data-go-screen="workflow-detail">
-                <td class="mono t-12">20YYMMDD-dashboard-density</td>
-                <td class="t-title secondary">Density pass over the four destinations</td>
-                <td><span class="status tone-todo"><span class="dot"></span><span class="label mono">Todo</span></span></td>
-                <td><span class="num mono t-12">0/4</span> <span class="bar" style="display:inline-block;width:32px;vertical-align:middle;margin-left:4px"><i style="width:0%"></i></span></td>
-                <td><span class="muted mono t-11">—</span></td>
-              </tr>
-              <tr class="is-link" data-go-screen="workflow-detail">
-                <td class="mono t-12">20YYMMDD-catalog-pin-warning</td>
-                <td class="t-title secondary">Surface catalog pin conflicts</td>
-                <td><span class="status tone-todo"><span class="dot"></span><span class="label mono">Todo</span></span></td>
-                <td><span class="num mono t-12">0/3</span> <span class="bar" style="display:inline-block;width:32px;vertical-align:middle;margin-left:4px"><i style="width:0%"></i></span></td>
-                <td><span class="muted mono t-11">—</span></td>
-              </tr>
-              <tr class="is-link" data-go-screen="workflow-detail">
-                <td class="mono t-12">20YYMMDD-panel-retirement</td>
-                <td class="t-title secondary">Retire the event log and meta dock</td>
-                <td><span class="status tone-done"><span class="dot"></span><span class="label mono">Done</span></span></td>
-                <td><span class="num mono t-12">5/5</span> <span class="bar is-done" style="display:inline-block;width:32px;vertical-align:middle;margin-left:4px"><i style="width:100%"></i></span></td>
-                <td><span class="muted mono t-11" title="2026-10-19 09:12">10-19</span></td>
-              </tr>
-              <tr class="is-link" data-go-screen="workflow-detail">
-                <td class="mono t-12">20YYMMDD-milestone-board</td>
-                <td class="t-title secondary">Milestone board read path</td>
-                <td><span class="status tone-done"><span class="dot"></span><span class="label mono">Done</span></span></td>
-                <td><span class="num mono t-12">6/6</span> <span class="bar is-done" style="display:inline-block;width:32px;vertical-align:middle;margin-left:4px"><i style="width:100%"></i></span></td>
-                <td><span class="muted mono t-11" title="2026-10-14 16:40">10-14</span></td>
-              </tr>
-              <tr class="is-link" data-go-screen="workflow-detail">
-                <td class="mono t-12">20YYMMDD-milestone-board-ux</td>
-                <td class="t-title secondary">Milestone board UX pass</td>
-                <td><span class="status tone-done"><span class="dot"></span><span class="label mono">Done</span></span></td>
-                <td><span class="num mono t-12">8/8</span> <span class="bar is-done" style="display:inline-block;width:32px;vertical-align:middle;margin-left:4px"><i style="width:100%"></i></span></td>
-                <td><span class="muted mono t-11" title="2026-10-08 11:05">10-08</span></td>
-              </tr>
-            </tbody>
-          </table>
-        </section>
-
         <!-- issue flow trend (compact) -->
         <section class="panel ov-flow" aria-labelledby="ov-flow-title">
           <div class="panel-head">
@@ -1016,58 +917,16 @@ select.ctl { cursor: pointer; max-width: 180px; }
         </section>
 
                 </div>
-
-<!-- latest iteration + removed gate stepper, compacted -->
-        <section class="panel ov-iteration" aria-labelledby="ov-iter-title">
-          <div class="panel-head">
-            <h2 class="panel-title" id="ov-iter-title" data-t="ov.latestIteration">Latest iteration</h2>
-            <span class="mono t-12">iter-1</span>
-            <span class="chip">active</span>
-            <button class="link" style="margin-left:auto" data-go-screen="iteration-detail" data-t="ov.openIteration">Open iteration</button>
-          </div>
-          <div class="panel-body">
-            <div class="ov-iter-body">
-              <div class="ov-iter-facts">
-                <div class="ov-iter-id">iter-1</div>
-                <div class="ov-iter-sub">
-                  <span class="status tone-active"><span class="dot"></span><span class="label" data-t="ov.compassActive">compass active</span></span>
-                  <span aria-hidden="true">·</span><span class="mono">phase-1-direction</span>
-                  <span aria-hidden="true">·</span><span><span class="num">3</span> <span data-t="f.plansLower">plans</span></span>
-                  <span aria-hidden="true">·</span><span><span class="num">5</span> <span data-t="f.documentsLower">documents</span></span>
-                  <span aria-hidden="true">·</span><span class="mono" data-t="ov.startedAt">started 10-25 09:10</span>
-                </div>
-              </div>
-              <div class="ov-iter-gate">
-                <div class="gate" role="group" aria-label="Phase gate" data-t-aria="gate.label" aria-describedby="ov-gate-desc">
-                  <div class="gate-track">
-                    <div class="gate-step is-done"><span class="glyph" aria-hidden="true">✓</span><span class="gate-label" data-t="gate.step1">Start</span></div>
-                    <div class="gate-step is-current" aria-current="step"><span class="glyph" aria-hidden="true">●</span><span class="gate-label" data-t="gate.step2">Execute</span></div>
-                    <div class="gate-step"><span class="glyph" aria-hidden="true">3</span><span class="gate-label" data-t="gate.step3">Close</span></div>
-                    <div class="gate-step"><span class="glyph" aria-hidden="true">4</span><span class="gate-label" data-t="gate.step4">PR delivery</span></div>
-                    <div class="gate-step"><span class="glyph" aria-hidden="true">5</span><span class="gate-label" data-t="gate.step5">Merge ready</span></div>
-                  </div>
-                  <span class="gate-meta" id="ov-gate-desc"><span class="dot tone-warning"></span><b class="num">3</b> <span data-t="ov.violations">violations</span></span>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
       </div>
 
-      <!-- identity line: the removed meta dock + freshness footer, compacted -->
+      <!-- identity line -->
       <div class="identity-line">
         <span data-t="id.plugin">@mstar-harness/dsh</span>
         <b class="id-strong">v4.0.9</b>
         <span class="sep" aria-hidden="true">·</span>
         <span class="id-strong">{HARNESS_DIR}</span>
         <span class="sep" aria-hidden="true">·</span>
-        <span data-t="id.projection">projection current</span>
-        <span class="sep" aria-hidden="true">·</span>
-        <span data-t="id.built">built 13:56:02</span>
-        <span class="sep" aria-hidden="true">·</span>
         <span data-t="id.read">read 13:58:04</span>
-        <span class="spacer"></span>
-        <span class="mono">store rev <span class="num">1224</span></span>
       </div>
     </section>
 
@@ -1466,579 +1325,6 @@ select.ctl { cursor: pointer; max-width: 180px; }
       </div>
     </section>
 
-    <!-- -------------------------------- Runtime ---------------------------- -->
-    <!-- The execution graph, and the destination's first screen: one panel per
-         workflow, each with its delivery branch chain and the plans under it. The
-         two browsers are this screen's drilldowns (`.app-nav` below), not
-         destinations of their own, so a workflow opens from here and returns here. -->
-    <section class="screen" data-screen="runtime" hidden>
-      <div class="screen-head">
-        <h1 data-t="nav.runtime">Runtime</h1>
-        <div class="screen-meta">
-          <span><span class="num mono">2</span> <span data-t="wf.count">workflows</span></span>
-          <span aria-hidden="true">·</span>
-          <span><span data-t="rt.readAt">read</span> <span class="mono">13:58:02</span></span>
-        </div>
-      </div>
-
-      <nav class="app-nav" aria-label="Runtime" data-t-aria="nav.runtime">
-        <button class="nav-btn" data-go-screen="runtime" aria-current="page" data-t="nav.runtime">Runtime</button>
-        <button class="nav-btn" data-go-screen="workflows" data-t="nav.workflows">Workflows</button>
-        <button class="nav-btn" data-go-screen="iterations" data-t="nav.iterations">Iterations</button>
-      </nav>
-
-      <section class="panel">
-        <div class="panel-head">
-          <h2 class="panel-title mono">issue-project-move</h2>
-          <span class="panel-meta">
-            <span><span class="num mono">7</span> <span data-t="f.plansLower">plans</span></span>
-            <span aria-hidden="true">·</span>
-            <span class="status tone-running is-strong"><span class="dot"></span><span class="label">running</span></span>
-          </span>
-        </div>
-        <div class="panel-body">
-          <div class="wf-summary">
-            <span class="muted t-11" data-t="f.type">Type</span>
-            <span class="chip">plan</span>
-            <span class="status tone-strong"><span class="dot"></span><span class="label mono">phase-2-execute</span></span>
-            <button class="link" style="margin-left:auto" data-go-screen="workflow-detail" data-t="ov.openWorkflow">Open workflow</button>
-          </div>
-          <div class="branch-line">
-            <span class="branch-anchor"><span data-t="f.base">Base</span> <b>main</b></span>
-            <span class="branch-arrow" aria-hidden="true">→</span>
-            <span class="branch-anchor"><span data-t="f.workBranch">Work branch</span> <b>issue-project-move</b></span>
-            <span class="branch-arrow" aria-hidden="true">→</span>
-            <span class="branch-anchor"><span data-t="f.target">Target</span> <b>main</b></span>
-          </div>
-        </div>
-        <div class="table-wrap">
-          <table class="table" data-narrow-cols="2">
-            <colgroup><col style="width:340px"><col><col style="width:150px"><col style="width:110px"></colgroup>
-            <thead>
-              <tr>
-                <th data-t="f.planId">Plan</th><th data-t="f.status">Status</th>
-                <th data-t="f.progress">Progress</th><th class="t-num" data-t="f.done">Done</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr><td class="mono t-12">20YYMMDD-issue-project-move</td>
-                <td><span class="status tone-inprogress"><span class="dot"></span><span class="label mono">InProgress</span></span></td>
-                <td><span class="num mono t-12">3/6</span> <span class="bar" style="display:inline-block;width:32px;vertical-align:middle;margin-left:4px"><i style="width:50%"></i></span></td>
-                <td class="t-num muted mono t-11">—</td></tr>
-              <tr><td class="mono t-12">20YYMMDD-issue-flow-restyle</td>
-                <td><span class="status tone-inreview"><span class="dot"></span><span class="label mono">InReview</span></span></td>
-                <td><span class="num mono t-12">4/4</span> <span class="bar" style="display:inline-block;width:32px;vertical-align:middle;margin-left:4px"><i style="width:100%"></i></span></td>
-                <td class="t-num muted mono t-11">—</td></tr>
-              <tr><td class="mono t-12">20YYMMDD-dashboard-density</td>
-                <td><span class="status tone-todo"><span class="dot"></span><span class="label mono">Todo</span></span></td>
-                <td><span class="num mono t-12">0/4</span> <span class="bar" style="display:inline-block;width:32px;vertical-align:middle;margin-left:4px"><i style="width:0%"></i></span></td>
-                <td class="t-num muted mono t-11">—</td></tr>
-              <tr><td class="mono t-12">20YYMMDD-catalog-pin-warning</td>
-                <td><span class="status tone-todo"><span class="dot"></span><span class="label mono">Todo</span></span></td>
-                <td><span class="num mono t-12">0/3</span> <span class="bar" style="display:inline-block;width:32px;vertical-align:middle;margin-left:4px"><i style="width:0%"></i></span></td>
-                <td class="t-num muted mono t-11">—</td></tr>
-              <tr><td class="mono t-12">20YYMMDD-panel-retirement</td>
-                <td><span class="status tone-done"><span class="dot"></span><span class="label mono">Done</span></span></td>
-                <td><span class="num mono t-12">5/5</span> <span class="bar" style="display:inline-block;width:32px;vertical-align:middle;margin-left:4px"><i style="width:100%"></i></span></td>
-                <td class="t-num mono t-11 muted">10-19 09:12</td></tr>
-              <tr><td class="mono t-12">20YYMMDD-milestone-board</td>
-                <td><span class="status tone-done"><span class="dot"></span><span class="label mono">Done</span></span></td>
-                <td><span class="num mono t-12">6/6</span> <span class="bar" style="display:inline-block;width:32px;vertical-align:middle;margin-left:4px"><i style="width:100%"></i></span></td>
-                <td class="t-num mono t-11 muted">10-14 16:40</td></tr>
-              <tr><td class="mono t-12">20YYMMDD-milestone-board-ux</td>
-                <td><span class="status tone-done"><span class="dot"></span><span class="label mono">Done</span></span></td>
-                <td><span class="num mono t-12">8/8</span> <span class="bar" style="display:inline-block;width:32px;vertical-align:middle;margin-left:4px"><i style="width:100%"></i></span></td>
-                <td class="t-num mono t-11 muted">10-08 11:05</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section class="panel">
-        <div class="panel-head">
-          <h2 class="panel-title mono">iter-1</h2>
-          <span class="panel-meta">
-            <span><span class="num mono">3</span> <span data-t="f.plansLower">plans</span></span>
-            <span aria-hidden="true">·</span>
-            <span class="status tone-running is-strong"><span class="dot"></span><span class="label">running</span></span>
-          </span>
-        </div>
-        <div class="panel-body">
-          <div class="wf-summary">
-            <span class="muted t-11" data-t="f.type">Type</span>
-            <span class="chip">iteration</span>
-            <span class="status tone-strong"><span class="dot"></span><span class="label mono">phase-2-execute</span></span>
-            <button class="link" style="margin-left:auto" data-go-screen="workflow-detail" data-t="ov.openWorkflow">Open workflow</button>
-          </div>
-          <div class="branch-line">
-            <span class="branch-anchor"><span data-t="f.base">Base</span> <b>main</b></span>
-            <span class="branch-arrow" aria-hidden="true">→</span>
-            <span class="branch-anchor"><span data-t="f.workBranch">Work branch</span> <b>iter-1</b></span>
-            <span class="branch-arrow" aria-hidden="true">→</span>
-            <span class="branch-anchor"><span data-t="f.target">Target</span> <b>main</b></span>
-          </div>
-        </div>
-        <div class="table-wrap">
-          <table class="table" data-narrow-cols="2">
-            <colgroup><col style="width:340px"><col><col style="width:150px"><col style="width:110px"></colgroup>
-            <thead>
-              <tr>
-                <th data-t="f.planId">Plan</th><th data-t="f.status">Status</th>
-                <th data-t="f.progress">Progress</th><th class="t-num" data-t="f.done">Done</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr><td class="mono t-12">20YYMMDD-prototype-review</td>
-                <td><span class="status tone-inreview"><span class="dot"></span><span class="label mono">InReview</span></span></td>
-                <td><span class="num mono t-12">2/2</span> <span class="bar" style="display:inline-block;width:32px;vertical-align:middle;margin-left:4px"><i style="width:100%"></i></span></td>
-                <td class="t-num muted mono t-11">—</td></tr>
-              <tr><td class="mono t-12">20YYMMDD-token-baseline</td>
-                <td><span class="status tone-done"><span class="dot"></span><span class="label mono">Done</span></span></td>
-                <td><span class="num mono t-12">5/5</span> <span class="bar" style="display:inline-block;width:32px;vertical-align:middle;margin-left:4px"><i style="width:100%"></i></span></td>
-                <td class="t-num mono t-11 muted">10-24 18:20</td></tr>
-              <tr><td class="mono t-12">20YYMMDD-milestone-wiring</td>
-                <td><span class="status tone-todo"><span class="dot"></span><span class="label mono">Todo</span></span></td>
-                <td><span class="num mono t-12">0/4</span> <span class="bar" style="display:inline-block;width:32px;vertical-align:middle;margin-left:4px"><i style="width:0%"></i></span></td>
-                <td class="t-num muted mono t-11">—</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section class="panel">
-        <div class="panel-foot">
-          <span><span class="num mono">2</span> <span data-t="wf.unregisteredNote">terminal workflows are not in the active registry</span></span>
-          <span style="margin-left:auto" class="mono">1 / 1</span>
-        </div>
-      </section>
-    </section>
-
-    <!-- ------------------------------- Workflows --------------------------- -->
-    <section class="screen" data-screen="workflows" hidden>
-      <div class="screen-head">
-        <h1 data-t="wf.title">Workflows</h1>
-        <div class="screen-meta">
-          <span><span class="num mono">4</span> <span data-t="wf.count">workflows</span></span>
-          <span aria-hidden="true">·</span>
-          <span><span class="num mono">2</span> <span data-t="wf.activeCount">active registrations</span></span>
-          <span aria-hidden="true">·</span>
-          <span data-t="wf.updatedMeta">projected from store rev 1224</span>
-        </div>
-      </div>
-
-      <section class="panel">
-        <div class="panel-head" style="min-height:0;padding:8px 12px">
-          <div class="filters">
-            <span class="filter-field">
-              <label for="w-status" data-t="f.status">Status</label>
-              <select id="w-status" class="ctl">
-                <option data-t="label.any" selected>Any</option>
-                <option>running</option>
-                <option>paused</option>
-                <option>completed</option>
-              </select>
-            </span>
-            <span class="filter-field">
-              <label for="w-type" data-t="f.type">Type</label>
-              <select id="w-type" class="ctl">
-                <option data-t="label.any" selected>Any</option>
-                <option>plan</option>
-                <option>iteration</option>
-              </select>
-            </span>
-            <label class="search">
-              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2L14 14"/></svg>
-              <input type="search" placeholder="Search workflow id or title" data-t-placeholder="wf.search">
-            </label>
-            <button class="btn" disabled data-t="filter.clear">Clear filters</button>
-            <span class="filters-meta"><b class="num mono">4</b> <span data-t="filter.results">results</span></span>
-          </div>
-        </div>
-        <div class="table-wrap">
-          <table class="table" data-narrow-cols="2">
-            <colgroup><col style="width:282px"><col><col style="width:200px"><col style="width:150px"><col style="width:140px"><col style="width:190px"></colgroup>
-            <thead>
-              <tr>
-                <th data-t="wf.thId">Workflow</th>
-                <th data-t="wf.thCatalog">Catalog title</th>
-                <th data-t="wf.thStatus">Status · phase</th>
-                <th data-t="wf.thRegister">Root register</th>
-                <th data-t="wf.thUpdated">Projected updated</th>
-                <th data-t="wf.thJoins">Join badges</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr class="is-link" tabindex="0" data-go-screen="workflow-detail">
-                <td class="t-id">issue-project-move</td>
-                <td class="t-title">Move issue ownership into the project domain</td>
-                <td><span class="status tone-running"><span class="dot"></span><span class="label mono">running</span></span> <span class="muted" aria-hidden="true">·</span> <span class="mono t-11 secondary">phase-2-execute</span></td>
-                <td><span class="status tone-active"><span class="dot"></span><span class="label mono">active</span></span></td>
-                <td class="mono t-11 muted">10-25 13:58</td>
-                <td><span class="muted t-11">—</span></td>
-              </tr>
-              <tr class="is-link" tabindex="0" data-go-screen="workflow-detail">
-                <td class="t-id">iter-1</td>
-                <td class="t-title">Unified frontend, one implementation</td>
-                <td><span class="status tone-running"><span class="dot"></span><span class="label mono">running</span></span> <span class="muted" aria-hidden="true">·</span> <span class="mono t-11 secondary">phase-2-execute</span></td>
-                <td><span class="status tone-active"><span class="dot"></span><span class="label mono">active</span></span></td>
-                <td class="mono t-11 muted">10-25 13:52</td>
-                <td><span class="muted t-11">—</span></td>
-              </tr>
-              <tr class="is-link" tabindex="0" data-go-screen="workflow-detail">
-                <td class="t-id">iter-4</td>
-                <td class="t-title">Authorization recovery, second pass</td>
-                <td><span class="status tone-terminal"><span class="dot"></span><span class="label mono">completed</span></span> <span class="muted" aria-hidden="true">·</span> <span class="mono t-11 secondary">—</span></td>
-                <td><span class="status tone-neutral"><span class="dot"></span><span class="label mono" data-t="wf.terminalUnregistered">terminal</span></span></td>
-                <td class="mono t-11 muted">10-23 17:42</td>
-                <td><span class="badge missing">catalog-missing</span></td>
-              </tr>
-              <tr class="is-link" tabindex="0" data-go-screen="workflow-detail">
-                <td class="t-id">iter-3</td>
-                <td class="t-title">dsh channel adoption</td>
-                <td><span class="status tone-terminal"><span class="dot"></span><span class="label mono">completed</span></span> <span class="muted" aria-hidden="true">·</span> <span class="mono t-11 secondary">—</span></td>
-                <td><span class="status tone-neutral"><span class="dot"></span><span class="label mono" data-t="wf.terminal">terminal</span></span></td>
-                <td class="mono t-11 muted">10-20 13:13</td>
-                <td><span class="badge conflict">catalog-pin-conflict</span></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <div class="panel-foot">
-          <span><span class="num mono">2</span> <span data-t="wf.unregisteredNote">terminal workflows are not in the active registry</span></span>
-          <span style="margin-left:auto" class="mono" data-t="wf.storeNote">execution projection · refreshed 13:56:02</span>
-        </div>
-      </section>
-    </section>
-
-    <!-- --------------------------- Workflow detail ------------------------- -->
-    <section class="screen" data-screen="workflow-detail" hidden>
-      <div class="breadcrumb">
-        <button class="link" data-go-screen="workflows" data-t="nav.workflows">Workflows</button>
-        <span aria-hidden="true">/</span>
-        <span class="mono">issue-project-move</span>
-      </div>
-      <div class="detail-head">
-        <div class="detail-head-main">
-          <h1 class="detail-title mono" style="font-size:15px">issue-project-move</h1>
-          <div class="detail-meta">
-            <span class="mono">plan</span><span aria-hidden="true">·</span>
-            <span class="status tone-running is-strong"><span class="dot"></span><span class="label mono">running</span></span><span aria-hidden="true">·</span>
-            <span class="mono">phase-2-execute</span><span aria-hidden="true">·</span>
-            <span data-t="wf.updatedAt">updated 2026-10-25 13:58</span>
-          </div>
-        </div>
-        <div class="detail-actions">
-          <span class="chip" data-t="wf.activeRegistrationChip">active registration</span>
-        </div>
-      </div>
-
-      <div class="detail-top">
-        <section class="panel">
-          <div class="panel-head"><h2 class="panel-title" data-t="sec.execution">Execution</h2></div>
-          <div class="panel-body">
-            <dl class="fields">
-              <div class="field"><dt data-t="f.type">Type</dt><dd class="mono">plan</dd></div>
-              <div class="field"><dt data-t="f.status">Status</dt><dd><span class="status tone-running is-strong"><span class="dot"></span><span class="label mono">running</span></span></dd></div>
-              <div class="field"><dt data-t="f.phase">Phase</dt><dd class="mono">phase-2-execute</dd></div>
-              <div class="field"><dt data-t="f.started">Started</dt><dd class="mono">2026-10-25 09:10</dd></div>
-              <div class="field"><dt data-t="f.ended">Ended</dt><dd class="mono muted">—</dd></div>
-              <div class="field"><dt data-t="f.updated">Updated</dt><dd class="mono">2026-10-25 13:58</dd></div>
-            </dl>
-          </div>
-        </section>
-        <section class="panel">
-          <div class="panel-head">
-            <h2 class="panel-title" data-t="sec.catalog">Catalog identity</h2>
-            <span class="panel-meta"><span class="chip" data-t="f.pin">Pin</span> <span class="mono">rev 3</span></span>
-          </div>
-          <div class="panel-body">
-            <dl class="fields one">
-              <div class="field"><dt data-t="f.title">Title</dt><dd class="trunc" title="Move issue ownership into the project domain">Move issue ownership into the project domain</dd></div>
-              <div class="field"><dt data-t="f.lifecycle">Lifecycle</dt><dd class="mono">active</dd></div>
-              <div class="field"><dt data-t="f.revision">Revision</dt><dd class="mono">3</dd></div>
-              <div class="field"><dt data-t="f.registered">Registered</dt><dd class="mono">2026-10-25 08:40</dd></div>
-              <div class="field"><dt data-t="f.location">Location</dt><dd class="mono wrap">workflows/issue-project-move</dd></div>
-              <div class="field"><dt data-t="f.updated">Updated</dt><dd class="mono">2026-10-25 13:58</dd></div>
-            </dl>
-            <p class="prose t-12 secondary" style="margin-top:6px">Give every issue a project-scoped identity and expose the move as one guarded store operation.</p>
-          </div>
-        </section>
-      </div>
-
-      <section class="panel" style="margin-bottom:12px">
-        <div class="panel-head">
-          <h2 class="panel-title" data-t="sec.plans">Plans</h2>
-          <span class="panel-meta"><span class="num mono">7</span> <span data-t="f.plansLower">plans</span></span>
-        </div>
-        <div class="table-wrap">
-          <table class="table" data-narrow-cols="2">
-            <colgroup><col style="width:250px"><col><col style="width:190px"><col style="width:96px"><col style="width:130px"><col style="width:64px"></colgroup>
-            <thead>
-              <tr>
-                <th data-t="f.planId">Plan</th><th data-t="f.title">Title</th><th data-t="wf.thStatus">Status · phase</th>
-                <th data-t="f.progress">Progress</th><th data-t="f.doneAt">Done at</th><th data-t="f.pin">Pin</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr><td class="mono t-12">20YYMMDD-issue-project-move</td><td class="t-title">Move issue ownership into the project domain</td>
-                <td><span class="status tone-inprogress"><span class="dot"></span><span class="label mono">InProgress</span></span> <span class="mono t-11 muted">implement</span></td>
-                <td><span class="num mono t-12">3/6</span></td><td class="mono t-11 muted">—</td><td class="mono t-12">3</td></tr>
-              <tr><td class="mono t-12">20YYMMDD-issue-flow-restyle</td><td class="t-title">Restyle the issue-flow chart</td>
-                <td><span class="status tone-inreview"><span class="dot"></span><span class="label mono">InReview</span></span> <span class="mono t-11 muted">review</span></td>
-                <td><span class="num mono t-12">4/4</span></td><td class="mono t-11 muted">—</td><td class="mono t-12">2</td></tr>
-              <tr><td class="mono t-12">20YYMMDD-dashboard-density</td><td class="t-title">Density pass over the four destinations</td>
-                <td><span class="status tone-todo"><span class="dot"></span><span class="label mono">Todo</span></span> <span class="mono t-11 muted">prepare</span></td>
-                <td><span class="num mono t-12">0/4</span></td><td class="mono t-11 muted">—</td><td class="mono t-12">2</td></tr>
-              <tr><td class="mono t-12">20YYMMDD-catalog-pin-warning</td><td class="t-title">Surface catalog pin conflicts</td>
-                <td><span class="status tone-todo"><span class="dot"></span><span class="label mono">Todo</span></span> <span class="mono t-11 muted">prepare</span></td>
-                <td><span class="num mono t-12">0/3</span></td><td class="mono t-11 muted">—</td><td class="mono t-12">—</td></tr>
-              <tr><td class="mono t-12">20YYMMDD-panel-retirement</td><td class="t-title">Retire the event log and meta dock</td>
-                <td><span class="status tone-done"><span class="dot"></span><span class="label mono">Done</span></span> <span class="mono t-11 muted">close</span></td>
-                <td><span class="num mono t-12">5/5</span></td><td class="mono t-11 muted">10-19 09:12</td><td class="mono t-12">2</td></tr>
-              <tr><td class="mono t-12">20YYMMDD-milestone-board</td><td class="t-title">Milestone board read path</td>
-                <td><span class="status tone-done"><span class="dot"></span><span class="label mono">Done</span></span> <span class="mono t-11 muted">close</span></td>
-                <td><span class="num mono t-12">6/6</span></td><td class="mono t-11 muted">10-14 16:40</td><td class="mono t-12">1</td></tr>
-              <tr><td class="mono t-12">20YYMMDD-milestone-board-ux</td><td class="t-title">Milestone board UX pass</td>
-                <td><span class="status tone-done"><span class="dot"></span><span class="label mono">Done</span></span> <span class="mono t-11 muted">close</span></td>
-                <td><span class="num mono t-12">8/8</span></td><td class="mono t-11 muted">10-08 11:05</td><td class="mono t-12">1</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section class="panel">
-        <div class="panel-head">
-          <h2 class="panel-title" data-t="sec.leases">Leases</h2>
-          <span class="panel-meta"><span class="num mono">2</span> <span data-t="sec.leasesMeta">active · exclusive</span></span>
-        </div>
-        <div class="table-wrap">
-          <table class="table" data-narrow-cols="2">
-            <colgroup><col style="width:250px"><col style="width:150px"><col style="width:150px"><col><col style="width:180px"></colgroup>
-            <thead><tr>
-              <th data-t="f.planId">Plan</th><th data-t="f.leaseKind">Lease kind</th><th data-t="f.holder">Holder</th><th data-t="f.worktreePath">Worktree path</th><th data-t="f.expiresAt">Expires</th>
-            </tr></thead>
-            <tbody>
-              <tr><td class="mono t-12">20YYMMDD-issue-project-move</td><td><span class="chip">execution</span></td><td class="mono t-12">frontend-dev</td>
-                <td class="mono t-11 secondary t-title" title="{HARNESS_DIR}/worktrees/issue-project-move">{HARNESS_DIR}/worktrees/issue-project-move</td>
-                <td class="mono t-11 muted">2026-10-25 14:12</td></tr>
-              <tr><td class="mono t-12">20YYMMDD-issue-flow-restyle</td><td><span class="chip">integration-merge</span></td><td class="mono t-12">qc-reviewer</td>
-                <td class="mono t-11 secondary t-title" title="{HARNESS_DIR}/worktrees/issue-flow-restyle">{HARNESS_DIR}/worktrees/issue-flow-restyle</td>
-                <td class="mono t-11 muted">2026-10-25 15:40</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-    </section>
-
-    <!-- ------------------------------- Iterations -------------------------- -->
-    <section class="screen" data-screen="iterations" hidden>
-      <div class="screen-head">
-        <h1 data-t="it.title">Iterations</h1>
-        <div class="screen-meta">
-          <span><span class="num mono">4</span> <span data-t="it.count">iterations</span></span>
-          <span aria-hidden="true">·</span>
-          <span><span class="num mono">1</span> active</span>
-          <span aria-hidden="true">·</span>
-          <span><span class="num mono">3</span> completed</span>
-          <span aria-hidden="true">·</span>
-          <span data-t="it.metaExec">execution lifecycle</span>
-        </div>
-      </div>
-
-      <section class="panel">
-        <div class="panel-head" style="min-height:0;padding:8px 12px">
-          <div class="filters">
-            <span class="filter-field">
-              <label for="i-lifecycle" data-t="f.lifecycle">Lifecycle</label>
-              <select id="i-lifecycle" class="ctl">
-                <option data-t="label.any" selected>Any</option>
-                <option>active</option>
-                <option>completed</option>
-                <option>stopped</option>
-              </select>
-            </span>
-            <label class="search">
-              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2L14 14"/></svg>
-              <input type="search" placeholder="Search iteration id or title" data-t-placeholder="it.search">
-            </label>
-            <button class="btn" disabled data-t="filter.clear">Clear filters</button>
-            <span class="filters-meta"><b class="num mono">4</b> <span data-t="filter.results">results</span></span>
-          </div>
-        </div>
-        <div class="table-wrap">
-          <table class="table" data-narrow-cols="2">
-            <colgroup><col style="width:310px"><col><col style="width:110px"><col style="width:210px"><col style="width:90px"><col style="width:110px"></colgroup>
-            <thead>
-              <tr>
-                <th data-t="it.thId">Iteration</th>
-                <th data-t="it.thTitle">Catalog title</th>
-                <th data-t="f.lifecycle">Lifecycle</th>
-                <th data-t="it.thExecution">Projected execution</th>
-                <th class="t-num" data-t="it.thPlans">Plans</th>
-                <th class="t-num" data-t="it.thDocs">Documents</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr class="is-link" tabindex="0" data-go-screen="iteration-detail">
-                <td class="t-id">iter-1</td>
-                <td class="t-title">Unified frontend, one implementation</td>
-                <td><span class="status tone-running"><span class="dot"></span><span class="label mono">active</span></span></td>
-                <td><span class="status tone-running"><span class="dot"></span><span class="label mono">running</span></span> <span class="muted" aria-hidden="true">·</span> <span class="mono t-11 secondary">phase-2-execute</span></td>
-                <td class="t-num">3</td><td class="t-num">5</td>
-              </tr>
-              <tr class="is-link" tabindex="0" data-go-screen="iteration-detail">
-                <td class="t-id">iter-4</td>
-                <td class="t-title">Authorization recovery, second pass</td>
-                <td><span class="chip">completed</span></td>
-                <td><span class="status tone-terminal"><span class="dot"></span><span class="label mono">completed</span></span> <span class="muted" aria-hidden="true">·</span> <span class="mono t-11 secondary">completed</span></td>
-                <td class="t-num">4</td><td class="t-num">7</td>
-              </tr>
-              <tr class="is-link" tabindex="0" data-go-screen="iteration-detail">
-                <td class="t-id">iter-3</td>
-                <td class="t-title">dsh channel adoption</td>
-                <td><span class="chip">completed</span></td>
-                <td><span class="status tone-terminal"><span class="dot"></span><span class="label mono">completed</span></span> <span class="muted" aria-hidden="true">·</span> <span class="mono t-11 secondary">completed</span></td>
-                <td class="t-num">2</td><td class="t-num">3</td>
-              </tr>
-              <tr class="is-link" tabindex="0" data-go-screen="iteration-detail">
-                <td class="t-id">iter-2</td>
-                <td class="t-title">Dashboard milestone UX</td>
-                <td><span class="chip">completed</span></td>
-                <td><span class="status tone-terminal"><span class="dot"></span><span class="label mono">completed</span></span> <span class="muted" aria-hidden="true">·</span> <span class="mono t-11 secondary">completed</span></td>
-                <td class="t-num">3</td><td class="t-num">4</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <div class="panel-foot">
-          <span data-t="it.footNote">Membership comes from the catalog; execution is a projection over it.</span>
-          <span style="margin-left:auto" class="mono" data-t="it.footFresh">refreshed 13:56:02</span>
-        </div>
-      </section>
-    </section>
-
-    <!-- --------------------------- Iteration detail ------------------------ -->
-    <section class="screen" data-screen="iteration-detail" hidden>
-      <div class="breadcrumb">
-        <button class="link" data-go-screen="iterations" data-t="nav.iterations">Iterations</button>
-        <span aria-hidden="true">/</span>
-        <span class="mono">iter-1</span>
-      </div>
-      <div class="detail-head">
-        <div class="detail-head-main">
-          <h1 class="detail-title">Unified frontend, one implementation</h1>
-          <div class="detail-meta">
-            <span class="mono">iter-1</span><span aria-hidden="true">·</span>
-            <span class="mono">active</span><span aria-hidden="true">·</span>
-            <span class="status tone-active"><span class="dot"></span><span class="label" data-t="ov.compassActive">compass active</span></span><span aria-hidden="true">·</span>
-            <span><span class="num">3</span> <span data-t="f.plansLower">plans</span></span><span aria-hidden="true">·</span>
-            <span><span class="num">5</span> <span data-t="f.documentsLower">documents</span></span>
-          </div>
-        </div>
-        <div class="detail-actions"><span class="chip">phase-1-direction</span></div>
-      </div>
-
-      <div class="detail-top">
-        <section class="panel">
-          <div class="panel-head"><h2 class="panel-title" data-t="sec.catalog">Catalog identity</h2></div>
-          <div class="panel-body">
-            <dl class="fields one">
-              <div class="field"><dt data-t="f.kind">Kind</dt><dd class="mono">iteration</dd></div>
-              <div class="field"><dt data-t="f.lifecycle">Lifecycle</dt><dd class="mono">active</dd></div>
-              <div class="field"><dt data-t="f.revision">Revision</dt><dd class="mono">5</dd></div>
-              <div class="field"><dt data-t="f.registered">Registered</dt><dd class="mono">2026-10-25 08:05</dd></div>
-              <div class="field"><dt data-t="f.location">Location</dt><dd class="mono wrap">iterations/iter-1</dd></div>
-              <div class="field"><dt data-t="f.updated">Updated</dt><dd class="mono">2026-10-25 13:52</dd></div>
-            </dl>
-            <p class="prose t-12 secondary" style="margin-top:6px">Merge the standalone dashboard and the dsh panel into one React implementation with two hosts, without changing the approved information organisation.</p>
-          </div>
-        </section>
-        <section class="panel">
-          <div class="panel-head">
-            <h2 class="panel-title" data-t="sec.execution">Execution</h2>
-            <span class="panel-meta"><span class="status tone-active"><span class="dot"></span><span class="label mono" data-t="wf.activeRegistrationChip">active registration</span></span></span>
-          </div>
-          <div class="panel-body">
-            <dl class="fields one">
-              <div class="field"><dt data-t="f.workflow">Workflow</dt><dd class="mono trunc" title="iter-1">iter-1</dd></div>
-              <div class="field"><dt data-t="f.status">Status</dt><dd><span class="status tone-running is-strong"><span class="dot"></span><span class="label mono">running</span></span></dd></div>
-              <div class="field"><dt data-t="f.phase">Phase</dt><dd class="mono">phase-2-execute</dd></div>
-              <div class="field"><dt data-t="f.started">Started</dt><dd class="mono">2026-10-25 09:10</dd></div>
-            </dl>
-          </div>
-        </section>
-      </div>
-
-      <section class="panel" style="margin-bottom:12px">
-        <div class="panel-head">
-          <h2 class="panel-title" data-t="sec.compass">Compass</h2>
-          <span class="panel-meta"><span class="status tone-active"><span class="dot"></span><span class="label mono">active</span></span><span aria-hidden="true">·</span><span class="mono" data-t="it.compassStarted">started 2026-10-25 09:10</span></span>
-        </div>
-        <div class="panel-body compass-body">
-          <p class="prose">Lock the direction before code: one shared component package, dashboard nav in both hosts, the event log and meta dock retired into Overview, and a prototype checkpoint the owner reviews before any plan is written.</p>
-          <table class="mini-table">
-            <thead><tr><th data-t="f.milestone">Milestone</th><th data-t="f.target">Target</th><th data-t="f.status">Status</th></tr></thead>
-            <tbody>
-              <tr><td>Direction locked with the owner</td><td class="mono">2026-10-25</td><td class="mono">done</td></tr>
-              <tr><td>One shared component package agreed</td><td class="mono">2026-10-26</td><td class="mono">in-progress</td></tr>
-              <tr><td>Prototype checkpoint accepted</td><td class="mono">2026-10-27</td><td class="mono">pending</td></tr>
-              <tr><td>Implementation plans authored</td><td class="mono">2026-10-28</td><td class="mono">pending</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section class="panel" style="margin-bottom:12px">
-        <div class="panel-head">
-          <h2 class="panel-title" data-t="sec.plans">Plans</h2>
-          <span class="panel-meta"><span class="num mono">3</span> <span data-t="f.plansLower">plans</span></span>
-        </div>
-        <div class="table-wrap">
-          <table class="table" data-narrow-cols="2">
-            <colgroup><col style="width:280px"><col><col style="width:150px"><col style="width:96px"><col style="width:130px"><col style="width:64px"><col style="width:150px"></colgroup>
-            <thead><tr>
-              <th data-t="f.planId">Plan</th><th data-t="f.title">Title</th><th data-t="f.status">Status</th>
-              <th data-t="f.progress">Progress</th><th data-t="f.doneAt">Done at</th><th data-t="f.pin">Pin</th><th data-t="wf.thJoins">Join badges</th>
-            </tr></thead>
-            <tbody>
-              <tr><td class="mono t-12">20YYMMDD-prototype-review</td><td class="t-title">Prototype review checkpoint</td>
-                <td><span class="status tone-inreview"><span class="dot"></span><span class="label mono">InReview</span></span></td>
-                <td><span class="num mono t-12">2/2</span></td><td class="mono t-11 muted">—</td><td class="mono t-12">2</td><td class="muted t-11">—</td></tr>
-              <tr><td class="mono t-12">20YYMMDD-token-baseline</td><td class="t-title">Token baseline adoption</td>
-                <td><span class="status tone-done"><span class="dot"></span><span class="label mono">Done</span></span></td>
-                <td><span class="num mono t-12">5/5</span></td><td class="mono t-11 muted">10-24 18:20</td><td class="mono t-12">1</td><td class="muted t-11">—</td></tr>
-              <tr><td class="mono t-12">20YYMMDD-milestone-wiring</td><td class="t-title">Wire milestone assignment into the milestone board</td>
-                <td><span class="status tone-todo"><span class="dot"></span><span class="label mono">Todo</span></span></td>
-                <td><span class="num mono t-12">0/4</span></td><td class="mono t-11 muted">—</td><td class="mono t-12">—</td><td><span class="badge missing">catalog-pin-missing</span></td></tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section class="panel">
-        <div class="panel-head">
-          <h2 class="panel-title" data-t="sec.documents">Documents</h2>
-          <span class="panel-meta"><span class="num mono">5</span> <span data-t="f.documentsLower">documents</span></span>
-        </div>
-        <div class="table-wrap">
-          <table class="table" data-narrow-cols="2">
-            <colgroup><col><col style="width:110px"><col style="width:140px"><col style="width:520px"><col style="width:80px"></colgroup>
-            <thead><tr>
-              <th data-t="f.title">Title</th><th data-t="f.lifecycle">Lifecycle</th><th data-t="f.documentKind">Document kind</th>
-              <th data-t="f.location">Location</th><th data-t="f.revision">Revision</th>
-            </tr></thead>
-            <tbody>
-              <tr><td class="t-title">Delivery compass</td><td class="mono">active</td><td class="mono">compass</td><td class="mono t-11 secondary t-title" title="iterations/iter-1/delivery-compass.md">iterations/iter-1/delivery-compass.md</td><td class="mono t-12">4</td></tr>
-              <tr><td class="t-title">Prototype checkpoint brief</td><td class="mono">active</td><td class="mono">plan</td><td class="mono t-11 secondary t-title" title="iterations/iter-1/plan.md">iterations/iter-1/plan.md</td><td class="mono t-12">2</td></tr>
-              <tr><td class="t-title">Design prototype v1</td><td class="mono">active</td><td class="mono">other</td><td class="mono t-11 secondary t-title" title="iterations/iter-1/prototypes/design-v1.html">iterations/iter-1/prototypes/design-v1.html</td><td class="mono t-12">1</td></tr>
-              <tr><td class="t-title">Review summary</td><td class="mono">active</td><td class="mono">review</td><td class="mono t-11 secondary t-title" title="iterations/iter-1/reviews/summary.md">iterations/iter-1/reviews/summary.md</td><td class="mono t-12">2</td></tr>
-              <tr><td class="t-title">Design direction</td><td class="mono">active</td><td class="mono">knowledge</td><td class="mono t-11 secondary t-title" title="iterations/iter-1/knowledge/design-direction.md">iterations/iter-1/knowledge/design-direction.md</td><td class="mono t-12">1</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-    </section>
-
     <!-- ------------------------------- Milestones -------------------------- -->
     <section class="screen" data-screen="milestones" hidden>
       <div class="screen-head">
@@ -2216,7 +1502,6 @@ select.ctl { cursor: pointer; max-width: 180px; }
           <button class="nav-btn" data-dest="overview" data-t="nav.overview" aria-current="page">Overview</button>
           <button class="nav-btn" data-dest="issues" data-t="nav.issues">Issues</button>
           <button class="nav-btn" data-dest="milestones" data-t="nav.milestones">Milestones</button>
-          <button class="nav-btn" data-dest="runtime" data-t="nav.runtime">Runtime</button>
         </nav>
       </div>
       <div class="dsh-page-body" data-dsh-mount></div>
@@ -2245,192 +1530,19 @@ select.ctl { cursor: pointer; max-width: 180px; }
       </span>
     </div>
     <nav class="pane-nav" aria-label="Destinations" data-t-aria="nav.label" data-nav="pane">
-      <button class="nav-btn" data-pane-view="focus" data-t="nav.focus">Focus</button>
-      <span class="nav-sep" aria-hidden="true"></span>
       <button class="nav-btn" data-dest="overview" data-t="nav.overview">Overview</button>
       <button class="nav-btn" data-dest="issues" data-t="nav.issues">Issues</button>
       <button class="nav-btn" data-dest="milestones" data-t="nav.milestones">Milestones</button>
-      <button class="nav-btn" data-dest="runtime" data-t="nav.runtime">Runtime</button>
     </nav>
     <div class="pane-body" data-pane-mount></div>
   </div>
 </template>
 
-<!-- The session-focus view: what this host adds. Same primitives as Overview,
-     ordered by what a person watching THIS session needs first. -->
-<template id="session-focus-template">
-  <div class="screen" data-screen="focus">
-    <div class="screen-head">
-      <h1 data-t="focus.title">Session focus</h1>
-      <div class="screen-meta">
-        <span class="chip" data-t="host.sessionChip">session · 4f2a</span>
-        <span aria-hidden="true">·</span>
-        <span data-t="focus.bound">bound to this session</span>
-      </div>
-    </div>
-
-    <section class="panel">
-      <div class="panel-head">
-        <h2 class="panel-title" data-t="ov.activeWorkflow">Active workflow</h2>
-        <span class="panel-meta">
-          <span><span class="num mono">7</span> <span data-t="f.plansLower">plans</span></span>
-          <span aria-hidden="true">·</span>
-          <span class="status tone-running is-strong"><span class="dot"></span><span class="label">running</span></span>
-        </span>
-      </div>
-      <div class="panel-body" style="padding-bottom:8px">
-        <div class="wf-summary">
-          <span class="wf-id">issue-project-move</span>
-          <span class="chip">plan</span>
-          <span class="status tone-strong"><span class="dot"></span><span class="label mono">phase-2-execute</span></span>
-          <button class="link" style="margin-left:auto" data-go-screen="workflow-detail" data-t="ov.openWorkflow">Open workflow</button>
-        </div>
-        <div class="branch-line">
-          <span class="branch-anchor"><span data-t="f.base">Base</span> <b>main</b></span>
-          <span class="branch-arrow" aria-hidden="true">→</span>
-          <span class="branch-anchor"><span data-t="f.workBranch">Work branch</span> <b>issue-project-move</b></span>
-          <span class="branch-arrow" aria-hidden="true">→</span>
-          <span class="branch-anchor"><span data-t="f.integration">Integration</span> <b>issue-project-move</b></span>
-          <span class="branch-arrow" aria-hidden="true">→</span>
-          <span class="branch-anchor"><span data-t="f.target">Target</span> <b>main</b></span>
-        </div>
-      </div>
-      <div data-fragment="planboard">
-        <div class="planboard" data-t-aria="focus.planboard" role="group">
-          <div class="planboard-col">
-            <div class="planboard-head"><span>Todo</span><span class="num">2</span></div>
-            <div class="planboard-plan"><span class="dot tone-todo" aria-hidden="true"></span><span class="p-id">20YYMMDD-dashboard-density</span><span class="p-prog">0/4</span></div>
-            <div class="planboard-plan"><span class="dot tone-todo" aria-hidden="true"></span><span class="p-id">20YYMMDD-catalog-pin-warning</span><span class="p-prog">0/3</span></div>
-          </div>
-          <div class="planboard-col">
-            <div class="planboard-head"><span>InProgress</span><span class="num">1</span></div>
-            <div class="planboard-plan"><span class="dot tone-inprogress" aria-hidden="true"></span><span class="p-id">20YYMMDD-issue-project-move</span><span class="bar"><i style="width:50%"></i></span><span class="p-prog">3/6</span></div>
-          </div>
-          <div class="planboard-col">
-            <div class="planboard-head"><span>InReview</span><span class="num">1</span></div>
-            <div class="planboard-plan"><span class="dot tone-inreview" aria-hidden="true"></span><span class="p-id">20YYMMDD-issue-flow-restyle</span><span class="bar"><i style="width:100%"></i></span><span class="p-prog">4/4</span></div>
-          </div>
-          <div class="planboard-col">
-            <div class="planboard-head"><span>Done</span><span class="num">3</span></div>
-            <div class="planboard-plan"><span class="dot tone-done" aria-hidden="true"></span><span class="p-id">20YYMMDD-panel-retirement</span><span class="p-prog">5/5</span></div>
-            <div class="planboard-plan"><span class="dot tone-done" aria-hidden="true"></span><span class="p-id">20YYMMDD-milestone-board</span><span class="p-prog">6/6</span></div>
-            <div class="planboard-plan"><span class="dot tone-done" aria-hidden="true"></span><span class="p-id">20YYMMDD-milestone-board-ux</span><span class="p-prog">8/8</span></div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section class="panel">
-      <div class="panel-head">
-        <h2 class="panel-title" data-t="ov.residuals">Open residual issues</h2>
-      </div>
-      <div class="panel-body" style="padding-top:2px;padding-bottom:6px">
-        <div class="res-grid">
-          <a class="res-row" href="#" data-go-screen="issues" data-issue-sev="critical"><span class="sev"><span class="dot tone-critical"></span><span class="mono">critical</span></span><span class="num mono">2</span></a>
-          <a class="res-row" href="#" data-go-screen="issues" data-issue-sev="high"><span class="sev"><span class="dot tone-high"></span><span class="mono">high</span></span><span class="num mono">5</span></a>
-          <a class="res-row" href="#" data-go-screen="issues" data-issue-sev="medium"><span class="sev"><span class="dot tone-medium"></span><span class="mono">medium</span></span><span class="num mono">9</span></a>
-          <a class="res-row" href="#" data-go-screen="issues" data-issue-sev="low"><span class="sev"><span class="dot tone-low"></span><span class="mono">low</span></span><span class="num mono">7</span></a>
-          <a class="res-row" href="#" data-go-screen="issues" data-issue-sev="nit"><span class="sev"><span class="dot tone-nit"></span><span class="mono">nit</span></span><span class="num mono">3</span></a>
-        </div>
-      </div>
-    </section>
-
-    <section class="panel">
-      <div class="panel-head">
-        <h2 class="panel-title" data-t="ov.milestones">Milestones</h2>
-      </div>
-      <div class="panel-body" style="padding-top:2px;padding-bottom:6px">
-        <div class="milestone-row">
-          <div class="milestone-top">
-            <span class="status tone-active" aria-label="active"><span class="dot"></span></span>
-            <span class="milestone-name">Unified frontend, one implementation</span>
-            <span class="milestone-target"><span class="num">12</span> <span data-t="rm.unitSessions">sessions</span></span>
-          </div>
-          <div class="milestone-foot">
-            <span class="bar"><i style="width:36%"></i></span>
-            <span class="milestone-counts"><span class="num">5</span>/<span class="num">14</span> · <span class="num">9</span> <span data-t="m.open">open</span></span>
-          </div>
-        </div>
-        <div class="milestone-row">
-          <div class="milestone-top">
-            <span class="status tone-todo" aria-label="planned"><span class="dot"></span></span>
-            <span class="milestone-name">Read-path correctness</span>
-            <span class="milestone-target" data-t="rm.unestimated">unestimated</span>
-          </div>
-          <div class="milestone-foot">
-            <span class="bar"><i style="width:33%"></i></span>
-            <span class="milestone-counts"><span class="num">2</span>/<span class="num">6</span> · <span class="num">4</span> <span data-t="m.open">open</span></span>
-          </div>
-        </div>
-        <div class="milestone-row">
-          <div class="milestone-top">
-            <span class="status tone-done" aria-label="delivered"><span class="dot"></span></span>
-            <span class="milestone-name">Issue store authority v4</span>
-            <span class="milestone-target"><span class="num">5</span> <span data-t="rm.unitSessions">sessions</span></span>
-          </div>
-          <div class="milestone-foot">
-            <span class="bar is-done"><i style="width:100%"></i></span>
-            <span class="milestone-counts"><span class="num">13</span>/<span class="num">13</span> · <span class="num">0</span> <span data-t="m.open">open</span></span>
-          </div>
-        </div>
-      </div>
-      <div class="panel-foot">
-        <button class="link" style="margin-left:auto" data-go-screen="milestones" data-t="ov.openMilestones">Open milestones</button>
-      </div>
-    </section>
-
-    <section class="panel">
-      <div class="panel-head">
-        <h2 class="panel-title" data-t="ov.latestIteration">Latest iteration</h2>
-        <span class="mono t-12">iter-1</span>
-        <span class="chip">active</span>
-        <button class="link" style="margin-left:auto" data-go-screen="iteration-detail" data-t="ov.openIteration">Open iteration</button>
-      </div>
-      <div class="panel-body" style="padding-top:4px;padding-bottom:10px">
-        <div class="ov-iter-body">
-          <div class="ov-iter-facts">
-            <div class="ov-iter-id">iter-1</div>
-            <div class="ov-iter-sub">
-              <span class="status tone-active"><span class="dot"></span><span class="label" data-t="ov.compassActive">compass active</span></span>
-              <span aria-hidden="true">·</span><span class="mono">phase-1-direction</span>
-              <span aria-hidden="true">·</span><span><span class="num">3</span> <span data-t="f.plansLower">plans</span></span>
-              <span aria-hidden="true">·</span><span><span class="num">5</span> <span data-t="f.documentsLower">documents</span></span>
-            </div>
-          </div>
-          <div class="ov-iter-gate">
-            <div class="gate" role="group" aria-label="Phase gate" data-t-aria="gate.label">
-              <div class="gate-track">
-                <div class="gate-step is-done"><span class="glyph" aria-hidden="true">✓</span><span class="gate-label" data-t="gate.step1">Start</span></div>
-                <div class="gate-step is-current" aria-current="step"><span class="glyph" aria-hidden="true">●</span><span class="gate-label" data-t="gate.step2">Execute</span></div>
-                <div class="gate-step"><span class="glyph" aria-hidden="true">3</span><span class="gate-label" data-t="gate.step3">Close</span></div>
-                <div class="gate-step"><span class="glyph" aria-hidden="true">4</span><span class="gate-label" data-t="gate.step4">PR delivery</span></div>
-                <div class="gate-step"><span class="glyph" aria-hidden="true">5</span><span class="gate-label" data-t="gate.step5">Merge ready</span></div>
-              </div>
-              <span class="gate-meta"><span class="dot tone-warning"></span><b class="num">3</b> <span data-t="ov.violations">violations</span></span>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <div class="identity-line">
-      <span data-t="id.plugin">@mstar-harness/dsh</span>
-      <b class="id-strong">v4.0.9</b>
-      <span class="sep" aria-hidden="true">·</span>
-      <span class="id-strong">{HARNESS_DIR}</span>
-      <span class="sep" aria-hidden="true">·</span>
-      <span data-t="id.projection">projection current</span>
-      <span class="sep" aria-hidden="true">·</span>
-      <span data-t="id.read">read 13:58:04</span>
-    </div>
-  </div>
-</template>
-
 <!-- four stages, same component tree at four container widths -->
-<section class="pane-stage" data-pane-screen="sidebar-focus" hidden
-         data-pane-width="720" data-initial-view="focus">
+<section class="pane-stage" data-pane-screen="sidebar-overview" hidden
+         data-pane-width="720" data-initial-view="overview">
   <div class="pane-stage-bar">
-    <span class="pane-stage-title" data-t="screen.sidebarFocus">Sidebar · focus</span>
+    <span class="pane-stage-title" data-t="screen.sidebarOverview">Sidebar · overview</span>
     <span class="pane-stage-size" data-t="pane.wideSize">container 720px · push</span>
     <div class="seg" role="group" aria-label="Language">
       <button data-set-lang="en" aria-pressed="true">EN</button>
@@ -2464,7 +1576,7 @@ select.ctl { cursor: pointer; max-width: 180px; }
 </section>
 
 <section class="pane-stage" data-pane-screen="sidebar-narrow" hidden
-         data-pane-width="400" data-initial-view="issues" data-pane-preface="planboard">
+         data-pane-width="400" data-initial-view="issues">
   <div class="pane-stage-bar">
     <span class="pane-stage-title" data-t="screen.sidebarNarrow">Sidebar · narrow</span>
     <span class="pane-stage-size" data-t="pane.narrowSize">container 400px · dragged narrow</span>
@@ -2476,7 +1588,7 @@ select.ctl { cursor: pointer; max-width: 180px; }
       <svg class="icon-sun" width="13" height="13" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="3.1"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3.1 3.1l1.4 1.4M11.5 11.5l1.4 1.4M12.9 3.1l-1.4 1.4M4.5 11.5l-1.4 1.4"/></svg>
       <svg class="icon-moon" width="13" height="13" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M13.2 9.6A5.6 5.6 0 016.4 2.8a5.6 5.6 0 106.8 6.8z"/></svg>
     </button>
-    <span class="pane-stage-note" data-t="pane.narrowNote">rows collapse, plan board becomes a grouped list</span>
+    <span class="pane-stage-note" data-t="pane.narrowNote">rows collapse to two lines</span>
   </div>
   <div class="pane-wrap" data-pane-mount-host></div>
 </section>
@@ -2546,7 +1658,7 @@ select.ctl { cursor: pointer; max-width: 180px; }
         <div class="panel-body">
           <div class="tk-type-row"><span class="tk-type-sample t-20 w-600" data-t="tk.tSample20">Issues</span><span class="tk-type-meta" data-t="tk.tMeta20">20 / 28 · 600 · page title</span></div>
           <div class="tk-type-row"><span class="tk-type-sample t-16 w-600" data-t="tk.tSample16">Unified frontend, one implementation</span><span class="tk-type-meta" data-t="tk.tMeta16">16 / 24 · 600 · screen + detail title</span></div>
-          <div class="tk-type-row"><span class="tk-type-sample t-14 w-500" data-t="tk.tSample14">Active workflow · 26 open issues</span><span class="tk-type-meta" data-t="tk.tMeta14">14 / 20 · 500 · emphasis step</span></div>
+          <div class="tk-type-row"><span class="tk-type-sample t-14 w-500" data-t="tk.tSample14">26 open issues · 3 milestones</span><span class="tk-type-meta" data-t="tk.tMeta14">14 / 20 · 500 · emphasis step</span></div>
           <div class="tk-type-row"><span class="tk-type-sample t-13" data-t="tk.tSample13">Row title, field value, prose</span><span class="tk-type-meta" data-t="tk.tMeta13">13 / 20 · 400 · base</span></div>
           <div class="tk-type-row"><span class="tk-type-sample t-12" data-t="tk.tSample12">Column header · field label · chip</span><span class="tk-type-meta" data-t="tk.tMeta12">12 / 16 · 400–500 · secondary</span></div>
           <div class="tk-type-row"><span class="tk-type-sample mono t-11">2026-10-25 13:58 · I-000870 · {HARNESS_DIR}</span><span class="tk-type-meta" data-t="tk.tMeta11">11 / 16 · mono · meta, paths</span></div>
@@ -2647,9 +1759,9 @@ select.ctl { cursor: pointer; max-width: 180px; }
               <th data-t="tk.behaviour">What changes</th>
             </tr></thead>
             <tbody>
-              <tr><td class="tk-name">≥ 900px</td><td class="tk-val">none</td><td data-t="tk.c1">Two-column detail and overview grids; every table column at its fixed proportion; plan board 2 columns (4 above 1100px).</td></tr>
+              <tr><td class="tk-name">≥ 900px</td><td class="tk-val">none</td><td data-t="tk.c1">Two-column detail and overview grids; every table column at its fixed proportion.</td></tr>
               <tr><td class="tk-name">620–899px</td><td class="tk-val">--ms-reflow-table</td><td data-t="tk.c2">All issue columns stay; proportions switch to the half-width set, secondary cells drop to 11px, the activity column keeps the date and drops the time. Detail grids fold to one column.</td></tr>
-              <tr><td class="tk-name">&lt; 620px</td><td class="tk-val">--ms-reflow-table</td><td data-t="tk.c3">Tables keep two columns: the primary cell on line 1, its secondary facts as inline meta on line 2. Filters wrap to full-width fields. The plan board becomes a grouped list. Fields collapse to one column.</td></tr>
+              <tr><td class="tk-name">&lt; 620px</td><td class="tk-val">--ms-reflow-table</td><td data-t="tk.c3">Tables keep two columns: the primary cell on line 1, its secondary facts as inline meta on line 2. Filters wrap to full-width fields. Fields collapse to one column.</td></tr>
               <tr><td class="tk-name">&lt; 480px</td><td class="tk-val">--ms-reflow-stack</td><td data-t="tk.c4">The pane nav wraps to a second row, panel heads stack, milestone counts wrap, the residual grid becomes one column.</td></tr>
             </tbody>
           </table>
@@ -2668,11 +1780,11 @@ select.ctl { cursor: pointer; max-width: 180px; }
           <div class="tk-spec" style="grid-template-columns:repeat(3,minmax(0,1fr))">
             <div>
               <div class="sec-title" data-t="tk.hostDashboard">Standalone dashboard</div>
-              <p class="prose t-12 secondary" data-t="tk.hostDashboardNote">Light only today. The four destinations, the nav, tables and detail views are unchanged. `--ms-*` tokens resolve to the light column; the language switch and dark palette are adopted with the shared package.</p>
+              <p class="prose t-12 secondary" data-t="tk.hostDashboardNote">The three collaboration destinations (Overview, Issues, Milestones), nav, tables, and detail views share one implementation. `--ms-*` tokens drive both light and dark palettes.</p>
             </div>
             <div>
               <div class="sec-title" data-t="tk.hostDsh">dsh host</div>
-              <p class="prose t-12 secondary" data-t="tk.hostDshNote">Same components, host chrome. --ms-* resolve through --dsw-* aliases, so the surface follows the host theme and locale. The right sidebar is a half-width column carrying the whole product — session focus, the four destinations and their detail views — and the main area carries the same four. No plugin titlebar: the pane starts at the host's tab strip.</p>
+              <p class="prose t-12 secondary" data-t="tk.hostDshNote">Same components, host chrome. --ms-* tokens follow the host theme and locale. The right sidebar and main area carry the same three collaboration destinations (Overview, Issues, Milestones) and issue detail view. No plugin titlebar: the pane starts at the host's tab strip.</p>
             </div>
             <div>
               <div class="sec-title" data-t="tk.hostFuture">One implementation</div>
@@ -2701,59 +1813,48 @@ select.ctl { cursor: pointer; max-width: 180px; }
       "tk.containerNote": "@container pane — one named container, not the viewport",
       "tk.containerLead": "Every page body and every dsh pane declares container: pane / inline-size. Components reflow by the width they are given, so the same screen serves a 1440px dashboard, a 720px half-width dsh column and a 400px dragged column — no second implementation and no viewport media query in product layout.",
       "tk.cwidth": "Container width", "tk.breakpoint": "Breakpoint", "tk.behaviour": "What changes",
-      "tk.c1": "Two-column detail and overview grids; every table column at its fixed proportion; plan board 2 columns (4 above 1100px).",
+      "tk.c1": "Two-column detail and overview grids; every table column at its fixed proportion.",
       "tk.c2": "All issue columns stay; proportions switch to the half-width set, secondary cells drop to 11px, the activity column keeps the date and drops the time. Detail grids fold to one column.",
-      "tk.c3": "Tables keep two columns: the primary cell on line 1, its secondary facts as inline meta on line 2. Filters wrap to full-width fields. The plan board becomes a grouped list. Fields collapse to one column.",
+      "tk.c3": "Tables keep two columns: the primary cell on line 1, its secondary facts as inline meta on line 2. Filters wrap to full-width fields. Fields collapse to one column.",
       "tk.c4": "The pane nav wraps to a second row, panel heads stack, milestone counts wrap, the residual grid becomes one column.",
       "tk.floorNote": "Floors, stated rather than hidden: a table needs 300px of container to stay a table (below that it scrolls inside its own labelled container, never the page); the chart draws from 220px and is omitted below it while its table alternative remains; the pane is designed for 400–1200px, and the host opens fullscreen below a 768px viewport.",
       "tk.collapse1": "Table collapse is driven by one attribute on the table (data-narrow-cols=\"2\"), never by per-cell classes: the header and body cells beyond that index drop together.",
       "tk.collapse2": "A collapsed row's meta line is derived from the row's own cells at runtime, so every fact has exactly one source.",
       "tk.collapse3": "A truncated cell always exposes its full text through a title attribute; truncation is never the only way to read a value.",
-      "nav.focus": "Focus", "nav.milestones": "Milestones",
+      "nav.milestones": "Milestones",
       "screen.milestones": "Milestones",
-      "screen.sidebarFocus": "Sidebar · focus", "screen.sidebarIssues": "Sidebar · issues",
+      "screen.sidebarOverview": "Sidebar · overview", "screen.sidebarIssues": "Sidebar · issues",
       "screen.sidebarNarrow": "Sidebar · narrow", "screen.sidebarMilestones": "Sidebar · milestones",
       "ms.title": "Milestones",
-      "focus.title": "Session focus", "focus.bound": "bound to this session",
-      "focus.planboard": "Plans of this session",
       "ov.openMilestones": "Open milestones",
       "pane.wideSize": "container 720px · push presentation",
       "pane.narrowSize": "container 400px · dragged narrow",
       "pane.milestonesSize": "container 720px · milestones, no horizontal scroll",
       "pane.dragNote": "draggable width · container query, not viewport",
       "pane.issuesNote": "all six columns fit the column",
-      "pane.narrowNote": "rows collapse, plan board becomes a grouped list",
+      "pane.narrowNote": "rows collapse to two lines",
       "pane.milestonesNote": "the whole product fits a half-width column",
       "proto.tag": "Prototype v1", "proto.dashboard": "Dashboard", "proto.dsh": "dsh",
       "proto.system": "System", "proto.offline": "offline",
       "screen.overview": "Overview", "screen.issues": "Issues", "screen.issueDetail": "Issue detail",
-      "screen.workflows": "Workflows", "screen.workflowDetail": "Workflow detail",
-      "screen.iterations": "Iterations", "screen.iterationDetail": "Iteration detail",
-      "screen.runtime": "Runtime",
       "screen.fullPage": "Full page", "screen.tokens": "Design tokens",
-      "nav.label": "Destinations", "gate.label": "Phase gate",
+      "nav.label": "Destinations",
       "flow.chartTitle": "Cumulative captured and retired issues, 2026-10-10 to 2026-10-25",
-      "wf.activeRegistrationChip": "active registration",
-      "host.workspace": "Workspace", "host.sessionChip": "session · 4f2a", "it.compassStarted": "started 2026-10-25 09:10",
+      "host.workspace": "Workspace", "host.sessionChip": "session · 4f2a",
       "tk.tSample20": "Issues", "tk.tMeta20": "20 / 28 · 600 · page title",
       "tk.tSample16": "Unified frontend, one implementation", "tk.tMeta16": "16 / 24 · 600 · screen + detail title",
-      "tk.tSample14": "Active workflow · 26 open issues", "tk.tMeta14": "14 / 20 · 500 · emphasis step",
+      "tk.tSample14": "26 open issues · 3 milestones", "tk.tMeta14": "14 / 20 · 500 · emphasis step",
       "tk.tSample13": "Row title, field value, prose", "tk.tMeta13": "13 / 20 · 400 · base",
       "tk.tSample12": "Column header · field label · chip", "tk.tMeta12": "12 / 16 · 400–500 · secondary",
       "tk.tMeta11": "11 / 16 · mono · meta, paths",
       "tk.focus": "2px accent + 2px gap", "tk.radiusXs": "2px · chips, badges",
       "tk.radiusSm": "4px · inputs, buttons", "tk.radiusMd": "6px · panels", "tk.none": "none",
-      "nav.overview": "Overview", "nav.issues": "Issues", "nav.milestones": "Milestones", "nav.workflows": "Workflows",
-      "nav.iterations": "Iterations", "nav.runtime": "Runtime",
+      "nav.overview": "Overview", "nav.issues": "Issues", "nav.milestones": "Milestones",
       "label.any": "Any",
       "label.readOnly": "Read-only · Make changes with the CLI", "label.readOnlyChip": "Read-only",
-      "ov.title": "Overview", "ov.openIssues": "open issues", "ov.activeWorkflow": "Active workflow",
-      "ov.openWorkflow": "Open workflow",
+      "ov.title": "Overview", "ov.openIssues": "open issues",
       "ov.residuals": "Open residual issues", "ov.bySeverity": "by severity",
       "ov.trend": "Issue flow trend", "ov.milestones": "Milestones",
-      "ov.latestIteration": "Latest iteration", "ov.openIteration": "Open iteration",
-      "ov.compassActive": "compass active", "ov.startedAt": "started 10-25 09:10",
-      "ov.violations": "violations",
       "f.type": "Type", "f.status": "Status", "f.phase": "Phase", "f.progress": "Progress",
       "f.done": "Done", "f.doneAt": "Done at", "f.plan": "Plan", "f.planId": "Plan",
       "f.base": "Base", "f.workBranch": "Work branch", "f.integration": "Integration", "f.target": "Target",
@@ -2789,26 +1890,8 @@ select.ctl { cursor: pointer; max-width: 180px; }
       "sec.identity": "Identity", "sec.source": "Source", "sec.impact": "Impact",
       "sec.acceptance": "Acceptance", "sec.occurrences": "Occurrences", "sec.history": "Disposition history",
       "sec.relations": "Relations", "sec.provenance": "Provenance", "sec.identityKeys": "Identity keys",
-      "sec.execution": "Execution", "sec.catalog": "Catalog identity", "sec.plans": "Plans",
-      "sec.leases": "Leases", "sec.leasesMeta": "active · exclusive", "sec.compass": "Compass",
-      "sec.documents": "Documents", "sec.milestones": "Milestone board",
+      "sec.milestones": "Milestone board",
       "history.note": "Only recorded transitions appear. Intermediate states were never recorded and are not inferred.",
-      "wf.title": "Workflows", "wf.count": "workflows", "wf.activeCount": "active registrations",
-      "wf.updatedMeta": "projected from store rev 1224", "wf.terminal": "terminal",
-      "wf.terminalUnregistered": "terminal",
-      "wf.unregisteredNote": "terminal workflows are not in the active registry",
-      "rt.readAt": "read",
-      "wf.storeNote": "execution projection · refreshed 13:56:02",
-      "wf.updatedAt": "updated 2026-10-25 13:58", "wf.thId": "Workflow",
-      "wf.thCatalog": "Catalog title", "wf.thStatus": "Status · phase", "wf.thRegister": "Root register",
-      "wf.thUpdated": "Projected updated", "wf.thJoins": "Join badges",
-      "wf.search": "Search workflow id or title",
-      "it.title": "Iterations", "it.count": "iterations", "it.activeCount": "active",
-      "it.meta": "catalog membership, independent of execution", "it.thId": "Iteration",
-      "it.thTitle": "Catalog title", "it.thExecution": "Projected execution", "it.thPlans": "Plans",
-      "it.thDocs": "Documents",
-      "it.footNote": "Membership comes from the catalog; execution is a projection over it.",
-      "it.footFresh": "refreshed 13:56:02", "it.search": "Search iteration id or title",
       "rm.unassigned": "unassigned issues", "rm.unassignedNote": "issues are not assigned to a milestone",
       "rm.wName": "Milestone name", "rm.wEffort": "Sessions", "rm.wCreate": "Create",
       "rm.wEdit": "Edit", "rm.wAssign": "Assign issues", "rm.wRemove": "Remove",
@@ -2816,8 +1899,7 @@ select.ctl { cursor: pointer; max-width: 180px; }
       "m.open": "open", "m.resolved": "resolved", "m.retired": "retired",
       "m.retiredOther": "retired without resolution", "m.total": "total",
                   "host.mainArea": "main area", "host.chromeNote": "host-provided chrome",
-      "id.plugin": "@mstar-harness/dsh", "id.projection": "projection current",
-      "id.built": "built 13:56:02", "id.read": "read 13:58:04",
+      "id.plugin": "@mstar-harness/dsh", "id.read": "read 13:58:04",
       "footer.openIssues": "open issues", "footer.storeRev": "store revision",
       "tk.title": "Design tokens", "tk.subtitle": "The scales this prototype is built on",
       "tk.lead": "One semantic name set, per-host values. The standalone dashboard ships the light palette today; dsh flips with the host theme. This panel is the source the future DESIGN.md is generated from — names and values are explicit here, not implied by a stylesheet.",
@@ -2844,9 +1926,9 @@ select.ctl { cursor: pointer; max-width: 180px; }
       "tk.rule7": "Overview answers “state now” inside 864px of content height at a 1440px viewport.",
       "tk.hosts": "How the two hosts consume this",
       "tk.hostDashboard": "Standalone dashboard",
-      "tk.hostDashboardNote": "Light only today. The four destinations, the nav, tables and detail views are unchanged. --ms-* tokens resolve to the light column; the language switch and dark palette arrive with the shared package.",
+      "tk.hostDashboardNote": "The three collaboration destinations (Overview, Issues, Milestones), nav, tables, and detail views share one implementation. --ms-* tokens drive both light and dark palettes.",
       "tk.hostDsh": "dsh host",
-      "tk.hostDshNote": "Same components, host chrome. --ms-* resolve through --dsw-* aliases, so the surface follows the host theme and locale. The right sidebar is a half-width column carrying the whole product — session focus, the four destinations and their detail views — and the main area carries the same four. No plugin titlebar: the pane starts at the host's tab strip.",
+      "tk.hostDshNote": "Same components, host chrome. --ms-* tokens follow the host theme and locale. The right sidebar and main area carry the same three collaboration destinations (Overview, Issues, Milestones) and issue detail view. No plugin titlebar: the pane starts at the host's tab strip.",
       "tk.hostFuture": "One implementation",
       "tk.hostFutureNote": "Components are host-agnostic: they read --ms-* and receive locale, theme and DTOs from a provider. No host-specific markup, no duplicated screen.",
       "tk.darkNote": "Dark is a designed palette, not inverted light: surfaces lift by roughly 4% per layer and the accent/success/warning/danger hues are re-tuned for contrast on dark.",
@@ -2858,67 +1940,55 @@ select.ctl { cursor: pointer; max-width: 180px; }
       "role.accent": "links, focus, active nav", "role.accentSoft": "chart area, quiet active row",
       "role.success": "resolved, done, delivered", "role.warning": "stale, violations, high",
       "role.danger": "critical, failures", "role.neutral": "open, Todo, inactive",
-      "role.purple": "terminal lifecycle",
-      "gate.step1": "Start", "gate.step2": "Execute", "gate.step3": "Close",
-      "gate.step4": "PR delivery", "gate.step5": "Merge ready"
+      "role.purple": "terminal lifecycle"
     },
     zh: {
       "tk.container": "容器宽度布局规则",
       "tk.containerNote": "@container pane —— 一个具名容器，不看视口",
       "tk.containerLead": "每个页体与每个 dsh 面板都声明 container: pane / inline-size。组件按“被给予的宽度”重排，因此同一套页面既能服务 1440px 的 dashboard、720px 的半屏 dsh 栏，也能服务拖到 400px 的窄栏 —— 没有第二套实现，产品布局里也没有视口媒体查询。",
       "tk.cwidth": "容器宽度", "tk.breakpoint": "断点", "tk.behaviour": "变化内容",
-      "tk.c1": "详情与概览双列网格；表格各列保持固定比例；计划看板 2 列（≥1100px 时 4 列）。",
+      "tk.c1": "详情与概览双列网格；表格各列保持固定比例。",
       "tk.c2": "问题表六列全保留；列宽切到半屏比例，次级单元格降到 11px，活动列保留日期、省略时间。详情网格折叠为单列。",
-      "tk.c3": "表格只保留两列：主单元格在第一行，次级事实作为行内元信息在第二行。筛选栏换行为整宽字段。计划看板转为分组列表。字段折叠为单列。",
+      "tk.c3": "表格只保留两列：主单元格在第一行，次级事实作为行内元信息在第二行。筛选栏换行为整宽字段。字段折叠为单列。",
       "tk.c4": "面板导航换到第二行，面板头堆叠，里程碑计数换行，未解决问题网格变单列。",
       "tk.floorNote": "下限明确写出而非隐藏：表格需要 300px 容器宽才保持表格形态（更窄时在自身带标签的容器内滚动，绝不撑破页面）；图表自 220px 起绘制，更窄则不画，但始终保留其表格替代；面板按 400–1200px 设计，视口低于 768px 时宿主自动全屏。",
       "tk.collapse1": "表格折叠由表格上的一个属性驱动（data-narrow-cols=\"2\"），不使用逐单元格 class：超出该序号的表头与表体单元格一起消失。",
       "tk.collapse2": "折叠行的元信息行在运行时由该行自身单元格推导，因此每个事实只有一个来源。",
       "tk.collapse3": "被截断的单元格始终通过 title 暴露完整文本；截断绝不是读取某个值的唯一方式。",
-      "nav.focus": "焦点", "nav.milestones": "里程碑",
+      "nav.milestones": "里程碑",
       "screen.milestones": "里程碑",
-      "screen.sidebarFocus": "侧边栏 · 焦点", "screen.sidebarIssues": "侧边栏 · 问题",
+      "screen.sidebarOverview": "侧边栏 · 概览", "screen.sidebarIssues": "侧边栏 · 问题",
       "screen.sidebarNarrow": "侧边栏 · 窄栏", "screen.sidebarMilestones": "侧边栏 · 里程碑",
       "ms.title": "里程碑",
-      "focus.title": "会话焦点", "focus.bound": "绑定到当前会话",
-      "focus.planboard": "本会话的计划",
       "ov.openMilestones": "打开里程碑",
       "pane.wideSize": "容器 720px · push 呈现",
       "pane.narrowSize": "容器 400px · 拖窄后",
       "pane.milestonesSize": "容器 720px · 里程碑，无横向滚动",
       "pane.dragNote": "宽度可拖动 · 容器查询，非视口查询",
       "pane.issuesNote": "六列都能放进这一栏",
-      "pane.narrowNote": "行折叠，计划看板转为分组列表",
+      "pane.narrowNote": "行折叠为两行",
       "pane.milestonesNote": "整个产品放得进半屏栏",
       "proto.tag": "原型 v1", "proto.dashboard": "Dashboard", "proto.dsh": "dsh",
       "proto.system": "系统", "proto.offline": "离线",
       "screen.overview": "概览", "screen.issues": "问题", "screen.issueDetail": "问题详情",
-      "screen.workflows": "工作流", "screen.workflowDetail": "工作流详情",
-      "screen.iterations": "迭代", "screen.iterationDetail": "迭代详情",
-      "screen.runtime": "运行时",
       "screen.fullPage": "主页面", "screen.tokens": "设计令牌",
-      "nav.label": "目的页", "gate.label": "阶段门禁",
+      "nav.label": "目的页",
       "flow.chartTitle": "捕获与退役累计走势，2026-10-10 至 2026-10-25",
-      "wf.activeRegistrationChip": "活跃注册",
-      "host.workspace": "工作区", "host.sessionChip": "会话 · 4f2a", "it.compassStarted": "开始于 2026-10-25 09:10",
+      "host.workspace": "工作区", "host.sessionChip": "会话 · 4f2a",
       "tk.tSample20": "问题", "tk.tMeta20": "20 / 28 · 600 · 页面标题",
       "tk.tSample16": "统一前端，一套实现", "tk.tMeta16": "16 / 24 · 600 · 页面与详情标题",
-      "tk.tSample14": "活跃工作流 · 26 未解决问题", "tk.tMeta14": "14 / 20 · 500 · 强调阶梯",
+      "tk.tSample14": "26 未解决问题 · 3 里程碑", "tk.tMeta14": "14 / 20 · 500 · 强调阶梯",
       "tk.tSample13": "行标题、字段值、正文", "tk.tMeta13": "13 / 20 · 400 · 基准",
       "tk.tSample12": "列标题 · 字段标签 · 芯片", "tk.tMeta12": "12 / 16 · 400–500 · 次级",
       "tk.tMeta11": "11 / 16 · 等宽 · 元数据、路径",
       "tk.focus": "2px 主色 + 2px 间隙", "tk.radiusXs": "2px · 芯片、徽标",
       "tk.radiusSm": "4px · 输入框、按钮", "tk.radiusMd": "6px · 面板", "tk.none": "无",
-      "nav.overview": "概览", "nav.issues": "问题", "nav.milestones": "里程碑", "nav.workflows": "工作流",
-      "nav.iterations": "迭代", "nav.runtime": "运行时",
+      "nav.overview": "概览", "nav.issues": "问题", "nav.milestones": "里程碑",
       "label.any": "全部",
       "label.readOnly": "只读 · 变更请使用 CLI", "label.readOnlyChip": "只读",
-      "ov.title": "概览", "ov.openIssues": "未解决问题", "ov.activeWorkflow": "活跃工作流",
+      "ov.title": "概览", "ov.openIssues": "未解决问题",
       "ov.residuals": "未解决问题", "ov.bySeverity": "按严重度",
       "ov.trend": "问题走势", "ov.milestones": "里程碑",
-      "ov.latestIteration": "最近迭代", "ov.openIteration": "打开迭代", "ov.openWorkflow": "打开工作流",
-      "ov.compassActive": "罗盘活跃", "ov.startedAt": "开始于 10-25 09:10",
-      "ov.violations": "项违规",
       "f.type": "类型", "f.status": "状态", "f.phase": "阶段", "f.progress": "进度",
       "f.done": "完成", "f.doneAt": "完成时间", "f.plan": "计划", "f.planId": "计划",
       "f.base": "基线", "f.workBranch": "工作分支", "f.integration": "集成", "f.target": "目标",
@@ -2954,26 +2024,8 @@ select.ctl { cursor: pointer; max-width: 180px; }
       "sec.identity": "身份", "sec.source": "来源", "sec.impact": "影响",
       "sec.acceptance": "验收", "sec.occurrences": "出现记录", "sec.history": "处置历史",
       "sec.relations": "关联", "sec.provenance": "溯源", "sec.identityKeys": "标识键",
-      "sec.execution": "执行", "sec.catalog": "目录身份", "sec.plans": "计划",
-      "sec.leases": "租约", "sec.leasesMeta": "活跃 · 独占", "sec.compass": "引导罗盘",
-      "sec.documents": "文档", "sec.milestones": "里程碑看板",
+      "sec.milestones": "里程碑看板",
       "history.note": "只显示已记录的处置变更；中间状态从未记录，也不做推断。",
-      "wf.title": "工作流", "wf.count": "个工作流", "wf.activeCount": "活跃注册",
-      "wf.updatedMeta": "由存储修订 1224 投影", "wf.terminal": "已终止",
-      "wf.terminalUnregistered": "已终止",
-      "wf.unregisteredNote": "个已终止工作流不在活跃注册表中",
-      "rt.readAt": "读取于",
-      "wf.storeNote": "执行投影 · 刷新于 13:56:02",
-      "wf.updatedAt": "更新于 2026-10-25 13:58", "wf.thId": "工作流",
-      "wf.thCatalog": "目录标题", "wf.thStatus": "状态 · 阶段", "wf.thRegister": "根注册表",
-      "wf.thUpdated": "投影更新", "wf.thJoins": "联接标记",
-      "wf.search": "搜索工作流 ID 或标题",
-      "it.title": "迭代", "it.count": "个迭代", "it.activeCount": "活跃",
-      "it.meta": "目录成员关系，与执行状态独立", "it.thId": "迭代",
-      "it.thTitle": "目录标题", "it.thExecution": "投影执行", "it.thPlans": "计划数",
-      "it.thDocs": "文档数",
-      "it.footNote": "成员关系来自目录；执行状态是其上的投影。",
-      "it.footFresh": "刷新于 13:56:02", "it.search": "搜索迭代 ID 或标题",
       "rm.unassigned": "未分配问题", "rm.unassignedNote": "条问题未分配到里程碑",
       "rm.wName": "里程碑名称", "rm.wEffort": "会话数", "rm.wCreate": "创建",
       "rm.wEdit": "编辑", "rm.wAssign": "分配问题", "rm.wRemove": "移除",
@@ -2981,8 +2033,7 @@ select.ctl { cursor: pointer; max-width: 180px; }
       "m.open": "未解决", "m.resolved": "已解决", "m.retired": "退役",
       "m.retiredOther": "未经解决而退役", "m.total": "合计",
                   "host.mainArea": "主区域", "host.chromeNote": "宿主提供的外壳",
-      "id.plugin": "@mstar-harness/dsh", "id.projection": "投影最新",
-      "id.built": "构建于 13:56:02", "id.read": "读取于 13:58:04",
+      "id.plugin": "@mstar-harness/dsh", "id.read": "读取于 13:58:04",
       "footer.openIssues": "未解决问题", "footer.storeRev": "存储修订",
       "tk.title": "设计令牌", "tk.subtitle": "本原型使用的尺度",
       "tk.lead": "一套语义命名，各宿主分别取值。独立 dashboard 今天只提供浅色调色板；dsh 随宿主主题切换。未来的 DESIGN.md 由此面板生成 —— 名称与取值在这里显式列出，而不是隐含在样式表里。",
@@ -3009,9 +2060,9 @@ select.ctl { cursor: pointer; max-width: 180px; }
       "tk.rule7": "在 1440px 视口下，概览在 864px 内容高度内回答“现在的状态”。",
       "tk.hosts": "两个宿主如何使用",
       "tk.hostDashboard": "独立 dashboard",
-      "tk.hostDashboardNote": "今天只有浅色。四个目的页、导航、表格与详情视图保持不变。--ms-* 解析为浅色列；语言切换与深色调色板随共享包一起接入。",
+      "tk.hostDashboardNote": "三个协作目的页（概览、问题、里程碑）、导航、表格与详情视图共用一套实现。--ms-* 令牌同时驱动浅色与深色调色板。",
       "tk.hostDsh": "dsh 宿主",
-      "tk.hostDshNote": "同样的组件，宿主外壳。--ms-* 通过 --dsw-* 别名解析，因此表面跟随宿主主题与语言。右侧边栏是承载完整产品的半屏栏 —— 会话焦点、四个目的页及其详情视图 —— 主区域同样承载这四个。没有插件标题栏：面板从宿主的标签条开始。",
+      "tk.hostDshNote": "同样的组件，宿主外壳。--ms-* 令牌跟随宿主主题与语言。右侧边栏与主区域同样承载这三个协作目的页（概览、问题、里程碑）及问题详情视图。没有插件标题栏：面板从宿主的标签条开始。",
       "tk.hostFuture": "一套实现",
       "tk.hostFutureNote": "组件与宿主无关：读取 --ms-*，由 provider 注入语言、主题与 DTO。没有宿主专属标记，没有重复的页面。",
       "tk.darkNote": "深色是专门设计的调色板，不是浅色反相：每层表面提亮约 4%，主色/成功/警告/危险在深色上重新调过对比度。",
@@ -3023,9 +2074,7 @@ select.ctl { cursor: pointer; max-width: 180px; }
       "role.accent": "链接、焦点、激活导航", "role.accentSoft": "图表区域、弱激活行",
       "role.success": "已解决、完成、已交付", "role.warning": "过期、违规、high",
       "role.danger": "critical、失败", "role.neutral": "open、Todo、非活跃",
-      "role.purple": "终态生命周期",
-      "gate.step1": "启动", "gate.step2": "执行", "gate.step3": "收口",
-      "gate.step4": "PR 交付", "gate.step5": "可合并"
+      "role.purple": "终态生命周期"
     }
   };
 
@@ -3056,13 +2105,10 @@ select.ctl { cursor: pointer; max-width: 180px; }
   FLOW.buckets.forEach(function (b) { b.openDifference = b.capturedCumulative - b.retiredCumulative; });
 
   var state = { screen: "overview", lang: "en", theme: "light", dshDest: "overview" };
-  var DASH_SCREENS = ["overview", "issues", "issue-detail", "runtime", "workflows", "workflow-detail",
-    "iterations", "iteration-detail", "milestones"];
-  var PANE_SCREENS = ["sidebar-focus", "sidebar-issues", "sidebar-narrow", "sidebar-milestones"];
+  var DASH_SCREENS = ["overview", "issues", "issue-detail", "milestones"];
+  var PANE_SCREENS = ["sidebar-overview", "sidebar-issues", "sidebar-narrow", "sidebar-milestones"];
   var SCREEN_DEST = {
-    overview: "overview", issues: "issues", "issue-detail": "issues", runtime: "runtime",
-    workflows: "runtime", "workflow-detail": "runtime", iterations: "runtime",
-    "iteration-detail": "runtime", milestones: "milestones", focus: "focus"
+    overview: "overview", issues: "issues", "issue-detail": "issues", milestones: "milestones"
   };
 
   function bySelector(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
@@ -3246,14 +2292,9 @@ select.ctl { cursor: pointer; max-width: 180px; }
   }
 
   function cloneView(name) {
-    var clone;
-    if (name === "focus") {
-      clone = document.getElementById("session-focus-template").content.firstElementChild.cloneNode(true);
-    } else {
-      var src = document.querySelector('#host-dashboard .screen[data-screen="' + name + '"]');
-      if (!src) return null;
-      clone = src.cloneNode(true);
-    }
+    var src = document.querySelector('#host-dashboard .screen[data-screen="' + name + '"]');
+    if (!src) return null;
+    var clone = src.cloneNode(true);
     clone.removeAttribute("hidden");
     stripClone(clone);
     return clone;
@@ -3307,39 +2348,24 @@ select.ctl { cursor: pointer; max-width: 180px; }
 
   function paneBodyOf(shell) { return shell.querySelector("[data-pane-mount]"); }
 
-  function renderPaneView(shell, view, preface) {
+  function renderPaneView(shell, view) {
     var body = paneBodyOf(shell);
     if (!body) return;
-    view = view || "focus";
+    view = view || "overview";
     shell.dataset.activeView = view;
-    var parts = [];
-    if (preface === "planboard") {
-      /* the preface reuses the focus view's first section, inside the same
-       * screen wrapper so the pane padding applies to it identically */
-      var focusView = cloneView("focus");
-      var workflowPanel = focusView && focusView.querySelector(".panel");
-      if (workflowPanel) {
-        var prefaceWrap = document.createElement("div");
-        prefaceWrap.className = "screen";
-        prefaceWrap.setAttribute("data-screen", "focus-preface");
-        prefaceWrap.appendChild(workflowPanel);
-        parts.push(prefaceWrap);
-      }
-    }
     var viewEl = prepareView(cloneView(view), null);
-    if (viewEl) parts.push(viewEl);
-    body.replaceChildren.apply(body, parts);
+    if (viewEl) body.replaceChildren(viewEl);
+    else body.replaceChildren();
     syncPaneNav(shell);
     observeCharts(body);
     requestAnimationFrame(renderVisibleCharts);
   }
 
   function syncPaneNav(shell) {
-    var view = shell.dataset.activeView || "focus";
-    var dest = view === "focus" ? "focus" : SCREEN_DEST[view];
-    bySelector("[data-nav='pane'] [data-pane-view], [data-nav='pane'] [data-dest]", shell).forEach(function (btn) {
-      var isActive = btn.dataset.activeView ? btn.dataset.activeView === view : btn.dataset.dest === dest;
-      if (isActive) btn.setAttribute("aria-current", "page");
+    var view = shell.dataset.activeView || "overview";
+    var dest = SCREEN_DEST[view];
+    bySelector("[data-nav='pane'] [data-dest]", shell).forEach(function (btn) {
+      if (btn.dataset.dest === dest) btn.setAttribute("aria-current", "page");
       else btn.removeAttribute("aria-current");
     });
   }
@@ -3349,9 +2375,9 @@ select.ctl { cursor: pointer; max-width: 180px; }
     if (!host) return;
     var shell = document.getElementById("pane-template").content.firstElementChild.cloneNode(true);
     shell.dataset.paneWidth = stage.dataset.paneWidth || "720";
-    shell.dataset.activeView = stage.dataset.initialView || "focus";
+    shell.dataset.activeView = stage.dataset.initialView || "overview";
     host.replaceChildren(shell);
-    renderPaneView(shell, stage.dataset.initialView, stage.dataset.panePreface);
+    renderPaneView(shell, stage.dataset.initialView);
   }
 
   function mountDshPage() {
@@ -3422,21 +2448,13 @@ select.ctl { cursor: pointer; max-width: 180px; }
       var screenBtn = event.target.closest(".proto-btn[data-screen]");
       if (screenBtn) { showScreen(screenBtn.dataset.screen); return; }
 
-      var paneViewBtn = event.target.closest("[data-pane-view]");
-      if (paneViewBtn) {
-        event.preventDefault();
-        var paneShell = paneViewBtn.closest(".pane-shell");
-        if (paneShell) renderPaneView(paneShell, paneViewBtn.dataset.activeView, null);
-        return;
-      }
-
       var destBtn = event.target.closest("[data-dest]");
       if (destBtn) {
         var nav = destBtn.closest("[data-nav]");
         var inPane = destBtn.closest(".pane-shell");
         if (inPane) {
           event.preventDefault();
-          renderPaneView(inPane, destBtn.dataset.dest, null);
+          renderPaneView(inPane, destBtn.dataset.dest);
         } else if (nav && nav.dataset.nav === "dsh") {
           event.preventDefault();
           state.dshDest = destBtn.dataset.dest;
@@ -3479,7 +2497,7 @@ select.ctl { cursor: pointer; max-width: 180px; }
         var target = go.dataset.goScreen;
         var goPane = go.closest(".pane-shell");
         if (goPane) {
-          renderPaneView(goPane, target, null);
+          renderPaneView(goPane, target);
           if (target === "issues" && residual && residual.dataset.issueSev) {
             var paneSev = paneBodyOf(goPane).querySelector('[data-filter="severity"]');
             if (paneSev) { paneSev.value = residual.dataset.issueSev; applyFilters(paneBodyOf(goPane)); }
@@ -3505,7 +2523,7 @@ select.ctl { cursor: pointer; max-width: 180px; }
       if (!row) return;
       event.preventDefault();
       var keyPane = row.closest(".pane-shell");
-      if (keyPane) renderPaneView(keyPane, row.dataset.goScreen, null);
+      if (keyPane) renderPaneView(keyPane, row.dataset.goScreen);
       else showScreen(row.dataset.goScreen);
     });
 
