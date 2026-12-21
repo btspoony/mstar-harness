@@ -22,12 +22,12 @@ Read `mstar-harness-core` first. Load only the current phase topic: paths → `m
 | **start** | `mstar-prepare` + `references/phase-1-prepare.md`（§1.1–§1.6） |
 | **execute / resume** | `references/phase-2-worktree-lease.md`（§2.0 五道闸、§2.1–§2.5、delivery-only 恢复） |
 | **close** | `references/phase-3-iteration-close.md`（§3.0–§3.5 specs/ADR promotion） |
-| **PR delivery** | `mstar-roles/references/project-manager/pr-delivery.md` |
+| **PR delivery**（PR / merge-ready） | `mstar-roles/references/project-manager/pr-delivery.md` |
 | **stack** | `references/pr-stack.md`（layer PR、tracker、整链证明） |
 | **Workflow Close Out** | `mstar-roles/references/project-manager/workflow-close.md` |
 | **PR helper** | `references/pr-helper-discovery.md` |
 
-## Phase transition gates
+## Phase transition gates（HARD — 防跳步）
 
 | 边界 | 门禁（细则 → `references/phase-transition-gates.md`） |
 |------|------------------------------------------------------|
@@ -38,7 +38,7 @@ Read `mstar-harness-core` first. Load only the current phase topic: paths → `m
 | **→ 迭代交付完成** | Workflow Close Out 完成（`completed` + `ended_at`、注销、投影一致） |
 | **start → delivery worktree** | §1.2.5 prototype checkpoint + §1.6 Review & Edit + `pr_merge_policy` + `status: locked` |
 
-## 2.6 Continuous execution + push 纪律
+## 2.6 Continuous execution + push 纪律（execute → whole-chain close 通用 SSOT）
 
 execute → close 全程连续编排，不做例行 yes/no check-in；仅合法 STOP 升级用户。CI/AI review 波次未结束时不 push。细则 → `references/continuous-execution-and-push.md`；共享 preflight → `references/command-shared-invariants.md`。
 

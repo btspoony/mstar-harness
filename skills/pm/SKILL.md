@@ -24,7 +24,7 @@ Follow `## Entry` Boot; contract semantics → **`mstar-harness-core/references/
 
 | Surface | Route |
 |---|---|
-| Host exposes `pm` skill | `project-manager` (single-plan, hotfix, QC, dispatch) |
+| Host exposes `pm` skill | → **`project-manager`** (single-plan, hotfix, QC, dispatch) |
 | No skill entry | `mstar-roles` → `mstar-roles/references/project-manager.md` |
 | Multi-plan / iteration | Stop and name `pm-iteration` (`mstar-iteration`) |
 

@@ -13,6 +13,10 @@ description: "Lifecycle and authorization authority. Use for lifecycle, authoriz
 - Layer 3 纯领域方法（声明 `Lifecycle-independent (Layer 3 pure domain method)`，按需加载、不要求 core-first）：`mstar-verification`、`mstar-audit`、`mstar-wish`、`mstar-prepare`、`mstar-coding-behavior`、`mstar-design-md`、`mstar-design-system`、`mstar-doc-corpus`、`mstar-knowledge`、`mstar-prose`、`mstar-solution-options`、`mstar-skill-authoring`、`mstar-feedback`、`mstar-e2e`、`mstar-collaboration`、`mstar-pr-loop`、`mstar-conventions`、`mstar-use-cli`。
 - Standalone task pack → `references/entry-contract.md` § Standalone task-pack boot。每任务加载 1–3 专题；`none` 保留身份与证据义务。
 
+## Standalone harness（`mstar-*` 自洽）
+
+规则 → **`references/execution-contract.md` § Standalone harness**。
+
 ## 信息源优先级
 
 用户 > 项目 `AGENTS.md` / `CLAUDE.md` > knowledge > `mstar-*` skills > `mstar-roles`。细节 / standalone harness / 加载细则 / 版本对齐 / 研发守则 → **`references/execution-contract.md`**。
@@ -27,13 +31,21 @@ Mode / View / Boot / Authority / Exit / Escalation → **`references/entry-contr
 - Iteration：`start → [per-plan × N] → iteration-close → 整链证明 → Workflow Close Out`；merge 按 `pr_merge_policy` 独立授权，缺失即停 → **`mstar-roles/references/project-manager/pr-delivery.md`**。
 - Confirmed finding 由 lead 捕获为 issue（证据记录 ≠ 处置授权）→ **`mstar-collaboration`「Issue capture」**。
 
+## 加载约定（强制）
+
+Boot → `references/entry-contract.md`；细则 → **`references/execution-contract.md` § Loading conventions**。
+
 ## 状态机
 
 `Todo` → `InProgress` → `InReview` → `Done` | `Blocked`。Done 仅归 primary `project-manager`（经 PM Acceptance，不含 leaf）。仅用可修订 prepare/progress/complete，默认 allow-residual。细节 → **`references/execution-contract.md` § Execution state**。
 
-## 路由、Explore 与长任务
+## Task category（路由摘要）
 
-Task category、`@explore` 边界、Tracked Follow-up Gate → **`references/routing-and-long-task.md`**。
+## `@explore` 边界
+
+## 长任务纪律
+
+路由、派发、`@explore`、Tracked Follow-up Gate → **`references/routing-and-long-task.md`**。
 
 ## 专题 skill 索引
 
@@ -79,6 +91,10 @@ Task category、`@explore` 边界、Tracked Follow-up Gate → **`references/rou
 ## 定向执行与验证边界
 
 范围、验证授权、摩擦预算与完成 → **`references/verification-boundaries.md`**；run outcome / 恢复 → **`references/run-outcome.md`**。
+
+## 核心研发守则
+
+不变量 → **`references/execution-contract.md` § Engineering invariants**；实践 → **`mstar-coding-behavior`**。
 
 ## 护栏（不变量）
 
