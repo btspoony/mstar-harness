@@ -340,6 +340,18 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     recovery: { registrationId: "worktree.cleanup.refused" },
     testSelector: "packages/commands/test/process.test.ts::cannot resolve the main worktree — refused, not internal",
   },
+  {
+    id: "dashboard",
+    risk: "destructive-or-privileged",
+    owner: "ops-engineer",
+    trigger: "opens a local listener and exposes its bounded milestone write route",
+    protectedRisk: "a long-lived local service that accepts state writes (revision CAS) after the operator believed the dashboard was read-only",
+    // see packages/commands/src/families/dashboard.ts (failure) — the dashboard's own refusal
+    // is the missing harness root; the milestone write route's CAS refusal is proved by the
+    // shipped host loop, which is what this gate protects.
+    recovery: { registrationId: "dashboard.harness-unavailable" },
+    testSelector: "packages/commands/src/families/dashboard.test.ts::refuses dashboard.harness-unavailable when no harness root resolves",
+  },
 ];
 
 /**
@@ -383,20 +395,9 @@ const REVERSIBLE_WRITES: readonly (readonly [string, "execution_operations" | "c
  * operation receipt, so it cannot satisfy the reversible tier's transaction and
  * audit obligation (AC-3). Each entry names the gate the handler actually
  * enforces and the test that proves it.
+ * see docs/adr/implemented/architecture/2026-12-21-keep-unreceipted-writers-elevated.md
  */
 const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privileged" }>[] = [
-  {
-    id: "dashboard",
-    risk: "destructive-or-privileged",
-    owner: "ops-engineer",
-    trigger: "opens a local listener and exposes its bounded milestone write route",
-    protectedRisk: "a long-lived local service that accepts state writes (revision CAS) after the operator believed the dashboard was read-only",
-    // see packages/commands/src/families/dashboard.ts (failure) — the dashboard's own refusal
-    // is the missing harness root; the milestone write route's CAS refusal is proved by the
-    // shipped host loop, which is what this gate protects.
-    recovery: { registrationId: "dashboard.harness-unavailable" },
-    testSelector: "packages/commands/src/families/dashboard.test.ts::refuses dashboard.harness-unavailable when no harness root resolves",
-  },
   {
     id: "store.init",
     risk: "destructive-or-privileged",

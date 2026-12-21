@@ -5,7 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mutateExecutionWorkflow, reopenExecutionWorkflow } from "@mstar-harness/engine/application";
 import { WORKFLOW_DELIVERY_KINDS, WORKFLOW_LIFECYCLE_STATUSES, WORKFLOW_OPERATION_CHECKOUT_STATES, canonicalTarget, extractFrontmatterAndBody, parseDocumentFrontmatterEntries, resolveIterationDir, resolvePlanDir, resolveProcessHarnessDir, redactSecrets } from "@mstar-harness/engine/kernel";
 import type { ActivationAttestation, ExecutionIdentity, ExecutionToken, WorkflowDeliveryEvidence, WorkflowExecutionOperation, WorkflowExecutionPolicy, WorkflowOperationCheckoutState } from "@mstar-harness/engine/kernel";
-import { PREPARE_PHASE, adoptTerminalWorkflow, assertPlanAdmission, createFsStore, decodeExecutionSessionRef, derivePlanRegistration, discardExecutionWorkflow, executionContextFor, holdsLiveCoordinatorSession, isMissingPlanDocumentError, parseCompassFrontmatterText, readExecutionAuthority, readExecutionState, readInactiveCoordinatorSessions, readOperationReceipt, lookupRegistrationRetry, readRegistrationIntent, promotionGapDisposition, registerShippedExecution, registrationReceiptData, repairTerminalDeliveryEvidence, setArtifactStore, stableJson, validateCompassFrontmatter } from "@mstar-harness/engine/workflow";
+import { PREPARE_PHASE, adoptTerminalWorkflow, assertPlanAdmission, createFsStore, decodeExecutionSessionRef, derivePlanRegistration, discardExecutionWorkflow, executionContextFor, holdsLiveCoordinatorSession, isMissingPlanDocumentError, parseCompassFrontmatterText, readExecutionAuthority, readExecutionState, readInactiveCoordinatorSessions, readOperationReceipt, lookupRegistrationRetry, readRegistrationIntent, registerShippedExecution, registrationReceiptData, repairTerminalDeliveryEvidence, setArtifactStore, stableJson, validateCompassFrontmatter } from "@mstar-harness/engine/workflow";
 import type { RegistrationWorkflow } from "@mstar-harness/engine/workflow";
 import { activationAttestationDocumentConstraints, activationAttestationDocumentSchema } from "../activation-attestation.js";
 import { unexpectedThrowFailure } from "./family-refusal.js";
@@ -202,13 +202,7 @@ export async function workflowRefusedNext(
     return scopedNext([["mstar", "workflow", "close", "--workflow", workflow, "--reason", "<text>"]], scope);
   }
   if (code === "workflow.discard-promotion-missing") {
-    const missing = Array.isArray(details?.missing) ? details.missing.filter((entry): entry is string => typeof entry === "string") : [];
-    // Only a missing development delivery block is repairable on the terminal
-    // header; a row, kind or registration gap has no mutating route at all.
-    // see packages/engine/src/domains/workflow/execution-discard.ts (promotionGapDisposition)
-    if (promotionGapDisposition(missing) !== "delivery-block") return undefined;
-    return scopedNext([["mstar", "workflow", "evidence", "--workflow", workflow, "--reason", "<text>",
-      "--file", "<absolute-json>"]], scope);
+    return undefined;
   }
   if (code === "workflow.evidence-terminal-refused") {
     // Each refusal cause names its own route: a still-ACTIVE header continues
@@ -443,7 +437,6 @@ function engineRecoveryText(
   details: Record<string, unknown> | undefined,
   adoptionRefusal: string | undefined,
   proofIncomplete: boolean,
-  promotionBlockIsRepairable: boolean,
   workflow: string,
   quotedControlRoot: string,
   posixReadFailure: boolean,
@@ -462,9 +455,7 @@ function engineRecoveryText(
                 : `The header is already terminal and only the ACTIVE execution_registry row still names it: replay its own close with \`mstar workflow close --workflow ${workflow} --outcome <status> --reason <text>${quotedControlRoot}\` to drop that row, then retry the discard.`
               : `Finish the lifecycle through \`mstar workflow close --workflow ${workflow} --reason <text>${quotedControlRoot}\`, then retry the discard once the header is terminal, unregistered, and its delivery promotion is recorded without a prepared composite operation open.`
             : code === "workflow.discard-promotion-missing"
-              ? promotionBlockIsRepairable
-                ? `Record the missing development delivery block with \`mstar workflow evidence --workflow ${workflow} --reason <text> --file <absolute-json>${quotedControlRoot}\` (positive header revision CAS), then retry the discard; the discard requires a terminal unregistered header with no remaining promotion gap and no prepared composite operation open.`
-                : "No mutating repair exists for a terminal lifecycle's row, delivery-kind or registration gap: its rows are history and are never reopened or completed after the fact. Preserve the execution store as evidence and escalate to the operator or PM; the discard stays refused."
+              ? "No mutating repair exists for a terminal lifecycle's row, delivery-kind or registration gap: its rows are history and are never reopened or completed after the fact. Preserve the execution store as evidence and escalate to the operator or PM; the discard stays refused."
               : code === "workflow.discard-composite-open"
                 ? `Abandon each listed prepared composite operation through \`mstar store composite-abandon --operation <operation-id> --operator <name> --reason <text>${quotedControlRoot}\`, then retry the discard; the discard requires a terminal unregistered header with its delivery promotion recorded and no prepared composite operation open.`
                 : "No execution header remains under that id: an identical retry of a committed discard replays its recorded receipt, and a different operation id has nothing to remove. Confirm the id with `mstar status validate` against the harness named in details.harness when present."
@@ -560,15 +551,6 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflowArg
     : [];
   const posixReadFailure = /^E[A-Z0-9]+$/.test(code);
   const proofIncomplete = adoptionRefusal === "active-session-proof-incomplete";
-  // The promotion-gap disposition is named here so the recovery chain stays a
-  // pure conditional expression the refusal-quality prover can evaluate arm by
-  // arm; an inline IIFE would make the whole chain unprovable.
-  // see scripts/lint-refusal-quality.ts
-  const promotionMissingFacts = Array.isArray(details?.missing)
-    ? details.missing.filter((entry): entry is string => typeof entry === "string")
-    : [];
-  const promotionBlockIsRepairable = code === "workflow.discard-promotion-missing" && details !== undefined
-    && promotionGapDisposition(promotionMissingFacts) === "delivery-block";
   let controlRoot: string | null = null;
   try {
     controlRoot = resolveProcessHarnessDir(call.context.cwd, call.harness);
@@ -597,7 +579,7 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflowArg
         } : {}),
       };
   const supportedRecovery = engineRecoveryText(
-    id, code, message, details, adoptionRefusal, proofIncomplete, promotionBlockIsRepairable,
+    id, code, message, details, adoptionRefusal, proofIncomplete,
     workflow, quotedControlRoot, posixReadFailure, call.terminalEvidence, call.adopt,
   );
   // The completed-lifecycle case is the one refusal whose continuation needs the

@@ -263,7 +263,7 @@ describe("protected controls", () => {
     permission: ["permission profiles", "resolveAssignmentDispatch"],
     "destructive-action": ["default-branch protection", "merge authorization"],
     compliance: ["Findings cleanup", "unresolved-thread"],
-    "pm-acceptance": ["primary PM", "readCompletionEvidence"],
+    "pm-acceptance": ["primary PM", "completion.acceptance-advisory"],
   };
 
   test("every protected control names the mechanisms that own it", () => {

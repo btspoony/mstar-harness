@@ -52,7 +52,7 @@ When Plan mode is used to **start a new iteration**:
 When the user clicks **Build** or Cursor switches from Plan mode to Agent mode:
 
 - Treat Build as **resume**, not as a replay of the `pm` entry.
-- Before editing product files, reload the Morning Star entry: `mstar-harness-core` → `mstar-host` (`mstar-host/references/host-quirks.md` § `cursor`) → `mstar-host/references/plan-mode-bridge.md`.
+- Before editing product files, reload the Morning Star entry: `mstar-harness-core` → `mstar-host` (`mstar-host/references/hosts/cursor.md`) → `mstar-host/references/plan-mode-bridge.md`.
 - If the plan belongs to Morning Star, default to `project-manager` orchestration: plan/status upkeep is allowed; implementation, tests, review, and ops execution must be dispatched.
 - Do not start an implementation step until the SSOT plan exists, `mstar status validate` / `mstar plan status` confirms the registered workflow/plan row, and the task has a PM Assignment with `Execute as`, `Delegation`, `Working branch` or `Branch policy`, and SSOT `Plan Path`.
 - If any field is missing, report **Blocked** and restore the harness state before implementation.
@@ -60,4 +60,4 @@ When the user clicks **Build** or Cursor switches from Plan mode to Agent mode:
 
 ## Detail
 
-Plan-mode bridge → **`mstar-host`** → `mstar-host/references/plan-mode-bridge.md`. Cursor specifics → **`mstar-host`** → `mstar-host/references/host-quirks.md` (§ `cursor`). Conflict with harness invariants → **`mstar-harness-core`** wins.
+Plan-mode bridge → **`mstar-host`** → `mstar-host/references/plan-mode-bridge.md`. Cursor specifics → **`mstar-host`** → `mstar-host/references/hosts/cursor.md`. Conflict with harness invariants → **`mstar-harness-core`** wins.

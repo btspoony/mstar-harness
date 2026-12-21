@@ -28,6 +28,12 @@ function withHarness(argv: string[], details: Record<string, unknown> | undefine
     : argv;
 }
 
+function withPlan(argv: string[], details: Record<string, unknown> | undefined): string[] {
+  return typeof details?.plan_id === "string" && details.plan_id !== ""
+    ? [...argv, "--plan", details.plan_id]
+    : argv;
+}
+
 type Context = Readonly<{ details: Record<string, unknown> | undefined; state: string | undefined }>;
 
 /** see docs/specs/architecture/agent-navigation.md —
@@ -806,19 +812,19 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     return { argv: [["git", "-C", repo, "worktree", "remove", worktree], retry], prose: "Remove the retained review checkout, then rerun the review setup." };
   },
   "verify.manifest-status": ({ details }) => ({
-    argv: [withHarness(["mstar", "verify", "status", "--workflow", text(details?.workflow_id, "<workflow-id>")], details)],
+    argv: [withHarness(withPlan(["mstar", "verify", "status", "--workflow", text(details?.workflow_id, "<workflow-id>")], details), details)],
     prose: "Inspect the existing manifest, then rerun the same command with matching flags (matching --prototype-revision, or matching plan id and cadence on init), or use a distinct --workflow id.",
   }),
   "verify.packet-clean": ({ details }) => ({
-    argv: [withHarness(["mstar", "verify", "packet", "--workflow", text(details?.workflow_id, "<workflow-id>"), "--cp", text(details?.cp, "<CPk>"), "--observation-text", "<text>"], details)],
+    argv: [withHarness(withPlan(["mstar", "verify", "packet", "--workflow", text(details?.workflow_id, "<workflow-id>"), "--cp", text(details?.cp, "<CPk>"), "--observation-text", "<text>"], details), details)],
     prose: "Capture a clean observation without source files, diff headers, or review reports, then retry with --observation <abs-path> (or --observation-text <text>, or --base-observation <abs-path> --cp-observation <abs-path> for async-sidecar).",
   }),
   "verify.attempt-status": ({ details }) => ({
-    argv: [withHarness(["mstar", "verify", "status", "--workflow", text(details?.workflow_id, "<workflow-id>")], details)],
+    argv: [withHarness(withPlan(["mstar", "verify", "status", "--workflow", text(details?.workflow_id, "<workflow-id>")], details), details)],
     prose: "Inspect recorded attempts, then retry mstar verify record with a fresh --attempt-id or omit --attempt-id to auto-allocate the next sequence id.",
   }),
   "verify.resolve-memo-retry": ({ details }) => ({
-    argv: [withHarness(["mstar", "verify", "resolve-memo", "--workflow", text(details?.workflow_id, "<workflow-id>"), "--memo", text(details?.memo_id, "<memo-id>"), "--disposition", "fixed-and-reverified", "--reason", "<text>"], details)],
+    argv: [withHarness(withPlan(["mstar", "verify", "resolve-memo", "--workflow", text(details?.workflow_id, "<workflow-id>"), "--memo", text(details?.memo_id, "<memo-id>"), "--disposition", "fixed-and-reverified", "--reason", "<text>"], details), details)],
     prose: "For fixed-and-reverified, either record a post-failure on-track attempt for the same CP (optionally pass --recovery-attempt <attempt-id>) or pass a non-empty --reason <text>; then retry resolving the Steering Memo.",
   }),
 };

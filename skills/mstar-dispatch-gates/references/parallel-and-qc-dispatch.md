@@ -2,7 +2,7 @@
 
 ## 并发分派完整性门禁（PM 强制 · Evidence）
 
-当 PM 声明「并发分派」时，须同时满足**文案并发**与**工具并发**；宿主封装限制不构成串行理由，无法真实并发时如实报告限制。批调用与逐次异步启动的差异、count 自检、角色绑定字段自检、准备回合与派发回合分离、未齐不发 → **`mstar-host`** § `1. Delegation & Role Binding`（宿主特定 payload/通道限制见 `mstar-host/references/host-quirks.md`）。
+当 PM 声明「并发分派」时，须同时满足**文案并发**与**工具并发**；宿主封装限制不构成串行理由，无法真实并发时如实报告限制。批调用与逐次异步启动的差异、count 自检、角色绑定字段自检、准备回合与派发回合分离、未齐不发 → **`mstar-host`** § `1. Delegation & Role Binding`（宿主特定 payload/通道限制见 `mstar-host/references/hosts/<host>.md`）。
 
 - **QC 席位（分派侧）**：`execution_mode: sdd` 且全部 task 完成后 → 按 `mstar review seats` 发满所选席位（`--pr-bot` + `risks: []` 为 0 席；无 PR bot 默认单席 `qc-specialist` 写 `qc1.md`；具名 risk 追加 lens；`--dual "<owner>: <reason>"` 时两席**同一条消息**、写 `qc1.md`/`qc2.md`），非空波次写 consolidated 决策；`inline` → `qc-specialist` ×1 写 `qc.md`；`QC re-review: targeted — reviewers: …` → 同条消息发满所列席位（1–2）。席位选择 → **`mstar-review-qc`** § 分派时机。Assignment 须含 branch **review-package** 与 report paths；PM 汇总 active wave + durable plan summary（命名 → **`mstar-artifacts/references/plan-files-and-reports.md`** § Review bundle）。
 
@@ -10,7 +10,7 @@
 
 在支持具名角色 / Task 的宿主上，`## Assignment` **正文不会**拉起子会话；派发回合的条数、顺序、角色绑定字段与「未齐不发」规则 → **`mstar-host`** § `1. Delegation & Role Binding`。
 
-> **Dispatcher channel:** the mounted host layer decides the dispatch channel, not the shape of one task; channel choice, seat budget and wake discipline live in **`mstar-host/references/host-quirks.md`** and the active host reference. One Assignment is one delegation on every channel.
+> **Dispatcher channel:** the mounted host layer decides the dispatch channel, not the shape of one task; channel choice, seat budget and wake discipline live in **`mstar-host/references/hosts/<host>.md`** and the active host reference. One Assignment is one delegation on every channel.
 
 > **Engine check:** run `mstar roles dispatch <assignment-file> [--branch <branch>]` (engine `validateAssignmentFields` over the declared `delegation_*`, `review_risks`, `review_handoffs` keys through `decideDelegation` and `selectReview`, plus `assertDefaultBranchProtected`) to validate the Assignment **front matter** — the only field contract; its keys and required sets → `mstar-roles/references/project-manager/dispatch-and-assignment.md` § Assignment Template (Canonical) — including the **`task_budget`** key on non-review / non-audit rounds: presence-only, absent / empty / `N/A` → validation fail — and the default-branch gate (normative default-branch prose: **`mstar-branch-worktree/references/branch-authorization-and-policy.md`** § "Git 功能分支门禁（业务仓库）" — this skill covers dispatch mechanics only). On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 

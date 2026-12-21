@@ -1,0 +1,7 @@
+# Host Quirks: codex
+
+Per-host runtime traps, payloads, hooks, and delivery limits not inferable from live tool schemas; inspect live tools first via `mstar-host`.
+
+- **Agents & invoke:** skills mount from `skills/`, while role subagents require regular TOML files installed into `~/.codex/agents/` or `.codex/agents/` from `codex/agents/*.toml` (`mstar-harness init --target codex`). Bind roles via the live invoke schema (such as `agent_type` on `collaboration.spawn_agent`); discovery does not prove agent load, and missing invoke tools stay `Blocked`.
+- **Directives & discovery:** Codex app git directives are audit annotations emitted only after real git actions succeed; `tool_search` availability does not override Assignment `delegation`.
+- **Headless / non-interactive (`codex exec`):** skills mount from `skills/` in the marketplace checkout, but role subagents exist only for the TOMLs installed into `~/.codex/agents/` or `.codex/agents/`, so a headless run's *role* availability follows the install step, not the plugin tree. Assert with `mstar doctor --target codex [--scope <global|project>]` (marketplace registration plus the `mstar` entry under `mcp_servers`), `mstar host skill-root --host codex --skill drt` (resolves `skills/drt`), and `mstar roles direct --role <id> --host codex`. Live `codex exec` loading is **unverified**; role discovery in a checkout proves neither agent load nor runtime binding.

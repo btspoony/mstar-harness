@@ -14,7 +14,7 @@ Boot chain loads `mstar-harness-core` → `mstar-harness-core/references/entry-c
 | PM Acceptance | `references/project-manager/acceptance.md` |
 | Parallel implement / checkout | `mstar-branch-worktree` |
 | Iteration lifecycle | `mstar-iteration` |
-| Host-hook anchor | `mstar-host` § 4. Host Hooks (Anchor Contract) + `mstar-host/references/host-quirks.md` § `<host>` |
+| Host-hook anchor | `mstar-host` § 4. Host Hooks (Anchor Contract) + `mstar-host/references/hosts/<host>.md` |
 | CLI command / refusal | `mstar-use-cli` |
 | CLI / plugin version drift | `mstar-harness-core/references/execution-contract.md` § Version alignment |
 

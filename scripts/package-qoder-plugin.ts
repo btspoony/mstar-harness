@@ -6,7 +6,10 @@ import { RELEASE_VERSION_RE } from "./release-surfaces.ts";
 
 const root = resolve(import.meta.dir, "..");
 const hostReferences = new Set([
-  "skills/mstar-host/references/host-quirks.md",
+  "skills/mstar-host/references/hosts/qoder.md",
+  "skills/mstar-host/references/capability-protocol.md",
+  "skills/mstar-host/references/enforcement-matrix.md",
+  "skills/mstar-host/references/run-origin-disclosure.md",
   "skills/mstar-host/references/plan-mode-bridge.md",
 ]);
 const explicitFiles = [
@@ -26,57 +29,123 @@ function replaceRequired(source: string, pattern: RegExp, replacement: string): 
 }
 
 /**
- * Keep only the `# Host Quirks` preamble and the `## qoder` section so foreign
- * host sections never enter the packaged Qoder plugin.
- * see skills/mstar-host/references/host-quirks.md
+ * Keep only the Qoder row of the enforcement matrix so foreign host names
+ * never enter the packaged Qoder plugin.
  */
-export function qoderHostQuirks(source: string): string {
-  const preambleMatch = /^([\s\S]*?)(?=^## )/m.exec(source);
-  const qoderMatch = /^## qoder\n[\s\S]*?(?=\n## |(?![\s\S]))/m.exec(source);
-  if (!preambleMatch || !qoderMatch) {
-    throw new Error("The shared mstar-host skill no longer matches the Qoder package projection; update scripts/package-qoder-plugin.ts.");
+export function qoderEnforcementMatrix(source: string): string {
+  const lines = source.split(/\r?\n/);
+  const headerIdx = lines.findIndex((line) => line.startsWith("| Host / Surface |"));
+  const qoderRow = lines.find((line) => line.startsWith("| `qoder` |"));
+  if (headerIdx < 0 || !lines[headerIdx + 1] || !qoderRow) {
+    throw new Error("The shared enforcement matrix no longer matches the Qoder package projection; update scripts/package-qoder-plugin.ts.");
   }
-  return `${preambleMatch[1]!.trimEnd()}\n\n${qoderMatch[0].trimEnd()}\n`;
+  return `${lines.slice(0, headerIdx + 2).join("\n")}\n${qoderRow}\n`;
 }
 
-export function qoderHostSkill(source: string): string {
-  let result = replaceRequired(source, /^description: .*$/m, 'description: "Host capability and entry adapter for Qoder. Read references/host-quirks.md."');
-  result = replaceRequired(result, /## Detect active host\n[\s\S]*?(?=## Runtime Capability Protocol)/, "## Detect active host\n\nThis package targets Qoder. Confirm the session identifies its host as Qoder, then read `references/host-quirks.md`. Run `mstar host detect --signals qoder` when an engine check is available.\n\n");
+/**
+ * Keep only the CLI child and Qoder rows of the run-origin disclosure table
+ * so foreign host names never enter the packaged Qoder plugin.
+ */
+export function qoderRunOriginDisclosure(source: string): string {
+  const lines = source.split(/\r?\n/);
+  const headerIdx = lines.findIndex((line) => line.startsWith("| Entry |"));
+  const cliRow = lines.find((line) => line.startsWith("| CLI child "));
+  const qoderRow = lines.find((line) => line.startsWith("| `qoder` |"));
+  if (headerIdx < 0 || !lines[headerIdx + 1] || !cliRow || !qoderRow) {
+    throw new Error("The shared run-origin disclosure table no longer matches the Qoder package projection; update scripts/package-qoder-plugin.ts.");
+  }
+  const preamble = "Hosted-subagent adapters inject no `MSTAR_RUN_ORIGIN` and measure no elapsed; Qoder declares remaining capacity unsupported. Plan resume stays lead-side CLI, host session resume is separate, and `unverified` means no observed host fact.";
+  return `${lines[0]}\n\n${preamble}\n\n${lines[headerIdx]}\n${lines[headerIdx + 1]}\n${cliRow}\n${qoderRow}\n`;
+}
+
+function engineNodeFloor(): string {
+  const engine = JSON.parse(readFileSync(join(root, "packages/engine/package.json"), "utf8")) as { engines?: { node?: string } };
+  const floor = engine.engines?.node?.trim();
+  if (!floor) throw new Error("The runtime Node floor is missing; fix packages/engine/package.json before packaging.");
+  return floor;
+}
+
+function qoderCapabilityProtocolLines(nodeFloor: string): string[] {
+  return [
+    "Inspect live session tools and schemas rather than relying on static tool lists:",
+    "",
+    "1. **Delegation & Role Binding:** Treat the live `Agent` schema as SSOT and build every call **envelope-first**. Set `subagent_type` to `morning-star-harness:<role-id>` when listed, else `general-purpose` plus **C5b prompt binding** (YAML front matter `execute_as: <role-id>`, `Act as <role-id>`, and the `mstar-roles` + reference + topic load list). Enforce `1 Assignment ⇒ 1 invoke` (paste-only `## Assignment` starts nothing). For `N >= 2` independent seats, complete prerequisite reads first, then emit all `N` invocations in one message when allowed. A call omitting its role field (including sequential `N=1` Review-&-Edit turns) is incomplete dispatch. Without a callable invoke tool when dispatch is required, return `Blocked` unless the user explicitly overrides for this turn. Caller-scoped anti-recursion stays prompt-level (→ `mstar-dispatch-gates`).",
+    "2. **Clarify:** Use `AskUserQuestion` when available; otherwise ask concise Markdown questions after codebase exploration cannot resolve the ambiguity. Plan approval uses `ExitPlanMode`, never a casual clarify prompt.",
+    "3. **Plan & `/goal` Projections (No Host Todo Tools):** Do **not** invoke host Todo tools; track progress in Morning Star's own `{HARNESS_DIR}/store.db`, `{PLAN_DIR}`, and `{SDD_DIR}/progress.md`. Host session plans and `/goal` directives are UX projections only, so `store.db` and `{PLAN_DIR}` remain SSOT and host approval is not harness `Done`. Whenever `/goal` exists, bind its objective to the full lifecycle (`pm-iteration` entry lifecycle or full `per-plan → delivery`), never a sub-stage, and sync changes to the SSOT plan in the same round. When Plan mode is active, load `references/plan-mode-bridge.md`.",
+    "4. **Host Hooks (Anchor Contract):** Shared lifecycle skills declare four frozen host-agnostic anchors (`direction-lock`, `phase-1-lock`, `phase-2-entry`, `rescheduling-trigger`) via `<!-- host-hook: <anchor> -->` markers inside `skills/mstar-iteration/`. Qoder declares no native host-hook tool, so treat each anchor as a no-op without inventing calls. **Shared-text boundary:** files outside `mstar-host` and canonical commands use capability wording rather than host names, tool names, field names, or extension filenames.",
+    `5. **Skill Root, Runtime & Install:** Resolve skill assets by plugin-qualified skill name (\`morning-star-harness:<name>\` → \`./skills/<name>/references/...\`), or via \`mstar host skill-root --host qoder --skill <name>\` (\`resolveSkillRoot\`), rather than reading \`skills/<name>/...\` from a consumer app cwd. Store-backed Node entrypoints require Node \`${nodeFloor}\` with native \`node:sqlite\`; MCP launches via \`npx @mstar-harness/cli mcp\`; install, upgrade, and uninstall belong to Qoder's plugin manager (\`qoder plugins install <directory>\` / \`qoder plugins uninstall morning-star-harness\`, or **Extensions → Plugins** in Qoder Desktop), \`INSTALL.md\`, and package \`README.md\`; run \`mstar host detect --signals qoder\` to confirm host detection. Where no host-native execution seat exists, coordinated writes use the shared CLI or MCP under an independently acquired execution identity (→ \`mstar-use-cli/references/plan-and-workflow.md\`).`,
+  ];
+}
+
+/**
+ * Project the shared capability protocol down to Qoder while preserving the
+ * canonical command-text fallback section verbatim.
+ */
+export function qoderCapabilityProtocol(source: string, nodeFloor: string = engineNodeFloor()): string {
+  const header = "# Host Runtime Capability Protocol";
+  const fallbackMatch = /## Command text fallback\n[\s\S]*?(?=## Detection order rationale)/.exec(source);
+  const hasFiveSlots = /## Five Runtime Capability Protocol slots\n/.test(source);
+  if (!source.startsWith(`${header}\n`) || !fallbackMatch || !hasFiveSlots) {
+    throw new Error("The shared capability protocol no longer matches the Qoder package projection; update scripts/package-qoder-plugin.ts.");
+  }
+  return [
+    header,
+    "",
+    "Detailed protocol behind `mstar-host/SKILL.md` § Load Order, § Detect active host, and § Runtime Capability Protocol. Process gates, state authority, and role selection stay in `mstar-harness-core` and topic `mstar-*` skills.",
+    "",
+    fallbackMatch[0].trimEnd(),
+    "",
+    "## Detection order rationale",
+    "",
+    "This package targets Qoder; confirm the session identifies its host as Qoder, then read `references/hosts/qoder.md`.",
+    "",
+    "## Five Runtime Capability Protocol slots",
+    "",
+    ...qoderCapabilityProtocolLines(nodeFloor),
+    "",
+  ].join("\n");
+}
+
+export function qoderHostSkill(source: string, nodeFloor: string = engineNodeFloor()): string {
+  let result = replaceRequired(source, /^description: .*$/m, 'description: "Host capability and entry adapter for Qoder. Read references/hosts/qoder.md."');
+  result = replaceRequired(result, /## Detect active host\n[\s\S]*?(?=## Runtime Capability Protocol)/, "## Detect active host\n\nThis package targets Qoder. Confirm the session identifies its host as Qoder, then read `references/hosts/qoder.md`. Run `mstar host detect --signals qoder` when an engine check is available.\n\n");
   result = replaceRequired(
     result,
     /## Runtime Capability Protocol\n[\s\S]*?(?=## Decision Rules)/,
     [
       "## Runtime Capability Protocol",
       "",
-      "Inspect live session tools and schemas rather than relying on static tool lists:",
-      "",
-      "1. **Delegation & Role Binding:** Treat the live `Agent` schema as SSOT and build every call **envelope-first**. Set `subagent_type` to `morning-star-harness:<role-id>` when listed, else `general-purpose` plus **C5b prompt binding** (YAML front matter `execute_as: <role-id>`, `Act as <role-id>`, and the `mstar-roles` + reference + topic load list). Enforce `1 Assignment ⇒ 1 invoke` (paste-only `## Assignment` starts nothing). For `N >= 2` independent seats, complete prerequisite reads first, then emit all `N` invocations in one message when allowed. A call omitting its role field (including sequential `N=1` Review-&-Edit turns) is incomplete dispatch. Without a callable invoke tool when dispatch is required, return `Blocked` unless the user explicitly overrides for this turn. Caller-scoped anti-recursion stays prompt-level (→ `mstar-dispatch-gates`).",
-      "2. **Clarify:** Use `AskUserQuestion` when available; otherwise ask concise Markdown questions after codebase exploration cannot resolve the ambiguity. Plan approval uses `ExitPlanMode`, never a casual clarify prompt.",
-      "3. **Plan & `/goal` Projections (No Host Todo Tools):** Do **not** invoke host Todo tools; track progress in Morning Star's own `{HARNESS_DIR}/store.db`, `{PLAN_DIR}`, and `{SDD_DIR}/progress.md`. Host session plans and `/goal` directives are UX projections only, so `store.db` and `{PLAN_DIR}` remain SSOT and host approval is not harness `Done`. Whenever `/goal` exists, bind its objective to the full lifecycle (`pm-iteration` entry lifecycle or full `per-plan → delivery`), never a sub-stage, and sync changes to the SSOT plan in the same round. When Plan mode is active, load `references/plan-mode-bridge.md`.",
-      "4. **Host Hooks (Anchor Contract):** Shared lifecycle skills declare four frozen host-agnostic anchors (`direction-lock`, `phase-1-lock`, `phase-2-entry`, `rescheduling-trigger`) via `<!-- host-hook: <anchor> -->` markers inside `skills/mstar-iteration/`. Qoder declares no native host-hook tool, so treat each anchor as a no-op without inventing calls. **Shared-text boundary:** files outside `mstar-host` and canonical commands use capability wording rather than host names, tool names, field names, or extension filenames.",
-      "5. **Skill Root, Runtime & Install:** Resolve skill assets by plugin-qualified skill name (`morning-star-harness:<name>` → `./skills/<name>/references/...`), or via `mstar host skill-root --host qoder --skill <name>` (`resolveSkillRoot`), rather than reading `skills/<name>/...` from a consumer app cwd. Store-backed Node entrypoints require Node `>=24.18.0` with native `node:sqlite`; MCP launches via `npx @mstar-harness/cli mcp`; install, upgrade, and health belong to `mstar-harness doctor --target qoder`, `INSTALL.md`, and package `README.md`. Where no host-native execution seat exists, coordinated writes use the shared CLI or MCP under an independently acquired execution identity (→ `mstar-use-cli/references/plan-and-workflow.md`).",
+      ...qoderCapabilityProtocolLines(nodeFloor),
       "",
       "",
     ].join("\n"),
   );
+  if (!result.includes("references/hosts/<host>.md")) {
+    throw new Error("The shared mstar-host skill no longer matches the Qoder package projection; update scripts/package-qoder-plugin.ts.");
+  }
+  result = result.replaceAll("references/hosts/<host>.md", "references/hosts/qoder.md");
   result = replaceRequired(result, /^\| Operating in any host Plan mode .*$/m, "| Operating in Qoder Plan mode (`EnterPlanMode` / `ExitPlanMode`), including `mstar-iteration` Phase 1 | `references/plan-mode-bridge.md` |");
   return result;
 }
 
-export function qoderSkillDocument(file: string, source: string): string {
+export function qoderSkillDocument(file: string, source: string, nodeFloor?: string): string {
   let result = file === "skills/mstar-host/SKILL.md"
-    ? qoderHostSkill(source)
-    : file === "skills/mstar-host/references/host-quirks.md"
-      ? qoderHostQuirks(source)
-      : source;
+    ? qoderHostSkill(source, nodeFloor)
+    : file === "skills/mstar-host/references/capability-protocol.md"
+      ? qoderCapabilityProtocol(source, nodeFloor)
+      : file === "skills/mstar-host/references/enforcement-matrix.md"
+        ? qoderEnforcementMatrix(source)
+        : file === "skills/mstar-host/references/run-origin-disclosure.md"
+          ? qoderRunOriginDisclosure(source)
+          : source;
   result = result.replace(/^> \*\*On dsh:\*\*.*\n+/gm, "").replace(/^- \*\*On dsh（HARD）.*\n/gm, "");
-  result = result.replace(/\(detect; `mstar-host\/references\/host-quirks\.md` § `<host>`\)/g, "(detect; `mstar-host/references/host-quirks.md` § `qoder`)");
+  result = result.replace(/\(detect; `mstar-host\/references\/hosts\/<host>\.md`\)/g, "(detect; `mstar-host/references/hosts/qoder.md`)");
   if (file === "skills/mstar-harness-core/SKILL.md") {
-    result = replaceRequired(result, /^\| `mstar-host` \| .*$/m, "| `mstar-host` | Qoder 宿主适配（`mstar-host/references/host-quirks.md` / `plan-mode-bridge.md`） |");
+    result = replaceRequired(result, /^\| `mstar-host` \| .*$/m, "| `mstar-host` | Qoder 宿主适配（`mstar-host/references/hosts/qoder.md` / `plan-mode-bridge.md`） |");
   } else if (file === "skills/mstar-roles/references/project-manager.md") {
     result = replaceRequired(result, /^\| Host-hook anchor \|.*$/m, "| Host-hook anchor | Qoder declares no native host-hook action. |");
   } else if (file === "skills/mstar-roles/references/project-manager/operating-contract.md") {
-    result = result.replace(" (dsh Agent Teams board protocol → **`mstar-host`** → `mstar-host/references/host-quirks.md` § `dsh`)", "");
+    result = result.replace(" (dsh Agent Teams board protocol → **`mstar-host`** → `mstar-host/references/hosts/dsh.md`)", "");
   } else if (file === "skills/mstar-iteration/references/phase-1-prepare.md") {
     result = replaceRequired(result, /托管宿主 omp 用[^\n]*?；席位取得后/, "Qoder 使用 `mstar workflow resume --workflow <id>`（形状 → **`mstar-use-cli`** `mstar-use-cli/references/plan-and-workflow.md`）；席位取得后");
   } else if (file === "skills/mstar-sdd/references/sticky-implementer-session.md") {
@@ -89,7 +158,7 @@ export function qoderSkillDocument(file: string, source: string): string {
     result = replaceRequired(
       result,
       /## Host Plan-Control Delta\n[\s\S]*$/,
-      "## Host Plan-Control Delta\n\nQoder uses `EnterPlanMode` / `ExitPlanMode`. Follow this shared bridge directly with `AskUserQuestion` (no host Todo tools), and read `references/host-quirks.md` for Qoder session permissions.\n",
+      "## Host Plan-Control Delta\n\nQoder uses `EnterPlanMode` / `ExitPlanMode`. Follow this shared bridge directly with `AskUserQuestion` (no host Todo tools), and read `references/hosts/qoder.md` for Qoder session permissions.\n",
     );
   } else if (file === "skills/mstar-audit/references/codebase-audit.md") {
     result = replaceRequired(result, /^- For the security category .*$/m, "- For the security category (or a security cluster), also give the **absolute path** to `references/security-review.md` alongside the playbook path. Include short **must check** and **not evidence** lists derived from those references.");
@@ -108,7 +177,7 @@ export function qoderSkillDocument(file: string, source: string): string {
     result = result.replace(" (omp: the seat's card / `read agent://<id>`; a result that already reached the main agent is a completion whatever the card says)", " (a result that reached the main agent is complete)");
     result = replaceRequired(result, /^\*\*Host difference\*\* — nudging needs .*$/m, "**Host difference** — nudge a running seat only when the current Qoder session exposes a supported message operation. Otherwise keep the tier, shared cap and remaining budget in the dispatch prompt, and read overrun declarations from the returned result.");
   } else if (file === "skills/mstar-audit/references/command-entries/amazing-pr-review.md") {
-    result = result.replace("; on dsh, the `deep` tier's seats run the native `workflow` script `mstar-pr-seats` (`mstar-host/references/host-quirks.md` § `dsh`, `packages/dsh/workflows/`)", "");
+    result = result.replace("; on dsh, the `deep` tier's seats run the native `workflow` script `mstar-pr-seats` (`mstar-host/references/hosts/dsh.md`, `packages/dsh/workflows/`)", "");
   } else if (file === "skills/mstar-iteration/references/pr-helper-discovery.md") {
     result = replaceRequired(result, /^\| `babysit` \/ `\*-babysit` \|.*$/m, "| `babysit` / `*-babysit` | Discover available skills by name through the Qoder session. |");
     result = replaceRequired(result, /^\| `greploop`（optional） \|.*$/m, "| `greploop`（optional） | Discover by name through the Qoder session; only adopt when the repo uses Greptile / has greploop. |");
@@ -141,7 +210,7 @@ export function qoderSkillDocument(file: string, source: string): string {
     result = result.replace(/# omp agent \/ Cursor subagent_type \/ OpenCode subagent → mstar-host C5/g, "# Qoder Agent subagent_type → mstar-host");
     result = result.replace(/# omp\/Cursor name/g, "# task label");
   }
-  const foreignReference = /(?:mstar-host\/)?references\/(?:agy|codex|cursor|devin|dsh|kimi|omp|opencode|zcode)(?:[-\w]*)?\.md/i.exec(result);
+  const foreignReference = /(?:mstar-host\/)?references\/(?:hosts\/)?(?:agy|codex|cursor|devin|dsh|kimi|omp|opencode|stepcode|zcode)(?:[-\w]*)?\.md/i.exec(result);
   if (foreignReference) throw new Error(`Qoder package has an unavailable host reference in ${file}: ${foreignReference[0]}. Update its package projection and retry.`);
   const otherHost = /\b(?:agy|opencode|dsh|codex|zcode|kimi|devin|omp|antigravity|stepcode)\b/i.exec(result)
     ?? /\bCursor\b|(?:~\/|\/)\.cursor\//.exec(result);
@@ -210,7 +279,7 @@ export function packageQoderPlugin(outputDir: string): string {
       if (!lstatSync(from).isFile()) throw new Error(`Qoder package input is not a regular file: ${file}`);
       const to = join(stage, file);
       mkdirSync(dirname(to), { recursive: true });
-      if (file.startsWith("skills/") && file.endsWith(".md")) writeFileSync(to, qoderSkillDocument(file, readFileSync(from, "utf8")));
+      if (file.startsWith("skills/") && file.endsWith(".md")) writeFileSync(to, qoderSkillDocument(file, readFileSync(from, "utf8"), engine.engines.node));
       else copyFileSync(from, to);
     }
     copyFileSync(join(root, ".qoder-plugin/README.md"), join(stage, "README.md"));

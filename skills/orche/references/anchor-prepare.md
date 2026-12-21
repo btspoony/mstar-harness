@@ -14,8 +14,9 @@ Owner decides whether to run or skip this stage. Layer 3 method details live in 
 
 ## Dual orchestration
 
-1. **Simple single prototype (`orche` -> bounded `drt`):** dispatch one bounded writable `drt` `prototyper` (`mstar roles direct --request-kind prototype --mode writable`). Scope its writes strictly to gitignored `{NOTES_DIR}/YYYY-MM-DD/<slug>/prototypes/` (zero tracked product edits, zero product branch, zero `store.db` rows, zero Done or merge).
-2. **Complex multi-screen prototype + blind `verifier` pre-check (`orche` -> `mgr`):** delegate to `mgr` with the Anchor dir. `mgr` runs `prototyper` drafts in `{NOTES_DIR}/YYYY-MM-DD/<slug>/prototypes/` plus fresh blind `verifier` pre-checks via standalone `mstar verify` (`--goal-file`, `--prototype-file`, `--prototype-revision`, `## Prototype Baseline` pointer only, no raw source). Record pre-impl prototype issues as `--verdict prototype-drift` (not `impl-drift`), resolving the memo after bumping `pN` and re-verifying; return a digest without editing code or `store.db`.
+1. **Simple single prototype (`orche` -> bounded `drt`):** dispatch one bounded writable `drt` `prototyper` (`mstar roles direct --request-kind prototype --mode writable`) scoped to gitignored `{NOTES_DIR}/YYYY-MM-DD/<slug>/prototypes/` (zero product edits, branch, `store.db` rows, Done or merge).
+2. **Complex multi-screen prototype + blind `verifier` pre-check (`orche` -> `mgr`):** delegate with the Anchor dir. `mgr` runs `prototyper` drafts in `{NOTES_DIR}/YYYY-MM-DD/<slug>/prototypes/` and blind `verifier` pre-checks via standalone `mstar verify` (`--goal-file`, `--prototype-file`, `--prototype-revision`, `## Prototype Baseline` pointer only, no raw source), resolving memos after bumping `pN` and re-verifying; return a digest without editing code or `store.db`.
+   - Record pre-impl prototype issues as `--verdict prototype-drift` (not `impl-drift`); other canonical verdicts: `on-track`, `goal-or-assumption-break`, `evidence-missing`.
 
 ## Anchor Bundle contract
 
@@ -25,8 +26,8 @@ Owner decides whether to run or skip this stage. Layer 3 method details live in 
 
 ## Feedback loop and mid-flight revision broadcast
 
-- **Pre-handoff loop (`p1 -> p2 -> confirmed pN`):** present the preview and open decision to the Owner; route feedback back to the same `prototyper` (or `mgr`), keep prior decisions, bump the revision, and re-confirm the exact new revision before `handoff`.
-- **Mid-flight revision (`r1->r2` / `p1->p2`):** if the Owner changes a goal or prototype after `handoff`, update the Anchor Bundle first, bump `rN`/`pN`, and broadcast the exact new revision pointers and delta to every affected `pm` / `mgr` session over the active channel so dependent plans and verification packets re-bind before resuming affected work.
+- **Pre-handoff loop (`p1 -> p2 -> confirmed pN`):** present preview and open decisions to the Owner; route feedback to the same seat, keep prior decisions, bump `pN`, and re-confirm before `handoff`.
+- **Mid-flight revision (`r1->r2` / `p1->p2`):** on post-`handoff` changes, update the bundle, bump `rN`/`pN`, and broadcast revision pointers + delta to affected `pm`/`mgr` sessions so plans and packets re-bind before resuming.
 
 ## Handoff outputs
 

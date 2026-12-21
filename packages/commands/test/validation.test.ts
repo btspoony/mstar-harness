@@ -1042,7 +1042,7 @@ describe("roles dispatch — delegation decision and review selection (D12/D13)"
       const result = await validate({ delegation: value });
       expect(result).toMatchObject({ status: "refused", code: "assignment.field.delegation" });
       const violation = violationsOf(result).find((entry) => entry.code === "assignment.field.delegation");
-      expect(violation?.fix).toBe("omit delegation (defaults to forbidden for leaf roles) or set delegation: forbidden");
+      expect(violation?.fix).toBe("omit delegation (defaults to forbidden for leaf roles)");
     }
   });
 

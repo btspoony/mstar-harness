@@ -340,7 +340,7 @@ describe("validateDocumentFrontmatter — invalid values", () => {
     const v = onlyViolation(gate);
     expect(v.code).toBe("document.frontmatter.invalid");
     expect(v.message).toContain("delegation");
-    expect(v.fix).toBe("omit delegation (defaults to forbidden for leaf roles) or set delegation: forbidden");
+    expect(v.fix).toBe("omit delegation (defaults to forbidden for leaf roles)");
   });
 
   test("assignment delegation rejects inline flow map", () => {

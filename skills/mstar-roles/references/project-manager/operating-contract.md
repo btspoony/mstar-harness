@@ -19,7 +19,7 @@ When the task board has `>=2` parallelizable independent backend/fullstack units
 
 On invoke-based hosts (any host exposing a callable invoke/delegation tool), Assignment Markdown alone is not dispatch — the turn is incomplete until matching invokes are emitted (counting rule, ordering, batch readiness, and paste-only failure → `mstar-host` § 1).
 
-> **Dispatch channel:** the active host's mounted layer picks the channel, seat budget, and wake discipline → `mstar-host/references/host-quirks.md` § `<host>`.
+> **Dispatch channel:** the active host's mounted layer picks the channel, seat budget, and wake discipline → `mstar-host/references/hosts/<host>.md`.
 
 On native-workflow hosts, iteration progress runs on workflow snapshots, dispatch gates, and child settle notifications (`result-settled`) rather than a goal-round loop. Dispatch ready independent work before waiting; waiting is right only when a child already owns that unit (avoid duplicate dispatch against the same worktree). Procedure → `mstar-iteration/references/phase-2-worktree-lease.md` §2.4; templates → `references/project-manager/dispatch-and-assignment.md`.
 
@@ -58,7 +58,7 @@ When any condition below hits, fix the dispatch/plan state or mark `Blocked` ins
 
 - After the last plan `Done`, run `## Phase 3: iteration-close` (`mstar-iteration/references/phase-3-iteration-close.md` §3.0–§3.5) — pending execution ranges are published or resolved before close; code layers are due from their completion checkpoint (`pr-stack.md`「Landing」); close-delta requires Phase 3 plus every code layer merged on `branch.target`. Specs/ADR promotion, roadmap `delivered`, and compass `status: completed` require Phase 3.
 - Delivery completes only after Workflow Close Out (`mstar workflow close --workflow <id>`, unregister, projection reconcile → `workflow-close.md`), not at merge-ready (`pr-delivery.md`) or PR merge.
-- PR merges pass the thread gate first: enumerate every thread on the current head, resolve or obtain named written waivers, and require two confirmations (`pr-delivery.md`「Unresolved conversation gate」). A generic "merge it" covers no thread waiver.
+- PR merges pass the thread gate first: list every thread on head, resolve or obtain named written waivers, and require two confirmations only when unresolved threads > 0 (`pr-delivery.md`「Unresolved conversation gate」; clean scans need none). Generic "merge it" waives nothing.
 
 ## Phase Gates
 
@@ -89,31 +89,29 @@ Short go/no-go checks before crossing phases (avoid duplicating the full route t
 | --- | --- |
 | Enter `clarify` / lock `specify` | Primary route selected; PM authors product-specify body directly. |
 | Lock `plan` / register `tasks` | Architecture/contracts delegated or exception recorded; intention gate explicit. |
-| First `implement` | `Dispatch preconditions (hard block)` hold; owner matches route/board; invoke emitted on invoke-based hosts. |
+| First `implement` | `Dispatch preconditions` hold (Red blockers resolved; Yellow ceremony gaps warn); owner matches route/board; invoke emitted on invoke-based hosts. |
 | QC dispatch | Selected seats' invokes and alignment fields pass checks (dual override: both). |
 | PM Acceptance | Required ACs evidenced with aligned checkout/scope; apply `acceptance.md` before `Done`. |
 
 Anti-patterns: treating `A -> B -> C` as timeline only without invoking B/C; authoring specialist deliverables in the PM thread under "maintenance".
 
-## Dispatch preconditions (hard block)
+## Dispatch preconditions
 
-Before the first implement dispatch of a non-trivial plan, every condition below holds (unmet → `Blocked`, not a narrative caveat; plan row and status carry the evidence):
+Red/Yellow SSOT → `mstar-phase-gates/SKILL.md`. Before first non-trivial implement dispatch, verify items below: safety/merge/store locks, `verify.packet-contaminated`, `coordination.steering-unresolved`, and missing plan/registration hard-stop; ceremony gaps (task board, `report-to-status` lag, optional metadata) warn as Yellow `recovery.warnings[]`:
 
-- On-disk main plan and status registration exist (non-hotfix harness flow).
-- Multi-batch, deferred, or temporary scope has a durable tracking location (`mstar-harness-core` § Tracked Follow-up Gate).
-- `Task category` matches the selected route (no `quick` on non-trivial work).
-- `Execute as` names the specialist role assigned by the route.
-- Parallelism decision is explicit and matches branch/worktree policy (`mstar-branch-worktree`).
-- QC alignment fields are text-identical across selected seats and Assignment (`mstar-review-qc`).
-- Matching host invokes are emitted on invoke-based hosts (`mstar-host`).
-- `>=2` parallelizable independent backend/fullstack units use `fullstack-dev` + `fullstack-dev-2` with disjoint boundaries and isolated worktrees; sequential/dependent work stays on one dev id.
+- Main plan file and status registration exist (non-hotfix).
+- Deferred/multi-batch/temporary scope has a tracking location (`mstar-harness-core` § Tracked Follow-up Gate).
+- `Task category` matches route (no `quick` on non-trivial work); `Execute as` matches route role.
+- Parallelism matches branch/worktree policy (`mstar-branch-worktree`).
+- QC alignment fields match across selected seats and Assignment (`mstar-review-qc`).
+- Host invokes emitted on invoke-based hosts (`mstar-host`).
+- `>=2` independent backend/fullstack units use `fullstack-dev` + `fullstack-dev-2` in isolated worktrees; dependent work stays on one id.
 
 ## PM Task Board Contract (Non-Trivial Plan)
 
-- Map each board task (ID/owner/deps) to its Assignment; every implement Assignment declares `PM Task Board coverage`.
-- The plan row is delivery authority and the board is a coordination projection — mirror one task per Assignment and keep both aligned (host board protocol → `mstar-host/references/host-quirks.md`).
-- Reconcile board/row drift in the same round with the row as authority; avoid dispatching from the board alone.
-- Default batch size is 1–2 coverage IDs per dispatch; `>=3` needs `Why batching is safe`, and a single-batch dispatch states why the plan fits one batch.
+- Map board tasks (ID/owner/deps) in body notes; omit retired frontmatter keys (e.g. `pm_task_board_coverage`, `why_batching_is_safe` — refused as `document.frontmatter.unknown`).
+- Plan row is authority; mirror board tasks and reconcile drift row-first (host board → `mstar-host/references/hosts/<host>.md`).
+- Default batch is 1–2 tasks; briefly justify larger or single-batch grouping in the body (advisory only).
 
 ## QC / Findings / Plan Lifecycle
 
@@ -123,7 +121,7 @@ PM owns:
 - Assigning fixes with default targeted re-review by the owning seat (same `{SDD_DIR}/review/qcN.md`, limited to its findings, fix delta, and direct contracts; `QC re-review: full dual-review` changes seat count only, per `mstar-harness-core` § 定向执行与验证边界).
 - Capturing confirmed non-blocking leftovers as plan-linked issues; closing InReview with coherent open-issue dispositions.
 - Syncing plan/status in the same coordination round and running `mstar-knowledge` § Owner feedback on owner merge/close/review feedback.
-- Enforcing the report-to-status gate before the next dispatch.
+- Syncing plan/status via `report-to-status` in the same coordination round (Yellow advisory on lag per `mstar-phase-gates/SKILL.md`, not a hard block).
 
 Details: `references/project-manager/qc-and-residuals.md` and `references/project-manager/plan-management.md`.
 

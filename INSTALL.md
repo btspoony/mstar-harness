@@ -183,7 +183,7 @@ Native-only installation (no `init --target devin`):
 - CLI: `devin plugins install btspoony/mstar-harness`.
 - Enter PM with **`/morning-star-harness:pm`**; no automatic session-start entry is declared.
 - CLI/Desktop loads shared role shells as `morning-star-harness:<role>` subagents. Cloud does not load plugin subagents: the PM dispatches role-bound board tickets to child sessions instead. Children run on separate VMs; only PM writes workflow/store state, and children return pushed refs/PRs and final reports.
-- No Devin hooks ship. Full dispatch, approval and isolation rules: **`mstar-host`** → `references/host-quirks.md` (§ `devin`).
+- No Devin hooks ship. Full dispatch, approval and isolation rules: **`mstar-host`** → `references/hosts/devin.md`.
 
 #### Using with a Devin Bot (cloud)
 
@@ -191,7 +191,7 @@ Native-only installation (no `init --target devin`):
 2. In **Customize > Plugins**, add `btspoony/mstar-harness` and enable **morning-star-harness** for the Bot.
 3. Give the Bot access to your repository, open its conversation, and enter **`/morning-star-harness:pm`**, then describe the work.
 
-The PM dispatches role tickets on the Bot's tasks board to child sessions; QC uses the seats `mstar review seats` selects, and a full tri wave is an explicit override. The owner approves merges through the Bot's Inbox. Child VMs do not share harness state: report files travel through never-merged handoff refs, and only PM writes workflow state. Follow the [Devin host adapter](skills/mstar-host/references/host-quirks.md#devin) for the isolation, artifact-import and approval contracts. CLI/Desktop instead uses the plugin's named role subagents.
+The PM dispatches role tickets on the Bot's tasks board to child sessions; QC uses the seats `mstar review seats` selects, and a full tri wave is an explicit override. The owner approves merges through the Bot's Inbox. Child VMs do not share harness state: report files travel through never-merged handoff refs, and only PM writes workflow state. Follow the [Devin host adapter](skills/mstar-host/references/hosts/devin.md) for the isolation, artifact-import and approval contracts. CLI/Desktop instead uses the plugin's named role subagents.
 
 ### Kimi
 
@@ -223,7 +223,7 @@ Restart StepCode after installation, then run `/mcp` and verify the `morning-sta
 - Enter with `/skill:mstar-harness-core`, then `/skill:pm` or `/skill:drt`.
 - `step.plugin.json` declares `skills/`, `agents/`, `commands/`, and the MCP server; `.step-plugin/marketplace.json` points at the repository root.
 - StepCode plugin `entry` is record-only and the host has no file-style hooks. This package provides declarative resources and MCP, not a runtime hard-gate extension.
-- Host adapter: **`mstar-host`** → `references/host-quirks.md` § `stepcode`.
+- Host adapter: **`mstar-host`** → `references/hosts/stepcode.md`.
 
 ### omp
 
@@ -249,7 +249,7 @@ omp's plugin manager keeps **one user-wide plugin root**: `omp plugin link` and 
 
 - `omp plugin list` package name is root **`morning-star`**; display name remains **morning-star-harness**.
 - Enter PM with `/skill:pm`, or start an iteration with `/skill:pm-iteration`. Direct entries: `/amazing-audit`, `/amazing-wish`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve` (`amazing-*` makes no repository writes; `codebase-*` writes the repository). `drt` is a skill entry. Full set → [`docs/commands.md`](docs/commands.md).
-- Host adapter: **`mstar-host`** → `references/host-quirks.md` § `omp` (`skill://mstar-host/references/host-quirks.md`).
+- Host adapter: **`mstar-host`** → `references/hosts/omp.md` (`skill://mstar-host/references/hosts/omp.md`).
 
 ### dsh
 
@@ -281,7 +281,7 @@ The LLM-fallbacks row is optional and must carry the **pinned** version: an unpi
   - `--dry-run` previews the would-run commands without probing installed state or executing anything.
   - dsh profiles are machine-global; `--scope` is accepted by the shared interface but has no dsh surface.
   - `doctor --target dsh` reports each plugin row as `uninstalled` / `disabled` / `mounted` / `drifted` and exits non-zero when any row is uninstalled or disabled, or when the `dsh-llm-fallbacks` row is `drifted` (profile install ≠ the pinned version; the note names both versions and `init --target dsh` repairs it).
-  - Enter PM with the `pm` skill. Host adapter: **`mstar-host`** → `references/host-quirks.md` § `dsh` (`skill://mstar-host/references/host-quirks.md`).
+  - Enter PM with the `pm` skill. Host adapter: **`mstar-host`** → `references/hosts/dsh.md` (`skill://mstar-host/references/hosts/dsh.md`).
 
 ### Qoder
 
@@ -329,7 +329,7 @@ agy plugin install https://github.com/btspoony/mstar-harness
 
 - Antigravity native plugins load `.antigravity-plugin/plugin.json`, `skills/`, `agents/`, and `mcp_config.json` (not `commands/`), so `--scope project` links `commands/*.md` into `.agents/skills/` for `/amazing-audit`, `/amazing-wish`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, and `/codebase-skills-improve`; the lead entries are the `pm` and `pm-iteration` skills.
 - No Antigravity lifecycle hooks (`hooks.json`) ship; skills, agents, MCP, and the CLI carry the workflow.
-- Enter PM with `/pm`. Host adapter: **`mstar-host`** → `references/host-quirks.md` § `agy`.
+- Enter PM with `/pm`. Host adapter: **`mstar-host`** → `references/hosts/agy.md`.
 
 ### Claude Code
 
@@ -345,7 +345,7 @@ Native marketplace installation only (no `mstar-harness init --target claude` or
 - `.claude-plugin/marketplace.json` registers the `mstar-local` marketplace and `.claude-plugin/plugin.json` bundles `skills/`, `commands/`, and `agents/` only.
 - Configure MCP manually with the standard stdio JSON (`npx @mstar-harness/cli mcp`); see [Installing the MCP tools](#installing-the-mcp-tools).
 - Plugin skill, command, and agent loading in Claude Code is **unverified** by mstar checks. No runtime write-gate hooks ship, so local enforcement stays advisory backed by CI and `.github/CODEOWNERS`.
-- Host adapter: **`mstar-host`** → [`skills/mstar-host/references/host-quirks.md#claude`](skills/mstar-host/references/host-quirks.md#claude).
+- Host adapter: **`mstar-host`** → [`skills/mstar-host/references/hosts/claude.md`](skills/mstar-host/references/hosts/claude.md).
 
 ## Install path layout
 
@@ -472,7 +472,7 @@ Codex plugin source in this repository:
 - Manifest: `.codex-plugin/plugin.json`
 - Runtime skills: `skills/`
 - Custom agents: `codex/agents/`
-- Host adapter: **`mstar-host`** → `references/host-quirks.md` § `codex`
+- Host adapter: **`mstar-host`** → `references/hosts/codex.md`
 
 For project-local iteration skills, prefer `npx @mstar-harness/cli init --target codex --scope project` (see [Codex: project vs global scope](#codex-project-vs-global-scope)).
 
@@ -490,7 +490,7 @@ Kimi plugin source in this repository:
 - Manifest: `.kimi-plugin/plugin.json` (plugin root is repo root; paths `./skills/`, `./commands/`)
 - Runtime skills: `skills/`
 - Plugin commands: `commands/`
-- Host adapter: **`mstar-host`** → `references/host-quirks.md` § `kimi`
+- Host adapter: **`mstar-host`** → `references/hosts/kimi.md`
 
 ### StepCode plugin assets
 
@@ -501,7 +501,7 @@ Install through [StepCode native installation](#stepcode). StepCode plugin sourc
 - Skills: `skills/` → `/skill:<name>`; PM entry `/skill:pm`
 - Commands: `commands/`
 - Role shells: `agents/` (verify live subagent discovery before binding a role)
-- Host adapter: **`mstar-host`** → `references/host-quirks.md` § `stepcode`
+- Host adapter: **`mstar-host`** → `references/hosts/stepcode.md`
 
 ### Devin plugin assets
 
@@ -510,7 +510,7 @@ Install through [Devin native installation](#devin). Devin plugin source in this
 - Manifest: `.devin-plugin/plugin.json` (plugin root is repo root; skills `./skills/`, inline MCP launch)
 - Skills: `skills/` → `/morning-star-harness:<skill>`; PM entry `/morning-star-harness:pm`
 - CLI/Desktop agents: shared `agents/*.md`; cloud uses separate child sessions
-- Host adapter: **`mstar-host`** → `references/host-quirks.md` § `devin`
+- Host adapter: **`mstar-host`** → `references/hosts/devin.md`
 - No root `hooks.json` is shipped; `hooks/hooks.json` is not loaded by Devin.
 
 ### ZCode
@@ -558,7 +558,7 @@ ZCode plugin source in this repository:
 - Plugin commands: `commands/`
 - Plugin agents: `agents/`
 - Plugin hooks: `hooks/` (`hooks.json`, `session-context.mjs`, `git-guard.mjs`, `mstar-write-gate.mjs`, `mstar-verify-stop.mjs`; see [ZCode](#zcode) install section)
-- Host adapter: **`mstar-host`** → `references/host-quirks.md` § `zcode`
+- Host adapter: **`mstar-host`** → `references/hosts/zcode.md`
 
 
 ### omp
@@ -587,7 +587,7 @@ Creating a project scope is refused before anything is touched (omp has one user
 - Plugin package name in `omp plugin list` is root **`morning-star`** (`package.json` name); display name remains **morning-star-harness**.
 - Skills/commands are discovered from the linked/installed package root (`skills/`, `commands/`).
 - Enter PM with `/skill:pm`; start or resume an iteration with `/skill:pm-iteration`. The direct entries are the eight filename-based `/amazing-*` and `/codebase-*` commands, and `drt` is a skill entry.
-- Host adapter: **`mstar-host`** → `references/host-quirks.md` § `omp` (`skill://mstar-host/references/host-quirks.md`).
+- Host adapter: **`mstar-host`** → `references/hosts/omp.md` (`skill://mstar-host/references/hosts/omp.md`).
 
 omp plugin source in this repository:
 

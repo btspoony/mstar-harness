@@ -89,10 +89,10 @@ Max **3** tasks per micro-batch without user override. See `project-manager.md` 
 
 | Host | Sticky implementer |
 |------|-------------------|
-| **Cursor** | `Task` with `resume: <host_agent_id>` — **`mstar-host/references/host-quirks.md`** § `cursor` |
+| **Cursor** | `Task` with `resume: <host_agent_id>` — **`mstar-host/references/hosts/cursor.md`** |
 | **OpenCode** | Resume only if task tool supports it; else micro-batch or `fresh` per task |
 | **Codex** | Thread resume only when callable multi-agent tool documents agent id; else micro-batch or `fresh` |
-| **dsh** | Agent Teams mode (default): resume the durable teammate by name via `send_message({ agent, message })` using its `list_agents` path (`reviewer/checker`; root `lead`); direct-`subagent` mode uses the recorded child's name. Never spawn a second child for the same work — **`mstar-host/references/host-quirks.md`** § `dsh` |
+| **dsh** | Agent Teams mode (default): resume the durable teammate by name via `send_message({ agent, message })` using its `list_agents` path (`reviewer/checker`; root `lead`); direct-`subagent` mode uses the recorded child's name. Never spawn a second child for the same work — **`mstar-host/references/hosts/dsh.md`** |
 
 ## PM NEVER (sticky)
 

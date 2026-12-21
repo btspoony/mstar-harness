@@ -156,7 +156,7 @@ Notes:
 | Field | Required | When to fill |
 |-------|----------|-------------|
 | `iteration_id` | Yes | Phase 1 |
-| `start_date` | Yes | Phase 1 |
+| `start_date` | No (optional; `YYYY-MM-DD` when supplied) | Phase 1 |
 | `end_date` | No | Phase 3 §3.4 only |
 | `status` | Yes | Phase 1 → `active` / `locked`（§1.6 PM lock）；Phase 3 §3.4 → **`completed`**（YAML frontmatter，非 prose completion status） |
 | `iteration_base_branch` | Yes | Phase 1; registered `branch.base` — the delivery line starts from this ref |
