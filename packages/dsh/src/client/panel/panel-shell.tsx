@@ -1,5 +1,6 @@
 import * as React from 'react'
-import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
+import type { SnapshotSelectorHook, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
+import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import {
   ASSIGNABLE_ISSUE_LIMIT,
@@ -32,11 +33,13 @@ import {
   OverviewDestination,
 } from './destinations.tsx'
 import { useMstarDashboardView, type MstarDashboardViewState } from './use-mstar-dashboard-view.ts'
-import type { UseSessions } from './use-mstar-workflow-picker.ts'
 import { issueFlowSeriesOf, refusalState } from './read-envelope.ts'
 import type { PanelDestination } from './panel-store.ts'
 import type { PanelKey } from './locale.ts'
 import type { ColorScheme, HostThemeFace } from './theme.ts'
+
+/** Selector hook over the Host session list (the `useSessions` standard seat). */
+export type UseSessions = SnapshotSelectorHook<SessionListState>
 
 /**
  * The host locale face the product needs, declared structurally (the

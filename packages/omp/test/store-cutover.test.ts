@@ -173,7 +173,8 @@ describe("omp write gate — authority paths refuse, documents keep their valida
       const blocked = await runWrite(handler, target, "not a database");
       expect(blocked?.block).toBe(true);
       expect(blocked?.reason).toContain("store.direct-write-refused");
-      expect(blocked?.reason).toContain("mstar store init|upgrade|migrate");
+      expect(blocked?.reason).toContain("mstar store init|upgrade");
+      expect(blocked?.reason).not.toContain("store init|upgrade|migrate");
     }
     // A same-named file OUTSIDE any harness root is not the authority.
     expect(await runWrite(handler, join(fixture.root, "nested", "store.db"), "x")).toBeUndefined();
@@ -279,6 +280,11 @@ describe("omp write gate — an ACTIVE execution-authority target refuses (S3)",
       expect(status?.reason).toContain("execution.direct-write-refused");
       expect(status?.reason).toContain("store.db");
       expect(status?.reason).not.toContain("status.invalid-json");
+
+      const directDb = await runWrite(handler, fixture.storeDb, "not-sqlite");
+      expect(directDb?.block).toBe(true);
+      expect(directDb?.reason).toContain("mstar store init|upgrade");
+      expect(directDb?.reason).not.toContain("store init|upgrade|migrate");
 
       const snapshot = await runWrite(handler, SNAPSHOT_TARGET(fixture.harness), JSON.stringify({ schema_version: 1 }));
       expect(snapshot?.block).toBe(true);

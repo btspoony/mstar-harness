@@ -1,4 +1,4 @@
-/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The shared plan fixture states the criterion
+/** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - The shared plan fixture states the criterion
  * revision it declares, so a renewed fixture admits without overriding the contract body. */
 import { describe, expect, test } from 'bun:test'
 import { planQualityBar } from '@mstar-harness/engine/kernel'
