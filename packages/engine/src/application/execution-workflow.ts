@@ -2409,7 +2409,16 @@ export async function mutateExecutionWorkflow(
     advanceWorkflowHeaderRevision(tx, { workflowId: witness.workflowId, now: at });
     let applied: AppliedWorkflowOperation;
     try {
-      applied = applyWorkflowOperation({ tx, witness, read: resolved.read, operation, evidence, at, operationId: resolved.call.operationId });
+      applied = applyWorkflowOperation({
+        tx,
+        witness,
+        read: resolved.read,
+        operation,
+        evidence,
+        at,
+        operationId: resolved.call.operationId,
+        controlCheckout: dirname(controlHarnessRoot(context)),
+      });
     } catch (error) {
       throw workflowConflictCause(error, { workflowId, operation, state: stored.state });
     }
@@ -2653,8 +2662,9 @@ function applyWorkflowOperation(input: {
   evidence: WorkflowEvidence;
   at: string;
   operationId: string;
+  controlCheckout?: string;
 }): AppliedWorkflowOperation {
-  const { tx, witness, read, operation, evidence, at, operationId } = input;
+  const { tx, witness, read, operation, evidence, at, operationId, controlCheckout } = input;
   const workflowId = witness.workflowId;
   const current = witness.view.state as unknown as WorkflowSnapshot;
   // see docs/specs/architecture/store-authority.md - §R10/A20 a RESTATEMENT of the status a terminal lifecycle already records is
@@ -2716,7 +2726,7 @@ function applyWorkflowOperation(input: {
       applyPhaseTransition({ header, rows, workflowId, operation, evidence });
       break;
     case "lifecycle": {
-      const transition = applyLifecycleTransition({ header, rows, witness: effective, workflowId, operation, at });
+      const transition = applyLifecycleTransition({ header, rows, witness: effective, workflowId, operation, at, controlCheckout });
       membershipLost = transition.membershipLost;
       warnings = transition.warnings;
       break;
@@ -3127,8 +3137,9 @@ function applyLifecycleTransition(input: {
   workflowId: string;
   operation: Extract<WorkflowExecutionOperation, { kind: "lifecycle" }>;
   at: string;
+  controlCheckout?: string;
 }): { membershipLost: boolean; warnings: readonly ResolutionWarning[] } {
-  const { header, rows, witness, workflowId, operation, at } = input;
+  const { header, rows, witness, workflowId, operation, at, controlCheckout } = input;
   const status = operation.status;
   if (header.status === status) {
     // see docs/specs/architecture/store-authority.md - §R10/A20 a RESTATEMENT of the status a terminal lifecycle already records
@@ -3155,7 +3166,10 @@ function applyLifecycleTransition(input: {
         },
       );
     }
-    const verified = verifyDeliveryEvidence({ ...(header as unknown as WorkflowSnapshot), plans: [...rows] });
+    const verified = verifyDeliveryEvidence(
+      { ...(header as unknown as WorkflowSnapshot), plans: [...rows] },
+      controlCheckout === undefined ? undefined : { controlCheckout },
+    );
     const violations = verified.violations;
     if (violations.length > 0) {
       const primary = violations[0];

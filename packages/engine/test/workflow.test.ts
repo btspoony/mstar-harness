@@ -27,6 +27,7 @@ import { dirname, join } from "node:path";
 import type { GateResult } from "../src/kernel/core.js";
 import {
   consultDeliveryEvidence,
+  deliveryCompoundWarnings,
   deliveryBranchOf,
   deliveryEvidenceViolations,
   derivePlanRegistration,
@@ -396,19 +397,21 @@ describe("consultDeliveryEvidence — pure delivery rules", () => {
     expect(consultDeliveryEvidence(legacy as never)).toEqual([]);
 
     const unregistered = consultDeliveryEvidence(validSnapshot({ type: "plan", status: "running", ended_at: undefined }) as never);
-    expect(unregistered.map((item) => item.code)).toContain("PHASE6_DELIVERY_KIND_UNREGISTERED");
+    expect(unregistered.map((item) => item.code)).toContain("PLAN_DELIVERY_KIND_UNREGISTERED");
     expect(unregistered[0]?.fix).toContain("mstar workflow close --workflow");
     expect(unregistered[0]?.fix).toContain("--outcome failed");
     expect(unregistered[0]?.fix).not.toContain("workflow resume --status");
+    expect(unregistered[0]?.code).not.toContain("PHASE6_");
 
-    // The pure rule still demands the one fact the operator records.
-    const incomplete = consultDeliveryEvidence(validSnapshot({
+    // see packages/engine/src/domains/workflow/workflow.ts (deliveryCompoundWarnings)
+    const withoutCompound = validSnapshot({
       ...complete,
       delivery: {},
-    }) as never);
-    expect(incomplete.map((item) => item.code)).toContain("PHASE6_DELIVERY_EVIDENCE_INCOMPLETE");
-    expect(incomplete[0]?.fix).toContain("--session-ref");
-    expect(incomplete[0]?.fix).not.toContain("--session <coordinator");
+    });
+    expect(consultDeliveryEvidence(withoutCompound as never)).toEqual([]);
+    const advisory = deliveryCompoundWarnings(withoutCompound as never);
+    expect(advisory.map((item) => item.code)).toEqual(["delivery.compound-advisory"]);
+    expect(advisory[0]?.message).toContain("--compound-outcome");
   });
 
   test("a report-only workflow consults only its registered completion policy", () => {
@@ -431,7 +434,7 @@ describe("consultDeliveryEvidence — pure delivery rules", () => {
       ended_at: undefined,
       delivery_kind: "verification/report-only",
     }) as never);
-    expect(missing.map((entry) => entry.code)).toContain("PHASE6_DELIVERY_EVIDENCE_INCOMPLETE");
+    expect(missing.map((entry) => entry.code)).toContain("PLAN_DELIVERY_EVIDENCE_INCOMPLETE");
     expect(missing[0]?.fix).toContain("--completion-policy");
     expect(missing[0]?.fix).toContain("mstar workflow close --workflow");
     expect(missing[0]?.fix).toContain("--outcome failed");

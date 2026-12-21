@@ -1,10 +1,11 @@
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { basename, isAbsolute, join, relative } from "node:path";
+import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { z } from "zod";
+import { mutateExecutionWorkflow } from "@mstar-harness/engine/application";
 import { findingsCleanupGate } from "@mstar-harness/engine/collaboration";
-import { WORKFLOW_DELIVERY_KINDS, extractFrontmatterAndBody, parseDocumentFrontmatterEntries, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
+import { WORKFLOW_COMPOUND_OUTCOMES, WORKFLOW_DELIVERY_KINDS, extractFrontmatterAndBody, parseDocumentFrontmatterEntries, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import type { ExecutionIdentity, WorkflowSnapshot } from "@mstar-harness/engine/kernel";
 import { assertPlanAdmission, canonicalRegisteredPlanPath, decodeExecutionSessionRef, derivePlanRegistration, evaluatePostMergeCloseFromExecutionAuthority, executionContextFor, isMissingPlanDocumentError, lookupRegistrationRetry, readRegistrationIntent, readExecutionAuthority, readExecutionCleanupState, readExecutionPlanAdmission, readExecutionState, readLatestTransitionReceipt, readOperationReceipt } from "@mstar-harness/engine/workflow";
 import type { DerivedPlanRegistration, RegistrationRetryLookup } from "@mstar-harness/engine/workflow";
@@ -15,7 +16,7 @@ import { executeSessionRecover } from "./session.js";
 import { executeStatusWorkflowClose } from "./status.js";
 import { executePlan } from "./plan.js";
 import { withLeafSeat } from "../identity-supplies.js";
-import { committedRegistrationReceipt, deriveFeatureCheckoutScope, executeWorkflow, workflowRefusalNext } from "./workflow.impl.js";
+import { committedRegistrationReceipt, deriveFeatureCheckoutScope, deriveMatchingBranchCheckoutScope, executeWorkflow, workflowRefusalNext } from "./workflow.impl.js";
 import type { WorkflowInput } from "./workflow.js";
 import { scopedNext, withNavigation, type NavigationOutcome, type NavigationScope } from "./navigation.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
@@ -227,10 +228,12 @@ function publicResumeRefusal(id: string, refusal: CommandEnvelope, input: Record
     return { ...translated, next: [["mstar", "plan", "run", "--plan-file", "<absolute-plan.md>", ...(typeof input.harness === "string" ? ["--harness", input.harness] : [])]] };
   }
   if (translated.code === "ENOENT") {
+    if (input.adopt === true && Array.isArray(translated.next) && translated.next.length > 0) return translated;
 // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — The attestation document could not be read: the store read plus the corrected input is the repair.
     return { ...translated, next: [["mstar", "status", "validate", ...(typeof input.harness === "string" ? ["--harness", input.harness] : [])]] };
   }
   if (!/attestation/.test(translated.code)) return translated;
+  if (input.adopt === true) return translated;
   const prior = typeof input.priorSession === "string" ? input.priorSession : "<holder-session-id>";
   const next = [["mstar", "workflow", "resume", "--workflow", workflow, "--recover", "--prior-session", prior, "--reason", "<text>", "--operation", "<id>", ...(typeof input.harness === "string" ? ["--harness", input.harness] : [])]];
   return { ...translated, next };
@@ -472,6 +475,8 @@ const workflowCloseInput = z.object({
   workflow: z.string().min(1).optional(),
   outcome: z.enum(["failed", "stopped"]).optional(),
   reason: z.string().min(1).optional(),
+  compoundOutcome: z.enum(WORKFLOW_COMPOUND_OUTCOMES).optional(),
+  compoundReason: z.string().min(1).optional(),
   harness: z.string().optional(),
   operation: z.string().min(1).optional(),
   sessionRef: z.string().min(1).optional(),
@@ -551,11 +556,18 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           const explicitPreparation = input.worktreePath !== undefined || input.workingBranch !== undefined
             || input.findingsCleanup !== undefined;
           const derivedScope = !explicitPreparation && options?.anchors !== undefined
-            ? deriveFeatureCheckoutScope({
+            ? (deriveFeatureCheckoutScope({
               cwd: context.cwd,
               harnessRoot: resolved.root,
               protectedBranches: [options.anchors.branchBase, options.anchors.branchTarget],
-            })
+            }) ?? (options.anchors.branchWork !== undefined
+              ? deriveMatchingBranchCheckoutScope({
+                cwd: context.cwd,
+                harnessRoot: resolved.root,
+                expectedBranch: options.anchors.branchWork,
+                protectedBranches: [options.anchors.branchBase, options.anchors.branchTarget],
+              })
+              : undefined))
             : undefined;
           const autoScope = derivedScope !== undefined && (options?.anchors?.branchWork === undefined || derivedScope.workingBranch === options.anchors.branchWork)
             ? derivedScope
@@ -1056,15 +1068,67 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         // absent or ambiguous row lets the completion verb state its own refusal.
         // see packages/engine/src/domains/workflow/execution-store.ts
         let completionWorkflow = input.workflow;
-        if (completionWorkflow === undefined) {
-          const resolutionRoot = resolveProcessHarnessDir(context.cwd, input.harness);
-          if (resolutionRoot !== null) {
-            try {
-              const admission = await readExecutionPlanAdmission({ harnessDir: resolutionRoot }, input.plan);
-              if (admission.kind === "row") completionWorkflow = admission.workflowId;
-            } catch {
-              completionWorkflow = undefined;
+        const resolutionRoot = resolveProcessHarnessDir(context.cwd, input.harness);
+        if (completionWorkflow === undefined && resolutionRoot !== null) {
+          try {
+            const admission = await readExecutionPlanAdmission({ harnessDir: resolutionRoot }, input.plan);
+            if (admission.kind === "row") completionWorkflow = admission.workflowId;
+          } catch {
+            completionWorkflow = undefined;
+          }
+        }
+        const scopeDerivedWarnings: Array<{ code: string; message: string }> = [];
+        if (completionWorkflow !== undefined && resolutionRoot !== null) {
+          try {
+            const authority = await readExecutionAuthority({ harnessDir: resolutionRoot }, { workflowId: completionWorkflow });
+            const matched = "workflows" in authority.data
+              ? (authority.data.workflows as Workflows).find((entry) => entry.state.id === completionWorkflow)
+              : undefined;
+            const row = matched === undefined ? undefined : planRowOf(matched, input.plan);
+            const metadata = row !== undefined && row.metadata !== null && typeof row.metadata === "object"
+              ? row.metadata as Record<string, unknown>
+              : {};
+            const hasScope = typeof metadata.worktree_path === "string" && metadata.worktree_path.trim() !== ""
+              && typeof metadata.working_branch === "string" && metadata.working_branch.trim() !== "";
+            const branch = matched?.state.branch as { base?: unknown; work?: unknown; target?: unknown } | undefined;
+            const branchWork = typeof branch?.work === "string" && branch.work.trim() !== "" ? branch.work : undefined;
+            if (!hasScope && matched?.state.type === "plan" && matched.state.delivery_kind === "development" && branchWork !== undefined) {
+              const protectedBranches = [
+                typeof branch?.base === "string" ? branch.base : undefined,
+                typeof branch?.target === "string" ? branch.target : undefined,
+              ];
+              const derived = deriveMatchingBranchCheckoutScope({
+                cwd: context.cwd,
+                harnessRoot: resolutionRoot,
+                expectedBranch: branchWork,
+                protectedBranches,
+              }) ?? deriveMatchingBranchCheckoutScope({
+                cwd: dirname(resolutionRoot),
+                harnessRoot: resolutionRoot,
+                expectedBranch: branchWork,
+                protectedBranches,
+              });
+              if (derived !== undefined) {
+                const prepOp = input.operation === undefined ? undefined : `${input.operation}.auto-prepare`;
+                const prepared = await executePlan("plan.prepare", {
+                  workflow: completionWorkflow,
+                  plan: input.plan,
+                  worktreePath: derived.worktreePath,
+                  workingBranch: derived.workingBranch,
+                  ...(input.harness === undefined ? {} : { harness: input.harness }),
+                  ...(input.sessionRef === undefined ? {} : { sessionRef: input.sessionRef }),
+                  ...(prepOp === undefined ? {} : { operation: prepOp }),
+                }, context);
+                if (prepared.status === "ok") {
+                  scopeDerivedWarnings.push({
+                    code: "plan.scope-derived",
+                    message: `plan ${input.plan} had no recorded prepare scope; derived ${derived.workingBranch} from ${derived.worktreePath}`,
+                  });
+                }
+              }
             }
+          } catch {
+            // see packages/engine/src/application/execution-coordination.ts (planScopeOf) - fall through to plan.done.record
           }
         }
         const completed = await executePlan("plan.done.record", {
@@ -1083,6 +1147,17 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         // the workflow's OWN terminal receipt, never a presence check.
         // see packages/engine/src/kernel/contracts.ts
         const receiptData = "data" in completed && typeof completed.data === "object" && completed.data !== null ? completed.data as Record<string, unknown> : undefined;
+        const receiptRecovery = receiptData !== undefined && "recovery" in receiptData && typeof receiptData.recovery === "object" && receiptData.recovery !== null
+          ? receiptData.recovery as Record<string, unknown>
+          : undefined;
+        const existingDoneWarnings = Array.isArray(receiptRecovery?.warnings) ? receiptRecovery.warnings : [];
+        const mergedDoneWarnings = [...existingDoneWarnings, ...scopeDerivedWarnings];
+        const completionEnvelope = (body: Record<string, unknown>, nav: NavigationOutcome): CommandEnvelope => {
+          const withWarnings = mergedDoneWarnings.length === 0
+            ? body
+            : { ...body, recovery: { warnings: mergedDoneWarnings } };
+          return withNavigation(ok(id, withWarnings), nav, scopeOf(context, input.harness));
+        };
         const receiptView = receiptData !== undefined && "data" in receiptData && typeof receiptData.data === "object" && receiptData.data !== null
           && "workflow" in receiptData.data && typeof receiptData.data.workflow === "object" && receiptData.data.workflow !== null
           && "id" in receiptData.data.workflow && typeof receiptData.data.workflow.id === "string"
@@ -1095,13 +1170,13 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         });
         const resolved = resolveProcessHarnessDir(context.cwd, input.harness);
         if (resolved === null) {
-          return withNavigation(ok(id, { ...withoutTokens(receiptData) as Record<string, unknown>, completion: completion({ complete: null, terminal: null, unknown: true, reason: "no control harness resolved, so the terminal receipt is unread" }) }), closeNext(workflowId, receiptData !== undefined && "data" in receiptData && typeof receiptData.data === "object" && receiptData.data !== null && "deliveryRoute" in receiptData.data && receiptData.data.deliveryRoute === "integration"), scopeOf(context, input.harness));
+          return completionEnvelope({ ...withoutTokens(receiptData) as Record<string, unknown>, completion: completion({ complete: null, terminal: null, unknown: true, reason: "no control harness resolved, so the terminal receipt is unread" }) }, closeNext(workflowId, receiptData !== undefined && "data" in receiptData && typeof receiptData.data === "object" && receiptData.data !== null && "deliveryRoute" in receiptData.data && receiptData.data.deliveryRoute === "integration"));
         }
         try {
           const state = (await readExecutionState({ harnessDir: resolved })).data;
           const active = workflowId === undefined ? undefined : state.workflows.find((entry) => entry.state.id === workflowId)?.state;
           const terminal = workflowId === undefined ? undefined : terminalOf(state, workflowId);
-          return withNavigation(ok(id, {
+          return completionEnvelope({
             ...withoutTokens(receiptData) as Record<string, unknown>,
             completion: completion({
               complete: terminal?.status === "completed",
@@ -1111,15 +1186,15 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
               status: terminal?.status ?? active?.status ?? null,
               note: "delivery completion is the workflow's terminal close receipt; plan done never closes and never merges",
             }),
-          }), closeNext(workflowId, receiptData !== undefined && "data" in receiptData && typeof receiptData.data === "object" && receiptData.data !== null && "deliveryRoute" in receiptData.data && receiptData.data.deliveryRoute === "integration"), scopeOf(context, input.harness));
+          }, closeNext(workflowId, receiptData !== undefined && "data" in receiptData && typeof receiptData.data === "object" && receiptData.data !== null && "deliveryRoute" in receiptData.data && receiptData.data.deliveryRoute === "integration"));
         } catch {
           // A failed read leaves the delivery fact UNKNOWN: a successful completion
           // is never downgraded to "not delivered" by an unreadable store.
           // see packages/engine/src/domains/workflow/execution-store.ts
-          return withNavigation(ok(id, {
+          return completionEnvelope({
             ...withoutTokens(receiptData) as Record<string, unknown>,
             completion: completion({ complete: null, terminal: null, unknown: true, reason: "the execution authority could not be read; re-read it with mstar workflow status" }),
-          }), closeNext(workflowId, receiptData !== undefined && "data" in receiptData && typeof receiptData.data === "object" && receiptData.data !== null && "deliveryRoute" in receiptData.data && receiptData.data.deliveryRoute === "integration"), scopeOf(context, input.harness));
+          }, closeNext(workflowId, receiptData !== undefined && "data" in receiptData && typeof receiptData.data === "object" && receiptData.data !== null && "deliveryRoute" in receiptData.data && receiptData.data.deliveryRoute === "integration"));
         }
       },
     },
@@ -1130,7 +1205,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
       output: commandEnvelopeSchema,
       effects: ["read"],
       requirements: (["cli", "mcp"] as const).map((route) => ({ name: "workflow", ownership: "caller" as const, route, required: true })),
-      description: "Read one workflow's lifecycle, plan rows, coordinator and retained-note coverage plus the lawful next steps. Read-only and leaf-readable (unlike workflow writes other than workflow note); it publishes no CAS token. With --close-check it also reports the engine's terminal-aware post-merge close verdict, refusing workflow.close-check-failed with every PHASE6_* fact when the lifecycle cannot be closed.",
+      description: "Read one workflow's lifecycle, plan rows, coordinator and retained-note coverage plus the lawful next steps. Read-only and leaf-readable (unlike workflow writes other than workflow note); it publishes no CAS token. With --close-check it reports the terminal-aware post-merge close verdict (iteration checks emit PHASE6_*; standalone plan close uses PLAN_DELIVERY_*).",
       async execute(raw, context) {
         const id = "workflow.status";
         const parsed = workflowStatusInput.safeParse(raw);
@@ -1444,16 +1519,30 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
     },
     {
       id: "workflow.close",
-      cli: { path: ["workflow", "close"], arguments: [], options: [...stableOptions(Object.keys(workflowCloseInput.shape)), { key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" as const }] },
+      cli: {
+        path: ["workflow", "close"],
+        arguments: [],
+        options: [
+          ...stableOptions(Object.keys(workflowCloseInput.shape)).map((opt) =>
+            opt.key === "compoundOutcome"
+              ? { ...opt, help: `optional inline compound disposition for completed standalone development closes (${WORKFLOW_COMPOUND_OUTCOMES.join(" | ")}); avoids writing a temp JSON file` }
+              : opt.key === "compoundReason"
+                ? { ...opt, help: "optional reason for --compound-outcome (required when --compound-outcome skipped)" }
+                : opt),
+          { key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" as const },
+        ],
+      },
       input: workflowCloseInput,
       output: commandEnvelopeSchema,
       effects: ["write"],
       requirements: (["cli", "mcp"] as const).flatMap((route) => [
         { name: "workflow", ownership: "caller" as const, route, required: false, constraint: "the addressed workflow; its acquired identity may name it instead" },
         { name: "reason", ownership: "caller" as const, route, required: false, constraint: "required with --outcome failed or stopped, which record the explicit failure and abandonment terminal" },
+        { name: "compoundOutcome", ownership: "caller" as const, route, required: false, constraint: `optional inline compound disposition (${WORKFLOW_COMPOUND_OUTCOMES.join(" | ")}) recorded without a temp JSON file; when omitted, close still succeeds with a delivery.compound-advisory warning` },
+        { name: "compoundReason", ownership: "caller" as const, route, required: false, constraint: "optional reason accompanying --compound-outcome (required when --compound-outcome skipped)" },
         { name: "operation", ownership: "caller" as const, route, required: false, constraint: "optional pinned close replay id" },
       ]),
-      description: "Close one workflow to its terminal state: a completed close records completion (surfacing optional delivery/evidence gaps as advisory recovery.warnings[]), while --outcome failed or stopped records explicit failure or abandonment. It never authorizes a merge and never disguises failure as completed.",
+      description: "Close one workflow to its terminal state: a completed close records completion (accepting optional inline --compound-outcome/--compound-reason and surfacing omitted delivery.compound or deleted merged worktrees as advisory recovery.warnings[]), while --outcome failed or stopped records explicit failure or abandonment. It never authorizes a merge and never disguises failure as completed.",
       async execute(raw, context) {
         const id = "workflow.close";
         if (context.leafSeat === true) return leafRefusal(id, "workflow close records the terminal lifecycle");
@@ -1462,7 +1551,16 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         const input = parsed.data;
         const workflow = input.workflow ?? context.executionIdentity?.workflowId;
         if (workflow === undefined) return usage(id, "workflow selector or acquired workflow identity is required");
+        if (input.compoundReason !== undefined && input.compoundOutcome === undefined) {
+          return usage(id, "--compound-reason requires --compound-outcome <created|updated|skipped>");
+        }
+        if (input.compoundOutcome === "skipped" && (input.compoundReason === undefined || input.compoundReason.trim() === "")) {
+          return usage(id, "--compound-outcome skipped requires a non-empty --compound-reason <text>");
+        }
         if (input.outcome !== undefined) {
+          if (input.compoundOutcome !== undefined || input.compoundReason !== undefined) {
+            return usage(id, "--compound-outcome and --compound-reason apply only to a completed close, not --outcome failed|stopped");
+          }
           if (input.reason === undefined) return usage(id, `--outcome ${input.outcome} requires --reason`);
           const closed = await executeWorkflow("workflow.lifecycle.transition", {
             workflow,
@@ -1474,6 +1572,66 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           }, context);
           if (closed.status !== "ok") return publicCloseRefusal(id, closed, workflow, input, context);
           return ok(id, { workflowId: workflow, status: input.outcome, outcome: input.outcome, receipt: withoutTokens(closed.data) }, scopedNext([["mstar", "status", "validate"]], scopeOf(context, input.harness)));
+        }
+        if (input.compoundOutcome !== undefined) {
+          const resolved = await root(context, input.harness, id);
+          if ("status" in resolved) return resolved;
+          if (context.sessionId === undefined || context.sessionId.trim() === "") {
+            return refused(
+              id,
+              "coordination.identity-missing",
+              "This close needs an acquired coordinator identity: launch `mstar session run --workflow <id> -- <argv>` for a minted identity, or pass an explicit acquired `--session-id`; a launch does not bind, so first establish the binding with `mstar workflow resume --workflow <id>`.",
+              "Acquire a coordinator identity for this workflow, then rerun mstar workflow close.",
+            );
+          }
+          let canRecordCompound = false;
+          try {
+            const authority = await readExecutionAuthority({ harnessDir: resolved.root }, { workflowId: workflow });
+            const matched = "workflows" in authority.data
+              ? (authority.data.workflows as Workflows).find((entry) => entry.state.id === workflow)
+              : undefined;
+            const allDone = matched !== undefined && matched.plans.every((row) => row.plan.status === "Done");
+            canRecordCompound = matched !== undefined
+              && matched.state.type === "plan"
+              && matched.state.delivery_kind === "development"
+              && matched.state.status === "running"
+              && allDone;
+          } catch {
+            canRecordCompound = false;
+          }
+          if (canRecordCompound) {
+            const acquired = context.executionIdentity;
+            const executionContext = executionContextFor(
+              { harnessDir: resolved.root },
+              withLeafSeat(
+                (acquired ?? { source: context.host === undefined ? "local" : "host", sessionId: context.sessionId, workflowId: workflow, role: "coordinator" }) satisfies ExecutionIdentity,
+                context,
+              ),
+            );
+            const ref = input.sessionRef === undefined ? undefined : decodeExecutionSessionRef(input.sessionRef);
+            const compound = {
+              outcome: input.compoundOutcome,
+              ...(input.compoundReason === undefined ? {} : { reason: input.compoundReason }),
+            };
+            try {
+              await mutateExecutionWorkflow(executionContext, {
+                workflowId: workflow,
+                ...(ref === undefined ? {} : { session: ref }),
+                operationId: input.operation === undefined ? `${randomUUID()}.compound` : `${input.operation}.compound`,
+                operation: { kind: "delivery", delivery: { compound } },
+              });
+            } catch (error) {
+              const facts = engineErrorFacts(error);
+              const code = facts.code ?? "workflow.close-refused";
+              return publicCloseRefusal(
+                id,
+                refused(id, code, error instanceof Error ? error.message : String(error), "Correct the reported compound disposition or workflow state, then rerun mstar workflow close.", facts.details),
+                workflow,
+                input,
+                context,
+              );
+            }
+          }
         }
         const closed = await executeStatusWorkflowClose({
           workflow,

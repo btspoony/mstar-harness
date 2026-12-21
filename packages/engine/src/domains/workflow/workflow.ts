@@ -26,6 +26,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { type GateResult, type Severity, type ValidationResult } from "../../kernel/core.js";
+import { type ResolutionWarning } from "../../kernel/recovery-intent.js";
 import {
   WORKFLOW_SNAPSHOT_PAYLOAD_SCHEMA,
   isPlainObject,
@@ -674,16 +675,18 @@ function nonEmptyString(value: unknown): value is string {
  * required evidence, and missing evidence is incomplete registration:
  *
  * - no registered `delivery_kind` while the lifecycle can still act on it →
- *   `PHASE6_DELIVERY_KIND_UNREGISTERED`; on a TERMINAL header the condition is
+ *   `PLAN_DELIVERY_KIND_UNREGISTERED`; on a TERMINAL header the condition is
  *   accepted history and emits nothing — see the note below;
  * - `development` → registered `branch.work`/`branch.target` (the delivery
  *   branch resolves through `deliveryBranchOf` from the canonical `branch.work`
- *   only) plus the compound disposition. `delivery.merge`
- *   stays OPTIONAL: it carries the one fact patch equivalence cannot show (the
- *   single commit of a multi-commit squash), and the merge itself is proven
- *   from local Git by `verifyDeliveryEvidence` (a non-matching local proof
- *   soft-lands there as `delivery.merge-unverified-locally`), so this pure rule
- *   never demands it;
+ *   only). `delivery.compound` is advisory at close (surfaced via
+ *   `deliveryCompoundWarnings` as `delivery.compound-advisory` so a standalone
+ *   plan closes cleanly without a separate JSON file). `delivery.merge` stays
+ *   OPTIONAL: it carries the one fact patch equivalence cannot show (the single
+ *   commit of a multi-commit squash), and the merge itself is proven from local
+ *   Git by `verifyDeliveryEvidence` (a non-matching local proof or deleted
+ *   merged worktree soft-lands there as `delivery.merge-unverified-locally`),
+ *   so this pure rule never demands it;
  * - `verification/report-only` → the registered `completion_policy` alone. A
  *   report-only workflow records no fulfilment payload: the policy declares
  *   what the deliverable is, and the close verifies Done rows plus QC/QA, not a
@@ -693,10 +696,10 @@ function nonEmptyString(value: unknown): value is string {
  * registered kind is a LEGACY snapshot: the kind is fixed at registration, so
  * no operation can add it, and the only recovery the ACTIVE wording can name
  * (close as failed, register a replacement) does not exist for a lifecycle that
- * already closed. Reporting it as an actionable `high` on read-only Phase-6
- * output would be an unclearable violation an operator cannot act on, so it
- * emits nothing here. The ACTIVE paths (registration-time / completion-time
- * callers, which pass a non-terminal header) keep the violation unchanged.
+ * already closed. Reporting it as an actionable `high` would be an unclearable
+ * violation an operator cannot act on, so it emits nothing here. The ACTIVE
+ * paths (registration-time / completion-time callers, which pass a non-terminal
+ * header) keep the violation unchanged.
  */
 export function consultDeliveryEvidence(snapshot: WorkflowSnapshot): ValidationResult[] {
   if (snapshot.type !== "plan") return [];
@@ -707,26 +710,19 @@ export function consultDeliveryEvidence(snapshot: WorkflowSnapshot): ValidationR
     return [
       violation(
         "high",
-        "PHASE6_DELIVERY_KIND_UNREGISTERED",
-        `Workflow '${workflowId}' is type 'plan' but carries no registered delivery_kind \u2014 a plan workflow declares its delivery kind at registration (mstar-artifacts/references/plan-workflow-lifecycle-contract.md \u00a71), so this snapshot's delivery evidence cannot be consulted`,
+        "PLAN_DELIVERY_KIND_UNREGISTERED",
+        `Plan workflow '${workflowId}' carries no registered delivery_kind \u2014 a plan workflow declares its delivery kind at registration (mstar-artifacts/references/plan-workflow-lifecycle-contract.md \u00a71), so its delivery evidence cannot be consulted`,
         `Cause: this plan workflow has no registered delivery_kind, so delivery evidence cannot be checked. The kind is fixed at registration and cannot be added to an existing workflow. Close it honestly with \`mstar workflow close --workflow ${workflowId} --outcome failed --reason "<blocker>"\`, then register a replacement workflow with a new id and the correct declared delivery kind; keep the failed workflow as history.`,
       ),
     ];
   }
   const branch = isPlainObject(snapshot.branch) ? snapshot.branch : undefined;
-  const delivery = isPlainObject(snapshot.delivery) ? snapshot.delivery : undefined;
   const deliveryBranch = deliveryBranchOf(branch);
   const missing: string[] = [];
   if (kind === "development") {
     if (!nonEmptyString(deliveryBranch)) missing.push("branch.work");
     if (!nonEmptyString(branch?.target)) missing.push("branch.target");
-    if (!isPlainObject(delivery?.compound)) missing.push("delivery.compound (compound disposition, \u00a74c)");
-    // see skills/mstar-harness-core/SKILL.md - §4f `merge` is OPTIONAL on purpose: it exists for the one fact patch
-    // equivalence cannot show (the single commit of a multi-commit squash), so
-    // requiring the member would reinstate a placeholder that carries nothing. The Git proof
-    // (`verifyDeliveryEvidence`) reports a non-matching local proof as the
-    // `delivery.merge-unverified-locally` warning; this pure rule judges only
-    // the facts the operator must record.
+    // see packages/engine/src/domains/workflow/workflow.ts (deliveryCompoundWarnings)
   } else if (!nonEmptyString(snapshot.completion_policy)) {
     missing.push("completion_policy (the recorded alternative completion policy, \u00a71)");
   }
@@ -734,22 +730,43 @@ export function consultDeliveryEvidence(snapshot: WorkflowSnapshot): ValidationR
   const incomplete = (fix: string): ValidationResult => ({
     ...violation(
       "high",
-      "PHASE6_DELIVERY_EVIDENCE_INCOMPLETE",
-      `Workflow '${workflowId}' declares delivery_kind '${kind}' but its delivery evidence is incomplete \u2014 missing: ${missing.join(", ")} (mstar-artifacts/references/plan-workflow-lifecycle-contract.md \u00a73 lifecycle stages + \u00a74c/\u00a74d/\u00a74f)`,
+      "PLAN_DELIVERY_EVIDENCE_INCOMPLETE",
+      `Plan workflow '${workflowId}' declares delivery_kind '${kind}' but its delivery configuration is incomplete \u2014 missing: ${missing.join(", ")}`,
       fix,
     ),
-    // see packages/commands/src/families/workflow.ts (workflowRefusedNext keys on these members)
+    // see packages/commands/src/families/workflow.impl.ts (workflowRefusedNext keys on these members)
     missing: [...missing],
   });
-  const record = `Record the missing evidence with 'mstar workflow evidence --workflow ${workflowId} --file <payload.json>' (add --session-ref <exec-session-ref> or --session-id <id> for a coordinated workflow)`;
   return [
     kind === "development"
       ? incomplete(
-          `${record}: the compound disposition (\u00a74c). The PR identity is the registered branch anchors, not a recorded copy, and the merge is proven from local Git \u2014 record \u00a74f's optional provider commit to keep that local proof when the merge was a squash or rebase, and a non-matching local proof soft-lands at the completed close as delivery.merge-unverified-locally. Done rows alone are not delivery evidence`,
+          `Record the missing branch anchor(s) with 'mstar workflow config --workflow ${workflowId} --branch-work <branch> --branch-target <branch> --reason "<text>"', then retry 'mstar workflow close --workflow ${workflowId}'.`,
         )
       : incomplete(
           `completion_policy is declared at registration and cannot be added to an existing workflow: close it honestly with 'mstar workflow close --workflow ${workflowId} --outcome failed --reason "<blocker>"', then register a replacement with --completion-policy (\u00a71)`,
         ),
+  ];
+}
+
+/**
+ * Advisory warning for a standalone development plan closing without a recorded
+ * `delivery.compound` disposition. Kept separate from blocking violations so
+ * `workflow close` succeeds cleanly without a temp JSON file while still
+ * surfacing the omitted disposition honestly.
+ */
+export function deliveryCompoundWarnings(snapshot: WorkflowSnapshot): ResolutionWarning[] {
+  if (snapshot.type !== "plan" || snapshot.delivery_kind !== "development") return [];
+  const delivery = isPlainObject(snapshot.delivery) ? snapshot.delivery : undefined;
+  if (isPlainObject(delivery?.compound)) return [];
+  const workflowId = nonEmptyString(snapshot.id) ? snapshot.id : "<unknown>";
+  return [
+    {
+      code: "delivery.compound-advisory",
+      message:
+        `Plan workflow '${workflowId}' has no recorded delivery.compound disposition; ` +
+        `record it inline with --compound-outcome <created|updated|skipped> [--compound-reason <text>] on workflow close ` +
+        `or with mstar workflow evidence --workflow ${workflowId} --file <absolute-json>.`,
+    },
   ];
 }
 

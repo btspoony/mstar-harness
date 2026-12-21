@@ -659,17 +659,15 @@ describe("workflow envelopes carry next", () => {
         acceptance: { gate: "pm-acceptance", decision: "pass", report: files.acceptance },
       }),
     }, sessionContext())).toMatchObject({ status: "ok" });
-    const refused = await executeCommand("workflow.close", {
+    const closed = await executeCommand("workflow.close", {
       operation: `fixture-op-${++fixtureOpSeq}`,
       workflow: WORKFLOW, reason: "fixture close", harness: harnessDir,
     }, sessionContext());
-    expect(refused).toMatchObject({
-      status: "refused",
-      code: "coordination.invalid-transition",
-      details: { code: "PHASE6_DELIVERY_EVIDENCE_INCOMPLETE" },
-    });
-    expect(refused.details?.missing).toEqual(["delivery.compound (compound disposition, \u00a74c)"]);
-    expect(refused.next?.[0]).toEqual(["mstar", "workflow", "evidence", "--workflow", WORKFLOW, "--file", "<absolute-json>", "--harness", harnessDir]);
+    expect(closed.status).toBe("ok");
+    if (closed.status !== "ok") throw new Error("expected ok");
+    const warnings = ((closed.data as { recovery?: { warnings?: Array<{ code: string }> } })?.recovery?.warnings) ?? [];
+    expect(warnings.some((entry) => entry.code === "delivery.compound-advisory")).toBe(true);
+    expect(JSON.stringify(closed)).not.toContain("PHASE6_");
   });
 
   test("a report-only close missing its completion policy names the replacement registration, not evidence", async () => {
@@ -710,12 +708,13 @@ describe("workflow envelopes carry next", () => {
     expect(refused).toMatchObject({
       status: "refused",
       code: "coordination.invalid-transition",
-      details: { code: "PHASE6_DELIVERY_EVIDENCE_INCOMPLETE" },
+      details: { code: "PLAN_DELIVERY_EVIDENCE_INCOMPLETE" },
     });
     expect(refused.next?.[0]).toEqual([
       "mstar", "workflow", "close", "--workflow", WORKFLOW, "--outcome", "failed", "--reason", "<text>", "--harness", harnessDir,
     ]);
     expect(JSON.stringify(refused.next)).not.toContain("workflow evidence");
+    expect(JSON.stringify(refused)).not.toContain("PHASE6_");
   });
 
   test("an unproven delivery merge names the accepted-snapshot repair only when the engine supports it", async () => {
@@ -927,10 +926,12 @@ describe("accepted-snapshot repair advertisement", () => {
     expect(refused).toMatchObject({
       status: "refused",
       code: "coordination.invalid-transition",
-      details: { code: "PHASE6_DELIVERY_MERGE_UNPROVEN", snapshot_repair_supported: false },
+      details: { code: "PLAN_DELIVERY_MERGE_UNPROVEN" },
     });
+    expect(refused.details?.snapshot_repair_supported).toBeUndefined();
     expect(refused.next).toBeUndefined();
     expect(String(refused.details?.recovery ?? "")).not.toContain("delivery-snapshot");
+    expect(JSON.stringify(refused)).not.toContain("PHASE6_");
   });
 
   test("an iteration without an accepted floor never advertises the snapshot repair", async () => {
@@ -1117,7 +1118,7 @@ describe("accepted-snapshot repair advertisement", () => {
       operation: `fixture-op-${++fixtureOpSeq}`,
       workflow: WORKFLOW, reason: "fixture close", harness: harnessDir,
     }, sessionContext());
-    expect(refused).toMatchObject({ status: "refused", code: "coordination.invalid-transition", details: { code: "PHASE6_DELIVERY_EVIDENCE_INCOMPLETE" } });
+    expect(refused).toMatchObject({ status: "refused", code: "coordination.invalid-transition", details: { code: "PLAN_DELIVERY_EVIDENCE_INCOMPLETE" } });
     expect(refused.details?.missing).toEqual(expect.arrayContaining(["branch.target"]));
     expect(refused.next?.[0]).toEqual([
       "mstar", "workflow", "config", "--workflow", WORKFLOW, "--branch-target", "<branch>", "--reason", "<text>", "--harness", harnessDir,
@@ -1298,10 +1299,10 @@ describe("workflow navigation enumeration", () => {
           }, reviewed.ctx);
         },
         assert: (envelope) => {
-          expect(envelope).toMatchObject({
-            code: "coordination.invalid-transition", details: { code: "PHASE6_DELIVERY_EVIDENCE_INCOMPLETE" },
-          });
-          expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "workflow", "evidence"]);
+          expect(envelope).toMatchObject({ status: "ok" });
+          if (envelope.status !== "ok") throw new Error("expected ok");
+          const warnings = ((envelope.data as { recovery?: { warnings?: Array<{ code: string }> } })?.recovery?.warnings) ?? [];
+          expect(warnings.some((entry) => entry.code === "delivery.compound-advisory")).toBe(true);
         },
       },
       {
@@ -1323,7 +1324,7 @@ describe("workflow navigation enumeration", () => {
         },
         assert: (envelope) => {
           expect(envelope).toMatchObject({
-            code: "coordination.invalid-transition", details: { code: "PHASE6_DELIVERY_EVIDENCE_INCOMPLETE" },
+            code: "coordination.invalid-transition", details: { code: "PLAN_DELIVERY_EVIDENCE_INCOMPLETE" },
           });
           expect(envelope.details?.missing).toEqual(expect.arrayContaining(["branch.target"]));
           expect(envelope.next?.[0]).toEqual(expect.arrayContaining(["mstar", "workflow", "config", "--branch-target"]));
@@ -1348,7 +1349,7 @@ describe("workflow navigation enumeration", () => {
         },
         assert: (envelope) => {
           expect(envelope).toMatchObject({
-            code: "coordination.invalid-transition", details: { code: "PHASE6_DELIVERY_EVIDENCE_INCOMPLETE" },
+            code: "coordination.invalid-transition", details: { code: "PLAN_DELIVERY_EVIDENCE_INCOMPLETE" },
           });
           expect(envelope.details?.missing).toEqual(expect.arrayContaining(["branch.work"]));
           expect(envelope.next?.[0]).toEqual(expect.arrayContaining(["mstar", "workflow", "config", "--branch-work"]));
@@ -1392,7 +1393,7 @@ describe("workflow navigation enumeration", () => {
         },
         assert: (envelope) => {
           expect(envelope).toMatchObject({
-            code: "coordination.invalid-transition", details: { code: "PHASE6_DELIVERY_EVIDENCE_INCOMPLETE" },
+            code: "coordination.invalid-transition", details: { code: "PLAN_DELIVERY_EVIDENCE_INCOMPLETE" },
           });
           expect(envelope.details?.missing).toEqual(expect.arrayContaining([expect.stringContaining("completion_policy")]));
           expect(envelope.next?.[0]).toEqual(expect.arrayContaining(["mstar", "workflow", "close", "--outcome", "failed"]));
@@ -1421,7 +1422,7 @@ describe("workflow navigation enumeration", () => {
         },
         assert: (envelope) => {
           expect(envelope).toMatchObject({
-            code: "coordination.invalid-transition", details: { code: "PHASE6_DELIVERY_KIND_UNREGISTERED" },
+            code: "coordination.invalid-transition", details: { code: "PLAN_DELIVERY_KIND_UNREGISTERED" },
           });
           expect(envelope.next?.[0]).toEqual(expect.arrayContaining(["mstar", "workflow", "close", "--outcome", "failed"]));
         },
@@ -2033,8 +2034,7 @@ describe("workflow navigation enumeration", () => {
           }, world.ctx);
         },
         assert: (envelope) => {
-          expect(envelope).toMatchObject({ code: "workflow.cleanup-promotion-missing" });
-          expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "workflow", "evidence"]);
+          expect(envelope).toMatchObject({ status: "ok", data: { deleted: true } });
         },
       },
       {
@@ -2414,15 +2414,7 @@ describe("workflow cleanup recovery hints render through the shared renderer", (
     const promotion = await executeCommand("workflow.cleanup", {
       workflow: "wf-promotion-space", reason: "fixture discard", harness: world.harness,
     }, world.ctx);
-    expect(promotion).toMatchObject({ code: "workflow.cleanup-promotion-missing" });
-    const promotionRecovery = String(promotion.details?.recovery ?? "");
-    expect(promotionRecovery).toContain(
-      `mstar workflow evidence --workflow wf-promotion-space --reason <text> --file <absolute-json> --harness ${harnessWord}`,
-    );
-    expect(promotionRecovery).toContain("terminal unregistered header");
-    expect(promotionRecovery).toContain("promotion gap");
-    expect(promotionRecovery).not.toContain("<workflow-id>");
-    expect(promotionRecovery).not.toContain("<harness>");
+    expect(promotion).toMatchObject({ status: "ok", data: { deleted: true } });
 
     const active = await navigationWorld("workflow space ");
     await lifecycle(active, "failed");

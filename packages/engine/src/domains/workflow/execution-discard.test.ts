@@ -193,11 +193,8 @@ describe("discardRefusal: per-kind promotion", () => {
     expect(discardRefusal(facts({ header: development(), rows: [doneRow()] }))).toBeUndefined();
   });
 
-  test("refuses a completed development workflow without a compound disposition", () => {
-    const missing = promotionMissing(
-      discardRefusal(facts({ header: development({ delivery: {} }), rows: [doneRow()] })),
-    );
-    expect(missing.some((entry) => entry.startsWith("delivery.compound"))).toBe(true);
+  test("allows a completed development workflow without a compound disposition", () => {
+    expect(discardRefusal(facts({ header: development({ delivery: {} }), rows: [doneRow()] }))).toBeUndefined();
   });
 
   test("refuses a completed development workflow without branch anchors", () => {
@@ -228,7 +225,7 @@ describe("discardRefusal: per-kind promotion", () => {
     const missing = promotionMissing(refusal);
     expect(missing.some((entry) => entry.startsWith("branch.work"))).toBe(true);
     expect(missing.some((entry) => entry.startsWith("branch.target"))).toBe(true);
-    expect(missing.some((entry) => entry.startsWith("delivery.compound"))).toBe(true);
+    expect(missing.some((entry) => entry.startsWith("delivery.compound"))).toBe(false);
     expect(missing.some((entry) => entry.includes("plans[3].status"))).toBe(true);
     expect(refusal?.details.workflow_id).toBe(WORKFLOW);
   });
@@ -302,13 +299,13 @@ describe("discardRefusal: prepared composite intent", () => {
     expect(details.prepared_operations).toEqual(["op-1", "op-2"]);
   });
 
-  test("reports the promotion gap before the composite intent", () => {
-    const missing = promotionMissing(
+  test("refuses a prepared composite intent even without a compound disposition", () => {
+    const details = compositeDetails(
       discardRefusal(
         facts({ header: development({ delivery: {} }), rows: [doneRow()], preparedCompositeOperations: ["op-1"] }),
       ),
     );
-    expect(missing.some((entry) => entry.startsWith("delivery.compound"))).toBe(true);
+    expect(details.prepared_operations).toEqual(["op-1"]);
   });
 });
 

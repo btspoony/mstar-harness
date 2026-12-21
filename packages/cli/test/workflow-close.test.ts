@@ -1038,14 +1038,6 @@ describe("mstar workflow cleanup — promotion-guarded terminal cleanup", () => 
     const fixture = await closedFixture("mstar-discard-terminal-delivery");
     await handBuiltDevelopmentTerminal(fixture);
 
-    const refused = runCli(cleanupArgs(fixture, ["--reason", "cleanup"]), { cwd: fixture.root, env: identityEnv() });
-    expect(refused.exitCode).toBe(1);
-    expect(envelope(refused).code).toBe("workflow.cleanup-promotion-missing");
-    const missing = missingFacts(refused);
-    expect(missing.every((entry) => entry.startsWith("delivery.compound"))).toBe(true);
-    const next = jsonOf(refused).next;
-    expect(Array.isArray(next) && next.some((argv) => Array.isArray(argv) && argv.includes("evidence") && argv.includes("--reason"))).toBe(true);
-
     // A malformed file is a repairable payload error: its recovery keeps the
     // terminal route (and --reason) instead of falling back to the ACTIVE one.
     // see packages/commands/src/families/workflow.ts
@@ -1126,12 +1118,6 @@ describe("mstar workflow cleanup — promotion-guarded terminal cleanup", () => 
     const fixture = await closedFixture("mstar-discard-merge-present");
     const merge = { commit: "a".repeat(40) };
     await handBuiltDevelopmentTerminal(fixture, { merge });
-
-    const refused = runCli(cleanupArgs(fixture, ["--reason", "cleanup"]), { cwd: fixture.root, env: identityEnv() });
-    expect(refused.exitCode).toBe(1);
-    expect(envelope(refused).code).toBe("workflow.cleanup-promotion-missing");
-    const missing = missingFacts(refused);
-    expect(missing.every((entry) => entry.startsWith("delivery.compound"))).toBe(true);
 
     // Naming an already recorded field is still the overwrite this repair never
     // performs; nothing is written.

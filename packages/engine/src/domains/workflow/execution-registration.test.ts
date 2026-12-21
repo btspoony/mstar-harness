@@ -1097,35 +1097,46 @@ describe("assertPlanAdmission", () => {
     expect(() => assertPlanAdmission(planOf(CONTRACT), "plan")).not.toThrow();
   });
 
-  test("a missing contract part refuses with its stable code and the correction", () => {
-    const refusal = admissionRefusal(planOf(CONTRACT.replace("### Non-goals\n", "")));
-    expect(refusal.code).toBe("coordination.invalid-input");
-    expect(refusal.message).toContain("lint.plan.goal-contract.part");
-    expect(refusal.message).toContain("### Non-goals");
-    expect(refusal.message).toContain("fix:");
+  test("a missing contract part downgrades to an advisory warning with its stable code and correction", () => {
+    const warnings = assertPlanAdmission(planOf(CONTRACT.replace("### Non-goals\n", "")), "plan");
+    expect(warnings.some((entry) => entry.code === "lint.plan.goal-contract.part" && entry.message.includes("### Non-goals"))).toBe(true);
+    expect(warnings.some((entry) => entry.code === "lint.plan.goal-contract.part" && typeof entry.fix === "string")).toBe(true);
   });
 
-  test("a missing declaration refuses through the same result", () => {
+  test("a missing ceremony declaration downgrades to an advisory warning", () => {
     const declarations = DECLARATIONS.split("\n")
       .filter((line) => !line.startsWith("goal_contract_confirmation:"))
       .join("\n");
-    const refusal = admissionRefusal(planOf(CONTRACT, declarations));
-    expect(refusal.message).toContain("lint.plan.frontmatter.missing");
-    expect(refusal.message).toContain("goal_contract_confirmation");
+    const warnings = assertPlanAdmission(planOf(CONTRACT, declarations), "plan");
+    expect(warnings.some((entry) => entry.code === "lint.plan.frontmatter.missing" && entry.message.includes("goal_contract_confirmation"))).toBe(true);
   });
 
-  test("a revision the owner has not confirmed refuses naming the renewal", () => {
+  test("a stale goal contract revision downgrades to an advisory warning naming the renewal", () => {
     const declarations = DECLARATIONS.replace("goal_contract_revision: r1", "goal_contract_revision: r2");
-    const refusal = admissionRefusal(planOf(CONTRACT, declarations));
-    expect(refusal.message).toContain("lint.plan.goal-contract.stale");
-    expect(refusal.message).toContain("goal_contract_confirmed_revision: r2");
+    const warnings = assertPlanAdmission(planOf(CONTRACT, declarations), "plan");
+    expect(warnings.some((entry) => entry.code === "lint.plan.goal-contract.stale" && (entry.fix ?? "").includes("goal_contract_confirmed_revision: r2"))).toBe(true);
   });
 
-  test("renewal advances both revisions and admits", () => {
+  test("missing frontmatter fence, unparseable frontmatter, and missing plan_id remain hard refusals", () => {
+    const absent = admissionRefusal("# Plain heading without frontmatter\n");
+    expect(absent.code).toBe("coordination.invalid-input");
+    expect(absent.message).toContain("lint.plan.frontmatter.absent");
+
+    const invalid = admissionRefusal("---\nplan_id: [\n---\n# Broken\n");
+    expect(invalid.code).toBe("coordination.invalid-input");
+    expect(invalid.message).toContain("lint.plan.frontmatter.invalid");
+
+    const missingId = admissionRefusal(planOf(CONTRACT, DECLARATIONS).replace(/^plan_id:.*$\n?/gm, ""));
+    expect(missingId.code).toBe("coordination.invalid-input");
+    expect(missingId.message).toContain("lint.plan.frontmatter.missing");
+    expect(missingId.message).toContain("plan_id");
+  });
+
+  test("renewal advances both revisions and admits with no warnings", () => {
     const declarations = DECLARATIONS.replace("goal_contract_revision: r1", "goal_contract_revision: r2").replace(
       "goal_contract_confirmed_revision: r1",
       "goal_contract_confirmed_revision: r2",
     );
-    expect(() => assertPlanAdmission(planOf(CONTRACT.replace("| AC-1 | r1 |", "| AC-1 | r2 |"), declarations), "plan")).not.toThrow();
+    expect(assertPlanAdmission(planOf(CONTRACT.replace("| AC-1 | r1 |", "| AC-1 | r2 |"), declarations), "plan")).toEqual([]);
   });
 });

@@ -644,7 +644,7 @@ describe("workflow.resume, close and cleanup compose the existing operations", (
     expect(data.steps).toHaveProperty("bind");
   });
 
-  test("a completed close still requires the registered delivery proof", async () => {
+  test("a completed close succeeds without compound disposition and emits delivery.compound-advisory", async () => {
     const world = await completedWorld();
     const evidence = join(world.harness, "plans", "completion.json");
     writeFileSync(evidence, JSON.stringify({
@@ -653,8 +653,9 @@ describe("workflow.resume, close and cleanup compose the existing operations", (
     }));
     expect((await executeCommand("plan.done", { workflow: PLAN, plan: PLAN, file: evidence, harness: world.harness }, { ...context(), cwd: world.base })).status).toBe("ok");
     const closed = await executeCommand("workflow.close", { workflow: PLAN, reason: "fixture close", harness: world.harness }, { ...context(), cwd: world.base });
-    expect(closed.status).toBe("refused");
-    expect(JSON.stringify(closed)).toContain("PHASE6_");
+    expect(closed.status).toBe("ok");
+    expect(JSON.stringify(closed)).toContain("delivery.compound-advisory");
+    expect(JSON.stringify(closed)).not.toContain("PHASE6_");
   });
 
   test("cleanup deletes only the terminal execution rows", async () => {
@@ -1022,12 +1023,8 @@ describe("the independent-review regressions", () => {
       acceptance: { gate: "pm-acceptance", decision: "pass", report: join(world.harness, "plans", "acceptance.md") },
     }));
     await executeCommand("plan.done", { workflow: PLAN, plan: PLAN, file: evidence, harness: world.harness }, { ...context(), cwd: world.base });
-    const closed = await executeCommand("workflow.close", { workflow: PLAN, reason: "fixture close", harness: world.harness }, { ...context(), cwd: world.base });
-    expect(closed.status).toBe("refused");
-    // The development close still needs compound evidence; fail it instead so a
-    // terminal failed row is readable with its retained plan rows.
-    // see packages/engine/src/domains/workflow/execution-store.ts
-    await executeCommand("workflow.close", { workflow: PLAN, outcome: "failed", reason: "fixture failure", harness: world.harness }, { ...context(), cwd: world.base });
+    const closed = await executeCommand("workflow.close", { workflow: PLAN, outcome: "failed", reason: "fixture failure", harness: world.harness }, { ...context(), cwd: world.base });
+    expect(closed.status).toBe("ok");
     const rows = await executeCommand("workflow.status", { workflow: PLAN, plan: PLAN, harness: world.harness }, { ...context(false), cwd: world.base });
     expect(okData(rows)).toMatchObject({ terminal: true, plans: [{ id: PLAN, status: "Done" }] });
     expect(rows.next?.some((argv) => argv.slice(1, 3).join(" ") === "workflow resume")).toBe(true);
@@ -1454,14 +1451,24 @@ describe("the independent-review regressions", () => {
     expect(okData(whatIf).findings).toMatchObject({ whatIf: true, mode: "allow-residual", effectiveMode: "zero-residual" });
   });
 
-  test("plan.run proves the plan quality bar for a new registration and skips it on replay", async () => {
-    const invalid = await fixture("plan-invalid", "Invalid plan", {});
-    writeFileSync(join(invalid.harness, "plans", "plan-invalid.md"), contractlessPlan("plan-invalid", "Invalid plan"));
+  test("plan.run surfaces plan quality ceremony warnings for a new registration and skips them on replay", async () => {
+    const soft = await fixture("plan-soft", "Soft plan", {});
+    writeFileSync(join(soft.harness, "plans", "plan-soft.md"), contractlessPlan("plan-soft", "Soft plan"));
+    const admitted = await executeCommand("plan.run", {
+      planFile: "plans/plan-soft.md", plan: "plan-soft", branchWork: "feature/soft", branchTarget: "main", harness: soft.harness,
+    }, { ...context(), cwd: soft.base });
+    expect(admitted.status).toBe("ok");
+    const warnings = (okData(admitted).recovery as { warnings?: Array<{ code: string }> } | undefined)?.warnings ?? [];
+    expect(warnings.some((entry) => entry.code.startsWith("lint.plan."))).toBe(true);
+    expect(await workflowIds(soft.harness)).toEqual(["plan-soft"]);
+
+    const broken = await fixture("plan-broken", "Broken plan", {});
+    writeFileSync(join(broken.harness, "plans", "plan-broken.md"), "---\nplan_id: [\n---\n# Broken\n");
     const refusedRun = await executeCommand("plan.run", {
-      planFile: "plans/plan-invalid.md", plan: "plan-invalid", branchWork: "feature/invalid", branchTarget: "main", harness: invalid.harness,
-    }, { ...context(), cwd: invalid.base });
-    expect(refusedRun).toMatchObject({ status: "refused", code: "plan.run-quality" });
-    expect(await workflowIds(invalid.harness)).toEqual([]);
+      planFile: "plans/plan-broken.md", plan: "plan-broken", branchWork: "feature/broken", branchTarget: "main", harness: broken.harness,
+    }, { ...context(), cwd: broken.base });
+    expect(refusedRun.status).toBe("refused");
+    expect(await workflowIds(broken.harness)).toEqual([]);
 
     const world = await fixture();
     expect((await runPlan(world)).status).toBe("ok");
@@ -1470,46 +1477,104 @@ describe("the independent-review regressions", () => {
     expect(retry.status).toBe("ok");
   });
 
-  test("plan.run refuses an incomplete, unconfirmed or stale Goal Contract before any write", async () => {
-    const world = await fixture();
-    const planPath = join(world.harness, "plans", `${PLAN}.md`);
-    const admissionDetails = (envelope: CommandEnvelope): string =>
-      envelope.status === "refused" && "details" in envelope ? JSON.stringify(envelope.details) : "";
+  test("plan.run admits incomplete, unconfirmed or stale Goal Contract with advisory warnings", async () => {
+    const warningCodes = (envelope: CommandEnvelope): string[] => {
+      if (envelope.status !== "ok") return [];
+      const recovery = (okData(envelope).recovery as { warnings?: Array<{ code: string; message: string }> } | undefined);
+      return (recovery?.warnings ?? []).map((entry) => `${entry.code}: ${entry.message}`);
+    };
 
-    writeFileSync(planPath, planDocument(`# Entry plan\n\n${CONTRACT.replace("### Non-goals\n", "")}`));
-    const incomplete = await runPlan(world);
-    expect(incomplete).toMatchObject({ status: "refused", code: "plan.run-quality" });
-    expect(admissionDetails(incomplete)).toContain("lint.plan.goal-contract.part");
+    const w1 = await fixture("plan-incomplete", "Entry plan");
+    writeFileSync(join(w1.harness, "plans", "plan-incomplete.md"), planDocument(`# Entry plan\n\n${CONTRACT.replace("### Non-goals\n", "")}`).replaceAll(PLAN, "plan-incomplete"));
+    const incomplete = await executeCommand("plan.run", {
+      planFile: "plans/plan-incomplete.md", plan: "plan-incomplete", branchWork: "feature/entry", branchTarget: "main", harness: w1.harness,
+    }, { ...context(), cwd: w1.base });
+    expect(incomplete.status).toBe("ok");
+    expect(warningCodes(incomplete).join("\n")).toContain("lint.plan.goal-contract.part");
 
-    writeFileSync(planPath, planDocument(`# Entry plan\n\n${CONTRACT}`, CONTRACT_DECLARATIONS.filter((line) => !line.startsWith("goal_contract_confirmation:"))));
-    const unconfirmed = await runPlan(world);
-    expect(unconfirmed).toMatchObject({ status: "refused", code: "plan.run-quality" });
-    expect(admissionDetails(unconfirmed)).toContain("goal_contract_confirmation");
+    const w2 = await fixture("plan-unconfirmed", "Entry plan");
+    writeFileSync(join(w2.harness, "plans", "plan-unconfirmed.md"), planDocument(`# Entry plan\n\n${CONTRACT}`, CONTRACT_DECLARATIONS.filter((line) => !line.startsWith("goal_contract_confirmation:"))).replaceAll(PLAN, "plan-unconfirmed"));
+    const unconfirmed = await executeCommand("plan.run", {
+      planFile: "plans/plan-unconfirmed.md", plan: "plan-unconfirmed", branchWork: "feature/entry", branchTarget: "main", harness: w2.harness,
+    }, { ...context(), cwd: w2.base });
+    expect(unconfirmed.status).toBe("ok");
+    expect(warningCodes(unconfirmed).join("\n")).toContain("goal_contract_confirmation");
 
-    writeFileSync(planPath, planDocument(`# Entry plan\n\n${contractWithRevision("r2")}`, CONTRACT_DECLARATIONS.map((line) => line.replace("goal_contract_revision: r1", "goal_contract_revision: r2"))));
-    const stale = await runPlan(world);
-    expect(stale).toMatchObject({ status: "refused", code: "plan.run-quality" });
-    expect(admissionDetails(stale)).toContain("lint.plan.goal-contract.stale");
-    expect(admissionDetails(stale)).toContain("goal_contract_confirmed_revision: r2");
-    expect(await workflowIds(world.harness)).toEqual([]);
+    const w3 = await fixture("plan-stale", "Entry plan");
+    writeFileSync(join(w3.harness, "plans", "plan-stale.md"), planDocument(`# Entry plan\n\n${contractWithRevision("r2")}`, CONTRACT_DECLARATIONS.map((line) => line.replace("goal_contract_revision: r1", "goal_contract_revision: r2"))).replaceAll(PLAN, "plan-stale"));
+    const stale = await executeCommand("plan.run", {
+      planFile: "plans/plan-stale.md", plan: "plan-stale", branchWork: "feature/entry", branchTarget: "main", harness: w3.harness,
+    }, { ...context(), cwd: w3.base });
+    expect(stale.status).toBe("ok");
+    expect(warningCodes(stale).join("\n")).toContain("lint.plan.goal-contract.stale");
+    expect(warningCodes(stale).join("\n")).toContain("goal_contract_confirmed_revision: r2");
   });
 
-  test("renewing the contract admits and an exact replay stays receipt-based", async () => {
+  test("renewing the contract clears admission warnings and an exact replay stays receipt-based", async () => {
     const world = await fixture();
     const planPath = join(world.harness, "plans", `${PLAN}.md`);
     const renewed = CONTRACT_DECLARATIONS.map((line) => line.replace(": r1", ": r2"));
-    writeFileSync(planPath, planDocument(`# Entry plan\n\n${contractWithRevision("r2")}`, CONTRACT_DECLARATIONS.map((line) => line.replace("goal_contract_revision: r1", "goal_contract_revision: r2"))));
-    expect((await runPlan(world)).status).toBe("refused");
-
     writeFileSync(planPath, planDocument(`# Entry plan\n\n${contractWithRevision("r2")}`, renewed));
     const recovered = okData(await runPlan(world));
     expect(recovered).toMatchObject({ workflowId: PLAN });
+    expect(recovered.recovery).toBeUndefined();
     const first = recovered.registration;
 
     // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The committed intent is the replay authority: a later edit to the plan bytes cannot re-open admission for the same registration.
     writeFileSync(planPath, contractlessPlan(PLAN, "Entry plan"));
     expect(okData(await runPlan(world)).registration).toEqual(first);
     expect(await workflowIds(world.harness)).toEqual([PLAN]);
+  });
+
+  test("workflow.close accepts inline compound flags without a temp JSON file and validates combinations", async () => {
+    const world = await completedWorld();
+    const evidence = join(world.harness, "plans", "completion.json");
+    writeFileSync(evidence, JSON.stringify({
+      qc: { decision: "Approve", reports: [join(world.harness, "plans", "qc.md")], consolidated: join(world.harness, "plans", "qc-consolidated.md") },
+      acceptance: { gate: "pm-acceptance", decision: "pass", report: join(world.harness, "plans", "acceptance.md") },
+    }));
+    expect((await executeCommand("plan.done", { workflow: PLAN, plan: PLAN, file: evidence, harness: world.harness }, { ...context(), cwd: world.base })).status).toBe("ok");
+
+    const orphanReason = await executeCommand("workflow.close", { workflow: PLAN, compoundReason: "no outcome", harness: world.harness }, { ...context(), cwd: world.base });
+    expect(orphanReason).toMatchObject({ status: "usage", exitCode: 2 });
+
+    const skippedNoReason = await executeCommand("workflow.close", { workflow: PLAN, compoundOutcome: "skipped", harness: world.harness }, { ...context(), cwd: world.base });
+    expect(skippedNoReason).toMatchObject({ status: "usage", exitCode: 2 });
+
+    const onFailed = await executeCommand("workflow.close", { workflow: PLAN, outcome: "failed", reason: "nope", compoundOutcome: "created", harness: world.harness }, { ...context(), cwd: world.base });
+    expect(onFailed).toMatchObject({ status: "usage", exitCode: 2 });
+
+    const closed = await executeCommand("workflow.close", {
+      workflow: PLAN, compoundOutcome: "skipped", compoundReason: "small bounded fix", harness: world.harness,
+    }, { ...context(), cwd: world.base });
+    expect(closed.status).toBe("ok");
+    const warnings = (okData(closed).recovery as { warnings?: Array<{ code: string }> } | undefined)?.warnings ?? [];
+    expect(warnings.some((entry) => entry.code === "delivery.compound-advisory")).toBe(false);
+  });
+
+  test("plan.prepare auto-resolves --workflow from --plan when unambiguous", async () => {
+    const world = await fixture();
+    expect((await runPlan(world)).status).toBe("ok");
+    const prepared = await executeCommand("plan.prepare", {
+      plan: PLAN, findingsCleanup: "zero-residual", harness: world.harness,
+    }, { ...context(), cwd: world.base });
+    expect(prepared.status).toBe("ok");
+    const status = await executeCommand("plan.status", { workflow: PLAN, plan: PLAN, harness: world.harness }, { ...context(false), cwd: world.base });
+    expect(okData(status).prepared).toMatchObject({ findingsCleanup: "zero-residual" });
+  });
+
+  test("workflow.resume --adopt preserves adopt next on missing attestation file", async () => {
+    const world = await fixture();
+    await runPlan(world);
+    await executeCommand("workflow.close", { workflow: PLAN, outcome: "stopped", reason: "fixture stop", harness: world.harness }, { ...context(), cwd: world.base });
+    const refused = await executeCommand("workflow.resume", {
+      workflow: PLAN, adopt: true, reason: "adopt retry", attestation: join(world.harness, "missing-attestation.json"), harness: world.harness,
+    }, { ...context(), cwd: world.base });
+    expect(refused.status).toBe("refused");
+    const next = refused.next ?? [];
+    expect(next.length).toBeGreaterThan(0);
+    expect(next[0]).toContain("--adopt");
+    expect(next[0]).not.toContain("--recover");
   });
 
   test("a recovery session that only closed the header is not an adopter", async () => {
