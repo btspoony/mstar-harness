@@ -34,6 +34,7 @@ function resolveHarnessDir(root: string): string | null {
     const first = list.split("\n").find((line) => line.startsWith("worktree "));
     if (first) main = first.slice("worktree ".length).trim();
   } catch {
+    // see skills/mstar-conventions/SKILL.md — non-git or worktree-list failure falls back to root.
   }
   const fixed = path.join(main, ".mstar");
   try {
@@ -45,9 +46,11 @@ function resolveHarnessDir(root: string): string | null {
 
 function hasStoreDb(harnessDir: string): boolean {
   try {
-    return fs.statSync(path.join(harnessDir, "store.db")).isFile();
-  } catch {
-    return false;
+    fs.lstatSync(path.join(harnessDir, "store.db"));
+    return true;
+  } catch (error: unknown) {
+    const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
+    return code !== "ENOENT";
   }
 }
 

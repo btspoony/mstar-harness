@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -54,6 +54,57 @@ describe("bundled session-context standalone", () => {
       const output = JSON.parse(result.stdout);
       expect(output.hookSpecificOutput.hookEventName).toBe("SessionStart");
       expect(output.hookSpecificOutput.additionalContext).toContain("ACTIVE execution authority unavailable");
+      expect(result.stderr).toContain("Morning Star session context: ACTIVE execution authority unavailable");
+    } finally {
+      rmSync(bare, { recursive: true, force: true });
+    }
+  });
+
+  test("store-backed .mstar/ with dangling store.db symlink emits degraded diagnostic", () => {
+    const bare = mkdtempSync(join(tmpdir(), "mstar-session-context-dangling-"));
+    try {
+      const hooksDir = join(bare, "hooks");
+      const workspace = join(bare, "workspace");
+      mkdirSync(hooksDir);
+      mkdirSync(join(workspace, ".mstar"), { recursive: true });
+      symlinkSync(join(bare, "missing-store.db"), join(workspace, ".mstar", "store.db"));
+      writeFileSync(join(hooksDir, "session-context.mjs"), readFileSync(artifact));
+      const result = spawnSync("node", [join(hooksDir, "session-context.mjs")], {
+        cwd: bare,
+        input: JSON.stringify({ cwd: workspace }),
+        encoding: "utf8",
+      });
+      expect(result.status).toBe(0);
+      const output = JSON.parse(result.stdout);
+      expect(output.hookSpecificOutput.hookEventName).toBe("SessionStart");
+      const context = output.hookSpecificOutput.additionalContext;
+      expect(context).toContain("ACTIVE execution authority unavailable");
+      expect(context).not.toContain("Standalone workspace (no store.db present)");
+      expect(result.stderr).toContain("Morning Star session context: ACTIVE execution authority unavailable");
+    } finally {
+      rmSync(bare, { recursive: true, force: true });
+    }
+  });
+
+  test("store-backed .mstar/ with store.db directory emits degraded diagnostic", () => {
+    const bare = mkdtempSync(join(tmpdir(), "mstar-session-context-dir-"));
+    try {
+      const hooksDir = join(bare, "hooks");
+      const workspace = join(bare, "workspace");
+      mkdirSync(hooksDir);
+      mkdirSync(join(workspace, ".mstar", "store.db"), { recursive: true });
+      writeFileSync(join(hooksDir, "session-context.mjs"), readFileSync(artifact));
+      const result = spawnSync("node", [join(hooksDir, "session-context.mjs")], {
+        cwd: bare,
+        input: JSON.stringify({ cwd: workspace }),
+        encoding: "utf8",
+      });
+      expect(result.status).toBe(0);
+      const output = JSON.parse(result.stdout);
+      expect(output.hookSpecificOutput.hookEventName).toBe("SessionStart");
+      const context = output.hookSpecificOutput.additionalContext;
+      expect(context).toContain("ACTIVE execution authority unavailable");
+      expect(context).not.toContain("Standalone workspace (no store.db present)");
       expect(result.stderr).toContain("Morning Star session context: ACTIVE execution authority unavailable");
     } finally {
       rmSync(bare, { recursive: true, force: true });

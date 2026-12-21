@@ -80,12 +80,14 @@ function isAuthorizedMgrChild(config: Config, agent: unknown): boolean {
   const header = asRecord(asRecord(asRecord(agent)?.session)?.header)
   if (header === undefined) return false
   if (typeof header.parentSession !== 'string' || header.parentSession.trim() === '') return false
-  if (header.origin !== undefined && header.origin !== 'subagent') return false
-  const depth = header.delegationDepth
-  if (depth !== undefined && (typeof depth !== 'number' || depth !== 1)) return false
+  if (header.origin !== 'subagent') return false
+  if (header.delegationDepth !== 1) return false
   const preset = typeof header.agentPreset === 'string' ? header.agentPreset.trim() : ''
   if (preset === '') return false
-  const configuredMgrPreset = config.rolePresets?.[MGR_CHILD_DISPATCH_BINDING]?.trim()
+  const rolePresets = config.rolePresets
+  const configuredMgrPreset = rolePresets !== undefined && Object.hasOwn(rolePresets, MGR_CHILD_DISPATCH_BINDING)
+    ? rolePresets[MGR_CHILD_DISPATCH_BINDING]?.trim()
+    : undefined
   if (configuredMgrPreset !== undefined && configuredMgrPreset !== '') {
     return preset === configuredMgrPreset
   }

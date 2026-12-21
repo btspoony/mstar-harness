@@ -11592,9 +11592,11 @@ function resolveHarnessDir(root) {
 }
 function hasStoreDb(harnessDir) {
   try {
-    return fs.statSync(path.join(harnessDir, "store.db")).isFile();
-  } catch {
-    return false;
+    fs.lstatSync(path.join(harnessDir, "store.db"));
+    return true;
+  } catch (error) {
+    const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
+    return code !== "ENOENT";
   }
 }
 async function summarizeExecutionAuthority(harnessDir) {

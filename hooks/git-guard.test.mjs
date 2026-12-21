@@ -234,6 +234,11 @@ describe("git-guard destructive git operations", () => {
     "git checkout HEAD ./",
     "git checkout main .",
     "git checkout -q HEAD .",
+    "git checkout :/",
+    "git checkout :/.",
+    "git checkout HEAD :/",
+    "git checkout HEAD src/a.ts .",
+    "git checkout HEAD src/a.ts :/",
     "git restore src/a.ts",
     "git restore .",
     "git restore --worktree src/a.ts",
@@ -257,6 +262,11 @@ describe("git-guard destructive git operations", () => {
 
   test("denies destructive git even outside a git repository", () => {
     expectDenied("git reset --hard", ["MSTAR_ALLOW_DESTRUCTIVE_GIT=1"], { gitInit: false });
+  });
+
+  test("reports the offending checkout pathspec token when 3+ positionals are present", () => {
+    expectDenied("git checkout HEAD src/a.ts :/", ["git checkout :/ is blocked"]);
+    expectDenied("git checkout HEAD src/a.ts .", ["git checkout . is blocked"]);
   });
 
   test.each([

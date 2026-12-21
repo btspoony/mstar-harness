@@ -445,7 +445,6 @@ function bindAgentPresetRegistry(ctx: Context, rolePresets: Config['rolePresets'
       })
     })
   } catch (error) {
-    // see packages/dsh/src/gates/role-persona.ts — optional injection failure stays contained but visible so broken seat mounts surface early.
     log('warn', `role preset id validation unavailable (${errorMessage(error)})`)
   }
 }
@@ -1474,7 +1473,6 @@ function wrapSubagentsService(
         const preset = merged.agentPreset ?? 'none'
         log('warn', `subagent seat launch failed for role '${role}' (preset: '${preset}', provider: '${spec.provider}'): ${errorMessage(error)}`)
       } catch {
-        // see packages/dsh/src/gates/role-persona.ts — diagnostics must not replace the original startActivation failure.
       }
     }
     let started: unknown

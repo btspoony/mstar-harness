@@ -404,13 +404,14 @@ function inspectDestructiveGit(inv) {
       }
       positionals.push(token);
     }
-    if (positionals.some((tok) => {
+    const offending = positionals.find((tok) => {
+      if (tok === ":/" || tok === ":/.") return true;
       const normalized = path.posix.normalize(tok);
       return normalized === "." || normalized === "./";
-    })) {
-      const label = positionals.length === 1 ? positionals[0] : `${positionals[0]} ${positionals[1]}`;
+    });
+    if (offending !== undefined) {
       return destructiveGitReason(
-        `git checkout ${label}`,
+        `git checkout ${offending}`,
         "stash or commit changes first, or switch branches without a working-tree pathspec (for example git checkout -b <branch>)",
       );
     }

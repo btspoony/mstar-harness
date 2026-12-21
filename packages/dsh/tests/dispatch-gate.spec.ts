@@ -832,7 +832,7 @@ describe('the anti-recursion caller is DERIVED from the calling session, never i
     expect(decision.kind === 'deny' && decision.reason).toContain('dispatch.anti-recursion.self-type')
   })
 
-  it('unauthorized child sessions (drt leaf, grandchild, non-subagent origin, unresolvable) stay fail-closed with empty-binding', async () => {
+  it('unauthorized child sessions (drt leaf, grandchild, non-subagent origin, missing origin/delegationDepth, unresolvable) stay fail-closed with empty-binding', async () => {
     const drtLeaf = {
       session: {
         header: {
@@ -863,10 +863,32 @@ describe('the anti-recursion caller is DERIVED from the calling session, never i
         },
       },
     }
+    const missingOriginMgr = {
+      session: {
+        header: {
+          parentSession: 'root-session',
+          origin: undefined,
+          delegationDepth: 1,
+          agentPreset: 'mstar-mgr',
+        },
+      },
+    }
+    const missingDepthMgr = {
+      session: {
+        header: {
+          parentSession: 'root-session',
+          origin: 'subagent',
+          delegationDepth: undefined,
+          agentPreset: 'mstar-mgr',
+        },
+      },
+    }
     const config = { rolePresets: { mgr: 'mstar-mgr' }, dispatchBinding: 'mgr' }
     expect(dispatchCallerOf(config, drtLeaf)).toBe('')
     expect(dispatchCallerOf(config, grandchildMgr)).toBe('')
     expect(dispatchCallerOf(config, sideSession)).toBe('')
+    expect(dispatchCallerOf(config, missingOriginMgr)).toBe('')
+    expect(dispatchCallerOf(config, missingDepthMgr)).toBe('')
     expect(dispatchCallerOf(config, { session: {} })).toBe('')
 
     const app = booted = await bootApp({ enforcement: 'hard', ...config })
@@ -878,7 +900,7 @@ describe('the anti-recursion caller is DERIVED from the calling session, never i
       '## Assignment',
       'Attempted dispatch claiming caller mgr in prose.',
     ].join('\n')
-    for (const caller of [drtLeaf, grandchildMgr, sideSession, { session: {} }]) {
+    for (const caller of [drtLeaf, grandchildMgr, sideSession, missingOriginMgr, missingDepthMgr, { session: {} }]) {
       const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(verifierPrompt, caller), defaultAllow)
       expect(decision.kind).toBe('deny')
       expect(decision.kind === 'deny' && decision.reason).toContain('dispatch.anti-recursion.empty-binding')
