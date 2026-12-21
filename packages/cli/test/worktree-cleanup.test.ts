@@ -2966,7 +2966,7 @@ describe("mstar worktree cleanup — iteration-stack layer refs", () => {
       });
       expect(run.exitCode, run.stdout + run.stderr).toBe(0);
       expect(decisionRows(run)).toContain(`remove | local-branch | ${layer} | cleanup.remove.merged`);
-      const probe = readGhLog(shim.logPath).find((entry) => entry.argv[0] === "pr" && entry.argv[1] === "list");
+      const probe = readGhLog(shim.logPath).find((entry) => entry.argv[0] === "pr" && entry.argv[1] === "list" && entry.argv[entry.argv.indexOf("--state") + 1] === "merged");
       expect(probe).toBeDefined();
       expect(probe!.argv).toContain("--head");
       expect(probe!.argv[probe!.argv.indexOf("--head") + 1]).toBe(layer);
