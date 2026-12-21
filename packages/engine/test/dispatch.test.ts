@@ -181,7 +181,7 @@ describe("validateAssignmentFields — required field matrix", () => {
       expect(r.ok).toBe(false);
       const delegation = r.violations.find((v) => v.code === "assignment.field.delegation");
       expect(delegation).toBeDefined();
-      expect(delegation?.fix).toBe("omit delegation (defaults to forbidden for leaf roles) or set delegation: forbidden");
+      expect(delegation?.fix).toBe("omit delegation (defaults to forbidden for leaf roles)");
     }
   });
 
@@ -196,7 +196,7 @@ describe("validateAssignmentFields — required field matrix", () => {
     expect(r.violations.some((v) => v.code === "document.frontmatter.invalid" && v.message.includes("delegation"))).toBe(true);
     const delegation = r.violations.find((v) => v.code === "assignment.field.delegation");
     expect(delegation).toBeDefined();
-    expect(delegation?.fix).toBe("omit delegation (defaults to forbidden for leaf roles) or set delegation: forbidden");
+    expect(delegation?.fix).toBe("omit delegation (defaults to forbidden for leaf roles)");
   });
 
   test("minimal-intent assignment without delegation or ceremony keys passes", () => {

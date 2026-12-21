@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, test } from "bun:test";
 import { parse } from "yaml";
-import { isQoderSharedFile, packageQoderHooks, packageQoderPlugin, pinQoderMcp, qoderEnforcementMatrix, qoderHostSkill, qoderRunOriginDisclosure, qoderSkillDocument } from "./package-qoder-plugin.ts";
+import { isQoderSharedFile, packageQoderHooks, packageQoderPlugin, pinQoderMcp, qoderCapabilityProtocol, qoderEnforcementMatrix, qoderHostSkill, qoderRunOriginDisclosure, qoderSkillDocument } from "./package-qoder-plugin.ts";
 
 const root = resolve(import.meta.dir, "..");
 
@@ -113,10 +113,20 @@ describe("Qoder release package", () => {
       expect(hostSkill).not.toContain("doctor --target qoder");
       expect(hostSkill).not.toContain("references/hosts/zcode.md");
       expect(existsSync(join(hostRoot, "references/hosts/qoder.md"))).toBe(true);
+      expect(existsSync(join(hostRoot, "references/capability-protocol.md"))).toBe(true);
       expect(existsSync(join(hostRoot, "references/enforcement-matrix.md"))).toBe(true);
       expect(existsSync(join(hostRoot, "references/run-origin-disclosure.md"))).toBe(true);
       expect(existsSync(join(hostRoot, "references/plan-mode-bridge.md"))).toBe(true);
       expect(existsSync(join(hostRoot, "references/hosts/zcode.md"))).toBe(false);
+      expect(hostSkill).not.toContain("<host>");
+      const referencedPaths = Array.from(hostSkill.matchAll(/(?:[\w-]+\/)?references\/(?:hosts\/)?[\w.-]+\.md/g), (match) => match[0]);
+      expect(referencedPaths.length).toBeGreaterThan(0);
+      for (const ref of referencedPaths) {
+        const target = ref.startsWith("references/")
+          ? join(hostRoot, ref)
+          : join(unpacked, "skills", ref);
+        expect(existsSync(target)).toBe(true);
+      }
       const quirks = readFileSync(join(hostRoot, "references/hosts/qoder.md"), "utf8");
       expect(quirks).toContain("# Host Quirks: qoder");
       expect(quirks).toContain("Permissions & dispatch");
@@ -182,6 +192,7 @@ describe("Qoder release package", () => {
     expect(isQoderSharedFile("skills/orche/SKILL.md")).toBe(true);
     expect(isQoderSharedFile("skills/orche/references/channel.md")).toBe(true);
     expect(isQoderSharedFile("skills/mstar-host/references/hosts/qoder.md")).toBe(true);
+    expect(isQoderSharedFile("skills/mstar-host/references/capability-protocol.md")).toBe(true);
     expect(isQoderSharedFile("skills/mstar-host/references/enforcement-matrix.md")).toBe(true);
     expect(isQoderSharedFile("skills/mstar-host/references/run-origin-disclosure.md")).toBe(true);
     expect(isQoderSharedFile("skills/mstar-host/references/hosts/zcode.md")).toBe(false);
@@ -208,8 +219,18 @@ describe("Qoder release package", () => {
 
   test("refuses foreign host content in every projected skill", () => {
     expect(() => qoderHostSkill("---\nname: synthetic\n---\n")).toThrow(/no longer matches/);
+    expect(() => qoderCapabilityProtocol("# Wrong\n")).toThrow(/no longer matches/);
     expect(() => qoderEnforcementMatrix("# Matrix\n\n| Host / Surface |\n")).toThrow(/no longer matches/);
     expect(() => qoderRunOriginDisclosure("# Origin\n\n| Entry |\n")).toThrow(/no longer matches/);
+    const filteredProtocol = qoderSkillDocument(
+      "skills/mstar-host/references/capability-protocol.md",
+      readFileSync(join(root, "skills/mstar-host/references/capability-protocol.md"), "utf8"),
+    );
+    expect(filteredProtocol).toContain("## Command text fallback");
+    expect(filteredProtocol).toContain("references/hosts/qoder.md");
+    expect(filteredProtocol).not.toContain("<host>");
+    expect(filteredProtocol).not.toContain("`dsh`");
+    expect(filteredProtocol).not.toContain("SwitchMode");
     const filteredMatrix = qoderSkillDocument(
       "skills/mstar-host/references/enforcement-matrix.md",
       readFileSync(join(root, "skills/mstar-host/references/enforcement-matrix.md"), "utf8"),
