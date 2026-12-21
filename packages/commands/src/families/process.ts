@@ -1133,6 +1133,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
     if (inScope) targets.push({ kind: "worktree", ref: wt.path, branch: wt.branch ?? "", tip: wt.tip, owner: cleanupOwner(ownershipClaims, snapshots) });
   }
   const local = (await cleanupGit(invocation, ["for-each-ref", "--format=%(refname:short)%09%(objectname)", "refs/heads"], main.root)).split(/\r?\n/).filter(Boolean);
+  const localCandidates: { branch: string; tip: string; base: string | undefined }[] = [];
   for (const line of local) {
     const [branch, tip] = line.split("\t");
     const claims = claimsFor("branch", branch!);
@@ -1142,9 +1143,14 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
       (assertedOwnerKeys.has(ownerKey(claim)) ||
         targets.some((target) => target.kind === "worktree" && target.owner && ownerKey(target.owner) === ownerKey(claim))));
     if (scoped && (!assertedPaths.size || retainedByAssertion)) {
-      targets.push({ kind: "local-branch", ref: branch!, branch: branch!, tip: tip ?? "", owner: cleanupOwner(claims, snapshots) });
+      const owner = cleanupOwner(claims, snapshots);
+      targets.push({ kind: "local-branch", ref: branch!, branch: branch!, tip: tip ?? "", owner });
+      const ownerSnapshot = snapshots.find((snapshot) => snapshot.id === owner?.workflowId);
+      const base = owner?.planId && ownerSnapshot?.type === "iteration" ? ownerSnapshot.delivery?.head_ref : ownerSnapshot?.branch?.target;
+      localCandidates.push({ branch: branch!, tip: tip ?? "", base });
     }
   }
+  const localEvidence: { branch: string; tip: string; base: string; prMerged: boolean }[] = [];
   const remoteEvidence: CleanupFacts["remoteEvidence"][number][] = [];
   const remoteCandidates: { branch: string; tip: string; base: string | undefined }[] = [];
   const bases = new Set(snapshots.flatMap((snapshot) => [
@@ -1268,7 +1274,37 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
       openPullRequestBases = verified ? bases : null;
     }
   }
-  const facts: CleanupFacts = { targets, worktrees: records, snapshots, defaultBranch, mergedLocalBranches, remoteEvidence, openPullRequestBases, openPullRequestProbeRefs: layerBranches };
+  // see skills/mstar-branch-worktree/references/worktree-cleanup.md — exact squash-merge PR proof for local branches without ancestor membership, probed only for a GitHub origin; any unverified answer contributes no row (fail closed).
+  const openPrRefused = (branch: string) => openPullRequestBases === null ? layerBranches.includes(branch) : openPullRequestBases.includes(branch);
+  const needsPrProof = localCandidates.filter((candidate) => candidate.base !== undefined && candidate.base !== "" && !(mergedLocalBranches[candidate.base] ?? []).includes(candidate.branch) && !openPrRefused(candidate.branch));
+  if (needsPrProof.length > 0) {
+    const slug = githubRepoOf(await gitProbe(invocation, ["remote", "get-url", "origin"], main.root));
+    if (slug !== undefined) {
+      for (const base of new Set(needsPrProof.map((candidate) => candidate.base!))) {
+        let reply: ProcessReply | undefined;
+        try {
+          reply = await processReply(invocation, ["gh", "pr", "list", "--repo", slug, "--state", "merged", "--base", base, "--json", "headRefName,headRefOid,baseRefName,mergedAt", "--limit", "1000"], main.root);
+        } catch (error) {
+          const code = error !== null && typeof error === "object" && "code" in error ? error.code : undefined;
+          if (invocation.signal.aborted || code === "command.cancelled") throw error;
+        }
+        if (reply === undefined || reply.exitCode !== 0) continue;
+        try {
+          const rows = JSON.parse(reply.stdout) as unknown;
+          if (!Array.isArray(rows) || rows.length >= 1000) continue;
+          const parsed: { branch: string; tip: string; base: string; prMerged: boolean }[] = [];
+          for (const row of rows) {
+            if (!isPlainObject(row) || typeof row.headRefName !== "string" || typeof row.headRefOid !== "string" || typeof row.baseRefName !== "string" || typeof row.mergedAt !== "string" || row.mergedAt === "") { parsed.length = 0; break; }
+            parsed.push({ branch: row.headRefName, tip: row.headRefOid, base: row.baseRefName, prMerged: true });
+          }
+          localEvidence.push(...parsed);
+        } catch {
+          // unparsable probe output contributes no evidence
+        }
+      }
+    }
+  }
+  const facts: CleanupFacts = { targets, worktrees: records, snapshots, defaultBranch, mergedLocalBranches, localEvidence, remoteEvidence, openPullRequestBases, openPullRequestProbeRefs: layerBranches };
   // see skills/mstar-branch-worktree/references/worktree-cleanup.md — a detached checkout is removable only while its live
   // tip is held by a ref this run keeps: a deleted local ref has proven merge evidence (an ancestor of a protected base),
   // and a deleted remote ref may be a squash-merged head, so containment in a doomed ref never counts. A commit held only
@@ -1463,6 +1499,14 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
     }
     const owner = target?.owner;
     const ownerSnapshot = snapshots.find((snapshot) => snapshot.id === owner?.workflowId);
+    const evidenceBase = owner?.planId !== undefined && ownerSnapshot?.type === "iteration" ? ownerSnapshot.delivery?.head_ref ?? null : ownerSnapshot?.branch?.target ?? null;
+    const squashProven = owner !== null && target !== undefined && evidenceBase !== null && evidenceBase !== ""
+      && localEvidence.some((entry) => entry.branch === target.branch && entry.tip === target.tip && entry.base === evidenceBase && entry.prMerged);
+    const deleteSquashBranch = async (tip: string): Promise<boolean> => {
+      if (!squashProven) return false;
+      const reply = await processReply(invocation, ["git", "update-ref", "-d", `refs/heads/${row.ref}`, tip], main.root);
+      return reply.exitCode === 0;
+    };
     if (owner?.planId !== undefined && ownerSnapshot?.type === "iteration") {
       const headRef = typeof ownerSnapshot.delivery?.head_ref === "string" ? ownerSnapshot.delivery.head_ref : "";
       const checkout = typeof ownerSnapshot.delivery_worktree_path === "string" ? ownerSnapshot.delivery_worktree_path : "";
@@ -1492,7 +1536,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
         throw cleanupRefused(`cannot prove the merge evidence for branch ${row.ref}: the recorded delivery checkout ${checkout} must be detached at the delivery head ref ${headRef || "(unrecorded)"} (resolved ${baseOid || "unreadable"}), but its HEAD is ${checkoutOid || "unreadable"}; restore it, then rerun mstar worktree cleanup.`);
       }
       const reply = await processReply(invocation, ["git", "branch", "-d", row.ref], checkout);
-      if (reply.exitCode !== 0) throw cleanupRefused(reply.stderr.trim() || `${gitCommand(["branch", "-d", row.ref])} exited ${reply.exitCode}`);
+      if (reply.exitCode !== 0 && !(await deleteSquashBranch(target.tip))) throw cleanupRefused(reply.stderr.trim() || `${gitCommand(["branch", "-d", row.ref])} exited ${reply.exitCode}`);
       return true;
     }
     const base = ownerSnapshot?.branch?.target;
@@ -1501,7 +1545,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
       ? ((await processReply(invocation, ["git", "merge-base", "--is-ancestor", target?.tip ?? row.ref, "HEAD"], sameNamed)).exitCode === 0 ? sameNamed : main.root)
       : sameNamed ?? main.root;
     const reply = await processReply(invocation, ["git", "branch", "-d", row.ref], deletionCwd);
-    if (reply.exitCode !== 0) throw cleanupRefused(reply.stderr.trim() || `${gitCommand(["branch", "-d", row.ref])} exited ${reply.exitCode}`);
+    if (reply.exitCode !== 0 && !(await deleteSquashBranch(target.tip))) throw cleanupRefused(reply.stderr.trim() || `${gitCommand(["branch", "-d", row.ref])} exited ${reply.exitCode}`);
     return true;
   };
   const deleteRemoteRow = async (row: { ref: string }): Promise<true> => {
