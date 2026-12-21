@@ -375,6 +375,215 @@ describe("git-guard default branch commit", () => {
       rmSync(base, { recursive: true, force: true });
     }
   });
+
+  function withBypassRepos(fn) {
+    const base = mkdtempSync(join(tmpdir(), "mstar-git-guard-fixa-"));
+    try {
+      const featureRepo = join(base, "feature");
+      const featureRepo2 = join(base, "feature-2");
+      const mainRepo = join(base, "main");
+      const group = join(base, "group");
+      const nestedMain = join(group, "sub");
+      const missing = join(base, "does-not-exist");
+
+      for (const dir of [featureRepo, featureRepo2, mainRepo, group, nestedMain]) {
+        mkdirSync(dir, { recursive: true });
+      }
+      for (const [dir, branch] of [
+        [featureRepo, "feat/ok"],
+        [featureRepo2, "feat/other"],
+        [mainRepo, "main"],
+        [nestedMain, "main"],
+      ]) {
+        expect(spawnSync("git", ["init", "-b", branch], { cwd: dir }).status).toBe(0);
+        expect(
+          spawnSync(
+            "git",
+            ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "init"],
+            { cwd: dir },
+          ).status,
+        ).toBe(0);
+      }
+
+      const invokeAt = (cwd, command, envOverrides = {}) => {
+        const cleanEnv = { ...process.env };
+        delete cleanEnv.MSTAR_BRANCH_GUARD;
+        delete cleanEnv.MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT;
+        delete cleanEnv.GIT_DIR;
+        delete cleanEnv.GIT_WORK_TREE;
+        delete cleanEnv.GIT_COMMON_DIR;
+        delete cleanEnv.GIT_INDEX_FILE;
+        const result = spawnSync(process.execPath, [hook], {
+          cwd,
+          env: { ...cleanEnv, ...envOverrides },
+          input: JSON.stringify({ tool_name: "Bash", cwd, tool_input: { command } }),
+          encoding: "utf8",
+        });
+        expect(result.status).toBe(0);
+        return result.stdout ? JSON.parse(result.stdout) : {};
+      };
+
+      const assertDeny3Key = (out, token) => {
+        expect(out.hookSpecificOutput?.hookEventName).toBe("PreToolUse");
+        expect(out.hookSpecificOutput?.permissionDecision).toBe("deny");
+        expect(Object.keys(out.hookSpecificOutput).sort()).toEqual([
+          "hookEventName",
+          "permissionDecision",
+          "permissionDecisionReason",
+        ]);
+        if (token) expect(out.hookSpecificOutput.permissionDecisionReason).toContain(token);
+      };
+
+      fn({ featureRepo, featureRepo2, mainRepo, missing, invokeAt, assertDeny3Key });
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  }
+
+  test("blocks ambient process.env.GIT_DIR / GIT_WORK_TREE bypasses while honoring explicit clears and opt-outs", () => {
+    withBypassRepos(({ featureRepo, featureRepo2, mainRepo, missing, invokeAt, assertDeny3Key }) => {
+      assertDeny3Key(
+        invokeAt(featureRepo, "git commit -m test", { GIT_DIR: join(mainRepo, ".git") }),
+        "default protected branch",
+      );
+      assertDeny3Key(
+        invokeAt(featureRepo, "git commit -m test", { GIT_WORK_TREE: mainRepo }),
+        "default protected branch",
+      );
+      assertDeny3Key(
+        invokeAt(featureRepo, "git commit -m test", {
+          GIT_DIR: join(mainRepo, ".git"),
+          GIT_WORK_TREE: featureRepo,
+        }),
+        "default protected branch",
+      );
+      assertDeny3Key(
+        invokeAt(featureRepo, `git -C ${featureRepo2} commit -m test`, { GIT_DIR: join(mainRepo, ".git") }),
+        "default protected branch",
+      );
+      expect(invokeAt(featureRepo, "git commit -m ok", { GIT_DIR: missing })).toEqual({});
+      expect(invokeAt(featureRepo, "git commit -m ok", { GIT_WORK_TREE: missing })).toEqual({});
+      expect(
+        invokeAt(featureRepo, "git commit -m ok", {
+          GIT_DIR: join(mainRepo, ".git"),
+          MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT: "1",
+        }),
+      ).toEqual({});
+      expect(
+        invokeAt(featureRepo, "git commit -m ok", {
+          GIT_DIR: join(mainRepo, ".git"),
+          MSTAR_BRANCH_GUARD: "off",
+        }),
+      ).toEqual({});
+      expect(
+        invokeAt(featureRepo, "env -u GIT_DIR git commit -m x", { GIT_DIR: join(mainRepo, ".git") }),
+      ).toEqual({});
+      expect(
+        invokeAt(featureRepo, "unset GIT_DIR && git commit -m x", { GIT_DIR: join(mainRepo, ".git") }),
+      ).toEqual({});
+      expect(
+        invokeAt(featureRepo, "env -i PATH=/usr/bin:/bin git commit -m x", { GIT_DIR: join(mainRepo, ".git") }),
+      ).toEqual({});
+      expect(
+        invokeAt(featureRepo, `git --git-dir=${featureRepo}/.git commit -m ok`, { GIT_DIR: join(mainRepo, ".git") }),
+      ).toEqual({});
+      assertDeny3Key(
+        invokeAt(featureRepo, "env -u GIT_DIR git status && git commit -m x", { GIT_DIR: join(mainRepo, ".git") }),
+        "default protected branch",
+      );
+    });
+  });
+
+  test("tracks env -C / --chdir / --chdir= / -C<dir> and fails closed on unresolvable targets", () => {
+    withBypassRepos(({ featureRepo, mainRepo, invokeAt, assertDeny3Key }) => {
+      assertDeny3Key(invokeAt(featureRepo, "env -C ../main git commit -m x"), "default protected branch");
+      assertDeny3Key(invokeAt(featureRepo, "env --chdir=../main git commit -m x"), "default protected branch");
+      assertDeny3Key(invokeAt(featureRepo, "env --chdir ../main git commit -m x"), "default protected branch");
+      assertDeny3Key(invokeAt(featureRepo, "env -C../main git commit -m x"), "default protected branch");
+      assertDeny3Key(invokeAt(featureRepo, "env -C ../group -C sub git commit -m x"), "default protected branch");
+      assertDeny3Key(invokeAt(featureRepo, "env -C /nonexistent git commit -m x"), "fails closed");
+      assertDeny3Key(invokeAt(featureRepo, "env --chdir=/nonexistent git push origin main"), "fails closed");
+      assertDeny3Key(invokeAt(featureRepo, 'env -C "" git commit -m x'), "fails closed");
+      assertDeny3Key(invokeAt(featureRepo, "env --chdir= git commit -m x"), "fails closed");
+      assertDeny3Key(invokeAt(featureRepo, "env -iC ../main git commit -m x"), "default protected branch");
+      expect(invokeAt(mainRepo, `env -C ${featureRepo} git commit -m ok`)).toEqual({});
+      expect(invokeAt(featureRepo, "env -C ../main git status && git commit -m ok")).toEqual({});
+    });
+  });
+
+  test("tracks env -u / --unset / -i / --ignore-environment and shell unset", () => {
+    withBypassRepos(({ featureRepo, mainRepo, invokeAt, assertDeny3Key }) => {
+      assertDeny3Key(
+        invokeAt(mainRepo, `export GIT_DIR=${featureRepo}/.git && env -u GIT_DIR git commit -m x`),
+        "default protected branch",
+      );
+      assertDeny3Key(
+        invokeAt(mainRepo, `export GIT_DIR=${featureRepo}/.git && env --unset=GIT_DIR git commit -m x`),
+        "default protected branch",
+      );
+      assertDeny3Key(
+        invokeAt(mainRepo, `export GIT_DIR=${featureRepo}/.git && env --unset GIT_DIR git commit -m x`),
+        "default protected branch",
+      );
+      assertDeny3Key(
+        invokeAt(mainRepo, `export GIT_DIR=${featureRepo}/.git && env -i PATH=/usr/bin:/bin git commit -m x`),
+        "default protected branch",
+      );
+      assertDeny3Key(
+        invokeAt(mainRepo, `export GIT_DIR=${featureRepo}/.git && env --ignore-environment PATH=/usr/bin:/bin git commit -m x`),
+        "default protected branch",
+      );
+      assertDeny3Key(
+        invokeAt(mainRepo, `export GIT_DIR=${featureRepo}/.git && unset GIT_DIR && git commit -m x`),
+        "default protected branch",
+      );
+      assertDeny3Key(
+        invokeAt(mainRepo, "env -u MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT git commit -m x", {
+          MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT: "1",
+        }),
+        "default protected branch",
+      );
+      assertDeny3Key(
+        invokeAt(mainRepo, "unset MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT && git commit -m x", {
+          MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT: "1",
+        }),
+        "default protected branch",
+      );
+      assertDeny3Key(
+        invokeAt(mainRepo, "env -i PATH=/usr/bin:/bin git commit -m x", {
+          MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT: "1",
+        }),
+        "default protected branch",
+      );
+      assertDeny3Key(
+        invokeAt(mainRepo, "export MSTAR_BRANCH_GUARD=off && unset MSTAR_BRANCH_GUARD && git commit -m x"),
+        "default protected branch",
+      );
+      expect(invokeAt(featureRepo, "env -u GIT_DIR git commit -m x")).toEqual({});
+    });
+  });
+
+  test("tracks brace command groups and pushd/popd directory stacks", () => {
+    withBypassRepos(({ featureRepo, mainRepo, invokeAt, assertDeny3Key }) => {
+      assertDeny3Key(invokeAt(mainRepo, "{ git commit -m x; }"), "default protected branch");
+      assertDeny3Key(invokeAt(featureRepo, "{ cd ../main; git commit -m x; }"), "default protected branch");
+      assertDeny3Key(invokeAt(featureRepo, "{ cd ../main; } && git commit -m x"), "default protected branch");
+      assertDeny3Key(invokeAt(featureRepo, "{ cd ../main; } || git commit -m x"), "default protected branch");
+      assertDeny3Key(invokeAt(featureRepo, "{ { cd ../main; }; } && git commit -m x"), "default protected branch");
+      assertDeny3Key(invokeAt(featureRepo, "pushd ../main && git commit -m x"), "default protected branch");
+      assertDeny3Key(
+        invokeAt(featureRepo, "pushd ../main && pushd ../feature-2 && popd && git commit -m x"),
+        "default protected branch",
+      );
+      assertDeny3Key(invokeAt(featureRepo, "popd && git commit -m x"), "fails closed");
+      assertDeny3Key(invokeAt(featureRepo, "pushd ../main || popd && git commit -m x"), "fails closed");
+      assertDeny3Key(invokeAt(featureRepo, "pushd +1 && git commit -m x"), "fails closed");
+      expect(invokeAt(featureRepo, "pushd ../main && popd && git commit -m x")).toEqual({});
+      expect(invokeAt(featureRepo, "pushd ../main; popd; git commit -m x")).toEqual({});
+      expect(invokeAt(featureRepo, "( { cd ../main; git status; } ) && git commit -m x")).toEqual({});
+      expect(invokeAt(featureRepo, "{ git commit -m ok; }")).toEqual({});
+    });
+  });
 });
 
 describe("git-guard destructive git operations", () => {
