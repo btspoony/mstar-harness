@@ -9,10 +9,7 @@ import { sourceAgents as dshSourceAgents, sourceCommands as dshSourceCommands, s
 import { sourceAgents as ocSourceAgents, sourceCommands as ocSourceCommands, sourceSkills as ocSourceSkills } from "../packages/opencode-v2/scripts/bundle-harness-assets.ts";
 
 const root = resolve(import.meta.dir, "..");
-const expectedHooks = [
-  ...HOOK_ENTRIES.map((entry) => basename(entry.outfile)),
-  "git-guard.mjs",
-];
+const expectedHooks = HOOK_ENTRIES.map((entry) => basename(entry.outfile));
 
 function collectHookBasenames(configPath: string, pattern: RegExp): Set<string> {
   const config = JSON.parse(readFileSync(configPath, "utf8")) as {
@@ -61,7 +58,7 @@ describe("cross-host packaging completeness", () => {
     expect(ompBundler).not.toMatch(/skills\/orche|exclude|allowlist|strip/i);
   });
 
-  test("all built hook entries and git-guard.mjs are wired consistently across host hook configs", () => {
+  test("all built hook entries are wired consistently across host hook configs", () => {
     expect([...hookFiles].sort()).toEqual([...expectedHooks].sort());
 
     const zcodeHooks = collectHookBasenames(

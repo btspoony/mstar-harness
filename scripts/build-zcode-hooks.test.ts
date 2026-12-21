@@ -92,6 +92,18 @@ afterAll(() => {
 });
 
 describe("build-zcode-hooks — committed artifacts", () => {
+  test("git-guard is appended as a canonical bundled entry without moving existing indexed entries", () => {
+    expect(HOOK_ENTRIES.slice(0, 3).map(({ outfile }) => outfile)).toEqual([
+      "hooks/mstar-write-gate.mjs",
+      "hooks/session-context.mjs",
+      "hooks/mstar-verify-stop.mjs",
+    ]);
+    expect(HOOK_ENTRIES[HOOK_ENTRIES.length - 1]).toEqual({
+      entry: "hooks/src/git-guard.ts",
+      outfile: "hooks/git-guard.mjs",
+    });
+  });
+
   test("artifacts carry generated banners naming their sources", () => {
     for (const { entry, outfile } of HOOK_ENTRIES) {
       const bundle = readFileSync(join(import.meta.dir, "..", outfile), "utf8");
