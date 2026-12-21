@@ -73,12 +73,7 @@ class FakeShellEnv extends Service {
 
 /** Structural view of the endpoint as the gateway dispatches it. */
 interface EndpointView {
-  panelSnapshot(
-    sessionId: unknown,
-    cwd: unknown,
-    workflowId?: unknown,
-    iterationId?: unknown,
-  ): Promise<PanelSnapshotRead>
+  panelSnapshot(sessionId: unknown, cwd: unknown): Promise<PanelSnapshotRead>
 
   dashboardView(
     sessionId: unknown,
@@ -151,8 +146,6 @@ describe('panelSnapshot endpoint — registration on the shared /api gateway', (
     expect((panel?.parameters as Array<{ wire: string }>).map((parameter) => parameter.wire)).toEqual([
       'sessionId',
       'cwd',
-      'workflowId',
-      'iterationId',
     ])
     // The neighbour is unchanged: same service, same namespace, same result
     // mode. The retired read method is NOT there any more.
@@ -186,16 +179,6 @@ describe('panelSnapshot endpoint — argument shape precedes every store access'
         reason: 'cwd-refused',
       })
     }
-    // A PROVIDED id must be a single safe id; an absent one is legal (the view
-    // answers not-applicable).
-    expect(await endpoint.panelSnapshot('ses_alpha', app.root, '')).toEqual({
-      kind: 'unavailable',
-      reason: 'invalid-workflow-id',
-    })
-    expect(await endpoint.panelSnapshot('ses_alpha', app.root, 'wf-1', '')).toEqual({
-      kind: 'unavailable',
-      reason: 'invalid-iteration-id',
-    })
     // Nothing above reached the store: the fixture never had one.
     expect(existsSync(join(app.harnessDir, 'store.db'))).toBe(false)
   })
@@ -224,10 +207,7 @@ describe('panelSnapshot endpoint — server-side harness resolution', () => {
     const result = await endpointOf(app).panelSnapshot('ses_alpha', app.root)
     expect(result.kind).toBe('ok')
     if (result.kind !== 'ok') throw new Error('unreachable')
-    // The shrunken payload: the session digest plus the delivery fallback, and
-    // nothing from the five removed views (Task 4).
-    expect(Object.keys(result.snapshot).sort()).toEqual(['enforcement', 'iteration', 'knowledge', 'leafSignal', 'selection'])
-    expect(result.snapshot.iteration.state).toBe('not-applicable')
+    expect(Object.keys(result.snapshot).sort()).toEqual(['enforcement', 'knowledge', 'leafSignal', 'selection'])
   })
 
   it('answers the no-harness kind for a session whose workspace declares none', async () => {
@@ -389,16 +369,25 @@ describe('panelSnapshot endpoint — the picker write is alive through the read 
 })
 
 describe('panelSnapshot endpoint — store degradation is a value, not a throw', () => {
-  it('answers unavailable with the store reason when the store refuses', async () => {
+  it('dashboardView answers unavailable with the store reason when the store is uninitialized', async () => {
+    const app = (booted = await bootApp({ sessionsService: 'fake', harnessDir: null }))
+    liveSession(app, 'ses_alpha', app.root)
+
+    const result = await endpointOf(app).dashboardView('ses_alpha', app.root, 'overview')
+    expect(result.kind).toBe('unavailable')
+    if (result.kind !== 'unavailable') throw new Error('unreachable')
+    expect(result.reason).toContain('[collaboration.not-initialized]')
+    expect(result.reason).toContain('mstar store init')
+  })
+
+  it('panelSnapshot still answers its session digest without opening the store', async () => {
     const app = (booted = await bootApp({ sessionsService: 'fake', harnessDir: null }))
     liveSession(app, 'ses_alpha', app.root)
 
     const result = await endpointOf(app).panelSnapshot('ses_alpha', app.root)
-    expect(result.kind).toBe('unavailable')
-    if (result.kind !== 'unavailable') throw new Error('unreachable')
-    // The store's own refusal travels through verbatim (its code, its recovery).
-    expect(result.reason).toContain('[store.not-initialized]')
-    expect(result.reason).toContain('mstar store init')
+    expect(result.kind).toBe('ok')
+    if (result.kind !== 'ok') throw new Error('unreachable')
+    expect(Object.keys(result.snapshot).sort()).toEqual(['enforcement', 'knowledge', 'leafSignal', 'selection'])
   })
 
   it('answers unavailable when the session is unknown to the host', async () => {
@@ -433,24 +422,17 @@ describe('panelSnapshot endpoint — install', () => {
   })
 })
 
-describe('panelSnapshot endpoint — server-side target resolution (F1)', () => {
-  it('answers readable workflow/iteration members from { sessionId, cwd } alone', async () => {
+describe('panelSnapshot endpoint — server-side selection resolution', () => {
+  it('resolves selection from { sessionId, cwd } alone', async () => {
     const app = (booted = await bootApp({ sessionsService: 'fake' }))
     await seedStore(app.harnessDir)
     await seedActiveWorkflow(app.harnessDir, 'wf-solo', [{ id: 'plan-solo', status: 'Todo' }])
     liveSession(app, 'ses_solo', app.root)
 
-    // This is the ENTIRE seat set the browser has: no workflow/iteration id
-    // crosses the wire. The two members were permanently `not-applicable`
-    // while resolution was left to the client. see packages/dsh/src/panel/panel-snapshot-endpoint.ts
     const result = await endpointOf(app).panelSnapshot('ses_solo', app.root)
     expect(result.kind).toBe('ok')
     if (result.kind !== 'ok') throw new Error('unreachable')
-
-    // Server-side resolution now shows through the delivery fallback: the
-    // session's workflow resolves, so the iteration member is a real read
-    // (`ok`), never a client-guessed id.
-    expect(['ok', 'not-applicable']).toContain(result.snapshot.iteration.state)
+    expect(result.snapshot.selection).toMatchObject({ kind: 'active', workflowId: 'wf-solo' })
   })
 
   it('falls back to the store\'s single ACTIVE workflow when the session has no pick', async () => {
@@ -459,30 +441,22 @@ describe('panelSnapshot endpoint — server-side target resolution (F1)', () => 
     await seedActiveWorkflow(app.harnessDir, 'wf-unpicked', [{ id: 'plan-u', status: 'Todo' }])
     liveSession(app, 'ses_fresh', app.root)
 
-    // A session that never used the picker has no durable selection at all.
     expect(readWorkflowSessionBinding(app.harnessDir, 'ses_fresh', app.root)).toEqual({ kind: 'ok' })
 
     const result = await endpointOf(app).panelSnapshot('ses_fresh', app.root)
     expect(result.kind).toBe('ok')
     if (result.kind !== 'ok') throw new Error('unreachable')
-    // The pick is absent, so the server resolves the single ACTIVE workflow; the
-    // digest read still answers (the delivery fallback may find no iteration in a
-    // store that holds none).
-    expect(['ok', 'not-applicable']).toContain(result.snapshot.iteration.state)
+    expect(result.snapshot.selection).toMatchObject({ kind: 'active', workflowId: 'wf-unpicked' })
   })
 })
 
 describe('panelSnapshot endpoint — carrier cancellation (F5)', () => {
-  it('answers aborted instead of reading the store when the carrier is already cancelled', async () => {
+  it('answers aborted instead of reading when the carrier is already cancelled', async () => {
     const app = (booted = await bootApp({ sessionsService: 'fake' }))
     await seedStore(app.harnessDir)
     await seedActiveWorkflow(app.harnessDir, 'wf-abort', [{ id: 'plan-a', status: 'Todo' }])
     liveSession(app, 'ses_abort', app.root)
 
-    // The typert gateway publishes `ctx.invocation` for the duration of a Remote
-    // call; standing in for it here is the only way to hand the endpoint the
-    // carrier's own lifetime. A real client timeout or socket close sets exactly
-    // this signal.
     const controller = new AbortController()
     controller.abort()
     const service = app.ctx.get(PANEL_SNAPSHOT_SERVICE) as { ctx: object }
@@ -492,46 +466,10 @@ describe('panelSnapshot endpoint — carrier cancellation (F5)', () => {
       writable: true,
     })
 
-    // The read stops before its first view: a cancelled call pays for no store
-    // access and no projection capture.
     expect(await endpointOf(app).panelSnapshot('ses_abort', app.root)).toEqual({
       kind: 'unavailable',
       reason: 'aborted',
     })
-  })
-})
-
-describe('panelSnapshot endpoint — an explicit null id is an ABSENT id', () => {
-  it('resolves the targets instead of reading ids spelled "null"', async () => {
-    const app = (booted = await bootApp({ sessionsService: 'fake' }))
-    await seedStore(app.harnessDir)
-    await seedActiveWorkflow(app.harnessDir, 'wf-nullable', [{ id: 'plan-n', status: 'Todo' }])
-    liveSession(app, 'ses_null', app.root)
-
-    // `refusedId` deliberately ACCEPTS an explicit null as absent, so the forward
-    // site must agree: forwarding it would hand the service the literal string
-    // "null", and the whole server-side resolution branch would read a workflow
-    // id that cannot exist — turning a resolution miss into a fake store failure.
-    const result = await endpointOf(app).panelSnapshot('ses_null', app.root, null, null)
-    expect(result.kind).toBe('ok')
-    if (result.kind !== 'ok') throw new Error('unreachable')
-
-    // Same observable result as omitting both (the F1 case above). see packages/dsh/src/panel/panel-snapshot-endpoint.ts
-    expect(['ok', 'not-applicable']).toContain(result.snapshot.iteration.state)
-  })
-
-  it('still lets an asserted id win over resolution', async () => {
-    const app = (booted = await bootApp({ sessionsService: 'fake' }))
-    await seedStore(app.harnessDir)
-    await seedActiveWorkflow(app.harnessDir, 'wf-resolved', [{ id: 'plan-r', status: 'Todo' }])
-    liveSession(app, 'ses_assert', app.root)
-
-    // A STRING id is asserted (not resolved): the digest read still answers, and
-    // the delivery fallback never invents an iteration for an unknown workflow.
-    const result = await endpointOf(app).panelSnapshot('ses_assert', app.root, 'wf-asserted')
-    expect(result.kind).toBe('ok')
-    if (result.kind !== 'ok') throw new Error('unreachable')
-    expect(result.snapshot.iteration.state).toBe('not-applicable')
   })
 })
 

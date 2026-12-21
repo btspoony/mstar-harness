@@ -15,10 +15,9 @@ import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { RemoteCollaborationFixture, REMOTE_PROJECT, TRACKED_BRANCH } from "./support/remote-collaboration-fixture";
-import { ensureCollaborationAuthority, refreshProjections, withStoreRead, type IssueFlow, type IterationListDTO, type WorkflowListDTO } from "@mstar-harness/engine/application";
+import { ensureCollaborationAuthority, withStoreRead, type IssueFlow } from "@mstar-harness/engine/application";
 import { captureIssue, closeIssue, getIssue, listIssues } from "@mstar-harness/engine/application/issue";
-import { ACTIVATION_PROTOCOL_VERSION, initializeCollaborationStore, initializeStore, openCollaborationStore, openStore, resolveCollaborationLocation, type ActivationAttestation, type CaptureInput, type IssueDetail, type IssuePage, type StoreContext } from "@mstar-harness/engine/kernel";
-import { readExecutionAuthority } from "@mstar-harness/engine/workflow";
+import { initializeCollaborationStore, initializeStore, openCollaborationStore, resolveCollaborationLocation, type CaptureInput, type IssueDetail, type IssuePage, type StoreContext } from "@mstar-harness/engine/kernel";
 import {
   dashboardFailure,
   dashboardFilters,
@@ -70,27 +69,6 @@ async function laneRevision(context: StoreContext): Promise<number> {
   }
 }
 
-function activationAttestation(): ActivationAttestation {
-  return {
-    version: ACTIVATION_PROTOCOL_VERSION,
-    attestedAt: "2026-09-18T00:00:00.000Z",
-    operator: { actor: "fixture-operator", authorizationRef: "store-read fixture" },
-    consumers: [
-      {
-        entryId: "coordinator-omp",
-        kind: "coordinator",
-        entrypoint: "/Users/op/.omp/plugins/mstar/packages/cli/dist/index.js",
-        runtime: "node",
-        runtimeVersion: "99.0.0",
-        version: "0.0.0-synthetic",
-        current: true,
-        disposition: "reloaded",
-      },
-    ],
-    stoppedSessions: [],
-  };
-}
-
 async function seedIssue(context: StoreContext, title: string, severity: CaptureInput["severity"], disposition: "open" | "resolved" = "open"): Promise<void> {
   const captured = await captureIssue(context, {
     title, severity, kind: "bug",
@@ -107,28 +85,28 @@ async function seedIssue(context: StoreContext, title: string, severity: Capture
 }
 
 describe("route table", () => {
-  test("resolves exactly the fixed API routes", () => {
+  test("resolves exactly the fixed collaboration API routes", () => {
     expect(resolveDashboardRoute("/api/issues")).toEqual({ view: "issues" });
     expect(resolveDashboardRoute("/api/issue-flow")).toEqual({ view: "issue-flow" });
-    expect(resolveDashboardRoute("/api/workflows")).toEqual({ view: "workflows" });
-    expect(resolveDashboardRoute("/api/iterations")).toEqual({ view: "iterations" });
     expect(resolveDashboardRoute("/api/milestones")).toEqual({ view: "milestones" });
-    expect(resolveDashboardRoute("/api/runtime")).toEqual({ view: "runtime" });
     // see packages/engine/src/application/store-read.ts — The aggregated read is a list-shaped route with no detail form, so its path takes no id decode.
     expect(resolveDashboardRoute("/api/overview")).toEqual({ view: "overview" });
     expect(resolveDashboardRoute("/api/issues/I-000001")).toEqual({ view: "issue-detail", id: "I-000001" });
     expect(resolveDashboardRoute("/api/issues/I%2D1")).toEqual({ view: "issue-detail", id: "I-1" });
-    expect(resolveDashboardRoute("/api/workflows/wf-read")).toEqual({ view: "workflow-detail", id: "wf-read" });
-    expect(resolveDashboardRoute("/api/iterations/iter-read")).toEqual({ view: "iteration-detail", id: "iter-read" });
   });
 
-  test("refuses or ignores everything else instead of guessing a view", () => {
+  test("refuses or ignores retired and unknown routes instead of guessing a view", () => {
     for (const pathname of [
       "/",
       "/api",
       "/api/",
       "/api/issues/",
       "/api/issue-flow/I-1",
+      "/api/workflows",
+      "/api/workflows/wf-read",
+      "/api/iterations",
+      "/api/iterations/iter-read",
+      "/api/runtime",
       "/api/roadmap/deep/path",
       "/api/overview/proj-a",
       "/api/project",
@@ -150,14 +128,14 @@ describe("query-parameter refusals", () => {
     expect(dashboardFilters("issues", { disposition: "open", kind: "bug", severity: "high", q: "race", limit: "10", offset: "5" })).toEqual({
       issue: { disposition: "open", kind: "bug", severity: "high", query: "race", limit: 10, offset: 5 },
     });
-    expect(dashboardFilters("workflows", { limit: "2", offset: "0" })).toEqual({ limit: 2, offset: 0 });
-    for (const view of ["workflows", "iterations", "overview", "milestones", "issue-flow"] as const) {
+    for (const view of ["overview", "milestones", "issue-flow"] as const) {
       expect(() => dashboardFilters(view, { project: "proj-a" })).toThrow(/not a supported .* query parameter/);
     }
-    expect(dashboardFilters("iteration-detail", {}, "iter-read")).toEqual({ id: "iter-read" });
     expect(dashboardFilters("milestones", {})).toEqual({});
     expect(dashboardFilters("overview", {})).toEqual({});
-    expect(() => dashboardFilters("projects" as never, {})).toThrow(/unknown dashboard view "projects"/);
+    for (const retired of ["workflows", "workflow-detail", "iterations", "iteration-detail", "runtime", "projects"]) {
+      expect(() => dashboardFilters(retired as never, {})).toThrow(new RegExp(`unknown dashboard view "${retired}"`));
+    }
     expect(dashboardFilters("issue-flow", {})).toEqual({});
   });
 
@@ -251,27 +229,6 @@ describe("a document edit during the read is never paired with a stale page", ()
 });
 
 describe("dashboard views over a real store", () => {
-  test("the envelope carries a document token that moves with a document edit under a consumed root", async () => {
-    const { context } = await workspace("document-token-");
-    const first = await readDashboardView({ context, view: "iterations" });
-    const token = first.documentToken ?? "";
-    expect(token).toMatch(/^[0-9a-f]{64}$/);
-    expect((await readDashboardView({ context, view: "iterations" })).documentToken).toBe(token);
-
-    // see packages/engine/src/application/store-read.ts - discovery reads the roots the workflow and
-    // iteration views consume (`plans`, `iterations`), so the edit lands in one of those.
-    const iterations = join(context.harnessDir, "iterations", "iter-token");
-    mkdirSync(iterations, { recursive: true });
-    writeFileSync(
-      join(iterations, "delivery-compass.md"),
-      "---\niteration_id: iter-token\nstatus: active\nstart_date: 2026-09-18\nplans: []\n---\n\n# iter-token delivery compass\n",
-    );
-
-    const edited = await readDashboardView({ context, view: "iterations" });
-    expect(edited.documentToken).not.toBe(token);
-    expect(edited.storeRevision).toBe(first.storeRevision);
-  });
-
   test("issues answers the default open-only page with the envelope and the issue domain's own reader", async () => {
     const { context } = await workspace("issues-");
     await seedIssue(context, "critical open", "critical");
@@ -372,35 +329,11 @@ describe("dashboard views over a real store", () => {
     });
   });
 
-  test("projection views answer the published generation and disclose it", async () => {
-    const { context } = await workspace("projection-");
-    await readExecutionAuthority(context);
-    const report = await refreshProjections(context);
-    expect(report.freshness).toBe("current");
-
-    const workflows = await readDashboardView({ context, view: "workflows" });
-    expect(workflows.projection.freshness).toBe("current");
-    // A projection view refreshes before it reads, so this request publishes
-    // the current generation itself. The disclosure must match the generation
-    // the store holds now, not the fixture's earlier count.
-    const reader = await openStore(context, "read");
-    let published: number | null;
-    try {
-      const row = reader.db.prepare("select generation from projection_meta where id = 1").get();
-      published = typeof row === "object" && row !== null && "generation" in row && typeof row.generation === "number"
-        ? row.generation
-        : null;
-    } finally {
-      reader.close();
+  test("retired execution views are rejected as unknown dashboard views", async () => {
+    const { context } = await workspace("retired-execution-");
+    for (const view of ["workflows", "workflow-detail", "iterations", "iteration-detail", "runtime", "roadmap"]) {
+      await expect(readDashboardView({ context, view: view as never })).rejects.toMatchObject({ exitCode: 2 });
     }
-    expect(workflows.projection.generation).toBe(published);
-    expect(workflows.data as WorkflowListDTO).toEqual({ items: [], total: 0 });
-
-    const iterations = await readDashboardView({ context, view: "iterations" });
-    expect(iterations.data as IterationListDTO).toEqual({ items: [], total: 0 });
-
-    // see packages/cli/test/store-read.test.ts - // note: The retired roadmap view is not a view any more: it refuses as an unknown view.
-    await expect(readDashboardView({ context, view: "roadmap" as never })).rejects.toMatchObject({ exitCode: 2 });
   });
 
   test("a missing or staged authority fails with a structured code, never an empty page", async () => {
@@ -460,7 +393,6 @@ describe("dashboard views over a real store", () => {
   test("each source observation is stamped at its own snapshot, not at request time", async () => {
     const { context } = await workspace("as-of-");
     await seedIssue(context, "as-of row", "low");
-    const realOpen = storeDb.openStore;
     const realOpenCollaboration = storeDb.openCollaborationStore;
     const pause = () => new Promise((resolve) => setTimeout(resolve, 40));
 
@@ -486,29 +418,6 @@ describe("dashboard views over a real store", () => {
     const collaborationAsOf = Date.parse(overview.collaboration!.asOf!);
     expect(Number.isNaN(collaborationAsOf)).toBe(false);
     expect(collaborationAsOf).toBeGreaterThanOrEqual(Date.parse(collaborationOpenedAt!));
-
-    // see docs/specs/architecture/store-authority.md - `runtime` is the execution-only display read, so it proves the
-    // same property on the source the Overview does not open.
-    let executionOpenedAt: string | null = null;
-    let executionOpens = 0;
-    const executionSpy = spyOn(storeDb, "openStore").mockImplementation(async (ctx, mode, options) => {
-      await pause();
-      const handle = await realOpen(ctx, mode, options);
-      executionOpens += 1;
-      executionOpenedAt = new Date().toISOString();
-      return handle;
-    });
-    let runtime;
-    try {
-      runtime = await readDashboardView({ context, view: "runtime" });
-    } finally {
-      executionSpy.mockRestore();
-    }
-    expect(runtime.collaboration).toBeNull();
-    expect(executionOpens).toBe(1);
-    const executionAsOf = Date.parse(runtime.execution!.asOf as string);
-    expect(Number.isNaN(executionAsOf)).toBe(false);
-    expect(executionAsOf).toBeGreaterThanOrEqual(Date.parse(executionOpenedAt!));
   });
 });
 test("dashboard issue-detail takes no project selector", () => {

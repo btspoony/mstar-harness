@@ -12,23 +12,18 @@
  *
  * VALIDATION CHAIN — mirrored from `engine-status-endpoint.ts` (the single
  * source of this order), answered entirely BEFORE any store read:
- *  1. argument shape (non-empty session id, an absolute traversal-free `cwd`,
- *     and, when present, single-safe workflow/iteration ids);
+ *  1. argument shape (non-empty session id and an absolute traversal-free `cwd`);
  *  2. the session is resolved SERVER-side — the live `ctx.sessions.get(id)`
  *     first, then the session controller's persisted `inspect(id)` fallback;
  *  3. the `{HARNESS_DIR}` comes from the SERVER-side session cwd (or the
  *     boot-resolved config root) — never from client-asserted input;
  *  4. the client-asserted `cwd` must EQUAL the resolved session cwd.
- * Only then does `readPanelSnapshot` touch the store, and its own degradation
+ * Only then does `readPanelSnapshot` read the digest, and its own degradation
  * is returned as a value: this endpoint never throws a transport error for a
  * store that refuses.
  *
  * TARGETS ARE NOT THE CLIENT'S JOB: the browser holds `{ sessionId, cwd }` and
- * nothing else, so an omitted `workflowId` / `iterationId` is RESOLVED
- * server-side inside `readPanelSnapshot` (the session's durable pick, then the
- * harness catalog). An asserted id is still shape-validated here and still read
- * against the server-resolved harness root — a client claim can never redirect
- * the read to another workspace.
+ * nothing else. The read always resolves against the server-side harness root.
  *
  * A WORKSPACE WITH NO HARNESS ANSWERS `no-harness`: that is a state of the
  * workspace, not a failed read, so it travels as its own kind instead of an
@@ -191,27 +186,9 @@ function cwdAccepted(session: { readonly cwd: string; readonly source: 'live' | 
   return claimed === session.cwd
 }
 
-/** An id that could be a catalog id: no separators, no traversal segment. */
-function isUnsafeId(value: string): boolean {
-  return value === '.' || value === '..' || /[/\\\u0000]/.test(value)
-}
-
-/**
- * One optional id's argument-shape refusal, or undefined when it is usable.
- * An ABSENT id is legal: the service resolves it from the session's pick and
- * the harness catalog, and only an unresolvable one leaves its member
- * `not-applicable`.
- */
-function refusedId(value: unknown, name: string): string | undefined {
-  if (value === undefined || value === null) return undefined
-  const id = nonEmptyString(value)
-  if (id === undefined) return `invalid-${name}-id`
-  return isUnsafeId(id) ? `${name}-id-refused` : undefined
-}
-
 /**
  * Host-side `mstar/panelSnapshot` service: `/api/mstar/panelSnapshot` serves the
- * composed store-backed snapshot of the session the caller asserts.
+ * composed session digest of the session the caller asserts.
  */
 export class MstarPanelSnapshotGateway extends TypertRemoteService {
   private readonly resolver: Pick<HarnessResolver, 'forWorkspace'>
@@ -252,26 +229,12 @@ export class MstarPanelSnapshotGateway extends TypertRemoteService {
     this.warnLeafSignal = options.warnLeafSignal
   }
 
-  /**
-   * Serve one session's composed panel snapshot after the validation chain
-   * documented in the module header.
-   * @param sessionId - the session whose snapshot is requested (client-asserted).
-   * @param cwd - the session workspace the client believes it is reading (client-asserted).
-   * @param workflowId - an asserted workflow id; resolved from the session's
-   *   durable pick when omitted (the browser never supplies one).
-   * @param iterationId - an asserted iteration id; resolved from the harness
-   *   catalog when omitted.
-   * @returns the snapshot, the `no-harness` kind, or the explicit unavailable
-   *   state with a reason (`aborted` when the carrier cancelled).
-   */
   async panelSnapshot(
     sessionId: string,
     cwd: string,
-    workflowId?: string,
-    iterationId?: string,
   ): Promise<PanelSnapshotRead> {
     try {
-      return await this.serve(sessionId, cwd, workflowId, iterationId)
+      return await this.serve(sessionId, cwd)
     } catch (error) {
       // Never a transport error: an unexpected fault is a degraded answer the
       // panel already knows how to render.
@@ -282,21 +245,6 @@ export class MstarPanelSnapshotGateway extends TypertRemoteService {
     }
   }
 
-  /**
-   * Serve ONE engine dashboard view for a session — the per-view read path the
-   * screens use (plan dsh-panel-unification Task 4a). It rides the same typert
-   * contribution and the same server-side validation chain as
-   * {@link panelSnapshot}: the client asserts its session and workspace, never
-   * the ids or the store.
-   *
-   * @param sessionId - the session whose workspace is read (client-asserted).
-   * @param cwd - the workspace the client believes it is reading (client-asserted,
-   *   and required to equal the server-resolved session cwd).
-   * @param view - the engine `DashboardView` name (`workflow-detail`, `iterations`, …).
-   * @param params - the view's own query parameters, strings only.
-   * @param id - the detail record id, for the three detail views.
-   * @returns the engine read envelope, the `no-harness` kind, or an explicit reason.
-   */
   async dashboardView(
     sessionId: string,
     cwd: string,
@@ -502,57 +450,27 @@ export class MstarPanelSnapshotGateway extends TypertRemoteService {
   private async serve(
     sessionId: unknown,
     cwd: unknown,
-    workflowId: unknown,
-    iterationId: unknown,
   ): Promise<PanelSnapshotRead> {
     const signal = this.carrierSignal()
-    // (1) Argument shape — before anything reads the store.
     const sid = nonEmptyString(sessionId)
     if (sid === undefined) return unavailable('invalid-session-id')
     const claimed = nonEmptyString(cwd)
     if (claimed === undefined) return unavailable('invalid-cwd')
     if (isRefusedPath(claimed)) return unavailable('cwd-refused')
-    for (const refused of [refusedId(workflowId, 'workflow'), refusedId(iterationId, 'iteration')]) {
-      if (refused !== undefined) return unavailable(refused)
-    }
 
-    // (2) Resolve the session SERVER-side — the client's claim is not evidence.
     const session = await this.resolveSessionCwd(sid)
     if (session.kind !== 'ok') return unavailable(session.reason)
 
-    // (3) The store root comes from the SERVER-side cwd (or the boot root). A
-    // workspace with no harness is NOT an error: `readPanelSnapshot` answers the
-    // `no-harness` kind, which the panel renders as its inactive state.
     const harnessDir = this.bootHarnessDir ?? this.resolver.forWorkspace(session.cwd)
 
-    // (4) The asserted cwd must be the resolved session's own — the same rule
-    // `dashboardView` takes through `resolveTarget`, so the two paths cannot
-    // disagree about who may read this workspace.
     if (!cwdAccepted(session, claimed)) return unavailable('cwd-mismatch')
-
-    // An explicit `null` is ABSENT — `refusedId` above already accepted it as
-    // such — so the forward site must agree. `String(null)` would hand the
-    // service the literal id "null": the resolution branch then never runs, and
-    // every member answers `ok` + no row for an id that cannot exist — a
-    // resolution miss wearing the face of "the authority holds nothing". Reuse
-    // the normalizer the validation used, so the two cannot drift apart.
-    const assertedWorkflowId = nonEmptyString(workflowId)
-    const assertedIterationId = nonEmptyString(iterationId)
 
     return readPanelSnapshot({
       harnessDir,
-      // The capability fact is probed here (the reader has no host context) and
-      // travels as a value so one poll tick cannot disagree with the warning.
       leafSignal: this.leafSignal(),
-      // The carrier's own lifetime: a client timeout or a closed socket stops
-      // the read before its next view instead of leaving it running unpaid.
       ...(signal === undefined ? {} : { signal }),
-      // The catalog cache is keyed by harness dir + the session's OWN identity +
-      // cwd: the validated session supplies all three, never the client's claim.
       sessionId: sid,
       cwd: session.cwd,
-      ...(assertedWorkflowId === undefined ? {} : { workflowId: assertedWorkflowId }),
-      ...(assertedIterationId === undefined ? {} : { iterationId: assertedIterationId }),
       ...(this.readRetained === undefined ? {} : { retained: this.readRetained }),
     })
   }
@@ -577,15 +495,7 @@ export class MstarPanelSnapshotGateway extends TypertRemoteService {
 }
 
 /**
- * The ONE invocation descriptor this unit contributes: `mstar/panelSnapshot`
- * with five plain-object argument wires. Optional ids legitimately absent
- * (`src-json` codecs accept a missing wire field), so the panel can ask for the
- * workspace body without a selection.
- *
- * The descriptor is CARRIED by `mstarEngineStatusContribution()`: typert admits
- * exactly ONE contribution per `<package>#<face>`, so the package's single host
- * contribution lists it beside its own — see
- * {@link installPanelSnapshotEndpoint} for the constraint.
+ * The invocation descriptor for `mstar/panelSnapshot`: sessionId and cwd only.
  */
 export function mstarPanelSnapshotInvocation(): TypertContribution['invocations'][number] {
   return {
@@ -597,8 +507,6 @@ export function mstarPanelSnapshotInvocation(): TypertContribution['invocations'
     parameters: [
       { name: 'sessionId', wire: 'sessionId', source: 'json', codec: { mode: 'src-json' } },
       { name: 'cwd', wire: 'cwd', source: 'json', codec: { mode: 'src-json' } },
-      { name: 'workflowId', wire: 'workflowId', source: 'json', codec: { mode: 'src-json' } },
-      { name: 'iterationId', wire: 'iterationId', source: 'json', codec: { mode: 'src-json' } },
     ],
     result: { mode: 'src-json' },
   }

@@ -2,7 +2,6 @@ import type { IssueFlow, OverviewDTO, ResidualCounts } from "@mstar-harness/engi
 import type { Resolved } from "./state.ts";
 import { resolveMember } from "./state.ts";
 import { SEVERITIES, severityTone, type Tone, milestoneStatusTone } from "./status.ts";
-import { projectionState, type ProjectionState } from "./format.ts";
 
 /** How many milestones the landing view shows. IA §3.1: up to three. */
 export const OVERVIEW_MILESTONE_LIMIT = 3;
@@ -123,7 +122,7 @@ export type OverviewModel = {
    * one-point line is a dot pretending to be a trend, so the shared empty arm says so.
    */
   issueFlow: Resolved<IssueFlowSeries>;
-  projection: ProjectionState;
+  checkedAt: string;
 };
 
 /** One milestone row; progress is resolved-over-total so `0` is a real zero. */
@@ -159,10 +158,10 @@ export function milestoneRow(milestone: {
 export function overviewModel(
   read: OverviewDTO,
   options: {
-    projection: Parameters<typeof projectionState>[0];
+    checkedAt?: string;
     phase?: "loading" | "loaded";
     milestoneLimit?: number;
-  },
+  } = {},
 ): OverviewModel {
   const phase = options.phase ?? "loaded";
   const limit = options.milestoneLimit ?? OVERVIEW_MILESTONE_LIMIT;
@@ -197,6 +196,6 @@ export function overviewModel(
         : flowSeries === null
           ? { kind: "empty" }
           : { kind: "populated", value: flowSeries },
-    projection: projectionState(options.projection),
+    checkedAt: options.checkedAt ?? "",
   };
 }

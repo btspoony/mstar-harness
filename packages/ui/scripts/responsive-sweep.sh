@@ -12,10 +12,7 @@ set -uo pipefail
 
 BASE="${1:?usage: responsive-sweep.sh <base-url>}"
 SCREENS=(
-  overview issues workflows iterations projects
-  workflow/20261026-narrow-pane-parity
-  iteration/iter-20260811-panel-fixes
-  project/_default
+  overview issues milestones
   issue/I-000870
 )
 WIDTHS=(375 720 1440)

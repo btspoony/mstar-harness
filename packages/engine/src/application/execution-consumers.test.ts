@@ -86,7 +86,7 @@ import { initializeCollaborationStore, readCollaborationAuthority, writeCollabor
 import { resolveCollaborationLocation } from "../kernel/collaboration-identity.js";
 import { backupStore } from "./store-activation.js";
 import { initializeStore, openStore, type StoreContext } from "../kernel/store-db.js";
-import { queryDashboard, readExecutionSource, resolveExecutionReadRoute, withStoreRead } from "./store-read.js";
+import { readExecutionSource, resolveExecutionReadRoute } from "./store-read.js";
 import { WORKFLOW_SNAPSHOT_FILE, type WorkflowSnapshot } from "../domains/workflow/workflow.js";
 import type { WorkflowEntry } from "../domains/workflow/status.js";
 import { planFrontMatter } from "../plan-frontmatter.test-support.js";
@@ -595,7 +595,6 @@ describe("execution-cross-domain \u2014 an unavailable authority refuses every r
     expect(await refusalOf(() => readExecutionSource(context, { workflowId: CROSS_WORKFLOW }))).toEqual({
       code: "store.corrupt",
     });
-    expect(await refusalOf(() => withStoreRead(context, queryDashboard("workflows")))).toEqual({ code: "store.corrupt" });
   });
 });
 

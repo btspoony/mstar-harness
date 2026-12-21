@@ -6,8 +6,6 @@ import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { initializeCollaborationStore, initializeStore, readCollaborationAuthority, resolveCollaborationLocation, writeCollaborationBinding } from "@mstar-harness/engine/kernel";
-import type { WorkflowEntry, WorkflowSnapshot } from "@mstar-harness/engine/kernel";
-import { createExecutionWorkflow, readExecutionState } from "@mstar-harness/engine/workflow";
 
 const HOME = mkdtempSync(path.join(tmpdir(), "mstar-dashboard-lifetime-home-"));
 let homeSpy: { mockRestore(): void } | undefined;
@@ -87,64 +85,23 @@ function serviceEffects(handles: RunningDashboard[], onOpen?: (url: string) => P
   };
 }
 
-describe("dashboard ACTIVE projection views", () => {
-  test("all projection-backed views read seeded ACTIVE-authority data", async () => {
+describe("dashboard collaboration views", () => {
+  test("collaboration views answer while retired execution views refuse as unknown", async () => {
     const harnessDir = await workspace("dashboard-active-");
     const context = { harnessDir };
     try {
-      // `initializeStore` activated the execution authority (issue #428); read
-      // its root creation token back instead of re-initializing.
-      const initialized = { token: (await readExecutionState(context)).token };
-      const id = "wf-synthetic";
-      await createExecutionWorkflow(
-        { ...context, caller: { sessionId: "session-synthetic", role: "coordinator", workflowId: id, planId: null } },
-        {
-          entry: { id, type: "iteration", started_at: "2026-01-02T03:04:05.000Z", dir: `workflows/${id}` } as WorkflowEntry,
-          snapshot: {
-            schema_version: 1,
-            id,
-            type: "iteration",
-            status: "running",
-            started_at: "2026-01-02T03:04:05.000Z",
-            updated_at: "2026-01-02T03:04:05.000Z",
-            phase: "phase-1-prepare",
-            plans: [],
-          } as unknown as WorkflowSnapshot,
-          expected: initialized.token,
-          operationId: "dashboard-synthetic-create",
-        },
-      );
-      const compass = path.join(harnessDir, "iterations", id, "delivery-compass.md");
-      mkdirSync(path.dirname(compass), { recursive: true });
-      writeFileSync(
-        compass,
-        `---\niteration_id: ${id}\nstart_date: 2026-01-02\nstatus: active\niteration_base_branch: main\ntarget_branch: main\n---\n\n# ${id}\n`,
-      );
-      const workflows = await readDashboardView({ context, view: "workflows" });
-      expect(workflows.projection.freshness).toBe("current");
-      expect(workflows.data?.items).toContainEqual(expect.objectContaining({
-        id,
-        status: "running",
-        phase: "phase-1-prepare",
-      }));
+      const overview = await readDashboardView({ context, view: "overview" });
+      expect(overview.data).toBeDefined();
+      const issues = await readDashboardView({ context, view: "issues" });
+      expect(issues.data).toBeDefined();
+      const flow = await readDashboardView({ context, view: "issue-flow" });
+      expect(flow.data).toBeDefined();
+      const milestones = await readDashboardView({ context, view: "milestones" });
+      expect(milestones.data).toBeDefined();
 
-      const workflow = await readDashboardView({ context, view: "workflow-detail", id });
-      expect(workflow.projection.freshness).toBe("current");
-      expect(workflow.data).toMatchObject({ id, status: "running", phase: "phase-1-prepare" });
-
-      const iterations = await readDashboardView({ context, view: "iterations" });
-      expect(iterations.projection.freshness).toBe("current");
-      expect(iterations.data?.items).toContainEqual(expect.objectContaining({
-        iterationId: id,
-        workflow: { id, status: "running", phase: "phase-1-prepare", activeRegistration: true },
-      }));
-
-      const iteration = await readDashboardView({ context, view: "iteration-detail", id });
-      expect(iteration.projection.freshness).toBe("current");
-      expect(iteration.data).toMatchObject({
-        iterationId: id,
-        workflow: { id, status: "running", phase: "phase-1-prepare", activeRegistration: true },
-      });
+      for (const retired of ["workflows", "workflow-detail", "iterations", "iteration-detail", "runtime"]) {
+        await expect(readDashboardView({ context, view: retired as never })).rejects.toMatchObject({ exitCode: 2 });
+      }
     } finally {
       rmSync(harnessDir, { recursive: true, force: true });
     }

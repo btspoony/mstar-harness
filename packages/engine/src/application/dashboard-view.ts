@@ -21,12 +21,6 @@ export const MAX_DASHBOARD_SEARCH_LENGTH = 200;
 const VIEW_QUERY_FIELDS: Record<DashboardView, readonly string[]> = {
   issues: ["disposition", "kind", "severity", "q", "limit", "offset"],
   "issue-detail": [],
-  workflows: ["limit", "offset"],
-  "workflow-detail": [],
-  iterations: ["limit", "offset"],
-  "iteration-detail": [],
-  // see docs/specs/architecture/store-authority.md - the runtime view pages the current execution graph and takes no other selector.
-  runtime: ["limit", "offset"],
   "issue-flow": [],
   overview: [],
   milestones: [],
@@ -116,15 +110,7 @@ export function dashboardFilters(
     return { id: requireSafeId(`${view} id`, id) };
   }
 
-  if (view === "workflow-detail" || view === "iteration-detail") {
-    if (id === undefined) refuse(`the ${view} route requires an id`);
-    return { id: requireSafeId(`${view} id`, id) };
-  }
-
-  return {
-    ...(limit === undefined ? {} : { limit }),
-    ...(offset === undefined ? {} : { offset }),
-  };
+  return {};
 }
 
 /** Execute one dashboard view and return the engine's read envelope. */

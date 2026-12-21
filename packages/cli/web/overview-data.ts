@@ -1,4 +1,4 @@
-import type { OverviewDTO, OverviewMember, ReadEnvelope, ReadProjection } from "@mstar-harness/engine/application";
+import type { OverviewDTO, OverviewMember, ReadEnvelope } from "@mstar-harness/engine/application";
 
 import { asEnvelope, refusalMessage } from "./read-envelope";
 import {
@@ -46,12 +46,9 @@ export function overviewCopy(copy: Copy): OverviewCopy {
 /**
  * The model for one envelope.
  *
- * The projection block is the page's execution-health disclosure (D28 narrowed
- * by D30) and the collaboration observation is the page's data-validity
- * disclosure: an explicit partial/unavailable observation downgrades the members
- * it answered instead of letting projection health stand in for collaboration
- * health. The host states no version, no `{HARNESS_DIR}` and no counters of its
- * own.
+ * The collaboration observation is the page's data-validity disclosure: an
+ * explicit partial/unavailable observation downgrades the members it answered.
+ * The host states no version, no `{HARNESS_DIR}` and no counters of its own.
  */
 export function overviewFromEnvelope(envelope: ReadEnvelope<OverviewDTO>): OverviewModel {
   const gap = collaborationGap(envelope);
@@ -62,7 +59,7 @@ export function overviewFromEnvelope(envelope: ReadEnvelope<OverviewDTO>): Overv
           envelope.data,
           `The collaboration observation is ${gap.completeness} (${gap.code}); its members are not disclosed.`,
         );
-  return overviewModel(data, { projection: envelope.projection satisfies ReadProjection });
+  return overviewModel(data, { checkedAt: envelope.projection.checkedAt });
 }
 
 function undisclosedCollaborationMembers(data: OverviewDTO, reason: string): OverviewDTO {

@@ -36,11 +36,9 @@ import { captureProjectionSources } from "./projection.js";
 import { backupStore, ensureCollaborationAuthority } from "./store-activation.js";
 import { initializeStore, openStore, type StoreContext } from "../kernel/store-db.js";
 import {
-  queryDashboard,
   readExecutionSource,
   resolveCurrentAuthority,
   resolveExecutionReadRoute,
-  withStoreRead,
 } from "./store-read.js";
 
 type Fixture = { root: string; harnessDir: string; context: StoreContext };
@@ -210,9 +208,5 @@ describe("execution-route \u2014 every non-ACTIVE store is a typed refusal with 
 
     await setAuthorityState(fx, "staged");
     expect(await refusalOf(() => captureProjectionSources(fx.context))).toMatchObject({ code: "execution.not-active" });
-    // A projection-consuming read surfaces the same typed cause.
-    expect(await refusalOf(() => withStoreRead(fx.context, queryDashboard("workflows")))).toMatchObject({
-      code: "execution.not-active",
-    });
   });
 });

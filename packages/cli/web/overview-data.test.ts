@@ -111,7 +111,7 @@ describe("outcome 1 — a healthy read renders the page", () => {
     const html = render(overviewFromEnvelope(envelope()));
     expect(html).toContain("Release the shared layer");
     expect(html).toContain('data-ms-severity="critical"');
-    expect(html).toContain('data-ms-projection="current"');
+    expect(html).not.toContain("data-ms-projection");
     expect(html).not.toContain("1224");
     expect(html).not.toContain("storeRevision");
     expect(html).not.toContain("catalogRevision");
@@ -321,15 +321,16 @@ describe("the trend the envelope carries is rendered, not remapped", () => {
 });
 
 describe("what the host must not reintroduce", () => {
-  test("the identity line is projection state only — no version, no harness path", () => {
+  test("the identity line carries the read clock only — no projection state, version, or harness path", () => {
     const html = render(overviewFromEnvelope(envelope()));
     expect(html).not.toContain("4.0.9");
     expect(html).not.toContain("{HARNESS_DIR}");
     expect(html).not.toContain(".mstar");
-    expect(html).toContain('data-ms-projection="current"');
+    expect(html).not.toContain("data-ms-projection");
+    expect(html).toContain('data-ms-read-at=""');
   });
 
-  test("a stale projection says why through the bounded notice, never the raw diagnostics", () => {
+  test("stale execution projection diagnostics do not emit a warning banner on Overview", () => {
     const html = render(
       overviewFromEnvelope(
         envelope(healthy(), {
@@ -339,33 +340,9 @@ describe("what the host must not reintroduce", () => {
         }),
       ),
     );
-    expect(html).toContain('data-ms-projection="stale"');
-    expect(html).toContain("1 source affected");
-    expect(html).toContain("compass");
+    expect(html).not.toContain("data-ms-projection");
+    expect(html).not.toContain("1 source affected");
     expect(html).not.toContain("compass could not be parsed");
-  });
-
-  test("a stale projection's notice is bounded: three named sources, the rest counted", () => {
-    const html = render(
-      overviewFromEnvelope(
-        envelope(healthy(), {
-          ...projection,
-          freshness: "stale",
-          diagnostics: [
-            { sourceKey: "compass:control:iter-1/compass.md", reason: "missing", message: "/h/iter-1/compass.md is absent" },
-            { sourceKey: "compass:control:iter-2/compass.md", reason: "missing", message: "/h/iter-2/compass.md is absent" },
-            { sourceKey: "compass:control:iter-3/compass.md", reason: "unreadable", message: "invalid YAML at /h/iter-3/compass.md" },
-            { sourceKey: "compass:control:iter-4/compass.md", reason: "invalid", message: "invalid compass at /h/iter-4/compass.md" },
-            { sourceKey: "compass:control:iter-5/compass.md", reason: "invalid", message: "invalid compass at /h/iter-5/compass.md" },
-          ],
-        }),
-      ),
-    );
-    expect(html).toContain("5 sources affected");
-    expect(html).toContain("2 missing");
-    expect(html).toContain("iter-1, iter-2, iter-3");
-    expect(html).toContain("2 more");
-    expect(html).not.toMatch(/\/h\/iter-|invalid YAML|is absent/);
   });
 });
 

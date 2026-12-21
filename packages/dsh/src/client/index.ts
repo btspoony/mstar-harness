@@ -1,10 +1,10 @@
 /**
- * Morning Star workflow panel — dsh client plugin entry (plan sidebar §L1.3):
+ * Morning Star panel — dsh client plugin entry (see packages/dsh/src/panel/panel-snapshot-endpoint.ts):
  * `inject` (cordis service waits) + `apply(ctx: ClientContext)`.
  *
- * On apply: creates the two panel clients over the client `connection` service
- * (the panel's data path is the host's shared `/api` typert gateway: a polled
- * store-backed snapshot, plus the picker's durable write), registers the
+ * On apply: creates the store-backed panel snapshot client over the client `connection` service
+ * (the panel's data path is the host's shared `/api` typert gateway: per-view reads plus the
+ * bounded milestone write channel), registers the
  * `mstar-panel` dictionaries, registers the panel as a right-Sidebar page tab type
  * (`ctx.sidebarRightTabs.register`, `kind: 'mstar-workflow'`, one guide
  * capsule at order 20), then waits for the ui-sidebar-right seat
@@ -25,8 +25,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-theme/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import { MSTAR_PANEL_ID, mstarPanelDefinition } from './panel/definition.ts'
-import { MstarWorkflowPickerClient, type MstarWorkflowPickerConnection } from './panel/workflow-picker-client.ts'
-import { MstarPanelSnapshotClient } from './panel/panel-snapshot-client.ts'
+import { MstarPanelSnapshotClient, type MstarPanelSnapshotConnection } from './panel/panel-snapshot-client.ts'
 import { MstarPanelTitle } from './panel/MstarPanelTitle.tsx'
 import { createHostThemeFace } from './panel/theme.ts'
 import { en, NS, zh } from './panel/locale.ts'
@@ -45,13 +44,7 @@ import { PanelView } from './panel/PanelView.tsx'
 export const inject = ['slots', 'sessions', 'locale', 'connection', 'sidebarRightTabs', 'theme']
 
 export function apply(ctx: ClientContext): void {
-  const connection = (ctx as unknown as { connection?: MstarWorkflowPickerConnection }).connection
-  const picker = new MstarWorkflowPickerClient(connection)
-  ctx.effect(() => () => picker.dispose(), 'ui-mstar-panel: workflow picker client')
-  // The store-backed read: the panel polls `mstar/panelSnapshot` while its tab
-  // is visible (the hook drives start/stop) — the retired emission read's
-  // replacement.
-  // One RPC face, no store and no timer: nothing to dispose with the fiber.
+  const connection = (ctx as unknown as { connection?: MstarPanelSnapshotConnection }).connection
   const panelSnapshot = new MstarPanelSnapshotClient(connection)
   // The host's colour SCHEME, never its palette (compass constraint 4): the
   // product's own `--ms-*` values stay, and the scheme flips the shared
@@ -84,7 +77,6 @@ export function apply(ctx: ClientContext): void {
     }, (props: Parameters<typeof PanelView>[0]) =>
       PanelView({
         ...props,
-        picker,
         panelSnapshot,
         localeFace: ctx.locale,
         themeFace,

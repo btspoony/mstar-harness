@@ -52,20 +52,14 @@ describe("the two dictionaries declare the same key set", () => {
     // signature, and it uses the narrowest argument every template accepts.
     const probes: Array<[string, () => string]> = [
       ["overview.milestonesSummary", () => en.overview.milestonesSummary(3, 4)],
-      ["focus.bindingBound", () => en.focus.bindingBound("w")],
-      ["focus.groupHeading", () => en.focus.groupHeading("InProgress", 2)],
-      ["focus.deliveryLine", () => en.focus.deliveryLine("iter", 2, 5)],
       ["issues.resultSummary", () => en.issues.resultSummary(26)],
       ["issues.range", () => en.issues.range(1, 50, 120)],
       ["issueDetail.occurrenceCount", () => en.issueDetail.occurrenceCount(2)],
-      ["workflows.truncated", () => en.workflows.truncated(1, 50)],
       ["milestones.unassigned", () => en.milestones.unassigned(3)],
       ["milestones.effort", () => en.milestones.effort(4)],
     ];
     for (const [name, probe] of probes) expect(`${name}: ${probe()}`.length).toBeGreaterThan(name.length + 3);
     for (const [name, probe] of [
-      ["zh.runtime.truncated", () => zh.runtime.truncated(1, 50)],
-      ["zh.focus.deliveryLine", () => zh.focus.deliveryLine("iter", 2, 5)],
       ["zh.issues.range", () => zh.issues.range(1, 50, 120)],
       ["zh.milestones.unassigned", () => zh.milestones.unassigned(3)],
     ] as Array<[string, () => string]>) {
@@ -129,9 +123,6 @@ describe("enum values, ids, paths and timestamps stay literal", () => {
     const COUNTER_LABELS = new Set([
       "milestones.countLabels.open",
       "milestones.countLabels.resolved",
-      // see packages/ui/design-system/prototype.html (`f.done`): the completion column
-      // heads with the status word itself, `Done`, not `Completed`.
-      "runtime.planColumns.done",
     ]);
     for (const [locale, tree] of [["en", enLeaves], ["zh", zhLeaves]] as const) {
       const offenders = Object.entries(tree)
@@ -220,41 +211,6 @@ describe("no key exists for a fact IA §8 marks not-rendered", () => {
     // the log that was removed.
     "issueDetail.fields.occurrences",
     "issueDetail.occurrenceCount",
-    // see packages/ui/src/locale/locale.test.tsx - The Git document identity — path,
-    // commit and content hash — replaced the catalog panel; `documentKind` is one of
-    // its fields, not a document inventory.
-    "workflowDetail.fields.documentKind",
-    "workflowDetail.documentHeading",
-    "iterationDetail.documentHeading",
-    "iterationDetail.fields.document",
-    "iterationDetail.fields.documentKind",
-    "iterationDetail.fields.path",
-    "iterationDetail.fields.commit",
-    "iterationDetail.fields.uncommitted",
-    "iterationDetail.fields.sha256",
-    "iterationDetail.fields.noDocument",
-    "workflowDetail.fields.path",
-    "workflowDetail.fields.commit",
-    "workflowDetail.fields.uncommitted",
-    "workflowDetail.fields.sha256",
-    "workflowDetail.fields.noDocument",
-    // The prototype's iteration detail HAS a Documents card, and the prototype is the
-    // acceptance criterion for this interface. §8.1 kept the inventory out because it
-    // says nothing about progress — true, but that is a different goal. The card is
-    // rendered, so its keys are legitimate.
-    // The prototype's workflow detail HAS a Leases card, so its keys are live.
-    "workflowDetail.leasesHeading",
-    "workflowDetail.leasesCount",
-    "workflowDetail.leasesEmpty",
-    "workflowDetail.leaseColumns.plan",
-    "workflowDetail.leaseColumns.kind",
-    "workflowDetail.leaseColumns.holder",
-    "workflowDetail.leaseColumns.worktree",
-    "workflowDetail.leaseColumns.expires",
-    // The prototype's workflow detail lists the catalog's own revision and its two
-    // dates; the IA note that removed "revision" meant the store counter, not this row.
-    // Same rows on the iteration screen: the prototype lists the catalog's own
-    // revision and dates there too.
     // The issue detail states the tracker carry-over, the source of its newest
     // occurrence, and its relations — panels §8.1 removed and the prototype keeps.
     "issueDetail.occurrencesHeading",
@@ -274,15 +230,9 @@ describe("no key exists for a fact IA §8 marks not-rendered", () => {
     "issueDetail.provenanceColumns.sourceHash",
     "issueDetail.provenanceColumns.origin",
     "issueDetail.provenanceColumns.importedAt",
-    // The prototype's plan table has a `Pin` column: the catalog revision a plan pins to.
-    "workflowDetail.planColumns.pin",
-    // The Catalog identity head carries the same pin state as a chip and the revision
-    // beside it.
     // The issue detail's meta line ends with the issue row's own revision, which the
     // prototype's does too.
     "issueDetail.revisionLabel",
-    // The iteration detail's head states how much the iteration carries.
-    "iterationDetail.plansMeta",
     "issueDetail.relationsHeading",
     "issueDetail.relationsColumns.relation",
     "issueDetail.relationsColumns.issue",
@@ -296,8 +246,6 @@ describe("no key exists for a fact IA §8 marks not-rendered", () => {
     "issueDetail.identityKeysHeading",
     "issueDetail.identityKeyLabel",
     "issueDetail.providerLabel",
-    // The prototype's iterations table has a `Documents` column; it is a count, not
-    // the inventory §8.1 excluded.
   ]);
 
   test("the kept-exception list contains only keys that exist", () => {
@@ -334,30 +282,6 @@ describe("no key exists for a fact IA §8 marks not-rendered", () => {
         .filter(([, value]) => forbidden.some((pattern) => pattern.test(value)))
         .map(([key]) => `${locale}.${key}`);
       expect(offenders).toEqual([]);
-    }
-  });
-});
-
-describe("the copy the read model fixes", () => {
-  test("the plan line is the RECORDED progress, and the blocked line its reason", () => {
-    // D26: the store carries no checklist, so the copy must not promise a step.
-    expect(en.focus.progressLabel.toLowerCase()).toContain("recorded");
-    expect(en.focus.blockedLabel.toLowerCase()).toContain("recorded");
-    expect(zh.focus.progressLabel).toContain("已记录");
-    expect(zh.focus.blockedLabel).toContain("已记录");
-  });
-
-  test("all five gate steps are named; the read marks only the first four", () => {
-    expect(Object.keys(en.iterationDetail.gateStepLabels)).toEqual([
-      "start",
-      "execute",
-      "close",
-      "pr-delivery",
-      "merge-ready",
-    ]);
-    expect(Object.keys(zh.iterationDetail.gateStepLabels)).toHaveLength(5);
-    for (const label of Object.values(zh.iterationDetail.gateStepLabels)) {
-      expect(label.trim()).not.toBe("");
     }
   });
 });
