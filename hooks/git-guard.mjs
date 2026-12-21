@@ -43,9 +43,26 @@ function readStdinJson() {
   }
 }
 
-function gitOut(args, cwd) {
+const STRIPPED_GIT_ENV = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_COMMON_DIR",
+  "GIT_INDEX_FILE",
+];
+
+function buildGitEnv(overrides = {}) {
+  const env = { ...process.env };
+  for (const key of STRIPPED_GIT_ENV) delete env[key];
+  for (const [key, value] of Object.entries(overrides)) {
+    if (value !== undefined) env[key] = value;
+  }
+  return env;
+}
+
+function gitOut(args, cwd, gitEnvOverrides = {}) {
   return execFileSync("git", args, {
     cwd,
+    env: buildGitEnv(gitEnvOverrides),
     encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"],
   }).trim();
@@ -78,17 +95,22 @@ const VALUE_OPTS = new Set([
 ]);
 
 const ENV_ASSIGN_RE = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/;
+const AMBIENT_GIT_ENV_KEYS = ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"];
+const AMBIENT_MSTAR_ENV_KEYS = [
+  "MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT",
+  "MSTAR_ALLOW_DESTRUCTIVE_GIT",
+  "MSTAR_ALLOW_PR_MERGE",
+  "MSTAR_ALLOW_PUBLISH",
+  "MSTAR_BRANCH_GUARD",
+];
 const ENV_VALUE_OPTS = new Set([
-  "-u",
-  "--unset",
-  "-C",
-  "--chdir",
   "-S",
   "--split-string",
   "--block-signal",
   "--default-signal",
   "--ignore-signal",
 ]);
+const ENV_SHORT_VALUE_OPTS = new Set(["S"]);
 const GH_API_VALUE_OPTS = new Set([
   "-H",
   "--header",
@@ -146,13 +168,83 @@ function baseName(token) {
 }
 
 function isEnvEnabled(segmentEnv, name) {
-  return process.env[name] === "1" || segmentEnv[name] === "1";
+  return segmentEnv[name] === "1";
+}
+
+function createInitialShellEnv() {
+  const env = new Map();
+  for (const key of AMBIENT_GIT_ENV_KEYS) {
+    if (process.env[key] !== undefined) {
+      env.set(key, { value: process.env[key], explicit: false });
+    }
+  }
+  for (const key of AMBIENT_MSTAR_ENV_KEYS) {
+    if (process.env[key] !== undefined) {
+      env.set(key, { value: process.env[key], explicit: false });
+    }
+  }
+  return env;
+}
+
+function entriesToEnvObject(entries) {
+  const env = {};
+  for (const [key, entry] of entries) {
+    env[key] = entry.value;
+  }
+  return env;
+}
+
+function cloneDirStack(dirStack) {
+  return dirStack.map((entries) => entries.slice());
+}
+
+function applyDirOverrides(entries, dirs) {
+  let next = entries.slice();
+  for (const dir of dirs) {
+    if (dir === "") {
+      return [{ unresolved: "empty env -C directory", prev: null, explicit: true }];
+    }
+    const updated = [];
+    for (const entry of next) {
+      if (entry.unresolved !== undefined) {
+        updated.push({ unresolved: path.posix.join(entry.unresolved, dir), prev: null, explicit: true });
+      } else {
+        updated.push({ resolved: path.resolve(entry.resolved, dir), prev: entry.resolved, explicit: true });
+      }
+    }
+    next = dedupCwds(updated);
+  }
+  return next;
+}
+
+function parseStackBuiltinArgs(args) {
+  let noCd = false;
+  let parsingFlags = true;
+  let target;
+  let hasIndex = false;
+  for (const arg of args) {
+    if (parsingFlags && arg === "--") {
+      parsingFlags = false;
+      continue;
+    }
+    if (parsingFlags && arg === "-n") {
+      noCd = true;
+      continue;
+    }
+    if (parsingFlags && /^[+-]\d+$/.test(arg)) {
+      hasIndex = true;
+      continue;
+    }
+    target = arg;
+    break;
+  }
+  return { noCd, target, hasIndex };
 }
 
 /* simplify: quote-aware shell segment splitter without variable/subshell expansion;
  * upgrade: adopt a shell parser if AST-level quoting or substitution rules become required. */
 function splitShellSegments(command) {
-  const segments = [];
+  const events = [];
   let tokens = [];
   let current = "";
   let quote = null;
@@ -171,9 +263,14 @@ function splitShellSegments(command) {
   const flushSegment = () => {
     flushToken();
     if (tokens.length > 0) {
-      segments.push(tokens);
+      events.push({ kind: "segment", tokens });
       tokens = [];
     }
+  };
+
+  const flushSep = (sep) => {
+    flushSegment();
+    events.push({ kind: "sep", sep });
   };
 
   for (let i = 0; i < command.length; i += 1) {
@@ -227,8 +324,13 @@ function splitShellSegments(command) {
       while (i + 1 < command.length && command[i + 1] !== "\n") i += 1;
       continue;
     }
-    if ((ch === "&" && command[i + 1] === "&") || (ch === "|" && command[i + 1] === "|")) {
-      flushSegment();
+    if (ch === "&" && command[i + 1] === "&") {
+      flushSep("&&");
+      i += 1;
+      continue;
+    }
+    if (ch === "|" && command[i + 1] === "|") {
+      flushSep("||");
       i += 1;
       continue;
     }
@@ -244,12 +346,22 @@ function splitShellSegments(command) {
       hasToken = true;
       continue;
     }
-    if (ch === ";" || ch === "|" || ch === "\n" || ch === "(" || ch === ")") {
+    if (ch === "(") {
       flushSegment();
+      events.push({ kind: "subshell-open" });
+      continue;
+    }
+    if (ch === ")") {
+      flushSegment();
+      events.push({ kind: "subshell-close" });
+      continue;
+    }
+    if (ch === ";" || ch === "|" || ch === "\n") {
+      flushSep(ch);
       continue;
     }
     if (ch === "&" && command[i - 1] !== ">" && command[i - 1] !== "<" && command[i + 1] !== ">") {
-      flushSegment();
+      flushSep("&");
       continue;
     }
     if (/\s/.test(ch)) {
@@ -260,20 +372,130 @@ function splitShellSegments(command) {
     hasToken = true;
   }
   flushSegment();
-  return segments;
+  return events;
 }
 
-function parseSegments(command) {
-  const parsed = [];
-  const shellEnv = new Map();
+function dedupCwds(entries) {
+  const byKey = new Map();
+  for (const entry of entries) {
+    const key = entry.unresolved !== undefined
+      ? `U:${entry.unresolved}`
+      : `R:${entry.resolved}|P:${entry.prev ?? ""}`;
+    const existing = byKey.get(key);
+    if (existing) {
+      if (entry.explicit) existing.explicit = true;
+      continue;
+    }
+    byKey.set(key, { ...entry });
+  }
+  return [...byKey.values()];
+}
 
-  for (const tokens of splitShellSegments(command)) {
-    const localEnv = {};
+function resolveCdTarget(entries, args, env) {
+  let target;
+  let parsingFlags = true;
+  for (const arg of args) {
+    if (parsingFlags && arg === "--") {
+      parsingFlags = false;
+      continue;
+    }
+    if (parsingFlags && arg.startsWith("-") && arg !== "-" && /^[LPe@]+$/.test(arg.slice(1))) {
+      continue;
+    }
+    target = arg;
+    break;
+  }
+
+  const home = env.HOME ?? process.env.HOME;
+  if (target === undefined) {
+    if (!home) return [{ unresolved: "$HOME", prev: null, explicit: true }];
+    return [{ resolved: path.resolve(home), prev: null, explicit: true }];
+  }
+  if (target === "") {
+    return [{ unresolved: "", prev: null, explicit: true }];
+  }
+  if (target === "-") {
+    const next = [];
+    for (const entry of entries) {
+      if (entry.unresolved !== undefined || !entry.prev) {
+        next.push({ unresolved: "-", prev: null, explicit: true });
+      } else {
+        next.push({ resolved: entry.prev, prev: entry.resolved, explicit: true });
+      }
+    }
+    return dedupCwds(next);
+  }
+  if (target === "~" || target.startsWith("~/")) {
+    if (!home) return [{ unresolved: target, prev: null, explicit: true }];
+    const expanded = target === "~" ? home : path.join(home, target.slice(2));
+    return [{ resolved: path.resolve(expanded), prev: null, explicit: true }];
+  }
+
+  const next = [];
+  for (const entry of entries) {
+    if (entry.unresolved !== undefined) {
+      next.push({ unresolved: path.posix.join(entry.unresolved, target), prev: null, explicit: true });
+    } else {
+      next.push({ resolved: path.resolve(entry.resolved, target), prev: entry.resolved, explicit: true });
+    }
+  }
+  return dedupCwds(next);
+}
+
+function parseSegments(command, initialCwd) {
+  const parsed = [];
+  const initialEntry = { resolved: path.resolve(initialCwd), prev: null, explicit: false };
+  let frame = {
+    cwds: [initialEntry],
+    preChain: [initialEntry],
+    orCarry: [],
+    dirStack: [],
+    preDirStack: [],
+    shellEnv: createInitialShellEnv(),
+  };
+  const stack = [];
+
+  for (const event of splitShellSegments(command)) {
+    if (event.kind === "subshell-open") {
+      stack.push({
+        cwds: frame.cwds.slice(),
+        preChain: frame.preChain.slice(),
+        orCarry: frame.orCarry.slice(),
+        dirStack: cloneDirStack(frame.dirStack),
+        preDirStack: cloneDirStack(frame.preDirStack),
+        shellEnv: new Map(frame.shellEnv),
+      });
+      continue;
+    }
+    if (event.kind === "subshell-close") {
+      if (stack.length > 0) frame = stack.pop();
+      continue;
+    }
+    if (event.kind === "sep") {
+      if (event.sep === "||") {
+        const explicitLeft = frame.cwds.filter((entry) => entry.explicit);
+        frame.orCarry = dedupCwds([...frame.orCarry, ...explicitLeft]);
+        frame.cwds = frame.preChain.slice();
+        frame.dirStack = cloneDirStack(frame.preDirStack);
+      } else if (event.sep === ";" || event.sep === "\n" || event.sep === "&") {
+        frame.cwds = dedupCwds([...frame.cwds, ...frame.orCarry]);
+        frame.orCarry = [];
+        frame.preChain = frame.cwds.slice();
+        frame.preDirStack = cloneDirStack(frame.dirStack);
+      }
+      continue;
+    }
+
+    const tokens = event.tokens;
+    const curEnv = new Map(frame.shellEnv);
     let i = 0;
+    while (i < tokens.length && (tokens[i] === "{" || tokens[i] === "}")) {
+      i += 1;
+    }
     while (i < tokens.length) {
       const match = ENV_ASSIGN_RE.exec(tokens[i]);
       if (!match) break;
-      localEnv[match[1]] = match[2];
+      curEnv.set(match[1], { value: match[2], explicit: true });
       i += 1;
     }
     if (i >= tokens.length) continue;
@@ -282,14 +504,39 @@ function parseSegments(command) {
       for (let j = i + 1; j < tokens.length; j += 1) {
         if (tokens[j] === "--" || tokens[j].startsWith("-")) continue;
         const match = ENV_ASSIGN_RE.exec(tokens[j]);
-        if (match) shellEnv.set(match[1], match[2]);
+        if (match) frame.shellEnv.set(match[1], { value: match[2], explicit: true });
       }
       continue;
     }
 
+    if (tokens[i] === "unset") {
+      let functionsOnly = false;
+      let variablesFlag = false;
+      let parsingFlags = true;
+      for (let j = i + 1; j < tokens.length; j += 1) {
+        const arg = tokens[j];
+        if (parsingFlags && arg === "--") {
+          parsingFlags = false;
+          continue;
+        }
+        if (parsingFlags && arg.startsWith("-") && arg.length > 1) {
+          if (arg.includes("f")) functionsOnly = true;
+          if (arg.includes("v")) variablesFlag = true;
+          continue;
+        }
+        if (!functionsOnly || variablesFlag) {
+          frame.shellEnv.delete(arg);
+        }
+      }
+      continue;
+    }
+
+    const envChdirs = [];
+    let envUsed = false;
     while (i < tokens.length) {
       const name = baseName(tokens[i]);
       if (name === "env") {
+        envUsed = true;
         i += 1;
         while (i < tokens.length && tokens[i].startsWith("-")) {
           const opt = tokens[i];
@@ -297,13 +544,73 @@ function parseSegments(command) {
             i += 1;
             break;
           }
-          if (ENV_VALUE_OPTS.has(opt)) i += 2;
-          else i += 1;
+          if (opt === "-" || opt === "--ignore-environment") {
+            curEnv.clear();
+            i += 1;
+            continue;
+          }
+          if (opt === "--unset") {
+            if (i + 1 < tokens.length && tokens[i + 1]) curEnv.delete(tokens[i + 1]);
+            i += 2;
+            continue;
+          }
+          if (opt.startsWith("--unset=")) {
+            const varName = opt.slice("--unset=".length);
+            if (varName) curEnv.delete(varName);
+            i += 1;
+            continue;
+          }
+          if (opt === "--chdir") {
+            envChdirs.push(tokens[i + 1] ?? "");
+            i += 2;
+            continue;
+          }
+          if (opt.startsWith("--chdir=")) {
+            envChdirs.push(opt.slice("--chdir=".length));
+            i += 1;
+            continue;
+          }
+          if (ENV_VALUE_OPTS.has(opt)) {
+            i += 2;
+            continue;
+          }
+          if (!opt.startsWith("--") && opt.length > 1) {
+            for (let k = 1; k < opt.length; k += 1) {
+              const ch = opt[k];
+              if (ch === "i") {
+                curEnv.clear();
+              } else if (ch === "u") {
+                const rest = opt.slice(k + 1);
+                if (rest) {
+                  curEnv.delete(rest);
+                } else {
+                  if (i + 1 < tokens.length && tokens[i + 1]) curEnv.delete(tokens[i + 1]);
+                  i += 1;
+                }
+                break;
+              } else if (ch === "C") {
+                const rest = opt.slice(k + 1);
+                if (rest) {
+                  envChdirs.push(rest);
+                } else {
+                  envChdirs.push(tokens[i + 1] ?? "");
+                  i += 1;
+                }
+                break;
+              } else if (ENV_SHORT_VALUE_OPTS.has(ch)) {
+                if (k + 1 === opt.length) i += 1;
+                break;
+              }
+            }
+            i += 1;
+            continue;
+          }
+          i += 1;
         }
         while (i < tokens.length) {
           const match = ENV_ASSIGN_RE.exec(tokens[i]);
           if (!match) break;
-          localEnv[match[1]] = match[2];
+          curEnv.set(match[1], { value: match[2], explicit: true });
           i += 1;
         }
         continue;
@@ -331,9 +638,66 @@ function parseSegments(command) {
     }
 
     if (i >= tokens.length || !tokens[i]) continue;
-    const env = { ...Object.fromEntries(shellEnv), ...localEnv };
+    const env = entriesToEnvObject(curEnv);
+    const prog = baseName(tokens[i]);
+    if (!envUsed && prog === "cd") {
+      frame.cwds = resolveCdTarget(frame.cwds, tokens.slice(i + 1), env);
+      continue;
+    }
+    if (!envUsed && prog === "pushd") {
+      const { noCd, target, hasIndex } = parseStackBuiltinArgs(tokens.slice(i + 1));
+      if (hasIndex) {
+        if (!noCd) {
+          frame.cwds = [{ unresolved: "pushd index", prev: null, explicit: true }];
+        }
+        continue;
+      }
+      if (target === undefined) {
+        if (frame.dirStack.length > 0 && !noCd) {
+          const top = frame.dirStack.pop();
+          frame.dirStack.push(frame.cwds.slice());
+          frame.cwds = top.map((entry) => ({ ...entry, explicit: true }));
+        }
+        continue;
+      }
+      const nextCwds = resolveCdTarget(frame.cwds, [target], env);
+      if (noCd) {
+        frame.dirStack.push(nextCwds);
+      } else {
+        frame.dirStack.push(frame.cwds.slice());
+        frame.cwds = nextCwds;
+      }
+      continue;
+    }
+    if (!envUsed && prog === "popd") {
+      const { noCd, hasIndex } = parseStackBuiltinArgs(tokens.slice(i + 1));
+      if (hasIndex) {
+        if (!noCd) {
+          frame.cwds = [{ unresolved: "popd index", prev: null, explicit: true }];
+        }
+        continue;
+      }
+      if (frame.dirStack.length === 0) {
+        if (!noCd) {
+          frame.cwds = [{ unresolved: "popd", prev: null, explicit: true }];
+        }
+        continue;
+      }
+      const popped = frame.dirStack.pop();
+      if (!noCd) {
+        frame.cwds = popped.slice();
+      }
+      continue;
+    }
     if (env.MSTAR_BRANCH_GUARD === "off") continue;
-    parsed.push({ env, prog: baseName(tokens[i]), argv: tokens.slice(i) });
+    const baseCwds = dedupCwds([...frame.cwds, ...frame.orCarry]);
+    parsed.push({
+      env,
+      envEntries: curEnv,
+      prog,
+      argv: tokens.slice(i),
+      cwds: envChdirs.length > 0 ? applyDirOverrides(baseCwds, envChdirs) : baseCwds,
+    });
   }
   return parsed;
 }
@@ -342,7 +706,9 @@ function analyzeGitSegment(segment) {
   const tokens = segment.argv;
   let sub = null;
   let subIndex = -1;
-  let dirHint;
+  const cFlags = [];
+  let gitDir;
+  let workTree;
   for (let i = 1; i < tokens.length; i += 1) {
     const token = tokens[i];
     if (!token.startsWith("-")) {
@@ -350,15 +716,162 @@ function analyzeGitSegment(segment) {
       subIndex = i;
       break;
     }
-    if ((token === "-C" || token === "--work-tree" || token === "--git-dir") && tokens[i + 1] && !tokens[i + 1].startsWith("-")) {
-      dirHint = tokens[i + 1];
+    if (token === "-C") {
+      cFlags.push(tokens[i + 1] ?? "");
       i += 1;
+    } else if (token.startsWith("-C") && token.length > 2) {
+      cFlags.push(token.slice(2));
+    } else if (token === "--git-dir") {
+      gitDir = tokens[i + 1] ?? "";
+      i += 1;
+    } else if (token.startsWith("--git-dir=")) {
+      gitDir = token.slice("--git-dir=".length);
+    } else if (token === "--work-tree") {
+      workTree = tokens[i + 1] ?? "";
+      i += 1;
+    } else if (token.startsWith("--work-tree=")) {
+      workTree = token.slice("--work-tree=".length);
+    } else if (token === "-c") {
+      i += 1;
+    } else if (token.startsWith("-c") && token.length > 2) {
+      continue;
     } else if (VALUE_OPTS.has(token)) {
       i += 1;
     }
   }
   if (!sub) return null;
-  return { sub, dirHint, argv: tokens.slice(subIndex), env: segment.env };
+  return {
+    sub,
+    cFlags,
+    gitDir: gitDir !== undefined ? { value: gitDir, explicit: true } : segment.envEntries.get("GIT_DIR"),
+    workTree: workTree !== undefined ? { value: workTree, explicit: true } : segment.envEntries.get("GIT_WORK_TREE"),
+    commonDir: segment.envEntries.get("GIT_COMMON_DIR"),
+    cwds: segment.cwds,
+    argv: tokens.slice(subIndex),
+    env: segment.env,
+  };
+}
+
+function describeGitTarget(effCwd, gitEnv) {
+  const parts = [`cwd ${effCwd}`];
+  if (gitEnv.GIT_DIR !== undefined) parts.push(`GIT_DIR=${gitEnv.GIT_DIR}`);
+  if (gitEnv.GIT_WORK_TREE !== undefined) parts.push(`GIT_WORK_TREE=${gitEnv.GIT_WORK_TREE}`);
+  if (gitEnv.GIT_COMMON_DIR !== undefined) parts.push(`GIT_COMMON_DIR=${gitEnv.GIT_COMMON_DIR}`);
+  return parts.join(", ");
+}
+
+function buildGitTargets(inv) {
+  const targets = [];
+  const hasAnyExplicitEnv = Boolean(
+    inv.gitDir?.explicit || inv.workTree?.explicit || inv.commonDir?.explicit,
+  );
+  const hasAnyAmbientEnv = Boolean(
+    (inv.gitDir && !inv.gitDir.explicit) ||
+    (inv.workTree && !inv.workTree.explicit) ||
+    (inv.commonDir && !inv.commonDir.explicit),
+  );
+  for (const cwdEntry of inv.cwds) {
+    const hasExplicit = cwdEntry.explicit || inv.cFlags.length > 0 || hasAnyExplicitEnv;
+    if (cwdEntry.unresolved !== undefined) {
+      targets.push({
+        unresolvedReason: `working directory ${JSON.stringify(cwdEntry.unresolved)}`,
+        hasExplicit: true,
+      });
+      continue;
+    }
+    let effCwd = cwdEntry.resolved;
+    let badCFlag = false;
+    for (const cFlag of inv.cFlags) {
+      if (cFlag === "") {
+        targets.push({ unresolvedReason: "empty -C directory", hasExplicit: true });
+        badCFlag = true;
+        break;
+      }
+      effCwd = path.resolve(effCwd, cFlag);
+    }
+    if (badCFlag) continue;
+
+    const gitEnv = {};
+    const explicitOnlyGitEnv = {};
+    if (inv.gitDir !== undefined) {
+      if (inv.gitDir.value === "") {
+        if (inv.gitDir.explicit) {
+          targets.push({ unresolvedReason: "empty git-dir", hasExplicit: true });
+          continue;
+        }
+      } else {
+        const resolved = path.resolve(effCwd, inv.gitDir.value);
+        gitEnv.GIT_DIR = resolved;
+        if (inv.gitDir.explicit) explicitOnlyGitEnv.GIT_DIR = resolved;
+      }
+    }
+    if (inv.workTree !== undefined) {
+      if (inv.workTree.value === "") {
+        if (inv.workTree.explicit) {
+          targets.push({ unresolvedReason: "empty work-tree", hasExplicit: true });
+          continue;
+        }
+      } else {
+        const resolved = path.resolve(effCwd, inv.workTree.value);
+        gitEnv.GIT_WORK_TREE = resolved;
+        if (inv.workTree.explicit) explicitOnlyGitEnv.GIT_WORK_TREE = resolved;
+      }
+    }
+    if (inv.commonDir !== undefined) {
+      if (inv.commonDir.value === "") {
+        if (inv.commonDir.explicit) {
+          targets.push({ unresolvedReason: "empty GIT_COMMON_DIR", hasExplicit: true });
+          continue;
+        }
+      } else {
+        const resolved = path.resolve(effCwd, inv.commonDir.value);
+        gitEnv.GIT_COMMON_DIR = resolved;
+        if (inv.commonDir.explicit) explicitOnlyGitEnv.GIT_COMMON_DIR = resolved;
+      }
+    }
+
+    targets.push({
+      cwd: effCwd,
+      gitEnv,
+      hasExplicit,
+      label: describeGitTarget(effCwd, gitEnv),
+    });
+
+    if (gitEnv.GIT_WORK_TREE !== undefined && gitEnv.GIT_WORK_TREE !== effCwd) {
+      targets.push({
+        cwd: gitEnv.GIT_WORK_TREE,
+        gitEnv: {},
+        hasExplicit: Boolean(inv.workTree?.explicit),
+        label: `work-tree ${gitEnv.GIT_WORK_TREE}`,
+        isWorkTreeCheck: true,
+        hasExplicitGitDir: Boolean(inv.gitDir?.explicit && gitEnv.GIT_DIR !== undefined),
+      });
+    }
+
+    if (hasAnyAmbientEnv && Object.keys(gitEnv).length > Object.keys(explicitOnlyGitEnv).length) {
+      targets.push({
+        cwd: effCwd,
+        gitEnv: explicitOnlyGitEnv,
+        hasExplicit,
+        label: describeGitTarget(effCwd, explicitOnlyGitEnv),
+      });
+    }
+  }
+  return targets;
+}
+
+function unresolvableTargetReason(verb, detail) {
+  const commitEscape = verb === "commit"
+    ? "or — only with an explicit `Branch policy: direct on <branch>` decision — re-run with MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT=1 " +
+      "(set it in the session environment, or prefix the command: `MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT=1 <command>`), "
+    : "";
+  return (
+    `Morning Star ${verb === "commit" ? "branch" : "push"} gate (mstar-branch-worktree): ` +
+    `cannot verify the target repository/branch for \`git ${verb}\` (${detail}), so the command fails closed. ` +
+    "Ensure the target path exists and is a valid git repository/worktree (or run from inside the intended feature worktree), " +
+    commitEscape +
+    "or disable this guard with MSTAR_BRANCH_GUARD=off."
+  );
 }
 
 function destructiveGitReason(operation, safeAlternative) {
@@ -759,7 +1272,7 @@ try {
   if (!command) process.exit(0);
 
   const cwd = typeof input?.cwd === "string" && input.cwd ? input.cwd : process.cwd();
-  const segments = parseSegments(command);
+  const segments = parseSegments(command, cwd);
   const invocations = [];
 
   for (const segment of segments) {
@@ -790,44 +1303,60 @@ try {
 
   for (const inv of commitInvocations) {
     if (isEnvEnabled(inv.env, "MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT")) continue;
-    const workCwd = inv.dirHint
-      ? path.isAbsolute(inv.dirHint)
-        ? inv.dirHint
-        : path.join(cwd, inv.dirHint)
-      : cwd;
 
-    let root;
-    try {
-      root = gitOut(["rev-parse", "--show-toplevel"], workCwd);
-    } catch {
-      continue;
-    }
+    for (const target of buildGitTargets(inv)) {
+      if (target.unresolvedReason !== undefined) {
+        deny(unresolvableTargetReason("commit", target.unresolvedReason));
+      }
+      if (target.isWorkTreeCheck && target.hasExplicitGitDir && !fs.existsSync(target.cwd)) {
+        deny(unresolvableTargetReason("commit", target.label));
+      }
 
-    let branch = "";
-    try {
-      branch = gitOut(["rev-parse", "--abbrev-ref", "HEAD"], root);
-    } catch {
-      continue;
-    }
-    if (!branch || branch === "HEAD") continue;
+      try {
+        gitOut(["rev-parse", "--absolute-git-dir"], target.cwd, target.gitEnv);
+      } catch {
+        if (target.isWorkTreeCheck && target.hasExplicitGitDir) continue;
+        if (target.hasExplicit) {
+          deny(unresolvableTargetReason("commit", target.label));
+        }
+        continue;
+      }
 
-    // symbolic-ref prints the fully qualified ref (refs/remotes/origin/main)
-    let defaultBranch = "";
-    try {
-      defaultBranch = gitOut(["symbolic-ref", "refs/remotes/origin/HEAD"], root).replace(
-        /^refs\/remotes\/origin\//,
-        "",
-      );
-    } catch {
-      defaultBranch = /^(main|master)$/.test(branch) ? branch : "";
-    }
-    if (defaultBranch && branch === defaultBranch) {
-      deny(
-        `Morning Star branch gate (mstar-branch-worktree): direct commits on the default protected branch \`${branch}\` are blocked. ` +
-          `Work on a feature/working branch (e.g. \`git checkout -b feature/<slug>\`), or — only with an explicit ` +
-          `\`Branch policy: direct on ${branch}\` decision — re-run with MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT=1 ` +
-          `(set it in the session environment, or prefix the command: \`MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT=1 <command>\`).`,
-      );
+      let branch = "";
+      try {
+        branch = gitOut(["rev-parse", "--abbrev-ref", "HEAD"], target.cwd, target.gitEnv);
+      } catch {
+        try {
+          branch = gitOut(["symbolic-ref", "--short", "HEAD"], target.cwd, target.gitEnv);
+        } catch {
+          if (target.isWorkTreeCheck && target.hasExplicitGitDir) continue;
+          if (target.hasExplicit) {
+            deny(unresolvableTargetReason("commit", target.label));
+          }
+          continue;
+        }
+      }
+      if (!branch || branch === "HEAD") continue;
+
+      // symbolic-ref prints the fully qualified ref (refs/remotes/origin/main)
+      let defaultBranch = "";
+      try {
+        defaultBranch = gitOut(
+          ["symbolic-ref", "refs/remotes/origin/HEAD"],
+          target.cwd,
+          target.gitEnv,
+        ).replace(/^refs\/remotes\/origin\//, "");
+      } catch {
+        defaultBranch = /^(main|master)$/.test(branch) ? branch : "";
+      }
+      if (defaultBranch && branch === defaultBranch) {
+        deny(
+          `Morning Star branch gate (mstar-branch-worktree): direct commits on the default protected branch \`${branch}\` are blocked. ` +
+            `Work on a feature/working branch (e.g. \`git checkout -b feature/<slug>\`), or — only with an explicit ` +
+            `\`Branch policy: direct on ${branch}\` decision — re-run with MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT=1 ` +
+            `(set it in the session environment, or prefix the command: \`MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT=1 <command>\`).`,
+        );
+      }
     }
   }
 
@@ -845,6 +1374,24 @@ try {
         "must publish with `--force-with-lease=<branch>:<observed-oid>` after fetching the remote OID first " +
         "(disable the whole guard with MSTAR_BRANCH_GUARD=off only as a deliberate exception).",
     );
+  }
+
+  for (const inv of pushInvocations) {
+    for (const target of buildGitTargets(inv)) {
+      if (!target.hasExplicit) continue;
+      if (target.unresolvedReason !== undefined) {
+        deny(unresolvableTargetReason("push", target.unresolvedReason));
+      }
+      if (target.isWorkTreeCheck && target.hasExplicitGitDir && !fs.existsSync(target.cwd)) {
+        deny(unresolvableTargetReason("push", target.label));
+      }
+      try {
+        gitOut(["rev-parse", "--absolute-git-dir"], target.cwd, target.gitEnv);
+      } catch {
+        if (target.isWorkTreeCheck && target.hasExplicitGitDir) continue;
+        deny(unresolvableTargetReason("push", target.label));
+      }
+    }
   }
 } catch {
   // internal error — pass silently; the hook must never wedge a session

@@ -44,6 +44,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
 import { AUDIT_CATEGORIES } from "../packages/engine/src/domains/review-qc/index.ts";
+import { VERIFICATION_VERDICTS } from "../packages/engine/src/domains/workflow/verification.ts";
 import { checkAdrTree, summarizeAdrCheck } from "./adr-check.ts";
 import {
   AUDIT_CATEGORY_DOC,
@@ -86,6 +87,13 @@ import {
   readTrackedFiles,
   readUseCliSkillMarkdown,
   findOversizedTestFiles,
+  VERIFY_VERDICT_PARITY_FILES,
+  checkVerifyVerdictsParity,
+  ORCH_CARRIERS_DOC,
+  ORCH_CHANNEL_READMES,
+  parseDeclaredOrcheCarriers,
+  checkOrcheCarrierParity,
+  checkProposedAdrCodeCitations,
 } from "./drift-lint.ts";
 
 /** The retired `(when available)` marker, derived from the live one so this
@@ -3382,6 +3390,167 @@ describe("readRetiredStageCorpus — Guard 16 scope", () => {
       expect(read.files).toEqual([]);
       expect(read.readFailures.length).toBe(1);
       expect(read.readFailures[0]).toContain("Guard 16 retired-stage-name corpus read");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("checkVerifyVerdictsParity — Guard 17 VERIFICATION_VERDICTS parity", () => {
+  const REPO_ROOT = join(import.meta.dir, "..");
+
+  test("shipped verification skills list every VERIFICATION_VERDICTS token", () => {
+    const result = checkVerifyVerdictsParity(REPO_ROOT);
+    expect(result.filesChecked).toBe(VERIFY_VERDICT_PARITY_FILES.length);
+    expect(result.verdictsChecked).toBe(VERIFICATION_VERDICTS.length);
+    expect(result.failures).toEqual([]);
+  });
+
+  test("missing file and missing verdict token each fail with actionable recovery", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-verify-verdicts-"));
+    try {
+      const partial = VERIFY_VERDICT_PARITY_FILES[0];
+      const missingFile = VERIFY_VERDICT_PARITY_FILES[1];
+      const omitted = VERIFICATION_VERDICTS[VERIFICATION_VERDICTS.length - 1];
+      const included = VERIFICATION_VERDICTS.slice(0, -1);
+      mkdirSync(join(dir, partial, ".."), { recursive: true });
+      writeFileSync(join(dir, partial), `Verdicts: ${included.join(" | ")}\n`, "utf8");
+
+      const result = checkVerifyVerdictsParity(dir, { files: [partial, missingFile] });
+      expect(result.failures.length).toBe(2);
+      expect(result.failures[0]).toContain(partial);
+      expect(result.failures[0]).toContain(`"${omitted}"`);
+      expect(result.failures[0]).toContain("packages/engine/src/domains/workflow/verification.ts");
+      expect(result.failures[1]).toContain(missingFile);
+      expect(result.failures[1]).toContain("missing or unreadable");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("verdict tokens require token boundaries rather than substring matches", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-verify-verdicts-boundary-"));
+    try {
+      const rel = "skills/example/verifier.md";
+      mkdirSync(join(dir, rel, ".."), { recursive: true });
+      writeFileSync(join(dir, rel), `Verdicts: not-${VERIFICATION_VERDICTS.join(" ")}\n`, "utf8");
+
+      const result = checkVerifyVerdictsParity(dir, { files: [rel] });
+      expect(result.failures.length).toBe(1);
+      expect(result.failures[0]).toContain(`"${VERIFICATION_VERDICTS[0]}"`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("checkOrcheCarrierParity — Guard 18 orche carrier parity", () => {
+  const REPO_ROOT = join(import.meta.dir, "..");
+
+  test("shipped carriers.md matches README.md and README_CN.md tables", () => {
+    const result = checkOrcheCarrierParity(REPO_ROOT);
+    expect(result.declaredCarriers.length).toBeGreaterThan(0);
+    expect(result.readmesChecked).toBe(ORCH_CHANNEL_READMES.length);
+    expect(result.rowsChecked).toBeGreaterThan(0);
+    expect(result.failures).toEqual([]);
+  });
+
+  test("parseDeclaredOrcheCarriers strips parentheticals and skips fenced headings", () => {
+    const doc = [
+      "# Carriers",
+      "```md",
+      "## NotACarrier",
+      "```",
+      "## herdr-core (`hc`)",
+      "## Alpha",
+      "## Beta（备注）",
+    ].join("\n");
+    expect(parseDeclaredOrcheCarriers(doc)).toEqual(["herdr-core", "alpha", "beta"]);
+  });
+
+  test("phantom carrier row, missing carrier, and missing heading each fail clearly", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-orche-carriers-"));
+    try {
+      const write = (rel: string, text: string): void => {
+        mkdirSync(join(dir, rel, ".."), { recursive: true });
+        writeFileSync(join(dir, rel), text, "utf8");
+      };
+      write(ORCH_CARRIERS_DOC, "## Alpha\n## Beta\n## Beta-Core (`bc`)\n");
+      write(
+        "README.md",
+        [
+          "### Cross-Session `orche` Channels",
+          "",
+          "| Channel | Kind |",
+          "| --- | --- |",
+          "| **Alpha (`alpha`)** | mux |",
+          "| **Devin Cloud** | cloud |",
+          "| **dsh Agent Teams (`dsh`)** | native |",
+          "",
+        ].join("\n"),
+      );
+      write(
+        "README_CN.md",
+        [
+          "### 跨会话 `orche` 渠道",
+          "",
+          "| 渠道 | 类型 |",
+          "| --- | --- |",
+          "| **Alpha（`alpha`）** | mux |",
+          "| **Beta（`beta` / `beta-core`）** | mux |",
+          "",
+        ].join("\n"),
+      );
+      const result = checkOrcheCarrierParity(dir);
+      expect(result.failures.some((f) => f.includes('README.md:6') && f.includes('"devin cloud"'))).toBe(true);
+      expect(result.failures.some((f) => f.includes('README.md:7') && f.includes('"dsh"'))).toBe(true);
+      expect(result.failures.some((f) => f.includes("README.md omits declared carrier(s)") && f.includes('"beta"'))).toBe(true);
+      expect(result.failures.some((f) => f.includes("README_CN.md"))).toBe(false);
+
+      write("README_CN.md", "# No channels heading\n");
+      const missingHeading = checkOrcheCarrierParity(dir, { readmes: ["README_CN.md"] });
+      expect(missingHeading.failures.length).toBe(1);
+      expect(missingHeading.failures[0]).toContain("missing the");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("checkProposedAdrCodeCitations — Guard 19 proposed ADR code citations", () => {
+  const REPO_ROOT = join(import.meta.dir, "..");
+
+  test("shipped repository has no broken docs/adr/proposed citations in non-test source", () => {
+    const result = checkProposedAdrCodeCitations(REPO_ROOT);
+    expect(result.filesScanned).toBeGreaterThan(0);
+    expect(result.failures).toEqual([]);
+  });
+
+  test("existing proposed ADR passes, missing citation fails, and test fixtures are ignored", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-proposed-adr-"));
+    try {
+      const write = (rel: string, text: string): void => {
+        mkdirSync(join(dir, rel, ".."), { recursive: true });
+        writeFileSync(join(dir, rel), text, "utf8");
+      };
+      const realAdr = ["docs", "adr", "proposed", "real.md"].join("/");
+      const missingAdr = ["docs", "adr", "proposed", "missing.md"].join("/");
+      const fakeFixtureAdr = ["docs", "adr", "proposed", "synthetic.md"].join("/");
+      write(realAdr, "# Real\n");
+      write("packages/sample/src/good.ts", `// see ${realAdr}\nexport const ok = true;\n`);
+      write("packages/sample/src/good.test.ts", `const fixture = "${fakeFixtureAdr}";\n`);
+      write("packages/sample/src/good.spec.ts", `const fixture = "${fakeFixtureAdr}";\n`);
+      write("packages/sample/src/good.generated.ts", `const fixture = "${fakeFixtureAdr}";\n`);
+      write("packages/sample/src/dist/bundle.js", `const fixture = "${fakeFixtureAdr}";\n`);
+      write("scripts/drift-lint.ts", `const pattern = "${fakeFixtureAdr}";\n`);
+      write("scripts/bad.ts", `// see ${missingAdr}\nexport const bad = false;\n`);
+
+      const result = checkProposedAdrCodeCitations(dir);
+      expect(result.citationsChecked).toBe(2);
+      expect(result.failures.length).toBe(1);
+      expect(result.failures[0]).toContain("scripts/bad.ts:1");
+      expect(result.failures[0]).toContain(missingAdr);
+      expect(result.failures[0]).toContain("update the citation to an existing docs/adr/ file");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

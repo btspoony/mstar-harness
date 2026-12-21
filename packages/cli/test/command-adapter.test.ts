@@ -1506,6 +1506,233 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
     expect(`${result.stdout}\n${result.stderr}`).toContain(belowFloorNodeVersion);
   }, 20_000);
 
+  test("bare doctor reports target-undetected recovery instead of Missing opencode.json when no host marker exists", () => {
+    const home = tempProject();
+    const projectRoot = tempProject();
+    const result = runDoctorCli(["doctor"], ISOLATED_PATH, home, projectRoot);
+    expect(result.exitCode).toBe(1);
+    const parsed = JSON.parse(result.stdout) as { code?: string; message?: string; details?: { recovery?: string; detectedTargets?: string[] } };
+    expect(parsed.code).toBe("doctor.target-undetected");
+    expect(parsed.details?.detectedTargets).toEqual([]);
+    expect(parsed.details?.recovery).toContain("mstar doctor --target");
+    expect(parsed.message).toContain("mstar doctor --target");
+    expect(result.stdout).not.toContain("Missing opencode.json");
+  }, 20_000);
+
+  test("bare doctor auto-detects a sole project target instead of defaulting to opencode", () => {
+    const home = tempProject();
+    const projectRoot = tempProject();
+    mkdirSync(join(projectRoot, ".codex"), { recursive: true });
+    const result = runDoctorCli(["doctor"], ISOLATED_PATH, home, projectRoot);
+    const parsed = JSON.parse(result.stdout) as { details?: { target?: string; scope?: string } };
+    expect(parsed.details?.target).toBe("codex");
+    expect(parsed.details?.scope).toBe("project");
+    expect(result.stdout).not.toContain("Missing opencode.json");
+  }, 20_000);
+
+  test("bare doctor resolves the repository root when invoked from a subdirectory", () => {
+    const home = tempProject();
+    const projectRoot = tempProject();
+    writeFileSync(join(projectRoot, "package.json"), "{}\n", "utf8");
+    mkdirSync(join(projectRoot, ".codex"), { recursive: true });
+    const nested = join(projectRoot, "packages", "sub");
+    mkdirSync(nested, { recursive: true });
+    const result = runDoctorCli(["doctor"], ISOLATED_PATH, home, nested);
+    const parsed = JSON.parse(result.stdout) as { details?: { target?: string; scope?: string } };
+    expect(parsed.details?.target).toBe("codex");
+    expect(parsed.details?.scope).toBe("project");
+    expect(result.stdout).not.toContain("Missing opencode.json");
+  }, 20_000);
+
+  function seedLocalHarness(home: string): string {
+    const harness = join(home, ".mstar", "harness");
+    mkdirSync(join(harness, ".codex-plugin"), { recursive: true });
+    writeFileSync(join(harness, ".codex-plugin", "plugin.json"), JSON.stringify({ name: "morning-star-harness" }), "utf8");
+    mkdirSync(join(harness, ".antigravity-plugin"), { recursive: true });
+    writeFileSync(join(harness, ".antigravity-plugin", "plugin.json"), JSON.stringify({ name: "morning-star-harness" }), "utf8");
+    return harness;
+  }
+
+  function setupHealthyCodexFixture(home: string, projectRoot: string): string {
+    seedLocalHarness(home);
+    mkdirSync(join(home, ".codex"), { recursive: true });
+    writeFileSync(
+      join(home, ".codex", "config.toml"),
+      '[mcp_servers.mstar]\ncommand = "npx"\nargs = ["@mstar-harness/cli", "mcp"]\n',
+      "utf8",
+    );
+    mkdirSync(join(projectRoot, ".codex", "agents"), { recursive: true });
+    const binDir = mkdtempSync(join(tmpdir(), "codex-fake-"));
+    tempRoots.push(binDir);
+    const script = join(binDir, "codex");
+    writeFileSync(
+      script,
+      `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "codex-cli 0.144.1"; exit 0; fi
+if [ "$1" = "plugin" ] && [ "$2" = "marketplace" ] && [ "$3" = "list" ]; then
+  printf '%s\\n' '{"marketplaces":[{"name":"mstar-repo"}]}'
+  exit 0
+fi
+if [ "$1" = "plugin" ] && [ "$2" = "list" ]; then
+  printf '%s\\n' '{"installed":[{"pluginId":"morning-star-harness@mstar-repo","version":"0.0.0-synthetic"}]}'
+  exit 0
+fi
+exit 1
+`,
+    );
+    chmodSync(script, 0o755);
+    return binDir;
+  }
+
+  function setupHealthyAgyFixture(home: string, projectRoot: string): string {
+    seedLocalHarness(home);
+    const pluginRoot = join(home, ".gemini", "config", "plugins", "morning-star-harness");
+    mkdirSync(join(pluginRoot, "skills"), { recursive: true });
+    mkdirSync(join(pluginRoot, "agents"), { recursive: true });
+    writeFileSync(join(pluginRoot, "mcp_config.json"), JSON.stringify({
+      mcpServers: { "morning-star": { command: "npx", args: ["@mstar-harness/cli", "mcp"] } },
+    }), "utf8");
+    mkdirSync(join(home, ".gemini", "config"), { recursive: true });
+    writeFileSync(join(home, ".gemini", "config", "mcp_config.json"), JSON.stringify({
+      mcpServers: { "morning-star": { command: "npx", args: ["@mstar-harness/cli", "mcp"] } },
+    }), "utf8");
+    mkdirSync(join(projectRoot, ".agents", "agents"), { recursive: true });
+    const binDir = mkdtempSync(join(tmpdir(), "agy-fake-"));
+    tempRoots.push(binDir);
+    const script = join(binDir, "agy");
+    writeFileSync(
+      script,
+      `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "agy 1.0.0"; exit 0; fi
+if [ "$1" = "plugin" ] && [ "$2" = "list" ]; then
+  printf '%s\\n' '[{"name":"morning-star-harness","enabled":true,"version":"0.0.0-synthetic","path":"${pluginRoot}"}]'
+  exit 0
+fi
+exit 1
+`,
+    );
+    chmodSync(script, 0o755);
+    return binDir;
+  }
+
+  test("doctor --target codex --scope project flags retired qc-specialist-3 and qa-engineer shells and passes when clean", () => {
+    const home = tempProject();
+    const projectRoot = tempProject();
+    const binDir = setupHealthyCodexFixture(home, projectRoot);
+    const nodeDir = stubNode(aboveFloorNodeVersion);
+    const pathValue = `${binDir}:${nodeDir}:${ISOLATED_PATH}`;
+
+    const healthy = runDoctorCli(["doctor", "--target", "codex", "--scope", "project"], pathValue, home, projectRoot);
+    expect(healthy.exitCode).toBe(0);
+    expect((JSON.parse(healthy.stdout) as { code?: string }).code).toBe("doctor.ok");
+
+    const agentsDir = join(projectRoot, ".codex", "agents");
+    writeFileSync(
+      join(agentsDir, "qc-specialist-3.toml"),
+      `name = "qc-specialist-3"\ndescription = "Morning Star QC Reviewer 3: performance, reliability, and structured review reporting."\ndeveloper_instructions = "Use the drt skill and act as qc-specialist-3."\n`,
+      "utf8",
+    );
+    writeFileSync(
+      join(agentsDir, "qa-engineer.toml"),
+      `name = "qa-engineer"\ndescription = "Morning Star QA Engineer: test planning, automated tests, verification evidence, and acceptance validation."\ndeveloper_instructions = """\nYou are the Morning Star \`qa-engineer\` role.\nThis Codex custom agent file is a thin routing shell, not the full role prompt.\n\nMandatory first steps:\n1. Load \`mstar-harness-core\`.\n2. Load \`mstar-host\`; detect Codex and read \`references/codex.md\`.\n3. Load \`mstar-roles\` and read \`references/qa-engineer.md\`.\n\nExecute the assigned QA scope personally and return Completion Report v2 with reproducible evidence.\nDo not spawn dev or QC roles unless the Assignment explicitly says \`Delegation: allowed (...)\`.\n"""\n`,
+      "utf8",
+    );
+
+    const stale = runDoctorCli(["doctor", "--target", "codex", "--scope", "project"], pathValue, home, projectRoot);
+    expect(stale.exitCode).toBe(1);
+    const parsed = JSON.parse(stale.stdout) as {
+      code?: string;
+      details?: { errors?: string[]; retiredAgents?: string[]; recovery?: string };
+    };
+    expect(parsed.code).toBe("doctor.unhealthy");
+    expect(parsed.details?.retiredAgents?.join("\n")).toContain("qa-engineer.toml");
+    expect(parsed.details?.retiredAgents?.join("\n")).toContain("qc-specialist-3.toml");
+    expect(parsed.details?.errors?.join("\n")).toContain("qa-engineer.toml");
+    expect(parsed.details?.errors?.join("\n")).toContain("qc-specialist-3.toml");
+    expect(parsed.details?.recovery).toContain("mstar-harness init --target codex --scope project");
+  }, 20_000);
+
+  test("doctor --target agy --scope project flags retired qc-specialist-3 and qa-engineer shells and passes when clean", () => {
+    const home = tempProject();
+    const projectRoot = tempProject();
+    const binDir = setupHealthyAgyFixture(home, projectRoot);
+    const nodeDir = stubNode(aboveFloorNodeVersion);
+    const pathValue = `${binDir}:${nodeDir}:${ISOLATED_PATH}`;
+
+    const healthy = runDoctorCli(["doctor", "--target", "agy", "--scope", "project"], pathValue, home, projectRoot);
+    expect(healthy.exitCode).toBe(0);
+    expect((JSON.parse(healthy.stdout) as { code?: string }).code).toBe("doctor.ok");
+
+    const agentsDir = join(projectRoot, ".agents", "agents");
+    writeFileSync(
+      join(agentsDir, "qc-specialist-3.md"),
+      `---\nname: qc-specialist-3\ndescription: "Quality Control Specialist (Reviewer #3) - code review (diff, logic, performance/reliability). Not a test runner."\nsubagent: true\nmainAgent: false\nmodel: inherit\ntools:\n  - read_file\n---\n\nUse the drt skill and act as qc-specialist-3.\n`,
+      "utf8",
+    );
+    writeFileSync(
+      join(agentsDir, "qa-engineer.md"),
+      `---\nname: qa-engineer\ndescription: "QA Engineer - tiered L4 acceptance (DoD mapping, residual verify, report-only); dispatched when PM sets QA gate mandatory."\nsubagent: true\nmainAgent: false\nmodel: inherit\ntools:\n  - read_file\n  - write_file\n  - edit_file\n  - run_command\n---\n\nUse the drt skill and act as qa-engineer.\n`,
+      "utf8",
+    );
+
+    const stale = runDoctorCli(["doctor", "--target", "agy", "--scope", "project"], pathValue, home, projectRoot);
+    expect(stale.exitCode).toBe(1);
+    const parsed = JSON.parse(stale.stdout) as {
+      code?: string;
+      details?: { errors?: string[]; retiredAgents?: string[]; recovery?: string };
+    };
+    expect(parsed.code).toBe("doctor.unhealthy");
+    expect(parsed.details?.retiredAgents?.join("\n")).toContain("qa-engineer.md");
+    expect(parsed.details?.retiredAgents?.join("\n")).toContain("qc-specialist-3.md");
+    expect(parsed.details?.errors?.join("\n")).toContain("qa-engineer.md");
+    expect(parsed.details?.errors?.join("\n")).toContain("qc-specialist-3.md");
+    expect(parsed.details?.recovery).toContain("mstar-harness init --target agy --scope project");
+  }, 20_000);
+
+  test("bare doctor with multiple detected targets returns doctor.ok when all healthy and doctor.unhealthy when one fails", () => {
+    const home = tempProject();
+    const projectRoot = tempProject();
+    const codexBin = setupHealthyCodexFixture(home, projectRoot);
+    const agyBin = setupHealthyAgyFixture(home, projectRoot);
+    const nodeDir = stubNode(aboveFloorNodeVersion);
+    const pathValue = `${codexBin}:${agyBin}:${nodeDir}:${ISOLATED_PATH}`;
+
+    const allHealthy = runDoctorCli(["doctor"], pathValue, home, projectRoot);
+    expect(allHealthy.exitCode).toBe(0);
+    const healthyParsed = JSON.parse(allHealthy.stdout) as {
+      code?: string;
+      data?: { results?: Array<{ target: string; scope: string; exitCode: number }> };
+    };
+    expect(healthyParsed.code).toBe("doctor.ok");
+    expect(healthyParsed.data?.results?.map((entry) => [entry.target, entry.scope, entry.exitCode])).toEqual([
+      ["codex", "project", 0],
+      ["agy", "project", 0],
+    ]);
+
+    writeFileSync(
+      join(projectRoot, ".agents", "agents", "qa-engineer.md"),
+      `---\nname: qa-engineer\ndescription: "QA Engineer - tiered L4 acceptance (DoD mapping, residual verify, report-only); dispatched when PM sets QA gate mandatory."\nsubagent: true\nmainAgent: false\nmodel: inherit\ntools:\n  - read_file\n---\n\nUse the drt skill and act as qa-engineer.\n`,
+      "utf8",
+    );
+
+    const oneUnhealthy = runDoctorCli(["doctor"], pathValue, home, projectRoot);
+    expect(oneUnhealthy.exitCode).toBe(1);
+    const unhealthyParsed = JSON.parse(oneUnhealthy.stdout) as {
+      code?: string;
+      message?: string;
+      details?: {
+        results?: Array<{ target: string; exitCode: number; result?: { details?: { retiredAgents?: string[] } } }>;
+      };
+    };
+    expect(unhealthyParsed.code).toBe("doctor.unhealthy");
+    expect(unhealthyParsed.message).toContain("agy (project)");
+    const codexEntry = unhealthyParsed.details?.results?.find((entry) => entry.target === "codex");
+    const agyEntry = unhealthyParsed.details?.results?.find((entry) => entry.target === "agy");
+    expect(codexEntry?.exitCode).toBe(0);
+    expect(agyEntry?.exitCode).toBe(1);
+    expect(agyEntry?.result?.details?.retiredAgents?.join("\n")).toContain("qa-engineer.md");
+  }, 20_000);
+
   test("the scope-split recovery is real: the same flat row does not block a global-scope v2 init", () => {
     const root = tempProject();
     writeFileSync(join(root, "opencode.json"), JSON.stringify({

@@ -1,20 +1,35 @@
 #!/usr/bin/env node
 import fs from "node:fs";
-import { resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
+import os from "node:os";
+import { resolveProcessHarnessDir, resolveProjectRoot } from "@mstar-harness/engine/kernel";
+import { agyAgentsRoot, refusalEnvelope, type CommandDefinition, type CommandEnvelope } from "@mstar-harness/commands/lazy";
 import { Command, CommanderError, Option } from "commander";
 import path from "node:path";
 import pc from "picocolors";
 import { getAdapter } from "./adapters";
+import {
+  validateRetiredAgyProductAgent,
+  validateRetiredAgyQaAgent,
+  validateRetiredAgyQc3Agent,
+} from "./adapters/agy-agent-files";
+import {
+  validateRetiredCodexProductAgent,
+  validateRetiredCodexQaAgent,
+  validateRetiredCodexQc3Agent,
+} from "./adapters/codex-agent-files";
 import { buildModelAssignments } from "./assignment";
-import { cliDefinitionsFor, mapParserError, registerCliCommands } from "./command-adapter";
+import { cliDefinitionsFor, mapParserError, registerCliCommands, writeEnvelope } from "./command-adapter";
 import {
   chooseCliVersion,
+  detectDoctorTargets,
   detectPublishedLatest,
   ensureGlobalCli,
   formatVersionSkewWarning,
+  type DetectedDoctorTarget,
   type EnsureGlobalCliResult,
 } from "./global-cli";
-import { SUPPORTED_TARGETS, type InitOptions } from "./types";
+import { detectInstalledPluginVersion } from "./plugin-version-alignment";
+import { SUPPORTED_TARGETS, type InitOptions, type Scope } from "./types";
 import { parseCsv, readHarnessVersion, readJson, reportSurfaceVersions, writeJson } from "./utils";
 import { registerMcpCommand } from "./mcp/command";
 
@@ -250,7 +265,7 @@ program
   .option("--pm-model <model>", "Optional: model for project-manager (advanced override)")
   .option("--strategic-models <a,b,c>", "Optional: models for architect/prompt-engineer")
   .option("--dev-models <a,b,c>", "Optional: models for fullstack-dev/fullstack-dev-2/frontend-dev")
-  .option("--qc-models <a,b,c>", "Optional: models for qc trio")
+  .option("--qc-models <a,b,c>", "Optional: models for qc seats")
   .option("--other-models <a,b,c>", "Optional: models for remaining roles")
   .action(async (options: InitOptions & { fallbacks?: boolean; globalCli?: boolean }) => {
     await runInit({ ...options, noFallbacks: options.fallbacks === false, noGlobalCli: options.globalCli === false });
@@ -269,7 +284,7 @@ const controlRoot = resolveProcessHarnessDir(invocationCwd);
 
 // see packages/cli/src/command-adapter.ts (cliDefinitionsFor): only the invoked
 // family registers, so an unrelated read does not initialize every domain.
-const definitions = await cliDefinitionsFor(process.argv);
+const definitions = withRetiredAgentDoctorCheck(await cliDefinitionsFor(process.argv));
 registerCliCommands(program, definitions, {
   cwd: invocationCwd,
   controlRoot,
@@ -277,17 +292,220 @@ registerCliCommands(program, definitions, {
 });
 registerMcpCommand(program);
 
-program.parseAsync(process.argv).catch((error: unknown) => {
-  const usage = mapParserError(error, process.argv, definitions);
-  if (usage !== null) {
-    console.log(JSON.stringify(usage));
-    process.exitCode = usage.exitCode;
-    return;
+function collectRetiredAgentFindings(target: string, scope: Scope, projectRoot: string): string[] {
+  if (target === "codex") {
+    const agentsDir = scope === "global"
+      ? path.join(os.homedir(), ".codex", "agents")
+      : path.join(projectRoot, ".codex", "agents");
+    return [
+      ...validateRetiredCodexQaAgent(path.join(agentsDir, "qa-engineer.toml"), scope),
+      ...validateRetiredCodexProductAgent(path.join(agentsDir, "product-manager.toml"), scope),
+      ...validateRetiredCodexQc3Agent(path.join(agentsDir, "qc-specialist-3.toml"), scope),
+    ];
   }
-  if (error instanceof CommanderError) {
-    process.exitCode = error.exitCode;
-    return;
+  if (target === "agy") {
+    const agentsDir = scope === "global"
+      ? agyAgentsRoot()
+      : path.join(projectRoot, ".agents", "agents");
+    return [
+      ...validateRetiredAgyQaAgent(path.join(agentsDir, "qa-engineer.md"), scope),
+      ...validateRetiredAgyProductAgent(path.join(agentsDir, "product-manager.md"), scope),
+      ...validateRetiredAgyQc3Agent(path.join(agentsDir, "qc-specialist-3.md"), scope),
+    ];
   }
-  console.error(pc.red(`Setup failed: ${error instanceof Error ? error.message : String(error)}`));
-  process.exitCode = 1;
-});
+  return [];
+}
+
+function augmentDoctorEnvelopeWithRetiredAgents(
+  envelope: CommandEnvelope,
+  target: "codex" | "agy",
+  scope: Scope,
+  cwd: string,
+): CommandEnvelope {
+  const retiredAgents = collectRetiredAgentFindings(target, scope, resolveProjectRoot(cwd));
+  if (retiredAgents.length === 0) return envelope;
+  const recoveryHint = `mstar-harness init --target ${target} --scope ${scope}`;
+  if (envelope.status === "ok") {
+    const baseData = envelope.data !== null && typeof envelope.data === "object"
+      ? envelope.data as Record<string, unknown>
+      : {};
+    const existingErrors = Array.isArray(baseData.errors) ? baseData.errors as string[] : [];
+    const errors = [...existingErrors, ...retiredAgents];
+    return refusalEnvelope({
+      command: "doctor",
+      status: "refused",
+      code: "doctor.unhealthy",
+      exitCode: 1,
+      message: `${errors.length} issue(s)`,
+      details: { ...baseData, errors, retiredAgents },
+      recovery: `Run: ${recoveryHint}`,
+    });
+  }
+  if (envelope.status === "refused" && envelope.code === "doctor.unhealthy") {
+    const baseDetails = envelope.details !== undefined ? envelope.details : {};
+    const existingErrors = Array.isArray(baseDetails.errors) ? baseDetails.errors as string[] : [];
+    const errors = [...existingErrors, ...retiredAgents];
+    const existingRecovery = typeof baseDetails.recovery === "string" ? baseDetails.recovery : "";
+    const recovery = existingRecovery.includes(recoveryHint)
+      ? existingRecovery
+      : existingRecovery === ""
+        ? `Run: ${recoveryHint}`
+        : `${existingRecovery} Run: ${recoveryHint}`;
+    return refusalEnvelope({
+      command: "doctor",
+      status: "refused",
+      code: "doctor.unhealthy",
+      exitCode: 1,
+      message: `${errors.length} issue(s)`,
+      details: { ...baseDetails, errors, retiredAgents },
+      recovery,
+    });
+  }
+  return envelope;
+}
+
+// see packages/commands/src/families/local.ts (doctor): retired-agent checks run
+// in the CLI wrapper so explicit and auto-detected invocations share one path.
+function withRetiredAgentDoctorCheck(
+  rawDefinitions: readonly CommandDefinition[],
+): readonly CommandDefinition[] {
+  return rawDefinitions.map((entry) => {
+    if (entry.id !== "doctor") return entry;
+    return {
+      ...entry,
+      async execute(input, context) {
+        const envelope = await entry.execute(input, context);
+        const parsed = input as { target?: unknown; scope?: unknown };
+        const target = typeof parsed.target === "string" ? parsed.target : "";
+        const scope: Scope = parsed.scope === "global" ? "global" : "project";
+        if (target !== "codex" && target !== "agy") return envelope;
+        return augmentDoctorEnvelopeWithRetiredAgents(envelope, target, scope, context.cwd);
+      },
+    };
+  });
+}
+
+function parseBareDoctorInvocation(argv: readonly string[]): { bare: true; scope?: Scope; args: string[] } | { bare: false } {
+  const args = argv.slice(2);
+  if (args[0] !== "doctor") return { bare: false };
+  if (args.includes("-h") || args.includes("--help")) return { bare: false };
+  if (args.some((token) => token === "--target" || token.startsWith("--target="))) return { bare: false };
+  let scope: Scope | undefined;
+  for (let index = 1; index < args.length; index++) {
+    const token = args[index]!;
+    if (token === "--scope" && (args[index + 1] === "project" || args[index + 1] === "global")) {
+      scope = args[index + 1] as Scope;
+      index++;
+      continue;
+    }
+    if (token === "--scope=project" || token === "--scope=global") {
+      scope = token.slice("--scope=".length) as Scope;
+      continue;
+    }
+    return { bare: false };
+  }
+  return { bare: true, scope, args };
+}
+
+async function parseCli(argv: string[]): Promise<void> {
+  await program.parseAsync(argv).catch((error: unknown) => {
+    const usage = mapParserError(error, argv, definitions);
+    if (usage !== null) {
+      console.log(JSON.stringify(usage));
+      process.exitCode = usage.exitCode;
+      return;
+    }
+    if (error instanceof CommanderError) {
+      process.exitCode = error.exitCode;
+      return;
+    }
+    console.error(pc.red(`Setup failed: ${error instanceof Error ? error.message : String(error)}`));
+    process.exitCode = 1;
+  });
+}
+
+const bareDoctor = parseBareDoctorInvocation(process.argv);
+if (bareDoctor.bare) {
+  const resolvedProjectRoot = resolveProjectRoot(invocationCwd);
+  const detected: DetectedDoctorTarget[] = detectDoctorTargets({
+    projectRoot: resolvedProjectRoot,
+    scope: bareDoctor.scope,
+  });
+  if (detected.length === 0) {
+    const supported = SUPPORTED_TARGETS.join(", ");
+    writeEnvelope(refusalEnvelope({
+      command: "doctor",
+      status: "refused",
+      code: "doctor.target-undetected",
+      exitCode: 1,
+      message: bareDoctor.scope === undefined
+        ? "No configured Morning Star host target was detected in this project or home directory."
+        : `No configured Morning Star host target was detected for --scope ${bareDoctor.scope}.`,
+      details: {
+        detectedTargets: [],
+        supportedTargets: [...SUPPORTED_TARGETS],
+        projectRoot: resolvedProjectRoot,
+        ...(bareDoctor.scope === undefined ? {} : { scope: bareDoctor.scope }),
+      },
+      recovery: `Specify a host target explicitly: mstar doctor --target <${supported}> [--scope project|global]`,
+    }));
+  } else if (detected.length === 1) {
+    const single = detected[0]!;
+    void parseCli([process.argv[0]!, process.argv[1]!, "doctor", "--target", single.target, "--scope", single.scope]);
+  } else {
+    const doctorDef = definitions.find((entry) => entry.id === "doctor");
+    if (doctorDef === undefined) {
+      throw new Error("doctor command definition is unavailable.");
+    }
+    const results = [];
+    for (const entry of detected) {
+      const controller = new AbortController();
+      const envelope = await doctorDef.execute(
+        { target: entry.target, scope: entry.scope },
+        {
+          cwd: invocationCwd,
+          controlRoot,
+          versions: reportSurfaceVersions,
+          signal: controller.signal,
+          effects: {
+            readInput: async () => "",
+            spawn: () => { throw new Error("spawn unavailable during doctor auto-detect"); },
+            writeStderr: (message) => process.stderr.write(`${message}\n`),
+            startDashboard: async () => { throw new Error("startDashboard unavailable during doctor auto-detect"); },
+            openBrowser: async () => { throw new Error("openBrowser unavailable during doctor auto-detect"); },
+            detectPluginVersion: ({ target, scope }) => detectInstalledPluginVersion(target as typeof entry.target, scope as Scope),
+          },
+        },
+      );
+      results.push({ target: entry.target, scope: entry.scope, status: envelope.status, exitCode: envelope.exitCode, result: envelope });
+    }
+    const unhealthy = results.filter((entry) => entry.exitCode !== 0);
+    const details = {
+      detectedTargets: detected,
+      results,
+    };
+    if (unhealthy.length === 0) {
+      writeEnvelope({
+        version: 1,
+        command: "doctor",
+        status: "ok",
+        code: "doctor.ok",
+        exitCode: 0,
+        data: details,
+      });
+    } else {
+      const names = unhealthy.map((entry) => `${entry.target} (${entry.scope})`).join(", ");
+      writeEnvelope(refusalEnvelope({
+        command: "doctor",
+        status: "refused",
+        code: "doctor.unhealthy",
+        exitCode: 1,
+        message: `${unhealthy.length} of ${results.length} detected target(s) reported issues: ${names}`,
+        details,
+        recovery: "Inspect the reported targets individually with `mstar doctor --target <target> --scope <scope>` and resolve each finding.",
+      }));
+    }
+  }
+} else {
+  void parseCli(process.argv);
+}

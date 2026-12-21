@@ -201,66 +201,259 @@ function isLegacyProductShell(text: string): boolean {
   return LEGACY_PRODUCT_SHELLS.has(text.replace(/\r\n/g, "\n").trimEnd());
 }
 
-function inspectRetiredProduct(target: string): "missing" | "managed" | "unknown" {
+// Former QC #3 shells shipped before the role was retired.
+// see skills/mstar-roles/SKILL.md
+const LEGACY_QC3_SHELLS = new Set(
+  [
+    `---
+name: qc-specialist-3
+description: "Quality Control Specialist (Reviewer #3) - code review (diff, logic, performance/reliability). Not a test runner."
+subagent: true
+mainAgent: false
+model: inherit
+tools:
+  - read_file
+---
+
+Use the drt skill and act as qc-specialist-3.`,
+    `---
+name: qc-specialist-3
+description: "Quality Control Specialist (Reviewer #3) - code review (diff, logic, performance/reliability). Not a test runner."
+subagent: true
+mainAgent: false
+model: inherit
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - run_command
+---
+
+Use the drt skill and act as qc-specialist-3.`,
+    `---
+name: qc-specialist-3
+description: "Quality Control Specialist (Reviewer #3) - code review (diff, logic, performance/reliability). Not a test runner."
+subagent: true
+mainAgent: false
+model: inherit
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - run_command
+---
+
+You are the Morning Star \`qc-specialist-3\` role with parameters \`role_id=qc-specialist-3\`, \`reviewer_index=3\`, \`focus=performance_reliability\`, \`report_suffix=qc3\`.
+This Antigravity custom agent file is a thin routing shell, not the full role prompt.
+
+Mandatory first steps:
+1. Load \`mstar-harness-core\`.
+2. Load \`mstar-host\`; detect \`agy\` and read \`references/host-quirks.md\` (\u00a7 \`agy\`).
+3. Load \`mstar-roles\` and read \`references/qc-specialist-shared.md\`.
+4. Follow the Assignment's \`delegation\`, \`working_branch\`, and read-only/writable boundaries strictly.
+
+Review only the assigned scope. Produce the QC report and Completion Report v2 required by the Assignment.
+Do not modify implementation code or spawn other roles unless the Assignment explicitly says \`Delegation: allowed (...)\`.`,
+  ].map((text) => text.replace(/\r\n/g, "\n").trimEnd()),
+);
+
+// Former QA shells shipped before PM Acceptance replaced the role.
+// see packages/cli/src/adapters/codex-agent-files.ts
+const LEGACY_QA_SHELLS = new Set(
+  [
+    `---
+name: qa-engineer
+description: "QA Engineer - tiered L4 acceptance (DoD mapping, residual verify, report-only); dispatched when PM sets QA gate mandatory."
+subagent: true
+mainAgent: false
+model: inherit
+tools:
+  - read_file
+---
+
+Use the drt skill and act as qa-engineer.`,
+    `---
+name: qa-engineer
+description: "QA Engineer - tiered L4 acceptance (DoD mapping, residual verify, report-only); dispatched when PM sets QA gate mandatory."
+subagent: true
+mainAgent: false
+model: inherit
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - run_command
+---
+
+Use the drt skill and act as qa-engineer.`,
+    `---
+name: qa-engineer
+description: "QA Engineer - test planning, automated tests, verification evidence, and acceptance validation."
+subagent: true
+mainAgent: false
+model: inherit
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - run_command
+---
+
+Use the drt skill and act as qa-engineer.`,
+    `---
+name: qa-engineer
+description: "QA Engineer - tiered L4 acceptance (DoD mapping, residual verify, report-only); dispatched when PM sets QA gate mandatory."
+subagent: true
+mainAgent: false
+model: inherit
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - run_command
+---
+
+You are the Morning Star \`qa-engineer\` role.
+This Antigravity custom agent file is a thin routing shell, not the full role prompt.
+
+Mandatory first steps:
+1. Load \`mstar-harness-core\`.
+2. Load \`mstar-host\`; detect \`agy\` and read \`references/host-quirks.md\` (\u00a7 \`agy\`).
+3. Load \`mstar-roles\` and read \`references/qa-engineer.md\`.
+4. Follow the Assignment's \`delegation\`, \`working_branch\`, and read-only/writable boundaries strictly.
+
+Execute the assigned QA scope personally and return Completion Report v2 with reproducible evidence.
+Do not spawn dev or QC roles unless the Assignment explicitly says \`Delegation: allowed (...)\`.`,
+    `---
+name: qa-engineer
+description: "QA Engineer - test planning, automated tests, verification evidence, and acceptance validation."
+subagent: true
+mainAgent: false
+model: inherit
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - run_command
+---
+
+You are the Morning Star \`qa-engineer\` role.
+This Antigravity custom agent file is a thin routing shell, not the full role prompt.
+
+Mandatory first steps:
+1. Load \`mstar-harness-core\`.
+2. Load \`mstar-host\`; detect \`agy\` and read \`references/host-quirks.md\` (\u00a7 \`agy\`).
+3. Load \`mstar-roles\` and read \`references/qa-engineer.md\`.
+4. Follow the Assignment's \`delegation\`, \`working_branch\`, and read-only/writable boundaries strictly.
+
+Execute the assigned QA scope personally and return Completion Report v2 with reproducible evidence.
+Do not spawn dev or QC roles unless the Assignment explicitly says \`Delegation: allowed (...)\`.`,
+  ].map((text) => text.replace(/\r\n/g, "\n").trimEnd()),
+);
+
+type RetiredAgyShell = {
+  label: string;
+  managed: (text: string) => boolean;
+};
+
+const RETIRED_QA: RetiredAgyShell = {
+  label: "QA agent",
+  managed: (text) => LEGACY_QA_SHELLS.has(text.replace(/\r\n/g, "\n").trimEnd()),
+};
+const RETIRED_PRODUCT: RetiredAgyShell = { label: "product agent", managed: isLegacyProductShell };
+const RETIRED_QC3: RetiredAgyShell = {
+  label: "QC-3 agent",
+  managed: (text) => LEGACY_QC3_SHELLS.has(text.replace(/\r\n/g, "\n").trimEnd()),
+};
+
+function inspectRetiredShell(target: string, shell: RetiredAgyShell): "missing" | "managed" | "unknown" {
   checkParent(target);
   const stat = statIfPresent(target);
   if (!stat) return "missing";
   if (!stat.isFile()) return "unknown";
   const fd = fs.openSync(target, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
   try {
-    return isLegacyProductShell(fs.readFileSync(fd, "utf8")) ? "managed" : "unknown";
+    return shell.managed(fs.readFileSync(fd, "utf8")) ? "managed" : "unknown";
   } finally {
     fs.closeSync(fd);
   }
 }
 
-function unknownProductNote(target: string): string {
-  return `Retired product agent has unknown ownership: ${target}. Preserved it; review and migrate any custom instructions, then move or remove this file yourself if it should no longer be selectable.`;
+function unknownRetiredNote(target: string, shell: RetiredAgyShell): string {
+  return `Retired ${shell.label} has unknown ownership: ${target}. Preserved it; review and migrate any custom instructions, then move or remove this file yourself if it should no longer be selectable.`;
 }
 
-/** Retire only a recognizable former product shell; anything else is preserved and reported. */
-export function retireAgyProductAgent(target: string, dryRun: boolean): string[] {
+function retireAgyShell(shell: RetiredAgyShell, target: string, dryRun: boolean): string[] {
   let status: "missing" | "managed" | "unknown";
   try {
-    status = inspectRetiredProduct(target);
+    status = inspectRetiredShell(target, shell);
   } catch (error) {
-    throw new Error(`Could not inspect retired product agent ${target}. Check the agent directory and permissions, then re-run init: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(`Could not inspect retired ${shell.label} ${target}. Check the agent directory and permissions, then re-run init: ${error instanceof Error ? error.message : String(error)}`);
   }
   if (status === "missing") return [];
-  if (status === "unknown") return [unknownProductNote(target)];
-  if (dryRun) return [`Would retire managed product agent outside Antigravity discovery with a backup: ${target}`];
+  if (status === "unknown") return [unknownRetiredNote(target, shell)];
+  if (dryRun) return [`Would retire managed ${shell.label} outside Antigravity discovery with a backup: ${target}`];
   const backup = `${target}.${randomUUID()}${BACKUP_SUFFIX}`;
   try {
     fs.closeSync(fs.openSync(backup, "wx", 0o600));
     fs.renameSync(target, backup);
   } catch (error) {
-    throw new Error(`Could not retire product agent ${target}; inspect any reserved backup at ${backup}, check the directory and permissions, then re-run init: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(`Could not retire ${shell.label} ${target}; inspect any reserved backup at ${backup}, check the directory and permissions, then re-run init: ${error instanceof Error ? error.message : String(error)}`);
   }
   try {
-    if (inspectRetiredProduct(backup) !== "managed") {
+    if (inspectRetiredShell(backup, shell) !== "managed") {
       try {
         fs.linkSync(backup, target);
-        return [`Product agent changed during retirement; restored ${target} and preserved ${backup}. ${unknownProductNote(target)}`];
+        return [`${shell.label} changed during retirement; restored ${target} and preserved ${backup}. ${unknownRetiredNote(target, shell)}`];
       } catch (error) {
-        throw new Error(`Product agent changed during retirement; preserved it at ${backup}, but could not restore ${target}: ${error instanceof Error ? error.message : String(error)}. Review both paths and restore or migrate the backup yourself.`);
+        throw new Error(`${shell.label} changed during retirement; preserved it at ${backup}, but could not restore ${target}: ${error instanceof Error ? error.message : String(error)}. Review both paths and restore or migrate the backup yourself.`);
       }
     }
   } catch (error) {
-    throw new Error(`Could not confirm retired product agent; preserved captured entry at ${backup}. Review it and ${target} before re-running init: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(`Could not confirm retired ${shell.label}; preserved captured entry at ${backup}. Review it and ${target} before re-running init: ${error instanceof Error ? error.message : String(error)}`);
   }
-  return [`Retired managed product agent to ${backup}; preserved its contents outside Antigravity discovery.`];
+  return [`Retired managed ${shell.label} to ${backup}; preserved its contents outside Antigravity discovery.`];
+}
+
+function validateRetiredAgyShell(shell: RetiredAgyShell, target: string, scope: string): string[] {
+  try {
+    const status = inspectRetiredShell(target, shell);
+    if (status === "missing") return [];
+    if (status === "unknown") return [unknownRetiredNote(target, shell)];
+    return [`Retired managed ${shell.label} is still selectable: ${target}. Run: mstar-harness init --target agy --scope ${scope}`];
+  } catch (error) {
+    return [`Could not inspect retired ${shell.label} ${target}: ${error instanceof Error ? error.message : String(error)}. Check the agent directory and permissions, then run: mstar-harness init --target agy --scope ${scope}`];
+  }
+}
+
+/** Retire only a recognizable former QA shell; anything else is preserved and reported. */
+export function retireAgyQaAgent(target: string, dryRun: boolean): string[] {
+  return retireAgyShell(RETIRED_QA, target, dryRun);
+}
+
+/** Doctor check for the retired QA shell; see `retireAgyQaAgent`. */
+export function validateRetiredAgyQaAgent(target: string, scope: string): string[] {
+  return validateRetiredAgyShell(RETIRED_QA, target, scope);
+}
+
+/** Retire only a recognizable former product shell; anything else is preserved and reported. */
+export function retireAgyProductAgent(target: string, dryRun: boolean): string[] {
+  return retireAgyShell(RETIRED_PRODUCT, target, dryRun);
 }
 
 /** Doctor check for the retired product shell; see `retireAgyProductAgent`. */
 export function validateRetiredAgyProductAgent(target: string, scope: string): string[] {
-  try {
-    const status = inspectRetiredProduct(target);
-    if (status === "missing") return [];
-    if (status === "unknown") return [unknownProductNote(target)];
-    return [`Retired managed product agent is still selectable: ${target}. Run: mstar-harness init --target agy --scope ${scope}`];
-  } catch (error) {
-    return [`Could not inspect retired product agent ${target}: ${error instanceof Error ? error.message : String(error)}. Check the agent directory and permissions, then run: mstar-harness init --target agy --scope ${scope}`];
-  }
+  return validateRetiredAgyShell(RETIRED_PRODUCT, target, scope);
+}
+
+/** Retire only a recognizable former QC-3 shell; anything else is preserved and reported. */
+export function retireAgyQc3Agent(target: string, dryRun: boolean): string[] {
+  return retireAgyShell(RETIRED_QC3, target, dryRun);
+}
+
+/** Doctor check for the retired QC-3 shell; see `retireAgyQc3Agent`. */
+export function validateRetiredAgyQc3Agent(target: string, scope: string): string[] {
+  return validateRetiredAgyShell(RETIRED_QC3, target, scope);
 }
 
 /** Validate every Antigravity custom agent markdown file in `sourceDir` against `targetDir`. */

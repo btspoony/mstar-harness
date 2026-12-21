@@ -14,7 +14,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, sy
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { defaultDetectVersion, ensureGlobalCli, formatCliDoctorNote, formatVersionSkewWarning } from "./global-cli";
+import { defaultDetectVersion, detectDoctorTargets, ensureGlobalCli, formatCliDoctorNote, formatVersionSkewWarning } from "./global-cli";
 import { readHarnessVersion } from "./utils";
 
 // Synthetic version tokens: the helper only needs a well-formed, distinct
@@ -155,6 +155,36 @@ describe("formatCliDoctorNote", () => {
     expect(formatCliDoctorNote(SYNTH_VERSION, SYNTH_VERSION)).toBe(
       `CLI on PATH: mstar-harness ${SYNTH_VERSION} (matching)`,
     );
+  });
+});
+
+describe("detectDoctorTargets", () => {
+  test("returns empty when neither project nor global host markers exist", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "mstar-detect-empty-"));
+    try {
+      const project = path.join(root, "project");
+      const home = path.join(root, "home");
+      mkdirSync(project, { recursive: true });
+      mkdirSync(home, { recursive: true });
+      expect(detectDoctorTargets({ projectRoot: project, home })).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("prefers project markers over global markers when scope is omitted", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "mstar-detect-pref-"));
+    try {
+      const project = path.join(root, "project");
+      const home = path.join(root, "home");
+      mkdirSync(path.join(project, ".codex"), { recursive: true });
+      mkdirSync(path.join(home, ".config", "opencode"), { recursive: true });
+      writeFileSync(path.join(home, ".config", "opencode", "opencode.json"), "{}");
+      expect(detectDoctorTargets({ projectRoot: project, home })).toEqual([{ target: "codex", scope: "project" }]);
+      expect(detectDoctorTargets({ projectRoot: project, home, scope: "global" })).toEqual([{ target: "opencode", scope: "global" }]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

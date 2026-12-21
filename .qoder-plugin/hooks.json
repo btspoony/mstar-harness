@@ -32,6 +32,17 @@
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${QODER_PLUGIN_ROOT}/.qoder-plugin/hooks/mstar-verify-stop.mjs\"",
+            "timeout": 120
+          }
+        ]
+      }
     ]
   }
 }

@@ -1002,7 +1002,7 @@
     },
     {
       "ruleId": "dispatch.sdd-wave",
-      "title": "SDD implement wave rules: serial implementers, fresh reviewer each, sticky session exception, file handoffs, review-package diffs, tri-review N=3",
+      "title": "SDD implement wave rules: serial implementers, fresh reviewer each, sticky session exception, file handoffs, review-package diffs, risk-selected QC seats",
       "owner": "skills/mstar-dispatch-gates/SKILL.md",
       "sourceRef": {
         "anchor": "## SDD implement 波次（PM only）",

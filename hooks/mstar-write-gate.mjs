@@ -12,7 +12,7 @@ var __esm = (fn, res, err) => () => {
   return res;
 };
 
-// packages/engine/dist/chunks/index-ry0j9jvx.js
+// packages/engine/dist/chunks/index-c80c05gw.js
 import { existsSync, mkdirSync, readFileSync as readFileSync2, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve as resolve2 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -217,6 +217,7 @@ function validateCompletionRecord(value, what, route) {
   const allowed = ["source_branch", "source_sha", "worktree_path", "review_base", "review_head", "qc", "acceptance", "qa", "delivery", "completed_by", "completed_at", "operation_id", "evidence_file"];
   const violations = Object.keys(value).filter((key) => !allowed.includes(key)).map((key) => invalid("coordination.row.completion-field", `${what} has unexpected key: ${key}`));
   const reportOnly = route === "standalone-report-only";
+  const allowMissingScope = reportOnly || route === "standalone-development";
   if (!(reportOnly && value.source_branch === null) && !isNonEmptyString2(value.source_branch)) {
     violations.push(invalid("coordination.row.completion-field", `${what}.source_branch must identify the recorded source branch`));
   }
@@ -232,15 +233,15 @@ function validateCompletionRecord(value, what, route) {
   }
   for (const key of ["source_sha", "review_head"]) {
     const item = value[key];
-    if (!(reportOnly && item === null) && (typeof item !== "string" || !GIT_SHA.test(item))) {
-      violations.push(invalid("coordination.row.completion-field", `${what}.${key} must be a full Git object id${reportOnly ? " or null" : ""}`));
+    if (!(allowMissingScope && item === null) && (typeof item !== "string" || !GIT_SHA.test(item))) {
+      violations.push(invalid("coordination.row.completion-field", `${what}.${key} must be a full Git object id${allowMissingScope ? " or null" : ""}`));
     }
   }
   if (value.review_base !== undefined && value.review_base !== null && (typeof value.review_base !== "string" || !GIT_SHA.test(value.review_base))) {
     violations.push(invalid("coordination.row.completion-field", `${what}.review_base must be a full Git object id or null`));
   }
-  if (!(reportOnly && value.worktree_path === null) && (!isNonEmptyString2(value.worktree_path) || !isAbsolute(value.worktree_path))) {
-    violations.push(invalid("coordination.row.completion-field", `${what}.worktree_path must be an absolute source checkout${reportOnly ? " or null" : ""}`));
+  if (!(allowMissingScope && value.worktree_path === null) && (!isNonEmptyString2(value.worktree_path) || !isAbsolute(value.worktree_path))) {
+    violations.push(invalid("coordination.row.completion-field", `${what}.worktree_path must be an absolute source checkout${allowMissingScope ? " or null" : ""}`));
   }
   if (!isPlainObject2(value.qc)) {
     violations.push(invalid("coordination.row.completion-field", `${what}.qc must record QC evidence`));
@@ -4460,11 +4461,11 @@ var CoordinationError2, writeAuthorizations, PLAN_PROGRESS_STATUSES2, SHA256_HEX
       return this.issues.length === 0;
     }
   });
-}, ZodRealError, parse2, parseAsync, safeParse, safeParseAsync, encode, decode, encodeAsync, decodeAsync, safeEncode, safeDecode, safeEncodeAsync, safeDecodeAsync, ZodType, _ZodString, ZodString, ZodStringFormat, ZodISODateTime, ZodISODate, ZodISOTime, ZodISODuration, ZodEmail, ZodGUID, ZodUUID, ZodURL, ZodEmoji, ZodNanoID, ZodCUID, ZodCUID2, ZodULID, ZodXID, ZodKSUID, ZodIPv4, ZodIPv6, ZodCIDRv4, ZodCIDRv6, ZodBase64, ZodBase64URL, ZodE164, ZodJWT, ZodNumber, ZodNumberFormat, ZodBoolean, ZodUnknown, ZodNever, ZodArray, ZodObject, ZodUnion, ZodIntersection, ZodEnum, ZodLiteral, ZodTransform, ZodOptional, ZodExactOptional, ZodNullable, ZodDefault, ZodPrefault, ZodNonOptional, ZodCatch, ZodPipe, ZodReadonly, ZodCustom, StoreError2, ExecutionError2, WORKFLOW_SNAPSHOT_FILE2 = "snapshot.json", WORKFLOW_LIFECYCLE_STATUSES2, WORKFLOW_TERMINAL_STATUSES2, WORKFLOW_LIFECYCLE_TYPES2, WORKFLOW_DELIVERY_KINDS2, WORKFLOW_COMPOUND_OUTCOMES2, WORKFLOW_OPERATION_CHECKOUT_PURPOSES2, WORKFLOW_OPERATION_CHECKOUT_STATES2, LEASE_DATE_PART, LEASE_RFC3339_Z_RE, LEASE_DATE_ONLY_RE, PLAN_STATUSES, ISSUE_KINDS2, ISSUE_SEVERITIES2, TERMINAL_DISPOSITIONS2, ISSUE_DISPOSITIONS2, ISSUE_RELATIONS2, ISSUE_PROVENANCE_KINDS2, ISSUE_PAYLOAD_SCHEMAS2, ISSUE_ACTIONS2, ISSUE_ACTION_NAMES2, OBSOLETE_RECOVERY, ISSUE_BATCH_LIMIT2 = 100, revisionSchema, batchIdSchema, expectStoreSchema, addOperation, occurrenceOperation, triageOperation, reopenOperation, linkOperation, assignMilestoneOperation, closeOperations, operationSchemas, ISSUE_BATCH_SCHEMA2, publishedBatchDocument, ISSUE_BATCH_JSON_SCHEMA2, MOVE_COLUMNS2, TOKEN_KEY_DECODER, GITIGNORE_SNIPPET = `# Morning Star harness: the process root stays local.
+}, ZodRealError, parse2, parseAsync, safeParse, safeParseAsync, encode, decode, encodeAsync, decodeAsync, safeEncode, safeDecode, safeEncodeAsync, safeDecodeAsync, ZodType, _ZodString, ZodString, ZodStringFormat, ZodISODateTime, ZodISODate, ZodISOTime, ZodISODuration, ZodEmail, ZodGUID, ZodUUID, ZodURL, ZodEmoji, ZodNanoID, ZodCUID, ZodCUID2, ZodULID, ZodXID, ZodKSUID, ZodIPv4, ZodIPv6, ZodCIDRv4, ZodCIDRv6, ZodBase64, ZodBase64URL, ZodE164, ZodJWT, ZodNumber, ZodNumberFormat, ZodBoolean, ZodUnknown, ZodNever, ZodArray, ZodObject, ZodUnion, ZodIntersection, ZodEnum, ZodLiteral, ZodTransform, ZodOptional, ZodExactOptional, ZodNullable, ZodDefault, ZodPrefault, ZodNonOptional, ZodCatch, ZodPipe, ZodReadonly, ZodCustom, BLOCKING_MOVE_PHASES_SQL2 = "'staged','verified','switched'", ISSUE_MOVES_BLOCKING_SOURCE_ISSUE_INDEX_SQL, UNSETTLED_OUTBOX_STATES_SQL = "'enqueued','unconfirmed','conflict'", REMOTE_OUTBOX_UNSETTLED_PREDICATE_SQL, REMOTE_OUTBOX_UNSETTLED_INDEX_SQL, COLLABORATION_BASELINE_SQL, StoreError2, ExecutionError2, WORKFLOW_SNAPSHOT_FILE2 = "snapshot.json", WORKFLOW_LIFECYCLE_STATUSES2, WORKFLOW_TERMINAL_STATUSES2, WORKFLOW_LIFECYCLE_TYPES2, WORKFLOW_DELIVERY_KINDS2, WORKFLOW_COMPOUND_OUTCOMES2, WORKFLOW_OPERATION_CHECKOUT_PURPOSES2, WORKFLOW_OPERATION_CHECKOUT_STATES2, LEASE_DATE_PART, LEASE_RFC3339_Z_RE, LEASE_DATE_ONLY_RE, PLAN_STATUSES, ISSUE_KINDS2, ISSUE_SEVERITIES2, TERMINAL_DISPOSITIONS2, ISSUE_DISPOSITIONS2, ISSUE_RELATIONS2, ISSUE_PROVENANCE_KINDS2, ISSUE_PAYLOAD_SCHEMAS2, ISSUE_ACTIONS2, ISSUE_ACTION_NAMES2, OBSOLETE_RECOVERY, ISSUE_BATCH_LIMIT2 = 100, revisionSchema, batchIdSchema, expectStoreSchema, addOperation, occurrenceOperation, triageOperation, reopenOperation, linkOperation, assignMilestoneOperation, closeOperations, operationSchemas, ISSUE_BATCH_SCHEMA2, publishedBatchDocument, ISSUE_BATCH_JSON_SCHEMA2, MOVE_COLUMNS2, TOKEN_KEY_DECODER, GITIGNORE_SNIPPET = `# Morning Star harness: the process root stays local.
 # Tracked results live under .agents/ and .mstarc declares the layout.
 .mstar/
 `, GITIGNORE_PROCESS_ENTRIES;
-var init_index_ry0j9jvx = __esm(() => {
+var init_index_c80c05gw = __esm(() => {
   CoordinationError2 = class CoordinationError2 extends Error {
     code;
     details;
@@ -6771,6 +6772,398 @@ var init_index_ry0j9jvx = __esm(() => {
     ZodType.init(inst, def);
     inst._zod.processJSONSchema = (ctx, json, params) => customProcessor(inst, ctx, json, params);
   });
+  ISSUE_MOVES_BLOCKING_SOURCE_ISSUE_INDEX_SQL = `create index if not exists issue_moves_blocking_source_issue on issue_moves(source_issue_id) where role = 'source' and phase in (${BLOCKING_MOVE_PHASES_SQL2})`;
+  REMOTE_OUTBOX_UNSETTLED_PREDICATE_SQL = `state in (${UNSETTLED_OUTBOX_STATES_SQL})`;
+  REMOTE_OUTBOX_UNSETTLED_INDEX_SQL = `create index if not exists remote_outbox_unsettled on remote_outbox(state, created_at, operation_id) where ${REMOTE_OUTBOX_UNSETTLED_PREDICATE_SQL}`;
+  COLLABORATION_BASELINE_SQL = `
+CREATE TABLE issue_counter(
+  id integer primary key check (id = 1),
+  next_value integer not null check (next_value > 0)
+);
+insert into issue_counter(id, next_value) values (1, 1);
+CREATE TABLE occurrences(
+  id integer primary key,
+  issue_id text not null references issues(id),
+  occurrence_key text not null unique,
+  source_kind text not null,
+  source_identity text not null,
+  root_cause_key text not null,
+  acceptance_key text not null,
+  location text not null,
+  observed_behavior text not null,
+  evidence_json text not null,
+  discovered_at text,
+  recorded_at text not null,
+  imported integer not null default 0 check (imported in (0, 1))
+);
+CREATE TABLE provenance(
+  id integer primary key,
+  issue_id text not null references issues(id),
+  kind text not null,
+  target text not null,
+  source_hash text not null,
+  legacy_project text,
+  legacy_bucket text,
+  legacy_entry_id text,
+  legacy_json text,
+  imported_at text,
+  origin text not null default 'scoped' check (origin in ('scoped','unscoped'))
+);
+CREATE TABLE issue_transitions(
+  id integer primary key,
+  issue_id text not null references issues(id),
+  from_disposition text not null,
+  to_disposition text not null,
+  actor text,
+  occurred_at text,
+  recorded_at text not null,
+  reason text not null,
+  evidence_json text not null,
+  imported integer not null default 0 check (imported in (0, 1)),
+  issue_revision integer not null
+);
+CREATE TABLE issue_sync_state(
+  binding_id text not null,
+  direction text not null,
+  local_id text not null references issues(id),
+  external_id text,
+  item_state text not null check (item_state in ('unbound','pending','applied','failed','skipped')),
+  last_remote_updated_at text,
+  last_error text,
+  last_skip_reason text,
+  revision integer not null,
+  updated_at text not null,
+  pending_target text,
+  last_request_hash text,
+  last_kind_label text,
+  primary key (binding_id, direction, local_id)
+);
+CREATE TABLE sync_cursor(
+  binding_id text not null,
+  direction text not null,
+  cursor text not null,
+  updated_at text not null,
+  primary key (binding_id, direction)
+);
+CREATE TABLE sync_runs(
+  binding_id text not null,
+  direction text not null,
+  run_id text not null,
+  holder_pid integer not null,
+  holder_host text not null,
+  started_at text not null,
+  reason text not null,
+  primary key (binding_id, direction)
+);
+CREATE TABLE "relations"(
+  from_issue text not null references issues(id),
+  relation text not null check (relation in ('related','blocks','duplicate-of','superseded-by')),
+  to_issue text references issues(id),
+  to_ref text,
+  primary key (from_issue, relation, to_issue),
+  check ((to_issue is null) <> (to_ref is null)),
+  check (from_issue is not to_issue),
+  check (relation != 'related' or to_issue is null or from_issue < to_issue)
+);
+CREATE TABLE "collaboration_meta"(
+  id integer primary key check (id = 1),
+  repository_key text not null,
+  mode text not null check (mode in ('local','mirror','remote')),
+  store_id text not null,
+  authority_state text not null check (authority_state in ('staged','active')),
+  authority_epoch integer not null check (authority_epoch > 0),
+  revision integer not null check (revision >= 0),
+  created_at text not null,
+  activated_at text
+);
+CREATE TABLE "collaboration_operations"(
+  key_space text not null check (key_space in ('standalone','composite')),
+  operation_id text not null,
+  execution_store_id text,
+  execution_epoch integer,
+  request_hash text not null,
+  result_json text not null,
+  collaboration_revision integer,
+  committed_at text not null,
+  check (
+    (key_space = 'standalone' and execution_store_id is null and execution_epoch is null
+      and collaboration_revision is null)
+    or (key_space = 'composite' and execution_store_id is not null and execution_epoch is not null
+      and collaboration_revision is not null)
+  )
+);
+CREATE TABLE "cutover_publications"(
+  manifest_id text primary key,
+  phase text not null check (phase in ('verified','source-fenced','active')),
+  source_store_id text not null,
+  source_epoch integer not null,
+  source_schema_version integer not null,
+  source_revision integer not null,
+  manifest_digest text not null,
+  target_store_id text not null,
+  target_epoch integer not null,
+  verified_at text not null,
+  fenced_at text,
+  activated_at text
+);
+CREATE TABLE repository_binding(
+  id integer primary key check (id = 1),
+  provider text not null check (provider = 'linear'),
+  workspace text not null,
+  team text not null,
+  remote_project text not null,
+  revision integer not null check (revision > 0),
+  updated_at text not null
+);
+CREATE TABLE milestones(
+  milestone_id text primary key not null,
+  name text not null check (length(trim(name)) > 0),
+  effort_sessions integer check (
+    effort_sessions is null or
+    (typeof(effort_sessions) = 'integer' and effort_sessions >= 1)
+  ),
+  status text not null default 'planned'
+    check (status in ('planned','active','delivered','dropped')),
+  ordinal integer not null check (typeof(ordinal) = 'integer' and ordinal >= 0),
+  revision integer not null default 1 check (revision > 0),
+  created_at text not null,
+  updated_at text not null
+);
+CREATE TABLE issues(
+  id text primary key,
+  title text not null,
+  kind text not null check (kind in ('bug','risk','improvement','request','decision','review-obligation')),
+  severity text not null check (severity in ('critical','high','medium','low','nit')),
+  disposition text not null default 'open' check (disposition in ('open','resolved','waived','duplicate','superseded','obsolete')),
+  impact text not null,
+  acceptance text not null,
+  owner text,
+  registered_at text,
+  closed_at text,
+  closure_note text,
+  created_at text not null,
+  updated_at text not null,
+  revision integer not null default 1,
+  provider text not null default 'local',
+  external_id text,
+  url text,
+  identity_key text not null unique,
+  issue_ref text not null unique,
+  milestone_id text references milestones(milestone_id)
+);
+CREATE TABLE issue_moves(
+  operation_id text not null primary key,
+  role text not null check (role in ('source','destination')),
+  request_hash text not null,
+  issue_ref text not null,
+  source_issue_id text,
+  destination_issue_id text,
+  source_authority text not null,
+  destination_authority text not null,
+  actor text not null,
+  reason text not null,
+  phase text not null check (phase in ('staged','verified','switched','published','discarded')),
+  payload_json text not null,
+  payload_digest text not null,
+  staged_counts text not null,
+  source_store_id text not null,
+  source_epoch integer not null check (typeof(source_epoch) = 'integer' and source_epoch > 0),
+  removed_sync_rows integer not null default 0 check (removed_sync_rows >= 0),
+  created_at text not null,
+  updated_at text not null,
+  route text not null check (route in ('local-remote','remote-local','remote-unknown'))
+);
+CREATE TABLE remote_bindings(
+  generation integer not null check (typeof(generation) = 'integer' and generation > 0),
+  selector_commit text not null,
+  provider text not null check (provider = 'linear'),
+  workspace_id text not null,
+  team_id text not null,
+  provider_project_id text not null,
+  journal_issue_id text not null,
+  writer_id text,
+  verified_at text not null,
+  verification_json text not null,
+  primary key (generation),
+  unique (generation, provider, workspace_id, provider_project_id)
+);
+CREATE TABLE remote_observations(
+  generation integer not null,
+  revision integer not null default 0 check (revision >= 0),
+  as_of text,
+  completeness text not null check (completeness in ('complete','partial','unavailable')),
+  code text,
+  snapshot_json text,
+  received_at text not null,
+  primary key (generation),
+  foreign key (generation) references remote_bindings(generation),
+  check (
+    (completeness = 'unavailable' and snapshot_json is null and as_of is null)
+    or (completeness in ('complete','partial') and snapshot_json is not null and as_of is not null)
+  )
+);
+CREATE TABLE remote_issue_identities(
+  generation integer not null,
+  provider_issue_id text not null,
+  issue_ref text,
+  primary key (generation, provider_issue_id),
+  foreign key (generation) references remote_observations(generation)
+);
+CREATE TABLE remote_outbox_batches(
+  batch_id text not null primary key,
+  attempt_id text not null unique,
+  kind text not null check (kind in ('migration')),
+  generation integer not null,
+  origin_json text not null,
+  observation_revision integer not null,
+  as_of text not null,
+  item_count integer not null check (item_count > 0),
+  from_index integer not null check (from_index >= 0),
+  admitted_at text not null,
+  state text not null default 'admitted' check (state in ('admitted','superseded')),
+  foreign key (generation) references remote_bindings(generation)
+);
+CREATE TABLE remote_outbox(
+  operation_id text not null primary key,
+  generation integer not null check (typeof(generation) = 'integer' and generation > 0),
+  request_hash text not null,
+  request_json text not null,
+  execution_key_json text,
+  state text not null check (state in ('enqueued','unconfirmed','confirmed','conflict','abandoned')),
+  attempt_id text unique,
+  created_at text not null,
+  updated_at text not null,
+  abandon_reason text,
+  resolves text references remote_outbox(operation_id),
+  resolved_by text references remote_outbox(operation_id),
+  batch_id text references remote_outbox_batches(batch_id),
+  migration_key text,
+  foreign key (generation) references remote_bindings(generation)
+);
+CREATE TABLE remote_outbox_receipts(
+  operation_id text not null,
+  receipt_hash text not null,
+  source text not null check (source in ('receipt','reconcile')),
+  outcome text not null check (outcome in ('confirmed','unconfirmed','conflict','not-sent')),
+  evidence_json text not null,
+  recorded_at text not null,
+  primary key (operation_id, receipt_hash),
+  foreign key (operation_id) references remote_outbox(operation_id)
+);
+CREATE INDEX occurrences_issue_activity on occurrences(issue_id, discovered_at, id);
+CREATE INDEX provenance_lookup on provenance(kind, target, issue_id);
+CREATE UNIQUE INDEX issue_sync_state_external on issue_sync_state(binding_id, direction, external_id) where external_id is not null;
+CREATE INDEX issue_sync_state_last_error on issue_sync_state(binding_id, updated_at desc, revision desc) where last_error is not null;
+CREATE UNIQUE INDEX relations_to_ref on relations(from_issue, relation, to_ref) where to_ref is not null;
+CREATE UNIQUE INDEX collaboration_operations_standalone
+  on collaboration_operations(operation_id) where key_space = 'standalone';
+CREATE UNIQUE INDEX collaboration_operations_composite
+  on collaboration_operations(execution_store_id, execution_epoch, operation_id) where key_space = 'composite';
+CREATE UNIQUE INDEX repository_binding_remote on repository_binding(provider, workspace, remote_project);
+CREATE UNIQUE INDEX milestones_ordinal on milestones(ordinal);
+CREATE UNIQUE INDEX milestones_name on milestones(name);
+CREATE UNIQUE INDEX issues_external_identity on issues(provider, external_id) where external_id is not null;
+CREATE INDEX issues_disposition on issues(disposition, severity);
+CREATE INDEX issues_milestone_disposition
+  on issues(milestone_id, disposition)
+  where milestone_id is not null;
+CREATE UNIQUE INDEX issue_moves_blocking on issue_moves(issue_ref)
+  where role = 'source' and phase in (${BLOCKING_MOVE_PHASES_SQL2});
+${ISSUE_MOVES_BLOCKING_SOURCE_ISSUE_INDEX_SQL};
+CREATE INDEX issue_moves_record on issue_moves(role, issue_ref, phase);
+CREATE UNIQUE INDEX remote_issue_identities_provider on remote_issue_identities(generation, provider_issue_id);
+CREATE UNIQUE INDEX remote_issue_identities_ref on remote_issue_identities(generation, issue_ref) where issue_ref is not null;
+CREATE INDEX remote_outbox_batches_binding on remote_outbox_batches(generation, admitted_at);
+CREATE INDEX remote_outbox_batch on remote_outbox(batch_id, operation_id);
+CREATE INDEX remote_outbox_pending
+  on remote_outbox(generation, state, created_at, operation_id);
+${REMOTE_OUTBOX_UNSETTLED_INDEX_SQL};
+CREATE INDEX remote_outbox_migration_key
+  on remote_outbox(generation, migration_key) where migration_key is not null;
+CREATE TRIGGER issues_move_guard_update
+before update on issues
+when exists (
+  select 1 from issue_moves m
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL2}) and m.source_issue_id = old.id
+)
+begin
+  select raise(abort, 'issue.move-in-progress');
+end;
+CREATE TRIGGER issues_move_guard_delete
+before delete on issues
+when exists (
+  select 1 from issue_moves m
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL2}) and m.source_issue_id = old.id
+)
+begin
+  select raise(abort, 'issue.move-in-progress');
+end;
+CREATE TRIGGER relations_move_guard_insert
+before insert on relations
+when exists (
+  select 1 from issue_moves m
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL2})
+    and m.source_issue_id in (new.from_issue, new.to_issue)
+)
+begin
+  select raise(abort, 'issue.move-in-progress');
+end;
+CREATE TRIGGER relations_move_guard_update
+before update on relations
+when exists (
+  select 1 from issue_moves m
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL2})
+    and m.source_issue_id in (old.from_issue, old.to_issue, new.from_issue, new.to_issue)
+)
+and not exists (
+  select 1 from issue_moves p
+  where p.role = 'source' and p.phase = 'published' and p.source_issue_id = old.to_issue
+)
+begin
+  select raise(abort, 'issue.move-in-progress');
+end;
+CREATE TRIGGER relations_move_guard_delete before delete on relations
+when exists (
+  select 1 from issue_moves m
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL2})
+    and m.source_issue_id in (old.from_issue, old.to_issue)
+)
+and not exists (
+  select 1 from issue_moves p
+  where p.role = 'source' and p.phase = 'published' and p.source_issue_id = old.from_issue
+)
+begin
+  select raise(abort, 'issue.move-in-progress');
+end;
+CREATE TRIGGER issue_sync_state_move_guard_insert
+before insert on issue_sync_state
+when exists (
+  select 1 from issue_moves m
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL2}) and m.source_issue_id = new.local_id
+)
+begin
+  select raise(abort, 'issue.move-in-progress');
+end;
+CREATE TRIGGER issue_sync_state_move_guard_update
+before update on issue_sync_state
+when exists (
+  select 1 from issue_moves m
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL2})
+    and m.source_issue_id in (old.local_id, new.local_id)
+)
+begin
+  select raise(abort, 'issue.move-in-progress');
+end;
+CREATE TRIGGER issue_sync_state_move_guard_delete before delete on issue_sync_state
+when exists (
+  select 1 from issue_moves m
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL2})
+    and m.source_issue_id = old.local_id
+)
+begin
+  select raise(abort, 'issue.move-in-progress');
+end;
+`;
   StoreError2 = class StoreError2 extends Error {
     code;
     details;
@@ -6930,7 +7323,7 @@ var init_index_ry0j9jvx = __esm(() => {
     export: { payload: null, read: true, cas: false, disposition: null }
   };
   ISSUE_ACTION_NAMES2 = Object.keys(ISSUE_ACTIONS2);
-  OBSOLETE_RECOVERY = "Run `mstar issue close --id <id> --disposition obsolete --file <closure-evidence.json> --actor project-manager " + "--expect <revision>` with a nonblank reason and at least one removal reference in references: the traceable " + "removal commit for the named subject plus the check that its symbol/path has no replacement caller at the " + "execution HEAD.";
+  OBSOLETE_RECOVERY = "Run `mstar issue close --id <id> --disposition obsolete --file <closure-evidence.json> --actor <project-manager|mgr> " + "--expect <revision>` with a nonblank reason and at least one removal reference in references: the traceable " + "removal commit for the named subject plus the check that its symbol/path has no replacement caller at the " + "execution HEAD.";
   revisionSchema = number().int().nonnegative();
   batchIdSchema = string().min(1);
   expectStoreSchema = revisionSchema.optional().describe("The collaboration store revision the batch was planned against. Required when the manifest contains an assign-milestone operation, and CAS-checked whenever supplied.");
@@ -7024,7 +7417,7 @@ var init_index_ry0j9jvx = __esm(() => {
 `).filter((line) => line.startsWith(".mstar/") || line.startsWith("!.mstar/")).map((line) => line.trim());
 });
 
-// packages/engine/dist/chunks/index-q2g5329k.js
+// packages/engine/dist/chunks/index-7c2qma2w.js
 import { createRequire } from "node:module";
 import { createHash as createHash2, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -8976,274 +9369,7 @@ insert into execution_meta(id, protocol_version, authority_state, revision, root
 values (1, 1, 'staged', 1, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
 insert into projection_meta(id, generation, format_version, source_set_hash, built_at, checked_at, freshness, last_error_json)
 values (1, null, 1, null, null, strftime('%Y-%m-%dT%H:%M:%fZ','now'), 'unavailable', null);
-`, MIGRATIONS2, EXECUTION_TABLE_NAMES, OTHER_GENERATION_RECOVERY, COLLABORATION_HELD_TABLES, READ_OPEN_ATTEMPTS2 = 5, READ_OPEN_BACKOFF_MS2 = 5, dshTransactions, AUTHORITY_REF2 = "refs/heads/mstar-collaboration-authority", AUTHORITY_FILE2 = "authority.json", COLLABORATION_BINDING_FILE2 = "collaboration-binding.json", SELECTOR_OBSERVATION_FILE = "collaboration-selector-observation.json", CollaborationIdentityError2, SAFE_SEGMENT, SAFE_REPO_ID, DEFAULT_PORT, SAFE_HOST, SELECTOR_UNAVAILABLE_RECOVERY, DEFAULT_STALE_BINDING_RECOVERY, SELECTOR_OBSERVED_ABSENT_RECOVERY, SELECTOR_BINDING_ABSENT_RECOVERY, SELECTOR_OBSERVED_UNAVAILABLE_RECOVERY, SELECTOR_BINDING_UNAVAILABLE_RECOVERY, SELECTOR_SELECTION_ABSENT_RECOVERY, LINEAR_ID, CANONICAL_SHA256, GIT_OBJECT_ID, RESERVED_AUTHORITY_BASENAMES, COLLABORATION_REPOSITORY_SCOPE_VERSION = 12, COLLABORATION_REPOSITORY_SCOPE_NAME = "collaboration-repository-scope", REMOTE_CACHE_REBUILD_ROUTE2, COLLABORATION_REPOSITORY_SCOPE_SQL = `
-drop trigger if exists issues_move_guard_update;
-drop trigger if exists issues_move_guard_delete;
-drop trigger if exists relations_move_guard_insert;
-drop trigger if exists relations_move_guard_update;
-drop trigger if exists relations_move_guard_delete;
-drop trigger if exists issue_sync_state_move_guard_insert;
-drop trigger if exists issue_sync_state_move_guard_update;
-drop trigger if exists issue_sync_state_move_guard_delete;
-drop table if exists remote_outbox_receipts;
-drop table if exists remote_outbox;
-drop table if exists remote_outbox_batches;
-drop table if exists remote_issue_identities;
-drop table if exists remote_observations;
-drop table if exists remote_bindings;
-drop table if exists issue_moves;
-drop table if exists issues;
-drop table if exists project_milestones;
-drop table if exists project_bindings;
-drop table if exists projects;
-drop table if exists issue_project_moves;
-create table repository_binding(
-  id integer primary key check (id = 1),
-  provider text not null check (provider = 'linear'),
-  workspace text not null,
-  team text not null,
-  remote_project text not null,
-  revision integer not null check (revision > 0),
-  updated_at text not null
-);
-create unique index repository_binding_remote on repository_binding(provider, workspace, remote_project);
-create table milestones(
-  milestone_id text primary key not null,
-  name text not null check (length(trim(name)) > 0),
-  effort_sessions integer check (
-    effort_sessions is null or
-    (typeof(effort_sessions) = 'integer' and effort_sessions >= 1)
-  ),
-  status text not null default 'planned'
-    check (status in ('planned','active','delivered','dropped')),
-  ordinal integer not null check (typeof(ordinal) = 'integer' and ordinal >= 0),
-  revision integer not null default 1 check (revision > 0),
-  created_at text not null,
-  updated_at text not null
-);
-create unique index milestones_ordinal on milestones(ordinal);
-create unique index milestones_name on milestones(name);
-create table issues(
-  id text primary key,
-  title text not null,
-  kind text not null check (kind in ('bug','risk','improvement','request','decision','review-obligation')),
-  severity text not null check (severity in ('critical','high','medium','low','nit')),
-  disposition text not null default 'open' check (disposition in ('open','resolved','waived','duplicate','superseded','obsolete')),
-  impact text not null,
-  acceptance text not null,
-  owner text,
-  registered_at text,
-  closed_at text,
-  closure_note text,
-  created_at text not null,
-  updated_at text not null,
-  revision integer not null default 1,
-  provider text not null default 'local',
-  external_id text,
-  url text,
-  identity_key text not null unique,
-  issue_ref text not null unique,
-  milestone_id text references milestones(milestone_id)
-);
-create unique index issues_external_identity on issues(provider, external_id) where external_id is not null;
-create index issues_disposition on issues(disposition, severity);
-create index issues_milestone_disposition
-  on issues(milestone_id, disposition)
-  where milestone_id is not null;
-create table issue_moves(
-  operation_id text not null primary key,
-  role text not null check (role in ('source','destination')),
-  request_hash text not null,
-  issue_ref text not null,
-  source_issue_id text,
-  destination_issue_id text,
-  source_authority text not null,
-  destination_authority text not null,
-  actor text not null,
-  reason text not null,
-  phase text not null check (phase in ('staged','verified','switched','published','discarded')),
-  payload_json text not null,
-  payload_digest text not null,
-  staged_counts text not null,
-  source_store_id text not null,
-  source_epoch integer not null check (typeof(source_epoch) = 'integer' and source_epoch > 0),
-  removed_sync_rows integer not null default 0 check (removed_sync_rows >= 0),
-  created_at text not null,
-  updated_at text not null,
-  route text not null check (route in ('local-remote','remote-local','remote-unknown'))
-);
-create unique index issue_moves_blocking on issue_moves(issue_ref)
-  where role = 'source' and phase in ('staged','verified','switched');
-create index issue_moves_record on issue_moves(role, issue_ref, phase);
-create table remote_bindings(
-  generation integer not null check (typeof(generation) = 'integer' and generation > 0),
-  selector_commit text not null,
-  provider text not null check (provider = 'linear'),
-  workspace_id text not null,
-  team_id text not null,
-  provider_project_id text not null,
-  journal_issue_id text not null,
-  writer_id text,
-  verified_at text not null,
-  verification_json text not null,
-  primary key (generation),
-  unique (generation, provider, workspace_id, provider_project_id)
-);
-create table remote_observations(
-  generation integer not null,
-  revision integer not null default 0 check (revision >= 0),
-  as_of text,
-  completeness text not null check (completeness in ('complete','partial','unavailable')),
-  code text,
-  snapshot_json text,
-  received_at text not null,
-  primary key (generation),
-  foreign key (generation) references remote_bindings(generation),
-  check (
-    (completeness = 'unavailable' and snapshot_json is null and as_of is null)
-    or (completeness in ('complete','partial') and snapshot_json is not null and as_of is not null)
-  )
-);
-create table remote_issue_identities(
-  generation integer not null,
-  provider_issue_id text not null,
-  issue_ref text,
-  primary key (generation, provider_issue_id),
-  foreign key (generation) references remote_observations(generation)
-);
-create unique index remote_issue_identities_provider on remote_issue_identities(generation, provider_issue_id);
-create unique index remote_issue_identities_ref on remote_issue_identities(generation, issue_ref) where issue_ref is not null;
-create table remote_outbox_batches(
-  batch_id text not null primary key,
-  attempt_id text not null unique,
-  kind text not null check (kind in ('migration')),
-  generation integer not null,
-  origin_json text not null,
-  observation_revision integer not null,
-  as_of text not null,
-  item_count integer not null check (item_count > 0),
-  from_index integer not null check (from_index >= 0),
-  admitted_at text not null,
-  state text not null default 'admitted' check (state in ('admitted','superseded')),
-  foreign key (generation) references remote_bindings(generation)
-);
-create index remote_outbox_batches_binding on remote_outbox_batches(generation, admitted_at);
-create table remote_outbox(
-  operation_id text not null primary key,
-  generation integer not null check (typeof(generation) = 'integer' and generation > 0),
-  request_hash text not null,
-  request_json text not null,
-  execution_key_json text,
-  state text not null check (state in ('enqueued','unconfirmed','confirmed','conflict','abandoned')),
-  attempt_id text unique,
-  created_at text not null,
-  updated_at text not null,
-  abandon_reason text,
-  resolves text references remote_outbox(operation_id),
-  resolved_by text references remote_outbox(operation_id),
-  batch_id text references remote_outbox_batches(batch_id),
-  migration_key text,
-  foreign key (generation) references remote_bindings(generation)
-);
-create index remote_outbox_batch on remote_outbox(batch_id, operation_id);
-create index remote_outbox_pending
-  on remote_outbox(generation, state, created_at, operation_id);
-create index remote_outbox_migration_key
-  on remote_outbox(generation, migration_key) where migration_key is not null;
-create table remote_outbox_receipts(
-  operation_id text not null,
-  receipt_hash text not null,
-  source text not null check (source in ('receipt','reconcile')),
-  outcome text not null check (outcome in ('confirmed','unconfirmed','conflict','not-sent')),
-  evidence_json text not null,
-  recorded_at text not null,
-  primary key (operation_id, receipt_hash),
-  foreign key (operation_id) references remote_outbox(operation_id)
-);
-create trigger issues_move_guard_update
-before update on issues
-when exists (
-  select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched') and m.source_issue_id = old.id
-)
-begin
-  select raise(abort, 'issue.move-in-progress');
-end;
-create trigger issues_move_guard_delete
-before delete on issues
-when exists (
-  select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched') and m.source_issue_id = old.id
-)
-begin
-  select raise(abort, 'issue.move-in-progress');
-end;
-create trigger relations_move_guard_insert
-before insert on relations
-when exists (
-  select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched')
-    and m.source_issue_id in (new.from_issue, new.to_issue)
-)
-begin
-  select raise(abort, 'issue.move-in-progress');
-end;
-create trigger relations_move_guard_update
-before update on relations
-when exists (
-  select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched')
-    and m.source_issue_id in (old.from_issue, old.to_issue, new.from_issue, new.to_issue)
-)
-and not exists (
-  select 1 from issue_moves p
-  where p.role = 'source' and p.phase = 'published' and p.source_issue_id = old.to_issue
-)
-begin
-  select raise(abort, 'issue.move-in-progress');
-end;
-create trigger relations_move_guard_delete before delete on relations
-when exists (
-  select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched')
-    and m.source_issue_id in (old.from_issue, old.to_issue)
-)
-and not exists (
-  select 1 from issue_moves p
-  where p.role = 'source' and p.phase = 'published' and p.source_issue_id = old.from_issue
-)
-begin
-  select raise(abort, 'issue.move-in-progress');
-end;
-create trigger issue_sync_state_move_guard_insert
-before insert on issue_sync_state
-when exists (
-  select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched') and m.source_issue_id = new.local_id
-)
-begin
-  select raise(abort, 'issue.move-in-progress');
-end;
-create trigger issue_sync_state_move_guard_update
-before update on issue_sync_state
-when exists (
-  select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched')
-    and m.source_issue_id in (old.local_id, new.local_id)
-)
-begin
-  select raise(abort, 'issue.move-in-progress');
-end;
-create trigger issue_sync_state_move_guard_delete before delete on issue_sync_state
-when exists (
-  select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched')
-    and m.source_issue_id = old.local_id
-)
-begin
-  select raise(abort, 'issue.move-in-progress');
-end;
-`, COLLABORATION_SCHEMA_SQL = `
+`, MIGRATIONS2, EXECUTION_TABLE_NAMES, OTHER_GENERATION_RECOVERY, COLLABORATION_HELD_TABLES, READ_OPEN_ATTEMPTS2 = 5, READ_OPEN_BACKOFF_MS2 = 5, dshTransactions, AUTHORITY_REF2 = "refs/heads/mstar-collaboration-authority", AUTHORITY_FILE2 = "authority.json", COLLABORATION_BINDING_FILE2 = "collaboration-binding.json", SELECTOR_OBSERVATION_FILE = "collaboration-selector-observation.json", CollaborationIdentityError2, SAFE_SEGMENT, SAFE_REPO_ID, DEFAULT_PORT, SAFE_HOST, SELECTOR_UNAVAILABLE_RECOVERY, DEFAULT_STALE_BINDING_RECOVERY, SELECTOR_OBSERVED_ABSENT_RECOVERY, SELECTOR_BINDING_ABSENT_RECOVERY, SELECTOR_OBSERVED_UNAVAILABLE_RECOVERY, SELECTOR_BINDING_UNAVAILABLE_RECOVERY, SELECTOR_SELECTION_ABSENT_RECOVERY, LINEAR_ID, CANONICAL_SHA256, GIT_OBJECT_ID, RESERVED_AUTHORITY_BASENAMES, COLLABORATION_REPOSITORY_SCOPE_VERSION = 12, COLLABORATION_REPOSITORY_SCOPE_NAME = "collaboration-repository-scope", REMOTE_CACHE_REBUILD_ROUTE2, COLLABORATION_REPOSITORY_SCOPE_SQL, COLLABORATION_SCHEMA_SQL = `
 create table collaboration_meta(
   id integer primary key check (id = 1),
   repository_key text not null,
@@ -9695,138 +9821,7 @@ create table remote_outbox_receipts(
   primary key (operation_id, receipt_hash),
   foreign key (operation_id) references remote_outbox(operation_id)
 );
-`, COLLABORATION_OUTBOX_SCHEMA, COLLABORATION_MOVE_V4_SQL = `
-create table relations_cross_authority_stage(
-  from_issue text not null references issues(id),
-  relation text not null check (relation in ('related','blocks','duplicate-of','superseded-by')),
-  to_issue text references issues(id),
-  to_ref text,
-  primary key (from_issue, relation, to_issue),
-  check ((to_issue is null) <> (to_ref is null)),
-  check (from_issue is not to_issue),
-  check (relation != 'related' or to_issue is null or from_issue < to_issue)
-);
-insert into relations_cross_authority_stage(from_issue, relation, to_issue)
-  select from_issue, relation, to_issue from relations;
-drop table relations;
-alter table relations_cross_authority_stage rename to relations;
-create unique index relations_to_ref on relations(from_issue, relation, to_ref) where to_ref is not null;
-create table issue_moves(
-  operation_id text not null primary key,
-  role text not null check (role in ('source','destination')),
-  request_hash text not null,
-  issue_ref text not null,
-  source_issue_id text,
-  destination_issue_id text,
-  source_authority text not null,
-  destination_authority text not null,
-  destination_project text not null,
-  actor text not null,
-  reason text not null,
-  phase text not null check (phase in ('staged','verified','switched','published','discarded')),
-  payload_json text not null,
-  payload_digest text not null,
-  staged_counts text not null,
-  source_store_id text not null,
-  source_epoch integer not null check (typeof(source_epoch) = 'integer' and source_epoch > 0),
-  removed_sync_rows integer not null default 0 check (removed_sync_rows >= 0),
-  created_at text not null,
-  updated_at text not null
-);
-create index issue_moves_record on issue_moves(role, issue_ref, phase);
-create unique index issue_moves_blocking on issue_moves(issue_ref)
-  where role = 'source' and phase in ('staged','verified','switched');
-create trigger issues_move_guard_update
-before update on issues
-when exists (
-  select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched') and m.source_issue_id = old.id
-)
-begin
-  select raise(abort, 'issue.move-in-progress');
-end;
-create trigger issues_move_guard_delete
-before delete on issues
-when exists (
-  select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched') and m.source_issue_id = old.id
-)
-begin
-  select raise(abort, 'issue.move-in-progress');
-end;
-create trigger relations_move_guard_insert
-before insert on relations
-when exists (
-  select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched')
-    and m.source_issue_id in (new.from_issue, new.to_issue)
-)
-begin
-  select raise(abort, 'issue.move-in-progress');
-end;
-create trigger relations_move_guard_update
-before update on relations
-when exists (
-  select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched')
-    and m.source_issue_id in (old.from_issue, old.to_issue, new.from_issue, new.to_issue)
-)
--- note: the publisher's own edge rewrite is the one admitted exception: its row committed
--- 'published' in this same transaction before the rewrite, which the 'published' probe sees.
-and not exists (
-  select 1 from issue_moves p
-  where p.role = 'source' and p.phase = 'published' and p.source_issue_id = old.to_issue
-)
-begin
-  select raise(abort, 'issue.move-in-progress');
-end;
-create trigger issue_sync_state_move_guard_insert
-before insert on issue_sync_state
-when exists (
-  select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched') and m.source_issue_id = new.local_id
-)
-begin
-  select raise(abort, 'issue.move-in-progress');
-end;
-create trigger issue_sync_state_move_guard_update
-before update on issue_sync_state
-when exists (
-  select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched')
-    and m.source_issue_id in (old.local_id, new.local_id)
-)
-begin
-  select raise(abort, 'issue.move-in-progress');
-end;
-create trigger issue_sync_state_move_guard_delete before delete on issue_sync_state
-when exists (
-  select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched')
-    and m.source_issue_id = old.local_id
-)
-begin
-  select raise(abort, 'issue.move-in-progress');
-end;
-
--- invariant: A publication delete must not strip a frozen record's links early: the relation rows
--- are the copy the destination admitted, and only the ledger's terminal phase may remove them.
--- The publication's own delete of its OUTGOING edges is the one admitted exception, visible the
--- same way: the row committed 'published' in this same transaction before the children go.
-create trigger relations_move_guard_delete before delete on relations
-when exists (
-  select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched')
-    and m.source_issue_id in (old.from_issue, old.to_issue)
-)
-and not exists (
-  select 1 from issue_moves p
-  where p.role = 'source' and p.phase = 'published' and p.source_issue_id = old.from_issue
-)
-begin
-  select raise(abort, 'issue.move-in-progress');
-end;
-`, COLLABORATION_MOVE_SCHEMA, COLLABORATION_MOVE_ROUTE_SQL = `
+`, COLLABORATION_OUTBOX_SCHEMA, COLLABORATION_MOVE_V4_SQL, COLLABORATION_MOVE_SCHEMA, COLLABORATION_MOVE_ROUTE_SQL = `
 alter table issue_moves add column route text not null default 'local-local'
   check (route in ('local-local', 'local-remote', 'remote-local', 'remote-unknown'));
 update issue_moves set route = case
@@ -10048,8 +10043,8 @@ update remote_observations
       code = 'remote.reobserve-required', snapshot_json = null
   where snapshot_json is not null;
 `, COLLABORATION_CATALOG_FREE_SCHEMA, COLLABORATION_REPOSITORY_SCOPE_SCHEMA, COLLABORATION_MIGRATIONS2, COLLABORATION_REMOTE_TABLES, COLLABORATION_OUTBOX_TABLES, COLLABORATION_V7_TABLES, COLLABORATION_CATALOG_TABLES, COLLABORATION_V8_TABLES, COLLABORATION_V11_TABLES, COLLABORATION_DROPPED_TABLES, COLLABORATION_TABLES, COLLABORATION_V1_COLUMNS2, COLLABORATION_COLUMNS2, COLLABORATION_V2_COLUMNS, COLLABORATION_OUTBOX_COLUMNS, COLLABORATION_MOVE_COLUMNS, COLLABORATION_ROUTE_COLUMNS, COLLABORATION_V3_COLUMNS, COLLABORATION_V4_COLUMNS, COLLABORATION_V5_ROUTE_COLUMNS, COLLABORATION_V6_COLUMNS, COLLABORATION_V7_COLUMNS, COLLABORATION_V8_COLUMNS, COLLABORATION_V9_COLUMNS, COLLABORATION_V10_COLUMNS, COLLABORATION_V11_COLUMNS2, COLLABORATION_CURRENT_COLUMNS2, COLLABORATION_KEY_LAYOUT_V2, COLLABORATION_KEY_LAYOUT_OUTBOX, COLLABORATION_KEY_LAYOUT, COLLABORATION_KEY_LAYOUT_MOVE, COLLABORATION_KEY_LAYOUT_ROUTE, COLLABORATION_KEY_LAYOUT_CURRENT, COLLABORATION_KEY_LAYOUT_PROJECTS, COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS, COLLABORATION_KEY_LAYOUT_CATALOG_HOME, COLLABORATION_KEY_LAYOUT_REPOSITORY_SCOPE, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH, COLLABORATION_MOVE_TABLES, COLLABORATION_V6_TABLES, COLLABORATION_V3_TABLES, COLLABORATION_V2_TABLES, COLLABORATION_V1_TABLES, PASS_THROUGH_STORE_CODES, TRANSACTION_CONTROL_KEYWORDS, CARRIED_BINDING_COLUMNS, CARRIED_INTENT_COLUMNS, SELECTOR_COMMIT, REMOTE_CACHE_RECOVERY_TABLES, RECOVERY_FORBIDDEN_FORM, RECOVERY_FORBIDDEN_REPLACE;
-var init_index_q2g5329k = __esm(() => {
-  init_index_ry0j9jvx();
+var init_index_7c2qma2w = __esm(() => {
+  init_index_c80c05gw();
   RUNTIME_GLOBAL = globalThis;
   SCHEMA_VERSION_TABLE_SQL2 = "create table schema_version(" + "version integer primary key," + "name text not null unique," + "checksum text not null," + "applied_at text not null)";
   MIGRATIONS2 = [
@@ -10113,6 +10108,274 @@ var init_index_q2g5329k = __esm(() => {
     "collaboration.db-journal": true
   };
   REMOTE_CACHE_REBUILD_ROUTE2 = "rebuild the derived cache through the ordinary bootstrap - stop every checkout of this repository that has " + "the cache bound (the cache is user-level, not per checkout); settle every other unsettled intent that cache " + "holds through the outbox verbs its own state line names, before anything is removed, because stopping a " + "checkout proves nothing about a permitted send whose outcome is unknown at the provider, and the file holds " + "the only attempt ids, frozen requests and receipts that settling such an intent needs; for anything still " + "unsettled or unreadable, keep the cache file as evidence - move it aside under a retained name instead of " + "deleting it, since it is the only record of an effect that may already have happened at the provider and a " + "fresh bind never restores it; then confirm the checked selector and this checkout's binding satisfy a fresh " + "reviewed bind, and if they do not, correct the selector and keep the retained copy until they do, deleting " + "nothing; only then remove the name the checkout " + "reads (or confirm it is gone), run `mstar store collaboration remote status`, and perform a fresh reviewed " + "remote bind - and the pending intent's record is not preserved by the rebuild itself: the retained copy " + "preserves it, and an operator can inspect it later.";
+  COLLABORATION_REPOSITORY_SCOPE_SQL = `
+drop trigger if exists issues_move_guard_update;
+drop trigger if exists issues_move_guard_delete;
+drop trigger if exists relations_move_guard_insert;
+drop trigger if exists relations_move_guard_update;
+drop trigger if exists relations_move_guard_delete;
+drop trigger if exists issue_sync_state_move_guard_insert;
+drop trigger if exists issue_sync_state_move_guard_update;
+drop trigger if exists issue_sync_state_move_guard_delete;
+drop table if exists remote_outbox_receipts;
+drop table if exists remote_outbox;
+drop table if exists remote_outbox_batches;
+drop table if exists remote_issue_identities;
+drop table if exists remote_observations;
+drop table if exists remote_bindings;
+drop table if exists issue_moves;
+drop table if exists issues;
+drop table if exists project_milestones;
+drop table if exists project_bindings;
+drop table if exists projects;
+drop table if exists issue_project_moves;
+create table repository_binding(
+  id integer primary key check (id = 1),
+  provider text not null check (provider = 'linear'),
+  workspace text not null,
+  team text not null,
+  remote_project text not null,
+  revision integer not null check (revision > 0),
+  updated_at text not null
+);
+create unique index repository_binding_remote on repository_binding(provider, workspace, remote_project);
+create table milestones(
+  milestone_id text primary key not null,
+  name text not null check (length(trim(name)) > 0),
+  effort_sessions integer check (
+    effort_sessions is null or
+    (typeof(effort_sessions) = 'integer' and effort_sessions >= 1)
+  ),
+  status text not null default 'planned'
+    check (status in ('planned','active','delivered','dropped')),
+  ordinal integer not null check (typeof(ordinal) = 'integer' and ordinal >= 0),
+  revision integer not null default 1 check (revision > 0),
+  created_at text not null,
+  updated_at text not null
+);
+create unique index milestones_ordinal on milestones(ordinal);
+create unique index milestones_name on milestones(name);
+create table issues(
+  id text primary key,
+  title text not null,
+  kind text not null check (kind in ('bug','risk','improvement','request','decision','review-obligation')),
+  severity text not null check (severity in ('critical','high','medium','low','nit')),
+  disposition text not null default 'open' check (disposition in ('open','resolved','waived','duplicate','superseded','obsolete')),
+  impact text not null,
+  acceptance text not null,
+  owner text,
+  registered_at text,
+  closed_at text,
+  closure_note text,
+  created_at text not null,
+  updated_at text not null,
+  revision integer not null default 1,
+  provider text not null default 'local',
+  external_id text,
+  url text,
+  identity_key text not null unique,
+  issue_ref text not null unique,
+  milestone_id text references milestones(milestone_id)
+);
+create unique index issues_external_identity on issues(provider, external_id) where external_id is not null;
+create index issues_disposition on issues(disposition, severity);
+create index issues_milestone_disposition
+  on issues(milestone_id, disposition)
+  where milestone_id is not null;
+create table issue_moves(
+  operation_id text not null primary key,
+  role text not null check (role in ('source','destination')),
+  request_hash text not null,
+  issue_ref text not null,
+  source_issue_id text,
+  destination_issue_id text,
+  source_authority text not null,
+  destination_authority text not null,
+  actor text not null,
+  reason text not null,
+  phase text not null check (phase in ('staged','verified','switched','published','discarded')),
+  payload_json text not null,
+  payload_digest text not null,
+  staged_counts text not null,
+  source_store_id text not null,
+  source_epoch integer not null check (typeof(source_epoch) = 'integer' and source_epoch > 0),
+  removed_sync_rows integer not null default 0 check (removed_sync_rows >= 0),
+  created_at text not null,
+  updated_at text not null,
+  route text not null check (route in ('local-remote','remote-local','remote-unknown'))
+);
+create unique index issue_moves_blocking on issue_moves(issue_ref)
+  where role = 'source' and phase in (${BLOCKING_MOVE_PHASES_SQL2});
+create index issue_moves_record on issue_moves(role, issue_ref, phase);
+create table remote_bindings(
+  generation integer not null check (typeof(generation) = 'integer' and generation > 0),
+  selector_commit text not null,
+  provider text not null check (provider = 'linear'),
+  workspace_id text not null,
+  team_id text not null,
+  provider_project_id text not null,
+  journal_issue_id text not null,
+  writer_id text,
+  verified_at text not null,
+  verification_json text not null,
+  primary key (generation),
+  unique (generation, provider, workspace_id, provider_project_id)
+);
+create table remote_observations(
+  generation integer not null,
+  revision integer not null default 0 check (revision >= 0),
+  as_of text,
+  completeness text not null check (completeness in ('complete','partial','unavailable')),
+  code text,
+  snapshot_json text,
+  received_at text not null,
+  primary key (generation),
+  foreign key (generation) references remote_bindings(generation),
+  check (
+    (completeness = 'unavailable' and snapshot_json is null and as_of is null)
+    or (completeness in ('complete','partial') and snapshot_json is not null and as_of is not null)
+  )
+);
+create table remote_issue_identities(
+  generation integer not null,
+  provider_issue_id text not null,
+  issue_ref text,
+  primary key (generation, provider_issue_id),
+  foreign key (generation) references remote_observations(generation)
+);
+create unique index remote_issue_identities_provider on remote_issue_identities(generation, provider_issue_id);
+create unique index remote_issue_identities_ref on remote_issue_identities(generation, issue_ref) where issue_ref is not null;
+create table remote_outbox_batches(
+  batch_id text not null primary key,
+  attempt_id text not null unique,
+  kind text not null check (kind in ('migration')),
+  generation integer not null,
+  origin_json text not null,
+  observation_revision integer not null,
+  as_of text not null,
+  item_count integer not null check (item_count > 0),
+  from_index integer not null check (from_index >= 0),
+  admitted_at text not null,
+  state text not null default 'admitted' check (state in ('admitted','superseded')),
+  foreign key (generation) references remote_bindings(generation)
+);
+create index remote_outbox_batches_binding on remote_outbox_batches(generation, admitted_at);
+create table remote_outbox(
+  operation_id text not null primary key,
+  generation integer not null check (typeof(generation) = 'integer' and generation > 0),
+  request_hash text not null,
+  request_json text not null,
+  execution_key_json text,
+  state text not null check (state in ('enqueued','unconfirmed','confirmed','conflict','abandoned')),
+  attempt_id text unique,
+  created_at text not null,
+  updated_at text not null,
+  abandon_reason text,
+  resolves text references remote_outbox(operation_id),
+  resolved_by text references remote_outbox(operation_id),
+  batch_id text references remote_outbox_batches(batch_id),
+  migration_key text,
+  foreign key (generation) references remote_bindings(generation)
+);
+create index remote_outbox_batch on remote_outbox(batch_id, operation_id);
+create index remote_outbox_pending
+  on remote_outbox(generation, state, created_at, operation_id);
+create index remote_outbox_migration_key
+  on remote_outbox(generation, migration_key) where migration_key is not null;
+create table remote_outbox_receipts(
+  operation_id text not null,
+  receipt_hash text not null,
+  source text not null check (source in ('receipt','reconcile')),
+  outcome text not null check (outcome in ('confirmed','unconfirmed','conflict','not-sent')),
+  evidence_json text not null,
+  recorded_at text not null,
+  primary key (operation_id, receipt_hash),
+  foreign key (operation_id) references remote_outbox(operation_id)
+);
+create trigger issues_move_guard_update
+before update on issues
+when exists (
+  select 1 from issue_moves m
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL2}) and m.source_issue_id = old.id
+)
+begin
+  select raise(abort, 'issue.move-in-progress');
+end;
+create trigger issues_move_guard_delete
+before delete on issues
+when exists (
+  select 1 from issue_moves m
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL2}) and m.source_issue_id = old.id
+)
+begin
+  select raise(abort, 'issue.move-in-progress');
+end;
+create trigger relations_move_guard_insert
+before insert on relations
+when exists (
+  select 1 from issue_moves m
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL2})
+    and m.source_issue_id in (new.from_issue, new.to_issue)
+)
+begin
+  select raise(abort, 'issue.move-in-progress');
+end;
+create trigger relations_move_guard_update
+before update on relations
+when exists (
+  select 1 from issue_moves m
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL2})
+    and m.source_issue_id in (old.from_issue, old.to_issue, new.from_issue, new.to_issue)
+)
+and not exists (
+  select 1 from issue_moves p
+  where p.role = 'source' and p.phase = 'published' and p.source_issue_id = old.to_issue
+)
+begin
+  select raise(abort, 'issue.move-in-progress');
+end;
+create trigger relations_move_guard_delete before delete on relations
+when exists (
+  select 1 from issue_moves m
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL2})
+    and m.source_issue_id in (old.from_issue, old.to_issue)
+)
+and not exists (
+  select 1 from issue_moves p
+  where p.role = 'source' and p.phase = 'published' and p.source_issue_id = old.from_issue
+)
+begin
+  select raise(abort, 'issue.move-in-progress');
+end;
+create trigger issue_sync_state_move_guard_insert
+before insert on issue_sync_state
+when exists (
+  select 1 from issue_moves m
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL2}) and m.source_issue_id = new.local_id
+)
+begin
+  select raise(abort, 'issue.move-in-progress');
+end;
+create trigger issue_sync_state_move_guard_update
+before update on issue_sync_state
+when exists (
+  select 1 from issue_moves m
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL2})
+    and m.source_issue_id in (old.local_id, new.local_id)
+)
+begin
+  select raise(abort, 'issue.move-in-progress');
+end;
+create trigger issue_sync_state_move_guard_delete before delete on issue_sync_state
+when exists (
+  select 1 from issue_moves m
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL2})
+    and m.source_issue_id = old.local_id
+)
+begin
+  select raise(abort, 'issue.move-in-progress');
+end;
+`;
   COLLABORATION_SCHEMA = { version: 1, name: "collaboration-core", sql: COLLABORATION_SCHEMA_SQL };
   ISSUE_COLUMN_LIST = "id, project_id, title, kind, severity, disposition, impact, acceptance, owner, registered_at, closed_at, " + "closure_note, created_at, updated_at, revision, provider, external_id, url, identity_key, milestone_id";
   COLLABORATION_REMOTE_SCHEMA = {
@@ -10127,6 +10390,138 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
     name: "collaboration-remote-outbox",
     sql: COLLABORATION_OUTBOX_V3_SQL
   };
+  COLLABORATION_MOVE_V4_SQL = `
+create table relations_cross_authority_stage(
+  from_issue text not null references issues(id),
+  relation text not null check (relation in ('related','blocks','duplicate-of','superseded-by')),
+  to_issue text references issues(id),
+  to_ref text,
+  primary key (from_issue, relation, to_issue),
+  check ((to_issue is null) <> (to_ref is null)),
+  check (from_issue is not to_issue),
+  check (relation != 'related' or to_issue is null or from_issue < to_issue)
+);
+insert into relations_cross_authority_stage(from_issue, relation, to_issue)
+  select from_issue, relation, to_issue from relations;
+drop table relations;
+alter table relations_cross_authority_stage rename to relations;
+create unique index relations_to_ref on relations(from_issue, relation, to_ref) where to_ref is not null;
+create table issue_moves(
+  operation_id text not null primary key,
+  role text not null check (role in ('source','destination')),
+  request_hash text not null,
+  issue_ref text not null,
+  source_issue_id text,
+  destination_issue_id text,
+  source_authority text not null,
+  destination_authority text not null,
+  destination_project text not null,
+  actor text not null,
+  reason text not null,
+  phase text not null check (phase in ('staged','verified','switched','published','discarded')),
+  payload_json text not null,
+  payload_digest text not null,
+  staged_counts text not null,
+  source_store_id text not null,
+  source_epoch integer not null check (typeof(source_epoch) = 'integer' and source_epoch > 0),
+  removed_sync_rows integer not null default 0 check (removed_sync_rows >= 0),
+  created_at text not null,
+  updated_at text not null
+);
+create index issue_moves_record on issue_moves(role, issue_ref, phase);
+create unique index issue_moves_blocking on issue_moves(issue_ref)
+  where role = 'source' and phase in (${BLOCKING_MOVE_PHASES_SQL2});
+create trigger issues_move_guard_update
+before update on issues
+when exists (
+  select 1 from issue_moves m
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL2}) and m.source_issue_id = old.id
+)
+begin
+  select raise(abort, 'issue.move-in-progress');
+end;
+create trigger issues_move_guard_delete
+before delete on issues
+when exists (
+  select 1 from issue_moves m
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL2}) and m.source_issue_id = old.id
+)
+begin
+  select raise(abort, 'issue.move-in-progress');
+end;
+create trigger relations_move_guard_insert
+before insert on relations
+when exists (
+  select 1 from issue_moves m
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL2})
+    and m.source_issue_id in (new.from_issue, new.to_issue)
+)
+begin
+  select raise(abort, 'issue.move-in-progress');
+end;
+create trigger relations_move_guard_update
+before update on relations
+when exists (
+  select 1 from issue_moves m
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL2})
+    and m.source_issue_id in (old.from_issue, old.to_issue, new.from_issue, new.to_issue)
+)
+-- note: the publisher's own edge rewrite is the one admitted exception: its row committed
+-- 'published' in this same transaction before the rewrite, which the 'published' probe sees.
+and not exists (
+  select 1 from issue_moves p
+  where p.role = 'source' and p.phase = 'published' and p.source_issue_id = old.to_issue
+)
+begin
+  select raise(abort, 'issue.move-in-progress');
+end;
+create trigger issue_sync_state_move_guard_insert
+before insert on issue_sync_state
+when exists (
+  select 1 from issue_moves m
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL2}) and m.source_issue_id = new.local_id
+)
+begin
+  select raise(abort, 'issue.move-in-progress');
+end;
+create trigger issue_sync_state_move_guard_update
+before update on issue_sync_state
+when exists (
+  select 1 from issue_moves m
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL2})
+    and m.source_issue_id in (old.local_id, new.local_id)
+)
+begin
+  select raise(abort, 'issue.move-in-progress');
+end;
+create trigger issue_sync_state_move_guard_delete before delete on issue_sync_state
+when exists (
+  select 1 from issue_moves m
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL2})
+    and m.source_issue_id = old.local_id
+)
+begin
+  select raise(abort, 'issue.move-in-progress');
+end;
+
+-- invariant: A publication delete must not strip a frozen record's links early: the relation rows
+-- are the copy the destination admitted, and only the ledger's terminal phase may remove them.
+-- The publication's own delete of its OUTGOING edges is the one admitted exception, visible the
+-- same way: the row committed 'published' in this same transaction before the children go.
+create trigger relations_move_guard_delete before delete on relations
+when exists (
+  select 1 from issue_moves m
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL2})
+    and m.source_issue_id in (old.from_issue, old.to_issue)
+)
+and not exists (
+  select 1 from issue_moves p
+  where p.role = 'source' and p.phase = 'published' and p.source_issue_id = old.from_issue
+)
+begin
+  select raise(abort, 'issue.move-in-progress');
+end;
+`;
   COLLABORATION_MOVE_SCHEMA = {
     version: 4,
     name: "collaboration-cross-authority",
@@ -10768,7 +11163,7 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
       uniqueIndexes: [
         {
           columns: ["issue_ref"],
-          where: "where role = 'source' and phase in ('staged','verified','switched')"
+          where: `where role = 'source' and phase in (${BLOCKING_MOVE_PHASES_SQL2})`
         }
       ],
       checks: [
@@ -11006,7 +11401,7 @@ ${COLLABORATION_ISSUES_V2_RESTORE_SQL}`
   RECOVERY_FORBIDDEN_REPLACE = /(?:^|;)\s*replace\s+into\b/;
 });
 
-// packages/engine/dist/chunks/index-q6zvnqfc.js
+// packages/engine/dist/chunks/index-d517w7wm.js
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 function corruptExecution(detail) {
   return new StoreError2("store.corrupt", `${detail}; the execution authority cannot be verified`);
@@ -11119,9 +11514,9 @@ function createUnitOfWork2() {
   };
 }
 var ownedTransactions, unitOfWork2, STORED_COMPOSITE_KINDS;
-var init_index_q6zvnqfc = __esm(() => {
-  init_index_ry0j9jvx();
-  init_index_q2g5329k();
+var init_index_d517w7wm = __esm(() => {
+  init_index_c80c05gw();
+  init_index_7c2qma2w();
   ownedTransactions = new AsyncLocalStorage2;
   unitOfWork2 = createUnitOfWork2();
   STORED_COMPOSITE_KINDS = new Set([
@@ -11131,10 +11526,10 @@ var init_index_q6zvnqfc = __esm(() => {
   ]);
 });
 
-// packages/engine/dist/chunks/index-q73w4v7q.js
+// packages/engine/dist/chunks/index-faaxajp4.js
 var providerId2, sha256Digest2, issueRef2, moveHandoffDocumentSchema2;
-var init_index_q73w4v7q = __esm(() => {
-  init_index_ry0j9jvx();
+var init_index_faaxajp4 = __esm(() => {
+  init_index_c80c05gw();
   providerId2 = string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a lowercase UUID");
   sha256Digest2 = string().regex(/^[0-9a-f]{64}$/, "a canonical lowercase SHA-256 digest");
   issueRef2 = string().regex(/^mstar:issue:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a portable mstar:issue:<uuid> reference");
@@ -11168,13 +11563,13 @@ var init_index_q73w4v7q = __esm(() => {
   }).strict();
 });
 
-// packages/engine/dist/chunks/index-kqyptcg2.js
+// packages/engine/dist/chunks/index-a7q8qzhy.js
 var gitObjectId, rfc3339, providerScope, providerIssueIdentity, scopeCapabilities, scopeOutcome, scopeCheck, mstarSubjectFields, occurrenceRecord, closureEvidence, importedRecordSpellings, importedRecord, transitionRecord, relationRecord, provenanceKinds, provenanceRecord, subjectHistory, issueSubject, portableSubject, remoteIssue, milestoneDocument, snapshotProjectDocument, remoteSnapshotSchema2, frozenEvent, remoteBindDocumentSchema2, remoteObserveDocumentSchema2, remoteAdoptionDocumentSchema2, confirmedOutcome, unconfirmedOutcome, conflictOutcome, notSentOutcome, receiptEnvelopeFields, remoteReceiptDocumentSchema2, remoteReconcileDocumentSchema2, migrationIssueDocument, remoteMigrationManifestSchema2, remoteBatchReceiptDocumentSchema2, remoteResolutionDocumentSchema2, remoteForkObservationDocumentSchema2, IMPORTED_RECORD_FIELDS, IMPORTED_RECORD_KEYS, TERMINAL, INSTANT_SECONDS_END;
-var init_index_kqyptcg2 = __esm(() => {
-  init_index_ry0j9jvx();
-  init_index_q73w4v7q();
-  init_index_q2g5329k();
-  init_index_q6zvnqfc();
+var init_index_a7q8qzhy = __esm(() => {
+  init_index_c80c05gw();
+  init_index_faaxajp4();
+  init_index_7c2qma2w();
+  init_index_d517w7wm();
   gitObjectId = string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, "a Git object id");
   rfc3339 = string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/, "a UTC RFC 3339 instant");
   providerScope = object({
@@ -11485,11 +11880,11 @@ var init_index_kqyptcg2 = __esm(() => {
   INSTANT_SECONDS_END = "YYYY-MM-DDTHH:MM:SS".length;
 });
 
-// packages/engine/dist/chunks/index-3y0j1nbn.js
+// packages/engine/dist/chunks/index-gz4xgjfx.js
 var DISPOSITIONS, ISSUE_KIND_MAP, ISSUE_SEVERITY_MAP, TERMINAL2, ISSUE_WRITE_SEATS, OTHER_RETIRED_DISPOSITION_SQL;
-var init_index_3y0j1nbn = __esm(() => {
-  init_index_ry0j9jvx();
-  init_index_q2g5329k();
+var init_index_gz4xgjfx = __esm(() => {
+  init_index_c80c05gw();
+  init_index_7c2qma2w();
   DISPOSITIONS = vocabularyMap2(ISSUE_DISPOSITIONS2);
   ISSUE_KIND_MAP = vocabularyMap2(ISSUE_KINDS2);
   ISSUE_SEVERITY_MAP = vocabularyMap2(ISSUE_SEVERITIES2);
@@ -11498,13 +11893,13 @@ var init_index_3y0j1nbn = __esm(() => {
   OTHER_RETIRED_DISPOSITION_SQL = TERMINAL_DISPOSITIONS2.filter((value) => value !== "resolved").map((value) => `'${value}'`).join(",");
 });
 
-// packages/engine/dist/chunks/index-1n36c7gt.js
-var init_index_1n36c7gt = __esm(() => {
-  init_index_ry0j9jvx();
-  init_index_q2g5329k();
-  init_index_q6zvnqfc();
-  init_index_kqyptcg2();
-  init_index_3y0j1nbn();
+// packages/engine/dist/chunks/index-vy5a36t0.js
+var init_index_vy5a36t0 = __esm(() => {
+  init_index_c80c05gw();
+  init_index_7c2qma2w();
+  init_index_d517w7wm();
+  init_index_a7q8qzhy();
+  init_index_gz4xgjfx();
 });
 
 // hooks/src/mstar-write-gate.ts
@@ -11565,17 +11960,17 @@ function displaySafe(text) {
 }
 
 // packages/engine/dist/domains/workflow/index.js
-init_index_ry0j9jvx();
-init_index_q2g5329k();
-init_index_q6zvnqfc();
+init_index_c80c05gw();
+init_index_7c2qma2w();
+init_index_d517w7wm();
 
-// packages/engine/dist/chunks/index-8pm18qh2.js
-init_index_ry0j9jvx();
-init_index_q2g5329k();
-init_index_q6zvnqfc();
+// packages/engine/dist/chunks/index-ftfp6yzy.js
+init_index_c80c05gw();
+init_index_7c2qma2w();
+init_index_d517w7wm();
 
-// packages/engine/dist/chunks/index-xdvhcapy.js
-init_index_ry0j9jvx();
+// packages/engine/dist/chunks/index-ebah48bf.js
+init_index_c80c05gw();
 var GOAL_CONTRACT_PARTS = ["Goal", "Target users", "Expected behavior change", "Non-goals", "Success signals", "Assumptions"];
 var GOAL_CONTRACT_PART_LIST = GOAL_CONTRACT_PARTS.map((part) => `### ${part}`).join(", ");
 var TRACE_COLUMNS = ["ID", "Contract revision", "Goal items", "Evidence type", "Prototype revision", "Definition"];
@@ -11596,13 +11991,13 @@ var TRACE_SEPARATOR_REFUSAL = {
   }
 };
 
-// packages/engine/dist/chunks/index-w8jpp0z8.js
-init_index_ry0j9jvx();
+// packages/engine/dist/chunks/index-wts1pjb7.js
+init_index_c80c05gw();
 
-// packages/engine/dist/chunks/index-8pm18qh2.js
+// packages/engine/dist/chunks/index-ftfp6yzy.js
 import { existsSync as existsSync4, readFileSync as readFileSync6, readdirSync as readdirSync2, realpathSync as realpathSync4 } from "node:fs";
 import { dirname as dirname7, join as join7, resolve as resolve7, sep as sep3 } from "node:path";
-import { basename as basename6, isAbsolute as isAbsolute22, join as join33, relative as relative4, resolve as resolve24, sep as sep32 } from "node:path";
+import { basename as basename6, isAbsolute as isAbsolute22, relative as relative4, resolve as resolve24, sep as sep32 } from "node:path";
 function violation(severity, code, message, fix) {
   return { ok: false, severity, code, message, fix };
 }
@@ -12101,6 +12496,7 @@ function validateWorkflowSnapshot2(doc) {
 }
 var SESSION_DECODER = new TextDecoder("utf-8", { fatal: true });
 var GIT_CAPTURE_MAX_BYTES2 = 64 * 1024 * 1024;
+var RESERVED_PLAN_ID_SEGMENTS = new Set(["packets", "steering"]);
 
 // packages/engine/dist/domains/workflow/index.js
 import { AsyncLocalStorage as AsyncLocalStorage3 } from "node:async_hooks";
@@ -12375,7 +12771,7 @@ function classify(path) {
   return harnessDocKindOfTarget(path) ?? caseFoldedDocKind(path);
 }
 function storeDirectWriteMessage(targetPath) {
-  return `${targetPath} is the execution/collaboration store database and is owned by the runtime — a direct ` + `hand write is refused (the schema and its WAL are managed in-process). Schema changes go through ` + `mstar store init|upgrade|migrate, workflow/plan state through the public mstar verbs`;
+  return `${targetPath} is the execution/collaboration store database and is owned by the runtime — a direct ` + `hand write is refused (the schema and its WAL are managed in-process). Schema changes go through ` + `mstar store init|upgrade, workflow/plan state through the public mstar verbs`;
 }
 function executionDirectWriteMessage(targetPath) {
   return `${targetPath} is retired as a persistence route while the control harness's execution authority is ACTIVE — ` + `the root status and the workflow snapshots live in the execution store ({HARNESS_DIR}/store.db, owned by ` + `the runtime). Nothing was written: use the execution DB route (the coordination verbs), not a file writer. ` + `This write is refused`;
@@ -12497,21 +12893,21 @@ var DROPPED_KEYS = ["bytes", "lines", "records", "historical", "unrecognized"];
 var DROPPED_KEY_ORDER = [...DROPPED_KEYS].sort();
 
 // packages/engine/dist/application/index.js
-init_index_ry0j9jvx();
-init_index_q2g5329k();
-init_index_q6zvnqfc();
-init_index_kqyptcg2();
-init_index_q73w4v7q();
-init_index_3y0j1nbn();
-init_index_1n36c7gt();
+init_index_c80c05gw();
+init_index_7c2qma2w();
+init_index_d517w7wm();
+init_index_a7q8qzhy();
+init_index_faaxajp4();
+init_index_gz4xgjfx();
+init_index_vy5a36t0();
 
-// packages/engine/dist/chunks/index-vyhem026.js
-init_index_ry0j9jvx();
+// packages/engine/dist/chunks/index-kaets0ay.js
+init_index_c80c05gw();
 var MAX_DOCUMENT_BYTES2 = 1024 * 1024;
 var NO_PATHS = new Set;
 
-// packages/engine/dist/chunks/index-1jm11ptk.js
-init_index_ry0j9jvx();
+// packages/engine/dist/chunks/index-t6ats1h7.js
+init_index_c80c05gw();
 var RULES = [
   { category: "exact-pin", re: new RegExp(String.raw`["']?([@A-Za-z][\w./-]*)["']?\s*(?:=|:)\s*["'](v?\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.]+)?)["']`, "g"), name: (match) => match[1] },
   { category: "range", re: /["']?([@A-Za-z][\w./-]*)["']?\s*(?:=|:)\s*["'][\^~]=?\s?(v?\d+\.\d+(?:\.\d+)*)["']/g, name: (match) => match[1] },
@@ -12567,14 +12963,14 @@ var SCENARIO_RESULT_FIELDS = ["Contract result", "Prototype result"];
 var SCENARIO_FIELD_NAMES = [...SCENARIO_BASELINE_FIELDS, ...SCENARIO_RESULT_FIELDS, "Artifact"];
 var SCENARIO_FIELD_KEYS = new Map(SCENARIO_FIELD_NAMES.map((name) => [name.toLowerCase(), name]));
 
-// packages/engine/dist/chunks/index-rmszdaef.js
-init_index_ry0j9jvx();
-init_index_q2g5329k();
+// packages/engine/dist/chunks/index-yax4wspk.js
+init_index_c80c05gw();
+init_index_7c2qma2w();
 
-// packages/engine/dist/chunks/index-qmk6g5hr.js
-init_index_ry0j9jvx();
-init_index_q2g5329k();
-init_index_kqyptcg2();
+// packages/engine/dist/chunks/index-13nwy1g1.js
+init_index_c80c05gw();
+init_index_7c2qma2w();
+init_index_a7q8qzhy();
 
 // packages/engine/dist/application/index.js
 var COMPASS_READ_LIMIT_BYTES = 1 << 20;

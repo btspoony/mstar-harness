@@ -6,7 +6,7 @@ import {
   detectCodexPluginVersion as detectCodexPluginVersionFromHealth,
   parseCodexMarketplaceNames,
 } from "@mstar-harness/commands/lazy";
-import { ensureCodexAgentFile, retireCodexProductAgent, retireCodexQaAgent } from "./codex-agent-files";
+import { ensureCodexAgentFile, retireCodexProductAgent, retireCodexQaAgent, retireCodexQc3Agent } from "./codex-agent-files";
 import type { AgentAdapter, Scope } from "../types";
 import { resolveProjectRoot } from "../utils";
 import { runCliCommand } from "../exec";
@@ -115,6 +115,7 @@ function ensureAgentFiles(scope: Scope, dryRun: boolean) {
   }
   notes.push(...retireCodexQaAgent(scope === "global" ? globalAgentFilePath("qa-engineer") : projectAgentFilePath("qa-engineer"), dryRun));
   notes.push(...retireCodexProductAgent(scope === "global" ? globalAgentFilePath("product-manager") : projectAgentFilePath("product-manager"), dryRun));
+  notes.push(...retireCodexQc3Agent(scope === "global" ? globalAgentFilePath("qc-specialist-3") : projectAgentFilePath("qc-specialist-3"), dryRun));
   return notes;
 }
 

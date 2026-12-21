@@ -27,7 +27,7 @@ import {
   SELECT_WORKFLOW_ENDPOINT,
 } from '../src/engine-status-wire.ts'
 import { mstarEngineStatusContribution } from '../src/engine-status-endpoint.ts'
-import { MstarWorkflowPickerClient } from '../src/client/panel/workflow-picker-client.ts'
+import { MstarPanelSnapshotClient } from '../src/client/panel/panel-snapshot-client.ts'
 import { stubGateway } from './gateway-stub.ts'
 
 /** Every endpoint path the package's one host contribution declares. */
@@ -48,16 +48,15 @@ describe('panel wire addresses — one declaration, both halves', () => {
     ])
   })
 
-  it('the picker calls the shared selectWorkflow literal on the host /api channel', async () => {
+  it('the snapshot client calls the shared panelSnapshot and dashboardView literals on the host /api channel', async () => {
     const gateway = stubGateway()
-    const client = new MstarWorkflowPickerClient(gateway.connection)
-    await client.selectWorkflow('s-wire', '/proj', 'wf-a')
-    expect(gateway.calls).toHaveLength(1)
-    // Compared against the shared literals, i.e. against what the descriptors
-    // above use — not against a client-side copy of the same string.
+    const client = new MstarPanelSnapshotClient(gateway.connection)
+    await client.readDigest({ sessionId: 's-wire', cwd: '/proj' })
+    await client.readView({ sessionId: 's-wire', cwd: '/proj', view: 'overview' })
+    expect(gateway.calls).toHaveLength(2)
     expect(gateway.calls[0]!.channel).toBe(ENGINE_STATUS_CHANNEL)
-    expect(gateway.calls[0]!.endpoint).toBe(SELECT_WORKFLOW_ENDPOINT)
-    expect(gateway.calls[0]!.payload).toEqual({ args: { sessionId: 's-wire', cwd: '/proj', workflowId: 'wf-a' } })
-    client.dispose()
+    expect(gateway.calls[0]!.endpoint).toBe(PANEL_SNAPSHOT_ENDPOINT)
+    expect(gateway.calls[1]!.channel).toBe(ENGINE_STATUS_CHANNEL)
+    expect(gateway.calls[1]!.endpoint).toBe(DASHBOARD_VIEW_ENDPOINT)
   })
 })

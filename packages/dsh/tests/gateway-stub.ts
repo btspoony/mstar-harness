@@ -18,7 +18,7 @@ import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { MstarPanelSnapshotConnection } from '../src/client/panel/panel-snapshot-client.ts'
-import type { UseSessions } from '../src/client/panel/use-mstar-workflow-picker.ts'
+import type { UseSessions } from '../src/client/panel/panel-shell.tsx'
 import { createPanelStore, type PanelStoreState } from '../src/client/panel/panel-store.ts'
 
 /** Session id / workspace directory the specs' fixtures belong to (synthetic). */

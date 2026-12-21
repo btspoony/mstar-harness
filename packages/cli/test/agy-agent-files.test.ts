@@ -108,7 +108,9 @@ try {
   const target = ${targetExpr};
   const errors = [
     ...validators.validateAgyAgentFiles(source, target, ${JSON.stringify(scope)}),
+    ...validators.validateRetiredAgyQaAgent(path.join(target, "qa-engineer.md"), ${JSON.stringify(scope)}),
     ...validators.validateRetiredAgyProductAgent(path.join(target, "product-manager.md"), ${JSON.stringify(scope)}),
+    ...validators.validateRetiredAgyQc3Agent(path.join(target, "qc-specialist-3.md"), ${JSON.stringify(scope)}),
   ];
   console.log(JSON.stringify({ errors }));
 } catch (error) {
@@ -393,4 +395,67 @@ describe("agy regular agent installation and doctor", () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  for (const scope of ["global", "project"] as const) {
+    test(`${scope}: detects and retires managed qa-engineer shells and preserves unknown ones`, () => {
+      const f = createFixture();
+      try {
+        const dest = scope === "global"
+          ? path.join(f.root, ".gemini", "config", "agents")
+          : path.join(f.root, "project", ".agents", "agents");
+        fs.mkdirSync(dest, { recursive: true });
+        const target = path.join(dest, "qa-engineer.md");
+        const managed = `---\nname: qa-engineer\ndescription: "QA Engineer - tiered L4 acceptance (DoD mapping, residual verify, report-only); dispatched when PM sets QA gate mandatory."\nsubagent: true\nmainAgent: false\nmodel: inherit\ntools:\n  - read_file\n  - write_file\n  - edit_file\n  - run_command\n---\n\nUse the drt skill and act as qa-engineer.\n`;
+        fs.writeFileSync(target, managed);
+        expect(runAdapter(f.root, scope, true).errors?.join(" ")).toContain("Retired managed QA agent is still selectable");
+        const dry = runAdapter(f.root, scope, false, true);
+        expect(dry.notes?.join(" ")).toContain("Would retire managed QA agent");
+        expect(fs.existsSync(target)).toBe(true);
+        const applied = runAdapter(f.root, scope);
+        expect(applied.notes?.join(" ")).toContain("Retired managed QA agent");
+        expect(fs.existsSync(target)).toBe(false);
+        const backup = fs.readdirSync(dest).find((name) => name.startsWith("qa-engineer.md.") && name.endsWith(".bak"));
+        expect(backup).toBeDefined();
+        expect(fs.readFileSync(path.join(dest, backup!), "utf8")).toContain("name: qa-engineer");
+        expect(runAdapter(f.root, scope, true).errors).toEqual([]);
+        const custom = `---\nname: qa-engineer\ntools:\n  - read_file\n---\n\nCustom user QA agent\n`;
+        fs.writeFileSync(target, custom);
+        expect(runAdapter(f.root, scope, true).errors?.join(" ")).toContain("Retired QA agent has unknown ownership");
+        expect(runAdapter(f.root, scope).notes?.join(" ")).toContain("Retired QA agent has unknown ownership");
+        expect(fs.readFileSync(target, "utf8")).toBe(custom);
+      } finally {
+        f.cleanup();
+      }
+    });
+  }
+
+  for (const scope of ["global", "project"] as const) {
+    test(`${scope}: detects and retires managed qc-specialist-3 shells and preserves unknown ones`, () => {
+      const f = createFixture();
+      try {
+        const dest = scope === "global"
+          ? path.join(f.root, ".gemini", "config", "agents")
+          : path.join(f.root, "project", ".agents", "agents");
+        fs.mkdirSync(dest, { recursive: true });
+        const target = path.join(dest, "qc-specialist-3.md");
+        const managed = `---\nname: qc-specialist-3\ndescription: "Quality Control Specialist (Reviewer #3) - code review (diff, logic, performance/reliability). Not a test runner."\nsubagent: true\nmainAgent: false\nmodel: inherit\ntools:\n  - read_file\n---\n\nUse the drt skill and act as qc-specialist-3.\n`;
+        fs.writeFileSync(target, managed);
+        expect(runAdapter(f.root, scope, true).errors?.join(" ")).toContain("Retired managed QC-3 agent is still selectable");
+        const dry = runAdapter(f.root, scope, false, true);
+        expect(dry.notes?.join(" ")).toContain("Would retire managed QC-3 agent");
+        expect(fs.existsSync(target)).toBe(true);
+        const applied = runAdapter(f.root, scope);
+        expect(applied.notes?.join(" ")).toContain("Retired managed QC-3 agent");
+        expect(fs.existsSync(target)).toBe(false);
+        expect(runAdapter(f.root, scope, true).errors).toEqual([]);
+        const custom = `---\nname: qc-specialist-3\ntools:\n  - read_file\n---\n\nCustom user agent\n`;
+        fs.writeFileSync(target, custom);
+        expect(runAdapter(f.root, scope, true).errors?.join(" ")).toContain("Retired QC-3 agent has unknown ownership");
+        expect(runAdapter(f.root, scope).notes?.join(" ")).toContain("Retired QC-3 agent has unknown ownership");
+        expect(fs.readFileSync(target, "utf8")).toBe(custom);
+      } finally {
+        f.cleanup();
+      }
+    });
+  }
 });

@@ -156,6 +156,48 @@ function isLegacyProductShell(text: string): boolean {
   return LEGACY_PRODUCT_SHELLS.has(text.replace(/\r\n/g, "\n").trimEnd());
 }
 
+// Former QC #3 shells shipped before the role was retired.
+// see skills/mstar-roles/SKILL.md
+const LEGACY_QC3_SHELLS = new Set(
+  [
+    `name = "qc-specialist-3"
+description = "Morning Star QC Reviewer 3: performance, reliability, and structured review reporting."
+developer_instructions = "Use the drt skill and act as qc-specialist-3."`,
+    `name = "qc-specialist-3"
+description = "Morning Star QC Reviewer 3: performance, reliability, and structured review reporting."
+developer_instructions = """
+You are the Morning Star \`qc-specialist-3\` role with parameters \`role_id=qc-specialist-3\`, \`reviewer_index=3\`, \`focus=performance_reliability\`, \`report_suffix=qc3\`.
+This Codex custom agent file is a thin routing shell, not the full role prompt.
+
+Mandatory first steps:
+1. Load \`mstar-harness-core\`.
+2. Load \`mstar-host\`; detect Codex and read \`references/host-quirks.md\` (\u00a7 \`codex\`).
+3. Load \`mstar-roles\` and read \`references/qc-specialist-shared.md\`.
+
+Review only the assigned scope. Produce the QC report and Completion Report v2 required by the Assignment.
+Do not modify implementation code or spawn other roles unless the Assignment explicitly says \`Delegation: allowed (...)\`.
+"""`,
+    `name = "qc-specialist-3"
+description = "Morning Star QC Reviewer 3: performance, reliability, and structured review reporting."
+developer_instructions = """
+You are the Morning Star \`qc-specialist-3\` role with parameters \`role_id=qc-specialist-3\`, \`reviewer_index=3\`, \`focus=performance_reliability\`, \`report_suffix=qc3\`.
+This Codex custom agent file is a thin routing shell, not the full role prompt.
+
+Mandatory first steps:
+1. Load \`mstar-harness-core\`.
+2. Load \`mstar-host\`; detect Codex and read \`references/codex.md\`.
+3. Load \`mstar-roles\` and read \`references/qc-specialist-shared.md\`.
+
+Review only the assigned scope. Produce the QC report and Completion Report v2 required by the Assignment.
+Do not modify implementation code or spawn other roles unless the Assignment explicitly says \`Delegation: allowed (...)\`.
+"""`,
+  ].map((text) => text.replace(/\r\n/g, "\n").trimEnd()),
+);
+
+function isLegacyQc3Shell(text: string): boolean {
+  return LEGACY_QC3_SHELLS.has(text.replace(/\r\n/g, "\n").trimEnd());
+}
+
 type RetiredShell = {
   label: string;
   managed: (text: string) => boolean;
@@ -163,6 +205,7 @@ type RetiredShell = {
 
 const RETIRED_QA: RetiredShell = { label: "QA agent", managed: (text) => LEGACY_QA_SHELL.test(text) };
 const RETIRED_PRODUCT: RetiredShell = { label: "product agent", managed: isLegacyProductShell };
+const RETIRED_QC3: RetiredShell = { label: "QC-3 agent", managed: isLegacyQc3Shell };
 
 function inspectRetiredShell(target: string, shell: RetiredShell): "missing" | "managed" | "unknown" {
   checkParent(target);
@@ -236,4 +279,12 @@ export function retireCodexProductAgent(target: string, dryRun: boolean): string
 
 export function validateRetiredCodexProductAgent(target: string, scope: string): string[] {
   return validateRetiredShell(RETIRED_PRODUCT, target, scope);
+}
+
+export function retireCodexQc3Agent(target: string, dryRun: boolean): string[] {
+  return retireShell(RETIRED_QC3, target, dryRun);
+}
+
+export function validateRetiredCodexQc3Agent(target: string, scope: string): string[] {
+  return validateRetiredShell(RETIRED_QC3, target, scope);
 }
