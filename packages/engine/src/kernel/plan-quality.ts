@@ -1,5 +1,5 @@
 /**
- * see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md — the plan
+ * see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md — the plan
  * quality bar is the one plan-admission proof, and both the lint family and a
  * workflow registration call it, so it lives below both (kernel), not in a
  * domain.
@@ -95,13 +95,13 @@ const VERIFICATION_LINE_RE = /^\s*(?:[-*]\s*\[[ xX]\]|Run\s*:)/;
  * than marking a placeholder). */
 const NEGATION_RE = /\b(?:no|not|without|none)\b/i;
 
-/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The six Goal Contract parts, in template order. A confirmed-field
+/** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - The six Goal Contract parts, in template order. A confirmed-field
  * change advances `goal_contract_revision` and requires the owner to confirm
  * it again. */
 const GOAL_CONTRACT_PARTS = ["Goal", "Target users", "Expected behavior change", "Non-goals", "Success signals", "Assumptions"] as const;
 const GOAL_CONTRACT_PART_LIST = GOAL_CONTRACT_PARTS.map((part) => `### ${part}`).join(", ");
 
-/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Contract freshness: the plan's revision admits only once the owner has
+/** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - Contract freshness: the plan's revision admits only once the owner has
  * confirmed that same revision. A proposed confirmed-field change leaves the
  * two declarations out of step, and renewal writes the new identifier to both. */
 function goalContractRevisionViolations(frontmatter: string): ValidationResult[] {
@@ -111,7 +111,7 @@ function goalContractRevisionViolations(frontmatter: string): ValidationResult[]
   } catch {
     return [];
   }
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Revision ids are TEXT and are
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - Revision ids are TEXT and are
   // compared as text: a non-string declaration is the schema's refusal, never a
   // coerced value that could match another id, and trimming is only the blank test.
   const declared = typeof doc.goal_contract_revision === "string" ? doc.goal_contract_revision : "";
@@ -140,7 +140,7 @@ export type PlanEvidenceBaselines = {
   verificationCadence?: string;
 };
 
-/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Report lint compares a scenario record with these values; without them the
+/** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - Report lint compares a scenario record with these values; without them the
  * same check proves structure only and cannot tell current evidence from stale. */
 export function planEvidenceBaselines(planText: string): PlanEvidenceBaselines | null {
   try {
@@ -157,7 +157,7 @@ export function planEvidenceBaselines(planText: string): PlanEvidenceBaselines |
   }
 }
 
-/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A contract part is filled by visible Markdown only: an HTML comment
+/** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A contract part is filled by visible Markdown only: an HTML comment
  * (single- or multi-line) and a nested heading are structure, not content.
  * Returns the line's visible text and whether a comment stays open. */
 function visibleMarkdown(line: string, inComment: boolean): { text: string; inComment: boolean } {
@@ -180,7 +180,7 @@ function visibleMarkdown(line: string, inComment: boolean): { text: string; inCo
   }
 }
 
-/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A closing fence repeats the opening marker
+/** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A closing fence repeats the opening marker
  * character at least as many times as the opening run and carries no info string; a shorter run or the other marker is
  * literal text inside the fence, so a nested example cannot close the fence that contains it. */
 function closesFence(line: string, fence: { marker: string; length: number }): boolean {
@@ -199,7 +199,7 @@ function atxHeading(text: string): { level: number; name: string } | null {
   return name === "" ? null : { level: match[1]!.length, name };
 }
 
-/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - One visible-text entry per body line, in source order:
+/** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - One visible-text entry per body line, in source order:
  * a fence delimiter counts only outside a comment and outside the opposing fence, a fence hides its lines, a comment
  * delimiter inside a real fence is literal, and a four-space or tab indented code line is a sample rather than stated
  * content. One pass keeps these states from bleeding into each other, so neither a fenced, commented nor indented
@@ -235,7 +235,7 @@ function visibleBodyLines(body: ReadonlyArray<{ line: number; text: string }>): 
         paragraphOpen = false;
         continue;
       }
-      // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - An indented line opens code only outside an
+      // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - An indented line opens code only outside an
       // open paragraph, because Markdown continues a paragraph instead of opening code. A list item stays prose at any
       // depth: a nested plan list is content the part states, not a sample.
       if (indented && !paragraphOpen && !/^(?:[-*+]|\d+[.)])\s/.test(item.text.trim())) {
@@ -263,7 +263,7 @@ function visibleBodyLines(body: ReadonlyArray<{ line: number; text: string }>): 
   return visible;
 }
 
-/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - One `## Goal Contract` section carrying the six parts,
+/** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - One `## Goal Contract` section carrying the six parts,
  * visible in source order; the scanner is shared with criterion trace so both read the same visible text. */
 function goalContractSectionViolations(
   body: ReadonlyArray<{ line: number; text: string }>,
@@ -284,7 +284,7 @@ function goalContractSectionViolations(
     ];
   }
   const violations: ValidationResult[] = [];
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - One visible section carries the contract, so a
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - One visible section carries the contract, so a
   // second copy can never compete with it for the reader's intent.
   for (const extra of sectionStarts.slice(1)) {
     violations.push(
@@ -306,7 +306,7 @@ function goalContractSectionViolations(
       const name = heading.name;
       const part = parts.find((entry) => entry.name.toLowerCase() === name.toLowerCase());
       if (part === undefined) {
-        // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The section carries the six named parts;
+        // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - The section carries the six named parts;
         // a peer heading is a different structure and could hide competing intent.
         violations.push(
           violation(
@@ -460,7 +460,7 @@ function verificationCadenceViolations(visible: readonly string[], frontmatter: 
   return [];
 }
 
-/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The six criterion columns, in order; the header is
+/** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - The six criterion columns, in order; the header is
  * identified by name so a reworded or reordered column is a malformed table, never a silent column shift. */
 const TRACE_COLUMNS = ["ID", "Contract revision", "Goal items", "Evidence type", "Prototype revision", "Definition"] as const;
 const TRACE_COLUMN_LIST = TRACE_COLUMNS.join(", ");
@@ -489,7 +489,7 @@ const TRACE_EVIDENCE_TYPES: Readonly<Record<string, true>> = {
 };
 const TRACE_EVIDENCE_LIST = "test, trace, screenshot/video, manual checklist";
 const TRACE_GOAL_PARTS: Readonly<Record<string, true>> = { "expected behavior change": true, "success signals": true };
-/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A goal item is DECLARED by its own list item,
+/** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A goal item is DECLARED by its own list item,
  * never by a prose mention, so "- **G2:** supersedes G1" declares G2 alone and a criterion can only map a declared id. */
 const TRACE_GOAL_DECLARATION_RE = /^(?:[-*+]|\d+[.)])\s+\*{0,2}G(\d+)(?![\w-])/;
 /** see packages/engine/src/domains/workflow/sdd.ts - Task recognition matches the SDD consumers' `^#+[ \t]+Task[ \t]+\d+`
@@ -498,7 +498,7 @@ const TRACE_GOAL_DECLARATION_RE = /^(?:[-*+]|\d+[.)])\s+\*{0,2}G(\d+)(?![\w-])/;
 const TRACE_TASK_HEADING_RE = /^#+[ \t]+Task[ \t]+\d+/;
 const TRACE_SATISFIES_RE = /^Satisfies:\s*(.*)$/;
 
-/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The goal items the contract enumerates in Expected
+/** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - The goal items the contract enumerates in Expected
  * behavior change and Success signals, numerically sorted for a deterministic report. `null` when no visible contract
  * section exists: its own refusal owns the fix, and no goal universe means coverage cannot be judged. */
 function contractGoalItems(visible: readonly string[]): string[] | null {
@@ -523,21 +523,21 @@ function contractGoalItems(visible: readonly string[]): string[] | null {
   return [...goals].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
 }
 
-/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - One task block's declared criteria, read from the
+/** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - One task block's declared criteria, read from the
  * visible `Satisfies:` line inside the block. A fenced or commented line is not a declaration. */
 export type PlanTaskBlock = { number: number; name: string; satisfies: string[] | null; start: number; end: number };
 
 /** The one visible trace of a plan's body: source lines numbered as the document's own, their visible Markdown text,
  * and every task block in source order. Admission and every consumer that slices a task out of the same plan read this
  * single parse, so an indented, commented or fenced declaration means the same thing to all of them.
- * see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md */
+ * see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md */
 export type PlanTaskTrace = {
   body: ReadonlyArray<{ line: number; text: string }>;
   visible: readonly string[];
   tasks: readonly PlanTaskBlock[];
 };
 
-/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Criterion trace over one plan text: the visible
+/** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - Criterion trace over one plan text: the visible
  * body it admits and the task blocks it traces. */
 export function planTaskTrace(planText: string): PlanTaskTrace {
   const extraction = extractFrontmatterAndBody(planText);
@@ -574,7 +574,7 @@ export function planTaskTrace(planText: string): PlanTaskTrace {
   return { body, visible, tasks };
 }
 
-/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Criterion and task trace: every criterion row names
+/** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - Criterion and task trace: every criterion row names
  * the confirmed contract revision, at least one enumerated goal item and exactly one evidence type; every goal item is
  * served by a criterion; every task names only declared criteria. A visible contract always owes an enumerated goal
  * universe and a criterion table, so neither prose-only contract locks an untraced plan; only a plan with no contract
@@ -706,7 +706,7 @@ function goalTraceViolations(
         );
       }
       for (const goal of goalIds) {
-        // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - An empty enumeration is one root refusal:
+        // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - An empty enumeration is one root refusal:
         // reporting each named goal as unknown would repeat it per row.
         if (!goalsDeclared) continue;
         if (!goals.includes(goal)) {
@@ -742,7 +742,7 @@ function goalTraceViolations(
           ),
         );
       } else {
-        // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A visual criterion names the confirmed
+        // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A visual criterion names the confirmed
         // prototype revision it is judged against, so a capture is never judged against plan prose; every other
         // criterion records N/A in the same column.
         const prototype = cellText(cells[4]!);
@@ -795,7 +795,7 @@ function goalTraceViolations(
       }
     }
   }
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Prototype admission: a declared revision is the
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - Prototype admission: a declared revision is the
   // baseline a capture is judged against, whatever frontend mode the plan declares, so an unconfirmed declaration is
   // refused on its own; a plan that judges a capture likewise owes a declared revision. The refusal names the
   // declaration to add, never a revision to invent.
@@ -818,7 +818,7 @@ function goalTraceViolations(
       ),
     );
   }
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Coverage is judged only from a parsed table: a
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - Coverage is judged only from a parsed table: a
   // missing or malformed header is one table violation, not one uncovered goal per row.
   if (headerValid) {
     for (const goal of goals) {
@@ -833,7 +833,7 @@ function goalTraceViolations(
       );
     }
   }
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A task number addresses exactly one block: a
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A task number addresses exactly one block: a
   // duplicate can be neither dispatched nor tracked as its own unit, so admission refuses it with both headings.
   const seenTasks = new Map<number, PlanTaskBlock>();
   for (const task of tasks) {
@@ -941,7 +941,7 @@ export function planQualityBar(planText: string): PlanQualityResult {
   // stay the file's own (the body's start line is the newline count before
   // it, never a second fence search).
   // see docs/knowledge/conventions/plan-frontmatter-declarations.md
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - This shared pass also refuses a declared but
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - This shared pass also refuses a declared but
   // blank prototype_revision under every mode, so a direct planQualityBar caller shares the schema's nonblank rule.
   for (const schemaViolation of validateDocumentFrontmatterExtraction("plan", extraction, "plan").violations) {
     violations.push({
@@ -1007,11 +1007,11 @@ export function planQualityBar(planText: string): PlanQualityResult {
       );
     }
   }
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Goal Contract admission: the declared
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - Goal Contract admission: the declared
   // revision must be the owner-confirmed one, and the body must carry the six
   // parts. An unfenced document is not a plan yet, so the schema refusal stands alone.
   if (extraction.fenced) {
-    // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Contract completeness and criterion trace read one
+    // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - Contract completeness and criterion trace read one
     // visible-body scan, so a fenced example or hidden declaration can satisfy neither check.
     violations.push(
       ...goalContractRevisionViolations(extraction.frontmatter),

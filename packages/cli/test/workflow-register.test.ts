@@ -50,7 +50,7 @@ function commandWarnings(result: RunResult): string[] | undefined {
  * A plan document carrying a complete, owner-confirmed Goal Contract, built
  * here rather than read from the shared renderer: the deletion replay below
  * must keep proving an admitted document whatever that renderer declares.
- * see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md
+ * see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md
  */
 function admittedPlan(planId: string, title: string): string {
   const contract = [

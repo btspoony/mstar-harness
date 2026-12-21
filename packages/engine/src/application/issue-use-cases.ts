@@ -1024,7 +1024,6 @@ type MilestoneQuerySources = StoreReadSourcesShape<unknown, { db: StoreDb }, Rem
 export function queryMilestones(milestoneId?: string): StoreReadQuery<MilestoneRead, MilestoneQuerySources> {
   return {
     view: milestoneId ? "milestone-status" : "milestones",
-    needsProjection: false,
     documents: "not-requested",
     collaboration: {
       scope: {
@@ -1048,7 +1047,6 @@ export function queryMilestones(milestoneId?: string): StoreReadQuery<MilestoneR
 export function queryMilestoneNames(): StoreReadQuery<MilestoneNamesRead, MilestoneQuerySources> {
   return {
     view: "milestone-names",
-    needsProjection: false,
     documents: "not-requested",
     collaboration: { scope: { kind: "repository", key: "milestone-names:repository" }, required: true },
     execution: "not-requested",

@@ -639,16 +639,6 @@
   box-shadow: 0 4px 12px color-mix(in srgb, var(--ms-text-primary) 12%, transparent);
 }
 
-/* The plan line's right-hand fact. The prototype's `.p-prog` is `flex: none` because its
-   content is a short fraction; ours is the plan's free-text progress note (or a blocked
-   reason), so it must be able to shrink or it squeezes the plan id out of the column.
-   It absorbs the remaining width and clips with the shared reveal. */
-.ms-container .planboard-plan .p-prog {
-  flex: 1 1 auto;
-  min-width: 0;
-  text-align: right;
-}
-
 
 /* A `.trunc` inside a heading. The class is `inline-block` (that is what makes its
    ellipsis work at all), and an inline-block sits in the line box with its own height and

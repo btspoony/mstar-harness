@@ -32,6 +32,10 @@ describe("evaluateHostWriteGate", () => {
       deps({ kind: "pre-activation" }),
     );
     expect(decision).toMatchObject({ blocked: true, code: "store.direct-write-refused" });
+    if (decision.blocked) {
+      expect(decision.message).toContain("mstar store init|upgrade");
+      expect(decision.message).not.toContain("migrate");
+    }
   });
 
   test("refuses coordination documents while the execution authority is active", async () => {

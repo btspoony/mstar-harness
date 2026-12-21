@@ -70,7 +70,7 @@ function storeDirectWriteMessage(targetPath: string): string {
   return (
     `${targetPath} is the execution/collaboration store database and is owned by the runtime \u2014 a direct ` +
     `hand write is refused (the schema and its WAL are managed in-process). Schema changes go through ` +
-    `mstar store init|upgrade|migrate, workflow/plan state through the public mstar verbs`
+    `mstar store init|upgrade, workflow/plan state through the public mstar verbs`
   );
 }
 

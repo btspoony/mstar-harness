@@ -654,7 +654,12 @@ type WorkflowEvidence = {
   compass?: CompassEvidence;
   probes?: PhaseGateOptions;
   /** see docs/specs/architecture/store-authority.md - `plan-rows`: the registered compass the rows were checked against and the resolved documents to append. */
-  planRows?: { compassPath: string; compassRef: string; rows: readonly { id: string; title: string; file: string }[] };
+  planRows?: {
+    compassPath: string;
+    compassRef: string;
+    rows: readonly { id: string; title: string; file: string }[];
+    warnings?: readonly ResolutionWarning[];
+  };
   worktree?: {
     path: string;
     branch: string | null;
@@ -825,19 +830,33 @@ async function readPlanRowsEvidence(
   }
   const declared = Array.isArray(compass.doc.plans) ? compass.doc.plans : [];
   const harnessRoot = controlHarnessRoot(context);
+  const warnings: ResolutionWarning[] = [];
   const rows = operation.rows.map((row) => {
     if (!declared.includes(row.id)) {
       // reachability: manual — the message names the runtime plan id, so the advertised mstar iteration run argv cannot be static; the operator adds the reviewed id to the compass plans list and reruns mstar iteration run --compass <path> --operation <id>
       throw invalidWorkflowInput(
-        `plan ${JSON.stringify(row.id)} is not registered in the compass plans list; add the reviewed plan id to the compass frontmatter plans[] and then recovery: mstar iteration run --compass <path> --operation <id>.`,
+        `plan ${JSON.stringify(row.id)} is not registered in the compass plans list; add the reviewed plan id to the compass frontmatter plans[], then rerun mstar iteration run --compass <path> --operation <id>.`,
         { plan_id: row.id, compass_path: compass.path },
       );
     }
     const registered = resolveRegisteredPlanFile({ harnessRoot, planId: row.id, file: row.file });
-    assertPlanAdmission(readFileSync(registered.planPath, "utf8"), `plan row ${JSON.stringify(row.id)}`);
+    for (const warning of assertPlanAdmission(readFileSync(registered.planPath, "utf8"), `plan row ${JSON.stringify(row.id)}`)) {
+      warnings.push({
+        code: warning.code,
+        path: registered.planPath,
+        message: warning.fix === undefined ? warning.message : `${warning.message} (fix: ${warning.fix})`,
+      });
+    }
     return { id: row.id, title: row.title, file: registered.planPath };
   });
-  return { planRows: { compassPath: compass.path, compassRef: String(header.compass_ref), rows } };
+  return {
+    planRows: {
+      compassPath: compass.path,
+      compassRef: String(header.compass_ref),
+      rows,
+      ...(warnings.length === 0 ? {} : { warnings }),
+    },
+  };
 }
 
 type CheckoutCommit = Readonly<{ argument: string; source: string; resolveFirst?: string }>;
@@ -2809,6 +2828,7 @@ function applyWorkflowOperation(input: {
       break;
     case "plan-rows":
       reconcilePlanRows({ tx, workflowId, header, evidence });
+      warnings = evidence.planRows?.warnings ?? [];
       break;
     case "delivery": {
       if (header.type === "iteration") {

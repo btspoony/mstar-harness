@@ -19,8 +19,9 @@ import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 
 const nonBlank = z.string().refine((value) => value.trim() !== "", "must be a non-empty string");
 const absolutePath = z.string().superRefine((value, ctx) => {
-  if (value.trim() === "") ctx.addIssue("must be a non-empty string");
-  else if (!path.isAbsolute(value)) ctx.addIssue("must be an absolute path");
+  const trimmed = value.trim();
+  if (trimmed === "") ctx.addIssue("must be a non-empty string");
+  else if (!path.isAbsolute(trimmed)) ctx.addIssue("must be an absolute path");
 });
 
 const verbs = ["init", "packet", "record", "resolve-memo", "status"] as const;
@@ -73,6 +74,7 @@ const inputSchemas: Record<VerifyVerb, z.ZodType<VerifyInput>> = {
   }).strict() as z.ZodType<VerifyInput>,
   packet: z.object({
     workflow: nonBlank,
+    plan: nonBlank.optional(),
     cp: nonBlank,
     observation: absolutePath.optional(),
     observationText: z.string().optional(),
@@ -89,6 +91,7 @@ const inputSchemas: Record<VerifyVerb, z.ZodType<VerifyInput>> = {
   }).strict() as z.ZodType<VerifyInput>,
   record: z.object({
     workflow: nonBlank,
+    plan: nonBlank.optional(),
     cp: nonBlank,
     cpSha: nonBlank.optional(),
     verdict: z.enum(VERIFICATION_VERDICTS),
@@ -109,6 +112,7 @@ const inputSchemas: Record<VerifyVerb, z.ZodType<VerifyInput>> = {
   }).strict() as z.ZodType<VerifyInput>,
   "resolve-memo": z.object({
     workflow: nonBlank,
+    plan: nonBlank.optional(),
     memo: nonBlank,
     disposition: z.enum(MEMO_DISPOSITIONS),
     recoveryAttempt: nonBlank.optional(),
@@ -117,6 +121,7 @@ const inputSchemas: Record<VerifyVerb, z.ZodType<VerifyInput>> = {
   }).strict() as z.ZodType<VerifyInput>,
   status: z.object({
     workflow: nonBlank,
+    plan: nonBlank.optional(),
     planFile: absolutePath.optional(),
     harness: z.string().optional(),
   }).strict() as z.ZodType<VerifyInput>,
@@ -144,7 +149,7 @@ function resolveVerifyHarness(context: InvocationContext, override?: string): st
   return resolveProcessHarnessDir(context.cwd, selector);
 }
 
-type VerifyRefusalContext = Readonly<{ workflow?: string; cp?: string; memo?: string; harness?: string }>;
+type VerifyRefusalContext = Readonly<{ workflow?: string; plan?: string; cp?: string; memo?: string; harness?: string }>;
 
 function withVerifyContext(
   details: Record<string, unknown> | undefined,
@@ -153,6 +158,9 @@ function withVerifyContext(
   if (refusalContext === undefined) return details;
   const workflowId = refusalContext.workflow !== undefined && refusalContext.workflow.trim() !== ""
     ? refusalContext.workflow
+    : undefined;
+  const planId = refusalContext.plan !== undefined && refusalContext.plan.trim() !== ""
+    ? refusalContext.plan
     : undefined;
   const cp = refusalContext.cp !== undefined && refusalContext.cp.trim() !== ""
     ? refusalContext.cp
@@ -163,9 +171,10 @@ function withVerifyContext(
   const harness = refusalContext.harness !== undefined && refusalContext.harness.trim() !== ""
     ? refusalContext.harness
     : undefined;
-  if (workflowId === undefined && cp === undefined && memoId === undefined && harness === undefined) return details;
+  if (workflowId === undefined && planId === undefined && cp === undefined && memoId === undefined && harness === undefined) return details;
   const merged: Record<string, unknown> = { ...(details ?? {}) };
   if (merged.workflow_id === undefined && workflowId !== undefined) merged.workflow_id = workflowId;
+  if (merged.plan_id === undefined && planId !== undefined) merged.plan_id = planId;
   if (merged.cp === undefined && cp !== undefined) merged.cp = cp;
   if (merged.memo_id === undefined && memoId !== undefined) merged.memo_id = memoId;
   if (merged.harness === undefined && harness !== undefined) merged.harness = harness;
@@ -240,7 +249,19 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
   }
   const parsed = schema.safeParse(input);
   if (!parsed.success) return invalidInput(id, parsed.error, input);
-  const data = parsed.data;
+  const trimOpt = (value: string | undefined): string | undefined =>
+    value === undefined ? undefined : value.trim();
+  const data = {
+    ...parsed.data,
+    ...(parsed.data.planFile === undefined ? {} : { planFile: trimOpt(parsed.data.planFile) }),
+    ...(parsed.data.goalFile === undefined ? {} : { goalFile: trimOpt(parsed.data.goalFile) }),
+    ...(parsed.data.prototypeFile === undefined ? {} : { prototypeFile: trimOpt(parsed.data.prototypeFile) }),
+    ...(parsed.data.observation === undefined ? {} : { observation: trimOpt(parsed.data.observation) }),
+    ...(parsed.data.baseObservation === undefined ? {} : { baseObservation: trimOpt(parsed.data.baseObservation) }),
+    ...(parsed.data.cpObservation === undefined ? {} : { cpObservation: trimOpt(parsed.data.cpObservation) }),
+    ...(parsed.data.report === undefined ? {} : { report: trimOpt(parsed.data.report) }),
+    ...(parsed.data.packet === undefined ? {} : { packet: trimOpt(parsed.data.packet) }),
+  };
   let resolvedHarness: string | undefined;
   try {
     const harnessRoot = resolveVerifyHarness(context, data.harness);
@@ -274,6 +295,7 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
       return ok(id, buildVerificationPacket({
         harnessRoot,
         workflowId: data.workflow ?? "",
+        ...(data.plan === undefined ? {} : { planId: data.plan }),
         cp: data.cp ?? "",
         ...(data.observation === undefined ? {} : { observationPath: data.observation }),
         ...(data.observationText === undefined ? {} : { observationText: data.observationText }),
@@ -292,6 +314,7 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
       return ok(id, recordVerification({
         harnessRoot,
         workflowId: data.workflow ?? "",
+        ...(data.plan === undefined ? {} : { planId: data.plan }),
         cp: data.cp ?? "",
         verdict: data.verdict as VerificationVerdict,
         ...(data.goal === undefined ? {} : { goal: data.goal }),
@@ -315,6 +338,7 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
       return ok(id, resolveSteeringMemo({
         harnessRoot,
         workflowId: data.workflow ?? "",
+        ...(data.plan === undefined ? {} : { planId: data.plan }),
         memoId: data.memo ?? "",
         disposition: data.disposition as MemoDisposition,
         ...(data.recoveryAttempt === undefined ? {} : { recoveryAttemptId: data.recoveryAttempt }),
@@ -324,11 +348,13 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
     return ok(id, inspectVerification({
       harnessRoot,
       workflowId: data.workflow ?? "",
+      ...(data.plan === undefined ? {} : { planId: data.plan }),
       ...(data.planFile === undefined ? {} : { planFilePath: data.planFile }),
     }));
   } catch (error) {
     return failed(id, error, context, {
       ...(data.workflow === undefined ? {} : { workflow: data.workflow }),
+      ...(data.plan === undefined ? {} : { plan: data.plan }),
       ...(data.cp === undefined ? {} : { cp: data.cp }),
       ...(data.memo === undefined ? {} : { memo: data.memo }),
       ...(resolvedHarness === undefined ? {} : { harness: resolvedHarness }),
@@ -345,7 +371,7 @@ const contract: Record<VerifyVerb, {
   init: {
     path: ["verify", "init"],
     options: [
-      { key: "workflow", flags: "--workflow <id>", required: true },
+      { key: "workflow", flags: "--workflow <id>", required: true, help: "Workflow id owning the verification evidence directory." },
       { key: "plan", flags: "--plan <id>", required: false, help: "Optional; when --plan-file is omitted, reads <harness>/plans/<plan>.md if it exists, otherwise initializes an ad-hoc workspace." },
       { key: "planFile", flags: "--plan-file <abs-path>", required: false, help: "Optional; explicit plan path override. Without it, --plan reads <harness>/plans/<plan>.md when that file exists, otherwise initializes ad-hoc." },
       { key: "goal", flags: "--goal <text>", required: false, help: "Inline Goal Contract; without a plan file the workspace initializes as ad-hoc." },
@@ -353,28 +379,29 @@ const contract: Record<VerifyVerb, {
       { key: "prototypeRevision", flags: "--prototype-revision <rev>", required: false, help: "Prototype baseline revision; defaults to ad-hoc when --prototype-file is given without a plan." },
       { key: "prototypeFile", flags: "--prototype-file <abs-path>", required: false, help: "Absolute path to an existing readable prototype baseline file (pointer only, never inlined into blind packets)." },
       { key: "baseSha", flags: "--base-sha <sha>", required: false, help: "Defaults to plan ## Async Verification base_sha, git rev-parse HEAD, or unpinned." },
-      { key: "harness", flags: "--harness <dir>", required: false },
+      { key: "harness", flags: "--harness <dir>", required: false, help: "Control harness root directory containing evidence storage." },
     ],
     effects: ["read", "write"],
-    description: "Initialize or refresh verification state under <harness>/evidence/<workflow-id>/; loads <harness>/plans/<plan>.md for --plan when --plan-file is omitted and the file exists, otherwise initializes ad-hoc, and soft-lands final/none/unset cadences as ad-hoc.",
+    description: "Initialize or refresh verification state under <harness>/evidence/<workflow-id>/ (or <harness>/evidence/<workflow-id>/<plan-id>/ when --plan differs from --workflow); loads <harness>/plans/<plan>.md for --plan when --plan-file is omitted and the file exists, otherwise initializes ad-hoc, and soft-lands final/none/unset cadences as ad-hoc.",
   },
   packet: {
     path: ["verify", "packet"],
     options: [
-      { key: "workflow", flags: "--workflow <id>", required: true },
-      { key: "cp", flags: "--cp <CPk>", required: true },
+      { key: "workflow", flags: "--workflow <id>", required: true, help: "Workflow id owning the verification evidence directory." },
+      { key: "plan", flags: "--plan <id>", required: false, help: "Optional; scopes evidence to <harness>/evidence/<workflow-id>/<plan-id>/ when distinct from --workflow." },
+      { key: "cp", flags: "--cp <CPk>", required: true, help: "Verification checkpoint id (for example CP1)." },
       { key: "observation", flags: "--observation <abs-path>", required: false, help: "Observation file for sync-checkpoint or ad-hoc verification." },
       { key: "observationText", flags: "--observation-text <text>", required: false, help: "Inline observation text alternative to --observation." },
       { key: "baseObservation", flags: "--base-observation <abs-path>", required: false, help: "Baseline observation file for paired async-sidecar verification." },
       { key: "cpObservation", flags: "--cp-observation <abs-path>", required: false, help: "Checkpoint observation file for paired async-sidecar verification." },
       { key: "inSlice", flags: "--in-slice <text>", required: false, help: "Auto-extracted from the matching CP line in the plan when omitted." },
       { key: "deferred", flags: "--deferred <text>", required: false, help: "Auto-extracted from the matching CP line in the plan when omitted." },
-      { key: "attemptId", flags: "--attempt-id <id>", required: false },
+      { key: "attemptId", flags: "--attempt-id <id>", required: false, help: "Optional explicit attempt id for the generated blind packet." },
       { key: "goal", flags: "--goal <text>", required: false, help: "Goal Contract for a lazy-init ad-hoc workspace when no plan exists." },
       { key: "goalFile", flags: "--goal-file <abs-path>", required: false, help: "Goal Contract file for a lazy-init ad-hoc workspace; --goal takes precedence." },
       { key: "prototypeRevision", flags: "--prototype-revision <rev>", required: false, help: "Prototype baseline revision for packet/lazy-init; defaults to ad-hoc when --prototype-file is given without a plan." },
       { key: "prototypeFile", flags: "--prototype-file <abs-path>", required: false, help: "Absolute path to an existing readable prototype baseline file (pointer only, never inlined into blind packets)." },
-      { key: "harness", flags: "--harness <dir>", required: false },
+      { key: "harness", flags: "--harness <dir>", required: false, help: "Control harness root directory containing evidence storage." },
     ],
     effects: ["read", "write"],
     description: "Build an isolated blind verification packet containing only the Goal Contract and observations, returning soft-lint warnings on borderline markers.",
@@ -382,24 +409,25 @@ const contract: Record<VerifyVerb, {
   record: {
     path: ["verify", "record"],
     options: [
-      { key: "workflow", flags: "--workflow <id>", required: true },
-      { key: "cp", flags: "--cp <CPk>", required: true },
+      { key: "workflow", flags: "--workflow <id>", required: true, help: "Workflow id owning the verification evidence directory." },
+      { key: "plan", flags: "--plan <id>", required: false, help: "Optional; scopes evidence to <harness>/evidence/<workflow-id>/<plan-id>/ when distinct from --workflow." },
+      { key: "cp", flags: "--cp <CPk>", required: true, help: "Verification checkpoint id (for example CP1)." },
       { key: "cpSha", flags: "--cp-sha <sha>", required: false, help: "Defaults to git rev-parse HEAD or unpinned." },
       { key: "verdict", flags: `--verdict <${VERIFICATION_VERDICTS.join("|")}>`, required: true, help: "Use prototype-drift for pre-implementation prototype baseline issues instead of impl-drift." },
       { key: "report", flags: "--report <abs-path>", required: false, help: "Optional report file path; inline --summary can be used instead." },
       { key: "summary", flags: "--summary <text>", required: false, help: "Short attempt summary rendered in digest.md." },
-      { key: "packet", flags: "--packet <abs-path>", required: false },
+      { key: "packet", flags: "--packet <abs-path>", required: false, help: "Path to the blind verification packet inside the evidence packets directory." },
       { key: "goal", flags: "--goal <text>", required: false, help: "Goal Contract for a lazy-init ad-hoc workspace when no plan exists." },
       { key: "goalFile", flags: "--goal-file <abs-path>", required: false, help: "Goal Contract file for a lazy-init ad-hoc workspace; --goal takes precedence." },
       { key: "prototypeRevision", flags: "--prototype-revision <rev>", required: false, help: "Prototype baseline revision for lazy-init or conflict checking; defaults to ad-hoc when --prototype-file is given without a plan." },
       { key: "prototypeFile", flags: "--prototype-file <abs-path>", required: false, help: "Absolute path to an existing readable prototype baseline file (pointer only, never inlined into blind packets)." },
-      { key: "baseObservation", flags: "--base-observation <abs-path>", required: false },
-      { key: "cpObservation", flags: "--cp-observation <abs-path>", required: false },
-      { key: "attemptId", flags: "--attempt-id <id>", required: false },
-      { key: "counterexample", flags: "--counterexample <text>", required: false },
-      { key: "gap", flags: "--gap <text>", required: false },
-      { key: "scope", flags: "--scope <text>", required: false },
-      { key: "harness", flags: "--harness <dir>", required: false },
+      { key: "baseObservation", flags: "--base-observation <abs-path>", required: false, help: "Baseline observation file recorded with the attempt (checked for contamination)." },
+      { key: "cpObservation", flags: "--cp-observation <abs-path>", required: false, help: "Checkpoint observation file recorded with the attempt (checked for contamination)." },
+      { key: "attemptId", flags: "--attempt-id <id>", required: false, help: "Optional unique attempt id; generated when omitted." },
+      { key: "counterexample", flags: "--counterexample <text>", required: false, help: "Observed counterexample recorded on a Steering Memo when drifting." },
+      { key: "gap", flags: "--gap <text>", required: false, help: "Observed gap between expected and actual behavior." },
+      { key: "scope", flags: "--scope <text>", required: false, help: "Affected slice or scope description recorded with the attempt." },
+      { key: "harness", flags: "--harness <dir>", required: false, help: "Control harness root directory containing evidence storage." },
     ],
     effects: ["read", "write"],
     description: "Record an immutable verification attempt, emit a Steering Memo on drift or assumption break, and refresh digest artifacts.",
@@ -407,12 +435,13 @@ const contract: Record<VerifyVerb, {
   "resolve-memo": {
     path: ["verify", "resolve-memo"],
     options: [
-      { key: "workflow", flags: "--workflow <id>", required: true },
-      { key: "memo", flags: "--memo <memo-id>", required: true },
-      { key: "disposition", flags: "--disposition <fixed-and-reverified|plan-reopened|owner-waived>", required: true },
+      { key: "workflow", flags: "--workflow <id>", required: true, help: "Workflow id owning the verification evidence directory." },
+      { key: "plan", flags: "--plan <id>", required: false, help: "Optional; scopes evidence to <harness>/evidence/<workflow-id>/<plan-id>/ when distinct from --workflow." },
+      { key: "memo", flags: "--memo <memo-id>", required: true, help: "Open Steering Memo id to resolve." },
+      { key: "disposition", flags: "--disposition <fixed-and-reverified|plan-reopened|owner-waived>", required: true, help: "Resolution disposition (fixed-and-reverified | plan-reopened | owner-waived)." },
       { key: "recoveryAttempt", flags: "--recovery-attempt <attempt-id>", required: false, help: "Optional for fixed-and-reverified; auto-binds latest post-failure on-track attempt for the same CP when omitted." },
       { key: "reason", flags: "--reason <text>", required: false, help: "Recommended rationale for plan-reopened/owner-waived, or fallback note when fixed-and-reverified has no post-failure on-track attempt." },
-      { key: "harness", flags: "--harness <dir>", required: false },
+      { key: "harness", flags: "--harness <dir>", required: false, help: "Control harness root directory containing evidence storage." },
     ],
     effects: ["read", "write"],
     description: "Resolve an open Steering Memo with auto-bound or explicit recovery proof, or rationale, while keeping failing attempts immutable.",
@@ -420,9 +449,10 @@ const contract: Record<VerifyVerb, {
   status: {
     path: ["verify", "status"],
     options: [
-      { key: "workflow", flags: "--workflow <id>", required: true },
-      { key: "planFile", flags: "--plan-file <abs-path>", required: false },
-      { key: "harness", flags: "--harness <dir>", required: false },
+      { key: "workflow", flags: "--workflow <id>", required: true, help: "Workflow id owning the verification evidence directory." },
+      { key: "plan", flags: "--plan <id>", required: false, help: "Optional; scopes evidence to <harness>/evidence/<workflow-id>/<plan-id>/ when distinct from --workflow." },
+      { key: "planFile", flags: "--plan-file <abs-path>", required: false, help: "Optional plan document path used to evaluate applicability and gate status." },
+      { key: "harness", flags: "--harness <dir>", required: false, help: "Control harness root directory containing evidence storage." },
     ],
     effects: ["read"],
     description: "Inspect verification manifest state, disk-scanned open Steering Memos, soft-lint warnings, and next command hints.",

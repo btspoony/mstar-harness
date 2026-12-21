@@ -782,7 +782,6 @@ describe.skipIf(!browserAvailable)("the render gate", () => {
           // The graph is a column of workflow panels, and its plan table is a DETAIL
           // table: it has no collapsed form, so all four of its columns stay at every
           // width and the card's scroller is what keeps them reachable under the floor.
-          // see packages/ui/src/screens/Runtime.tsx
           const rt = band.rt as Record<string, number | string | null>;
           expect(rt.panels as number).toBeGreaterThan(0);
           expect(rt.visibleColumns).toBe(4);
@@ -1001,7 +1000,6 @@ describe.skipIf(!browserAvailable)("the render gate", () => {
     // rows' `ordinal` — not `plan_id` as the projection table this replaced sorted — so
     // the fixture's array order is the answer. The status word is an enum the dictionary
     // carries verbatim, so the anchor does not depend on the locale the page loaded.
-    // see packages/ui/src/screens/Runtime.tsx, packages/engine/src/application/store-read.ts
     await browser(["set", "viewport", "1900", "900"]);
     const measured = await visit("runtime", "runtime", true, "runtime-graph");
     const band = measured.band as Record<string, unknown>;

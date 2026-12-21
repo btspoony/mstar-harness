@@ -284,14 +284,16 @@ export function assertRegisteredCompassDocument(workflow: RegistrationWorkflow):
  * `assertRegisteredCompassDocument`: a committed operation id returns its
  * recorded receipt even when its documents have since been removed or edited
  * (I-000868), while a NEW registration cannot carry a row the standalone route
- * would refuse.
+ * would refuse. Returns advisory admission warnings collected across rows.
  */
-export function assertRegisteredPlanDocuments(workflow: RegistrationWorkflow): void {
-  if (workflow.kind !== "iteration") return;
+export function assertRegisteredPlanDocuments(workflow: RegistrationWorkflow): ValidationResult[] {
+  if (workflow.kind !== "iteration") return [];
+  const warnings: ValidationResult[] = [];
   for (const row of workflow.options.rows) {
     const registered = resolveRegisteredPlanFile({ harnessRoot: resolve(workflow.options.harnessDir), planId: row.id, file: row.file });
-    assertPlanAdmission(readFileSync(registered.planPath, "utf8"), `plan row ${JSON.stringify(row.id)}`);
+    warnings.push(...assertPlanAdmission(readFileSync(registered.planPath, "utf8"), `plan row ${JSON.stringify(row.id)}`));
   }
+  return warnings;
 }
 
 // see packages/engine/src/kernel/plan-quality.ts - keep hard fence/syntax/plan_id errors blocking; downgrade ceremony lints to warnings.

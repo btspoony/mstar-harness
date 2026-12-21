@@ -69,9 +69,9 @@ function planSchema(): DocumentSchema {
           (typeof values.prototype_revision === "string" && values.prototype_revision.trim() !== ""),
       },
       { name: "status", enum: ["Todo", "InProgress", "InReview", "Done", "Blocked"] },
-      // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - the plan's
+      // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - the plan's
       // own contract revision, the revision the owner confirmed, and that confirmation.
-      // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A revision id is TEXT: an
+      // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A revision id is TEXT: an
       // unquoted numeric-looking id would decode as a number and could collapse with another id.
       { name: "goal_contract_revision", type: "string" },
       { name: "goal_contract_confirmed_revision", type: "string" },
@@ -277,7 +277,7 @@ export function validateDocumentFrontmatterExtraction(
   for (const field of schema.required) {
     // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
     const required = field.requiredWhen !== undefined ? field.requiredWhen(values) : true;
-    // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A declared prototype baseline is checked
+    // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A declared prototype baseline is checked
     // even when it is optional: an explicit blank line declares nothing, so it is refused under every mode instead
     // of reading as the omission a nonvisual plan may keep.
     const declaredPrototypeRevision = field.name === "prototype_revision" && entries.has(field.name);

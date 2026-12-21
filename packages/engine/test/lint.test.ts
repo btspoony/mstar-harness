@@ -234,7 +234,7 @@ src/{core,path,status,...}.ts
 Inline: \`...\` stays exempt.
 `;
 
-/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A complete admitted plan body: one `## Goal
+/** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A complete admitted plan body: one `## Goal
  * Contract` with the six parts, one enumerated goal item, and the six-column criterion row tracing it. Every
  * admitted-plan fixture below carries it, so the cases stay about the check under test. */
 const GOAL_CONTRACT_COMPLETE = `## Goal Contract
@@ -1385,7 +1385,7 @@ Check result: exit 0; the changed rule and referenced boundary are present.
     expect(result.violations.map((v) => v.code)).toEqual(["lint.sdd-evidence.bare-tests-na"]);
   });
 
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A capture is compared with the contract and
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A capture is compared with the contract and
   // the prototype separately, so each scenario names both revisions and reports a result against each.
   const scenarioBlock = [
     "Scenario: first paint",
@@ -1467,7 +1467,7 @@ Check result: exit 0; the changed rule and referenced boundary are present.
     expect(assertSddTddTriple(scenarioBlock.replace("Prototype result: match", "Prototype result: mismatch")).ok).toBe(true);
   });
 
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A prototype change resets both results to
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A prototype change resets both results to
   // missing rather than leaving a stale match, so an absent artifact refuses a remaining result.
   test("a stale match beside Artifact: missing refuses, and both missing results pass", () => {
     const missing = scenarioBlock.replace("Artifact: .mstar/sdd/example/evidence/task-9/home.png", "Artifact: missing");
@@ -1509,7 +1509,7 @@ Check result: exit 0; the changed rule and referenced boundary are present.
     ]);
   });
 
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The plan declares the baselines, so a record naming
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - The plan declares the baselines, so a record naming
   // another revision is stale evidence rather than a current comparison.
   test("a scenario naming the plan's declared baselines passes", () => {
     expect(assertSddTddTriple(scenarioBlock, { contractRevision: "r1", prototypeRevision: "p1", prototypeConfirmed: true })).toEqual({ ok: true, violations: [] });
@@ -1530,7 +1530,7 @@ Check result: exit 0; the changed rule and referenced boundary are present.
     });
   }
 
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A plan-bound record is compared with the plan's declared
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A plan-bound record is compared with the plan's declared
   // baselines; a plan that omits the prototype baseline cannot certify the prototype arm by comparing nothing.
   test("a plan declaring no prototype revision refuses the scenario instead of skipping the comparison", () => {
     const result = assertSddTddTriple(scenarioBlock, { contractRevision: "r1", prototypeRevision: "", prototypeConfirmed: false });
@@ -1539,7 +1539,7 @@ Check result: exit 0; the changed rule and referenced boundary are present.
     expect(result.violations[0]!.message).toContain("prototype_revision");
   });
 
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Only a confirmed revision is a baseline, so a
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - Only a confirmed revision is a baseline, so a
   // concrete record compared with an unconfirmed declaration is refused instead of certified.
   test("a record compared with an unconfirmed prototype baseline refuses naming the confirmation", () => {
     const result = assertSddTddTriple(scenarioBlock, { contractRevision: "r1", prototypeRevision: "p1", prototypeConfirmed: false });
@@ -1552,7 +1552,7 @@ Check result: exit 0; the changed rule and referenced boundary are present.
     expect(assertSddTddTriple(scenarioBlock)).toEqual({ ok: true, violations: [] });
   });
 
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Only visual-e2e owes capture records, so a
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - Only visual-e2e owes capture records, so a
   // nonvisual plan (even one carrying a prototype design baseline) leaves its report's incidental Scenario prose
   // alone; the same text still refuses without a plan.
   test.each(["behavioral", "none"])("a %s plan scopes the scenario record check away", (verificationSurface) => {
@@ -1595,7 +1595,7 @@ Check result: exit 0; the changed rule and referenced boundary are present.
     }
   });
 
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A scenario record ends at the next Markdown section,
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A scenario record ends at the next Markdown section,
   // so a field under another heading neither completes nor duplicates it.
   test("a field under another section cannot complete a scenario record", () => {
     const record = scenarioBlock.split("\n").filter((line) => !line.startsWith("Contract result:")).join("\n");
@@ -1736,7 +1736,7 @@ Check result: exit 0; the changed rule and referenced boundary are present.
     ]);
   });
 
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Markdown formatting is presentation, so an inline-code
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - Markdown formatting is presentation, so an inline-code
   // revision names the same baseline the plan declares.
   test("an inline-code revision names the declared baseline rather than a stale one", () => {
     for (const field of ["Contract revision", "Prototype revision"] as const) {
@@ -1757,7 +1757,7 @@ Check result: exit 0; the changed rule and referenced boundary are present.
     expect(assertSddTddTriple(missing.replaceAll(": match", ": `missing`"))).toEqual({ ok: true, violations: [] });
   });
 
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The absent-artifact sentinel is a value, so its case
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - The absent-artifact sentinel is a value, so its case
   // names the same absence, while a path is a path and keeps its own casing.
   test("a capitalized Artifact: Missing refuses a remaining match, and both missing results pass", () => {
     const missing = scenarioBlock.replace("Artifact: .mstar/sdd/example/evidence/task-9/home.png", "Artifact: Missing");
@@ -1798,7 +1798,7 @@ Check result: exit 0; the changed rule and referenced boundary are present.
     ]);
   });
 
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The labels are presentation, so a lowercased
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - The labels are presentation, so a lowercased
   // record is read as the same record rather than ignored as prose.
   const lowercaseLabels = (report: string): string =>
     report.split("\n").map((line) => {
@@ -2030,7 +2030,7 @@ describe("planQualityBar plan front-matter schema", () => {
 
 // ---------------------------------------------------------------------------
 // planQualityBar — Goal Contract admission
-// see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md
+// see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md
 // ---------------------------------------------------------------------------
 
 describe("planQualityBar Goal Contract", () => {
@@ -2052,7 +2052,7 @@ describe("planQualityBar Goal Contract", () => {
     );
   }
 
-  /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The criterion row states the plan's own
+  /** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - The criterion row states the plan's own
    * declared revision, so a case varying the declaration keeps the trace gate honest instead of tripping it. A value
    * trimming would change rides in a code span, which the reader returns verbatim. */
   function revisionCell(declarations: string): string {
@@ -2067,7 +2067,7 @@ describe("planQualityBar Goal Contract", () => {
     expect(result.violations).toEqual([]);
   });
 
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The six parts alone are not admission: the
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - The six parts alone are not admission: the
   // same contract without a goal enumeration and criterion row refuses on the trace gate.
   test("the six parts without an enumerated goal item and a criterion row refuse on the trace gate", () => {
     const section = GOAL_CONTRACT_COMPLETE.slice(0, GOAL_CONTRACT_COMPLETE.indexOf("\n## Acceptance Criteria")).replace(
@@ -2086,7 +2086,7 @@ describe("planQualityBar Goal Contract", () => {
     expect(result.violations[0]!.fix).toContain("## Goal Contract section");
   });
 
-  /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Removing the part that carries the goal
+  /** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - Removing the part that carries the goal
    * enumeration leaves the trace no goal universe, so that case reports both refusals. */
   test.each([
     ["Goal", ["lint.plan.goal-contract.part"]],
@@ -2187,7 +2187,7 @@ describe("planQualityBar Goal Contract", () => {
     expect(planQualityBar(contractPlan(section)).violations.map((v) => v.code)).toEqual([]);
   });
 
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Fence and comment visibility resolve in one
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - Fence and comment visibility resolve in one
   // source-order pass, so a marker in one state cannot hide content in the other.
   test.each([
     ["a backtick fence marker", "```"],
@@ -2207,7 +2207,7 @@ describe("planQualityBar Goal Contract", () => {
     expect(planQualityBar(contractPlan(section)).violations.map((v) => v.code)).toEqual([]);
   });
 
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A fence keeps the full opening run, so a nested
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A fence keeps the full opening run, so a nested
   // example can only close a fence whose marker matches it at least as long.
   test("a shorter nested fence inside a four-backtick example satisfies nothing", () => {
     const section = `\`\`\`\`markdown\n\`\`\`markdown\n${GOAL_CONTRACT_COMPLETE}\`\`\`\n\`\`\`\`\n`;
@@ -2253,7 +2253,7 @@ describe("planQualityBar Goal Contract", () => {
     expect(planQualityBar(contractPlan(GOAL_CONTRACT_COMPLETE, declarationsWith("r2", "r2"))).violations.map((v) => v.code)).toEqual([]);
   });
 
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Revision ids are TEXT. An unquoted
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - Revision ids are TEXT. An unquoted
   // numeric-looking id decodes as a number, so `1.10` and `1.1` would collapse into one value and admit a
   // revision the owner never confirmed.
   test("differing numeric-looking revisions refuse with quote guidance", () => {
@@ -2267,7 +2267,7 @@ describe("planQualityBar Goal Contract", () => {
     expect(planQualityBar(contractPlan(GOAL_CONTRACT_COMPLETE, declarationsWith('"1.10"', '"1.10"'))).violations.map((v) => v.code)).toEqual([]);
   });
 
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A quoted revision keeps its text
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A quoted revision keeps its text
   // exactly, so trimming before the comparison would admit a revision the owner never confirmed.
   test("a quoted revision differing only by trailing whitespace refuses", () => {
     const result = planQualityBar(contractPlan(GOAL_CONTRACT_COMPLETE, declarationsWith('"r2 "', '"r2"')));
@@ -2321,7 +2321,7 @@ describe("planQualityBar Goal Contract", () => {
       expect(placeholder.length, part).toBe(1);
       expect(placeholder[0]!.message, part).toContain('placeholder token "TODO"');
     }
-    // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The filled template still owes the trace
+    // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - The filled template still owes the trace
     // every admitted plan carries: one enumerated goal item and the criterion row tracing it.
     const admitted = `${filled("").replace(
       "Stated success signals content.",
@@ -2382,13 +2382,13 @@ describe("planQualityBar Goal Contract", () => {
 
 // ---------------------------------------------------------------------------
 // planQualityBar — criterion and task trace
-// see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md § 2
+// see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md
 // ---------------------------------------------------------------------------
 
 describe("planQualityBar criterion trace", () => {
   const TRACE_HEADER = "| ID | Contract revision | Goal items | Evidence type | Prototype revision | Definition |\n|---|---|---|---|---|---|";
 
-  /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A six-part contract enumerating the goal items the trace maps. */
+  /** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A six-part contract enumerating the goal items the trace maps. */
   function contract(behavior: string, signals: string): string {
     return `## Goal Contract
 
@@ -2444,10 +2444,10 @@ The frontmatter reader stays the admission seam.
     "| AC-4 | r1 | G2 | manual checklist | N/A | Checks the trace. |",
   ];
 
-  /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A plan whose criterion declares
+  /** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A plan whose criterion declares
    * `screenshot/video` declares the confirmed prototype revision that criterion names. */
   const TRACE_DECLARATIONS = [GOAL_CONTRACT_DECLARATIONS, "prototype_revision: p1", "prototype_confirmation: owner-confirmed"].join("\n");
-  /** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - Only visual-e2e owes a capture, so it is the one
+  /** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - Only visual-e2e owes a capture, so it is the one
    * mode that also declares the owner's mode confirmation. */
   const VISUAL_DECLARATIONS = [TRACE_DECLARATIONS, "verification_confirmation: owner-confirmed"].join("\n");
 
@@ -2549,7 +2549,7 @@ The frontmatter reader stays the admission seam.
     expect(result.violations[0]!.fix).toContain("renumber");
   });
 
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The fixture's default criterion row repeats the
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - The fixture's default criterion row repeats the
   // declared revision, so a renewed fixture admits without overriding the contract body.
   test("the default fixture row follows a renewed contract revision", () => {
     const plan = planFrontMatter("20991231-example-plan", "# Plan\n", {
@@ -2559,7 +2559,7 @@ The frontmatter reader stays the admission seam.
     expect(planQualityBar(plan).violations).toEqual([]);
   });
 
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A fixture override is declared verbatim, so an
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A fixture override is declared verbatim, so an
   // empty or invalid prototype declaration reaches the gate as the invalid variant instead of defaulting to confirmed.
   test("an explicit empty or invalid prototype declaration stays declared and is refused", () => {
     for (const surface of ["visual", "behavioral"]) {
@@ -2592,7 +2592,7 @@ The frontmatter reader stays the admission seam.
     }
   });
 
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The nonblank rule reaches direct
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - The nonblank rule reaches direct
   // planQualityBar callers through the shared schema pass: omission stays optional, a declared blank line refuses.
   test.each(["none", "behavioral"])("%s refuses an explicitly blank prototype revision", (surface) => {
     for (const revision of ["", "   ", '""', '"   "']) {
@@ -2749,7 +2749,7 @@ The frontmatter reader stays the admission seam.
     expect(result.violations[0]!.message).toContain("Task 1");
   });
 
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md §2 - A code span's contents are literal, so a
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A code span's contents are literal, so a
   // backtick-delimited space states no criterion prose.
   test("a whitespace-only code-span definition refuses naming the criterion", () => {
     const rows = VALID_ROWS.slice(1).concat("| AC-5 | r1 | G1 | test | N/A | ` ` |");
@@ -2758,7 +2758,7 @@ The frontmatter reader stays the admission seam.
     expect(result.violations[0]!.message).toContain("AC-5");
   });
 
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md §2 - A prose-only contract enumerates no goal, so
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A prose-only contract enumerates no goal, so
   // neither the criterion map nor a task trace can exist; the plan refuses instead of admitting an untraced lock.
   test("a complete contract with no goal enumeration and no criterion table refuses", () => {
     const body = `${contract("An incomplete contract refuses admission.", "Admission refuses a missing part.")}\n## Tasks\n\n${task(1, "AC-1")}`;
@@ -2767,7 +2767,7 @@ The frontmatter reader stays the admission seam.
     expect(result.violations[0]!.fix).toContain("G1");
   });
 
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md §2 - Only a goal item's own list item declares it;
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - Only a goal item's own list item declares it;
   // a mention inside another item's prose neither adds a goal nor makes a criterion that names it known.
   test("a prose goal mention declares nothing and cannot be claimed by a criterion", () => {
     const body = `${contract("- **G2:** supersedes the old G1 behavior.", "- **G2:** it hands off.")}\n${table([
@@ -2795,7 +2795,7 @@ The frontmatter reader stays the admission seam.
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.goal-contract.missing"]);
   });
 
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A capture belongs to the owner-confirmed
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A capture belongs to the owner-confirmed
   // visual-e2e mode alone: another declared mode owes no capture task, so its screenshot/video row refuses instead.
   test.each(["behavioral", "none"])("a %s plan declaring a screenshot/video criterion refuses the surface", (surface) => {
     const declarations = surface === "behavioral" ? VISUAL_DECLARATIONS : TRACE_DECLARATIONS;
@@ -2816,12 +2816,12 @@ The frontmatter reader stays the admission seam.
     expect(planQualityBar(tracePlan(`${TWO_GOALS}\n${table(rows)}\n`, declarations, surface)).violations).toEqual([]);
   });
 
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A visual plan owes the prototype revision
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A visual plan owes the prototype revision
   // its capture is judged against; the schema and the baseline check name the same missing declaration.
   test("a visual criterion under the visual surface without a declared prototype revision refuses naming the declaration", () => {
     const declarations = [GOAL_CONTRACT_DECLARATIONS, "verification_confirmation: owner-confirmed"].join("\n");
     const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n`, declarations, "visual"));
-    // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - visual-e2e owes both the revision and its
+    // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - visual-e2e owes both the revision and its
     // confirmation, so the schema names both before the baseline check names the same declaration.
     expect(result.violations.map((v) => v.code)).toEqual([
       "lint.plan.frontmatter.missing",
@@ -2835,14 +2835,14 @@ The frontmatter reader stays the admission seam.
   test("a declared prototype revision without owner confirmation refuses naming it", () => {
     const declarations = [GOAL_CONTRACT_DECLARATIONS, "verification_confirmation: owner-confirmed", "prototype_revision: p1"].join("\n");
     const result = planQualityBar(tracePlan(`${TWO_GOALS}\n${table(VALID_ROWS)}\n`, declarations, "visual"));
-    // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The declared revision owes its confirmation in the
+    // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - The declared revision owes its confirmation in the
     // front matter itself, so the schema refusal and the baseline refusal name the same missing declaration.
     expect(result.violations.map((v) => v.code)).toEqual(["lint.plan.frontmatter.missing", "lint.plan.prototype.confirmation"]);
     expect(result.violations[1]!.message).toContain("p1");
     expect(result.violations[1]!.fix).toContain("prototype_confirmation: owner-confirmed");
   });
 
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A declared revision is the acceptance baseline
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A declared revision is the acceptance baseline
   // whatever frontend mode the plan declares, so a plan judging no capture still owes its owner confirmation.
   test("an N/A plan declaring an unconfirmed prototype revision refuses it", () => {
     const rows = VALID_ROWS.filter((row) => !row.includes("screenshot/video"));

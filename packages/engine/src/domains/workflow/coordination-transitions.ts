@@ -261,7 +261,6 @@ export function readCompletionEvidence(value: unknown): ValidatedCompletionEvide
 }
 
 export function assertCompletionReviewDecision(
-  evidence: ValidatedCompletionEvidence,
   planId: string,
   acceptanceGate: "mandatory" | "pm-acceptance",
 ): void {

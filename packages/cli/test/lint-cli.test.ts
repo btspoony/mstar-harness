@@ -45,7 +45,7 @@ describe("mstar lint — content-type lints", () => {
     });
   });
 
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The fixture's default criterion row repeats the
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - The fixture's default criterion row repeats the
   // declared revision, so a renewed fixture lints clean without overriding the contract body.
   test("a renewed fixture lints clean because its default criterion row follows the revision", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
@@ -63,7 +63,7 @@ describe("mstar lint — content-type lints", () => {
     });
   });
 
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - The fixture declares an override verbatim, so an
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - The fixture declares an override verbatim, so an
   // empty or invalid prototype declaration reaches the CLI gate as the invalid variant instead of defaulting to confirmed.
   test("invalid prototype overrides stay declared and the lint refuses them", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {

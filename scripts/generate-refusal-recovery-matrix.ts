@@ -1084,14 +1084,20 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
   "verify.manifest-conflict": {
     "verify-manifest": async (state) => {
       const planFile = join(state.harness, "plans", `${PLAN_ID}.md`);
+      const asyncPlanFile = join(state.scratch, `${PLAN_ID}-async.md`);
+      writeFileSync(
+        asyncPlanFile,
+        `---\nplan_id: ${PLAN_ID}\nverification_surface: behavioral\nverification_cadence: async-sidecar\n---\n\n# Async Conflict\n`,
+        "utf8",
+      );
       const wfId = "wf-verify-conflict";
       const init = cli(["verify", "init", "--workflow", wfId, "--plan", PLAN_ID, "--plan-file", planFile, "--harness", state.harness], state.root);
       if (init.status !== "ok") throw new Error(`matrix: verify init refused: ${init.code}`);
-      const carrier = cli(["verify", "init", "--workflow", wfId, "--plan", "other-plan", "--plan-file", planFile, "--harness", state.harness], state.root);
+      const carrier = cli(["verify", "init", "--workflow", wfId, "--plan", PLAN_ID, "--plan-file", asyncPlanFile, "--harness", state.harness], state.root);
       return {
         carrier, seen: carrier.code === "verify.manifest-conflict",
         facts: { "<workflow-id>": wfId },
-        cleared: () => cli(["verify", "status", "--workflow", wfId, "--harness", state.harness], state.root).status === "ok",
+        cleared: () => cli(["verify", "status", "--workflow", wfId, "--plan", PLAN_ID, "--harness", state.harness], state.root).status === "ok",
       };
     },
   },

@@ -1032,7 +1032,7 @@ describe("taskBrief — brief front matter (plan_id / task / files)", () => {
     }
   });
 
-  // see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - the brief's ids are exactly the admitted ones.
+  // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - the brief's ids are exactly the admitted ones.
   test("an admitted plan's brief carries the criteria admission read", () => {
     const contract = [
       "## Goal Contract",

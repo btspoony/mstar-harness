@@ -8,7 +8,7 @@
 /** A complete Goal Contract section plus the criterion row tracing its one goal item; `fields.goal_contract`
  * replaces it (an empty value states none) so an invalid-contract fixture stays explicit. The criterion row
  * repeats the declared revision, so a renewed fixture states it in the same section.
- * see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md */
+ * see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md */
 function goalContract(revision) {
   return [
     "## Goal Contract",
@@ -32,7 +32,7 @@ function goalContract(revision) {
   ].join("\n");
 }
 
-/** see docs/adr/proposed/process/2026-12-11-goal-driven-delivery.md - A visual or behavioral plan owes its confirmed
+/** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A visual or behavioral plan owes its confirmed
  * prototype revision, so those modes emit one; another plan emits the declarations only when a fixture asks for
  * them, and an explicit empty value stays in the fence so the invalid variant is visible. */
 function prototypeDeclarations(fields) {

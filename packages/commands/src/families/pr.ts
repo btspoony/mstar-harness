@@ -43,14 +43,14 @@ const id = "pr.merge-gate";
 const checksId = "pr.checks";
 
 const options = [
-  { key: "pr", flags: "--pr <n>", required: true },
+  { key: "pr", flags: "--pr <n>", required: true, help: "Pull request number to evaluate." },
   { key: "confirm", flags: "--confirm <file.json>", required: false, help: "Optional; the two-confirmation record {head, confirmations: 2, threads: [<thread id>...], digest} that authorizes merging while threads stay unresolved." },
   { key: "maxPages", flags: "--max-pages <n>", required: false, defaultValue: "50", help: "Optional; page cap for the thread scan (100 threads per page). Defaults to 50; raise it when a PR reports more." },
   { key: "provider", flags: "--provider <id>", required: false, defaultValue: "github", help: "Optional; the registered forge adapter that resolves the PR and enumerates its review threads. Defaults to github; an unregistered id refuses." },
 ] as const;
 
 const checksOptions = [
-  { key: "pr", flags: "--pr <n>", required: true },
+  { key: "pr", flags: "--pr <n>", required: true, help: "Pull request number to inspect." },
   { key: "provider", flags: "--provider <id>", required: false, defaultValue: "github", help: "Optional; the registered forge adapter that resolves the PR and reads its checks. Defaults to github; an unregistered id refuses." },
   { key: "botCheck", flags: "--bot-check <name>", required: false, defaultValue: "mstar-inspector review", help: "Optional; exact check-run name of the attached review bot. Defaults to \"mstar-inspector review\"." },
   { key: "markerPrefix", flags: "--marker-prefix <text>", required: false, help: "Optional; HTML comment prefix for marker-publishing bot overall comments. Defaults to the mstar-inspector marker when --bot-check is \"mstar-inspector review\", else empty (marker-less)." },

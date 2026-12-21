@@ -77,21 +77,22 @@ function isSteeringMemoOpen(content: string): { open: boolean; memoId: string | 
   return { open: true, memoId: idMatch?.[1]?.trim() ?? null };
 }
 
-function readDerivedEvidence(harnessDir: string, workflowId: string): DerivedEvidenceState | null {
-  if (!isSafeSegment(workflowId)) return null;
-  let realHarness: string;
+const RESERVED_EVIDENCE_SEGMENTS = new Set(["packets", "steering"]);
+
+function readEvidenceDirState(
+  evidenceDir: string,
+  realHarness: string,
+  openIds: Set<string>,
+): { readable: boolean; attempts: number } {
   let realEvidence: string;
-  const evidenceDir = join(harnessDir, "evidence", workflowId);
   try {
-    realHarness = realpathSync(harnessDir);
-    if (!statSync(evidenceDir).isDirectory()) return null;
+    if (!statSync(evidenceDir).isDirectory()) return { readable: false, attempts: 0 };
     realEvidence = realpathSync(evidenceDir);
-    if (!isContainedPath(realEvidence, realHarness)) return null;
+    if (!isContainedPath(realEvidence, realHarness)) return { readable: false, attempts: 0 };
   } catch {
-    return null;
+    return { readable: false, attempts: 0 };
   }
 
-  const openIds = new Set<string>();
   let attempts = 0;
   let manifestReadable = false;
   let steeringReadable = false;
@@ -149,8 +150,54 @@ function readDerivedEvidence(harnessDir: string, workflowId: string): DerivedEvi
     }
   }
 
-  if (!manifestReadable && !steeringReadable) return null;
-  return { open_memos: [...openIds].sort(), attempts };
+  return { readable: manifestReadable || steeringReadable, attempts };
+}
+
+function readDerivedEvidence(harnessDir: string, workflowId: string, planId?: string): DerivedEvidenceState | null {
+  if (!isSafeSegment(workflowId)) return null;
+  let realHarness: string;
+  try {
+    realHarness = realpathSync(harnessDir);
+  } catch {
+    return null;
+  }
+  const trimmedPlanId = typeof planId === "string" ? planId.trim() : "";
+  const usePlanSubdir =
+    trimmedPlanId !== "" &&
+    trimmedPlanId !== workflowId &&
+    isSafeSegment(trimmedPlanId) &&
+    !RESERVED_EVIDENCE_SEGMENTS.has(trimmedPlanId);
+  const openIds = new Set<string>();
+  const workflowRootDir = join(harnessDir, "evidence", workflowId);
+  if (usePlanSubdir) {
+    const scoped = readEvidenceDirState(join(workflowRootDir, trimmedPlanId), realHarness, openIds);
+    return scoped.readable ? { open_memos: [...openIds].sort(), attempts: scoped.attempts } : null;
+  }
+
+  const root = readEvidenceDirState(workflowRootDir, realHarness, openIds);
+  if (trimmedPlanId !== "") {
+    return root.readable ? { open_memos: [...openIds].sort(), attempts: root.attempts } : null;
+  }
+
+  let readable = root.readable;
+  let attempts = root.attempts;
+  try {
+    if (statSync(workflowRootDir).isDirectory()) {
+      const realRoot = realpathSync(workflowRootDir);
+      if (isContainedPath(realRoot, realHarness)) {
+        for (const entry of readdirSync(workflowRootDir)) {
+          if (!isSafeSegment(entry) || RESERVED_EVIDENCE_SEGMENTS.has(entry)) continue;
+          const child = readEvidenceDirState(join(workflowRootDir, entry), realHarness, openIds);
+          if (child.readable) {
+            readable = true;
+            attempts += child.attempts;
+          }
+        }
+      }
+    }
+  } catch {
+  }
+  return readable ? { open_memos: [...openIds].sort(), attempts } : null;
 }
 
 function readDerivedSddPresence(harnessDir: string, planId: string): { present: boolean } | null {
@@ -494,11 +541,56 @@ const workflowCleanupInput = z.object({
 }).strict();
 
 
-const stableOptions = (keys: readonly string[]) => keys.map((key) => ({
-  key,
-  flags: `--${key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)} <value>`,
+const EXECUTION_OPTION_HELP: Readonly<Record<string, string>> = {
+  planFile: "Path to the linted plan document under the canonical plans directory; derives plan id, title, and pointer.",
+  plan: "Plan id to address or constrain against the plan document's plan_id.",
+  deliveryKind: `Delivery kind (${WORKFLOW_DELIVERY_KINDS.join(" | ")}); derived from the plan document when omitted.`,
+  branchBase: "Base branch anchor for the workflow.",
+  branchWork: "Working feature branch anchor for the workflow.",
+  branchTarget: "Target merge branch anchor for the workflow.",
+  completionPolicy: "Completion policy override recorded for the workflow registration.",
+  worktreePath: "Absolute path to the task worktree used for execution.",
+  workingBranch: "Git branch checked out in the task worktree.",
+  findingsCleanup: "Findings-cleanup policy recorded for the plan row (zero-residual | allow-residual).",
+  harness: "Control harness root directory containing store.db and plans.",
+  operation: "Optional replay identity for idempotent execution writes.",
+  workflow: "Addressed workflow id.",
+  mode: "What-if findings-cleanup gate override (zero-residual | allow-residual) without mutating the row.",
+  file: "Absolute path to the UTF-8 JSON evidence file.",
+  deliveryBaseSha: "Base commit SHA for the delivered change range.",
+  deliveryResultSha: "Result commit SHA for the delivered change range.",
+  deliveryLayerRef: "Workflow-owned layer ref publishing the delivery result.",
+  sessionRef: "Active coordinator session reference (exec-session-v1 format).",
+  closeCheck: "Optional close-readiness check mode for workflow status.",
+  resumeRef: "Existing session reference identifying the workflow to resume.",
+  recover: "Recover the coordinator binding using recorded attestation instead of ordinary resume.",
+  adopt: "Adopt a terminal workflow under the current caller identity.",
+  reason: "Operator-facing justification recorded with the operation.",
+  priorSession: "Previous coordinator session id being replaced during recovery.",
+  unowned: "Allow resuming or recovering a workflow with no active owner binding.",
+  attestation: "Absolute path to the recovery attestation JSON document.",
+  outcome: "Terminal close outcome (completed | failed | stopped).",
+  compoundOutcome: `Optional inline compound disposition for completed standalone development closes (${WORKFLOW_COMPOUND_OUTCOMES.join(" | ")}); avoids writing a temp JSON file.`,
+  compoundReason: "Optional reason for --compound-outcome (required when --compound-outcome skipped).",
+};
+
+const SESSION_ID_OPTION = {
+  key: "sessionId",
+  flags: "--session-id <value>",
   required: false,
-}));
+  context: "sessionId" as const,
+  help: "Acquired coordinator session identity override (defaults to inherited env).",
+};
+
+const stableOptions = (keys: readonly string[], overrides: Readonly<Record<string, string>> = {}) => keys.map((key) => {
+  const help = overrides[key] ?? EXECUTION_OPTION_HELP[key];
+  return {
+    key,
+    flags: `--${key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)} <value>`,
+    required: false,
+    ...(help === undefined ? {} : { help }),
+  };
+});
 
 export function getExecutionEntryCommandDefinitions(): readonly CommandDefinition[] {
   return [
@@ -507,7 +599,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
       cli: {
         path: ["plan", "run"],
         arguments: [],
-        options: [...stableOptions(Object.keys(planRunInput.shape)), { key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" as const }],
+        options: [...stableOptions(Object.keys(planRunInput.shape)), SESSION_ID_OPTION],
       },
       input: planRunInput,
       output: commandEnvelopeSchema,
@@ -907,7 +999,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         const scope = scopeOf(context, input.harness);
         const derived = {
           git: readDerivedGit(metadata.worktree_path),
-          evidence: readDerivedEvidence(resolved.root, workflowId),
+          evidence: readDerivedEvidence(resolved.root, workflowId, input.plan),
           sdd: readDerivedSddPresence(resolved.root, input.plan),
         };
         return ok(id, {
@@ -930,7 +1022,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
     },
     {
       id: "plan.done",
-      cli: { path: ["plan", "done"], arguments: [], options: [...stableOptions(Object.keys(planDoneInput.shape)), { key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" as const }] },
+      cli: { path: ["plan", "done"], arguments: [], options: [...stableOptions(Object.keys(planDoneInput.shape)), SESSION_ID_OPTION] },
       input: planDoneInput,
       output: commandEnvelopeSchema,
       effects: ["write"],
@@ -1263,7 +1355,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
               .find((value): value is string => typeof value === "string" && value.trim() !== "");
             const derived = {
               git: readDerivedGit(terminalDeliveryCheckout) ?? readDerivedGit(terminalPlanCheckout),
-              evidence: readDerivedEvidence(resolved.root, input.workflow),
+              evidence: readDerivedEvidence(resolved.root, input.workflow, input.plan),
               sdd_plan_ids: readDerivedSddPlanIds(resolved.root, rows.map((row) => String(row.id))),
             };
             return ok(id, {
@@ -1304,7 +1396,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
           .find((value): value is string => typeof value === "string" && value.trim() !== "");
         const derived = {
           git: readDerivedGit(activeDeliveryCheckout) ?? readDerivedGit(activePlanCheckout),
-          evidence: readDerivedEvidence(resolved.root, input.workflow),
+          evidence: readDerivedEvidence(resolved.root, input.workflow, input.plan),
           sdd_plan_ids: readDerivedSddPlanIds(resolved.root, rows.map((row) => String(row.id))),
         };
         return ok(id, {
@@ -1320,7 +1412,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
     },
     {
       id: "workflow.resume",
-      cli: { path: ["workflow", "resume"], arguments: [], options: [...stableOptions(Object.keys(workflowResumeInput.shape)), { key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" as const }] },
+      cli: { path: ["workflow", "resume"], arguments: [], options: [...stableOptions(Object.keys(workflowResumeInput.shape)), SESSION_ID_OPTION] },
       input: workflowResumeInput,
       output: commandEnvelopeSchema,
       effects: ["write"],
@@ -1527,13 +1619,8 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         path: ["workflow", "close"],
         arguments: [],
         options: [
-          ...stableOptions(Object.keys(workflowCloseInput.shape)).map((opt) =>
-            opt.key === "compoundOutcome"
-              ? { ...opt, help: `optional inline compound disposition for completed standalone development closes (${WORKFLOW_COMPOUND_OUTCOMES.join(" | ")}); avoids writing a temp JSON file` }
-              : opt.key === "compoundReason"
-                ? { ...opt, help: "optional reason for --compound-outcome (required when --compound-outcome skipped)" }
-                : opt),
-          { key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" as const },
+          ...stableOptions(Object.keys(workflowCloseInput.shape)),
+          SESSION_ID_OPTION,
         ],
       },
       input: workflowCloseInput,
@@ -1750,7 +1837,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
     },
     {
       id: "workflow.cleanup",
-      cli: { path: ["workflow", "cleanup"], arguments: [], options: [...stableOptions(Object.keys(workflowCleanupInput.shape)), { key: "sessionId", flags: "--session-id <value>", required: false, context: "sessionId" as const }] },
+      cli: { path: ["workflow", "cleanup"], arguments: [], options: [...stableOptions(Object.keys(workflowCleanupInput.shape)), SESSION_ID_OPTION] },
       input: workflowCleanupInput,
       output: commandEnvelopeSchema,
       effects: ["write"],

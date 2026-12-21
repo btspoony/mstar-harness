@@ -525,39 +525,6 @@ select.ctl { cursor: pointer; max-width: 180px; }
 .pane-body .chart-wrap { padding-left: 0; padding-right: 0; }
 .pane-body .section-stack { display: flex; flex-direction: column; gap: 0; }
 
-/* --- plan board (grid at wide, grouped list when the container narrows) --- */
-.planboard {
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
-  column-gap: 18px; row-gap: 2px;
-  border-top: 1px solid var(--ms-border-hairline);
-}
-@container pane (min-width: 1100px) {
-  .planboard { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-}
-.planboard.planboard-wide {
-  border-top: 1px solid var(--ms-border-hairline);
-}
-.planboard-col { min-width: 0; padding: 7px 0 8px; }
-@container pane (min-width: 1100px) {
-  .planboard-col { padding-right: 10px; border-right: 1px solid var(--ms-border-hairline); }
-  .planboard-col:last-child { border-right: 0; padding-right: 0; }
-}
-.planboard-col + .planboard-col { border-left: 0; }
-.planboard-head {
-  display: flex; align-items: center; gap: 5px; height: 20px;
-  font-family: var(--ms-font-mono); font-size: 10px; color: var(--ms-text-muted);
-}
-.planboard-head .num { margin-left: auto; }
-.planboard-plan { display: flex; align-items: center; gap: 5px; height: 26px; min-width: 0; }
-.planboard-plan .dot { width: 5px; height: 5px; }
-.planboard-plan .p-id {
-  font-family: var(--ms-font-mono); font-size: var(--ms-fs-11); color: var(--ms-text-primary);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
-}
-.planboard-plan .p-prog { margin-left: auto; flex: none; font-family: var(--ms-font-mono); font-size: 10px; color: var(--ms-text-muted); }
-.planboard-plan .bar { width: 26px; flex: none; }
-.planboard-more { font-family: var(--ms-font-mono); font-size: 10px; color: var(--ms-text-muted); height: 20px; display: flex; align-items: center; padding-left: 11px; }
-
 /* --- project detail feature tabs ----------------------------------------- */
 .subtabs {
   display: flex; align-items: center; gap: 2px; margin-bottom: 10px;
@@ -677,9 +644,6 @@ select.ctl { cursor: pointer; max-width: 180px; }
   .filter-field select.ctl { width: 100%; min-width: 0; }
   .search { flex: 1 1 100%; min-width: 0; }
   .filters-meta { flex: 0 0 auto; margin-left: auto; }
-  .planboard { grid-template-columns: minmax(0, 1fr); column-gap: 0; }
-  .planboard-col { border-right: 0; border-bottom: 1px solid var(--ms-border-hairline); padding-bottom: 6px; }
-  .planboard-col:last-child { border-bottom: 0; }
   .subtabs { overflow-x: auto; scrollbar-width: none; }
   .subtabs button { padding: 0 8px; }
   .milestone-block-counts { flex-wrap: wrap; gap: 4px 8px; flex: 1 1 100%; margin-left: 0; padding-left: 12px; }
@@ -1189,7 +1153,7 @@ select.ctl { cursor: pointer; max-width: 180px; }
             <h2 class="sec-title" data-t="sec.source">Source</h2>
             <dl class="fields one">
               <div class="field"><dt data-t="f.sourceKind">Source kind</dt><dd class="mono">review</dd></div>
-              <div class="field"><dt data-t="f.sourceIdentity">Source identity</dt><dd class="mono">qc3-unified-frontend</dd></div>
+              <div class="field"><dt data-t="f.sourceIdentity">Source identity</dt><dd class="mono">qc2-unified-frontend</dd></div>
               <div class="field"><dt data-t="f.location">Location</dt><dd class="mono wrap">packages/cli/web/style.css:412</dd></div>
               <div class="field"><dt data-t="f.rootCauseKey">Root cause key</dt><dd class="mono">status-pill-tone</dd></div>
               <div class="field"><dt data-t="f.acceptanceKey">Acceptance key</dt><dd class="mono">status-dot-not-pill</dd></div>
@@ -1212,7 +1176,7 @@ select.ctl { cursor: pointer; max-width: 180px; }
               <div class="occ-head">
                 <span class="occ-key">dashboard-issue-row-pill</span>
                 <span class="chip">review</span>
-                <span class="mono t-11 muted">qc3</span>
+                <span class="mono t-11 muted">qc2</span>
                 <span class="t-11 muted" style="margin-left:auto" data-t="f.observedAt">Observed at</span>
                 <span class="mono t-11 secondary">2026-10-23 09:14</span>
               </div>
@@ -1223,7 +1187,7 @@ select.ctl { cursor: pointer; max-width: 180px; }
               </dl>
               <ul class="evidence">
                 <li><code>packages/cli/web/style.css:412</code></li>
-                <li><code>{HARNESS_DIR}/reviews/qc3.md#F-012</code></li>
+                <li><code>{HARNESS_DIR}/reviews/qc2.md#F-012</code></li>
               </ul>
             </div>
             <div class="occ">

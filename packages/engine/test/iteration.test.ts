@@ -210,7 +210,10 @@ describe("evaluatePhaseGate — phase transitions on workflow snapshot input (ms
     const result = evaluatePhaseGate(snapshotDoc({ "plan-a": "Done" }), compass());
     expect(result.allPlansDone).toBe(false);
     expect(result.transition).toBe("phase-2-execute");
-    expect(result.entry.violations.some((v) => v.code === "PLAN_NOT_IN_STATUS" && v.message.includes("plan-b"))).toBe(true);
+    const missing = result.entry.violations.find((v) => v.code === "PLAN_NOT_IN_STATUS" && v.message.includes("plan-b"));
+    expect(missing).toBeDefined();
+    expect(missing?.fix).toContain("mstar iteration run --compass");
+    expect(missing?.fix).not.toContain("snapshot.json");
   });
 
   test("plan rows are matched by their canonical id", () => {

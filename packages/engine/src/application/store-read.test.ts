@@ -1,4 +1,3 @@
-/** see packages/engine/src/application/store-read.test.ts - store-read.test.ts -- proof for the issue-store read boundary (contract §6). Every case runs against the real read boundary, the real issue/collaboration modules, the real projection refresh, the real migration runner and the real `node:sqlite` driver in a per-test temporary harness root. No mock database exists anywhere in this proof. Covered here: - one request = one read handle and ONE read transaction: a concurrent writer (its own connection, committing during the transaction) cannot change what the envelope's view data or revisions report; - the issue views answer exactly what the issue domain's own readers answer, with stable ordering and pagination; - old-generation disclosure survives current issue edits, and an issue-only read never triggers the refresh; - unknown historical dates are counted and disclosed, never imputed into a bucket; - every terminal disposition counts as retired (no "fixed"/"resolved" metric), with the authoritative current open count reported separately; - projected workflow/iteration DTOs join the catalog by id and disclose a missing link or pin as a badge instead of guessing; - an unavailable projection is disclosed as unavailable, not as zero work; - a store that cannot be served (missing, staged) fails instead of returning an empty result set. */
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import * as nodeFs from "node:fs";
@@ -17,7 +16,6 @@ import { closeIssue, getIssue, listIssues, showIssue, type Disposition, type Sev
 import { MAX_DOCUMENT_BYTES } from "../kernel/documents.js";
 import { queryMilestones, queryMilestoneNames, type MilestoneRead } from "./issue-use-cases.js";
 import { assertPlanFindingsCurrent, findingsCleanupGate, observePlanFindings } from "../domains/collaboration/collaboration-findings.js";
-import { refreshProjections } from "./projection.js";
 import { createExecutionWorkflow, readExecutionState, type ExecutionCaller } from "../domains/workflow/execution-store.js";
 import { executionInputHash, executionInputSelection } from "../domains/workflow/coordination.js";
 import { planFrontMatter } from "../plan-frontmatter.test-support.js";
@@ -296,8 +294,8 @@ const COMPASS_DOC = [
   "",
 ].join("\n");
 
-async function projectedWorkspace(name: string): Promise<
-  Fixture & { generation: number; pin: { commit: string; path: string; sha256: string } }
+async function executionWorkspace(name: string): Promise<
+  Fixture & { pin: { commit: string; path: string; sha256: string } }
 > {
   const fixture = await workspace(name);
   const { context } = fixture;
@@ -343,9 +341,7 @@ async function projectedWorkspace(name: string): Promise<
     seedGitPin(executionHandle.db, "wf-read", "wf-read", pin);
   } finally { executionHandle.close(); }
 
-  const report = await refreshProjections(context);
-  if (report.generation === null) throw new Error(`fixture: projection not published (${report.freshness})`);
-  return { ...fixture, generation: report.generation, pin };
+  return { ...fixture, pin };
 }
 
 /** A repository milestone row, inserted directly: the read side is what this suite proves. see packages/engine/src/application/store-read.ts */
@@ -434,7 +430,7 @@ describe("milestone views", () => {
     await expect(withStoreRead(context, queryMilestones("M-missing"))).rejects.toMatchObject({ code: "milestone.not-found" });
     // The standalone query is a real view request: it refuses to run outside
     // the boundary's single read transaction.
-    await expect(withStoreRead(context, { view: "milestones", needsProjection: false } as never)).rejects.toMatchObject({ exitCode: 2 });
+    await expect(withStoreRead(context, { view: "milestones" } as never)).rejects.toMatchObject({ exitCode: 2 });
   });
 
   test("milestone reads neither refresh nor consume the projection, and disclose its health", async () => {
@@ -457,8 +453,8 @@ describe("milestone views", () => {
     expect(noContent.data).toEqual({ milestones: [], issues: [], unassignedIssues: 0 });
   });
 
-  test("milestone assignment and disposition updates are visible without a projection refresh", async () => {
-    const { context, generation } = await projectedWorkspace("milestone-live-");
+  test("milestone assignment and disposition updates are visible immediately", async () => {
+    const { context } = await executionWorkspace("milestone-live-");
     await withWrite(context, (db) => {
       seedMilestone(db, { id: "M-1", name: "Live", ordinal: 0 });
       seedIssue(db, { id: "I-1", title: "unassigned yet" });
@@ -486,12 +482,6 @@ describe("milestone views", () => {
     });
     const resolved = await withStoreRead(context, queryMilestones());
     expect(resolved.data.milestones[0]).toMatchObject({ totalIssues: 1, openIssues: 0, resolvedIssues: 1 });
-
-    const refreshed = await withStoreRead(context, projectionProbe());
-    expect(refreshed.projection.freshness).toBe("current");
-    expect(refreshed.projection.generation).toBeGreaterThanOrEqual(generation);
-    const after = await withStoreRead(context, queryMilestones());
-    expect(after.data).toEqual(resolved.data);
   });
 
   test("a concurrent assignment cannot change the milestone counts or revisions one read reports", async () => {
@@ -507,7 +497,6 @@ describe("milestone views", () => {
 
     const envelope = await withStoreRead(context, {
       view: base.view,
-      needsProjection: base.needsProjection,
       documents: base.documents,
       collaboration: base.collaboration,
       execution: base.execution,
@@ -536,8 +525,8 @@ describe("milestone views", () => {
     expect(later.storeRevision).toBe(beforeRevision + 3);
   });
 
-  test("the milestone grouping answers after projection refresh and carries no project directory read", async () => {
-    const { context, harness } = await projectedWorkspace("milestone-grouping-");
+  test("the milestone grouping carries no project directory read", async () => {
+    const { context, harness } = await executionWorkspace("milestone-grouping-");
     await withWrite(context, (db) => {
       seedMilestone(db, { id: "M-1", name: "Read boundary", ordinal: 0, effortSessions: 3, status: "active" });
       seedMilestone(db, { id: "M-2", name: "Dashboard", ordinal: 1 });
@@ -588,17 +577,16 @@ describe("milestone views", () => {
 
 // ---------------------------------------------------------------------------
 
-function projectionProbe(): StoreReadQuery<string[]> {
+function executionProbe(): StoreReadQuery<string[]> {
   return {
-    view: "projection-probe",
-    needsProjection: true,
+    view: "execution-probe",
     documents: "not-requested",
     collaboration: null,
     execution: "required",
     run: ({ execution }) => {
       if (execution === null) throw new Error("fixture: execution source required");
       const rows = execution.db
-        .prepare("select id from projection_workflows where active_registration = 1 order by id asc")
+        .prepare("select workflow_id as id from execution_workflows order by workflow_id asc")
         .all() as Array<{ id: string }>;
       return { data: rows.map((row) => row.id) };
     },
@@ -608,7 +596,6 @@ function projectionProbe(): StoreReadQuery<string[]> {
 function documentProbe(): StoreReadQuery<{ paths: string[]; failedPaths: string[] }> {
   return {
     view: "document-probe",
-    needsProjection: false,
     documents: "required",
     collaboration: null,
     execution: "not-requested",
@@ -623,25 +610,15 @@ function documentProbe(): StoreReadQuery<{ paths: string[]; failedPaths: string[
 
 describe("read envelope and transaction", () => {
   test("an execution observation publishes only its timestamp", async () => {
-    const { context } = await projectedWorkspace("envelope-");
-    const envelope = await withStoreRead(context, projectionProbe());
+    const { context } = await executionWorkspace("envelope-");
+    const envelope = await withStoreRead(context, executionProbe());
     expect(envelope.storeRevision).toBeNull();
     expect(envelope.execution).toEqual({ asOf: expect.any(String) });
     for (const component of ["storeId", "epoch", "revision"]) {
       expect(envelope.execution).not.toHaveProperty(component);
     }
-    const handle = await openStore(context, "read");
-    try {
-      const published = handle.db.prepare("select generation from projection_meta where id = 1").get() as {
-        generation: number | null;
-      };
-      expect(envelope.projection.generation).toBe(published.generation);
-    } finally {
-      handle.close();
-    }
-    expect(envelope.projection.freshness).toBe("current");
-    expect(envelope.projection.builtAt).not.toBeNull();
-    expect(envelope.projection.diagnostics).toEqual([]);
+    expect(envelope.projection.observed).toBe(false);
+    expect(envelope.projection.generation).toBeNull();
     expect(envelope.data).toEqual(["wf-read"]);
   });
 
@@ -650,7 +627,6 @@ describe("read envelope and transaction", () => {
     rmSync(storeDbPath(context), { force: true });
     const envelope = await withStoreRead(context, {
       view: "unavailable-execution",
-      needsProjection: false,
       documents: "not-requested",
       collaboration: null,
       execution: "optional",
@@ -671,7 +647,6 @@ describe("read envelope and transaction", () => {
 
     const envelope = await withStoreRead(context, {
       view: "concurrency-probe",
-      needsProjection: false,
       documents: "not-requested",
       collaboration: { scope: { kind: "query", key: "concurrency-probe" }, required: true },
       execution: "not-requested",
@@ -715,7 +690,7 @@ describe("read envelope and transaction", () => {
     const context: StoreContext = { harnessDir: join(dir, ".mstar") };
     await expect(withStoreRead(context, queryDashboard("issues"))).rejects.toMatchObject({ code: "collaboration.not-initialized" });
     await expect(withStoreRead(context, queryIssueFlow())).rejects.toMatchObject({ code: "collaboration.not-initialized" });
-    await expect(withStoreRead(context, projectionProbe())).rejects.toMatchObject({ code: "store.not-initialized" });
+    await expect(withStoreRead(context, executionProbe())).rejects.toMatchObject({ code: "store.not-initialized" });
   });
 
   test("a staged store is refused, never served as read authority", async () => {
@@ -725,26 +700,6 @@ describe("read envelope and transaction", () => {
       db.exec("update collaboration_meta set authority_state = 'staged' where id = 1");
     });
     await expect(withStoreRead(context, queryDashboard("issues"))).rejects.toMatchObject({ code: "collaboration.not-active" });
-  });
-
-  test("a store without the projection schema refuses with the fresh-store recovery", async () => {
-    const { context } = await workspace("pre-projection-");
-    await withExecutionWrite(context, (db) => {
-      for (const table of [
-        "projection_compasses",
-        "projection_leases",
-        "projection_plans",
-        "projection_workflows",
-        "projection_sources",
-        "projection_meta",
-      ]) {
-        db.exec(`drop table ${table}`);
-      }
-    });
-    const failure = await withStoreRead(context, projectionProbe()).catch((error: unknown) => error);
-    expect(failure).toMatchObject({ code: "projection.schema-outdated" });
-    expect((failure as Error).message).toContain("initialize a fresh execution store");
-    expect(await withStoreRead(context, queryDashboard("issues"))).toMatchObject({ data: { total: 0 } });
   });
 
   test("request shapes outside the contract are usage refusals, not empty pages", async () => {
@@ -789,7 +744,6 @@ describe("document discovery snapshot", () => {
     let invocation = 0;
     const settled = await withStoreRead(context, {
       view: base.view,
-      needsProjection: false,
       documents: base.documents,
       collaboration: base.collaboration,
       execution: base.execution,
@@ -810,7 +764,6 @@ describe("document discovery snapshot", () => {
     await expect(
       withStoreRead(context, {
         view: base.view,
-        needsProjection: false,
         documents: base.documents,
         collaboration: base.collaboration,
         execution: base.execution,
@@ -1222,7 +1175,6 @@ describe("issue flow", () => {
     }
     const probe = {
       view: "mixed-open-probe",
-      needsProjection: false,
       documents: "not-requested" as const,
       collaboration: { scope: { kind: "query" as const, key: "mixed-open-probe" }, required: true },
       execution: "required" as const,
@@ -1250,25 +1202,24 @@ describe("collaboration read boundary", () => {
     expect(issues.projection.observed).toBe(false);
     expect(issues.storeRevision).not.toBeNull();
     expect(issues.collaboration).toMatchObject({ completeness: "complete" });
-    await expect(withStoreRead(context, projectionProbe())).rejects.toMatchObject({ code: "store.not-initialized" });
+    await expect(withStoreRead(context, executionProbe())).rejects.toMatchObject({ code: "store.not-initialized" });
   });
 
   test("an execution probe never opens the collaboration lane", async () => {
-    const { context } = await projectedWorkspace("boundary-optional-");
+    const { context } = await executionWorkspace("boundary-optional-");
     rmSync(resolveCollaborationLocation(context).dbPath, { force: true });
-    const envelope = await withStoreRead(context, projectionProbe());
+    const envelope = await withStoreRead(context, executionProbe());
     expect(envelope.data).toEqual(["wf-read"]);
     expect(envelope.storeRevision).toBeNull();
     expect(envelope.collaboration).toBeNull();
     expect(envelope.execution).toMatchObject({ asOf: expect.any(String) });
-    expect(envelope.projection.observed).toBe(true);
+    expect(envelope.projection.observed).toBe(false);
   });
 
   test("a known content gap keeps the source's own code as a partial observation", async () => {
     const { context } = await workspace("boundary-gap-");
     const envelope = await withStoreRead(context, {
       view: "gap-probe",
-      needsProjection: false,
       documents: "not-requested",
       collaboration: { scope: { kind: "repository", key: "repo-a" }, required: true },
       execution: "not-requested",
@@ -1283,21 +1234,19 @@ describe("collaboration read boundary", () => {
   });
 });
 
-describe("collaboration projection sources", () => {
-  test("a missing store refuses instead of publishing empty rows", async () => {
-    const { context } = await projectedWorkspace("projection-sources-missing-");
+describe("execution read errors", () => {
+  test("a missing store refuses instead of returning empty rows", async () => {
+    const { context } = await executionWorkspace("execution-sources-missing-");
     rmSync(storeDbPath(context), { force: true });
-    await expect(refreshProjections(context)).rejects.toMatchObject({ code: "store.not-initialized" });
-    await expect(withStoreRead(context, projectionProbe())).rejects.toMatchObject({
+    await expect(withStoreRead(context, executionProbe())).rejects.toMatchObject({
       code: "store.not-initialized",
     });
   });
 
   test("a corrupt store is not read as no rows", async () => {
-    const { context } = await projectedWorkspace("projection-sources-corrupt-");
+    const { context } = await executionWorkspace("execution-sources-corrupt-");
     writeFileSync(storeDbPath(context), "not a database");
-    await expect(refreshProjections(context)).rejects.toMatchObject({ code: "store.corrupt" });
-    await expect(withStoreRead(context, projectionProbe())).rejects.toMatchObject({
+    await expect(withStoreRead(context, executionProbe())).rejects.toMatchObject({
       code: "store.corrupt",
     });
   });
@@ -1693,7 +1642,7 @@ describe("remote read boundary", () => {
     ).rejects.toMatchObject({ code: "collaboration.observation-stale" });
 
     await initializeStore(context);
-    const optional = await withStoreRead(context, projectionProbe());
+    const optional = await withStoreRead(context, executionProbe());
     expect(optional.collaboration).toBeNull();
     expect(optional.data).toEqual([]);
   });

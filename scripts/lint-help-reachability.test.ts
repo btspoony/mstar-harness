@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import ts from "typescript5";
 import { extractCliGrammar } from "./lint-refusal-quality";
-import { applyManualMarkers, run, scanDeclaredCapabilities, scanRecoveryText } from "./lint-help-reachability";
+import { applyManualMarkers, CORE_WORKFLOW_FAMILIES, run, scanCoreOptionHelp, scanDeclaredCapabilities, scanRecoveryText } from "./lint-help-reachability";
 
 describe("help reachability lint", () => {
   const grammar = {
@@ -679,6 +679,85 @@ describe("manual-recovery marker", () => {
     console.log = () => {};
     try {
       expect(run(["--json"], { root, dirs: ["src"] })).toBe(1);
+    } finally {
+      console.log = originalLog;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("core workflow option help ratchet", () => {
+  test("fails when a core workflow option omits help text", () => {
+    const findings = scanCoreOptionHelp([
+      { id: "plan.run", cli: { path: ["plan", "run"], options: [{ key: "planFile", flags: "--plan-file <value>" }] } },
+      { id: "roles.dispatch", cli: { path: ["roles", "dispatch"], options: [{ key: "assignment", flags: "--assignment <path>" }] } },
+    ]);
+    expect(findings).toHaveLength(2);
+    expect(findings[0]?.file).toBe("packages/commands/src/families/execution-entries.ts");
+    expect(findings[0]?.classification).toBe("capability-unreachable");
+    expect(findings[0]?.reason).toContain("plan run");
+    expect(findings[0]?.reason).toContain("planFile");
+    expect(findings[0]?.reason).toContain("--plan-file <value>");
+    expect(findings[0]?.reason).toContain("Fix hint:");
+    expect(findings[1]?.file).toBe("packages/commands/src/families/validation.ts");
+    expect(findings[1]?.reason).toContain("roles dispatch");
+  });
+
+  test("fails when a core workflow option uses blank or raw-key help text", () => {
+    const findings = scanCoreOptionHelp([
+      {
+        id: "verify.record",
+        cli: {
+          path: ["verify", "record"],
+          options: [
+            { key: "attemptId", flags: "--attempt-id <id>", help: "   " },
+            { key: "planFile", flags: "--plan-file <abs-path>", help: "planFile" },
+          ],
+        },
+      },
+    ]);
+    expect(findings).toHaveLength(2);
+    expect(findings[0]?.reason).toContain("attemptId");
+    expect(findings[1]?.reason).toContain("raw option key");
+    expect(findings[1]?.reason).toContain("planFile");
+  });
+
+  test("passes descriptive help text across core workflow families", () => {
+    const findings = scanCoreOptionHelp(
+      [...CORE_WORKFLOW_FAMILIES].map((family) => ({
+        id: `${family}.demo`,
+        cli: {
+          path: [family, "demo"],
+          options: [{ key: "planFile", flags: "--plan-file <value>", help: "Path to the plan document." }],
+        },
+      })),
+    );
+    expect(findings).toEqual([]);
+  });
+
+  test("ignores non-core families without option help text", () => {
+    const findings = scanCoreOptionHelp([
+      { id: "doctor", cli: { path: ["doctor"], options: [{ key: "target", flags: "--target <host>" }] } },
+    ]);
+    expect(findings).toEqual([]);
+  });
+
+  test("run returns exit 1 when injected core definitions lack option help", () => {
+    const root = mkdtempSync(join(tmpdir(), "help-reachability-core-"));
+    mkdirSync(join(root, "src"));
+    const output: string[] = [];
+    const originalLog = console.log;
+    console.log = (...args: unknown[]) => output.push(args.join(" "));
+    try {
+      const code = run(["--json"], {
+        root,
+        dirs: ["src"],
+        definitions: [{ id: "pr.checks", cli: { path: ["pr", "checks"], options: [{ key: "pr", flags: "--pr <n>" }] } }],
+      });
+      expect(code).toBe(1);
+      const parsed = JSON.parse(output.join("\n")) as { findings: { reason: string }[] };
+      expect(parsed.findings).toHaveLength(1);
+      expect(parsed.findings[0]?.reason).toContain("pr checks");
     } finally {
       console.log = originalLog;
       rmSync(root, { recursive: true, force: true });

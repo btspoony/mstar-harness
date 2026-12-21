@@ -32,7 +32,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { readExecutionAuthority } from "../domains/workflow/execution-read.js";
-import { captureProjectionSources } from "./projection.js";
 import { backupStore, ensureCollaborationAuthority } from "./store-activation.js";
 import { initializeStore, openStore, type StoreContext } from "../kernel/store-db.js";
 import {
@@ -198,15 +197,4 @@ describe("execution-route \u2014 every non-ACTIVE store is a typed refusal with 
     }
     // Two real bounded waits at the published 5000ms default.
   }, 30_000);
-
-  test("the projection capture uses the ACTIVE graph, and refuses a store that is not ACTIVE", async () => {
-    const fx = tracked(workspace("exec-route-projection-"));
-    await activeStore(fx);
-    const active = await captureProjectionSources(fx.context);
-    expect(active.diagnostics).toEqual([]);
-    expect(active.sources.map((source) => source.sourceKey)).toContain("root:harness:execution/registry");
-
-    await setAuthorityState(fx, "staged");
-    expect(await refusalOf(() => captureProjectionSources(fx.context))).toMatchObject({ code: "execution.not-active" });
-  });
 });

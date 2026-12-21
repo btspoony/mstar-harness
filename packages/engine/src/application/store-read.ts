@@ -1,4 +1,3 @@
-/** see packages/engine/src/application/store-read.ts - store-read.ts -- the issue-store READ boundary, whose rules are the execution state authority page's dashboard view reads section. One request = one read handle (`withStoreRead`): an optional lazy projection refresh for the views that need projected execution rows, then every view query inside ONE read transaction over committed store data. The view readers return DTOs only -- no source JSON is read or parsed here, and no filesystem probe happens in a view (source I/O is isolated in the projection refresh boundary, `refreshProjections`). Why the view SQL is written out here instead of calling `listIssues` / `getIssue`: those functions each open their OWN connection, which would break both requirements of that rule -- "one store handle per request" and one transaction that sees issue, projection and execution rows at the same point in time. The issue readers below therefore mirror `issue.ts` (`LAST_ACTIVITY_SQL`, `bindFilter`, `listIssues`, `getIssue`) statement for statement, and `store-read.test.ts` pins the two readers to the same answer so a future change to one side cannot drift silently. Refusals reuse the frozen vocabulary: `store.not-active` for a staged store, the issue domain's `issue.not-found` for an absent issue, and the engine's `SddScriptError(…, 2)` usage failure (the CLI's exit-2 / HTTP-400 class) for a request shape the contract does not define -- an unknown view, a missing required filter or an out-of-range page. */
 import { createHash } from "node:crypto";
 import type { DocumentKind } from "../kernel/documents.js";
 import { assertIssueStoreActive } from "../domains/issue/issue.js";
@@ -28,7 +27,6 @@ import {
   type DocumentRootKind,
   type DocumentSummary,
 } from "../kernel/documents.js";
-import { ProjectionError, refreshProjections, type ProjectionFreshness, type SourceDiagnostic } from "./projection.js";
 import { SddScriptError } from "../domains/workflow/sdd.js";
 import { openStore, StoreError, type StoreContext, type StoreDb, type StoreHandle } from "../kernel/store-db.js";
 import { isAbsolute, join } from "node:path";
@@ -97,11 +95,11 @@ export class StoreReadError extends Error {
 export type ReadProjection = {
   observed: boolean;
   generation: number | null;
-  freshness: ProjectionFreshness;
+  freshness: "current" | "stale" | "unavailable";
   builtAt: string | null;
   checkedAt: string;
   /** see docs/specs/architecture/store-authority.md - Named source problems only: source key, reason, safe message. */
-  diagnostics: SourceDiagnostic[];
+  diagnostics: Array<{ sourceKey: string; reason: string; message: string }>;
 };
 
 /** One read of the execution domain, or its named unavailability. */
@@ -292,12 +290,12 @@ export type DashboardViewData = {
   overview: OverviewDTO;
 };
 
-const DASHBOARD_VIEWS: Record<DashboardView, { needsProjection: false }> = {
-  issues: { needsProjection: false },
-  "issue-detail": { needsProjection: false },
-  "issue-flow": { needsProjection: false },
-  milestones: { needsProjection: false },
-  overview: { needsProjection: false },
+const DASHBOARD_VIEWS: Record<DashboardView, true> = {
+  issues: true,
+  "issue-detail": true,
+  "issue-flow": true,
+  milestones: true,
+  overview: true,
 };
 // see docs/specs/architecture/store-authority.md - ---------------------------------------------------------------------------
 // Small conversions
@@ -376,51 +374,12 @@ function readExecutionObservation(handle: StoreHandle): ExecutionObservation {
   return { asOf };
 }
 
-/** see docs/specs/architecture/store-authority.md - Last-refresh diagnostics: `projection_meta.last_error_json.sources` (P5's shape). */
-function readProjectionBlock(db: StoreDb): ReadProjection {
-  const row = db
-    .prepare("select generation, built_at, checked_at, freshness, last_error_json from projection_meta where id = 1")
-    .get() as Record<string, unknown> | undefined;
-  if (row === undefined) {
-    throw new ProjectionError("projection.schema-outdated", "projection_meta has no current row; the store schema is incomplete");
-  }
-  const freshness = text(row.freshness);
-  let diagnostics: SourceDiagnostic[] = [];
-  const lastError = text(row.last_error_json);
-  if (lastError !== null) {
-    try {
-      const parsed = JSON.parse(lastError) as { sources?: unknown };
-      if (Array.isArray(parsed.sources)) {
-        diagnostics = parsed.sources.flatMap((entry) => {
-          if (typeof entry !== "object" || entry === null) return [];
-          const source = entry as Record<string, unknown>;
-          const sourceKey = text(source.sourceKey);
-          const reason = text(source.reason);
-          const message = text(source.message);
-          return sourceKey !== null && reason !== null && message !== null ? [{ sourceKey, reason, message }] : [];
-        });
-      }
-    } catch {
-      diagnostics = [];
-    }
-  }
-  return {
-    observed: true,
-    generation: integer(row.generation),
-    freshness: freshness === "current" || freshness === "stale" ? freshness : "unavailable",
-    builtAt: text(row.built_at),
-    checkedAt: text(row.checked_at) ?? "",
-    diagnostics,
-  };
-}
-
 // see docs/specs/architecture/store-authority.md - ---------------------------------------------------------------------------
 // Entry points (store-authority.md, dashboard view reads)
 // ---------------------------------------------------------------------------
 
 /** see docs/specs/architecture/document-corpus.md - Document discovery: one corpus scan serves one view. */
 export async function withStoreRead<T>(context: StoreContext, query: StoreReadQuery<T>): Promise<ReadEnvelope<T>> {
-  // see packages/engine/src/application/store-read.ts - discovery never runs for a query that declares no document need.
   if (query?.documents !== "required") return withStoreReadOnce(context, query, NO_DOCUMENTS, NO_DOCUMENT_FAILURES);
   let snapshot = await discoverDocuments(context);
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -436,16 +395,10 @@ export async function withStoreRead<T>(context: StoreContext, query: StoreReadQu
   );
 }
 
-/** see docs/specs/architecture/store-authority.md
- * Open the sources the view declares, refresh the projection when it needs it,
- * and run the view's synchronous work inside EACH opened source's own read
- * transaction. The sources are independent snapshots composed by key in
- * memory; nothing here claims a cross-file transaction.
- *
- * A required source that cannot be opened (missing, corrupt, below-floor
- * runtime, newer schema, non-active) refuses -- it never degrades into an
- * empty result set or a placeholder total. An optional source that cannot be
- * opened is disclosed as unavailable.
+/**
+ * see docs/specs/architecture/store-authority.md - Open declared sources and run
+ * synchronous work inside each source's own read transaction; sources are
+ * independent snapshots composed by key in memory.
  */
 async function withStoreReadOnce<T>(
   context: StoreContext,
@@ -458,17 +411,11 @@ async function withStoreReadOnce<T>(
     query !== null &&
     typeof query.run === "function" &&
     typeof query.view === "string" &&
-    typeof query.needsProjection === "boolean" &&
     (query.documents === "required" || query.documents === "not-requested") &&
     (query.collaboration === null || typeof query.collaboration === "object") &&
     (query.execution === "not-requested" || query.execution === "required" || query.execution === "optional");
   if (!declared) usage("withStoreRead requires a view query built by queryDashboard/queryMilestones/queryIssueFlow");
   const scope = query.collaboration === null ? null : query.collaboration.scope;
-
-  // see docs/specs/architecture/store-authority.md - The single source-I/O boundary. It may write derived
-  // projection rows and health; issue/catalog and execution authority are
-  // never touched by it, and a refused refresh leaves the last good generation.
-  if (query.needsProjection) await refreshProjections(context);
 
   let collaborationHandle: CollaborationStoreHandle | null = null;
   let remoteView: RemoteReadView | null = null;
@@ -533,11 +480,7 @@ async function withStoreReadOnce<T>(
           : executionCode === null
             ? null
             : { asOf: null, code: executionCode };
-      // see docs/specs/architecture/store-authority.md - The projection is disposable, so it is observed only when the query
-      // declared it needs it: a view that answers from collaboration rows (or from the live graph) never reads `projection_meta`
-      // and reports an absence of observation rather than a health verdict.
-      const projection =
-        query.needsProjection && executionHandle !== null ? readProjectionFor(executionHandle) : unobservedProjection();
+      const projection = unobservedProjection();
 
       const result = query.run({
         context,
@@ -587,21 +530,6 @@ async function withStoreReadOnce<T>(
     collaborationHandle?.close();
     executionHandle?.close();
   }
-}
-
-function readProjectionFor(handle: StoreHandle): ReadProjection {
-  const table = handle.db
-    .prepare("select count(*) as n from sqlite_master where type = 'table' and name = 'projection_meta'")
-    .get() as { n?: number } | undefined;
-  if (!table?.n) {
-    throw new ProjectionError(
-      "projection.schema-outdated",
-      `The store at schema version ${handle.schemaVersion} has no projection tables. ` +
-        "Execution schemas are never upgraded: use the release that wrote these projection tables, or initialize a fresh " +
-        "execution store and recover work items from Git and collaboration; nothing was read.",
-    );
-  }
-  return readProjectionBlock(handle.db);
 }
 
 type ViewSources = Pick<StoreReadQuery<unknown>, "documents" | "collaboration" | "execution">;
@@ -662,7 +590,6 @@ export function queryDashboard<V extends DashboardView>(
   const sources = viewSources(view, filters);
   return {
     view,
-    needsProjection: DASHBOARD_VIEWS[view].needsProjection,
     documents: sources.documents,
     collaboration: sources.collaboration,
     execution: sources.execution,
@@ -678,7 +605,6 @@ export function queryDashboard<V extends DashboardView>(
 export function queryIssueFlow(): StoreReadQuery<IssueFlow> {
   return {
     view: "issue-flow",
-    needsProjection: false,
     documents: "not-requested",
     collaboration: { scope: { kind: "query", key: "issue-flow:repository" }, required: true },
     execution: "not-requested",
@@ -727,7 +653,6 @@ export function queryOpenIssueRollup(): StoreReadQuery<OpenIssueRollup> {
   const scope: CollaborationScope = { kind: "repository", key: "open-issues:repository" };
   return {
     view: "open-issue-rollup",
-    needsProjection: false,
     documents: "not-requested",
     collaboration: { scope, required: true },
     execution: "not-requested",
