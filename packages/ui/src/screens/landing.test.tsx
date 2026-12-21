@@ -1,78 +1,21 @@
 /**
- * `Overview` and `Focus`: the facts each must show, and — the load-bearing half —
- * the facts each must not.
- *
- * The negative assertions are why this file exists. Both screens sit downstream of
- * the D30 contraction, and `OverviewDTO` still carries `issueFlow` while the
- * session digest still carries `knowledge`; a render path that quietly reached
- * for either would resurrect a removed surface with no test noticing. These
- * assertions fail if it happens.
+ * `Overview`: the facts it renders and the retired execution-projection surfaces it must not.
  */
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { WorkflowDTO } from "@mstar-harness/engine/application";
 
 import type { OverviewDTO } from "@mstar-harness/engine/application";
 import { copyFor } from "../locale/index.ts";
 import { overviewModel } from "../view-model/overview.ts";
-import { focusModel } from "../view-model/focus.ts";
 import { Overview, type OverviewCopy } from "./Overview.tsx";
-import { Focus, type FocusCopy } from "./Focus.tsx";
 
-const projection = {
-  generation: 7,
-  freshness: "current" as const,
-  builtAt: "2026-10-25T05:00:00.000Z",
-  checkedAt: "2026-10-25T05:01:00.000Z",
-  diagnostics: [],
-};
+const checkedAt = "2026-10-25T05:01:00.000Z";
 
 // A function declaration, not an arrow: in a `.tsx` file `<T>(` parses as a JSX
 // element rather than a generic.
 function read<T>(data: T) {
   return { state: "read" as const, data };
 }
-
-const workflow = (over: Partial<WorkflowDTO> = {}): WorkflowDTO => ({
-  id: "issue-project-move",
-  type: "plan",
-  status: "running",
-  phase: "phase-2-execute",
-  startedAt: "2026-10-25T01:00:00.000Z",
-  endedAt: null,
-  updatedAt: "2026-10-25T05:00:00.000Z",
-  branch: { base: "main", source: "issue-project-move", target: "main" },
-  activeRegistration: true,
-  catalog: null,
-  plans: [
-    {
-      workflowId: "issue-project-move",
-      planId: "20261025-unified-ui-shared-layer",
-      status: "InProgress",
-      progress: "primitives are landing",
-      phase: "implement",
-      doneAt: null,
-      catalogPinRevision: null,
-      catalog: null,
-      leases: [],
-      badges: [],
-    },
-    {
-      workflowId: "issue-project-move",
-      planId: "20261018-panel-retirement",
-      status: "Done",
-      progress: null,
-      phase: "close",
-      doneAt: "2026-10-19T01:12:00.000Z",
-      catalogPinRevision: null,
-      catalog: null,
-      leases: [],
-      badges: [],
-    },
-  ],
-  badges: [],
-  ...over,
-});
 
 const milestones = (count: number) => ({
   milestones: Array.from({ length: count }, (_, index) => ({
@@ -119,8 +62,6 @@ const overviewRead = (over: Partial<OverviewDTO> = {}): OverviewDTO => ({
 const overviewCopy: OverviewCopy = {
   pageTitle: "Overview",
   screenSubtitle: (open: number, clock?: string | null) => `${open} open issues${clock == null ? "" : ` \u00b7 ${clock}`}`,
-  identityBuilt: (at: string) => `built ${at}`,
-  identityBuiltUnknown: "never built",
   identityRead: (at: string) => `read ${at}`,
   trendHeading: "Issue flow trend",
   trendRange: (from, to) => `${from} → ${to}`,
@@ -131,16 +72,6 @@ const overviewCopy: OverviewCopy = {
   trendGap: (datedOpen, undated) => `Dated history closes at ${datedOpen} open; ${undated} events undated.`,
   residualsHeading: "Open residuals",
   residualsTotal: () => "by severity",
-  iterationHeading: "Delivery",
-  iterationNoIteration: "Iteration",
-  gateStep: (step, of) => `step ${step} of ${of}`,
-  gateStepLabels: {
-    start: "Start",
-    execute: "Execute",
-    close: "Close",
-    "pr-delivery": "PR delivery",
-    "merge-ready": "Merge ready",
-  },
   milestonesHeading: "Milestones",
   openMilestones: "Open milestones",
   milestonesSummary: (count, open) => `${count} milestones · ${open} open`,
@@ -148,14 +79,6 @@ const overviewCopy: OverviewCopy = {
   milestoneEffort: (sessions) => (sessions === null ? "unestimated" : `${sessions} sessions`),
   milestoneOpenCount: (open) => ` · ${open} open`,
   milestoneOpen: (open) => `${open} open`,
-  projection: { current: "current", stale: "stale", unavailable: "unavailable" },
-  projectionNotice: {
-    affected: (sources) => `${sources} ${sources === 1 ? "source" : "sources"} affected`,
-    missing: (sources) => (sources === 1 ? "1 missing" : `${sources} missing`),
-    samples: (samples) => samples.join(", "),
-    omitted: (sources) => (sources === 1 ? "1 more" : `${sources} more`),
-    generic: "The projection read reported a problem this page cannot name.",
-  },
   absence: {
     "not-applicable": { labelWord: "n/a", body: "no subject resolves" },
     absent: { labelWord: "absent", body: "not declared", pointer: "see the repository" },
@@ -165,81 +88,20 @@ const overviewCopy: OverviewCopy = {
   severityLabels: { critical: "Critical", high: "High", medium: "Medium", low: "Low", nit: "Nit" },
 };
 
-const overview = (over: Partial<OverviewDTO> = {}, compact?: boolean): string =>
+const overview = (
+  over: Partial<OverviewDTO> = {},
+  options?: { compact?: boolean; checkedAt?: string; identity?: { packageName: string; version: string; harnessDir?: string } },
+): string =>
   renderToStaticMarkup(
-    <Overview model={overviewModel(overviewRead(over), { projection })} copy={overviewCopy} compact={compact} />,
-  );
-
-const focusCopy: FocusCopy = {
-  pageTitle: "Focus",
-  branchBase: "Base",
-  branchSource: "Source",
-  branchTarget: "Target",
-  bindingBound: (id) => `bound to ${id}`,
-  bindingTerminal: (id) => `${id} is terminal`,
-  bindingUnbound: "no workflow is bound",
-  bindingIdle: "no workflow is running in this session",
-  idleHint: "start a plan or iteration and its plan board appears here",
-  pickerLabel: "Pick a workflow",
-  boardHeading: "Plans",
-  boardEmpty: "Plans",
-  groupHeading: (status, count) => `${status} · ${count}`,
-  plansProgress: (done, total) => `${done}/${total}`,
-  progressLabel: "Next",
-  blockedLabel: "Blocked",
-  progressAbsent: "records no progress",
-  deliveryHeading: "Latest iteration",
-  gateStepLabels: {
-    start: "Start",
-    execute: "Execute",
-    close: "Close",
-    "pr-delivery": "PR delivery",
-    "merge-ready": "Merge ready",
-  },
-  deliveryLine: (id, step, of) => `${id} · step ${step} of ${of}`,
-  deliveryNoIteration: "No iteration",
-  deliveryUnknownStep: "Iteration · no delivery step recorded",
-  iterationPlans: (count) => `${count} plans`,
-  enforcementLabel: (flag) => `enforcement ${flag}`,
-  residualsHeading: "Open residual issues",
-  milestonesHeading: "Milestones",
-  milestoneProgress: (done, total) => `${done}/${total}`,
-  milestoneEffort: (sessions) => (sessions === null ? "unestimated" : `${sessions} sessions`),
-  milestoneOpenCount: (open) => ` · ${open} open`,
-  absence: {
-    "not-applicable": { labelWord: "n/a", body: "no active workflow" },
-    absent: { labelWord: "absent", body: "the record is gone", pointer: "re-bind" },
-    empty: { labelWord: "empty", body: "nothing here", hint: "create one" },
-    unavailable: { labelWord: "unavailable", body: "the read failed" },
-  },
-};
-
-const focus = (input: {
-  selection?: Parameters<typeof focusModel>[0]["selection"];
-  workflow?: Parameters<typeof focusModel>[0]["workflow"];
-  iteration?: Parameters<typeof focusModel>[0]["iteration"];
-  overview?: Parameters<typeof focusModel>[0]["overview"];
-  overviewPhase?: "loading" | "loaded";
-}): string =>
-  renderToStaticMarkup(
-    <Focus
-      model={focusModel({
-        enforcement: "soft",
-        // `??` would turn an explicit `null` back into the default and make the
-        // unbound / standalone cases untestable; "absent from the input" is what
-        // the default is for.
-        selection: "selection" in input ? input.selection ?? null : { kind: "active", workflowId: "w", dir: "workflows/w" },
-        workflow: input.workflow ?? read(workflow()),
-        iteration: "iteration" in input ? input.iteration ?? null : { iterationId: "iter-1", gateStep: 2 },
-        ...(input.overview === undefined ? {} : { overview: input.overview }),
-        ...(input.overviewPhase === undefined ? {} : { overviewPhase: input.overviewPhase }),
-        ...(input.phase === undefined ? {} : { phase: input.phase }),
-      })}
-      copy={focusCopy}
+    <Overview
+      model={overviewModel(overviewRead(over), { checkedAt: options?.checkedAt ?? checkedAt })}
+      copy={overviewCopy}
+      compact={options?.compact}
+      identity={options?.identity}
     />,
   );
 
-describe("Overview — what it shows, in the IA §3.1 order", () => {
+describe("Overview — collaboration panels", () => {
   const html = overview();
 
   test("the repository milestones panel links to #/milestones", () => {
@@ -262,8 +124,6 @@ describe("Overview — what it shows, in the IA §3.1 order", () => {
     for (const severity of ["critical", "high", "medium", "low", "nit"]) {
       expect(html).toContain(`data-ms-severity="${severity}"`);
     }
-    // The panel's own meta is a grouping descriptor, not a count: every number it could
-    // repeat is already inside the panel.
     expect(html).toContain("by severity");
   });
 
@@ -294,154 +154,43 @@ describe("Overview — what it shows, in the IA §3.1 order", () => {
     expect(page.match(/class="milestone-target">12 sessions/g) ?? []).toHaveLength(2);
   });
 
-  test("the projection state closes the page", () => {
-    expect(html).toContain('data-ms-projection="current"');
+  test("renders honest read time and optional identity without execution projection chrome", () => {
+    expect(html).not.toContain("data-ms-projection");
+    expect(html).not.toContain("data-ms-notice");
+    expect(html).toContain('data-ms-read-at=""');
+    expect(html).toContain("read 05:01:00");
     expect(html.trimEnd().endsWith("</article>")).toBe(true);
-    expect(html.lastIndexOf("current")).toBeGreaterThan(html.lastIndexOf("Milestone 0"));
-  });
 
-  test("a stale projection states a bounded notice, never the raw diagnostic", () => {
-    const stale = renderToStaticMarkup(
-      <Overview
-        model={overviewModel(overviewRead(), {
-          projection: {
-            ...projection,
-            freshness: "stale",
-            diagnostics: [
-              {
-                sourceKey: "compass:iterations:iter-a/delivery-compass.md",
-                reason: "missing",
-                message: "missing: no file at iter-a/delivery-compass.md",
-              },
-            ],
-          },
-        })}
-        copy={overviewCopy}
-      />,
-    );
-    expect(stale).toContain('data-ms-projection="stale"');
-    expect(stale).toContain("1 source affected");
-    expect(stale).toContain("iter-a");
-    expect(stale).not.toContain("no file at");
-    expect(stale).not.toContain("delivery-compass.md");
-  });
-});
+    const bare = overview({}, { checkedAt: "" });
+    expect(bare).not.toContain("identity-line");
+    expect(bare).not.toContain("data-ms-projection");
+    expect(bare).not.toContain("data-ms-notice");
 
-/**
- * I-001078 / D15: the absence notice is a bounded summary, in both locales.
- *
- * Every source below is synthetic and path-shaped on purpose: if a raw source
- * key, a diagnostic message or a hidden list reaches the render, these strings
- * appear in the markup.
- */
-describe("Overview — the absence notice is bounded (I-001078)", () => {
-  const syntheticSource = (index: number) => ({
-    sourceKey: `compass:iterations:iter-synthetic-${index}/delivery-compass.md`,
-    reason: "missing",
-    message: `missing: no file at .mstar/archived/iter-synthetic-${index}/delivery-compass.md`,
-  });
-
-  /** The full Overview copy of one shipped locale, composed as the hosts compose it. */
-  const localizedCopy = (locale: "en" | "zh"): OverviewCopy => {
-    const copy = copyFor(locale);
-    return {
-      ...copy.overview,
-      gateStepLabels: copy.iterationDetail.gateStepLabels,
-      absence: {
-        "not-applicable": copy.state["not-applicable"],
-        absent: copy.state.absent,
-        empty: copy.state.empty,
-        unavailable: copy.state.unavailable,
-      },
-    };
-  };
-
-  const renderStale = (count: number, locale: "en" | "zh", diagnostics = Array.from({ length: count }, (_, index) => syntheticSource(index))) =>
-    renderToStaticMarkup(
-      <Overview
-        model={overviewModel(overviewRead(), { projection: { ...projection, freshness: "stale", diagnostics } })}
-        copy={localizedCopy(locale)}
-      />,
-    );
-
-  /** The notice's own text, which is the only place this summary may appear. */
-  const noticeText = (html: string): string => /data-ms-reason="">([\s\S]*?)<\/span>/.exec(html)?.[1] ?? "";
-
-  test("~1,000 distinct sources stay within a fixed semantic ceiling in both locales", () => {
-    for (const locale of ["en", "zh"] as const) {
-      const html = renderStale(1000, locale);
-      const text = noticeText(html);
-      // The count is the actionable fact; it is visible without a full sentence.
-      expect(text).toContain("1000");
-      expect(text).toContain("997");
-      expect(text.length).toBeLessThanOrEqual(1024);
-      // Three samples, and no fourth identity anywhere in the markup.
-      expect(text).toContain("iter-synthetic-0");
-      expect(text).toContain("iter-synthetic-2");
-      expect(text).not.toMatch(/iter-synthetic-(?:[3-9]|[1-9]\d)/);
-      // No internal path, no raw diagnostic, no tooltip or hidden full list.
-      expect(html).not.toContain(".mstar/");
-      expect(html).not.toContain("no file at");
-      expect(html).not.toContain("delivery-compass.md");
-      expect(html.slice(html.lastIndexOf("data-ms-projection"))).not.toContain("title=");
-    }
-  });
-
-  test("ten times the sources moves the count, not the sample bound", () => {
-    const hundred = noticeText(renderStale(100, "en"));
-    const thousand = noticeText(renderStale(1000, "en"));
-    expect(hundred).toContain("100 sources affected");
-    expect(thousand).toContain("1000 sources affected");
-    expect(hundred).toContain("iter-synthetic-0, iter-synthetic-1, iter-synthetic-2");
-    expect(thousand).toContain("iter-synthetic-0, iter-synthetic-1, iter-synthetic-2");
-    expect(hundred).toContain("97 more");
-    expect(thousand).toContain("997 more");
-  });
-
-  test("a mixed set counts distinct sources: one source failing twice is one affected source", () => {
-    const diagnostics = [
-      syntheticSource(0),
-      syntheticSource(0),
-      { sourceKey: "compass:iterations:iter-synthetic-1/delivery-compass.md", reason: "inaccessible", message: "inaccessible: read refused (EACCES) at iter-synthetic-1/delivery-compass.md" },
-      { sourceKey: "compass:iterations:iter-synthetic-2/delivery-compass.md", reason: "invalid", message: "invalid: compass frontmatter is not parseable" },
-    ];
-    const text = noticeText(renderStale(0, "en", diagnostics));
-    expect(text).toContain("3 sources affected");
-    expect(text).toContain("1 missing");
-    expect(text).not.toContain("EACCES");
-    expect(text).not.toContain("frontmatter");
-  });
-
-  test("a degraded read that names no source shows the generic freshness notice", () => {
-    const text = noticeText(renderStale(0, "en", []));
-    expect(text).toBe(overviewCopy.projectionNotice.generic);
-    expect(text).not.toContain("0");
+    const identified = overview({}, { checkedAt: "", identity: { packageName: "@mstar-harness/ui", version: "0.0.0-test" } });
+    expect(identified).toContain("identity-line");
+    expect(identified).toContain("@mstar-harness/ui");
+    expect(identified).toContain("v0.0.0-test");
+    expect(identified).not.toContain("data-ms-projection");
+    expect(identified).not.toContain("data-ms-read-at");
   });
 });
 
 describe("Overview — the loading phase, and the literal severity", () => {
   test("a pending read renders no absence arm, and does not crash", () => {
-    // D: the arm coercion used to hit `copy.absence["loading"]`, which is
-    // undefined — a white screen in exactly the phase a first paint is in.
     const html = renderToStaticMarkup(
       <Overview
-        model={overviewModel(overviewRead(), { projection, phase: "loading" })}
+        model={overviewModel(overviewRead(), { checkedAt, phase: "loading" })}
         copy={overviewCopy}
       />,
     );
-    expect(html).toContain("data-ms-screen=\"overview\"");
+    expect(html).toContain('data-ms-screen="overview"');
     expect(html).not.toContain("data-ms-absence=");
   });
 
   test("a severity row's label is the literal enum, never a translation", () => {
-    // `copy.severityLabels` is presentational hook only; the contract value is what
-    // renders, so it stays copyable into the CLI. The label rides the status dot now
-    // (the prototype's tally: dot + literal word, count right-aligned).
     const html = overview();
     expect(html).toContain('data-ms-severity="critical"');
     expect(html).toContain('<span class="label mono">critical</span>');
-    // A definition list still groups each severity with its count: `dl` permits a
-    // `div` wrapper, so the two-column grid and the grouping coexist.
     expect(html).toContain('<dt class="sev">');
     expect(html).toContain('<dd class="num is-strong">');
     expect(html).not.toContain("<span>Critical</span>");
@@ -452,14 +201,10 @@ describe("Overview — the issue-flow trend, drawn from the read", () => {
   const html = overview();
 
   test("two step lines, one solid and one dashed, labelled by their date range", () => {
-    // `prototype.html:385-396`: captured solid in the accent, retired dashed in the
-    // muted tone. Pattern, not hue, is the first difference — that is what survives
-    // greyscale.
     expect(html).toContain('data-ms-flow=""');
     expect(html).toContain('data-ms-flow-chart=""');
     expect(html).toMatch(/<svg[^>]*role="img"/);
     expect(html).toContain("Cumulative captured and retired issues, 2026-10-10 to 2026-10-25");
-    // One step path per series, and each path has a vertex per bucket.
     const paths = html.match(/<path[^>]*d="M[^"]*"/g) ?? [];
     expect(paths.length).toBe(2);
     for (const path of paths) expect((path.match(/V/g) ?? []).length).toBe(2);
@@ -470,13 +215,11 @@ describe("Overview — the issue-flow trend, drawn from the read", () => {
   });
 
   test("both cumulative totals and the dated-history gap reach the text, not only the figure", () => {
-    // The numbers the lines encode are readable without the SVG: the legend states the
-    // two open counts, and the note states what the dated history closes at.
     expect(html).toContain("550 dated open · 552 recorded open");
     expect(html).toContain("Dated history closes at 550 open; 2 events undated.");
   });
 
-  test("NEGATIVE: the dated-history table disclosure is gone (plan Task 2)", () => {
+  test("NEGATIVE: the dated-history table disclosure is gone", () => {
     expect(html).not.toContain("Dated history (table alternative)");
     expect(html).not.toContain("<details");
   });
@@ -504,23 +247,13 @@ describe("Overview — the issue-flow trend, drawn from the read", () => {
   });
 });
 
-describe("Overview — NEGATIVE: the surfaces D30 removed", () => {
+describe("Overview — NEGATIVE: removed surfaces stay absent", () => {
   const html = overview();
 
-  test("no identity line: no version, no harness path", () => {
-    expect(html).not.toContain("4.0.9");
-    expect(html).not.toContain(".mstar");
-    expect(html).not.toContain("harnessDir");
-  });
-
-  test("no counter from the read envelope", () => {
-    // `builtAt` / `checkedAt` are no longer counters: the prototype's identity line ends
-    // with `built … · read …`. The revisions stay out.
-    for (const counter of ["storeRevision", "catalogRevision", "generation"]) {
+  test("no counter or execution-projection attribute renders", () => {
+    for (const counter of ["storeRevision", "catalogRevision", "generation", "data-ms-projection", "data-ms-notice"]) {
       expect(html).not.toContain(counter);
     }
-    expect(html).toContain("data-ms-projection-built");
-    expect(html).toContain("data-ms-projection-read");
   });
 
   test("nothing session-scoped leaked in (no binding, no picker, no enforcement)", () => {
@@ -530,14 +263,20 @@ describe("Overview — NEGATIVE: the surfaces D30 removed", () => {
   });
 });
 
-describe("Overview — the four absence arms, and the short-container order", () => {
+describe("Overview — the absence arms, and the short-container order", () => {
   test("read errors stay verbatim in both locales", () => {
     for (const locale of ["en", "zh"] as const) {
       const dictionary = copyFor(locale);
       const copy: OverviewCopy = { ...overviewCopy, ...dictionary.overview, absence: dictionary.state };
-      const html = renderToStaticMarkup(<Overview copy={copy} model={overviewModel(overviewRead({
-        residuals: { state: "unavailable", reason: "store read failed" },
-      }), { projection })} />);
+      const html = renderToStaticMarkup(
+        <Overview
+          copy={copy}
+          model={overviewModel(
+            overviewRead({ residuals: { state: "unavailable", reason: "store read failed" } }),
+            { checkedAt },
+          )}
+        />,
+      );
       expect(html).toContain("store read failed");
     }
   });
@@ -553,10 +292,6 @@ describe("Overview — the four absence arms, and the short-container order", ()
     expect(new Set(Object.values(pages)).size).toBe(2);
   });
 
-  // A fact worth stating rather than faking: `absent` is NOT reachable on
-  // `Overview`. Each member either exists or fails. `Focus` is where a
-  // resolved subject can still declare nothing (a bound session whose record is
-  // gone), and that arm is asserted in its own block below. see packages/ui/design-system/prototype.html
   test("absent is unreachable on Overview, and the component still types it", () => {
     const page = overview({ milestones: read(milestones(0)) });
     expect(page).not.toContain('data-ms-absence="absent"');
@@ -570,388 +305,11 @@ describe("Overview — the four absence arms, and the short-container order", ()
   });
 
   test("the short-container order: milestones collapse to one summary line first", () => {
-    const compact = overview({}, true);
+    const compact = overview({}, { compact: true });
     expect(compact).toContain('data-ms-milestone-summary=""');
     expect(compact).toContain("3 milestones");
-    // Nothing else is dropped: the panels IA §3.1 says are never dropped stay.
     expect(compact).toContain('href="#/milestones"');
     expect(compact).toContain('data-ms-severity="critical"');
-    expect(compact).toContain('data-ms-projection="current"');
-  });
-});
-
-describe("Focus — what it shows, in the IA §3.2 order", () => {
-  const html = focus({});
-
-  test("the binding line names the bound workflow", () => {
-    expect(html).toContain('data-ms-binding="bound"');
-    expect(html).toContain("bound to w");
-  });
-
-  test("the bound workflow's identity and branch chain", () => {
-    expect(html).toContain('data-ms-workflow=""');
-    expect(html).toContain('data-ms-branch-chain=""');
-    // The chain is the prototype's segmented line: an anchor per label plus an arrow
-    // between them, not one joined string.
-    expect(html).toContain('<span class="branch-anchor"><span>Base</span> <b>main</b></span>');
-    expect(html).toContain('<span class="branch-anchor"><span>Source</span> <b>issue-project-move</b></span>');
-    expect((html.match(/class="branch-arrow"/g) ?? []).length).toBe(2);
-  });
-
-  test("the plan board is grouped by status, five groups, counts included", () => {
-    for (const status of ["Todo", "InProgress", "InReview", "Blocked", "Done"]) {
-      expect(html).toContain(`data-ms-group="${status}"`);
-    }
-    // The prototype's board head carries the status and its count as two elements,
-    // not one joined string.
-    expect(html).toMatch(/<span>InProgress<\/span><span class="num">1<\/span>/);
-    expect(html).toMatch(/<span>Todo<\/span><span class="num">0<\/span>/);
-  });
-
-  test("the in-progress plan carries its recorded progress", () => {
-    expect(html).toContain('data-ms-progress-note=""');
-    expect(html).toContain("primitives are landing");
-  });
-
-  test("a blocked plan carries the recorded blocked reason instead", () => {
-    const blocked = focus({
-      workflow: read(
-        workflow({
-          plans: [
-            {
-              workflowId: "w",
-              planId: "p-blocked",
-              status: "Blocked",
-              progress: "waiting on the store migration",
-              phase: "implement",
-              doneAt: null,
-              catalogPinRevision: null,
-              catalog: null,
-              leases: [],
-              badges: [],
-            },
-          ],
-        }),
-      ),
-    });
-    expect(blocked).toContain('data-ms-blocked-reason=""');
-    expect(blocked).toContain("waiting on the store migration");
-    expect(blocked).not.toContain('data-ms-progress-note=""');
-  });
-
-  test("a plan that records nothing renders its absent line, never a 0 and never a step", () => {
-    const bare = focus({
-      workflow: read(
-        workflow({
-          plans: [
-            {
-              workflowId: "w",
-              planId: "p-bare",
-              status: "InProgress",
-              progress: null,
-              phase: null,
-              doneAt: null,
-              catalogPinRevision: null,
-              catalog: null,
-              leases: [],
-              badges: [],
-            },
-          ],
-        }),
-      ),
-    });
-    expect(bare).toContain('data-ms-progress-absent=""');
-    expect(bare).toContain("records no progress");
-    expect(bare).not.toContain("first uncompleted");
-  });
-
-  test("the delivery line names the iteration and its step", () => {
-    expect(html).toContain('data-ms-delivery="iteration"');
-    expect(html).toContain("iter-1 · step 2 of 5");
-  });
-
-  test("a standalone delivery is sayable", () => {
-    const standalone = focus({ iteration: null });
-    expect(standalone).toContain('data-ms-delivery="no-iteration"');
-    expect(standalone).toContain("No iteration");
-  });
-
-  test("the enforcement flag is the last line", () => {
-    expect(html).toContain('data-ms-enforcement="soft"');
-    expect(html).toContain("enforcement soft");
-  });
-});
-
-describe("Focus — the loading chip", () => {
-  test("a pending read renders no absence arm, and does not crash", () => {
-    // The same defect Overview had: `copy.absence["loading"]` is undefined, so
-    // the board threw on first paint instead of showing the binding line.
-    const html = renderToStaticMarkup(
-      <Focus
-        model={focusModel({
-          enforcement: "soft",
-          selection: { kind: "active", workflowId: "w", dir: "workflows/w" },
-          workflow: read(workflow()),
-          iteration: null,
-          phase: "loading",
-        })}
-        copy={focusCopy}
-      />,
-    );
-    expect(html).toContain("data-ms-screen=\"focus\"");
-    expect(html).not.toContain("data-ms-absence=");
-    // The facts that do not depend on the read still render.
-    expect(html).toContain('data-ms-binding="bound"');
-  });
-});
-
-describe("Focus — an unknown delivery step is its own state", () => {
-  test("an iteration with no proven step never renders `step 0 of 5`", () => {
-    // G: `position?.step ?? 0` used to produce a measured-looking zero.
-    const html = focus({ iteration: { iterationId: "iter-1", gateStep: null } });
-    expect(html).not.toContain("step 0 of 5");
-    expect(html).toContain("no delivery step recorded");
-  });
-});
-
-describe("Focus — NEGATIVE: the surfaces D30 removed", () => {
-  const html = focus({});
-
-  test("no project-scoped panel", () => {
-    expect(html).not.toContain('data-ms-severity="critical"');
-    expect(html).not.toContain("data-ms-milestone");
-    expect(html).not.toContain("data-ms-projection");
-    expect(html).not.toContain("data-ms-trend");
-  });
-
-  test("no knowledge rollup and no inventory count", () => {
-    expect(html).not.toContain("knowledge");
-    expect(html).not.toContain("document count");
-    expect(html).not.toMatch(/\bdocuments?\b/i);
-  });
-
-  test("no history: no event log, no occurrence rows, no transition list", () => {
-    expect(html).not.toContain("data-ms-occurrences");
-    expect(html).not.toContain("data-ms-transitions");
-    expect(html).not.toContain("data-ms-lease");
-  });
-});
-
-describe("Focus — the four absence arms and the binding states", () => {
-  test("unbound renders the compact arm and one hint line, not a fabricated board", () => {
-    const page = focus({ selection: null, workflow: { state: "not-applicable", reason: "no active workflow" } });
-    expect(page).toContain('data-ms-binding="unbound"');
-    // The panel body is ONE muted hint: no planboard, and none of the absence prose.
-    expect(page).toContain('data-ms-workflow-idle=""');
-    expect(page).toContain("start a plan or iteration and its plan board appears here");
-    expect(page).not.toContain('data-ms-absence=');
-    expect(page).not.toContain('data-ms-group="InProgress"');
-  });
-
-  test("bound but the record is gone is absent, and the board says so", () => {
-    const page = focus({ workflow: read(null) });
-    expect(page).toContain('data-ms-binding="bound"');
-    expect(page).toContain('data-ms-absence="absent"');
-  });
-
-  test("an unreadable read is unavailable, and the binding line survives", () => {
-    const page = focus({ workflow: { state: "unavailable", reason: "projection has no generation" } });
-    expect(page).toContain('data-ms-binding="bound"');
-    expect(page).toContain('data-ms-absence="unavailable"');
-    expect(page).toContain("projection has no generation");
-    // The session facts that do not depend on the read still render.
-    expect(page).toContain('data-ms-enforcement="soft"');
-  });
-
-  test("a terminal binding and a selection error each have their own line", () => {
-    const terminal = focus({ selection: { kind: "terminal", workflowId: "w", dir: "workflows/w" } });
-    expect(terminal).toContain('data-ms-binding="terminal"');
-    const errored = focus({
-      selection: {
-        kind: "error",
-        code: "workflow.selection.unbound-multi-active",
-        message: "2 active lifecycles are registered",
-        activeWorkflowIds: ["a", "b"],
-      },
-    });
-    expect(errored).toContain('data-ms-binding="error"');
-    expect(errored).toContain("2 active lifecycles are registered");
-    expect(errored).toContain('data-ms-picker=""');
-  });
-});
-
-describe("Focus — the prototype's four panel titles", () => {
-  test("the session's fourth panel is Latest iteration, not Delivery", () => {
-    // The prototype's `session-focus-template` declares four: Active workflow, Open
-    // residual issues, Milestones, Latest iteration. This screen used to title the fourth
-    // `Delivery`, a word the prototype does not use anywhere on that screen.
-    const html = focus({});
-    expect(html).toContain("Latest iteration");
-    expect(html).not.toContain(">Delivery<");
-  });
-});
-
-describe("Focus — the repository panels from one overview read (plan Task 1)", () => {
-  test("populated overview: residual tally and milestone rows", () => {
-    const page = focus({
-      overview: {
-        state: "read",
-        data: overviewRead(),
-      },
-    });
-    expect(page).toContain('data-ms-focus-residuals=""');
-    expect(page).toContain('data-ms-severity="critical"');
-    expect(page).toContain("Milestone 0");
-    expect(page).not.toContain("all projects");
-  });
-
-  test("no active lifecycle keeps the picker and still renders the repository panels", () => {
-    const page = focus({
-      selection: null,
-      workflow: { state: "not-applicable", reason: "no active workflow" },
-      overview: { state: "read", data: overviewRead() },
-    });
-    expect(page).toContain('data-ms-binding="unbound"');
-    expect(page).toContain('data-ms-focus-residuals=""');
-    expect(page).toContain('data-ms-focus-milestones=""');
-  });
-
-  test("a failed overview read degrades the repository panels only; session facts stay", () => {
-    const page = focus({
-      overview: { state: "unavailable", reason: "the overview read failed" },
-    });
-    // Both repository panels name the read's own failure. see packages/ui/design-system/prototype.html
-    expect((page.match(/data-ms-absence="unavailable"/g) ?? []).length).toBe(2);
-    expect(page).toContain("the overview read failed");
-    // The session facts are untouched.
-    expect(page).toContain('data-ms-enforcement="soft"');
-    expect(page).toContain('data-ms-binding="bound"');
-    expect(page).toContain('data-ms-delivery="iteration"');
-    expect(page).not.toContain('data-ms-focus-residuals=""');
-  });
-
-  test("a pending overview read claims no arm yet", () => {
-    const page = focus({ overview: { state: "read", data: overviewRead() }, overviewPhase: "loading" });
-    expect(page).not.toContain('data-ms-focus-residuals=""');
-    expect(page).not.toContain('data-ms-absence=');
-  });
-
-  test("without an overview read the panels render nothing rather than an unanswered arm", () => {
-    const page = focus({});
-    expect(page).not.toContain('data-ms-focus-residuals=""');
-    expect(page).not.toContain("Milestone 0");
-  });
-});
-
-describe("Focus — a session with no active lifecycle is a calm idle state (plan 20261030)", () => {
-  const gateSentence =
-    "workflow.selection.no-active: no active lifecycle is registered for this session";
-  const idle = (over: Parameters<typeof focus>[0] = {}) =>
-    focus({
-      selection: {
-        kind: "error",
-        code: "workflow.selection.no-active",
-        message: gateSentence,
-        activeWorkflowIds: [],
-      },
-      workflow: { state: "not-applicable", reason: "no active workflow" },
-      ...over,
-    });
-
-  test("renders one compact idle line, and the gate's sentence never appears", () => {
-    const page = idle();
-    expect(page).toContain('data-ms-binding="idle"');
-    expect(page).toContain("no workflow is running in this session");
-    // The gate's internal refusal is a host fact, not a product sentence.
-    expect(page).not.toContain("no active lifecycle is registered");
-    expect(page).not.toContain(gateSentence);
-    // And it is not smuggled into the mono workflow-id slot either.
-    expect(page).not.toContain('class="wf-id"');
-  });
-
-  test("the workflow panel shows one hint line: no planboard, no absence stack", () => {
-    const page = idle();
-    expect(page).toContain('data-ms-workflow-idle=""');
-    expect(page).toContain("start a plan or iteration and its plan board appears here");
-    expect(page).not.toContain("planboard");
-    expect(page).not.toContain('data-ms-absence=');
-    // The panel head survives: the section is still named.
-    expect(page).toContain("Plans");
-    expect(page).not.toContain('class="wf-id"');
-  });
-
-  test("a PENDING read claims no state: no hint, no planboard, no absence arm", () => {
-    // `loading` is a transport phase, not a subject state (`view-model/focus.ts`
-    // threads it through `resolveSubjectMember`) — the panel renders nothing
-    // rather than hinting or borrowing an absence arm.
-    const page = idle({ phase: "loading" });
-    expect(page).toContain('data-ms-binding="idle"');
-    expect(page).not.toContain('data-ms-workflow-idle=""');
-    expect(page).not.toContain("start a plan or iteration and its plan board appears here");
-    expect(page).not.toContain('data-ms-plan=');
-    expect(page).not.toContain('data-ms-absence=');
-  });
-
-  test("a FAILED workflow read renders its own arm even while the session is idle", () => {
-    // The hint is for the ordinary absence, not a blanket over any non-populated
-    // read: a transport failure still states itself, with its reason.
-    const page = idle({ workflow: { state: "unavailable", reason: "projection has no generation" } });
-    expect(page).toContain('data-ms-binding="idle"');
-    expect(page).toContain('data-ms-absence="unavailable"');
-    expect(page).toContain("projection has no generation");
-    expect(page).not.toContain('data-ms-workflow-idle=""');
-  });
-
-  test("the idle state keeps the session facts and the repository panels", () => {
-    const page = idle({ overview: { state: "read", data: overviewRead() } });
-    expect(page).toContain('data-ms-enforcement="soft"');
-    expect(page).toContain('data-ms-focus-residuals=""');
-    expect(page).toContain('data-ms-focus-milestones=""');
-  });
-
-  test("a DIFFERENT gate error keeps its message, compact, with its candidates", () => {
-    const page = focus({
-      selection: {
-        kind: "error",
-        code: "workflow.selection.multi-active",
-        message: "2 active lifecycles are registered; choose one to bind this session",
-        activeWorkflowIds: ["wf-a", "wf-b"],
-      },
-    });
-    expect(page).toContain('data-ms-binding="error"');
-    // One secondary line, truncated with the full text on the title — never `.wf-id`.
-    expect(page).toContain('data-ms-binding-message=""');
-    expect(page).toContain('title="2 active lifecycles are registered; choose one to bind this session"');
-    expect(page).toContain('data-ms-picker=""');
-    expect(page).toContain("wf-a");
-    // The error arm is not the idle state and renders no hint.
-    expect(page).not.toContain('data-ms-binding="idle"');
-    expect(page).not.toContain('data-ms-workflow-idle=""');
-  });
-});
-
-describe("Focus — the panels carry no project scope", () => {
-  test("no scope labels render on the repository panels", () => {
-    const page = focus({ overview: { state: "read", data: overviewRead() } });
-    expect(page).not.toContain("data-ms-residuals-scope");
-    expect(page).not.toContain("data-ms-milestone-scope");
-    expect(page).not.toContain("all projects");
-    expect(page).not.toContain("unattributed");
-  });
-
-  test("milestones still render their effort, including unestimated rows", () => {
-    expect((focus({ overview: { state: "read", data: overviewRead() } }).match(/class="milestone-target">12 sessions/g) ?? []).length).toBeGreaterThan(1);
-
-    const rows = milestones(3);
-    const unestimated = focus({
-      overview: {
-        state: "read",
-        data: overviewRead({
-          milestones: read({ ...rows, milestones: rows.milestones.map((row, index) => (index === 2 ? { ...row, effortSessions: null } : row)) }),
-        }),
-      },
-    });
-    expect(unestimated.match(/class="milestone-target">unestimated/g) ?? []).toHaveLength(1);
-    expect(unestimated.match(/class="milestone-target">12 sessions/g) ?? []).toHaveLength(2);
+    expect(compact).not.toContain("data-ms-projection");
   });
 });

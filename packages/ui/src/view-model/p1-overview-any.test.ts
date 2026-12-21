@@ -4,8 +4,6 @@ import { issueQuery, parseIssueQuery } from "./issues";
 import { overviewModel } from "./overview";
 import type { OverviewDTO } from "@mstar-harness/engine/application";
 
-const projection = { generation: 3, freshness: "current" as const, builtAt: null, checkedAt: "", diagnostics: [] };
-
 describe("P1: choosing Any clears the filter instead of meaning open", () => {
   test('an empty disposition round-trips as ""', () => {
     // The new "Any" option writes `disposition=`; the parser only accepted known
@@ -53,7 +51,7 @@ describe("P1: a repository overview carries no project tier", () => {
       },
       issueFlow: { state: "read", data: { buckets: [], unknownCaptureDates: 0, unknownClosureDates: 0, currentOpen: 0, incompleteHistory: false } },
     };
-    const model = overviewModel(data, { projection });
+    const model = overviewModel(data);
     if (model.milestones.kind !== "populated") throw new Error("expected populated milestones");
     expect(model.milestones.value).toHaveLength(3);
     expect("projects" in model).toBe(false);

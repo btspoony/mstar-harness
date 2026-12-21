@@ -140,21 +140,11 @@ describe("the public surface is browser-safe", () => {
       "en",
       "zh",
       "Overview",
-      "Focus",
       "Issues",
       "IssueDetail",
-      "Workflows",
-      "WorkflowDetail",
-      "Iterations",
-      "IterationDetail",
       "Milestones",
-      "Runtime",
       "overviewModel",
-      "focusModel",
-      "runtimeModel",
       "issueListModel",
-      "workflowListModel",
-      "iterationListModel",
       "milestonesModel",
       "milestonesArm",
       "createMilestoneDraftStore",
@@ -168,7 +158,24 @@ describe("the public surface is browser-safe", () => {
     ];
     const missing = required.filter((name) => !(name in surface));
     expect(missing).toEqual([]);
-    const retired = ["Projects", "ProjectDetail", "projectListModel", "projectRow", "projectIdentity", "projectIdentityFor"];
+    const retired = [
+      "Projects",
+      "ProjectDetail",
+      "projectListModel",
+      "projectRow",
+      "projectIdentity",
+      "projectIdentityFor",
+      "Focus",
+      "Workflows",
+      "WorkflowDetail",
+      "Iterations",
+      "IterationDetail",
+      "Runtime",
+      "focusModel",
+      "runtimeModel",
+      "workflowListModel",
+      "iterationListModel",
+    ];
     expect(retired.filter((name) => name in surface)).toEqual([]);
   });
 });

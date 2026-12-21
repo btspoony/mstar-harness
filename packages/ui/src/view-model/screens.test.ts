@@ -1,71 +1,13 @@
 /**
- * The two landing-screen view models, asserted against the fact sets of IA §8.2.
- *
- * The **negative** assertions here are the load-bearing ones. `OverviewDTO` still
- * carries `issueFlow` and the session digest still carries `knowledge` — the read
- * model is unchanged (D30 rule 3) — so a transform that quietly modelled them
- * would let a screen resurrect a surface the owner removed. These tests fail if
- * that happens.
+ * The Overview view model, asserted against the collaboration-only fact set.
  */
 import { describe, expect, test } from "bun:test";
 import type { MilestoneRead } from "@mstar-harness/engine/kernel";
-import type {
-  OverviewDTO,
-  WorkflowDTO,
-} from "@mstar-harness/engine/application";
-
+import type { OverviewDTO } from "@mstar-harness/engine/application";
 
 import { flowModel, overviewModel, residualModel } from "./overview.ts";
-import { focusModel } from "./focus.ts";
 
-const projection = {
-  generation: 7,
-  freshness: "current" as const,
-  builtAt: "2026-10-25T05:00:00.000Z",
-  checkedAt: "2026-10-25T05:01:00.000Z",
-  diagnostics: [],
-};
-
-const workflow = (over: Partial<WorkflowDTO> = {}): WorkflowDTO => ({
-  id: "issue-project-move",
-  type: "plan",
-  status: "running",
-  phase: "phase-2-execute",
-  startedAt: "2026-10-25T01:00:00.000Z",
-  endedAt: null,
-  updatedAt: "2026-10-25T05:00:00.000Z",
-  branch: { base: "main", source: "issue-project-move", target: "main" },
-  activeRegistration: true,
-  catalog: null,
-  plans: [
-    {
-      workflowId: "issue-project-move",
-      planId: "20261025-issue-project-move",
-      status: "InProgress",
-      progress: "wiring the store read",
-      phase: "implement",
-      doneAt: null,
-      catalogPinRevision: 2,
-      catalog: null,
-      leases: [],
-      badges: [],
-    },
-    {
-      workflowId: "issue-project-move",
-      planId: "20261018-panel-retirement",
-      status: "Done",
-      progress: null,
-      phase: "close",
-      doneAt: "2026-10-19T01:12:00.000Z",
-      catalogPinRevision: null,
-      catalog: null,
-      leases: [],
-      badges: [],
-    },
-  ],
-  badges: [],
-  ...over,
-});
+const checkedAt = "2026-10-25T05:01:00.000Z";
 
 const milestoneRead = (milestoneCount: number): MilestoneRead => ({
   milestones: Array.from({ length: milestoneCount }, (_, index) => ({
@@ -98,8 +40,8 @@ const overviewRead = (over: Partial<OverviewDTO> = {}): OverviewDTO => ({
   ...over,
 });
 
-describe("Overview — the fact set of §8.2", () => {
-  const model = overviewModel(overviewRead(), { projection });
+describe("Overview — collaboration-only fact set", () => {
+  const model = overviewModel(overviewRead(), { checkedAt });
 
   test("five severity rows including zeros, with a reconciling total", () => {
     if (model.residuals.kind !== "populated") throw new Error("expected the residual panel");
@@ -139,15 +81,13 @@ describe("Overview — the fact set of §8.2", () => {
   test("one failed member degrades that member only", () => {
     const partial = overviewModel(
       overviewRead({ residuals: { state: "unavailable", reason: "no such table" } }),
-      { projection },
+      { checkedAt },
     );
     expect(partial.residuals).toEqual({ kind: "unavailable", reason: "no such table" });
     expect(partial.milestones.kind).toBe("populated");
   });
 
   test("the flow series is mapped from the read, never recomputed", () => {
-    // §8.1 once excluded it; the owner asked for the trend back, and the engine's
-    // member never went away. Two dated buckets are the line's minimum.
     const flowed = overviewModel(
       overviewRead({
         issueFlow: read({
@@ -162,16 +102,13 @@ describe("Overview — the fact set of §8.2", () => {
           incompleteHistory: true,
         }),
       }),
-      { projection },
+      { checkedAt },
     );
     expect(flowed.issueFlow.kind).toBe("populated");
     if (flowed.issueFlow.kind !== "populated") throw new Error("expected populated");
     const series = flowed.issueFlow.value;
     expect(series.points.length).toBe(3);
-    // First, middle and last are the axis labels the card draws.
     expect([series.firstDate, series.middleDate, series.lastDate]).toEqual(["2026-10-10", "2026-10-18", "2026-10-25"]);
-    // Every field the card reads, and only those: a series field nobody renders is a
-    // promise the screen does not keep, so the shape is pinned rather than widened.
     expect(Object.keys(series).sort()).toEqual([
       "datedOpen",
       "firstDate",
@@ -187,8 +124,6 @@ describe("Overview — the fact set of §8.2", () => {
   });
 
   test("two buckets carry no middle label — the axis would print the first date twice", () => {
-    // `floor((2 - 1) / 2)` is 0, so the prototype's own formula labels first, first,
-    // last. Two labels are the truth; the axis drops the middle rather than repeat it.
     const two = overviewModel(
       overviewRead({
         issueFlow: read({
@@ -202,7 +137,7 @@ describe("Overview — the fact set of §8.2", () => {
           incompleteHistory: false,
         }),
       }),
-      { projection },
+      { checkedAt },
     );
     if (two.issueFlow.kind !== "populated") throw new Error("expected populated");
     expect(two.issueFlow.value.middleDate).toBeNull();
@@ -210,9 +145,6 @@ describe("Overview — the fact set of §8.2", () => {
   });
 
   test("flowModel degrades on a one-bucket input instead of throwing", () => {
-    // The exported mapper is called on its own by nothing today, but a guard that lives
-    // at the call site is a guard the next caller forgets: with one bucket there is no
-    // series, and saying so is its answer.
     const flow = {
       buckets: [{ date: "2026-10-10", capturedCumulative: 800, retiredCumulative: 300, openDifference: 500, origin: "store" as const }],
       unknownCaptureDates: 0,
@@ -222,7 +154,6 @@ describe("Overview — the fact set of §8.2", () => {
     };
     expect(flowModel(flow)).toBeNull();
     expect(flowModel({ ...flow, buckets: [] })).toBeNull();
-    // Two buckets is the minimum, and the guard is not off by one.
     expect(flowModel({ ...flow, buckets: [flow.buckets[0], { ...flow.buckets[0], date: "2026-10-25" }] })?.points.length).toBe(2);
   });
 
@@ -237,7 +168,7 @@ describe("Overview — the fact set of §8.2", () => {
           incompleteHistory: false,
         }),
       }),
-      { projection },
+      { checkedAt },
     );
     expect(single.issueFlow).toEqual({ kind: "empty" });
   });
@@ -245,18 +176,18 @@ describe("Overview — the fact set of §8.2", () => {
   test("an unavailable flow member stays unavailable and never becomes an empty chart", () => {
     const failed = overviewModel(
       overviewRead({ issueFlow: { state: "unavailable", reason: "no such table: issue_transitions" } }),
-      { projection },
+      { checkedAt },
     );
     expect(failed.issueFlow).toEqual({ kind: "unavailable", reason: "no such table: issue_transitions" });
     expect(failed.residuals.kind).toBe("populated");
   });
 
-  test("NEGATIVE: no identity-line member and no counter is exposed (IA §8.1)", () => {
+  test("NEGATIVE: no execution projection or counter is exposed", () => {
     for (const removed of [
       "version",
       "harnessDir",
       "builtAt",
-      "checkedAt",
+      "projection",
       "storeRevision",
       "catalogRevision",
       "identityLine",
@@ -265,203 +196,13 @@ describe("Overview — the fact set of §8.2", () => {
     }
   });
 
-  test("the projection state carries the state, the bounded notice, and the read's two times", () => {
-    // D30 removed every counter; the built/read times are not counters, they answer
-    // "how fresh is this page", which is what the prototype's identity line states.
-    expect(model.projection.kind).toBe("current");
-    expect(model.projection.checkedAt).toBe(projection.checkedAt);
-    const stale = overviewModel(overviewRead(), {
-      projection: {
-        ...projection,
-        freshness: "stale",
-        diagnostics: [
-          { sourceKey: "compass:iterations:iter-a/delivery-compass.md", reason: "missing", message: "missing: no file at iter-a/delivery-compass.md" },
-        ],
-      },
-    });
-    expect(stale.projection).toMatchObject({
-      kind: "stale",
-      builtAt: projection.builtAt,
-      notice: { affected: 1, missing: 1, samples: ["iter-a"], omitted: 0 },
-    });
+  test("checkedAt defaults to empty string when omitted", () => {
+    expect(model.checkedAt).toBe(checkedAt);
+    expect(overviewModel(overviewRead()).checkedAt).toBe("");
   });
 
   test("a repository with no milestones is empty, not absent", () => {
-    const noMilestones = overviewModel(overviewRead({ milestones: read(milestoneRead(0)) }), { projection });
+    const noMilestones = overviewModel(overviewRead({ milestones: read(milestoneRead(0)) }), { checkedAt });
     expect(noMilestones.milestones).toEqual({ kind: "empty" });
-  });
-});
-
-describe("Focus — the fact set of §8.2", () => {
-  const model = focusModel({
-    enforcement: "soft",
-    selection: { kind: "active", workflowId: "issue-project-move", dir: "workflows/issue-project-move" },
-    workflow: read(workflow()),
-    iteration: { iterationId: "iter-20261025-frontend-unification", gateStep: 2 },
-  });
-
-  test("the binding line names the bound workflow", () => {
-    expect(model.binding).toEqual({
-      kind: "bound",
-      workflowId: "issue-project-move",
-      dir: "workflows/issue-project-move",
-    });
-  });
-
-  test("the board is grouped by status with counts, all five groups present", () => {
-    expect(model.groups.map((group) => group.status)).toEqual([
-      "Todo",
-      "InProgress",
-      "InReview",
-      "Blocked",
-      "Done",
-    ]);
-    expect(model.groups.map((group) => group.count)).toEqual([0, 1, 0, 0, 1]);
-  });
-
-  test("an InProgress plan carries its recorded progress note", () => {
-    const inProgress = model.groups.find((group) => group.status === "InProgress");
-    expect(inProgress?.plans[0]?.note).toBe("wiring the store read");
-    expect(inProgress?.plans[0]?.blockedReason).toBeNull();
-  });
-
-  test("a Blocked plan carries the same recorded string as its blocked reason", () => {
-    const blocked = focusModel({
-      enforcement: "soft",
-      selection: { kind: "active", workflowId: "w", dir: "workflows/w" },
-      workflow: read(
-        workflow({
-          plans: [
-            {
-              workflowId: "w",
-              planId: "p",
-              status: "Blocked",
-              progress: "waiting on the store migration",
-              phase: "implement",
-              doneAt: null,
-              catalogPinRevision: null,
-              catalog: null,
-              leases: [],
-              badges: [],
-            },
-          ],
-        }),
-      ),
-      iteration: null,
-    });
-    const group = blocked.groups.find((entry) => entry.status === "Blocked");
-    expect(group?.plans[0]?.blockedReason).toBe("waiting on the store migration");
-    expect(group?.plans[0]?.note).toBeNull();
-  });
-
-  test("a plan with no recorded progress gets no invented next step", () => {
-    const none = focusModel({
-      enforcement: "soft",
-      selection: { kind: "active", workflowId: "w", dir: "workflows/w" },
-      workflow: read(workflow({ plans: [] })),
-      iteration: null,
-    });
-    // The absent arm is the caller's to render; the model must not fabricate.
-    expect(none.groups.every((group) => group.plans.length === 0)).toBe(true);
-  });
-
-  test("the delivery line is the iteration and its proven step", () => {
-    expect(model.delivery).toMatchObject({
-      kind: "iteration",
-      iterationId: "iter-20261025-frontend-unification",
-      gateStep: 2,
-      position: { step: 2, of: 5 },
-    });
-  });
-
-  test("standalone delivery is sayable: no iteration", () => {
-    const standalone = focusModel({
-      enforcement: "soft",
-      selection: { kind: "active", workflowId: "w", dir: "workflows/w" },
-      workflow: read(workflow()),
-      iteration: null,
-    });
-    expect(standalone.delivery).toEqual({ kind: "no-iteration" });
-  });
-
-  test("a multi-active selection error carries its pickable ids", () => {
-    const errored = focusModel({
-      enforcement: "soft",
-      selection: {
-        kind: "error",
-        code: "workflow.selection.unbound-multi-active",
-        message: "2 active lifecycles are registered",
-        activeWorkflowIds: ["a", "b"],
-      },
-      workflow: { state: "not-applicable", reason: "no active workflow" },
-      iteration: null,
-    });
-    expect(errored.binding).toEqual({
-      kind: "error",
-      code: "workflow.selection.unbound-multi-active",
-      message: "2 active lifecycles are registered",
-      candidates: ["a", "b"],
-    });
-  });
-
-  test("an unbound session resolves the workflow to not-applicable, not empty", () => {
-    const unbound = focusModel({
-      enforcement: "soft",
-      selection: null,
-      workflow: { state: "not-applicable", reason: "no active workflow" },
-      iteration: null,
-    });
-    expect(unbound.binding).toEqual({ kind: "unbound", picker: [] });
-    expect(unbound.workflow.kind).toBe("not-applicable");
-  });
-
-  // The four absence states are distinguished by what the SUBJECT is, not by
-  // which string the caller happened to pass. An unbound session cannot own a
-  // workflow at all, so a successful read that returned nothing is still
-  // `not-applicable`; a bound session in the same read state has lost its
-  // record, which is `absent`. Collapsing these two is the defect this pair
-  // guards — it is exactly what `whenNull: "not-applicable"` used to do, and it
-  // does not type-check because `not-applicable` is not a null meaning.
-  test("unbound + a read that returned nothing is not-applicable", () => {
-    const unbound = focusModel({
-      enforcement: "soft",
-      selection: null,
-      workflow: { state: "read", data: null },
-      iteration: null,
-    });
-    expect(unbound.workflow).toEqual({ kind: "not-applicable", reason: "no active workflow" });
-  });
-
-  test("bound + a read that returned nothing is absent, not not-applicable", () => {
-    const bound = focusModel({
-      enforcement: "soft",
-      selection: { kind: "active", workflowId: "w", dir: "workflows/w" },
-      workflow: { state: "read", data: null },
-      iteration: null,
-    });
-    expect(bound.workflow).toEqual({ kind: "absent" });
-  });
-
-  test("a pending read stays loading for both bindings, and never borrows an absence", () => {
-    for (const selection of [null, { kind: "active" as const, workflowId: "w", dir: "workflows/w" }]) {
-      const pending = focusModel({
-        enforcement: "soft",
-        selection,
-        workflow: { state: "read", data: null },
-        iteration: null,
-        phase: "loading",
-      });
-      expect(pending.workflow.kind).toBe("loading");
-    }
-  });
-
-  test("the enforcement flag is the only digest fact rendered", () => {
-    expect(model.enforcement).toBe("soft");
-  });
-
-  test("NEGATIVE: no knowledge rollup and no project-scoped panel (IA §8.1)", () => {
-    for (const removed of ["knowledge", "digest", "residuals", "milestones", "issueFlow", "trend"]) {
-      expect(Object.keys(model)).not.toContain(removed);
-    }
   });
 });
