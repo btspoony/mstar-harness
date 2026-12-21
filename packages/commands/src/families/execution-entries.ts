@@ -1159,7 +1159,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
         const completionEnvelope = (body: Record<string, unknown>, nav: NavigationOutcome): CommandEnvelope => {
           const withWarnings = mergedDoneWarnings.length === 0
             ? body
-            : { ...body, recovery: { warnings: mergedDoneWarnings } };
+            : { ...body, recovery: { ...(receiptRecovery ?? {}), warnings: mergedDoneWarnings } };
           return withNavigation(ok(id, withWarnings), nav, scopeOf(context, input.harness));
         };
         const receiptView = receiptData !== undefined && "data" in receiptData && typeof receiptData.data === "object" && receiptData.data !== null

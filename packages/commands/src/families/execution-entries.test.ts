@@ -1985,8 +1985,10 @@ describe("zero-ceremony startup, soft plan-quality and optional plan.done file",
       harness: world.harness,
     }, { ...context(), cwd: world.base });
     expect(done.status).toBe("ok");
-    const doneWarnings = (okData(done).recovery as { warnings?: Array<{ code: string }> } | undefined)?.warnings ?? [];
-    expect(doneWarnings.some((entry) => entry.code === "plan.scope-advisory")).toBe(true);
+    const doneRecovery = (okData(done).recovery as { outcome?: string; commitState?: string; warnings?: Array<{ code: string }> } | undefined);
+    expect(doneRecovery?.outcome).toBe("applied");
+    expect(doneRecovery?.commitState).toBe("committed");
+    expect((doneRecovery?.warnings ?? []).some((entry) => entry.code === "plan.scope-advisory")).toBe(true);
 
     const closed = await executeCommand("workflow.close", {
       workflow: "plan-main-no-wt",
