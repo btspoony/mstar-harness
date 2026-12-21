@@ -134,16 +134,11 @@ type DocumentSnapshot = {
 const NO_DOCUMENTS: readonly DocumentSummary[] = [];
 const NO_DOCUMENT_FAILURES: readonly DocumentFailureRecord[] = [];
 
-/** The corpus roots scanned when a custom read query declares `documents: "required"`. */
 const DOCUMENT_VIEW_ROOTS: readonly DocumentRootKind[] = ["plans", "iterations"];
 
 /** The compass file name the corpus convention fixes; the kernel derives `documentKind: "compass"` from it. */
 const COMPASS_DOCUMENT = "delivery-compass.md";
 
-/**
- * The record a failed document addresses, by the id path conventions name: the
- * plan file's stem, or the iteration directory a compass lives in.
- */
 function addressedIdOf(failure: DocumentFailure): string | undefined {
   const name = failure.path.split("/").pop() ?? failure.path;
   if (failure.rootKind === "plans") return name.replace(/\.md$/i, "");
@@ -297,7 +292,6 @@ export type DashboardViewData = {
   overview: OverviewDTO;
 };
 
-/** All collaboration dashboard views read committed collaboration rows without refreshing projections. */
 const DASHBOARD_VIEWS: Record<DashboardView, { needsProjection: false }> = {
   issues: { needsProjection: false },
   "issue-detail": { needsProjection: false },

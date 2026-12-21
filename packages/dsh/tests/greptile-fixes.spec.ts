@@ -1,7 +1,3 @@
-/**
- * Regression checks for the collaboration-only DSH panel shell and digest parser.
- */
-
 import { describe, expect, it } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'

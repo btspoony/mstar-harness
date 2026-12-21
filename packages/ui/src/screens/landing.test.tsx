@@ -1,6 +1,3 @@
-/**
- * `Overview`: the facts it renders and the retired execution-projection surfaces it must not.
- */
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 

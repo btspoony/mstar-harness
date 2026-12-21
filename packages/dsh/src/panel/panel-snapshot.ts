@@ -1,13 +1,3 @@
-/**
- * The panel's snapshot contract (`readPanelSnapshot` produces it).
- *
- * The transport carries only the session-scoped facts no dashboard DTO owns:
- * - `enforcement` — harness state. The dashboard has none to read.
- * - `knowledge` — a catalog rollup that is carried and never rendered.
- * - `selection` — this session's workflow binding.
- * - `leafSignal` — whether the host `shellEnv` service is present for marker injection.
- */
-
 import type { EnforcementFlag } from '@mstar-harness/engine/kernel'
 import type { MstarHarnessState, WorkflowSelectionView } from '../types.ts'
 

@@ -122,7 +122,6 @@ export type OverviewModel = {
    * one-point line is a dot pretending to be a trend, so the shared empty arm says so.
    */
   issueFlow: Resolved<IssueFlowSeries>;
-  /** When this read happened (ISO timestamp), or `""` when the read carried none. */
   checkedAt: string;
 };
 

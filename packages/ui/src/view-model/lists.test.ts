@@ -1,6 +1,3 @@
-/**
- * Milestones view-model tests: empty vs populated arm resolution.
- */
 import { describe, expect, test } from "bun:test";
 import type { MilestoneRead } from "@mstar-harness/engine/kernel";
 

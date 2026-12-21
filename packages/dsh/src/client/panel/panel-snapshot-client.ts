@@ -86,10 +86,6 @@ function str(value: unknown): string | null {
   return typeof value === 'string' && value !== '' ? value : null
 }
 
-/**
- * Is this the digest envelope the seat reads unguarded? Validates the
- * `enforcement` and `selection` members before accepting the payload.
- */
 function isDigestEnvelope(value: unknown): boolean {
   if (value === null || typeof value !== 'object') return false
   const row = value as { enforcement?: unknown; selection?: unknown }

@@ -399,8 +399,6 @@ describe("execution-cross-domain", () => {
     expect(gate.exitCode).toBe(1);
     expect(jsonOf(gate)).toMatchObject({ status: "refused", code: "coordination.check-refused", details: { underlyingCode: "store.corrupt" } });
 
-    // Retired execution dashboard views are rejected as unknown; collaboration
-    // views stay readable when the execution store is corrupted.
     await expect(readDashboardView({ context: fixture.context, view: "workflows" as never })).rejects.toMatchObject({ exitCode: 2 });
     const issues = await readDashboardView({ context: fixture.context, view: "issues" });
     expect(issues.data).toBeDefined();

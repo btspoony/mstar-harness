@@ -487,8 +487,6 @@ describe("milestone views", () => {
     const resolved = await withStoreRead(context, queryMilestones());
     expect(resolved.data.milestones[0]).toMatchObject({ totalIssues: 1, openIssues: 0, resolvedIssues: 1 });
 
-    // A milestone-only read needs no projection refresh, and the milestone
-    // grouping is answered from the committed rows directly.
     const refreshed = await withStoreRead(context, projectionProbe());
     expect(refreshed.projection.freshness).toBe("current");
     expect(refreshed.projection.generation).toBeGreaterThanOrEqual(generation);

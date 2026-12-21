@@ -19,7 +19,6 @@ export type ShellChrome = {
   navItems: readonly { id: NavDestination; label: string }[];
   skipLink: string;
   footer: string;
-  /** `1224 store revision` — the store revision the read was served at. */
   storeRevision: (generation: number) => string;
   /** The footer's leading open-issue count. */
   openIssueCount: (n: number) => string;

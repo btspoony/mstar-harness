@@ -1,6 +1,3 @@
-/**
- * The Overview view model, asserted against the collaboration-only fact set.
- */
 import { describe, expect, test } from "bun:test";
 import type { MilestoneRead } from "@mstar-harness/engine/kernel";
 import type { OverviewDTO } from "@mstar-harness/engine/application";

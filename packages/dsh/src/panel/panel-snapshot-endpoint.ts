@@ -229,14 +229,6 @@ export class MstarPanelSnapshotGateway extends TypertRemoteService {
     this.warnLeafSignal = options.warnLeafSignal
   }
 
-  /**
-   * Serve one session's composed panel digest after the validation chain
-   * documented in the module header.
-   * @param sessionId - the session whose digest is requested (client-asserted).
-   * @param cwd - the session workspace the client believes it is reading (client-asserted).
-   * @returns the snapshot, the `no-harness` kind, or the explicit unavailable
-   *   state with a reason (`aborted` when the carrier cancelled).
-   */
   async panelSnapshot(
     sessionId: string,
     cwd: string,
@@ -253,21 +245,6 @@ export class MstarPanelSnapshotGateway extends TypertRemoteService {
     }
   }
 
-  /**
-   * Serve ONE engine dashboard view for a session — the per-view read path the
-   * screens use (plan dsh-panel-unification Task 4a). It rides the same typert
-   * contribution and the same server-side validation chain as
-   * {@link panelSnapshot}: the client asserts its session and workspace, never
-   * the ids or the store.
-   *
-   * @param sessionId - the session whose workspace is read (client-asserted).
-   * @param cwd - the workspace the client believes it is reading (client-asserted,
-   *   and required to equal the server-resolved session cwd).
-   * @param view - the engine `DashboardView` name (`overview`, `issues`, `milestones`, …).
-   * @param params - the view's own query parameters, strings only.
-   * @param id - the detail record id (`issue-detail`).
-   * @returns the engine read envelope, the `no-harness` kind, or an explicit reason.
-   */
   async dashboardView(
     sessionId: string,
     cwd: string,

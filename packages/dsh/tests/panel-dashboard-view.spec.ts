@@ -1,8 +1,3 @@
-/**
- * The per-view read path: one invocation answering every collaboration
- * dashboard view, and the client's one-shot non-polling reads.
- */
-
 import { afterEach, describe, expect, it } from 'bun:test'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'

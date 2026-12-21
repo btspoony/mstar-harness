@@ -1,9 +1,3 @@
-/**
- * Sidebar product shell — navigation across the three collaboration
- * destinations (`overview`, `issues`, `milestones`), `issue-detail`, locale
- * bridge, transport states, and the milestone write/assign-picker wiring.
- */
-
 import { describe, expect, it } from 'bun:test'
 import { Context } from '@deepseek-ai/cordis'
 import { createElement } from 'react'

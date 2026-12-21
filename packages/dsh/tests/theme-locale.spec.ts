@@ -1,9 +1,3 @@
-/**
- * The two host bridges: locale (`ctx.locale` -> the shared dictionary, one
- * documented mapping) and theme (only the scheme is inherited; the product
- * keeps its own `--ms-*` palette and flips it through `data-ms-theme`).
- */
-
 import { describe, expect, it } from 'bun:test'
 import { createElement } from 'react'
 import { readFileSync, readdirSync } from 'node:fs'
@@ -27,8 +21,6 @@ function render(over: { scheme?: 'light' | 'dark' } = {}): string {
   )
 }
 
-/* ---------------------------- locale bridge ---------------------------- */
-
 describe('locale bridge — one mapping, one dictionary', () => {
   it('maps every host locale id onto the two product locales', () => {
     expect(productLocale('zh')).toBe('zh')
@@ -47,8 +39,6 @@ describe('locale bridge — one mapping, one dictionary', () => {
     expect(uiZh.overview.pageTitle).not.toBe(uiEn.overview.pageTitle)
   })
 })
-
-/* ---------------------------- theme bridge ---------------------------- */
 
 describe('theme bridge — resolve the scheme, never alias the palette', () => {
   it('resolves the host scheme, defaulting an unknown one to light', () => {
@@ -106,7 +96,6 @@ describe('theme bridge — resolve the scheme, never alias the palette', () => {
   })
 
   it('no product component or stylesheet aliases the host palette', () => {
-    // `--dsw-*` belongs to the host chrome, never to the product.
     const files = [
       ...readdirSync(join(PKG_DIR, 'src/client/panel/')).filter((file) => file.endsWith('.css') || file.endsWith('.tsx') || file.endsWith('.ts')),
     ]

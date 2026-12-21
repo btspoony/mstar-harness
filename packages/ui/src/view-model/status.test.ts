@@ -1,6 +1,3 @@
-/**
- * The shared status vocabulary: severity, disposition, and milestone tone mapping.
- */
 import { describe, expect, test } from "bun:test";
 
 import {

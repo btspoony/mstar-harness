@@ -348,10 +348,6 @@ async function storeRevision(context: StoreContext): Promise<number> {
   return (await readCollaborationAuthority(context)).revision;
 }
 
-/**
- * A repository collaboration store with one milestone and issues across three
- * of the five severities.
- */
 async function scopedOverviewWorkspace(name: string): Promise<StoreContext> {
   const context = await workspace(name);
 

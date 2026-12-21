@@ -1,11 +1,3 @@
-/**
- * The workflow panel's right-Sidebar seat — the host wrapper around the shared
- * product shell.
- *
- * This file owns the visibility gate (a collapsed sidebar column renders
- * nothing) and the destination's entry-store binding keyed by sidebar tab id.
- */
-
 import type { PropsLocale, PropsRuntime, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { PropsStore } from '@deepseek-ai/dsh-client-store'
@@ -31,7 +23,6 @@ export interface MstarPanelBodyProps
   sessionId?: SessionId
   /** Host session-list selector hook (the global standard seat). */
   useSessions?: UseSessions
-  /** Accepted for host wiring compatibility; unused by the collaboration panel. */
   picker?: MstarWorkflowPickerClient
   /** The store-backed snapshot client, bound by the plugin entry. Absent only in a composition that injects no transport. */
   panelSnapshot?: MstarPanelSnapshotClient

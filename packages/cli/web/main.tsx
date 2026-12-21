@@ -387,11 +387,7 @@ function issueQueryString(query: IssueQuery): string {
   return issuesPath(query).split("?")[1] ?? "";
 }
 
-/**
- * A 404 carries no envelope, while `IssueDetail` inspects `projection.generation`
- * only after checking `data === null` (`absent` arm). Keep this minimal shape local
- * to the sole remaining detail screen.
- */
+// see packages/ui/src/screens/IssueDetail.tsx — 404 has no envelope; `absent` checks `data === null` before `projection.generation`.
 const ABSENT_ISSUE_PROJECTION: ReadProjection = {
   observed: true,
   generation: 1,

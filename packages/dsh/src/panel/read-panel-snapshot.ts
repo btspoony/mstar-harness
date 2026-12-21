@@ -1,14 +1,3 @@
-/**
- * The panel's host-side digest read: the session-scoped facts no dashboard DTO
- * carries — `enforcement`, `knowledge`, `selection` — plus the host-probed
- * `leafSignal` disclosure.
- *
- * Every collaboration view (`overview`, `issues`, `issue-detail`, `issue-flow`,
- * `milestones`) is read directly through `mstar/dashboardView`.
- *
- * @module @mstar-harness/dsh/panel/read-panel-snapshot
- */
-
 import type { EnforcementFlag } from '@mstar-harness/engine/kernel'
 import { resolveRepoEnforcement } from '@mstar-harness/engine/workflow'
 import type { MstarEngineStatusPayload } from '../types.ts'
@@ -37,10 +26,6 @@ export type PanelRetainedReader = (
   cwd: string,
 ) => Promise<PanelRetainedRead>
 
-/**
- * Read retained catalog facts without failing the digest when the reader is
- * absent or throws.
- */
 async function readRetained(
   reader: PanelRetainedReader | undefined,
   harnessDir: string,
@@ -55,10 +40,6 @@ async function readRetained(
   }
 }
 
-/**
- * Return the repository enforcement flag, or `null` when `.mstarc` / compass
- * cannot be read (never a fabricated `{ hard: false }`).
- */
 function enforcementOf(harnessDir: string): EnforcementFlag | null {
   try {
     return resolveRepoEnforcement(harnessDir)
@@ -84,12 +65,7 @@ export async function readPanelSnapshot(input: {
   cwd?: string
   /** The apply-scoped catalog reader; absent in a host without the catalog wiring. */
   retained?: PanelRetainedReader
-  /** Carrier lifetime: checked before reading so a cancelled call stops paying. */
   signal?: AbortSignal
-  /**
-   * The leaf-signal disclosure probed by the endpoint (this module has no host
-   * context to inspect `shellEnv`).
-   */
   leafSignal: LeafSignalState
 }): Promise<PanelSnapshotRead> {
   if (input.harnessDir === null || input.harnessDir === '') return { kind: 'no-harness' }

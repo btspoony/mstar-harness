@@ -1,13 +1,3 @@
-/**
- * The workflow panel's entry store: the active destination keyed by the
- * sidebar tab record's id.
- *
- * A docked sidebar body is unmounted whenever another tab in the pane becomes
- * active, so component state would silently reset the selection on every glance
- * at the file tree. The store instance is framework-cached per (entry, session)
- * and survives the unmount by construction.
- */
-
 import { defineStore } from '@deepseek-ai/dsh-client-store'
 
 /** The three collaboration destinations, in nav order. */

@@ -1,13 +1,3 @@
-/**
- * The three collaboration destinations (`overview`, `issues`, `milestones`)
- * and the `issue-detail` route, mounted by this host.
- *
- * Each destination is a thin adapter: the shared screen renders, and the host
- * resolves the screen's copy object from the shared dictionary, maps the engine
- * `ReadEnvelope` through the shared view-model builder, and passes the
- * interactive seats the screen owns.
- */
-
 import * as React from 'react'
 import {
   DISPOSITIONS,
@@ -109,7 +99,6 @@ export type DestinationProps = {
   readonly onQueryChange?: (query: IssueQuery) => void
   /** Open one record from the list (the shell owns the open record). */
   readonly onOpen?: (id: string) => void
-  /** The series, or null when this read stands behind no panel. */
   readonly trend?: IssueFlowSeries | null
 }
 

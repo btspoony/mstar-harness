@@ -1,15 +1,3 @@
-/**
- * The product's shell for this host.
- *
- * `PANEL_DESTINATIONS` is the collaboration destination set, in navigation
- * order: `overview`, `issues`, and `milestones`. Every destination reads its
- * own engine view through `mstar/dashboardView`.
- *
- * `PanelShell` is the pure composition (provider + nav + destination body), so
- * tests can render any destination without a transport; `PanelSeat` owns the
- * transport states and adapter wiring.
- */
-
 import * as React from 'react'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SessionId } from '@deepseek-ai/dsh-session'
@@ -85,22 +73,17 @@ export function PanelShell(props: {
   /** Accessible name for the nav landmark (the panel's own name). */
   navLabel: string
   onSelect: (destination: string) => void
-  /** The active destination's per-view read. */
   body?: MstarDashboardViewState
-  /** Issues owns the filter query seat. */
   issueQuery?: IssueQuery
   onIssueQueryChange?: (query: IssueQuery) => void
   issueTrend?: IssueFlowSeries | null
   /** The open detail route, or null for the destination's list. */
   detail?: { view: DetailView; id: string; state: MstarDashboardViewState } | null
   onBack?: () => void
-  /** Open one record from its destination's list. */
   onOpen?: (view: DetailView, id: string) => void
-  /** The milestone write channel, alive only while Milestones is active. */
   writes?: MilestoneWriteChannel
   assignableIssues?: AssignableIssuesRead
   onRetryAssignable?: () => void
-  /** Seat-owned draft store so drafts outlive a refresh unmount. */
   drafts?: MilestoneDraftStore
 }): React.ReactElement {
   const copy = copyFor(props.locale)
@@ -139,7 +122,6 @@ export function PanelShell(props: {
   )
 }
 
-/** One destination's body: its shared screen, or its own read state. */
 function DestinationBody(props: {
   destination: PanelDestination
   state: MstarDashboardViewState
@@ -181,7 +163,6 @@ function DestinationBody(props: {
   }
 }
 
-/** The "no harness" state: shared absent arm with the host's hint line. */
 function NoHarness({ t, locale }: { t: TranslateNS<'mstar-panel'>; locale: Locale }): React.ReactElement {
   const copy = copyFor(locale)
   return (
@@ -197,7 +178,6 @@ function NoHarness({ t, locale }: { t: TranslateNS<'mstar-panel'>; locale: Local
   )
 }
 
-/** State wrapper carrying `data-ms-theme` for early seat arms before `PanelShell`. */
 function StateFrame(props: {
   scheme: ColorScheme
   panel: string
@@ -229,7 +209,6 @@ export function failureKey(reason: string): PanelKey {
   return FAILURE_KEYS[reason] ?? 'state.failure.unknown'
 }
 
-/** True for kebab-case endpoint/transport tokens so store messages stay verbatim. */
 function isFailureCode(reason: string): boolean {
   return /^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(reason)
 }
@@ -317,7 +296,6 @@ function useProductLocale(face: HostLocaleFace | undefined): Locale {
 
 const NO_THEME_SUBSCRIBE = (): (() => void) => () => {}
 
-/** The product's colour scheme, read from the host's theme face (uSES-safe). */
 function useProductScheme(face: HostThemeFace | undefined): ColorScheme {
   const read = (): ColorScheme => (face === undefined ? 'light' : face.getSnapshot())
   return React.useSyncExternalStore(
@@ -490,7 +468,6 @@ export function createMilestoneWrites(seats: {
   }
 }
 
-/** React wrapper binding {@link createMilestoneWrites} to seat state and id ref. */
 function useMilestoneWrites(seats: {
   client: MstarPanelSnapshotClient | undefined
   sessionId: string | null
@@ -546,7 +523,7 @@ export function PanelSeat(props: PanelSeatProps): React.ReactElement | null {
   const locale = useProductLocale(localeFace)
   const scheme = useProductScheme(themeFace)
 
-  // Trigger the digest read once per mount so host leaf-signal probing runs without gating any screen.
+  // see packages/dsh/src/panel/panel-snapshot.ts — runs leaf-signal probing once per mount without gating any screen.
   useMstarSessionDigest({ client: panelSnapshot, sessionId: wireSession, cwd })
 
   const [issueQueryState, setIssueQueryState] = React.useState<IssueQuery>(() => parseIssueQuery(''))

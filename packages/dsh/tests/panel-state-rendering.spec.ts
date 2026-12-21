@@ -1,9 +1,3 @@
-/**
- * Failure states on the collaboration panel render as designed human sentences
- * in both languages, never as raw internal tokens, and always carry the host
- * colour scheme.
- */
-
 import { describe, expect, it } from 'bun:test'
 import { Context } from '@deepseek-ai/cordis'
 import { createElement } from 'react'

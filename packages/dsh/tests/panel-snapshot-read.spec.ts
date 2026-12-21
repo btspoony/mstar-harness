@@ -1,10 +1,3 @@
-/**
- * Read-service spec for `readPanelSnapshot` (`src/panel/read-panel-snapshot.ts`).
- *
- * The service composes the session digest (`enforcement`, `knowledge`,
- * `selection`) plus the caller-probed `leafSignal` disclosure. It never reads
- * `iterations` or `iteration-detail` or any dashboard view.
- */
 import { afterEach, describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -22,7 +15,6 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true })
 })
 
-/** A fresh workspace whose `.mstar` holds an active store. */
 async function activeHarness(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), 'dsh-panel-digest-'))
   roots.push(root)

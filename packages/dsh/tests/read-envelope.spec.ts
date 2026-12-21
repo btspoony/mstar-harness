@@ -1,11 +1,3 @@
-/**
- * The collaboration observation this panel reads from the envelope, and the
- * answers it derives: the Overview downgrade, the list refusal, the issue
- * detail refusal, and the absent Issues trend.
- *
- * A `null` gap means "not disclosed", never "healthy".
- */
-
 import { describe, expect, it } from 'bun:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
