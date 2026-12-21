@@ -6,6 +6,63 @@
 
 ## [Unreleased]
 
+## [6.0.0-rc.7] - 2026-12-21
+
+### Breaking
+
+- **双席 QC（干净移除 `qc-specialist-3`）：** 全表面移除 `qc-specialist-3`（`qc3.md`）及其宿主角色壳，无别名或兼容层。两个 QC 席位职责重新分配：席位 1 `qc-specialist`（`Architecture, contracts, and maintainability risk`，`qc1`），席位 2 `qc-specialist-2`（`Security, correctness, concurrency, and reliability risk`，`qc2`，吸收 `concurrency`）。
+- **Dual-review API 与 CLI 参数：** 将 `--tri` 重命名为 `--dual`、`assertTriIdentity` 重命名为 `assertDualIdentity`、`dispatch.tri-identity.invalid` 重命名为 `dispatch.dual-identity.invalid`，并将 DSH 只读扇出脚本 `mstar-qc-tri` 重命名为 `mstar-qc-dual`。Targeted re-review 上限收敛为 `N = 1–2` 席。
+- **PR bot 感知的审查席位选择（`--pr-bot` / `prBotPresent`）：** L3 Plan QC 与正交三层防线对齐（`mstar verify` 行为盲审、opt-in L2 `code-reviewer`、PR bot 感知的 L3 `mstar review seats`）。传入 `--pr-bot` 且 `risks: []` 时，`mstar review seats` 返回 `seats: []`（0 本地 QC 席位）；声明风险仅追加对应 lens 席位（最多 1–2 席）；`--dual "<owner>: <reason>"` 在任意 `--pr-bot` 状态下均强制双席。
+
+### Changed
+
+- 将 omp 宿主基线升至 @oh-my-pi/pi-coding-agent 19.8.6（根与 @mstar-harness/omp 开发依赖），并把可选 omp peer 升至 ^19.8.6。bun.lock 将 @oh-my-pi/* 栈重新解析到 19.8.6，每个包只有一份。无需适配层改动。
+- **Hook 目标解析加固：** 加固 `hooks/git-guard.mjs` 的目标解析逻辑（补充 `hooks/git-guard.test.mjs` 测试覆盖），并重建 `hooks/mstar-write-gate.mjs` 与 `hooks/session-context.mjs` 运行时 hook 打包产物。
+- **宿主适配器、CLI `doctor` 与包对齐：** 从 `agy` 与 `codex` agent 文件生成逻辑中移除 `qc-specialist-3`，为 `agy` 补充与 `codex` 对齐的 `qa-engineer.md` 退役检测与备份逻辑，将已退役角色检查（`qa-engineer`、`product-manager`、`qc-specialist-3`）接入显式与裸自动检测 `doctor` 路径，将多目标裸 `doctor` 成功码对齐为 `doctor.ok`，为裸 `mstar doctor` 增加自动宿主检测，修复 `omp` pre-hook 提示，清理 `packages/dsh` 中未使用的 workflow-picker 客户端代码，并同步更新 `packages/dsh` 三语 README。
+- **反漂移机器门禁与过期标签清理：** 在 `scripts/drift-lint.ts` 新增 Guard 17–19（附 `scripts/drift-lint.test.ts` 单元测试），分别校验 `VERIFICATION_VERDICTS` 在四个核心验证 skill 中的一致性、`skills/orche/references/carriers.md` 与 `README.md`/`README_CN.md` 的 `orche` 载体一致性，以及 `packages/*/src/` 与 `scripts/` 非测试源码中 `docs/adr/proposed/` 引用的有效性；将 `scripts/skill-eval/ablations.json` 中过期的 `tri-review N=3` 表述更新为 `risk-selected QC seats`。
+- **`orche` 跨会话载体精简：** 将文档化的载体集合收敛为 6 个纯终端/运行时载体，并从跨会话载体列表与路由评估断言中移除 `dsh`。
+- **`mstar verify` 与 RC7 QC skills 对齐：** 将相关 skill 指引与路由评估对齐至独立的 4 输入 async sidecar packet、用于实现前原型基线问题的 `prototype-drift` 判定及 RC7 QC 软着陆行为。
+- **参考文档与术语表修正：** 更新 `docs/migration-6.0.md`（MCP 默认 runtime profile 隐藏 12 条维护命令；RC7 4 输入 `mstar verify` sidecar 与 `prototype-drift` 盲审）、`docs/product-review-rubric.md`（退役 fixed-cohort adoption 强制要求，明确为可选未校准参考量表）、`docs/commands.md`（`/amazing-wish` 默认省略可复用 Wish Prompt，仅在请求时输出）、`docs/runtime-reference.md`（12 个 subagent 角色壳 + `project-manager` = 13 个角色身份；将 passive workflow、红黄门禁与 `mstar verify` 长段拆分为结构化条目）以及 `CONCEPTS.md`（修复为 `packages/engine/src/kernel/document-schema.ts` 并以 `mstar store init|upgrade` 替换已移除的文件时代命令）。
+- **验证运行时加固：** `evaluateVerificationGate` 在省略或缺失 `planFilePath`（`ENOENT`）时仍会扫描 `paths.steeringDir` 与可读 manifest memos，防止绕过 `coordination.steering-unresolved`。多计划迭代通过 `verify` 子命令的 `--plan` 按 `(workflowId, planId)` 隔离证据 manifest 与 Steering Memo，并改进 `withManifestLock` 重试与过期锁处理。`recordVerification` 对 `--base-observation` 与 `--cp-observation` 同时执行 `inspectObservationFile()`（含源码或 `diff --git` 时以 `verify.packet-contaminated` 拒绝），对 `--packet` 执行 trim 并强制限制在 `paths.packetsDir` 内。
+- **恢复提示与工作流修复：** 修复 `iteration.ts`、`workflow.impl.ts`、`host-write-gate.ts` 中的非法或已废弃恢复提示；清理 `coordination-transitions.ts` 中的无效参数与死分支；修复 `execution-workflow.ts` 与 `execution-registration-request.ts` 的注册语法与告警透传。
+- **死代码与残留清理：** 删除不再使用的 `projection.ts` 及 `store-read.ts` 中的相关测试与 `needsProjection` 管道；清理失效 ADR 引用、无用的 `.planboard*` CSS 以及过期的 UI/测试夹具文本。
+- **核心工作流 CLI `--help` 选项说明与门禁：** 为 10 个核心工作流命令族（`plan`、`workflow`、`verify`、`review`、`iteration`、`roles`、`milestone`、`issue`、`sdd`、`pr`）的全部选项补齐可读 `help` 描述，避免 `--help` 回退打印原始驼峰键名；`scripts/lint-help-reachability.ts` 现强制校验这些命令族的选项具备非空且不等于原始键名的 `help` 文本。
+- **保留门禁注册表不变量：** 保留 10 个本地文件/清单/监听写入命令（`sdd.workspace`、`sdd.task-brief`、`sdd.review-package`、`sdd.checkpoint`、`sdd.resume`、`verify.init`、`verify.record`、`verify.resolve-memo`、`audit.report`、`dashboard`）与 `verify.packet` 一并留在 `FILE_WRITERS`（`destructive-or-privileged`）中，未将其改为 `reversible-local-write`，以保持 `validateGateRegistry` 要求的审计回执不变量（`execution_operations` / `collaboration_operations`）。
+- **轻仪式被动工作流（`plan.run`、`plan.done`、`workflow.close`）：** `assertPlanAdmission` 将非解析/仪式性 `lint.plan.*` 检查（Goal Contract 章节、验收表散文、原型/节奏散文及可选 frontmatter）降级为 `recovery.warnings[]` 提示，仅对不可读/不可解析文档、缺失或非法 `plan_id`、路径越界与红线边界保留硬拒绝。`plan.run` / `plan.done` 自动推导匹配的非保护工作区（提示 `plan.scope-derived`），`plan.prepare` 从 `--plan` 自动解析无歧义的 `--workflow`。`workflow.close` 新增内联 `--compound-outcome <created|updated|skipped>` 与 `--compound-reason <text>` 参数，缺省 `delivery.compound` 降级为 `delivery.compound-advisory` 提示，已合并但本地目录已删除的 worktree 在控制检出核验目标分支 Git 证明后软着陆为 `delivery.merge-unverified-locally`。
+- **独立 plan 关闭语义与迭代分离：** 独立 `plan` 关闭诊断改为 `PLAN_DELIVERY_*` 错误码，不再复用迭代专属的 `PHASE6_*` 错误码或提示 `delivery-snapshot`。
+- **拒绝恢复文案与 CLI 元数据修复：** 修复损坏的 `.workflowId)}`、已删除的 `delivery-anchors`、delivery worktree 注册误用的 `--purpose`、`workflow resume --status`（改为 `workflow close --outcome`）、不存在的 `--session`、`workflow.resume` 不可达三元分支、`publicResumeRefusal` 覆盖 `adopt: true` 证明拒绝 `next` 的问题，更新陈旧 `FAMILY_PURPOSE` 与 `execution-entries` 描述、循环引用的 `issue.show` 帮助、只读 `issue` 命令的 `Actor vocabulary`、残留的单一 `project-manager` actor 文案、`harness.init` `agentsTemplate` 中已退役的 `status.json` 及 `identity-supplies.ts` 中已删除的 `mstar_audit_validate`；在 `command-adapter.ts` 的 `renderCommandContract` 中合并同一字段的多条件 `CommandRequirement` 展示。
+- **验证、角色、里程碑、罗盘与内核清理：** 在 `mstar verify` 中提取 `assertPrototypeRevisionMatches` 并新增 `prototype-drift` 判定用于实现前原型预检；通过共享 `effectiveDirectTriggers` 与 `isPrototyperNotesWrite` 为 `prototyper` 提供无分支 notes 写入路径；`milestone.*` 缺省自动生成 `--operation` UUID 并推导 `--expect-store`（保留显式 CAS）；迭代 compass 的 `start_date`/`end_date` 改为可选（提供时仍校验 `YYYY-MM-DD`）；提取共享 `BLOCKING_MOVE_PHASES_SQL` 常量，新增阻塞迁移与未决 outbox 的部分索引，限制仅存在性 outbox 查询，并删除无生产调用方的 `snapshot.json` 旧读取函数。
+- **盲审验证与 ADR 对齐：** 将盲审产品验证指引统一至 `mstar verify`，取代 `2026-12-11` proposed ADR，并在 `docs/adr/` 沉淀轻仪式架构决策记录。
+- **Skills、Assignment 契约与路由评估：** 清理 skill 文档中的内部矛盾、已退役的 Assignment 字段、串行轮换式流程及过时的 v5 评估断言；在路由评估套件中补齐 `mgr`（`middle-lead`）覆盖。
+- **文档与规范同步：** 将 `docs/migration-6.0.md`、`docs/runtime-reference.md` 与 `docs/specs/**` 同步至当前运行时表面（含已退役执行态视图、双席 QC 与 `mstar verify`）。
+- **`README.md`、`README_CN.md` 与 `AGENTS.md` 修正：** 将 OpenCode npm 徽章更新为 `@mstar-harness/opencode-v2`，移除不存在的 `/pm` 命令表述，对齐 `/amazing-pr-review` 直接参数（`[pr|branch|scope] [quick]`），将 dashboard 标签页列表更新为 `Overview`、`Issues` 与 `Milestones`，将过时的 lint workflow 版本号替换为匹配 `@v5` 的占位符，修复 `INSTALL.md` 升级锚点，并移除 `AGENTS.md` 中已退役的 `packages/opencode/` 引用（统一指向 `packages/opencode-v2/`）。
+- 为 `orche` 新增 **Tern 与 tmux 载体**并统一到单一渠道契约：`$TMUX` 优先，否则使用 Tern 原生，不做混合载体回退；两者均覆盖检测、启动、驱动、观测与自有目标清理。
+- 移除 **omp 作为 `orche` 载体**，保留 omp 宿主支持且仅通过外部渠道进行跨会话协作。
+- 将双语 README 渠道表统一为 Tern、tmux、Herdr、Rex、Orca、dsh Agent Teams 与 Devin Cloud。
+
+### Fixed
+
+- 更新 **审查角色 shell**（`agents/code-reviewer.md`、`agents/qc-specialist*.md`）：将已删除的 v5 `qc validate-report` 与 `dispatch validate` 允许项替换为可用的 v6 `review validate-qc-report`、`roles dispatch` 与 `audit validate`（同时保留 `mstar` 与 `mstar-harness` 前缀）。
+- 加固 **`hooks/git-guard.mjs`**：对每条 `commit`/`push` 调用自身的 `-C` 目录独立执行默认分支保护，并拦截 `git checkout .` / `git checkout HEAD .`（及 `<treeish> .` / `./`）丢弃工作区变更，保留正常分支切换与既有三键 stdout 拒绝协议。
+- 更新 **`hooks/src/session-context.ts`**：对无 `store.db` 的 `.mstar/` 目录干净地报告为独立/无 store 工作区（不再向 stderr 输出 `store.not-initialized`），并补充 Layer 3 独立 skill 加载说明；提取零引擎依赖的纯 Node 标准库辅助模块 **`hooks/src/_shared.ts`** 并重新构建 `hooks/*.mjs`。
+- 清理根 **`tsconfig.json`** 中已退役且不存在的 v1 `packages/opencode` 与 `tools/**/*.ts` 条目。
+- 更新 **`@mstar-harness/omp`**（`goal-verification.ts`）以识别 `{NOTES_DIR}/YYYY-MM-DD/<slug>/goal-contract.md` 下已确认的 Layer 3 `mstar-prepare` Anchor Bundle，并移除 `coordinator-identity.ts` 中过期的 SDK 版本号描述。
+- 将 **`@mstar-harness/opencode-v2`**（`AGENTS.md`）和 **`@mstar-harness/dsh`**（`system-prompt.ts`）的入口说明与 Layer 3 独立 skill 按需加载对齐；清理 `coordinator-seat.ts` 中过时的重复打包注释。
+- 在 **`@mstar-harness/dsh`**（`dispatch-core.ts`、`_shared.ts`）中允许经授权的 **`mgr` 子会话**派发叶席位，同时对 `drt`、孙会话、非 subagent 及不可解析会话保持 fail-closed（`dispatch.anti-recursion.empty-binding`），并拒绝 `mgr -> mgr` 递归（`dispatch.anti-recursion.self-type`）。
+- 在 **`@mstar-harness/dsh`**（`role-persona.ts`、`agent-flow.ts`）中补齐席位启动/挂载失败的可见诊断与未解决续接记录，避免预设校验、角色门禁降级或激活异常被静默吞掉。
+
+### Removed
+
+- 从 `@mstar-harness/ui` 退役全部 6 个执行态视图（`Runtime`、`Workflows`、`WorkflowDetail`、`Iterations`、`IterationDetail`、`Focus`）、对应 view-model、导出与语言包键。
+- 移除 `Overview` 上失真的执行投影新鲜度警告横幅。
+- 将独立 `mstar dashboard` 与 DSH 面板精简为 3 个协作标签页（`Overview`、`Issues`、`Milestones`），退役的 URL hash 统一规范化回 `#overview`，并移除 `/api/runtime`、`/api/workflows`、`/api/iterations` 及其详情路由。
+- 将 engine `DashboardView` 精简为 `overview`、`issues`、`issue-detail`、`issue-flow` 与 `milestones`，解除对执行存储的依赖（移除废弃的 `gateStepOf`、`Leases.worktreePath` 投影及罗盘日历投影）。
+- 同步更新 `packages/ui/design-system/prototype.html`、`packages/ui/design-system/snapshot.json`、`DESIGN.md` 与 `packages/ui/scripts/responsive-sweep.sh` 至 3 标签页纯协作基线。
+
+### 版本对齐
+
+- 提升 monorepo 根、`@mstar-harness/opencode-v2`、`@mstar-harness/cli`、`@mstar-harness/engine`、`@mstar-harness/dsh`、Cursor/Codex/Kimi/ZCode/omp/Claude/StepCode 插件清单、便携式 Agent Plugins 清单及三份 marketplace 清单：**→ 6.0.0-rc.7**。
+
 ## [6.0.0-rc.6] - 2026-12-21
 
 ### Added

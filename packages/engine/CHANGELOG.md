@@ -6,6 +6,38 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [6.0.0-rc.7] - 2026-12-21
+
+### Breaking
+
+- **Two-seat QC (`qc-specialist-3` retired, clean cut):** removed `qc-specialist-3` (`qc3.md`) and its host agent shells across all surfaces with no alias or shim. Redistributed QC reviewer focuses across two seats: Seat 1 `qc-specialist` (`Architecture, contracts, and maintainability risk`, `qc1`) and Seat 2 `qc-specialist-2` (`Security, correctness, concurrency, and reliability risk`, `qc2`, absorbing `concurrency`).
+- **Dual-review API and CLI flags:** renamed `--tri` to `--dual`, `assertTriIdentity` to `assertDualIdentity`, `dispatch.tri-identity.invalid` to `dispatch.dual-identity.invalid`, and the DSH read-only fan-out workflow `mstar-qc-tri` to `mstar-qc-dual`. Targeted re-review now caps at `N = 1–2` seats.
+- **PR-bot-aware review seat selection (`--pr-bot` / `prBotPresent`):** aligned L3 plan QC with the orthogonal three-defense stack (`mstar verify` behavioral blind review, opt-in L2 `code-reviewer`, and PR-bot-aware L3 `mstar review seats`). When `--pr-bot` is set and `risks: []`, `mstar review seats` returns `seats: []` (0 local QC seats); declared risks add only their mapped lens seat(s) (1–2 max); `--dual "<owner>: <reason>"` overrides to both seats regardless of `--pr-bot`.
+
+### Changed
+
+- **Verify runtime hardening:** `evaluateVerificationGate` always scans `paths.steeringDir` and readable manifest memos even when `planFilePath` is omitted or missing (`ENOENT`), preventing bypass of `coordination.steering-unresolved`. Multi-plan iterations isolate evidence manifests and Steering Memos per `(workflowId, planId)` via `--plan` on `verify` verbs, with improved `withManifestLock` retry and stale-lock handling. `recordVerification` inspects both `--base-observation` and `--cp-observation` with `inspectObservationFile()` (refusing raw source or `diff --git` with `verify.packet-contaminated`), trims `--packet`, and enforces packet containment under `paths.packetsDir`.
+- **Recovery hints and workflow fixes:** Replaced illegal or retired recovery hints across `iteration.ts`, `workflow.impl.ts`, and `host-write-gate.ts`; removed dead transition parameters in `coordination-transitions.ts`; and fixed registration grammar/warning propagation in `execution-workflow.ts` and `execution-registration-request.ts`.
+- **Dead-code and residue cleanup:** Deleted obsolete `projection.ts` and its unused tests/`needsProjection` plumbing in `store-read.ts`; cleaned dead ADR citations, unused `.planboard*` CSS, and stale UI/test fixture strings.
+- **Core workflow CLI `--help` descriptions and lint ratchet:** Added human-readable `help` text for all options across the 10 core workflow CLI families (`plan`, `workflow`, `verify`, `review`, `iteration`, `roles`, `milestone`, `issue`, `sdd`, `pr`) so `--help` no longer falls back to raw camelCase keys. `scripts/lint-help-reachability.ts` now enforces non-empty, non-raw-key option `help` text for those families.
+- **Gate registry invariant preserved:** Kept the 10 requested local file/manifest/listener writers (`sdd.workspace`, `sdd.task-brief`, `sdd.review-package`, `sdd.checkpoint`, `sdd.resume`, `verify.init`, `verify.record`, `verify.resolve-memo`, `audit.report`, `dashboard`) alongside `verify.packet` in `FILE_WRITERS` (`destructive-or-privileged`) rather than reclassifying them as `reversible-local-write`, preserving the audit-receipt invariant (`execution_operations` / `collaboration_operations`) enforced by `validateGateRegistry`.
+- **Light-ceremony passive workflow (`plan.run`, `plan.done`, `workflow.close`):** `assertPlanAdmission` now downgrades non-parse/ceremony `lint.plan.*` findings (Goal Contract sections, acceptance table prose, prototype/cadence prose, optional frontmatter ceremonies) to advisory warnings surfaced in `recovery.warnings[]`, keeping hard refusals strictly for unreadable/unparseable documents, missing/invalid `plan_id`, path containment, and Red-line boundaries. `plan.run` / `plan.done` derive a matching non-protected checkout scope cleanly (emitting `plan.scope-derived`), and `plan.prepare` auto-resolves an unambiguous `--workflow` from `--plan`. `workflow.close` accepts inline `--compound-outcome <created|updated|skipped>` and `--compound-reason <text>`, downgrades omitted `delivery.compound` to advisory `delivery.compound-advisory`, and soft-lands deleted merged worktrees as `delivery.merge-unverified-locally` after checking target-branch Git proof from the control checkout.
+- **Standalone plan close separation:** Standalone `plan` close diagnostics use `PLAN_DELIVERY_*` codes instead of iteration-only `PHASE6_*` codes and no longer advertise `delivery-snapshot`.
+- **Refusal, recovery, and CLI metadata cleanup:** Fixed corrupted `.workflowId)}` recovery text, deleted `delivery-anchors` references, wrong `--purpose` flags on delivery worktree registration, `workflow resume --status` -> `workflow close --outcome`, non-existent `--session`, unreachable `workflow.resume` ternary branches, `publicResumeRefusal` overwriting `next` on `adopt: true` attestation refusals, stale `FAMILY_PURPOSE` and `execution-entries` descriptions, circular `issue.show` help, `Actor vocabulary` on `issue` read verbs, residual `project-manager`-only actor strings, retired `status.json` in `harness.init` `agentsTemplate`, and deleted `mstar_audit_validate` references in `identity-supplies.ts`. Grouped same-field conditional `CommandRequirement` clauses in `renderCommandContract` (`command-adapter.ts`).
+- **Verify, role, milestone, compass, and kernel cleanup:** Extracted `assertPrototypeRevisionMatches` and added the `prototype-drift` verdict for upstream prototype pre-checks in `mstar verify`; added a non-branch notes-write path for `prototyper` via shared `effectiveDirectTriggers` and `isPrototyperNotesWrite`; made `milestone.*` auto-generate `--operation` UUIDs and derive `--expect-store` when omitted (preserving explicit CAS); made iteration compass `start_date`/`end_date` optional (still format-validated when supplied); extracted `BLOCKING_MOVE_PHASES_SQL` across all move-guard sites, added partial indexes for blocking moves and unsettled outbox lookups, bounded presence-only outbox probes, and deleted dead file-era `snapshot.json` readers.
+
+### Removed
+
+- Retired all 6 execution screens (`Runtime`, `Workflows`, `WorkflowDetail`, `Iterations`, `IterationDetail`, `Focus`), their view-models, exports, and locale keys from `@mstar-harness/ui`.
+- Removed the false execution-projection freshness warning banner from `Overview`.
+- Simplified standalone `mstar dashboard` and the DSH panel to 3 collaboration tabs (`Overview`, `Issues`, `Milestones`), normalizing retired URL hashes cleanly to `#overview` and retiring `/api/runtime`, `/api/workflows`, `/api/iterations`, and their detail routes.
+- Pared engine `DashboardView` to `overview`, `issues`, `issue-detail`, `issue-flow`, and `milestones` with zero execution-store dependency (removing dead `gateStepOf`, `Leases.worktreePath` projection, and compass calendar projections).
+- Synchronized `packages/ui/design-system/prototype.html`, `packages/ui/design-system/snapshot.json`, `DESIGN.md`, and `packages/ui/scripts/responsive-sweep.sh` to the 3-tab collaboration-only baseline.
+
+- Version alignment with harness **6.0.0-rc.7**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.0.0-rc.7**.
+
 ## [6.0.0-rc.6] - 2026-12-21
 
 ### Added
