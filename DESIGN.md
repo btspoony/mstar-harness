@@ -470,8 +470,8 @@ produced three rounds of "close but not the same": column widths that were plaus
 than the declared ones, a second line as a spanning row, a title one step too large. The
 sheet is the only artefact that cannot drift from itself, so the implementation renders the
 prototype's own class names (`.panel`, `.panel-head`, `.table`, `.table-wrap`, `colgroup`,
-`.row-meta`, `.status tone-*`, `.nav-btn`, `.filters`, `.filter-field`, `.search`, `.gate-*`,
-`.res-*`, `.wf-*`, `.chart-*`) against it.
+`.row-meta`, `.status tone-*`, `.nav-btn`, `.filters`, `.filter-field`, `.search`,
+`.res-*`, `.chart-*`) against it.
 
 Consequence for edits: a surface is changed by changing the prototype and regenerating the
 sheet, not by adding a rule here. When a product-only surface has no prototype counterpart

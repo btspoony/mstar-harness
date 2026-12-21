@@ -300,7 +300,7 @@ describe('the dsh assign picker — pending reads show loading, only a refusal i
 
   it('the collaboration gate refuses a gapped read instead of showing an empty picker', () => {
     const gapped = {
-      kind: 'ok',
+      kind: 'ok' as const,
       envelope: {
         data: { items: [], total: 0 },
         projection: PROJECTION,
