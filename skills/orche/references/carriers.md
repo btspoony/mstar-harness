@@ -23,7 +23,7 @@ Detail under `channel.md`. Read carrier skill/schema for flags; never invent. No
 - Detect: `$TMUX` and `$TMUX_PANE`.
 - Launch: `tmux split-window -P -F '#{pane_id}' -t <target> -c <cwd> -- <cmd>` or `tmux new-window ...`; keep only the returned pane id.
 - Drive/observe: `tmux send-keys -l -t <id> <t>` + `tmux send-keys -t <id> Enter`; `tmux capture-pane -p -t <id>`; status `tmux display-message -p -t <id> '#{pane_dead} #{pane_current_command}'`.
-- Cleanup: `tmux kill-pane -t <id>`, or derive `tmux display-message -p -t <id> '#{window_id}'` and `tmux kill-window -t <window_id>` only for the created target.
+- Cleanup: `tmux kill-pane -t <id>` for a `split-window` pane; `tmux kill-window -t <window_id>` (derived via `tmux display-message -p -t <id> '#{window_id}'`) only when the launch was `new-window` — never kill the pre-existing window that holds a split pane.
 
 ## Rex
 - Detect: `$REX_BLOCK`; `rex whoami --json`, `rex skill show`, `rex hosts check --json`.
