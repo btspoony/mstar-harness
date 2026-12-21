@@ -1486,7 +1486,7 @@ describe("workflowEntryPreDispatchCheck", () => {
       // recovery must not send the operator to a replacement lifecycle (issue
       // #499 review F1).
       const branchRecovery = result.violations.find((entry) => entry.code === "worktree.entry.branch-target-missing")?.fix ?? "";
-      expect(branchRecovery).toContain("mstar workflow delivery-anchors");
+      expect(branchRecovery).toContain("mstar workflow config");
       expect(branchRecovery).toContain("--branch-target <branch>");
       expect(branchRecovery).toContain("rerun mstar worktree verify --workflow wf --entry");
       expect(branchRecovery).not.toContain("replacement");
@@ -1517,6 +1517,9 @@ describe("workflowEntryPreDispatchCheck", () => {
     const missingFix = result.violations.find((entry) => entry.code === "worktree.entry.delivery-missing")?.fix ?? "";
     expect(missingFix).toContain("git worktree add --detach '/missing/delivery' <delivery-start-commit>");
     expect(missingFix).toContain("<delivery-start-commit> is the pinned delivery.base_sha");
+    expect(missingFix).toContain("mstar worktree register --workflow 'wf' --path '/missing/delivery' --delivery --reason <text>");
+    expect(missingFix).not.toContain(".workflowId)}");
+    expect(missingFix).not.toContain("--purpose");
     expect(result.violations.find((entry) => entry.code === "worktree.main.unresolved")?.fix).toContain("git worktree list --porcelain");
     const withHead = workflowEntryPreDispatchCheck({
       workflowId: "wf",
@@ -1674,7 +1677,7 @@ describe("workflowEntryPreDispatchCheck", () => {
     expect(result.ok).toBe(false);
     expect(result.violations.map((entry) => entry.code)).toContain("worktree.entry.branch-work-missing");
     const missing = result.violations.find((entry) => entry.code === "worktree.entry.branch-work-missing");
-    expect(missing?.fix).toContain("mstar workflow delivery-anchors");
+    expect(missing?.fix).toContain("mstar workflow config");
     expect(missing?.fix).toContain("--branch-work <branch>");
     expect(missing?.fix).not.toContain("replacement");
   });
@@ -1697,10 +1700,11 @@ describe("workflowEntryPreDispatchCheck", () => {
       "worktree.main.expected-branch-missing",
       "worktree.entry.delivery-missing",
     ]);
-    expect(fixOf("worktree.entry.branch-base-missing")).toContain("mstar workflow delivery-anchors");
+    expect(fixOf("worktree.entry.branch-base-missing")).toContain("mstar workflow config");
     expect(fixOf("worktree.entry.branch-base-missing")).toContain("--branch-base <branch>");
     expect(fixOf("worktree.main.expected-branch-missing")).toContain("main_worktree_branch");
-    expect(fixOf("worktree.main.expected-branch-missing")).not.toContain("mstar workflow delivery-anchors");
+    expect(fixOf("worktree.main.expected-branch-missing")).not.toContain("mstar workflow config");
+    expect(fixOf("worktree.main.expected-branch-missing")).not.toContain("delivery-anchors");
     expect(fixOf("worktree.entry.branch-base-missing")).not.toContain("replacement");
     expect(fixOf("worktree.main.expected-branch-missing")).not.toContain("replacement");
   });

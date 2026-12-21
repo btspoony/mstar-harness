@@ -757,6 +757,36 @@ describe("workflow envelopes carry next", () => {
     expect(unsupported).toBeUndefined();
   });
 
+  test("workflow.resume attestation refusals distinguish adopt from reopen", async () => {
+    const reopen = await workflowRefusedNext(
+      "workflow.resume",
+      "workflow.resume.attestation-malformed",
+      undefined,
+      WORKFLOW,
+      { context: sessionContext(), harness: undefined },
+    );
+    expect(reopen?.[0]?.slice(0, 4)).toEqual(["mstar", "workflow", "resume", "--workflow"]);
+    expect(reopen?.[0]).not.toContain("--adopt");
+
+    const adopt = await workflowRefusedNext(
+      "workflow.resume",
+      "workflow.resume.attestation-malformed",
+      undefined,
+      WORKFLOW,
+      { context: sessionContext(), harness: undefined, adopt: true },
+    );
+    expect(adopt?.[0]?.slice(0, 4)).toEqual(["mstar", "workflow", "resume", "--adopt"]);
+
+    const adoptInvalid = await workflowRefusedNext(
+      "workflow.resume",
+      "store.attestation-invalid",
+      undefined,
+      WORKFLOW,
+      { context: sessionContext(), harness: undefined, adopt: true },
+    );
+    expect(adoptInvalid?.[0]?.slice(0, 4)).toEqual(["mstar", "workflow", "resume", "--adopt"]);
+  });
+
 /**
  * see packages/engine/src/domains/workflow/coordination.ts (iterationDeliveryViolations) -
  * a RUNNING iteration whose recorded delivery line no longer carries the
@@ -965,6 +995,7 @@ describe("accepted-snapshot repair advertisement", () => {
     }, { ...sessionContext(), sessionId: "other-operator" });
     expect(refused).toMatchObject({ status: "refused", code: "store.attestation-invalid" });
     expect(refused.next?.[0]?.slice(0, 3)).toEqual(["mstar", "workflow", "resume"]);
+    expect(refused.next?.[0]).not.toContain("--adopt");
     expect(refused.next?.[0]).not.toContain("--attestation");
     expect(JSON.stringify(refused.next)).not.toContain("--attestation");
   });
@@ -1864,6 +1895,7 @@ describe("workflow navigation enumeration", () => {
         assert: (envelope) => {
           expect(envelope).toMatchObject({ code: "workflow.resume.attestation-malformed" });
           expect(envelope.next?.[0]?.slice(0, 3)).toEqual(["mstar", "workflow", "resume"]);
+          expect(envelope.next?.[0]).not.toContain("--adopt");
         },
       },
       {

@@ -38,6 +38,9 @@ type Call = Readonly<{
   /** The caller selected the terminal `workflow evidence --reason` repair; its retry keeps the route.
    * see packages/engine/src/domains/workflow/execution-discard.ts (repairTerminalDeliveryEvidence) */
   terminalEvidence?: boolean;
+  /** The caller selected `workflow resume --adopt` rather than reopen.
+   * see packages/commands/src/families/workflow.impl.ts (workflow.resume.adopt) */
+  adopt?: boolean;
 }>;
 
 /** The invocation facts every continuation is scoped with; see packages/commands/src/families/navigation.ts (NavigationScope). */
@@ -372,18 +375,18 @@ export async function workflowRefusedNext(
   // packages/engine/src/application/store-activation.ts (attestationRefusal)
   if (code === "store.attestation-invalid" || code === "store.activation-blocked") {
     return id === "workflow.resume"
-      ? scopedNext([["mstar", "workflow", "resume", "--workflow", workflow, "--reason", "<text>"]], scope)
-      : id === "workflow.resume"
+      ? call.adopt === true
         ? scopedNext([["mstar", "workflow", "resume", "--adopt", "--workflow", workflow, "--reason", "<text>"]], scope)
-        : undefined;
+        : scopedNext([["mstar", "workflow", "resume", "--workflow", workflow, "--reason", "<text>"]], scope)
+      : undefined;
   }
   const attestationRefused = code === `${id}.attestation-unreadable` || code === `${id}.attestation-malformed` || readFailure;
   if (attestationRefused) {
     return id === "workflow.resume"
-      ? scopedNext([["mstar", "workflow", "resume", "--workflow", workflow, "--reason", "<text>"]], scope)
-      : id === "workflow.resume"
+      ? call.adopt === true
         ? scopedNext([["mstar", "workflow", "resume", "--adopt", "--workflow", workflow, "--reason", "<text>"]], scope)
-        : undefined;
+        : scopedNext([["mstar", "workflow", "resume", "--workflow", workflow, "--reason", "<text>"]], scope)
+      : undefined;
   }
   // see packages/engine/src/domains/workflow/execution-store.ts (adoptTerminalWorkflow: omitted --expect derives the revision)
   if (code === "execution.adoption-refused" && details?.adoption_refusal === "active-session-proof-incomplete") {
@@ -441,6 +444,7 @@ function engineRecoveryText(
   quotedControlRoot: string,
   posixReadFailure: boolean,
   terminalEvidence: boolean | undefined,
+  adopt: boolean | undefined,
 ): string {
   const recovery = proofIncomplete
     ? `Omit --attestation and the engine GENERATES the settlement document from the addressed holder rows itself, naming the listed ACTIVE coordinator session(s) in details.active_holder_sessions, and records it with the adoption — that is the supported default. Alternatively, add each listed session to the supplied document's stoppedSessions with state "stopped" or "reloaded" and retry. The refusal details include the full attestationContract schema and constraints; rows outside the addressed workflow are never settled.`
@@ -488,12 +492,12 @@ function engineRecoveryText(
                 ? "Run `mstar workflow close --workflow <id> --reason <text>` through the existing registered-workflow close path under the ACTIVE coordinator holder's binding."
                 : code === "execution.adoption-refused" && message.includes("already has a terminal-adoption record")
                   ? "Read `mstar status validate`; the existing terminal-adoption record is already the close receipt, so no further adoption is needed."
-                  : (id === "workflow.resume" || id === "workflow.resume") &&
+                  : id === "workflow.resume" &&
                       (code === `${id}.attestation-unreadable` ||
                         code === `${id}.attestation-malformed` || posixReadFailure)
-                      ? id === "workflow.resume"
-                        ? "Correct the --attestation override path, or omit --attestation and let the reopen generate the recovery-scope document from its own recorded facts (operator = the calling session, authorizationRef = the replay id). A supplied document carries version, attestedAt, operator.actor, operator.authorizationRef and a stoppedSessions array (possibly empty); consumers is optional and ignored."
-                        : "Correct the --attestation override path, or omit --attestation and let the adoption generate the settlement document from the addressed ACTIVE holder rows; `mstar schema --command workflow.resume` (payload contract adoptionAttestation) publishes the supplied document's structure and semantic constraints."
+                      ? adopt === true
+                        ? "Correct the --attestation override path, or omit --attestation and let the adoption generate the settlement document from the addressed ACTIVE holder rows; `mstar schema --command workflow.resume` (payload contract adoptionAttestation) publishes the supplied document's structure and semantic constraints."
+                        : "Correct the --attestation override path, or omit --attestation and let the reopen generate the recovery-scope document from its own recorded facts (operator = the calling session, authorizationRef = the replay id). A supplied document carries version, attestedAt, operator.actor, operator.authorizationRef and a stoppedSessions array (possibly empty); consumers is optional and ignored."
                     : (id === "workflow.evidence" || id === "workflow.execution-policy") &&
                       (code === `${id}.file-malformed` || posixReadFailure)
                       ? (id === "workflow.evidence"
@@ -590,7 +594,7 @@ async function engineRefusal(id: string, error: unknown, call: Call, workflowArg
       };
   const supportedRecovery = engineRecoveryText(
     id, code, message, details, adoptionRefusal, proofIncomplete, promotionBlockIsRepairable,
-    workflow, quotedControlRoot, posixReadFailure, call.terminalEvidence,
+    workflow, quotedControlRoot, posixReadFailure, call.terminalEvidence, call.adopt,
   );
   // The completed-lifecycle case is the one refusal whose continuation needs the
   // closed header's own registration facts, so they are read once here and the
@@ -1093,6 +1097,7 @@ export async function executeWorkflow(commandId: string, input: WorkflowInput, c
         } catch (error) {
           return await engineRefusal(id, error, {
             context, harness: input.harness,
+            adopt: true,
             ...(input.attestation === undefined ? {} : { attestation: input.attestation }),
           }, input.workflow);
         }

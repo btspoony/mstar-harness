@@ -255,7 +255,7 @@ function assertWorkflowOperationShape(operation: unknown): asserts operation is 
     case "delivery-worktree": {
       assertExactKeys(op, ["kind", "path", "reason"], "a delivery-worktree operation");
       if (!isNonEmptyString(op.path) || !isAbsolute(op.path)) {
-        throw invalidWorkflowInput("Invalid delivery-worktree operation: an absolute checkout path is required; recovery: mstar worktree register --workflow <workflow-id> --path <path> --purpose <purpose> --reason <text>.");
+        throw invalidWorkflowInput("Invalid delivery-worktree operation: an absolute checkout path is required; recovery: mstar worktree register --workflow <workflow-id> --path <path> --delivery --reason <text>.");
       }
       return;
     }
@@ -896,18 +896,18 @@ async function readDeliveryWorktreeEvidence(
   const mainRoot = canonicalTarget(main.root);
   if (path === mainRoot || path === canonicalTarget(control)) {
     throw invalidWorkflowTransition(
-      "The delivery worktree is the control checkout; a dedicated worktree is required, then recovery: mstar worktree register --workflow <workflow-id> --path <path> --purpose <purpose> --reason <text>.",
+      "The delivery worktree is the control checkout; a dedicated worktree is required, then recovery: mstar worktree register --workflow <workflow-id> --path <path> --delivery --reason <text>.",
       { workflow_id: workflowId, path, expected: `a checkout distinct from ${mainRoot}` },
     );
   }
   if (!existsSync(path) || !statSync(path).isDirectory()) {
     const commit = deliveryCheckoutCommit(header, mainRoot);
     const resolveFirst = commit.resolveFirst === undefined ? "" : ` (${commit.resolveFirst})`;
-    // reachability: manual — the message interpolates the runtime candidate path and the selected checkout commit, so the argv cannot be static; the operator creates a fresh detached checkout at that commit and retries mstar worktree register --workflow <workflow-id> --path <path> --purpose <purpose> --reason <text>
+    // reachability: manual — the message interpolates the runtime candidate path and the selected checkout commit, so the argv cannot be static; the operator creates a fresh detached checkout at that commit and retries mstar worktree register --workflow <workflow-id> --path <path> --delivery --reason <text>
     throw invalidWorkflowTransition(
       `The delivery worktree ${path} does not exist; create a fresh detached checkout at ${commit.source}${resolveFirst} ` +
         `with \`git worktree add --detach <fresh-path> ${commit.argument}\` rather than adding it over an existing path, ` +
-        `then recovery: mstar worktree register --workflow <workflow-id> --path <path> --purpose <purpose> --reason <text>.`,
+        `then recovery: mstar worktree register --workflow <workflow-id> --path <path> --delivery --reason <text>.`,
       { workflow_id: workflowId, path, checkout_commit: commit.argument },
     );
   }
@@ -933,7 +933,7 @@ async function readDeliveryWorktreeEvidence(
   }
   if (!isDistinctCheckout(mainRoot, path)) {
     throw invalidWorkflowTransition(
-      "The delivery worktree resolves to the control checkout; a distinct worktree is required, then recovery: mstar worktree register --workflow <workflow-id> --path <path> --purpose <purpose> --reason <text>.",
+      "The delivery worktree resolves to the control checkout; a distinct worktree is required, then recovery: mstar worktree register --workflow <workflow-id> --path <path> --delivery --reason <text>.",
       {
         main_root: mainRoot,
         workflow_id: workflowId,
@@ -943,31 +943,31 @@ async function readDeliveryWorktreeEvidence(
   }
   const branch = gitRead(path, ["rev-parse", "--abbrev-ref", "HEAD"]);
   if (branch === undefined || branch === "") {
-    // reachability: manual — the message interpolates the runtime checkout path; the operator inspects and repairs that checkout's HEAD, then retries mstar worktree register --workflow <workflow-id> --path <path> --purpose <purpose> --reason <text>
+    // reachability: manual — the message interpolates the runtime checkout path; the operator inspects and repairs that checkout's HEAD, then retries mstar worktree register --workflow <workflow-id> --path <path> --delivery --reason <text>
     throw new CoordinationError(
       "coordination.delivery-unresolved",
-      `the delivery worktree ${path} has no readable HEAD; inspect it with \`git -C ${path} rev-parse --abbrev-ref HEAD\`, then recovery: mstar worktree register --workflow <workflow-id> --path <path> --purpose <purpose> --reason <text>.`,
+      `the delivery worktree ${path} has no readable HEAD; inspect it with \`git -C ${path} rev-parse --abbrev-ref HEAD\`, then recovery: mstar worktree register --workflow <workflow-id> --path <path> --delivery --reason <text>.`,
       { workflow_id: workflowId, path },
     );
   }
   if (branch !== "HEAD") {
     const commit = deliveryCheckoutCommit(header, mainRoot);
     const resolveFirst = commit.resolveFirst === undefined ? "" : ` (${commit.resolveFirst})`;
-    // reachability: manual — the message interpolates the runtime checkout path and the selected checkout commit; the operator detaches or replaces that checkout, then retries mstar worktree register --workflow <workflow-id> --path <path> --purpose <purpose> --reason <text>
+    // reachability: manual — the message interpolates the runtime checkout path and the selected checkout commit; the operator detaches or replaces that checkout, then retries mstar worktree register --workflow <workflow-id> --path <path> --delivery --reason <text>
     throw new CoordinationError(
       "coordination.delivery-diverged",
       `the delivery worktree ${shellQuote(path)} sits on branch "${branch}" \u2014 a delivery worktree is never branch-attached. ` +
         `Detach that clean checkout at ${commit.source}${resolveFirst} with \`git -C ${shellQuote(path)} checkout --detach ${commit.argument}\` ` +
-        `or create a fresh checkout at it, then recovery: mstar worktree register --workflow <workflow-id> --path <path> --purpose <purpose> --reason <text>.`,
+        `or create a fresh checkout at it, then recovery: mstar worktree register --workflow <workflow-id> --path <path> --delivery --reason <text>.`,
       { workflow_id: workflowId, path, branch, checkout_commit: commit.argument },
     );
   }
   const head = gitRead(path, ["rev-parse", "HEAD"]);
   if (head === undefined || head === "") {
-    // reachability: manual — the message interpolates the runtime checkout path; the operator repairs the checkout's HEAD commit, then retries mstar worktree register --workflow <workflow-id> --path <path> --purpose <purpose> --reason <text>
+    // reachability: manual — the message interpolates the runtime checkout path; the operator repairs the checkout's HEAD commit, then retries mstar worktree register --workflow <workflow-id> --path <path> --delivery --reason <text>
     throw new CoordinationError(
       "coordination.delivery-unresolved",
-      `the delivery worktree ${path} has no readable HEAD commit, so its delivery base cannot be pinned; repair the checkout, then recovery: mstar worktree register --workflow <workflow-id> --path <path> --purpose <purpose> --reason <text>.`,
+      `the delivery worktree ${path} has no readable HEAD commit, so its delivery base cannot be pinned; repair the checkout, then recovery: mstar worktree register --workflow <workflow-id> --path <path> --delivery --reason <text>.`,
       { workflow_id: workflowId, path },
     );
   }
@@ -978,18 +978,18 @@ async function readDeliveryWorktreeEvidence(
   const branchAnchors = isPlainObject(header.branch) ? header.branch : {};
   const registered = resolveRegisteredBase(path, branchAnchors.base);
   if (registered === undefined) {
-    // reachability: manual — the message interpolates the runtime workflow id and configured base anchor; the operator fetches or restores that ref, or corrects the anchor, then retries mstar worktree register --workflow <workflow-id> --path <path> --purpose <purpose> --reason <text>
+    // reachability: manual — the message interpolates the runtime workflow id and configured base anchor; the operator fetches or restores that ref, or corrects the anchor, then retries mstar worktree register --workflow <workflow-id> --path <path> --delivery --reason <text>
     throw new CoordinationError(
       "coordination.delivery-unresolved",
-      `workflow ${workflowId} records no resolvable branch.base (${String(branchAnchors.base)}), so the delivery base cannot be pinned; fetch the configured base ref again if that name is right, otherwise correct the anchor with mstar workflow config --workflow <workflow-id> --branch-base <branch> --reason <text>, then recovery: mstar worktree register --workflow <workflow-id> --path <path> --purpose <purpose> --reason <text>.`,
+      `workflow ${workflowId} records no resolvable branch.base (${String(branchAnchors.base)}), so the delivery base cannot be pinned; fetch the configured base ref again if that name is right, otherwise correct the anchor with mstar workflow config --workflow <workflow-id> --branch-base <branch> --reason <text>, then recovery: mstar worktree register --workflow <workflow-id> --path <path> --delivery --reason <text>.`,
       { workflow_id: workflowId, branch_base: branchAnchors.base ?? null, path },
     );
   }
   if (head !== registered.commit) {
-    // reachability: manual — the message interpolates the runtime checkout path, HEAD and registered base commit; the operator checks it out at that base commit, then retries mstar worktree register --workflow <workflow-id> --path <path> --purpose <purpose> --reason <text>
+    // reachability: manual — the message interpolates the runtime checkout path, HEAD and registered base commit; the operator checks it out at that base commit, then retries mstar worktree register --workflow <workflow-id> --path <path> --delivery --reason <text>
     throw new CoordinationError(
       "coordination.delivery-diverged",
-      `the delivery worktree ${path} is detached at ${head}, not at the registered base ${registered.ref} (${registered.commit}); check it out at that base commit (\`git -C ${path} checkout --detach ${registered.commit}\`), then recovery: mstar worktree register --workflow <workflow-id> --path <path> --purpose <purpose> --reason <text>`,
+      `the delivery worktree ${path} is detached at ${head}, not at the registered base ${registered.ref} (${registered.commit}); check it out at that base commit (\`git -C ${path} checkout --detach ${registered.commit}\`), then recovery: mstar worktree register --workflow <workflow-id> --path <path> --delivery --reason <text>`,
       { workflow_id: workflowId, path, head, expected: registered.commit, base_ref: registered.ref },
     );
   }
@@ -1825,10 +1825,10 @@ async function readDeliveryCloseEvidence(
   }
   const worktreePath = isNonEmptyString(header.delivery_worktree_path) ? header.delivery_worktree_path : undefined;
   if (worktreePath === undefined) {
-    // reachability: manual — the message interpolates the runtime workflow id; the operator selects the missing delivery workspace with mstar worktree register --workflow <workflow-id> --path <path> --purpose <purpose> --reason <text>, then resubmits mstar workflow evidence
+    // reachability: manual — the message interpolates the runtime workflow id; the operator selects the missing delivery workspace with mstar worktree register --workflow <workflow-id> --path <path> --delivery --reason <text>, then resubmits mstar workflow evidence
     throw new CoordinationError(
       "coordination.delivery-unresolved",
-      `workflow ${workflowId} records no delivery worktree, so the close delta has no workspace; select it first (\`mstar worktree register --workflow <workflow-id> --path <path> --purpose <purpose> --reason <text>\`), then resubmit the close delta through mstar workflow evidence`,
+      `workflow ${workflowId} records no delivery worktree, so the close delta has no workspace; select it first (\`mstar worktree register --workflow <workflow-id> --path <path> --delivery --reason <text>\`), then resubmit the close delta through mstar workflow evidence`,
       { workflow_id: workflowId },
     );
   }
@@ -1968,7 +1968,7 @@ function revalidateWorkflowEvidence(evidence: WorkflowEvidence): void {
         "coordination.delivery-unresolved",
         `the delivery worktree ${worktree.path} disappeared after it was validated; recreate a fresh detached checkout at ` +
           `${commit.source}${resolveFirst} with \`git worktree add --detach <fresh-path> ${commit.argument}\` or detach an ` +
-          `existing clean checkout there, then recovery: mstar worktree register --workflow <workflow-id> --path <path> --purpose <purpose> --reason <text>; an existing delivery.base_sha pin is retained`,
+          `existing clean checkout there, then recovery: mstar worktree register --workflow <workflow-id> --path <path> --delivery --reason <text>; an existing delivery.base_sha pin is retained`,
         { path: worktree.path, checkout_commit: commit.argument },
       );
     }
@@ -1979,7 +1979,7 @@ function revalidateWorkflowEvidence(evidence: WorkflowEvidence): void {
         "coordination.delivery-diverged",
         `the delivery worktree ${shellQuote(worktree.path)} HEAD changed after the selection witnessed ${worktree.head} ` +
           `(now ${String(head)}); realign it to the witnessed commit (\`git -C ${shellQuote(worktree.path)} checkout --detach ${worktree.head}\`) ` +
-          `or reselect a checkout at that commit, then recovery: mstar worktree register --workflow <workflow-id> --path <path> --purpose <purpose> --reason <text>; an existing delivery.base_sha pin is retained`,
+          `or reselect a checkout at that commit, then recovery: mstar worktree register --workflow <workflow-id> --path <path> --delivery --reason <text>; an existing delivery.base_sha pin is retained`,
         { path: worktree.path, witnessed_head: worktree.head, actual: head ?? null },
       );
     }
@@ -1989,21 +1989,21 @@ function revalidateWorkflowEvidence(evidence: WorkflowEvidence): void {
         : resolveRefCommit(worktree.path, worktree.baseRef);
       if (anchor !== worktree.baseAnchor) {
         if (anchor === undefined) {
-          // reachability: manual — the message interpolates the registered base ref and the commit the selection witnessed; the operator restores or fetches that ref, then retries mstar worktree register --workflow <workflow-id> --path <path> --purpose <purpose> --reason <text>
+          // reachability: manual — the message interpolates the registered base ref and the commit the selection witnessed; the operator restores or fetches that ref, then retries mstar worktree register --workflow <workflow-id> --path <path> --delivery --reason <text>
           throw new CoordinationError(
             "coordination.delivery-diverged",
             `the registered base ref ${String(worktree.baseRef)} is no longer readable (the selection witnessed ${worktree.baseAnchor}); ` +
-              `that ref must be fetched again, then recovery: mstar worktree register --workflow <workflow-id> --path <path> --purpose <purpose> --reason <text>`,
+              `that ref must be fetched again, then recovery: mstar worktree register --workflow <workflow-id> --path <path> --delivery --reason <text>`,
             { path: worktree.path, base_ref: worktree.baseRef ?? null, witnessed: worktree.baseAnchor, actual: null },
           );
         }
-        // reachability: manual — the message interpolates the registered base ref and both the witnessed and current commits; the operator realigns the checkout to that base commit, then retries mstar worktree register --workflow <workflow-id> --path <path> --purpose <purpose> --reason <text>
+        // reachability: manual — the message interpolates the registered base ref and both the witnessed and current commits; the operator realigns the checkout to that base commit, then retries mstar worktree register --workflow <workflow-id> --path <path> --delivery --reason <text>
         throw new CoordinationError(
           "coordination.delivery-diverged",
           `the registered base ref ${String(worktree.baseRef)} moved after the delivery base was resolved ` +
             `(witness ${worktree.baseAnchor} -> ${anchor}); the first layer must start at the base the workflow registers, ` +
             `so check the checkout out at that base commit (\`git -C ${shellQuote(worktree.path)} checkout --detach ${anchor}\`) ` +
-            `and recovery: mstar worktree register --workflow <workflow-id> --path <path> --purpose <purpose> --reason <text>`,
+            `and recovery: mstar worktree register --workflow <workflow-id> --path <path> --delivery --reason <text>`,
           { path: worktree.path, base_ref: worktree.baseRef ?? null, witnessed: worktree.baseAnchor, actual: anchor },
         );
       }
@@ -2730,13 +2730,13 @@ function applyWorkflowOperation(input: {
       const storedDelivery = isPlainObject(header.delivery) ? header.delivery : {};
       if (!isNonEmptyString(storedDelivery.base_sha)) {
         if (worktree.baseAnchor === undefined || worktree.baseName === undefined) {
-          throw invalidWorkflowInput("The delivery worktree selection carried no registered base to pin; recovery: mstar worktree register --workflow <workflow-id> --path <path> --purpose <purpose> --reason <text>.");
+          throw invalidWorkflowInput("The delivery worktree selection carried no registered base to pin; recovery: mstar worktree register --workflow <workflow-id> --path <path> --delivery --reason <text>.");
         }
         const witnessBranch = isPlainObject(header.branch) ? header.branch : {};
         if (witnessBranch.base !== worktree.baseName) {
           throw new CoordinationError(
             "coordination.delivery-diverged",
-            "The workflow's registered branch.base changed between the delivery-worktree selection and its commit, so no base was pinned; check the checkout out at the current base commit and recovery: mstar worktree register --workflow <workflow-id> --path <path> --purpose <purpose> --reason <text>. An existing delivery.base_sha pin is retained.",
+            "The workflow's registered branch.base changed between the delivery-worktree selection and its commit, so no base was pinned; check the checkout out at the current base commit and recovery: mstar worktree register --workflow <workflow-id> --path <path> --delivery --reason <text>. An existing delivery.base_sha pin is retained.",
             {
               workflow_id: workflowId,
               proven_base: worktree.baseName,
@@ -3027,7 +3027,7 @@ function requireWorktreeEvidence(evidence: WorkflowEvidence): {
   };
 } {
   if (evidence.worktree === undefined) {
-    throw invalidWorkflowInput("The delivery-worktree transition ran without a validated checkout; recovery: mstar worktree register --workflow <workflow-id> --path <path> --purpose <purpose> --reason <text>.");
+    throw invalidWorkflowInput("The delivery-worktree transition ran without a validated checkout; recovery: mstar worktree register --workflow <workflow-id> --path <path> --delivery --reason <text>.");
   }
   return { worktree: evidence.worktree };
 }

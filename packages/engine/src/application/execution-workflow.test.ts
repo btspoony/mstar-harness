@@ -1684,8 +1684,9 @@ describe("execution-workflow: \u00A74f the delivery merge proof", () => {
     );
     expect(refused.details.code).toBe("PHASE6_DELIVERY_MERGE_UNPROVEN");
     const recovery = JSON.stringify(refused.details.recovery);
-    expect(recovery).toContain("workflow resume --workflow");
-    expect(recovery).toContain("--status stopped");
+    expect(recovery).toContain("workflow close --workflow");
+    expect(recovery).toContain("--outcome stopped");
+    expect(recovery).not.toContain("--status stopped");
     expect(recovery).not.toContain("workflow evidence");
     expect(recovery).not.toContain("merge.commit");
     expect(recovery).not.toContain("merge.commits");

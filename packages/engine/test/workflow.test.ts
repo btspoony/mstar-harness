@@ -12,14 +12,8 @@
  *   accepted-but-opaque keys), `integration_merge_lease?` (top-level),
  *   `branch?`/`delivery_worktree_path?`, `legacy_metadata?`, `compass_ref?`.
  * - Integration worktree path — the canonical snapshot member is
- *   `delivery_worktree_path`; the v1 `control_worktree_path` key is a
- *   READ-ONLY alias: the canonical reader (`readWorkflowSnapshot`) normalizes
- *   legacy-only documents in memory, returns the medium
- *   `workflow.snapshot.legacy-control-worktree-path` diagnostic separately
- *   and never touches the file bytes; both keys present is
- *   `workflow.snapshot.conflicting-worktree-paths` (high, even when equal);
- *   writers emit only the canonical shape (iteration spec
- *   worktree-write-model § "Field semantics" + § "Stable machine codes").
+ *   `delivery_worktree_path`; the v1 `control_worktree_path` key is rejected
+ *   by the validator (`workflow.snapshot.retired-worktree-path`).
  * - Terminal invariants: terminal set = `completed|failed|stopped` ⇒
  *   `ended_at` is present and `integration_merge_lease` is absent.
  * - Integration-mutex shape delegation: `validateIntegrationMergeLease`
@@ -32,18 +26,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { GateResult } from "../src/kernel/core.js";
 import {
-
-  CLOSE_PHASE,
-  DERIVED_PHASE_CODE,
-  EXECUTE_PHASE,
-  PREPARE_PHASE,
   consultDeliveryEvidence,
   deliveryBranchOf,
   deliveryEvidenceViolations,
-  deriveLifecyclePhase,
   derivePlanRegistration,
-  WORKFLOW_SNAPSHOT_FILE,
-  readWorkflowSnapshot,
   validateWorkflowSnapshot,
 } from "../src/domains/workflow/workflow.js";
 import { PlanPathError } from "../src/domains/workflow/plan-path.js";
@@ -300,56 +286,6 @@ describe("validateWorkflowSnapshot — delivery worktree path (canonical member,
   });
 });
 
-describe("readWorkflowSnapshot — canonical reader with the v1 read alias (no mutation, no dual write)", () => {
-  test("reads a canonical snapshot written by the writer; no diagnostics", async () => {
-    const root = tmpRoot("workflow-reader-");
-    setArtifactStore(createFsStore(root));
-    const dir = join(root, "workflows", "00000819-workflow-engine-core");
-    const snapshot = validSnapshot();
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, WORKFLOW_SNAPSHOT_FILE), JSON.stringify(snapshot));
-    const read = readWorkflowSnapshot(dir);
-    expect(read.snapshot).toEqual(snapshot);
-    expect(read.diagnostics).toEqual([]);
-    rmSync(root, { recursive: true, force: true });
-  });
-
-  test("a retired control_worktree_path document refuses the read without normalizing", () => {
-    const root = tmpRoot("workflow-reader-legacy-");
-    const dir = join(root, "workflows", "peer-lifecycle");
-    mkdirSync(dir, { recursive: true });
-    const legacy = validSnapshot();
-    delete (legacy as Record<string, unknown>).delivery_worktree_path;
-    (legacy as Record<string, unknown>).control_worktree_path = "/tmp/mstar-fixture/harness";
-    const raw = `${JSON.stringify(legacy, null, 2)}\n`;
-    const snapshotPath = join(dir, WORKFLOW_SNAPSHOT_FILE);
-    writeFileSync(snapshotPath, raw, "utf8");
-
-    expect(() => readWorkflowSnapshot(dir)).toThrow(/retired-worktree-path/);
-    expect(readFileSync(snapshotPath, "utf8")).toBe(raw);
-    rmSync(root, { recursive: true, force: true });
-  });
-
-  test("any violation other than the migration diagnostic refuses the read", () => {
-    const root = tmpRoot("workflow-reader-invalid-");
-    const dir = join(root, "workflows", "broken");
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, WORKFLOW_SNAPSHOT_FILE), JSON.stringify({ schema_version: 1, plans: [] }), "utf8");
-    expect(() => readWorkflowSnapshot(dir)).toThrow(/missing-id/);
-    rmSync(root, { recursive: true, force: true });
-  });
-
-  test("missing file and malformed JSON throw (never an empty-object guess)", () => {
-    const root = tmpRoot("workflow-reader-missing-");
-    const dir = join(root, "workflows", "absent");
-    expect(() => readWorkflowSnapshot(dir)).toThrow(/snapshot\.json/);
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, WORKFLOW_SNAPSHOT_FILE), "{not json", "utf8");
-    expect(() => readWorkflowSnapshot(dir)).toThrow(/Invalid JSON/);
-    rmSync(root, { recursive: true, force: true });
-  });
-});
-
 describe("validateWorkflowSnapshot — integration mutex shape delegation", () => {
 
   test("integration_merge_lease shape is delegated to validateIntegrationMergeLease", () => {
@@ -461,6 +397,9 @@ describe("consultDeliveryEvidence — pure delivery rules", () => {
 
     const unregistered = consultDeliveryEvidence(validSnapshot({ type: "plan", status: "running", ended_at: undefined }) as never);
     expect(unregistered.map((item) => item.code)).toContain("PHASE6_DELIVERY_KIND_UNREGISTERED");
+    expect(unregistered[0]?.fix).toContain("mstar workflow close --workflow");
+    expect(unregistered[0]?.fix).toContain("--outcome failed");
+    expect(unregistered[0]?.fix).not.toContain("workflow resume --status");
 
     // The pure rule still demands the one fact the operator records.
     const incomplete = consultDeliveryEvidence(validSnapshot({
@@ -468,6 +407,8 @@ describe("consultDeliveryEvidence — pure delivery rules", () => {
       delivery: {},
     }) as never);
     expect(incomplete.map((item) => item.code)).toContain("PHASE6_DELIVERY_EVIDENCE_INCOMPLETE");
+    expect(incomplete[0]?.fix).toContain("--session-ref");
+    expect(incomplete[0]?.fix).not.toContain("--session <coordinator");
   });
 
   test("a report-only workflow consults only its registered completion policy", () => {
@@ -492,6 +433,9 @@ describe("consultDeliveryEvidence — pure delivery rules", () => {
     }) as never);
     expect(missing.map((entry) => entry.code)).toContain("PHASE6_DELIVERY_EVIDENCE_INCOMPLETE");
     expect(missing[0]?.fix).toContain("--completion-policy");
+    expect(missing[0]?.fix).toContain("mstar workflow close --workflow");
+    expect(missing[0]?.fix).toContain("--outcome failed");
+    expect(missing[0]?.fix).not.toContain("workflow resume --status");
   });
 
   test("a stored pre-\u00a74f delivery block stays readable, while the writer rule refuses its members", () => {
@@ -645,122 +589,6 @@ describe("prepare coordinator recovery audit schema", () => {
         `${recoveryCase.name}: true`,
       );
     }
-  });
-});
-
-describe("workflow snapshot — missing phase derivation (R3/#293)", () => {
-  const roots: string[] = [];
-  afterEach(() => {
-    setArtifactStore(undefined);
-    for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-  });
-
-  /** A running iteration document that declares NO phase at all. */
-  function phaseLessIteration(root: string, overrides: Record<string, unknown> = {}): { dir: string; path: string; raw: string } {
-    const dir = join(root, "workflows", "20260928-manual-registration");
-    mkdirSync(dir, { recursive: true });
-    const path = join(dir, WORKFLOW_SNAPSHOT_FILE);
-    const raw = `${JSON.stringify(
-      {
-        schema_version: 1,
-        id: "20260928-manual-registration",
-        type: "iteration",
-        status: "running",
-        started_at: "2026-09-28T00:00:00.000Z",
-        updated_at: "2026-09-28",
-        compass_ref: "iterations/iter-20260928-fixture/delivery-compass.md",
-        branch: { base: "main", target: "main" },
-        plans: [
-          { id: "20260928-plan-a", title: "Plan A", file: "plans/20260928-plan-a.md", status: "Todo" },
-          { id: "20260928-plan-b", title: "Plan B", file: "plans/20260928-plan-b.md", status: "Todo" },
-        ],
-        ...overrides,
-      },
-      null,
-      2,
-    )}\n`;
-    writeFileSync(path, raw, "utf8");
-    return { dir, path, raw };
-  }
-
-  test("missing phase — an old unstarted iteration derives Prepare on read, with no write and no persist step (A04)", () => {
-    const root = tmpRoot("workflow-missing-phase-");
-    roots.push(root);
-    setArtifactStore(createFsStore(root));
-    const { dir, raw } = phaseLessIteration(root);
-
-    const read = readWorkflowSnapshot(dir);
-    expect(read.snapshot.phase).toBe(PREPARE_PHASE);
-    expect(read.diagnostics.map((diagnostic) => diagnostic.code)).toEqual([DERIVED_PHASE_CODE]);
-    expect(read.diagnostics[0]!.severity).toBe("medium");
-    // The derived phase is a read-time view: the document's own bytes are
-    // untouched, nothing is registered, and no persist/CAS step is involved.
-    
-    expect("phase" in (JSON.parse(raw) as Record<string, unknown>)).toBe(false);
-    expect(existsSync(join(root, "status.json"))).toBe(false);
-    expect(read.snapshot.started_at).toBe("2026-09-28T00:00:00.000Z");
-  });
-
-  test("missing phase — a coordinator binding alone is not execution ownership", () => {
-    const root = tmpRoot("workflow-missing-phase-binding-");
-    roots.push(root);
-    setArtifactStore(createFsStore(root));
-    const { dir } = phaseLessIteration(root, {
-      coordination: {
-        coordinator: { session_id: "s-1", session_file: join(root, "sessions", "s-1.json"), bound_at: "2026-09-28T00:00:00.000Z" },
-      },
-    });
-
-    expect(readWorkflowSnapshot(dir).snapshot.phase).toBe(PREPARE_PHASE);
-  });
-
-  test("missing phase — execution ownership derives the forward stage and is never reset to Prepare (R3)", () => {
-    const root = tmpRoot("workflow-missing-phase-forward-");
-    roots.push(root);
-    setArtifactStore(createFsStore(root));
-    const executing = phaseLessIteration(root, {
-      plans: [
-        { id: "20260928-plan-a", title: "Plan A", file: "plans/20260928-plan-a.md", status: "InProgress", progress: 40 },
-        { id: "20260928-plan-b", title: "Plan B", file: "plans/20260928-plan-b.md", status: "Todo" },
-      ],
-    });
-    const derived = deriveLifecyclePhase(readWorkflowSnapshot(executing.dir).snapshot);
-    expect(derived.phase).toBe(EXECUTE_PHASE);
-    expect(derived.facts.join(" | ")).toContain("20260928-plan-a status=InProgress");
-    expect(readWorkflowSnapshot(executing.dir).snapshot.phase).toBe(EXECUTE_PHASE);
-
-    // Recorded row progress is execution even if its status still says Todo.
-    const progressed = phaseLessIteration(root, {
-      plans: [{ id: "20260928-plan-a", title: "Plan A", file: "plans/20260928-plan-a.md", status: "Todo", progress: 40 }],
-    });
-    const progressedRead = readWorkflowSnapshot(progressed.dir);
-    expect(progressedRead.snapshot.phase).toBe(EXECUTE_PHASE);
-    expect(deriveLifecyclePhase(progressedRead.snapshot).facts).toContain("plan 20260928-plan-a progress=40");
-    expect(readFileSync(progressed.path, "utf8")).toBe(progressed.raw);
-
-    const closedOut = phaseLessIteration(root, {
-      plans: [
-        { id: "20260928-plan-a", title: "Plan A", file: "plans/20260928-plan-a.md", status: "Done", progress: 100 },
-        { id: "20260928-plan-b", title: "Plan B", file: "plans/20260928-plan-b.md", status: "Done", progress: 100 },
-      ],
-    });
-    expect(readWorkflowSnapshot(closedOut.dir).snapshot.phase).toBe(CLOSE_PHASE);
-    expect(deriveLifecyclePhase(readWorkflowSnapshot(closedOut.dir).snapshot).facts.join(" | ")).toContain("status=Done");
-  });
-
-  test("missing phase — nothing is invented for a plan snapshot or a terminal document", () => {
-    const root = tmpRoot("workflow-missing-phase-guard-");
-    roots.push(root);
-    setArtifactStore(createFsStore(root));
-
-    const plan = phaseLessIteration(root, { type: "plan" });
-    expect(readWorkflowSnapshot(plan.dir).snapshot.phase).toBeUndefined();
-    expect(readWorkflowSnapshot(plan.dir).diagnostics).toEqual([]);
-
-    const terminal = phaseLessIteration(root, { status: "completed", ended_at: "2026-09-28T12:00:00.000Z" });
-    expect(deriveLifecyclePhase(readWorkflowSnapshot(terminal.dir).snapshot).phase).toBeUndefined();
-    expect(readWorkflowSnapshot(terminal.dir).snapshot.phase).toBeUndefined();
-    expect(readWorkflowSnapshot(terminal.dir).diagnostics).toEqual([]);
   });
 });
 

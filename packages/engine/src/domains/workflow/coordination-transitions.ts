@@ -314,7 +314,7 @@ export function deliveryAnchors(snapshot: WorkflowSnapshot, planId: string): Del
   const headRef = snapshot.delivery?.head_ref;
   const worktreePath = snapshot.delivery_worktree_path;
   if (!isNonEmptyString(worktreePath)) {
-    throw deliveryUnresolved("The workflow records no delivery worktree, so the serial merge has no workspace. Record it with `mstar worktree register --workflow <workflow-id> --path <path> --purpose <purpose> --reason <text>`, then retry the completion.", { plan_id: planId, delivery_worktree: worktreePath });
+    throw deliveryUnresolved("The workflow records no delivery worktree, so the serial merge has no workspace. Record it with `mstar worktree register --workflow <workflow-id> --path <path> --delivery --reason <text>`, then retry the completion.", { plan_id: planId, delivery_worktree: worktreePath });
   }
   return isNonEmptyString(headRef) ? { headRef, worktreePath } : { worktreePath };
 }
