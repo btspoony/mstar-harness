@@ -49,7 +49,7 @@ function cleanupNotes(data: unknown): string[] {
   return data.probeNotes.filter((note): note is string => typeof note === "string");
 }
 
-async function cleanupFixture(merge = true, opts: { origin?: boolean; layer?: boolean; delivery?: boolean } = {}) {
+async function cleanupFixture(merge = true, opts: { origin?: boolean; layer?: boolean; delivery?: boolean; squash?: boolean } = {}) {
   const ctx = context();
   git(["init", "-q", "-b", "main"], ctx.cwd);
   git(["config", "user.name", "Process Test"], ctx.cwd);
@@ -64,7 +64,10 @@ async function cleanupFixture(merge = true, opts: { origin?: boolean; layer?: bo
   writeFileSync(path.join(worktree, "done.txt"), "done\n");
   git(["add", "-A"], worktree);
   git(["commit", "-q", "-m", "done"], worktree);
-  if (merge) git(["merge", "-q", "--ff-only", branch], ctx.cwd);
+  if (opts.squash) {
+    git(["merge", "-q", "--squash", branch], ctx.cwd);
+    git(["commit", "-q", "-m", "squashed done"], ctx.cwd);
+  } else if (merge) git(["merge", "-q", "--ff-only", branch], ctx.cwd);
   // The open-PR probe needs a GitHub origin to resolve a --repo slug, and a
   // layer-ref candidate is what spawns the probe at all (see
   // skills/mstar-branch-worktree/references/worktree-cleanup.md).
@@ -1387,6 +1390,44 @@ describe("process command family", () => {
     });
     expect(cleanupNotes(result.data), cleanupNotes(result.data).join(" || ")).toContain(unmergedNote);
     expect(unmergedNote!.split("mstar worktree cleanup").length - 1).toBe(1);
+  });
+
+  test("cleanup apply removes a local branch carrying exact squash-merged PR proof", async () => {
+    const { ctx, worktree, branch } = await cleanupFixture(true, { squash: true, origin: true });
+    const tip = git(["rev-parse", branch], ctx.cwd);
+    ctx.effects.spawn = async (request) => {
+      if (request.argv[0] === "gh" && request.argv[1] === "pr" && request.argv[2] === "list") {
+        const state = request.argv[request.argv.indexOf("--state") + 1];
+        const rows = state === "merged"
+          ? [{ headRefName: branch, headRefOid: tip, baseRefName: "main", mergedAt: "2026-12-01T00:00:00Z" }]
+          : [];
+        return { exitCode: 0, signal: null, stdout: JSON.stringify(rows), stderr: "" };
+      }
+      return spawnProcess(request);
+    };
+    const result = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness: path.join(ctx.cwd, ".mstar"), apply: true }, ctx);
+    expect(result.status, JSON.stringify(result)).toBe("ok");
+    expect(existsSync(worktree)).toBe(false);
+    expect(() => git(["show-ref", "--verify", `refs/heads/${branch}`], ctx.cwd)).toThrow();
+  });
+
+  test("cleanup apply retains a local branch when merged PR proof names a moved tip", async () => {
+    const { ctx, worktree, branch } = await cleanupFixture(true, { squash: true, origin: true });
+    ctx.effects.spawn = async (request) => {
+      if (request.argv[0] === "gh" && request.argv[1] === "pr" && request.argv[2] === "list") {
+        const state = request.argv[request.argv.indexOf("--state") + 1];
+        const rows = state === "merged"
+          ? [{ headRefName: branch, headRefOid: "f".repeat(40), baseRefName: "main", mergedAt: "2026-12-01T00:00:00Z" }]
+          : [];
+        return { exitCode: 0, signal: null, stdout: JSON.stringify(rows), stderr: "" };
+      }
+      return spawnProcess(request);
+    };
+    const result = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness: path.join(ctx.cwd, ".mstar"), apply: true }, ctx);
+    expect(result.status, JSON.stringify(result)).toBe("ok");
+    expect(existsSync(worktree)).toBe(false);
+    expect(git(["show-ref", "--verify", `refs/heads/${branch}`], ctx.cwd)).toBeTruthy();
+    expect(cleanupRows(result.data)).toContainEqual(expect.objectContaining({ kind: "local-branch", ref: branch, verdict: "refuse", reason: "cleanup.refuse.unmerged" }));
   });
 
   test("a missing gh fails the probe closed on layer refs only; unrelated candidates still clean up", async () => {
