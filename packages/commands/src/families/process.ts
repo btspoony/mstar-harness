@@ -1231,6 +1231,36 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   let openPullRequestBases: CleanupFacts["openPullRequestBases"] = [];
   const probeNotes: string[] = [];
   const layerBranches = targets.filter((target) => target.kind !== "worktree" && LAYER_REF.test(target.branch)).map((target) => target.branch);
+  // see skills/mstar-branch-worktree/references/worktree-cleanup.md — exact squash-merge PR proof for local branches without ancestor membership, probed only for a GitHub origin; any unverified answer contributes no row (fail closed).
+  const needsPrProof = localCandidates.filter((candidate) => candidate.base !== undefined && candidate.base !== "" && !(mergedLocalBranches[candidate.base] ?? []).includes(candidate.branch));
+  const probeMergedPr = async (candidates: typeof needsPrProof): Promise<void> => {
+    if (candidates.length === 0) return;
+    const slug = githubRepoOf(await gitProbe(invocation, ["remote", "get-url", "origin"], main.root));
+    if (slug === undefined) return;
+    for (const candidate of candidates) {
+      let reply: ProcessReply | undefined;
+      try {
+        reply = await processReply(invocation, ["gh", "pr", "list", "--repo", slug, "--state", "merged", "--head", candidate.branch, "--base", candidate.base!, "--json", "headRefName,headRefOid,baseRefName,mergedAt", "--limit", "100"], main.root);
+      } catch (error) {
+        const code = error !== null && typeof error === "object" && "code" in error ? error.code : undefined;
+        if (invocation.signal.aborted || code === "command.cancelled") throw error;
+      }
+      if (reply === undefined || reply.exitCode !== 0) continue;
+      try {
+        const rows = JSON.parse(reply.stdout) as unknown;
+        if (!Array.isArray(rows) || rows.length >= 100) continue;
+        const parsed: { branch: string; tip: string; base: string; prMerged: boolean }[] = [];
+        for (const row of rows) {
+          if (!isPlainObject(row) || typeof row.headRefName !== "string" || typeof row.headRefOid !== "string" || typeof row.baseRefName !== "string" || typeof row.mergedAt !== "string" || row.mergedAt === "") { parsed.length = 0; break; }
+          parsed.push({ branch: row.headRefName, tip: row.headRefOid, base: row.baseRefName, prMerged: true });
+        }
+        localEvidence.push(...parsed);
+      } catch {
+        // see skills/mstar-branch-worktree/references/worktree-cleanup.md — unparsable probe output contributes no evidence.
+      }
+    }
+  };
+  await probeMergedPr(needsPrProof.filter((candidate) => LAYER_REF.test(candidate.branch)));
   if (layerBranches.length > 0 || probeOpenPrs) {
     const origin = await gitProbe(invocation, ["remote", "get-url", "origin"], main.root);
     const slug = githubRepoOf(origin);
@@ -1274,36 +1304,8 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
       openPullRequestBases = verified ? bases : null;
     }
   }
-  // see skills/mstar-branch-worktree/references/worktree-cleanup.md — exact squash-merge PR proof for local branches without ancestor membership, probed only for a GitHub origin; any unverified answer contributes no row (fail closed).
   const openPrRefused = (branch: string) => openPullRequestBases === null ? layerBranches.includes(branch) : openPullRequestBases.includes(branch);
-  const needsPrProof = localCandidates.filter((candidate) => candidate.base !== undefined && candidate.base !== "" && !(mergedLocalBranches[candidate.base] ?? []).includes(candidate.branch) && !openPrRefused(candidate.branch));
-  if (needsPrProof.length > 0) {
-    const slug = githubRepoOf(await gitProbe(invocation, ["remote", "get-url", "origin"], main.root));
-    if (slug !== undefined) {
-      for (const base of new Set(needsPrProof.map((candidate) => candidate.base!))) {
-        let reply: ProcessReply | undefined;
-        try {
-          reply = await processReply(invocation, ["gh", "pr", "list", "--repo", slug, "--state", "merged", "--base", base, "--json", "headRefName,headRefOid,baseRefName,mergedAt", "--limit", "1000"], main.root);
-        } catch (error) {
-          const code = error !== null && typeof error === "object" && "code" in error ? error.code : undefined;
-          if (invocation.signal.aborted || code === "command.cancelled") throw error;
-        }
-        if (reply === undefined || reply.exitCode !== 0) continue;
-        try {
-          const rows = JSON.parse(reply.stdout) as unknown;
-          if (!Array.isArray(rows) || rows.length >= 1000) continue;
-          const parsed: { branch: string; tip: string; base: string; prMerged: boolean }[] = [];
-          for (const row of rows) {
-            if (!isPlainObject(row) || typeof row.headRefName !== "string" || typeof row.headRefOid !== "string" || typeof row.baseRefName !== "string" || typeof row.mergedAt !== "string" || row.mergedAt === "") { parsed.length = 0; break; }
-            parsed.push({ branch: row.headRefName, tip: row.headRefOid, base: row.baseRefName, prMerged: true });
-          }
-          localEvidence.push(...parsed);
-        } catch {
-          // see skills/mstar-branch-worktree/references/worktree-cleanup.md — unparsable probe output contributes no evidence.
-        }
-      }
-    }
-  }
+  await probeMergedPr(needsPrProof.filter((candidate) => !LAYER_REF.test(candidate.branch) && !openPrRefused(candidate.branch)));
   const facts: CleanupFacts = { targets, worktrees: records, snapshots, defaultBranch, mergedLocalBranches, localEvidence, remoteEvidence, openPullRequestBases, openPullRequestProbeRefs: layerBranches };
   // see skills/mstar-branch-worktree/references/worktree-cleanup.md — a detached checkout is removable only while its live
   // tip is held by a ref this run keeps: a deleted local ref has proven merge evidence (an ancestor of a protected base),
