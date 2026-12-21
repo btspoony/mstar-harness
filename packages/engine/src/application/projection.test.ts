@@ -6,7 +6,6 @@ import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { adoptTerminalWorkflow, createExecutionWorkflow, readExecutionState } from "../domains/workflow/execution-store.js";
-import { queryDashboard, withStoreRead } from "./store-read.js";
 import type { ExecutionCaller } from "../domains/workflow/execution-store.js";
 import type { WorkflowSnapshot } from "../domains/workflow/workflow.js";
 import { captureIssue } from "./issue-use-cases.js";
@@ -375,15 +374,20 @@ async function activeWorkflowFixture(name: string, workflowId: string, planId: s
     const report = await refreshProjections(f.context);
     expect(report.diagnostics).toEqual([]);
     expect(report).toMatchObject({ freshness: "current", published: true });
-    expect(await projections(f)).toMatchObject({ workflows: [expect.objectContaining({ id: workflowId })], plans: [expect.objectContaining({ workflow_id: workflowId, plan_id: planId })] });
-    const dashboard = await withStoreRead(f.context, queryDashboard("workflows"));
-    expect(dashboard.projection).toMatchObject({ freshness: "current" });
-    expect(dashboard.data).toMatchObject({
-      items: [expect.objectContaining({
+    expect(await projections(f)).toMatchObject({
+      meta: { freshness: "current" },
+      workflows: [expect.objectContaining({
         id: workflowId,
         phase: "phase-2-execute",
-        branch: { base: "main", source: "feature/active", target: "main" },
-        plans: [expect.objectContaining({ planId, progress: "active progress", phase: "phase-2-execute" })],
+        branch_base: "main",
+        branch_source: "feature/active",
+        branch_target: "main",
+      })],
+      plans: [expect.objectContaining({
+        workflow_id: workflowId,
+        plan_id: planId,
+        progress: "active progress",
+        phase: "phase-2-execute",
       })],
     });
   });
@@ -445,14 +449,6 @@ async function activeWorkflowFixture(name: string, workflowId: string, planId: s
     ]);
     // A terminal PLAN workflow does not widen the projection.
     expect(rows.workflows.some((workflow) => workflow.id === planWorkflowId)).toBe(false);
-
-    // The workflows list keeps its active-registration membership: the only
-    // workflows in this store are terminal, so the list is empty while the
-    // iteration views still find the row above.
-    const list = await withStoreRead(f.context, queryDashboard("workflows"));
-    expect(list.data).toMatchObject({ items: [], total: 0 });
-    const detail = await withStoreRead(f.context, queryDashboard("workflow-detail", { id: iterationId }));
-    expect(detail.data).toMatchObject({ id: iterationId, status: "completed", activeRegistration: false });
   });
 
   test("a corrupt terminal header is recorded invalid, and an old header without active-only fields still projects", async () => {
@@ -542,8 +538,6 @@ async function activeWorkflowFixture(name: string, workflowId: string, planId: s
     expect((await projections(f)).workflows).toEqual([
       expect.objectContaining({ id: iterationId, type: "iteration", status: "completed", active_registration: 0 }),
     ]);
-    const detail = await withStoreRead(f.context, queryDashboard("workflow-detail", { id: iterationId }));
-    expect(detail.data).toMatchObject({ id: iterationId, status: "completed", activeRegistration: false });
   });
 
   test("an unreadable ACTIVE authority blocks capture without enumerating registry history", async () => {
@@ -577,10 +571,9 @@ async function activeWorkflowFixture(name: string, workflowId: string, planId: s
     const f = await fixture("active-empty-");
     await readExecutionState(f.context);
 
-    const refreshed = await withStoreRead(f.context, queryDashboard("workflows"));
+    const refreshed = await refreshProjections(f.context);
 
-    expect(refreshed.projection).toMatchObject({ freshness: "current", generation: 1 });
-    expect(refreshed.data).toMatchObject({ items: [], total: 0 });
+    expect(refreshed).toMatchObject({ freshness: "current", generation: 1, published: true });
     expect(await projections(f)).toMatchObject({ workflows: [], plans: [], leases: [], compasses: [] });
   });
 
@@ -815,8 +808,8 @@ async function activeWorkflowFixture(name: string, workflowId: string, planId: s
     } finally { handle.close(); }
     await expect(publishProjectionCapture(f.context, captured)).rejects.toMatchObject({ code: "projection.source-stale" });
     expect(await projections(f)).toMatchObject({ meta: { generation: initial.generation }, plans: [expect.objectContaining({ plan_id: planId })] });
-    const refreshed = await withStoreRead(f.context, queryDashboard("workflows"));
-    expect(refreshed.projection).toMatchObject({ freshness: "current", generation: initial.generation! + 1 });
+    const refreshed = await refreshProjections(f.context);
+    expect(refreshed).toMatchObject({ freshness: "current", published: true, generation: initial.generation! + 1 });
     expect((await projections(f)).plans).toEqual(expect.arrayContaining([expect.objectContaining({ plan_id: "plan-inserted" }), expect.objectContaining({ plan_id: planId })]));
     const retried = await refreshProjections(f.context, { beforePublish: async (attempt) => {
       if (attempt !== 1) return;
@@ -858,8 +851,8 @@ async function activeWorkflowFixture(name: string, workflowId: string, planId: s
     } finally { handle.close(); }
     await expect(publishProjectionCapture(f.context, captured)).rejects.toMatchObject({ code: "projection.source-stale" });
     expect(await projections(f)).toMatchObject({ meta: { generation: initial.generation }, workflows: [expect.objectContaining({ id: workflowId, status: "running" })] });
-    const refreshed = await withStoreRead(f.context, queryDashboard("workflows"));
-    expect(refreshed.projection).toMatchObject({ freshness: "current", generation: initial.generation! + 1 });
+    const refreshed = await refreshProjections(f.context);
+    expect(refreshed).toMatchObject({ freshness: "current", published: true, generation: initial.generation! + 1 });
     expect(await projections(f)).toMatchObject({ workflows: [expect.objectContaining({ id: workflowId, status: "completed" })] });
     const retried = await refreshProjections(f.context, { beforePublish: async (attempt) => {
       if (attempt !== 1) return;
@@ -935,14 +928,10 @@ describe("projection publication and last-good handling", () => {
       "workflow:harness:execution/workflows/release-b",
     ]);
     expect((await projections(f)).compasses.map((compass) => compass.iteration_id)).toEqual(["release-a", "release-b"]);
-
-    const detail = await withStoreRead(f.context, queryDashboard("iteration-detail", { id: "release-a" }));
-    expect(detail.data).toMatchObject({
-      iterationId: "release-a",
-      document: { path: ".mstar/iterations/package/delivery-compass.md", documentKind: "compass" },
-      workflow: { id: "release-a", activeRegistration: true },
-      executionLifecycle: "active",
-    });
+    expect((await projections(f)).workflows).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: "release-a", type: "iteration", active_registration: 1 }),
+      expect.objectContaining({ id: "release-b", type: "iteration", active_registration: 1 }),
+    ]));
   });
 
   test("a registered iteration reads its own compass pointer over a discovered compass with the same id", async () => {
@@ -987,13 +976,6 @@ describe("projection publication and last-good handling", () => {
     expect((await projections(f)).compasses).toEqual([
       expect.objectContaining({ iteration_id: "release-b", summary: "Harness root summary." }),
     ]);
-
-    const detail = await withStoreRead(f.context, queryDashboard("iteration-detail", { id: "release-b" }));
-    expect(detail.data).toMatchObject({
-      iterationId: "release-b",
-      document: { path: ".mstar/delivery-compass.md", documentKind: "compass" },
-      compass: { iterationId: "release-b", summary: "Harness root summary." },
-    });
   });
 
   test("a broken registered compass pointer reports its own failure instead of a same-id discovered compass", async () => {

@@ -15,13 +15,6 @@ import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { MAX_DASHBOARD_SEARCH_LENGTH, dashboardFailure, dashboardFilters, readDashboardView } from "./dashboard-view.js";
-import {
-  bindExecutionSession,
-  createExecutionWorkflow,
-  readExecutionPlan,
-  readExecutionState,
-} from "../domains/workflow/execution-store.js";
-import { progressExecutionPlan } from "./execution-coordination.js";
 import { captureIssue, getIssue, ISSUE_DISPOSITIONS, ISSUE_KINDS, ISSUE_SEVERITIES } from "./issue-use-cases.js";
 import { addMilestone } from "./issue-use-cases.js";
 import { resolveCollaborationLocation } from "../kernel/collaboration-identity.js";
@@ -29,24 +22,17 @@ import { initializeCollaborationStore, readCollaborationAuthority, writeCollabor
 import { bindRemoteAuthority, ingestRemoteObservation } from "../domains/collaboration/collaboration-remote.js";
 import { completeSnapshot, createRemoteScope, positiveCheck, REMOTE_IDS, submission } from "../remote-scope.fixture.js";
 import { initializeStore, openStore } from "../kernel/store-db.js";
-import { resolvePlanDir } from "../kernel/path.js";
 import { listDocuments } from "../kernel/documents.js";
-import { refreshProjections } from "./projection.js";
-import { queryDashboard, withStoreRead } from "./store-read.js";
+import { queryDashboard } from "./store-read.js";
 import type { IssueDetail, IssuePage } from "./issue-use-cases.js";
 import type { MilestoneRead } from "./issue-use-cases.js";
 import type { StoreContext } from "../kernel/store-db.js";
 import type {
   DashboardView,
   DashboardViewData,
-  IterationDTO,
-  IterationGateStep,
-  IterationListDTO,
   OverviewDTO,
   OverviewMember,
   ReadEnvelope,
-  RuntimeDTO,
-  WorkflowListDTO,
 } from "./store-read.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-dashboard-view-"));
@@ -149,8 +135,13 @@ describe("dashboardFilters refusals", () => {
   });
 
   test("refuses a detail view without an id", () => {
-    for (const view of ["issue-detail", "workflow-detail", "iteration-detail"] as const) {
-      expect(() => dashboardFilters(view)).toThrow(new RegExp(`the ${view} route requires an id`));
+    expect(() => dashboardFilters("issue-detail")).toThrow(/the issue-detail route requires an id/);
+  });
+
+  test("refuses retired execution dashboard views", () => {
+    for (const view of ["workflows", "workflow-detail", "iterations", "iteration-detail", "runtime"]) {
+      expect(() => dashboardFilters(view as DashboardView)).toThrow(new RegExp(`unknown dashboard view "${view}"`));
+      expect(() => queryDashboard(view as DashboardView)).toThrow(new RegExp(`unknown dashboard view "${view}"`));
     }
   });
 
@@ -185,7 +176,8 @@ describe("dashboardFilters refusals", () => {
     ).toEqual({ issue: { disposition: "open", kind: "bug", severity: "high", query: "race", limit: 10, offset: 5 } });
     expect(dashboardFilters("overview")).toEqual({});
     expect(dashboardFilters("milestones")).toEqual({});
-    expect(dashboardFilters("iteration-detail", {}, "iter-read")).toEqual({ id: "iter-read" });
+    expect(dashboardFilters("issue-flow")).toEqual({});
+    expect(dashboardFilters("issue-detail", {}, "I-000001")).toEqual({ id: "I-000001" });
   });
 });
 
@@ -291,20 +283,6 @@ describe("dashboard collaboration disclosure", () => {
     expect(keyed.message).not.toContain("sk-live-123");
   });
 
-  test("an execution-only list never opens the collaboration lane", async () => {
-    const context = await workspace("disclosure-optional-");
-    await createPlanWorkflow(context, "p-disclosure", "Todo");
-    const published = await readDashboardView({ context, view: "workflows" });
-    expect((published.data as WorkflowListDTO).items.map((item) => item.id)).toContain("p-disclosure");
-    removeCollaboration(context);
-    const envelope = await readDashboardView({ context, view: "workflows" });
-    const list = envelope.data as WorkflowListDTO;
-    expect(list.items.map((item) => item.id)).toContain("p-disclosure");
-    expect(envelope.collaboration).toBeNull();
-    expect(envelope.storeRevision).toBeNull();
-    expect(envelope.execution).not.toBeNull();
-  });
-
   test("the mixed overview refuses rather than reporting placeholder totals", async () => {
     const context = await workspace("disclosure-mixed-");
     removeCollaboration(context);
@@ -357,69 +335,9 @@ describe("overview read-model contract", () => {
     const declared: DashboardViewData["overview"] = overview;
     expect(declared.issueFlow).toEqual({ state: "unavailable", reason: "the store answered with an error" });
   });
-
-  test("a live iterations read answers from the discovered compass document", async () => {
-    const context = await workspace("overview-contract-");
-    const empty = await readDashboardView({ context, view: "iterations" });
-    expect(empty.data as IterationListDTO).toEqual({ items: [], total: 0 });
-
-    writeCompassDocument(context, { iterationId: "iter-contract", status: "active", startDate: "2026-09-01" });
-    const detail = await readDashboardView({ context, view: "iteration-detail", id: "iter-contract" });
-    expect((detail.data as IterationDTO).gateStep).toBe(1);
-    expect((detail.data as IterationDTO).document).toMatchObject({ documentKind: "compass" });
-    const listed = await readDashboardView({ context, view: "iterations" });
-    expect((listed.data as IterationListDTO).items[0]?.gateStep).toBe(1);
-  });
 });
 
 const STARTED_AT = "2026-09-18T00:00:00.000Z";
-
-const GATE_CASES: ReadonlyArray<{
-  iterationId: string;
-  status: string;
-  startDate: string;
-  endDate?: string;
-  planStatus: string;
-  gateStep: IterationGateStep;
-  /** Compass-declared plan ids (C2 fixture); the linked one is `p-<id>`. */
-  plans?: string[];
-}> = [
-  { iterationId: "iter-open", status: "active", startDate: "2026-09-01", planStatus: "Todo", gateStep: 1 },
-  { iterationId: "iter-flight", status: "locked", startDate: "2026-09-20", planStatus: "InProgress", gateStep: 2,
-    plans: ["p-iter-flight", "p-ghost"] },
-  { iterationId: "iter-close", status: "locked", startDate: "2026-09-10", planStatus: "Done", gateStep: 3 },
-  { iterationId: "iter-done", status: "completed", startDate: "2026-09-05", endDate: "2026-09-25", planStatus: "InProgress", gateStep: 4 },
-];
-
-function compassDoc(entry: { iterationId: string; status: string; startDate: string; endDate?: string; plans?: string[] }): string {
-  const plans = entry.plans ?? [];
-  return [
-    "---",
-    `iteration_id: ${entry.iterationId}`,
-    `start_date: ${entry.startDate}`,
-    `status: ${entry.status}`,
-    ...(entry.endDate === undefined ? [] : [`end_date: ${entry.endDate}`]),
-    "iteration_base_branch: main",
-    "target_branch: main",
-    ...(plans.length === 0
-      ? ["plans: []"]
-      : ["plans:", ...plans.map((plan) => `  - ${plan}`)]),
-    "---",
-    "",
-    `# ${entry.iterationId} delivery compass`,
-    "",
-    "The store is the one read authority.",
-    "",
-  ].join("\n");
-}
-
-function writeCompassDocument(
-  context: StoreContext,
-  entry: { iterationId: string; status: string; startDate: string; endDate?: string; plans?: string[] },
-): void {
-  mkdirSync(join(context.harnessDir, "iterations", entry.iterationId), { recursive: true });
-  writeFileSync(join(context.harnessDir, "iterations", entry.iterationId, "delivery-compass.md"), compassDoc(entry));
-}
 
 function readMember<T>(member: OverviewMember<T>): T {
   if (member.state !== "read") throw new Error(`expected a read member, received ${member.state}: ${member.reason}`);
@@ -430,49 +348,12 @@ async function storeRevision(context: StoreContext): Promise<number> {
   return (await readCollaborationAuthority(context)).revision;
 }
 
-/** One plan workflow per gate case: the plan row's workflow id is the plan id. */
-async function createPlanWorkflow(context: StoreContext, planId: string, planStatus: string): Promise<void> {
-  const initialized = await readExecutionState(context);
-  await createExecutionWorkflow(
-    { harnessDir: context.harnessDir, caller: { sessionId: "dashboard-view-fixture", role: "coordinator", workflowId: planId } },
-    {
-      entry: { id: planId, type: "plan", started_at: STARTED_AT, dir: `workflows/${planId}` },
-      snapshot: {
-        schema_version: 1,
-        id: planId,
-        type: "plan",
-        status: "running",
-        started_at: STARTED_AT,
-        updated_at: STARTED_AT,
-        phase: "phase-2-execute",
-        branch: { base: "main", work: `feature/${planId}`, target: "main" },
-        plans: [{ id: planId, title: planId, file: `plans/${planId}.md`, status: planStatus }],
-        delivery_kind: "development",
-      } as never,
-      expected: initialized.token,
-      operationId: `create-${planId}`,
-    },
-  );
-}
-
 /**
- * A store with one project, four compass-bearing iterations (one per gate step)
- * plus a compass-less one, one active plan workflow per iteration, a milestone
- * and issues across three of the five severities.
+ * A repository collaboration store with one milestone and issues across three
+ * of the five severities.
  */
 async function scopedOverviewWorkspace(name: string): Promise<StoreContext> {
   const context = await workspace(name);
-
-  for (const entry of GATE_CASES) {
-    const plans = entry.plans ?? [`p-${entry.iterationId}`];
-    writeCompassDocument(context, { ...entry, plans });
-    for (const planId of plans) {
-      if (planId === "p-ghost") continue;
-      await createPlanWorkflow(context, planId, entry.planStatus);
-    }
-  }
-
-  writeCompassDocument(context, { iterationId: "iter-no-plan", status: "locked", startDate: "2026-08-20", plans: [] });
 
   await addMilestone(
     context,
@@ -580,122 +461,8 @@ describe("overview read model", () => {
     ).rejects.toThrow(/"project" is not a supported overview query parameter/);
   });
 
-  test("gateStep follows the store-provable mapping", async () => {
-    const context = await scopedOverview();
-    const listed = await readDashboardView({ context, view: "iterations" });
-    const list = listed.data as IterationListDTO;
-    const byIteration = Object.fromEntries(list.items.map((item) => [item.iterationId, item.gateStep]));
-    expect(byIteration).toEqual({
-      "iter-close": 3,
-      "iter-done": 4,
-      "iter-flight": 2,
-      // Locked compass with zero plan links: Close is not proven (qc1/qc3 F-002).
-      "iter-no-plan": 2,
-      "iter-open": 1,
-    });
-  });
-
-  test("plan membership is the compass-declared list, deduplicated (C2)", async () => {
-    const context = await scopedOverview();
-    const listed = await readDashboardView({ context, view: "iterations" });
-    const row = ((listed.data as IterationListDTO).items).find((item) => item.iterationId === "iter-flight");
-    if (row === undefined) throw new Error("fixture: iter-flight missing");
-    expect(row.plans.map((plan) => plan.planId)).toEqual(["p-ghost", "p-iter-flight"]);
-    const ghost = row.plans.find((plan) => plan.planId === "p-ghost");
-    expect(ghost?.execution).toBeNull();
-    expect(ghost?.badges).toContain("execution-unavailable");
-  });
-
-  test("executionLifecycle answers from the iteration workflow (C1)", async () => {
-    const context = await workspace("execution-lifecycle-");
-    const register = async (id: string): Promise<void> => {
-      writeCompassDocument(context, { iterationId: id, status: "active", startDate: "2026-09-01", plans: [] });
-    };
-    const activeState = {
-      schema_version: 1,
-      id: "iter-active",
-      type: "iteration",
-      status: "running",
-      phase: "phase-2-execute",
-      started_at: STARTED_AT,
-      updated_at: STARTED_AT,
-      branch: { base: "main", target: "main" },
-      plans: [],
-    };
-    for (const id of ["iter-active", "iter-completed", "iter-stopped"]) {
-      await register(id);
-      // The root token's revision advances with every creation, so each
-      // creation re-reads it (CAS freshness, not identity).
-      const initialized = await readExecutionState(context);
-      await createExecutionWorkflow(
-        { harnessDir: context.harnessDir, caller: { sessionId: "lifecycle-fixture", role: "coordinator", workflowId: id } },
-        {
-          entry: { id, type: "iteration", started_at: STARTED_AT, dir: `workflows/${id}` },
-          snapshot: { ...activeState, id, compass_ref: `iterations/${id}/delivery-compass.md` } as never,
-          expected: initialized.token,
-          operationId: `create-${id}`,
-        },
-      );
-    }
-    // Two terminal headers: `completed` is planted because the close writer's
-    // full evidence ceremony is out of this fixture's scope; the stored end
-    // state (terminal header, no registry row) is exactly what a real close
-    // leaves, and `executionLifecycle` reads only that state.
-    const handle = await openStore(context, "write");
-    try {
-      for (const [id, status] of [
-        ["iter-completed", "completed"],
-        ["iter-stopped", "stopped"],
-      ] as const) {
-        const row = handle.db.prepare("select state_json from execution_workflows where workflow_id = ?").get(id) as {
-          state_json: string;
-        };
-        handle.db
-          .prepare("update execution_workflows set state_json = ? where workflow_id = ?")
-          .run(JSON.stringify({ ...JSON.parse(row.state_json), status, ended_at: STARTED_AT }), id);
-        handle.db.prepare("delete from execution_registry where workflow_id = ?").run(id);
-      }
-    } finally {
-      handle.close();
-    }
-    await register("iter-none");
-
-    const listed = await readDashboardView({ context, view: "iterations" });
-    const lifecycle = Object.fromEntries(
-      ((listed.data as IterationListDTO).items).map((item) => [item.iterationId, item.executionLifecycle]),
-    );
-    expect(lifecycle).toEqual({
-      "iter-active": "active",
-      "iter-completed": "completed",
-      "iter-stopped": "stopped",
-      "iter-none": "none",
-    });
-    const detail = await readDashboardView({ context, view: "iteration-detail", id: "iter-completed" });
-    expect((detail.data as IterationDTO).compass?.status).toBe("active");
-    expect((detail.data as IterationDTO).executionLifecycle).toBe("completed");
-
-    // The projected status is a free string: a NON-terminal value on a row the
-    // registry no longer lists must answer the closed vocabulary's
-    // non-terminal arm, never a terminal literal. The row is doctored AFTER a
-    // real read and read again WITHOUT the refresh -- the same arm the compass
-    // status test uses, because no producer writes this state.
-    const write = await openStore(context, "write");
-    try {
-      write.db.prepare("update projection_workflows set status = 'paused' where id = 'iter-completed'").run();
-      write.db.prepare("update store_meta set revision = revision + 1 where id = 1").run();
-    } finally {
-      write.close();
-    }
-    const doctored = await withStoreRead(context, { ...queryDashboard("iterations"), needsProjection: false });
-    const paused = ((doctored.data as IterationListDTO).items).find((item) => item.iterationId === "iter-completed");
-    expect(paused?.workflow?.status).toBe("paused");
-    // `active` is the closed non-terminal arm, not a corruption code.
-    expect(paused?.executionLifecycle).toBe("active");
-  });
-
   test("an empty repository overview answers every member with data", async () => {
     const context = await workspace("overview-empty-repository-");
-    writeCompassDocument(context, { iterationId: "iter-loose", status: "active", startDate: "2026-09-01", plans: [] });
 
     const overview = (await readDashboardView({ context, view: "overview" })).data as OverviewDTO;
     expect(Object.keys(overview)).toEqual(["residuals", "milestones", "issueFlow"]);
@@ -705,40 +472,10 @@ describe("overview read model", () => {
     });
     expect(readMember(overview.milestones)).toEqual({ milestones: [], issues: [], unassignedIssues: 0 });
     expect(readMember(overview.issueFlow).currentOpen).toBe(0);
-
-    const listed = await readDashboardView({ context, view: "iterations" });
-    expect((listed.data as IterationListDTO).items.map((item) => item.iterationId)).toEqual(["iter-loose"]);
-  });
-
-  test("a compass row with no status answers the least step the store can prove", async () => {
-    const context = await scopedOverview();
-    // The producer cannot write this row (`validateCompassShape` admits only the
-    // closed status values), so the arm is pinned by doctoring one projected
-    // column AFTER a real read and reading again WITHOUT the refresh, which
-    // would rebuild the row from its compass document.
-    await readDashboardView({ context, view: "iterations" });
-    const handle = await openStore(context, "write");
-    try {
-      handle.db.prepare("update projection_compasses set status = null where iteration_id = 'iter-open'").run();
-      handle.db.prepare("update store_meta set revision = revision + 1 where id = 1").run();
-    } finally {
-      handle.close();
-    }
-
-    const listed = await withStoreRead(context, { ...queryDashboard("iterations"), needsProjection: false });
-    const row = (listed.data as IterationListDTO).items.find((item) => item.iterationId === "iter-open");
-    expect(row?.compass?.status).toBeNull();
-    // A compass that records no status proves its own existence and nothing
-    // further: step 1, never a step the store cannot show.
-    expect(row?.gateStep).toBe(1);
   });
 
   test("an unreadable execution projection cannot empty the overview", async () => {
     const context = await workspace("overview-projection-unavailable-");
-    // see docs/specs/architecture/store-authority.md - A malformed registry entry makes every projection capture unusable WITHOUT
-    // throwing (the refresh retains health, no generation published). The
-    // overview no longer reads the projection: its members still answer in
-    // full, and the envelope says the projection was never observed.
     const handle = await openStore(context, "write");
     try {
       handle.db
@@ -763,10 +500,6 @@ describe("overview read model", () => {
     for (const member of [overview.residuals, overview.milestones, overview.issueFlow] as const) {
       expect(member.state).toBe("read");
     }
-    // see docs/specs/architecture/store-authority.md - The unreadable registry still refuses the execution-only reads: the graph
-    // is answered by the domain decoder, never by a degraded page.
-    const runtimeFailure = await readDashboardView({ context, view: "runtime" }).catch((error: unknown) => error);
-    expect(dashboardFailure(runtimeFailure).code).toBe("store.corrupt");
   });
 
   test("a collaboration store missing a required table refuses the overview instead of claiming zero", async () => {
@@ -799,276 +532,6 @@ describe("overview read model", () => {
     expect(envelope.documentToken).toBeUndefined();
     expect(envelope.collaboration?.completeness).toBe("complete");
     expect((envelope.data as OverviewDTO).milestones).toMatchObject({ state: "read" });
-  });
-});
-
-describe("runtime read model", () => {
-  test("the runtime view pages the current graph and takes only `limit`/`offset`", async () => {
-    const query = queryDashboard("runtime");
-    expect(query.needsProjection).toBe(false);
-    expect(query.documents).toBe("not-requested");
-    expect(query.collaboration).toBeNull();
-    expect(query.execution).toBe("required");
-    expect(dashboardFilters("runtime", { limit: "2", offset: "1" })).toEqual({ limit: 2, offset: 1 });
-    for (const field of ["project", "severity", "q"]) {
-      expect(() => dashboardFilters("runtime", { [field]: "1" })).toThrow(
-        new RegExp(`"${field}" is not a supported runtime query parameter`),
-      );
-    }
-  });
-
-  test("each page is a slice of one current graph, and the whole total is disclosed", async () => {
-    const context = await workspace("runtime-paged-");
-    for (const planId of ["p-runtime-a", "p-runtime-b", "p-runtime-c"]) {
-      await createPlanWorkflow(context, planId, "Todo");
-    }
-
-    const first = (await readDashboardView({ context, view: "runtime", params: { limit: "2" } })).data as RuntimeDTO;
-    expect(first.total).toBe(3);
-    expect(first.items).toHaveLength(2);
-    const last = (await readDashboardView({ context, view: "runtime", params: { limit: "2", offset: "2" } }))
-      .data as RuntimeDTO;
-    expect(last.total).toBe(3);
-    expect(last.items).toHaveLength(1);
-    expect(new Set([...first.items, ...last.items].map((item) => item.id)).size).toBe(3);
-  });
-
-  test("a workflow row states identity, lifecycle header, branch anchors and plan rows", async () => {
-    const context = await workspace("runtime-row-");
-    await createPlanWorkflow(context, "p-runtime-row", "InProgress");
-
-    const runtime = (await readDashboardView({ context, view: "runtime" })).data as RuntimeDTO;
-    expect(runtime.items).toEqual([
-      {
-        id: "p-runtime-row",
-        type: "plan",
-        status: "running",
-        phase: "phase-2-execute",
-        startedAt: STARTED_AT,
-        endedAt: null,
-        updatedAt: STARTED_AT,
-        branch: { base: "main", source: "feature/p-runtime-row", target: "main" },
-        plans: [{ planId: "p-runtime-row", status: "InProgress", progress: null, doneAt: null, file: "plans/p-runtime-row.md" }],
-      },
-    ]);
-    expect(runtime.terminalUnregistered).toEqual([]);
-    expect(runtime.terminalAdoptions).toEqual([]);
-  });
-
-  test("a recorded progress summary reaches the plan row, and no coordination credential rides along", async () => {
-    const context = await workspace("runtime-progress-");
-    const planId = "p-runtime-progress";
-    await createPlanWorkflow(context, planId, "Todo");
-    // see packages/engine/src/domains/workflow/execution-store.ts (`bindExecutionSession`) - the fixture's creator
-    // identity binds the workflow, because a workflow with no coordinator row has no other binding route.
-    const caller = { sessionId: "dashboard-view-fixture", role: "coordinator" as const, workflowId: planId };
-    const session = await bindExecutionSession({ harnessDir: context.harnessDir, caller }, {
-      workflowId: planId,
-      operationId: `bind-${planId}`,
-    });
-    const summary = "Read boundary landed; six findings closed";
-    // see packages/engine/src/domains/workflow/coordination.ts (`assertEvidenceInsidePlanArea`) - progress evidence
-    // must exist inside the plan's own area, so the fixture records the file before the write.
-    const evidencePath = join(resolvePlanDir(context.harnessDir), `${planId}-progress.txt`);
-    mkdirSync(dirname(evidencePath), { recursive: true });
-    writeFileSync(evidencePath, "six findings closed\n");
-    await progressExecutionPlan({ harnessDir: context.harnessDir, caller }, {
-      operationId: `progress-${planId}`,
-      session: session.data,
-      expected: (await readExecutionPlan({ harnessDir: context.harnessDir, caller }, session.data, planId)).token,
-      planId,
-      operation: {
-        kind: "progress",
-        progress: { status: "InProgress", summary, evidence_paths: [evidencePath] },
-      },
-    });
-
-    const runtime = (await readDashboardView({ context, view: "runtime" })).data as RuntimeDTO;
-    // see docs/specs/architecture/store-authority.md - The published plan row answers the summary the operation wrote under
-    // `coordination.progress`; the block's remaining members stay in the engine.
-    expect(runtime.items[0]?.plans[0]).toMatchObject({ planId, status: "InProgress", progress: summary });
-    // see docs/specs/architecture/store-authority.md - Graph CAS tokens and session references never reach the DTO.
-    expect(JSON.stringify(runtime)).not.toMatch(
-      /token|session|coordinator|lease|frozenInput|deliveryRoute|evidence_paths/i,
-    );
-  });
-
-  test("a terminal lifecycle the registry no longer lists is disclosed, without its token", async () => {
-    const context = await workspace("runtime-terminal-");
-    await createPlanWorkflow(context, "p-runtime-done", "Done");
-    const handle = await openStore(context, "write");
-    try {
-      const row = handle.db.prepare("select state_json from execution_workflows where workflow_id = 'p-runtime-done'").get() as {
-        state_json: string;
-      };
-      handle.db
-        .prepare("update execution_workflows set state_json = ? where workflow_id = 'p-runtime-done'")
-        .run(JSON.stringify({ ...JSON.parse(row.state_json), status: "completed", ended_at: STARTED_AT }));
-      handle.db.prepare("delete from execution_registry where workflow_id = 'p-runtime-done'").run();
-    } finally {
-      handle.close();
-    }
-
-    const runtime = (await readDashboardView({ context, view: "runtime" })).data as RuntimeDTO;
-    expect(runtime.items).toEqual([]);
-    expect(runtime.total).toBe(0);
-    expect(runtime.terminalUnregistered).toEqual([{ id: "p-runtime-done", status: "completed", revision: 1 }]);
-    expect(JSON.stringify(runtime)).not.toMatch(/token|session|coordinator|lease/i);
-  });
-
-  test("the envelope is execution-only: no collaboration, no document token, projection unobserved", async () => {
-    const context = await workspace("runtime-envelope-");
-    await createPlanWorkflow(context, "p-runtime-envelope", "Todo");
-    const envelope = await readDashboardView({ context, view: "runtime" });
-    expect(envelope.collaboration).toBeNull();
-    expect(envelope.storeRevision).toBeNull();
-    expect(envelope.documentToken).toBeUndefined();
-    expect(envelope.projection.observed).toBe(false);
-    expect(envelope.projection.generation).toBeNull();
-    expect(envelope.execution).not.toBeNull();
-    const observation = envelope.execution as { asOf: string };
-    expect(typeof observation.asOf).toBe("string");
-    for (const component of ["storeId", "epoch", "revision"]) {
-      expect(observation).not.toHaveProperty(component);
-    }
-    // see docs/specs/architecture/store-authority.md - Graph CAS tokens and session references never reach the DTO.
-    expect(JSON.stringify(envelope.data)).not.toMatch(/token|session|coordinator|lease|frozenInput|deliveryRoute/i);
-  });
-
-  test("a broken document corpus cannot keep the runtime view from answering", async () => {
-    const context = await workspace("runtime-broken-corpus-");
-    await createPlanWorkflow(context, "p-runtime-corpus", "Todo");
-    // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md - An unquoted `{ITERATION_ID}` is a YAML
-    // flow mapping, so the compass does not parse; discovery isolates it instead of refusing the set.
-    mkdirSync(join(context.harnessDir, "iterations", "iter-broken"), { recursive: true });
-    writeFileSync(
-      join(context.harnessDir, "iterations", "iter-broken", "delivery-compass.md"),
-      ["---", "iteration_id: {ITERATION_ID}", "status: active", "start_date: 2026-09-01", "---", ""].join("\n"),
-    );
-
-    // The broken compass blocks the projection capture, so the workflow list answers its honest
-    // unavailable projection instead of refusing the read: no corpus failure reaches the transport.
-    const workflows = await readDashboardView({ context, view: "workflows" });
-    expect(workflows.projection.generation).toBeNull();
-    expect((workflows.data as WorkflowListDTO).items).toEqual([]);
-
-    const runtime = (await readDashboardView({ context, view: "runtime" })).data as RuntimeDTO;
-    expect(runtime.items.map((item) => item.id)).toEqual(["p-runtime-corpus"]);
-  });
-
-  test("a malformed knowledge document and a malformed sibling plan never refuse the document views", async () => {
-    const context = await workspace("corpus-degradation-");
-    writeCompassDocument(context, { iterationId: "iter-good", status: "active", startDate: "2026-09-01", plans: [] });
-    await createPlanWorkflow(context, "p-good", "InProgress");
-    await createPlanWorkflow(context, "p-broken", "InProgress");
-    // A knowledge document outside the roots the document-backed views consume: never addressed by them.
-    const knowledge = join(context.harnessDir, "..", ".agents", "knowledge");
-    mkdirSync(knowledge, { recursive: true });
-    writeFileSync(join(knowledge, "broken.md"), ["---", "source: {ITERATION_ID}", "status: active", "---", ""].join("\n"));
-    // The same malformed frontmatter in a sibling plan document the workflow view does read.
-    mkdirSync(join(context.harnessDir, "plans"), { recursive: true });
-    writeFileSync(join(context.harnessDir, "plans", "p-broken.md"), ["---", "title: {PLAN_ID}", "---", ""].join("\n"));
-
-    // List views serve the survivors; the malformed knowledge document and plan never refuse them.
-    const workflows = await readDashboardView({ context, view: "workflows" });
-    expect((workflows.data as WorkflowListDTO).items.map((item) => item.id)).toEqual(["p-broken", "p-good"]);
-    expect(workflows.documentToken).toMatch(/^[0-9a-f]{64}$/);
-    const iterations = await readDashboardView({ context, view: "iterations" });
-    expect((iterations.data as IterationListDTO).items.map((item) => item.iterationId)).toEqual(["iter-good"]);
-    // The overview is a collaboration aggregate: it reads no document at all.
-    const overview = await readDashboardView({ context, view: "overview" });
-    expect(overview.documentToken).toBeUndefined();
-    expect(overview.data).toMatchObject({ residuals: { state: "read" }, milestones: { state: "read" } });
-
-    // The healthy record still answers its own detail; the broken plan reports its own error.
-    expect((await readDashboardView({ context, view: "workflow-detail", id: "p-good" })).data).toMatchObject({ id: "p-good" });
-    const failure = await readDashboardView({ context, view: "workflow-detail", id: "p-broken" }).catch((error: unknown) => error);
-    expect(dashboardFailure(failure).code).toBe("store.read-corpus-unavailable");
-    expect(dashboardFailure(failure).message).toContain("plans/p-broken.md");
-  });
-
-  test("a malformed sibling compass degrades the iteration list to the survivors and reports on its own detail", async () => {
-    const context = await workspace("corpus-degradation-compass-");
-    writeCompassDocument(context, { iterationId: "iter-good", status: "active", startDate: "2026-09-01", plans: [] });
-    writeCompassDocument(context, { iterationId: "iter-broken", status: "active", startDate: "2026-09-01", plans: [] });
-    // see docs/specs/architecture/store-authority.md - the workflow list is projection-backed, so the degradation
-    // contract is its retained generation: publish one while the compass still parses, then let it break.
-    const initialized = await readExecutionState(context);
-    await createExecutionWorkflow(
-      { harnessDir: context.harnessDir, caller: { sessionId: "compass-degradation", role: "coordinator", workflowId: "iter-broken" } },
-      {
-        entry: { id: "iter-broken", type: "iteration", started_at: STARTED_AT, dir: "workflows/iter-broken" },
-        snapshot: {
-          schema_version: 1,
-          id: "iter-broken",
-          type: "iteration",
-          status: "running",
-          phase: "phase-2-execute",
-          started_at: STARTED_AT,
-          updated_at: STARTED_AT,
-          branch: { base: "main", target: "main" },
-          plans: [],
-          compass_ref: "iterations/iter-broken/delivery-compass.md",
-        } as never,
-        expected: initialized.token,
-        operationId: "create-iter-broken",
-      },
-    );
-    const published = await refreshProjections(context);
-    expect(published.generation).not.toBeNull();
-    // The row exists from here on; its own document is now unreadable, which is what the details must report.
-    writeFileSync(
-      join(context.harnessDir, "iterations", "iter-broken", "delivery-compass.md"),
-      ["---", "iteration_id: {ITERATION_ID}", "status: active", "start_date: 2026-09-01", "---", ""].join("\n"),
-    );
-
-    const iterations = await readDashboardView({ context, view: "iterations" });
-    expect((iterations.data as IterationListDTO).items.map((item) => item.iterationId)).toEqual(["iter-good"]);
-    expect(iterations.documentToken).toMatch(/^[0-9a-f]{64}$/);
-    const healthyIteration = (await readDashboardView({ context, view: "iteration-detail", id: "iter-good" })).data as IterationDTO;
-    expect(healthyIteration.iterationId).toBe("iter-good");
-
-    const failure = await readDashboardView({ context, view: "iteration-detail", id: "iter-broken" }).catch((error: unknown) => error);
-    expect(dashboardFailure(failure).code).toBe("store.read-corpus-unavailable");
-    expect(dashboardFailure(failure).message).toContain("iter-broken/delivery-compass.md");
-
-    // see packages/engine/src/application/store-read.ts - an iteration workflow's own document is its compass, so the
-    // workflow detail addresses the same failure the iteration detail does.
-    const workflowFailure = await readDashboardView({ context, view: "workflow-detail", id: "iter-broken" }).catch((error: unknown) => error);
-    expect(dashboardFailure(workflowFailure).code).toBe("store.read-corpus-unavailable");
-    expect(dashboardFailure(workflowFailure).message).toContain("iter-broken/delivery-compass.md");
-  });
-
-  test("a store that was never created refuses rather than answering an empty graph", async () => {
-    const dir = mkdtempSync(join(ROOT, "runtime-absent-"));
-    execFileSync("git", ["init", "-q"], { cwd: dir, stdio: ["ignore", "ignore", "ignore"] });
-    writeFileSync(join(dir, ".mstarc"), "[collaboration]\nmode=local\n");
-    const harness = join(dir, ".mstar");
-    mkdirSync(harness, { recursive: true });
-
-    const failure = await readDashboardView({ context: { harnessDir: harness }, view: "runtime" }).catch(
-      (error: unknown) => error,
-    );
-    const typed = dashboardFailure(failure);
-    expect(typed.code).toBe("store.not-initialized");
-    expect(typed.message).toContain("mstar store init");
-  });
-
-  test("a non-ACTIVE execution authority refuses naming its recovery", async () => {
-    const context = await workspace("runtime-staged-");
-    await createPlanWorkflow(context, "p-runtime-staged", "Todo");
-    const handle = await openStore(context, "write");
-    try {
-      handle.db.prepare("update execution_meta set authority_state = 'staged' where id = 1").run();
-    } finally {
-      handle.close();
-    }
-
-    const failure = await readDashboardView({ context, view: "runtime" }).catch((error: unknown) => error);
-    const typed = dashboardFailure(failure);
-    // see docs/specs/architecture/store-authority.md - staged authority refuses with the frozen store.not-active code and names the docs/migration-6.0.md 5.x bridge recovery.
-    expect(typed.code).toBe("store.not-active");
-    expect(typed.message).toContain("docs/migration-6.0.md");
   });
 });
 

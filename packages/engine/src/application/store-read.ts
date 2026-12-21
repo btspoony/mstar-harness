@@ -22,7 +22,6 @@ import {
 } from "../domains/collaboration/collaboration-remote-read.js";
 import { resolveCollaborationLocation, type CollaborationLocation } from "../kernel/collaboration-identity.js";
 import {
-  DocumentError,
   getDocument,
   listDocuments,
   type DocumentFailure,
@@ -42,11 +41,8 @@ import {
   SWITCHED_NOT_PRESENTED_SQL,
   TERMINAL_DISPOSITIONS,
   assertPresented,
-  deliveryBranchOf,
-  rowPlanId,
   vocabularyMap,
   type Disposition,
-  type ExecutionTransaction,
   type IssueDetail,
   type IssueFilter,
   type IssueKind,
@@ -55,13 +51,8 @@ import {
   type ProviderOnlyIssue,
   type StoreReadQuery as KernelStoreReadQuery,
   type StoreReadSourcesShape,
-  type WorkflowBranchAnchors,
 } from "../kernel/contracts.js";
-import { isPlainObject } from "../kernel/coordination-primitives.js";
-import { assertActiveExecutionAuthority } from "../kernel/uow.js";
-import { readExecutionStateGraph, type ExecutionPlanView, type ExecutionState } from "../domains/workflow/execution-store.js";
 import { canonicalizeNearestExisting } from "../kernel/path.js";
-import { WORKFLOW_TERMINAL_STATUSES } from "../domains/workflow/workflow.js";
 import {
   readExecutionSource,
   resolveCurrentAuthority,
@@ -100,9 +91,8 @@ export class StoreReadError extends Error {
  * The projection health block a read envelope discloses. The projection is
  * disposable execution data, so its health is reported separately from the
  * authority of the rows a view answers with. `observed: false` means this
- * request never requested projected rows -- a collaboration view, and also the
- * runtime view, which reads the live execution graph instead of the projection:
- * the null members are an absence of observation, not a health verdict.
+ * request never requested projected rows -- true for every collaboration
+ * dashboard view: the null members are an absence of observation, not a health verdict.
  */
 export type ReadProjection = {
   observed: boolean;
@@ -144,20 +134,15 @@ type DocumentSnapshot = {
 const NO_DOCUMENTS: readonly DocumentSummary[] = [];
 const NO_DOCUMENT_FAILURES: readonly DocumentFailureRecord[] = [];
 
-/** The corpus roots the workflow and iteration views consume, so no other root can change their rows. */
+/** The corpus roots scanned when a custom read query declares `documents: "required"`. */
 const DOCUMENT_VIEW_ROOTS: readonly DocumentRootKind[] = ["plans", "iterations"];
 
 /** The compass file name the corpus convention fixes; the kernel derives `documentKind: "compass"` from it. */
 const COMPASS_DOCUMENT = "delivery-compass.md";
 
 /**
- * The record a failed document addresses, by the id the view asks for: the plan file's
- * stem (the plans listing keys by it), or the iteration directory a compass lives in.
- *
- * shortcut: both are path-convention identities, not the declaration facts the views key rows by, so a
- * failed `iterations/<dir>/delivery-compass.md` that declares another `iteration_id`, or a failed plan
- * file whose row registers a different path, is addressed under its path name and its detail answers
- * 404 or a stale row instead of refusing. upgrade: derive the addressed id from the row's declaration.
+ * The record a failed document addresses, by the id path conventions name: the
+ * plan file's stem, or the iteration directory a compass lives in.
  */
 function addressedIdOf(failure: DocumentFailure): string | undefined {
   const name = failure.path.split("/").pop() ?? failure.path;
@@ -166,47 +151,10 @@ function addressedIdOf(failure: DocumentFailure): string | undefined {
   return undefined;
 }
 
-function compassIterationId(summary: DocumentSummary): string | null {
-  if (summary.rootKind !== "iterations" || summary.documentKind !== "compass") return null;
-  return summary.iterationId ?? iterationOfCompass(summary.path);
-}
-
-async function registeredIterationCompasses(context: StoreContext): Promise<Array<{ iterationId: string; compassRef: string }>> {
-  const declared: Array<{ iterationId: string; compassRef: string }> = [];
-  let handle: StoreHandle;
-  try {
-    handle = await openStore(context, "read");
-  } catch {
-    return declared;
-  }
-  try {
-    const rows = handle.db.prepare(
-      "select h.state_json from execution_workflows h join execution_registry r on r.workflow_id = h.workflow_id order by h.workflow_id",
-    ).all() as Array<{ state_json: string }>;
-    for (const row of rows) {
-      let state: unknown;
-      try {
-        state = JSON.parse(row.state_json);
-      } catch {
-        continue;
-      }
-      if (!isPlainObject(state) || state.type !== "iteration") continue;
-      const compassRef = text(state.compass_ref);
-      const iterationId = text(state.id);
-      if (compassRef !== null && iterationId !== null) declared.push({ iterationId, compassRef });
-    }
-  } catch {
-    return declared;
-  } finally {
-    handle.close();
-  }
-  return declared;
-}
-
 async function discoverDocuments(context: StoreContext): Promise<DocumentSnapshot> {
   const failures: DocumentFailureRecord[] = [];
   const structural: DocumentFailure[] = [];
-  const listed = listDocuments(context, {
+  const documents = listDocuments(context, {
     rootKinds: DOCUMENT_VIEW_ROOTS,
     onFailure: (failure) => {
       // A failure that names one Markdown document is isolated to it; a root, or an entry
@@ -219,40 +167,6 @@ async function discoverDocuments(context: StoreContext): Promise<DocumentSnapsho
       failures.push(addressedId === undefined ? failure : { ...failure, addressedId });
     },
   });
-  const registered = await registeredIterationCompasses(context);
-  // see docs/knowledge/architecture-patterns/stored-authority-pointer-traps.md
-  const registeredRefs = new Map(registered.map((declared) => [declared.iterationId, declared.compassRef]));
-  const documents = registeredRefs.size === 0
-    ? listed
-    : listed.filter((document) => {
-        const iterationId = compassIterationId(document);
-        return iterationId === null || !registeredRefs.has(iterationId);
-      });
-  for (const declared of registered) {
-    try {
-      const detail = getDocument(context, { rootKind: "iterations", path: declared.compassRef, declared: true });
-      if (detail.iterationId !== declared.iterationId) {
-        failures.push({
-          rootKind: "iterations",
-          path: declared.compassRef,
-          code: "document.unreadable",
-          message: `the registered compass declares ${detail.iterationId ?? "no iteration_id"}, not ${declared.iterationId}; fix the frontmatter`,
-          addressedId: declared.iterationId,
-        });
-        continue;
-      }
-      documents.push(detail);
-    } catch (error) {
-      if (!(error instanceof DocumentError)) throw error;
-      failures.push({
-        rootKind: "iterations",
-        path: declared.compassRef,
-        code: error.code,
-        message: error.detail,
-        addressedId: declared.iterationId,
-      });
-    }
-  }
   const [first] = structural;
   if (first !== undefined) {
     throw new StoreReadError(
@@ -282,28 +196,21 @@ export type StoreReadSources = StoreReadSourcesShape<
 /** One request's view work. */
 export type StoreReadQuery<T> = KernelStoreReadQuery<T, StoreReadSources>;
 
-/** Dashboard views (store-authority.md, dashboard view reads). */
+/** Collaboration dashboard views (store-authority.md, dashboard view reads). */
 export type DashboardView =
   | "issues"
   | "issue-detail"
-  | "workflows"
-  | "workflow-detail"
-  | "iterations"
-  | "iteration-detail"
-  | "runtime"
   | "issue-flow"
   | "milestones"
   | "overview";
 
 /**
- * Request filters. Only the fields a view needs are read: `id` for the three
- * detail views, `issue` for the issue list, and `limit`/`offset` for the four lists.
+ * Request filters. Only the fields a collaboration view needs are read: `id`
+ * for `issue-detail`, and `issue` for the issue list.
  */
 export type DashboardFilters = {
   id?: string;
   issue?: IssueFilter;
-  limit?: number;
-  offset?: number;
 };
 
 // see docs/specs/architecture/store-authority.md - ---------------------------------------------------------------------------
@@ -311,7 +218,7 @@ export type DashboardFilters = {
 // ---------------------------------------------------------------------------
 
 /**
- * Git document identity as disclosed on a dashboard DTO: the content-addressed
+ * Git document identity as disclosed on a DTO: the content-addressed
  * facts discovery derives, never a registry row.
  */
 export type DocumentIdentityDTO = {
@@ -321,126 +228,6 @@ export type DocumentIdentityDTO = {
   title: string;
   documentKind: DocumentKind;
 };
-
-/**
- * Explicit join disclosure (dashboard view reads): a projection that never published is
- * an explicit unavailable badge, not a guessed set of rows.
- */
-export type DashboardBadge = "execution-unavailable";
-
-export type MilestoneDTO = { milestone: string; target: string | null; status: string | null };
-
-export type CompassDTO = {
-  iterationId: string;
-  summary: string | null;
-  milestones: MilestoneDTO[];
-  startedAt: string | null;
-  endedAt: string | null;
-  status: string | null;
-};
-
-export type LeaseDTO = {
-  workflowId: string;
-  planId: string;
-  kind: "execution" | "integration-merge";
-  holder: string | null;
-  worktreePath: string | null;
-  expiresAt: string | null;
-};
-
-export type WorkflowPlanDTO = {
-  workflowId: string;
-  planId: string;
-  status: string | null;
-  progress: string | null;
-  phase: string | null;
-  doneAt: string | null;
-  inputPinCommit: string | null;
-  document: DocumentIdentityDTO | null;
-  leases: LeaseDTO[];
-  badges: DashboardBadge[];
-};
-
-/** One workflow: the execution projection joined to the Git document that carries it. */
-export type WorkflowDTO = {
-  id: string;
-  type: string;
-  status: string;
-  phase: string | null;
-  startedAt: string | null;
-  endedAt: string | null;
-  updatedAt: string | null;
-  branch: {
-    base: string | null;
-    source: string | null;
-    target: string | null;
-  };
-  activeRegistration: boolean;
-  document: DocumentIdentityDTO | null;
-  plans: WorkflowPlanDTO[];
-  badges: DashboardBadge[];
-};
-
-export type TerminalUnregisteredDTO = { id: string; status: "completed" | "stopped" | "failed"; revision: number };
-export type TerminalAdoptionDTO = {
-  id: string; status: "completed" | "stopped" | "failed"; revision: number;
-  lifecycle_adopted_at: string; adopt_reason: string; actor_session_id: string; operation_id: string;
-};
-export type WorkflowListDTO = { items: WorkflowDTO[]; total: number; terminalUnregistered?: TerminalUnregisteredDTO[]; terminalAdoptions?: TerminalAdoptionDTO[] };
-
-export type IterationPlanDTO = {
-  planId: string;
-  document: DocumentIdentityDTO | null;
-  /** see docs/specs/architecture/store-authority.md - The projection's plan row, when a workflow carries one for this plan. */
-  execution: {
-    workflowId: string;
-    status: string | null;
-    progress: string | null;
-    phase: string | null;
-    doneAt: string | null;
-  } | null;
-  inputPinCommit: string | null;
-  badges: DashboardBadge[];
-};
-
-/**
- * The iteration lifecycle steps a store read can prove: Start / Execute /
- * Close / PR delivery. Step 5 (Merge ready) has no store row -- the merge
- * happens outside the harness -- so it is never the answer.
- */
-export type IterationGateStep = 1 | 2 | 3 | 4;
-
-/**
- * The iteration's EXECUTION lifecycle, derived from its iteration workflow
- * (contract C1): `active` while the workflow is active-registered, the
- * projected terminal status otherwise, and the literal `"none"` when the
- * iteration has no projected workflow row at all.
- */
-export type IterationExecutionLifecycle = "active" | "completed" | "stopped" | "failed" | "none";
-
-/**
- * One iteration. Its identity is the compass document Git discovery finds under
- * `{ITERATION_DIR}`; plan membership is the compass frontmatter's own record,
- * and the execution projection only adds the execution overlay.
- */
-export type IterationDTO = {
-  iterationId: string;
-  document: DocumentIdentityDTO | null;
-  compass: CompassDTO | null;
-  workflow: { id: string; status: string; phase: string | null; activeRegistration: boolean } | null;
-  /** see docs/specs/architecture/store-authority.md - Execution lifecycle from the workflow (C1): `"none"` when there is no workflow row. */
-  executionLifecycle: IterationExecutionLifecycle;
-  plans: IterationPlanDTO[];
-  /** see docs/specs/architecture/store-authority.md
-   * The furthest step the store proves, or null for two causes: the iteration
-   * records no compass, or no execution projection has been published. The
-   * `badges` member tells them apart -- "execution-unavailable" is the second.
-   */
-  gateStep: IterationGateStep | null;
-  badges: DashboardBadge[];
-};
-
-export type IterationListDTO = { items: IterationDTO[]; total: number };
 
 export type IssueFlowBucket = {
   /** see docs/specs/architecture/store-authority.md - UTC calendar day, `YYYY-MM-DD`. */
@@ -501,100 +288,21 @@ export type OverviewDTO = {
   issueFlow: OverviewMember<IssueFlow>;
 };
 
-/**
- * One plan row of the CURRENT execution graph, as a display fact set: status,
- * progress summary, completion instant and the plan file the row names. The
- * row's coordination block, frozen input, delivery route, lease and CAS
- * revision stay in the engine -- a display read publishes no mutation
- * credential.
- */
-export type RuntimePlanDTO = {
-  planId: string;
-  status: string | null;
-  progress: string | null;
-  doneAt: string | null;
-  file: string | null;
-};
-
-/**
- * One active-registered workflow of the CURRENT execution graph. This is the
- * graph as committed right now -- not the disposable projection -- reduced to
- * the facts a screen states: identity, lifecycle header, branch anchors and the
- * plan rows. The coordinator session, integration lease, execution tokens and
- * the raw graph never leave the engine.
- */
-export type RuntimeWorkflowDTO = {
-  id: string;
-  type: string;
-  status: string;
-  phase: string | null;
-  startedAt: string | null;
-  endedAt: string | null;
-  updatedAt: string | null;
-  branch: {
-    base: string | null;
-    source: string | null;
-    target: string | null;
-  };
-  plans: RuntimePlanDTO[];
-};
-
-/**
- * A terminal row the lifecycle adoption recorded, as a display fact: the
- * adopting session and the operation id stay in the engine.
- */
-export type RuntimeTerminalAdoptionDTO = {
-  id: string;
-  status: "completed" | "stopped" | "failed";
-  revision: number;
-  lifecycle_adopted_at: string;
-  adopt_reason: string;
-};
-
-/**
- * The runtime view: a paged, display-only read of the current execution graph.
- * Terminals outside the active registry are disclosed so a screen can show the
- * work the graph no longer lists, and the request's own `execution` observation
- * is the read's evidence -- the graph's CAS tokens are not republished.
- */
-export type RuntimeDTO = {
-  items: RuntimeWorkflowDTO[];
-  total: number;
-  terminalUnregistered: TerminalUnregisteredDTO[];
-  terminalAdoptions: RuntimeTerminalAdoptionDTO[];
-};
-
 /** The DTO each dashboard view answers with. */
 export type DashboardViewData = {
   issues: IssuePage;
   "issue-detail": IssueDetail | ProviderOnlyIssue;
-  workflows: WorkflowListDTO;
-  "workflow-detail": WorkflowDTO | null;
-  iterations: IterationListDTO;
-  "iteration-detail": IterationDTO | null;
-  runtime: RuntimeDTO;
   "issue-flow": IssueFlow;
-  /** see packages/engine/src/application/store-read.ts - collaboration-only: no execution store needed. */
   milestones: MilestoneRead;
   overview: OverviewDTO;
 };
 
-/** see docs/specs/architecture/store-authority.md - Which views refresh projected execution rows (the projection-observation rule). */
-const DASHBOARD_VIEWS: Record<DashboardView, { needsProjection: boolean }> = {
+/** All collaboration dashboard views read committed collaboration rows without refreshing projections. */
+const DASHBOARD_VIEWS: Record<DashboardView, { needsProjection: false }> = {
   issues: { needsProjection: false },
   "issue-detail": { needsProjection: false },
-  workflows: { needsProjection: true },
-  "workflow-detail": { needsProjection: true },
-  iterations: { needsProjection: true },
-  "iteration-detail": { needsProjection: true },
   "issue-flow": { needsProjection: false },
-  // see packages/engine/src/application/store-read.ts - purely collaboration, so no projection and no execution store.
   milestones: { needsProjection: false },
-  // see docs/specs/architecture/store-authority.md - Reads the live execution graph inside the transaction the handle already
-  // owns, so it never refreshes the projection it does not serve.
-  runtime: { needsProjection: false },
-  // see docs/specs/architecture/store-authority.md - A collaboration aggregate only: it joins non-projected collaboration tables,
-  // so it neither takes the projection refresh nor opens the execution store.
   overview: { needsProjection: false },
 };
 // see docs/specs/architecture/store-authority.md - ---------------------------------------------------------------------------
@@ -628,17 +336,6 @@ function requireId(filters: DashboardFilters, view: DashboardView): string {
   const id = text(filters.id);
   if (id === null) usage(`the ${view} view requires filters.id`);
   return id;
-}
-
-/** see docs/specs/architecture/store-authority.md - JSON text a projection column carries; a malformed value is empty, never a crash. */
-function parseJsonArray<T>(value: unknown): T[] {
-  if (typeof value !== "string" || value === "") return [];
-  try {
-    const parsed = JSON.parse(value) as unknown;
-    return Array.isArray(parsed) ? (parsed as T[]) : [];
-  } catch {
-    return [];
-  }
 }
 
 function errorCode(error: unknown): string {
@@ -955,23 +652,7 @@ function viewSources(view: DashboardView, filters: DashboardFilters): ViewSource
         collaboration: { scope: { kind: "milestone", key: "milestones:repository" }, required: true },
         execution: "not-requested",
       };
-    case "workflows":
-      return { documents: "required", collaboration: null, execution: "required" };
-    case "workflow-detail":
-      requireId(filters, "workflow-detail");
-      return { documents: "required", collaboration: null, execution: "required" };
-    case "iterations":
-      return { documents: "required", collaboration: null, execution: "required" };
-    case "iteration-detail":
-      requireId(filters, "iteration-detail");
-      return { documents: "required", collaboration: null, execution: "required" };
-    case "runtime":
-      // see docs/specs/architecture/store-authority.md - the live graph is execution-only: no corpus scan and no collaboration
-      // authority, so a broken document corpus or an unconfigured store cannot keep this view from answering.
-      return { documents: "not-requested", collaboration: null, execution: "required" };
     case "overview":
-      // see docs/specs/architecture/store-authority.md - collaboration-only: documents and the execution store are not part of
-      // this read, so an unreadable corpus or an unmigrated store degrades nothing here.
       return { documents: "not-requested", collaboration: { scope: { kind: "query", key: "overview:repository" }, required: true }, execution: "not-requested" };
   }
 }
@@ -1084,13 +765,6 @@ function collaborationSource(sources: StoreReadSources): StoreDb {
   return sources.collaboration.db;
 }
 
-function executionSource(sources: StoreReadSources): StoreDb {
-  if (sources.execution === null) {
-    throw new StoreError("store.not-initialized", "This view requires the execution authority, which was not opened for this read.");
-  }
-  return sources.execution.db;
-}
-
 function dashboardView(view: DashboardView, sources: StoreReadSources, filters: DashboardFilters): unknown {
   switch (view) {
     case "issues":
@@ -1101,16 +775,6 @@ function dashboardView(view: DashboardView, sources: StoreReadSources, filters: 
       return sources.remote === null
         ? readIssueDetail(collaborationSource(sources), requireId(filters, "issue-detail"))
         : remoteIssueRead(sources.remote, requireId(filters, "issue-detail")).detail;
-    case "workflows":
-      return readWorkflowList(sources, filters);
-    case "workflow-detail":
-      return readWorkflowDetail(sources, filters);
-    case "iterations":
-      return readIterationList(sources, filters);
-    case "iteration-detail":
-      return readIterationDetail(sources, filters);
-    case "runtime":
-      return readRuntime(sources, filters);
     case "issue-flow":
       return sources.remote === null
         ? readIssueFlow(collaborationSource(sources))
@@ -1522,29 +1186,6 @@ function iterationOfCompass(path: string): string {
   return parts[parts.length - 2] ?? path;
 }
 
-function iterationDocuments(sources: StoreReadSources): Map<string, DocumentIdentityDTO> {
-  const byId = new Map<string, DocumentIdentityDTO>();
-  for (const summary of sources.documents) {
-    const iterationId = compassIterationId(summary);
-    if (iterationId === null) continue;
-    if (!byId.has(iterationId)) byId.set(iterationId, toDocumentIdentity(summary));
-  }
-  return byId;
-}
-
-function planDocuments(sources: StoreReadSources): Map<string, DocumentIdentityDTO[]> {
-  const byId = new Map<string, DocumentIdentityDTO[]>();
-  for (const summary of sources.documents) {
-    if (summary.rootKind !== "plans") continue;
-    const planId = (summary.path.split("/").pop() ?? summary.path).replace(/\.md$/i, "");
-    const list = byId.get(planId) ?? [];
-    list.push(toDocumentIdentity(summary));
-    byId.set(planId, list);
-  }
-  for (const list of byId.values()) list.sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
-  return byId;
-}
-
 /**
  * The plan document a plan row owns: the candidate whose Git path its frozen
  * input names, else the only candidate when the id is unambiguous. A plan with no
@@ -1558,89 +1199,6 @@ export function documentForPlan(
   if (candidates === undefined) return null;
   if (frozenPath !== null) return candidates.find((candidate) => candidate.path === frozenPath) ?? null;
   return candidates.length === 1 ? (candidates[0] as DocumentIdentityDTO) : null;
-}
-
-
-// see docs/specs/architecture/store-authority.md - ---------------------------------------------------------------------------
-// Projection rows (current generation)
-// ---------------------------------------------------------------------------
-
-type ProjectedWorkflowRow = {
-  id: string;
-  type: string;
-  status: string;
-  phase: string | null;
-  started_at: string | null;
-  ended_at: string | null;
-  updated_at: string | null;
-  branch_base: string | null;
-  branch_source: string | null;
-  branch_target: string | null;
-  active_registration: number;
-};
-
-type ProjectedPlanRow = {
-  workflow_id: string;
-  plan_id: string;
-  status: string | null;
-  progress: string | null;
-  phase: string | null;
-  done_at: string | null;
-  input_pin_commit: string | null;
-};
-
-type ProjectedLeaseRow = {
-  workflow_id: string;
-  plan_id: string;
-  kind: string;
-  holder: string | null;
-  worktree_path: string | null;
-  expires_at: string | null;
-};
-
-type ProjectedCompassRow = {
-  iteration_id: string;
-  summary: string | null;
-  milestones_json: string;
-  plans_json: string;
-  started_at: string | null;
-  ended_at: string | null;
-  status: string | null;
-};
-
-type GeneratedRows = {
-  generation: number | null;
-  workflows: ProjectedWorkflowRow[];
-  plans: ProjectedPlanRow[];
-  leases: ProjectedLeaseRow[];
-  compasses: ProjectedCompassRow[];
-  planFiles: Map<string, string>;
-};
-
-function planInputKey(workflowId: string, planId: string): string {
-  return `${workflowId}\u0000${planId}`;
-}
-
-function readRegisteredPlanFiles(db: StoreDb): Map<string, string> {
-  const files = new Map<string, string>();
-  const rows = db.prepare("select workflow_id, plan_id, state_json from execution_plans").all() as Array<{
-    workflow_id: string;
-    plan_id: string;
-    state_json: string;
-  }>;
-  for (const row of rows) {
-    let state: unknown;
-    try {
-      state = JSON.parse(row.state_json);
-    } catch {
-      continue;
-    }
-    if (!isPlainObject(state)) continue;
-    const file = state.file;
-    if (typeof file !== "string" || file === "") continue;
-    files.set(planInputKey(row.workflow_id, row.plan_id), file);
-  }
-  return files;
 }
 
 /**
@@ -1672,389 +1230,6 @@ export function planDocumentFor(
 ): DocumentIdentityDTO | null {
   if (registeredFile !== undefined) return registeredPlanDocument(context, registeredFile);
   return documentForPlan(candidates, null);
-}
-
-/** see docs/specs/architecture/store-authority.md
- * Every projected row of the CURRENT generation, in one read. The projection is
- * disposable data: an absent generation yields empty sets and the envelope's
- * freshness block carries the honest `unavailable` disclosure.
- */
-function readGeneratedRows(db: StoreDb): GeneratedRows {
-  const generation = integer(
-    (db.prepare("select generation from projection_meta where id = 1").get() as { generation?: unknown } | undefined)?.generation,
-  );
-  if (generation === null) {
-    return { generation: null, workflows: [], plans: [], leases: [], compasses: [], planFiles: new Map() };
-  }
-  return {
-    generation,
-    workflows: db
-      .prepare(
-        "select id, type, status, phase, started_at, ended_at, updated_at, branch_base, branch_source, branch_target, active_registration " +
-          "from projection_workflows where generation = ? order by id asc",
-      )
-      .all(generation) as ProjectedWorkflowRow[],
-    plans: db
-      .prepare(
-        "select workflow_id, plan_id, status, progress, phase, done_at, input_pin_commit from projection_plans where generation = ? " +
-          "order by workflow_id asc, plan_id asc",
-      )
-      .all(generation) as ProjectedPlanRow[],
-    leases: db
-      .prepare(
-        "select workflow_id, plan_id, kind, holder, worktree_path, expires_at from projection_leases where generation = ? " +
-          "order by workflow_id asc, plan_id asc, kind asc",
-      )
-      .all(generation) as ProjectedLeaseRow[],
-    compasses: db
-      .prepare(
-        "select iteration_id, summary, milestones_json, plans_json, started_at, ended_at, status from projection_compasses where generation = ? " +
-          "order by iteration_id asc",
-      )
-      .all(generation) as ProjectedCompassRow[],
-    planFiles: readRegisteredPlanFiles(db),
-  };
-}
-
-function workflowDocument(
-  context: StoreContext,
-  workflow: { id: string; type: string },
-  compasses: Map<string, DocumentIdentityDTO>,
-  plans: Map<string, DocumentIdentityDTO[]>,
-  planFiles: ReadonlyMap<string, string>,
-): DocumentIdentityDTO | null {
-  if (workflow.type === "iteration") return compasses.get(workflow.id) ?? null;
-  return planDocumentFor(context, plans.get(workflow.id), planFiles.get(planInputKey(workflow.id, workflow.id)));
-}
-
-function toWorkflowDTO(
-  context: StoreContext,
-  row: ProjectedWorkflowRow,
-  planRows: ProjectedPlanRow[],
-  leases: ProjectedLeaseRow[],
-  compasses: Map<string, DocumentIdentityDTO>,
-  plans: Map<string, DocumentIdentityDTO[]>,
-  planFiles: ReadonlyMap<string, string>,
-): WorkflowDTO {
-  return {
-    id: row.id,
-    type: row.type,
-    status: row.status,
-    phase: row.phase,
-    startedAt: row.started_at,
-    endedAt: row.ended_at,
-    updatedAt: row.updated_at,
-    branch: {
-      base: row.branch_base,
-      source: row.branch_source,
-      target: row.branch_target,
-    },
-    activeRegistration: row.active_registration === 1,
-    document: workflowDocument(context, row, compasses, plans, planFiles),
-    plans: planRows.map((plan) => ({
-      workflowId: plan.workflow_id,
-      planId: plan.plan_id,
-      status: plan.status,
-      progress: plan.progress,
-      phase: plan.phase,
-      doneAt: plan.done_at,
-      inputPinCommit: plan.input_pin_commit,
-      document: planDocumentFor(context, plans.get(plan.plan_id), planFiles.get(planInputKey(row.id, plan.plan_id))),
-      leases: leases
-        .filter((lease) => lease.workflow_id === row.id && lease.plan_id === plan.plan_id)
-        .map((lease) => ({
-          workflowId: lease.workflow_id,
-          planId: lease.plan_id,
-          kind: lease.kind === "integration-merge" ? ("integration-merge" as const) : ("execution" as const),
-          holder: lease.holder,
-          worktreePath: lease.worktree_path,
-          expiresAt: lease.expires_at,
-        })),
-      badges: [],
-    })),
-    badges: [],
-  };
-}
-
-// see docs/specs/architecture/store-authority.md - ---------------------------------------------------------------------------
-// Workflow views
-// ---------------------------------------------------------------------------
-
-function readTerminalState(db: StoreDb): { unregistered: TerminalUnregisteredDTO[]; adopted: TerminalAdoptionDTO[] } {
-  const rows = db.prepare(
-    "select h.workflow_id, h.revision, h.state_json from execution_workflows h " +
-      "left join execution_registry r on r.workflow_id = h.workflow_id where r.workflow_id is null order by h.workflow_id",
-  ).all() as Array<{ workflow_id: string; revision: number; state_json: string }>;
-  const unregistered: TerminalUnregisteredDTO[] = [];
-  const adopted: TerminalAdoptionDTO[] = [];
-  for (const row of rows) {
-    const parsed: unknown = JSON.parse(row.state_json);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) continue;
-    const state = parsed as Record<string, unknown>;
-    if (state.status !== "completed" && state.status !== "stopped" && state.status !== "failed") continue;
-    if (typeof state.lifecycle_adopted_at === "string" && typeof state.adopt_reason === "string" &&
-        typeof state.adoption_actor_session_id === "string" && typeof state.adoption_operation_id === "string") {
-      adopted.push({
-        id: row.workflow_id, status: state.status, revision: row.revision,
-        lifecycle_adopted_at: state.lifecycle_adopted_at, adopt_reason: state.adopt_reason,
-        actor_session_id: state.adoption_actor_session_id, operation_id: state.adoption_operation_id,
-      });
-    } else {
-      unregistered.push({ id: row.workflow_id, status: state.status, revision: row.revision });
-    }
-  }
-  return { unregistered, adopted };
-}
-/**
- * see docs/specs/architecture/document-corpus.md - A detail view reports the document it
- * addresses and nothing else: a sibling's unreadable document degrades only its own rows.
- */
-function refuseAddressedDocument(
-  sources: StoreReadSources,
-  rootKind: DocumentRootKind,
-  id: string,
-): void {
-  const failure = sources.documentFailures.find((candidate) => candidate.rootKind === rootKind && candidate.addressedId === id);
-  if (failure === undefined) return;
-  throw new StoreReadError(
-    "store.read-corpus-unavailable",
-    `the ${failure.rootKind} document this record addresses could not be read ` +
-      `(${failure.path}: [${failure.code}] ${failure.message}). Fix that document and retry the read.`,
-  );
-}
-
-function readWorkflowList(
-  sources: StoreReadSources,
-  filters: DashboardFilters,
-): WorkflowListDTO {
-  const db = executionSource(sources);
-  const terminal = readTerminalState(db);
-  const { limit, offset } = paging(filters.limit, filters.offset);
-  const generated = readGeneratedRows(db);
-  if (generated.generation === null) {
-    return { items: [], total: 0,
-      ...(terminal.unregistered.length === 0 ? {} : { terminalUnregistered: terminal.unregistered }),
-      ...(terminal.adopted.length === 0 ? {} : { terminalAdoptions: terminal.adopted }),
-    };
-  }
-
-  const plansByWorkflow = new Map<string, ProjectedPlanRow[]>();
-  for (const plan of generated.plans) {
-    const list = plansByWorkflow.get(plan.workflow_id) ?? [];
-    list.push(plan);
-    plansByWorkflow.set(plan.workflow_id, list);
-  }
-
-  const scoped = generated.workflows.filter((workflow) => workflow.active_registration);
-  const page = scoped.slice(offset, offset + limit);
-  const compasses = iterationDocuments(sources);
-  const plans = planDocuments(sources);
-  return {
-    items: page.map((workflow) =>
-      toWorkflowDTO(sources.context, workflow, plansByWorkflow.get(workflow.id) ?? [], generated.leases, compasses, plans, generated.planFiles),
-    ),
-    total: scoped.length,
-    ...(terminal.unregistered.length === 0 ? {} : { terminalUnregistered: terminal.unregistered }),
-    ...(terminal.adopted.length === 0 ? {} : { terminalAdoptions: terminal.adopted }),
-  };
-}
-
-function readWorkflowDetail(sources: StoreReadSources, filters: DashboardFilters): WorkflowDTO | null {
-  const db = executionSource(sources);
-  const id = requireId(filters, "workflow-detail");
-  const generated = readGeneratedRows(db);
-  const workflow = generated.workflows.find((row) => row.id === id);
-  if (workflow === undefined) return null;
-  // The row's own document is the compass of an iteration workflow and the plan file of a plan one.
-  refuseAddressedDocument(sources, workflow.type === "iteration" ? "iterations" : "plans", id);
-  const plans = generated.plans.filter((plan) => plan.workflow_id === id);
-  return toWorkflowDTO(sources.context, workflow, plans, generated.leases, iterationDocuments(sources), planDocuments(sources), generated.planFiles);
-}
-
-// see docs/specs/architecture/store-authority.md - ---------------------------------------------------------------------------
-// Iteration views
-// ---------------------------------------------------------------------------
-
-/** see docs/specs/architecture/store-authority.md - The one compass row per iteration; first row wins, so a duplicated compass row keeps first-match semantics. */
-function compassesByIteration(generated: GeneratedRows): Map<string, ProjectedCompassRow> {
-  const byIteration = new Map<string, ProjectedCompassRow>();
-  for (const row of generated.compasses) {
-    if (!byIteration.has(row.iteration_id)) byIteration.set(row.iteration_id, row);
-  }
-  return byIteration;
-}
-
-function iterationMembershipPlanIds(
-  compassByIteration: Map<string, ProjectedCompassRow>,
-  iterationIds: readonly string[],
-): Map<string, string[]> {
-  const merged = new Map<string, string[]>();
-  for (const iterationId of iterationIds) {
-    const compassRow = compassByIteration.get(iterationId);
-    merged.set(iterationId, [...new Set(parseJsonArray<string>(compassRow?.plans_json))].sort());
-  }
-  return merged;
-}
-
-/**
- * C1's one derivation of the execution lifecycle. The projected `status` is a
- * free string, so the terminal arm is a CLOSED mapping against the workflow
- * domain's own terminal set: a terminal literal answers for itself, and any
- * other projected status is not terminal — it answers the vocabulary's
- * non-terminal arm rather than leaking an out-of-union literal.
- *
- * `active` IS that closed non-terminal arm, including a non-terminal projected
- * status on a row the registry does not list as active (`active_registration`
- * is the registry's only claim). Accepted limit, not a corruption code to
- * encode: docs/adr/implemented/architecture/2026-11-12-low-sweep-accepted-limits.md
- */
-function executionLifecycleOf(workflowRow: ProjectedWorkflowRow | undefined): IterationExecutionLifecycle {
-  if (workflowRow === undefined) return "none";
-  if (workflowRow.active_registration === 1) return "active";
-  return WORKFLOW_TERMINAL_STATUSES.find((status) => status === workflowRow.status) ?? "active";
-}
-
-function composeIteration(
-  context: StoreContext,
-  iterationId: string,
-  document: DocumentIdentityDTO | null,
-  generated: GeneratedRows,
-  compassRow: ProjectedCompassRow | undefined,
-  planIds: readonly string[],
-  planDocs: Map<string, DocumentIdentityDTO[]>,
-  planFiles: ReadonlyMap<string, string>,
-): IterationDTO {
-  const badges: DashboardBadge[] = [];
-  if (generated.generation === null) badges.push("execution-unavailable");
-  const workflowRow = generated.workflows.find((row) => row.id === iterationId && row.type === "iteration");
-
-  const plans: IterationPlanDTO[] = planIds.map((planId) => {
-    // see docs/specs/architecture/store-authority.md - Scope by the projection's own (workflow_id, plan_id) key: the
-    // iteration's own row wins, and a plan not yet executing under the
-    // iteration may still surface its dedicated plan-workflow row
-    // (workflow_id == plan_id). A third workflow's row sharing the plan id is
-    // never this plan's execution state.
-    const executionRow =
-      generated.plans.find((plan) => plan.plan_id === planId && plan.workflow_id === iterationId) ??
-      generated.plans.find((plan) => plan.plan_id === planId && plan.workflow_id === planId);
-    const registeredFile = executionRow === undefined ? undefined : planFiles.get(planInputKey(executionRow.workflow_id, planId));
-    if (executionRow === undefined) {
-      return { planId, document: planDocumentFor(context, planDocs.get(planId), registeredFile), execution: null, inputPinCommit: null, badges: ["execution-unavailable"] };
-    }
-    return {
-      planId,
-      document: planDocumentFor(context, planDocs.get(planId), registeredFile),
-      execution: {
-        workflowId: executionRow.workflow_id,
-        status: executionRow.status,
-        progress: executionRow.progress,
-        phase: executionRow.phase,
-        doneAt: executionRow.done_at,
-      },
-      inputPinCommit: executionRow.input_pin_commit,
-      badges: [],
-    };
-  });
-
-  return {
-    iterationId,
-    document,
-    compass:
-      compassRow === undefined
-        ? null
-        : {
-            iterationId,
-            summary: compassRow.summary,
-            milestones: parseJsonArray<MilestoneDTO>(compassRow.milestones_json),
-            startedAt: compassRow.started_at,
-            endedAt: compassRow.ended_at,
-            status: compassRow.status,
-          },
-    workflow:
-      workflowRow === undefined
-        ? null
-        : {
-            id: workflowRow.id,
-            status: workflowRow.status,
-            phase: workflowRow.phase,
-            activeRegistration: workflowRow.active_registration === 1,
-          },
-    // see docs/specs/architecture/store-authority.md - C1: the execution lifecycle derives here and nowhere else.
-    executionLifecycle: executionLifecycleOf(workflowRow),
-    plans,
-    gateStep: gateStepOf(compassRow?.status, plans),
-    badges,
-  };
-}
-
-/** see docs/specs/architecture/store-authority.md
- * The furthest iteration-lifecycle step the STORE PROVES (Start / Execute /
- * Close / PR delivery), from facts the DTO already carries. No compass row is
- * the absent arm -- null, not step 1. Step 5 (Merge ready) is never derived:
- * the merge happens outside the harness and no store row records it.
- *
- * Close needs EVIDENCE: a non-empty plan set whose every row is `Done`. An
- * empty set is not proof of anything (`every` would be vacuously true), and the
- * store's own gate agrees -- `evaluatePhaseGate` leaves Execute only with a
- * non-empty registered set (`iteration.ts` `registered.length > 0`). A locked
- * iteration with no plan links yet is Execute (2).
- *
- * `null` therefore covers two causes, which the DTO distinguishes with its
- * `badges`: no compass row for this iteration, or no published execution
- * projection at all (`badges` then carries "execution-unavailable").
- *
- * A compass ROW with no status is a defensive arm, not a store state the
- * producer can create (`validateCompassShape` admits only the closed status
- * values), and it answers step 1 for the same reason an unproven status does:
- * the row proves a compass exists and nothing further. A `completed` compass
- * answers 4 even when a plan row is not `Done` -- close wrote `completed`, and a
- * stale plan row cannot un-close the iteration.
- */
-function gateStepOf(
-  compassStatus: string | null | undefined,
-  plans: readonly IterationPlanDTO[],
-): IterationGateStep | null {
-  if (compassStatus === undefined) return null;
-  if (compassStatus !== "locked" && compassStatus !== "completed") return 1;
-  if (compassStatus === "completed") return 4;
-  return plans.length > 0 && plans.every((plan) => plan.execution?.status === "Done") ? 3 : 2;
-}
-
-function orderedIterations(sources: StoreReadSources): Array<[string, DocumentIdentityDTO]> {
-  return [...iterationDocuments(sources).entries()].sort((left, right) => {
-    if (left[1].title !== right[1].title) return left[1].title < right[1].title ? -1 : 1;
-    return left[0] < right[0] ? -1 : left[0] > right[0] ? 1 : 0;
-  });
-}
-
-function readIterationList(sources: StoreReadSources, filters: DashboardFilters): IterationListDTO {
-  const db = executionSource(sources);
-  const { limit, offset } = paging(filters.limit, filters.offset);
-  const generated = readGeneratedRows(db);
-  const all = orderedIterations(sources);
-  const compassByIteration = compassesByIteration(generated);
-  const planIds = iterationMembershipPlanIds(compassByIteration, all.map(([iterationId]) => iterationId));
-  const planDocs = planDocuments(sources);
-  const page = all.slice(offset, offset + limit);
-  return {
-    items: page.map(([iterationId, document]) =>
-      composeIteration(sources.context, iterationId, document, generated, compassByIteration.get(iterationId), planIds.get(iterationId) ?? [], planDocs, generated.planFiles),
-    ),
-    total: all.length,
-  };
-}
-
-function readIterationDetail(sources: StoreReadSources, filters: DashboardFilters): IterationDTO | null {
-  const db = executionSource(sources);
-  const iterationId = requireId(filters, "iteration-detail");
-  refuseAddressedDocument(sources, "iterations", iterationId);
-  const generated = readGeneratedRows(db);
-  const compassByIteration = compassesByIteration(generated);
-  const document = iterationDocuments(sources).get(iterationId) ?? null;
-  const compassRow = compassByIteration.get(iterationId);
-  if (document === null && compassRow === undefined) return null;
-  const planIds = iterationMembershipPlanIds(compassByIteration, [iterationId]).get(iterationId) ?? [];
-  return composeIteration(sources.context, iterationId, document, generated, compassRow, planIds, planDocuments(sources), generated.planFiles);
 }
 
 // see docs/specs/architecture/store-authority.md - ---------------------------------------------------------------------------
@@ -2116,111 +1291,4 @@ function readResidualCounts(db: StoreDb): { open: number; bySeverity: ResidualCo
   }
   const open = bySeverity.critical + bySeverity.high + bySeverity.medium + bySeverity.low + bySeverity.nit;
   return { open, bySeverity };
-}
-
-// see docs/specs/architecture/store-authority.md - ---------------------------------------------------------------------------
-// Runtime view
-// ---------------------------------------------------------------------------
-
-/**
- * see docs/specs/architecture/store-authority.md - dashboard view reads.
- * The current execution graph, paged and reduced to display facts. It is served
- * INSIDE the read transaction the handle already owns by the same decoder every
- * other state read uses (`readExecutionStateGraph`), so the rows, the
- * observation's revision and the store identity describe one committed
- * snapshot -- a second handle here would be the nested read the read boundary refuses
- * instead.
- *
- * A missing store, an execution schema below the domain's floor and a
- * non-ACTIVE authority all refuse: an empty page would read as "no work is
- * running", and that is exactly the claim this view may not make when it cannot
- * see the graph.
- */
-function readRuntime(sources: StoreReadSources, filters: DashboardFilters): RuntimeDTO {
-  const handle = sources.execution;
-  if (handle === null) {
-    throw new StoreError(
-      "store.not-initialized",
-      "The runtime view reads the current execution graph, which requires the execution authority this read did not open.",
-    );
-  }
-  const tx: ExecutionTransaction = {
-    db: handle.db,
-    storeId: handle.storeId,
-    epoch: handle.epoch,
-    execution: handle.execution,
-  };
-  assertActiveExecutionAuthority(tx, "The runtime view reads the current execution graph, which requires an ACTIVE execution authority.");
-  const state = readExecutionStateGraph(tx).data;
-  const { limit, offset } = paging(filters.limit, filters.offset);
-  const rows = state.workflows.map(runtimeWorkflow);
-  return {
-    items: rows.slice(offset, offset + limit),
-    total: rows.length,
-    terminalUnregistered: (state.terminalUnregistered ?? []).map((entry) => ({
-      id: entry.id,
-      status: entry.status,
-      revision: entry.revision,
-    })),
-    terminalAdoptions: (state.terminalAdoptions ?? []).map((entry) => ({
-      id: entry.id,
-      status: entry.status,
-      revision: entry.revision,
-      lifecycle_adopted_at: entry.lifecycle_adopted_at,
-      adopt_reason: entry.adopt_reason,
-    })),
-  };
-}
-
-/** see docs/specs/architecture/store-authority.md - One graph workflow as display facts: the tokens, coordinator session, lease, frozen input and delivery route stay in the engine. */
-function runtimeWorkflow(entry: ExecutionState["workflows"][number]): RuntimeWorkflowDTO {
-  const state = entry.state;
-  const branch: WorkflowBranchAnchors | undefined = state.branch;
-  return {
-    id: state.id,
-    type: state.type,
-    status: state.status,
-    phase: text(state.phase),
-    startedAt: text(state.started_at),
-    endedAt: text(state.ended_at),
-    updatedAt: text(state.updated_at),
-    branch: {
-      base: text(branch?.base),
-      source: deliveryBranchOf(branch) ?? null,
-      target: text(branch?.target),
-    },
-    plans: entry.plans.map(runtimePlan),
-  };
-}
-
-/**
- * One graph plan row: `id` is the row's validated key (a row that does not
- * describe its own key is refused by the decoder, never invented here), and the
- * published progress is the summary the plan's own
- * `progressExecutionPlan` recorded under `coordination.progress`.
- *
- * The coordination block is where a progress write lands, so reading a display
- * field off the row itself answered `null` for every plan that ever progressed.
- * The block's other members -- status, evidence paths, track branches -- stay in
- * the engine: this read publishes the summary and nothing else.
- *
- * see docs/specs/architecture/store-authority.md
- */
-function runtimePlan(view: ExecutionPlanView): RuntimePlanDTO {
-  const row = view.plan;
-  const planId = rowPlanId(row);
-  if (planId === undefined) {
-    throw new StoreError(
-      "store.corrupt",
-      "an execution plan row carries no plan id, so it cannot be named. Inspect the stored rows with `mstar status validate`; " +
-        "a row whose key is missing is repaired by its owning workflow, not by this read.",
-    );
-  }
-  return {
-    planId,
-    status: text(row.status),
-    progress: text(view.coordination?.progress?.summary),
-    doneAt: text(row.done_at),
-    file: text(row.file),
-  };
 }

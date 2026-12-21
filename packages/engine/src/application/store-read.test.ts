@@ -39,9 +39,7 @@ import {
   queryOpenIssueRollup,
   withStoreRead,
   type IssueFlow,
-  type IterationListDTO,
-  type ReadEnvelope,
-  type WorkflowDTO,
+  type StoreReadQuery,
 } from "./store-read.js";
 
 const ROOT = mkdtempSync(join(nodeOs.tmpdir(), "mstar-store-read-"));
@@ -489,12 +487,9 @@ describe("milestone views", () => {
     const resolved = await withStoreRead(context, queryMilestones());
     expect(resolved.data.milestones[0]).toMatchObject({ totalIssues: 1, openIssues: 0, resolvedIssues: 1 });
 
-    // A milestone-only read needs no projection refresh, so a later
-    // projection-consuming read adopts the unchanged published generation and
-    // the milestone grouping is answered from the committed rows either way
-    // (issue #428: the retired file route's status.json is no longer a
-    // projection source).
-    const refreshed = await withStoreRead(context, queryDashboard("workflows"));
+    // A milestone-only read needs no projection refresh, and the milestone
+    // grouping is answered from the committed rows directly.
+    const refreshed = await withStoreRead(context, projectionProbe());
     expect(refreshed.projection.freshness).toBe("current");
     expect(refreshed.projection.generation).toBeGreaterThanOrEqual(generation);
     const after = await withStoreRead(context, queryMilestones());
@@ -595,18 +590,48 @@ describe("milestone views", () => {
 
 // ---------------------------------------------------------------------------
 
+function projectionProbe(): StoreReadQuery<string[]> {
+  return {
+    view: "projection-probe",
+    needsProjection: true,
+    documents: "not-requested",
+    collaboration: null,
+    execution: "required",
+    run: ({ execution }) => {
+      if (execution === null) throw new Error("fixture: execution source required");
+      const rows = execution.db
+        .prepare("select id from projection_workflows where active_registration = 1 order by id asc")
+        .all() as Array<{ id: string }>;
+      return { data: rows.map((row) => row.id) };
+    },
+  };
+}
+
+function documentProbe(): StoreReadQuery<{ paths: string[]; failedPaths: string[] }> {
+  return {
+    view: "document-probe",
+    needsProjection: false,
+    documents: "required",
+    collaboration: null,
+    execution: "not-requested",
+    run: ({ documents, documentFailures }) => ({
+      data: {
+        paths: documents.map((document) => document.path),
+        failedPaths: documentFailures.map((failure) => failure.path),
+      },
+    }),
+  };
+}
+
 describe("read envelope and transaction", () => {
   test("an execution observation publishes only its timestamp", async () => {
     const { context } = await projectedWorkspace("envelope-");
-    const envelope = await withStoreRead(context, queryDashboard("workflows"));
+    const envelope = await withStoreRead(context, projectionProbe());
     expect(envelope.storeRevision).toBeNull();
     expect(envelope.execution).toEqual({ asOf: expect.any(String) });
     for (const component of ["storeId", "epoch", "revision"]) {
       expect(envelope.execution).not.toHaveProperty(component);
     }
-    // A projection view refreshes before it reads, so this request publishes
-    // the current generation itself. The disclosure must name exactly the
-    // generation the store holds now, not the fixture's earlier count.
     const handle = await openStore(context, "read");
     try {
       const published = handle.db.prepare("select generation from projection_meta where id = 1").get() as {
@@ -619,7 +644,7 @@ describe("read envelope and transaction", () => {
     expect(envelope.projection.freshness).toBe("current");
     expect(envelope.projection.builtAt).not.toBeNull();
     expect(envelope.projection.diagnostics).toEqual([]);
-    expect(envelope.data.items.map((item) => item.id)).toEqual(["wf-read"]);
+    expect(envelope.data).toEqual(["wf-read"]);
   });
 
   test("an unavailable execution observation publishes only a null timestamp and code", async () => {
@@ -692,7 +717,7 @@ describe("read envelope and transaction", () => {
     const context: StoreContext = { harnessDir: join(dir, ".mstar") };
     await expect(withStoreRead(context, queryDashboard("issues"))).rejects.toMatchObject({ code: "collaboration.not-initialized" });
     await expect(withStoreRead(context, queryIssueFlow())).rejects.toMatchObject({ code: "collaboration.not-initialized" });
-    await expect(withStoreRead(context, queryDashboard("workflows"))).rejects.toMatchObject({ code: "store.not-initialized" });
+    await expect(withStoreRead(context, projectionProbe())).rejects.toMatchObject({ code: "store.not-initialized" });
   });
 
   test("a staged store is refused, never served as read authority", async () => {
@@ -718,7 +743,7 @@ describe("read envelope and transaction", () => {
         db.exec(`drop table ${table}`);
       }
     });
-    const failure = await withStoreRead(context, queryDashboard("workflows")).catch((error: unknown) => error);
+    const failure = await withStoreRead(context, projectionProbe()).catch((error: unknown) => error);
     expect(failure).toMatchObject({ code: "projection.schema-outdated" });
     expect((failure as Error).message).toContain("initialize a fresh execution store");
     expect(await withStoreRead(context, queryDashboard("issues"))).toMatchObject({ data: { total: 0 } });
@@ -727,9 +752,13 @@ describe("read envelope and transaction", () => {
   test("request shapes outside the contract are usage refusals, not empty pages", async () => {
     const { context } = await workspace("usage-");
     expect(() => queryDashboard("nope" as never)).toThrow(/unknown dashboard view/);
+    expect(() => queryDashboard("workflows" as never)).toThrow(/unknown dashboard view/);
+    expect(() => queryDashboard("workflow-detail" as never)).toThrow(/unknown dashboard view/);
+    expect(() => queryDashboard("iterations" as never)).toThrow(/unknown dashboard view/);
+    expect(() => queryDashboard("iteration-detail" as never)).toThrow(/unknown dashboard view/);
+    expect(() => queryDashboard("runtime" as never)).toThrow(/unknown dashboard view/);
     await expect(withStoreRead(context, { view: "issues" } as never)).rejects.toMatchObject({ exitCode: 2 });
     expect(() => queryDashboard("issue-detail")).toThrow();
-    expect(() => queryDashboard("workflow-detail")).toThrow();
     expect(() => queryDashboard("issues", { issue: { limit: 201 } })).toThrow();
     expect(() => queryDashboard("issues", { issue: { offset: -1 } })).toThrow();
     await expect(withStoreRead(context, queryDashboard("issues", { issue: { kind: "toString" as never } }))).rejects.toMatchObject({
@@ -747,11 +776,9 @@ describe("document discovery snapshot", () => {
     writeDocument(context.harnessDir, "iterations/iter-read/delivery-compass.md", compassDocument("iter-read", []));
     const reads = countMarkdownReads();
     try {
-      const envelope = await withStoreRead(context, { ...queryDashboard("iterations"), needsProjection: false });
+      const envelope = await withStoreRead(context, documentProbe());
       expect(envelope.documentToken).toMatch(/^[0-9a-f]{64}$/);
-      expect(envelope.data.items).toMatchObject([
-        { iterationId: "iter-read", document: { path: ".mstar/iterations/iter-read/delivery-compass.md" } },
-      ]);
+      expect(envelope.data.paths).toEqual([".mstar/iterations/iter-read/delivery-compass.md"]);
     } finally {
       reads.restore();
     }
@@ -760,7 +787,7 @@ describe("document discovery snapshot", () => {
 
   test("a corpus edit during the read settles on one retry, and a corpus that keeps moving refuses", async () => {
     const { context } = await workspace("document-snapshot-change-");
-    const base = queryDashboard("iterations");
+    const base = documentProbe();
     let invocation = 0;
     const settled = await withStoreRead(context, {
       view: base.view,
@@ -777,8 +804,8 @@ describe("document discovery snapshot", () => {
       },
     });
     expect(invocation).toBe(2);
-    expect(settled.data.items).toMatchObject([{ iterationId: "iter-late" }]);
-    const stable = await withStoreRead(context, { ...base, needsProjection: false });
+    expect(settled.data.paths).toEqual([".mstar/iterations/iter-late/delivery-compass.md"]);
+    const stable = await withStoreRead(context, base);
     expect(settled.documentToken).toBe(stable.documentToken);
 
     let moving = 0;
@@ -815,27 +842,20 @@ describe("document discovery snapshot", () => {
     });
     expect((await withStoreRead(context, queryMilestoneNames())).data).toMatchObject({ milestones: [] });
 
-    // see packages/engine/src/application/store-read.ts - discovery reads the roots the workflow and
-    // iteration views consume (`plans`, `iterations`), so a broken knowledge root is never addressed.
-    const iterations = await withStoreRead(context, { ...queryDashboard("iterations"), needsProjection: false });
-    expect(iterations.data).toMatchObject({ items: [], total: 0 });
-    expect(iterations.documentToken).toMatch(/^[0-9a-f]{64}$/);
+    const scanned = await withStoreRead(context, documentProbe());
+    expect(scanned.data.paths).toEqual([]);
+    expect(scanned.documentToken).toMatch(/^[0-9a-f]{64}$/);
   });
 
-  test("an unreadable document under a consumed root degrades to the survivors, and its own detail reports it", async () => {
+  test("an unreadable document under a consumed root is isolated from healthy survivors", async () => {
     const { context, harness } = await workspace("document-snapshot-oversize-");
     writeDocument(harness, "iterations/iter-good/delivery-compass.md", compassDocument("iter-good", []));
     mkdirSync(join(harness, "iterations", "iter-huge"), { recursive: true });
     writeFileSync(join(harness, "iterations", "iter-huge", "delivery-compass.md"), Buffer.alloc(MAX_DOCUMENT_BYTES + 1, 0x61));
 
-    const iterations = await withStoreRead(context, { ...queryDashboard("iterations"), needsProjection: false });
-    expect((iterations.data as IterationListDTO).items.map((item) => item.iterationId)).toEqual(["iter-good"]);
-
-    const failure = await withStoreRead(context, { ...queryDashboard("iteration-detail", { id: "iter-huge" }), needsProjection: false }).catch(
-      (error: unknown) => error,
-    );
-    expect(failure).toMatchObject({ code: "store.read-corpus-unavailable" });
-    expect(String((failure as Error).message)).toContain("iter-huge/delivery-compass.md");
+    const scanned = await withStoreRead(context, documentProbe());
+    expect(scanned.data.paths).toEqual([".mstar/iterations/iter-good/delivery-compass.md"]);
+    expect(scanned.data.failedPaths.some((path) => path.includes("iter-huge/delivery-compass.md"))).toBe(true);
   });
 
   test("a refused corpus entry that is not a document still refuses the read", async () => {
@@ -845,9 +865,7 @@ describe("document discovery snapshot", () => {
     mkdirSync(join(dir, "docs"), { recursive: true });
     symlinkSync(join(dir, "docs"), join(harness, "plans", "linked"));
 
-    const failure = await withStoreRead(context, { ...queryDashboard("iterations"), needsProjection: false }).catch(
-      (error: unknown) => error,
-    );
+    const failure = await withStoreRead(context, documentProbe()).catch((error: unknown) => error);
     expect(failure).toMatchObject({ code: "store.read-corpus-unavailable" });
     expect(String((failure as Error).message)).toContain("linked");
   });
@@ -1167,412 +1185,6 @@ describe("issue flow", () => {
   });
 });
 
-describe("projection views", () => {
-  test("old-generation disclosure survives current issue edits", async () => {
-    const { context } = await projectedWorkspace("old-generation-");
-    const published = await withStoreRead(context, queryDashboard("workflows"));
-    // The projection view refreshes before reading, so the generation this
-    // request discloses IS the store's current publication.
-    const generation = published.projection.generation;
-    expect(generation).not.toBeNull();
-
-    await withWrite(context, (db) => seedIssue(db, { id: "I-000001", title: "edited later", registeredAt: "2026-09-18" }));
-
-    const issues = await withStoreRead(context, queryDashboard("issues"));
-    expect(issues.data.total).toBe(1);
-    expect(issues.projection.observed).toBe(false);
-    expect(issues.projection.generation).toBeNull();
-    expect(issues.storeRevision).not.toBeNull();
-
-    // A projection read refreshes and ADOPTS the current generation when the
-    // source fingerprint is unchanged (no rewrite), so it discloses the store's
-    // actual published generation while the data itself is unchanged.
-    const refreshed = await withStoreRead(context, queryDashboard("workflows"));
-    expect(refreshed.projection.freshness).toBe("current");
-    expect(refreshed.data.items.map((item) => item.id)).toEqual(["wf-read"]);
-    const handle = await openStore(context, "read");
-    try {
-      const published = handle.db.prepare("select generation from projection_meta where id = 1").get() as {
-        generation: number | null;
-      };
-      expect(refreshed.projection.generation).toBe(published.generation);
-    } finally {
-      handle.close();
-    }
-  });
-
-  test("workflows join their Git plan document by id and never leak a session payload", async () => {
-    const { context, pin } = await projectedWorkspace("workflow-join-");
-    const envelope = await withStoreRead(context, queryDashboard("workflows"));
-    const workflow = envelope.data.items[0] as WorkflowDTO;
-    expect(workflow.type).toBe("plan");
-    expect(workflow.status).toBe("running");
-    expect(workflow.phase).toBe("phase-2-execute");
-    expect(workflow.activeRegistration).toBe(true);
-    expect(workflow.document).toMatchObject({
-      path: ".mstar/plans/wf-read.md",
-      title: "Plan wf-read",
-      documentKind: "plan",
-    });
-    expect(workflow.badges).toEqual([]);
-    expect(workflow.plans.map((plan) => plan.planId)).toEqual(["wf-read"]);
-    expect(workflow.plans[0]?.progress).toBe("half way");
-    expect(pin.commit).toMatch(/^[0-9a-f]{40}$/);
-    expect(workflow.plans[0]?.inputPinCommit).toBe(pin.commit);
-    expect(workflow.plans[0]?.document).toMatchObject({ title: "Plan wf-read" });
-    expect(workflow.plans[0]?.badges).toEqual([]);
-    expect(workflow.plans[0]?.leases.map((lease) => lease.kind)).toEqual(["integration-merge"]);
-
-    const detail = await withStoreRead(context, queryDashboard("workflow-detail", { id: "wf-read" }));
-    expect(detail.data).toEqual(workflow);
-    expect((await withStoreRead(context, queryDashboard("workflow-detail", { id: "nope" }))).data).toBeNull();
-  });
-
-  test("a workflow whose plan document is absent reads no document instead of a guessed join", async () => {
-    const { context, harness } = await workspace("workflow-unlinked-");
-    const created = await readExecutionState(context);
-    const caller: ExecutionCaller = { sessionId: "unlinked-coordinator", role: "coordinator", workflowId: "wf-read" };
-    await createExecutionWorkflow({ harnessDir: harness, caller }, {
-      entry: { id: "wf-read", type: "plan", started_at: STARTED_AT, dir: "workflows/wf-read" },
-      snapshot: {
-        schema_version: 1, id: "wf-read", type: "plan", status: "running", started_at: STARTED_AT,
-        updated_at: STARTED_AT, phase: "phase-2-execute",
-        branch: { base: "main", work: "feature/wf-read", target: "main" },
-        plans: [{ id: "wf-read", title: "Plan wf-read", file: "plans/wf-read.md", status: "InProgress" }],
-        delivery_kind: "development",
-      } as never,
-      expected: created.token,
-      operationId: "unlinked-create",
-    });
-    await refreshProjections(context);
-
-    const envelope = await withStoreRead(context, queryDashboard("workflows"));
-    const workflow = envelope.data.items[0] as WorkflowDTO;
-    expect(workflow.document).toBeNull();
-    expect(workflow.badges).toEqual([]);
-    expect(workflow.plans[0]?.document).toBeNull();
-    expect(workflow.plans[0]?.inputPinCommit).toBeNull();
-    expect(workflow.plans[0]?.status).toBe("InProgress");
-  });
-
-  test("a plan document edited after publication is read from its current bytes", async () => {
-    const { context, harness } = await projectedWorkspace("workflow-pin-");
-    const before = (await withStoreRead(context, queryDashboard("workflows"))).data.items[0] as WorkflowDTO;
-    writeDocument(harness, "plans/wf-read.md", planDocument("wf-read", "Renamed plan"));
-    const after = (await withStoreRead(context, queryDashboard("workflows"))).data.items[0] as WorkflowDTO;
-    expect(after.document?.path).toBe(before.document?.path);
-    expect(after.document?.title).toBe("Renamed plan");
-    expect(after.document?.sha256).not.toBe(before.document?.sha256);
-    expect(after.plans[0]?.document?.title).toBe("Renamed plan");
-  });
-
-  test("an iteration discloses its compass document and compass-declared plan membership before any workflow starts", async () => {
-    const { context, harness } = await projectedWorkspace("iteration-");
-    const envelope = await withStoreRead(context, queryDashboard("iterations"));
-    const iteration = envelope.data.items[0];
-    expect(envelope.data.total).toBe(1);
-    expect(iteration?.iterationId).toBe("iter-read");
-    expect(iteration?.document).toMatchObject({
-      path: ".mstar/iterations/iter-read/delivery-compass.md",
-      documentKind: "compass",
-    });
-    expect(iteration?.compass?.summary).toContain("Reading the issue store");
-    expect(iteration?.compass?.milestones).toEqual([{ milestone: "Read boundary", target: "2026-09-20", status: "pending" }]);
-    expect(iteration?.plans.map((plan) => plan.planId)).toEqual(["wf-read"]);
-    expect(iteration?.plans[0]?.execution?.workflowId).toBe("wf-read");
-    expect(iteration?.plans[0]?.execution?.progress).toBe("half way");
-    expect(iteration?.badges).toEqual([]);
-
-    writeDocument(harness, "iterations/iter-planned/delivery-compass.md", compassDocument("iter-planned", ["plan-planned"]));
-    writeDocument(harness, "plans/plan-planned.md", planDocument("plan-planned", "Planned plan"));
-    const listed = await withStoreRead(context, queryDashboard("iterations", { limit: 200 }));
-    const planned = listed.data.items.find((item) => item.iterationId === "iter-planned");
-    expect(planned?.compass).not.toBeNull();
-    expect(planned?.plans.map((plan) => plan.planId)).toEqual(["plan-planned"]);
-    expect(planned?.plans[0]?.document).toMatchObject({ title: "Planned plan" });
-    expect(planned?.plans[0]?.execution).toBeNull();
-    expect(planned?.plans[0]?.badges).toEqual(["execution-unavailable"]);
-    const ordered = listed.data.items.map((item) => item.document?.title ?? "");
-    expect(ordered).toEqual([...ordered].sort());
-
-    const detail = await withStoreRead(context, queryDashboard("iteration-detail", { id: "iter-read" }));
-    expect(detail.data?.iterationId).toBe("iter-read");
-    expect((await withStoreRead(context, queryDashboard("iteration-detail", { id: "iter-absent" }))).data).toBeNull();
-  });
-
-  test("a registered iteration joins by its declared id and reads a compass the iteration root does not hold", async () => {
-    const { harness, context } = await workspace("registered-compass-");
-    writeDocument(harness, "iterations/package/delivery-compass.md", compassDocument("release-a", []));
-    writeDocument(harness, "delivery-compass.md", compassDocument("release-b", []));
-    for (const [id, compassRef] of [
-      ["release-a", "iterations/package/delivery-compass.md"],
-      ["release-b", "delivery-compass.md"],
-    ] as const) {
-      const seeded = await readExecutionState(context);
-      await createExecutionWorkflow(
-        { harnessDir: harness, caller: { sessionId: `${id}-coordinator`, role: "coordinator", workflowId: id } },
-        {
-          entry: { id, type: "iteration", started_at: STARTED_AT, dir: `workflows/${id}` },
-          snapshot: {
-            schema_version: 1, id, type: "iteration", status: "running", started_at: STARTED_AT, updated_at: STARTED_AT,
-            phase: "phase-2-execute", branch: { base: "main", target: "main" },
-            plans: [], compass_ref: compassRef,
-          } as never,
-          expected: seeded.token,
-          operationId: `create-${id}`,
-        },
-      );
-    }
-
-    const listed = await withStoreRead(context, queryDashboard("iterations", { limit: 200 }));
-    expect(
-      Object.fromEntries(listed.data.items.map((item) => [item.iterationId, [item.document?.path, item.workflow?.id, item.executionLifecycle]])),
-    ).toEqual({
-      "release-a": [".mstar/iterations/package/delivery-compass.md", "release-a", "active"],
-      "release-b": [".mstar/delivery-compass.md", "release-b", "active"],
-    });
-
-    const detail = await withStoreRead(context, queryDashboard("iteration-detail", { id: "release-b" }));
-    expect(detail.data).toMatchObject({
-      iterationId: "release-b",
-      document: { path: ".mstar/delivery-compass.md", documentKind: "compass" },
-      compass: { iterationId: "release-b", status: "active" },
-      workflow: { id: "release-b", activeRegistration: true },
-    });
-  });
-
-  test("a registered iteration reads its own compass pointer over a discovered compass with the same id", async () => {
-    const { harness, context } = await workspace("registered-compass-priority-");
-    writeDocument(
-      harness,
-      "iterations/package/delivery-compass.md",
-      compassDocument("release-a", []).replace("Reading the issue store is the whole point of this iteration.", "Registered pointer narrative."),
-    );
-    writeDocument(
-      harness,
-      "iterations/archive/delivery-compass.md",
-      compassDocument("release-a", []).replace("Reading the issue store is the whole point of this iteration.", "Discovered duplicate narrative."),
-    );
-    const seeded = await readExecutionState(context);
-    await createExecutionWorkflow(
-      { harnessDir: harness, caller: { sessionId: "release-a-coordinator", role: "coordinator", workflowId: "release-a" } },
-      {
-        entry: { id: "release-a", type: "iteration", started_at: STARTED_AT, dir: "workflows/release-a" },
-        snapshot: {
-          schema_version: 1, id: "release-a", type: "iteration", status: "running", started_at: STARTED_AT, updated_at: STARTED_AT,
-          phase: "phase-2-execute", branch: { base: "main", target: "main" },
-          plans: [], compass_ref: "iterations/package/delivery-compass.md",
-        } as never,
-        expected: seeded.token,
-        operationId: "create-release-a",
-      },
-    );
-
-    const listed = await withStoreRead(context, queryDashboard("iterations", { limit: 200 }));
-    expect(listed.data.items.map((item) => [item.iterationId, item.document?.path, item.compass?.summary])).toEqual([
-      ["release-a", ".mstar/iterations/package/delivery-compass.md", "Registered pointer narrative."],
-    ]);
-  });
-
-  test("a registered compass outside the iterations root stays authoritative over a same-id discovered compass", async () => {
-    const { harness, context } = await workspace("registered-compass-outside-");
-    writeDocument(
-      harness,
-      "delivery-compass.md",
-      compassDocument("release-b", []).replace("Reading the issue store is the whole point of this iteration.", "Harness root narrative."),
-    );
-    writeDocument(
-      harness,
-      "iterations/archive/delivery-compass.md",
-      compassDocument("release-b", []).replace("Reading the issue store is the whole point of this iteration.", "Discovered duplicate narrative."),
-    );
-    const seeded = await readExecutionState(context);
-    await createExecutionWorkflow(
-      { harnessDir: harness, caller: { sessionId: "release-b-coordinator", role: "coordinator", workflowId: "release-b" } },
-      {
-        entry: { id: "release-b", type: "iteration", started_at: STARTED_AT, dir: "workflows/release-b" },
-        snapshot: {
-          schema_version: 1, id: "release-b", type: "iteration", status: "running", started_at: STARTED_AT, updated_at: STARTED_AT,
-          phase: "phase-2-execute", branch: { base: "main", target: "main" },
-          plans: [], compass_ref: "delivery-compass.md",
-        } as never,
-        expected: seeded.token,
-        operationId: "create-release-b",
-      },
-    );
-
-    const listed = await withStoreRead(context, queryDashboard("iterations", { limit: 200 }));
-    expect(listed.data.items.map((item) => [item.iterationId, item.document?.path, item.compass?.summary])).toEqual([
-      ["release-b", ".mstar/delivery-compass.md", "Harness root narrative."],
-    ]);
-  });
-
-  test("a broken registered compass pointer never serves a same-id discovered compass, and its own detail reports it", async () => {
-    const { harness, context } = await workspace("registered-compass-broken-");
-    writeDocument(harness, "iterations/archive/delivery-compass.md", compassDocument("release-a", []));
-    const seeded = await readExecutionState(context);
-    await createExecutionWorkflow(
-      { harnessDir: harness, caller: { sessionId: "release-a-coordinator", role: "coordinator", workflowId: "release-a" } },
-      {
-        entry: { id: "release-a", type: "iteration", started_at: STARTED_AT, dir: "workflows/release-a" },
-        snapshot: {
-          schema_version: 1, id: "release-a", type: "iteration", status: "running", started_at: STARTED_AT, updated_at: STARTED_AT,
-          phase: "phase-2-execute", branch: { base: "main", target: "main" },
-          plans: [], compass_ref: "iterations/package/delivery-compass.md",
-        } as never,
-        expected: seeded.token,
-        operationId: "create-release-a",
-      },
-    );
-
-    // The list serves the survivors: the discovered compass that declares the same iteration is never
-    // substituted for the registered pointer, so the broken iteration contributes no row.
-    const listed = await withStoreRead(context, queryDashboard("iterations", { limit: 200 }));
-    expect((listed.data as IterationListDTO).items).toEqual([]);
-
-    const failure = await withStoreRead(context, queryDashboard("iteration-detail", { id: "release-a" })).catch(
-      (error: unknown) => error,
-    );
-    expect(failure).toMatchObject({ code: "store.read-corpus-unavailable" });
-    expect(String((failure as Error).message)).toContain("iterations/package/delivery-compass.md");
-  });
-
-  test("a plan id shared by two workflows keeps each dashboard row's own execution state", async () => {
-    const { dir, context, harness } = await workspace("dup-plan-id-");
-    writeDocument(harness, "iterations/iter-dup/delivery-compass.md", compassDocument("iter-dup", ["wf-dup"]));
-    writeDocument(harness, "plans/wf-dup.md", planDocument("wf-dup", "Plan wf-dup"));
-    const firstCommit = commitAll(dir, "fixture: dup documents");
-    writeDocument(harness, "notes.txt", "second commit\n");
-    const secondCommit = commitAll(dir, "fixture: second commit");
-    const dupPinPath = ".mstar/plans/wf-dup.md";
-    const dupPinSha = sha256OfFile(join(harness, "plans", "wf-dup.md"));
-
-    // Same plan id under two different workflows: the plan workflow's own
-    // execution row and the iteration workflow's row for the same plan. The
-    // pre-activation file route is retired (issue #428), so the graph is built
-    // through the ACTIVE producer.
-    const seeded = await readExecutionState(context);
-    await createExecutionWorkflow(
-      { harnessDir: harness, caller: { sessionId: "dup-plan-coordinator", role: "coordinator" as const, workflowId: "wf-dup" } },
-      {
-        entry: { id: "wf-dup", type: "plan", started_at: STARTED_AT, dir: "workflows/wf-dup" },
-        snapshot: {
-          schema_version: 1, id: "wf-dup", type: "plan", status: "running", started_at: STARTED_AT,
-          updated_at: STARTED_AT, phase: "phase-2-execute",
-          branch: { base: "main", work: "feature/wf-dup", target: "main" },
-          plans: [{
-            id: "wf-dup", title: "Plan wf-dup", file: "plans/wf-dup.md", status: "InProgress",
-            metadata: { worktree_path: "/wt/wf-dup", working_branch: "feature/wf-dup" },
-          }],
-          delivery_kind: "development",
-        } as never,
-        expected: seeded.token,
-        operationId: "dup-plan-create",
-      },
-    );
-    const afterPlan = await readExecutionState(context);
-    await createExecutionWorkflow(
-      { harnessDir: harness, caller: { sessionId: "dup-iter-coordinator", role: "coordinator" as const, workflowId: "iter-dup" } },
-      {
-        entry: { id: "iter-dup", type: "iteration", started_at: STARTED_AT, dir: "workflows/iter-dup" },
-        snapshot: {
-          schema_version: 1, id: "iter-dup", type: "iteration", status: "running", started_at: STARTED_AT,
-          updated_at: STARTED_AT, phase: "phase-3-close",
-          branch: { base: "main", work: "feature/wf-dup", target: "main" },
-          plans: [{
-            id: "wf-dup", title: "Plan wf-dup", file: "plans/wf-dup.md", status: "Blocked",
-            metadata: { worktree_path: "/wt/iter-dup", working_branch: "integrate/iter-dup" },
-          }],
-        } as never,
-        expected: afterPlan.token,
-        operationId: "dup-iter-create",
-      },
-    );
-    const dupHandle = await openStore(context, "write");
-    try {
-      dupHandle.db.prepare("update execution_plans set coordination_json = ? where workflow_id = ? and plan_id = ?")
-        .run(JSON.stringify({ progress: { status: "InProgress", summary: "plan-workflow progress", evidence_paths: [] } }), "wf-dup", "wf-dup");
-      seedGitPin(dupHandle.db, "wf-dup", "wf-dup", { commit: firstCommit, path: dupPinPath, sha256: dupPinSha });
-      seedGitPin(dupHandle.db, "iter-dup", "wf-dup", { commit: secondCommit, path: dupPinPath, sha256: dupPinSha });
-    } finally { dupHandle.close(); }
-    await refreshProjections(context);
-
-    const envelope = await withStoreRead(context, queryDashboard("workflows"));
-    const planWorkflow = envelope.data.items.find((item) => item.id === "wf-dup") as WorkflowDTO;
-    const iterationWorkflow = envelope.data.items.find((item) => item.id === "iter-dup") as WorkflowDTO;
-
-    expect(planWorkflow.plans[0]?.status).toBe("InProgress");
-    expect(planWorkflow.plans[0]?.progress).toBe("plan-workflow progress");
-    expect(planWorkflow.plans[0]?.inputPinCommit).toBe(firstCommit);
-    expect(planWorkflow.plans[0]?.leases).toEqual([]);
-
-    expect(iterationWorkflow.plans[0]?.status).toBe("Blocked");
-    expect(iterationWorkflow.plans[0]?.inputPinCommit).toBe(secondCommit);
-    expect(iterationWorkflow.plans[0]?.leases).toEqual([]);
-
-    // The iteration view resolves the plan's execution from the iteration's
-    // own row, never from the same-id plan workflow's row.
-    const detail = await withStoreRead(context, queryDashboard("iteration-detail", { id: "iter-dup" }));
-    expect(detail.data?.plans[0]?.execution?.workflowId).toBe("iter-dup");
-    expect(detail.data?.plans[0]?.execution?.status).toBe("Blocked");
-    expect(detail.data?.plans[0]?.execution?.phase).toBe("phase-3-close");
-    expect(detail.data?.plans[0]?.inputPinCommit).toBe(secondCommit);
-  });
-
-  test("a milestone read never refreshes projections and refuses an unknown milestone", async () => {
-    const { context } = await projectedWorkspace("milestone-noprojection-");
-    const before = await withStoreRead(context, queryMilestones());
-    expect(before.projection.observed).toBe(false);
-    expect(before.projection.generation).toBeNull();
-    expect(before.data).toEqual({ milestones: [], issues: [], unassignedIssues: 0 });
-    await expect(withStoreRead(context, queryMilestones("M-absent"))).rejects.toMatchObject({ code: "milestone.not-found" });
-  });
-
-  test("an unavailable projection is disclosed as unavailable, not as zero work", async () => {
-    const { context } = await workspace("unavailable-");
-    const handle = await openStore(context, "write");
-    try {
-      handle.db.prepare("insert into execution_workflows(workflow_id, creator_session_id, revision, state_json, created_at, updated_at) values ('wf-corrupt', null, 1, ?, ?, ?)")
-        .run(JSON.stringify({ schema_version: 1, id: "wf-corrupt", type: "plan", status: "running", started_at: STARTED_AT, updated_at: STARTED_AT }), STARTED_AT, STARTED_AT);
-      handle.db.prepare("insert into execution_registry(workflow_id, entry_json) values ('wf-corrupt', '{ malformed')").run();
-    } finally { handle.close(); }
-    const envelope = await withStoreRead(context, queryDashboard("workflows"));
-    expect(envelope.projection.generation).toBeNull();
-    expect(envelope.projection.freshness).toBe("unavailable");
-    expect(envelope.projection.builtAt).toBeNull();
-    expect(envelope.projection.diagnostics.map((diagnostic) => diagnostic.sourceKey)).toContain("root:harness:execution/registry");
-    expect(envelope.data).toEqual({ items: [], total: 0 });
-  });
-
-  test("a projection view reads only committed store data, never source JSON", async () => {
-    const { context } = await projectedWorkspace("no-source-io-");
-    // The view layer must not consult sources: corrupt the ACTIVE registry
-    // after publication and retain the already-committed generation.
-    await withExecutionWrite(context, (db) => {
-      db.prepare("update execution_registry set entry_json = '{ malformed' where workflow_id = 'wf-read'").run();
-      db.prepare("update store_meta set revision = revision + 1 where id = 1").run();
-    });
-    const envelope = await withStoreRead(context, queryDashboard("workflows"));
-    expect(envelope.projection.freshness).toBe("stale");
-    expect(envelope.projection.generation).not.toBeNull();
-    expect(envelope.data.items.map((item) => item.id)).toEqual(["wf-read"]);
-    expect(envelope.projection.diagnostics.some((diagnostic) => diagnostic.reason === "invalid")).toBe(true);
-    // The view answers from the retained generation, whose bytes on disk are
-    // already gone: no source read could have produced this data.
-  });
-});
-
-  test("iteration views read the execution authority without the collaboration lane", async () => {
-    const { context } = await projectedWorkspace("iteration-refusal-");
-    rmSync(resolveCollaborationLocation(context).dbPath, { force: true });
-    const list = await withStoreRead(context, queryDashboard("iterations"));
-    expect(list.data.items.map((item) => item.iterationId)).toEqual(["iter-read"]);
-    expect(list.collaboration).toBeNull();
-    const detail = await withStoreRead(context, queryDashboard("iteration-detail", { id: "iter-read" }));
-    expect(detail.data?.iterationId).toBe("iter-read");
-    expect(detail.collaboration).toBeNull();
-  });
-
   test("a creation replays its receipt after the collaboration lane becomes unavailable", async () => {
     const { context, harness } = await workspace("creation-replay-");
     const state = await readExecutionState(context);
@@ -1640,15 +1252,14 @@ describe("collaboration read boundary", () => {
     expect(issues.projection.observed).toBe(false);
     expect(issues.storeRevision).not.toBeNull();
     expect(issues.collaboration).toMatchObject({ completeness: "complete" });
-    await expect(withStoreRead(context, queryDashboard("workflows"))).rejects.toMatchObject({ code: "store.not-initialized" });
+    await expect(withStoreRead(context, projectionProbe())).rejects.toMatchObject({ code: "store.not-initialized" });
   });
 
-  test("an execution view never opens the collaboration lane", async () => {
+  test("an execution probe never opens the collaboration lane", async () => {
     const { context } = await projectedWorkspace("boundary-optional-");
     rmSync(resolveCollaborationLocation(context).dbPath, { force: true });
-    const envelope = await withStoreRead(context, queryDashboard("workflows"));
-    expect(envelope.data.items.map((item) => item.id)).toEqual(["wf-read"]);
-    expect(envelope.data.items[0]?.document).toMatchObject({ path: ".mstar/plans/wf-read.md", title: "Plan wf-read" });
+    const envelope = await withStoreRead(context, projectionProbe());
+    expect(envelope.data).toEqual(["wf-read"]);
     expect(envelope.storeRevision).toBeNull();
     expect(envelope.collaboration).toBeNull();
     expect(envelope.execution).toMatchObject({ asOf: expect.any(String) });
@@ -1679,7 +1290,7 @@ describe("collaboration projection sources", () => {
     const { context } = await projectedWorkspace("projection-sources-missing-");
     rmSync(storeDbPath(context), { force: true });
     await expect(refreshProjections(context)).rejects.toMatchObject({ code: "store.not-initialized" });
-    await expect(withStoreRead(context, queryDashboard("workflows"))).rejects.toMatchObject({
+    await expect(withStoreRead(context, projectionProbe())).rejects.toMatchObject({
       code: "store.not-initialized",
     });
   });
@@ -1688,7 +1299,7 @@ describe("collaboration projection sources", () => {
     const { context } = await projectedWorkspace("projection-sources-corrupt-");
     writeFileSync(storeDbPath(context), "not a database");
     await expect(refreshProjections(context)).rejects.toMatchObject({ code: "store.corrupt" });
-    await expect(withStoreRead(context, queryDashboard("workflows"))).rejects.toMatchObject({
+    await expect(withStoreRead(context, projectionProbe())).rejects.toMatchObject({
       code: "store.corrupt",
     });
   });
@@ -2044,45 +1655,6 @@ describe("remote read boundary", () => {
     await expect(getIssue(context, REMOTE_IDS.issueRef)).rejects.toMatchObject({ code: "collaboration.observation-stale" });
   });
 
-  test("an iteration list reads discovered compasses and never opens the remote collaboration lane", async () => {
-    const { context } = await boundScope("remote-read-iteration-scope");
-    await initializeStore(context);
-    writeDocument(context.harnessDir, "iterations/iteration-a/delivery-compass.md", compassDocument("iteration-a", []));
-    const listed = await withStoreRead(context, queryDashboard("iterations"));
-    expect(listed.data).toMatchObject({ total: 1, items: [{ iterationId: "iteration-a" }] });
-    expect(listed.collaboration).toBeNull();
-
-    const db = new DatabaseSync(resolveCollaborationLocation(context).dbPath);
-    try {
-      db.prepare("update remote_observations set snapshot_json = 'not json' where generation = 3").run();
-    } finally {
-      db.close();
-    }
-    const again = await withStoreRead(context, queryDashboard("iterations"));
-    expect(again.data).toMatchObject({ total: 1 });
-    expect(again.collaboration).toBeNull();
-  });
-
-  test("a workflow list joins the Git plan document and never opens the remote collaboration lane", async () => {
-    const { context } = await boundScope("remote-read-workflow-scope");
-    await initializeStore(context);
-    writeDocument(context.harnessDir, "plans/plan-1.md", planDocument("plan-1", "Plan one"));
-    await withExecutionWrite(context, (db) => {
-      db.prepare("update projection_meta set generation = 1, checked_at = ?, freshness = 'current' where id = 1").run(FIXTURE_AT);
-      db.prepare(
-        "insert into projection_workflows(generation, id, type, status, phase, started_at, ended_at, updated_at, " +
-          "branch_base, branch_source, branch_target, active_registration) " +
-          "values (1, 'plan-1', 'plan', 'running', null, ?, null, null, null, null, null, 1)",
-      ).run(FIXTURE_AT);
-    });
-    const envelope = await withStoreRead(context, { ...queryDashboard("workflows"), needsProjection: false });
-    expect(envelope.data).toMatchObject({
-      total: 1,
-      items: [{ id: "plan-1", document: { path: ".mstar/plans/plan-1.md", title: "Plan one" } }],
-    });
-    expect(envelope.collaboration).toBeNull();
-  });
-
   test("observation stamps name the repository's provider scope", async () => {
     const { context } = await boundScope("remote-read-exact-scope");
     const milestones = await withStoreRead(context, queryMilestones());
@@ -2104,36 +1676,6 @@ describe("remote read boundary", () => {
     expect(rollup.collaboration?.scope).toEqual({ kind: "repository", key: "open-issues:repository" });
   });
 
-  test("a workflow list never opens the collaboration lane even without remote evidence", async () => {
-    const fixture = createRemoteScope(ROOT, "remote-read-workflow-required");
-    const commit = fixture.publish();
-    const context = fixture.context();
-    await bindRemoteAuthority(context, fixture.batch(commit));
-    await initializeStore(context);
-    const envelope = await withStoreRead(context, queryDashboard("workflows"));
-    expect(envelope.data).toMatchObject({ total: 0 });
-    expect(envelope.collaboration).toBeNull();
-
-    expireBinding(context);
-    const expired = await withStoreRead(context, queryDashboard("workflows"));
-    expect(expired.data).toMatchObject({ total: 0 });
-    expect(expired.collaboration).toBeNull();
-  });
-
-  test("an expired provider access never changes an execution-only workflow view", async () => {
-    const { context } = await boundScope("remote-read-workflow-optional");
-    await initializeStore(context);
-    expireBinding(context);
-
-    const list = await withStoreRead(context, queryDashboard("workflows"));
-    expect(list.data).toMatchObject({ total: 0 });
-    expect(list.collaboration).toBeNull();
-
-    const detail = await withStoreRead(context, queryDashboard("workflow-detail", { id: "missing-workflow" }));
-    expect(detail.data).toBeNull();
-    expect(detail.collaboration).toBeNull();
-  });
-
   test("a current access check over an old traversal never serves a count, rollup or findings gate", async () => {
     const { context, commit, check } = await boundScope("remote-read-traversal-age");
     const oldTraversal = { ...completeSnapshot(check), asOf: new Date(Date.now() - 120_000).toISOString() };
@@ -2153,9 +1695,9 @@ describe("remote read boundary", () => {
     ).rejects.toMatchObject({ code: "collaboration.observation-stale" });
 
     await initializeStore(context);
-    const optional = await withStoreRead(context, queryDashboard("workflows"));
+    const optional = await withStoreRead(context, projectionProbe());
     expect(optional.collaboration).toBeNull();
-    expect(optional.data).toMatchObject({ total: 0 });
+    expect(optional.data).toEqual([]);
   });
 
   test("a completion witness from a previous selector generation is never reused after a rebind", async () => {
@@ -2337,31 +1879,5 @@ describe("remote read boundary", () => {
       corrupt.close();
     }
     await expect(withStoreRead(context, queryDashboard("overview"))).rejects.toMatchObject({ code: "collaboration.unreadable" });
-  });
-
-  test("an execution-only workflow view ignores selector and cache availability", async () => {
-    const originOutage = createRemoteScope(ROOT, "remote-read-origin-outage");
-    const commit = originOutage.publish();
-    const context = originOutage.context();
-    await bindRemoteAuthority(context, originOutage.batch(commit));
-    const check = positiveCheck();
-    await ingestRemoteObservation(context, submission(commit, check, completeSnapshot(check), 0));
-    await initializeStore(context);
-    rmSync(originOutage.bare, { recursive: true, force: true });
-
-    const degraded = await withStoreRead(context, queryDashboard("workflows"));
-    expect(degraded.data).toMatchObject({ total: 0 });
-    expect(degraded.collaboration).toBeNull();
-
-    const unbound = createRemoteScope(ROOT, "remote-read-unbound-cache");
-    const cachedCommit = unbound.publish();
-    const unboundContext = unbound.context();
-    await bindRemoteAuthority(unboundContext, unbound.batch(cachedCommit));
-    await initializeStore(unboundContext);
-    rmSync(join(unbound.harness, "collaboration-binding.json"), { force: true });
-
-    const unboundList = await withStoreRead(unboundContext, queryDashboard("workflows"));
-    expect(unboundList.data).toMatchObject({ total: 0 });
-    expect(unboundList.collaboration).toBeNull();
   });
 });
