@@ -39,6 +39,9 @@ test("milestone failure recovery names executable commands for store and coordin
  const invalidTransition = failure("milestone.update", Object.assign(new Error("transition refused"), { code: "milestone.invalid-transition" }));
  const transitionRecovery = "details" in invalidTransition && typeof invalidTransition.details === "object" && invalidTransition.details !== null && "recovery" in invalidTransition.details && typeof invalidTransition.details.recovery === "string" ? invalidTransition.details.recovery : "";
  expect(transitionRecovery).toContain("--status active"); expect(transitionRecovery).not.toContain("--status planned");
+ const seatRefusal = failure("milestone.assign", Object.assign(new Error("refused"), { code: "issue.scope-refused" }));
+ const seatRecovery = "details" in seatRefusal && typeof seatRefusal.details === "object" && seatRefusal.details !== null && "recovery" in seatRefusal.details && typeof seatRefusal.details.recovery === "string" ? seatRefusal.details.recovery : "";
+ for (const seat of ["project-manager", "mgr", "orche"]) expect(seatRecovery).toContain(seat);
  for (const entry of cases) {
   const error = Object.assign(new Error(entry.detail), { code: entry.code });
   const envelope = failure("milestone.list", error);
@@ -213,7 +216,7 @@ test("collaboration command evidence: milestone list carries the repository lane
  expect(Number.isNaN(Date.parse(read.collaboration.asOf))).toBe(false);
 });
 
-test("milestone.assign authorizes mgr, refuses leaf seats with both lead seats, and publishes actor vocabulary", async () => {
+test("milestone.assign authorizes mgr and orche, refuses leaf seats with all lead seats, and publishes actor vocabulary", async () => {
  const definition=getMilestoneCommandDefinitions().find((row)=>row.id==="milestone.assign");
  if(definition===undefined) throw new Error("milestone.assign has no command definition");
  const actorReqs=definition.requirements.filter((row)=>row.name==="actor");
@@ -221,11 +224,14 @@ test("milestone.assign authorizes mgr, refuses leaf seats with both lead seats, 
  for (const req of actorReqs) {
   expect(req.constraint).toContain("project-manager");
   expect(req.constraint).toContain("mgr");
+  expect(req.constraint).toContain("orche");
  }
+ expect(definition.cli.options.find((option)=>option.key==="actor")?.help).toContain("orche");
  const cwd=join(root,"mgr-assignment"), harness=join(cwd,".mstar");
  mkdirSync(cwd,{recursive:true}); await laneFixture(cwd,harness);
  await withCollaborationWrite({harnessDir:harness},(handle)=>{
   handle.db.prepare("insert into issues(id,title,kind,severity,impact,acceptance,created_at,updated_at,identity_key,issue_ref) values('I-000601','Mgr issue','bug','high','impact','acceptance','now','now','I-000601','mstar:issue:00000000-0000-4000-8000-000000000601')").run();
+  handle.db.prepare("insert into issues(id,title,kind,severity,impact,acceptance,created_at,updated_at,identity_key,issue_ref) values('I-000602','Orche issue','bug','high','impact','acceptance','now','now','I-000602','mstar:issue:00000000-0000-4000-8000-000000000602')").run();
  });
  const added=await executeCommand("milestone.add",{name:"Mgr milestone",ordinal:0,expectStore:0,operation:"add-mgr",harness},invocation(cwd));
  expect(added.status,JSON.stringify(added)).toBe("ok");
@@ -237,9 +243,11 @@ test("milestone.assign authorizes mgr, refuses leaf seats with both lead seats, 
  expect(refused).toMatchObject({status:"refused",code:"issue.scope-refused",exitCode:1});
  expect(refused.message).toContain("project-manager");
  expect(refused.message).toContain("mgr");
+ expect(refused.message).toContain("orche");
  const refusalRecovery=String(refused.details?.recovery ?? "");
  expect(refusalRecovery).toContain("project-manager");
  expect(refusalRecovery).toContain("mgr");
+ expect(refusalRecovery).toContain("orche");
 
  const assigned=await executeCommand("milestone.assign",{
   issue:"I-000601",id:milestone.milestoneId,reason:"mgr assignment",expectIssue:1,expectStore:milestone.storeRevision,operation:"assign-mgr",actor:"mgr",harness,
@@ -247,6 +255,13 @@ test("milestone.assign authorizes mgr, refuses leaf seats with both lead seats, 
  expect(assigned.status,JSON.stringify(assigned)).toBe("ok");
  if(assigned.status!=="ok") return;
  expect(assigned.data).toMatchObject({issueId:"I-000601",revision:2,created:false,operationId:"assign-mgr"});
+
+ const orcheAssigned=await executeCommand("milestone.assign",{
+  issue:"I-000602",id:milestone.milestoneId,reason:"orche assignment",expectIssue:1,expectStore:milestone.storeRevision+1,operation:"assign-orche",actor:"orche",harness,
+ },invocation(cwd));
+ expect(orcheAssigned.status,JSON.stringify(orcheAssigned)).toBe("ok");
+ if(orcheAssigned.status!=="ok") return;
+ expect(orcheAssigned.data).toMatchObject({issueId:"I-000602",revision:2,created:false,operationId:"assign-orche"});
 });
 
 test("milestone write verbs auto-generate operation UUID and derive expectStore when omitted while keeping explicit CAS strict", async () => {

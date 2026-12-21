@@ -103,15 +103,17 @@ afterAll(() => {
 });
 
 describe("issue write seat authorization", () => {
-  test("assertIssueWriteSeat accepts project-manager and mgr including surrounding whitespace", () => {
+  test("assertIssueWriteSeat accepts project-manager, mgr, and orche including surrounding whitespace", () => {
     expect(() => assertIssueWriteSeat("project-manager")).not.toThrow();
     expect(() => assertIssueWriteSeat("mgr")).not.toThrow();
+    expect(() => assertIssueWriteSeat("orche")).not.toThrow();
     expect(() => assertIssueWriteSeat("  mgr  ")).not.toThrow();
     expect(() => assertIssueWriteSeat("  project-manager  ")).not.toThrow();
+    expect(() => assertIssueWriteSeat("  orche  ")).not.toThrow();
   });
 
   test("assertIssueWriteSeat refuses non-lead seats and blanks with issue.scope-refused", () => {
-    for (const actor of ["fullstack-dev", "code-reviewer", "qc-specialist", "orche", "drt"]) {
+    for (const actor of ["fullstack-dev", "code-reviewer", "qc-specialist", "drt"]) {
       let caught: unknown;
       try {
         assertIssueWriteSeat(actor);
@@ -123,6 +125,7 @@ describe("issue write seat authorization", () => {
       expect(issueError.code).toBe("issue.scope-refused");
       expect(issueError.message).toContain("project-manager");
       expect(issueError.message).toContain("mgr");
+      expect(issueError.message).toContain("orche");
     }
 
     for (const blank of ["", "   "]) {
@@ -137,7 +140,7 @@ describe("issue write seat authorization", () => {
     }
   });
 
-  test("issueWriteSeat stays coordinator -> project-manager only", () => {
+  test("Layer 2 issueWriteSeat stays coordinator -> project-manager only and refuses orche", () => {
     expect(issueWriteSeat("coordinator")).toBe("project-manager");
     for (const role of ["mgr", "orche", "drt", "worker", ""]) {
       let caught: unknown;
@@ -257,6 +260,37 @@ describe("issue write seat authorization", () => {
       { actor: "mgr", operationId: "seat-batch-1" },
     );
     expect(batchReceipt.actor).toBe("mgr");
+    expect(batchReceipt.results).toHaveLength(1);
+  });
+
+  test("orche actor executes repository-scoped issue writes and records orche as the actor", async () => {
+    const captureInput = capture("seat-orche-occ-1", "seat-orche-1");
+    const created = await captureIssue(context, captureInput, { actor: "orche", operationId: "seat-orche-capture-1" });
+    expect(created.created).toBe(true);
+    const closed = await closeIssue(
+      context,
+      created.issueId,
+      "obsolete",
+      { reason: "removed", references: ["commit:deadbeef"] },
+      { actor: "orche", operationId: "seat-orche-close-1", expectedRevision: created.revision },
+    );
+    expect(closed.revision).toBe(created.revision + 1);
+    const detail = await getIssue(context, created.issueId);
+    expect(detail.transitions.map((transition) => [transition.toDisposition, transition.actor])).toEqual([
+      ["obsolete", "orche"],
+    ]);
+
+    const batchReceipt = await batchIssues(
+      context,
+      {
+        version: 1,
+        operations: [
+          { op: "add", capture: capture("seat-orche-batch-occ-1", "seat-orche-batch-1") },
+        ],
+      },
+      { actor: "orche", operationId: "seat-orche-batch-1" },
+    );
+    expect(batchReceipt.actor).toBe("orche");
     expect(batchReceipt.results).toHaveLength(1);
   });
 });

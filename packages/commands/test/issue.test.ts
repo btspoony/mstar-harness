@@ -1114,7 +1114,7 @@ describe("issue command family", () => {
     expect(unreadable).toMatchObject({ status: "refused", code: "issue.invalid-payload", details: { paths: ["file"] } });
   });
 
-  test("mgr actor succeeds on issue.add, issue.occurrence, and issue.batch and definitions expose both lead seats", async () => {
+  test("mgr and orche actors succeed on issue.add, issue.occurrence, and issue.batch and definitions expose all lead seats", async () => {
     const context = await testContext();
     const added = await executeCommand("issue.add", {
       payload: capture({ sourceIdentity: "review/mgr", rootCauseKey: "mgr-root", acceptanceKey: "mgr-accept", occurrenceKey: "mgr-occ-1" }),
@@ -1147,6 +1147,35 @@ describe("issue command family", () => {
     const batched = await executeCommand("issue.batch", { file, actor: "mgr", operationId: "mgr-batch" }, context);
     expect(batched).toMatchObject({ status: "ok", code: "issue.batch.ok", data: { actor: "mgr" } });
 
+    const orcheAdded = await executeCommand("issue.add", {
+      payload: capture({ sourceIdentity: "review/orche", rootCauseKey: "orche-root", acceptanceKey: "orche-accept", occurrenceKey: "orche-occ-1" }),
+      actor: "orche",
+      operationId: "orche-add",
+    }, context);
+    expect(orcheAdded).toMatchObject({ status: "ok", code: "issue.add.ok" });
+    if (orcheAdded.status !== "ok") return;
+    const orcheIssueId = (orcheAdded.data as { issueId: string }).issueId;
+    const orcheOccurred = await executeCommand("issue.occurrence", {
+      id: orcheIssueId,
+      actor: "orche",
+      operationId: "orche-occ",
+      payload: {
+        sourceIdentity: "review/orche", rootCauseKey: "orche-root", acceptanceKey: "orche-accept", occurrenceKey: "orche-occ-2",
+        sourceKind: "qc", location: "src/example.ts", observedBehavior: "again", evidence: ["repro-2"], discoveredAt: "2026-12-20T00:00:00Z",
+      },
+    }, context);
+    expect(orcheOccurred).toMatchObject({ status: "ok", code: "issue.occurrence.ok", data: { issueId: orcheIssueId, revision: 2 } });
+    const orcheManifest = {
+      version: 1,
+      operations: [
+        { op: "add", capture: capture({ sourceIdentity: "review/orche-batch", rootCauseKey: "orche-b-root", acceptanceKey: "orche-b-accept", occurrenceKey: "orche-b-occ" }) },
+      ],
+    };
+    const orcheFile = path.join(context.cwd, "orche-batch.json");
+    writeFileSync(orcheFile, JSON.stringify(orcheManifest));
+    const orcheBatched = await executeCommand("issue.batch", { file: orcheFile, actor: "orche", operationId: "orche-batch" }, context);
+    expect(orcheBatched).toMatchObject({ status: "ok", code: "issue.batch.ok", data: { actor: "orche" } });
+
     const leafRefused = await executeCommand("issue.add", {
       payload: capture({ sourceIdentity: "review/leaf", rootCauseKey: "leaf-root", acceptanceKey: "leaf-accept", occurrenceKey: "leaf-occ" }),
       actor: "fullstack-dev",
@@ -1156,33 +1185,40 @@ describe("issue command family", () => {
     if (leafRefused.status === "refused") {
       expect(leafRefused.message).toContain("project-manager");
       expect(leafRefused.message).toContain("mgr");
+      expect(leafRefused.message).toContain("orche");
     }
 
     const reopenRecovery = issueRecoveryFor("issue.reopen", "issue.scope-refused", "refused", issueId, "<id>");
     expect(reopenRecovery).toContain("--actor project-manager");
     expect(reopenRecovery).toContain("--actor mgr");
+    expect(reopenRecovery).toContain("--actor orche");
     const moveSeatRecovery = issueRecoveryFor(
       "issue.move",
       "issue.scope-refused",
-      'Actor "fullstack-dev" does not hold an authorized issue-write seat (project-manager, mgr).',
+      'Actor "fullstack-dev" does not hold an authorized issue-write seat (project-manager, mgr, orche).',
       issueId,
       "<id>",
     );
     expect(moveSeatRecovery).toContain("--actor project-manager");
     expect(moveSeatRecovery).toContain("--actor mgr");
+    expect(moveSeatRecovery).toContain("--actor orche");
     const moveRouteRecovery = issueRecoveryFor("issue.move", "issue.scope-refused", "requires --to-authority", issueId, "<id>");
     expect(moveRouteRecovery).toContain("--to-authority");
     expect(moveRouteRecovery).toContain("mgr");
+    expect(moveRouteRecovery).toContain("orche");
 
     for (const id of ["issue.add", "issue.occurrence", "issue.batch"]) {
       const cmd = definition(id);
       expect(cmd.description).toContain("project-manager");
       expect(cmd.description).toContain("mgr");
+      expect(cmd.description).toContain("orche");
+      expect(cmd.cli.options.find((option) => option.key === "actor")?.help).toContain("orche");
       const actorReqs = cmd.requirements.filter((req) => req.name === "actor");
       expect(actorReqs.length).toBeGreaterThan(0);
       for (const req of actorReqs) {
         expect(req.constraint).toContain("project-manager");
         expect(req.constraint).toContain("mgr");
+        expect(req.constraint).toContain("orche");
       }
     }
 
