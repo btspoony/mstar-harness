@@ -1530,6 +1530,20 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
     expect(result.stdout).not.toContain("Missing opencode.json");
   }, 20_000);
 
+  test("bare doctor resolves the repository root when invoked from a subdirectory", () => {
+    const home = tempProject();
+    const projectRoot = tempProject();
+    writeFileSync(join(projectRoot, "package.json"), "{}\n", "utf8");
+    mkdirSync(join(projectRoot, ".codex"), { recursive: true });
+    const nested = join(projectRoot, "packages", "sub");
+    mkdirSync(nested, { recursive: true });
+    const result = runDoctorCli(["doctor"], ISOLATED_PATH, home, nested);
+    const parsed = JSON.parse(result.stdout) as { details?: { target?: string; scope?: string } };
+    expect(parsed.details?.target).toBe("codex");
+    expect(parsed.details?.scope).toBe("project");
+    expect(result.stdout).not.toContain("Missing opencode.json");
+  }, 20_000);
+
   function seedLocalHarness(home: string): string {
     const harness = join(home, ".mstar", "harness");
     mkdirSync(join(harness, ".codex-plugin"), { recursive: true });

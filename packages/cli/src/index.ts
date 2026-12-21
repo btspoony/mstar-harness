@@ -426,8 +426,9 @@ async function parseCli(argv: string[]): Promise<void> {
 
 const bareDoctor = parseBareDoctorInvocation(process.argv);
 if (bareDoctor.bare) {
+  const resolvedProjectRoot = resolveProjectRoot(invocationCwd);
   const detected: DetectedDoctorTarget[] = detectDoctorTargets({
-    projectRoot: invocationCwd,
+    projectRoot: resolvedProjectRoot,
     scope: bareDoctor.scope,
   });
   if (detected.length === 0) {
@@ -443,7 +444,7 @@ if (bareDoctor.bare) {
       details: {
         detectedTargets: [],
         supportedTargets: [...SUPPORTED_TARGETS],
-        projectRoot: invocationCwd,
+        projectRoot: resolvedProjectRoot,
         ...(bareDoctor.scope === undefined ? {} : { scope: bareDoctor.scope }),
       },
       recovery: `Specify a host target explicitly: mstar doctor --target <${supported}> [--scope project|global]`,
