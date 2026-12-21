@@ -1299,7 +1299,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
           }
           localEvidence.push(...parsed);
         } catch {
-          // unparsable probe output contributes no evidence
+          // see skills/mstar-branch-worktree/references/worktree-cleanup.md — unparsable probe output contributes no evidence.
         }
       }
     }
