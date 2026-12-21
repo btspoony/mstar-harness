@@ -1222,6 +1222,15 @@ describe("mstar worktree cleanup — apply executes exactly the current remove r
       expect(rows).toContain("refuse | local-branch | iteration-stack/wf-9/s01 | cleanup.refuse.open-pr-base");
       expect(rows).not.toContain("remove | local-branch | iteration-stack/wf-9/s01");
       expect(git(["for-each-ref", "refs/heads/iteration-stack/wf-9/s01"], fx.root)).not.toBe("");
+      // see skills/mstar-branch-worktree/references/worktree-cleanup.md — the
+      // only non-ancestor layer candidate is refused as an open PR base, so
+      // the merged-PR proof probe never runs for it.
+      const mergedProbes = readGhLog(shim.logPath).filter((entry) => {
+        if (entry.argv[0] !== "pr" || entry.argv[1] !== "list") return false;
+        const stateIndex = entry.argv.indexOf("--state");
+        return entry.argv[stateIndex + 1] === "merged";
+      });
+      expect(mergedProbes, `merged-PR probes: ${JSON.stringify(mergedProbes.map((entry) => entry.argv))}`).toHaveLength(0);
     } finally {
       rmSync(fx.root, { recursive: true, force: true });
     }
@@ -2734,8 +2743,10 @@ describe("mstar worktree cleanup — a legacy completion without a review base",
  * `gh` PATH shim: logs every child argv to a JSONL file, then answers
  * `gh pr list` by base-filtering `MSTAR_GH_PR_LIST` (JSON string) and
  * applying its `--limit`, fails when `MSTAR_GH_FAIL` is set, or fails the
- * second and later calls when `MSTAR_GH_FAIL_LATER` is set. Any other
- * gh argv exits 127 — see skills/mstar-branch-worktree/references/worktree-cleanup.md.
+ * second and later calls when `MSTAR_GH_FAIL_LATER` is set. Merged-list
+ * answers can also append `MSTAR_GH_MERGED_PR_COUNT` generated unrelated
+ * rows and one `MSTAR_GH_MERGED_PR_EXACT` JSON row without a large env
+ * payload. Any other gh argv exits 127 — see skills/mstar-branch-worktree/references/worktree-cleanup.md.
  */
 function installGhShim(home: string): { shimDir: string; logPath: string; env: Record<string, string> } {
   const shimDir = join(home, "gh-shim");
@@ -2770,11 +2781,20 @@ if (isPrList) {
     ? process.env.MSTAR_GH_MERGED_PR_LIST ?? "[]"
     : process.env.MSTAR_GH_PR_LIST ?? "[]";
   if (prState !== "merged" && process.env.MSTAR_GH_PR_LIST_2 !== undefined && priorPrCalls >= 1) raw = process.env.MSTAR_GH_PR_LIST_2;
-  const rows = JSON.parse(raw)
+  const rows = JSON.parse(raw);
+  if (prState === "merged") {
+    const count = Number(process.env.MSTAR_GH_MERGED_PR_COUNT ?? "0");
+    const base = at("--base") ?? "";
+    for (let index = 0; index < count; index++) {
+      rows.push({ headRefName: \`feature/unrelated-\${index}\`, headRefOid: String(index).padStart(40, "0"), baseRefName: base, mergedAt: "2026-11-01T00:00:00Z" });
+    }
+    if (process.env.MSTAR_GH_MERGED_PR_EXACT) rows.push(JSON.parse(process.env.MSTAR_GH_MERGED_PR_EXACT));
+  }
+  const filtered = rows
     .filter((row) => at("--base") === undefined || row.baseRefName === at("--base"))
     .filter((row) => at("--head") === undefined || row.headRefName === at("--head"));
   const limit = Number(at("--limit") ?? "0");
-  process.stdout.write(JSON.stringify(limit > 0 ? rows.slice(0, limit) : rows));
+  process.stdout.write(JSON.stringify(limit > 0 ? filtered.slice(0, limit) : filtered));
   process.exit(0);
 }
 process.exit(127);
@@ -2914,6 +2934,44 @@ describe("mstar worktree cleanup — iteration-stack layer refs", () => {
       const baseMismatch = run(mergedRows(tip, "release/other"));
       expect(baseMismatch.exitCode, baseMismatch.stdout + baseMismatch.stderr).toBe(0);
       expect(decisionRows(baseMismatch)).toContain(`refuse | local-branch | ${layer} | cleanup.refuse.unmerged`);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  }, 60000);
+
+  test("head-scoped merged-PR probe removes an exact squash-merged branch past the 1000-row cap", async () => {
+    const fx = await layerFixture("mstar-cleanup-squash-cap-");
+    const home = dirname(fx.root);
+    const shim = installGhShim(home);
+    try {
+      const layer = "iteration-stack/iter-1/s01";
+      git(["branch", layer], fx.root);
+      const tmp = join(fx.root, "wt-squash-cap");
+      git(["worktree", "add", "-q", tmp, layer], fx.root);
+      writeFileSync(join(tmp, "squash.txt"), "squash\n");
+      git(["add", "-A"], tmp);
+      git(["commit", "-q", "-m", "squash work"], tmp);
+      const tip = git(["rev-parse", "HEAD"], tmp);
+      git(["worktree", "remove", tmp], fx.root);
+      const run = runCli(["worktree", "cleanup", "--workflow", "iter-1", "--harness", fx.root], fx.root, {
+        ...shim.env,
+        MSTAR_GH_PR_LIST: "[]",
+        MSTAR_GH_MERGED_PR_COUNT: "1000",
+        MSTAR_GH_MERGED_PR_EXACT: JSON.stringify({
+          headRefName: layer,
+          headRefOid: tip,
+          baseRefName: fx.mainBranch,
+          mergedAt: "2026-12-01T00:00:00Z",
+        }),
+      });
+      expect(run.exitCode, run.stdout + run.stderr).toBe(0);
+      expect(decisionRows(run)).toContain(`remove | local-branch | ${layer} | cleanup.remove.merged`);
+      const probe = readGhLog(shim.logPath).find((entry) => entry.argv[0] === "pr" && entry.argv[1] === "list" && entry.argv[entry.argv.indexOf("--state") + 1] === "merged");
+      expect(probe).toBeDefined();
+      expect(probe!.argv).toContain("--head");
+      expect(probe!.argv[probe!.argv.indexOf("--head") + 1]).toBe(layer);
+      expect(probe!.argv).toContain("--base");
+      expect(probe!.argv[probe!.argv.indexOf("--base") + 1]).toBe(fx.mainBranch);
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
