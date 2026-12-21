@@ -924,7 +924,9 @@ describe("accepted-snapshot repair advertisement", () => {
     await insertPlanRow(harnessDir, workflow, "row-plan", "Done");
     const result = await executeCommand("workflow.close", { workflow, reason: "fixture close", harness: harnessDir }, { ...sessionContext(), cwd: dirname(harnessDir) });
     expect(result).toMatchObject({ status: "ok", code: "workflow.close.ok", exitCode: 0 });
-    const warnings = ((result.data as { recovery?: { warnings?: Array<{ code: string }> } } | undefined)?.recovery?.warnings) ?? [];
+    const warnings = result.status === "ok"
+      ? (((result.data as { recovery?: { warnings?: Array<{ code: string }> } } | undefined)?.recovery?.warnings) ?? [])
+      : [];
     expect(warnings.some((entry) => entry.code === "delivery.merge-unverified-locally")).toBe(true);
     expect(JSON.stringify(result)).not.toContain("delivery-snapshot");
     expect(JSON.stringify(result)).not.toContain("PHASE6_");
