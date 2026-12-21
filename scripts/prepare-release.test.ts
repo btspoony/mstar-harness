@@ -792,4 +792,22 @@ describe("changelog category sections", () => {
     expect(validateFragmentCategory(undefined, "f.md")).toEqual([]);
     for (const category of CATEGORY_ORDER) expect(validateFragmentCategory(category, "f.md")).toEqual([]);
   });
+
+  test("Version alignment names every surface family in VERSION_SURFACES in both languages", () => {
+    const version = "9.9.9";
+    const rootTargets = CHANGELOGS.filter((target) => target.pkg === "root");
+    const packages = VERSION_SURFACES.map((surface) => surface.label).filter((label) => label.startsWith("@mstar-harness/"));
+    const hosts = VERSION_SURFACES.map((surface) => surface.label)
+      .filter((label) => label.endsWith(" plugin"))
+      .map((label) => label.slice(0, -" plugin".length));
+    expect(packages.length).toBeGreaterThan(0);
+    expect(hosts.length).toBeGreaterThan(0);
+    for (const target of rootTargets) {
+      const body = buildSectionBody(target, [], version);
+      expect(body).toContain(`**→ ${version}**`);
+      for (const surface of VERSION_SURFACES) expect(body).toContain(surface.label);
+      for (const pkg of packages) expect(body).toContain(pkg);
+      for (const host of hosts) expect(body).toContain(host);
+    }
+  });
 });
