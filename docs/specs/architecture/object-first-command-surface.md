@@ -8,7 +8,7 @@ This page describes the model-visible command surface: object-first family namin
 
 ### One catalogue, object-first families
 
-`getCommandDefinitions()` in `packages/commands/src/definitions.ts` is the only registry. It publishes 116 definitions across 22 families; every transport, help page, schema and host adapter reads it. There is no alias layer and no second registry.
+`getCommandDefinitions()` in `packages/commands/src/definitions.ts` is the only registry. It publishes 121 definitions across 23 families; every transport, help page, schema and host adapter reads it. There is no alias layer and no second registry.
 
 A command id is `<object>.<action>`. The object prefix answers what the command operates on and the action answers what it does, so execution entries read `plan run`, `plan done`, `workflow resume` and `iteration run` rather than a flat `run`/`done`/`verify`. Cross-object reads keep their own top-level families (`status`, `lint`, `doctor`, `schema`, `dashboard`, `harness`).
 
@@ -22,6 +22,7 @@ A command id is `<object>.<action>`. The object prefix answers what the command 
 | `review` | `run`, `prepare`, `size`, `seat-prompt`, `budget`, `tally`, `report-path`, `verify`, `seats`, `validate-qc-report`, `cleanup` |
 | `pr` | `review post`, `merge-gate`, `checks` |
 | `sdd` | `workspace`, `task-brief`, `review-package`, `check-context`, `checkpoint`, `resume`, `exec` |
+| `verify` | `init`, `packet`, `record`, `resolve-memo`, `status` (standalone blind verification and Steering Memos; `prototype-drift` verdict supported; no `store.db` or plan required) |
 | `status` | `validate` |
 | `persist` | `write`, `get`, `list`, `delete` |
 | `harness` | `init`, `paths`, `report` |
@@ -36,12 +37,12 @@ A command id is `<object>.<action>`. The object prefix answers what the command 
 
 Eight entries are the daily Plan/Workflow surface: `plan run`, `plan status`, `plan progress`, `plan done`, `workflow status`, `workflow resume`, `workflow close` and `workflow cleanup`.
 
-- `plan run` reads a linted plan, derives identity from the document and branch anchors from the plan's own declarations, opens one execution transaction and records one supplied checkpoint. An existing plan returns current state or takes a supplied checkpoint without re-registering. A plan already owned by another workflow refuses instead of creating a second workflow.
+- `plan run` reads a linted plan, derives identity from the document and branch anchors from the plan's own declarations (soft-landing non-parse/ceremony `lint.plan.*` and `lint.plan-quality.*` findings as `recovery.warnings[]`, deriving matching non-protected checkout scope with `plan.scope-derived`), opens one execution transaction and records one supplied checkpoint. An existing plan returns current state or takes a supplied checkpoint without re-registering. A plan already owned by another workflow refuses instead of creating a second workflow.
 - `plan status` is the read projection of plan and workflow state; `workflow status` is the read projection of one workflow, including its notes coverage.
 - `plan progress` records a checkpoint under the caller's existing binding.
 - `plan done` requires coordinator authority, re-proves reviewed-head and acceptance evidence, records plan completion, and reports implementation completion and delivery completion as separate facts. It never merges.
 - `workflow resume` binds or recovers the coordinator seat, accepts a reason, an operation id and an optional attestation, and returns `ok` with `replayed: true` when the calling identity already holds the target.
-- `workflow close` verifies every required plan row and delivery proof, records the terminal close and reports the actual delivery state. It grants no merge authorization.
+- `workflow close` verifies every required plan row and delivery proof (accepting inline `--compound-outcome` / `--compound-reason`, soft-landing omitted `delivery.compound` as `delivery.compound-advisory` and deleted merged worktrees as `delivery.merge-unverified-locally` after checking target-branch Git proof from the control checkout; standalone plan close checks emit `PLAN_DELIVERY_*` codes while iteration checks emit `PHASE6_*`), records the terminal close and reports the actual delivery state. It grants no merge authorization.
 - `workflow cleanup` is the explicit discard after a valid terminal close and required promotion; it requires a reason and deletes only execution rows.
 
 `plan prepare`, `workflow evidence`, `workflow config`, `workflow delivery-snapshot` and `workflow note` remain independently callable reliability entries. They are not part of the eight-entry daily surface, and they are not duplicated by it: `plan run` and `plan done` compose their operations only within one invocation that consumes the result.
@@ -70,7 +71,7 @@ A definition's `input` schema is that action's schema: the fields its handler re
 | Coordinator-only | every `workflow` action except `workflow status`, plus `plan run`, `plan done`, `iteration run`, `session run` and `worktree register` |
 | Acts through an existing binding | `plan prepare`, `plan progress`, `plan issue-add`, `plan issue-close` |
 | Read-only | `plan status`, `workflow status`, `status validate`, `iteration status`, `iteration next`, `iteration push-check`, `iteration planboard`, `issue tech-debt`, `roles validate`, `host plugin`, `pr checks`, `review validate-qc-report`, `review size`, `review seat-prompt`, `review budget`, `review tally`, `review report-path`, `review verify`, `worktree verify`, `worktree qc-alignment`, `harness paths`, `host detect`, `host skill-root`, `schema` |
-| Keeps its current reachability | `review run`, `review prepare`, `review seats`, `review cleanup`, `worktree cleanup`, `pr` (`review post`, `merge-gate`), and every collaboration, scaffold and acceptance entry |
+| Keeps its current reachability | `review run`, `review prepare`, `review seats` (`--dual`, `--pr-bot`), `review cleanup`, `verify` (`init`, `packet`, `record`, `resolve-memo`, `status`), `worktree cleanup`, `pr` (`review post`, `merge-gate`), and every collaboration, scaffold and acceptance entry |
 
 A leaf shell holding an existing coordinator binding keeps its route on binding-through actions: the command layer does not stamp the leaf-seat fact into the engine identity for those ids, so `plan prepare`, `plan progress`, `plan issue-add` and `plan issue-close` succeed under the existing binding. A leaf without that binding is refused before any store mutation by the engine's session authority (`coordination.identity-mismatch` when another coordinator session is live), and coordinator-only entries keep their refusal before any store work: `plan run`, `plan done` and workflow writes answer `coordination.leaf-seat`, `iteration run` and `session run` answer their own `<family>.<action>.leaf-seat`, and `worktree register` reaches the engine's coordination check before any store work.
 

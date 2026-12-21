@@ -36,7 +36,7 @@ The remaining harness directories are process artifacts, gitignored, with the st
 
 - `{PLAN_DIR}` (`{HARNESS_DIR}/plans/`) — authored main-plan Markdown and durable gate summaries; not state authority (the plan row in `execution_plans` is).
 - `{ITERATION_DIR}` (`{HARNESS_DIR}/iterations/`) — per-iteration packages (`<iteration-id>/delivery-compass.md`, `guides/`, `specs/`); promoted at iteration-close.
-- `{SDD_DIR}` (`{HARNESS_DIR}/sdd/<plan-id>/`) — SDD runtime scratch and the review bundle (`review/qc1.md`…`qc3.md`, `qc-consolidated.md`); ephemeral process evidence.
+- `{SDD_DIR}` (`{HARNESS_DIR}/sdd/<plan-id>/`) — SDD runtime scratch and the review bundle (`review/qc1.md`, `review/qc2.md`, `qc-consolidated.md`); ephemeral process evidence.
 - `{WORKFLOW_DIR}` (`{HARNESS_DIR}/workflows/`) — retained workflow bodies, the append-only `notes.jsonl` ledger, workflow-owned `reports/`.
 - `{REVIEW_DIR}` (`{HARNESS_DIR}/reviews/`) — review run trees for codebase audits and PR/branch/diff reviews (`mstar audit report` writes; `mstar review report-path` resolves).
 - `{NOTES_DIR}` (default `{HARNESS_DIR}/notes/`, overridden by `.mstarc` `notes_dir`) — Git-ignored local dated notes at `YYYY-MM-DD/<slug>.md`, including research, surveys and handoff notes. They are create-only files with no database table, frontmatter schema or engine gate. `mstar harness paths --check` proves only that the resolved directory is Git-ignored.

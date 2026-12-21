@@ -48,16 +48,12 @@ At framing, prototype revision, criterion selection and delivery ask: **what cou
 
 ## Dev Triangle Balance (`fullstack-dev` / `fullstack-dev-2` / `frontend-dev`)
 
-### Default: spread backend/fullstack work across both tracks
+### Default: parallelize independent backend/fullstack tracks
 
-When **>=2 independent** backend/fullstack units exist (on the task board or across sequential batches):
+When **>=2 parallelizable independent** backend/fullstack units exist:
 
-- **Parallel (preferred)** when units are parallelizable: dispatch **`fullstack-dev` + `fullstack-dev-2`** with explicit module boundaries and branch/worktree isolation.
-- **Sequential rotation** when work is not concurrent: alternate `Execute as` between `fullstack-dev` and `fullstack-dev-2` by task/batch order (round-robin).
-
-**Independence gate:** do **not** split genuinely dependent or sequential work across two dev IDs just to use both tracks.
-
-**Single-id path needs justification:** collapsing >=2 independent units onto one backend-capable dev id requires `Dev owner tie-break: single id — <reason>` and `single_stream_justified: yes` with that reason (`project-manager/operating-contract.md` § Dispatch preconditions (hard block)).
+- **Parallel (preferred):** dispatch **`fullstack-dev` + `fullstack-dev-2`** with disjoint module boundaries and branch/worktree isolation.
+- **Sequential / dependent work:** keep genuinely dependent or single-stream work on one dev id — do **not** rotate across dev IDs for theater.
 
 ### When `frontend-dev` is required
 
@@ -74,11 +70,7 @@ Use a second implementation track when **any** applies:
 
 ### `single-stream` clarification
 
-`Dev routing: single-stream` excludes concurrent writers this round, not rotation across future batches.
-
-### Allowed override to single backend-capable dev id
-
-Document `Dev owner tie-break: single id — <reason>` for an explicit owner lock, module continuity, hotfix containment or a single active write track due to a real dependency, never preference.
+`Dev routing: single-stream` means one active write track due to a real dependency, owner lock, module continuity, or hotfix containment.
 
 ## Parallel Execution Rules
 
@@ -90,7 +82,7 @@ Document `Dev owner tie-break: single id — <reason>` for an explicit owner loc
 
 ## Routing / allocation NEVER (PM)
 
-- **NEVER** assign multiple task-board rows to the same backend-capable dev id without `Dev owner tie-break: single id — <reason>` when round-robin or dual-track fairness rules expect spread (see round-robin section above).
+- **NEVER** split genuinely dependent work across two dev IDs just to simulate balance, or collapse parallelizable independent tracks onto one id when disjoint isolation is ready.
 - **NEVER** treat full-stack UI **plus** backend acceptance as a lone “single dev small task” without `frontend-dev` (or an explicit waiver + risk note) when the UI is user-visible.
 - **NEVER** pick route priority from informal chat alone when it conflicts with the routing ladder in `references/project-manager.md`—this turn’s explicit user instruction wins, then hotfix, then the published priority table.
 

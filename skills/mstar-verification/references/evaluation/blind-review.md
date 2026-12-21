@@ -1,8 +1,10 @@
 # Blind review
 
+Runtime: `mstar verify` (`init|packet|record|status`).
+
 ## Input boundary
 
-Accept exactly the three inputs and exclusions in the role-owned `mstar-roles/references/verifier-methods.md` § Blind packet: confirmed Goal Contract and revision, applicable confirmed prototype or `N/A`, and one evidence entry per locked criterion.
+Accept the three inputs/exclusions in `mstar-roles/references/verifier-methods.md` § Blind packet: confirmed Goal Contract/revision, prototype/`N/A`, and one entry per locked criterion.
 
 The packet excludes source, diffs, identities, plan narrative, task reports, self-assessments, QC opinions, producer verdicts, previous judgments or scores, operator ratings and feedback exports. Preserve the user-visible inputs and transitions needed to reproduce the judgment; redaction must not remove the decisive fact.
 

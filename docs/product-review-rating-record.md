@@ -4,7 +4,7 @@ This is the record template for one blind product review. It is a document only:
 
 - Rubric: [`product-review-rubric.md`](product-review-rubric.md), revision `r1`
 - Blind packet and eligibility contract: [`blind-review.md`](../skills/mstar-verification/references/evaluation/blind-review.md)
-- Decision record: [goal-contracted delivery with independent blind product review](adr/proposed/process/2026-12-11-goal-driven-delivery.md)
+- Decision record: [RC7 light-ceremony convergence](adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md) (superseding rejected [goal-contracted delivery with independent blind product review](adr/rejected/process/2026-12-11-goal-driven-delivery.md))
 
 ## Record identity
 

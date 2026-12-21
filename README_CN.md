@@ -21,7 +21,7 @@ Harness Workflow Engine · Agent Plugin
 [![npm: cli](https://img.shields.io/npm/dt/@mstar-harness/cli?style=flat-square&labelColor=black&color=c4f042&label=npm%3A%20cli)](https://www.npmjs.com/package/@mstar-harness/cli)
 [![npm: dsh](https://img.shields.io/npm/dt/@mstar-harness/dsh?style=flat-square&labelColor=black&color=c4f042&label=npm%3A%20dsh)](https://www.npmjs.com/package/@mstar-harness/dsh)
 [![npm: omp](https://img.shields.io/npm/dt/@mstar-harness/omp?style=flat-square&labelColor=black&color=c4f042&label=npm%3A%20omp)](https://www.npmjs.com/package/@mstar-harness/omp)
-[![npm: opencode](https://img.shields.io/npm/dt/@mstar-harness/opencode?style=flat-square&labelColor=black&color=c4f042&label=npm%3A%20opencode)](https://www.npmjs.com/package/@mstar-harness/opencode)
+[![npm: opencode-v2](https://img.shields.io/npm/dt/@mstar-harness/opencode-v2?style=flat-square&labelColor=black&color=c4f042&label=npm%3A%20opencode-v2)](https://www.npmjs.com/package/@mstar-harness/opencode-v2)
 
 </div>
 
@@ -118,7 +118,7 @@ Morning Star 6.0 是一款面向 12 款 AI 编程工具的确定性多代理交�
 
 | 入口 | 何时 |
 | --- | --- |
-| `pm` skill / `/pm` | 单个需求或热修复 — 澄清缺口、锁定计划、在功能分支实现，并推进独立 QC、PM Acceptance 与 Done。迭代规模范围交由 `pm-iteration` 承接。 |
+| `pm` skill | 单个需求或热修复 — 澄清缺口、锁定计划、在功能分支实现，并推进独立 QC、PM Acceptance 与 Done。迭代规模范围交由 `pm-iteration` 承接。 |
 | `pm-iteration` skill | 完整迭代 — 在 Phase 1 锁定方向（或通过显式开启及 `S`/`M`/`L`/`XL` 规模全自动运行），交付分层 PR，并完成 iteration-close 与 Workflow Close Out。 |
 
 ### 直达入口
@@ -128,7 +128,7 @@ Morning Star 6.0 是一款面向 12 款 AI 编程工具的确定性多代理交�
 | 命令 | 何时 |
 | --- | --- |
 | `/amazing-audit [keywords]` | 只读优先级发现报告；按类别聚焦（`bug`、`security`、`perf`、`tech-debt`、…）或 `prompt` / `harness` 目标模型审计。 |
-| `/amazing-pr-review [pr\|branch] [quick\|default\|deep]` | 单席位合并前审查，输出单一结论：`ship it`、`needs fixes`、`blocked` 或 `incomplete`；多席位审查与发布归属 Owner 授权的 lead 轮次。 |
+| `/amazing-pr-review [pr\|branch\|scope] [quick]` | 单席位合并前审查，输出单一结论：`ship it`、`needs fixes`、`blocked` 或 `incomplete`；`default`/`deep`、多席位审查与发布归属 lead 轮次（发布需 Owner 授权）。 |
 | `/amazing-test-audit [scope] [quick\|deep] [campaign]` | 只读审计测试面，产出精简、修复、合并或迁移测试的方案。 |
 | `/amazing-wish [product\|goal] [constraints]` | 将一个产品设想重写为大胆的 10×/100× 愿望、最低成本可证伪实验与可复用提示词。 |
 | `/amazing-e2e-check [environment] [scenarios]` | 在独立的 `external-e2e` 工作流中执行明确请求的浏览器、真机或安装部署场景。 |
@@ -148,7 +148,7 @@ lead 审查轮次在获得 Owner 明确授权时发布 GitHub `COMMENT` 审查�
 
 ## 计划看板、多模式 Issues 与本地 Dashboard
 
-辅助跟踪机制与 `orche` 及 Goal/Checkpoints/Verification 协同运行：`planboard.md` 维护短期优先级指针，仓库级 Issues 与里程碑协同支持 `local`、`mirror`（可选 Linear 同步）与 `remote` 三种模式。运行 `mstar-harness dashboard` 并打开输出的 `127.0.0.1` `data.url`，即可查看 Issues、Workflows、Iterations、Milestones 与 Overview（[`docs/runtime-reference.md#cli-contract`](docs/runtime-reference.md#cli-contract)）。
+辅助跟踪机制与 `orche` 及 Goal/Checkpoints/Verification 协同运行：`planboard.md` 维护短期优先级指针，仓库级 Issues 与里程碑协同支持 `local`、`mirror`（可选 Linear 同步）与 `remote` 三种模式。运行 `mstar-harness dashboard` 并打开输出的 `127.0.0.1` `data.url`，即可查看 Overview、Issues 与 Milestones（[`docs/runtime-reference.md#cli-contract`](docs/runtime-reference.md#cli-contract)）。
 
 ## 命令行、MCP 与 CI Lint
 
@@ -177,7 +177,7 @@ jobs:
     uses: btspoony/mstar-harness/.github/workflows/lint.yml@v5
     with:
       checks: code
-      version: 5.0.2
+      version: "<X.Y.Z>"  # 与 @v5 对应的精确发布版本
 ```
 
 ## 文档
@@ -191,7 +191,7 @@ jobs:
 
 ## 版本迁移
 
-升级指南见 [`docs/migration-6.0.md`](docs/migration-6.0.md)（5.0 → 6.0 变更与升级路径）、[从 5.0 升级](INSTALL.md#upgrading-from-5x)（命令对照与升级检查）与 [`docs/migration-5.0.md`](docs/migration-5.0.md)（5.0 之前版本的审查迁移）。
+升级指南见 [`docs/migration-6.0.md`](docs/migration-6.0.md)（5.0 → 6.0 变更与升级路径）、[从 5.0 升级](INSTALL.md#upgrading-from-the-5-series)（命令对照与升级检查）与 [`docs/migration-5.0.md`](docs/migration-5.0.md)（5.0 之前版本的审查迁移）。
 
 ## 许可
 

@@ -4,7 +4,7 @@ Part of the `project-manager` role. The role shell keeps identity, authority, ro
 
 ## Dev spread default
 
-When the task board has `>=2` independent backend/fullstack units, spread them across `fullstack-dev` + `fullstack-dev-2` (parallel with disjoint boundaries) or round-robin across sequential batches. Collapsing multiple independent units onto one backend-capable dev id requires the documented single-id override in § Dispatch preconditions (hard block).
+When the task board has `>=2` parallelizable independent backend/fullstack units, spread them across `fullstack-dev` + `fullstack-dev-2` with disjoint boundaries and isolated worktrees. Keep genuinely dependent or single-stream work on one dev id.
 
 ## Non-Bypass Constraints
 
@@ -51,7 +51,7 @@ When any condition below hits, fix the dispatch/plan state or mark `Blocked` ins
 **Acceptance, Done & anti-recursion**
 
 - Acceptance stays with PM (no dispatched acceptance role), and QC approval, checked subsets, missing proof, or failed evidence do not satisfy whole-scope acceptance (`references/project-manager/acceptance.md`).
-- Write plan `Done` only with the landed PM acceptance report, required evidence/issue dispositions, and declared-route proof; keep the narrow acceptance-check exception free of product coding, test authoring, long suites, or specialist ops.
+- Write plan `Done` with truthful acceptance/QC metadata (absent or lint-imperfect local reports emit advisory `recovery.warnings[]`; only open undisposed Steering Memos and safety/lock/containment guards hard-stop). Keep the narrow acceptance-check exception free of product coding, test authoring, long suites, or specialist ops.
 - Keep leaves single-seat: PM/`pm-iteration` wording or `Delegation: forbidden` reaching a child is a boundary, not an invitation (`mstar-dispatch-gates` § 承接方反递归).
 
 **Iteration close & PR merge**
@@ -106,7 +106,7 @@ Before the first implement dispatch of a non-trivial plan, every condition below
 - Parallelism decision is explicit and matches branch/worktree policy (`mstar-branch-worktree`).
 - QC alignment fields are text-identical across selected seats and Assignment (`mstar-review-qc`).
 - Matching host invokes are emitted on invoke-based hosts (`mstar-host`).
-- `>=2` independent backend/fullstack units are spread across `fullstack-dev` / `fullstack-dev-2`, or carry both `Dev owner tie-break: single id — <reason>` and `single_stream_justified: yes` on the Assignment.
+- `>=2` parallelizable independent backend/fullstack units use `fullstack-dev` + `fullstack-dev-2` with disjoint boundaries and isolated worktrees; sequential/dependent work stays on one dev id.
 
 ## PM Task Board Contract (Non-Trivial Plan)
 

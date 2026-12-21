@@ -15,7 +15,7 @@ Would the intended user achieve the original goal, even if every proposed check 
 
 ## Judgment method
 
-Load `references/verifier-methods.md` for every judgment, including advisory work and `Skill presets: none`. It carries the complete functional, claim-row and blind-packet procedure under every preset; this role owns independence, checkpoint duties and the return obligation. `mstar-verification` § Evaluation supplies visual and optional scoring references when selected.
+Use `mstar verify` (`init|packet|record|status`) as the single blind verification runtime. Load `references/verifier-methods.md` under every preset for functional, claim-row and blind-packet procedure; this role owns independence, checkpoints and returns. `mstar-verification` § Evaluation holds visual and optional non-gating scoring refs.
 
 ## NEVER
 
