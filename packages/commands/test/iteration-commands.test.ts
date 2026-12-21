@@ -778,6 +778,16 @@ describe("iteration.run", () => {
     const refused = await executeCommand("iteration.run", { compass: "iter-object-first", branchBase: "release", harness: other.harness }, context(other.root, "iteration-session"));
     expect(refused).toMatchObject({ status: "refused", code: "iteration.run.invalid-compass" });
 
+    const invalidStatus = await iterationFixture();
+    const invalidStatusPath = join(invalidStatus.harness, invalidStatus.compassRef);
+    writeFileSync(invalidStatusPath, readFileSync(invalidStatusPath, "utf8").replace("status: active", "status: bogus"));
+    const statusRefused = await executeCommand("iteration.run", { compass: "iter-object-first", harness: invalidStatus.harness }, context(invalidStatus.root, "iteration-session"));
+    expect(statusRefused).toMatchObject({ status: "refused", code: "iteration.run.invalid-compass" });
+    if (statusRefused.status !== "ok") {
+      expect(statusRefused.details?.recovery).toContain("iteration_id, status, iteration_base_branch, target_branch");
+      expect(statusRefused.details?.recovery).not.toContain("start_date");
+    }
+
     const policyFixture = await iterationFixture();
     const policyPath = join(policyFixture.harness, policyFixture.compassRef);
     writeFileSync(policyPath, readFileSync(policyPath, "utf8").replace("pr_merge_policy: reviewed-auto", "pr_merge_policy: [reviewed-auto]"));

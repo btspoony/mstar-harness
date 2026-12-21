@@ -2537,7 +2537,7 @@ async function captureCompletionWitnesses(
   const evidence = readCompletionEvidence(operation.evidence);
   warnings.push(...evidence.warnings);
   const prepared = effectivePrepareConfig(before.data);
-  assertCompletionReviewDecision(evidence, read.planId, prepared.qa_gate);
+  assertCompletionReviewDecision(read.planId, prepared.qa_gate);
   const gate = await findingsCleanupGate(context, read.planId, { mode: prepared.findings_cleanup });
   const findings: CompletionFindingsProof = { observation: gate.collaboration, mode: prepared.findings_cleanup };
   if (!gate.ok) throw findingsOpenRefusal(read.planId, findings);
@@ -2646,7 +2646,7 @@ function completeInTransaction(
   assertNoDeliveryContamination({ snapshot, planId, delivery: operation.delivery, what: "complete" });
   const evidence = readCompletionEvidence(operation.evidence);
   const prepared = effectivePrepareConfig(witness.view);
-  assertCompletionReviewDecision(evidence, planId, prepared.qa_gate);
+  assertCompletionReviewDecision(planId, prepared.qa_gate);
   // see docs/specs/architecture/store-authority.md - Revalidate aliases and containment after the proof gap, before committing
   // captured evidence. Body hashes stay outside SQLite ownership and committed replays.
   auditCompletionEvidencePaths(witnesses.planAreas, evidence.evidence_refs);

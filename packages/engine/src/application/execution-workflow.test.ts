@@ -7143,8 +7143,22 @@ describe("execution-workflow: \u00A73 the plan-rows reconciliation", () => {
     for (const [index, [label, operation, code]] of cases.entries()) {
       const refusal = await refusalOf(() => workflowMutation(fixture, `op-plan-rows-bad-${index}`, operation as never));
       expect(`${label} -> ${refusal.code}`).toBe(`${label} -> ${code}`);
+      if (index === 0) {
+        expect(refusal.message).toContain(", then rerun mstar iteration run --compass <path> --operation <id>.");
+        expect(refusal.message).not.toContain("and then recovery:");
+      }
     }
     expect(await workflowFootprint(fixture.context)).toEqual(before);
+  });
+
+  test("propagates assertPlanAdmission advisory warnings through recovery.warnings on plan-rows reconciliation", async () => {
+    const { fixture, files } = await reconcileFixture("plan-rows-advisory-warnings", ["row-warn"]);
+    const stripped = readFileSync(files[0]!, "utf8").replace(/^goal_contract_confirmation:.*$\n?/m, "");
+    writeFileSync(files[0]!, stripped);
+
+    const receipt = await workflowMutation(fixture, "op-plan-rows-warn", rowOperation(files, ["row-warn"]));
+    expect(receipt.replayed).toBe(false);
+    expect(receipt.recovery?.warnings.some((entry) => entry.code === "lint.plan.frontmatter.missing" && entry.message.includes("goal_contract_confirmation"))).toBe(true);
   });
 
   test("a plan document that vanishes between the read and the commit is refused at the boundary", async () => {
@@ -8580,10 +8594,11 @@ describe("execution-workflow: verification cadence gate on plan done", () => {
     const reportPath = join(clean.harness, "reports", "cp1.md");
     writeText(obsPath, "HTTP 200 ok\n");
     writeText(reportPath, "CP1 verified on-track.\n");
-    const pkt = buildVerificationPacket({ harnessRoot: clean.harness, workflowId: WORKFLOW_ID, cp: "CP1", observationPath: obsPath });
+    const pkt = buildVerificationPacket({ harnessRoot: clean.harness, workflowId: WORKFLOW_ID, planId: PLAN_ID, cp: "CP1", observationPath: obsPath });
     recordVerification({
       harnessRoot: clean.harness,
       workflowId: WORKFLOW_ID,
+      planId: PLAN_ID,
       cp: "CP1",
       cpSha: clean.sourceSha,
       verdict: "on-track",
@@ -8610,6 +8625,7 @@ describe("execution-workflow: verification cadence gate on plan done", () => {
     const drift = recordVerification({
       harnessRoot: harness,
       workflowId: WORKFLOW_ID,
+      planId: PLAN_ID,
       cp: "CP1",
       cpSha: sourceSha,
       verdict: "impl-drift",
@@ -8630,6 +8646,7 @@ describe("execution-workflow: verification cadence gate on plan done", () => {
     const recovery = recordVerification({
       harnessRoot: harness,
       workflowId: WORKFLOW_ID,
+      planId: PLAN_ID,
       cp: "CP1",
       cpSha: sourceSha,
       verdict: "on-track",
@@ -8638,6 +8655,7 @@ describe("execution-workflow: verification cadence gate on plan done", () => {
     resolveSteeringMemo({
       harnessRoot: harness,
       workflowId: WORKFLOW_ID,
+      planId: PLAN_ID,
       memoId: drift.memo!.memo_id,
       disposition: "fixed-and-reverified",
       recoveryAttemptId: recovery.attempt.attempt_id,
@@ -8661,13 +8679,14 @@ describe("execution-workflow: verification cadence gate on plan done", () => {
     recordVerification({
       harnessRoot: harness,
       workflowId: WORKFLOW_ID,
+      planId: PLAN_ID,
       cp: "CP1",
       cpSha: sourceSha,
       verdict: "on-track",
       reportPath: passReport,
     });
     writeText(
-      join(harness, "evidence", WORKFLOW_ID, "steering", "hand-memo.md"),
+      join(harness, "evidence", WORKFLOW_ID, PLAN_ID, "steering", "hand-memo.md"),
       "---\nmemo_id: hand-01\nstatus: open\n---\n\n# Unresolved\n",
     );
 
@@ -8680,6 +8699,7 @@ describe("execution-workflow: verification cadence gate on plan done", () => {
     const resolved = resolveSteeringMemo({
       harnessRoot: harness,
       workflowId: WORKFLOW_ID,
+      planId: PLAN_ID,
       memoId: "hand-01",
       disposition: "owner-waived",
       reason: "Reviewed and waived by owner",
@@ -8705,6 +8725,7 @@ describe("execution-workflow: verification cadence gate on plan done", () => {
     recordVerification({
       harnessRoot: harness,
       workflowId: WORKFLOW_ID,
+      planId: PLAN_ID,
       cp: "sidecar-1",
       cpSha: sourceSha,
       verdict: "on-track",
@@ -8730,6 +8751,7 @@ describe("execution-workflow: verification cadence gate on plan done", () => {
     const pkt = buildVerificationPacket({
       harnessRoot: paired.harness,
       workflowId: WORKFLOW_ID,
+      planId: PLAN_ID,
       cp: "sidecar-2",
       baseObservationPath: baseObs,
       cpObservationPath: cpObs,
@@ -8737,6 +8759,7 @@ describe("execution-workflow: verification cadence gate on plan done", () => {
     recordVerification({
       harnessRoot: paired.harness,
       workflowId: WORKFLOW_ID,
+      planId: PLAN_ID,
       cp: "sidecar-2",
       cpSha: paired.sourceSha,
       verdict: "on-track",
@@ -8794,6 +8817,7 @@ describe("execution-workflow: verification cadence gate on plan done", () => {
     const drift = recordVerification({
       harnessRoot: harness,
       workflowId: WORKFLOW_ID,
+      planId: PLAN_ID,
       cp: "CP1",
       cpSha: sourceSha,
       verdict: "impl-drift",
@@ -8809,6 +8833,7 @@ describe("execution-workflow: verification cadence gate on plan done", () => {
     resolveSteeringMemo({
       harnessRoot: harness,
       workflowId: WORKFLOW_ID,
+      planId: PLAN_ID,
       memoId: drift.memo!.memo_id,
       disposition: "owner-waived",
       reason: "Reviewed and waived by owner",

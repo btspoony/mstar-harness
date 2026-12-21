@@ -1,6 +1,7 @@
 /**
  * see skills/mstar-phase-gates/references/verification.md - Deterministic
- * filesystem-backed verification runtime under <harnessRoot>/evidence/<workflowId>/.
+ * filesystem-backed verification runtime under <harnessRoot>/evidence/<workflowId>/
+ * (or <harnessRoot>/evidence/<workflowId>/<planId>/ when planId differs from workflowId).
  */
 import { randomUUID } from "node:crypto";
 import {
@@ -163,6 +164,7 @@ export type InitVerificationResult = {
 export type BuildVerificationPacketInput = {
   harnessRoot: string;
   workflowId: string;
+  planId?: string;
   cp: string;
   observationPath?: string;
   observationText?: string;
@@ -192,6 +194,7 @@ export type BuildVerificationPacketResult = {
 export type RecordVerificationInput = {
   harnessRoot: string;
   workflowId: string;
+  planId?: string;
   cp: string;
   cpSha?: string;
   verdict: VerificationVerdict;
@@ -224,6 +227,7 @@ export type RecordVerificationResult = {
 export type ResolveSteeringMemoInput = {
   harnessRoot: string;
   workflowId: string;
+  planId?: string;
   memoId: string;
   disposition: MemoDisposition;
   recoveryAttemptId?: string;
@@ -252,6 +256,7 @@ export type VerificationGateResult = {
 export type InspectVerificationInput = {
   harnessRoot: string;
   workflowId: string;
+  planId?: string;
   planFilePath?: string;
 };
 
@@ -335,12 +340,16 @@ function safeComponent(value: string, what: string): string {
   return value;
 }
 
-function evidencePaths(harnessRoot: string, workflowId: string): EvidencePaths {
+function evidencePaths(harnessRoot: string, workflowId: string, planId?: string): EvidencePaths {
   if (typeof harnessRoot !== "string" || harnessRoot.trim() === "") {
     throw new VerificationError("verify.invalid-input", "harnessRoot must be a non-empty path.", { field: "harnessRoot" });
   }
   const safeWorkflowId = safeComponent(workflowId, "workflowId");
-  const evidenceRoot = join(resolve(harnessRoot), "evidence", safeWorkflowId);
+  const trimmedPlanId = typeof planId === "string" ? planId.trim() : "";
+  const evidenceRoot =
+    trimmedPlanId !== "" && trimmedPlanId !== safeWorkflowId
+      ? join(resolve(harnessRoot), "evidence", safeWorkflowId, safeComponent(trimmedPlanId, "planId"))
+      : join(resolve(harnessRoot), "evidence", safeWorkflowId);
   return {
     evidenceRoot,
     packetsDir: join(evidenceRoot, "packets"),
@@ -365,12 +374,20 @@ function writeFileAtomic(targetPath: string, content: string): void {
   }
 }
 
-function isLockOwnerDead(lockPath: string): boolean {
+const STALE_LOCK_MS = 30_000;
+
+function isLockStale(lockPath: string): boolean {
   try {
     const raw = readFileSync(lockPath, "utf8").trim();
-    if (!/^\d+$/.test(raw)) return false;
+    if (!/^\d+$/.test(raw)) {
+      const ageMs = Date.now() - statSync(lockPath).mtimeMs;
+      return ageMs > STALE_LOCK_MS;
+    }
     const pid = Number(raw);
-    if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+    if (!Number.isSafeInteger(pid) || pid <= 0) {
+      const ageMs = Date.now() - statSync(lockPath).mtimeMs;
+      return ageMs > STALE_LOCK_MS;
+    }
     process.kill(pid, 0);
     return false;
   } catch (error) {
@@ -382,16 +399,29 @@ function withManifestLock<T>(paths: EvidencePaths, fn: () => T): T {
   mkdirSync(paths.evidenceRoot, { recursive: true });
   const lockPath = join(paths.evidenceRoot, ".manifest.lock");
   let fd: number | null = null;
-  const maxAttempts = 20;
+  const maxAttempts = 40;
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     try {
       fd = openSync(lockPath, "wx");
-      writeFileSync(fd, `${process.pid}\n`, "utf8");
+      try {
+        writeFileSync(fd, `${process.pid}\n`, "utf8");
+      } catch (writeError) {
+        try {
+          closeSync(fd);
+        } catch {
+        }
+        fd = null;
+        try {
+          unlinkSync(lockPath);
+        } catch {
+        }
+        throw writeError;
+      }
       break;
     } catch (error) {
       const code = (error as NodeJS.ErrnoException)?.code;
       if (code !== "EEXIST") throw error;
-      if (isLockOwnerDead(lockPath)) {
+      if (isLockStale(lockPath)) {
         try {
           unlinkSync(lockPath);
         } catch {
@@ -405,7 +435,8 @@ function withManifestLock<T>(paths: EvidencePaths, fn: () => T): T {
           { lock_path: lockPath, manifest_path: paths.manifestPath },
         );
       }
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+      const delayMs = 15 + Math.floor(Math.random() * 20);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs);
     }
   }
   if (fd === null) {
@@ -429,15 +460,21 @@ function withManifestLock<T>(paths: EvidencePaths, fn: () => T): T {
   }
 }
 
-function assertPathInsideDir(targetPath: string, parentDir: string, what: string): string {
+function assertPathInsideDir(
+  targetPath: string,
+  parentDir: string,
+  what: string,
+  dirLabel = "verification steering directory",
+  dirDetailKey = "steering_dir",
+): string {
   const resolvedParent = existsSync(parentDir) ? realpathSync(parentDir) : resolve(parentDir);
   const resolvedTarget = existsSync(targetPath) ? realpathSync(targetPath) : resolve(targetPath);
   const rel = relative(resolvedParent, resolvedTarget);
   if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
     throw new VerificationError(
       "verify.invalid-input",
-      `${what} resolves outside the verification steering directory.`,
-      { path: targetPath, steering_dir: parentDir },
+      `${what} resolves outside the ${dirLabel}.`,
+      { path: targetPath, [dirDetailKey]: parentDir },
     );
   }
   return resolvedTarget;
@@ -1381,7 +1418,6 @@ function missingCheckpointsFor(
 
 /** Initialize or idempotently refresh verification state, soft-landing non-checkpoint cadences as ad-hoc. */
 export function initVerification(input: InitVerificationInput): InitVerificationResult {
-  const paths = evidencePaths(input.harnessRoot, input.workflowId);
   const prototypeRevision = validatePrototypeRevision(input.prototypeRevision);
   const prototypeFile = validatePrototypeFile(input.prototypeFile);
   const goalContract = resolveGoalContract(input.goal, input.goalFile);
@@ -1393,6 +1429,8 @@ export function initVerification(input: InitVerificationInput): InitVerification
       ? planIdFromFile(input.planFilePath!) || basename(input.planFilePath!).replace(/\.md$/, "")
       : "ad-hoc");
   const safePlanId = safeComponent(resolvedPlanId, "planId");
+  const pathPlanId = explicitPlanId !== "" || hasExplicitPlanFile ? safePlanId : undefined;
+  const paths = evidencePaths(input.harnessRoot, input.workflowId, pathPlanId);
   const defaultPlanFile =
     !hasExplicitPlanFile && explicitPlanId !== ""
       ? join(resolve(input.harnessRoot), "plans", `${safePlanId}.md`)
@@ -1640,7 +1678,7 @@ function resolvePrototypeUpdate(args: {
 
 /** Build an isolated blind verification packet containing only Goal Contract and observations. */
 export function buildVerificationPacket(input: BuildVerificationPacketInput): BuildVerificationPacketResult {
-  const paths = evidencePaths(input.harnessRoot, input.workflowId);
+  const paths = evidencePaths(input.harnessRoot, input.workflowId, input.planId);
   const cp = input.cp?.trim() ?? "";
   if (cp === "") {
     throw new VerificationError("verify.invalid-input", "cp must be a non-empty checkpoint identifier.", { field: "cp" });
@@ -1703,6 +1741,7 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
     } else {
       manifest = createAdHocManifest({
         workflowId: input.workflowId,
+        planId: input.planId,
         goalContract,
         prototypeRevision,
         prototypeFile,
@@ -1835,7 +1874,7 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
 
 /** Record an immutable verification attempt, emit a Steering Memo on drift/break, and regenerate digest outputs. */
 export function recordVerification(input: RecordVerificationInput): RecordVerificationResult {
-  const paths = evidencePaths(input.harnessRoot, input.workflowId);
+  const paths = evidencePaths(input.harnessRoot, input.workflowId, input.planId);
   const cpRaw = input.cp?.trim() ?? "";
   if (cpRaw === "") {
     throw new VerificationError("verify.invalid-input", "cp must be a non-empty string.", { field: "cp" });
@@ -1854,18 +1893,29 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
   const cpSha = input.cpSha?.trim() || resolveGitHeadSha(input.cwd ?? process.cwd());
   const reportPath = input.reportPath?.trim() ? resolve(input.reportPath) : null;
   if (reportPath !== null) ensureReadableFile(reportPath, "reportPath");
-  const packetPath = input.packetPath !== undefined ? resolve(input.packetPath) : null;
-  if (packetPath !== null) ensureReadableFile(packetPath, "packetPath");
-  const baseObservationPath =
-    input.baseObservationPath !== undefined ? resolve(input.baseObservationPath) : null;
-  if (baseObservationPath !== null) ensureReadableFile(baseObservationPath, "baseObservationPath");
-  const cpObservationPath =
-    input.cpObservationPath !== undefined ? resolve(input.cpObservationPath) : null;
-  if (cpObservationPath !== null) ensureReadableFile(cpObservationPath, "cpObservationPath");
+  const trimmedPacketPath = input.packetPath?.trim() ?? "";
+  const packetPath = trimmedPacketPath !== "" ? resolve(trimmedPacketPath) : null;
+  if (packetPath !== null) {
+    assertPathInsideDir(packetPath, paths.packetsDir, "packetPath", "verification packets directory", "packets_dir");
+    ensureReadableFile(packetPath, "packetPath");
+  }
+  const obsWarnings: string[] = [];
+  const trimmedBaseObs = input.baseObservationPath?.trim() ?? "";
+  const baseObservationPath = trimmedBaseObs !== "" ? resolve(trimmedBaseObs) : null;
+  if (baseObservationPath !== null) {
+    const inspected = inspectObservationFile(baseObservationPath, "baseObservationPath");
+    obsWarnings.push(...inspected.warnings);
+  }
+  const trimmedCpObs = input.cpObservationPath?.trim() ?? "";
+  const cpObservationPath = trimmedCpObs !== "" ? resolve(trimmedCpObs) : null;
+  if (cpObservationPath !== null) {
+    const inspected = inspectObservationFile(cpObservationPath, "cpObservationPath");
+    obsWarnings.push(...inspected.warnings);
+  }
   const goalContract = resolveGoalContract(input.goal, input.goalFile);
 
   return withManifestLock(paths, () => {
-    const warnings: string[] = [];
+    const warnings: string[] = [...obsWarnings];
     const manifestExisted = existsSync(paths.manifestPath);
     let planPrototypeRevision: string | undefined;
     let manifest: VerificationManifest;
@@ -1896,6 +1946,7 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
     } else {
       manifest = createAdHocManifest({
         workflowId: input.workflowId,
+        planId: input.planId,
         goalContract,
         prototypeRevision,
         prototypeFile,
@@ -2033,7 +2084,7 @@ function findLatestPostFailureRecovery(
 
 /** Resolve an open Steering Memo while keeping the original failing attempt immutable. */
 export function resolveSteeringMemo(input: ResolveSteeringMemoInput): ResolveSteeringMemoResult {
-  const paths = evidencePaths(input.harnessRoot, input.workflowId);
+  const paths = evidencePaths(input.harnessRoot, input.workflowId, input.planId);
   const safeMemoId = safeComponent(input.memoId, "memoId");
   if (!MEMO_DISPOSITIONS.includes(input.disposition)) {
     throw new VerificationError(
@@ -2278,20 +2329,40 @@ function tryReadManifestForGate(paths: EvidencePaths): { manifest: VerificationM
   }
 }
 
-/** Evaluate whether a plan satisfies its declared verification cadence and has no open Steering Memos. */
-export function evaluateVerificationGate(input: EvaluateVerificationGateInput): VerificationGateResult {
-  const paths = evidencePaths(input.harnessRoot, input.workflowId);
-  if (!input.planFilePath) {
+function checkOpenMemosWhenPlanAbsent(paths: EvidencePaths, requestedPlanId: string): VerificationGateResult {
+  const { manifest } = tryReadManifestForGate(paths);
+  const isPlanMismatch = manifest !== null && requestedPlanId !== "" && manifest.plan_id !== requestedPlanId;
+  const openMemos = scanOpenMemos(paths.steeringDir, isPlanMismatch ? [] : (manifest?.memos ?? []));
+  if (openMemos.length > 0) {
     return {
-      applicable: false,
-      ok: true,
-      cadence: null,
+      applicable: true,
+      ok: false,
+      cadence: manifest?.verification_cadence ?? null,
       missing_checkpoints: [],
-      open_memos: [],
-      attempts_count: 0,
+      open_memos: openMemos,
+      attempts_count: manifest?.attempts.length ?? 0,
       manifest_path: paths.manifestPath,
       digest_path: paths.digestPath,
     };
+  }
+  return {
+    applicable: false,
+    ok: true,
+    cadence: null,
+    missing_checkpoints: [],
+    open_memos: [],
+    attempts_count: 0,
+    manifest_path: paths.manifestPath,
+    digest_path: paths.digestPath,
+  };
+}
+
+/** Evaluate whether a plan satisfies its declared verification cadence and has no open Steering Memos. */
+export function evaluateVerificationGate(input: EvaluateVerificationGateInput): VerificationGateResult {
+  const requestedPlanId = input.planId?.trim() ?? "";
+  const paths = evidencePaths(input.harnessRoot, input.workflowId, requestedPlanId);
+  if (!input.planFilePath) {
+    return checkOpenMemosWhenPlanAbsent(paths, requestedPlanId);
   }
 
   let raw: string;
@@ -2299,16 +2370,7 @@ export function evaluateVerificationGate(input: EvaluateVerificationGateInput): 
     raw = readFileSync(input.planFilePath, "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException)?.code === "ENOENT") {
-      return {
-        applicable: false,
-        ok: true,
-        cadence: null,
-        missing_checkpoints: [],
-        open_memos: [],
-        attempts_count: 0,
-        manifest_path: paths.manifestPath,
-        digest_path: paths.digestPath,
-      };
+      return checkOpenMemosWhenPlanAbsent(paths, requestedPlanId);
     }
     const openMemos = scanOpenMemos(paths.steeringDir, []);
     return {
@@ -2346,10 +2408,9 @@ export function evaluateVerificationGate(input: EvaluateVerificationGateInput): 
 
   const { cadence, surface } = extractCadenceAndSurface(frontmatter);
   const { manifest, invalid } = tryReadManifestForGate(paths);
-  const requestedPlanId = input.planId?.trim() ?? "";
   const isPlanMismatch = manifest !== null && requestedPlanId !== "" && manifest.plan_id !== requestedPlanId;
   if (surface === "none" || (cadence !== "sync-checkpoint" && cadence !== "async-sidecar")) {
-    const openMemos = isPlanMismatch ? [] : scanOpenMemos(paths.steeringDir, manifest?.memos ?? []);
+    const openMemos = scanOpenMemos(paths.steeringDir, isPlanMismatch ? [] : (manifest?.memos ?? []));
     if (openMemos.length > 0) {
       return {
         applicable: true,
@@ -2388,12 +2449,13 @@ export function evaluateVerificationGate(input: EvaluateVerificationGateInput): 
     };
   }
   if (isPlanMismatch) {
+    const openMemos = scanOpenMemos(paths.steeringDir, []);
     return {
       applicable: true,
       ok: false,
       cadence,
       missing_checkpoints: ["manifest-plan-mismatch"],
-      open_memos: [],
+      open_memos: openMemos,
       attempts_count: manifest.attempts.length,
       manifest_path: paths.manifestPath,
       digest_path: paths.digestPath,
@@ -2431,7 +2493,11 @@ function planIdFromFile(filePath: string): string {
 
 /** Inspect verification state, disk-scanned open memos, soft-lint warnings, and next hints. */
 export function inspectVerification(input: InspectVerificationInput): InspectVerificationResult {
-  const paths = evidencePaths(input.harnessRoot, input.workflowId);
+  const pathPlanId =
+    input.planId?.trim() ||
+    (input.planFilePath !== undefined ? planIdFromFile(input.planFilePath) : "") ||
+    undefined;
+  const paths = evidencePaths(input.harnessRoot, input.workflowId, pathPlanId);
   const exists = existsSync(paths.manifestPath);
   const manifest = exists ? readManifest(paths) : null;
   const openMemos = scanOpenMemos(paths.steeringDir, manifest?.memos ?? []);
@@ -2442,9 +2508,7 @@ export function inspectVerification(input: InspectVerificationInput): InspectVer
         ? manifest.plan_path
         : undefined;
   const effectivePlanId =
-    input.planFilePath !== undefined
-      ? planIdFromFile(input.planFilePath) || (manifest?.plan_id ?? "")
-      : manifest?.plan_id ?? "";
+    pathPlanId ?? (manifest?.plan_id ?? "");
   const gate =
     effectivePlanFile !== undefined
       ? evaluateVerificationGate({
@@ -2454,13 +2518,17 @@ export function inspectVerification(input: InspectVerificationInput): InspectVer
           planFilePath: effectivePlanFile,
         })
       : null;
+  const planArgs =
+    pathPlanId !== undefined && pathPlanId !== input.workflowId.trim()
+      ? ["--plan", pathPlanId]
+      : [];
 
   const warnings: string[] = [];
   const next: string[][] = [];
 
   if (!exists) {
     warnings.push(`Verification manifest is not initialized for workflow ${input.workflowId}.`);
-    next.push(["mstar", "verify", "init", "--workflow", input.workflowId, "--plan", "<plan-id>"]);
+    next.push(["mstar", "verify", "init", "--workflow", input.workflowId, "--plan", pathPlanId ?? "<plan-id>"]);
   } else if (manifest !== null) {
     if (manifest.verification_cadence === "ad-hoc") {
       warnings.push("Workspace is initialized in ad-hoc cadence mode.");
@@ -2478,6 +2546,7 @@ export function inspectVerification(input: InspectVerificationInput): InspectVer
       "resolve-memo",
       "--workflow",
       input.workflowId,
+      ...planArgs,
       "--memo",
       openMemos[0]!,
       "--disposition",
@@ -2494,6 +2563,7 @@ export function inspectVerification(input: InspectVerificationInput): InspectVer
         "record",
         "--workflow",
         input.workflowId,
+        ...planArgs,
         "--cp",
         nextCp,
         "--verdict",

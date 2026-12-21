@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -139,6 +139,7 @@ describe("verification runtime", () => {
     recordVerification({
       harnessRoot: harness,
       workflowId: "wf-sync",
+      planId: "p-sync",
       cp: "CP1",
       cpSha: "sha111",
       verdict: "on-track",
@@ -271,11 +272,9 @@ describe("verification runtime", () => {
     expect(asyncInit.warnings.some((w) => w.includes("bootstrap"))).toBe(true);
 
     const validSync = writeText(join(harness, "plans", "p-sync.md"), syncPlanMarkdown());
-    initVerification({ harnessRoot: harness, workflowId: "wf-c", planId: "p-sync", planFilePath: validSync });
-    expectVerificationError(
-      () => initVerification({ harnessRoot: harness, workflowId: "wf-c", planId: "other-plan", planFilePath: validSync }),
-      "verify.manifest-conflict",
-    );
+    const syncInit = initVerification({ harnessRoot: harness, workflowId: "wf-c", planId: "p-sync", planFilePath: validSync });
+    const otherPlanInit = initVerification({ harnessRoot: harness, workflowId: "wf-c", planId: "other-plan", planFilePath: validSync });
+    expect(otherPlanInit.manifest_path).not.toBe(syncInit.manifest_path);
 
     const validAsync = writeText(join(harness, "plans", "p-async.md"), asyncPlanMarkdown());
     expectVerificationError(
@@ -345,8 +344,12 @@ describe("verification runtime", () => {
     expect(refreshed.manifest.goal_contract).toBe(goalFileText);
     expect(refreshed.manifest.created_at).toBe(fromFile.manifest.created_at);
 
+    const otherAdHoc = initVerification({ harnessRoot: harness, workflowId: "wf-standalone-file", planId: "other-plan", cwd: harness });
+    expect(otherAdHoc.manifest_path).not.toBe(fromFile.manifest_path);
+
+    const conflictPlan = writeText(join(harness, "plans", "custom-plan.md"), syncPlanMarkdown().replace("plan_id: p-sync", "plan_id: custom-plan"));
     expectVerificationError(
-      () => initVerification({ harnessRoot: harness, workflowId: "wf-standalone-file", planId: "other-plan", cwd: harness }),
+      () => initVerification({ harnessRoot: harness, workflowId: "wf-standalone-file", planId: "custom-plan", planFilePath: conflictPlan, cwd: harness }),
       "verify.manifest-conflict",
     );
   });
@@ -546,12 +549,13 @@ describe("verification runtime", () => {
         buildVerificationPacket({
           harnessRoot: harness,
           workflowId: "wf-missing-plan",
+          planId: "p-sync",
           cp: "CP1",
           observationText: "clean observation",
         }),
       "verify.invalid-input",
     );
-    expect(readdirSync(join(harness, "evidence", "wf-missing-plan", "packets"))).toEqual([]);
+    expect(readdirSync(join(harness, "evidence", "wf-missing-plan", "p-sync", "packets"))).toEqual([]);
 
     initVerification({ harnessRoot: harness, workflowId: "wf-adhoc-packet", goal: "Ad-hoc goal." });
     const adHocPacket = buildVerificationPacket({
@@ -573,6 +577,7 @@ describe("verification runtime", () => {
     const packet = buildVerificationPacket({
       harnessRoot: harness,
       workflowId: "wf-pkt",
+      planId: "p-sync",
       cp: "CP1",
       observationPath: cleanObs,
     });
@@ -594,6 +599,7 @@ describe("verification runtime", () => {
     const inlinePkt = buildVerificationPacket({
       harnessRoot: harness,
       workflowId: "wf-pkt",
+      planId: "p-sync",
       cp: "CP2",
       observationText: "inline result ok",
     });
@@ -604,6 +610,7 @@ describe("verification runtime", () => {
         buildVerificationPacket({
           harnessRoot: harness,
           workflowId: "wf-pkt",
+          planId: "p-sync",
           cp: "CP1",
           observationPath: cleanObs,
           attemptId: "att-001",
@@ -621,6 +628,7 @@ describe("verification runtime", () => {
           buildVerificationPacket({
             harnessRoot: harness,
             workflowId: "wf-pkt",
+            planId: "p-sync",
             cp: "CP2",
             observationPath: badPath,
           }),
@@ -640,6 +648,7 @@ describe("verification runtime", () => {
       const res = buildVerificationPacket({
         harnessRoot: harness,
         workflowId: "wf-pkt",
+        planId: "p-sync",
         cp: "CP2",
         observationPath: softPath,
       });
@@ -653,11 +662,12 @@ describe("verification runtime", () => {
     initVerification({ harnessRoot: harness, workflowId: "wf-memo", planId: "p-sync", planFilePath: planPath });
 
     const obs = writeText(join(harness, "obs", "cp1.txt"), "HTTP 500\n");
-    const pkt1 = buildVerificationPacket({ harnessRoot: harness, workflowId: "wf-memo", cp: "CP1", observationPath: obs });
+    const pkt1 = buildVerificationPacket({ harnessRoot: harness, workflowId: "wf-memo", planId: "p-sync", cp: "CP1", observationPath: obs });
 
     const drift = recordVerification({
       harnessRoot: harness,
       workflowId: "wf-memo",
+      planId: "p-sync",
       cp: "CP1",
       cpSha: "sha-fail",
       verdict: "impl-drift",
@@ -677,6 +687,7 @@ describe("verification runtime", () => {
         resolveSteeringMemo({
           harnessRoot: harness,
           workflowId: "wf-memo",
+          planId: "p-sync",
           memoId: "memo-001",
           disposition: "fixed-and-reverified",
         }),
@@ -686,6 +697,7 @@ describe("verification runtime", () => {
     const recovery = recordVerification({
       harnessRoot: harness,
       workflowId: "wf-memo",
+      planId: "p-sync",
       cp: "CP1",
       verdict: "on-track",
       summary: "health check returned 200",
@@ -697,6 +709,7 @@ describe("verification runtime", () => {
     const resolved = resolveSteeringMemo({
       harnessRoot: harness,
       workflowId: "wf-memo",
+      planId: "p-sync",
       memoId: "memo-001",
       disposition: "fixed-and-reverified",
     });
@@ -707,6 +720,7 @@ describe("verification runtime", () => {
     const replayed = resolveSteeringMemo({
       harnessRoot: harness,
       workflowId: "wf-memo",
+      planId: "p-sync",
       memoId: "memo-001",
       disposition: "fixed-and-reverified",
     });
@@ -717,6 +731,7 @@ describe("verification runtime", () => {
         resolveSteeringMemo({
           harnessRoot: harness,
           workflowId: "wf-memo",
+          planId: "p-sync",
           memoId: "memo-001",
           disposition: "owner-waived",
           reason: "different",
@@ -724,7 +739,7 @@ describe("verification runtime", () => {
       "verify.memo-already-resolved",
     );
 
-    const inspected = inspectVerification({ harnessRoot: harness, workflowId: "wf-memo" });
+    const inspected = inspectVerification({ harnessRoot: harness, workflowId: "wf-memo", planId: "p-sync" });
     expect(inspected.warnings.some((w) => w.includes("unpinned cp_sha"))).toBe(true);
     expect(inspected.digest_path).toBeTruthy();
     const digest = readFileSync(inspected.digest_path, "utf8");
@@ -748,13 +763,14 @@ describe("verification runtime", () => {
     const baseObs = writeText(join(harness, "obs", "base.txt"), "exit=0\n");
     const cpObs = writeText(join(harness, "obs", "cp.txt"), "exit=0\n");
     expectVerificationError(
-      () => buildVerificationPacket({ harnessRoot: harness, workflowId: "wf-async", cp: "sidecar-1", baseObservationPath: baseObs }),
+      () => buildVerificationPacket({ harnessRoot: harness, workflowId: "wf-async", planId: "p-async", cp: "sidecar-1", baseObservationPath: baseObs }),
       "verify.invalid-input",
     );
 
     const pkt = buildVerificationPacket({
       harnessRoot: harness,
       workflowId: "wf-async",
+      planId: "p-async",
       cp: "sidecar-1",
       baseObservationPath: baseObs,
       cpObservationPath: cpObs,
@@ -766,6 +782,7 @@ describe("verification runtime", () => {
     const rec = recordVerification({
       harnessRoot: harness,
       workflowId: "wf-async",
+      planId: "p-async",
       cp: "sidecar-1",
       cpSha: "def5678",
       verdict: "on-track",
@@ -801,12 +818,13 @@ describe("verification runtime", () => {
     symlinkSync(reviewFile, linkToReview);
 
     expectVerificationError(
-      () => buildVerificationPacket({ harnessRoot: harness, workflowId: "wf-sym", cp: "CP1", observationPath: linkToSource }),
+      () => buildVerificationPacket({ harnessRoot: harness, workflowId: "wf-sym", planId: "p-sync", cp: "CP1", observationPath: linkToSource }),
       "verify.packet-contaminated",
     );
     const reviewRes = buildVerificationPacket({
       harnessRoot: harness,
       workflowId: "wf-sym",
+      planId: "p-sync",
       cp: "CP1",
       observationPath: linkToReview,
     });
@@ -820,6 +838,7 @@ describe("verification runtime", () => {
         buildVerificationPacket({
           harnessRoot: harness,
           workflowId: "wf-sym-async",
+          planId: "p-async",
           cp: "sidecar-1",
           baseObservationPath: cleanObs,
           cpObservationPath: linkToSource,
@@ -833,12 +852,15 @@ describe("verification runtime", () => {
   test("evaluateVerificationGate reports mismatch, malformed frontmatter, and corrupt manifest safely", () => {
     const harness = makeTempDir("gate-guards");
     const planPath = writeText(join(harness, "plans", "p-sync.md"), syncPlanMarkdown());
-    initVerification({ harnessRoot: harness, workflowId: "wf-guard", planId: "p-sync", planFilePath: planPath });
+    const guardInit = initVerification({ harnessRoot: harness, workflowId: "wf-guard", planId: "p-sync", planFilePath: planPath });
 
+    const mismatchedManifest = JSON.parse(readFileSync(guardInit.manifest_path, "utf8")) as { plan_id: string };
+    mismatchedManifest.plan_id = "other-plan";
+    writeText(guardInit.manifest_path, JSON.stringify(mismatchedManifest, null, 2));
     const mismatch = evaluateVerificationGate({
       harnessRoot: harness,
       workflowId: "wf-guard",
-      planId: "other-plan",
+      planId: "p-sync",
       planFilePath: planPath,
     });
     expect(mismatch.applicable).toBe(true);
@@ -865,7 +887,7 @@ describe("verification runtime", () => {
     expect(brokenGate.ok).toBe(false);
     expect(brokenGate.missing_checkpoints).toEqual(["plan-frontmatter-invalid"]);
 
-    writeText(join(harness, "evidence", "wf-guard", "manifest.json"), "{not-json");
+    writeText(join(harness, "evidence", "wf-guard", "p-sync", "manifest.json"), "{not-json");
     const corruptGate = evaluateVerificationGate({
       harnessRoot: harness,
       workflowId: "wf-guard",
@@ -916,19 +938,20 @@ describe("verification runtime", () => {
 
     const planPath = writeText(join(harness, "plans", "p-sync.md"), syncPlanMarkdown());
     initVerification({ harnessRoot: harness, workflowId: "wf-withmani", planId: "p-sync", planFilePath: planPath });
-    const handPath = join(harness, "evidence", "wf-withmani", "steering", "hand-memo.md");
+    const handPath = join(harness, "evidence", "wf-withmani", "p-sync", "steering", "hand-memo.md");
     writeText(handPath, "---\nmemo_id: hand-01\nstatus: open\n---\n\n# Hand memo\n");
 
     const resolvedWithManifest = resolveSteeringMemo({
       harnessRoot: harness,
       workflowId: "wf-withmani",
+      planId: "p-sync",
       memoId: "hand-01",
       disposition: "fixed-and-reverified",
       reason: "Verified externally before manifest entry",
     });
     expect(resolvedWithManifest.memo.status).toBe("resolved");
     expect(resolvedWithManifest.warnings.length).toBeGreaterThan(0);
-    const state = inspectVerification({ harnessRoot: harness, workflowId: "wf-withmani" });
+    const state = inspectVerification({ harnessRoot: harness, workflowId: "wf-withmani", planId: "p-sync" });
     expect(state.manifest!.memos.some((m) => m.memo_id === "hand-01" && m.status === "resolved")).toBe(true);
     expect(state.open_memos).toEqual([]);
   });
@@ -938,12 +961,13 @@ describe("verification runtime", () => {
     const planPath = writeText(join(harness, "plans", "p-sync.md"), syncPlanMarkdown());
     initVerification({ harnessRoot: harness, workflowId: "wf-harden", planId: "p-sync", planFilePath: planPath });
 
-    const preMemoPath = join(harness, "evidence", "wf-harden", "steering", "memo-001.md");
+    const preMemoPath = join(harness, "evidence", "wf-harden", "p-sync", "steering", "memo-001.md");
     writeText(preMemoPath, "---\nmemo_id: memo-001\nstatus: open\n---\n\n# Preserve me\n");
 
     const passFirst = recordVerification({
       harnessRoot: harness,
       workflowId: "wf-harden",
+      planId: "p-sync",
       cp: "CP1",
       cpSha: "sha-1",
       verdict: "on-track",
@@ -951,6 +975,7 @@ describe("verification runtime", () => {
     const driftSecond = recordVerification({
       harnessRoot: harness,
       workflowId: "wf-harden",
+      planId: "p-sync",
       cp: "CP1",
       cpSha: "sha-2",
       verdict: "impl-drift",
@@ -964,6 +989,7 @@ describe("verification runtime", () => {
         resolveSteeringMemo({
           harnessRoot: harness,
           workflowId: "wf-harden",
+          planId: "p-sync",
           memoId: "memo-002",
           disposition: "fixed-and-reverified",
           recoveryAttemptId: passFirst.attempt.attempt_id,
@@ -976,6 +1002,7 @@ describe("verification runtime", () => {
         recordVerification({
           harnessRoot: harness,
           workflowId: "wf-harden",
+          planId: "p-sync",
           cp: "../escape",
           cpSha: "sha-3",
           verdict: "on-track",
@@ -983,13 +1010,14 @@ describe("verification runtime", () => {
       "verify.invalid-input",
     );
 
-    const lockPath = join(harness, "evidence", "wf-harden", ".manifest.lock");
+    const lockPath = join(harness, "evidence", "wf-harden", "p-sync", ".manifest.lock");
     writeText(lockPath, `${process.pid}\n`);
     expectVerificationError(
       () =>
         recordVerification({
           harnessRoot: harness,
           workflowId: "wf-harden",
+          planId: "p-sync",
           cp: "CP1",
           cpSha: "sha-4",
           verdict: "on-track",
@@ -1000,6 +1028,7 @@ describe("verification runtime", () => {
     const reclaimed = recordVerification({
       harnessRoot: harness,
       workflowId: "wf-harden",
+      planId: "p-sync",
       cp: "CP1",
       cpSha: "sha-4",
       verdict: "on-track",
@@ -1007,9 +1036,9 @@ describe("verification runtime", () => {
     expect(reclaimed.attempt.verdict).toBe("on-track");
     expect(existsSync(lockPath)).toBe(false);
 
-    writeText(join(harness, "evidence", "wf-harden", "manifest.json"), JSON.stringify({ version: 1 }));
+    writeText(join(harness, "evidence", "wf-harden", "p-sync", "manifest.json"), JSON.stringify({ version: 1 }));
     expectVerificationError(
-      () => inspectVerification({ harnessRoot: harness, workflowId: "wf-harden" }),
+      () => inspectVerification({ harnessRoot: harness, workflowId: "wf-harden", planId: "p-sync" }),
       "verify.invalid-input",
     );
   });
@@ -1021,6 +1050,7 @@ describe("verification runtime", () => {
     const drift = recordVerification({
       harnessRoot: harness,
       workflowId: "wf-contain",
+      planId: "p-sync",
       cp: "CP1",
       cpSha: "sha-1",
       verdict: "impl-drift",
@@ -1032,6 +1062,7 @@ describe("verification runtime", () => {
     resolveSteeringMemo({
       harnessRoot: harness,
       workflowId: "wf-contain",
+      planId: "p-sync",
       memoId: drift.memo!.memo_id,
       disposition: "owner-waived",
       reason: "Replaced cleanly",
@@ -1042,7 +1073,7 @@ describe("verification runtime", () => {
     expect(updatedMemo).not.toContain("stale");
 
     const outsideFile = writeText(join(harness, "outside.md"), "---\nstatus: open\n---\n");
-    const manifestPath = join(harness, "evidence", "wf-contain", "manifest.json");
+    const manifestPath = join(harness, "evidence", "wf-contain", "p-sync", "manifest.json");
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
       memos: Array<{ memo_id: string; status: string; memo_path: string }>;
     };
@@ -1058,6 +1089,7 @@ describe("verification runtime", () => {
         resolveSteeringMemo({
           harnessRoot: harness,
           workflowId: "wf-contain",
+          planId: "p-sync",
           memoId: "memo-escape",
           disposition: "owner-waived",
           reason: "Should fail",
@@ -1071,7 +1103,7 @@ describe("verification runtime", () => {
     const planPath = writeText(join(harness, "plans", "p-sync.md"), syncPlanMarkdown());
     initVerification({ harnessRoot: harness, workflowId: "wf-style", planId: "p-sync", planFilePath: planPath });
 
-    const steeringDir = join(harness, "evidence", "wf-style", "steering");
+    const steeringDir = join(harness, "evidence", "wf-style", "p-sync", "steering");
     const nonFencedPath = writeText(
       join(steeringDir, "memo-901.md"),
       "# Hand Memo\n\n- **status**: open\nStatus: open\n\n## Detail\n\nInvestigate drift.\n",
@@ -1092,6 +1124,7 @@ describe("verification runtime", () => {
     resolveSteeringMemo({
       harnessRoot: harness,
       workflowId: "wf-style",
+      planId: "p-sync",
       memoId: "memo-901",
       disposition: "owner-waived",
       reason: "Acknowledged",
@@ -1099,6 +1132,7 @@ describe("verification runtime", () => {
     resolveSteeringMemo({
       harnessRoot: harness,
       workflowId: "wf-style",
+      planId: "p-sync",
       memoId: "memo-902",
       disposition: "owner-waived",
       reason: "Acknowledged",
@@ -1119,15 +1153,27 @@ describe("verification runtime", () => {
     const harness = makeTempDir("plan-mismatch");
     const planAPath = writeText(join(harness, "plans", "p-a.md"), syncPlanMarkdown().replace("plan_id: p-sync", "plan_id: p-a"));
     const planBPath = writeText(join(harness, "plans", "p-b.md"), syncPlanMarkdown().replace("plan_id: p-sync", "plan_id: p-b"));
-    initVerification({ harnessRoot: harness, workflowId: "wf-shared", planId: "p-a", planFilePath: planAPath });
+    const initA = initVerification({ harnessRoot: harness, workflowId: "wf-shared", planId: "p-a", planFilePath: planAPath });
+    const initB = initVerification({ harnessRoot: harness, workflowId: "wf-shared", planId: "p-b", planFilePath: planBPath });
+    expect(initA.manifest_path).not.toBe(initB.manifest_path);
     recordVerification({
       harnessRoot: harness,
       workflowId: "wf-shared",
+      planId: "p-a",
       cp: "CP1",
       cpSha: "sha-a1",
       verdict: "impl-drift",
       counterexample: "Plan A drift",
     });
+
+    const gateA = evaluateVerificationGate({
+      harnessRoot: harness,
+      workflowId: "wf-shared",
+      planId: "p-a",
+      planFilePath: planAPath,
+    });
+    expect(gateA.ok).toBe(false);
+    expect(gateA.open_memos).toEqual(["memo-001"]);
 
     const gateB = evaluateVerificationGate({
       harnessRoot: harness,
@@ -1136,12 +1182,16 @@ describe("verification runtime", () => {
       planFilePath: planBPath,
     });
     expect(gateB.ok).toBe(false);
-    expect(gateB.missing_checkpoints).toEqual(["manifest-plan-mismatch"]);
+    expect(gateB.missing_checkpoints).toEqual(["CP1", "CP2"]);
     expect(gateB.open_memos).toEqual([]);
 
+    const manifestB = JSON.parse(readFileSync(initB.manifest_path, "utf8")) as { plan_id: string };
+    manifestB.plan_id = "p-a";
+    writeText(initB.manifest_path, JSON.stringify(manifestB, null, 2));
     const inspectedB = inspectVerification({
       harnessRoot: harness,
       workflowId: "wf-shared",
+      planId: "p-b",
       planFilePath: planBPath,
     });
     expect(inspectedB.gate?.missing_checkpoints).toEqual(["manifest-plan-mismatch"]);
@@ -1155,6 +1205,7 @@ describe("verification runtime", () => {
     const drift = recordVerification({
       harnessRoot: harness,
       workflowId: "wf-heal",
+      planId: "p-sync",
       cp: "CP1",
       cpSha: "sha-1",
       verdict: "impl-drift",
@@ -1164,6 +1215,7 @@ describe("verification runtime", () => {
     const resolved = resolveSteeringMemo({
       harnessRoot: harness,
       workflowId: "wf-heal",
+      planId: "p-sync",
       memoId: drift.memo!.memo_id,
       disposition: "owner-waived",
       reason: "Waived once",
@@ -1184,6 +1236,7 @@ describe("verification runtime", () => {
     const replayed = resolveSteeringMemo({
       harnessRoot: harness,
       workflowId: "wf-heal",
+      planId: "p-sync",
       memoId: drift.memo!.memo_id,
       disposition: "owner-waived",
       reason: "Waived once",
@@ -1209,7 +1262,7 @@ describe("verification runtime", () => {
       join(harness, "outside-memo.md"),
       "---\nmemo_id: memo-ext\nstatus: open\n---\n\n# Outside\n",
     );
-    const steeringDir = join(harness, "evidence", "wf-symlink", "steering");
+    const steeringDir = join(harness, "evidence", "wf-symlink", "p-sync", "steering");
     mkdirSync(steeringDir, { recursive: true });
     symlinkSync(externalMemo, join(steeringDir, "memo-ext.md"));
 
@@ -1220,7 +1273,7 @@ describe("verification runtime", () => {
       planFilePath: planPath,
     });
     expect(gate.open_memos).toEqual([]);
-    const inspected = inspectVerification({ harnessRoot: harness, workflowId: "wf-symlink" });
+    const inspected = inspectVerification({ harnessRoot: harness, workflowId: "wf-symlink", planId: "p-sync" });
     expect(inspected.open_memos).toEqual([]);
   });
 
@@ -1234,6 +1287,7 @@ describe("verification runtime", () => {
         buildVerificationPacket({
           harnessRoot: harness,
           workflowId: "wf-order",
+          planId: "p-sync",
           cp: "CP1",
           observationPath: badPath,
         }),
@@ -1267,6 +1321,7 @@ describe("verification runtime", () => {
     const drift = recordVerification({
       harnessRoot: harness,
       workflowId: "wf-final-memo",
+      planId: "p-final",
       cp: "CP1",
       cpSha: "sha-final-1",
       verdict: "impl-drift",
@@ -1295,7 +1350,7 @@ describe("verification runtime", () => {
     expect(blockedNone.ok).toBe(true);
 
     writeText(
-      join(harness, "evidence", "wf-none-memo", "steering", "memo-001.md"),
+      join(harness, "evidence", "wf-none-memo", "p-none", "steering", "memo-001.md"),
       "---\nmemo_id: memo-001\nstatus: open\n---\n\n# Unset cadence memo\n",
     );
     const blockedNoneWithMemo = evaluateVerificationGate({
@@ -1309,19 +1364,20 @@ describe("verification runtime", () => {
     expect(blockedNoneWithMemo.cadence).toBe("ad-hoc");
     expect(blockedNoneWithMemo.open_memos).toEqual(["memo-001"]);
 
-    const mismatchFinal = evaluateVerificationGate({
+    const isolatedOtherPlan = evaluateVerificationGate({
       harnessRoot: harness,
       workflowId: "wf-final-memo",
       planId: "other-plan",
       planFilePath: finalPlanPath,
     });
-    expect(mismatchFinal.applicable).toBe(false);
-    expect(mismatchFinal.ok).toBe(true);
-    expect(mismatchFinal.open_memos).toEqual([]);
+    expect(isolatedOtherPlan.applicable).toBe(false);
+    expect(isolatedOtherPlan.ok).toBe(true);
+    expect(isolatedOtherPlan.open_memos).toEqual([]);
 
     resolveSteeringMemo({
       harnessRoot: harness,
       workflowId: "wf-final-memo",
+      planId: "p-final",
       memoId: drift.memo!.memo_id,
       disposition: "owner-waived",
       reason: "Acknowledged",
@@ -1566,6 +1622,7 @@ describe("verification runtime", () => {
         buildVerificationPacket({
           harnessRoot: harness,
           workflowId: "wf-plan-ok",
+          planId: "p-sync",
           cp: "CP1",
           observationText: "ok",
           prototypeRevision: "proto-9",
@@ -1579,6 +1636,7 @@ describe("verification runtime", () => {
         recordVerification({
           harnessRoot: harness,
           workflowId: "wf-plan-ok",
+          planId: "p-sync",
           cp: "CP1",
           verdict: "on-track",
           prototypeRevision: "proto-9",
@@ -1586,7 +1644,7 @@ describe("verification runtime", () => {
       "verify.manifest-conflict",
     );
     expect(recConflict.message).toContain("mstar verify status --workflow wf-plan-ok");
-    expect(inspectVerification({ harnessRoot: harness, workflowId: "wf-plan-ok" }).attempts_count).toBe(0);
+    expect(inspectVerification({ harnessRoot: harness, workflowId: "wf-plan-ok", planId: "p-sync" }).attempts_count).toBe(0);
 
     const asyncPlanPath = writeText(join(harness, "plans", "p-async.md"), asyncPlanMarkdown());
     const naInit = initVerification({
@@ -1809,6 +1867,7 @@ describe("verification runtime", () => {
         buildVerificationPacket({
           harnessRoot: harness,
           workflowId: "wf-pkt-plan-conflict",
+          planId: "p-na",
           cp: "CP1",
           observationText: "ok",
           prototypeRevision: "proto-wrong",
@@ -1818,7 +1877,7 @@ describe("verification runtime", () => {
     expect(err.details.plan_prototype_revision).toBe("proto-plan-v3");
     expect(err.details.requested_prototype_revision).toBe("proto-wrong");
     expect(err.message).toContain("mstar verify status --workflow wf-pkt-plan-conflict");
-    expect(readdirSync(join(harness, "evidence", "wf-pkt-plan-conflict", "packets"))).toEqual([]);
+    expect(readdirSync(join(harness, "evidence", "wf-pkt-plan-conflict", "p-na", "packets"))).toEqual([]);
   });
 
   test("repairs N/A prototype_revision with existing prototype_file to ad-hoc even when flags are omitted", () => {
@@ -2087,5 +2146,262 @@ describe("verification runtime", () => {
     expect(resolved.memo.verdict).toBe("prototype-drift");
     expect(resolved.memo.status).toBe("resolved");
     expect(resolved.memo.recovery_attempt_id).toBe(fixed.attempt.attempt_id);
+  });
+
+  test("evaluateVerificationGate blocks on open Steering Memos when planFilePath is omitted or ENOENT", () => {
+    const harness = makeTempDir("p0-1-absent-plan");
+    const missingPlanPath = join(harness, "plans", "deleted-plan.md");
+
+    const cleanOmitted = evaluateVerificationGate({
+      harnessRoot: harness,
+      workflowId: "wf-absent",
+      planId: "p-clean",
+    });
+    expect(cleanOmitted.applicable).toBe(false);
+    expect(cleanOmitted.ok).toBe(true);
+    expect(cleanOmitted.open_memos).toEqual([]);
+
+    const cleanMissing = evaluateVerificationGate({
+      harnessRoot: harness,
+      workflowId: "wf-absent",
+      planId: "p-clean",
+      planFilePath: missingPlanPath,
+    });
+    expect(cleanMissing.applicable).toBe(false);
+    expect(cleanMissing.ok).toBe(true);
+    expect(cleanMissing.open_memos).toEqual([]);
+
+    const drift = recordVerification({
+      harnessRoot: harness,
+      workflowId: "wf-absent",
+      planId: "p-memo",
+      cp: "CP1",
+      cpSha: "sha-1",
+      verdict: "impl-drift",
+      counterexample: "Drift before plan file was removed",
+      cwd: harness,
+    });
+    expect(drift.memo).not.toBeNull();
+
+    const blockedOmitted = evaluateVerificationGate({
+      harnessRoot: harness,
+      workflowId: "wf-absent",
+      planId: "p-memo",
+    });
+    expect(blockedOmitted.applicable).toBe(true);
+    expect(blockedOmitted.ok).toBe(false);
+    expect(blockedOmitted.open_memos).toEqual([drift.memo!.memo_id]);
+
+    const blockedMissing = evaluateVerificationGate({
+      harnessRoot: harness,
+      workflowId: "wf-absent",
+      planId: "p-memo",
+      planFilePath: missingPlanPath,
+    });
+    expect(blockedMissing.applicable).toBe(true);
+    expect(blockedMissing.ok).toBe(false);
+    expect(blockedMissing.open_memos).toEqual([drift.memo!.memo_id]);
+
+    const unaffectedOtherPlan = evaluateVerificationGate({
+      harnessRoot: harness,
+      workflowId: "wf-absent",
+      planId: "p-clean",
+      planFilePath: missingPlanPath,
+    });
+    expect(unaffectedOtherPlan.applicable).toBe(false);
+    expect(unaffectedOtherPlan.ok).toBe(true);
+    expect(unaffectedOtherPlan.open_memos).toEqual([]);
+
+    const diskOnlyMemoPath = join(harness, "evidence", "wf-disk-absent", "p-disk", "steering", "memo-900.md");
+    writeText(diskOnlyMemoPath, "---\nmemo_id: memo-900\nstatus: open\n---\n\n# Disk memo\n");
+    const blockedDiskOnly = evaluateVerificationGate({
+      harnessRoot: harness,
+      workflowId: "wf-disk-absent",
+      planId: "p-disk",
+    });
+    expect(blockedDiskOnly.applicable).toBe(true);
+    expect(blockedDiskOnly.ok).toBe(false);
+    expect(blockedDiskOnly.open_memos).toEqual(["memo-900"]);
+  });
+
+  test("isolates multiple plans sharing an iteration workflowId across init, packet, record, memo, and status", () => {
+    const harness = makeTempDir("p0-2-multi-plan");
+    const planAPath = writeText(join(harness, "plans", "plan-a.md"), syncPlanMarkdown().replace("plan_id: p-sync", "plan_id: plan-a"));
+    const planBPath = writeText(join(harness, "plans", "plan-b.md"), syncPlanMarkdown().replace("plan_id: p-sync", "plan_id: plan-b"));
+
+    const initA = initVerification({ harnessRoot: harness, workflowId: "iter-1", planId: "plan-a", planFilePath: planAPath });
+    const initB = initVerification({ harnessRoot: harness, workflowId: "iter-1", planId: "plan-b", planFilePath: planBPath });
+    expect(initA.evidence_root).toBe(join(harness, "evidence", "iter-1", "plan-a"));
+    expect(initB.evidence_root).toBe(join(harness, "evidence", "iter-1", "plan-b"));
+    expect(initA.manifest_path).not.toBe(initB.manifest_path);
+
+    const singleInit = initVerification({ harnessRoot: harness, workflowId: "iter-single", planId: "iter-single", goal: "Same id" });
+    expect(singleInit.evidence_root).toBe(join(harness, "evidence", "iter-single"));
+
+    const pktA = buildVerificationPacket({ harnessRoot: harness, workflowId: "iter-1", planId: "plan-a", cp: "CP1", observationText: "plan a obs" });
+    const pktB = buildVerificationPacket({ harnessRoot: harness, workflowId: "iter-1", planId: "plan-b", cp: "CP1", observationText: "plan b obs" });
+    expect(pktA.packet_path).toContain(join("iter-1", "plan-a", "packets"));
+    expect(pktB.packet_path).toContain(join("iter-1", "plan-b", "packets"));
+
+    const driftA = recordVerification({
+      harnessRoot: harness,
+      workflowId: "iter-1",
+      planId: "plan-a",
+      cp: "CP1",
+      cpSha: "sha-a",
+      verdict: "impl-drift",
+      packetPath: pktA.packet_path,
+      counterexample: "Plan A drift",
+    });
+    recordVerification({
+      harnessRoot: harness,
+      workflowId: "iter-1",
+      planId: "plan-b",
+      cp: "CP1",
+      cpSha: "sha-b1",
+      verdict: "on-track",
+      packetPath: pktB.packet_path,
+    });
+    recordVerification({
+      harnessRoot: harness,
+      workflowId: "iter-1",
+      planId: "plan-b",
+      cp: "CP2",
+      cpSha: "sha-b2",
+      verdict: "on-track",
+    });
+
+    const gateA = evaluateVerificationGate({ harnessRoot: harness, workflowId: "iter-1", planId: "plan-a", planFilePath: planAPath });
+    const gateB = evaluateVerificationGate({ harnessRoot: harness, workflowId: "iter-1", planId: "plan-b", planFilePath: planBPath });
+    expect(gateA.ok).toBe(false);
+    expect(gateA.open_memos).toEqual([driftA.memo!.memo_id]);
+    expect(gateB.ok).toBe(true);
+    expect(gateB.open_memos).toEqual([]);
+
+    const statusA = inspectVerification({ harnessRoot: harness, workflowId: "iter-1", planId: "plan-a" });
+    expect(statusA.open_memos).toEqual([driftA.memo!.memo_id]);
+    expect(statusA.next.some((cmd) => cmd.includes("--plan") && cmd.includes("plan-a"))).toBe(true);
+
+    const statusB = inspectVerification({ harnessRoot: harness, workflowId: "iter-1", planId: "plan-b" });
+    expect(statusB.open_memos).toEqual([]);
+    expect(statusB.attempts_count).toBe(2);
+
+    const staleLockPath = join(initB.evidence_root, ".manifest.lock");
+    writeText(staleLockPath, "not-a-pid\n");
+    const oldTime = new Date(Date.now() - 60_000);
+    utimesSync(staleLockPath, oldTime, oldTime);
+    const reclaimed = recordVerification({
+      harnessRoot: harness,
+      workflowId: "iter-1",
+      planId: "plan-b",
+      cp: "CP2",
+      cpSha: "sha-b3",
+      verdict: "on-track",
+    });
+    expect(reclaimed.attempt.verdict).toBe("on-track");
+    expect(existsSync(staleLockPath)).toBe(false);
+  });
+
+  test("recordVerification inspects observation files for contamination, trims blank packetPath, and confines packetPath to packetsDir", () => {
+    const harness = makeTempDir("p0-3-record-hygiene");
+    const cleanBase = writeText(join(harness, "obs", "base.txt"), "exit=0\n");
+    const cleanCp = writeText(join(harness, "obs", "cp.txt"), "exit=0\n");
+    const rawSource = writeText(join(harness, "src", "leak.ts"), "export const secret = 1;\n");
+    const rawDiff = writeText(join(harness, "obs", "log.txt"), "diff --git a/x b/x\n");
+
+    expectVerificationError(
+      () =>
+        recordVerification({
+          harnessRoot: harness,
+          workflowId: "wf-rec-hygiene",
+          cp: "CP1",
+          verdict: "on-track",
+          baseObservationPath: rawSource,
+          cpObservationPath: cleanCp,
+          cwd: harness,
+        }),
+      "verify.packet-contaminated",
+    );
+    expectVerificationError(
+      () =>
+        recordVerification({
+          harnessRoot: harness,
+          workflowId: "wf-rec-hygiene",
+          cp: "CP1",
+          verdict: "on-track",
+          baseObservationPath: cleanBase,
+          cpObservationPath: rawDiff,
+          cwd: harness,
+        }),
+      "verify.packet-contaminated",
+    );
+    expect(existsSync(join(harness, "evidence", "wf-rec-hygiene"))).toBe(false);
+
+    const blankPacket = recordVerification({
+      harnessRoot: harness,
+      workflowId: "wf-rec-hygiene",
+      cp: "CP1",
+      verdict: "on-track",
+      packetPath: "",
+      cwd: harness,
+    });
+    expect(blankPacket.attempt.packet_path).toBeNull();
+
+    const whitespacePacket = recordVerification({
+      harnessRoot: harness,
+      workflowId: "wf-rec-hygiene",
+      cp: "CP2",
+      verdict: "on-track",
+      packetPath: "   ",
+      cwd: harness,
+    });
+    expect(whitespacePacket.attempt.packet_path).toBeNull();
+
+    const outsidePacket = writeText(join(harness, "outside-packet.md"), "# Fake packet\n");
+    expectVerificationError(
+      () =>
+        recordVerification({
+          harnessRoot: harness,
+          workflowId: "wf-rec-hygiene",
+          cp: "CP3",
+          verdict: "on-track",
+          packetPath: outsidePacket,
+          cwd: harness,
+        }),
+      "verify.invalid-input",
+    );
+
+    const packetsDir = join(harness, "evidence", "wf-rec-hygiene", "packets");
+    mkdirSync(packetsDir, { recursive: true });
+    const symlinkPacket = join(packetsDir, "escape.md");
+    symlinkSync(outsidePacket, symlinkPacket);
+    expectVerificationError(
+      () =>
+        recordVerification({
+          harnessRoot: harness,
+          workflowId: "wf-rec-hygiene",
+          cp: "CP3",
+          verdict: "on-track",
+          packetPath: symlinkPacket,
+          cwd: harness,
+        }),
+      "verify.invalid-input",
+    );
+
+    const pkt = buildVerificationPacket({
+      harnessRoot: harness,
+      workflowId: "wf-rec-hygiene",
+      cp: "CP3",
+      observationText: "clean",
+    });
+    const validPacketRec = recordVerification({
+      harnessRoot: harness,
+      workflowId: "wf-rec-hygiene",
+      cp: "CP3",
+      verdict: "on-track",
+      packetPath: pkt.packet_path,
+      cwd: harness,
+    });
+    expect(validPacketRec.attempt.packet_path).toBe(pkt.packet_path);
   });
 });

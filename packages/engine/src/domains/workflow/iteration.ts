@@ -305,7 +305,7 @@ function entryPlansAllDone(snapshotDoc: SnapshotDoc, registered: string[]): Vali
           "high",
           "PLAN_NOT_IN_STATUS",
           `Plan '${planId}' is registered in the compass frontmatter but has no row in the workflow snapshot plans[] (mstar-iteration \u00a73.1 entry item 1)`,
-          "Add the plan row to {HARNESS_DIR}/workflows/<id>/snapshot.json",
+          "Reconcile the reviewed plan rows from the compass with mstar iteration run --compass <path> --operation <id>",
         ),
       );
       continue;

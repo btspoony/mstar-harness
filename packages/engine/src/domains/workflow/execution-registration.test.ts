@@ -40,6 +40,7 @@ import {
 } from "./execution-registration.js";
 import {
   assertPlanAdmission,
+  assertRegisteredPlanDocuments,
   canonicalRegistrationIdentity,
   normalizeIterationPlanPaths,
   resolveRegistrationPlan,
@@ -1138,5 +1139,28 @@ describe("assertPlanAdmission", () => {
       "goal_contract_confirmed_revision: r2",
     );
     expect(assertPlanAdmission(planOf(CONTRACT.replace("| AC-1 | r1 |", "| AC-1 | r2 |"), declarations), "plan")).toEqual([]);
+  });
+
+  test("assertRegisteredPlanDocuments returns advisory warnings collected across iteration rows", () => {
+    const workspace = mkdtempSync(join(tmpdir(), "reg-plan-warnings-"));
+    try {
+      const harnessDir = join(workspace, ".mstar");
+      const planFile = join(harnessDir, "plans", `${PLAN_ID}.md`);
+      mkdirSync(dirname(planFile), { recursive: true });
+      writeFileSync(planFile, planOf(CONTRACT.replace("### Non-goals\n", "")));
+      const warnings = assertRegisteredPlanDocuments({
+        kind: "iteration",
+        workflowId: "iter-warnings",
+        options: {
+          harnessDir,
+          compassRef: "delivery-compass.md",
+          branch: { base: "main", target: "main" },
+          rows: [{ id: PLAN_ID, title: "Warning Row", file: planFile }],
+        },
+      });
+      expect(warnings.some((entry) => entry.code === "lint.plan.goal-contract.part" && entry.message.includes("### Non-goals"))).toBe(true);
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
   });
 });

@@ -195,10 +195,19 @@ describe("verify command family", () => {
     expect(finalManifest.verification_cadence).toBe("ad-hoc");
     expect((finalData.warnings as string[]).some((w) => w.includes("ad-hoc"))).toBe(true);
 
-    const conflictRes = await executeCommand("verify.init", {
+    const isolatedRes = await executeCommand("verify.init", {
       workflow: "wf-sync",
       plan: "other-plan",
       planFile: f.syncPlan,
+      harness: f.harness,
+    }, ctx);
+    expect(isolatedRes.status).toBe("ok");
+    expect(dataOf(isolatedRes).manifest_path).not.toBe(syncData.manifest_path);
+
+    const conflictRes = await executeCommand("verify.init", {
+      workflow: "wf-sync",
+      plan: "plan-sync",
+      planFile: f.asyncPlan,
       harness: f.harness,
     }, ctx);
     expect(conflictRes.status).toBe("refused");
@@ -290,6 +299,7 @@ describe("verify command family", () => {
 
     const okRes = await executeCommand("verify.packet", {
       workflow: "wf-pkt",
+      plan: "plan-sync",
       cp: "CP1",
       observation: f.obsFile,
       harness: f.harness,
@@ -303,6 +313,7 @@ describe("verify command family", () => {
 
     const inlineRes = await executeCommand("verify.packet", {
       workflow: "wf-pkt",
+      plan: "plan-sync",
       cp: "CP1",
       observationText: "status ok\n## Findings\nnote",
       harness: f.harness,
@@ -312,6 +323,7 @@ describe("verify command family", () => {
 
     const badRes = await executeCommand("verify.packet", {
       workflow: "wf-pkt",
+      plan: "plan-sync",
       cp: "CP1",
       observation: f.contaminatedObs,
       harness: f.harness,
@@ -335,6 +347,7 @@ describe("verify command family", () => {
 
     const driftRes = await executeCommand("verify.record", {
       workflow: "wf-rec",
+      plan: "plan-sync",
       cp: "CP1",
       verdict: "impl-drift",
       summary: "missing response header",
@@ -354,6 +367,7 @@ describe("verify command family", () => {
 
     const dupRes = await executeCommand("verify.record", {
       workflow: "wf-rec",
+      plan: "plan-sync",
       cp: "CP1",
       verdict: "on-track",
       attemptId: "att-001",
@@ -452,12 +466,20 @@ describe("verify command family", () => {
 
     const conflict = await executeCommand("verify.init", {
       workflow: "wf-hard",
-      plan: "named-plan",
+      planFile: f.syncPlan,
       harness: f.harness,
     }, ctx);
-    expect(conflict.status).toBe("refused");
-    expect(conflict.code).toBe("verify.manifest-conflict");
-    expect(conflict.exitCode).toBe(1);
+    expect(conflict.status).toBe("ok");
+
+    const samePlanConflict = await executeCommand("verify.init", {
+      workflow: "wf-hard",
+      plan: "wf-hard",
+      planFile: f.syncPlan,
+      harness: f.harness,
+    }, ctx);
+    expect(samePlanConflict.status).toBe("refused");
+    expect(samePlanConflict.code).toBe("verify.manifest-conflict");
+    expect(samePlanConflict.exitCode).toBe(1);
 
     const first = await executeCommand("verify.record", {
       workflow: "wf-hard",
@@ -502,6 +524,7 @@ describe("verify command family", () => {
 
     const driftRes = await executeCommand("verify.record", {
       workflow: "wf-res",
+      plan: "plan-sync",
       cp: "CP1",
       cpSha: "sha-1",
       verdict: "impl-drift",
@@ -513,6 +536,7 @@ describe("verify command family", () => {
 
     const cp2Pass = await executeCommand("verify.record", {
       workflow: "wf-res",
+      plan: "plan-sync",
       cp: "CP2",
       cpSha: "sha-2",
       verdict: "on-track",
@@ -523,6 +547,7 @@ describe("verify command family", () => {
 
     const wrongCpRes = await executeCommand("verify.resolve-memo", {
       workflow: "wf-res",
+      plan: "plan-sync",
       memo: memoId,
       disposition: "fixed-and-reverified",
       recoveryAttempt: cp2AttemptId,
@@ -533,6 +558,7 @@ describe("verify command family", () => {
 
     const cp1Pass = await executeCommand("verify.record", {
       workflow: "wf-res",
+      plan: "plan-sync",
       cp: "CP1",
       cpSha: "sha-3",
       verdict: "on-track",
@@ -543,6 +569,7 @@ describe("verify command family", () => {
 
     const resolved = await executeCommand("verify.resolve-memo", {
       workflow: "wf-res",
+      plan: "plan-sync",
       memo: memoId,
       disposition: "fixed-and-reverified",
       harness: f.harness,
@@ -564,6 +591,7 @@ describe("verify command family", () => {
     }, ctx);
     await executeCommand("verify.record", {
       workflow: "wf-stat",
+      plan: "plan-sync",
       cp: "CP1",
       cpSha: "sha-1",
       verdict: "impl-drift",
@@ -573,6 +601,7 @@ describe("verify command family", () => {
 
     const statusRes = await executeCommand("verify.status", {
       workflow: "wf-stat",
+      plan: "plan-sync",
       harness: f.harness,
     }, ctx);
     expect(statusRes.status).toBe("ok");
@@ -843,5 +872,54 @@ describe("verify command family", () => {
     const verdictOption = recordDef?.cli.options.find((option) => option.key === "verdict");
     expect(verdictOption?.flags).toContain("prototype-drift");
     expect(verdictOption?.help).toContain("prototype-drift");
+  });
+
+  test("exposes and forwards --plan across all verify verbs for multi-plan isolation", async () => {
+    const f = fixture();
+    const ctx = invocation(f.root);
+    const defs = getVerifyCommandDefinitions();
+    for (const verb of ["init", "packet", "record", "resolve-memo", "status"]) {
+      const def = defs.find((entry) => entry.id === `verify.${verb}`);
+      expect(def?.cli.options.some((option) => option.flags === "--plan <id>")).toBe(true);
+    }
+
+    const initA = await executeCommand("verify.init", { workflow: "iter-x", plan: "plan-a", planFile: f.syncPlan, harness: f.harness }, ctx);
+    const initB = await executeCommand("verify.init", { workflow: "iter-x", plan: "plan-b", planFile: f.syncPlan, harness: f.harness }, ctx);
+    expect(initA.status).toBe("ok");
+    expect(initB.status).toBe("ok");
+    expect(dataOf(initA).manifest_path).not.toBe(dataOf(initB).manifest_path);
+
+    const pktA = await executeCommand("verify.packet", { workflow: "iter-x", plan: "plan-a", cp: "CP1", observation: f.obsFile, harness: f.harness }, ctx);
+    expect(pktA.status).toBe("ok");
+    expect(String(dataOf(pktA).packet_path)).toContain(path.join("iter-x", "plan-a", "packets"));
+
+    const driftA = await executeCommand("verify.record", {
+      workflow: "iter-x",
+      plan: "plan-a",
+      cp: "CP1",
+      verdict: "impl-drift",
+      packet: String(dataOf(pktA).packet_path),
+      counterexample: "Plan A only",
+      harness: f.harness,
+    }, ctx);
+    expect(driftA.status).toBe("ok");
+    const memoA = (dataOf(driftA).memo as { memo_id: string }).memo_id;
+
+    const statusA = await executeCommand("verify.status", { workflow: "iter-x", plan: "plan-a", harness: f.harness }, ctx);
+    const statusB = await executeCommand("verify.status", { workflow: "iter-x", plan: "plan-b", harness: f.harness }, ctx);
+    expect(dataOf(statusA).open_memos).toEqual([memoA]);
+    expect(dataOf(statusB).open_memos).toEqual([]);
+
+    const resolvedA = await executeCommand("verify.resolve-memo", {
+      workflow: "iter-x",
+      plan: "plan-a",
+      memo: memoA,
+      disposition: "owner-waived",
+      reason: "Isolated waive",
+      harness: f.harness,
+    }, ctx);
+    expect(resolvedA.status).toBe("ok");
+    const statusAAfter = await executeCommand("verify.status", { workflow: "iter-x", plan: "plan-a", harness: f.harness }, ctx);
+    expect(dataOf(statusAAfter).open_memos).toEqual([]);
   });
 });
