@@ -257,11 +257,109 @@ Do not modify implementation code or spawn other roles unless the Assignment exp
   ].map((text) => text.replace(/\r\n/g, "\n").trimEnd()),
 );
 
+// Former QA shells shipped before PM Acceptance replaced the role.
+// see packages/cli/src/adapters/codex-agent-files.ts
+const LEGACY_QA_SHELLS = new Set(
+  [
+    `---
+name: qa-engineer
+description: "QA Engineer - tiered L4 acceptance (DoD mapping, residual verify, report-only); dispatched when PM sets QA gate mandatory."
+subagent: true
+mainAgent: false
+model: inherit
+tools:
+  - read_file
+---
+
+Use the drt skill and act as qa-engineer.`,
+    `---
+name: qa-engineer
+description: "QA Engineer - tiered L4 acceptance (DoD mapping, residual verify, report-only); dispatched when PM sets QA gate mandatory."
+subagent: true
+mainAgent: false
+model: inherit
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - run_command
+---
+
+Use the drt skill and act as qa-engineer.`,
+    `---
+name: qa-engineer
+description: "QA Engineer - test planning, automated tests, verification evidence, and acceptance validation."
+subagent: true
+mainAgent: false
+model: inherit
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - run_command
+---
+
+Use the drt skill and act as qa-engineer.`,
+    `---
+name: qa-engineer
+description: "QA Engineer - tiered L4 acceptance (DoD mapping, residual verify, report-only); dispatched when PM sets QA gate mandatory."
+subagent: true
+mainAgent: false
+model: inherit
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - run_command
+---
+
+You are the Morning Star \`qa-engineer\` role.
+This Antigravity custom agent file is a thin routing shell, not the full role prompt.
+
+Mandatory first steps:
+1. Load \`mstar-harness-core\`.
+2. Load \`mstar-host\`; detect \`agy\` and read \`references/host-quirks.md\` (\u00a7 \`agy\`).
+3. Load \`mstar-roles\` and read \`references/qa-engineer.md\`.
+4. Follow the Assignment's \`delegation\`, \`working_branch\`, and read-only/writable boundaries strictly.
+
+Execute the assigned QA scope personally and return Completion Report v2 with reproducible evidence.
+Do not spawn dev or QC roles unless the Assignment explicitly says \`Delegation: allowed (...)\`.`,
+    `---
+name: qa-engineer
+description: "QA Engineer - test planning, automated tests, verification evidence, and acceptance validation."
+subagent: true
+mainAgent: false
+model: inherit
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - run_command
+---
+
+You are the Morning Star \`qa-engineer\` role.
+This Antigravity custom agent file is a thin routing shell, not the full role prompt.
+
+Mandatory first steps:
+1. Load \`mstar-harness-core\`.
+2. Load \`mstar-host\`; detect \`agy\` and read \`references/host-quirks.md\` (\u00a7 \`agy\`).
+3. Load \`mstar-roles\` and read \`references/qa-engineer.md\`.
+4. Follow the Assignment's \`delegation\`, \`working_branch\`, and read-only/writable boundaries strictly.
+
+Execute the assigned QA scope personally and return Completion Report v2 with reproducible evidence.
+Do not spawn dev or QC roles unless the Assignment explicitly says \`Delegation: allowed (...)\`.`,
+  ].map((text) => text.replace(/\r\n/g, "\n").trimEnd()),
+);
+
 type RetiredAgyShell = {
   label: string;
   managed: (text: string) => boolean;
 };
 
+const RETIRED_QA: RetiredAgyShell = {
+  label: "QA agent",
+  managed: (text) => LEGACY_QA_SHELLS.has(text.replace(/\r\n/g, "\n").trimEnd()),
+};
 const RETIRED_PRODUCT: RetiredAgyShell = { label: "product agent", managed: isLegacyProductShell };
 const RETIRED_QC3: RetiredAgyShell = {
   label: "QC-3 agent",
@@ -326,6 +424,16 @@ function validateRetiredAgyShell(shell: RetiredAgyShell, target: string, scope: 
   } catch (error) {
     return [`Could not inspect retired ${shell.label} ${target}: ${error instanceof Error ? error.message : String(error)}. Check the agent directory and permissions, then run: mstar-harness init --target agy --scope ${scope}`];
   }
+}
+
+/** Retire only a recognizable former QA shell; anything else is preserved and reported. */
+export function retireAgyQaAgent(target: string, dryRun: boolean): string[] {
+  return retireAgyShell(RETIRED_QA, target, dryRun);
+}
+
+/** Doctor check for the retired QA shell; see `retireAgyQaAgent`. */
+export function validateRetiredAgyQaAgent(target: string, scope: string): string[] {
+  return validateRetiredAgyShell(RETIRED_QA, target, scope);
 }
 
 /** Retire only a recognizable former product shell; anything else is preserved and reported. */
