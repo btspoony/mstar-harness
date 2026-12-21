@@ -1430,6 +1430,30 @@ describe("process command family", () => {
     expect(cleanupRows(result.data)).toContainEqual(expect.objectContaining({ kind: "local-branch", ref: branch, verdict: "refuse", reason: "cleanup.refuse.unmerged" }));
   });
 
+  test("cleanup apply refuses a squash branch checked out after the final cleanup plan", async () => {
+    const { ctx, branch } = await cleanupFixture(true, { squash: true, origin: true });
+    const tip = git(["rev-parse", branch], ctx.cwd);
+    const race = path.join(ctx.cwd, "worktrees", "race");
+    ctx.effects.spawn = async (request) => {
+      if (request.argv[0] === "gh" && request.argv[1] === "pr" && request.argv[2] === "list") {
+        const state = request.argv[request.argv.indexOf("--state") + 1];
+        const rows = state === "merged"
+          ? [{ headRefName: branch, headRefOid: tip, baseRefName: "main", mergedAt: "2026-12-01T00:00:00Z" }]
+          : [];
+        return { exitCode: 0, signal: null, stdout: JSON.stringify(rows), stderr: "" };
+      }
+      if (request.argv[0] === "git" && request.argv[1] === "branch" && request.argv[2] === "-d" && request.argv[3] === branch) {
+        mkdirSync(path.dirname(race), { recursive: true });
+        git(["worktree", "add", "-q", race, branch], ctx.cwd);
+      }
+      return spawnProcess(request);
+    };
+    const result = await definition("worktree.cleanup").execute({ workflow: "wf-smoke", harness: path.join(ctx.cwd, ".mstar"), apply: true }, ctx);
+    expect(result).toMatchObject({ status: "refused", code: "worktree.cleanup.refused" });
+    expect(git(["show-ref", "--verify", `refs/heads/${branch}`], ctx.cwd)).toBeTruthy();
+    expect(existsSync(race)).toBe(true);
+  });
+
   test("a missing gh fails the probe closed on layer refs only; unrelated candidates still clean up", async () => {
     // see skills/mstar-branch-worktree/references/worktree-cleanup.md — a
     // probe that cannot START (gh not in $PATH → spawn ENOENT) is unverified,
