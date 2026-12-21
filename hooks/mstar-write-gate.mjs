@@ -11964,12 +11964,12 @@ init_index_c80c05gw();
 init_index_7c2qma2w();
 init_index_d517w7wm();
 
-// packages/engine/dist/chunks/index-ftfp6yzy.js
+// packages/engine/dist/chunks/index-2yn4h1c8.js
 init_index_c80c05gw();
 init_index_7c2qma2w();
 init_index_d517w7wm();
 
-// packages/engine/dist/chunks/index-ebah48bf.js
+// packages/engine/dist/chunks/index-6ebx05kt.js
 init_index_c80c05gw();
 var GOAL_CONTRACT_PARTS = ["Goal", "Target users", "Expected behavior change", "Non-goals", "Success signals", "Assumptions"];
 var GOAL_CONTRACT_PART_LIST = GOAL_CONTRACT_PARTS.map((part) => `### ${part}`).join(", ");
@@ -11994,7 +11994,7 @@ var TRACE_SEPARATOR_REFUSAL = {
 // packages/engine/dist/chunks/index-wts1pjb7.js
 init_index_c80c05gw();
 
-// packages/engine/dist/chunks/index-ftfp6yzy.js
+// packages/engine/dist/chunks/index-2yn4h1c8.js
 import { existsSync as existsSync4, readFileSync as readFileSync6, readdirSync as readdirSync2, realpathSync as realpathSync4 } from "node:fs";
 import { dirname as dirname7, join as join7, resolve as resolve7, sep as sep3 } from "node:path";
 import { basename as basename6, isAbsolute as isAbsolute22, relative as relative4, resolve as resolve24, sep as sep32 } from "node:path";
@@ -12906,7 +12906,7 @@ init_index_c80c05gw();
 var MAX_DOCUMENT_BYTES2 = 1024 * 1024;
 var NO_PATHS = new Set;
 
-// packages/engine/dist/chunks/index-t6ats1h7.js
+// packages/engine/dist/chunks/index-vd23vxek.js
 init_index_c80c05gw();
 var RULES = [
   { category: "exact-pin", re: new RegExp(String.raw`["']?([@A-Za-z][\w./-]*)["']?\s*(?:=|:)\s*["'](v?\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.]+)?)["']`, "g"), name: (match) => match[1] },
