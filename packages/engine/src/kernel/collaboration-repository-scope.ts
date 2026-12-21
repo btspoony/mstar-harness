@@ -6,6 +6,7 @@ import {
   type StoreDb,
 } from "./contracts.js";
 import { derivedOperationUuid } from "./composite-identity.js";
+import { BLOCKING_MOVE_PHASES_SQL } from "./collaboration-baseline.js";
 
 export const COLLABORATION_REPOSITORY_SCOPE_VERSION = 12;
 export const COLLABORATION_REPOSITORY_SCOPE_NAME = "collaboration-repository-scope";
@@ -132,7 +133,7 @@ create table issue_moves(
   route text not null check (route in ('local-remote','remote-local','remote-unknown'))
 );
 create unique index issue_moves_blocking on issue_moves(issue_ref)
-  where role = 'source' and phase in ('staged','verified','switched');
+  where role = 'source' and phase in (${BLOCKING_MOVE_PHASES_SQL});
 create index issue_moves_record on issue_moves(role, issue_ref, phase);
 create table remote_bindings(
   generation integer not null check (typeof(generation) = 'integer' and generation > 0),
@@ -223,7 +224,7 @@ create trigger issues_move_guard_update
 before update on issues
 when exists (
   select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched') and m.source_issue_id = old.id
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL}) and m.source_issue_id = old.id
 )
 begin
   select raise(abort, 'issue.move-in-progress');
@@ -232,7 +233,7 @@ create trigger issues_move_guard_delete
 before delete on issues
 when exists (
   select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched') and m.source_issue_id = old.id
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL}) and m.source_issue_id = old.id
 )
 begin
   select raise(abort, 'issue.move-in-progress');
@@ -241,7 +242,7 @@ create trigger relations_move_guard_insert
 before insert on relations
 when exists (
   select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched')
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL})
     and m.source_issue_id in (new.from_issue, new.to_issue)
 )
 begin
@@ -251,7 +252,7 @@ create trigger relations_move_guard_update
 before update on relations
 when exists (
   select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched')
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL})
     and m.source_issue_id in (old.from_issue, old.to_issue, new.from_issue, new.to_issue)
 )
 and not exists (
@@ -264,7 +265,7 @@ end;
 create trigger relations_move_guard_delete before delete on relations
 when exists (
   select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched')
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL})
     and m.source_issue_id in (old.from_issue, old.to_issue)
 )
 and not exists (
@@ -278,7 +279,7 @@ create trigger issue_sync_state_move_guard_insert
 before insert on issue_sync_state
 when exists (
   select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched') and m.source_issue_id = new.local_id
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL}) and m.source_issue_id = new.local_id
 )
 begin
   select raise(abort, 'issue.move-in-progress');
@@ -287,7 +288,7 @@ create trigger issue_sync_state_move_guard_update
 before update on issue_sync_state
 when exists (
   select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched')
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL})
     and m.source_issue_id in (old.local_id, new.local_id)
 )
 begin
@@ -296,7 +297,7 @@ end;
 create trigger issue_sync_state_move_guard_delete before delete on issue_sync_state
 when exists (
   select 1 from issue_moves m
-  where m.role = 'source' and m.phase in ('staged','verified','switched')
+  where m.role = 'source' and m.phase in (${BLOCKING_MOVE_PHASES_SQL})
     and m.source_issue_id = old.local_id
 )
 begin

@@ -2027,4 +2027,65 @@ describe("verification runtime", () => {
       "verify.manifest-conflict",
     );
   });
+
+  test("records prototype-drift Steering Memo for pre-implementation prototype pre-checks and resolves on recovery", () => {
+    const harness = makeTempDir("verify-proto-drift");
+    const protoPath = writeText(join(harness, "proto", "draft.html"), "<main>draft</main>\n");
+
+    initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-proto-precheck",
+      goal: "Prototype covers empty and error states.",
+      prototypeFile: protoPath,
+      prototypeRevision: "proto-r1",
+      cwd: harness,
+    });
+
+    const drift = recordVerification({
+      harnessRoot: harness,
+      workflowId: "wf-proto-precheck",
+      cp: "proto-1",
+      cpSha: "sha-proto-1",
+      verdict: "prototype-drift",
+      summary: "Missing error state in draft.",
+      counterexample: "Error state omitted on upload failure.",
+      cwd: harness,
+    });
+    expect(drift.attempt.verdict).toBe("prototype-drift");
+    expect(drift.attempt.reusable_l4_scope).toBeNull();
+    expect(drift.memo).not.toBeNull();
+    expect(drift.memo!.verdict).toBe("prototype-drift");
+    expect(drift.memo!.status).toBe("open");
+    expect(drift.message).toContain("Verdict: prototype-drift");
+    expect(readFileSync(drift.digest_path, "utf8")).toContain("prototype-drift");
+
+    const diskStatus = inspectVerification({ harnessRoot: harness, workflowId: "wf-proto-precheck" });
+    expect(diskStatus.open_memos).toEqual([drift.memo!.memo_id]);
+
+    const manifestPath = diskStatus.manifest_path;
+    const diskManifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { memos: unknown[] };
+    diskManifest.memos = [];
+    writeText(manifestPath, JSON.stringify(diskManifest, null, 2));
+
+    const fixed = recordVerification({
+      harnessRoot: harness,
+      workflowId: "wf-proto-precheck",
+      cp: "proto-1",
+      cpSha: "sha-proto-2",
+      verdict: "on-track",
+      summary: "Added error state to draft.",
+      cwd: harness,
+    });
+    expect(fixed.attempt.verdict).toBe("on-track");
+
+    const resolved = resolveSteeringMemo({
+      harnessRoot: harness,
+      workflowId: "wf-proto-precheck",
+      memoId: drift.memo!.memo_id,
+      disposition: "fixed-and-reverified",
+    });
+    expect(resolved.memo.verdict).toBe("prototype-drift");
+    expect(resolved.memo.status).toBe("resolved");
+    expect(resolved.memo.recovery_attempt_id).toBe(fixed.attempt.attempt_id);
+  });
 });
