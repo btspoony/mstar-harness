@@ -18,10 +18,7 @@ const explicitFiles = [
   ".qoder-plugin/mcp.json",
   "LICENSE",
 ];
-export const hookFiles: readonly string[] = [
-  ...HOOK_ENTRIES.map((entry) => basename(entry.outfile)),
-  "git-guard.mjs",
-];
+export const hookFiles: readonly string[] = HOOK_ENTRIES.map((entry) => basename(entry.outfile));
 
 function replaceRequired(source: string, pattern: RegExp, replacement: string): string {
   if (!pattern.test(source)) throw new Error("The shared mstar-host skill no longer matches the Qoder package projection; update scripts/package-qoder-plugin.ts.");

@@ -2,7 +2,7 @@
 
 Status: implemented — process-hook CLI hosts enforce deterministic branch, write/tamper-lock, and opt-in autonomous Stop guards, while CI and `CODEOWNERS` provide the universal unbypassable backstop across every host.
 Date: 2026-12-19
-Scope: `hooks/hooks.json`, `hooks/git-guard.mjs`, `hooks/src/mstar-write-gate.ts`, `hooks/src/mstar-verify-stop.ts`, `scripts/check.sh`, `.github/CODEOWNERS`, `REVIEW.md`, `.qoder-plugin/hooks.json`, and `skills/mstar-host/references/enforcement-matrix.md`.
+Scope: `hooks/hooks.json`, `hooks/src/git-guard.ts`, `hooks/src/mstar-write-gate.ts`, `hooks/src/mstar-verify-stop.ts`, `scripts/check.sh`, `.github/CODEOWNERS`, `REVIEW.md`, `.qoder-plugin/hooks.json`, and `skills/mstar-host/references/enforcement-matrix.md`.
 
 ## Problem
 
@@ -30,5 +30,5 @@ The repository layers deterministic process hooks underneath a universal CI and 
 
 - Every local guard has a documented, targeted escape hatch (`MSTAR_ALLOW_*`, narrow manifest/env unlock, `MSTAR_AUTONOMOUS_STOP=0|off`) in addition to whole-hook opt-outs (`MSTAR_BRANCH_GUARD=off`, `MSTAR_WRITE_GATE=off`).
 - Because `MSTAR_WRITE_GATE=off` disables authority invariants and tamper-locks together for the session, operators are steered to clear `MSTAR_LOCKED_PATHS` or edit `.mstar/locked-paths.json` out of band when they only need to release a tamper-lock.
-- `hooks/mstar-write-gate.mjs`, `hooks/session-context.mjs`, and `hooks/mstar-verify-stop.mjs` are generated bundles rebuilt from `hooks/src/` via `scripts/build-zcode-hooks.ts`; `hooks/git-guard.mjs` remains hand-authored.
+- `hooks/mstar-write-gate.mjs`, `hooks/session-context.mjs`, `hooks/mstar-verify-stop.mjs`, and `hooks/git-guard.mjs` are generated bundles rebuilt from `hooks/src/` via `scripts/build-zcode-hooks.ts`.
 - Local process hooks catch mistakes early, never replace CI or GitHub branch protection: shell writes bypass `Write|Edit` hooks, desktop/cloud/hook-less hosts bypass process hooks entirely, and `.github/CODEOWNERS` only hard-blocks merges when branch protection requires Code Owner review.
