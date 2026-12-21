@@ -21,7 +21,7 @@ description: "Use for `orche` feature driving, launching/patrolling/relaying `pm
 1. **Entry (`wish -> [anchor/prototype] -> handoff`).** Goal -> `references/wish-handoff.md`; stop for Owner. Visual/multi-track UX -> `references/anchor-prepare.md` (`drt` `prototyper`, or `mgr` multi-screen+`verifier`). Patrol/launch/handoff -> skip `wish`. Implement/plan -> refuse.
 2. **Route & Channel.** Sidecar/audit/E2E/research -> `mgr`; delivery -> `pm`/`pm-iteration`; unit -> `drt`. Open `references/channel.md` (none -> `sync-checkpoint` + fresh `verifier`, never `final`). Two-stage: `handoff` launches `pm` (+`mgr` `awaiting-lock`); `plan(locked)` activates `mgr`.
 3. **Patrol.** Startup: ask Owner delegate PR Merge Sign-Off (opt-in only, never silent -> `references/wish-handoff.md`). Timeout != failure; inspect first.
-4. **Send/Steer/Handoff.** Claim `sent` if accepted; steer via `report`; Owner-decided `handoff` only.
+4. **Send/Steer/Handoff.** Accept: `sent`; steer/report through `report`; Owner-decided `handoff` only.
 
 ## Decision Rules
 
