@@ -1,0 +1,13 @@
+---
+category: Changed
+packages: root
+---
+
+- **Host reference split and slimmer `pm-iteration` Boot:** Split `mstar-host` quirks into per-host files under `skills/mstar-host/references/hosts/` plus `enforcement-matrix.md` and `run-origin-disclosure.md`, and moved verbose protocol prose into `skills/mstar-host/references/capability-protocol.md` so the `pm-iteration` Boot footprint stays at or below 42,700 characters across all 12 supported hosts (including `dsh` and `omp`) without dropping rules or invariants.
+- **Shared doctor, Qoder packaging, and verification guard updates:** Unified shared doctor checks across hosts, aligned Qoder plugin packaging projections with the split `mstar-host` references, expanded drift-lint Guard 17 verify-verdict parity to cover `anchor-prepare.md`, and cleaned obsolete verify/discard recovery branches and stale strings.
+- **Light-ceremony docs and contract alignment:** Removed retired frontmatter requirements (`PM Task Board coverage`, `Why batching is safe`) and `report-to-status` hard-gate contradictions in favor of the `mstar-phase-gates` Red/Yellow model; replaced `--status stopped` with `--outcome stopped` across `skills/**`; aligned `plan-quality-bar.md`, `docs/migration-6.0.md`, `docs/runtime-reference.md`, `docs/specs/architecture/store-authority.md`, and the standing RC7 ADR with `assertPlanAdmission` and zero-projection collaboration views; marked compass `start_date` optional; clarified `"two confirmations"` applies only when unresolved threads > 0; added `[--plan <id>]` to `verify record`/`verify status` snippets; updated `CONCEPTS.md` (`host-gate-paths.ts` path, retired file-era docs, and two-seat QC wording).
+
+<!-- CN -->
+- **宿主参考拆分与 `pm-iteration` Boot 瘦身：** 将 `mstar-host` 宿主差异拆分为 `skills/mstar-host/references/hosts/` 下的分宿主文件以及 `enforcement-matrix.md`、`run-origin-disclosure.md`，并将冗长协议细节移至 `skills/mstar-host/references/capability-protocol.md`，在不丢失任何规则与不变量的前提下，使全部 12 个支持宿主（含 `dsh`、`omp`）的 `pm-iteration` Boot 字符数均 ≤ 42,700。
+- **共享 doctor、Qoder 打包与校验门禁更新：** 统一跨宿主共享 doctor 检查，使 Qoder 插件打包投影与拆分后的 `mstar-host` 参考保持一致，将 drift-lint Guard 17 的 verify verdict 一致性检查扩展至 `anchor-prepare.md`，并清理废弃的 verify/discard 恢复分支与过期文案。
+- **轻仪式文档与契约对齐：** 移除已退役的 frontmatter 字段要求（`PM Task Board coverage`、`Why batching is safe`）以及 `report-to-status` 硬门禁矛盾，统一为 `mstar-phase-gates` Red/Yellow 模型；将 `skills/**` 中的 `--status stopped` 全部替换为 `--outcome stopped`；对齐 `plan-quality-bar.md`、`docs/migration-6.0.md`、`docs/runtime-reference.md`、`docs/specs/architecture/store-authority.md` 与现行 RC7 ADR 对 `assertPlanAdmission` 及零投影协作视图的描述；将 compass `start_date` 标注为可选；明确仅当未解决 thread > 0 时才需两次确认；为 `verify record`/`verify status` 示例补齐 `[--plan <id>]`；修正 `CONCEPTS.md`（`host-gate-paths.ts` 路径、已退役文件时代文档与双席位 QC 表述）。

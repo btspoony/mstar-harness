@@ -95,6 +95,7 @@
   { "file": "skills/mstar-harness-core/references/run-outcome.md", "maxLines": 20, "maxChars": 6950, "maxLineChars": 2600 },
   { "file": "skills/mstar-harness-core/references/verification-boundaries.md", "maxLines": 20, "maxChars": 3850, "maxLineChars": 900 },
   { "file": "skills/mstar-host/SKILL.md", "maxLines": 80, "maxChars": 10350, "maxLineChars": 1550 },
+  { "file": "skills/mstar-host/references/capability-protocol.md", "maxLines": 30, "maxChars": 5800, "maxLineChars": 1550 },
   { "file": "skills/mstar-host/references/enforcement-matrix.md", "maxLines": 20, "maxChars": 2350 },
   { "file": "skills/mstar-host/references/hosts/agy.md", "maxLines": 20, "maxChars": 1550 },
   { "file": "skills/mstar-host/references/hosts/claude.md", "maxLines": 20, "maxChars": 1150 },
