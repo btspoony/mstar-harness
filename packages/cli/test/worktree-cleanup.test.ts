@@ -2746,25 +2746,33 @@ function installGhShim(home: string): { shimDir: string; logPath: string; env: R
     `#!${process.execPath}
 const { appendFileSync, existsSync, readFileSync } = require("node:fs");
 const argv = process.argv.slice(2);
+const at = (flag) => { const i = argv.indexOf(flag); return i === -1 ? undefined : argv[i + 1]; };
 const isPrList = argv[0] === "pr" && argv[1] === "list";
-// Count the pr list calls LOGGED BEFORE this one (the append below records
+const prState = at("--state");
+// Count the open pr list calls LOGGED BEFORE this one (the append below records
 // the current call), so the first call reads MSTAR_GH_PR_LIST and every
 // later one reads MSTAR_GH_PR_LIST_2 — the provider changed its answer
 // between cleanup passes.
 let priorPrCalls = 0;
 if (existsSync(process.env.MSTAR_GH_LOG)) {
   priorPrCalls = readFileSync(process.env.MSTAR_GH_LOG, "utf8").trim().split("\\n").filter(Boolean)
-    .filter((line) => { try { const entry = JSON.parse(line); return entry.argv[0] === "pr" && entry.argv[1] === "list"; } catch { return false; } }).length;
+    .filter((line) => { try {
+      const entry = JSON.parse(line);
+      const stateIndex = entry.argv.indexOf("--state");
+      return entry.argv[0] === "pr" && entry.argv[1] === "list" && entry.argv[stateIndex + 1] !== "merged";
+    } catch { return false; } }).length;
 }
 appendFileSync(process.env.MSTAR_GH_LOG, JSON.stringify({ cwd: process.cwd(), argv }) + "\\n");
 if (process.env.MSTAR_GH_FAIL) process.exit(1);
 if (process.env.MSTAR_GH_FAIL_LATER && priorPrCalls >= 1) process.exit(1);
 if (isPrList) {
-  const at = (flag) => { const i = argv.indexOf(flag); return i === -1 ? undefined : argv[i + 1]; };
-  let raw = process.env.MSTAR_GH_PR_LIST ?? "[]";
-  if (process.env.MSTAR_GH_PR_LIST_2 !== undefined && priorPrCalls >= 1) raw = process.env.MSTAR_GH_PR_LIST_2;
+  let raw = prState === "merged"
+    ? process.env.MSTAR_GH_MERGED_PR_LIST ?? "[]"
+    : process.env.MSTAR_GH_PR_LIST ?? "[]";
+  if (prState !== "merged" && process.env.MSTAR_GH_PR_LIST_2 !== undefined && priorPrCalls >= 1) raw = process.env.MSTAR_GH_PR_LIST_2;
   const rows = JSON.parse(raw)
-    .filter((row) => at("--base") === undefined || row.baseRefName === at("--base"));
+    .filter((row) => at("--base") === undefined || row.baseRefName === at("--base"))
+    .filter((row) => at("--head") === undefined || row.headRefName === at("--head"));
   const limit = Number(at("--limit") ?? "0");
   process.stdout.write(JSON.stringify(limit > 0 ? rows.slice(0, limit) : rows));
   process.exit(0);
@@ -2867,6 +2875,45 @@ describe("mstar worktree cleanup — iteration-stack layer refs", () => {
       const failed = runCli(["worktree", "cleanup", "--workflow", "iter-1", "--harness", fx.root], fx.root, { ...shim.env, MSTAR_GH_FAIL: "1" });
       expect(failed.exitCode).toBe(0);
       expect(decisionRows(failed)).toContain("refuse | local-branch | iteration-stack/iter-1/s01 | cleanup.refuse.open-pr-base");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  }, 60000);
+
+  test("a local layer branch removes only with exact squash-merged PR incarnation evidence", async () => {
+    const fx = await layerFixture("mstar-cleanup-squash-");
+    const home = dirname(fx.root);
+    const shim = installGhShim(home);
+    try {
+      const layer = "iteration-stack/iter-1/s01";
+      git(["branch", layer], fx.root);
+      const tmp = join(fx.root, "wt-squash");
+      git(["worktree", "add", "-q", tmp, layer], fx.root);
+      writeFileSync(join(tmp, "squash.txt"), "squash\n");
+      git(["add", "-A"], tmp);
+      git(["commit", "-q", "-m", "squash work"], tmp);
+      const tip = git(["rev-parse", "HEAD"], tmp);
+      git(["worktree", "remove", tmp], fx.root);
+      const mergedRows = (head: string, base: string) => JSON.stringify([
+        { headRefName: layer, headRefOid: head, baseRefName: base, mergedAt: "2026-12-01T00:00:00Z" },
+      ]);
+      const run = (merged: string) => runCli(["worktree", "cleanup", "--workflow", "iter-1", "--harness", fx.root], fx.root, {
+        ...shim.env,
+        MSTAR_GH_PR_LIST: "[]",
+        MSTAR_GH_MERGED_PR_LIST: merged,
+      });
+
+      const exact = run(mergedRows(tip, fx.mainBranch));
+      expect(exact.exitCode, exact.stdout + exact.stderr).toBe(0);
+      expect(decisionRows(exact)).toContain(`remove | local-branch | ${layer} | cleanup.remove.merged`);
+
+      const moved = run(mergedRows("f".repeat(40), fx.mainBranch));
+      expect(moved.exitCode, moved.stdout + moved.stderr).toBe(0);
+      expect(decisionRows(moved)).toContain(`refuse | local-branch | ${layer} | cleanup.refuse.unmerged`);
+
+      const baseMismatch = run(mergedRows(tip, "release/other"));
+      expect(baseMismatch.exitCode, baseMismatch.stdout + baseMismatch.stderr).toBe(0);
+      expect(decisionRows(baseMismatch)).toContain(`refuse | local-branch | ${layer} | cleanup.refuse.unmerged`);
     } finally {
       rmSync(home, { recursive: true, force: true });
     }

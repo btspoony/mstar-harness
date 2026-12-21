@@ -1,5 +1,6 @@
 [
-  { "file": "skills/drt/SKILL.md", "maxLines": 40, "maxChars": 9550, "maxLineChars": 2450 },
+  { "file": "skills/drt/SKILL.md", "maxLines": 40, "maxChars": 4500, "maxLineChars": 2450 },
+  { "file": "skills/drt/references/closure-and-request-kinds.md", "maxLines": 40, "maxChars": 3250 },
   { "file": "skills/grill-me/SKILL.md", "maxLines": 20, "maxChars": 600 },
   { "file": "skills/mgr/SKILL.md", "maxLines": 50, "maxChars": 3850 },
   { "file": "skills/mgr/references/async-shadow-verification.md", "maxLines": 30, "maxChars": 4150 },

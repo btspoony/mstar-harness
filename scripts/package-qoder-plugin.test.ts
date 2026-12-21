@@ -1,10 +1,11 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { describe, expect, test } from "bun:test";
 import { parse } from "yaml";
-import { isQoderSharedFile, packageQoderHooks, packageQoderPlugin, pinQoderMcp, qoderCapabilityProtocol, qoderEnforcementMatrix, qoderHostSkill, qoderRunOriginDisclosure, qoderSkillDocument } from "./package-qoder-plugin.ts";
+import { HOOK_ENTRIES } from "./build-zcode-hooks.ts";
+import { hookFiles, isQoderSharedFile, packageQoderHooks, packageQoderPlugin, pinQoderMcp, qoderCapabilityProtocol, qoderEnforcementMatrix, qoderHostSkill, qoderRunOriginDisclosure, qoderSkillDocument } from "./package-qoder-plugin.ts";
 
 const root = resolve(import.meta.dir, "..");
 
@@ -198,6 +199,11 @@ describe("Qoder release package", () => {
     expect(isQoderSharedFile("skills/mstar-host/references/hosts/zcode.md")).toBe(false);
     expect(isQoderSharedFile("skills/mstar-host/references/plan-mode-bridge.md")).toBe(true);
     expect(isQoderSharedFile("skills/demo/references/guide.md")).toBe(true);
+  });
+
+  test("hook catalog derives from HOOK_ENTRIES without a duplicate manual git-guard entry", () => {
+    expect(hookFiles).toEqual(HOOK_ENTRIES.map((entry) => basename(entry.outfile)));
+    expect(new Set(hookFiles).size).toBe(hookFiles.length);
   });
 
   test("rejects hooks whose source bundle is not packaged", () => {

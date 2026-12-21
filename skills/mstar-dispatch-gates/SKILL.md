@@ -11,12 +11,12 @@ Read `mstar-harness-core` first. Same-repo worktree and QC/PM Acceptance checkou
 
 | Identity | May launch / dispatch | Product feature branch | Store plan / execution row | Issue capture | PR COMMENT review | Done / merge |
 |---|---|---|---|---|---|---|
-| `orche` | Lead (`pm`/`mgr`), `pm`+`mgr` sidecar, parallel `pm`s (`orche/references/dispatch.md`), one `drt` over channel, `<=3` read-only `drt`, or bounded `drt` `prototyper` writing only to gitignored `{NOTES_DIR}/YYYY-MM-DD/<slug>/prototypes/` (`orche/references/anchor-prepare.md`) | no | no | no | no | Done no; merge execution no; PR Merge Sign-Off denied by default — allowed only under recorded opt-in Owner delegation for exact PR + head SHA with all deterministic merge gates passing (`orche/references/wish-handoff.md`) |
+| `orche` | Lead (`pm`/`mgr`), `pm`+`mgr` sidecar, parallel `pm`s (`orche/references/dispatch.md`), one `drt` over channel, `<=3` read-only `drt`, or bounded `drt` `prototyper` in gitignored `{NOTES_DIR}/YYYY-MM-DD/<slug>/prototypes/` (`orche/references/anchor-prepare.md`) | no | no | yes (repo-scoped only: owner instruction/confirmed steering/portfolio triage) | no | Done no; merge execution no; PR Merge Sign-Off denied by default — only with recorded opt-in Owner delegation for exact PR + head SHA and all merge gates passing (`orche/references/wish-handoff.md`) |
 | `mgr` | Bounded `drt` seats for non-delivery work (sidecar Collector/Verifier, multi-screen prototype + blind `verifier` pre-check in `{NOTES_DIR}`, audit/PR, E2E, research) | no | no | yes (confirmed findings) | yes as the owning synthesis seat; never `APPROVE` / `REQUEST_CHANGES` | no |
 | `pm` / `pm-iteration` | Bounded `drt` delivery seats for one plan or iteration | yes (delivery lifecycle) | yes (sole writer of plan/execution rows and Done) | yes (confirmed findings, plan-scoped or unscoped) | yes as the owning synthesis seat; never `APPROVE` / `REQUEST_CHANGES` | Done yes; merge only per recorded policy |
 | `drt` | none (zero delegation) | scoped unit only | no | no | no | no |
 
-Methods (`mstar-audit`, `mstar-e2e`, `mstar-verification`, …) state *how*; this matrix decides *who* may fan out seats, post a PR review, capture an issue or write lifecycle rows. `project-manager` is never a dispatch target; a `drt` seat needing a second seat returns `Blocked` to its dispatcher.
+Methods state *how*; this matrix decides *who* may fan out seats, post a review, capture an issue or write lifecycle rows. `project-manager` is never a dispatch target; a `drt` seat needing a second seat returns `Blocked` to its dispatcher.
 
 ## 🚨 承接方：如果你是 leaf executor，先读本节！（身份锁 + 反递归红线）
 
@@ -56,7 +56,7 @@ Methods (`mstar-audit`, `mstar-e2e`, `mstar-verification`, …) state *how*; thi
 
 ## Workflow
 
-派发顺序：承接方读顶部 **IDENTITY / 反模式块** → PM 核对 30 键 kernel（`execute_as`、`task_category`、`task_budget` 或 `budget`+`return_shape`、角色绑定字段；leaf 省略 `delegation`）→ 同消息发满 N 次 invoke（N = `mstar review seats`）→ L1/L2 写隔离 → SDD 按依赖并行 implement + fresh reviewer → `{SDD_DIR}/review/` → plan QC（`--pr-bot`+`risks: []` 选 0 席，否则单席；dual 需 override；`inline` 单席；→ **`mstar-review-qc`** § 分派时机）。准备回合与派发回合分离。
+派发顺序：承接方读顶部 IDENTITY 块 → PM 先写 6–8 最小意图键（`execute_as`、`task_category`、`working_branch`、`worktree_path`、`task_budget`、`plan_id`；review 用 `budget`+`return_shape`；schema → `dispatch-and-assignment.md`）→ 同消息发满 N 次 invoke（N = `mstar review seats`）→ L1/L2 写隔离 → SDD 按依赖并行 implement+reviewer → `{SDD_DIR}/review/` → plan QC（`--pr-bot`+`risks: []` 选 0 席，否则单席；dual 需 override；`inline` 单席；→ **`mstar-review-qc`** § 分派时机）。
 
 ## Evidence
 

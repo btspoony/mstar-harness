@@ -410,6 +410,52 @@ describe("planWorktreeCleanup", () => {
 });
 
 describe("merged evidence and open-PR probe scoping", () => {
+    test("local branch squash-merge proof requires exact branch, tip, and base with prMerged true while ancestor membership still removes", () => {
+      const iterDone = snap({
+        id: "iter-done",
+        type: "iteration",
+        status: "completed",
+        ended_at: "2026-09-12",
+        branch: { base: "main", integration: "iteration/iter-done", target: "main" },
+        delivery: { head_ref: "iteration/iter-done" },
+        plans: [{ id: "plan-a", status: "Done", metadata: { working_branch: "feature/plan-a" } }],
+      });
+      const owner = { workflowId: "iter-done", planId: "plan-a" };
+      const facts: CleanupFacts = {
+        ...lane1Facts([worktree(MAIN_WT, "main", { isMain: true })]),
+        snapshots: [iterDone],
+        mergedLocalBranches: {
+          main: ["main", "iteration/iter-done"],
+          "iteration/iter-done": ["feature/ancestor", "iteration/iter-done"],
+        },
+        localEvidence: [
+          { branch: "feature/plan-a", tip: TIP_OTHER, base: "iteration/iter-done", prMerged: true },
+          { branch: "feature/moved", tip: TIP_OTHER, base: "iteration/iter-done", prMerged: true },
+          { branch: "feature/other", tip: TIP_OTHER, base: "iteration/iter-done", prMerged: true },
+          { branch: "feature/unmatched-base", tip: TIP_OTHER, base: "main", prMerged: true },
+          { branch: "feature/pr-unmerged", tip: TIP_OTHER, base: "iteration/iter-done", prMerged: false },
+        ],
+        targets: [
+          target({ kind: "local-branch", ref: "feature/plan-a", branch: "feature/plan-a", tip: TIP_OTHER, owner }),
+          target({ kind: "local-branch", ref: "feature/moved", branch: "feature/moved", tip: TIP_MOVED, owner }),
+          target({ kind: "local-branch", ref: "feature/unmatched-branch", branch: "feature/unmatched-branch", tip: TIP_OTHER, owner }),
+          target({ kind: "local-branch", ref: "feature/unmatched-base", branch: "feature/unmatched-base", tip: TIP_OTHER, owner }),
+          target({ kind: "local-branch", ref: "feature/missing", branch: "feature/missing", tip: TIP_OTHER, owner }),
+          target({ kind: "local-branch", ref: "feature/pr-unmerged", branch: "feature/pr-unmerged", tip: TIP_OTHER, owner }),
+          target({ kind: "local-branch", ref: "feature/ancestor", branch: "feature/ancestor", tip: TIP_MERGED, owner }),
+        ],
+      };
+      expect(planWorktreeCleanup(iterDone, facts)).toEqual([
+        { kind: "local-branch", ref: "feature/plan-a", verdict: "remove", reason: "cleanup.remove.merged" },
+        { kind: "local-branch", ref: "feature/moved", verdict: "refuse", reason: "cleanup.refuse.unmerged" },
+        { kind: "local-branch", ref: "feature/unmatched-branch", verdict: "refuse", reason: "cleanup.refuse.unmerged" },
+        { kind: "local-branch", ref: "feature/unmatched-base", verdict: "refuse", reason: "cleanup.refuse.unmerged" },
+        { kind: "local-branch", ref: "feature/missing", verdict: "refuse", reason: "cleanup.refuse.unmerged" },
+        { kind: "local-branch", ref: "feature/pr-unmerged", verdict: "refuse", reason: "cleanup.refuse.unmerged" },
+        { kind: "local-branch", ref: "feature/ancestor", verdict: "remove", reason: "cleanup.remove.merged" },
+      ]);
+    });
+
     test("a layer ref attributed to its naming workflow removes with branch.target evidence", () => {
       const iterDone = snap({
         id: "iter-done",

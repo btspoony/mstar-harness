@@ -45,7 +45,7 @@ The **`**You are a leaf executor. You MUST NOT:**`** section opens with a positi
 - **Anti-patterns must be action-oriented** ("auto-dispatch to …", "treat … as invoke", "start … before …") — not abstract descriptions. Add bullets for parallel dispatch timing and downstream task boundaries when applicable.
 - **Anti-pattern — unbounded negative acceptance:** an Acceptance Criterion phrased as a repo-wide negative property ("prove no surviving claim of X anywhere") with no termination rule. Scope it to the assigned diff pack plus directly affected interfaces, or state the budget that bounds the search — the seat stops there and declares what it did not cover.
 
-An Assignment is **one document with two parts**: a `---`-fenced **YAML front matter** block carrying only machine-read fields (the 30-key minimal kernel below), and a Markdown body opening with IDENTITY → GUARD followed by narrative sections (`## Task`, `## Scope`, `## Inputs`, `## Deliverables`, `## Acceptance Criteria`, `## Evidence Required`, `## Constraints`, `## Effort`). Front matter is the **only** field contract — each key is snake_case.
+An Assignment is **one document with two parts**: a `---`-fenced **YAML front matter** block carrying only machine-read fields (lead with the 6–8 minimal-intent keys; the full 30-key schema in § Full Assignment schema is reference material, not the routine framing), and a Markdown body opening with IDENTITY → GUARD followed by narrative sections (`## Task`, `## Scope`, `## Inputs`, `## Deliverables`, `## Acceptance Criteria`, `## Evidence Required`, `## Constraints`, `## Effort`). Front matter is the **only** field contract — each key is snake_case.
 
 **Hand-off form.** Name the document with an `Assignment file: <absolute path>` line under an accepted assignment home (`<base>/<identity>/assignments` of the sdd / iteration / workflow base), or pass the front-matter document inline. The flat `{HARNESS_DIR}/assignments` home is read-only (accepted when reading, never a PM write target). With no control harness root, a pointer cannot resolve; keep the front-matter document itself.
 For dispatched startup, materialize the front-matter document at an absolute path (e.g. `$TMPDIR/mstar-assignments/<id>.md`) and either (a) dispatch it through the active host delegation channel so the seat runs `mstar roles direct --assignment <absolute file>`, or (b) without a delegation channel, assume the named leaf role directly for a bounded review or implementation unit.
@@ -105,7 +105,7 @@ Out: <excluded work and boundary>
 
 For a **review / audit round**, replace `task_budget` with `budget` + `return_shape` (presence-only, neither `N/A`; read-only roles may omit `working_branch` / `branch_policy`).
 
-### Assignment schema (30 keys)
+### Full Assignment schema (30 keys, reference)
 
 Authoritative schema: `packages/engine/src/kernel/document-schema.ts` (`ASSIGNMENT_SCHEMA`).
 

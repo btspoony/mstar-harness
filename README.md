@@ -49,7 +49,7 @@ Install through each host's native plugin manager, or run `@mstar-harness/cli in
 | **Antigravity (`agy`)** | ✅ | 🔧 CLI init | — | 🔧 External | — |
 | **Kimi Code** | ✅ | 🔧 Built-in + Swarm | — | 🔧 External | — |
 | **StepCode** | ✅ | 🔧 Roles / generic | — | 🔧 External | — |
-| **Devin** | ✅ | ✅ CLI / Cloud | ✅ Cloud isolation | 🔧 External | — |
+| **Devin** | ✅ | ✅ CLI / Cloud | ✅ VM isolation (no manifest hooks) | 🔧 External | — |
 | **Qoder** | ✅ | ✅ | ✅ CLI hooks | 🔧 External | — |
 | **Claude Code** | 🔧 Manual | 🧪 Pending | — | 🔧 External | — |
 
@@ -60,7 +60,7 @@ Legend: ✅ built-in/native · 🔧 setup/CLI/external `orche` channel (table be
 | Channel | Kind | Detect / Address | Supported Hosts | Notes |
 | --- | :---: | --- | --- | --- |
 | **Tern (`tern`)** | 🔧 Terminal mux | `TERM_PROGRAM=tern` / `$TERN_PANE` | All 12 (CLI) | `tern split` / `tern new` returns block id; `send paste` + `send keys enter`, `capture` / `wait` / `process`, `close` only the created block |
-| **tmux (`tmux`)** | 🔧 Terminal mux | `$TMUX` / `$TMUX_PANE` | All 12 (CLI) | `$TMUX` first, else Tern; `split-window` / `new-window -P -F '#{pane_id}'`, literal `send-keys -l` + `Enter`, `capture-pane`, `kill-pane` only the created pane |
+| **tmux (`tmux`)** | 🔧 Terminal mux | `$TMUX` / `$TMUX_PANE` | All 12 (CLI) | `$TMUX` first, else Tern; `split-window` / `new-window -P -F '#{pane_id}'`, literal `send-keys -l` + `Enter`, `capture-pane`, `kill-pane` (split-window) or derive `window_id` via `display-message -p -t <id> '#{window_id}'` then `kill-window` (new-window), only the created one |
 | **Herdr (`herdr` / `herdr-core`)** | 🔧 Terminal mux | `HERDR_ENV=1` / `$HC_TERMINAL_ID` | All 12 (CLI) | Pane / background jobs (`hc run --bg`), `read` / `wait` / `get` |
 | **Rex (`rex`)** | 🔧 Terminal mux | `$REX_BLOCK` / `rex whoami --json` | All 12 (CLI) | Split panes, `block.event` paste / `rex send`, OSC 7501 status |
 | **Orca (`orca`)** | 🔧 Runtime | `$ORCA_TERMINAL_HANDLE` / `TERM_PROGRAM=Orca` | All 12 (`agent launch` / CLI fallback) | Dual-plane: chat + terminal, mail-first (`orchestration send`), optional `worker-start` |

@@ -50,7 +50,7 @@ Morning Star 6.0 是一款面向 12 款 AI 编程工具的确定性多代理交�
 | **Antigravity（agy）** | ✅ | 🔧 CLI 初始化 | — | 🔧 外部渠道 | — |
 | **Kimi Code** | ✅ | 🔧 内置 + Swarm | — | 🔧 外部渠道 | — |
 | **StepCode** | ✅ | 🔧 角色 / 通用 | — | 🔧 外部渠道 | — |
-| **Devin** | ✅ | ✅ CLI / 云端 | ✅ 云端隔离 | 🔧 外部渠道 | — |
+| **Devin** | ✅ | ✅ CLI / 云端 | ✅ VM 隔离（无 manifest hooks） | 🔧 外部渠道 | — |
 | **Qoder** | ✅ | ✅ | ✅ CLI Hooks | 🔧 外部渠道 | — |
 | **Claude Code** | 🔧 手动配置 | 🧪 待实测 | — | 🔧 外部渠道 | — |
 
@@ -61,7 +61,7 @@ Morning Star 6.0 是一款面向 12 款 AI 编程工具的确定性多代理交�
 | 渠道 | 类型 | 检测 / 寻址 | 适用宿主 | 说明 |
 | --- | :---: | --- | --- | --- |
 | **Tern（`tern`）** | 🔧 终端复用 | `TERM_PROGRAM=tern` / `$TERN_PANE` | 全部 12 款（CLI） | `tern split` / `tern new` 返回 block id；`send paste` + `send keys enter`、`capture` / `wait` / `process`，仅 `close` 创建的 block |
-| **tmux（`tmux`）** | 🔧 终端复用 | `$TMUX` / `$TMUX_PANE` | 全部 12 款（CLI） | `$TMUX` 优先，否则使用 Tern；`split-window` / `new-window -P -F '#{pane_id}'`、字面量 `send-keys -l` + `Enter`、`capture-pane`，仅 `kill-pane` 创建的 pane |
+| **tmux（`tmux`）** | 🔧 终端复用 | `$TMUX` / `$TMUX_PANE` | 全部 12 款（CLI） | `$TMUX` 优先，否则使用 Tern；`split-window` / `new-window -P -F '#{pane_id}'`、字面量 `send-keys -l` + `Enter`、`capture-pane`，仅对新建对象执行 `kill-pane`（split-window），或通过 `display-message -p -t <id> '#{window_id}'` 取得 `window_id` 后执行 `kill-window`（new-window） |
 | **Herdr（`herdr` / `herdr-core`）** | 🔧 终端复用 | `HERDR_ENV=1` / `$HC_TERMINAL_ID` | 全部 12 款（CLI） | 分屏 / 后台任务（`hc run --bg`）、`read` / `wait` / `get` |
 | **Rex（`rex`）** | 🔧 终端复用 | `$REX_BLOCK` / `rex whoami --json` | 全部 12 款（CLI） | 分屏、`block.event` paste / `rex send`、OSC 7501 状态 |
 | **Orca（`orca`）** | 🔧 运行时 | `$ORCA_TERMINAL_HANDLE` / `TERM_PROGRAM=Orca` | 全部 12 款（`agent launch` / CLI 回退） | 双平面：聊天 + 终端、邮件优先（`orchestration send`）、可选 `worker-start` |

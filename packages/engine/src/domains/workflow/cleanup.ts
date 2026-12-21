@@ -129,6 +129,13 @@ export type CleanupFacts = {
     ancestor: boolean;
     prMerged: boolean | null;
   }[];
+  /** Exact local squash-merge PR proof rows: one row accepts only the same `{branch, tip, base}` with `prMerged: true` — see skills/mstar-branch-worktree/references/worktree-cleanup.md. */
+  localEvidence?: readonly {
+    branch: string;
+    tip: string;
+    base: string;
+    prMerged: boolean;
+  }[];
   /** Open PR base refs (`gh pr list`); `null` = probe unverified, fail closed on `openPullRequestProbeRefs` only — see skills/mstar-branch-worktree/references/worktree-cleanup.md. */
   openPullRequestBases: readonly string[] | null;
   /** see skills/mstar-branch-worktree/references/worktree-cleanup.md — the layer-ref candidates whose presence spawned the open-PR probe; an unverified (`null`) probe refuses exactly this set, never unrelated branch candidates. */
@@ -256,8 +263,10 @@ function mergedEvidenceBase(ownerDoc: WorkflowSnapshot, owner: NonNullable<Clean
 
 /** see skills/mstar-branch-worktree/SKILL.md
  * Rule 9 — matching merged evidence for branch candidates.
- * Local: exact `git branch --merged <base>` membership, no squash-merge
- * inference (a squash-only local branch retains). Remote: the evidence must
+ * Local: exact `git branch --merged <base>` membership OR exact
+ * `localEvidence` row matching `{branch, tip, base}` with `prMerged: true`;
+ * a moved, unmatched, missing, or `prMerged: false` row never matches and
+ * refuses unless ancestor membership applies. Remote: the evidence must
  * bind the same branch incarnation `{branch, tip, base}` — an old merged PR
  * or stale ancestry for a moved ref matches nothing and refuses;
  * `prMerged: false` refuses even with ancestry, `null` (no PR record)
@@ -273,7 +282,11 @@ function mergedEvidenceRefuses(
   if (base === null || base === "") return true;
   if (target.kind === "local-branch") {
     const merged = facts.mergedLocalBranches[base];
-    return !Array.isArray(merged) || !merged.includes(target.ref);
+    if (Array.isArray(merged) && merged.includes(target.ref)) return false;
+    const evidence = (facts.localEvidence ?? []).find(
+      (entry) => entry.branch === target.branch && entry.tip === target.tip && entry.base === base,
+    );
+    return evidence?.prMerged !== true;
   }
   if (target.kind === "remote-branch") {
     const evidence = facts.remoteEvidence.find(

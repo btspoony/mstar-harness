@@ -38,7 +38,7 @@ The command and observed result in the task report are evidence; retaining outpu
 
 ## Coverage and stopping
 
-Keep acceptance scoped to the required ACs and directly affected interfaces. Evidence a task's declared scope never owed, such as optional host usage or cost counters, is absent scope rather than a gap; a required observation nobody produced is one. A bounded check stops at its declared bound. Record `Truncated coverage: <actual bound; unchecked ACs/interfaces>` in `## Scope` only when coverage was actually cut; omit the line entirely otherwise. Never invent file counts or elapsed time. A bound stop preserves witnessed failures and supported outcomes and is not an `Unconfirmed` evidence-channel failure.
+Keep acceptance scoped to the required ACs and affected interfaces. Evidence a task's declared scope never owed, such as optional host usage or cost counters, is absent scope rather than a gap; a required observation nobody produced is one. A bounded check stops at its declared bound. Record `Truncated coverage: <actual bound; unchecked ACs/interfaces>` in `## Scope` only when coverage was cut; omit the line otherwise. A bound stop preserves witnessed failures and supported outcomes and is not an `Unconfirmed` evidence-channel failure. This Readback table is the PM-judgment bar, not an engine refusal at `plan done`.
 
 | Readback | Acceptance consequence / recovery |
 | --- | --- |

@@ -17,5 +17,5 @@ Block a PR only for real regressions or contract violations:
 
 ## Skip
 
-- Generated outputs and lockfiles: `hooks/mstar-write-gate.mjs`, `hooks/session-context.mjs`, `hooks/mstar-verify-stop.mjs` (the `@generated` bundles only; do not skip hand-authored `hooks/git-guard.mjs` or `hooks/*.test.mjs`), `dist/`, `assets.generated.ts`, `harness-skills/`, `harness-agents/`, `bun.lock`.
+- Generated outputs and lockfiles: `hooks/mstar-write-gate.mjs`, `hooks/session-context.mjs`, `hooks/mstar-verify-stop.mjs`, `hooks/git-guard.mjs` (the `@generated` bundles only; do not skip `hooks/*.test.mjs`), `dist/`, `assets.generated.ts`, `harness-skills/`, `harness-agents/`, `bun.lock`.
 - Checks already enforced by CI and `scripts/check.sh`: typecheck, ASCII literals, drift-lint, hash-gates, engine-deps, and changed-line comment ratchet.

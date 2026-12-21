@@ -304,7 +304,7 @@ function entryPlansAllDone(snapshotDoc: SnapshotDoc, registered: string[]): Vali
         violation(
           "high",
           "PLAN_NOT_IN_STATUS",
-          `Plan '${planId}' is registered in the compass frontmatter but has no row in the workflow snapshot plans[] (mstar-iteration \u00a73.1 entry item 1)`,
+          `Plan '${planId}' is registered in the compass frontmatter but has no row in the workflow plan rows (mstar-iteration \u00a73.1 entry item 1)`,
           "Reconcile the reviewed plan rows from the compass with mstar iteration run --compass <path> --operation <id>",
         ),
       );

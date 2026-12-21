@@ -206,12 +206,14 @@ describe("evaluatePhaseGate — phase transitions on workflow snapshot input (ms
     expect(result.ok).toBe(true);
   });
 
-  test("compass-registered plan missing from snapshot plans[] is not Done (entry §3.1 item 1)", () => {
+  test("compass-registered plan missing from workflow plan rows is not Done (entry §3.1 item 1)", () => {
     const result = evaluatePhaseGate(snapshotDoc({ "plan-a": "Done" }), compass());
     expect(result.allPlansDone).toBe(false);
     expect(result.transition).toBe("phase-2-execute");
     const missing = result.entry.violations.find((v) => v.code === "PLAN_NOT_IN_STATUS" && v.message.includes("plan-b"));
     expect(missing).toBeDefined();
+    expect(missing?.message).toContain("workflow plan rows");
+    expect(missing?.message).not.toContain("snapshot plans[]");
     expect(missing?.fix).toContain("mstar iteration run --compass");
     expect(missing?.fix).not.toContain("snapshot.json");
   });
