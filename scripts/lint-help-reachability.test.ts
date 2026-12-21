@@ -692,6 +692,7 @@ describe("core workflow option help ratchet", () => {
       { id: "plan.run", cli: { path: ["plan", "run"], options: [{ key: "planFile", flags: "--plan-file <value>" }] } },
     ]);
     expect(findings).toHaveLength(1);
+    expect(findings[0]?.file).toBe("packages/commands/src/families/plan.ts");
     expect(findings[0]?.classification).toBe("capability-unreachable");
     expect(findings[0]?.reason).toContain("plan run");
     expect(findings[0]?.reason).toContain("planFile");

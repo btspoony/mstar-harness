@@ -79,29 +79,20 @@ function isSteeringMemoOpen(content: string): { open: boolean; memoId: string | 
 
 const RESERVED_EVIDENCE_SEGMENTS = new Set(["packets", "steering"]);
 
-function readDerivedEvidence(harnessDir: string, workflowId: string, planId?: string): DerivedEvidenceState | null {
-  if (!isSafeSegment(workflowId)) return null;
-  const trimmedPlanId = typeof planId === "string" ? planId.trim() : "";
-  const usePlanSubdir =
-    trimmedPlanId !== "" &&
-    trimmedPlanId !== workflowId &&
-    isSafeSegment(trimmedPlanId) &&
-    !RESERVED_EVIDENCE_SEGMENTS.has(trimmedPlanId);
-  let realHarness: string;
+function readEvidenceDirState(
+  evidenceDir: string,
+  realHarness: string,
+  openIds: Set<string>,
+): { readable: boolean; attempts: number } {
   let realEvidence: string;
-  const evidenceDir = usePlanSubdir
-    ? join(harnessDir, "evidence", workflowId, trimmedPlanId)
-    : join(harnessDir, "evidence", workflowId);
   try {
-    realHarness = realpathSync(harnessDir);
-    if (!statSync(evidenceDir).isDirectory()) return null;
+    if (!statSync(evidenceDir).isDirectory()) return { readable: false, attempts: 0 };
     realEvidence = realpathSync(evidenceDir);
-    if (!isContainedPath(realEvidence, realHarness)) return null;
+    if (!isContainedPath(realEvidence, realHarness)) return { readable: false, attempts: 0 };
   } catch {
-    return null;
+    return { readable: false, attempts: 0 };
   }
 
-  const openIds = new Set<string>();
   let attempts = 0;
   let manifestReadable = false;
   let steeringReadable = false;
@@ -159,8 +150,54 @@ function readDerivedEvidence(harnessDir: string, workflowId: string, planId?: st
     }
   }
 
-  if (!manifestReadable && !steeringReadable) return null;
-  return { open_memos: [...openIds].sort(), attempts };
+  return { readable: manifestReadable || steeringReadable, attempts };
+}
+
+function readDerivedEvidence(harnessDir: string, workflowId: string, planId?: string): DerivedEvidenceState | null {
+  if (!isSafeSegment(workflowId)) return null;
+  let realHarness: string;
+  try {
+    realHarness = realpathSync(harnessDir);
+  } catch {
+    return null;
+  }
+  const trimmedPlanId = typeof planId === "string" ? planId.trim() : "";
+  const usePlanSubdir =
+    trimmedPlanId !== "" &&
+    trimmedPlanId !== workflowId &&
+    isSafeSegment(trimmedPlanId) &&
+    !RESERVED_EVIDENCE_SEGMENTS.has(trimmedPlanId);
+  const openIds = new Set<string>();
+  const workflowRootDir = join(harnessDir, "evidence", workflowId);
+  if (usePlanSubdir) {
+    const scoped = readEvidenceDirState(join(workflowRootDir, trimmedPlanId), realHarness, openIds);
+    return scoped.readable ? { open_memos: [...openIds].sort(), attempts: scoped.attempts } : null;
+  }
+
+  let readable = false;
+  let attempts = 0;
+  const root = readEvidenceDirState(workflowRootDir, realHarness, openIds);
+  if (root.readable) {
+    readable = true;
+    attempts += root.attempts;
+  }
+  try {
+    if (statSync(workflowRootDir).isDirectory()) {
+      const realRoot = realpathSync(workflowRootDir);
+      if (isContainedPath(realRoot, realHarness)) {
+        for (const entry of readdirSync(workflowRootDir)) {
+          if (!isSafeSegment(entry) || RESERVED_EVIDENCE_SEGMENTS.has(entry)) continue;
+          const child = readEvidenceDirState(join(workflowRootDir, entry), realHarness, openIds);
+          if (child.readable) {
+            readable = true;
+            attempts += child.attempts;
+          }
+        }
+      }
+    }
+  } catch {
+  }
+  return readable ? { open_memos: [...openIds].sort(), attempts } : null;
 }
 
 function readDerivedSddPresence(harnessDir: string, planId: string): { present: boolean } | null {

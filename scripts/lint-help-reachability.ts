@@ -40,11 +40,11 @@ export function scanCoreOptionHelp(definitions: readonly OptionHelpCommandShape[
         ? "is missing human-readable help text"
         : `uses raw option key "${option.key}" as help text`;
       findings.push({
-        file: "packages/commands/src/definitions.ts",
+        file: `packages/commands/src/families/${family}.ts`,
         line: 1,
         column: 1,
         classification: "capability-unreachable",
-        reason: `core-option-help: "${verb}" (${definition.id}) option "${option.key}" (${option.flags}) ${issue}. Fix hint: add a concise human-readable \`help\` description in the owning command definition under packages/commands/src/families/ (#365).`,
+        reason: `core-option-help: "${verb}" (${definition.id}) option "${option.key}" (${option.flags}) ${issue}. Fix hint: add a concise human-readable \`help\` description in the owning command definition under packages/commands/src/families/${family}.ts (#365).`,
         snippet: `${verb} ${option.flags} (key=${option.key})`,
       });
     }
