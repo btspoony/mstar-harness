@@ -28,6 +28,7 @@ Owner decides whether to run or skip this stage. Layer 3 method details live in 
 
 - **Pre-handoff loop (`p1 -> p2 -> confirmed pN`):** present preview and open decisions to the Owner; route feedback to the same seat, keep prior decisions, bump `pN`, and re-confirm before `handoff`.
 - **Mid-flight revision (`r1->r2` / `p1->p2`):** on post-`handoff` changes, update the bundle, bump `rN`/`pN`, and broadcast revision pointers + delta to affected `pm`/`mgr` sessions so plans and packets re-bind before resuming.
+- Optional Owner preview: `mstar-harness view serve --target <selector>`; read receipts with `mstar-harness view decisions` (`owner-decisions.md` append-only, no `store.db`).
 
 ## Handoff outputs
 

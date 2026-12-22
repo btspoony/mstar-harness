@@ -67,6 +67,51 @@ Runtime sequence → `mstar-iteration/references/phase-2-worktree-lease.md`; fie
 | [`/codebase-arch-governance`](#codebase-arch-governance) | `direct · writable` | `fullstack-dev` | Converge a codebase toward its ideal shape in closed, verified batches | `mstar-coding-behavior` |
 | [`/codebase-skills-improve`](#codebase-skills-improve) | `direct · writable` | `prompt-engineer` | Audit agent-facing text and lift each requirement to its strongest carrier | `mstar-skill-authoring` |
 
+## Review Packet Workbench (`mstar view`)
+
+The `view` family is a CLI and MCP command family (`mstar-harness view`; `mstar` is the short binary alias), not a slash command. It serves review packets from exactly three roots — the engine-resolved `notes` and `iterations` directories and `<harnessDir>/evidence` — without opening or requiring `store.db`. Packet catalogs list only Markdown, image, and HTML prototype files (omitting symlinks and sensitive entries), and document/image routes serve only Markdown and images respectively: raw `.json` process files, sensitive filenames, and paths escaping a root's canonical `realpath` (including escaping symlinks) are refused. HTML prototypes run in a capability-scoped sandbox with `Content-Security-Policy: sandbox allow-scripts` (an opaque origin, isolated from the workbench cookie and DOM).
+
+Command help is the flag authority: run `mstar-harness view serve --help` and `mstar-harness view decisions --help` (or `mstar-harness schema --command view.serve` / `view.decisions`). Flags cannot be borrowed from one verb for the other.
+
+| Verb | Purpose | Options |
+|---|---|---|
+| `mstar-harness view serve` | Start the foreground Review Packet Workbench listener (`effects: service`). | `--bind <address>` (`127.0.0.1`, `tailscale`, `lan`, or a specific IP; default `127.0.0.1`), `--port <port>` (`0` for an available port, `0`–`65535`; default `0`), `--target <selector>`, `--lang <lang>` (`auto`, `zh`, or `en`; default `auto`), `--open`, `--qr`, `--read-only`, `--trust-proxy` (all default `false`), `--harness <path>` |
+| `mstar-harness view decisions` | Read pending decisions and decision receipts from disk without starting a server (`effects: read`). | `--pending` (omit receipt history; default `false`), `--bundle <id>` (target selector for decisions; there is no `--target` flag here), `--harness <path>` |
+
+Selectors and `--target` / `--bundle`:
+
+- A selector matches an exact `bundleId` (`<root>:<relPath>`) first, then an exact root-relative `relPath`, then a unique case-insensitive title substring.
+- `serve --target <selector>` narrows the served packet catalog and decision views. Zero matches refuse with `view.target-not-found` and multiple matches with `view.target-ambiguous` (HTTP `404` / `409` from the server, or an exit-`1` refusal envelope).
+- `decisions --bundle <id>` filters pending decisions and (unless `--pending`) receipt records to the selected bundle. `decisions` prints the standard JSON envelope on stdout with `data.decisions` and `data.records`; `decisions --pending` returns an empty `records` array.
+
+Output, lifecycle, and binding:
+
+- `view serve` writes the `ok` JSON envelope (`code: "view.started"`, `data: {url, lifetime: "connection"}`) to stdout and stays in the foreground until stopped, closing the listener on `SIGINT` or `SIGTERM`. With `--qr`, it also writes a terminal QR code for the token-bearing workbench URL to **stderr**; `--open` opens that URL in a browser. Over MCP (`mstar_view` with `action: "serve"` or `"decisions"`), repeated `serve` calls on one connection with the same resolved harness root, port, and bind reuse the live listener.
+- Omitting `--bind` binds `127.0.0.1`. `--bind tailscale` selects only a non-internal IPv4 interface in `100.64.0.0/10`; `--bind lan` selects a non-internal, non-loopback, non-link-local IPv4 interface; wildcard binds (`0.0.0.0`, `::`) are refused.
+- Omitting `--harness` uses the invocation's control root (in a Git repository, the main worktree's harness root). An explicit `--harness <path>` in a Git repository must also resolve to the main worktree's harness root — a linked-worktree `.mstar` refuses with `harness.root-not-main`.
+
+Security and decision boundary:
+
+- Open the exact printed URL (or scan its QR): its `?token=...` is exchanged via a `302` redirect for an `HttpOnly`, `SameSite=Lax` session cookie. `Host` must match the listener (or the `X-Forwarded-Host` host from a loopback proxy peer when `--trust-proxy` is set). Decision POSTs require the session CSRF header, an exact non-`null` `Origin`, `application/json`, and a body of at most 16 KiB.
+- `--lang` localizes only workbench chrome (`auto` uses stored browser preference, then browser language). Authored decision questions, options, Steering Memo findings, and Owner notes stay verbatim. Review pins and browser preferences stay in browser storage; SSE sends content-free update notices and auto-refresh is opt-in.
+- `--read-only` serves the catalog and decision views but refuses decision writes (`view.read-only`, HTTP `403`). Otherwise a validated decision appends a fenced-YAML record to `<bundle-dir>/owner-decisions.md` only (`O_APPEND | O_NOFOLLOW`, symbolic links refused) and supersedes by recording `supersedes`, never by deleting or editing prior records. A receipt grants no execution or verification authority: it never writes `store.db`, calls `verify resolve-memo`, changes plan status, or merges. Agents read receipts and apply them through the owning workflow or verification verb.
+
+Examples (replace the placeholder selector with a bundle id or relPath from `view decisions`):
+
+```bash
+# Tailscale review with a terminal QR code on stderr and Chinese chrome
+mstar-harness view serve --bind tailscale --port 4173 --lang zh --qr
+
+# Narrow to one packet and serve read-only
+mstar-harness view serve --read-only --target notes:2099-01-01/example-review
+
+# Read pending decisions only, then all active/historical receipts for one bundle
+mstar-harness view decisions --pending
+mstar-harness view decisions --bundle notes:2099-01-01/example-review
+```
+
+Design rationale and consequences: [Review workbench ADR](adr/implemented/architecture/2026-12-23-mstar-view-review-workbench.md).
+
 ## /amazing-audit
 
 ```text

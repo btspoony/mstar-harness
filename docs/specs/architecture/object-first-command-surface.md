@@ -8,7 +8,7 @@ This page describes the model-visible command surface: object-first family namin
 
 ### One catalogue, object-first families
 
-`getCommandDefinitions()` in `packages/commands/src/definitions.ts` is the only registry. It publishes 121 definitions across 23 families; every transport, help page, schema and host adapter reads it. There is no alias layer and no second registry.
+`getCommandDefinitions()` in `packages/commands/src/definitions.ts` is the only registry. It publishes 123 definitions across 24 families; every transport, help page, schema and host adapter reads it. There is no alias layer and no second registry.
 
 A command id is `<object>.<action>`. The object prefix answers what the command operates on and the action answers what it does, so execution entries read `plan run`, `plan done`, `workflow resume` and `iteration run` rather than a flat `run`/`done`/`verify`. Cross-object reads keep their own top-level families (`status`, `lint`, `doctor`, `schema`, `dashboard`, `harness`).
 
@@ -32,6 +32,7 @@ A command id is `<object>.<action>`. The object prefix answers what the command 
 | `issue` | `add`, `list`, `show`, `occurrence`, `triage`, `close`, `reopen`, `move`, `waive`, `duplicate`, `supersede`, `link`, `export`, `batch`, `tech-debt` |
 | `milestone`, `issue-sync`, `store` | repository-scoped collaboration and data-lifecycle verbs; the `project` tier and family are removed |
 | `lint`, `doctor`, `schema`, `dashboard` | each is a single-action top-level family |
+| `view` | `serve` (Review Packet Workbench listener), `decisions` (pending decisions and receipts read from disk without a server) |
 
 ### Plan and Workflow daily entries
 
@@ -70,7 +71,7 @@ A definition's `input` schema is that action's schema: the fields its handler re
 |---|---|
 | Coordinator-only | every `workflow` action except `workflow status`, plus `plan run`, `plan done`, `iteration run`, `session run` and `worktree register` |
 | Acts through an existing binding | `plan prepare`, `plan progress`, `plan issue-add`, `plan issue-close` |
-| Read-only | `plan status`, `workflow status`, `status validate`, `iteration status`, `iteration next`, `iteration push-check`, `iteration planboard`, `issue tech-debt`, `roles validate`, `host plugin`, `pr checks`, `review validate-qc-report`, `review size`, `review seat-prompt`, `review budget`, `review tally`, `review report-path`, `review verify`, `worktree verify`, `worktree qc-alignment`, `harness paths`, `host detect`, `host skill-root`, `schema` |
+| Read-only | `plan status`, `workflow status`, `status validate`, `iteration status`, `iteration next`, `iteration push-check`, `iteration planboard`, `issue tech-debt`, `roles validate`, `host plugin`, `pr checks`, `review validate-qc-report`, `review size`, `review seat-prompt`, `review budget`, `review tally`, `review report-path`, `review verify`, `worktree verify`, `worktree qc-alignment`, `harness paths`, `host detect`, `host skill-root`, `schema`, `view decisions` |
 | Keeps its current reachability | `review run`, `review prepare`, `review seats` (`--dual`, `--pr-bot`), `review cleanup`, `verify` (`init`, `packet`, `record`, `resolve-memo`, `status`), `worktree cleanup`, `pr` (`review post`, `merge-gate`), and every collaboration, scaffold and acceptance entry |
 
 A leaf shell holding an existing coordinator binding keeps its route on binding-through actions: the command layer does not stamp the leaf-seat fact into the engine identity for those ids, so `plan prepare`, `plan progress`, `plan issue-add` and `plan issue-close` succeed under the existing binding. A leaf without that binding is refused before any store mutation by the engine's session authority (`coordination.identity-mismatch` when another coordinator session is live), and coordinator-only entries keep their refusal before any store work: `plan run`, `plan done` and workflow writes answer `coordination.leaf-seat`, `iteration run` and `session run` answer their own `<family>.<action>.leaf-seat`, and `worktree register` reaches the engine's coordination check before any store work.
@@ -84,6 +85,16 @@ CLI help, MCP tool discovery, `schema`, runtime skills and host adapters read th
 `packages/cli/src/mcp/fold.ts` builds the fold: `action` is an enum of the family's actions, the property set is the union of its members' published fields, and each action's accepted field set comes from its own input declaration. `packages/cli/src/mcp/register.ts` applies connection-level shape: an unpinned connection makes declared root selectors required, and a caller session selector is published only when the launcher trusted caller identity. `tools/list` carries a short family purpose, the action list and the `mstar_schema` retrieval handle; large action payloads stay behind `schema --command <id>`.
 
 Store-level commands keep their ids in the CLI and are declared CLI-only in `packages/commands/src/cli-only.ts`, one explicit entry per command with no prefix rule (currently all 24 store actions). They are omitted from MCP tool publication on both profiles — no `mstar_store` tool exists — and stay off every MCP connection; run them from a shell and discover them with `mstar schema --family store`. The transport decision is per command and independent of what that command reads or writes: `store backup` operates on the collaboration lane, while a remote status read returns selector, binding and repository diagnostics rather than an execution-store payload.
+
+### Review Packet Workbench family
+
+The `view` family projects `view.serve` (`effects: ["service"]`) and `view.decisions` (`effects: ["read"]`) through the same catalogue and one folded MCP family tool `mstar_view` (`action` is `serve` or `decisions`). Both ids sit on the runtime tool profile, neither is in the coordinator-seat sets (so leaf seats can call both), and neither is CLI-only. Exact flags, defaults, and option wording belong to `view serve --help`, `view decisions --help`, and `mstar schema --command view.serve` / `view.decisions`; the family definition file is `packages/commands/src/families/view.ts`.
+
+- `view serve` resolves a main-worktree harness root (`--harness` in a Git repository must resolve to the main worktree's harness root; a linked-worktree `.mstar` refuses `harness.root-not-main`) and lazily starts the Review Packet Workbench HTTP server via `startView` in `packages/commands/src/view-start.ts`. Loading the `view` family or ordinary CLI startup does not evaluate the server or its inlined assets, and the server never opens `store.db`.
+- The listener binds only `127.0.0.1` by default, `tailscale` (`100.64.0.0/10` non-internal IPv4), `lan` (non-internal, non-loopback, non-link-local IPv4), or a specific IP; wildcard addresses refuse. It exchanges the printed URL's `?token=` for an `HttpOnly`, `SameSite=Lax` cookie, enforces `Host` (honoring `X-Forwarded-Host` from loopback peers only under `--trust-proxy`), serves sandboxed prototypes under per-bundle capability URLs and `Content-Security-Policy: sandbox allow-scripts`, and gates `POST /api/decisions` on session cookie, CSRF header, exact non-`null` `Origin`, JSON content type, and a 16 KiB cap.
+- `--target` on `serve` (and `--bundle` on `decisions`) selects by exact `bundleId`, then exact root-relative `relPath`, then a unique case-insensitive title substring; misses and ambiguities return `view.target-not-found` and `view.target-ambiguous`. `--target` narrows catalog and decision responses; the three-root `realpath` jail and auth remain the resource boundary.
+- `serve` returns `view.started` with `data: {url, lifetime: "connection"}` and keeps a CLI process running until SIGINT/SIGTERM closes the listener. `--qr` writes a terminal QR of the token URL to stderr; `--lang` (`auto`/`zh`/`en`) selects chrome locale while authored decision text stays verbatim. Repeated `serve` calls on one `CommandEffects` connection reuse the live listener keyed by `(harnessDir, port, bind)`.
+- Decision writes append one fenced-YAML receipt to `<bundle-dir>/owner-decisions.md` with `O_APPEND | O_NOFOLLOW` and never edit prior blocks or other files; supersession sets `supersedes`, and a changed `targetRevision` reopens the decision key. `--read-only` refuses writes with `view.read-only` (HTTP `403`). `view decisions` reads from disk without a server (`--pending` omits `records`, `--bundle` narrows the bundle). Neither action writes `store.db`, resolves Steering Memos through `verify`, or advances plan or workflow lifecycle.
 
 ### Recovery and navigation
 
@@ -101,7 +112,7 @@ Collaboration is repository-scoped: the v12 scope removes the project tier, so `
 - One published MCP tool per catalogue family, selected by `action` in multi-action families; restoring a capability adds an action, never a tool.
 - A foreign or unselected-mode field is refused, not stripped, and malformed input performs no execution-state write.
 - Missing input is reported once, naming its exact source field, before any write.
-- Every execution entry is one-shot; no command owns a resident process or a second state machine.
+- Every execution entry is one-shot; no execution entry owns a resident process or a second state machine. Declared service entries (`dashboard`, `view.serve`) hold a connection-scoped listener handle rather than execution authority, and close it with the connection or process signal.
 - `Done` is written only by `plan done`; among the eight daily execution entries, none merges, publishes a product, deletes, captures or closes an issue. `plan issue-add` / `plan issue-close` and the collaboration actions remain explicit writes outside that eight-entry set.
 - The `workflow` seat family is coordinator-only except `workflow.status`; a new read-only workflow action joins another family or an explicit action list.
 - Results expose ids, state, evidence handles and `next[]`, never transport tokens — `status validate` publishes state and workflow summaries with CAS tokens removed, and an emitted `next[]` is non-empty and executable.
@@ -121,6 +132,8 @@ Collaboration is repository-scoped: the v12 scope removes the project tier, so `
 | CLI adapter and identity routes | `packages/cli/src/command-adapter.ts` |
 | Navigation and replacement builders | `packages/commands/src/families/navigation.ts`, `packages/commands/src/replacement-registration.ts` |
 | Cutover and fold regressions | `packages/cli/test/object-first-cutover.test.ts`, `packages/cli/test/mcp-fold.test.ts`, `packages/cli/test/mcp-leaf-seat.test.ts` |
+| Review Packet Workbench contracts and engine domain | `packages/commands/src/families/view.ts`, `packages/commands/src/view/`, `packages/engine/src/domains/view/`, `packages/cli/web-view/` |
+| Review Packet Workbench decision | [`docs/adr/implemented/architecture/2026-12-23-mstar-view-review-workbench.md`](../../adr/implemented/architecture/2026-12-23-mstar-view-review-workbench.md) |
 | Decision and its costs | [`docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md`](../../adr/implemented/architecture/2026-12-10-object-first-command-surface.md) |
 | Shared envelope contract | [`docs/specs/architecture/agent-navigation.md`](agent-navigation.md) |
 
