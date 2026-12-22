@@ -1,0 +1,572 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import {
+  appendOwnerDecision,
+  buildPacketIndex,
+  extractPendingDecisions,
+  readOwnerDecisions,
+  renderViewMarkdown,
+  resolveViewResource,
+  resolveViewRoots,
+  type ViewPacket,
+  type ViewRefusal,
+  type ViewResourceResult,
+  type ViewRoot,
+  type ViewRoots,
+} from "./index.js";
+import { resolveIterationDir, resolveNotesDir } from "../../kernel/path.js";
+
+const tempRoots: string[] = [];
+
+afterEach(() => {
+  for (const dir of tempRoots.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function makeHarness(): string {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "mstar-view-")));
+  tempRoots.push(root);
+  const harnessDir = join(root, ".mstar");
+  mkdirSync(join(harnessDir, "notes"), { recursive: true });
+  mkdirSync(join(harnessDir, "iterations"), { recursive: true });
+  mkdirSync(join(harnessDir, "evidence"), { recursive: true });
+  return harnessDir;
+}
+
+function writeFixture(harnessDir: string, relPath: string, content: string): void {
+  const absolute = join(harnessDir, relPath);
+  mkdirSync(dirname(absolute), { recursive: true });
+  writeFileSync(absolute, content, "utf8");
+}
+
+const GOAL_CONTRACT = `---
+revision: r2
+confirmation_status: pending-owner-confirmation
+prototype_path: prototypes/p2.html
+prototype_revision: p2
+decisions:
+  - key: timeout-ux
+    title: Payment Timeout Recovery UX
+    prompt: Select how checkout behaves after a payment provider timeout.
+    options:
+      - id: A
+        label: Inline retry banner
+        recommended: true
+      - id: B
+        label: Modal dialog with countdown
+        recommended: false
+---
+# Goal Contract
+
+## Goals
+
+- Keep checkout coherent on mobile.
+`;
+
+const DELIVERY_COMPASS = `---
+iteration_id: iter-20261220-billing
+decisions:
+  - key: lock-direction
+    title: Lock Billing v2 Direction
+    prompt: Confirm delivery-compass.md to authorize Layer 2 PRs.
+    options:
+      - id: lock
+        label: Lock direction
+        recommended: true
+---
+# Delivery Compass
+
+## Layers
+`;
+
+const EVIDENCE_MANIFEST = {
+  version: 1,
+  workflow_id: "20261222-checkout-verify",
+  plan_id: "20261222-checkout-ui",
+  plan_path: ".mstar/plans/20261222-checkout-ui.md",
+  verification_surface: "visual+behavioral",
+  verification_cadence: "async-sidecar",
+  verdict: "on-track",
+  goal_contract_revision: "r2",
+  prototype_revision: "p2",
+  base_sha: "4e8a91c",
+  declared_checkpoints: ["CP1", "CP2"],
+  attempts: [
+    {
+      attempt_id: "a1",
+      cp: "CP1",
+      cp_sha: "abc1234",
+      verdict: "on-track",
+      packet_path: "packets/cp1.md",
+      report_path: null,
+      summary: "ok",
+      base_observation_path: "captures/base.png",
+      cp_observation_path: "captures/cp1.png",
+      counterexample: null,
+      gap: null,
+      reusable_l4_scope: null,
+      recorded_at: "2026-12-22T10:00:00Z",
+    },
+  ],
+  memos: [],
+};
+
+const OPEN_MEMO = `---
+memo_id: memo-001
+status: open
+cp: CP1
+verdict: goal-or-assumption-break
+disposition: pending
+---
+# Steering Memo memo-001
+
+## Finding
+
+CP1 在 390px 宽度下发现 12px 重叠，请决定修复或豁免。
+`;
+
+const RESOLVED_MEMO = `---
+memo_id: memo-002
+status: resolved
+cp: CP2
+verdict: on-track
+disposition: fixed-and-reverified
+---
+# Steering Memo memo-002
+
+## Finding
+
+Resolved counterexample should not surface as a pending decision.
+`;
+
+function seedHarness(harnessDir: string): void {
+  writeFixture(harnessDir, "notes/2026-12-23/demo-checkout/goal-contract.md", GOAL_CONTRACT);
+  writeFixture(harnessDir, "notes/2026-12-23/demo-checkout/lead-design.md", "# Lead Design\n\n## Layout\n");
+  writeFixture(harnessDir, "notes/2026-12-23/demo-checkout/00-overview.md", "# Overview\n");
+  writeFixture(harnessDir, "notes/2026-12-23/demo-checkout/track-api.md", "# API Track\n");
+  writeFixture(harnessDir, "notes/2026-12-23/demo-checkout/prototypes/p1.html", "<!doctype html><html><body>p1</body></html>\n");
+  writeFixture(harnessDir, "notes/2026-12-23/demo-checkout/prototypes/p2.html", "<!doctype html><html><body>p2</body></html>\n");
+  writeFixture(harnessDir, "notes/2026-12-23/demo-checkout/process.json", "{\"internal\":true}\n");
+
+  writeFixture(harnessDir, "iterations/iter-20261220-billing/delivery-compass.md", DELIVERY_COMPASS);
+  writeFixture(harnessDir, "iterations/iter-20261220-billing/prototypes/pricing-matrix.html", "<!doctype html><html></html>\n");
+  writeFixture(harnessDir, "iterations/iter-20261220-billing/guides/rollout.md", "# Rollout Guide\n");
+  writeFixture(harnessDir, "iterations/iter-20261220-billing/specs/invoicing.md", "# Invoicing Specification\n");
+  writeFixture(harnessDir, "iterations/iter-20261220-billing/process.json", "{\"internal\":true}\n");
+
+  writeFixture(harnessDir, "evidence/20261222-checkout-verify/manifest.json", JSON.stringify(EVIDENCE_MANIFEST, null, 2));
+  writeFixture(harnessDir, "evidence/20261222-checkout-verify/digest.md", "# Verification Digest\n");
+  writeFixture(harnessDir, "evidence/20261222-checkout-verify/steering/memo-001.md", OPEN_MEMO);
+  writeFixture(harnessDir, "evidence/20261222-checkout-verify/steering/memo-002.md", RESOLVED_MEMO);
+  writeFixture(harnessDir, "evidence/20261222-checkout-verify/captures/base.png", "fake-png-base");
+  writeFixture(harnessDir, "evidence/20261222-checkout-verify/captures/cp1.png", "fake-png-cp1");
+  writeFixture(harnessDir, "evidence/20261222-checkout-verify/packets/attempt-1.json", "{\"internal\":true}\n");
+}
+
+function packetFor(roots: ViewRoots, root: ViewRoot): ViewPacket {
+  const packet = buildPacketIndex(roots).find((entry) => entry.root === root);
+  if (!packet) throw new Error(`missing packet for root ${root}`);
+  return packet;
+}
+
+function expectRefusal(result: ViewResourceResult, code: ViewRefusal["code"]): ViewRefusal {
+  expect(result.ok).toBe(false);
+  if (result.ok) throw new Error("expected a refusal");
+  expect(result.refusal.status).toBe(403);
+  expect(result.refusal.code).toBe(code);
+  expect(result.refusal.path.length).toBeGreaterThan(0);
+  expect(result.refusal.reason.length).toBeGreaterThan(0);
+  expect(result.refusal.recovery.length).toBeGreaterThan(0);
+  return result.refusal;
+}
+
+describe("resolveViewRoots", () => {
+  test("resolves notes, iterations, and evidence from the harness without store.db", () => {
+    const harnessDir = makeHarness();
+    const roots = resolveViewRoots(harnessDir);
+
+    expect(roots.notes).toBe(realpathSync(resolveNotesDir(harnessDir, { harnessDir })));
+    expect(roots.iterations).toBe(realpathSync(resolveIterationDir(harnessDir)));
+    expect(roots.evidence).toBe(realpathSync(join(harnessDir, "evidence")));
+    expect(existsSync(join(harnessDir, "store.db"))).toBe(false);
+  });
+});
+
+describe("buildPacketIndex", () => {
+  test("assembles the notes anchor packet by convention and hides raw JSON files", () => {
+    const harnessDir = makeHarness();
+    seedHarness(harnessDir);
+    const roots = resolveViewRoots(harnessDir);
+    const packet = packetFor(roots, "notes");
+
+    expect(packet.bundleId.length).toBeGreaterThan(0);
+    expect(packet.title.length).toBeGreaterThan(0);
+    expect(packet.relPath).toBe("2026-12-23/demo-checkout");
+    expect(packet.bundleDir).toBe(realpathSync(join(harnessDir, "notes/2026-12-23/demo-checkout")));
+
+    const files = new Map(packet.files.map((file) => [file.relPath, file]));
+    for (const expected of [
+      "goal-contract.md",
+      "lead-design.md",
+      "00-overview.md",
+      "track-api.md",
+      "prototypes/p1.html",
+      "prototypes/p2.html",
+    ]) {
+      expect(files.has(expected)).toBe(true);
+    }
+    expect(files.get("goal-contract.md")?.kind).toBe("markdown");
+    expect(files.get("prototypes/p1.html")?.kind).toBe("prototype");
+    expect(files.get("prototypes/p1.html")?.revision).toBe("p1");
+    expect(files.get("prototypes/p2.html")?.revision).toBe("p2");
+    expect(packet.files.some((file) => file.relPath.endsWith(".json"))).toBe(false);
+  });
+
+  test("assembles the iterations package by convention and hides raw JSON files", () => {
+    const harnessDir = makeHarness();
+    seedHarness(harnessDir);
+    const roots = resolveViewRoots(harnessDir);
+    const packet = packetFor(roots, "iterations");
+
+    expect(packet.relPath).toBe("iter-20261220-billing");
+    const files = new Map(packet.files.map((file) => [file.relPath, file]));
+    for (const expected of [
+      "delivery-compass.md",
+      "prototypes/pricing-matrix.html",
+      "guides/rollout.md",
+      "specs/invoicing.md",
+    ]) {
+      expect(files.has(expected)).toBe(true);
+    }
+    expect(files.get("prototypes/pricing-matrix.html")?.kind).toBe("prototype");
+    expect(packet.files.some((file) => file.relPath.endsWith(".json"))).toBe(false);
+  });
+
+  test("parses evidence manifest metadata while hiding every raw JSON file and keeping out-of-root pointers visible", () => {
+    const harnessDir = makeHarness();
+    seedHarness(harnessDir);
+    const roots = resolveViewRoots(harnessDir);
+    const packet = packetFor(roots, "evidence");
+
+    expect(packet.relPath).toBe("20261222-checkout-verify");
+    expect(packet.files.some((file) => file.relPath.endsWith(".json"))).toBe(false);
+    const files = new Map(packet.files.map((file) => [file.relPath, file]));
+    expect(files.has("digest.md")).toBe(true);
+    expect(files.has("steering/memo-001.md")).toBe(true);
+    expect(files.get("captures/base.png")?.kind).toBe("image");
+    expect(files.get("captures/cp1.png")?.kind).toBe("image");
+    expect(files.has("manifest.json")).toBe(false);
+
+    expect(packet.evidence?.verdict).toBe("on-track");
+    expect(packet.evidence?.verificationSurface).toBe("visual+behavioral");
+    expect(packet.evidence?.verificationCadence).toBe("async-sidecar");
+    expect(packet.evidence?.baseSha).toBe("4e8a91c");
+    expect(packet.evidence?.checkpoints).toEqual(["CP1", "CP2"]);
+    expect(packet.evidence?.goalContractRevision).toBe("r2");
+    expect(packet.evidence?.prototypeRevision).toBe("p2");
+    expect(packet.evidence?.planPath).toBe(".mstar/plans/20261222-checkout-ui.md");
+  });
+});
+
+describe("renderViewMarkdown", () => {
+  test("renders offline GFM, a collapsible frontmatter card, heading TOC, and language-tagged code blocks", () => {
+    const harnessDir = makeHarness();
+    const roots = resolveViewRoots(harnessDir);
+    const document = renderViewMarkdown({
+      roots,
+      root: "notes",
+      relPath: "2026-12-23/demo-checkout/lead-design.md",
+      source: `---
+revision: r2
+status: ready-for-review
+---
+# Lead Design
+
+## Layout Architecture
+
+| Layer | Status |
+| --- | --- |
+| L1 | Merged |
+
+### Sticky Clearance Guard
+
+\`\`\`ts
+const gap = 12;
+\`\`\`
+`,
+    });
+
+    expect(document.frontmatter).toEqual({ revision: "r2", status: "ready-for-review" });
+    expect(document.html).toContain("<details");
+    expect(document.html).toContain("ready-for-review");
+
+    const layout = document.toc.find((entry) => entry.id === "layout-architecture");
+    expect(layout?.text).toBe("Layout Architecture");
+    expect(layout?.depth).toBe(2);
+    const guard = document.toc.find((entry) => entry.id === "sticky-clearance-guard");
+    expect(guard?.text).toBe("Sticky Clearance Guard");
+    expect(guard?.depth).toBe(3);
+    expect(document.html).toContain('id="layout-architecture"');
+
+    expect(document.html).toContain("<table");
+    expect(document.html).toContain("<th");
+    expect(document.html).toContain("<td");
+    expect(document.html).toContain("Merged");
+    expect(document.html).toContain("<pre");
+    expect(document.html).toMatch(/<code[^>]*(language-ts|data-lang="ts")/);
+  });
+
+  test("rewrites intra-root and cross-root links and blocks out-of-root and remote image sources", () => {
+    const harnessDir = makeHarness();
+    seedHarness(harnessDir);
+    const roots = resolveViewRoots(harnessDir);
+    const document = renderViewMarkdown({
+      roots,
+      root: "notes",
+      relPath: "2026-12-23/demo-checkout/lead-design.md",
+      source: [
+        "# Lead Design",
+        "",
+        "![Diagram](captures/layout.png)",
+        "",
+        "See [Goal](./goal-contract.md).",
+        "",
+        "See [Evidence](../../../evidence/20261222-checkout-verify/digest.md).",
+        "",
+        "Blocked [Plan](../../../plans/20261222-checkout-ui.md).",
+        "",
+        "![Remote](https://example.com/x.png)",
+      ].join("\n"),
+    });
+
+    const goalLink = document.links.find((link) => link.raw.includes("goal-contract.md"));
+    expect(goalLink?.kind).toBe("internal");
+    expect(goalLink?.root).toBe("notes");
+    expect(goalLink?.relPath).toBe("2026-12-23/demo-checkout/goal-contract.md");
+
+    const evidenceLink = document.links.find((link) => link.raw.includes("digest.md"));
+    expect(evidenceLink?.kind).toBe("internal");
+    expect(evidenceLink?.root).toBe("evidence");
+    expect(evidenceLink?.relPath).toBe("20261222-checkout-verify/digest.md");
+
+    const imageLink = document.links.find((link) => link.raw.includes("captures/layout.png"));
+    expect(imageLink?.kind).toBe("internal");
+    expect(imageLink?.root).toBe("notes");
+    expect(imageLink?.relPath).toBe("2026-12-23/demo-checkout/captures/layout.png");
+
+    const planLink = document.links.find((link) => link.raw.includes("plans/20261222-checkout-ui.md"));
+    expect(planLink?.kind).toBe("blocked");
+
+    const remoteImage = document.links.find((link) => link.raw.includes("example.com"));
+    expect(remoteImage?.kind).toBe("blocked");
+
+    expect(document.html).not.toContain('src="captures/layout.png"');
+    expect(document.html).not.toContain('href="../../../plans/20261222-checkout-ui.md"');
+    expect(document.html).not.toContain('src="https://example.com/x.png"');
+    expect(document.html).not.toContain("src='https://example.com/x.png'");
+  });
+});
+
+describe("extractPendingDecisions", () => {
+  test("extracts authored choice decisions from goal-contract frontmatter", () => {
+    const harnessDir = makeHarness();
+    seedHarness(harnessDir);
+    const roots = resolveViewRoots(harnessDir);
+    const packet = packetFor(roots, "notes");
+    const pending = extractPendingDecisions(packet);
+    const choice = pending.find((decision) => decision.decisionKey === "timeout-ux");
+
+    expect(choice?.kind).toBe("choice");
+    expect(choice?.bundleId).toBe(packet.bundleId);
+    expect(choice?.title).toBe("Payment Timeout Recovery UX");
+    expect(choice?.prompt).toBe("Select how checkout behaves after a payment provider timeout.");
+    expect(choice?.options.map((option) => option.id)).toEqual(["A", "B"]);
+    expect(choice?.options.find((option) => option.id === "A")?.label).toBe("Inline retry banner");
+    expect(choice?.options.find((option) => option.id === "A")?.recommended).toBe(true);
+    expect(choice?.options.find((option) => option.id === "B")?.recommended).toBe(false);
+  });
+
+  test("extracts iteration choices and open steering memos verbatim while ignoring resolved memos", () => {
+    const harnessDir = makeHarness();
+    seedHarness(harnessDir);
+    const roots = resolveViewRoots(harnessDir);
+
+    const lock = extractPendingDecisions(packetFor(roots, "iterations")).find(
+      (decision) => decision.decisionKey === "lock-direction",
+    );
+    expect(lock?.kind).toBe("choice");
+    expect(lock?.options.map((option) => option.id)).toEqual(["lock"]);
+
+    const steering = extractPendingDecisions(packetFor(roots, "evidence")).filter(
+      (decision) => decision.kind === "steering",
+    );
+    expect(steering.length).toBe(1);
+    expect(steering[0].prompt).toContain("CP1 在 390px 宽度下发现 12px 重叠，请决定修复或豁免。");
+    expect(steering[0].prompt).not.toContain("Resolved counterexample");
+    expect(steering[0].options.length).toBeGreaterThanOrEqual(2);
+  });
+
+  test("drops a decided item and reopens revision approval when a newer prototype or contract revision arrives", () => {
+    const harnessDir = makeHarness();
+    seedHarness(harnessDir);
+    const roots = resolveViewRoots(harnessDir);
+
+    let packet = packetFor(roots, "notes");
+    let pending = extractPendingDecisions(packet);
+    const choice = pending.find((decision) => decision.decisionKey === "timeout-ux");
+    const approval = pending.find((decision) => decision.kind === "approval");
+    expect(choice).toBeDefined();
+    expect(approval).toBeDefined();
+    if (!choice || !approval) throw new Error("expected choice and approval decisions");
+
+    appendOwnerDecision(packet.bundleDir, {
+      bundleId: packet.bundleId,
+      decisionKey: choice.decisionKey,
+      targetRevision: approval.targetRevision,
+      action: "select",
+      selectedOption: "A",
+    });
+    appendOwnerDecision(packet.bundleDir, {
+      bundleId: packet.bundleId,
+      decisionKey: approval.decisionKey,
+      targetRevision: approval.targetRevision,
+      action: "approve",
+    });
+    pending = extractPendingDecisions(packet);
+    expect(pending.some((decision) => decision.decisionKey === choice.decisionKey)).toBe(false);
+    expect(pending.some((decision) => decision.decisionKey === approval.decisionKey)).toBe(false);
+
+    writeFixture(harnessDir, "notes/2026-12-23/demo-checkout/prototypes/p3.html", "<!doctype html><html><body>p3</body></html>\n");
+    packet = packetFor(roots, "notes");
+    pending = extractPendingDecisions(packet);
+    const reopenedByPrototype = pending.find((decision) => decision.decisionKey === approval.decisionKey);
+    expect(reopenedByPrototype).toBeDefined();
+    expect(reopenedByPrototype?.targetRevision).not.toBe(approval.targetRevision);
+    if (!reopenedByPrototype) throw new Error("expected reopened approval");
+
+    appendOwnerDecision(packet.bundleDir, {
+      bundleId: packet.bundleId,
+      decisionKey: approval.decisionKey,
+      targetRevision: reopenedByPrototype.targetRevision,
+      action: "approve",
+    });
+    expect(extractPendingDecisions(packet).some((decision) => decision.decisionKey === approval.decisionKey)).toBe(false);
+
+    const contractPath = join(packet.bundleDir, "goal-contract.md");
+    writeFileSync(contractPath, readFileSync(contractPath, "utf8").replace("revision: r2", "revision: r3"), "utf8");
+    packet = packetFor(roots, "notes");
+    const reopenedByContract = extractPendingDecisions(packet).find(
+      (decision) => decision.decisionKey === approval.decisionKey,
+    );
+    expect(reopenedByContract).toBeDefined();
+    expect(reopenedByContract?.targetRevision).not.toBe(reopenedByPrototype.targetRevision);
+  });
+});
+
+describe("owner-decisions append-only store", () => {
+  test("appends records, preserves prior entries, and parses superseding history", () => {
+    const harnessDir = makeHarness();
+    seedHarness(harnessDir);
+    const roots = resolveViewRoots(harnessDir);
+    const packet = packetFor(roots, "notes");
+    const decisionsPath = join(packet.bundleDir, "owner-decisions.md");
+
+    expect(readOwnerDecisions(packet.bundleDir)).toEqual({ records: [], active: [] });
+
+    const header = "# Owner Decisions\n\n";
+    writeFileSync(decisionsPath, header, "utf8");
+    const first = appendOwnerDecision(packet.bundleDir, {
+      bundleId: packet.bundleId,
+      decisionKey: "timeout-ux",
+      targetRevision: "r2",
+      action: "select",
+      selectedOption: "A",
+      note: "先保留表单状态。",
+    });
+    expect(first.decisionId.length).toBeGreaterThan(0);
+    expect(first.decidedAt.length).toBeGreaterThan(0);
+
+    const afterFirst = readFileSync(decisionsPath, "utf8");
+    expect(afterFirst.startsWith(header)).toBe(true);
+    expect(afterFirst).toContain("decision_id");
+    expect(afterFirst).toContain(first.decisionId);
+
+    let state = readOwnerDecisions(packet.bundleDir);
+    expect(state.records.map((record) => record.decisionId)).toEqual([first.decisionId]);
+    expect(state.active.map((record) => record.decisionId)).toEqual([first.decisionId]);
+    expect(state.records[0].selectedOption).toBe("A");
+    expect(state.records[0].note).toBe("先保留表单状态。");
+
+    const second = appendOwnerDecision(packet.bundleDir, {
+      bundleId: packet.bundleId,
+      decisionKey: "timeout-ux",
+      targetRevision: "r2",
+      action: "select",
+      selectedOption: "B",
+      note: "改为弹窗并保留倒计时。",
+      supersedes: first.decisionId,
+    });
+
+    const afterSecond = readFileSync(decisionsPath, "utf8");
+    expect(afterSecond.startsWith(afterFirst)).toBe(true);
+    expect(afterSecond).toContain("supersedes");
+    expect(afterSecond).toContain(second.decisionId);
+
+    state = readOwnerDecisions(packet.bundleDir);
+    expect(state.records.map((record) => record.decisionId)).toEqual([first.decisionId, second.decisionId]);
+    expect(state.records[0].selectedOption).toBe("A");
+    expect(state.records[1].selectedOption).toBe("B");
+    expect(state.records[1].supersedes).toBe(first.decisionId);
+    expect(state.active.map((record) => record.decisionId)).toEqual([second.decisionId]);
+  });
+});
+
+describe("resolveViewResource", () => {
+  test("resolves in-root resources and refuses traversal, absolute, and symlink escapes with structured 403 objects", () => {
+    const harnessDir = makeHarness();
+    seedHarness(harnessDir);
+    const roots = resolveViewRoots(harnessDir);
+
+    const ok = resolveViewResource(roots, {
+      root: "notes",
+      relPath: "2026-12-23/demo-checkout/goal-contract.md",
+    });
+    expect(ok.ok).toBe(true);
+    if (ok.ok) {
+      expect(ok.root).toBe("notes");
+      expect(ok.relPath).toBe("2026-12-23/demo-checkout/goal-contract.md");
+      expect(ok.absolutePath).toBe(realpathSync(join(roots.notes, "2026-12-23/demo-checkout/goal-contract.md")));
+    }
+
+    const rootDir = dirname(harnessDir);
+    const outsideFile = join(rootDir, "outside-secret.md");
+    writeFileSync(outsideFile, "secret\n", "utf8");
+    writeFixture(harnessDir, "plans/20261222-checkout-ui.md", "plan\n");
+
+    expectRefusal(resolveViewResource(roots, { root: "notes", relPath: "../plans/20261222-checkout-ui.md" }), "view.out-of-root");
+    expectRefusal(resolveViewResource(roots, { root: "notes", relPath: "../../outside-secret.md" }), "view.out-of-root");
+    expectRefusal(resolveViewResource(roots, { root: "notes", relPath: outsideFile }), "view.out-of-root");
+
+    const symlinkPath = join(roots.notes, "escaped.md");
+    symlinkSync(outsideFile, symlinkPath);
+    expectRefusal(resolveViewResource(roots, { root: "notes", relPath: "escaped.md" }), "view.out-of-root");
+  });
+
+  test("refuses sensitive files and raw JSON document routes with structured 403 objects", () => {
+    const harnessDir = makeHarness();
+    seedHarness(harnessDir);
+    writeFixture(harnessDir, "notes/.env", "SECRET=1\n");
+    writeFixture(harnessDir, "iterations/store.db", "sqlite");
+    writeFixture(harnessDir, "evidence/.git/config", "[core]\n");
+    const roots = resolveViewRoots(harnessDir);
+
+    expectRefusal(resolveViewResource(roots, { root: "notes", relPath: ".env" }), "view.sensitive-path");
+    expectRefusal(resolveViewResource(roots, { root: "iterations", relPath: "store.db" }), "view.sensitive-path");
+    expectRefusal(resolveViewResource(roots, { root: "evidence", relPath: ".git/config" }), "view.sensitive-path");
+    expectRefusal(
+      resolveViewResource(roots, { root: "evidence", relPath: "20261222-checkout-verify/manifest.json" }),
+      "view.raw-json",
+    );
+  });
+});
