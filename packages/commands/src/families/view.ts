@@ -155,7 +155,7 @@ function resolveHarnessFor(command: string, harness: string | undefined, context
 }
 
 export async function renderTerminalQr(url: string): Promise<string> {
-  // lazy: --qr is opt-in and ordinary catalogue/help load must not evaluate qrcode.
+  // see docs/adr/implemented/architecture/2026-12-23-mstar-view-review-workbench.md — QR stays opt-in so catalogue/help load does not evaluate qrcode.
   const qrcode = await import("qrcode");
   const rendered: unknown = await qrcode.toString(url, { type: "terminal", small: true });
   if (typeof rendered !== "string" || rendered.trim().length === 0) {
