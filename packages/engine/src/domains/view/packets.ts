@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
-import { isSensitivePath } from "./paths.js";
+import { isContainedPath, isSensitivePath } from "./paths.js";
 import type { ViewEvidenceSummary, ViewFile, ViewFileKind, ViewPacket, ViewRoot, ViewRoots } from "./types.js";
 
 const IMAGE_EXT = /\.(?:png|jpe?g|gif|webp|svg|avif)$/i;
@@ -45,6 +45,7 @@ function collectFiles(bundleDir: string, baseDir: string): ViewFile[] {
         walk(full);
         continue;
       }
+      if (entry.isSymbolicLink() || !entry.isFile()) continue;
       const relPath = relative(baseDir, full).replace(/\\/g, "/");
       const kind = kindFor(relPath);
       if (kind === null) continue;
@@ -75,7 +76,7 @@ function hasMarkdownOrOther(bundleDir: string): boolean {
 function firstHeadingTitle(bundleDir: string, fallback: string): string {
   for (const name of ["goal-contract.md", "delivery-compass.md", "digest.md"]) {
     const path = join(bundleDir, name);
-    if (!existsSync(path)) continue;
+    if (!existsSync(path) || !isContainedPath(bundleDir, path)) continue;
     const content = readFileSync(path, "utf8");
     const match = /^#\s+(.+)$/m.exec(content);
     if (match?.[1]) return match[1].trim();
@@ -89,7 +90,7 @@ function stringField(value: unknown): string | undefined {
 
 function parseEvidence(bundleDir: string): ViewEvidenceSummary | undefined {
   const manifestPath = join(bundleDir, "manifest.json");
-  if (!existsSync(manifestPath)) return undefined;
+  if (!existsSync(manifestPath) || !isContainedPath(bundleDir, manifestPath)) return undefined;
   let raw: unknown;
   try {
     raw = JSON.parse(readFileSync(manifestPath, "utf8"));

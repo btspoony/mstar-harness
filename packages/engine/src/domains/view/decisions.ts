@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, lstatSync, openSync, readFileSync, realpathSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { extractFrontmatterAndBody } from "../../kernel/document-frontmatter.js";
+import { isContainedPath } from "./paths.js";
 import type {
   AppendOwnerDecisionInput,
   OwnerDecisionRecord,
@@ -35,6 +36,38 @@ function asString(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
+function decisionsPath(bundleDir: string): string {
+  const dir = realpathSync(bundleDir);
+  const path = join(dir, DECISIONS_FILE);
+  try {
+    if (lstatSync(path).isSymbolicLink()) throw new Error("owner-decisions.md must not be a symbolic link");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  if (existsSync(path) && !isContainedPath(dir, path)) {
+    throw new Error("owner-decisions.md escapes the selected bundle");
+  }
+  return path;
+}
+
+function readNoFollow(path: string): string {
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    return readFileSync(fd, "utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function appendNoFollow(path: string, content: string): void {
+  const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | constants.O_NOFOLLOW, 0o644);
+  try {
+    writeSync(fd, content, null, "utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function optionsOf(raw: unknown): ViewDecisionOption[] {
   if (!Array.isArray(raw)) return [];
   return raw
@@ -51,7 +84,13 @@ function revisionOf(packet: ViewPacket): { contract: string; prototype: string }
   const contractFm = contractFile ? readFrontmatterFile(join(packet.bundleDir, contractFile.relPath)) : {};
   const contract = asString(contractFm.revision) ?? "r1";
   const prototypes = packet.files.filter((file) => file.kind === "prototype" && file.revision);
-  const latest = prototypes.map((file) => file.revision!).sort().at(-1) ?? asString(contractFm.prototype_revision) ?? "";
+  const latest =
+    prototypes
+      .map((file) => file.revision!)
+      .sort((a, b) => a.localeCompare(b, "en", { numeric: true }))
+      .at(-1) ??
+    asString(contractFm.prototype_revision) ??
+    "";
   return { contract, prototype: latest };
 }
 
@@ -77,7 +116,8 @@ export function extractPendingDecisions(packet: ViewPacket): ViewPendingDecision
   const targetRevision = targetRevisionFor(packet);
   const pending: ViewPendingDecision[] = [];
 
-  const contractFile = packet.files.find((file) => file.relPath === "goal-contract.md" || file.relPath === "delivery-compass.md");
+  const foundContract = packet.files.find((file) => file.relPath === "goal-contract.md" || file.relPath === "delivery-compass.md");
+  const contractFile = foundContract && isContainedPath(packet.bundleDir, join(packet.bundleDir, foundContract.relPath)) ? foundContract : undefined;
   if (contractFile) {
     const fm = readFrontmatterFile(join(packet.bundleDir, contractFile.relPath));
     const decisions = Array.isArray(fm.decisions) ? fm.decisions : [];
@@ -106,7 +146,10 @@ export function extractPendingDecisions(packet: ViewPacket): ViewPendingDecision
         kind: "approval",
         title,
         prompt: `Approve ${contractFile.relPath} at ${targetRevision}.`,
-        options: [{ id: "approve", label: "Approve", recommended: true }],
+        options: [
+          { id: "approve", label: "Approve", recommended: true },
+          { id: "request-changes", label: "Request changes", recommended: false },
+        ],
       });
     }
   }
@@ -114,7 +157,9 @@ export function extractPendingDecisions(packet: ViewPacket): ViewPendingDecision
   if (packet.root === "evidence") {
     for (const file of packet.files) {
       if (!file.relPath.startsWith("steering/") || file.kind !== "markdown") continue;
-      const content = readFileSync(join(packet.bundleDir, file.relPath), "utf8");
+      const steeringPath = join(packet.bundleDir, file.relPath);
+      if (!isContainedPath(packet.bundleDir, steeringPath)) continue;
+      const content = readFileSync(steeringPath, "utf8");
       const fm = frontmatterOf(content);
       if (asString(fm.status) !== "open") continue;
       const memoId = asString(fm.memo_id) ?? file.relPath.replace(/^steering\//, "").replace(/\.md$/, "");
@@ -131,8 +176,9 @@ export function extractPendingDecisions(packet: ViewPacket): ViewPendingDecision
         title: `Steering Memo ${memoId}`,
         prompt: promptText,
         options: [
-          { id: "resolve", label: "Resolve", recommended: true },
-          { id: "defer", label: "Defer", recommended: false },
+          { id: "fix-reverify", label: "Fix and re-verify", recommended: true },
+          { id: "owner-waive", label: "Owner waive", recommended: false },
+          { id: "reopen-plan", label: "Reopen plan", recommended: false },
         ],
       });
     }
@@ -161,9 +207,9 @@ function parseRecord(data: Record<string, unknown>): OwnerDecisionRecord | null 
 
 /** Read the append-only owner decision log and compute active (non-superseded) records. */
 export function readOwnerDecisions(bundleDir: string): OwnerDecisionState {
-  const path = join(bundleDir, DECISIONS_FILE);
+  const path = decisionsPath(bundleDir);
   if (!existsSync(path)) return { records: [], active: [] };
-  const content = readFileSync(path, "utf8");
+  const content = readNoFollow(path);
   const records: OwnerDecisionRecord[] = [];
   for (const match of content.matchAll(RECORD_BLOCK)) {
     try {
@@ -192,8 +238,7 @@ export function appendOwnerDecision(bundleDir: string, input: AppendOwnerDecisio
     ...(input.note !== undefined ? { note: input.note } : {}),
     ...(input.supersedes !== undefined ? { supersedes: input.supersedes } : {}),
   };
-  const path = join(bundleDir, DECISIONS_FILE);
-  const header = existsSync(path) ? "" : "# Owner Decisions\n\n";
+  const path = decisionsPath(bundleDir);
   const lines = [
     "## Owner decision",
     "",
@@ -212,11 +257,11 @@ export function appendOwnerDecision(bundleDir: string, input: AppendOwnerDecisio
     "",
   ];
   if (existsSync(path)) {
-    const existing = readFileSync(path, "utf8");
+    const existing = readNoFollow(path);
     const separator = existing.length > 0 && !existing.endsWith("\n") ? "\n" : "";
-    appendFileSync(path, separator + lines.join("\n"), "utf8");
+    appendNoFollow(path, separator + lines.join("\n"));
   } else {
-    writeFileSync(path, header + lines.join("\n"), "utf8");
+    appendNoFollow(path, "# Owner Decisions\n\n" + lines.join("\n"));
   }
   return record;
 }

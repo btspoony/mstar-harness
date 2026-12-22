@@ -6,7 +6,7 @@ import { gfmFromMarkdown } from "mdast-util-gfm";
 import { toString as mdastToString } from "mdast-util-to-string";
 import { gfm } from "micromark-extension-gfm";
 import { isMap, parseDocument } from "yaml";
-import type { Heading, Image, Link, Root, RootContent } from "mdast";
+import type { Definition, Heading, Image, ImageReference, Link, LinkReference, ListItem, Root, RootContent } from "mdast";
 import { isSensitivePath } from "./paths.js";
 import type {
   RenderViewMarkdownInput,
@@ -60,14 +60,20 @@ function inside(root: string, path: string): boolean {
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
-type LinkResolution = { kind: "internal"; root: ViewRoot; relPath: string } | { kind: "blocked" } | { kind: "fragment"; href: string };
+type LinkResolution =
+  | { kind: "internal"; root: ViewRoot; relPath: string; suffix: string }
+  | { kind: "blocked" }
+  | { kind: "fragment"; href: string };
 
 function resolveTarget(roots: ViewRoots, sourceRoot: ViewRoot, sourceRelPath: string, rawUrl: string): LinkResolution {
   if (rawUrl.startsWith("#")) return { kind: "fragment", href: rawUrl };
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(rawUrl) || rawUrl.startsWith("//")) return { kind: "blocked" };
-  let decoded = rawUrl;
+  const suffixAt = rawUrl.search(/[?#]/);
+  const suffix = suffixAt === -1 ? "" : rawUrl.slice(suffixAt);
+  const pathPart = suffixAt === -1 ? rawUrl : rawUrl.slice(0, suffixAt);
+  let decoded = pathPart;
   try {
-    decoded = decodeURIComponent(rawUrl.split(/[?#]/)[0] ?? rawUrl);
+    decoded = decodeURIComponent(pathPart);
   } catch {
     return { kind: "blocked" };
   }
@@ -77,7 +83,7 @@ function resolveTarget(roots: ViewRoots, sourceRoot: ViewRoot, sourceRelPath: st
     if (inside(roots[root], candidate)) {
       const relPath = relative(roots[root], candidate).replace(/\\/g, "/");
       if (isSensitivePath(relPath)) return { kind: "blocked" };
-      return { kind: "internal", root, relPath };
+      return { kind: "internal", root, relPath, suffix };
     }
   }
   return { kind: "blocked" };
@@ -106,11 +112,19 @@ export function renderViewMarkdown(input: RenderViewMarkdownInput): ViewRendered
   const slugger = new GithubSlugger();
   const toc: ViewTocEntry[] = [];
   const links: ViewLink[] = [];
+  const definitions = new Map<string, string>();
+  const collectDefinitions = (node: RootContent | Root): void => {
+    if (node.type === "definition") {
+      definitions.set((node as Definition).identifier, (node as Definition).url);
+      return;
+    }
+    if ("children" in node) for (const child of node.children as RootContent[]) collectDefinitions(child);
+  };
+  collectDefinitions(tree as Root);
 
   const renderChildren = (nodes: readonly RootContent[] | undefined): string => (nodes ?? []).map((node) => renderNode(node)).join("");
 
-  const renderLinkOrImage = (node: Link | Image, alt: string | null, children: string): string => {
-    const raw = node.url;
+  const renderLinkOrImage = (raw: string, alt: string | null, children: string): string => {
     const resolution = resolveTarget(roots, root, relPath, raw);
     if (resolution.kind === "blocked") {
       links.push({ raw, kind: "blocked" });
@@ -122,7 +136,7 @@ export function renderViewMarkdown(input: RenderViewMarkdownInput): ViewRendered
         : `<img src="${escapeHtml(resolution.href)}" alt="${escapeHtml(alt)}">`;
     }
     links.push({ raw, kind: "internal", root: resolution.root, relPath: resolution.relPath });
-    const url = hrefFor(resolution.root, resolution.relPath);
+    const url = escapeHtml(hrefFor(resolution.root, resolution.relPath) + resolution.suffix);
     return alt === null ? `<a href="${url}">${children}</a>` : `<img src="${url}" alt="${escapeHtml(alt)}">`;
   };
 
@@ -159,8 +173,14 @@ export function renderViewMarkdown(input: RenderViewMarkdownInput): ViewRendered
         const start = node.ordered && node.start && node.start !== 1 ? ` start="${node.start}"` : "";
         return `<${tag}${start}>${renderChildren(node.children)}</${tag}>\n`;
       }
-      case "listItem":
-        return `<li>${renderChildren(node.children)}</li>`;
+      case "listItem": {
+        const item = node as ListItem;
+        const checkbox =
+          item.checked === null || item.checked === undefined
+            ? ""
+            : `<input type="checkbox" disabled${item.checked ? " checked" : ""}> `;
+        return `<li>${checkbox}${renderChildren(item.children)}</li>`;
+      }
       case "table": {
         const rows = node.children.map((row, index) => {
           const cellTag = index === 0 ? "th" : "td";
@@ -178,9 +198,22 @@ export function renderViewMarkdown(input: RenderViewMarkdownInput): ViewRendered
       case "break":
         return "<br>\n";
       case "link":
-        return renderLinkOrImage(node, null, renderChildren(node.children));
+        return renderLinkOrImage((node as Link).url, null, renderChildren(node.children));
       case "image":
-        return renderLinkOrImage(node, node.alt ?? "", "");
+        return renderLinkOrImage((node as Image).url, (node as Image).alt ?? "", "");
+      case "linkReference": {
+        const ref = node as LinkReference;
+        const url = definitions.get(ref.identifier);
+        return url === undefined ? renderChildren(ref.children) : renderLinkOrImage(url, null, renderChildren(ref.children));
+      }
+      case "imageReference": {
+        const ref = node as ImageReference;
+        const url = definitions.get(ref.identifier);
+        const alt = ref.alt ?? "";
+        return url === undefined ? escapeHtml(alt) : renderLinkOrImage(url, alt, "");
+      }
+      case "definition":
+        return "";
       case "html":
         return escapeHtml(node.value);
       default:

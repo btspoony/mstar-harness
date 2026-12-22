@@ -31,6 +31,11 @@ function inside(root: string, path: string): boolean {
   return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel));
 }
 
+/** Whether a path's canonical location stays within a root. */
+export function isContainedPath(root: string, path: string): boolean {
+  return inside(canonical(root), canonical(path));
+}
+
 function refusal(code: ViewRefusal["code"], path: string, reason: string, recovery: string): ViewResourceResult {
   return { ok: false, refusal: { status: 403, code, path, reason, recovery } };
 }

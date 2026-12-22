@@ -267,6 +267,40 @@ describe("buildPacketIndex", () => {
     expect(packet.evidence?.prototypeRevision).toBe("p2");
     expect(packet.evidence?.planPath).toBe(".mstar/plans/20261222-checkout-ui.md");
   });
+
+  test("skips symlinked title, manifest, and steering files so outside content never enters packet metadata", () => {
+    const harnessDir = makeHarness();
+    const rootDir = dirname(harnessDir);
+    const outsideTitle = join(rootDir, "outside-title.md");
+    writeFileSync(outsideTitle, "# OUTSIDE-SECRET\n", "utf8");
+    writeFixture(harnessDir, "notes/2026-12-23/demo-checkout/lead-design.md", "# Lead Design\n");
+    mkdirSync(join(harnessDir, "notes/2026-12-23/demo-checkout"), { recursive: true });
+    symlinkSync(outsideTitle, join(harnessDir, "notes/2026-12-23/demo-checkout/goal-contract.md"));
+
+    const roots = resolveViewRoots(harnessDir);
+    const notes = packetFor(roots, "notes");
+    expect(notes.title).not.toContain("OUTSIDE-SECRET");
+    expect(notes.title).toBe("2026-12-23/demo-checkout");
+    expect(notes.files.some((file) => file.relPath === "goal-contract.md")).toBe(false);
+
+    const outsideManifest = join(rootDir, "outside-manifest.json");
+    writeFileSync(outsideManifest, JSON.stringify({ verdict: "OUTSIDE-SECRET" }), "utf8");
+    writeFixture(harnessDir, "evidence/20261222-checkout-verify/digest.md", "# Digest\n");
+    mkdirSync(join(harnessDir, "evidence/20261222-checkout-verify"), { recursive: true });
+    symlinkSync(outsideManifest, join(harnessDir, "evidence/20261222-checkout-verify/manifest.json"));
+    expect(packetFor(roots, "evidence").evidence).toBeUndefined();
+
+    const harnessDir2 = makeHarness();
+    seedHarness(harnessDir2);
+    const outsideMemo = join(dirname(harnessDir2), "outside-memo.md");
+    writeFileSync(outsideMemo, OPEN_MEMO.replace("memo_id: memo-001", "memo_id: memo-evil"), "utf8");
+    mkdirSync(join(harnessDir2, "evidence/20261222-checkout-verify/steering"), { recursive: true });
+    symlinkSync(outsideMemo, join(harnessDir2, "evidence/20261222-checkout-verify/steering/memo-evil.md"));
+    const roots2 = resolveViewRoots(harnessDir2);
+    const steering = extractPendingDecisions(packetFor(roots2, "evidence")).filter((decision) => decision.kind === "steering");
+    expect(steering.some((decision) => decision.decisionKey === "steering:memo-evil")).toBe(false);
+    expect(steering.some((decision) => decision.decisionKey === "steering:memo-001")).toBe(true);
+  });
 });
 
 describe("renderViewMarkdown", () => {
@@ -366,6 +400,58 @@ const gap = 12;
     expect(document.html).not.toContain('src="https://example.com/x.png"');
     expect(document.html).not.toContain("src='https://example.com/x.png'");
   });
+
+  test("preserves query and fragment suffixes when rewriting internal links", () => {
+    const harnessDir = makeHarness();
+    seedHarness(harnessDir);
+    const roots = resolveViewRoots(harnessDir);
+    const document = renderViewMarkdown({
+      roots,
+      root: "notes",
+      relPath: "2026-12-23/demo-checkout/lead-design.md",
+      source: [
+        "# Lead Design",
+        "",
+        "[Layout](lead-design.md#layout-architecture)",
+        "",
+        "![Shot](captures/layout.png?w=1#top)",
+      ].join("\n"),
+    });
+
+    expect(document.html).toContain('href="/view/notes/2026-12-23/demo-checkout/lead-design.md#layout-architecture"');
+    expect(document.html).toContain('src="/view/notes/2026-12-23/demo-checkout/captures/layout.png?w=1#top"');
+  });
+
+  test("renders reference-style links and images and GFM task-list checked state", () => {
+    const harnessDir = makeHarness();
+    seedHarness(harnessDir);
+    const roots = resolveViewRoots(harnessDir);
+    const document = renderViewMarkdown({
+      roots,
+      root: "notes",
+      relPath: "2026-12-23/demo-checkout/lead-design.md",
+      source: [
+        "# Lead Design",
+        "",
+        "[Goal][g]",
+        "",
+        "![Diagram][img]",
+        "",
+        "- [x] done",
+        "- [ ] todo",
+        "",
+        "[g]: goal-contract.md",
+        "[img]: captures/layout.png",
+      ].join("\n"),
+    });
+
+    expect(document.html).toContain('<a href="/view/notes/2026-12-23/demo-checkout/goal-contract.md">Goal</a>');
+    expect(document.html).toContain('<img src="/view/notes/2026-12-23/demo-checkout/captures/layout.png" alt="Diagram">');
+    expect(document.html).toContain('<input type="checkbox" disabled checked>');
+    expect(document.html).toContain('<input type="checkbox" disabled>');
+    expect(document.links.some((link) => link.kind === "internal" && link.relPath === "2026-12-23/demo-checkout/goal-contract.md")).toBe(true);
+    expect(document.links.some((link) => link.kind === "internal" && link.relPath === "2026-12-23/demo-checkout/captures/layout.png")).toBe(true);
+  });
 });
 
 describe("extractPendingDecisions", () => {
@@ -405,6 +491,43 @@ describe("extractPendingDecisions", () => {
     expect(steering[0].prompt).toContain("CP1 \u5728 390px \u5BBD\u5EA6\u4E0B\u53D1\u73B0 12px \u91CD\u53E0\uFF0C\u8BF7\u51B3\u5B9A\u4FEE\u590D\u6216\u8C41\u514D\u3002");
     expect(steering[0].prompt).not.toContain("Resolved counterexample");
     expect(steering[0].options.length).toBeGreaterThanOrEqual(2);
+    expect(steering[0].options.map((option) => option.id)).toEqual(["fix-reverify", "owner-waive", "reopen-plan"]);
+  });
+
+  test("revision approvals expose approve and request-changes while choice options stay authored verbatim", () => {
+    const harnessDir = makeHarness();
+    seedHarness(harnessDir);
+    const roots = resolveViewRoots(harnessDir);
+    const pending = extractPendingDecisions(packetFor(roots, "notes"));
+    const approval = pending.find((decision) => decision.kind === "approval");
+    expect(approval?.options.map((option) => option.id)).toEqual(["approve", "request-changes"]);
+    expect(approval?.options.find((option) => option.id === "approve")?.recommended).toBe(true);
+    const choice = pending.find((decision) => decision.decisionKey === "timeout-ux");
+    expect(choice?.prompt).toBe("Select how checkout behaves after a payment provider timeout.");
+    expect(choice?.options.map((option) => option.label)).toEqual(["Inline retry banner", "Modal dialog with countdown"]);
+  });
+
+  test("reopens approval when natural prototype ordering moves from p9 to p10", () => {
+    const harnessDir = makeHarness();
+    seedHarness(harnessDir);
+    const roots = resolveViewRoots(harnessDir);
+    writeFixture(harnessDir, "notes/2026-12-23/demo-checkout/prototypes/p9.html", "<!doctype html><html><body>p9</body></html>\n");
+    let packet = packetFor(roots, "notes");
+    let approval = extractPendingDecisions(packet).find((decision) => decision.kind === "approval");
+    expect(approval?.targetRevision).toBe("r2+p9");
+    if (!approval) throw new Error("expected approval");
+    appendOwnerDecision(packet.bundleDir, {
+      bundleId: packet.bundleId,
+      decisionKey: approval.decisionKey,
+      targetRevision: approval.targetRevision,
+      action: "approve",
+    });
+    expect(extractPendingDecisions(packet).some((decision) => decision.kind === "approval")).toBe(false);
+
+    writeFixture(harnessDir, "notes/2026-12-23/demo-checkout/prototypes/p10.html", "<!doctype html><html><body>p10</body></html>\n");
+    packet = packetFor(roots, "notes");
+    approval = extractPendingDecisions(packet).find((decision) => decision.kind === "approval");
+    expect(approval?.targetRevision).toBe("r2+p10");
   });
 
   test("drops a decided item and reopens revision approval when a newer prototype or contract revision arrives", () => {
@@ -519,6 +642,29 @@ describe("owner-decisions append-only store", () => {
     expect(state.records[1].selectedOption).toBe("B");
     expect(state.records[1].supersedes).toBe(first.decisionId);
     expect(state.active.map((record) => record.decisionId)).toEqual([second.decisionId]);
+  });
+
+  test("refuses a symlinked owner-decisions.md and leaves the external target unchanged", () => {
+    const harnessDir = makeHarness();
+    seedHarness(harnessDir);
+    const roots = resolveViewRoots(harnessDir);
+    const packet = packetFor(roots, "notes");
+    const external = join(dirname(harnessDir), "external-decisions.md");
+    const externalContent = "# External\n\nkeep me\n";
+    writeFileSync(external, externalContent, "utf8");
+    symlinkSync(external, join(packet.bundleDir, "owner-decisions.md"));
+
+    expect(() =>
+      appendOwnerDecision(packet.bundleDir, {
+        bundleId: packet.bundleId,
+        decisionKey: "timeout-ux",
+        targetRevision: "r2",
+        action: "select",
+        selectedOption: "A",
+      }),
+    ).toThrow();
+    expect(() => readOwnerDecisions(packet.bundleDir)).toThrow();
+    expect(readFileSync(external, "utf8")).toBe(externalContent);
   });
 });
 
