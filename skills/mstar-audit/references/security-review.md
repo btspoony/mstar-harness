@@ -98,7 +98,7 @@ Reading lenses, not claims — each requires trace evidence (§2–§3):
 
 Apply only where the surface exists. Absence is not a finding.
 
-### Auth & session
+### 9a. Auth & session
 
 - **JWT:** `alg: none` or HS/RS confusion, decode-without-verify, missing `exp`/`aud`/`iss`, attacker-selectable `kid`/`jku`/`x5u`.
 - **Sessions & resets:** no rotation on login/privilege gain; stale tokens after logout/password change; unbound, reusable, logged, or non-expiring reset tokens.
@@ -107,14 +107,14 @@ Apply only where the surface exists. Absence is not a finding.
 - **Account linking & recovery:** never auto-link on unverified email/provider identifier collision; audit admin/support resets, backup codes, and contact-info changes (must invalidate old sessions/codes).
 - **API keys & mTLS:** bind key scope to resource set; publishable keys on server are noise, secret keys in client bundles are findings (§6). Map verified mTLS peer certs to app/tenant identity; revocation/expiry checks must fail closed.
 
-### Web protocol
+### 9b. Web protocol
 
 - **Request smuggling:** requires two disagreeing parsers (proxy vs app); single-server repos yield a lead only when deployment adds a proxy/queue.
 - **Host / `X-Forwarded-*`:** reset links built from `Host`, or `X-Forwarded-For` trusted for authz outside a trusted-proxy boundary.
 - **Cache poisoning & deception:** unkeyed headers altering cached responses; authenticated responses cached under attacker-choosable paths (query/extension stripping tricks).
 - **Normalization, headers & CSRF:** route/method variants (`GET` vs `POST`, trailing slash, case, `method-override`) bypassing middleware; CR/LF in response headers; legacy cookie-auth mutations missing CSRF/Origin checks.
 
-### Business logic & abuse
+### 9c. Business logic & abuse
 
 - **State machines & parallel paths:** skip/reverse/replay steps; enforce transition guards at every entrypoint.
 - **Client trust & numeric manipulation:** client-computed prices/coupons trusted at settlement; sign flips, zero/negative qty, overflow, float precision, or coercion reaching balances/entitlements.
@@ -122,14 +122,14 @@ Apply only where the surface exists. Absence is not a finding.
 - **Idempotency & bulk ops:** idempotency keys must be actor-bound and atomically claimed; bulk endpoints must enforce per-item authz.
 - **Partial failure, time & fallbacks:** multi-step writes without transaction/compensation; clock-skew/TZ/cutoff bugs granting unauthorized state; missing config or outages failing open.
 
-### Client-side
+### 9d. Client-side
 
 - **DOM XSS / clobbering:** `innerHTML`/`document.write`/`location` from URL/`postMessage`; clobbering needs *both* retained markup and a security-relevant global consumer.
 - **Prototype pollution:** requires *both* a recursive write and a reachable gadget.
 - **`postMessage` & CORS:** substring origin checks (`indexOf`/`startsWith`) fail; reflected `Origin` + `Allow-Credentials: true` fails (bare `*` without credentials does not).
 - **Cross-origin/storage:** clickjacking only on sensitive actions; `localStorage` tokens are a note unless CSRF/multi-origin exposes them; sensitive URLs leaking via `Referer`; cookie-auth WebSocket without handshake `Origin` check; overly broad service-worker scope or tenantless cache keys; shared same-origin storage/stale tabs; `window.name`/`#fragment` crossing trust boundaries; XS-Leaks require a concrete cross-site yes/no oracle.
 
-### AI/LLM features
+### 9e. AI/LLM features
 
 - "Prompt injection is possible" alone is **not** a finding. Name the lower-trust author, execution principal, and capability gained (victim context, unauthorized capability, exfiltration, or downstream sink).
 - **Indirect & memory poisoning:** untrusted RAG/web/issue inputs and durable memory only count when a reachable consumer acts on them.
@@ -143,7 +143,7 @@ Apply only where the surface exists. Absence is not a finding.
 
 For skills, MCP servers, third-party repos to clone/install, or fetched URLs/docs that alter agent behavior, load **`references/agent-artifact-review.md`**. Product-code AI/LLM and supply-chain findings stay here; §§2/12 bars still govern.
 
-### Supply chain & CI/CD
+### 9f. Supply chain & CI/CD
 
 - **CI config is authorization code:** untrusted triggers (`pull_request_target`, `issue_comment`, forks) reaching privileged secrets, checkouts, or write steps.
 - **Expression/command confusion:** `${{ }}` event fields (`title`, `branch`, `head_commit.message`) interpolated into `run:` shell/script contexts or matrix values.
@@ -154,7 +154,7 @@ For skills, MCP servers, third-party repos to clone/install, or fetched URLs/doc
 - **Never recommend `audit fix --force`**. Missing publish provenance is a note unless supply chain is the product.
 - **Exclusion:** reproducibility is not authenticity, and a CVE or mutable dep alone is not a finding — name the reachable trust/authority failure.
 
-### Infra configs
+### 9g. Infra configs
 
 - **Container/IaC basics:** root `USER`, `latest` base, `ARG`/`ENV` secrets in layers, Docker socket mounts, `--privileged`, plaintext IaC secrets, debug modes/default creds, `0.0.0.0` admin/stateful endpoints, unauthenticated caches/queues.
 - **IAM & identity:** judge roles against actual calls (unused perms are Hardening); cross-account assume-role must require external ID/audience/tenant condition; never authorize inside the app from platform-injected metadata headers/labels.
@@ -162,7 +162,7 @@ For skills, MCP servers, third-party repos to clone/install, or fetched URLs/doc
 - **Signed URLs, events & edge:** pre-signed refs wider than issuing feature's resource/method/TTL; event consumers trusting payload identity without source binding; edge/origin header or path normalization mismatch.
 - **Evidence discipline:** inspect checked-in effective configs/manifests only — never run render/build/deploy commands. Unknown provider defaults stay **requires runtime verification** (§12).
 
-### Data isolation & lifecycle
+### 9h. Data isolation & lifecycle
 
 - Classify PII (identity, credentials, money, contact, content) first; flag unredacted exposure in responses, debug output, or logs.
 - **Record lineage:** every hop (write, query, cache, index, event, export, backup, replica, delete, restore) must preserve the source's ACL/tenant boundary; check composite-key collisions, RLS/policy vs raw-query drift, and derived copies inheriting store defaults.
@@ -220,15 +220,15 @@ Residual exclusions not owned elsewhere; confirmed vulnerabilities are never exo
 - **Crypto-error branch or write-only validation:** a lead until untrusted data is traced into the weaker read/fallback path with a concrete effect (§7). Safe fail-closed abort refutes; untraced fallback stays **Needs verification** (§12).
 - **Already-owned pointers (do not re-add):**
   - Missing headers, cookie attributes, rate limits → §2 defense-in-depth, §9k, §11.
-  - Missing MFA/assurance → §9 Auth & session.
-  - Revoked/stale tokens → §9 Auth & session, §9 Data isolation & lifecycle.
-  - Identifiers named "key" / secret refs → §6 symbolic names, §9 Auth & session publishable-vs-secret.
+  - Missing MFA/assurance → §9a Auth & session.
+  - Revoked/stale tokens → §9a Auth & session, §9h Data isolation & lifecycle.
+  - Identifiers named "key" / secret refs → §6 symbolic names, §9a Auth & session publishable-vs-secret.
   - Internal network/schema/tenant labels & protocol disagreement → §14.
-  - Manifest-only inference → §9 Infra configs evidence discipline, §10.
-  - Mutable/vulnerable deps & reproducibility → §9 Supply chain & CI/CD closing exclusion.
+  - Manifest-only inference → §9g Infra configs evidence discipline, §10.
+  - Mutable/vulnerable deps & reproducibility → §9f Supply chain & CI/CD closing exclusion.
   - Same-user plugin install → §9i intro.
-  - Missing TTL/incomplete copies → §9 Data isolation & lifecycle retention guarantees.
-  - Generic timing variance → §9 Client-side XS-Leaks.
+  - Missing TTL/incomplete copies → §9h Data isolation & lifecycle retention guarantees.
+  - Generic timing variance → §9d Client-side XS-Leaks.
   - Framework-escaped interpolation → §5.
   - Missing sanitizer/seccomp/read-only FS → §11, §9j.
   - Unknown version/config → §12 **Needs verification**.

@@ -127,13 +127,14 @@ plans: []
 
 正式 iteration 经 `mstar iteration run` 注册（各 plan 文档须就绪）。**默认 auto-bind / auto-prepare**：注册自动绑定调用者会话并准备安全 plan 行，无需单独的 `workflow resume` → `plan prepare` → `direction-lock` 前置。需显式取席或恢复时（非 `## Host hooks` 锚点）：托管宿主 omp 用 `mstar_coordinator {operation:"bind", workflowId}`（→ `mstar-host/references/hosts/omp.md`），dsh 用原生 `mstar_plan_bind`（→ `mstar-host/references/hosts/dsh.md`），其余本地操作者用 `mstar workflow resume --workflow <id>`（→ `mstar-use-cli/references/plan-and-workflow.md`）；席位取得后执行下方 `direction-lock` host action（auto-bind 已覆盖时按 host-hook no-op），再进入 §1.6。
 
+<!-- Coupled to scripts/package-qoder-plugin.ts:146-147 regex; update both together. -->
 <!-- host-hook: direction-lock -->
 > Execute the active host reference's `## Host hooks` declaration for `direction-lock`; this file defines no host action.
 
 - **ACTIVE 注册**：`mstar iteration run --operation <id>` 原子写入 workflow / Todo plan 行 / `execution_registry` 并发布 receipt（契约 → `mstar-artifacts/references/plan-workflow-lifecycle-contract.md` §4a；flags → `mstar iteration run --help`）。注册不授权实现。
 - **锚点与路径解析**：workflow `branch` 锚定 `base`（=`iteration_base_branch`）与 `target`（=PR 目标），须与 compass 一致。各 plan 行 `file` 仅接受规范绝对路径 `{PLAN_DIR}/<plan-id>.md` 或规范化 harness 相对路径（拒绝 `.mstar/plans/<id>.md` 仓库相对拼写）。`metadata.iteration_refs` 由 producer 派生；退役字段 `spec_integration_branch` / `merge_target` 会被拒绝。
 - **重试与 phase 写入**：相同意图与 fingerprint 的 `mstar iteration run` 重试返回原 receipt；意图冲突报 `execution.operation-conflict`。Prepare 省略 `--operation` 只读 receipt；phase 迁移缺 `--operation` 报 `iteration.run.operation-required`。
-- **中途修订与席位恢复**：不手改受保护状态。`mstar plan status` 读行；安全缺漏由 auto-prepare 补齐，显式修订用 `mstar plan prepare`（source worktree/branch、PM Acceptance gate、findings cleanup）；`mstar worktree register` / `mstar workflow config` 分别改 delivery checkout 与 execution policy；席位丢失用 `mstar workflow resume --recover`（权威 → `mstar-artifacts/references/status-and-residuals.md`）。
+- **中途修订与席位恢复**：不手改受保护状态。`mstar plan status` 读行；安全缺漏由 auto-prepare 补齐，显式修订用 `mstar plan prepare`（source worktree/branch、PM Acceptance gate、findings cleanup）；`mstar worktree register` / `mstar workflow config` 分别改 delivery checkout 与 execution policy；席位丢失用 `mstar workflow resume --recover`（CLI 按 `--session-id` → `MSTAR_EXECUTION_IDENTITY` → `DSH_SESSION_ID` → `MSTAR_HOST_SESSION_ID` 解析归属，不替代已取得 binding；权威 → `mstar-artifacts/references/status-and-residuals.md`）。
 - **行集核对追加**：以 coordinator 身份对注册 compass 重跑 `mstar iteration run --compass <注册 compass> --operation <id>`，可在评估 phase gate 前一次性原子追加 `plans[]` 中尚未注册的 plan 为 `Todo`（不改既有行；仍需经 `plan prepare` → `progress` → `done` 完成）。常见拒绝与恢复：
   - `coordination.scope-mismatch`：改传注册 compass，或用 `mstar workflow config` 修指针。
   - `plan-path.*` / `coordination.invalid-input`：修复被点名 plan 文档或去除 `plans[]` 重复 id。

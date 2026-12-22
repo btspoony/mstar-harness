@@ -330,7 +330,7 @@ Posting a GitHub Review is required **only in a publish-authorized round** (expl
 
 1. **Target resolution:** parse `owner/repo` from PR `url` (never `headRepository`); `commit_id` = `headRefOid`. `planReviewPost` validates any forge host; the shipped `github` adapter pins it via `GH_HOST` (`packages/commands/src/families/pr.ts`).
 2. **Payload:** `event` = fixed literal `COMMENT` (never `APPROVE`/`REQUEST_CHANGES`/merge). `body` follows § Report template. `comments[]` anchors single-line `RIGHT` or contiguous `RIGHT` `start_line`…`line` entries (optional `suggestion` block). Cross-hunk, unknown-path, or unverified multi-line ranges are folded into `## Inline comments folded into this summary` before the first POST; single-line comments stay inline.
-3. **Line fallback (at most once):** retry once with `comments: []` (entries folded into the summary, trailing `suggestion` stripped; empty after strip → `(inline suggestion omitted: no line anchor in the summary)`) **only** on definite rejection `status: 422` (`gh: HTTP 422: …` or bare `HTTP 422`, non-signalled). 5xx, signalled, parenthesized `gh: Validation Failed (HTTP 422)`, or unclassified errors are `unknown-outcome` and never retried; other 4xx emit `pr-review.post.rejected`.
+3. **Line fallback (at most once):** retry once with `comments: []` (folded into summary, trailing `suggestion` stripped; empty after strip → `(inline suggestion omitted: no line anchor in the summary)`) **only** on a non-signalled definite 4xx rejection at stderr line start with `status: 422` (`gh: HTTP 422: …` or bare `HTTP 422`). 5xx, signalled, parenthesized `gh: Validation Failed (HTTP 422)`, or unclassified errors are `unknown-outcome` and never retried; other 4xx emit `pr-review.post.rejected`.
 4. **Thread lifecycle:** on `comments: posted` for a PR, run § Thread lifecycle (below).
 5. **Save local report (§ Local report archive)** in every branch, then clean up the worktree.
 
@@ -474,7 +474,7 @@ Save at Stage 3 before worktree cleanup in every branch (including posting failu
 - `- elapsed:` — integer minutes (mirrors frontmatter).
 - `- next:` — `implementation` / `verify` / `docs`.
 - `- notes:` — only out-of-scope state the user must act on (plus tier/degradation/overrun/lifecycle notes).
-- `- comments:` — `posted: yes | n/a-no-pr | n/a-not-authorized | failed`, `review_url:`, `inline: <N> posted / <M> attempted (<K> summary-only fallback)`, `threads: <resolved>/<matched> resolved` (`n/a` only if not run), `superseded: <n> review(s) folded` (`n/a` only if not run).
+- `- comments:` — `posted: yes | n/a-no-pr | n/a-not-authorized | failed`, `review_url:`, `inline: <N> posted / <M> attempted (<K> summary-only fallback)`, `threads: <resolved>/<matched> resolved` (`n/a` only if not run: no PR target or eligible prior finding), `superseded: <n> review(s) folded` (`n/a` only if not run: no PR target or earlier review from this flow); a pass that ran reports actual counts (`0/<n>` if all failed).
 - `- report:` — local archive path (`n/a` only if harness dir undiscoverable).
 
 > **Engine check:** run `mstar review verify <file.md>` (engine `validatePrReviewReport`) before worktree cleanup to check frontmatter required fields, `verdict` consistency (skipped for `incomplete`; `score_pct` recompute still runs), `comments` state, `incomplete_reason`/`unscanned` presence/absence, and `generated_at` format. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
