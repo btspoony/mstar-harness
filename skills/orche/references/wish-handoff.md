@@ -27,7 +27,7 @@ Wish facts+source pre-launch; ACs pre-edit; no DB row/gate.
 ### Launch Prompt Template
 Line 1 ONLY host trigger (no quotes/backticks); Boot line 2; `pm`+`mgr` -> 2 messages.
 <host-resolved pm skill trigger>
-complete pm Boot chain before planning/editing. Delegate impl/test/QC via native host subagents (use <channel> for <orche-id>/<mgr> reporting unless native subagents are unavailable or standalone cross-session). On plan(locked), send workflow_id, plan_id, plan_path, base_sha, branch to <orche-id>.
+complete pm Boot chain before planning/editing. Delegate impl/test/QC via native host subagents (external carrier only if unavailable or standalone cross-session); use <channel> for <orche-id>/<mgr> reporting. On plan(locked), send workflow_id, plan_id, plan_path, base_sha, branch to <orche-id>.
 <host-resolved mgr skill trigger>
 complete mgr Boot chain before planning/editing. Mode: awaiting-lock | active. Anchors: workflow_id/plan_id/plan_path/base_sha/branch (or pending), pm <addr>. Run mstar verify init|packet|record|status (never hand-author JSON/packets/memos); no product/branch/plan-row edits.
 Pointers: track <id>, worktree <abs>, branch <branch>; <abs design>; anchor_dir <abs>, goal_contract_path <abs>@<rN>, prototype_path <abs>@<pN> (or none); 1 Assignment=>1 invoke.
