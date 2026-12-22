@@ -294,25 +294,21 @@ describe("remote issue batch admission across Linear and GitHub", () => {
       expect(stored.batch).toMatchObject({ batch_id: batchId, attempt_id: attemptId, kind: "migration", item_count: 3, state: "admitted" });
       expect(stored.items.every((row) => row.state === "enqueued" && row.attempt_id === null)).toBe(true);
 
-      // Identical replay returns the same batch with zero extra rows or permits.
       const replay = runBatch(sandbox, manifest, "batch-mixed-1");
       expect(replay.exitCode).toBe(0);
       expect(replay.data).toMatchObject({ batchId, attemptId, replayed: true, state: "enqueued" });
       expect(outboxCount(fixture, sandbox)).toBe(3);
 
-      // Conflicting replay with same operation id refuses without mutation.
       const conflict = runBatch(sandbox, { ...manifest, operations: [{ op: "add", capture: capturePayload("other") }] }, "batch-mixed-1");
       expect(conflict.exitCode).toBe(1);
       expect(conflict.code).toBe("remote.operation-conflict");
 
-      // Single-item outbox-dispatch refuses batch items with reason: "batch-item".
       const firstOp = items[0]!.operationId as string;
       const singleDispatch = sandbox.runJson([...REMOTE, "outbox-dispatch", "--harness", sandbox.harness, "--operation", firstOp]);
       expect(singleDispatch.exitCode).toBe(1);
       expect(singleDispatch.code).toBe("remote.dispatch-refused");
       expect(JSON.parse(singleDispatch.result.stdout).details).toMatchObject({ reason: "batch-item", batchId });
 
-      // Dispatch one item at a time through migrate-dispatch.
       const permits: Array<Record<string, unknown>> = [];
       for (const expectedRemaining of [2, 1, 0]) {
         const dispatched = sandbox.runJson([
@@ -328,7 +324,6 @@ describe("remote issue batch admission across Linear and GitHub", () => {
         expect(dispatched.data).toMatchObject({ kind: "permit", batchId, remaining: expectedRemaining });
         permits.push(dispatched.data);
 
-        // Replaying the dispatched item returns state only, never a second permit.
         const secondDispatch = sandbox.runJson([
           ...REMOTE,
           "migrate-dispatch",
@@ -347,7 +342,6 @@ describe("remote issue batch admission across Linear and GitHub", () => {
         expect(secondDispatch.data.frozenRequest).toBeUndefined();
       }
 
-      // Send each permit to the controlled host and settle via one migrate-receipt.
       const receipts = permits.map((permit) => provider.send(fixture, permit));
       const settled = sandbox.runJson([
         ...REMOTE,
@@ -361,12 +355,10 @@ describe("remote issue batch admission across Linear and GitHub", () => {
       expect(settled.data).toMatchObject({ batchId, baseInvalidated: true });
       expect((settled.data.items as Array<Record<string, unknown>>).every((item) => item.state === "confirmed")).toBe(true);
 
-      // Replay after receipt invalidation still returns durable confirmed receipt without needing a fresh observation.
       const postReplay = runBatch(sandbox, manifest, "batch-mixed-1");
       expect(postReplay.exitCode).toBe(0);
       expect(postReplay.data).toMatchObject({ batchId, attemptId, replayed: true, state: "confirmed" });
 
-      // Materialize the created issue in the provider listing, re-observe, and inspect folded state.
       const createdOutcome = (receipts[0]!.outcome as Record<string, unknown>).identity as Record<string, unknown>;
       const createdIssueId = createdOutcome.issueId as string;
       fixture.setIssues([
@@ -432,7 +424,6 @@ describe("remote issue batch admission across Linear and GitHub", () => {
       expect(secondPermit.data.kind).toBe("permit");
 
       const firstReceipt = provider.send(fixture, firstPermit.data);
-      // Simulate lost response for second item: provider holds effect, host submits partial receipt only.
       provider.send(fixture, secondPermit.data);
       const partial = sandbox.runJson([
         ...REMOTE,
@@ -448,7 +439,6 @@ describe("remote issue batch admission across Linear and GitHub", () => {
       const mid = batchRows(fixture, sandbox, batchId);
       expect(mid.items.map((row) => row.state)).toEqual(["confirmed", "unconfirmed"]);
 
-      // Reconcile the uncertain second item via outbox-show + outbox-reconcile.
       const secondOp = secondPermit.data.operationId as string;
       expect(provider.observe(fixture, sandbox, revisionOf(sandbox)).exitCode).toBe(0);
       const shown = sandbox.runJson([...REMOTE, "outbox-show", "--harness", sandbox.harness, "--operation", secondOp]);
@@ -542,7 +532,6 @@ describe("remote issue batch admission across Linear and GitHub", () => {
       expect(unmarked.code).toBe("issue.scope-refused");
       expect(outboxCount(fixture, sandbox)).toBe(0);
 
-      // Blocking unsettled intent refuses admission of a second batch.
       const first = runBatch(
         sandbox,
         { version: 1, operations: [{ op: "triage", id: provider.existingId, triage: { reason: "first" }, expect: 1 }] },
