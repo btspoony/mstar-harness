@@ -12,8 +12,8 @@ import type {
 } from "../../engine/src/domains/view/types";
 import {
   dictionaries,
-  loadLocale,
   localizeDecision,
+  resolveSessionLocale,
   saveLocale,
   type Locale,
 } from "./locale";
@@ -1249,7 +1249,6 @@ async function performDecision(id: string, action: string, optionId?: string): P
   const supersedesDecisionId = priorActiveRecordId(decision);
   state.submitting.add(id);
 
-  let nextRecord: OwnerDecisionRecord | undefined;
   try {
     if (state.apiMode) {
       const res = await fetchWithTimeout("/api/decisions", {
@@ -1285,14 +1284,31 @@ async function performDecision(id: string, action: string, optionId?: string): P
         renderAll();
         return;
       }
-      const candidate = body?.record ?? body?.decision ?? (body?.decisionId ? body : undefined);
-      if (candidate && typeof candidate === "object" && typeof candidate.decisionId === "string") {
-        nextRecord = candidate as OwnerDecisionRecord;
+      const receipt = body?.receipt;
+      if (!receipt || typeof receipt !== "object" || typeof receipt.decisionId !== "string") {
+        showToast(dict.loadFailed);
+        state.submitting.delete(id);
+        renderAll();
+        return;
       }
+      if (Array.isArray(body?.records)) {
+        state.records = body.records as OwnerDecisionRecord[];
+        rebuildReceipts(state.records);
+      } else {
+        const updated = supersedeDecision(state.records, receipt as OwnerDecisionRecord);
+        state.records = updated.records;
+        rebuildReceipts(state.records, new Set(updated.active.map((r) => r.decisionId)));
+      }
+      state.editing.delete(id);
+      state.draftNote.set(id, "");
+      state.submitting.delete(id);
+      renderAll();
+      return;
     }
 
+    // Offline fixture mode only: synthesize a local receipt when no server is reachable.
     const stamp = new Date().toISOString();
-    const localRecord: OwnerDecisionRecord = nextRecord ?? {
+    const localRecord: OwnerDecisionRecord = {
       decisionId: `local-${Date.now().toString(36)}-${state.records.length + 1}`,
       bundleId: decision.bundleId,
       decisionKey: decision.decisionKey,
@@ -1965,7 +1981,7 @@ async function loadDocumentContent(): Promise<void> {
 }
 
 async function boot(): Promise<void> {
-  state.locale = loadLocale(localStore, navigator.language);
+  state.locale = resolveSessionLocale(document.documentElement.dataset.msLang, localStore, navigator.language);
   const savedTheme = localStore.getItem(THEME_KEY);
   state.theme = savedTheme === "dark" ? "dark" : "light";
   state.autoRefresh = localStore.getItem(AUTO_REFRESH_KEY) === "1";

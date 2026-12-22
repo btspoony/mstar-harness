@@ -154,12 +154,12 @@ function decodeSegmentPath(raw: string): string | null {
 }
 
 function htmlShell(session: ViewSession, lang: StartViewOptions["lang"]): string {
-  const langAttr = lang === "en" ? "en" : "zh-CN";
+  const mode = lang === "zh" || lang === "en" ? lang : "auto";
   let html = viewHtml.replace(/<html\b([^>]*)>/, (_whole, attrs: string) => {
-    const withLang = attrs.includes('lang="')
-      ? attrs.replace(/lang="[^"]*"/, `lang="${langAttr}"`)
-      : `${attrs} lang="${langAttr}"`;
-    return `<html${withLang} data-csrf="${session.csrf}">`;
+    let nextAttrs = attrs;
+    if (mode === "en") nextAttrs = attrs.replace(/lang="[^"]*"/, 'lang="en"');
+    if (mode === "zh") nextAttrs = attrs.replace(/lang="[^"]*"/, 'lang="zh-CN"');
+    return `<html${nextAttrs} data-ms-lang="${mode}" data-csrf="${session.csrf}">`;
   });
   if (!html.includes('data-csrf="')) {
     html = html.replace("<head>", `<head><meta name="csrf-token" content="${session.csrf}" />`);
@@ -549,7 +549,6 @@ export async function startView(options: StartViewOptions = {}): Promise<Running
   const bindHost = bind.host;
   const session = createSession();
   const secret = randomBytes(32).toString("hex");
-  const hub = createViewEventHub(roots);
   const sseClients = new Set<ServerResponse>();
   const sockets = new Set<Socket>();
 
@@ -571,6 +570,7 @@ export async function startView(options: StartViewOptions = {}): Promise<Running
     });
   });
 
+  const hub = createViewEventHub(roots);
   handler = createViewHandler(roots, session, secret, bindHost, actualPort, options, hub, sseClients);
 
   const urlHost = bindHost.includes(":") ? `[${bindHost}]` : bindHost;

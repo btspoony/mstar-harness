@@ -200,6 +200,18 @@ export function resolveSandboxPath(
   }
   const rootRel = relative(rootDir, candidate).split(sep).join("/");
   if (isSensitivePath(rootRel)) return refusalForCapability(shown, "sensitive file is not served from the sandbox");
+  if (rootRel.toLowerCase().endsWith(".json")) {
+    return {
+      ok: false,
+      refusal: {
+        status: 403,
+        code: "view.raw-json",
+        path: `${cap.root}/${rootRel}`,
+        reason: "raw JSON files are not served",
+        recovery: "open the packet view instead",
+      },
+    };
+  }
   if (!existsSync(candidate) || !statSync(candidate).isFile()) {
     const missing = notFoundRefusal(`${cap.root}/${rootRel}`);
     return { ok: false, refusal: missing.refusal };

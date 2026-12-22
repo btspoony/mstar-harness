@@ -14,7 +14,7 @@ import {
 } from "@mstar-harness/engine/view";
 import type { SandboxCapability } from "./security.js";
 
-export type ClientPacket = Omit<ViewPacket, "files"> & {
+export type ClientPacket = Omit<ViewPacket, "files" | "bundleDir"> & {
   pendingCount: number;
   sandboxCapability?: string;
   files: ViewFile[];
@@ -93,7 +93,11 @@ export function buildPacketCatalog(roots: ViewRoots, secret: string): PacketCata
       capabilities.push({ capability: sandboxCapability, root: packet.root, packetRelPath: packet.relPath, prototypeDir });
     }
     packets.push({
-      ...packet,
+      root: packet.root,
+      bundleId: packet.bundleId,
+      title: packet.title,
+      relPath: packet.relPath,
+      ...(packet.evidence !== undefined ? { evidence: packet.evidence } : {}),
       pendingCount: pending.length,
       ...(sandboxCapability !== undefined ? { sandboxCapability } : {}),
       files: packet.files.map((file) => ({
@@ -211,8 +215,13 @@ export function appendDecision(
     );
   }
   if (input.supersedesDecisionId !== undefined) {
-    const records = readOwnerDecisions(packet.bundleDir).records;
-    const target = records.find((record) => record.decisionId === input.supersedesDecisionId && record.bundleId === input.bundleId);
+    const active = readOwnerDecisions(packet.bundleDir).active;
+    const target = active.find(
+      (record) =>
+        record.decisionId === input.supersedesDecisionId &&
+        record.bundleId === input.bundleId &&
+        record.decisionKey === input.decisionKey,
+    );
     if (!target) {
       return refuse(
         "view.unknown-supersedes",

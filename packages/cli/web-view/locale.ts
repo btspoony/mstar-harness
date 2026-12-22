@@ -163,6 +163,16 @@ export function saveLocale(storage: KeyValueStorage, locale: Locale): void {
   storage.setItem(LOCALE_STORAGE_KEY, locale);
 }
 
+/** Resolve the initial locale from the server mode; explicit zh/en wins, auto keeps stored/browser preference. */
+export function resolveSessionLocale(
+  mode: string | null | undefined,
+  storage: KeyValueStorage,
+  autoTag: string,
+): Locale {
+  if (mode === "zh" || mode === "en") return mode;
+  return loadLocale(storage, autoTag);
+}
+
 // Authored decision content is owner-authored: return the DTO untouched in every locale.
 export function localizeDecision<T extends ViewPendingDecision>(
   decision: T,
