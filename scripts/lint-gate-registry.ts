@@ -31,7 +31,7 @@ import {
   validateRefusalRecoveryRegistry,
 } from "@mstar-harness/engine/kernel";
 import type { GateRecord, RecoveryStep, RefusalRecoveryRegistration } from "@mstar-harness/engine/kernel";
-import { recoveryAction, recoveryArgv } from "../packages/commands/src/refusal-recovery";
+import { recoveryArgv } from "../packages/commands/src/refusal-recovery";
 import { recoveryActionForStep, recoveryArgvForStep } from "../packages/commands/src/refusal-recovery";
 import { argvFailure, extractCliGrammar } from "./lint-refusal-quality";
 
