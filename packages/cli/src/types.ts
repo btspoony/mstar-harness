@@ -18,10 +18,6 @@ export type InitOptions = {
   otherModels?: string;
 };
 
-export type PluginValidateOptions = {
-  root?: string;
-};
-
 /**
  * Injectable subprocess seam for executable lookup and generation probes.
  * The runner receives a command and timeout hint; the default runner aborts
