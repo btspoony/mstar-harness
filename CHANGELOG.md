@@ -8,6 +8,24 @@ Package-specific histories: [`packages/cli/CHANGELOG.md`](packages/cli/CHANGELOG
 
 ## [Unreleased]
 
+## [6.1.2] - 2026-12-22
+
+### Fixed
+
+- Extended **native subagent precedence** to `mgr` alongside `pm`/`pm-iteration` across `mstar-host/references/capability-protocol.md`, `orche/references/channel.md`, `orche/references/wish-handoff.md`, `mstar-verification/references/shared/async-sidecar.md`, `mgr/SKILL.md`, and `mgr/references/async-shadow-verification.md`: bounded `drt` seats prefer host-native subagent tools, while `orche/references/channel.md` handles `orche`/`pm` reporting/steering and external-session fallback when native subagents are unavailable.
+- Documented the `task_agent_batch` detection signal on the `omp` row in `mstar-host/SKILL.md`.
+- Fixed `mgr/references/async-shadow-verification.md` to prescribe `--role ops-engineer --trigger evidence-collection` / `--role verifier` (or `--request-kind goal-verification`) instead of the ambiguous `--role|--request-kind` shorthand, and aligned validation worktree tracking in both `async-sidecar.md` and `async-shadow-verification.md` to `mgr`'s dispatch ledger (`mstar verify` owns `manifest.json` and regenerates `digest.md`; never hand-edit either).
+- Added a `pm and mgr native subagent precedence contract` regression suite in `scripts/orche-startup-contract.test.ts`.
+- Restored active agent shell validation in `mstar doctor --target agy|codex` (global and project scopes) by consolidating `validateAgyAgentFile` / `validateAgyAgentFiles` and `validateCodexAgentFile` / `validateCodexAgentFiles` into `packages/commands/src/host-health/` and deleting the orphaned CLI-only copies; doctor now fails with `mstar-harness init --target <agy|codex> --scope <global|project>` recovery for missing, symlinked, stale, non-regular, or (for `agy`) missing-`tools:` active agent shells.
+- Documented in `INSTALL.md` that bare `agy plugin install` mounts plugin `agents/*.md` without explicit `tools:` (read-only fallback), so `mstar-harness init --target agy --scope <global|project>` is required on first install and after agent-shell updates.
+- Clarified `--roles-dir <dir>` help text in `roles.validate` and `roles.direct` to specify the `mstar-roles` skill directory (containing `SKILL.md` and `references/`), not the `references/` subdirectory.
+- Removed the unreachable duplicate `--assignment` + `--request-kind` guard in `roles.direct` now that shared admission enforces the exclusivity rule for all CLI and MCP callers.
+- Expanded `packages/cli/AGENTS.md` concurrency guidance to name `bun run build` / `bun run cli:build` alongside `bun run --cwd ../engine build`.
+
+### Version alignment
+
+- Bump every release surface (monorepo root, @mstar-harness/cli, @mstar-harness/engine, @mstar-harness/commands, @mstar-harness/ui, @mstar-harness/opencode-v2, @mstar-harness/dsh, @mstar-harness/omp, Cursor plugin, Codex plugin, Kimi plugin, Devin plugin, ZCode plugin, omp plugin, Claude plugin, Antigravity plugin, Qoder plugin, StepCode plugin, Agent Plugins manifest, Claude marketplace manifest, ZCode marketplace manifest, StepCode marketplace manifest): **→ 6.1.2**
+
 ## [6.1.1] - 2026-12-22
 
 ### Fixed

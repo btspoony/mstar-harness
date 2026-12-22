@@ -6,6 +6,20 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [6.1.2] - 2026-12-22
+
+### Fixed
+
+- Restored active agent shell validation in `mstar doctor --target agy|codex` (global and project scopes) by consolidating `validateAgyAgentFile` / `validateAgyAgentFiles` and `validateCodexAgentFile` / `validateCodexAgentFiles` into `packages/commands/src/host-health/` and deleting the orphaned CLI-only copies; doctor now fails with `mstar-harness init --target <agy|codex> --scope <global|project>` recovery for missing, symlinked, stale, non-regular, or (for `agy`) missing-`tools:` active agent shells.
+- Documented in `INSTALL.md` that bare `agy plugin install` mounts plugin `agents/*.md` without explicit `tools:` (read-only fallback), so `mstar-harness init --target agy --scope <global|project>` is required on first install and after agent-shell updates.
+- Clarified `--roles-dir <dir>` help text in `roles.validate` and `roles.direct` to specify the `mstar-roles` skill directory (containing `SKILL.md` and `references/`), not the `references/` subdirectory.
+- Removed the unreachable duplicate `--assignment` + `--request-kind` guard in `roles.direct` now that shared admission enforces the exclusivity rule for all CLI and MCP callers.
+- Expanded `packages/cli/AGENTS.md` concurrency guidance to name `bun run build` / `bun run cli:build` alongside `bun run --cwd ../engine build`.
+
+- Version alignment with harness **6.1.2**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.1.2**.
+
 ## [6.1.1] - 2026-12-22
 
 ### Fixed
