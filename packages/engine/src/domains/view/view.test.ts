@@ -123,7 +123,7 @@ disposition: pending
 
 ## Finding
 
-CP1 在 390px 宽度下发现 12px 重叠，请决定修复或豁免。
+CP1 \u5728 390px \u5BBD\u5EA6\u4E0B\u53D1\u73B0 12px \u91CD\u53E0\uFF0C\u8BF7\u51B3\u5B9A\u4FEE\u590D\u6216\u8C41\u514D\u3002
 `;
 
 const RESOLVED_MEMO = `---
@@ -402,7 +402,7 @@ describe("extractPendingDecisions", () => {
       (decision) => decision.kind === "steering",
     );
     expect(steering.length).toBe(1);
-    expect(steering[0].prompt).toContain("CP1 在 390px 宽度下发现 12px 重叠，请决定修复或豁免。");
+    expect(steering[0].prompt).toContain("CP1 \u5728 390px \u5BBD\u5EA6\u4E0B\u53D1\u73B0 12px \u91CD\u53E0\uFF0C\u8BF7\u51B3\u5B9A\u4FEE\u590D\u6216\u8C41\u514D\u3002");
     expect(steering[0].prompt).not.toContain("Resolved counterexample");
     expect(steering[0].options.length).toBeGreaterThanOrEqual(2);
   });
@@ -482,7 +482,7 @@ describe("owner-decisions append-only store", () => {
       targetRevision: "r2",
       action: "select",
       selectedOption: "A",
-      note: "先保留表单状态。",
+      note: "\u5148\u4FDD\u7559\u8868\u5355\u72B6\u6001\u3002",
     });
     expect(first.decisionId.length).toBeGreaterThan(0);
     expect(first.decidedAt.length).toBeGreaterThan(0);
@@ -496,7 +496,7 @@ describe("owner-decisions append-only store", () => {
     expect(state.records.map((record) => record.decisionId)).toEqual([first.decisionId]);
     expect(state.active.map((record) => record.decisionId)).toEqual([first.decisionId]);
     expect(state.records[0].selectedOption).toBe("A");
-    expect(state.records[0].note).toBe("先保留表单状态。");
+    expect(state.records[0].note).toBe("\u5148\u4FDD\u7559\u8868\u5355\u72B6\u6001\u3002");
 
     const second = appendOwnerDecision(packet.bundleDir, {
       bundleId: packet.bundleId,
@@ -504,7 +504,7 @@ describe("owner-decisions append-only store", () => {
       targetRevision: "r2",
       action: "select",
       selectedOption: "B",
-      note: "改为弹窗并保留倒计时。",
+      note: "\u6539\u4E3A\u5F39\u7A97\u5E76\u4FDD\u7559\u5012\u8BA1\u65F6\u3002",
       supersedes: first.decisionId,
     });
 
