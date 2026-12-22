@@ -3,7 +3,7 @@ import { dirname } from "node:path";
 import { readMainWorktree, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import type { InvocationContext } from "../types.js";
 
-export class HarnessRootSelectError extends Error {
+class HarnessRootSelectError extends Error {
   readonly code = "harness.root-not-main";
   constructor(message: string) {
     super(message);
