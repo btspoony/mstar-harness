@@ -1,5 +1,8 @@
-import type { ViewPacket, ViewRoot } from "../../engine/src/domains/view/types";
+import type { ViewRefusal, ViewRoot } from "../../engine/src/domains/view/types";
+import type { ClientPacket } from "../../commands/src/view/decisions";
 import type { KeyValueStorage } from "./locale";
+
+export type { ClientPacket, ClientViewFile } from "../../commands/src/view/decisions";
 
 const PINS_STORAGE_KEY = "mstar-view-pins";
 
@@ -113,7 +116,7 @@ export function reconcileViewRefresh<
     activeRevision: string | null;
     pins: ReviewPin[];
   },
->(current: T, refreshedPackets: readonly ViewPacket[]): T {
+>(current: T, refreshedPackets: readonly ClientPacket[]): T {
   const survivingTargets = new Set<string>();
   for (const packet of refreshedPackets) {
     survivingTargets.add(packet.relPath);
@@ -149,4 +152,67 @@ export function reconcileViewRefresh<
     activeRevision,
     pins,
   });
+}
+
+export type BootPacketsOutcome =
+  | { kind: "api"; packets: ClientPacket[]; readOnly: boolean }
+  | { kind: "error"; refusal: ViewRefusal };
+
+function refusalFromResponse(status: number, body: unknown, path: string): ViewRefusal {
+  const envelope = body !== null && typeof body === "object" ? (body as Record<string, unknown>) : undefined;
+  const candidate = envelope?.refusal ?? envelope?.error ?? body;
+  const details = candidate !== null && typeof candidate === "object" ? (candidate as Record<string, unknown>) : undefined;
+  if (details && typeof details.code === "string" && typeof details.reason === "string") {
+    return {
+      status: typeof details.status === "number" ? details.status : status,
+      code: details.code as ViewRefusal["code"],
+      path: typeof details.path === "string" ? details.path : path,
+      reason: details.reason,
+      recovery: typeof details.recovery === "string" && details.recovery.trim() !== ""
+        ? details.recovery
+        : "reload the workbench page",
+    };
+  }
+  return {
+    status,
+    code: "view.boot-failed" as ViewRefusal["code"],
+    path,
+    reason: typeof candidate === "string" && candidate.trim() !== "" ? candidate : `HTTP ${status}`,
+    recovery: "reload the workbench page",
+  };
+}
+
+export function parsePacketsResponse(status: number, ok: boolean, body: unknown): BootPacketsOutcome {
+  if (!ok) return { kind: "error", refusal: refusalFromResponse(status, body, "/api/packets") };
+  const envelope = body !== null && typeof body === "object" && !Array.isArray(body)
+    ? (body as Record<string, unknown>)
+    : undefined;
+  const packets = Array.isArray(body) ? body : envelope?.packets;
+  if (!Array.isArray(packets)) {
+    return {
+      kind: "error",
+      refusal: {
+        status,
+        code: "view.invalid-response" as ViewRefusal["code"],
+        path: "/api/packets",
+        reason: "packet response did not contain a packets array",
+        recovery: "reload the workbench page",
+      },
+    };
+  }
+  return {
+    kind: "api",
+    packets: packets as ClientPacket[],
+    readOnly: typeof envelope?.readOnly === "boolean" ? envelope.readOnly : false,
+  };
+}
+
+export function bootFailureRefusal(error: unknown): ViewRefusal {
+  return {
+    status: 0,
+    code: "view.boot-failed" as ViewRefusal["code"],
+    path: "/api/packets",
+    reason: error instanceof Error ? error.message : String(error),
+    recovery: "reload the workbench page",
+  };
 }

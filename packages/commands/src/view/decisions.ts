@@ -8,17 +8,24 @@ import {
   readOwnerDecisions,
   type OwnerDecisionRecord,
   type ViewDecisionOption,
-  type ViewFile,
+  type ViewFileKind,
   type ViewPacket,
   type ViewPendingDecision,
   type ViewRoots,
 } from "@mstar-harness/engine/view";
 import type { SandboxCapability } from "./security.js";
 
+/** A packet file path relative to its view root: `<packet relPath>/<file>`. */
+export type ClientViewFile = {
+  relPath: string;
+  kind: ViewFileKind;
+  revision?: string;
+};
+
 export type ClientPacket = Omit<ViewPacket, "files" | "bundleDir"> & {
   pendingCount: number;
   sandboxCapability?: string;
-  files: ViewFile[];
+  files: ClientViewFile[];
 };
 
 export type ClientDecision = ViewPendingDecision & { id: string };
@@ -105,7 +112,7 @@ export function selectViewTarget(catalog: PacketCatalog, target: string | undefi
         code: "view.target-not-found",
         path: raw,
         reason: `no view packet matches target ${JSON.stringify(raw)}`,
-        recovery: "Run mstar view decisions --pending to list bundle ids and titles, then pass an exact bundle id, relPath, or unique title substring.",
+        recovery: "Run mstar view decisions to list bundle ids, then pass an exact bundle id or relPath.",
       },
     };
   }
@@ -117,7 +124,7 @@ export function selectViewTarget(catalog: PacketCatalog, target: string | undefi
         code: "view.target-ambiguous",
         path: raw,
         reason: `target ${JSON.stringify(raw)} matches ${matches.length} view packets`,
-        recovery: "Pass --target with an exact bundle id or relPath from mstar view decisions --pending.",
+        recovery: "Run mstar view decisions to list bundle ids, then pass an exact bundle id or relPath that matches only one bundle.",
       },
     };
   }

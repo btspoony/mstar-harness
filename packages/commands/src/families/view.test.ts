@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { executeCommand, getCommandDefinitions } from "../definitions.js";
@@ -29,6 +29,33 @@ function emptyDir(): string {
   const dir = mkdtempSync(join(tmpdir(), "mstar-view-no-root-"));
   cleanup.push(dir);
   return dir;
+}
+
+function decisionHarness(): string {
+  const harness = harnessRoot();
+  for (const dir of ["notes/2026-12-23/alpha", "notes/2026-12-23/beta", "iterations", "evidence"]) {
+    mkdirSync(join(harness, dir), { recursive: true });
+  }
+  for (const [bundle, title] of [["alpha", "Deciding Shared Review"], ["beta", "Shared Review Plan"]] as const) {
+    writeFileSync(
+      join(harness, `notes/2026-12-23/${bundle}/goal-contract.md`),
+      `---
+revision: r1
+decisions:
+  - key: ${bundle}-choice
+    title: ${bundle} choice
+    prompt: Pick ${bundle}.
+    options:
+      - id: A
+        label: Option A
+        recommended: true
+---
+# ${title}
+`,
+      "utf8",
+    );
+  }
+  return harness;
 }
 
 type FakeViewEffects = CommandEffects & {
@@ -222,7 +249,7 @@ describe("view family structured refusals", () => {
 });
 
 describe("view serve service handle", () => {
-  test("reuses one handle per connection and root/port/bind key", async () => {
+  test("reuses one handle per connection and full listener configuration", async () => {
     const harness = harnessRoot();
     const fake = effects();
     const context = invocation(process.cwd(), fake);
@@ -250,6 +277,33 @@ describe("view serve service handle", () => {
     const lan = await executeCommand("view.serve", { harness, bind: "lan" }, context);
     expect(lan.status).toBe("ok");
     expect(fake.starts).toHaveLength(2);
+
+    const readOnly = await executeCommand("view.serve", { harness, readOnly: true }, context);
+    expect(readOnly.status).toBe("ok");
+    expect(fake.starts).toHaveLength(3);
+    expect(fake.starts[2]).toMatchObject({ harnessDir: harness, readOnly: true });
+
+    const targeted = await executeCommand(
+      "view.serve",
+      { harness, target: "notes:2026-12-23/alpha", lang: "en", trustProxy: true },
+      context,
+    );
+    expect(targeted.status).toBe("ok");
+    expect(fake.starts).toHaveLength(4);
+    expect(fake.starts[3]).toMatchObject({
+      harnessDir: harness,
+      target: "notes:2026-12-23/alpha",
+      lang: "en",
+      trustProxy: true,
+    });
+
+    const reused = await executeCommand(
+      "view.serve",
+      { harness, target: "notes:2026-12-23/alpha", lang: "en", trustProxy: true },
+      context,
+    );
+    expect(reused.status).toBe("ok");
+    expect(fake.starts).toHaveLength(4);
 
     const other = effects();
     const fresh = await executeCommand("view.serve", { harness }, invocation(process.cwd(), other));
@@ -290,6 +344,32 @@ describe("view serve service handle", () => {
       exitCode: 1,
     });
     expect(closed).toEqual(["closed"]);
+  });
+});
+
+describe("view target recovery", () => {
+  test("target refusals point to bundle ids that view decisions can return", async () => {
+    const harness = decisionHarness();
+    const context = invocation(process.cwd(), effects());
+    const listing = await executeCommand("view.decisions", { harness, pending: true }, context);
+    expect(listing.status).toBe("ok");
+    const decisions = record(Reflect.get(listing, "data")).decisions;
+    expect(Array.isArray(decisions)).toBe(true);
+    const bundleIds = (decisions as Array<Record<string, unknown>>).map((entry) => entry.bundleId);
+    expect(bundleIds).toContain("notes:2026-12-23/alpha");
+    expect(bundleIds).toContain("notes:2026-12-23/beta");
+
+    for (const [bundle, code] of [
+      ["No Such Bundle", "view.target-not-found"],
+      ["Shared Review", "view.target-ambiguous"],
+    ] as const) {
+      const refusal = await executeCommand("view.decisions", { harness, bundle }, context);
+      expect(refusal).toMatchObject({ status: "refused", code, exitCode: 1 });
+      const recovery = String(record(refusal.details).recovery);
+      expect(recovery).toContain("mstar view decisions");
+      expect(recovery).not.toMatch(/title/i);
+      expect(bundleIds.length).toBeGreaterThan(0);
+    }
   });
 });
 

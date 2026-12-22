@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type {
   OwnerDecisionRecord,
-  ViewPacket,
   ViewPendingDecision,
 } from "../../engine/src/domains/view/types";
 import { localizeDecision, type Locale } from "./locale";
@@ -12,12 +11,13 @@ import {
 } from "./prototype";
 import { pairEvidenceCaptures } from "./evidence";
 import {
+  isDecisionDecided,
   isDecisionStale,
   supersedeDecision,
   systemDecisionLabels,
 } from "./decisions";
 import { reconcileViewRefresh } from "./state";
-import type { ReviewPin } from "./state";
+import type { ClientPacket, ReviewPin } from "./state";
 
 describe("prototype.ts revision ordering and curtain clamping", () => {
   test("orders numeric prototype revisions naturally so p9 precedes p10 without mutating input", () => {
@@ -120,6 +120,16 @@ describe("decisions.ts staleness, superseding, and system label localization", (
     expect(isDecisionStale("r2+p9", "r3+p9")).toBe(true);
   });
 
+  test("API mode trusts the server pending list while offline mode keeps the staleness comparator", () => {
+    const receipt = { targetRevision: "r2+p9" };
+    const decision = { targetRevision: "r2" };
+    expect(isDecisionStale("r2+p9", "r2")).toBe(false);
+    expect(isDecisionDecided("notes:a::k", receipt, decision, { apiMode: false, serverPending: new Set() })).toBe(true);
+    expect(isDecisionDecided("notes:a::k", receipt, decision, { apiMode: true, serverPending: new Set(["notes:a::k"]) })).toBe(false);
+    expect(isDecisionDecided("notes:a::k", receipt, decision, { apiMode: true, serverPending: new Set() })).toBe(true);
+    expect(isDecisionDecided("notes:a::k", undefined, decision, { apiMode: true, serverPending: new Set() })).toBe(false);
+  });
+
   test("appends a superseding record linked to the prior active decision without mutating history", () => {
     const prior: OwnerDecisionRecord = Object.freeze({
       decisionId: "dec-1",
@@ -201,13 +211,13 @@ describe("state.ts SSE packet refresh preservation", () => {
     pins: ReviewPin[];
   };
 
-  function packet(id: string, files: ViewPacket["files"]): ViewPacket {
+  function packet(id: string, files: ClientPacket["files"]): ClientPacket {
     return {
       root: "notes",
       bundleId: id,
       title: `Title ${id}`,
       relPath: `notes/${id}`,
-      bundleDir: `notes/${id}`,
+      pendingCount: 0,
       files,
     };
   }

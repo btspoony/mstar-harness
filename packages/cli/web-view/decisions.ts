@@ -1,6 +1,18 @@
 import type { OwnerDecisionRecord, OwnerDecisionState } from "../../engine/src/domains/view/types";
 import type { Locale } from "./locale";
 
+export function isDecisionDecided(
+  id: string,
+  receipt: { targetRevision: string } | undefined,
+  decision: { targetRevision: string } | undefined,
+  options: { apiMode: boolean; serverPending: ReadonlySet<string> },
+): boolean {
+  if (options.apiMode) return !options.serverPending.has(id) && receipt !== undefined;
+  if (!receipt) return false;
+  if (decision && isDecisionStale(receipt.targetRevision, decision.targetRevision)) return false;
+  return true;
+}
+
 export function isDecisionStale(approvedTargetRevision: string, currentTargetRevision: string): boolean {
   if (approvedTargetRevision === currentTargetRevision) return false;
   const parse = (value: string) =>

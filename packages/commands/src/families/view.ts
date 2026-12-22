@@ -1,5 +1,3 @@
-// @ts-ignore qrcode ships no type declarations; its CJS export is the QRCode API. see packages/commands/package.json
-import QRCode from "qrcode";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { resolveViewRoots } from "@mstar-harness/engine/view";
@@ -42,7 +40,7 @@ const decisionsInputSchema = z.object({
 }).strict();
 type DecisionsInput = z.infer<typeof decisionsInputSchema>;
 
-// see docs/adr/implemented/architecture/2026-12-23-mstar-view-review-workbench.md — one connection-scoped serve slot per root/port/bind; a delivered handle is never torn down by a later cancellation.
+// see docs/adr/implemented/architecture/2026-12-23-mstar-view-review-workbench.md — one connection-scoped serve slot per full listener configuration; a delivered handle is never torn down by a later cancellation.
 type ViewSlot = {
   server: Promise<RunningViewHandle>;
   delivered: boolean;
@@ -51,7 +49,15 @@ type ViewSlot = {
 const views = new WeakMap<CommandEffects, Map<string, ViewSlot>>();
 
 function viewKey(request: StartViewRequest): string {
-  return JSON.stringify([request.harnessDir, request.port, request.bind]);
+  return JSON.stringify([
+    request.harnessDir,
+    request.port,
+    request.bind,
+    request.target ?? null,
+    request.lang ?? "auto",
+    request.readOnly ?? false,
+    request.trustProxy ?? false,
+  ]);
 }
 
 function serviceFor(context: InvocationContext, request: StartViewRequest): { slot: ViewSlot; reused: boolean; key: string } {
@@ -116,8 +122,8 @@ function targetFailure(command: string, code: string, error: unknown): CommandEn
   const { details } = engineErrorFacts(error);
   const message = error instanceof Error ? error.message : String(error);
   const recovery = code === "view.target-not-found"
-    ? "Run mstar view decisions --pending to list bundle ids and titles, then pass an exact bundle id or relPath."
-    : "Run mstar view decisions --pending, then pass an exact bundle id or relPath instead of a title substring.";
+    ? "Run mstar view decisions to list bundle ids, then pass an exact bundle id or relPath."
+    : "Run mstar view decisions to list bundle ids, then pass an exact bundle id or relPath that matches only one bundle.";
   return refusalEnvelope({
     command,
     status: "refused",
@@ -149,7 +155,9 @@ function resolveHarnessFor(command: string, harness: string | undefined, context
 }
 
 export async function renderTerminalQr(url: string): Promise<string> {
-  const rendered: unknown = await QRCode.toString(url, { type: "terminal", small: true });
+  // lazy: --qr is opt-in and ordinary catalogue/help load must not evaluate qrcode.
+  const qrcode = await import("qrcode");
+  const rendered: unknown = await qrcode.toString(url, { type: "terminal", small: true });
   if (typeof rendered !== "string" || rendered.trim().length === 0) {
     throw new Error("qrcode terminal renderer returned no output");
   }

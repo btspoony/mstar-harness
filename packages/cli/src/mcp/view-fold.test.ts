@@ -40,7 +40,7 @@ describe("view family lazy routing", () => {
     expect(definitions.map((entry) => entry.cli.path)).toEqual([["view", "serve"], ["view", "decisions"]]);
   });
 
-  test("loading the view family does not eagerly load the view server or generated assets", () => {
+  test("loading the view family does not eagerly load the view server, generated assets, or qrcode", () => {
     const commandsSrc = resolve(import.meta.dir, "../../../commands/src");
     const familyPath = join(commandsSrc, "families/view.ts");
     const scratch = mkdtempSync(join(tmpdir(), "mstar-view-lazy-"));
@@ -65,7 +65,10 @@ describe("view family lazy routing", () => {
         `const family = await import(${JSON.stringify(familyPath)});`,
         "const definitions = family.getViewCommandDefinitions();",
         'if (!Array.isArray(definitions) || definitions.length !== 2) throw new Error("view family did not publish both definitions");',
-        'console.log("ok");',
+        'const qrcodeLoaded = () => Object.keys(require.cache).some((key) => key.includes("/qrcode/"));',
+        "const before = qrcodeLoaded();",
+        'const qr = await family.renderTerminalQr("http://127.0.0.1:4123/?token=synthetic");',
+        'console.log(JSON.stringify({ before, after: qrcodeLoaded(), qrLength: qr.length }));',
       ].join("\n"), "utf8");
       const proc = Bun.spawnSync([process.execPath, "--preload", preload, script], {
         env: { ...process.env, MSTAR_TRACE: tracePath },
@@ -73,7 +76,10 @@ describe("view family lazy routing", () => {
         stderr: "pipe",
       });
       expect(proc.exitCode, proc.stderr.toString()).toBe(0);
-      expect(proc.stdout.toString()).toContain("ok");
+      const result = JSON.parse(proc.stdout.toString().trim()) as { before: boolean; after: boolean; qrLength: number };
+      expect(result.before).toBe(false);
+      expect(result.after).toBe(true);
+      expect(result.qrLength).toBeGreaterThan(0);
       const trace = readFileSync(tracePath, "utf8").split("\n").filter((line) => line.length > 0);
       expect(trace.map((path) => path.replace(commandsSrc, ""))).toEqual([]);
     } finally {

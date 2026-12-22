@@ -81,12 +81,12 @@ Command help is the flag authority: run `mstar-harness view serve --help` and `m
 Selectors and `--target` / `--bundle`:
 
 - A selector matches an exact `bundleId` (`<root>:<relPath>`) first, then an exact root-relative `relPath`, then a unique case-insensitive title substring.
-- `serve --target <selector>` narrows the served packet catalog and decision views. Zero matches refuse with `view.target-not-found` and multiple matches with `view.target-ambiguous` (HTTP `404` / `409` from the server, or an exit-`1` refusal envelope).
+- `serve --target <selector>` narrows the served packet catalog and decision views. Zero matches refuse with `view.target-not-found` and multiple matches with `view.target-ambiguous` (HTTP `404` / `409` from the server, or an exit-`1` refusal envelope). Target refusals point to `mstar view decisions` for bundle ids and accepted exact selectors; `view decisions` does not list packet titles.
 - `decisions --bundle <id>` filters pending decisions and (unless `--pending`) receipt records to the selected bundle. `decisions` prints the standard JSON envelope on stdout with `data.decisions` and `data.records`; `decisions --pending` returns an empty `records` array.
 
 Output, lifecycle, and binding:
 
-- `view serve` writes the `ok` JSON envelope (`code: "view.started"`, `data: {url, lifetime: "connection"}`) to stdout and stays in the foreground until stopped, closing the listener on `SIGINT` or `SIGTERM`. With `--qr`, it also writes a terminal QR code for the token-bearing workbench URL to **stderr**; `--open` opens that URL in a browser. Over MCP (`mstar_view` with `action: "serve"` or `"decisions"`), repeated `serve` calls on one connection with the same resolved harness root, port, and bind reuse the live listener.
+- `view serve` writes the `ok` JSON envelope (`code: "view.started"`, `data: {url, lifetime: "connection"}`) to stdout and stays in the foreground until stopped, closing the listener on `SIGINT` or `SIGTERM` and exiting `128+n` (`130` / `143`). With `--qr`, it also writes a terminal QR code for the token-bearing workbench URL to **stderr**; `--open` opens that URL in a browser. Over MCP (`mstar_view` with `action: "serve"` or `"decisions"`), repeated `serve` calls on one connection with the same resolved harness root, port, bind, target, lang, read-only, and trust-proxy configuration reuse the live listener; differing options open their own listener.
 - Omitting `--bind` binds `127.0.0.1`. `--bind tailscale` selects only a non-internal IPv4 interface in `100.64.0.0/10`; `--bind lan` selects a non-internal, non-loopback, non-link-local IPv4 interface; wildcard binds (`0.0.0.0`, `::`) are refused.
 - Omitting `--harness` uses the invocation's control root (in a Git repository, the main worktree's harness root). An explicit `--harness <path>` in a Git repository must also resolve to the main worktree's harness root — a linked-worktree `.mstar` refuses with `harness.root-not-main`.
 
@@ -96,7 +96,7 @@ Security and decision boundary:
 - `--lang` localizes only workbench chrome (`auto` uses stored browser preference, then browser language). Authored decision questions, options, Steering Memo findings, and Owner notes stay verbatim. Review pins and browser preferences stay in browser storage; SSE sends content-free update notices and auto-refresh is opt-in.
 - `--read-only` serves the catalog and decision views but refuses decision writes (`view.read-only`, HTTP `403`). Otherwise a validated decision appends a fenced-YAML record to `<bundle-dir>/owner-decisions.md` only (`O_APPEND | O_NOFOLLOW`, symbolic links refused) and supersedes by recording `supersedes`, never by deleting or editing prior records. A receipt grants no execution or verification authority: it never writes `store.db`, calls `verify resolve-memo`, changes plan status, or merges. Agents read receipts and apply them through the owning workflow or verification verb.
 
-Examples (replace the placeholder selector with a bundle id or relPath from `view decisions`):
+Examples (replace the placeholder selector with a bundle id from `view decisions` or an exact root-relative relPath):
 
 ```bash
 # Tailscale review with a terminal QR code on stderr and Chinese chrome

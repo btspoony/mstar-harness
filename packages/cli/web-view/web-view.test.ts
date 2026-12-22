@@ -21,6 +21,7 @@ import {
   isOfflineAssetUrl,
   loadPins,
   nextPendingDecision,
+  parsePacketsResponse,
   removePin,
 } from "./state";
 
@@ -229,6 +230,44 @@ describe("state.ts review pins via session-storage adapter", () => {
 
     expect(clearPins(storage)).toEqual([]);
     expect(loadPins(storage)).toEqual([]);
+  });
+});
+
+describe("state.ts boot packet response", () => {
+  test("non-ok /api/packets responses become structured errors instead of API packets", () => {
+    const refused = parsePacketsResponse(409, false, {
+      refusal: {
+        status: 409,
+        code: "view.target-ambiguous",
+        path: "Shared",
+        reason: "target matches 2 view packets",
+        recovery: "Run mstar view decisions to list bundle ids.",
+      },
+    });
+    expect(refused.kind).toBe("error");
+    if (refused.kind !== "error") throw new Error("expected structured boot refusal");
+    expect(refused.refusal).toMatchObject({
+      status: 409,
+      code: "view.target-ambiguous",
+      path: "Shared",
+      reason: "target matches 2 view packets",
+      recovery: "Run mstar view decisions to list bundle ids.",
+    });
+    expect("packets" in refused).toBe(false);
+
+    const fallback = parsePacketsResponse(502, false, null);
+    expect(fallback.kind).toBe("error");
+    if (fallback.kind !== "error") throw new Error("expected fallback boot refusal");
+    expect(fallback.refusal).toMatchObject({ status: 502, path: "/api/packets", reason: "HTTP 502" });
+
+    const ok = parsePacketsResponse(200, true, {
+      packets: [{ root: "notes", bundleId: "notes:a", title: "A", relPath: "2026-12-23/a", files: [] }],
+      readOnly: true,
+    });
+    expect(ok.kind).toBe("api");
+    if (ok.kind !== "api") throw new Error("expected api boot packets");
+    expect(ok.readOnly).toBe(true);
+    expect(ok.packets[0]?.bundleId).toBe("notes:a");
   });
 });
 

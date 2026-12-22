@@ -2,8 +2,6 @@ import type {
   OwnerDecisionRecord,
   ViewDecisionOption,
   ViewEvidenceSummary,
-  ViewFile,
-  ViewPacket,
   ViewPendingDecision,
   ViewRefusal,
   ViewRenderedDocument,
@@ -24,16 +22,20 @@ import {
   filterPackets,
   loadPins,
   nextPendingDecision,
+  parsePacketsResponse,
+  bootFailureRefusal,
   reconcileViewRefresh,
   removePin,
+  type ClientPacket,
+  type ClientViewFile,
   type PacketFilter,
   type ReviewPin,
 } from "./state";
 import { buildSandboxUrl, clampCurtainPosition, sortPrototypeRevisions } from "./prototype";
 import { pairEvidenceCaptures } from "./evidence";
-import { isDecisionStale, supersedeDecision, systemDecisionLabels } from "./decisions";
+import { isDecisionDecided, isDecisionStale, supersedeDecision, systemDecisionLabels } from "./decisions";
 
-type PacketItem = ViewPacket & { pendingCount?: number; sandboxCapability?: string };
+type PacketItem = ClientPacket;
 type DecisionItem = ViewPendingDecision & { id: string; rationale?: string };
 type KeyValueStore = { getItem(key: string): string | null; setItem(key: string, value: string): void };
 type Receipt = {
@@ -84,6 +86,7 @@ const EXTRA: Record<Locale, Record<string, string>> = {
     planPointerHint: "根外只读指针",
     refusalTitle: "请求被安全策略拒绝",
     refusalReason: "原因",
+    bootFailed: "连接失败",
     backToPacket: "返回 Packet",
     reloadPage: "重新加载会话",
     readOnlyMode: "只读模式",
@@ -120,6 +123,7 @@ const EXTRA: Record<Locale, Record<string, string>> = {
     planPointerHint: "Out-of-root read-only pointer",
     refusalTitle: "Request refused by security policy",
     refusalReason: "Reason",
+    bootFailed: "Connection failed",
     backToPacket: "Back to packet",
     reloadPage: "Reload session",
     readOnlyMode: "Read-only mode",
@@ -234,7 +238,6 @@ function makeFixturePackets(): PacketItem[] {
       bundleId: "checkout",
       title: "Checkout Flow Redesign",
       relPath: "2026-12-23/checkout",
-      bundleDir: "notes/2026-12-23/checkout",
       pendingCount: 2,
       sandboxCapability: "fixture-checkout",
       files: [
@@ -249,7 +252,6 @@ function makeFixturePackets(): PacketItem[] {
       bundleId: "billing",
       title: "Billing Invoice Stack",
       relPath: "iter-billing",
-      bundleDir: "iterations/iter-billing",
       pendingCount: 1,
       sandboxCapability: "fixture-billing",
       files: [{ relPath: "iter-billing/goal-contract.md", kind: "markdown" }],
@@ -259,7 +261,6 @@ function makeFixturePackets(): PacketItem[] {
       bundleId: "verify-checkout",
       title: "Checkout UI Verify Pack",
       relPath: "verify-ui",
-      bundleDir: "evidence/verify-ui",
       sandboxCapability: "fixture-verify",
       evidence: {
         verdict: "needs-attention",
@@ -341,7 +342,7 @@ function makeFixtureDecisions(): DecisionItem[] {
   ];
 }
 
-function fixtureDocFor(file: ViewFile): ViewRenderedDocument {
+function fixtureDocFor(file: ClientViewFile): ViewRenderedDocument {
   if (file.relPath.includes("digest")) return DIGEST_DOC;
   return {
     ...CHECKOUT_DOC,
@@ -388,6 +389,7 @@ type ViewState = {
   autoRefresh: boolean;
   readOnly: boolean;
   records: OwnerDecisionRecord[];
+  serverPending: Set<string>;
   submitting: Set<string>;
   adhocDoc: { root: ViewRoot; relPath: string; doc: ViewRenderedDocument } | null;
 };
@@ -431,6 +433,7 @@ const state: ViewState = {
   autoRefresh: false,
   readOnly: false,
   records: [],
+  serverPending: new Set(),
   submitting: new Set(),
   adhocDoc: null,
 };
@@ -449,7 +452,7 @@ function activePacket(): PacketItem | undefined {
   return state.packets.find((p) => p.bundleId === state.activePacketId) ?? state.packets[0];
 }
 
-function activeFile(packet: PacketItem): ViewFile | undefined {
+function activeFile(packet: PacketItem): ClientViewFile | undefined {
   return packet.files.find((f) => f.relPath === state.activeFileRel) ?? packet.files[0];
 }
 
@@ -463,10 +466,11 @@ function totalPending(): number {
 
 function isDecided(id: string): boolean {
   const receipt = activeReceipt(id);
-  if (!receipt) return false;
   const decision = state.decisions.find((d) => d.id === id);
-  if (decision && isDecisionStale(receipt.targetRevision, decision.targetRevision)) return false;
-  return true;
+  return isDecisionDecided(id, receipt, decision, {
+    apiMode: state.apiMode,
+    serverPending: state.serverPending,
+  });
 }
 
 function activeReceipt(id: string): Receipt | undefined {
@@ -477,19 +481,12 @@ function historyCount(id: string): number {
   return state.receipts.filter((r) => r.decisionId === id && r.status === "superseded").length;
 }
 
-function rootRelPath(packet: ViewPacket, relPath: string): string {
-  if (!packet.relPath || relPath.startsWith(`${packet.relPath}/`)) return relPath;
-  return `${packet.relPath}/${relPath}`;
+function bundleRelPath(packet: ClientPacket, relPath: string): string {
+  return relPath.slice(packet.relPath.length + 1);
 }
 
-function bundleRelPath(packet: ViewPacket, relPath: string): string {
-  const prefix = `${packet.relPath}/`;
-  return packet.relPath && relPath.startsWith(prefix) ? relPath.slice(prefix.length) : relPath;
-}
-
-function fileContentUrl(packet: ViewPacket, relPath: string): string {
-  const rootRel = rootRelPath(packet, relPath);
-  return `/view/${packet.root}/${rootRel.split("/").map(encodeURIComponent).join("/")}`;
+function fileContentUrl(packet: ClientPacket, relPath: string): string {
+  return `/view/${packet.root}/${relPath.split("/").map(encodeURIComponent).join("/")}`;
 }
 
 function sandboxCapabilityFor(packet: PacketItem): string {
@@ -502,8 +499,8 @@ function docKey(root: ViewRoot, relPath: string): string {
   return `${root}:${relPath}`;
 }
 
-function docKeyFor(packet: ViewPacket, relPath: string): string {
-  return docKey(packet.root, rootRelPath(packet, relPath));
+function docKeyFor(packet: ClientPacket, relPath: string): string {
+  return docKey(packet.root, relPath);
 }
 
 function csrfToken(): string {
@@ -524,7 +521,7 @@ async function fetchWithTimeout(url: string, init?: RequestInit): Promise<Respon
   }
 }
 
-async function loadDoc(packet: PacketItem, file: ViewFile): Promise<void> {
+async function loadDoc(packet: PacketItem, file: ClientViewFile): Promise<void> {
   const key = docKeyFor(packet, file.relPath);
   state.loadError = null;
   if (state.docs.has(key)) {
@@ -539,9 +536,8 @@ async function loadDoc(packet: PacketItem, file: ViewFile): Promise<void> {
   state.loadingDoc = true;
   renderMain();
   try {
-    const relPath = rootRelPath(packet, file.relPath);
     const res = await fetchWithTimeout(
-      `/api/document?root=${encodeURIComponent(packet.root)}&relPath=${encodeURIComponent(relPath)}`,
+      `/api/document?root=${encodeURIComponent(packet.root)}&relPath=${encodeURIComponent(file.relPath)}`,
     );
     const body = await res.json();
     if (!res.ok || body?.ok === false) {
@@ -588,8 +584,9 @@ function renderChrome(): void {
 
   $("app-title").textContent = dict.appTitle;
   const modePill = $("mode-status-pill");
-  modePill.textContent = state.apiMode ? dict.apiMode : dict.offlineDemo;
-  modePill.className = `pill pill-mono hide-tablet ${state.apiMode ? "pill-success" : "pill-neutral"}`;
+  const bootFailed = !state.apiMode && state.refusal !== null && state.packets.length === 0;
+  modePill.textContent = state.apiMode ? dict.apiMode : bootFailed ? xt("bootFailed") : dict.offlineDemo;
+  modePill.className = `pill pill-mono hide-tablet ${state.apiMode ? "pill-success" : bootFailed ? "pill-warning" : "pill-neutral"}`;
 
   const spotlight = $("spotlight-bar");
   spotlight.dataset.state = pending > 0 ? "pending" : "done";
@@ -740,7 +737,7 @@ function renderDecisionCard(decision: DecisionItem): string {
   const historyLine = history > 0 ? `<div class="d-rationale">${esc(formatCount(dict.historyPreserved, history))}</div>` : "";
   const prior = activeReceipt(d.id);
   const staleLine =
-    prior && isDecisionStale(prior.targetRevision, d.targetRevision)
+    prior && (state.apiMode ? prior.targetRevision !== d.targetRevision : isDecisionStale(prior.targetRevision, d.targetRevision))
       ? `<div class="d-stale-banner" role="status">${esc(xt("staleNotice").replace("{from}", prior.targetRevision).replace("{to}", d.targetRevision))}</div>`
       : "";
 
@@ -844,10 +841,10 @@ function renderPinComposer(target: string): string {
       <button type="button" class="btn btn-sm btn-primary" data-pin-save="${esc(target)}">${esc(dict.savePin)}</button></span></div></div>`;
 }
 
-function renderPrototypeViewer(packet: PacketItem, file: ViewFile): string {
+function renderPrototypeViewer(packet: PacketItem, file: ClientViewFile): string {
   const protos = packet.files.filter((f) => f.kind === "prototype");
   const orderedLabels = sortPrototypeRevisions(protos.map((f) => f.revision ?? fileBasename(f.relPath)));
-  const byLabel = new Map<string, ViewFile>();
+  const byLabel = new Map<string, ClientViewFile>();
   for (const proto of protos) {
     const label = proto.revision ?? fileBasename(proto.relPath);
     if (!byLabel.has(label)) byLabel.set(label, proto);
@@ -896,7 +893,7 @@ function normalizeCheckpoint(raw: string): string | null {
   return match ? `CP${match[1]}` : null;
 }
 
-function toEvidenceCapture(packet: PacketItem, file: ViewFile): EvidenceCapture | null {
+function toEvidenceCapture(packet: PacketItem, file: ClientViewFile): EvidenceCapture | null {
   const bundleRel = bundleRelPath(packet, file.relPath);
   const parts = bundleRel.split("/").filter(Boolean);
   const filename = parts.pop() ?? "";
@@ -1003,7 +1000,7 @@ function renderEvidenceSection(packet: PacketItem): string {
     ${cpBar}${body}</section>`;
 }
 
-function renderSingleImage(packet: PacketItem, file: ViewFile): string {
+function renderSingleImage(packet: PacketItem, file: ClientViewFile): string {
   const src = fileContentUrl(packet, file.relPath);
   return `<div class="doc-card single-image-card"><div class="mono single-image-meta">${esc(file.relPath)}</div>
     <img src="${esc(src)}" alt="${esc(fileBasename(file.relPath))}" data-zoom-image="${esc(src)}" /></div>`;
@@ -1298,6 +1295,7 @@ async function performDecision(id: string, action: string, optionId?: string): P
         state.records = updated.records;
         rebuildReceipts(state.records, new Set(updated.active.map((r) => r.decisionId)));
       }
+      state.serverPending.delete(id);
       state.editing.delete(id);
       state.draftNote.set(id, "");
       state.submitting.delete(id);
@@ -1364,12 +1362,12 @@ async function refreshFromServer(): Promise<void> {
         const dBody = await dRes.json();
         const list = Array.isArray(dBody) ? dBody : dBody?.decisions;
         if (Array.isArray(list)) {
-          mergeDecisions(
-            list.map((d: DecisionItem) => ({
-              ...d,
-              id: d.id ?? `${d.bundleId}:${d.decisionKey}`,
-            })),
-          );
+          const incoming: DecisionItem[] = list.map((d: DecisionItem) => ({
+            ...d,
+            id: d.id ?? `${d.bundleId}:${d.decisionKey}`,
+          }));
+          state.serverPending = new Set(incoming.map((d) => d.id));
+          mergeDecisions(incoming);
         }
         const records = !Array.isArray(dBody) ? dBody?.records : undefined;
         if (Array.isArray(records)) {
@@ -1438,7 +1436,7 @@ function renderSseBanner(): void {
 
 let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 function connectEvents(): void {
-  if (typeof EventSource === "undefined" || window.location.protocol === "file:") {
+  if (typeof EventSource === "undefined" || window.location.protocol === "file:" || !state.apiMode) {
     renderSseBanner();
     return;
   }
@@ -1509,7 +1507,7 @@ async function openViewLink(rootRaw: string, rootRelPath: string): Promise<void>
   const root = rootRaw as ViewRoot;
   for (const packet of state.packets) {
     if (packet.root !== root) continue;
-    const file = packet.files.find((f) => rootRelPath(packet, f.relPath) === rootRelPath);
+    const file = packet.files.find((f) => f.relPath === rootRelPath);
     if (file) {
       selectFile(packet.bundleId, file.relPath);
       return;
@@ -1983,26 +1981,31 @@ async function boot(): Promise<void> {
   const savedTheme = localStore.getItem(THEME_KEY);
   state.theme = savedTheme === "dark" ? "dark" : "light";
   state.autoRefresh = localStore.getItem(AUTO_REFRESH_KEY) === "1";
-  state.packets = makeFixturePackets();
-  state.decisions = makeFixtureDecisions();
-  const firstPacket = state.packets[0]!;
-  state.activePacketId = firstPacket.bundleId;
-  state.activeFileRel = firstPacket.files[0]!.relPath;
 
-  try {
-    const res = await fetchWithTimeout("/api/packets");
-    if (res.ok) {
-      const body = await res.json();
-      const apiPackets: PacketItem[] | undefined = Array.isArray(body) ? body : body?.packets;
-      if (Array.isArray(apiPackets)) {
-        state.packets = apiPackets;
+  if (window.location.protocol === "file:") {
+    state.packets = makeFixturePackets();
+    state.decisions = makeFixtureDecisions();
+    const firstPacket = state.packets[0]!;
+    state.activePacketId = firstPacket.bundleId;
+    state.activeFileRel = firstPacket.files[0]!.relPath;
+  } else {
+    try {
+      const res = await fetchWithTimeout("/api/packets");
+      const body = await res.json().catch(() => null);
+      const parsed = parsePacketsResponse(res.status, res.ok, body);
+      if (parsed.kind === "error") {
+        state.packets = [];
+        state.decisions = [];
+        state.refusal = parsed.refusal;
+      } else {
+        state.packets = parsed.packets;
         state.apiMode = true;
-        if (!Array.isArray(body) && typeof body?.readOnly === "boolean") state.readOnly = body.readOnly;
-        state.activePacketId = apiPackets[0]?.bundleId ?? "";
-        state.activeFileRel = apiPackets[0]?.files[0]?.relPath ?? "";
+        state.readOnly = parsed.readOnly;
+        state.activePacketId = parsed.packets[0]?.bundleId ?? "";
+        state.activeFileRel = parsed.packets[0]?.files[0]?.relPath ?? "";
         state.activeRevision =
-          apiPackets[0]?.files[0]?.kind === "prototype"
-            ? (apiPackets[0]!.files[0]!.revision ?? null)
+          parsed.packets[0]?.files[0]?.kind === "prototype"
+            ? (parsed.packets[0]!.files[0]!.revision ?? null)
             : null;
         const dRes = await fetchWithTimeout("/api/decisions");
         if (dRes.ok) {
@@ -2012,6 +2015,7 @@ async function boot(): Promise<void> {
             ...d,
             id: d.id ?? `${d.bundleId}:${d.decisionKey}`,
           }));
+          state.serverPending = new Set(state.decisions.map((d) => d.id));
           if (!Array.isArray(dBody) && typeof dBody?.readOnly === "boolean") state.readOnly = dBody.readOnly;
           const records = !Array.isArray(dBody) ? dBody?.records : undefined;
           if (Array.isArray(records)) {
@@ -2020,13 +2024,16 @@ async function boot(): Promise<void> {
           }
         }
       }
+    } catch (error) {
+      state.packets = [];
+      state.decisions = [];
+      state.refusal = bootFailureRefusal(error);
     }
-  } catch {
   }
 
   bindEvents();
   renderAll();
-  await loadDocumentContent();
+  if (state.packets.length > 0) await loadDocumentContent();
   renderAll();
   connectEvents();
 }
