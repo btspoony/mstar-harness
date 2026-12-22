@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { closeSync, constants, existsSync, lstatSync, openSync, readFileSync, realpathSync, writeSync } from "node:fs";
+import { closeSync, constants, existsSync, lstatSync, openSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { extractFrontmatterAndBody } from "../../kernel/document-frontmatter.js";
@@ -62,7 +62,7 @@ function readNoFollow(path: string): string {
 function appendNoFollow(path: string, content: string): void {
   const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | constants.O_NOFOLLOW, 0o644);
   try {
-    writeSync(fd, content, null, "utf8");
+    writeFileSync(fd, content, "utf8");
   } finally {
     closeSync(fd);
   }
