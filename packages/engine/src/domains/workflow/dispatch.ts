@@ -182,19 +182,26 @@ const REQUIRED_FIELDS: ReadonlyArray<{ key: "executeAs" | "taskCategory"; label:
 
 const DELEGATION_RECOVERY = "omit delegation (defaults to forbidden for leaf roles)";
 const LEAF_DELEGATION_OK_RE = /^(?:forbidden|n\/a|none)(?:$|[\s(\u2014\u2013:-])/i;
+const LEAF_DELEGATION_CLAUSE_SPLIT_RE = /[,;:.()\u2014\u2013]+|\b(?:but|however|except|though|although|yet)\b/i;
 const LEAF_DELEGATION_GRANT_RE =
   /\b(?:allow(?:s|ed)?|permit(?:s|ted)?|grant(?:s|ed)?|enabl(?:e|es|ed)|authori[zs](?:e|es|ed|ation)|can\s+delegate|may\s+delegate)\b/gi;
-const LEAF_DELEGATION_NEGATION_RE =
-  /(?:^|[\s(\u2014\u2013:,;-])(?:no|not|never|cannot|can't|without|non|zero)(?:\s+\w+){0,2}[\s-]+$/i;
+const LEAF_DELEGATION_PRE_NEG_RE = /(?:^|\s)(?:no|not|never|cannot|can't|without|non|zero)(?:\s+delegation)?[\s-]+$/i;
+const LEAF_DELEGATION_POST_NEG_RE = /^\s+(?:no|not|nothing|none|zero)\b/i;
 
 function hasUnnegatedLeafDelegationGrant(value: string): boolean {
   const match = LEAF_DELEGATION_OK_RE.exec(value);
   if (!match) return false;
   const trailing = value.slice(match[0].length);
-  LEAF_DELEGATION_GRANT_RE.lastIndex = 0;
-  for (const grant of trailing.matchAll(LEAF_DELEGATION_GRANT_RE)) {
-    const before = trailing.slice(0, grant.index ?? 0);
-    if (!LEAF_DELEGATION_NEGATION_RE.test(before)) return true;
+  for (const clause of trailing.split(LEAF_DELEGATION_CLAUSE_SPLIT_RE)) {
+    LEAF_DELEGATION_GRANT_RE.lastIndex = 0;
+    for (const grant of clause.matchAll(LEAF_DELEGATION_GRANT_RE)) {
+      const start = grant.index ?? 0;
+      const before = clause.slice(0, start);
+      const after = clause.slice(start + grant[0].length);
+      if (!LEAF_DELEGATION_PRE_NEG_RE.test(before) && !LEAF_DELEGATION_POST_NEG_RE.test(after)) {
+        return true;
+      }
+    }
   }
   return false;
 }

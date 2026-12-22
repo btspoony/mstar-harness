@@ -188,6 +188,8 @@ describe("validateAssignmentFields — required field matrix", () => {
       '"none — permits spawning"',
       '"forbidden (grants subagents)"',
       '"n/a (authorization to spawn)"',
+      '"forbidden (not forbidden but allowed)"',
+      '"forbidden (no cap on allowed subagents)"',
     ]) {
       const r = validateAssignmentFields(assignment({ delegation: value, task_budget: "S \u2014 one round" }));
       expect(r.ok).toBe(false);
@@ -202,6 +204,9 @@ describe("validateAssignmentFields — required field matrix", () => {
       "none \u2014 not permitted",
       "forbidden \u2014 no delegation allowed",
       "none (not authorized)",
+      "forbidden (grants no subagents)",
+      "forbidden (permits nothing)",
+      "none \u2014 enables no agents",
       "none \u2014 leaf executor",
       "n/a",
     ]) {
