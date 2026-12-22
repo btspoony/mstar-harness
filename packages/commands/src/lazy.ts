@@ -20,6 +20,8 @@ export * from "./host-health.js";
 export * from "./host-health/opencode-v2.js";
 export * from "./effects/process.js";
 export * from "./dashboard-start.js";
+export { startView } from "./view-start.js";
+export type { RunningView, StartViewOptions } from "./view/server.js";
 export { getCommandSchemas, getPayloadSchema } from "./families/schema.js";
 export type { CommandSchemaDescriptor, PayloadSchemaQuery } from "./families/schema.js";
 export {
@@ -76,6 +78,7 @@ export const commandFamilyLoaders = {
     return wrapDefinitions([...local.getLocalCommandDefinitions(), ...report.getReportCommandDefinitions()]);
   },
   dashboard: async () => wrapDefinitions((await import("./families/dashboard.js")).getDashboardCommandDefinitions()),
+  view: async () => wrapDefinitions((await import("./families/view.js")).getViewCommandDefinitions()),
 } as const;
 
 export type CommandFamily = keyof typeof commandFamilyLoaders;
@@ -106,6 +109,7 @@ export const commandFamilyTokens: Readonly<Record<CommandFamily, readonly string
   process: ["sdd", "worktree"],
   local: ["doctor", "harness", "host", "plugin"],
   dashboard: ["dashboard"],
+  view: ["view"],
 };
 
 /** Every family that declares the invoked top-level token; empty for a token no family claims. */

@@ -5,6 +5,7 @@ import {
   getCommandSchemas,
   spawnProcess,
   startDashboard,
+  startView,
   type CommandDefinition,
   type CommandSchemaDescriptor,
   type CommandEnvelope,
@@ -983,6 +984,12 @@ function cliEffects(services: Array<{ close(): Promise<void> }>, signal: AbortSi
     async startDashboard(request) {
       const running = await startDashboard(request);
       const handle = { url: running.url, async close() { await running.close(); } };
+      services.push(handle);
+      return handle;
+    },
+    async startView(request) {
+      const running = await startView(request);
+      const handle = { url: running.url, port: running.port, async close() { await running.close(); } };
       services.push(handle);
       return handle;
     },

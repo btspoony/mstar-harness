@@ -28,6 +28,10 @@ export type PacketCatalog = {
   decisions: ClientDecision[];
 };
 
+export type ViewTargetSelection =
+  | { ok: true; packets: ClientPacket[]; decisions: ClientDecision[] }
+  | { ok: false; refusal: DecisionRefusal };
+
 export type DecisionInput = {
   bundleId: string;
   decisionKey: string;
@@ -75,6 +79,53 @@ function prototypeDirFor(packet: ViewPacket): string | null {
 
 function decisionIdFor(decision: ViewPendingDecision): string {
   return `${decision.bundleId}${DECISION_ID_SEPARATOR}${decision.decisionKey}`;
+}
+
+/**
+ * Narrow a packet catalog to one exact bundle id/relPath or a unique title
+ * substring; an absent target keeps the whole catalog.
+ */
+export function selectViewTarget(catalog: PacketCatalog, target: string | undefined): ViewTargetSelection {
+  const raw = target?.trim();
+  if (raw === undefined || raw === "") {
+    return { ok: true, packets: catalog.packets, decisions: catalog.decisions };
+  }
+  const byId = catalog.packets.filter((packet) => packet.bundleId === raw);
+  const exact = byId.length > 0 ? byId : catalog.packets.filter((packet) => packet.relPath === raw);
+  const needle = raw.toLowerCase();
+  const matches = exact.length > 0
+    ? exact
+    : catalog.packets.filter((packet) => packet.title.toLowerCase().includes(needle));
+  if (matches.length === 0) {
+    return {
+      ok: false,
+      refusal: {
+        status: 404,
+        code: "view.target-not-found",
+        path: raw,
+        reason: `no view packet matches target ${JSON.stringify(raw)}`,
+        recovery: "Run mstar view decisions --pending to list bundle ids and titles, then pass an exact bundle id, relPath, or unique title substring.",
+      },
+    };
+  }
+  if (matches.length > 1) {
+    return {
+      ok: false,
+      refusal: {
+        status: 409,
+        code: "view.target-ambiguous",
+        path: raw,
+        reason: `target ${JSON.stringify(raw)} matches ${matches.length} view packets`,
+        recovery: "Pass --target with an exact bundle id or relPath from mstar view decisions --pending.",
+      },
+    };
+  }
+  const packet = matches[0]!;
+  return {
+    ok: true,
+    packets: [packet],
+    decisions: catalog.decisions.filter((decision) => decision.bundleId === packet.bundleId),
+  };
 }
 
 /** Build the client-facing packet index, sandbox capabilities, and pending decisions. */

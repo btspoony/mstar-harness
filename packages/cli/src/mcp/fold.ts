@@ -78,6 +78,7 @@ export const FAMILY_PURPOSE: Readonly<Record<string, string>> = {
   doctor: "Validate the host setup for one supported target.",
   host: "Host detection, skill-root resolution and plugin package validation.",
   dashboard: "Start the Morning Star dashboard on 127.0.0.1: read views and a bounded milestone write route (revision CAS).",
+  view: "Review Packet Workbench: serve review packets and owner decisions over a local, Tailscale, or LAN listener, or read pending decisions and receipt history without starting a server.",
   schema: "Bounded command-contract discovery: one leaf command, a family list or a payload schema.",
 };
 

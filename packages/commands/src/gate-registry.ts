@@ -352,6 +352,15 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     recovery: { registrationId: "dashboard.harness-unavailable" },
     testSelector: "packages/commands/src/families/dashboard.test.ts::refuses dashboard.harness-unavailable when no harness root resolves",
   },
+  {
+    id: "view.serve",
+    risk: "destructive-or-privileged",
+    owner: "ops-engineer",
+    trigger: "opens a review workbench listener and exposes its owner-decision append route",
+    protectedRisk: "a long-lived local service that appends owner decisions to bundle files after the operator believed the workbench was read-only or narrowed to another target",
+    recovery: { registrationId: "view.harness-unavailable" },
+    testSelector: "packages/commands/src/families/view.test.ts::serve and decisions refuse without a harness root before touching effects",
+  },
 ];
 
 /**
@@ -578,6 +587,7 @@ const READS: readonly string[] = [
   "host.detect",
   "host.skill-root",
   "harness.report",
+  "view.decisions",
   "schema",
 ];
 

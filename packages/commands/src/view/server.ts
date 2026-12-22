@@ -8,7 +8,7 @@ import type { Socket } from "node:net";
 import { resolveHarnessDir } from "@mstar-harness/engine/kernel";
 import { renderViewMarkdown, resolveViewRoots, type ViewRoots } from "@mstar-harness/engine/view";
 import { viewCss, viewHtml, viewJs } from "./assets.generated.js";
-import { appendDecision, buildPacketCatalog, parseDecisionInput, readDecisionRecords } from "./decisions.js";
+import { appendDecision, buildPacketCatalog, parseDecisionInput, readDecisionRecords, selectViewTarget } from "./decisions.js";
 import { createViewEventHub, type ViewEventHub } from "./events.js";
 import { resolveBindAddress } from "./network.js";
 import {
@@ -179,6 +179,7 @@ type RequestContext = {
   roots: ViewRoots;
   readOnly: boolean;
   lang: StartViewOptions["lang"];
+  target: string | undefined;
 };
 
 function expectedOrigin(ctx: RequestContext): string {
@@ -414,6 +415,7 @@ function createViewHandler(
       roots,
       readOnly: options.readOnly === true,
       lang: options.lang ?? "auto",
+      target: options.target,
     };
 
     const pathname = url.pathname;
@@ -492,14 +494,24 @@ function createViewHandler(
           sendRefusal(res, makeRefusal(403, "view.method-not-allowed", pathname, "only GET is allowed for the packet index", "reload the workbench page"));
           return;
         }
-        const catalog = buildPacketCatalog(roots, secret);
-        sendJson(res, 200, { packets: catalog.packets, readOnly: ctx.readOnly });
+        const selected = selectViewTarget(buildPacketCatalog(roots, secret), ctx.target);
+        if (!selected.ok) {
+          sendRefusal(res, selected.refusal);
+          return;
+        }
+        sendJson(res, 200, { packets: selected.packets, readOnly: ctx.readOnly });
         return;
       }
       if (pathname === "/api/decisions") {
         if (method === "GET") {
-          const catalog = buildPacketCatalog(roots, secret);
-          sendJson(res, 200, { decisions: catalog.decisions, records: readDecisionRecords(roots), readOnly: ctx.readOnly });
+          const selected = selectViewTarget(buildPacketCatalog(roots, secret), ctx.target);
+          if (!selected.ok) {
+            sendRefusal(res, selected.refusal);
+            return;
+          }
+          const allowed = new Set(selected.packets.map((packet) => packet.bundleId));
+          const records = readDecisionRecords(roots).filter((record) => allowed.has(record.bundleId));
+          sendJson(res, 200, { decisions: selected.decisions, records, readOnly: ctx.readOnly });
           return;
         }
         if (method === "POST") {
@@ -547,8 +559,16 @@ export async function startView(options: StartViewOptions = {}): Promise<Running
   const bind = resolveBindAddress(options.bind, networkInterfaces());
   if (!bind.ok) throw new Error(`${bind.reason}; ${bind.recovery}`);
   const bindHost = bind.host;
-  const session = createSession();
   const secret = randomBytes(32).toString("hex");
+  const preflight = selectViewTarget(buildPacketCatalog(roots, secret), options.target);
+  if (!preflight.ok) {
+    throw Object.assign(new Error(preflight.refusal.reason), {
+      code: preflight.refusal.code,
+      recovery: preflight.refusal.recovery,
+      status: preflight.refusal.status,
+    });
+  }
+  const session = createSession();
   const sseClients = new Set<ServerResponse>();
   const sockets = new Set<Socket>();
 
