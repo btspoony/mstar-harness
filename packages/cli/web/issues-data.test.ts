@@ -292,7 +292,7 @@ describe("the detail read", () => {
         status: 503,
         headers: { "content-type": "application/json" },
       })) as unknown as typeof fetch;
-    const result = await readIssueDetail(refused, "I-870");
+    const result = await readIssueDetail(refused, "I-1");
     expect(result).toEqual({ status: "error", message: "the store is staged" });
     expect(issueDetailOutcome(result).kind).toBe("failed");
   });
