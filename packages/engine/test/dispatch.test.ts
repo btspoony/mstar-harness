@@ -209,6 +209,8 @@ describe("validateAssignmentFields — required field matrix", () => {
       "none (not authorized)",
       "forbidden (grants no subagents)",
       "forbidden (permits nothing)",
+      "forbidden (permits not even one agent)",
+      "forbidden (permits no more than zero agents)",
       "none \u2014 enables no agents",
       "none \u2014 leaf executor",
       "n/a",
