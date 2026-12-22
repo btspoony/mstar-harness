@@ -42,7 +42,7 @@ Dual override 的 initial wave 需要两个角色 ID 分别为 `qc-specialist`�
 - **`Findings cleanup: zero-residual`**（显式 opt-in）：可修的 Warning / Suggestion / Critical 走 fix-now + targeted re-review，不留作 open issue 配 `Approve with residuals` 收口；`nit` 当场修或丢弃（不捕获）。仅真 blocker-defer 可留 open（不含 `critical`，`critical` 须当场修复或走显式 risk acceptance 并按 §4 关闭）。
 - **`Findings cleanup: allow-residual`**（默认）：阻断项修复后仍有 Warning / Suggestion 或技术债时，在离 `InReview` 前捕获为该 plan 的 linked open issues；`Approve with residuals` 仅在无 open `Critical` 时可用。汇总与各报告面披露 open 清单（issue id + severity + tracking location；close 面另含 blocker-defer 标记；无 open 时写 `N/A — none open`）。
 - `severity` 枚举以 `mstar-artifacts/references/status-and-residuals.md` 为准；关闭由 issue-store contract §4 的关闭权威独立执行（`resolved` / `waived` / `duplicate` / `superseded`；计划内 `mstar plan issue-close`），捕获不等于关闭。
-- 主 plan 仅作索引，非唯一 SSOT。Red 硬阻断仅限未解 `Critical`、`zero-residual` opt-in 未清 findings（`coordination.findings-open`）或未处置 Steering Memo（`coordination.steering-unresolved`）；`allow-residual` 下缺失本地 QC/披露软着陆为 Yellow `recovery.warnings[]`（`completion.qc-advisory` / `completion.acceptance-advisory` → **`mstar-phase-gates`**）。
+- 主 plan 仅作索引，非唯一 SSOT（→ `mstar-artifacts/references/status-and-residuals.md`）。Red 硬阻断仅限未解 `Critical`、`zero-residual` opt-in 未清 findings（`coordination.findings-open`）或未处置 Steering Memo（`coordination.steering-unresolved`）；`allow-residual` 下缺失本地 QC/披露软着陆为 Yellow `recovery.warnings[]`（`completion.qc-advisory` / `completion.acceptance-advisory` → **`mstar-phase-gates`**）。
 
 ### Finding 关闭与验证
 

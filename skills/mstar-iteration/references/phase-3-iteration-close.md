@@ -72,7 +72,7 @@ PM 在全部 plan `Done` 后于 **delivery worktree**（`delivery_worktree_path`
 
 在主 checkout 提交会让 promoted specs/ADR 脱离交付线 PR。`git add` 前先在 `delivery_worktree_path` 核验：
 
-1. 解析 `<delivery-head-commit>`：`delivery.head_ref^{commit}` → `delivery.base_sha` → 注册 `branch.base` commit（仍缺则 STOP 按受守卫入口补齐）。
+1. 解析 `<delivery-head-commit>`：`delivery.head_ref^{commit}` → `delivery.base_sha` → 注册 `branch.base` commit（仍缺则 STOP 按受守卫入口补齐）。声明了 `delivery.base_sha` 时它为权威 pinned base：不可解析则失败，不静默回退到移动后的 `branch.base`。
 2. 核对 `git -C <delivery-worktree-path> rev-parse HEAD === <delivery-head-commit>`（工作树此时预期含 §3.2–§3.4 未提交改动）。engine 可用时先跑 `mstar iteration next --iteration <id> --delivery-head <delivery.head_ref> --target <target_branch>`，确认无 `EXIT_DELIVERY_HEAD_MISMATCH` / `EXIT_PR_BASE_MISMATCH`。
 3. mismatch 时不提交：先在 clean checkout `git checkout --detach '<delivery-head-commit>'` 对齐，再重做写入并重跑 checklist。
 
