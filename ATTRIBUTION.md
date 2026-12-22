@@ -83,13 +83,13 @@ Bundled auxiliary skills and Layer 3 distillations derived from [cursor/plugins 
 | `pstack/skills/why` | `skills/why/SKILL.md` | Verbatim import (non-runtime-entry auxiliary asset) |
 | `pstack/skills/teach` (folded with `how` mechanics, `why` archaeology, and `unslop`) | `skills/teach/SKILL.md` | Adapted host-agnostic auxiliary asset (non-runtime-entry) |
 
-### Layer 3 skills and distilled owners
+### Layer 3 skills, thin command packs, and distilled owners
 
 | Target surface | Role / scope |
 | --- | --- |
-| `skills/mstar-man/` (`SKILL.md`, `references/troubleshooting.md`) | New Layer 3 pure domain method: state-aware read-only manual and entry/skill/command router |
-| `skills/mstar-blast-radius/SKILL.md` | New Layer 3 pure domain method: non-grep change-impact analysis and 5-rung safety evidence ladder |
-| `skills/mstar-perf/` (`SKILL.md`, `references/benchmark-checklist.md`, `references/hillclimb-and-forensics.md`) | New Layer 3 pure domain method: benchmark anti-gaming checklist, profile forensics, and hillclimb measurement discipline |
+| `skills/mstar-man/` (`SKILL.md`, `references/troubleshooting.md`, `references/command-entries/amazing-help.md`); `commands/amazing-help.md` | New Layer 3 pure domain method and thin direct command pack (`/amazing-help`): state-aware read-only manual and entry/skill/command router |
+| `skills/mstar-blast-radius/` (`SKILL.md`, `references/command-entries/amazing-impact-check.md`); `commands/amazing-impact-check.md` | New Layer 3 pure domain method and thin direct command pack (`/amazing-impact-check`): non-grep change-impact analysis and 5-rung safety evidence ladder |
+| `skills/mstar-perf/` (`SKILL.md`, `references/benchmark-checklist.md`, `references/hillclimb-and-forensics.md`, `references/command-entries/amazing-perf-check.md`, `references/direct/perf-forensics.md`); `commands/amazing-perf-check.md` | New Layer 3 pure domain method and thin direct command pack (`/amazing-perf-check`): benchmark anti-gaming checklist, profile forensics, and hillclimb measurement discipline |
 | `skills/mstar-coding-behavior/` (`SKILL.md`, `references/engineering-disciplines.md`, `references/comment-cleanup.md`, `references/evidence-selection.md`) | Six tactical engineering disciplines (attack the premise, idempotency, boundary discipline, etc.), live-path/history check for thin constraint comments, and benchmark evidence pointer to `mstar-perf` |
 | `skills/mstar-verification/` (`SKILL.md`, `references/execution/project-verify-harness.md`) | Project-local `verify-<app>` harness bootstrap and feature-map guidance |
 | `skills/mstar-skill-authoring/references/agent-text-ablation.md` | Sanitized naming, no chain-eliciting cues, position/verbosity-bias controls, negative-control task, and intention-to-treat (ITT) reporting |

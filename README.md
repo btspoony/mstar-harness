@@ -130,11 +130,32 @@ Quick install per host (full options in [`INSTALL.md`](INSTALL.md)):
 | `/amazing-test-audit [scope] [quick\|deep] [campaign]` | Read-only audit of the test surface producing plans to prune, repair, consolidate, or relocate tests. |
 | `/amazing-wish [product\|goal] [constraints]` | Rewrites one product desire into a bold 10×/100× wish with the cheapest falsifying experiment and a reusable prompt. |
 | `/amazing-e2e-check [environment] [scenarios]` | Runs explicitly requested browser, device, or installed-deployment scenarios inside a separate `external-e2e` workflow. |
+| `/amazing-help [question\|topic\|symptom]` | Read-only state-aware manual and entry/skill/troubleshooting router. |
+| `/amazing-impact-check [pr\|branch\|scope]` | Read-only non-grep change-impact analysis with a 5-rung safety proof ladder. |
+| `/amazing-perf-check [vet\|forensics] [target\|artifact]` | Read-only benchmark anti-gaming checklist, mantras, and trace/live forensics. |
 | `/codebase-comment-cleanup [path\|subsystem] [dry-run]` | Triages comments into delete / ADR / issue / keep-with-shape; the per-PR ratchet checks touched comments. |
 | `/codebase-arch-governance [path\|subsystem] [dry-run] [rounds N]` | Converges the codebase in closed verified batches: one lowest-complexity change per batch, migrating every caller and retiring replaced paths. |
 | `/codebase-skills-improve [path\|subsystem] [dry-run]` | Audits and trims agent-facing text, lifting each requirement to its strongest carrier. |
 
 Lead review rounds publish GitHub `COMMENT` reviews upon explicit Owner authorization; `/amazing-e2e-check` runs upon explicit request and environment authorization. Arguments and owning skills live in [`docs/commands.md`](docs/commands.md), and `mstar-feedback` exports one sanitized task feedback report on request ([roles and skills](docs/runtime-reference.md#roles-and-skills)).
+
+### Bundled auxiliary skills
+
+Nine standalone zero-ceremony auxiliary skills load on demand with no plan row, lifecycle, or store (referenced in standard workflows where useful):
+
+| Skill | When to use |
+| --- | --- |
+| `grill-me` | Stress-test a plan or design branch by branch until shared understanding is reached. |
+| `bro` | Restate the last message in plain human language with no jargon. |
+| `ketchup` | Catch the Owner up on what changed in this chat, plus every pending decision. |
+| `teach` | Walk through a change, module, or subsystem plainly so a reader actually understands it. |
+| `why` | Return cited rationale and tradeoffs for why code, a decision, or a threshold exists. |
+| `reframe` | Teach expert vocabulary from neighboring fields, then rewrite the problem description with it. |
+| `sharpen` | Make a task deeper rather than bigger, then rewrite its prompt. |
+| `unslop` | Cut AI phrasing tells from prose, docs, or PR text. |
+| `technical-writing` | Layered technical-writing standard (Diátaxis, Google developer style, STE, Global English). |
+
+See [`ATTRIBUTION.md`](ATTRIBUTION.md) for third-party provenance (including `pstack`).
 
 ## Workflow
 

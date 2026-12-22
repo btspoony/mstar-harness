@@ -53,6 +53,7 @@ Return a concise structured report with these five sections:
 
 | When | Open |
 | --- | --- |
+| Direct `/amazing-impact-check` read-only task card | `references/command-entries/amazing-impact-check.md` |
 | Populating `Door` and `Blast radius` in a PR body | `mstar-roles/references/project-manager/pr-description.md` (§ Merge danger) |
 | Broader codebase, PR, security, or test-suite audit | `mstar-audit` |
 | Explaining why existing code or a threshold has its shape | `why` |

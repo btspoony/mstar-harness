@@ -27,7 +27,7 @@ Lifecycle-independent (Layer 3 pure domain method). Load on demand from the call
 | Layer 0 | `pm` | Single-plan or hotfix delivery lead via `project-manager` (plan → SDD → QC → PM Acceptance → PR) |
 | Layer 0 | `pm-iteration` | Multi-plan iteration lifecycle with direction lock, stacked layer PRs, iteration-close, and Workflow Close Out |
 | Layer 0 | `drt` | Direct single-seat leaf execution or verification with no plan row, Done, or delivery chain |
-| Direct | `/amazing-wish`, `/amazing-audit`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check` | Scoped direct command entry for wish analysis, codebase/PR/test audit, or explicitly authorized E2E |
+| Direct | `/amazing-help`, `/amazing-impact-check`, `/amazing-perf-check`, `/amazing-wish`, `/amazing-audit`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check` | Scoped direct command entry for manual routing, blast-radius proof, perf vetting/forensics, wish analysis, codebase/PR/test audit, or explicitly authorized E2E |
 | Direct | `/codebase-arch-governance`, `/codebase-comment-cleanup`, `/codebase-skills-improve` | Direct governance, comment-cleanup, and skill-corpus improvement sweeps |
 | Layer 3 | `mstar-blast-radius` | Non-grep change impact analysis and executable safety proof for a diff |
 | Layer 3 | `mstar-perf` | Performance measurement vetting, trace/live forensics, and metric-driven hillclimb |
@@ -71,6 +71,7 @@ For any skill directory absent from the table, read its frontmatter `description
 
 | When | Open |
 | --- | --- |
+| Direct `/amazing-help` read-only task card | `references/command-entries/amazing-help.md` |
 | Troubleshooting missing `.mstar/`, worktree refusals, drift/lint failures, missing `orche` channel, verification warnings, stalled PR loops, or version drift | `references/troubleshooting.md` |
 | Lifecycle authority, global index, and standalone contract | `mstar-harness-core` |
 | CLI command families, exit codes, and refusal codes | `mstar-use-cli` (`mstar-use-cli/references/checks-and-lints.md`) |

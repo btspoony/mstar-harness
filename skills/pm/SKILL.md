@@ -45,3 +45,4 @@ Entry selects `project-manager` and executes its gates; loading this shim is not
 
 - Open `mstar-roles/references/project-manager.md` when running PM procedures, dispatch, gates or closure
 - Open the active `mstar-host` reference when checking host entry and routing
+- Open bundled `ketchup` when catching the Owner up after an autonomous run, or `teach` when walking through delivered changes plainly.
