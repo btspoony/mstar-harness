@@ -71,7 +71,7 @@ Live capture and closure use § Issue capture and contract §4 closure authority
 ## Decision Rules
 
 - **Issue store only**: new captures write issues (→ § Issue capture); historical registers remain read-only and must never be dual-written.
-- **Batch 原子性与 delete 语义**：`issue batch` 的单事务是原子边界（1–100 ops，batch 级 replay 幂等），不做逐 item 尽力而为；`delete` 不在 op vocabulary 中，退役只经 `close` + `disposition: obsolete`——两者都不产生第二套写路径。
+- **Batch 原子性与 delete 语义**：`local`/`mirror` 下 `issue batch` 的单事务是原子边界（1–100 ops，batch 级 replay 幂等）；`remote` 下 admission 原子入队、结算可逐项完成；`delete` 不在 op vocabulary 中，退役只经 `close` + `disposition: obsolete`——两者都不产生第二套写路径。
 - **fail-loud handoff**：捕获前必须过 engine 校验；malformed → reject + rewrite，绝不静默降级写入。
 - **severity 是机器字段**：QC 报告的 Critical / Warning / Suggestion 是**章节标题**，不得逐字抄入 JSON `severity`。
 - **仓库级唯一 scope**：所有流程（单 plan、hotfix、iteration）统一走仓库 issue store，无 `project_id` 或 `_default` 分支，字段与关闭权威不变。
