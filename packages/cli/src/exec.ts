@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 
-export type RunCliCommandOptions = {
+type RunCliCommandOptions = {
   cwd?: string;
   timeoutMs?: number;
   env?: NodeJS.ProcessEnv;

@@ -47,7 +47,7 @@ export type ModelSelections = {
 
 /** What an install-mode run left behind. `pluginVersion` is the version that is
  *  actually installed or linked afterwards, not the one that was requested. */
-export type InstallInitResult = {
+type InstallInitResult = {
   location: string;
   notes: string[];
   pluginVersion?: string;
