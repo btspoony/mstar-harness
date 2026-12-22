@@ -25,9 +25,6 @@ import { asRecord } from './_shared.ts'
 import { TEAM_DISPATCH_TOOLS } from './dispatch.ts'
 import type { SettleOutcome } from './agent-flow.ts'
 
-/** The stop reason vocabulary `subagent/end` carries (`SubagentStopReason`). */
-export type TeamStopReason = 'completed' | 'aborted' | 'error' | 'max-tokens' | 'refusal'
-
 /** The structural subagent service surface the ledger needs from `ctx.subagents`. */
 export interface SubagentSurface {
   /** Resolve one member name visible to `caller` to that child's `SessionId`. */
