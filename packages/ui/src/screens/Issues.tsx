@@ -242,7 +242,7 @@ export function Issues(props: IssuesProps) {
             fields={filterFields(copy, props.options, filters)}
             onFieldChange={(key, value) =>
               props.onQueryChange({
-                // A filter change starts a new result set, so the offset resets.
+                // why: A filter change starts a new result set, so the offset resets.
                 filters: { ...filters, [key]: value } as IssueFilters,
                 offset: 0,
               })
