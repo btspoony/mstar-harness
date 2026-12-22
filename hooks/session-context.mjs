@@ -7080,7 +7080,7 @@ end;
 `).filter((line) => line.startsWith(".mstar/") || line.startsWith("!.mstar/")).map((line) => line.trim());
 });
 
-// packages/engine/dist/chunks/index-z6hn5xbk.js
+// packages/engine/dist/chunks/index-ctaercyb.js
 import { createRequire } from "node:module";
 import { createHash as createHash2, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -7703,8 +7703,13 @@ function gitProbe(mainRoot, args) {
 function selectorUnavailable(cause) {
   throw new CollaborationIdentityError2("remote.selector-unavailable", `${cause}. A selector is authority only as read from a live lookup of ${AUTHORITY_REF2} at the canonical origin, so ` + `no authority was selected: restore Git access to that origin (publishing the reviewed selector when it is ` + `genuinely missing), then re-run`, SELECTOR_UNAVAILABLE_RECOVERY);
 }
-function selectorStale(cause, recovery) {
-  const supported = recovery ?? DEFAULT_STALE_BINDING_RECOVERY;
+function defaultStaleBindingRecovery(context) {
+  const hasBinding = context !== undefined && existsSync22(join22(context.harnessDir, COLLABORATION_BINDING_FILE2));
+  const bindingClause = hasBinding ? `, this checkout's recorded binding in ${COLLABORATION_BINDING_FILE2} inside the control harness directory,` : "";
+  return `The selector facts this operation depends on cannot be confirmed: inspect the published selector at the canonical ` + `origin${bindingClause} and the declared [${COLLABORATION_SECTION2}] mode; correct whichever is wrong, then re-run; ` + `the operation stopped instead of continuing under an unconfirmed selector`;
+}
+function selectorStale(cause, recovery, context) {
+  const supported = recovery ?? defaultStaleBindingRecovery(context);
   throw new CollaborationIdentityError2("collaboration.stale-binding", `${cause}. ${supported}`, supported);
 }
 function lookupSelector(mainRoot) {
@@ -7854,7 +7859,7 @@ function parseSelectorPrevious(raw, generation) {
   }
   return { selectorCommit: previous.selectorCommit, generation: prior, mode: previous.mode };
 }
-function parseSelectorCutover(raw, previous, phase) {
+function parseSelectorCutover(raw, previous, phase, context) {
   if (raw === null) {
     if (previous !== null)
       selectorUnavailable("The selector advances a generation without its cutover record");
@@ -7878,10 +7883,10 @@ function parseSelectorCutover(raw, previous, phase) {
     selectorUnavailable("The selector's cutover verified target digest is not a canonical SHA-256");
   }
   if (phase === "active" && cutover.sourceFenced !== true) {
-    selectorStale("The selector is active but its cutover is not source-fenced");
+    selectorStale("The selector is active but its cutover is not source-fenced", undefined, context);
   }
   if (phase === "active" && cutover.pendingOperationIds.length !== 0) {
-    selectorStale("The selector is active while its cutover still lists pending operations");
+    selectorStale("The selector is active while its cutover still lists pending operations", undefined, context);
   }
   return {
     operator: cutover.operator,
@@ -7891,7 +7896,7 @@ function parseSelectorCutover(raw, previous, phase) {
     verifiedTargetDigest: cutover.verifiedTargetDigest
   };
 }
-function parseSelector(raw, repoKey, mode, declaredMode) {
+function parseSelector(raw, repoKey, mode, declaredMode, context) {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw))
     selectorUnavailable("The selector payload is not an object");
   const body = raw;
@@ -7899,7 +7904,7 @@ function parseSelector(raw, repoKey, mode, declaredMode) {
     selectorUnavailable("The selector payload version is unavailable; version 1 selectors are retired. Publish a reviewed version 2 " + "selector with mstar store collaboration remote bind, or withdraw and re-bind the repository through the " + "reviewed collaboration transition");
   }
   if (body.repoKey !== repoKey) {
-    selectorStale(`The published selector belongs to repository ${String(body.repoKey)}, not this checkout's ${repoKey}`);
+    selectorStale(`The published selector belongs to repository ${String(body.repoKey)}, not this checkout's ${repoKey}`, undefined, context);
   }
   const generation = positiveInteger(body.generation, "generation");
   const selectorMode = body.mode;
@@ -7914,7 +7919,7 @@ function parseSelector(raw, repoKey, mode, declaredMode) {
   }
   const binding = parseSelectorBinding(body.binding, selectorMode);
   const previous = parseSelectorPrevious(body.previous, generation);
-  const cutover = parseSelectorCutover(body.cutover, previous, body.phase);
+  const cutover = parseSelectorCutover(body.cutover, previous, body.phase, context);
   return {
     version: 2,
     repoKey,
@@ -7935,7 +7940,7 @@ function observedSelector(context) {
     const code = error !== null && typeof error === "object" && "code" in error ? String(error.code) : "";
     if (code === "ENOENT")
       return null;
-    selectorStale(`The selector observation at ${path} exists but cannot be read (${code || "unknown"})`);
+    selectorStale(`The selector observation at ${path} exists but cannot be read (${code || "unknown"})`, undefined, context);
   }
   let raw;
   try {
@@ -7947,7 +7952,7 @@ function observedSelector(context) {
   const generation = body.generation;
   const valid = typeof body.repoKey === "string" && body.repoKey !== "" && typeof body.selectorCommit === "string" && GIT_OBJECT_ID.test(body.selectorCommit) && (generation === undefined || typeof generation === "number" && Number.isSafeInteger(generation) && generation > 0);
   if (!valid)
-    selectorStale(`The selector observation at ${path} is malformed`);
+    selectorStale(`The selector observation at ${path} is malformed`, undefined, context);
   return {
     repoKey: body.repoKey,
     selectorCommit: body.selectorCommit,
@@ -8019,7 +8024,7 @@ function resolvePublishedSelector(context, mainRoot, repoKey, mode, declaredMode
   confirmSelector(context, mainRoot, repoKey, commit);
   let selector;
   try {
-    selector = parseSelector(payload, repoKey, mode, declaredMode);
+    selector = parseSelector(payload, repoKey, mode, declaredMode, context);
   } catch (error) {
     recordObservedSelector(context, { repoKey, selectorCommit: commit });
     throw error;
@@ -8075,11 +8080,12 @@ function assertSelectionUnchanged2(context, location) {
   if (mainRoot === null)
     unresolved("Git could not name the main checkout that owns this harness");
   if (resolveMode(readConfig(mainRoot).mode) !== location.mode) {
-    selectorStale(`The ${MSTARC_FILE2} collaboration mode changed while this mutation was being prepared (resolved ${location.mode})`);
+    selectorStale(`The ${MSTARC_FILE2} collaboration mode changed while this mutation was being prepared (resolved ${location.mode})`, undefined, context);
   }
   if (readOrigin(mainRoot) === null) {
-    if (location.selection !== undefined)
-      selectorStale("an origin-less scope cannot hold a checked selector");
+    if (location.selection !== undefined) {
+      selectorStale("an origin-less scope cannot hold a checked selector", undefined, context);
+    }
     return;
   }
   const live = lookupSelector(mainRoot);
@@ -8091,13 +8097,13 @@ function assertSelectionUnchanged2(context, location) {
       selectorStale(`The origin's ${AUTHORITY_REF2} no longer names the checked commit ${location.selection.commit} (the ref was deleted)`, SELECTOR_SELECTION_ABSENT_RECOVERY);
     }
     if (live.commit !== location.selection.commit) {
-      selectorStale(`The origin's ${AUTHORITY_REF2} no longer names the checked commit ${location.selection.commit} ` + `(it now names ${live.commit})`);
+      selectorStale(`The origin's ${AUTHORITY_REF2} no longer names the checked commit ${location.selection.commit} ` + `(it now names ${live.commit})`, undefined, context);
     }
     return;
   }
   if (live.state === "found") {
     recordObservedSelector(context, { repoKey: location.repoKey, selectorCommit: live.commit });
-    selectorStale(`The origin's ${AUTHORITY_REF2} now names ${live.commit}, but this mutation was admitted without a live selector`);
+    selectorStale(`The origin's ${AUTHORITY_REF2} now names ${live.commit}, but this mutation was admitted without a live selector`, undefined, context);
   }
   if (live.state === "unavailable" && location.mode === "remote") {
     selectorUnavailable(`This checkout declares remote collaboration and Git could not re-check the collaboration selector at the origin ` + `remote`);
@@ -9095,7 +9101,7 @@ insert into execution_meta(id, protocol_version, authority_state, revision, root
 values (1, 1, 'staged', 1, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
 insert into projection_meta(id, generation, format_version, source_set_hash, built_at, checked_at, freshness, last_error_json)
 values (1, null, 1, null, null, strftime('%Y-%m-%dT%H:%M:%fZ','now'), 'unavailable', null);
-`, MIGRATIONS2, EXECUTION_TABLE_NAMES, OTHER_GENERATION_RECOVERY, COLLABORATION_HELD_TABLES, READ_OPEN_ATTEMPTS2 = 5, READ_OPEN_BACKOFF_MS2 = 5, dshTransactions, AUTHORITY_REF2 = "refs/heads/mstar-collaboration-authority", AUTHORITY_FILE2 = "authority.json", COLLABORATION_BINDING_FILE2 = "collaboration-binding.json", SELECTOR_OBSERVATION_FILE = "collaboration-selector-observation.json", CollaborationIdentityError2, SAFE_SEGMENT, SAFE_REPO_ID, DEFAULT_PORT, SAFE_HOST, SELECTOR_UNAVAILABLE_RECOVERY, DEFAULT_STALE_BINDING_RECOVERY, SELECTOR_OBSERVED_ABSENT_RECOVERY, SELECTOR_BINDING_ABSENT_RECOVERY, SELECTOR_OBSERVED_UNAVAILABLE_RECOVERY, SELECTOR_BINDING_UNAVAILABLE_RECOVERY, SELECTOR_SELECTION_ABSENT_RECOVERY, LINEAR_ID, GITHUB_ID2, GITHUB_OWNER2, GITHUB_REPO2, CANONICAL_SHA256, LINEAR_PUBLIC_OPT_IN_RECOVERY, GIT_OBJECT_ID, RESERVED_AUTHORITY_BASENAMES, COLLABORATION_GITHUB_PROVIDER_VERSION = 13, COLLABORATION_GITHUB_PROVIDER_NAME = "collaboration-github-provider", COLLABORATION_GITHUB_PROVIDER_SQL = `
+`, MIGRATIONS2, EXECUTION_TABLE_NAMES, OTHER_GENERATION_RECOVERY, COLLABORATION_HELD_TABLES, READ_OPEN_ATTEMPTS2 = 5, READ_OPEN_BACKOFF_MS2 = 5, dshTransactions, AUTHORITY_REF2 = "refs/heads/mstar-collaboration-authority", AUTHORITY_FILE2 = "authority.json", COLLABORATION_BINDING_FILE2 = "collaboration-binding.json", SELECTOR_OBSERVATION_FILE = "collaboration-selector-observation.json", CollaborationIdentityError2, SAFE_SEGMENT, SAFE_REPO_ID, DEFAULT_PORT, SAFE_HOST, SELECTOR_UNAVAILABLE_RECOVERY, SELECTOR_OBSERVED_ABSENT_RECOVERY, SELECTOR_BINDING_ABSENT_RECOVERY, SELECTOR_OBSERVED_UNAVAILABLE_RECOVERY, SELECTOR_BINDING_UNAVAILABLE_RECOVERY, SELECTOR_SELECTION_ABSENT_RECOVERY, LINEAR_ID, GITHUB_ID2, GITHUB_OWNER2, GITHUB_REPO2, CANONICAL_SHA256, LINEAR_PUBLIC_OPT_IN_RECOVERY, GIT_OBJECT_ID, RESERVED_AUTHORITY_BASENAMES, COLLABORATION_GITHUB_PROVIDER_VERSION = 13, COLLABORATION_GITHUB_PROVIDER_NAME = "collaboration-github-provider", COLLABORATION_GITHUB_PROVIDER_SQL = `
 pragma defer_foreign_keys = ON;
 create table remote_outbox_receipts_v13_stage as select * from remote_outbox_receipts;
 create table remote_outbox_v13_stage as select * from remote_outbox;
@@ -9852,7 +9858,7 @@ update remote_observations
       code = 'remote.reobserve-required', snapshot_json = null
   where snapshot_json is not null;
 `, COLLABORATION_CATALOG_FREE_SCHEMA, COLLABORATION_REPOSITORY_SCOPE_SCHEMA, COLLABORATION_GITHUB_PROVIDER_SCHEMA, COLLABORATION_MIGRATIONS2, COLLABORATION_REMOTE_TABLES, COLLABORATION_OUTBOX_TABLES, COLLABORATION_V7_TABLES, COLLABORATION_CATALOG_TABLES, COLLABORATION_V8_TABLES, COLLABORATION_V11_TABLES, COLLABORATION_DROPPED_TABLES, COLLABORATION_TABLES, COLLABORATION_V1_COLUMNS2, COLLABORATION_COLUMNS2, COLLABORATION_V2_COLUMNS, COLLABORATION_OUTBOX_COLUMNS, COLLABORATION_MOVE_COLUMNS, COLLABORATION_ROUTE_COLUMNS, COLLABORATION_V3_COLUMNS, COLLABORATION_V4_COLUMNS, COLLABORATION_V5_ROUTE_COLUMNS, COLLABORATION_V6_COLUMNS, COLLABORATION_V7_COLUMNS, COLLABORATION_V8_COLUMNS, COLLABORATION_V9_COLUMNS, COLLABORATION_V10_COLUMNS, COLLABORATION_V11_COLUMNS2, COLLABORATION_V12_COLUMNS2, COLLABORATION_CURRENT_COLUMNS2, COLLABORATION_KEY_LAYOUT_V2, COLLABORATION_KEY_LAYOUT_OUTBOX, COLLABORATION_KEY_LAYOUT, COLLABORATION_KEY_LAYOUT_MOVE, COLLABORATION_KEY_LAYOUT_ROUTE, COLLABORATION_KEY_LAYOUT_CURRENT, COLLABORATION_KEY_LAYOUT_PROJECTS, COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS, COLLABORATION_KEY_LAYOUT_CATALOG_HOME, COLLABORATION_KEY_LAYOUT_REPOSITORY_SCOPE, COLLABORATION_KEY_LAYOUT_V13, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH, COLLABORATION_MOVE_TABLES, COLLABORATION_V6_TABLES, COLLABORATION_V3_TABLES, COLLABORATION_V2_TABLES, COLLABORATION_V1_TABLES, PASS_THROUGH_STORE_CODES, TRANSACTION_CONTROL_KEYWORDS, CARRIED_BINDING_COLUMNS, CARRIED_INTENT_COLUMNS, SELECTOR_COMMIT, REMOTE_CACHE_RECOVERY_TABLES, RECOVERY_FORBIDDEN_FORM, RECOVERY_FORBIDDEN_REPLACE;
-var init_index_z6hn5xbk = __esm(() => {
+var init_index_ctaercyb = __esm(() => {
   init_index_y9ygphr9();
   RUNTIME_GLOBAL = globalThis;
   SCHEMA_VERSION_TABLE_SQL2 = "create table schema_version(" + "version integer primary key," + "name text not null unique," + "checksum text not null," + "applied_at text not null)";
@@ -9901,7 +9907,6 @@ var init_index_z6hn5xbk = __esm(() => {
   DEFAULT_PORT = { "https:": "443", "http:": "80", "ssh:": "22" };
   SAFE_HOST = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?))*$/;
   SELECTOR_UNAVAILABLE_RECOVERY = `Restore Git access to the canonical origin and re-run; publish the reviewed ${AUTHORITY_REF2} only when the origin ` + `genuinely publishes none, never as a substitute for a reachable origin. Any state an earlier stage committed stays ` + `as that stage's own receipt records`;
-  DEFAULT_STALE_BINDING_RECOVERY = `The selector facts this operation depends on cannot be confirmed: inspect the published selector at the canonical ` + `origin, this checkout's recorded binding in ${COLLABORATION_BINDING_FILE2} beside the control harness, and the ` + `declared [${COLLABORATION_SECTION2}] mode; correct whichever is wrong, then re-run; the operation stopped instead of ` + `continuing under an unconfirmed selector`;
   SELECTOR_OBSERVED_ABSENT_RECOVERY = `Re-publish the reviewed ${AUTHORITY_REF2} at the canonical origin, then re-run; this checkout keeps the observation ` + `it recorded, so a mode change alone does not clear the fence and the reviewed and observe verbs cannot bind a ref ` + `the origin does not publish; when the canonical origin genuinely no longer publishes it, clear that observation ` + `deliberately with mstar store collaboration withdraw --harness <abs> --operator <name> --reason <text> --out <abs>`;
   SELECTOR_BINDING_ABSENT_RECOVERY = `Re-publish the reviewed ${AUTHORITY_REF2} at the canonical origin, then re-run; this checkout's recorded remote ` + `binding keeps the fence, so a mode change alone does not clear it and the reviewed and observe verbs cannot bind ` + `a ref the origin does not publish; when the canonical origin genuinely no longer publishes it, clear that ` + `observation deliberately with mstar store collaboration withdraw --harness <abs> --operator <name> --reason <text> --out <abs>`;
   SELECTOR_OBSERVED_UNAVAILABLE_RECOVERY = `Restore Git access to the canonical origin and re-run; this checkout keeps the observation it recorded, so a mode ` + `change alone does not clear the fence, and a publication is justified only once the origin is reachable and ` + `confirmed to publish no ${AUTHORITY_REF2}`;
@@ -11273,7 +11278,7 @@ end;
   RECOVERY_FORBIDDEN_REPLACE = /(?:^|;)\s*replace\s+into\b/;
 });
 
-// packages/engine/dist/chunks/index-8t7bakvz.js
+// packages/engine/dist/chunks/index-9w0tsgbg.js
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 function corruptExecution(detail) {
   return new StoreError2("store.corrupt", `${detail}; the execution authority cannot be verified`);
@@ -11375,9 +11380,9 @@ function createUnitOfWork2() {
   };
 }
 var ownedTransactions, unitOfWork2, STORED_COMPOSITE_KINDS;
-var init_index_8t7bakvz = __esm(() => {
+var init_index_9w0tsgbg = __esm(() => {
   init_index_y9ygphr9();
-  init_index_z6hn5xbk();
+  init_index_ctaercyb();
   ownedTransactions = new AsyncLocalStorage2;
   unitOfWork2 = createUnitOfWork2();
   STORED_COMPOSITE_KINDS = new Set([
@@ -11417,7 +11422,7 @@ var init_index_3a3mvdfc = __esm(() => {
   init_index_y9ygphr9();
 });
 
-// packages/engine/dist/chunks/index-s8fev855.js
+// packages/engine/dist/chunks/index-66cawgfj.js
 import { basename as basename6, isAbsolute as isAbsolute2, relative as relative3, resolve as resolve24, sep as sep3 } from "node:path";
 function violation2(severity, code, message, fix) {
   return { ok: false, severity, code, message, fix };
@@ -12076,10 +12081,10 @@ async function readExecutionAuthority2(context, selection = {}) {
   return { data: view, token, storeId: state.storeId, epoch: state.epoch };
 }
 var OPERATION_CHECKOUT_KEYS, DELIVERY_COMMIT_RE, GitInputPinError2, COMMIT_PATTERN, SHA256_PATTERN, SESSION_DECODER, GIT_CAPTURE_MAX_BYTES2, RESERVED_PLAN_ID_SEGMENTS;
-var init_index_s8fev855 = __esm(() => {
+var init_index_66cawgfj = __esm(() => {
   init_index_y9ygphr9();
-  init_index_z6hn5xbk();
-  init_index_8t7bakvz();
+  init_index_ctaercyb();
+  init_index_9w0tsgbg();
   init_index_qkz9jp2h();
   init_index_3a3mvdfc();
   OPERATION_CHECKOUT_KEYS = [
@@ -12113,9 +12118,9 @@ import { AsyncLocalStorage as AsyncLocalStorage3 } from "node:async_hooks";
 var invocation, MAX_OUTPUT_BYTES, REFLOG_DISABLED, REFLOG_ENABLED, MAX_STATUS_CONTENT_LENGTH, STORE_AUTHORITY_FILES, STORE_AUTHORITY_NAMES, fsStoreInstances, NOTE_KEYS, NOTE_KEY_ORDER, MARKER_KEYS, MARKER_KEY_ORDER, DROPPED_KEYS, DROPPED_KEY_ORDER;
 var init_workflow = __esm(() => {
   init_index_y9ygphr9();
-  init_index_z6hn5xbk();
-  init_index_8t7bakvz();
-  init_index_s8fev855();
+  init_index_ctaercyb();
+  init_index_9w0tsgbg();
+  init_index_66cawgfj();
   init_index_qkz9jp2h();
   init_index_3a3mvdfc();
   invocation = new AsyncLocalStorage3;

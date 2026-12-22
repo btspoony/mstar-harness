@@ -6,6 +6,24 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [6.1.1] - 2026-12-22
+
+### Fixed
+
+- Handled `collaboration.upgrade-required`, `collaboration.not-initialized`, and `issue.batch` `store.revision-conflict` explicitly in `issue` and `milestone` refusal recovery builders so users are directed to `mstar store upgrade --operator <name>`, `mstar store init`, or reviewed `remote bind` instead of generic input hints.
+- Switched issue batch `expectStore` CAS mismatches from `milestone.revision-conflict` to `store.revision-conflict` in both local and remote batch paths while preserving refusal details and recovery text.
+- Updated `migration.output-exists` refusal messages in `exportRemoteMigration` to state only established facts (existing file not compared to this manifest and not modified) without claiming byte-identity.
+- Re-ran `assertSelectionUnchanged` before unlinking the canonical lane in the crash-replay arm of `retireLocalPredecessorLane`.
+- Refused hostile `-->`, `;`, and `=` sequences in `encodeMarker` with `sync.invalid-input` and field-specific recovery so the frozen marker format cannot be truncated or mis-split.
+- Echoed caller-supplied `url` and `remoteUpdatedAt` on confirmed `issue-sync apply` report `items[]` entries (omitting them on refused and ambiguous entries).
+- Added dedicated named recovery refusals for UTF-8 BOM-prefixed (`\uFEFF`) and leading-blank-line plan front matter fences instead of reporting a missing `plan_id` (leaving unterminated-fence handling unchanged).
+- Wrapped post-cache-commit `remote.selector-unavailable` failures during `bindRemoteAuthority` publication so the refusal reports that the cache stage committed and this attempt published no checkout binding, keeping the shared commit-fence refusal neutral.
+- Updated default `collaboration.stale-binding` recovery to name `collaboration-binding.json` inside the control harness directory only when a binding file exists there.
+
+- Version alignment with harness **6.1.1**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.1.1**.
+
 ## [6.1.0] - 2026-12-22
 
 ### Breaking
