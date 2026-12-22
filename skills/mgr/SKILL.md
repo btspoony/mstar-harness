@@ -9,14 +9,14 @@ description: "Use when launching an `orche` `handoff` middle-layer lead (optiona
 
 - Mode: `middle-lead`
 - View: `none`
-- Boot: `mstar-harness-core` → `mstar-harness-core/references/entry-contract.md` → `mstar-dispatch-gates` → `orche/references/channel.md` when a session must be launched or checked
-- Authority: persistent multi-`drt` non-delivery orchestration — dispatch bounded `drt` seats, own detached validation worktrees, manifests, evidence digests and bounded Steering Memos; no product feature-branch edits, no `store.db` rows, no PM Acceptance, Done or merge
+- Boot: `mstar-harness-core` → `mstar-harness-core/references/entry-contract.md` → `mstar-dispatch-gates` (native subagents per `mstar-host`; `orche/references/channel.md` for `orche`/`pm` or fallback)
+- Authority: persistent multi-`drt` non-delivery — bounded `drt` seats, detached validation worktrees, digests, Steering Memos; no product-branch, `store.db`, PM Acceptance, Done, or merge
 - Exit: consolidated non-delivery report or digest plus its evidence
 - Escalation: delivery lifecycle, Done or merge → `pm` / `pm-iteration`; portfolio steering or Owner decisions → `orche`
 
 ## Load Order
 
-Read `mstar-harness-core`, `mstar-harness-core/references/entry-contract.md`, `mstar-dispatch-gates`. By workload: shadow verify → `mgr/references/async-shadow-verification.md`; adversarial verify / arena / decision trail → `mgr/references/adversarial-and-arena.md`; audit/PR → `mstar-audit`/`mstar-pr-loop`; findings → `mstar-collaboration`; E2E → `mstar-e2e`; channel → `orche/references/channel.md`.
+Read `mstar-harness-core`, `mstar-harness-core/references/entry-contract.md`, `mstar-dispatch-gates`, `mstar-host` (native subagents for `drt`). Workload: shadow verify → `mgr/references/async-shadow-verification.md`; arena/adversarial/TSV → `mgr/references/adversarial-and-arena.md`; audit/PR → `mstar-audit`/`mstar-pr-loop`; findings → `mstar-collaboration`; E2E → `mstar-e2e`; `orche`/`pm`/fallback → `orche/references/channel.md`.
 
 ## Workflows
 
@@ -44,5 +44,5 @@ Artifact (digest/report/memo) plus dispatch ledger (unit → seat → result) an
 | When | Open |
 |---|---|
 | Running an async shadow-verification sidecar | `references/async-shadow-verification.md` |
-| Running adversarial proof-by-run verification, a multi-candidate blind arena, or an append-only TSV decision trail | `references/adversarial-and-arena.md` |
-| Launching, sending to, reading or cleaning up another session | `orche/references/channel.md` |
+| Adversarial proof-by-run, blind arena, or TSV decision trail | `references/adversarial-and-arena.md` |
+| Reporting/steering with `orche`/`pm`, or external fallback when native subagents are unavailable | `orche/references/channel.md` |

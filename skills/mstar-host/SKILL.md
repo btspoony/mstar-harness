@@ -23,7 +23,7 @@ Detect from explicit session identity, live tool schemas, and commands — never
 | `invoke_subagent`, `define_subagent`, `manage_subagents`, `ask_question`, or `update_steps` | `agy` | `references/hosts/agy.md` |
 | `subagent_type` on `Task` (`CreatePlan` / `SwitchMode`) | `cursor` | `references/hosts/cursor.md` |
 | `question`, or `task` with singular `subagent` (V2: `subagent`) | `opencode` | `references/hosts/opencode.md` |
-| `task` with `agent` / `tasks[]`, `ask`, or `hub` | `omp` | `references/hosts/omp.md` |
+| `task` with `agent` / `tasks[]` (signal `task_agent_batch`), `ask`, or `hub` | `omp` | `references/hosts/omp.md` |
 | `subagent` + `goal` without `team_task_create` | ambiguous | Resolve from live schemas; never guess |
 | `subagent` tool, or `team_task_create` | `dsh` | `references/hosts/dsh.md` |
 | `claude` identity, or `Agent` / `AskUserQuestion` / `EnterPlanMode` without zcode/Kimi signal | `claude` | `references/hosts/claude.md` |
