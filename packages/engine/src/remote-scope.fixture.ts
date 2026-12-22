@@ -261,52 +261,6 @@ export function partialSnapshot(check: ScopeCheck = positiveCheck()): RemoteSnap
   };
 }
 
-export function secondScope(): ProviderProjectScope {
-  return {
-    provider: "linear",
-    workspaceId: REMOTE_IDS.workspaceId,
-    teamId: REMOTE_IDS.teamId,
-    projectId: SECOND_IDS.providerProjectId,
-  };
-}
-
-export function secondCheck(overrides: Partial<ScopeCheck> = {}): ScopeCheck {
-  return {
-    ...positiveCheck(),
-    scope: secondScope(),
-    journalIssueId: SECOND_IDS.journalIssueId,
-    ...overrides,
-  };
-}
-
-/** note: The second project's scope carrying the relation target the first project references. */
-export function secondSnapshot(check: ScopeCheck, coverage: "complete" | "partial" = "complete"): RemoteSnapshot {
-  const base = completeSnapshot(check);
-  const marked = base.issues[0];
-  if (marked === undefined || marked.mstar === null) throw new Error("fixture: the base snapshot carries no marked issue");
-  return {
-    ...base,
-    coverage: coverage === "complete" ? { kind: "complete" } : { kind: "partial", stream: "issues", nextCursor: "cursor-2", code: "remote.observation.partial" },
-    project: {
-      ...base.project,
-      milestones: [],
-    },
-    issues: [
-      {
-        ...marked,
-        identity: { ...marked.identity, issueId: SECOND_IDS.markedIssueId },
-        nativeTitle: "Second project native",
-        mstar: {
-          ...marked.mstar,
-          issueRef: SECOND_IDS.issueRef,
-          relations: [],
-          fields: { ...marked.mstar.fields, title: "Second project subject", milestoneId: null },
-        },
-      },
-    ],
-  };
-}
-
 /** note: The observation submission the Host Agent posts for one snapshot. */
 export function submission(commit: string, check: ScopeCheck, snapshot: RemoteSnapshot | null, expectRevision: number) {
   return { version: 1 as const, selectorCommit: commit, generation: 3, check, expectRevision, snapshot };
