@@ -303,8 +303,9 @@ describe("pm and mgr native subagent precedence contract", () => {
     expect(mgrBullet).toBeDefined();
     expect(mgrBullet).toMatch(/dispatches Collector and fresh read-only Verifier as native host subagents/i);
     expect(mgrBullet).toMatch(/`orche\/references\/channel\.md` for Steering Memos to PM/i);
-    expect(asyncSidecar).toMatch(/dispatch ledger \/ `digest\.md`/);
-    expect(asyncSidecar).toMatch(/`mstar verify` owns `manifest\.json`; never hand-edit it/i);
+    expect(asyncSidecar).toMatch(/in `mgr`'s dispatch ledger/);
+    expect(asyncSidecar).not.toMatch(/dispatch ledger\s*\/\s*`digest\.md`/);
+    expect(asyncSidecar).toMatch(/`mstar verify` owns `manifest\.json` and regenerates `digest\.md`; never hand-edit either/i);
   });
 
   test("mgr skill and async-shadow-verification enforce native precedence, valid direct flags, and ledger tracking", () => {
@@ -317,7 +318,7 @@ describe("pm and mgr native subagent precedence contract", () => {
     expect(asyncShadow).not.toMatch(/--request-kind\s+evidence-collection/);
     expect(asyncShadow).toContain("--role ops-engineer --trigger evidence-collection");
     expect(asyncShadow).toContain("--request-kind goal-verification");
-    expect(asyncShadow).toMatch(/dispatch ledger\/`digest\.md`/);
-    expect(asyncShadow).toMatch(/never hand-edit `manifest\.json`/i);
+    expect(asyncShadow).toMatch(/path\/SHA\/status in dispatch ledger \(never hand-edit `manifest\.json` or regenerated `digest\.md`\)/i);
+    expect(asyncShadow).not.toMatch(/dispatch ledger\s*\/\s*`digest\.md`/);
   });
 });
