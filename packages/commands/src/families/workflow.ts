@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { PLAN_PARALLELISM_VALUES, WORKFLOW_COMPOUND_OUTCOMES, WORKFLOW_DELIVERY_KINDS, WORKFLOW_OPERATION_CHECKOUT_PURPOSES, WORKFLOW_OPERATION_CHECKOUT_STATES } from "@mstar-harness/engine/kernel";
 import type { WorkflowCompoundOutcome, WorkflowDeliveryEvidence } from "@mstar-harness/engine/kernel";
-import { activationAttestationDocumentConstraints } from "../activation-attestation.js";
 import { commandEnvelopeSchema } from "../envelope.js";
 import { SESSION_REF_SUPPLIES, TOKEN_SUPPLIES } from "../identity-supplies.js";
 import type { CommandDefinition, CommandEnvelope, CommandRequirement, InvocationContext } from "../types.js";
@@ -24,9 +23,6 @@ export const transitions = [
 
 export const IDENTITY_RECOVERY =
   "launch `mstar session run --workflow <id> -- <argv>` for a minted identity, or pass an explicit acquired `--session-id`; a launch does not bind, so first establish the binding with `mstar workflow resume --workflow <id>`";
-export const attestationRules = activationAttestationDocumentConstraints
-  .map(({ path: rulePath, rule }) => `${rulePath}: ${rule}`)
-  .join(" ");
 
 
 
