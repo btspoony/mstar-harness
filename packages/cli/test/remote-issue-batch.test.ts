@@ -496,7 +496,7 @@ describe("remote issue batch admission across Linear and GitHub", () => {
         "batch-stale-store",
       );
       expect(staleStore.exitCode).toBe(1);
-      expect(staleStore.code).toBe("milestone.revision-conflict");
+      expect(staleStore.code).toBe("store.revision-conflict");
       expect(staleStore.recovery).toContain("remote status");
       expect(outboxCount(fixture, sandbox)).toBe(0);
 

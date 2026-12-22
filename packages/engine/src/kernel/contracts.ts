@@ -903,6 +903,7 @@ export type IssueErrorCode =
   | "issue.occurrence-conflict"
   | "issue.scope-refused"
   | "issue.revision-conflict"
+  | "store.revision-conflict"
   | "issue.invalid-disposition"
   | "issue.invalid-operation-id"
   | "issue.invalid-payload"

@@ -91,9 +91,11 @@ function schemaHintFor(id: string): string {
 export function issueRecoveryFor(id: string, code: string, message: string, issueRecoveryIssueId: string, remoteEffectOperationId: string, remoteEffectState?: string): string {
   return id === "issue.batch" && code === "issue.scope-refused" && message.includes("`move`")
     ? "Cross-authority move is strictly single-item and is not accepted inside a remote issue batch. Remove the move operation from this manifest and run `mstar issue move --id <id> --to-authority <repo-key> --expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor project-manager --payload '{\"reason\":\"<text>\"}'` separately."
-    : id === "issue.batch" && code === "milestone.revision-conflict"
+    : id === "issue.batch" && code === "store.revision-conflict"
       ? "Read the current observation revision with `mstar store collaboration remote status --harness <abs>` (or `mstar issue list` locally), then reissue the same manifest with that expectStore under a fresh `--operation-id`."
-      : code === "remote.effect-pending"
+      : code === "collaboration.upgrade-required"
+        ? "The collaboration store schema is behind this release. Run `mstar store upgrade --operator <name>` (with `--harness <abs>` when selecting a non-default control harness), then retry the issue command."
+        : code === "remote.effect-pending"
     ? id === "issue.move"
       ? remoteEffectState === "conflict"
         ? `The move is blocked by a conflicted remote outbox intent: record the reviewed resolution with \`mstar store collaboration remote outbox-resolve --harness <abs> --operation ${remoteEffectOperationId} --input <file>\`, then reissue this move with the same --operation-id once it is settled.`
@@ -115,7 +117,9 @@ export function issueRecoveryFor(id: string, code: string, message: string, issu
         ? "Read the issue revision with `mstar issue show --id <id>`, then retry `mstar issue move --id <id> --to-authority <repo-key> --expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor project-manager --payload <json>`."
         : id === "issue.move" && code === "collaboration.not-initialized"
           ? "Initialize the destination authority first: run `mstar store init --harness <abs>` (with `mstar harness init` first when no harness root exists), then retry `mstar issue move --id <id> --to-authority <repo-key> --expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor project-manager --payload <json>`."
-          : id !== "issue.reopen"
+          : code === "collaboration.not-initialized"
+            ? "This checkout has no collaboration authority yet: run `mstar store init --harness <abs>` (with `mstar harness init` first when no harness root exists) for a fresh scope, or complete the reviewed `mstar store collaboration remote bind` or `mstar store collaboration restore --backup <abs-manifest>` flow, then retry the issue command."
+            : id !== "issue.reopen"
             ? code === "issue.scope-refused"
               ? "As an authorized actor, retry the same command after acquiring the required scope. Read its contract with " + schemaHintFor(id) + "."
               : code === "issue.invalid-payload" && message.startsWith("invalid payload:")
@@ -703,14 +707,18 @@ export function getIssueCommandDefinitions(): readonly CommandDefinition[] {
         } catch (error) {
           const facts = engineErrorFacts(error);
           if (facts.code === undefined) return unexpectedThrowFailure("issue.tech-debt", error, context);
+          const message = error instanceof Error ? error.message : String(error);
           return refusalEnvelope({
             command: "issue.tech-debt",
             status: "refused",
             code: facts.code,
             exitCode: 1,
-            message: error instanceof Error ? error.message : String(error),
+            message,
             details: facts.details ?? {},
-            recovery: "Correct the reported issue-store problem, then run mstar issue tech-debt.",
+            recovery:
+              facts.code === "collaboration.upgrade-required" || facts.code === "collaboration.not-initialized"
+                ? issueRecoveryFor("issue.tech-debt", facts.code, message, "<id>", "<id>")
+                : "Correct the reported issue-store problem, then run mstar issue tech-debt.",
           });
         }
       },

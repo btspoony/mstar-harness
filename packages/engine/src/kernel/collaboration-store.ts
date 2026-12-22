@@ -4309,6 +4309,7 @@ export async function retireLocalPredecessorLane(
     const source = statSync(location.dbPath);
     const preserved = statSync(retiredPath);
     if (source.dev === preserved.dev && source.ino === preserved.ino) {
+      assertSelectionUnchanged(context, location);
       try {
         unlinkSync(location.dbPath);
         syncDirectoryEntry(dirname(location.dbPath));

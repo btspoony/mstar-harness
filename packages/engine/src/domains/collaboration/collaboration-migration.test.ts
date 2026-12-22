@@ -444,9 +444,17 @@ describe("migrate-export", () => {
       const existing = join(ROOT, "existing-manifest.json");
       writeFileSync(existing, '{"kept":"byte-identical"}');
       const before = readFileSync(existing, "utf8");
-      await expect(
-        exportRemoteMigration(lane.context, { migrationId: randomUUID(), out: existing }),
-      ).rejects.toMatchObject({ code: "migration.output-exists" });
+      let outputExists: unknown;
+      try {
+        await exportRemoteMigration(lane.context, { migrationId: randomUUID(), out: existing });
+      } catch (error) {
+        outputExists = error;
+      }
+      expect(outputExists).toMatchObject({ code: "migration.output-exists" });
+      const outputMessage = (outputExists as Error).message;
+      expect(outputMessage).toContain("not compared to this manifest");
+      expect(outputMessage).toContain("not modified");
+      expect(outputMessage).not.toContain("byte-identical");
       expect(readFileSync(existing, "utf8")).toBe(before);
 
       const blocked = join(ROOT, "blocked-parent");

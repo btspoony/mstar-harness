@@ -936,11 +936,20 @@ describe("remote selector resolution", () => {
       expect(moved.message).not.toContain("Re-publish the reviewed");
       expect(moved.recovery).not.toContain("remote bind");
       expect(moved.recovery).toContain("cannot be confirmed");
-      expect(moved.recovery).toContain("collaboration-binding.json");
+      expect(moved.recovery).not.toContain("collaboration-binding.json");
+      expect(moved.recovery).not.toContain("beside the control harness");
       expect(moved.recovery).toContain("stopped instead of continuing");
       expect(moved.recovery).not.toContain("admitted");
       expect(moved.recovery).not.toContain("disagree");
       expect(moved.recovery).not.toContain("nothing was read");
+
+      const bindingPath = join(contextAt(movedRepo).harnessDir, "collaboration-binding.json");
+      mkdirSync(contextAt(movedRepo).harnessDir, { recursive: true });
+      writeFileSync(bindingPath, JSON.stringify({ version: 2, repoKey: CANONICAL_REPO_KEY }));
+      const movedWithBinding = refusal(() => assertSelectionUnchanged(contextAt(movedRepo), movedLocation));
+      expect(movedWithBinding.code).toBe("collaboration.stale-binding");
+      expect(movedWithBinding.recovery).toContain("collaboration-binding.json inside the control harness directory");
+      expect(movedWithBinding.recovery).not.toContain("beside the control harness");
     }
 
     const remoteOrigin = makeSelectorOrigin();

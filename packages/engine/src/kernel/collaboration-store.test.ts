@@ -6,6 +6,7 @@ import {
   copyFileSync,
   existsSync,
   fstatSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -41,6 +42,7 @@ import {
   readCollaborationBinding,
   openRemoteCacheRecovery,
   readRemoteCacheAuthority,
+  retireLocalPredecessorLane,
   setCollaborationRoadmapRemovalGapForTest,
   setLocalPredecessorPublicationGapForTest,
   setRemoteCacheReplacementCommitGapForTest,
@@ -2708,6 +2710,7 @@ const SECOND_PROJECT = {
 function remoteFixture(name: string): {
   repoKey: string;
   repo: string;
+  bare: string;
   payload(overrides?: Record<string, unknown>): Record<string, unknown>;
   publish(payload: Record<string, unknown>): string;
 } {
@@ -2732,6 +2735,7 @@ function remoteFixture(name: string): {
   return {
     repoKey,
     repo,
+    bare,
     payload(overrides = {}) {
       return {
         version: 2,
@@ -4508,6 +4512,52 @@ describe("reviewed authority transition", () => {
     expect(readCollaborationBinding(context)).toMatchObject({ version: 2, mode: "local" });
   });
 
+  test("a crash-replay retirement re-runs assertSelectionUnchanged before unlinking the canonical lane", async () => {
+    const fixture = transitionFixture("archive-replay-fence");
+    const { context, location } = await publishedLocalLane(fixture.repo);
+    const predecessor = metaRecord(location.dbPath);
+    const local = fixture.publish(selectorPayload(fixture.repoKey, { generation: 1 }));
+    writeFileSync(join(fixture.repo, ".mstarc"), "[collaboration]\nmode=remote\n");
+    const successor = fixture.publish(
+      selectorPayload(fixture.repoKey, {
+        generation: 2,
+        mode: "remote",
+        binding: SELECTED_PROJECT,
+        previous: { selectorCommit: local, generation: 1, mode: "local" },
+        cutover: FENCED,
+      }),
+    );
+    const checkedLocation = resolveCollaborationLocation(context);
+    expect(checkedLocation.selection?.commit).toBe(successor);
+    const retired = localPredecessorRetiredPath(checkedLocation, {
+      storeId: predecessor.store_id,
+      epoch: predecessor.authority_epoch,
+    });
+    linkSync(checkedLocation.dbPath, retired);
+    fixture.publish(
+      selectorPayload(fixture.repoKey, {
+        generation: 3,
+        mode: "remote",
+        binding: SELECTED_PROJECT,
+        previous: { selectorCommit: successor, generation: 2, mode: "remote" },
+        cutover: FENCED,
+      }),
+    );
+
+    await expect(
+      retireLocalPredecessorLane(context, checkedLocation, {
+        mode: "local",
+        storeId: predecessor.store_id,
+        epoch: predecessor.authority_epoch,
+        state: "active",
+        schemaVersion: COLLABORATION_MIGRATIONS.at(-1)!.version,
+      }),
+    ).rejects.toMatchObject({ code: "collaboration.stale-binding" });
+
+    expect(existsSync(checkedLocation.dbPath)).toBe(true);
+    expect(existsSync(retired)).toBe(true);
+  });
+
   test("a competing v3 publisher never replaces an in-progress publication", async () => {
     const fixture = remoteFixture("publication-lock");
     const first = fixture.publish(fixture.payload({ generation: 3 }));
@@ -4600,6 +4650,40 @@ describe("reviewed authority transition", () => {
       generation: 5,
       selectorCommit: third,
     });
+  });
+
+  test("a bind whose origin becomes unavailable after its cache commit reports both facts without overwriting the binding", async () => {
+    const fixture = remoteFixture("publication-origin-unavailable");
+    const first = fixture.publish(fixture.payload({ generation: 3 }));
+    const context = contextAt(fixture.repo);
+    await bindRemoteAuthority(context, { version: 1, selectorCommit: first, generation: 3, checks: [positiveCheck()] });
+    const second = fixture.publish(
+      fixture.payload({
+        generation: 4,
+        previous: { selectorCommit: first, generation: 3, mode: "remote" },
+        cutover: FENCED,
+      }),
+    );
+    setRemoteBindingPublicationGapForTest(() => {
+      rmSync(fixture.bare, { recursive: true, force: true });
+    });
+    let refused: unknown;
+    try {
+      await bindRemoteAuthority(context, { version: 1, selectorCommit: second, generation: 4, checks: [positiveCheck()] });
+    } catch (error) {
+      refused = error;
+    } finally {
+      setRemoteBindingPublicationGapForTest(undefined);
+    }
+
+    expect(refused).toMatchObject({
+      code: "remote.selector-unavailable",
+      recovery: expect.stringContaining("Restore Git access"),
+    });
+    const message = (refused as Error).message;
+    expect(message).toContain("already committed");
+    expect(message).toContain("this attempt published no checkout binding");
+    expect(readCollaborationBinding(context)).toMatchObject({ version: 3, generation: 3, selectorCommit: first });
   });
 });
 

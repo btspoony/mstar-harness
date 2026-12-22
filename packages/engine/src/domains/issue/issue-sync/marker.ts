@@ -1,19 +1,38 @@
+import { SyncError } from "../issue-sync.js";
+
 /** The three fields the marker carries. `author` is `"Name <email>"` as git reports it. */
 export type MarkerFields = { repo: string; localId: string; author: string };
 
 const MARKER_PATTERN = /<!--\s*mstar-sync:\s*([^\n]*?)\s*-->/g;
+const HOSTILE_MARKER_SEQUENCES = ["-->", ";", "="] as const;
+
+function assertMarkerField(name: keyof MarkerFields, value: string): void {
+  const forbidden = HOSTILE_MARKER_SEQUENCES.find((seq) => value.includes(seq));
+  if (forbidden === undefined) return;
+  const recovery =
+    name === "author"
+      ? "Remove " + JSON.stringify(forbidden) + " from git config user.name / user.email (for example `git config user.name \"Your Name\"` and `git config user.email \"you@example.com\"`), then re-run `mstar issue-sync pending`."
+      : name === "repo"
+        ? "Remove " + JSON.stringify(forbidden) + " from `[linear] repo` in .mstarc or the `origin` remote URL, then re-run `mstar issue-sync pending`."
+        : "Use a local issue id without " + JSON.stringify(forbidden) + ", then re-run `mstar issue-sync pending`.";
+  throw new SyncError(
+    "sync.invalid-input",
+    "marker field " + JSON.stringify(name) + " contains reserved delimiter " + JSON.stringify(forbidden) +
+      ", which cannot be represented safely in the frozen mstar-sync marker format; nothing was written. " + recovery,
+  );
+}
 
 /**
  * The marker a payload description ends with.
  *
- * shortcut: the fields are written and split verbatim, so a value containing
- * `-->` truncates the marker, and a value containing `;` or `=` mis-splits
- * the key/value pairs - an identity carrying any of them decodes wrong or not
- * at all, and the record reads as unmanaged; the recovery is `issue-sync apply
- * --adopt`. No escaping: the format is frozen. upgrade: escape the fields when
- * such an identity ever appears in git config.
+ * Refuses `-->`, `;`, and `=` in any field with `sync.invalid-input` and a
+ * field-specific recovery so the frozen wire format cannot be truncated or
+ * mis-split on decode.
  */
 export function encodeMarker(fields: MarkerFields): string {
+  assertMarkerField("repo", fields.repo);
+  assertMarkerField("localId", fields.localId);
+  assertMarkerField("author", fields.author);
   return "<!-- mstar-sync: repo=" + fields.repo + "; local=" + fields.localId + "; author=" + fields.author + " -->";
 }
 

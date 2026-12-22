@@ -279,14 +279,21 @@ function selectorUnavailable(cause: string): never {
   );
 }
 
-const DEFAULT_STALE_BINDING_RECOVERY =
-  `The selector facts this operation depends on cannot be confirmed: inspect the published selector at the canonical ` +
-  `origin, this checkout's recorded binding in ${COLLABORATION_BINDING_FILE} beside the control harness, and the ` +
-  `declared [${COLLABORATION_SECTION}] mode; correct whichever is wrong, then re-run; the operation stopped instead of ` +
-  `continuing under an unconfirmed selector`;
+function defaultStaleBindingRecovery(context?: StoreContext): string {
+  const hasBinding =
+    context !== undefined && existsSync(join(context.harnessDir, COLLABORATION_BINDING_FILE));
+  const bindingClause = hasBinding
+    ? `, this checkout's recorded binding in ${COLLABORATION_BINDING_FILE} inside the control harness directory,`
+    : "";
+  return (
+    `The selector facts this operation depends on cannot be confirmed: inspect the published selector at the canonical ` +
+    `origin${bindingClause} and the declared [${COLLABORATION_SECTION}] mode; correct whichever is wrong, then re-run; ` +
+    `the operation stopped instead of continuing under an unconfirmed selector`
+  );
+}
 
-function selectorStale(cause: string, recovery?: string): never {
-  const supported = recovery ?? DEFAULT_STALE_BINDING_RECOVERY;
+function selectorStale(cause: string, recovery?: string, context?: StoreContext): never {
+  const supported = recovery ?? defaultStaleBindingRecovery(context);
   throw new CollaborationIdentityError("collaboration.stale-binding", `${cause}. ${supported}`, supported);
 }
 
@@ -506,6 +513,7 @@ function parseSelectorCutover(
   raw: unknown,
   previous: CollaborationSelectorPrevious | null,
   phase: "active" | "draining",
+  context?: StoreContext,
 ): CollaborationSelectorCutover | null {
   if (raw === null) {
     if (previous !== null) selectorUnavailable("The selector advances a generation without its cutover record");
@@ -524,10 +532,10 @@ function parseSelectorCutover(
     selectorUnavailable("The selector's cutover verified target digest is not a canonical SHA-256");
   }
   if (phase === "active" && cutover.sourceFenced !== true) {
-    selectorStale("The selector is active but its cutover is not source-fenced");
+    selectorStale("The selector is active but its cutover is not source-fenced", undefined, context);
   }
   if (phase === "active" && cutover.pendingOperationIds.length !== 0) {
-    selectorStale("The selector is active while its cutover still lists pending operations");
+    selectorStale("The selector is active while its cutover still lists pending operations", undefined, context);
   }
   return {
     operator: cutover.operator,
@@ -543,6 +551,7 @@ function parseSelector(
   repoKey: string,
   mode: CollaborationMode,
   declaredMode: string | undefined,
+  context?: StoreContext,
 ): CollaborationSelector {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) selectorUnavailable("The selector payload is not an object");
   const body = raw as Record<string, unknown>;
@@ -554,7 +563,11 @@ function parseSelector(
     );
   }
   if (body.repoKey !== repoKey) {
-    selectorStale(`The published selector belongs to repository ${String(body.repoKey)}, not this checkout's ${repoKey}`);
+    selectorStale(
+      `The published selector belongs to repository ${String(body.repoKey)}, not this checkout's ${repoKey}`,
+      undefined,
+      context,
+    );
   }
   const generation = positiveInteger(body.generation, "generation");
   const selectorMode = body.mode;
@@ -574,7 +587,7 @@ function parseSelector(
   }
   const binding = parseSelectorBinding(body.binding, selectorMode);
   const previous = parseSelectorPrevious(body.previous, generation);
-  const cutover = parseSelectorCutover(body.cutover, previous, body.phase);
+  const cutover = parseSelectorCutover(body.cutover, previous, body.phase, context);
   return {
     version: 2,
     repoKey,
@@ -599,7 +612,7 @@ function observedSelector(context: StoreContext): SelectorObservation | null {
   } catch (error) {
     const code = error !== null && typeof error === "object" && "code" in error ? String(error.code) : "";
     if (code === "ENOENT") return null;
-    selectorStale(`The selector observation at ${path} exists but cannot be read (${code || "unknown"})`);
+    selectorStale(`The selector observation at ${path} exists but cannot be read (${code || "unknown"})`, undefined, context);
   }
   let raw: unknown;
   try {
@@ -616,7 +629,7 @@ function observedSelector(context: StoreContext): SelectorObservation | null {
     GIT_OBJECT_ID.test(body.selectorCommit) &&
     (generation === undefined ||
       (typeof generation === "number" && Number.isSafeInteger(generation) && generation > 0));
-  if (!valid) selectorStale(`The selector observation at ${path} is malformed`);
+  if (!valid) selectorStale(`The selector observation at ${path} is malformed`, undefined, context);
   return {
     repoKey: body.repoKey as string,
     selectorCommit: body.selectorCommit as string,
@@ -1151,7 +1164,7 @@ function resolvePublishedSelector(
   confirmSelector(context, mainRoot, repoKey, commit);
   let selector: CollaborationSelector;
   try {
-    selector = parseSelector(payload, repoKey, mode, declaredMode);
+    selector = parseSelector(payload, repoKey, mode, declaredMode, context);
   } catch (error) {
     recordObservedSelector(context, { repoKey, selectorCommit: commit });
     throw error;
@@ -1279,10 +1292,14 @@ export function assertSelectionUnchanged(context: StoreContext, location: Collab
   if (resolveMode(readConfig(mainRoot).mode) !== location.mode) {
     selectorStale(
       `The ${MSTARC_FILE} collaboration mode changed while this mutation was being prepared (resolved ${location.mode})`,
+      undefined,
+      context,
     );
   }
   if (readOrigin(mainRoot) === null) {
-    if (location.selection !== undefined) selectorStale("an origin-less scope cannot hold a checked selector");
+    if (location.selection !== undefined) {
+      selectorStale("an origin-less scope cannot hold a checked selector", undefined, context);
+    }
     return;
   }
   const live = lookupSelector(mainRoot);
@@ -1303,6 +1320,8 @@ export function assertSelectionUnchanged(context: StoreContext, location: Collab
       selectorStale(
         `The origin's ${AUTHORITY_REF} no longer names the checked commit ${location.selection.commit} ` +
           `(it now names ${live.commit})`,
+        undefined,
+        context,
       );
     }
     return;
@@ -1311,6 +1330,8 @@ export function assertSelectionUnchanged(context: StoreContext, location: Collab
     recordObservedSelector(context, { repoKey: location.repoKey, selectorCommit: live.commit });
     selectorStale(
       `The origin's ${AUTHORITY_REF} now names ${live.commit}, but this mutation was admitted without a live selector`,
+      undefined,
+      context,
     );
   }
   if (live.state === "unavailable" && location.mode === "remote") {

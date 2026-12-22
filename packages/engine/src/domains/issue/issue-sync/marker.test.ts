@@ -49,4 +49,47 @@ describe("encodeMarker / decodeMarker", () => {
       author: "",
     });
   });
+
+  test("encodeMarker refuses reserved delimiters -->, ;, and = with sync.invalid-input and recovery", () => {
+    const cases: Array<{ field: "repo" | "localId" | "author"; delimiter: string; fields: { repo: string; localId: string; author: string } }> = [
+      { field: "author", delimiter: "-->", fields: { repo: "acme/widgets", localId: "I-5", author: "Ada --> Evil <a@example.com>" } },
+      { field: "author", delimiter: ";", fields: { repo: "acme/widgets", localId: "I-5", author: "Ada; local=I-999" } },
+      { field: "repo", delimiter: "=", fields: { repo: "acme=widgets", localId: "I-5", author: AUTHOR } },
+      { field: "localId", delimiter: ";", fields: { repo: "acme/widgets", localId: "I-5;repo=other", author: AUTHOR } },
+      { field: "repo", delimiter: "-->", fields: { repo: "acme-->widgets", localId: "I-5", author: AUTHOR } },
+      { field: "localId", delimiter: "=", fields: { repo: "acme/widgets", localId: "I=5", author: AUTHOR } },
+    ];
+    for (const entry of cases) {
+      let thrown: unknown;
+      try {
+        encodeMarker(entry.fields);
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown).toMatchObject({ code: "sync.invalid-input" });
+      const message = (thrown as Error).message;
+      expect(message).toContain(JSON.stringify(entry.field));
+      expect(message).toContain(JSON.stringify(entry.delimiter));
+      expect(message).toContain("mstar issue-sync pending");
+    }
+  });
+
+  test("decodeMarker pins raw delimiter behavior for -->, ;, and =", () => {
+    expect(decodeMarker("<!-- mstar-sync: repo=acme-->widgets; local=I-5; author=" + AUTHOR + " -->")).toBeNull();
+    expect(decodeMarker("<!-- mstar-sync: repo=acme/widgets; local=I-5; author=Ada --> extra -->")).toEqual({
+      repo: "acme/widgets",
+      localId: "I-5",
+      author: "Ada",
+    });
+    expect(decodeMarker("<!-- mstar-sync: repo=acme/widgets; local=I-5; author=Ada; local=I-999 -->")).toEqual({
+      repo: "acme/widgets",
+      localId: "I-999",
+      author: "Ada",
+    });
+    expect(decodeMarker("<!-- mstar-sync: repo=acme=widgets; local=I-5; author=" + AUTHOR + " -->")).toEqual({
+      repo: "acme=widgets",
+      localId: "I-5",
+      author: AUTHOR,
+    });
+  });
 });

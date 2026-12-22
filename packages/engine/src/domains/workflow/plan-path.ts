@@ -122,6 +122,36 @@ function unterminatedFenceRefusal(planPath: string): PlanPathError {
   );
 }
 
+function leadingFrontmatterOffsetDefect(content: string, extraction: FrontmatterAndBody): "bom" | "leading-blank-lines" | null {
+  if (extraction.fenced || extraction.frontmatter !== "") return null;
+  if (content.startsWith("\uFEFF")) {
+    const trimmed = content.slice(1).replace(/^(?:[ \t]*\r?\n)+/, "");
+    return trimmed.startsWith("---\n") || trimmed.startsWith("---\r\n") ? "bom" : null;
+  }
+  const withoutBlankLines = content.replace(/^(?:[ \t]*\r?\n)+/, "");
+  if (withoutBlankLines !== content && (withoutBlankLines.startsWith("---\n") || withoutBlankLines.startsWith("---\r\n"))) {
+    return "leading-blank-lines";
+  }
+  return null;
+}
+
+function leadingFrontmatterOffsetRefusal(planPath: string, defect: "bom" | "leading-blank-lines"): PlanPathError {
+  if (defect === "bom") {
+    return new PlanPathError(
+      "plan-path.identity-mismatch",
+      `plan markdown ${planPath} begins with a UTF-8 byte-order mark (\\uFEFF) before its opening front matter fence \u2014 ` +
+        `the declaration is invalid, not absent; re-save the file as UTF-8 without a BOM so line 1 starts directly with "---"`,
+      { reason: "leading-bom" },
+    );
+  }
+  return new PlanPathError(
+    "plan-path.identity-mismatch",
+    `plan markdown ${planPath} has leading blank line(s) before its opening front matter fence \u2014 ` +
+      `the declaration is invalid, not absent; remove the blank line(s) before the opening "---" line so front matter starts at line 1`,
+    { reason: "leading-blank-lines" },
+  );
+}
+
 /**
  * The same consulted-header read over ALREADY-READ plan bytes: the caller
  * hashes and validates one snapshot (a bind adoption pins the digest and
@@ -132,6 +162,8 @@ function unterminatedFenceRefusal(planPath: string): PlanPathError {
 export function planDeclaredHeadersFromContent(content: string, planPath: string): Map<string, string> {
   const extraction = extractFrontmatterAndBody(content);
   if (isUnterminatedFence(content, extraction)) throw unterminatedFenceRefusal(planPath);
+  const offsetDefect = leadingFrontmatterOffsetDefect(content, extraction);
+  if (offsetDefect !== null) throw leadingFrontmatterOffsetRefusal(planPath, offsetDefect);
   const entries = parseDocumentFrontmatterEntries(extraction.frontmatter, planPath);
   const headers = new Map<string, string>();
   for (const [label, key] of Object.entries(PLAN_CONSULTED_KEYS)) {

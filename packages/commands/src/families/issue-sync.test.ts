@@ -276,7 +276,7 @@ describe("apply", () => {
     expect(result.data.counts).toEqual({ applied: 1, unconfirmed: 1, refused: 1 });
     // why: items[] echoes the CALLER'S word; the ledger state each produced is in counts.
     expect(result.data.items).toEqual([
-      { localId: "I-000101", outcome: "confirmed", externalId: "LIN-11" },
+      { localId: "I-000101", outcome: "confirmed", externalId: "LIN-11", remoteUpdatedAt: "2026-11-19T12:00:00.000Z" },
       {
         localId: "I-000102",
         outcome: "refused",
@@ -297,6 +297,53 @@ describe("apply", () => {
     // why: The run ended with this verb: the next pending may claim it again.
     expect(await f.read((db) => readRun(db, { direction: PUSH_DIRECTION }))).toBeNull();
     expect((await run("pending", {}, f.context)).status).toBe("ok");
+  });
+
+  test("echoes caller-supplied url and remoteUpdatedAt only on confirmed items", async () => {
+    const f = await fixture("apply-echo-metadata");
+    const pending = await run("pending", {}, f.context);
+    const result = await run(
+      "apply",
+      {
+        results: bodyFile(f, "echo-results.json", [
+          {
+            localId: "I-000101",
+            outcome: "confirmed",
+            externalId: "LIN-42",
+            url: "https://linear.app/acme/issue/LIN-42",
+            remoteUpdatedAt: "2026-12-22T09:00:00.000Z",
+          },
+          {
+            localId: "I-000102",
+            outcome: "refused",
+            url: "https://linear.app/acme/issue/LIN-99",
+            remoteUpdatedAt: "2026-12-22T09:01:00.000Z",
+            cause: "permission denied",
+          },
+          {
+            localId: "I-000103",
+            outcome: "ambiguous",
+            url: "https://linear.app/acme/issue/LIN-100",
+            remoteUpdatedAt: "2026-12-22T09:02:00.000Z",
+            cause: "timeout",
+          },
+        ]),
+        run: pending.data.runId,
+      },
+      f.context,
+    );
+    expect(result.status).toBe("ok");
+    expect(result.data.items[0]).toEqual({
+      localId: "I-000101",
+      outcome: "confirmed",
+      externalId: "LIN-42",
+      url: "https://linear.app/acme/issue/LIN-42",
+      remoteUpdatedAt: "2026-12-22T09:00:00.000Z",
+    });
+    expect(result.data.items[1]).not.toHaveProperty("url");
+    expect(result.data.items[1]).not.toHaveProperty("remoteUpdatedAt");
+    expect(result.data.items[2]).not.toHaveProperty("url");
+    expect(result.data.items[2]).not.toHaveProperty("remoteUpdatedAt");
   });
 
   test("an unknown local id and a missing field are per-item refusals, not a failed run", async () => {
