@@ -182,7 +182,22 @@ const REQUIRED_FIELDS: ReadonlyArray<{ key: "executeAs" | "taskCategory"; label:
 
 const DELEGATION_RECOVERY = "omit delegation (defaults to forbidden for leaf roles)";
 const LEAF_DELEGATION_OK_RE = /^(?:forbidden|n\/a|none)(?:$|[\s(\u2014\u2013:-])/i;
-const LEAF_DELEGATION_GRANT_RE = /\b(?:allow(?:ed)?|permit(?:ted)?|grant(?:ed)?|enabl(?:e|ed)|authoriz(?:e|ed)|can\s+delegate|may\s+delegate)\b/i;
+const LEAF_DELEGATION_GRANT_RE =
+  /\b(?:allow(?:s|ed)?|permit(?:s|ted)?|grant(?:s|ed)?|enabl(?:e|es|ed)|authori[zs](?:e|es|ed|ation)|can\s+delegate|may\s+delegate)\b/gi;
+const LEAF_DELEGATION_NEGATION_RE =
+  /(?:^|[\s(\u2014\u2013:,;-])(?:no|not|never|cannot|can't|without|non|zero)(?:\s+\w+){0,2}[\s-]+$/i;
+
+function hasUnnegatedLeafDelegationGrant(value: string): boolean {
+  const match = LEAF_DELEGATION_OK_RE.exec(value);
+  if (!match) return false;
+  const trailing = value.slice(match[0].length);
+  LEAF_DELEGATION_GRANT_RE.lastIndex = 0;
+  for (const grant of trailing.matchAll(LEAF_DELEGATION_GRANT_RE)) {
+    const before = trailing.slice(0, grant.index ?? 0);
+    if (!LEAF_DELEGATION_NEGATION_RE.test(before)) return true;
+  }
+  return false;
+}
 
 // see packages/engine/src/domains/workflow/review-selection.ts `DelegationReason`
 const DELEGATION_REASON_VALUES: readonly DelegationReason[] = [
@@ -754,7 +769,7 @@ export function validateAssignmentFields(assignmentText: string, opts: ValidateA
       );
     } else if (
       normalizedRole !== "project-manager"
-      && (!LEAF_DELEGATION_OK_RE.test(fields.delegation.trim()) || LEAF_DELEGATION_GRANT_RE.test(fields.delegation))
+      && (!LEAF_DELEGATION_OK_RE.test(fields.delegation.trim()) || hasUnnegatedLeafDelegationGrant(fields.delegation.trim()))
     ) {
       violations.push(
         violation(

@@ -184,6 +184,10 @@ describe("validateAssignmentFields — required field matrix", () => {
       '"forbidden: permitted to spawn"',
       '"n/a (can delegate)"',
       '"none — granted"',
+      '"forbidden (allows parallel agents)"',
+      '"none — permits spawning"',
+      '"forbidden (grants subagents)"',
+      '"n/a (authorization to spawn)"',
     ]) {
       const r = validateAssignmentFields(assignment({ delegation: value, task_budget: "S \u2014 one round" }));
       expect(r.ok).toBe(false);
@@ -191,7 +195,16 @@ describe("validateAssignmentFields — required field matrix", () => {
       expect(delegation).toBeDefined();
       expect(delegation?.fix).toBe("omit delegation (defaults to forbidden for leaf roles)");
     }
-    for (const value of ["forbidden", "forbidden (strict zero delegation)", "none \u2014 leaf executor", "n/a"]) {
+    for (const value of [
+      "forbidden",
+      "forbidden (strict zero delegation)",
+      "forbidden (delegation not allowed)",
+      "none \u2014 not permitted",
+      "forbidden \u2014 no delegation allowed",
+      "none (not authorized)",
+      "none \u2014 leaf executor",
+      "n/a",
+    ]) {
       const r = validateAssignmentFields(assignment({ delegation: value, task_budget: "S \u2014 one round" }));
       expect(r.violations.some((v) => v.code === "assignment.field.delegation")).toBe(false);
     }
