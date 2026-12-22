@@ -6,6 +6,25 @@
 
 ## [Unreleased]
 
+## [6.1.1] - 2026-12-22
+
+### Fixed
+
+- 明确**原生子代理优先级**：当实时 schema（按当前宿主参考）暴露任一宿主原生子代理调用工具（如 `task`、`invoke_subagent`、`Agent`、`subagent`、`run_subagent`、`collaboration.spawn_agent` 等）时，`pm`/`pm-iteration` 优先用其派发叶节点（保留预设、工具边界与扩展钩子），覆盖通用外部复用器/终端提示（如 `herdr-core`/`hc` 或 `$HC_TERMINAL_ID`），并对齐回退链：无原生工具（或需独立长驻/跨机/跨会话运行）时使用外部载体，两者均不可用时返回 `Blocked`（除非本轮明确覆盖）（`mstar-host/SKILL.md`、`mstar-host/references/capability-protocol.md`）。
+- 更新 `orche/references/channel.md` 与 `orche/references/wish-handoff.md`，明确 `pm` 无条件通过外部通道向 `orche`/`mgr` 汇报与纠偏，而非替代普通叶任务的原生子代理派发，并同步更新 `pm` 启动提示模板。
+- 更新 **`scripts/orche-startup-contract.test.ts`**，对齐 `mstar-dispatch-gates` 中 `orche` 当前的仓库级 issue 捕获权限单元及 `orche/SKILL.md` 中的 `never silent` 启动签核措辞。
+- 移除 `.github/workflows/ci.yml` 中全部六个 **`test-cli-*`** CI 分片在 `cli:build` 之前多余的 `engine:build` 与 `commands build` 步骤（`cli:build` 已先编译两者），并同步更新相邻构建链注释。
+- 在 **`scripts/drift-lint.ts`** 中将 Guard 8 已读取的 **`sourceText`** 映射复用于 Guard 11（`runParagraphAnchoringGuard`），避免重复打开已跟踪的 skill 文件，并补充单元测试验证缓存文本复用与磁盘回退。
+- 在 `scripts/package-qoder-plugin.ts` 的 **`qoderCapabilityProtocolLines()`** 第 1 槽位补充原生 subagent 优先条款，与宿主原生 `Agent` 优先于外部 mux/terminal 载体的规则保持一致。
+- 在 `regression-promotion-loop.md` 补齐 Step 1 的 `--paginate` / `--since="<oldest-mergedAt>"` 边界、不可信数据与不回显密钥护栏，并将 Step 3 载体顺序与 `constraint-ladder.md` 对齐。
+- 在 `mstar-audit/references/pr-review.md`（stderr 行首 4xx 判定与零匹配/未运行计数区分）、`mstar-audit/references/security-review.md`（`9a`–`9h` 子标签与 §13 指针）和 `mstar-review-qc/SKILL.md`（`mstar-artifacts` SSOT 指针）恢复简明说明。
+- 对齐 `execute-gates.md` 的 `mstar-write-gate.mjs` 源码引用，在 `phase-1-prepare.md` 标注 `scripts/package-qoder-plugin.ts:146-147` 正则耦合，并补齐 `MSTAR_HOST_SESSION_ID`、`--confirm` `digest` 来源与 pinned `delivery.base_sha` 优先级的行内提示。
+- 将 `mstar-collaboration/references/remote-provider.md` 中 `migration.output-exists` 的表述由字节一致更新为未改动（未覆盖且未比较）。
+
+### 版本对齐
+
+- 提升全部发布面（monorepo 根、@mstar-harness/cli、@mstar-harness/engine、@mstar-harness/commands、@mstar-harness/ui、@mstar-harness/opencode-v2、@mstar-harness/dsh、@mstar-harness/omp、Cursor 插件、Codex 插件、Kimi 插件、Devin 插件、ZCode 插件、omp 插件、Claude 插件、Antigravity 插件、Qoder 插件、StepCode 插件、Agent Plugins 清单、Claude marketplace 清单、ZCode marketplace 清单、StepCode marketplace 清单）：**→ 6.1.1**。
+
 ## [6.1.0] - 2026-12-22
 
 ### Breaking

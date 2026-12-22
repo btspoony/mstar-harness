@@ -8,6 +8,25 @@ Package-specific histories: [`packages/cli/CHANGELOG.md`](packages/cli/CHANGELOG
 
 ## [Unreleased]
 
+## [6.1.1] - 2026-12-22
+
+### Fixed
+
+- Clarified **native subagent precedence** so `pm`/`pm-iteration` prefer any host-native subagent invoke tool exposed in the live schema per the active host ref (e.g., `task`, `invoke_subagent`, `Agent`, `subagent`, `run_subagent`, `collaboration.spawn_agent`) for leaf seats (preserving presets, tool bounds, and extension hooks), overriding generic external mux/terminal hints (e.g., `herdr-core`/`hc` or `$HC_TERMINAL_ID`), and reconciled the fallback chain: use an external carrier when no native tool is exposed (or for independent long-lived/cross-machine/cross-session work), and return `Blocked` when neither exists unless explicitly overridden for this turn (`mstar-host/SKILL.md`, `mstar-host/references/capability-protocol.md`).
+- Updated `orche/references/channel.md` and `orche/references/wish-handoff.md` so `pm` uses external channels unconditionally for reporting/steering with `orche`/`mgr` rather than replacing native subagent dispatch for ordinary leaf tasks, including in the `pm` launch prompt template.
+- Updated **`scripts/orche-startup-contract.test.ts`** to match the current repo-scoped `orche` issue-capture matrix cell in `mstar-dispatch-gates` and the `never silent` startup sign-off wording in `orche/SKILL.md`.
+- Removed redundant pre-`cli:build` `engine:build` and `commands build` steps across all six **`test-cli-*`** CI shards in `.github/workflows/ci.yml` (`cli:build` already compiles both first) and aligned their build-chain comments.
+- Reused Guard 8's accepted **`sourceText`** map in Guard 11 (`runParagraphAnchoringGuard`) inside **`scripts/drift-lint.ts`** so tracked skill files are opened once instead of re-read from disk, with unit coverage verifying cached-source evaluation and disk fallback.
+- Added the native-subagent precedence clause to **`qoderCapabilityProtocolLines()`** slot 1 in `scripts/package-qoder-plugin.ts`, matching the host-native `Agent` preference over external mux/terminal carriers.
+- Clarified `regression-promotion-loop.md` Step 1 bounds (`--paginate`, `--since="<oldest-mergedAt>"`), untrusted-data and no-secret-echo guardrails, and Step 3 carrier ordering aligned with `constraint-ladder.md`.
+- Restored concise prose details in `mstar-audit/references/pr-review.md` (stderr line-start 4xx check and zero-match vs did-not-run counters), `mstar-audit/references/security-review.md` (`9a`–`9h` sub-labels and §13 pointers), and `mstar-review-qc/SKILL.md` (`mstar-artifacts` SSOT pointer).
+- Aligned `execute-gates.md` `mstar-write-gate.mjs` source citation, noted `scripts/package-qoder-plugin.ts:146-147` regex coupling in `phase-1-prepare.md`, and restored concise inline cues for `MSTAR_HOST_SESSION_ID`, `--confirm` `digest` source, and pinned `delivery.base_sha` precedence.
+- Updated `mstar-collaboration/references/remote-provider.md` `migration.output-exists` wording from byte-identical to unchanged (not overwritten or compared).
+
+### Version alignment
+
+- Bump every release surface (monorepo root, @mstar-harness/cli, @mstar-harness/engine, @mstar-harness/commands, @mstar-harness/ui, @mstar-harness/opencode-v2, @mstar-harness/dsh, @mstar-harness/omp, Cursor plugin, Codex plugin, Kimi plugin, Devin plugin, ZCode plugin, omp plugin, Claude plugin, Antigravity plugin, Qoder plugin, StepCode plugin, Agent Plugins manifest, Claude marketplace manifest, ZCode marketplace manifest, StepCode marketplace manifest): **→ 6.1.1**
+
 ## [6.1.0] - 2026-12-22
 
 ### Breaking
