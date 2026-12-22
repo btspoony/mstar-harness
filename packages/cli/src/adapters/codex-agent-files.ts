@@ -103,24 +103,6 @@ export function ensureCodexAgentFile(source: string, target: string, dryRun: boo
   return notes;
 }
 
-export function validateCodexAgentFile(source: string, target: string, scope: string): string[] {
-  const hint = `Run: mstar-harness init --target codex --scope ${scope}`;
-  try {
-    checkParent(target);
-    const stat = statIfPresent(target);
-    if (!stat) return [`Missing agent file: ${target}. ${hint}`];
-    if (stat.isSymbolicLink()) return [`Agent file must not be a symlink: ${target}. ${hint}`];
-    if (!stat.isFile()) return [`Agent path must be a regular file: ${target}. Move it aside, then ${hint}`];
-    const fd = fs.openSync(target, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-    try {
-      if (!fs.readFileSync(fd).equals(fs.readFileSync(source))) return [`Agent file is stale or customized: ${target}. ${hint} (backs up differing bytes before refresh).`];
-    } finally { fs.closeSync(fd); }
-    return [];
-  } catch (error) {
-    return [`Could not validate agent file ${target}: ${error instanceof Error ? error.message : String(error)}. ${hint}`];
-  }
-}
-
 function retireShell(shell: RetiredShell, target: string, dryRun: boolean): string[] {
   let status: "missing" | "managed" | "unknown";
   try { status = inspectRetiredShell(target, shell); }

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import path from "node:path";
 
 const PLUGIN_NAME = "morning-star-harness";
 export const CODEX_MARKETPLACE_NAME = "mstar-repo";
@@ -115,4 +116,64 @@ export function diagnoseCodexHost(
     errors.push(`Could not query ${CODEX_BIN} plugin marketplace list: ${message}`);
   }
   return { location: `${CODEX_BIN} marketplaces (config.toml)`, errors, notes };
+}
+
+function statIfPresent(target: string) {
+  try {
+    return fs.lstatSync(target);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+function checkParent(target: string): void {
+  const parent = path.dirname(target);
+  const stat = statIfPresent(parent);
+  if (stat && !stat.isDirectory()) throw new Error(`Agent directory must be a real directory: ${parent}`);
+}
+
+/** Validate one installed Codex custom agent TOML file (regular file, source parity). */
+export function validateCodexAgentFile(source: string, target: string, scope: string): string[] {
+  const hint = `Run: mstar-harness init --target codex --scope ${scope}`;
+  try {
+    checkParent(target);
+    const stat = statIfPresent(target);
+    if (!stat) return [`Missing agent file: ${target}. ${hint}`];
+    if (stat.isSymbolicLink()) return [`Agent file must not be a symlink: ${target}. ${hint}`];
+    if (!stat.isFile()) return [`Agent path must be a regular file: ${target}. Move it aside, then ${hint}`];
+    const fd = fs.openSync(target, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    try {
+      if (!fs.readFileSync(fd).equals(fs.readFileSync(source))) {
+        return [`Agent file is stale or customized: ${target}. ${hint} (backs up differing bytes before refresh).`];
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+    return [];
+  } catch (error) {
+    return [`Could not validate agent file ${target}: ${error instanceof Error ? error.message : String(error)}. ${hint}`];
+  }
+}
+
+/** Validate every Codex custom agent TOML file in `sourceDir` against `targetDir`. */
+export function validateCodexAgentFiles(sourceDir: string, targetDir: string, scope: string): string[] {
+  const hint = `Run: mstar-harness init --target codex --scope ${scope}`;
+  let files: string[];
+  try {
+    const stat = statIfPresent(sourceDir);
+    if (!stat) return [`Missing Codex agent sources directory: ${sourceDir}. ${hint}`];
+    if (!stat.isDirectory()) return [`Codex agent sources path must be a directory: ${sourceDir}. ${hint}`];
+    files = fs.readdirSync(sourceDir).filter((name) => name.endsWith(".toml")).sort();
+  } catch (error) {
+    return [`Could not read Codex agent sources directory ${sourceDir}: ${error instanceof Error ? error.message : String(error)}. ${hint}`];
+  }
+  if (files.length === 0) {
+    return [`No Codex agent files found in ${sourceDir}. ${hint}`];
+  }
+  const errors: string[] = [];
+  for (const fileName of files) {
+    errors.push(...validateCodexAgentFile(path.join(sourceDir, fileName), path.join(targetDir, fileName), scope));
+  }
+  return errors;
 }

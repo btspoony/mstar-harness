@@ -4,7 +4,7 @@ import path from "node:path";
 import { retireCodexProductAgent, retireCodexQaAgent } from "../src/adapters/codex-agent-files";
 
 const adapterUrl = new URL("../src/adapters/codex.ts", import.meta.url).href;
-const agentFilesUrl = new URL("../src/adapters/codex-agent-files.ts", import.meta.url).href;
+const commandsLazyUrl = import.meta.resolve("@mstar-harness/commands/lazy");
 const repoAgents = new URL("../../../codex/agents/", import.meta.url).pathname;
 const repoCommands = new URL("../../../commands/", import.meta.url).pathname;
 const names = fs.readdirSync(repoAgents).filter((name) => name.endsWith(".toml"));
@@ -98,15 +98,14 @@ function run(root: string, scope: string, doctor = false, dry = false) {
     ? 'path.join(process.env.MSTAR_TEST_ROOT, ".codex/agents")'
     : 'path.join(process.env.MSTAR_CLI_PROJECT_ROOT, ".codex/agents")';
   const script = doctor
-    ? `import os from "node:os"; import fs from "node:fs"; import path from "node:path";
+    ? `import os from "node:os"; import path from "node:path";
 os.homedir = () => process.env.MSTAR_TEST_ROOT;
-const validators = await import(${JSON.stringify(agentFilesUrl)});
+const validators = await import(${JSON.stringify(commandsLazyUrl)});
 try {
   const source = path.join(process.env.MSTAR_TEST_ROOT, ".mstar/harness/codex/agents");
   const target = ${targetExpr};
   const errors = [
-    ...fs.readdirSync(source).filter((name) => name.endsWith(".toml")).flatMap((name) =>
-      validators.validateCodexAgentFile(path.join(source, name), path.join(target, name), ${JSON.stringify(scope)})),
+    ...validators.validateCodexAgentFiles(source, target, ${JSON.stringify(scope)}),
     ...validators.validateRetiredCodexQaAgent(path.join(target, "qa-engineer.toml"), ${JSON.stringify(scope)}),
     ...validators.validateRetiredCodexProductAgent(path.join(target, "product-manager.toml"), ${JSON.stringify(scope)}),
     ...validators.validateRetiredCodexQc3Agent(path.join(target, "qc-specialist-3.toml"), ${JSON.stringify(scope)}),

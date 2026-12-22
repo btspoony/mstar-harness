@@ -3,10 +3,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { extractFrontmatterAndBody, isReadOnlyAssignmentRole, parseDocumentFrontmatter } from "@mstar-harness/engine/kernel";
-import { retireAgyProductAgent, validateAgyAgentFile } from "../src/adapters/agy-agent-files";
+import { validateAgyAgentFile } from "@mstar-harness/commands/lazy";
+import { retireAgyProductAgent } from "../src/adapters/agy-agent-files";
 
 const adapterUrl = new URL("../src/adapters/agy.ts", import.meta.url).href;
-const agentFilesUrl = new URL("../src/adapters/agy-agent-files.ts", import.meta.url).href;
+const commandsLazyUrl = import.meta.resolve("@mstar-harness/commands/lazy");
 const repoRoot = path.resolve(new URL("../../..", import.meta.url).pathname);
 const repoAgents = path.join(repoRoot, "agents");
 const repoAgyAgents = path.join(repoRoot, "agy", "agents");
@@ -102,7 +103,7 @@ function runAdapter(root: string, scope: "global" | "project", doctor = false, d
     ? `import os from "node:os";
 import path from "node:path";
 os.homedir = () => process.env.MSTAR_TEST_ROOT;
-const validators = await import(${JSON.stringify(agentFilesUrl)});
+const validators = await import(${JSON.stringify(commandsLazyUrl)});
 try {
   const source = path.join(process.env.MSTAR_TEST_ROOT, ".mstar/harness/agy/agents");
   const target = ${targetExpr};

@@ -2044,16 +2044,6 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         let assignment: AssignmentDispatch | undefined;
 
         if (input.assignment !== undefined) {
-          // see packages/commands/src/admission.ts (admitCommandInput) - the Assignment mode excludes request kinds on presence; an empty list supplies the field and stays foreign to this mode.
-          if (input.requestKind !== undefined) {
-            return refusal(
-              id,
-              "roles.direct.assignment.request-kind",
-              "an Assignment dispatch selects its method from the parsed Assignment, not from request kinds",
-              { assignment: input.assignment },
-              "Run mstar roles direct --assignment <file> and omit --request-kind; request wording is not an input to the Assignment dispatch resolver.",
-            );
-          }
           if (!path.isAbsolute(input.assignment)) {
             return refusal(
               id,

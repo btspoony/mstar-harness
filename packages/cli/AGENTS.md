@@ -23,7 +23,7 @@ This `packages/cli` directory hosts the standalone `@mstar-harness/cli` package 
 ## Tests
 
 - `bun run test` -> the package test flow: this package's build (which rebuilds the engine), then `bun test`. Prefer it whenever anything under `packages/engine/src` changed.
-- Never run a suite beside a concurrent engine build: `bun run --cwd ../engine build`, run from this package directory (the first step of `bun run test`'s build chain). The suites resolve `@mstar-harness/engine` through the engine package's built output (spawned CLI subprocesses included), while that build starts by removing it: a build overlapping a run can remove the module the run is loading, and the run dies with `Cannot find module '@mstar-harness/engine'` instead of reporting a test result. `test/persist.test.ts` restates this in its header.
+- Never run a suite beside a concurrent engine build: `bun run --cwd ../engine build` from this package directory, or the standalone CLI build (`bun run build` here / `bun run cli:build` from the repo root, which runs `engine:build` first). The suites resolve `@mstar-harness/engine` through the engine package's built output (spawned CLI subprocesses included), while that build starts by removing it: a build overlapping a run can remove the module the run is loading, and the run dies with `Cannot find module '@mstar-harness/engine'` instead of reporting a test result. `test/persist.test.ts` restates this in its header.
 
 ## Command contract (hard requirement)
 
