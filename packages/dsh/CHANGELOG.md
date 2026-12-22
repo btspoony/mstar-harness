@@ -6,6 +6,12 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [6.1.0] - 2026-12-22
+
+- Version alignment with harness **6.1.0**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.1.0**.
+
 ## [6.0.1] - 2026-12-21
 
 - Version alignment with harness **6.0.1**.

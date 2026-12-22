@@ -1,6 +1,6 @@
 {
   "name": "morning-star-harness",
-  "version": "6.0.1",
+  "version": "6.1.0",
   "description": "Morning Star harness engineering Agent Plugin for Devin: a TS Harness Workflow Engine that enforces deterministic workflow gates, plus mstar-* judgment skills for multi-agent code delivery.",
   "author": {
     "name": "Bohao Tang",
@@ -27,7 +27,7 @@
   "mcpServers": {
     "morning-star": {
       "command": "npx",
-      "args": ["-y", "@mstar-harness/cli@6.0.1", "mcp"]
+      "args": ["-y", "@mstar-harness/cli@6.1.0", "mcp"]
     }
   }
 }

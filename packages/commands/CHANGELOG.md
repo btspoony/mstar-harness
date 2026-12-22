@@ -6,6 +6,26 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [6.1.0] - 2026-12-22
+
+### Breaking
+
+- **Breaking (clean cut, no compatibility alias):** moved `batchIssues` from `@mstar-harness/engine/issue` to `@mstar-harness/engine/application/issue` so remote orchestration stays in the application layer without cross-domain imports (`lint:engine-deps`); `@mstar-harness/engine/issue` now exports `batchIssuesLocal` for pure `local`/`mirror` callers. Update direct SDK imports accordingly.
+- Added **remote `issue batch` admission** over the shared `remote_outbox_batches` / `remote_outbox` ledger for both Linear and GitHub bindings: operations targeting the same issue fold into one `issue-create` or `issue-replace` intent (with deterministic `$<index>` resolution to the derived `IssueRef`), freeze as `enqueued` with `attempt_id: null` and no permit issued at admission time, dispatch one item at a time through `remote migrate-dispatch` (replay returns state only; `outbox-dispatch` refuses `reason: "batch-item"`), and settle through `remote migrate-receipt`.
+- Refused cross-authority `move` inside a remote `issue batch` with `issue.scope-refused` naming the item index and single-item `mstar issue move` recovery; `local`/`mirror` transactional `issue batch` behavior is unchanged.
+- Updated `docs/specs/architecture/collaboration-authority.md`, `skills/mstar-collaboration/SKILL.md`, and `skills/mstar-collaboration/references/remote-provider.md` to document remote batch admission.
+
+### Added
+
+- Added **GitHub Issues as a host-mediated remote collaboration provider** (`provider: "linear" | "github"`) with canonical base-10 numeric `GITHUB_ID` identifiers, normalized lowercase `owner`/`repo` slugs, and five-capability mapping onto GitHub Issues (genesis event in issue body, append-only comments, SHA-256 `head`/`parents`).
+- Added the clean-cut **v13 collaboration schema migration** (`collaboration-github-provider`) widening `repository_binding.provider` and `remote_bindings.provider`, adding nullable GitHub scope columns and `audience_policy` with mutually exclusive per-provider checks and partial unique indexes.
+- Added the **dual-declaration `public-opt-in` gate** for public/non-private GitHub repositories: omitted by default (`private-required`, refusing `remote.unsafe-fidelity`), requiring both selector `binding.audiencePolicy: "public-opt-in"` and host `scopeCheck.audiencePolicy: "public-opt-in"`, and surfaced in `remote status` alongside `privateAudience`.
+- Added controlled-host GitHub fixture, round-trip, cross-authority handoff ID, and static/runtime provider-isolation tests proving **zero GitHub token, client, or outbound transport** in `packages/engine` and `packages/cli`. Live GitHub permissions and rate limits remain outside controlled-fixture evidence until separately authorized release acceptance.
+
+- Version alignment with harness **6.1.0**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.1.0**.
+
 ## [6.0.1] - 2026-12-21
 
 - Version alignment with harness **6.0.1**.
