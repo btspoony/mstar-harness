@@ -292,7 +292,7 @@ describe("the detail read", () => {
         status: 503,
         headers: { "content-type": "application/json" },
       })) as unknown as typeof fetch;
-    const result = await readIssueDetail(refused, "I-1");
+    const result = await readIssueDetail(refused, "I-870");
     expect(result).toEqual({ status: "error", message: "the store is staged" });
     expect(issueDetailOutcome(result).kind).toBe("failed");
   });
@@ -369,8 +369,6 @@ describe("the assign picker's read", () => {
     expect(result.status).toBe("ready");
     if (result.status !== "ready") return;
     expect(result.envelope.data.items).toHaveLength(51);
-    // see packages/cli/web/issues-data.test.ts - // Every request is the picker's own: disposition=open, no
-    // severity/search/kind/project filter, and the two page offsets.
     for (const search of requested) {
       const params = new URLSearchParams(search);
       expect(params.get("disposition")).toBe("open");
@@ -396,11 +394,9 @@ describe("the assign picker's read", () => {
 describe("the picker's offer list follows an assignment", () => {
   test("an assigned issue leaves the offer set; an unassigned one returns at its NEW revision", () => {
     const open = (id: string, revision: number, milestoneId: string | null) => summary({ id, revision, milestoneId });
-    // see packages/cli/web/issues-data.test.ts - // Before: I-1 and I-2 are offered; I-3 is already assigned and I-4 is resolved.
     const before = [open("I-1", 3, null), open("I-2", 1, null), open("I-3", 1, "m-1"), summary({ id: "I-4", disposition: "resolved", milestoneId: null })];
     expect(assignableOptions(before).map((issue) => issue.id)).toEqual(["I-1", "I-2"]);
 
-    // see packages/cli/web/issues-data.test.ts - // I-1 is assigned: the refreshed rows no longer offer it.
     const afterAssign = [open("I-1", 4, "m-1"), open("I-2", 1, null), open("I-3", 1, "m-1")];
     expect(assignableOptions(afterAssign).map((issue) => issue.id)).toEqual(["I-2"]);
 
