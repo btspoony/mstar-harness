@@ -33,7 +33,7 @@ import {
 } from "./state";
 import { buildSandboxUrl, clampCurtainPosition, sortPrototypeRevisions } from "./prototype";
 import { pairEvidenceCaptures } from "./evidence";
-import { isDecisionDecided, isDecisionStale, supersedeDecision, systemDecisionLabels } from "./decisions";
+import { isDecisionDecided, isDecisionStale, priorActiveRecordId, supersedeDecision, systemDecisionLabels } from "./decisions";
 
 type PacketItem = ClientPacket;
 type DecisionItem = ViewPendingDecision & { id: string; rationale?: string };
@@ -1216,19 +1216,6 @@ function ensureSplitMarkdown(packet: PacketItem | undefined): Promise<void> {
   return loadDoc(packet, splitDoc);
 }
 
-function priorActiveRecordId(decision: DecisionItem): string | undefined {
-  const superseded = new Set(
-    state.records.map((r) => r.supersedes).filter((id): id is string => typeof id === "string"),
-  );
-  const active = state.records.filter(
-    (r) =>
-      r.bundleId === decision.bundleId &&
-      r.decisionKey === decision.decisionKey &&
-      !superseded.has(r.decisionId),
-  );
-  return active.at(-1)?.decisionId;
-}
-
 async function performDecision(id: string, action: string, optionId?: string): Promise<void> {
   const decision = state.decisions.find((d) => d.id === id);
   if (!decision || state.submitting.has(id) || state.readOnly) return;
@@ -1242,7 +1229,7 @@ async function performDecision(id: string, action: string, optionId?: string): P
         ? optionId
         : undefined;
   const selectedOption = pickedOptionId && pickedOptionId !== "" ? pickedOptionId : undefined;
-  const supersedesDecisionId = priorActiveRecordId(decision);
+  const supersedesDecisionId = priorActiveRecordId(state.records, decision);
   state.submitting.add(id);
 
   try {

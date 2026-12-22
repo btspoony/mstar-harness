@@ -30,6 +30,23 @@ export function isDecisionStale(approvedTargetRevision: string, currentTargetRev
   return false;
 }
 
+export function priorActiveRecordId(
+  records: readonly OwnerDecisionRecord[],
+  decision: { bundleId: string; decisionKey: string; targetRevision: string },
+): string | undefined {
+  const superseded = new Set(
+    records.map((r) => r.supersedes).filter((id): id is string => typeof id === "string"),
+  );
+  const active = records.filter(
+    (r) =>
+      r.bundleId === decision.bundleId &&
+      r.decisionKey === decision.decisionKey &&
+      r.targetRevision === decision.targetRevision &&
+      !superseded.has(r.decisionId),
+  );
+  return active.at(-1)?.decisionId;
+}
+
 export function supersedeDecision(
   records: readonly OwnerDecisionRecord[],
   next: OwnerDecisionRecord,

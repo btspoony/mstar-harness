@@ -13,6 +13,7 @@ import { pairEvidenceCaptures } from "./evidence";
 import {
   isDecisionDecided,
   isDecisionStale,
+  priorActiveRecordId,
   supersedeDecision,
   systemDecisionLabels,
 } from "./decisions";
@@ -128,6 +129,33 @@ describe("decisions.ts staleness, superseding, and system label localization", (
     expect(isDecisionDecided("notes:a::k", receipt, decision, { apiMode: true, serverPending: new Set(["notes:a::k"]) })).toBe(false);
     expect(isDecisionDecided("notes:a::k", receipt, decision, { apiMode: true, serverPending: new Set() })).toBe(true);
     expect(isDecisionDecided("notes:a::k", undefined, decision, { apiMode: true, serverPending: new Set() })).toBe(false);
+  });
+
+  test("does not reuse a prior active receipt from an older target revision", () => {
+    const records: OwnerDecisionRecord[] = [
+      {
+        decisionId: "dec-r1p1",
+        bundleId: "notes:demo",
+        decisionKey: "approve",
+        targetRevision: "r1+p1",
+        action: "approve",
+        decidedAt: "2026-12-23T00:00:00.000Z",
+      },
+    ];
+    expect(
+      priorActiveRecordId(records, {
+        bundleId: "notes:demo",
+        decisionKey: "approve",
+        targetRevision: "r1+p2",
+      }),
+    ).toBeUndefined();
+    expect(
+      priorActiveRecordId(records, {
+        bundleId: "notes:demo",
+        decisionKey: "approve",
+        targetRevision: "r1+p1",
+      }),
+    ).toBe("dec-r1p1");
   });
 
   test("appends a superseding record linked to the prior active decision without mutating history", () => {

@@ -691,3 +691,64 @@ describe("R14: packet catalog cache and request error boundary", () => {
     expect(shell.status).toBe(200);
   });
 });
+
+describe("R15: newer-revision re-approval without an old supersedes id", () => {
+  test("approves r1+p1, then approves r1+p2 after a newer prototype appears", async () => {
+    const harnessDir = makeHarness({ prototypes: false });
+    const contractPath = join(harnessDir, "notes/2026-12-23/demo/goal-contract.md");
+    writeFileSync(
+      contractPath,
+      readFileSync(contractPath, "utf8")
+        .replace("revision: r2", "revision: r1")
+        .replace("prototype_revision: p2", "prototype_revision: p1"),
+      "utf8",
+    );
+    writeFile(
+      harnessDir,
+      "notes/2026-12-23/demo/prototypes/p1.html",
+      "<!doctype html><html><body><h1>Prototype p1</h1></body></html>\n",
+    );
+    const session = await openSession(harnessDir);
+    const first = await postDecision(session, {
+      bundleId: "notes:2026-12-23/demo",
+      decisionKey: "approve",
+      targetRevision: "r1+p1",
+      action: "approve",
+    });
+    expect(first.status).toBe(200);
+
+    writeFile(
+      harnessDir,
+      "notes/2026-12-23/demo/prototypes/p2.html",
+      "<!doctype html><html><body><h1>Prototype p2</h1></body></html>\n",
+    );
+    const pendingRes = await request(session.port, {
+      path: "/api/decisions",
+      headers: { host: `127.0.0.1:${session.port}`, cookie: session.cookie },
+    });
+    expect(pendingRes.status).toBe(200);
+    const pending = field(JSON.parse(pendingRes.body), "decisions");
+    if (!Array.isArray(pending)) throw new Error("expected decisions");
+    expect(
+      pending.some(
+        (decision) =>
+          field(decision, "decisionKey") === "approve" && field(decision, "targetRevision") === "r1+p2",
+      ),
+    ).toBe(true);
+
+    const second = await postDecision(session, {
+      bundleId: "notes:2026-12-23/demo",
+      decisionKey: "approve",
+      targetRevision: "r1+p2",
+      action: "approve",
+    });
+    expect(second.status).toBe(200);
+    const secondBody = JSON.parse(second.body);
+    const secondReceipt = field(secondBody, "receipt");
+    expect(field(secondReceipt, "targetRevision")).toBe("r1+p2");
+    expect(field(secondReceipt, "supersedes")).toBeUndefined();
+    const records = field(secondBody, "records");
+    if (!Array.isArray(records)) throw new Error("expected records");
+    expect(records.length).toBe(2);
+  });
+});
