@@ -37,7 +37,7 @@ Detect from explicit session identity, live tool schemas, and commands — never
 
 Inspect live schemas before acting; full rules → **`references/capability-protocol.md`**:
 
-1. **Delegation & Role Binding:** Envelope-first invokes (`execute_as` role field or built-in + C5b prompt binding with materialized Assignment file); `1 Assignment ⇒ 1 invoke`; batch `N >= 2` ready seats; missing invoke tool ⇒ `Blocked`; in-engine anti-recursion only on `dsh`/`opencode-v2`. Disclosure → `references/run-origin-disclosure.md`.
+1. **Delegation & Role Binding:** Envelope-first invokes (`execute_as` role field or built-in + C5b prompt binding with materialized Assignment file); `1 Assignment ⇒ 1 invoke`; batch `N >= 2` ready seats; prefer live native invoke tool, else external carrier, else `Blocked` (unless explicitly overridden this turn); in-engine anti-recursion only on `dsh`/`opencode-v2`. Disclosure → `references/run-origin-disclosure.md`.
 2. **Clarify:** Use structured multi-choice tool when exposed, else concise Markdown; plan approval uses native exit/resolve control.
 3. **Plan & `/goal` Projections:** Never invoke host Todo tools; track in `{HARNESS_DIR}/store.db`, `{PLAN_DIR}`, and `{SDD_DIR}/progress.md`. Bind `/goal` (except `dsh`) to full lifecycle. Plan mode → `references/plan-mode-bridge.md`.
 4. **Host Hooks:** Four frozen anchors (`direction-lock`, `phase-1-lock`, `phase-2-entry`, `rescheduling-trigger`); call only when exposed, else no-op. Keep capability wording outside `mstar-host`.

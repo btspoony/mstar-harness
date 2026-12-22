@@ -1,10 +1,10 @@
 # Cross-session channel contract
-For `orche`, `mgr`, `pm`. Read carrier skill/schema for flags; never invent.
+For `orche`, `mgr`, `pm` (`pm` opens this for `send`/`observe` reporting/steering with `orche`/`mgr`, keeping native subagents for ordinary leaf tasks). Read carrier skill/schema for flags; never invent.
 
 ## Steps
 1. **Channel:** skill/schema, caller check, host->target; missing leg = refusal.
 2. **Target:** addr/alias/user addr (not role); confirm; unaddressable = `blocked`.
-3. **Launch** (`orche`/`mgr`): unique-name bg at cwd; read id (no predict); task in prompt (unaccepted: read once).
+3. **Launch** (`orche`/`mgr`): unique-name bg at cwd; read id (no predict); task in prompt (unaccepted: read once); `pm` starts external sessions here only without native subagents or for standalone long-lived/remote/cross-session runs.
 4. **Send:** bounded (purpose, gaps, expected); `sent` on acceptance.
 5. **Observe:** inspect before retry; never blind-resend.
 6. **Patrol (opt, RO):** event/timer (no sleep); back off, cancel at end, never nudge healthy runs.
