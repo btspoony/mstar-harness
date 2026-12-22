@@ -1,8 +1,3 @@
-/**
- * View server target selector: startView({ target }) narrows the packet and
- * decision catalog to one exact bundle id/relPath or unique title substring,
- * and refuses unknown or ambiguous targets before opening an unbounded view.
- */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

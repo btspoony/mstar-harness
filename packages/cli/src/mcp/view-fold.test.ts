@@ -1,8 +1,3 @@
-/**
- * View family MCP/CLI wiring: runtime profile membership, fold purpose and
- * tool shape, leaf reachability, lazy family loading, CLI adapter routing,
- * connection-scoped effect handles, and terminal QR rendering.
- */
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,8 +20,6 @@ import { createMcpEffects } from "./effects.js";
 import { cliDefinitionsFor, commandIdFromArgv } from "../command-adapter.js";
 
 async function viewDefinitions(): Promise<readonly CommandDefinition[]> {
-  // The loader key is the contract under test, so read it reflectively until
-  // the view family is registered on the published lazy registry.
   const loaders: object = commandFamilyLoaders;
   const loader: unknown = Reflect.get(loaders, "view");
   expect(typeof loader).toBe("function");

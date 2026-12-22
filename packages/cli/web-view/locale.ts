@@ -173,7 +173,7 @@ export function resolveSessionLocale(
   return loadLocale(storage, autoTag);
 }
 
-// Authored decision content is owner-authored: return the DTO untouched in every locale.
+// see docs/adr/implemented/architecture/2026-12-23-mstar-view-review-workbench.md — authored decision content is returned untouched in every locale.
 export function localizeDecision<T extends ViewPendingDecision>(
   decision: T,
   _locale: Locale,

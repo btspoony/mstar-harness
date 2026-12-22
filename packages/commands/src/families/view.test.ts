@@ -1,8 +1,3 @@
-/**
- * View command family: published definitions, canonical discovery and
- * navigation classification, structured refusals, connection-scoped service
- * reuse, and QR delivery off stdout.
- */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -252,12 +247,10 @@ describe("view serve service handle", () => {
     expect(fake.stderr).toEqual([]);
     expect(fake.browsers).toEqual([]);
 
-    // Bind is part of the connection-scoped service key.
     const lan = await executeCommand("view.serve", { harness, bind: "lan" }, context);
     expect(lan.status).toBe("ok");
     expect(fake.starts).toHaveLength(2);
 
-    // Another connection owns its own service handles.
     const other = effects();
     const fresh = await executeCommand("view.serve", { harness }, invocation(process.cwd(), other));
     expect(fresh.status).toBe("ok");

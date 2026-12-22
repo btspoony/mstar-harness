@@ -62,7 +62,7 @@ async function main(): Promise<void> {
   mkdirSync(path.dirname(outPath), { recursive: true });
   writeFileSync(outPath, source, "utf8");
 
-  // Dynamic import is required here: the generated module is written at runtime and cache-busted to verify this exact write.
+  // see docs/adr/implemented/architecture/2026-12-23-mstar-view-review-workbench.md — dynamic import is required because the generated module is written at runtime and cache-busted to verify this exact write.
   const loaded = (await import(`${pathToFileURL(outPath).href}?t=${Date.now()}`)) as {
     viewHtml: string;
     viewJs: string;

@@ -6,10 +6,9 @@ const HEARTBEAT_MS = 15_000;
 
 type Subscriber = (payload: string) => void;
 
+/** see docs/adr/implemented/architecture/2026-12-23-mstar-view-review-workbench.md */
 export type ViewEventHub = {
-  /** Subscribe to update ticks; returns an unsubscribe function. */
   subscribe(send: Subscriber): () => void;
-  /** Stop all watchers and timers; subscribers are not called again. */
   close(): void;
 };
 
@@ -45,7 +44,6 @@ export function createViewEventHub(roots: ViewRoots): ViewEventHub {
       watcher.on("error", () => undefined);
       watchers.push(watcher);
     } catch {
-      // A missing root simply has no events; the other roots stay watched.
     }
   }
 
@@ -71,7 +69,6 @@ export function createViewEventHub(roots: ViewRoots): ViewEventHub {
         try {
           watcher.close();
         } catch {
-          /* already closed */
         }
       }
       subscribers.clear();

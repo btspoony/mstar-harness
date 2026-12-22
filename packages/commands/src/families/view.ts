@@ -1,4 +1,4 @@
-// @ts-ignore qrcode ships no type declarations; its CJS export is the QRCode API.
+// @ts-ignore qrcode ships no type declarations; its CJS export is the QRCode API. see packages/commands/package.json
 import QRCode from "qrcode";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
@@ -42,9 +42,7 @@ const decisionsInputSchema = z.object({
 }).strict();
 type DecisionsInput = z.infer<typeof decisionsInputSchema>;
 
-// The effects object is connection-scoped by the host. Keep one live handle per
-// root/port/bind on that connection so repeated calls reuse the same listener;
-// a delivered or shared handle is never torn down by a later cancellation.
+// see docs/adr/implemented/architecture/2026-12-23-mstar-view-review-workbench.md — one connection-scoped serve slot per root/port/bind; a delivered handle is never torn down by a later cancellation.
 type ViewSlot = {
   server: Promise<RunningViewHandle>;
   delivered: boolean;
@@ -99,9 +97,9 @@ function invalidInput(command: string, error: z.ZodError, input: unknown): Comma
 function failure(command: string, code: string, error: unknown): CommandEnvelope<never> {
   const { details } = engineErrorFacts(error);
   const message = error instanceof Error ? error.message : String(error);
-  const recovery = error !== null && typeof error === "object" && "recovery" in error && typeof error.recovery === "string" && error.recovery.length > 0
-    ? error.recovery
-    : "Resolve the reported view issue, then rerun the view command with corrected input.";
+  const recovery = command === SERVE_ID
+    ? "Resolve the reported view issue, then rerun mstar view serve with corrected input."
+    : "Resolve the reported view issue, then rerun mstar view decisions with corrected input.";
   const envelope = refusalEnvelope({
     command,
     status: "refused",
@@ -112,6 +110,23 @@ function failure(command: string, code: string, error: unknown): CommandEnvelope
     recovery,
   });
   return { ...envelope, recovery } as CommandEnvelope<never>;
+}
+
+function targetFailure(command: string, code: string, error: unknown): CommandEnvelope<never> {
+  const { details } = engineErrorFacts(error);
+  const message = error instanceof Error ? error.message : String(error);
+  const recovery = code === "view.target-not-found"
+    ? "Run mstar view decisions --pending to list bundle ids and titles, then pass an exact bundle id or relPath."
+    : "Run mstar view decisions --pending, then pass an exact bundle id or relPath instead of a title substring.";
+  return refusalEnvelope({
+    command,
+    status: "refused",
+    code,
+    exitCode: 1,
+    message,
+    details: { operation: command, ...(details ?? {}) },
+    recovery,
+  });
 }
 
 function resolveHarnessFor(command: string, harness: string | undefined, context: InvocationContext):
@@ -166,6 +181,7 @@ async function executeServe(input: ServeInput, context: InvocationContext): Prom
   } catch (error) {
     const { code } = engineErrorFacts(error);
     if (code === undefined) return unexpectedThrowFailure(SERVE_ID, error, context);
+    if (code === "view.target-not-found" || code === "view.target-ambiguous") return targetFailure(SERVE_ID, code, error);
     return failure(SERVE_ID, code, error);
   } finally {
     slot.waiters--;
@@ -226,10 +242,10 @@ async function executeDecisions(input: DecisionsInput, context: InvocationContex
   const catalog = buildPacketCatalog(roots, randomBytes(32).toString("hex"));
   const selection = selectViewTarget(catalog, parsed.data.bundle);
   if (!selection.ok) {
-    return failure(
+    return targetFailure(
       DECISIONS_ID,
       selection.refusal.code,
-      Object.assign(new Error(selection.refusal.reason), { recovery: selection.refusal.recovery }),
+      new Error(selection.refusal.reason),
     );
   }
   const allowed = new Set(selection.packets.map((packet) => packet.bundleId));

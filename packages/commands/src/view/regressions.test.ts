@@ -14,7 +14,6 @@ afterEach(async () => {
     try {
       await view.close();
     } catch {
-      /* already closed */
     }
   }
   for (const dir of cleanup.splice(0)) rmSync(dir, { recursive: true, force: true });

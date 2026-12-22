@@ -13,7 +13,6 @@ afterEach(async () => {
     try {
       await view.close();
     } catch {
-      /* already closed */
     }
   }
   for (const dir of cleanup.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -136,7 +135,6 @@ describe("SSE updates", () => {
       expect(sse.status).toBe(200);
       expect(sse.headers["content-type"]).toContain("text/event-stream");
 
-      // Let the subscription register before the change lands.
       await new Promise((done) => setTimeout(done, 150));
 
       const marker = "SSE-SECRET-BODY-MARKER";

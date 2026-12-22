@@ -610,7 +610,6 @@ export async function startView(options: StartViewOptions = {}): Promise<Running
         try {
           client.end();
         } catch {
-          /* already closed */
         }
       }
       sseClients.clear();

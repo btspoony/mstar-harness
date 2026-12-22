@@ -13,7 +13,6 @@ afterEach(async () => {
     try {
       await view.close();
     } catch {
-      /* already closed */
     }
   }
   for (const dir of cleanup.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -130,7 +129,6 @@ async function openSession(options: { readOnly?: boolean } = {}): Promise<Sessio
   const token = parsed.searchParams.get("token");
   expect(token && token.length).toBeGreaterThan(16);
 
-  // Token exchange: ?token=... sets a scoped HttpOnly/SameSite cookie and redirects to /.
   const exchange = await request(view.port, {
     path: `${parsed.pathname}${parsed.search}`,
     headers: { host: `127.0.0.1:${view.port}` },

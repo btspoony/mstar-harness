@@ -714,7 +714,6 @@ function renderEvidenceBar(evidence: ViewEvidenceSummary): string {
 
 function renderDecisionCard(decision: DecisionItem): string {
   const dict = t();
-  // Authored strings are rendered verbatim via localizeDecision in the current chrome locale.
   const d = localizeDecision(decision, state.locale);
   const decided = isDecided(d.id);
   const formOpen = !decided || state.editing.has(d.id);
@@ -1306,7 +1305,6 @@ async function performDecision(id: string, action: string, optionId?: string): P
       return;
     }
 
-    // Offline fixture mode only: synthesize a local receipt when no server is reachable.
     const stamp = new Date().toISOString();
     const localRecord: OwnerDecisionRecord = {
       decisionId: `local-${Date.now().toString(36)}-${state.records.length + 1}`,
@@ -1991,7 +1989,6 @@ async function boot(): Promise<void> {
   state.activePacketId = firstPacket.bundleId;
   state.activeFileRel = firstPacket.files[0]!.relPath;
 
-  // Try the view API first; unreachable servers keep offline fixture data active.
   try {
     const res = await fetchWithTimeout("/api/packets");
     if (res.ok) {
@@ -2025,7 +2022,6 @@ async function boot(): Promise<void> {
       }
     }
   } catch {
-    // Offline file:// or standalone asset use — fixtures stay active.
   }
 
   bindEvents();
