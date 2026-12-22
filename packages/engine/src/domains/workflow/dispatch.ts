@@ -185,8 +185,10 @@ const LEAF_DELEGATION_OK_RE = /^(?:forbidden|n\/a|none)(?:$|[\s(\u2014\u2013:-])
 const LEAF_DELEGATION_CLAUSE_SPLIT_RE = /[,;:.()\u2014\u2013]+|\b(?:but|however|except|though|although|yet)\b/i;
 const LEAF_DELEGATION_GRANT_RE =
   /\b(?:allow(?:s|ed)?|permit(?:s|ted)?|grant(?:s|ed)?|enabl(?:e|es|ed)|authori[zs](?:e|es|ed|ation)|can\s+delegate|may\s+delegate)\b/gi;
-const LEAF_DELEGATION_PRE_NEG_RE = /(?:^|\s)(?:no|not|never|cannot|can't|without|non|zero)(?:\s+delegation)?[\s-]+$/i;
-const LEAF_DELEGATION_POST_NEG_RE = /^\s+(?:no|not|nothing|none|zero)\b/i;
+const LEAF_DELEGATION_PRE_NEG_RE =
+  /(?:^|\s)(?:no|not|never|cannot|can't|without|non|zero)(?:\s+(?:delegation|subagents?|agents?))?[\s-]+$/i;
+const LEAF_DELEGATION_POST_NEG_RE =
+  /^\s+(?:no|not|nothing|none|zero)\b(?!\s+(?:more|less|fewer)\s+than\b|\s+(?:only|just|even)\b)/i;
 
 function hasUnnegatedLeafDelegationGrant(value: string): boolean {
   const match = LEAF_DELEGATION_OK_RE.exec(value);
