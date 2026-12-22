@@ -16,7 +16,14 @@ import { z } from "zod";
  * `domains/collaboration/remote-documents.ts` imports them from here, so each
  * still has exactly one definition.
  */
-export const providerId = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a lowercase UUID");
+export const uuidId = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a lowercase UUID");
+export const githubId = z.string().regex(/^[1-9][0-9]{0,19}$/, "a canonical base-10 GitHub numeric id");
+export const remoteProviderRecordId = z.union([uuidId, githubId]);
+export const githubOwner = z.string().regex(/^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/, "a normalized lowercase GitHub owner login");
+export const githubRepo = z
+  .string()
+  .regex(/^[a-z0-9._-]{1,100}$/, "a normalized lowercase GitHub repository name")
+  .refine((value) => value !== "." && value !== ".." && !value.endsWith(".git"), "must not be '.', '..', or end with '.git'");
 export const sha256Digest = z.string().regex(/^[0-9a-f]{64}$/, "a canonical lowercase SHA-256 digest");
 export const issueRef = z.string().regex(/^mstar:issue:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a portable mstar:issue:<uuid> reference");
 
@@ -25,7 +32,7 @@ export const moveHandoffDocumentSchema = z
     version: z.literal(1),
     phase: z.enum(["request", "staged", "switch", "admission"]),
     route: z.enum(["local-remote", "remote-local", "remote-unknown"]),
-    operationId: providerId,
+    operationId: uuidId,
     issueRef,
     sourceAuthority: z.string(),
     destinationAuthority: z.string(),
@@ -37,11 +44,11 @@ export const moveHandoffDocumentSchema = z
     sourceStoreId: z.string(),
     sourceEpoch: z.number().int().positive(),
     sourceIssueId: z.string().nullable(),
-    destinationIssueId: providerId.nullable(),
+    destinationIssueId: remoteProviderRecordId.nullable(),
     confirmation: z
       .object({
-        operationId: providerId,
-        providerIssueId: providerId,
+        operationId: uuidId,
+        providerIssueId: remoteProviderRecordId,
         counts: z
           .object({
             occurrences: z.number().int().nonnegative(),

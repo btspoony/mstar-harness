@@ -47,8 +47,8 @@ import {
   CollaborationIdentityError,
   resolveCollaborationLocation,
   type CollaborationLocation,
-  type CollaborationSelectorBinding,
   type CollaborationSelection,
+  type LinearSelectorBinding,
 } from "../../kernel/collaboration-identity.js";
 import { declinedReservationCause } from "../../kernel/uow.js";
 import {
@@ -911,14 +911,22 @@ function remoteSelection(location: CollaborationLocation): CollaborationSelectio
   return location.selection;
 }
 
-function selectedBinding(selection: CollaborationSelection): CollaborationSelectorBinding {
+function selectedBinding(selection: CollaborationSelection): LinearSelectorBinding {
   if (selection.binding === null) {
     throw new StoreError("remote.scope-mismatch", "The checked remote selector publishes no repository binding. Nothing was written.");
+  }
+  if (selection.binding.provider !== "linear") {
+    throw new StoreError(
+      "remote.scope-mismatch",
+      `The remote write path currently accepts only Linear selector bindings, not '${selection.binding.provider}'. ` +
+        `Publish a Linear selector binding or use a build that wires ${selection.binding.provider} remote writes; ` +
+        `nothing was written.`,
+    );
   }
   return selection.binding;
 }
 
-function assertCheckAddresses(check: ScopeCheck, selected: CollaborationSelectorBinding): void {
+function assertCheckAddresses(check: ScopeCheck, selected: LinearSelectorBinding): void {
   const mismatch =
     check.scope.provider !== selected.provider ||
     check.scope.workspaceId !== selected.workspaceId ||

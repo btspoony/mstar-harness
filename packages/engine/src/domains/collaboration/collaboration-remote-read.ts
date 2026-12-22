@@ -228,6 +228,14 @@ function unavailableEvidence(
   selected: CollaborationSelectorBinding,
   code = "remote.unavailable",
 ): RemoteEvidence {
+  if (selected.provider !== "linear") {
+    throw new StoreError(
+      "remote.scope-mismatch",
+      `The remote read path currently accepts only Linear selector bindings, not '${selected.provider}'. ` +
+        `Publish a Linear selector binding for ${selected.provider}-free operations or use a build that wires ` +
+        `${selected.provider} remote reads; nothing was read.`,
+    );
+  }
   return {
     scope: {
       provider: "linear",

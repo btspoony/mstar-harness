@@ -7,24 +7,60 @@ import {
 } from "../../kernel/contracts.js";
 import { z } from "zod";
 import {
+  githubId,
+  githubOwner,
+  githubRepo,
   issueRef,
   moveHandoffDocumentSchema,
-  providerId,
+  remoteProviderRecordId,
   sha256Digest,
+  uuidId,
 } from "../../kernel/move-handoff-document.js";
 export { moveHandoffDocumentSchema };
 
 const gitObjectId = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, "a Git object id");
 const rfc3339 = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/, "a UTC RFC 3339 instant");
+const audiencePolicy = z.enum(["private-required", "public-opt-in"]);
 
-const providerScope = z.object({
+const linearProviderScope = z.object({
   provider: z.literal("linear"),
-  workspaceId: providerId,
-  teamId: providerId,
-  projectId: providerId,
+  workspaceId: uuidId,
+  teamId: uuidId,
+  projectId: uuidId,
 }).strict();
 
-const providerIssueIdentity = providerScope.extend({ issueId: providerId });
+const githubProviderScope = z.object({
+  provider: z.literal("github"),
+  owner: githubOwner,
+  repo: githubRepo,
+  repositoryId: githubId,
+}).strict();
+
+const providerScope = z.discriminatedUnion("provider", [linearProviderScope, githubProviderScope]);
+
+const providerIssueIdentity = z.discriminatedUnion("provider", [
+  linearProviderScope.extend({ issueId: uuidId }),
+  githubProviderScope.extend({ issueId: githubId }),
+]);
+
+function checkMatchesProviderId(
+  provider: "linear" | "github",
+  value: string,
+  field: string,
+  ctx: z.RefinementCtx,
+  path: (string | number)[],
+): void {
+  const schema = provider === "github" ? githubId : uuidId;
+  if (!schema.safeParse(value).success) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path,
+      message: provider === "github"
+        ? `a GitHub ${field} must be a canonical base-10 numeric id`
+        : `a Linear ${field} must be a lowercase UUID`,
+    });
+  }
+}
 
 const scopeCapabilities = z.object({
   fullRead: z.boolean(),
@@ -46,10 +82,20 @@ const scopeOutcome = z.union([
 
 const scopeCheck = z.object({
   scope: providerScope,
-  journalIssueId: providerId,
+  journalIssueId: remoteProviderRecordId,
+  audiencePolicy: audiencePolicy.optional(),
   checkedAt: rfc3339,
   outcome: scopeOutcome,
-}).strict();
+}).strict().superRefine((check, ctx) => {
+  checkMatchesProviderId(check.scope.provider, check.journalIssueId, "journalIssueId", ctx, ["journalIssueId"]);
+  if (check.scope.provider === "linear" && check.audiencePolicy === "public-opt-in") {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["audiencePolicy"],
+      message: "audiencePolicy 'public-opt-in' applies only to GitHub bindings",
+    });
+  }
+});
 
 const mstarSubjectFields = z.object({
   title: z.string(),
@@ -69,7 +115,7 @@ const mstarSubjectFields = z.object({
 }).strict();
 
 const occurrenceRecord = z.object({
-  eventId: providerId.describe("the history row's stable event UUID"),
+  eventId: uuidId.describe("the history row's stable event UUID"),
   occurrenceKey: z.string(),
   sourceKind: z.string(),
   sourceIdentity: z.string(),
@@ -121,7 +167,7 @@ const importedRecord = z
 
 const transitionRecord = z
   .object({
-    eventId: providerId.describe("the history row's stable event UUID"),
+    eventId: uuidId.describe("the history row's stable event UUID"),
     fromDisposition: z.enum(ISSUE_DISPOSITIONS),
     toDisposition: z.enum(ISSUE_DISPOSITIONS),
     actor: z.string().nullish(),
@@ -149,7 +195,7 @@ const relationRecord = z.object({
 const provenanceKinds = [...ISSUE_PROVENANCE_KINDS, "capture", "migration"] as const;
 
 const provenanceRecord = z.object({
-  eventId: providerId.describe("the history row's stable event UUID"),
+  eventId: uuidId.describe("the history row's stable event UUID"),
   kind: z.enum(provenanceKinds),
   target: z.string(),
   sourceHash: sha256Digest,
@@ -225,7 +271,7 @@ const frozenEvent = z
   .object({
     version: z.literal(1),
     repoKey: z.string(),
-    operationId: providerId,
+    operationId: uuidId,
     parents: z.array(sha256Digest).describe("sorted unique content digests of the heads this event replaces"),
     change: z.union([
       z.object({ kind: z.literal("repository-replace"), milestones: z.array(milestoneDocument) }).strict(),
@@ -303,19 +349,25 @@ export const remoteAdoptionDocumentSchema = z
   ]);
 
 const confirmedOutcome = z
-  .object({ kind: z.literal("confirmed"), identity: providerIssueIdentity, recordId: providerId, event: frozenEvent })
-  .strict();
+  .object({ kind: z.literal("confirmed"), identity: providerIssueIdentity, recordId: remoteProviderRecordId, event: frozenEvent })
+  .strict()
+  .superRefine((value, ctx) => checkMatchesProviderId(value.identity.provider, value.recordId, "recordId", ctx, ["recordId"]));
 
 const unconfirmedOutcome = z
   .object({ kind: z.literal("unconfirmed"), reason: z.enum(["no-response", "not-found", "ambiguous", "provider-unavailable"]) })
   .strict();
+
+const observedConflictRecord = z
+  .object({ identity: providerIssueIdentity, recordId: remoteProviderRecordId, event: frozenEvent })
+  .strict()
+  .superRefine((value, ctx) => checkMatchesProviderId(value.identity.provider, value.recordId, "recordId", ctx, ["recordId"]));
 
 const conflictOutcome = z
   .object({
     kind: z.literal("conflict"),
     expectedHeads: z.array(sha256Digest),
     observedHeads: z.array(sha256Digest),
-    observedRecords: z.array(z.object({ identity: providerIssueIdentity, recordId: providerId, event: frozenEvent }).strict()),
+    observedRecords: z.array(observedConflictRecord),
   })
   .strict();
 
@@ -325,8 +377,8 @@ const receiptEnvelopeFields = {
   version: z.literal(1),
   selectorCommit: gitObjectId,
   generation: z.number().int().positive(),
-  operationId: providerId,
-  attemptId: providerId,
+  operationId: uuidId,
+  attemptId: uuidId,
   requestHash: sha256Digest,
   observedAt: rfc3339,
 };
@@ -363,7 +415,7 @@ const migrationIssueDocument = z
 export const remoteMigrationManifestSchema = z
   .object({
     version: z.literal(1),
-    migrationId: providerId,
+    migrationId: uuidId,
     source: z
       .object({
         repoKey: z.string(),
@@ -381,8 +433,8 @@ export const remoteMigrationManifestSchema = z
 export const remoteBatchReceiptDocumentSchema = z
   .object({
     version: z.literal(1),
-    batchId: providerId,
-    attemptId: providerId,
+    batchId: uuidId,
+    attemptId: uuidId,
     receipts: z.array(remoteReceiptDocumentSchema).min(1),
   })
   .strict();
@@ -390,7 +442,7 @@ export const remoteBatchReceiptDocumentSchema = z
 /** `outbox-resolve --input`: the reviewed replacement of one conflicted intent. */
 export const remoteResolutionDocumentSchema = z
   .object({
-    operationId: providerId,
+    operationId: uuidId,
     operator: z.string(),
     reason: z.string(),
     event: frozenEvent.describe(
@@ -405,11 +457,11 @@ export const remoteForkObservationDocumentSchema = z
     version: z.literal(1),
     selectorCommit: gitObjectId,
     generation: z.number().int().positive(),
-    conflictOperationId: providerId,
+    conflictOperationId: uuidId,
     asOf: rfc3339,
     coverage: z.literal("complete"),
     heads: z
-      .array(z.object({ recordId: providerId, issueRef, head: sha256Digest }).strict())
+      .array(z.object({ recordId: remoteProviderRecordId, issueRef, head: sha256Digest }).strict())
       .min(1),
   })
   .strict();

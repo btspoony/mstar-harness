@@ -314,7 +314,8 @@ describe("fresh v12 collaboration store creation", () => {
     const context = { harnessDir: join(checkout, ".mstar"), checkoutRoot: checkout };
     const location = resolveCollaborationLocation(context);
     const authority = await initializeCollaborationStore(location);
-    expect(authority.schemaVersion).toBe(COLLABORATION_REPOSITORY_SCOPE_VERSION);
+    const latest = COLLABORATION_MIGRATIONS[COLLABORATION_MIGRATIONS.length - 1]!;
+    expect(authority.schemaVersion).toBe(latest.version);
     withDb(location.dbPath, (db) => {
       const tables = tableNames(db);
       expect(tables).not.toContain("projects");
@@ -329,9 +330,14 @@ describe("fresh v12 collaboration store creation", () => {
         const columns = tableColumns(db, table);
         expect([...columns].sort()).toEqual([...COLLABORATION_CURRENT_COLUMNS[table]!].sort());
       }
-      expect(rows(db, "select version, name from schema_version order by version").at(-1)).toEqual({
+      const ledger = rows(db, "select version, name from schema_version order by version");
+      expect(ledger.find((entry) => entry.version === COLLABORATION_REPOSITORY_SCOPE_VERSION)).toEqual({
         version: COLLABORATION_REPOSITORY_SCOPE_VERSION,
         name: COLLABORATION_REPOSITORY_SCOPE_NAME,
+      });
+      expect(ledger.at(-1)).toEqual({
+        version: COLLABORATION_MIGRATIONS[COLLABORATION_MIGRATIONS.length - 1]!.version,
+        name: COLLABORATION_MIGRATIONS[COLLABORATION_MIGRATIONS.length - 1]!.name,
       });
       expect(db.prepare("pragma foreign_key_check").all()).toEqual([]);
     });
@@ -570,9 +576,13 @@ describe("repository-scope preflight refusals", () => {
     withDb(dbPath, (db) => {
       const ledger = rows(db, "select version, name, checksum from schema_version order by version");
       expect(ledger.slice(0, 11)).toEqual(history);
-      expect(ledger.at(-1)).toMatchObject({
+      expect(ledger.find((entry) => entry.version === COLLABORATION_REPOSITORY_SCOPE_VERSION)).toMatchObject({
         version: COLLABORATION_REPOSITORY_SCOPE_VERSION,
         name: COLLABORATION_REPOSITORY_SCOPE_NAME,
+      });
+      expect(ledger.at(-1)).toMatchObject({
+        version: COLLABORATION_MIGRATIONS[COLLABORATION_MIGRATIONS.length - 1]!.version,
+        name: COLLABORATION_MIGRATIONS[COLLABORATION_MIGRATIONS.length - 1]!.name,
       });
     });
   });
