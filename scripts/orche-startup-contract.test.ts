@@ -248,3 +248,76 @@ describe("orche opt-in Owner-delegated PR Merge Sign-Off contract", () => {
     }
   });
 });
+
+describe("pm and mgr native subagent precedence contract", () => {
+  const readDoc = (rel: string) => readFileSync(join(ROOT, rel), "utf8");
+  const capabilityProtocol = readDoc("skills/mstar-host/references/capability-protocol.md");
+  const hostSkill = readDoc("skills/mstar-host/SKILL.md");
+  const channel = readDoc("skills/orche/references/channel.md");
+  const wishHandoff = readDoc("skills/orche/references/wish-handoff.md");
+  const asyncSidecar = readDoc("skills/mstar-verification/references/shared/async-sidecar.md");
+  const mgrSkill = readDoc("skills/mgr/SKILL.md");
+  const asyncShadow = readDoc("skills/mgr/references/async-shadow-verification.md");
+
+  test("capability-protocol extends native subagent precedence to mgr alongside pm and pm-iteration", () => {
+    const precedenceLine = capabilityProtocol
+      .split("\n")
+      .find((line) => line.includes("Native subagent precedence:"));
+    expect(precedenceLine).toBeDefined();
+    expect(precedenceLine).toContain("`pm`/`pm-iteration`/`mgr`");
+    expect(precedenceLine).toMatch(/bounded `drt` leaf seats/i);
+    expect(precedenceLine).toContain("before_subagent_spawn");
+  });
+
+  test("mstar-host omp detection row advertises the task_agent_batch signal", () => {
+    const ompRow = hostSkill
+      .split("\n")
+      .find((line) => line.startsWith("|") && line.includes("`omp`"));
+    expect(ompRow).toBeDefined();
+    expect(ompRow).toContain("task_agent_batch");
+  });
+
+  test("channel restricts default external launch to orchestrator and keeps native subagents for drt seats", () => {
+    expect(channel).toMatch(/`mgr` and `pm` open this for `send`\/`observe`/);
+    expect(channel).toMatch(/native subagents for ordinary `drt` leaf seats/i);
+    expect(channel).not.toMatch(/\*\*Launch\*\*\s*\(`orche`\/`mgr`\)/);
+    expect(channel).toMatch(/\*\*Launch\*\*\s*\(`orche` default\)/);
+    expect(channel).toMatch(/`mgr`\/`pm` start external sessions here only without native subagents/i);
+  });
+
+  test("wish-handoff includes native subagent guidance in both pm and mgr launch prompt templates", () => {
+    const templateSection = markdownSection(wishHandoff, "### Launch Prompt Template");
+    const pmLine = templateSection.split("\n").find((line) => line.startsWith("complete pm Boot chain"));
+    const mgrLine = templateSection.split("\n").find((line) => line.startsWith("complete mgr Boot chain"));
+    expect(pmLine).toBeDefined();
+    expect(mgrLine).toBeDefined();
+    expect(pmLine).toMatch(/native host subagents/i);
+    expect(pmLine).toMatch(/<channel> for <orche-id>\/<mgr> reporting/i);
+    expect(mgrLine).toMatch(/native host subagents/i);
+    expect(mgrLine).toMatch(/<channel> for <orche-id>\/pm reporting\/steering/i);
+  });
+
+  test("async-sidecar dispatches Collector and Verifier natively and tracks worktrees outside manifest.json", () => {
+    expect(asyncSidecar).not.toMatch(/over `?orche\/references\/channel\.md`?/i);
+    const mgrBullet = asyncSidecar.split("\n").find((line) => line.startsWith("- **`mgr`"));
+    expect(mgrBullet).toBeDefined();
+    expect(mgrBullet).toMatch(/dispatches Collector and fresh read-only Verifier as native host subagents/i);
+    expect(mgrBullet).toMatch(/`orche\/references\/channel\.md` for Steering Memos to PM/i);
+    expect(asyncSidecar).toMatch(/dispatch ledger \/ `digest\.md`/);
+    expect(asyncSidecar).toMatch(/`mstar verify` owns `manifest\.json`; never hand-edit it/i);
+  });
+
+  test("mgr skill and async-shadow-verification enforce native precedence, valid direct flags, and ledger tracking", () => {
+    expect(mgrSkill).toMatch(/native subagents per `mstar-host`/i);
+    expect(mgrSkill).toMatch(/`mstar-host` \(native subagents for `drt`\)/i);
+    expect(mgrSkill).toMatch(/external fallback when native subagents are unavailable/i);
+
+    expect(asyncShadow).toMatch(/only for `orche`\/`pm` send\/read\/patrol and external-session fallback/i);
+    expect(asyncShadow).toMatch(/Prefer native host subagents \(`mstar-host`/i);
+    expect(asyncShadow).not.toMatch(/--request-kind\s+evidence-collection/);
+    expect(asyncShadow).toContain("--role ops-engineer --trigger evidence-collection");
+    expect(asyncShadow).toContain("--request-kind goal-verification");
+    expect(asyncShadow).toMatch(/dispatch ledger\/`digest\.md`/);
+    expect(asyncShadow).toMatch(/never hand-edit `manifest\.json`/i);
+  });
+});
