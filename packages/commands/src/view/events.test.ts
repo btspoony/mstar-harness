@@ -3,6 +3,8 @@ import http from "node:http";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { resolveViewRoots } from "@mstar-harness/engine/view";
+import { createViewEventHub } from "./events";
 import { startView, type RunningView } from "./server";
 
 const cleanup: string[] = [];
@@ -161,4 +163,30 @@ describe("SSE updates", () => {
     });
     expect(anonymous.status).toBe(403);
   });
+});
+
+describe("missing roots", () => {
+  test("emits an update after a root missing at startup is created and filled", async () => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), "mstar-view-events-missing-")));
+    cleanup.push(base);
+    const harnessDir = join(base, ".mstar");
+    mkdirSync(join(harnessDir, "notes"), { recursive: true });
+    mkdirSync(join(harnessDir, "iterations"), { recursive: true });
+    const roots = resolveViewRoots(harnessDir);
+    const hub = createViewEventHub(roots);
+    const update = Promise.withResolvers<string>();
+    const unsubscribe = hub.subscribe((payload) => {
+      if (/event:\s*update/.test(payload)) update.resolve(payload);
+    });
+    try {
+      mkdirSync(join(harnessDir, "evidence"), { recursive: true });
+      writeFile(harnessDir, "evidence/20261222-first/digest.md", "# First\n");
+      const payload = await update.promise;
+      expect(payload).toContain("event: update");
+      expect(payload).not.toContain("digest.md");
+    } finally {
+      unsubscribe();
+      hub.close();
+    }
+  }, 5_000);
 });

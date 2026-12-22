@@ -19,14 +19,54 @@ export function isTailscaleAddress(ip: string): boolean {
   return a === 100 && b >= 64 && b <= 127;
 }
 
-function isAllZeroIpv6(literal: string): boolean {
-  if (!literal.includes(":") || !/^[0-9a-fA-F:]+$/.test(literal)) return false;
+function ipv6Groups(literal: string): number[] | null {
+  if (!literal.includes(":") || literal.includes(":::")) return null;
   const halves = literal.split("::");
-  if (halves.length > 2) return false;
-  const parts = halves.flatMap((half) => (half === "" ? [] : half.split(":")));
-  if (parts.some((part) => !/^[0-9a-fA-F]{1,4}$/.test(part))) return false;
-  if (halves.length === 2 ? parts.length > 7 : parts.length !== 8) return false;
-  return parts.every((part) => /^0+$/.test(part));
+  if (halves.length > 2) return null;
+  const parseSide = (side: string, allowIpv4: boolean): number[] | null => {
+    if (side === "") return [];
+    const tokens = side.split(":");
+    const groups: number[] = [];
+    for (let index = 0; index < tokens.length; index += 1) {
+      const token = tokens[index]!;
+      if (token.includes(".")) {
+        if (!allowIpv4 || index !== tokens.length - 1) return null;
+        const octets = ipv4Octets(token);
+        if (!octets) return null;
+        groups.push((octets[0]! << 8) | octets[1]!, (octets[2]! << 8) | octets[3]!);
+        continue;
+      }
+      if (!/^[0-9a-fA-F]{1,4}$/.test(token)) return null;
+      groups.push(Number.parseInt(token, 16));
+    }
+    return groups;
+  };
+  if (halves.length === 1) {
+    const groups = parseSide(halves[0]!, true);
+    return groups && groups.length === 8 ? groups : null;
+  }
+  const head = parseSide(halves[0]!, false);
+  const tail = parseSide(halves[1]!, true);
+  if (!head || !tail) return null;
+  const missing = 8 - head.length - tail.length;
+  if (missing < 1) return null;
+  return [...head, ...new Array<number>(missing).fill(0), ...tail];
+}
+
+function isWildcardIpv6(literal: string): boolean {
+  const groups = ipv6Groups(literal);
+  if (!groups) return false;
+  if (groups.every((group) => group === 0)) return true;
+  return (
+    groups[0] === 0 &&
+    groups[1] === 0 &&
+    groups[2] === 0 &&
+    groups[3] === 0 &&
+    groups[4] === 0 &&
+    groups[5] === 0xffff &&
+    groups[6] === 0 &&
+    groups[7] === 0
+  );
 }
 
 function ipv4Addresses(interfaces: Record<string, NetworkInterfaceInfo[] | undefined>): string[] {
@@ -70,7 +110,7 @@ export function resolveBindAddress(
     }
     return { ok: true, host: lan };
   }
-  if (bind === "0.0.0.0" || bind === "*" || isAllZeroIpv6(bind)) {
+  if (bind === "0.0.0.0" || bind === "*" || isWildcardIpv6(bind)) {
     return {
       ok: false,
       code: "view.wildcard-bind-refused",
