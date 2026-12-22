@@ -13,9 +13,6 @@ import { join, resolve } from "node:path";
 const FAMILIES = resolve(import.meta.dir);
 
 function run(script: string): string {
-  // see packages/commands/src/families/pr-providers.test.ts (run): each case owns
-  // one atomically allocated root under the OS temp dir, and removes only that
-  // root — a sibling case (or a concurrent suite run) keeps its own fixture.
   const dir = mkdtempSync(join(tmpdir(), "mstar-provider-probe-"));
   const entry = join(dir, "entry.ts");
   writeFileSync(entry, script, "utf8");
@@ -43,16 +40,11 @@ console.log(pr.reviewPublisherFor("github") ? "present" : "missing", pr.register
   });
 
   test("a concurrent case's probe root and a shared parent survive one case's cleanup", () => {
-    // see packages/commands/src/families/pr-providers.test.ts (run): a case owns
-    // one mkdtemp root, so two interleaved allocations never remove each other
-    // and no fixed shared parent directory is deleted.
     const first = mkdtempSync(join(tmpdir(), "mstar-provider-probe-"));
     const second = mkdtempSync(join(tmpdir(), "mstar-provider-probe-"));
     const shared = join(first, "..");
     try {
       rmSync(first, { recursive: true, force: true });
-      // see packages/commands/src/families/pr-providers.test.ts (run): the sibling
-      // root is untouched, and the shared temp parent still holds it.
       expect(readdirSync(second)).toEqual([]);
       expect(readdirSync(shared).map((entry) => join(shared, entry))).toContain(second);
     } finally {

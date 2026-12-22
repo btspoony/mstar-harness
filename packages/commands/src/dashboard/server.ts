@@ -106,7 +106,6 @@ function escapeHtmlAttribute(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 }
 
-/** see packages/commands/src/dashboard/server.ts - readJsonBody enforces this bound. */
 const MILESTONE_BODY_LIMIT = 16_384;
 
 /** see docs/specs/architecture/overview.md - the bound on waiting for a milestone request body. */
@@ -144,7 +143,6 @@ async function readJsonBody(req: http.IncomingMessage): Promise<Record<string, u
   }
 }
 
-/** see packages/commands/src/dashboard/server.ts - one typed field, or a usage refusal. */
 function requireField<T>(body: Record<string, unknown>, field: string, test: (value: unknown) => value is T): T {
   const value = body[field];
   if (!test(value)) throw new SddScriptError(`the milestone request requires a valid ${field}`, 2);
