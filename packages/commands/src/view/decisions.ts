@@ -3,6 +3,7 @@ import { dirname } from "node:path";
 import {
   appendOwnerDecision,
   buildPacketIndex,
+  extractDecisions,
   extractPendingDecisions,
   readOwnerDecisions,
   type OwnerDecisionRecord,
@@ -160,6 +161,29 @@ export function buildPacketCatalog(roots: ViewRoots, secret: string): PacketCata
   return { packets, capabilities, decisions };
 }
 
+export type PacketCatalogCache = {
+  get(): PacketCatalog;
+  invalidate(): void;
+};
+
+/** Cache one packet catalog build until an SSE update invalidates it. */
+export function createPacketCatalogCache(
+  roots: ViewRoots,
+  secret: string,
+  initial?: PacketCatalog,
+): PacketCatalogCache {
+  let catalog = initial;
+  return {
+    get() {
+      catalog ??= buildPacketCatalog(roots, secret);
+      return catalog;
+    },
+    invalidate() {
+      catalog = undefined;
+    },
+  };
+}
+
 /** Read the append-only owner decision history across the three roots. */
 export function readDecisionRecords(roots: ViewRoots): OwnerDecisionRecord[] {
   const records: OwnerDecisionRecord[] = [];
@@ -247,14 +271,26 @@ export function appendDecision(
       "refresh the packet list and pick an existing bundle",
     );
   }
-  const pending = extractPendingDecisions(packet);
-  const decision = pending.find((candidate) => candidate.decisionKey === input.decisionKey);
-  if (!decision || decision.targetRevision !== input.targetRevision) {
+  const decision = extractDecisions(packet).find(
+    (candidate) => candidate.decisionKey === input.decisionKey && candidate.targetRevision === input.targetRevision,
+  );
+  if (!decision) {
     return refuse(
       "view.stale-decision",
       `${input.bundleId}/${input.decisionKey}`,
       "decision is not pending at the supplied target revision",
       "refresh the packet list and confirm the current pending decision revision",
+    );
+  }
+  const pending = extractPendingDecisions(packet).some(
+    (candidate) => candidate.decisionKey === input.decisionKey && candidate.targetRevision === input.targetRevision,
+  );
+  if (!pending && input.supersedesDecisionId === undefined) {
+    return refuse(
+      "view.stale-decision",
+      `${input.bundleId}/${input.decisionKey}`,
+      "decision is already decided at the supplied target revision",
+      "submit the revision with supersedesDecisionId set to the active receipt",
     );
   }
   if (!actionAllowed(decision, input.action, input.selectedOption)) {
@@ -271,7 +307,8 @@ export function appendDecision(
       (record) =>
         record.decisionId === input.supersedesDecisionId &&
         record.bundleId === input.bundleId &&
-        record.decisionKey === input.decisionKey,
+        record.decisionKey === input.decisionKey &&
+        record.targetRevision === input.targetRevision,
     );
     if (!target) {
       return refuse(

@@ -8,7 +8,15 @@ import type { Socket } from "node:net";
 import { resolveHarnessDir } from "@mstar-harness/engine/kernel";
 import { renderViewMarkdown, resolveViewRoots, type ViewRoots } from "@mstar-harness/engine/view";
 import { viewCss, viewHtml, viewJs } from "./assets.generated.js";
-import { appendDecision, buildPacketCatalog, parseDecisionInput, readDecisionRecords, selectViewTarget } from "./decisions.js";
+import {
+  appendDecision,
+  buildPacketCatalog,
+  createPacketCatalogCache,
+  parseDecisionInput,
+  readDecisionRecords,
+  selectViewTarget,
+  type PacketCatalogCache,
+} from "./decisions.js";
 import { createViewEventHub, type ViewEventHub } from "./events.js";
 import { resolveBindAddress } from "./network.js";
 import {
@@ -117,6 +125,24 @@ function sendRefusal(res: ServerResponse, refusal: { status: number; [key: strin
   sendJson(res, refusal.status, { refusal });
 }
 
+function sendInternalError(res: ServerResponse, path: string): void {
+  if (res.writableEnded) return;
+  if (res.headersSent) {
+    res.end();
+    return;
+  }
+  sendRefusal(
+    res,
+    makeRefusal(
+      500,
+      "view.internal-error",
+      path,
+      "unexpected view request failure",
+      "retry the request; if it persists, restart mstar view and inspect the harness files",
+    ),
+  );
+}
+
 function sendText(res: ServerResponse, status: number, contentType: string, body: string, extra: Record<string, string> = {}): void {
   res.writeHead(status, baseHeaders({ "content-type": contentType, ...extra }));
   res.end(body);
@@ -175,11 +201,11 @@ type RequestContext = {
   port: number;
   trustProxy: boolean;
   session: ViewSession;
-  secret: string;
   roots: ViewRoots;
   readOnly: boolean;
   lang: StartViewOptions["lang"];
   target: string | undefined;
+  catalog: PacketCatalogCache;
 };
 
 function expectedOrigin(ctx: RequestContext): string {
@@ -189,7 +215,11 @@ function expectedOrigin(ctx: RequestContext): string {
     const forwardedProto = firstHeader(ctx.req.headers["x-forwarded-proto"])?.split(",")[0]?.trim();
     if (forwardedHost) {
       const scheme = forwardedProto === "http" || forwardedProto === "https" ? forwardedProto : "https";
-      return `${scheme}://${forwardedHost}`;
+      try {
+        return new URL(`${scheme}://${forwardedHost}`).origin;
+      } catch {
+        return `${scheme}://${forwardedHost}`;
+      }
     }
   }
   return `http://${hostHeader}`;
@@ -211,7 +241,7 @@ function handleSandbox(ctx: RequestContext): void {
     return;
   }
   const rel = rest.slice(slash + 1);
-  const catalog = buildPacketCatalog(ctx.roots, ctx.secret);
+  const catalog = ctx.catalog.get();
   const resolved = resolveSandboxPath({ roots: ctx.roots, capabilities: catalog.capabilities }, capability, rel);
   if (!resolved.ok) {
     sendRefusal(res, resolved.refusal);
@@ -316,12 +346,35 @@ async function handlePostDecision(ctx: RequestContext): Promise<void> {
     sendRefusal(res, makeRefusal(403, "view.invalid-decision", "/api/decisions", "decision payload does not match the accepted shape", "reload the workbench and submit the decision form again"));
     return;
   }
+  const selected = selectViewTarget(ctx.catalog.get(), ctx.target);
+  if (!selected.ok) {
+    sendRefusal(res, selected.refusal);
+    return;
+  }
+  const allowed = new Set(selected.packets.map((packet) => packet.bundleId));
+  if ((ctx.target?.trim() ?? "") !== "" && !allowed.has(input.bundleId)) {
+    sendRefusal(
+      res,
+      makeRefusal(
+        403,
+        "view.target-out-of-scope",
+        input.bundleId,
+        "bundle is outside the active --target selection",
+        "restart mstar view with --target for this bundle or submit a decision for the selected packet",
+      ),
+    );
+    return;
+  }
   const result = appendDecision(ctx.roots, input, { readOnly: ctx.readOnly });
   if (!result.ok) {
     sendRefusal(res, result.refusal);
     return;
   }
-  sendJson(res, 200, { receipt: result.receipt, records: result.records });
+  ctx.catalog.invalidate();
+  sendJson(res, 200, {
+    receipt: result.receipt,
+    records: result.records.filter((record) => allowed.has(record.bundleId)),
+  });
 }
 
 function handleDocument(ctx: RequestContext): void {
@@ -382,15 +435,15 @@ function handleEvents(ctx: RequestContext, hub: ViewEventHub, clients: Set<Serve
 function createViewHandler(
   roots: ViewRoots,
   session: ViewSession,
-  secret: string,
   bindHost: string,
   port: number,
   options: StartViewOptions,
   hub: ViewEventHub,
   sseClients: Set<ServerResponse>,
+  catalog: PacketCatalogCache,
 ): (req: IncomingMessage, res: ServerResponse) => void {
   const trustProxy = options.trustProxy === true;
-  return (req: IncomingMessage, res: ServerResponse): void => {
+  const dispatch = (req: IncomingMessage, res: ServerResponse): void => {
     let url: URL;
     try {
       url = new URL(req.url ?? "/", "http://localhost");
@@ -411,11 +464,11 @@ function createViewHandler(
       port,
       trustProxy,
       session,
-      secret,
       roots,
       readOnly: options.readOnly === true,
       lang: options.lang ?? "auto",
       target: options.target,
+      catalog,
     };
 
     const pathname = url.pathname;
@@ -494,7 +547,7 @@ function createViewHandler(
           sendRefusal(res, makeRefusal(403, "view.method-not-allowed", pathname, "only GET is allowed for the packet index", "reload the workbench page"));
           return;
         }
-        const selected = selectViewTarget(buildPacketCatalog(roots, secret), ctx.target);
+        const selected = selectViewTarget(ctx.catalog.get(), ctx.target);
         if (!selected.ok) {
           sendRefusal(res, selected.refusal);
           return;
@@ -504,7 +557,7 @@ function createViewHandler(
       }
       if (pathname === "/api/decisions") {
         if (method === "GET") {
-          const selected = selectViewTarget(buildPacketCatalog(roots, secret), ctx.target);
+          const selected = selectViewTarget(ctx.catalog.get(), ctx.target);
           if (!selected.ok) {
             sendRefusal(res, selected.refusal);
             return;
@@ -516,9 +569,7 @@ function createViewHandler(
         }
         if (method === "POST") {
           void handlePostDecision(ctx).catch(() => {
-            if (!res.writableEnded) {
-              sendRefusal(res, makeRefusal(403, "view.invalid-decision", "/api/decisions", "decision request failed", "reload the workbench and submit the decision again"));
-            }
+            sendInternalError(res, "/api/decisions");
           });
           return;
         }
@@ -547,6 +598,13 @@ function createViewHandler(
 
     sendRefusal(res, makeRefusal(403, "view.not-found", pathname, "unknown workbench route", "open the workbench from its printed URL"));
   };
+  return (req: IncomingMessage, res: ServerResponse): void => {
+    try {
+      dispatch(req, res);
+    } catch {
+      sendInternalError(res, req.url ?? "/");
+    }
+  };
 }
 
 /** Start the standalone review workbench HTTP server on the requested bind address. */
@@ -560,7 +618,8 @@ export async function startView(options: StartViewOptions = {}): Promise<Running
   if (!bind.ok) throw new Error(`${bind.reason}; ${bind.recovery}`);
   const bindHost = bind.host;
   const secret = randomBytes(32).toString("hex");
-  const preflight = selectViewTarget(buildPacketCatalog(roots, secret), options.target);
+  const initialCatalog = buildPacketCatalog(roots, secret);
+  const preflight = selectViewTarget(initialCatalog, options.target);
   if (!preflight.ok) {
     throw Object.assign(new Error(preflight.refusal.reason), {
       code: preflight.refusal.code,
@@ -591,20 +650,28 @@ export async function startView(options: StartViewOptions = {}): Promise<Running
   });
 
   const hub = createViewEventHub(roots);
-  handler = createViewHandler(roots, session, secret, bindHost, actualPort, options, hub, sseClients);
+  const catalog = createPacketCatalogCache(roots, secret, initialCatalog);
+  hub.subscribe((payload) => {
+    if (payload.startsWith("event: update")) catalog.invalidate();
+  });
+  handler = createViewHandler(
+    roots,
+    session,
+    bindHost,
+    actualPort,
+    options,
+    hub,
+    sseClients,
+    catalog,
+  );
 
   const urlHost = bindHost.includes(":") ? `[${bindHost}]` : bindHost;
   const url = `http://${urlHost}:${actualPort}/?token=${session.token}`;
 
   let closing: Promise<void> | undefined;
-  const onSignal = (): void => {
-    void close().finally(() => process.exit(0));
-  };
   const close = (): Promise<void> => {
     if (closing) return closing;
     closing = new Promise<void>((resolveClose) => {
-      process.removeListener("SIGINT", onSignal);
-      process.removeListener("SIGTERM", onSignal);
       hub.close();
       for (const client of sseClients) {
         try {
@@ -626,9 +693,6 @@ export async function startView(options: StartViewOptions = {}): Promise<Running
     });
     return closing;
   };
-
-  process.once("SIGINT", onSignal);
-  process.once("SIGTERM", onSignal);
 
   return { url, port: actualPort, close };
 }

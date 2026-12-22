@@ -19,6 +19,16 @@ export function isTailscaleAddress(ip: string): boolean {
   return a === 100 && b >= 64 && b <= 127;
 }
 
+function isAllZeroIpv6(literal: string): boolean {
+  if (!literal.includes(":") || !/^[0-9a-fA-F:]+$/.test(literal)) return false;
+  const halves = literal.split("::");
+  if (halves.length > 2) return false;
+  const parts = halves.flatMap((half) => (half === "" ? [] : half.split(":")));
+  if (parts.some((part) => !/^[0-9a-fA-F]{1,4}$/.test(part))) return false;
+  if (halves.length === 2 ? parts.length > 7 : parts.length !== 8) return false;
+  return parts.every((part) => /^0+$/.test(part));
+}
+
 function ipv4Addresses(interfaces: Record<string, NetworkInterfaceInfo[] | undefined>): string[] {
   const out: string[] = [];
   for (const name of Object.keys(interfaces).sort()) {
@@ -60,7 +70,7 @@ export function resolveBindAddress(
     }
     return { ok: true, host: lan };
   }
-  if (bind === "0.0.0.0" || bind === "::" || bind === "::0" || bind === "*") {
+  if (bind === "0.0.0.0" || bind === "*" || isAllZeroIpv6(bind)) {
     return {
       ok: false,
       code: "view.wildcard-bind-refused",

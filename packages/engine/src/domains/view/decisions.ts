@@ -108,25 +108,22 @@ function activeDecisions(packet: ViewPacket): OwnerDecisionRecord[] {
   return readOwnerDecisions(packet.bundleDir).active.filter((record) => record.bundleId === packet.bundleId);
 }
 
-/** Extract authored choices, revision approval, and open steering memos that remain undecided. */
-export function extractPendingDecisions(packet: ViewPacket): ViewPendingDecision[] {
-  const decided = activeDecisions(packet);
-  const isDecided = (decisionKey: string): boolean =>
-    decided.some((record) => record.decisionKey === decisionKey && record.targetRevision === targetRevisionFor(packet));
+/** Extract authored choices, revision approval, and open steering memos for a packet, decided or not. */
+export function extractDecisions(packet: ViewPacket): ViewPendingDecision[] {
   const targetRevision = targetRevisionFor(packet);
-  const pending: ViewPendingDecision[] = [];
+  const decisions: ViewPendingDecision[] = [];
 
   const foundContract = packet.files.find((file) => file.relPath === "goal-contract.md" || file.relPath === "delivery-compass.md");
   const contractFile = foundContract && isContainedPath(packet.bundleDir, join(packet.bundleDir, foundContract.relPath)) ? foundContract : undefined;
   if (contractFile) {
     const fm = readFrontmatterFile(join(packet.bundleDir, contractFile.relPath));
-    const decisions = Array.isArray(fm.decisions) ? fm.decisions : [];
-    for (const entry of decisions) {
+    const authored = Array.isArray(fm.decisions) ? fm.decisions : [];
+    for (const entry of authored) {
       if (typeof entry !== "object" || entry === null) continue;
       const item = entry as Record<string, unknown>;
       const decisionKey = asString(item.key) ?? asString(item.id);
-      if (!decisionKey || isDecided(decisionKey)) continue;
-      pending.push({
+      if (!decisionKey) continue;
+      decisions.push({
         bundleId: packet.bundleId,
         decisionKey,
         targetRevision,
@@ -136,12 +133,13 @@ export function extractPendingDecisions(packet: ViewPacket): ViewPendingDecision
         options: optionsOf(item.options),
       });
     }
-    const approvalKey = "approve";
-    if (!isDecided(approvalKey)) {
+    const confirmed =
+      asString(fm.confirmation_status) === "owner-confirmed" || asString(fm.status) === "locked";
+    if (!confirmed) {
       const title = contractFile.relPath === "goal-contract.md" ? "Approve Goal Contract" : "Approve Delivery Compass";
-      pending.push({
+      decisions.push({
         bundleId: packet.bundleId,
-        decisionKey: approvalKey,
+        decisionKey: "approve",
         targetRevision,
         kind: "approval",
         title,
@@ -163,14 +161,12 @@ export function extractPendingDecisions(packet: ViewPacket): ViewPendingDecision
       const fm = frontmatterOf(content);
       if (asString(fm.status) !== "open") continue;
       const memoId = asString(fm.memo_id) ?? file.relPath.replace(/^steering\//, "").replace(/\.md$/, "");
-      const decisionKey = `steering:${memoId}`;
-      if (isDecided(decisionKey)) continue;
       const body = extractFrontmatterAndBody(content).body;
       const finding = /^##\s+Finding\s*$/m.exec(body);
       const promptText = finding ? body.slice(finding.index + finding[0].length).trim() : body.trim();
-      pending.push({
+      decisions.push({
         bundleId: packet.bundleId,
-        decisionKey,
+        decisionKey: `steering:${memoId}`,
         targetRevision,
         kind: "steering",
         title: `Steering Memo ${memoId}`,
@@ -184,7 +180,19 @@ export function extractPendingDecisions(packet: ViewPacket): ViewPendingDecision
     }
   }
 
-  return pending;
+  return decisions;
+}
+
+/** Extract authored choices, revision approval, and open steering memos that remain undecided. */
+export function extractPendingDecisions(packet: ViewPacket): ViewPendingDecision[] {
+  const decided = activeDecisions(packet);
+  return extractDecisions(packet).filter(
+    (decision) =>
+      !decided.some(
+        (record) =>
+          record.decisionKey === decision.decisionKey && record.targetRevision === decision.targetRevision,
+      ),
+  );
 }
 
 function parseRecord(data: Record<string, unknown>): OwnerDecisionRecord | null {

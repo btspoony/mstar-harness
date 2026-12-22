@@ -122,4 +122,12 @@ describe("loopback, LAN, and custom bind", () => {
     }
     expect(refusedWildcard).toBe(true);
   });
+
+  test("refuses all-zero IPv6 wildcard literals", () => {
+    for (const bind of ["::", "::0", "0:0:0:0:0:0:0:0", "0::0"]) {
+      const resolved = resolveBindAddress(bind, {});
+      expect(resolved.ok).toBe(false);
+      if (!resolved.ok) expect(resolved.code).toBe("view.wildcard-bind-refused");
+    }
+  });
 });

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { resolveViewRoots } from "@mstar-harness/engine/view";
-import { buildPacketCatalog, selectViewTarget } from "./decisions.js";
+import { buildPacketCatalog, createPacketCatalogCache, selectViewTarget } from "./decisions.js";
 import { startView } from "./server.js";
 
 const cleanup: string[] = [];
@@ -127,6 +127,41 @@ describe("view target selector filtering", () => {
     expect(ambiguous.refusal.code).toBe("view.target-ambiguous");
     expect(ambiguous.refusal.reason.length).toBeGreaterThan(0);
     expect(ambiguous.refusal.recovery.length).toBeGreaterThan(0);
+  });
+});
+
+describe("packet catalog cache", () => {
+  test("reuses one catalog build until it is invalidated", () => {
+    const harnessDir = makeHarness();
+    const roots = resolveViewRoots(harnessDir);
+    const cache = createPacketCatalogCache(roots, "synthetic-target-secret");
+    const first = cache.get();
+    expect(cache.get()).toBe(first);
+
+    writeFile(
+      harnessDir,
+      "notes/2026-12-23/gamma/goal-contract.md",
+      `---
+revision: r1
+decisions:
+  - key: gamma-choice
+    title: Gamma Choice
+    prompt: Pick gamma.
+    options:
+      - id: A
+        label: Option A
+        recommended: true
+---
+# Gamma Review
+`,
+    );
+    expect(cache.get()).toBe(first);
+    expect(first.packets.some((packet) => packet.bundleId === "notes:2026-12-23/gamma")).toBe(false);
+
+    cache.invalidate();
+    const rebuilt = cache.get();
+    expect(rebuilt).not.toBe(first);
+    expect(rebuilt.packets.some((packet) => packet.bundleId === "notes:2026-12-23/gamma")).toBe(true);
   });
 });
 

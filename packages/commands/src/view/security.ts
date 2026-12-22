@@ -81,7 +81,7 @@ export function isAllowedHost(allowed: HostCheck, hostHeader: string | undefined
   }
   if (allowed.trustProxy === true && allowed.proxyHost) {
     const proxy = allowed.proxyHost.toLowerCase();
-    if (hostname === proxy) return parsed.port === null || parsed.port === 443;
+    if (hostname === proxy) return parsed.port === null || parsed.port > 0;
   }
   return false;
 }
@@ -200,6 +200,9 @@ export function resolveSandboxPath(
   }
   const rootRel = relative(rootDir, candidate).split(sep).join("/");
   if (isSensitivePath(rootRel)) return refusalForCapability(shown, "sensitive file is not served from the sandbox");
+  if (/\.(?:md|markdown)$/i.test(rootRel)) {
+    return refusalForCapability(shown, "Markdown documents are not served from the sandbox");
+  }
   if (rootRel.toLowerCase().endsWith(".json")) {
     return {
       ok: false,

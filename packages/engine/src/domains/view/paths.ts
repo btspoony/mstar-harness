@@ -3,7 +3,8 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { resolveIterationDir, resolveNotesDir } from "../../kernel/path.js";
 import type { ViewRefusal, ViewResourceRequest, ViewResourceResult, ViewRoot, ViewRoots } from "./types.js";
 
-const SENSITIVE_NAME = /^(?:\.env(?:\..*)?|\.git|\.ssh|\.aws|store\.db(?:-.*)?|.*\.sqlite\d?|id_[rs]sa.*|.*\.pem|.*\.key)$/i;
+const SENSITIVE_NAME =
+  /^(?:\.env(?:\..*)?|\.git|\.ssh|\.aws|\.netrc|\.npmrc|\.git-credentials|\.kube|\.docker|\.gnupg|.*\.db(?:-.*)?|.*\.sqlite\d?|id_(?:rsa|dsa|ecdsa|ed25519)(?:\..*)?|.*\.pem|.*\.key|.*\.p12|.*\.pfx)$/i;
 
 function canonical(path: string): string {
   try {

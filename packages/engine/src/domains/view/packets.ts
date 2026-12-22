@@ -137,10 +137,7 @@ function packetsForRoot(roots: ViewRoots, root: ViewRoot): ViewPacket[] {
       for (const bundle of childDirs(join(rootDir, date))) add(`${date}/${bundle}`);
     }
   } else {
-    for (const bundle of childDirs(rootDir)) {
-      if (root === "evidence" && !existsSync(join(rootDir, bundle, "manifest.json"))) continue;
-      add(bundle);
-    }
+    for (const bundle of childDirs(rootDir)) add(bundle);
   }
   return packets;
 }

@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import {
   appendOwnerDecision,
   buildPacketIndex,
+  extractDecisions,
   extractPendingDecisions,
   readOwnerDecisions,
   renderViewMarkdown,
@@ -268,6 +269,16 @@ describe("buildPacketIndex", () => {
     expect(packet.evidence?.planPath).toBe(".mstar/plans/20261222-checkout-ui.md");
   });
 
+  test("includes evidence bundles that hold review files without manifest.json", () => {
+    const harnessDir = makeHarness();
+    writeFixture(harnessDir, "evidence/20261222-no-manifest/review/qc1.md", "# Review QC\n");
+    const roots = resolveViewRoots(harnessDir);
+    const packet = buildPacketIndex(roots).find((entry) => entry.root === "evidence");
+    expect(packet?.relPath).toBe("20261222-no-manifest");
+    expect(packet?.evidence).toBeUndefined();
+    expect(packet?.files.some((file) => file.relPath === "review/qc1.md" && file.kind === "markdown")).toBe(true);
+  });
+
   test("skips symlinked title, manifest, and steering files so outside content never enters packet metadata", () => {
     const harnessDir = makeHarness();
     const rootDir = dirname(harnessDir);
@@ -507,6 +518,47 @@ describe("extractPendingDecisions", () => {
     expect(choice?.options.map((option) => option.label)).toEqual(["Inline retry banner", "Modal dialog with countdown"]);
   });
 
+  test("extractDecisions keeps decided approvals while extractPendingDecisions filters them", () => {
+    const harnessDir = makeHarness();
+    seedHarness(harnessDir);
+    const roots = resolveViewRoots(harnessDir);
+    const packet = packetFor(roots, "notes");
+    const approval = extractDecisions(packet).find((decision) => decision.kind === "approval");
+    expect(approval).toBeDefined();
+    if (!approval) throw new Error("expected approval decision");
+    appendOwnerDecision(packet.bundleDir, {
+      bundleId: packet.bundleId,
+      decisionKey: approval.decisionKey,
+      targetRevision: approval.targetRevision,
+      action: "approve",
+    });
+    expect(extractPendingDecisions(packet).some((decision) => decision.decisionKey === approval.decisionKey)).toBe(false);
+    const all = extractDecisions(packet).filter((decision) => decision.decisionKey === approval.decisionKey);
+    expect(all.length).toBe(1);
+    expect(all[0]?.targetRevision).toBe(approval.targetRevision);
+    expect(all[0]?.options.map((option) => option.id)).toEqual(["approve", "request-changes"]);
+  });
+
+  test("omits revision approval for owner-confirmed or locked contracts while keeping authored choices", () => {
+    const variants = [
+      GOAL_CONTRACT.replace(
+        "confirmation_status: pending-owner-confirmation",
+        "confirmation_status: owner-confirmed",
+      ),
+      GOAL_CONTRACT.replace("confirmation_status: pending-owner-confirmation", "status: locked"),
+    ];
+    for (const contract of variants) {
+      const harnessDir = makeHarness();
+      seedHarness(harnessDir);
+      writeFixture(harnessDir, "notes/2026-12-23/demo-checkout/goal-contract.md", contract);
+      const roots = resolveViewRoots(harnessDir);
+      const packet = packetFor(roots, "notes");
+      expect(extractDecisions(packet).some((decision) => decision.kind === "approval")).toBe(false);
+      expect(extractPendingDecisions(packet).some((decision) => decision.kind === "approval")).toBe(false);
+      expect(extractPendingDecisions(packet).some((decision) => decision.decisionKey === "timeout-ux")).toBe(true);
+    }
+  });
+
   test("reopens approval when natural prototype ordering moves from p9 to p10", () => {
     const harnessDir = makeHarness();
     seedHarness(harnessDir);
@@ -714,5 +766,34 @@ describe("resolveViewResource", () => {
       resolveViewResource(roots, { root: "evidence", relPath: "20261222-checkout-verify/manifest.json" }),
       "view.raw-json",
     );
+  });
+
+  test("refuses modern private keys, credential files, and non-store databases", () => {
+    const harnessDir = makeHarness();
+    seedHarness(harnessDir);
+    const sensitive = [
+      "id_ed25519",
+      "id_ecdsa",
+      ".netrc",
+      ".npmrc",
+      ".git-credentials",
+      "cert.p12",
+      "cert.pfx",
+      ".kube/config",
+      ".docker/config",
+      ".gnupg/pubring.kbx",
+      "other.db",
+      "other.db-wal",
+    ];
+    for (const relPath of sensitive) {
+      writeFixture(harnessDir, `notes/2026-12-23/demo-checkout/${relPath}`, "secret\n");
+    }
+    const roots = resolveViewRoots(harnessDir);
+    for (const relPath of sensitive) {
+      expectRefusal(
+        resolveViewResource(roots, { root: "notes", relPath: `2026-12-23/demo-checkout/${relPath}` }),
+        "view.sensitive-path",
+      );
+    }
   });
 });

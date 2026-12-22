@@ -94,6 +94,8 @@ describe("session auth and Host/Origin guards", () => {
     const proxied = { host: "127.0.0.1", port: 4321, trustProxy: true, proxyHost: "review.tailnet.ts.net" };
     expect(isAllowedHost(proxied, "review.tailnet.ts.net")).toBe(true);
     expect(isAllowedHost(proxied, "review.tailnet.ts.net:443")).toBe(true);
+    expect(isAllowedHost(proxied, "review.tailnet.ts.net:8443")).toBe(true);
+    expect(isAllowedHost(proxied, "review.tailnet.ts.net:80")).toBe(true);
     expect(isAllowedHost(proxied, "evil.example")).toBe(false);
     expect(isAllowedHost({ ...proxied, trustProxy: false }, "review.tailnet.ts.net")).toBe(false);
   });
@@ -171,5 +173,26 @@ describe("canonical three-root jail", () => {
     refusalOf(resolveSandboxPath(sandbox, "unknown-cap", "p2.html"));
     refusalOf(resolveSandboxPath(sandbox, "cap-notes-demo", "/etc/passwd"));
     refusalOf(resolveSandboxPath(sandbox, "cap-notes-demo", "..%2Fother%2Fprototypes%2Fp2.html"));
+  });
+
+  test("refuses Markdown and credential files from the sandbox even at bundle root", () => {
+    const { harnessDir, roots } = makeHarness();
+    writeFile(harnessDir, "notes/2026-12-23/demo/index.html", "<!doctype html><html><body>root</body></html>\n");
+    writeFile(harnessDir, "notes/2026-12-23/demo/goal-contract.md", "# Goal Contract\n");
+    writeFile(harnessDir, "notes/2026-12-23/demo/prototypes/p2.html", "<!doctype html><html><body>p2</body></html>\n");
+    writeFile(harnessDir, "notes/2026-12-23/demo/prototypes/README.md", "# Notes\n");
+    writeFile(harnessDir, "notes/2026-12-23/demo/prototypes/id_ed25519", "secret\n");
+
+    const caps = [
+      { capability: "cap-root", root: "notes" as const, packetRelPath: "2026-12-23/demo", prototypeDir: "." },
+      { capability: "cap-prototypes", root: "notes" as const, packetRelPath: "2026-12-23/demo", prototypeDir: "prototypes" },
+    ];
+    const sandbox = { roots, capabilities: caps };
+
+    const html = resolveSandboxPath(sandbox, "cap-root", "index.html");
+    expect(html.ok).toBe(true);
+    refusalOf(resolveSandboxPath(sandbox, "cap-root", "goal-contract.md"));
+    refusalOf(resolveSandboxPath(sandbox, "cap-prototypes", "README.md"));
+    refusalOf(resolveSandboxPath(sandbox, "cap-prototypes", "id_ed25519"));
   });
 });
