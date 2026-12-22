@@ -266,24 +266,14 @@ jobs:
       - name: Install dependencies
         run: bun install
 
-      # The CLI suite spawns the built CLI entry and imports the engine and
-      # judgment dists, so a fresh checkout needs those built first. Every
-      # shard keeps this identical chain so the jobs stay interchangeable.
-      - name: Build engine (dist for the CLI suite)
-        run: bun run engine:build
-
-      - name: Build commands package (for the CLI build)
-        run: bun run --cwd packages/commands build
-
       # The retired `test-cli` job ran the package script
-      # (`bun run --cwd packages/cli test` = `bun run --cwd ../engine build &&
-      # bun run build && bun test`), which built the CLI itself; the shard steps
-      # below are plain `bun test`, so each job builds the CLI explicitly.
-      # `bun run cli:build` is the equivalent command: root `cli:build` is
-      # `bun run --cwd packages/cli build`, and packages/cli `build` is exactly
-      # the package script's `bun run build` (build-web + commands build +
-      # `rm -rf dist` + `bun build src/index.ts` + escape-dist-literals).
-      # Same command in all six shards.
+      # (`bun run --cwd packages/cli test` = `bun run build && bun test`), which
+      # built the CLI itself; the shard steps below are plain `bun test`, so
+      # each job runs `bun run cli:build` explicitly. Root `cli:build` invokes
+      # `bun run --cwd packages/cli build`, which already builds engine and
+      # commands first (engine build + commands build + `rm -rf dist` +
+      # `bun build src/index.ts` + escape-dist-literals). Same single build step
+      # in all six shards.
       - name: Build CLI
         run: bun run cli:build
 
@@ -330,15 +320,9 @@ jobs:
       - name: Install dependencies
         run: bun install
 
-      # Same setup chain as every other CLI shard — the suite spawns the built
-      # CLI entry and imports the engine/judgment dists; see
-      # test-cli-coordination for why the CLI build is explicit.
-      - name: Build engine (dist for the CLI suite)
-        run: bun run engine:build
-
-      - name: Build commands package (for the CLI build)
-        run: bun run --cwd packages/commands build
-
+      # Same setup as every other CLI shard — `cli:build` already compiles
+      # engine and commands before bundling the CLI entry; see
+      # test-cli-coordination for the build chain.
       - name: Build CLI
         run: bun run cli:build
 
@@ -383,15 +367,9 @@ jobs:
       - name: Install dependencies
         run: bun install
 
-      # Same setup chain as every other CLI shard — the suite spawns the built
-      # CLI entry and imports the engine/judgment dists; see
-      # test-cli-coordination for why the CLI build is explicit.
-      - name: Build engine (dist for the CLI suite)
-        run: bun run engine:build
-
-      - name: Build commands package (for the CLI build)
-        run: bun run --cwd packages/commands build
-
+      # Same setup as every other CLI shard — `cli:build` already compiles
+      # engine and commands before bundling the CLI entry; see
+      # test-cli-coordination for the build chain.
       - name: Build CLI
         run: bun run cli:build
 
@@ -451,15 +429,9 @@ jobs:
       - name: Install dependencies
         run: bun install
 
-      # Same setup chain as every other CLI shard — the suite spawns the built
-      # CLI entry and imports the engine/judgment dists; see
-      # test-cli-coordination for why the CLI build is explicit.
-      - name: Build engine (dist for the CLI suite)
-        run: bun run engine:build
-
-      - name: Build commands package (for the CLI build)
-        run: bun run --cwd packages/commands build
-
+      # Same setup as every other CLI shard — `cli:build` already compiles
+      # engine and commands before bundling the CLI entry; see
+      # test-cli-coordination for the build chain.
       - name: Build CLI
         run: bun run cli:build
 
@@ -559,15 +531,9 @@ jobs:
       - name: Install dependencies
         run: bun install
 
-      # Same setup chain as every other CLI shard — the suite spawns the built
-      # CLI entry and imports the engine/judgment dists; see
-      # test-cli-coordination for why the CLI build is explicit.
-      - name: Build engine (dist for the CLI suite)
-        run: bun run engine:build
-
-      - name: Build commands package (for the CLI build)
-        run: bun run --cwd packages/commands build
-
+      # Same setup as every other CLI shard — `cli:build` already compiles
+      # engine and commands before bundling the CLI entry; see
+      # test-cli-coordination for the build chain.
       - name: Build CLI
         run: bun run cli:build
 
@@ -648,15 +614,9 @@ jobs:
       - name: Install dependencies
         run: bun install
 
-      # Same setup chain as every other CLI shard — the suite spawns the built
-      # CLI entry and imports the engine/judgment dists; see
-      # test-cli-coordination for why the CLI build is explicit.
-      - name: Build engine (dist for the CLI suite)
-        run: bun run engine:build
-
-      - name: Build commands package (for the CLI build)
-        run: bun run --cwd packages/commands build
-
+      # Same setup as every other CLI shard — `cli:build` already compiles
+      # engine and commands before bundling the CLI entry; see
+      # test-cli-coordination for the build chain.
       - name: Build CLI
         run: bun run cli:build
 

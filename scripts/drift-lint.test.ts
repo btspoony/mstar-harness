@@ -95,6 +95,7 @@ import {
   checkOrcheCarrierParity,
   checkProposedAdrCodeCitations,
   checkUserFacingDocReferences,
+  runParagraphAnchoringGuard,
 } from "./drift-lint.ts";
 
 /** The retired `(when available)` marker, derived from the live one so this
@@ -3747,6 +3748,43 @@ describe("checkProposedAdrCodeCitations — Guard 19 proposed ADR code citations
       expect(result.failures[0]).toContain("scripts/bad.ts:1");
       expect(result.failures[0]).toContain(missingAdr);
       expect(result.failures[0]).toContain("update the citation to an existing docs/adr/ file");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("runParagraphAnchoringGuard — Guard 11 reuses Guard 8 sourceText map", () => {
+  test("judges supplied sourceText without re-reading disk and falls back for missing entries", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-guard11-reuse-"));
+    try {
+      const skillRel = "skills/sample/SKILL.md";
+      const untrackedRel = "skills/sample/untracked.md";
+      mkdirSync(join(dir, "skills/sample"), { recursive: true });
+      writeFileSync(join(dir, skillRel), "# Sample\n\nline one\nline two\n", "utf8");
+      writeFileSync(join(dir, untrackedRel), "# Untracked\n\nfirst line\nsecond line\n", "utf8");
+
+      const cachedSingleLine = new Map<string, string>([
+        [skillRel, "# Sample\n\nline one line two\n"],
+      ]);
+      const reused = runParagraphAnchoringGuard(dir, [skillRel, untrackedRel], cachedSingleLine);
+      expect(reused).toEqual({
+        filesChecked: 2,
+        violations: [{ file: untrackedRel, startLine: 3, endLine: 4 }],
+      });
+
+      const memoryOnlyRel = "skills/sample/memory-only.md";
+      const cachedWrapped = new Map<string, string>([
+        [memoryOnlyRel, "# Memory\n\nwrapped one\nwrapped two\n"],
+      ]);
+      expect(runParagraphAnchoringGuard(dir, [memoryOnlyRel], cachedWrapped)).toEqual({
+        filesChecked: 1,
+        violations: [{ file: memoryOnlyRel, startLine: 3, endLine: 4 }],
+      });
+
+      expect(runParagraphAnchoringGuard(dir, [skillRel]).violations).toEqual([
+        { file: skillRel, startLine: 3, endLine: 4 },
+      ]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

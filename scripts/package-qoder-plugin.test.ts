@@ -234,6 +234,9 @@ describe("Qoder release package", () => {
     );
     expect(filteredProtocol).toContain("## Command text fallback");
     expect(filteredProtocol).toContain("references/hosts/qoder.md");
+    expect(filteredProtocol).toContain("Prefer the live host-native invoke tool (`Agent`) for leaf seats, overriding external mux/terminal hints");
+    expect(filteredProtocol).toContain("standalone long-lived/cross-session run is required");
+    expect(filteredProtocol).toContain("return `Blocked` only when neither exists");
     expect(filteredProtocol).not.toContain("<host>");
     expect(filteredProtocol).not.toContain("`dsh`");
     expect(filteredProtocol).not.toContain("SwitchMode");
@@ -261,6 +264,7 @@ describe("Qoder release package", () => {
     expect(qoderDoc).toContain("MSTAR_WRITE_GATE=off");
     expect(() => qoderSkillDocument("skills/example/SKILL.md", "Read mstar-host/references/hosts/dsh.md")).toThrow(/unavailable host reference/);
     const hostSkill = readFileSync(join(root, "skills/mstar-host/SKILL.md"), "utf8");
+    expect(qoderHostSkill(hostSkill)).toContain("Prefer the live host-native invoke tool (`Agent`) for leaf seats, overriding external mux/terminal hints");
     expect(() => qoderSkillDocument("skills/mstar-host/SKILL.md", `${hostSkill}\nSee references/cursor.md\n`)).toThrow(/unavailable host reference/);
     expect(() => qoderSkillDocument("skills/mstar-host/SKILL.md", `${hostSkill}\nUse OpenCode for delegation.\n`)).toThrow(/other host/);
     expect(() => qoderSkillDocument("skills/example/SKILL.md", "Use dsh to dispatch.")).toThrow(/other host/);

@@ -128,7 +128,12 @@ describe("orche anchor-prepare and bounded prototyper contract", () => {
     const orcheCells = (orcheRow ?? "").split("|").map((cell) => cell.trim());
     expect(orcheCells[2]).toMatch(/bounded `drt` `prototyper`/i);
     expect(orcheCells[2]).toMatch(/gitignored `\{NOTES_DIR\}\/YYYY-MM-DD\/<slug>\/prototypes\/`/);
-    expect(orcheCells.slice(3, 7)).toEqual(["no", "no", "no", "no"]);
+    expect(orcheCells.slice(3, 7)).toEqual([
+      "no",
+      "no",
+      "yes (repo-scoped only: owner instruction/confirmed steering/portfolio triage)",
+      "no",
+    ]);
     expect(mgrRow).toMatch(/multi-screen prototype \+ blind `verifier` pre-check/i);
     expect(mgrSkill).toMatch(/Multi-screen prototype pre-check/i);
     expect(mgrSkill).toMatch(/gitignored `\{NOTES_DIR\}\/YYYY-MM-DD\/<slug>\/prototypes\/`/);
@@ -165,11 +170,11 @@ describe("orche opt-in Owner-delegated PR Merge Sign-Off contract", () => {
   test("orche defaults to no PR merge sign-off and requires explicit opt-in Owner delegation at startup", () => {
     expect(orcheCard).toMatch(/\bdenied by default\b/i);
     expect(orcheCard).toMatch(/\bask\b[^\n]*Owner[^\n]*delegate[^\n]*PR Merge/i);
-    expect(orcheCard).toMatch(/\bnever\b[^\n]*silent default/i);
+    expect(orcheCard).toMatch(/\bnever\b[^\n]*silent\b/i);
     expect(orcheCard).toMatch(/\bexact PR\b[^\n]*\bhead SHA\b/i);
     expect(orcheCard).toMatch(/\bmstar pr merge-gate\b/);
-    expect(orcheCard).toMatch(/\bNever\b[^\n]*store\.db[^\n]*Done/i);
-    expect(orcheCard).toMatch(/\bNever\b[^\n]*`git merge`\/`gh pr merge`/i);
+    expect(orcheCard).toMatch(/\bNever\b[^\n]*plan\/execution rows[^\n]*Done/i);
+    expect(orcheCard).toMatch(/\bNever\b[^\n]*Done, or merge\b/i);
 
     expect(wishHandoff).toMatch(/\bdefault\b[^\n]*denies[^\n]*PR merge sign-off/i);
     expect(wishHandoff).toMatch(/\bask\b[^\n]*Owner[^\n]*delegate[^\n]*PR Merge/i);
@@ -185,12 +190,17 @@ describe("orche opt-in Owner-delegated PR Merge Sign-Off contract", () => {
       .find((line) => line.startsWith("| `orche` |"));
     expect(orcheRow).toBeDefined();
     const cells = (orcheRow ?? "").split("|").map((cell) => cell.trim());
-    expect(cells.slice(3, 7)).toEqual(["no", "no", "no", "no"]);
+    expect(cells.slice(3, 7)).toEqual([
+      "no",
+      "no",
+      "yes (repo-scoped only: owner instruction/confirmed steering/portfolio triage)",
+      "no",
+    ]);
     expect(cells[7]).toMatch(/Done no; merge execution no/i);
     expect(cells[7]).toMatch(/denied by default/i);
     expect(cells[7]).toMatch(/opt-in Owner delegation/i);
     expect(cells[7]).toMatch(/exact PR \+ head SHA/i);
-    expect(cells[7]).toMatch(/deterministic merge gates/i);
+    expect(cells[7]).toMatch(/all merge gates passing/i);
 
     expect(entryContract).toMatch(/opt-in Owner-delegated PR Merge Sign-Off/i);
     expect(entryContract).toMatch(/\bnever\b[^\n]*store\.db[^\n]*merges[^\n]*Done/i);

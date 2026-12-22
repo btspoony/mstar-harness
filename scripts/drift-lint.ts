@@ -3195,6 +3195,17 @@ function reportRuleDuplication(result: RuleDuplicationResult): void {
 /** Advisory rows printed for Guard 11 before the tail line takes over. */
 const PARAGRAPH_ADVISORY_SAMPLES = 20;
 
+/** see packages/engine/src/domains/lint/markdown-wrap.ts `checkParagraphAnchoring` —
+ * Guard 11 reuses Guard 8's accepted source text map when present so tracked
+ * skill files are not reopened from disk. */
+export function runParagraphAnchoringGuard(
+  repoRoot: string,
+  files: string[],
+  sourceText?: ReadonlyMap<string, string>,
+): ParagraphAnchoringResult {
+  return checkParagraphAnchoring(repoRoot, files, sourceText);
+}
+
 /**
  * Advisory inventory of Guard 11 multi-line paragraphs. Report-only: the rule
  * binds new and modified paragraphs now, and existing wrapped paragraphs are
@@ -3524,7 +3535,15 @@ if (import.meta.main) {
   const markdownLinks =
     tracked.failures.length === 0
       ? checkMarkdownLinks(root, tracked.tracked, { exclude: excludedMarkdown })
-      : { filesScanned: 0, linksChecked: 0, anchorsChecked: 0, skipped: {}, diagnostics: [] };
+      : {
+          filesScanned: 0,
+          linksChecked: 0,
+          anchorsChecked: 0,
+          skipped: {},
+          diagnostics: [],
+          readSources: [] as string[],
+          sourceText: new Map<string, string>(),
+        };
   for (const diagnostic of markdownLinks.diagnostics) {
     fail(
       `${diagnostic.source}:${diagnostic.line} markdown link ${diagnostic.kind} "${diagnostic.rawTarget}"`,
@@ -3606,9 +3625,10 @@ if (import.meta.main) {
 
   let paragraphAnchoring: ParagraphAnchoringResult = { filesChecked: 0, violations: [] };
   try {
-    paragraphAnchoring = checkParagraphAnchoring(
+    paragraphAnchoring = runParagraphAnchoringGuard(
       root,
       skillFiles.map((file) => relative(root, file)),
+      markdownLinks.sourceText,
     );
   } catch (error) {
     fail(`Guard 11 paragraph anchoring: ${(error as Error).message}`);
