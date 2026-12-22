@@ -125,7 +125,7 @@ function deriveRemoteIssueBatch(
 ): { items: RemoteIssueBatchItemInput[]; results: RemoteIssueBatchResult[] } {
   if (batch.expectStore !== undefined && batch.expectStore !== scope.observationRevision) {
     const error = new IssueError(
-      "milestone.revision-conflict",
+      "store.revision-conflict",
       `expectStore ${batch.expectStore} does not match the observed store revision ${scope.observationRevision}; nothing was changed.`,
     );
     error.details = {

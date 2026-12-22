@@ -213,7 +213,7 @@ export async function batchIssuesLocal(
     const entryStoreRevision = entryStoreRevisionOf(db);
     if (batch.expectStore !== undefined && batch.expectStore !== entryStoreRevision) {
       const error = new IssueError(
-        "milestone.revision-conflict",
+        "store.revision-conflict",
         `expectStore ${batch.expectStore} does not match the current store revision ${entryStoreRevision}; nothing was changed.`,
       );
       error.details = {

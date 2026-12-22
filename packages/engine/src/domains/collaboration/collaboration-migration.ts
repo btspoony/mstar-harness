@@ -114,7 +114,7 @@ function milestonesOf(db: StoreDb): RemoteMilestone[] {
  * read transaction, then publish the manifest create-only. Identity, timestamps, revision and every
  * history member are preserved; `source.revision` names the exact lane snapshot the export read.
  * Exit-success facts are produced only after the publish; a failure leaves any existing `--out`
- * byte-identical.
+ * unmodified and not compared to this manifest.
  */
 export async function exportRemoteMigration(
   context: StoreContext,
@@ -231,8 +231,8 @@ function publishManifest(out: string, manifestText: string): string {
   if (existsSync(out)) {
     throw new StoreError(
       "migration.output-exists",
-      `A file already exists at ${out}; a manifest is create-only and is never overwritten. The existing file is ` +
-        "byte-identical and unchanged. Choose a new --out path.",
+      `A file already exists at ${out}; a manifest is create-only and is never overwritten. The existing file was not ` +
+        "compared to this manifest and was not modified. Choose a new --out path.",
     );
   }
   const dir = dirname(out);
@@ -276,7 +276,7 @@ function publishManifest(out: string, manifestText: string): string {
       throw new StoreError(
         "migration.output-exists",
         `A file was published at ${out} while this manifest was being written; a manifest is create-only and never ` +
-          "overwrites. That file is unchanged and no temp file remains.",
+          "overwrites. That file was not compared to this manifest, was not modified, and no temp file remains.",
       );
     }
     throw new StoreError(

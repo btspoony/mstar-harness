@@ -159,6 +159,50 @@ describe("planDeclaredHeadersFromContent", () => {
     expect((error as PlanPathError).message).toContain("never closed");
   });
 
+  test("a BOM-prefixed front matter fence emits its own named recovery instead of missing plan_id", () => {
+    const content = "\uFEFF" + frontMatterPlan([`plan_id: ${PLAN_ID}`, "main_worktree_branch: main"]);
+    let error: unknown;
+    try {
+      planDeclaredHeadersFromContent(content, "bom-plan.md");
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toBeInstanceOf(PlanPathError);
+    expect((error as PlanPathError).code).toBe("plan-path.identity-mismatch");
+    expect((error as PlanPathError).details).toMatchObject({ reason: "leading-bom" });
+    expect((error as PlanPathError).message).toContain("byte-order mark");
+    expect((error as PlanPathError).message).toContain("without a BOM");
+    expect((error as PlanPathError).message).not.toContain("add a plan_id");
+  });
+
+  test("leading blank line(s) before the front matter fence emit their own named recovery instead of missing plan_id", () => {
+    const content = "\n  \r\n" + frontMatterPlan([`plan_id: ${PLAN_ID}`, "main_worktree_branch: main"]);
+    let error: unknown;
+    try {
+      planDeclaredHeadersFromContent(content, "blank-leading-plan.md");
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toBeInstanceOf(PlanPathError);
+    expect((error as PlanPathError).code).toBe("plan-path.identity-mismatch");
+    expect((error as PlanPathError).details).toMatchObject({ reason: "leading-blank-lines" });
+    expect((error as PlanPathError).message).toContain("leading blank line(s)");
+    expect((error as PlanPathError).message).not.toContain("add a plan_id");
+  });
+
+  test("a BOM followed by a blank line before front matter emits the BOM recovery", () => {
+    const content = "\uFEFF\n" + frontMatterPlan([`plan_id: ${PLAN_ID}`]);
+    let error: unknown;
+    try {
+      planDeclaredHeadersFromContent(content, "bom-blank-plan.md");
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toBeInstanceOf(PlanPathError);
+    expect((error as PlanPathError).details).toMatchObject({ reason: "leading-bom" });
+    expect((error as PlanPathError).message).toContain("without a BOM");
+  });
+
   test("a `**plan_id:**` line in the body with no front matter declares nothing", () => {
     const headers = planDeclaredHeadersFromContent(`# Plan\n\n**plan_id:** ${PLAN_ID}\n`, "diagnostic-label");
     expect(headers.get("plan_id")).toBeUndefined();

@@ -343,8 +343,12 @@ describe("local issue batch", () => {
         { operationId: "batch-stale-store", actor: "project-manager" },
       ),
     ).rejects.toMatchObject({
-      code: "milestone.revision-conflict",
-      details: { expectStore: before - 1, storeRevision: before },
+      code: "store.revision-conflict",
+      details: {
+        expectStore: before - 1,
+        storeRevision: before,
+        recovery: expect.stringContaining("mstar issue list"),
+      },
     });
     expect(revision()).toBe(before);
 

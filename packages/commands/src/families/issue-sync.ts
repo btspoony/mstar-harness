@@ -368,7 +368,14 @@ async function runPending(id: string, input: Input, invocation: InvocationContex
   });
 }
 
-type ApplyItem = { localId: string; outcome: "confirmed" | "refused" | "ambiguous"; externalId: string | null; cause?: string };
+type ApplyItem = {
+  localId: string;
+  outcome: "confirmed" | "refused" | "ambiguous";
+  externalId: string | null;
+  url?: string;
+  remoteUpdatedAt?: string;
+  cause?: string;
+};
 type ApplyReport = {
   bindingId: string;
   runId: string;
@@ -665,14 +672,20 @@ async function runApply(id: string, input: Input, invocation: InvocationContext)
       report.released = [...released];
     }
 
-    for (const outcome of recordResults(db, push, parsed.results)) {
+    const outcomes = recordResults(db, push, parsed.results);
+    for (let index = 0; index < outcomes.length; index += 1) {
+      const outcome = outcomes[index]!;
+      const submitted = parsed.results[index];
+      const confirmed = outcome.outcome === "applied";
       report.items.push({
         localId: outcome.localId,
-        outcome: outcome.outcome === "applied" ? "confirmed" : outcome.outcome === "unconfirmed" ? "ambiguous" : "refused",
+        outcome: confirmed ? "confirmed" : outcome.outcome === "unconfirmed" ? "ambiguous" : "refused",
         externalId: outcome.externalId,
+        ...(confirmed && typeof submitted?.url === "string" ? { url: submitted.url } : {}),
+        ...(confirmed && typeof submitted?.remoteUpdatedAt === "string" ? { remoteUpdatedAt: submitted.remoteUpdatedAt } : {}),
         ...(outcome.cause === undefined ? {} : { cause: outcome.cause }),
       });
-      if (outcome.outcome === "applied") report.counts.applied += 1;
+      if (confirmed) report.counts.applied += 1;
       else if (outcome.outcome === "unconfirmed") report.counts.unconfirmed += 1;
       else report.counts.refused += 1;
     }

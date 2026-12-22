@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { executeCommand, getCommandDefinitions } from "../definitions.js";
+import { failure as milestoneFailure } from "./milestone.js";
 import type { InvocationContext } from "../types.js";
 import { assertClassifiedEnvelope, assertFamilyInventory, assertWrapperOutcome } from "./navigation-family.test-support.js";
 
@@ -35,5 +36,24 @@ describe("milestone family navigation", () => {
     const result = await executeCommand("milestone.list", { harness: root }, context(root));
     expect(["ok", "refused"]).toContain(result.status);
     assertClassifiedEnvelope(result);
+  });
+
+  test("milestone failure handles collaboration.upgrade-required and collaboration.not-initialized explicitly", () => {
+    const upgradeError = Object.assign(new Error("schema behind"), { code: "collaboration.upgrade-required" });
+    const upgrade = milestoneFailure("milestone.list", upgradeError);
+    expect(upgrade.status).toBe("refused");
+    if (upgrade.status === "refused") {
+      expect(upgrade.details?.recovery).toContain("mstar store upgrade --operator <name>");
+      expect(upgrade.details?.recovery).not.toContain("List the repository milestones");
+    }
+
+    const notInitError = Object.assign(new Error("no authority"), { code: "collaboration.not-initialized" });
+    const notInit = milestoneFailure("milestone.list", notInitError);
+    expect(notInit.status).toBe("refused");
+    if (notInit.status === "refused") {
+      expect(notInit.details?.recovery).toContain("mstar store init");
+      expect(notInit.details?.recovery).toContain("remote bind");
+      expect(notInit.details?.recovery).not.toContain("List the repository milestones");
+    }
   });
 });

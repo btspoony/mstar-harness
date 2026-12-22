@@ -1804,10 +1804,21 @@ export async function bindRemoteAuthority(context: StoreContext, input: unknown)
             "collaboration.stale-binding",
             `The checked selector moved before this checkout's binding was published. The verified cache transaction ` +
               `already committed at store ${outcome.stamp.storeId} epoch ${String(outcome.stamp.epoch)} for selector commit ` +
-              `${batch.selectorCommit} generation ${String(batch.generation)}, and no checkout binding was published. ` +
-              `Re-run the reviewed bind for the current live selector: the committed generation is the reviewed ` +
+              `${batch.selectorCommit} generation ${String(batch.generation)}, and this attempt published no checkout ` +
+              `binding. Re-run the reviewed bind for the current live selector: the committed generation is the reviewed ` +
               `predecessor its successor must name, so the checkout binding completes without republishing a stale ` +
               `selector; the cache rows stand.`,
+          );
+        }
+        if (error instanceof CollaborationIdentityError && error.code === "remote.selector-unavailable") {
+          throw new CollaborationIdentityError(
+            "remote.selector-unavailable",
+            `The canonical origin could not be checked before this checkout's binding was published. The verified cache ` +
+              `transaction already committed at store ${outcome.stamp.storeId} epoch ${String(outcome.stamp.epoch)} for ` +
+              `selector commit ${batch.selectorCommit} generation ${String(batch.generation)}, and this attempt published ` +
+              `no checkout binding. Restore Git access to the canonical origin and re-run the reviewed bind for the ` +
+              `current live selector; the cache rows stand.`,
+            error.recovery,
           );
         }
         throw error;
