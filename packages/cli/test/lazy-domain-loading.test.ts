@@ -160,17 +160,14 @@ function runCli(args: readonly string[], cwd: string, trace: string): Run {
   return { exitCode: proc.exitCode, stdout: proc.stdout.toString(), stderr: proc.stderr.toString(), marks };
 }
 
-/** see packages/cli/test/lazy-domain-loading.test.ts (runCli) — the mark layout. */
 function markDomain(mark: string): string {
   return mark.split("\t")[0] ?? "";
 }
 
-/** see packages/cli/test/lazy-domain-loading.test.ts (runCli) — the mark layout. */
 function markModule(mark: string): string {
   return mark.split("\t")[1] ?? "";
 }
 
-/** see packages/cli/test/lazy-domain-loading.test.ts (runCli) — the mark layout. */
 function behindEntryMarks(marks: readonly string[], domain: string): string[] {
   return marks.filter((mark) => markDomain(mark) === domain && !markModule(mark).startsWith(`domains/${domain}/`));
 }

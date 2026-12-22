@@ -58,7 +58,6 @@ function mutation(operationId: string): MutationContext {
   return { operationId, actor: "project-manager" };
 }
 
-/** see packages/cli/test/planboard-cli.test.ts - The issue lane's revision, read without creating or migrating anything. */
 function storeRevision(root: string | StoreContext): number {
   const context = typeof root === "string" ? { harnessDir: join(root, ".mstar") } : root;
   const location = resolveCollaborationLocation(context);
@@ -70,7 +69,6 @@ function storeRevision(root: string | StoreContext): number {
   }
 }
 
-/** see packages/cli/test/planboard-cli.test.ts - Everything a report must leave alone: the board's bytes and the harness file list. */
 function harnessState(harness: string): string {
   const board = join(harness, "planboard.md");
   return JSON.stringify({ files: readdirSync(harness).sort(), board: existsSync(board) ? readFileSync(board, "utf8") : null });
@@ -156,8 +154,6 @@ describe("mstar planboard check", () => {
         expect(storeRevision(root)).toBe(revision);
       }
 
-      // see packages/cli/test/planboard-cli.test.ts - // All at once: one open line (no finding), a stale line, a missing line,
-      // a malformed line and an overdue candidate. Findings sort by line.
       writeFileSync(
         join(harness, "planboard.md"),
         [

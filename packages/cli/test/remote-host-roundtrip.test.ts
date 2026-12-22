@@ -217,8 +217,6 @@ describe("remote host round trip", () => {
       binding: { state: "bound", generation: 1 },
     });
 
-    // see packages/cli/test/remote-host-roundtrip.test.ts - // note: The fresh observation materialized the provider's milestone and issue history; the
-    // retired roadmap family is an unknown command.
     const retired = cli(["roadmap", "show", "--harness", sandbox.harness]);
     expect(retired.exitCode).toBe(2);
     expect(retired.code).toBe("command.invalid-input");
