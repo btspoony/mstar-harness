@@ -12,7 +12,9 @@ export const TRACKED_BRANCH = "fixture-main";
 /** note: The verification subject is the built artifact; the TS source entry would not prove it. */
 export const BUILT_CLI_ENTRY: string = join(CLI_ROOT, "dist/mstar-harness.js");
 
-/** note: The one repository binding every fixture sandbox observes. */
+export type AudiencePolicy = "private-required" | "public-opt-in";
+
+/** note: The one repository binding every Linear fixture sandbox observes. */
 export type FixtureProject = Readonly<{
   provider: "linear";
   workspaceId: string;
@@ -20,6 +22,17 @@ export type FixtureProject = Readonly<{
   projectId: string;
   journalIssueId: string;
   writerId: string;
+}>;
+
+/** note: A GitHub Issues repository binding with canonical base-10 numeric GITHUB_IDs. */
+export type GitHubFixtureProject = Readonly<{
+  provider: "github";
+  owner: string;
+  repo: string;
+  repositoryId: string;
+  journalIssueId: string;
+  writerId: string;
+  audiencePolicy?: AudiencePolicy;
 }>;
 
 /** note: The one repository binding every fixture sandbox observes. */
@@ -32,10 +45,81 @@ export const REMOTE_PROJECT: FixtureProject = {
   writerId: "55555555-5555-4555-8555-555555555555",
 };
 
+/** note: Default GitHub Issues fixture binding using immutable base-10 numeric IDs. */
+export const GITHUB_REMOTE_PROJECT: GitHubFixtureProject = {
+  provider: "github",
+  owner: "octo-org",
+  repo: "widgets",
+  repositoryId: "123456789",
+  journalIssueId: "900000001",
+  writerId: "420001",
+};
+
 export type FixtureIssue = Readonly<{ issueId: string; title: string; status: string; updatedAt: string }>;
 
-/** note: The unmarked native issue every fixture observation carries by default. */
+/** note: The unmarked native issue every Linear fixture observation carries by default. */
 export const FIXTURE_ISSUE_ID = "77777777-7777-4777-8777-777777777777";
+
+/** note: Default unmarked native GitHub issue (canonical base-10 numeric ID, never #number). */
+export const GITHUB_FIXTURE_ISSUE_ID = "900000002";
+
+export type GitHubScopeCheckDocument = Readonly<{
+  scope: Readonly<{ provider: "github"; owner: string; repo: string; repositoryId: string }>;
+  journalIssueId: string;
+  audiencePolicy?: AudiencePolicy;
+  checkedAt: string;
+  outcome:
+    | Readonly<{
+        kind: "verified";
+        readerId: string;
+        writerId: string;
+        capabilities: Readonly<{
+          fullRead: boolean;
+          appendOnly: boolean;
+          exactLookup: boolean;
+          fieldFidelity: boolean;
+          privateAudience: boolean;
+        }>;
+      }>
+    | Readonly<{ kind: "unavailable" | "scope-mismatch" | "denied" | "revoked" | "unsafe-fidelity" }>;
+}>;
+
+export type GitHubObservationDocument = Readonly<{
+  version: 1;
+  selectorCommit: string;
+  generation: number;
+  check: GitHubScopeCheckDocument;
+  expectRevision: number;
+  snapshot: unknown;
+}>;
+
+export type GitHubOutboxPermit = Readonly<{
+  operationId: string;
+  attemptId: string;
+  requestHash: string;
+  binding: Readonly<{
+    generation: number;
+    selectorCommit: string;
+    provider: "github";
+    owner: string;
+    repo: string;
+    repositoryId: string;
+    journalIssueId: string;
+    writerId: string | null;
+    audiencePolicy?: AudiencePolicy;
+  }>;
+  frozenRequest: Readonly<{ event: unknown; target: string | null; expectedHeads: readonly string[] }>;
+}>;
+
+export type GitHubOutboxIntent = Readonly<{
+  operationId: string;
+  generation: number;
+  attemptId: string;
+  requestHash: string;
+  binding: GitHubOutboxPermit["binding"];
+  target?: string | null;
+  event?: RemoteEvent | null;
+}>;
 
 export type ScopeCheckDocument = Readonly<{
   scope: Readonly<{ provider: "linear"; workspaceId: string; teamId: string; projectId: string }>;
@@ -91,9 +175,9 @@ export type RemoteSandbox = Readonly<{
   outPath(name: string): string;
   readOut(path: string): Record<string, unknown>;
   status(): SandboxCommand;
-  bind(check: ScopeCheckDocument): SandboxCommand;
+  bind(check: ScopeCheckDocument | GitHubScopeCheckDocument): SandboxCommand;
   init(): SandboxCommand;
-  observe(submission: ObservationDocument): SandboxCommand;
+  observe(submission: ObservationDocument | GitHubObservationDocument): SandboxCommand;
 }>;
 
 export type PublishedSelector = Readonly<{ commit: string; generation: number }>;
@@ -255,6 +339,7 @@ export class RemoteCollaborationFixture {
   private readonly localBare: string;
   private readonly localPublisher: string;
   private sandboxSequence = 0;
+  private githubRecordSequence = 9990001000;
   private published: PublishedSelector | null = null;
   private readonly effects: ProviderEffect[] = [];
   private readonly withheld: ProviderEffect[] = [];
@@ -431,6 +516,28 @@ export class RemoteCollaborationFixture {
     return this.published;
   }
 
+  publishGitHub(
+    generation: number,
+    project: GitHubFixtureProject = GITHUB_REMOTE_PROJECT,
+    overrides: Readonly<Record<string, unknown>> = {},
+  ): PublishedSelector {
+    const binding = {
+      provider: "github",
+      owner: project.owner,
+      repo: project.repo,
+      repositoryId: project.repositoryId,
+      journalIssueId: project.journalIssueId,
+      writerId: project.writerId,
+      ...(project.audiencePolicy === undefined ? {} : { audiencePolicy: project.audiencePolicy }),
+    };
+    return this.publish(generation, { binding, ...overrides });
+  }
+
+  private nextGitHubRecordId(): string {
+    this.githubRecordSequence += 1;
+    return String(this.githubRecordSequence);
+  }
+
   setIssues(issues: readonly FixtureIssue[]): void {
     this.issues = issues;
   }
@@ -499,7 +606,66 @@ export class RemoteCollaborationFixture {
     };
   }
 
-  setAttemptObservable(permit: OutboxPermit, observable: "stale" | "sole" | "duplicated"): void {
+  conflictGitHub(permit: GitHubOutboxPermit): OutboxReceiptDocument {
+    this.providerCalls.push({ kind: "send", operationId: permit.operationId });
+    const frozen = permit.frozenRequest.event as RemoteEvent;
+    if (frozen.change.kind === "repository-replace") {
+      throw new Error("fixture: a repository replacement has no issue record to fork");
+    }
+    const observedRecords = [1, 2].map((index) => {
+      const event: RemoteEvent = {
+        ...frozen,
+        operationId: randomUUID(),
+        parents: [String(index).repeat(64)],
+        change: {
+          kind: frozen.change.kind,
+          issueRef: frozen.change.issueRef,
+          mstar: {
+            ...frozen.change.mstar,
+            fields: { ...(frozen.change.mstar.fields as Record<string, unknown>), revision: index + 1 },
+          },
+        },
+      } as RemoteEvent;
+      return {
+        identity: {
+          provider: "github" as const,
+          owner: permit.binding.owner,
+          repo: permit.binding.repo,
+          repositoryId: permit.binding.repositoryId,
+          issueId: permit.frozenRequest.target ?? "",
+        },
+        recordId: this.nextGitHubRecordId(),
+        event,
+        head: remoteEventHead(event),
+      };
+    });
+    for (const observed of observedRecords) {
+      this.effects.push({
+        operationId: permit.operationId,
+        attemptId: permit.attemptId,
+        recordId: observed.recordId,
+        identity: observed.identity,
+        event: observed.event,
+      });
+    }
+    return {
+      version: 1,
+      selectorCommit: permit.binding.selectorCommit,
+      generation: permit.binding.generation,
+      operationId: permit.operationId,
+      attemptId: permit.attemptId,
+      requestHash: permit.requestHash,
+      observedAt: new Date().toISOString(),
+      outcome: {
+        kind: "conflict",
+        expectedHeads: permit.frozenRequest.expectedHeads,
+        observedHeads: observedRecords.map((entry) => entry.head).sort(),
+        observedRecords: observedRecords.map(({ head: _head, ...entry }) => entry),
+      },
+    };
+  }
+
+  setAttemptObservable(permit: OutboxPermit | GitHubOutboxPermit, observable: "stale" | "sole" | "duplicated"): void {
     const owned = (effect: ProviderEffect): boolean =>
       effect.operationId === permit.operationId && effect.attemptId === permit.attemptId;
     for (let index = this.withheld.length - 1; index >= 0; index -= 1) {
@@ -516,7 +682,11 @@ export class RemoteCollaborationFixture {
       const effect = this.effects[index]!;
       if (owned(effect) && effect.recordId !== record.recordId) this.effects.splice(index, 1);
     }
-    if (observable === "duplicated") this.effects.push({ ...record, recordId: randomUUID() });
+    if (observable === "duplicated") {
+      const duplicateRecordId =
+        record.identity.provider === "github" ? this.nextGitHubRecordId() : randomUUID();
+      this.effects.push({ ...record, recordId: duplicateRecordId });
+    }
     if (observable === "stale") {
       this.effects.splice(this.effects.indexOf(record), 1);
       this.withheld.push(record);
@@ -573,11 +743,71 @@ export class RemoteCollaborationFixture {
     };
   }
 
+  sendGitHub(permit: GitHubOutboxPermit, explicitRecordId?: string): OutboxReceiptDocument {
+    this.providerCalls.push({ kind: "send", operationId: permit.operationId });
+    const frozen = permit.frozenRequest.event as RemoteEvent;
+    const isCreate = frozen.change.kind === "issue-create";
+    const recordId = explicitRecordId ?? (isCreate && permit.frozenRequest.target !== null ? permit.frozenRequest.target : this.nextGitHubRecordId());
+    const identity = {
+      provider: "github",
+      owner: permit.binding.owner,
+      repo: permit.binding.repo,
+      repositoryId: permit.binding.repositoryId,
+      issueId: permit.frozenRequest.target ?? recordId,
+    };
+    this.effects.push({
+      operationId: permit.operationId,
+      attemptId: permit.attemptId,
+      recordId,
+      identity,
+      event: frozen,
+    });
+    return {
+      version: 1,
+      selectorCommit: permit.binding.selectorCommit,
+      generation: permit.binding.generation,
+      operationId: permit.operationId,
+      attemptId: permit.attemptId,
+      requestHash: permit.requestHash,
+      observedAt: new Date().toISOString(),
+      outcome: { kind: "confirmed", identity, recordId, event: frozen },
+    };
+  }
+
   lookup(intent: OutboxIntent): OutboxReceiptDocument {
     this.providerCalls.push({ kind: "lookup", operationId: intent.operationId });
     const found = this.effects.filter(
       (effect) => effect.operationId === intent.operationId && effect.attemptId === intent.attemptId,
     );
+    const envelope = {
+      version: 1 as const,
+      selectorCommit: intent.binding.selectorCommit,
+      generation: intent.generation,
+      operationId: intent.operationId,
+      attemptId: intent.attemptId,
+      requestHash: intent.requestHash,
+      observedAt: new Date().toISOString(),
+    };
+    if (found.length === 1) {
+      const [only] = found;
+      return { ...envelope, outcome: { kind: "confirmed", identity: only!.identity, recordId: only!.recordId, event: only!.event } };
+    }
+    const reason = found.length === 0 ? ("not-found" as const) : ("ambiguous" as const);
+    return { ...envelope, outcome: { kind: "unconfirmed", reason } };
+  }
+
+  lookupGitHub(intent: GitHubOutboxIntent): OutboxReceiptDocument {
+    this.providerCalls.push({ kind: "lookup", operationId: intent.operationId });
+    const targetDigest = intent.event != null ? remoteEventHead(intent.event) : null;
+    const found = this.effects.filter((effect) => {
+      if (effect.identity.provider !== "github") return false;
+      if (effect.identity.repositoryId !== intent.binding.repositoryId) return false;
+      if (targetDigest !== null) {
+        const expectedTarget = intent.target ?? intent.binding.journalIssueId;
+        return remoteEventHead(effect.event) === targetDigest && effect.identity.issueId === expectedTarget;
+      }
+      return effect.operationId === intent.operationId && effect.attemptId === intent.attemptId;
+    });
     const envelope = {
       version: 1 as const,
       selectorCommit: intent.binding.selectorCommit,
@@ -616,6 +846,99 @@ export class RemoteCollaborationFixture {
           fieldFidelity: true,
           privateAudience: true,
         },
+      },
+    };
+  }
+
+  verifyGitHub(
+    project: GitHubFixtureProject = GITHUB_REMOTE_PROJECT,
+    options: Readonly<{
+      privateAudience?: boolean;
+      audiencePolicy?: AudiencePolicy;
+      checkedAt?: string;
+      outcomeKind?: "unavailable" | "scope-mismatch" | "denied" | "revoked" | "unsafe-fidelity";
+    }> = {},
+  ): GitHubScopeCheckDocument {
+    const policy = options.audiencePolicy;
+    return {
+      scope: {
+        provider: "github",
+        owner: project.owner,
+        repo: project.repo,
+        repositoryId: project.repositoryId,
+      },
+      journalIssueId: project.journalIssueId,
+      ...(policy === undefined ? {} : { audiencePolicy: policy }),
+      checkedAt: options.checkedAt ?? new Date(Date.now() - 1_000).toISOString(),
+      outcome:
+        options.outcomeKind !== undefined
+          ? { kind: options.outcomeKind }
+          : {
+              kind: "verified",
+              readerId: "900001",
+              writerId: project.writerId,
+              capabilities: {
+                fullRead: true,
+                appendOnly: true,
+                exactLookup: true,
+                fieldFidelity: true,
+                privateAudience: options.privateAudience ?? true,
+              },
+            },
+    };
+  }
+
+  observeGitHub(
+    project: GitHubFixtureProject = GITHUB_REMOTE_PROJECT,
+    expectRevision = 0,
+    options: Readonly<{
+      privateAudience?: boolean;
+      audiencePolicy?: AudiencePolicy;
+      checkedAt?: string;
+      coverage?:
+        | Readonly<{ kind: "complete" }>
+        | Readonly<{ kind: "partial"; stream: "issues" | "comments" | "journal"; nextCursor: string | null; code: string }>;
+      projectHead?: readonly string[] | null;
+      snapshotAsOf?: string;
+    }> = {},
+  ): GitHubObservationDocument {
+    const published = this.requirePublished();
+    const check = this.verifyGitHub(project, {
+      privateAudience: options.privateAudience,
+      audiencePolicy: options.audiencePolicy,
+      checkedAt: options.checkedAt,
+    });
+    return {
+      version: 1,
+      selectorCommit: published.commit,
+      generation: published.generation,
+      check,
+      expectRevision,
+      snapshot: {
+        asOf: options.snapshotAsOf ?? new Date(Date.parse(check.checkedAt) - 5_000).toISOString(),
+        coverage: options.coverage ?? { kind: "complete" },
+        project: {
+          head: options.projectHead === undefined ? null : options.projectHead,
+          binding: check.scope,
+          milestones: [],
+          ...this.projectDocument,
+        },
+        issues: this.issues.map((issue) => {
+          const record = this.recordFor(issue.issueId);
+          return {
+            identity: {
+              provider: "github",
+              owner: project.owner,
+              repo: project.repo,
+              repositoryId: project.repositoryId,
+              issueId: issue.issueId,
+            },
+            nativeTitle: issue.title,
+            nativeStatus: issue.status,
+            providerUpdatedAt: issue.updatedAt,
+            mstar: record === null ? null : { issueRef: record.issueRef, head: record.head, ...record.subject },
+          };
+        }),
       },
     };
   }

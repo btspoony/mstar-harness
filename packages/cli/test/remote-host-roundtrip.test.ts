@@ -1,9 +1,16 @@
 /** see packages/cli/test/remote-host-roundtrip.test.ts - The complete host-mediated round trip and explicit adoption, at the shipped boundary. Every step runs the BUILT CLI as a subprocess in a sandbox with its own workspace and `HOME`; the provider state lives in this test runner and only the normalized bind, observation, send and lookup documents cross into the CLI. The assertions are the durable facts an operator recovers from — states, identities, receipt outcomes and refusal codes — never a byte digest, a snapshot text or a provider client. The lane: select and bind, observe a populated provider (portable project, milestone and one marked finding with occurrences, transitions, relations and provenance) beside an unmarked issue of the SAME title, refuse every non-strict adoption, adopt only the exact unmarked provider UUID, obtain exactly one send permit, record the provider's answer, re-observe and read the finding by its new `IssueRef`. The negatives run at the same host boundary: a lost response, a competing effect, and a stale base. */
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
+import { remoteEventHead, type RemoteEvent } from "@mstar-harness/engine/collaboration";
 import {
   FIXTURE_ISSUE_ID,
+  GITHUB_FIXTURE_ISSUE_ID,
+  GITHUB_REMOTE_PROJECT,
   REMOTE_PROJECT,
   RemoteCollaborationFixture,
+  type GitHubFixtureProject,
+  type GitHubOutboxIntent,
+  type GitHubOutboxPermit,
   type OutboxIntent,
   type OutboxPermit,
   type ProviderIssueRecord,
@@ -568,5 +575,318 @@ describe("remote host round trip", () => {
       { issueRef: null, identity: { issueId: FIXTURE_ISSUE_ID } },
     ]);
     expect(fixture.providerCalls).toEqual([]);
+  }, 120_000);
+});
+
+const GH_MARKED_ISSUE_ID = "900000003";
+const GH_ADOPT_OP = "55555555-5555-4555-8555-555555555501";
+const GH_BAD_OP = "55555555-5555-4555-8555-555555555502";
+const GH_LOST_OP = "55555555-5555-4555-8555-555555555503";
+const GH_CONFLICT_OP = "55555555-5555-4555-8555-555555555504";
+const GH_RESOLVE_OP = "55555555-5555-4555-8555-555555555505";
+
+const GH_ISSUES = [
+  { issueId: GH_MARKED_ISSUE_ID, title: SHARED_TITLE, status: "open", updatedAt: AT },
+  { issueId: GITHUB_FIXTURE_ISSUE_ID, title: SHARED_TITLE, status: "open", updatedAt: AT },
+] as const;
+
+function prepareGitHubHost(
+  fixture: RemoteCollaborationFixture,
+  project: GitHubFixtureProject = GITHUB_REMOTE_PROJECT,
+  options: Readonly<{ privateAudience?: boolean; audiencePolicy?: "private-required" | "public-opt-in" }> = {},
+): RemoteSandbox {
+  fixture.publishGitHub(1, project);
+  fixture.setIssues(GH_ISSUES);
+  fixture.setProjectDocument(PROJECT_DOCUMENT);
+  fixture.seedRecord(GH_MARKED_ISSUE_ID, MARKED_RECORD);
+  const sandbox = fixture.sandbox("gh-host");
+  expect(sandbox.bind(fixture.verifyGitHub(project, options)).exitCode).toBe(0);
+  expect(sandbox.init().exitCode).toBe(0);
+  return sandbox;
+}
+
+describe("remote host round trip (GitHub Issues)", () => {
+  const hosts: RemoteCollaborationFixture[] = [];
+
+  function host(name: string): RemoteCollaborationFixture {
+    const created = new RemoteCollaborationFixture(`remote-gh-roundtrip-${name}`);
+    hosts.push(created);
+    return created;
+  }
+
+  afterEach(() => {
+    for (const created of hosts.splice(0)) created.dispose();
+  });
+
+  test("private bind persists GitHub columns + null Linear columns and surfaces audiencePolicy in status", () => {
+    const fixture = host("private-bind");
+    const sandbox = prepareGitHubHost(fixture, GITHUB_REMOTE_PROJECT, { privateAudience: true });
+
+    const db = new DatabaseSync(fixture.cachePath(sandbox));
+    try {
+      const row = db
+        .prepare(
+          "select provider, workspace_id, team_id, provider_project_id, github_owner, github_repo, " +
+            "github_repository_id, audience_policy from remote_bindings where generation = 1",
+        )
+        .get() as Record<string, unknown>;
+      expect(row).toEqual({
+        provider: "github",
+        workspace_id: null,
+        team_id: null,
+        provider_project_id: null,
+        github_owner: GITHUB_REMOTE_PROJECT.owner,
+        github_repo: GITHUB_REMOTE_PROJECT.repo,
+        github_repository_id: GITHUB_REMOTE_PROJECT.repositoryId,
+        audience_policy: "private-required",
+      });
+    } finally {
+      db.close();
+    }
+
+    const observed = sandbox.observe(fixture.observeGitHub(GITHUB_REMOTE_PROJECT, 0, { privateAudience: true }));
+    expect(observed.exitCode).toBe(0);
+    expect(observed.data).toMatchObject({ revision: 1, completeness: "complete" });
+
+    const status = sandbox.status();
+    expect(status.exitCode).toBe(0);
+    expect(status.data).toMatchObject({
+      available: true,
+      project: {
+        scope: {
+          provider: "github",
+          owner: GITHUB_REMOTE_PROJECT.owner,
+          repo: GITHUB_REMOTE_PROJECT.repo,
+          repositoryId: GITHUB_REMOTE_PROJECT.repositoryId,
+        },
+        audiencePolicy: "private-required",
+        privateAudience: true,
+      },
+    });
+  }, 60_000);
+
+  test("public GitHub repo enforces default refusal, single-sided refusals, and dual-declaration public-opt-in", () => {
+    const defaultRefusal = host("pub-default");
+    defaultRefusal.publishGitHub(1, GITHUB_REMOTE_PROJECT);
+    const defaultSb = defaultRefusal.sandbox("pub-default");
+    const r1 = defaultSb.bind(defaultRefusal.verifyGitHub(GITHUB_REMOTE_PROJECT, { privateAudience: false }));
+    expect(r1.exitCode).toBe(1);
+    expect(r1.code).toBe("remote.unsafe-fidelity");
+
+    const hostOnly = host("pub-host-only");
+    hostOnly.publishGitHub(1, { ...GITHUB_REMOTE_PROJECT, audiencePolicy: "private-required" });
+    const hostOnlySb = hostOnly.sandbox("pub-host-only");
+    const r2 = hostOnlySb.bind(
+      hostOnly.verifyGitHub(GITHUB_REMOTE_PROJECT, { privateAudience: false, audiencePolicy: "public-opt-in" }),
+    );
+    expect(r2.exitCode).toBe(1);
+    expect(r2.code).toBe("remote.unsafe-fidelity");
+
+    const selectorOnly = host("pub-selector-only");
+    const publicProject: GitHubFixtureProject = { ...GITHUB_REMOTE_PROJECT, audiencePolicy: "public-opt-in" };
+    selectorOnly.publishGitHub(1, publicProject);
+    const selectorOnlySb = selectorOnly.sandbox("pub-selector-only");
+    const r3 = selectorOnlySb.bind(selectorOnly.verifyGitHub(publicProject, { privateAudience: false }));
+    expect(r3.exitCode).toBe(1);
+    expect(r3.code).toBe("remote.scope-mismatch");
+    const r4 = selectorOnlySb.bind(
+      selectorOnly.verifyGitHub(publicProject, { privateAudience: false, audiencePolicy: "private-required" }),
+    );
+    expect(r4.exitCode).toBe(1);
+    expect(r4.code).toBe("remote.scope-mismatch");
+
+    const dual = host("pub-dual");
+    const dualSb = prepareGitHubHost(dual, publicProject, { privateAudience: false, audiencePolicy: "public-opt-in" });
+    const obs = dualSb.observe(
+      dual.observeGitHub(publicProject, 0, { privateAudience: false, audiencePolicy: "public-opt-in" }),
+    );
+    expect(obs.exitCode).toBe(0);
+    expect(dualSb.status().data).toMatchObject({
+      available: true,
+      project: {
+        audiencePolicy: "public-opt-in",
+        privateAudience: false,
+      },
+    });
+  }, 60_000);
+
+  test("complete pagination, partial coverage gap, wrong-repo refusal, strict adopt, dispatch replay, and receipt", () => {
+    const wrongFixture = host("gh-wrong");
+    const wrongRepo = { ...GITHUB_REMOTE_PROJECT, repositoryId: "999999999" };
+    wrongFixture.publishGitHub(1, GITHUB_REMOTE_PROJECT);
+    const wrongSb = wrongFixture.sandbox("gh-wrong");
+    const wrongBind = wrongSb.bind(wrongFixture.verifyGitHub(wrongRepo));
+    expect(wrongBind.exitCode).toBe(1);
+    expect(wrongBind.code).toBe("remote.scope-mismatch");
+
+    const fixture = host("gh-cycle");
+    const sandbox = prepareGitHubHost(fixture);
+    const partial = sandbox.observe(
+      fixture.observeGitHub(GITHUB_REMOTE_PROJECT, 0, {
+        coverage: { kind: "partial", stream: "issues", nextCursor: "cursor-2", code: "rate-limited" },
+      }),
+    );
+    expect(partial.exitCode).toBe(0);
+    expect(partial.data).toMatchObject({ revision: 1, completeness: "partial" });
+    const blockedList = sandbox.runJson(["issue", "list", "--harness", sandbox.harness]);
+    expect(blockedList.exitCode).toBe(1);
+    expect(blockedList.code).toBe("collaboration.observation-incomplete");
+
+    const complete = sandbox.observe(fixture.observeGitHub(GITHUB_REMOTE_PROJECT, 1));
+    expect(complete.exitCode).toBe(0);
+    expect(complete.data).toMatchObject({ revision: 2, completeness: "complete" });
+
+    expect(adopt(sandbox, GH_BAD_OP, "#42").code).toBe("remote.input-invalid");
+    expect(adopt(sandbox, GH_BAD_OP, FIXTURE_ISSUE_ID).code).toBe("remote.input-invalid");
+    expect(adopt(sandbox, GH_BAD_OP, GH_MARKED_ISSUE_ID).code).toBe("remote.scope-mismatch");
+
+    const adopted = adopt(sandbox, GH_ADOPT_OP, GITHUB_FIXTURE_ISSUE_ID);
+    expect(adopted.exitCode).toBe(0);
+    expect(adopted.data).toMatchObject({ state: "enqueued", operationId: GH_ADOPT_OP, target: GITHUB_FIXTURE_ISSUE_ID });
+
+    const dispatched = dispatch(sandbox, GH_ADOPT_OP);
+    expect(dispatched.exitCode).toBe(0);
+    expect(dispatched.data.kind).toBe("permit");
+    const permit = dispatched.data.permit as unknown as GitHubOutboxPermit;
+    expect(permit.binding).toMatchObject({
+      provider: "github",
+      repositoryId: GITHUB_REMOTE_PROJECT.repositoryId,
+      owner: GITHUB_REMOTE_PROJECT.owner,
+      repo: GITHUB_REMOTE_PROJECT.repo,
+    });
+    const replay = dispatch(sandbox, GH_ADOPT_OP);
+    expect(replay.exitCode).toBe(0);
+    expect(replay.data).toMatchObject({ kind: "state", state: "unconfirmed" });
+    expect(replay.data.permit).toBeUndefined();
+
+    const sent = fixture.sendGitHub(permit);
+    const confirmed = receipt(sandbox, sent);
+    expect(confirmed.exitCode).toBe(0);
+    expect(confirmed.data).toMatchObject({ state: "confirmed" });
+
+    const rev = revisionOf(sandbox);
+    expect(sandbox.observe(fixture.observeGitHub(GITHUB_REMOTE_PROJECT, rev)).exitCode).toBe(0);
+    const issueRef = (permit.frozenRequest.event as { change: { issueRef: string } }).change.issueRef;
+    const read = sandbox.runJson(["issue", "show", "--id", issueRef, "--harness", sandbox.harness]);
+    expect(read.exitCode).toBe(0);
+    expect(read.data).toMatchObject({
+      issueRef,
+      externalId: GITHUB_FIXTURE_ISSUE_ID,
+      providerIdentity: { provider: "github", repositoryId: GITHUB_REMOTE_PROJECT.repositoryId, issueId: GITHUB_FIXTURE_ISSUE_ID },
+    });
+  }, 120_000);
+
+  test("lost-response exactLookup reconcile, conflict + outbox-resolve, and stale-base refusal on GitHub", () => {
+    const fixture = host("gh-recovery");
+    const sandbox = prepareGitHubHost(fixture);
+    expect(sandbox.observe(fixture.observeGitHub(GITHUB_REMOTE_PROJECT, 0)).exitCode).toBe(0);
+
+    expect(adopt(sandbox, GH_LOST_OP, GITHUB_FIXTURE_ISSUE_ID).data.state).toBe("enqueued");
+    const lostPermit = dispatch(sandbox, GH_LOST_OP).data.permit as unknown as GitHubOutboxPermit;
+    const sent = fixture.sendGitHub(lostPermit);
+    const originalRecordId = (sent.outcome as { recordId: string }).recordId;
+    expect(
+      receipt(sandbox, {
+        ...sent,
+        observedAt: new Date().toISOString(),
+        outcome: { kind: "unconfirmed", reason: "no-response" },
+      }).data,
+    ).toMatchObject({ state: "unconfirmed" });
+
+    const intent = sandbox.runJson([...REMOTE, "outbox-show", "--harness", sandbox.harness, "--operation", GH_LOST_OP]).data as unknown as GitHubOutboxIntent;
+    let tick = Date.now();
+    const settle = (doc: unknown): SandboxCommand =>
+      sandbox.runJson([
+        ...REMOTE, "outbox-reconcile", "--harness", sandbox.harness,
+        "--input", sandbox.writeJson("gh-reconcile", { ...(doc as Record<string, unknown>), observedAt: new Date((tick += 2_000)).toISOString() }),
+      ]);
+
+    fixture.setAttemptObservable(lostPermit, "stale");
+    expect(settle(fixture.lookupGitHub(intent)).data).toMatchObject({ state: "unconfirmed", confirmed: null });
+
+    fixture.setAttemptObservable(lostPermit, "duplicated");
+    expect(settle(fixture.lookupGitHub(intent)).data).toMatchObject({ state: "unconfirmed", confirmed: null });
+
+    fixture.setAttemptObservable(lostPermit, "sole");
+    const unique = fixture.lookupGitHub(intent);
+    expect(settle(unique).data).toMatchObject({
+      state: "confirmed",
+      confirmed: expect.objectContaining({ recordId: originalRecordId }),
+    });
+
+    const revBeforeStale = revisionOf(sandbox);
+    const stale = sandbox.observe(fixture.observeGitHub(GITHUB_REMOTE_PROJECT, 0));
+    expect(stale.exitCode).toBe(1);
+    expect(stale.code).toBe("collaboration.observation-stale");
+    expect(revisionOf(sandbox)).toBe(revBeforeStale);
+
+    const conflictIssueId = "900000009";
+    fixture.setIssues([
+      ...GH_ISSUES,
+      { issueId: conflictIssueId, title: "Conflict target", status: "open", updatedAt: AT },
+    ]);
+    expect(sandbox.observe(fixture.observeGitHub(GITHUB_REMOTE_PROJECT, revBeforeStale)).exitCode).toBe(0);
+    expect(adopt(sandbox, GH_CONFLICT_OP, conflictIssueId).data.state).toBe("enqueued");
+    const conflictPermit = dispatch(sandbox, GH_CONFLICT_OP).data.permit as unknown as GitHubOutboxPermit;
+    const competingBase = fixture.conflictGitHub(conflictPermit);
+    const competing = { ...competingBase, observedAt: new Date(Date.now() - 3_000).toISOString() };
+    const surfaced = receipt(sandbox, competing);
+    expect(surfaced.exitCode).toBe(0);
+    expect(surfaced.data).toMatchObject({ state: "conflict", confirmed: null });
+
+    const competingOutcome = competing.outcome as {
+      observedHeads: string[];
+      observedRecords: Array<{ recordId: string; event: RemoteEvent }>;
+    };
+    const frozenAdopt = conflictPermit.frozenRequest.event as RemoteEvent;
+    if (frozenAdopt.change.kind === "repository-replace") throw new Error("expected issue-adopt");
+    const resolutionIssueRef = frozenAdopt.change.issueRef;
+    const resolved = sandbox.runJson([
+      ...REMOTE, "outbox-resolve", "--harness", sandbox.harness,
+      "--operation", GH_CONFLICT_OP,
+      "--input", sandbox.writeJson("gh-resolve", {
+        operationId: GH_RESOLVE_OP,
+        operator: "fixture-operator",
+        reason: "merged competing GitHub event records",
+        event: {
+          version: 1,
+          repoKey: fixture.repoKey,
+          operationId: GH_RESOLVE_OP,
+          parents: [...competingOutcome.observedHeads].sort(),
+          change: {
+            kind: "issue-replace",
+            issueRef: resolutionIssueRef,
+            mstar: frozenAdopt.change.mstar,
+          },
+        },
+      }),
+    ]);
+    expect(resolved.exitCode).toBe(0);
+    expect(resolved.data).toMatchObject({ state: "enqueued", operationId: GH_RESOLVE_OP });
+
+    const forkObs = {
+      version: 1,
+      selectorCommit: conflictPermit.binding.selectorCommit,
+      generation: conflictPermit.binding.generation,
+      conflictOperationId: GH_CONFLICT_OP,
+      asOf: new Date(Date.now() + 100).toISOString(),
+      coverage: "complete",
+      heads: competingOutcome.observedRecords
+        .map((entry) => ({
+          recordId: entry.recordId,
+          issueRef: resolutionIssueRef,
+          head: remoteEventHead(entry.event),
+        }))
+        .sort((a, b) => (a.head < b.head ? -1 : a.head > b.head ? 1 : 0)),
+    };
+    const resolveDispatch = sandbox.runJson([
+      ...REMOTE, "outbox-dispatch", "--harness", sandbox.harness,
+      "--operation", GH_RESOLVE_OP,
+      "--input", sandbox.writeJson("gh-fork-obs", forkObs),
+    ]);
+    expect(resolveDispatch.exitCode).toBe(0);
+    expect(resolveDispatch.data.kind).toBe("permit");
+    const resolvePermit = resolveDispatch.data.permit as unknown as GitHubOutboxPermit;
+    expect(receipt(sandbox, fixture.sendGitHub(resolvePermit)).data).toMatchObject({ state: "confirmed" });
   }, 120_000);
 });
