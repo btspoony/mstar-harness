@@ -4562,6 +4562,41 @@ type StoredIssueBatchOrigin = Readonly<{
   results: readonly unknown[];
 }>;
 
+type StoredZeroItemIssueBatch = Readonly<{
+  issueBatch: true;
+  operationId: string;
+  actor: string;
+  requestHash: string;
+  generation: number;
+  observationRevision: number;
+  results: readonly unknown[];
+}>;
+
+function zeroItemIssueBatchKey(batchId: string): string {
+  return `issue-batch:${batchId}`;
+}
+
+function assertMatchingIssueBatchOrigin(
+  actual: Readonly<{ generation: number; operationId: string; actor: string; requestHash: string }>,
+  expected: Readonly<{ operationId: string; actor: string; requestHash: string; generation: number }>,
+  batchId: string,
+): void {
+  if (
+    actual.generation !== expected.generation ||
+    actual.operationId !== expected.operationId ||
+    actual.actor !== expected.actor ||
+    // hash-gate: authorized — Replay a recorded issue batch admitted under this operation id only for the same request hash; a differing hash under the same id is a conflicting intent, not a replay.
+    actual.requestHash !== expected.requestHash
+  ) {
+    throw new StoreError(
+      "remote.operation-conflict",
+      `Operation ${expected.operationId} is already recorded under a different issue batch manifest or actor; ` +
+        `replay the original manifest unchanged or use a fresh --operation-id.`,
+      { operationId: expected.operationId, batchId },
+    );
+  }
+}
+
 function aggregateBatchState(states: readonly RemoteIntentState[]): RemoteIntentState | "partial" {
   if (states.length === 0) return "confirmed";
   const unique = new Set(states);
@@ -4588,7 +4623,50 @@ function readExistingIssueBatch(
         observation_revision?: unknown;
       }
     | undefined;
-  if (row === undefined) return null;
+  if (row === undefined) {
+    const zeroRow = db
+      .prepare(
+        "select result_json from collaboration_operations " +
+          "where key_space = 'standalone' and operation_id = ?",
+      )
+      .get(zeroItemIssueBatchKey(batchId)) as { result_json?: unknown } | undefined;
+    if (zeroRow === undefined) return null;
+    let parsedZero: StoredZeroItemIssueBatch;
+    try {
+      const body = record(JSON.parse(String(zeroRow.result_json ?? "")), "result");
+      if (body.issueBatch !== true) {
+        throw new StoreError(
+          "remote.operation-conflict",
+          `Operation ${expected.operationId} collides with an existing non-issue record ${batchId}; use a fresh --operation-id.`,
+          { operationId: expected.operationId, batchId },
+        );
+      }
+      parsedZero = body as unknown as StoredZeroItemIssueBatch;
+    } catch (error) {
+      if (error instanceof StoreError) throw error;
+      throw new StoreError("collaboration.unreadable", `Recorded zero-item issue batch ${batchId} is unreadable.`);
+    }
+    assertMatchingIssueBatchOrigin(
+      {
+        generation: Number(parsedZero.generation),
+        operationId: parsedZero.operationId,
+        actor: parsedZero.actor,
+        requestHash: parsedZero.requestHash,
+      },
+      expected,
+      batchId,
+    );
+    return {
+      batchId: null,
+      attemptId: null,
+      replayed: true,
+      generation: Number(parsedZero.generation),
+      observationRevision: Number(parsedZero.observationRevision),
+      state: "confirmed",
+      items: [],
+      results: parsedZero.results,
+    };
+  }
   let parsed: StoredIssueBatchOrigin;
   try {
     const body = record(JSON.parse(String(row.origin_json ?? "")), "origin");
@@ -4604,20 +4682,16 @@ function readExistingIssueBatch(
     if (error instanceof StoreError) throw error;
     throw new StoreError("collaboration.unreadable", `Recorded issue batch ${batchId} is unreadable.`);
   }
-  if (
-    row.generation !== expected.generation ||
-    parsed.operationId !== expected.operationId ||
-    parsed.actor !== expected.actor ||
-    // hash-gate: authorized — Replay a recorded issue batch admitted under this operation id only for the same request hash; a differing hash under the same id is a conflicting intent, not a replay.
-    parsed.requestHash !== expected.requestHash
-  ) {
-    throw new StoreError(
-      "remote.operation-conflict",
-      `Operation ${expected.operationId} is already recorded under a different issue batch manifest or actor; ` +
-        `replay the original manifest unchanged or use a fresh --operation-id.`,
-      { operationId: expected.operationId, batchId },
-    );
-  }
+  assertMatchingIssueBatchOrigin(
+    {
+      generation: Number(row.generation),
+      operationId: parsed.operationId,
+      actor: parsed.actor,
+      requestHash: parsed.requestHash,
+    },
+    expected,
+    batchId,
+  );
   const items: RemoteIssueBatchAdmissionItem[] = parsed.itemMeta.map((meta) => {
     const intent = intentRow(db, meta.operationId);
     return {
@@ -4707,16 +4781,47 @@ export async function admitRemoteIssueBatch(
     issues: scope.snapshot.issues,
   });
   if (derived.items.length === 0) {
-    return {
-      batchId: null,
-      attemptId: null,
-      replayed: false,
+    const resultJson = canonicalJson({
+      issueBatch: true,
+      operationId: input.batchOperationId,
+      actor: input.actor,
+      requestHash: input.requestHash,
       generation: scope.binding.generation,
       observationRevision: scope.observationRevision,
-      state: "confirmed",
-      items: [],
       results: derived.results,
-    };
+    } satisfies StoredZeroItemIssueBatch);
+    return withRemoteCacheWrite(context, (handle) => {
+      const db = handle.db;
+      const generation = scope.binding.generation;
+      const replay = readExistingIssueBatch(db, batchId, expected);
+      if (replay !== null) return replay;
+      assertScopeCurrent(
+        scopeRow(db, generation, handle.authority.schemaVersion),
+        scope.binding,
+        (detail): never => {
+          throw new StoreError(
+            "collaboration.observation-stale",
+            `${detail} The observation this issue batch sampled is no longer current inside its write transaction. ` +
+              "Re-observe the whole scope and rerun the same manifest; nothing was admitted.",
+            { operationId: input.batchOperationId },
+          );
+        },
+      );
+      db.prepare(
+        "insert into collaboration_operations(key_space, operation_id, request_hash, result_json, committed_at) " +
+          "values ('standalone', ?, ?, ?, ?)",
+      ).run(zeroItemIssueBatchKey(batchId), input.requestHash, resultJson, nowRfc3339());
+      return {
+        batchId: null,
+        attemptId: null,
+        replayed: false,
+        generation,
+        observationRevision: scope.observationRevision,
+        state: "confirmed",
+        items: [],
+        results: derived.results,
+      } satisfies RemoteIssueBatchAdmission;
+    });
   }
   const validated = derived.items.map((item, offset) => {
     const event = remoteEvent(item.event, scope.binding, undefined, `batch.items[${String(offset)}]`);

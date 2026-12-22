@@ -261,7 +261,7 @@ describe("remote issue batch admission across Linear and GitHub", () => {
             evidence: { reason: "removed", references: ["commit:deadbeef"] },
             expect: 2,
           },
-          { op: "reopen", id: provider.existingId, reason: "returned", expect: 3 },
+          { op: "reopen", id: provider.existingId, reason: "  returned  ", expect: 3 },
           { op: "link", id: provider.otherId, link: { relation: "related", issueId: "$0" }, expect: 1 },
         ],
       };
@@ -385,11 +385,15 @@ describe("remote issue batch admission across Linear and GitHub", () => {
       expect(shownExisting.exitCode).toBe(0);
       expect(shownExisting.data).toMatchObject({ issueRef: EXISTING_REF, disposition: "open", revision: 4 });
       expect(shownExisting.data.occurrences as unknown[]).toHaveLength(2);
-      expect(
-        (shownExisting.data.transitions as Array<Record<string, unknown>>).map(
-          (row) => `${row.fromDisposition}->${row.toDisposition}`,
-        ),
-      ).toEqual(["open->obsolete", "obsolete->open"]);
+      const existingTransitions = shownExisting.data.transitions as Array<Record<string, unknown>>;
+      expect(existingTransitions.map((row) => `${row.fromDisposition}->${row.toDisposition}`)).toEqual([
+        "open->obsolete",
+        "obsolete->open",
+      ]);
+      expect(existingTransitions[1]).toMatchObject({
+        reason: "returned",
+        evidence: { reason: "returned" },
+      });
 
       const shownOther = sandbox.runJson(["issue", "show", "--harness", sandbox.harness, "--id", OTHER_REF]);
       expect(shownOther.exitCode).toBe(0);
@@ -546,6 +550,110 @@ describe("remote issue batch admission across Linear and GitHub", () => {
       expect(blocked.exitCode).toBe(1);
       expect(blocked.code).toBe("remote.dispatch-refused");
       expect(JSON.parse(blocked.result.stdout).details).toMatchObject({ aheadState: "enqueued" });
+    }, 60_000);
+
+    test(`${provider.name}: handles no-op results, padded milestone trim, and durable zero-item replay/conflict`, () => {
+      const fixture = host(`${provider.name}-noop-milestone`);
+      const sandbox = provider.prepare(fixture);
+      expect(provider.observe(fixture, sandbox, 0).exitCode).toBe(0);
+
+      const rev = revisionOf(sandbox);
+      const paddedAssign = runBatch(
+        sandbox,
+        {
+          version: 1,
+          expectStore: rev,
+          operations: [
+            { op: "assign-milestone", id: provider.existingId, milestoneId: `  ${MILESTONE_ID}  `, reason: "padded", expect: 1 },
+            { op: "occurrence", id: provider.existingId, occurrence: {
+              sourceIdentity: "review:seed-existing",
+              rootCauseKey: "remote.batch.existing",
+              acceptanceKey: "remote.batch.existing.ok",
+              occurrenceKey: "occ-seed-existing",
+              sourceKind: "review",
+              location: "packages/cli/test/remote-issue-batch.test.ts",
+              observedBehavior: "Seeded issue for remote batch tests.",
+              evidence: ["controlled host fixture"],
+              discoveredAt: AT,
+            }, expect: 2 },
+          ],
+        },
+        "batch-padded-milestone",
+      );
+      expect(paddedAssign.exitCode).toBe(0);
+      const assignResults = paddedAssign.data.results as Array<Record<string, unknown>>;
+      expect(assignResults[0]).toMatchObject({ op: "assign-milestone", revision: 2, state: "enqueued" });
+      expect(assignResults[1]).toMatchObject({ op: "occurrence", revision: 2, state: "confirmed" });
+
+      const batchId = paddedAssign.data.batchId as string;
+      const attemptId = paddedAssign.data.attemptId as string;
+      const permit = sandbox.runJson([...REMOTE, "migrate-dispatch", "--harness", sandbox.harness, "--batch", batchId, "--next"]);
+      expect(permit.exitCode).toBe(0);
+      const receipt = provider.send(fixture, permit.data);
+      const settled = sandbox.runJson([
+        ...REMOTE,
+        "migrate-receipt",
+        "--harness",
+        sandbox.harness,
+        "--input",
+        sandbox.writeJson("padded-receipt", { version: 1, batchId, attemptId, receipts: [receipt] }),
+      ]);
+      expect(settled.exitCode).toBe(0);
+      expect(provider.observe(fixture, sandbox, revisionOf(sandbox)).exitCode).toBe(0);
+
+      const shownAssigned = sandbox.runJson(["issue", "show", "--harness", sandbox.harness, "--id", EXISTING_REF]);
+      expect(shownAssigned.exitCode).toBe(0);
+      expect(shownAssigned.data).toMatchObject({ milestoneId: MILESTONE_ID, revision: 2 });
+
+      const settledRev = revisionOf(sandbox);
+      const noopManifest = {
+        version: 1,
+        expectStore: settledRev,
+        operations: [
+          { op: "assign-milestone", id: provider.existingId, milestoneId: `  ${MILESTONE_ID}  `, reason: "unchanged", expect: 2 },
+          { op: "assign-milestone", id: provider.otherId, milestoneId: null, reason: "still-null", expect: 1 },
+        ],
+      };
+      const countBefore = outboxCount(fixture, sandbox);
+      const zeroFirst = runBatch(sandbox, noopManifest, "batch-zero-1");
+      expect(zeroFirst.exitCode).toBe(0);
+      expect(zeroFirst.data).toMatchObject({
+        kind: "admitted",
+        operationId: "batch-zero-1",
+        replayed: false,
+        batchId: null,
+        attemptId: null,
+        state: "confirmed",
+        items: [],
+      });
+      const zeroResults = zeroFirst.data.results as Array<Record<string, unknown>>;
+      expect(zeroResults.map((entry) => entry.state)).toEqual(["confirmed", "confirmed"]);
+      expect(zeroResults[0]!.revision).toBe(2);
+      expect(zeroResults[1]!.revision).toBe(1);
+      expect(outboxCount(fixture, sandbox)).toBe(countBefore);
+
+      const zeroReplay = runBatch(sandbox, noopManifest, "batch-zero-1");
+      expect(zeroReplay.exitCode).toBe(0);
+      expect(zeroReplay.data).toMatchObject({
+        kind: "admitted",
+        operationId: "batch-zero-1",
+        replayed: true,
+        batchId: null,
+        attemptId: null,
+        state: "confirmed",
+        items: [],
+      });
+
+      const zeroConflict = runBatch(
+        sandbox,
+        {
+          version: 1,
+          operations: [{ op: "triage", id: provider.otherId, triage: { reason: "changed" }, expect: 1 }],
+        },
+        "batch-zero-1",
+      );
+      expect(zeroConflict.exitCode).toBe(1);
+      expect(zeroConflict.code).toBe("remote.operation-conflict");
     }, 60_000);
   }
 });

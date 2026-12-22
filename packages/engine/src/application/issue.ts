@@ -19,6 +19,7 @@ export {
   type ObservedMoveSubject,
 } from "./cross-authority-move.js";
 export * from "./collaboration-operations.js";
+export * from "./issue-batch.js";
 export * from "../domains/issue/issue-batch.js";
 export {
   ISSUE_BATCH_JSON_SCHEMA,
