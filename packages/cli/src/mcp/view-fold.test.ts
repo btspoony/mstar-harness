@@ -216,13 +216,13 @@ describe("view effects and terminal QR", () => {
     }
   });
 
-  test("renderTerminalQr returns a non-empty terminal QR string", () => {
+  test("renderTerminalQr returns a non-empty terminal QR string", async () => {
     const commandsEntry: object = commands;
     const lazyEntry: object = commandsLazy;
     const render: unknown = Reflect.get(commandsEntry, "renderTerminalQr") ?? Reflect.get(lazyEntry, "renderTerminalQr");
     expect(typeof render).toBe("function");
     if (typeof render !== "function") return;
-    const qr = Reflect.apply(render, undefined, ["http://127.0.0.1:4123/?token=synthetic"]);
+    const qr = await Reflect.apply(render, undefined, ["http://127.0.0.1:4123/?token=synthetic"]);
     expect(typeof qr).toBe("string");
     const text = qr as string;
     expect(text.trim().length).toBeGreaterThan(0);
