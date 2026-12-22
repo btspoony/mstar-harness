@@ -3,7 +3,7 @@
     "servers": {
       "morning-star": {
         "type": "local",
-        "command": ["npx", "-y", "@mstar-harness/cli@6.1.1", "mcp"]
+        "command": ["npx", "-y", "@mstar-harness/cli@6.1.2", "mcp"]
       }
     }
   }

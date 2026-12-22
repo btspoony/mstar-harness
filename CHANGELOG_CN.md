@@ -6,6 +6,24 @@
 
 ## [Unreleased]
 
+## [6.1.2] - 2026-12-22
+
+### Fixed
+
+- 将**原生子代理优先（native subagent precedence）**规则从 `pm`/`pm-iteration` 扩展至 `mgr`，覆盖 `mstar-host/references/capability-protocol.md`、`orche/references/channel.md`、`orche/references/wish-handoff.md`、`mstar-verification/references/shared/async-sidecar.md`、`mgr/SKILL.md` 和 `mgr/references/async-shadow-verification.md`：有界 `drt` 席位优先使用宿主原生子代理工具，`orche/references/channel.md` 仅用于与 `orche`/`pm` 的汇报/纠偏以及无原生子代理时的外部会话回退。
+- 在 `mstar-host/SKILL.md` 的 `omp` 检测行补充 `task_agent_batch` 信号说明。
+- 修正 `mgr/references/async-shadow-verification.md` 中的派发示例为 `--role ops-engineer --trigger evidence-collection` / `--role verifier`（或 `--request-kind goal-verification`，取代易产生歧义的 `--role|--request-kind` 简写），并将 `async-sidecar.md` 与 `async-shadow-verification.md` 中的验证工作树追踪口径统一到 `mgr` 的 dispatch ledger（`manifest.json` 由 `mstar verify` 维护，`digest.md` 由其重新生成，均不得手改）。
+- 在 `scripts/orche-startup-contract.test.ts` 中新增 `pm and mgr native subagent precedence contract` 回归测试。
+- 在 `mstar doctor --target agy|codex`（global 与 project 作用域）中恢复活跃 agent shell 校验：将 `validateAgyAgentFile` / `validateAgyAgentFiles` 与 `validateCodexAgentFile` / `validateCodexAgentFiles` 收敛至 `packages/commands/src/host-health/` 并删除 CLI 侧孤立副本；缺失、符号链接、过期、非常规文件或（`agy`）缺少 `tools:` 声明的活跃 agent shell 会触发 `mstar-harness init --target <agy|codex> --scope <global|project>` 恢复提示。
+- 在 `INSTALL.md` 补充说明：裸 `agy plugin install` 挂载的插件 `agents/*.md` 不含显式 `tools:`（只读回退），首次安装及插件更新增改 agent shell 后需运行 `mstar-harness init --target agy --scope <global|project>`。
+- 澄清 `roles.validate` 与 `roles.direct` 的 `--roles-dir <dir>` 帮助文案：应传入包含 `SKILL.md` 与 `references/` 的 `mstar-roles` skill 目录，而非 `references/` 子目录。
+- 删除 `roles.direct` 中不可达的 `--assignment` 与 `--request-kind` 重复守卫，统一由共享 admission 对所有 CLI 与 MCP 调用方执行互斥检查。
+- 在 `packages/cli/AGENTS.md` 并发警告中补充点名 `bun run build` / `bun run cli:build`（与 `bun run --cwd ../engine build` 同为 engine dist 写入者）。
+
+### 版本对齐
+
+- 提升全部发布面（monorepo 根、@mstar-harness/cli、@mstar-harness/engine、@mstar-harness/commands、@mstar-harness/ui、@mstar-harness/opencode-v2、@mstar-harness/dsh、@mstar-harness/omp、Cursor 插件、Codex 插件、Kimi 插件、Devin 插件、ZCode 插件、omp 插件、Claude 插件、Antigravity 插件、Qoder 插件、StepCode 插件、Agent Plugins 清单、Claude marketplace 清单、ZCode marketplace 清单、StepCode marketplace 清单）：**→ 6.1.2**。
+
 ## [6.1.1] - 2026-12-22
 
 ### Fixed
