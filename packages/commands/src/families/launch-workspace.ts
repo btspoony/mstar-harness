@@ -31,7 +31,7 @@ export interface LaunchDirectoryField {
  * name a directory (`fields`), or, for a command whose SUBJECT is the checkout
  * itself (`doctor`'s project scope, `pr-review.size` / `post`), that subject.
  */
-export type LaunchDirectoryTarget =
+type LaunchDirectoryTarget =
   | { readonly fields: readonly LaunchDirectoryField[]; readonly subject?: undefined }
   | { readonly subject: string; readonly fields?: undefined };
 
