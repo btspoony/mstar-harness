@@ -52,7 +52,7 @@ export type ResolveContextCall = Readonly<{
  * The published input contract kept per definition: the admission schema and
  * the host-facing JSON projection registration folds.
  */
-export type McpInputContract = Readonly<{
+type McpInputContract = Readonly<{
   readonly schema: z.ZodType;
   readonly jsonSchema: Readonly<Record<string, unknown>>;
   readonly unpinnedRootGate: readonly string[];
@@ -172,7 +172,7 @@ export type McpConnectionBasis = Readonly<{
 }>;
 
 /** One family member as registration hands it to the fold, plus the admission facts the call path reads. */
-export type PublishedFoldMember = Readonly<{
+type PublishedFoldMember = Readonly<{
   readonly member: FoldMember;
   readonly contract: McpInputContract;
   readonly rootInputs: readonly string[];
