@@ -208,7 +208,6 @@ describe("GitHub Issues remote provider (Stage 2.3)", () => {
   });
 
   test("dual-declaration public-opt-in gate enforces all refusal and admission cases", async () => {
-    // 1. Selector private-required (default) + host omitted + privateAudience: false -> remote.unsafe-fidelity
     {
       const scope = createScope("gate-default-false", ghBinding());
       const commit = scope.publish(1);
@@ -222,7 +221,6 @@ describe("GitHub Issues remote provider (Stage 2.3)", () => {
       ).rejects.toMatchObject({ code: "remote.unsafe-fidelity" });
     }
 
-    // 2. Selector private-required + host public-opt-in + privateAudience: false -> remote.unsafe-fidelity
     {
       const scope = createScope("gate-host-only", ghBinding("private-required"));
       const commit = scope.publish(1);
@@ -236,7 +234,6 @@ describe("GitHub Issues remote provider (Stage 2.3)", () => {
       ).rejects.toMatchObject({ code: "remote.unsafe-fidelity" });
     }
 
-    // 3. Selector public-opt-in + host omitted / private-required + privateAudience: false -> remote.scope-mismatch
     {
       const scope = createScope("gate-selector-only", ghBinding("public-opt-in"));
       const commit = scope.publish(1);
@@ -258,7 +255,6 @@ describe("GitHub Issues remote provider (Stage 2.3)", () => {
       ).rejects.toMatchObject({ code: "remote.scope-mismatch" });
     }
 
-    // 4. Selector public-opt-in + privateAudience: true -> remote.scope-mismatch
     {
       const scope = createScope("gate-now-private", ghBinding("public-opt-in"));
       const commit = scope.publish(1);
@@ -272,7 +268,6 @@ describe("GitHub Issues remote provider (Stage 2.3)", () => {
       ).rejects.toMatchObject({ code: "remote.scope-mismatch" });
     }
 
-    // 5. Selector public-opt-in + host public-opt-in + privateAudience: false -> accepted & persisted
     {
       const scope = createScope("gate-dual-opt-in", ghBinding("public-opt-in"));
       const commit = scope.publish(1);
@@ -294,7 +289,6 @@ describe("GitHub Issues remote provider (Stage 2.3)", () => {
       expect(status.project.audiencePolicy).toBe("public-opt-in");
       expect(status.project.privateAudience).toBe(false);
 
-      // Subsequent observe reverting host declaration fails closed
       const unacked = ghCheck({ privateAudience: false, audiencePolicy: "private-required" });
       await expect(
         ingestRemoteObservation(scope.context, {
@@ -308,7 +302,6 @@ describe("GitHub Issues remote provider (Stage 2.3)", () => {
       ).rejects.toMatchObject({ code: "remote.scope-mismatch" });
     }
 
-    // 6. Linear + host public-opt-in -> remote.unsafe-fidelity
     {
       const scope = createScope("gate-linear-public", linearBinding());
       const commit = scope.publish(1);
@@ -377,7 +370,6 @@ describe("GitHub Issues remote provider (Stage 2.3)", () => {
       snapshot: ghSnapshot(obsCheck.checkedAt, [unmarkedIssue]),
     });
 
-    // Rejects mutable #number and Linear UUID on GitHub binding
     const badOp = randomUUID();
     await expect(
       prepareRemoteAdoption(scope.context, {
@@ -431,7 +423,6 @@ describe("GitHub Issues remote provider (Stage 2.3)", () => {
       }),
     ).rejects.toMatchObject({ code: "remote.input-invalid" });
 
-    // Valid adoption with immutable numeric GitHub issue ID
     const opId = randomUUID();
     const intent = await prepareRemoteAdoption(scope.context, {
       issueId: GH.unmarkedIssueId,
