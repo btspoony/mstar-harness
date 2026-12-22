@@ -176,12 +176,47 @@ describe("validateAssignmentFields — required field matrix", () => {
   });
 
   test("explicit empty delegation or leaf delegation grant refuses with recovery", () => {
-    for (const value of ['""', "allowed", "allowed (parallel)"]) {
-      const r = validateAssignmentFields(assignment({ delegation: value, task_budget: "S — one round" }));
+    for (const value of [
+      '""',
+      "allowed",
+      "allowed (parallel)",
+      "none \u2014 allowed",
+      '"forbidden: permitted to spawn"',
+      '"n/a (can delegate)"',
+      '"none — granted"',
+      '"forbidden (allows parallel agents)"',
+      '"none — permits spawning"',
+      '"forbidden (grants subagents)"',
+      '"n/a (authorization to spawn)"',
+      '"forbidden (not forbidden but allowed)"',
+      '"forbidden (no cap on allowed subagents)"',
+      '"forbidden (permits not more than two agents)"',
+      '"forbidden (allows not only parallel agents but also reviewers)"',
+    ]) {
+      const r = validateAssignmentFields(assignment({ delegation: value, task_budget: "S \u2014 one round" }));
       expect(r.ok).toBe(false);
       const delegation = r.violations.find((v) => v.code === "assignment.field.delegation");
       expect(delegation).toBeDefined();
       expect(delegation?.fix).toBe("omit delegation (defaults to forbidden for leaf roles)");
+    }
+    for (const value of [
+      "forbidden",
+      "forbidden (strict zero delegation)",
+      "forbidden (delegation not allowed)",
+      "forbidden (no subagents allowed)",
+      "none \u2014 not permitted",
+      "forbidden \u2014 no delegation allowed",
+      "none (not authorized)",
+      "forbidden (grants no subagents)",
+      "forbidden (permits nothing)",
+      "forbidden (permits not even one agent)",
+      "forbidden (permits no more than zero agents)",
+      "none \u2014 enables no agents",
+      "none \u2014 leaf executor",
+      "n/a",
+    ]) {
+      const r = validateAssignmentFields(assignment({ delegation: value, task_budget: "S \u2014 one round" }));
+      expect(r.violations.some((v) => v.code === "assignment.field.delegation")).toBe(false);
     }
   });
 

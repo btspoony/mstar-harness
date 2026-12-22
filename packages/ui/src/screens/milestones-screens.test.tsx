@@ -741,3 +741,10 @@ describe("Milestones — the assign picker's three arms", () => {
     expect(html).not.toContain("data-ms-assign-retry");
   });
 });
+
+describe("Milestones — timeline dot clearance and count separators", () => {
+  test("the timeline sits inside panel-body so the first dot clears the panel border", () => {
+    const html = renderMilestones();
+    expect(html).toContain('<div class="panel-body"><div class="timeline" data-ms-milestone-timeline=""');
+  });
+});

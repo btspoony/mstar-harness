@@ -94,31 +94,25 @@ function parseFinding(entry: unknown, index: number): ReviewPostPlan["inlineComm
   }
   return { path: row.path, line: row.line, side: "RIGHT", ...range, body: row.body };
 }
-/** why: a folded inline body loses its trailing suggestion block — the summary
- * see skills/mstar-audit/references/pr-review.md
- * carries no line anchor, so a suggestion there would neither apply nor read
- * as an inline fix. The contract puts that block last (title / evidence /
- * impact / fix sketch, then the suggestion), so only a TRAILING block is
- * removed — after its close only blank lines may remain. The close is the
- * first bare fence after the opener, except when the span to the last bare
- * fence is one contiguous replacement run (no blank line and no info-string
- * fence opener between), which keeps a replacement containing its own ``` line
- * inside the removed block. Prose between two separate fenced blocks is never
- * swallowed: an unbalanced span falls back to the first fence, fails the
- * trailing check, and the body folds unchanged. */
+/**
+ * see skills/mstar-audit/references/pr-review.md — a folded inline body drops
+ * its trailing suggestion block because the summary carries no line anchor.
+ * CommonMark closes a backtick fence at the first bare fence of at least the
+ * opening length; a replacement that itself contains triple backticks uses a
+ * longer outer fence. Only a trailing block (only blank lines after its close)
+ * is removed, so quoted examples and prose after a fence survive unchanged.
+ */
 function withoutSuggestion(body: string): string {
   const lines = body.split(/\r?\n/);
-  const openers = lines.flatMap((line, index) => (/^```suggestion\s*$/.test(line) ? [index] : []));
+  const openers = lines.flatMap((line, index) => {
+    const match = /^(`{3,})suggestion\s*$/.exec(line);
+    return match === null ? [] : [{ index, length: match[1]!.length }];
+  });
   for (let i = openers.length - 1; i >= 0; i -= 1) {
-    const open = openers[i]!;
-    const fences = lines.flatMap((line, index) => (index > open && /^```\s*$/.test(line) ? [index] : []));
-    if (fences.length === 0) continue;
-    const firstFence = fences[0]!;
-    const lastFence = fences[fences.length - 1]!;
-    const oneReplacementRun =
-      firstFence < lastFence &&
-      lines.slice(firstFence + 1, lastFence).every((line) => line.trim() !== "" && !/^```\s*\S/.test(line));
-    const close = oneReplacementRun ? lastFence : firstFence;
+    const { index: open, length } = openers[i]!;
+    const closeFence = new RegExp(`^\`{${length},}\\s*$`);
+    const close = lines.findIndex((line, index) => index > open && closeFence.test(line));
+    if (close === -1) continue;
     if (!lines.slice(close + 1).every((line) => line.trim() === "")) return body.trim();
     return [...lines.slice(0, open), ...lines.slice(close + 1)].join("\n").trim();
   }

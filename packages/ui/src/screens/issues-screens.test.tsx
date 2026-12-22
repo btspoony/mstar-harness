@@ -298,6 +298,13 @@ describe("Issues — the prototype's card and its summary line", () => {
     expect(before.slice(lastPanel)).toContain('data-ms-panel-body=""');
   });
 
+  test("the filter bar renders inside a padded panel body", () => {
+    const filtersAt = html.indexOf('<div class="filters"');
+    expect(filtersAt).toBeGreaterThan(-1);
+    const before = html.slice(0, filtersAt);
+    expect(before.endsWith('<div class="panel-body" data-ms-panel-body="">')).toBe(true);
+  });
+
   test("the summary line states the count, the scope and the ordering", () => {
     expect(html).toContain('data-ms-summary=""');
     expect(html).toContain("2");

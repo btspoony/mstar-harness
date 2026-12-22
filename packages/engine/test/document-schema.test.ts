@@ -334,12 +334,17 @@ describe("validateDocumentFrontmatter — invalid values", () => {
     ["empty list", "delegation: []"],
     ["nested map", "delegation:\n  grant: true"],
     ["block scalar", "delegation: |\n  forbidden"],
+    ["empty quoted scalar", 'delegation: ""'],
+    ["whitespace scalar", 'delegation: "   "'],
+    ["empty value", "delegation:"],
+    ["empty map", "delegation: {}"],
   ])("assignment delegation rejects %s", (_kind, line) => {
     const fm = ASSIGNMENT_FM.replace("delegation: forbidden", line);
     const gate = validateDocumentFrontmatter("assignment", doc(fm), "assignment");
     const v = onlyViolation(gate);
     expect(v.code).toBe("document.frontmatter.invalid");
-    expect(v.message).toContain("delegation");
+    expect(v.message).toContain("invalid delegation");
+    expect(v.message).not.toContain("missing required field");
     expect(v.fix).toBe("omit delegation (defaults to forbidden for leaf roles)");
   });
 

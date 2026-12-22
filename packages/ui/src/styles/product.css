@@ -422,9 +422,9 @@
 /* Milestone timeline: the declarations mirror the prototype's one-for-one, so
    `check:declarations` compares identical values and the visual is the prototype's. */
 .ms-container .timeline { display: flex; gap: 10px; position: relative; margin: 6px 0 4px; padding: 4px 0 16px; }
-.ms-container .timeline::before { content: ""; position: absolute; left: 0; right: 0; top: 22px; height: 2px; background: var(--ms-border-hairline); }
-.ms-container .tl-node { position: relative; flex: 1 1 0; min-width: 0; padding-top: 26px; }
-.ms-container .tl-node::before { content: ""; position: absolute; top: 15px; left: 0; width: 12px; height: 12px; border-radius: 50%; background: var(--ms-bg-surface); border: 2px solid var(--ms-neutral); }
+.ms-container .timeline::before { content: ""; position: absolute; left: 0; right: 0; top: 17px; height: 2px; background: var(--ms-border-hairline); }
+.ms-container .tl-node { position: relative; flex: 1 1 0; min-width: 0; padding-top: 28px; }
+.ms-container .tl-node::before { content: ""; position: absolute; top: 8px; left: 0; width: 12px; height: 12px; border-radius: 50%; background: var(--ms-bg-surface); border: 2px solid var(--ms-neutral); }
 .ms-container .tl-node.run::before { border-color: var(--ms-accent); }
 .ms-container .tl-node.done::before { border-color: var(--ms-success); background: var(--ms-success); }
 .ms-container .tl-name { font-size: var(--ms-fs-12); line-height: var(--ms-lh-12); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -448,9 +448,9 @@
 
 .ms-container .milestone-block-counts { margin-left: auto; display: flex; align-items: center; gap: 10px; font-family: var(--ms-font-mono); font-size: var(--ms-fs-11); color: var(--ms-text-secondary); }
 
-.ms-container .milestone-block-counts span { display: inline-flex; align-items: baseline; gap: 3px; }
+.ms-container .milestone-block-counts > span { display: inline-flex; align-items: baseline; gap: 3px; }
 
-.ms-container .milestone-block-counts span + span::before { content: "·"; color: var(--ms-border-strong); margin-right: 7px; }
+.ms-container .milestone-block-counts > span + span::before { content: "·"; color: var(--ms-border-strong); margin-right: 7px; }
 
 .ms-container .milestone-count-label { font-family: var(--ms-font-sans); font-size: 10px; color: var(--ms-text-muted); }
 
@@ -708,7 +708,7 @@
 
 .ms-container .milestone-block-counts { flex-wrap: wrap; gap: 4px 8px; flex: 1 1 100%; margin-left: 0; padding-left: 12px; }
 
-.ms-container .milestone-block-counts span + span::before { display: none; }
+.ms-container .milestone-block-counts > span + span::before { display: none; }
 
 .ms-container .fields { grid-template-columns: minmax(0, 1fr); }
 

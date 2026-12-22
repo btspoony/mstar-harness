@@ -128,6 +128,8 @@ const unavailable = (cause: string): CommandEnvelope => refusalEnvelope({
   recovery: "GitHub authentication and access to the requested pull request must be valid. Run mstar pr merge-gate --pr <n>.",
 });
 
+const PR_URL_PATTERN = /^https?:\/\/([^/\s?#]+)\/((?!\.+\/)[A-Za-z0-9._-]+)\/((?!\.+\/)[A-Za-z0-9._-]+)\/pull\/(\d+)\/?$/;
+
 const githubProvider: MergeGateProvider = {
   async resolve({ pr, requested }, context) {
     const view = await spawn(context, ["gh", "pr", "view", String(pr), "--json", "url,headRefOid"]);
@@ -140,7 +142,7 @@ const githubProvider: MergeGateProvider = {
     // environment sets one for each, so the host that served the PR is the
     // only host the thread scan may read.
     // see skills/mstar-roles/references/project-manager/pr-delivery.md
-    const target = /^https?:\/\/([^/]+)\/([^/]+)\/([^/]+)\/pull\/(\d+)\/?$/.exec(url);
+    const target = PR_URL_PATTERN.exec(url);
     if (target === null || !/^[0-9a-f]{7,40}$/.test(head)) return { ok: false, refusal: unavailable("pr view returned no resolvable repository url/head") };
     if (Number(target[4]) !== pr) {
       return { ok: false, refusal: refusalEnvelope({
@@ -164,7 +166,6 @@ ensureMergeGateProvider("github", githubProvider);
 const checksId = "pr.checks";
 const CHECKS_PER_PAGE = 100;
 const MAX_CHECKS_PAGES = 500;
-const PR_URL_PATTERN = /^https?:\/\/([^/]+)\/([^/]+)\/([^/]+)\/pull\/(\d+)\/?$/;
 const HEX_SHA_PATTERN = /^[0-9a-f]{7,40}$/i;
 
 const checksUnavailable = (cause: string): CommandEnvelope => refusalEnvelope({
@@ -673,7 +674,16 @@ async function prChecks(input: ChecksInput, context: InvocationContext): Promise
     });
   }
   const botCheck = input.botCheck ?? DEFAULT_PR_BOT_CHECK;
-  const markerPrefix = input.markerPrefix ?? defaultMarkerPrefixForBotCheck(botCheck);
+  const defaultMarkerPrefix = defaultMarkerPrefixForBotCheck(botCheck);
+  if (input.markerPrefix !== undefined && input.markerPrefix.trim() === "" && defaultMarkerPrefix !== "") {
+    return refusalEnvelope({
+      command: checksId, status: "refused", code: `${checksId}.marker-prefix-required`, exitCode: 1,
+      message: `--marker-prefix cannot be empty for marker-publishing bot "${botCheck}"`,
+      details: { botCheck, defaultMarkerPrefix },
+      recovery: "Omit --marker-prefix for the default marker of this bot, or set a non-empty value. Run mstar pr checks --pr <n>.",
+    });
+  }
+  const markerPrefix = input.markerPrefix ?? defaultMarkerPrefix;
   const resolved = await provider.resolve({ pr, requested: prText }, context);
   if (!resolved.ok) return resolved.refusal;
   const { head, host, owner, repo, commitShas } = resolved.value;

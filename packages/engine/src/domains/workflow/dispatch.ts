@@ -182,6 +182,31 @@ const REQUIRED_FIELDS: ReadonlyArray<{ key: "executeAs" | "taskCategory"; label:
 
 const DELEGATION_RECOVERY = "omit delegation (defaults to forbidden for leaf roles)";
 const LEAF_DELEGATION_OK_RE = /^(?:forbidden|n\/a|none)(?:$|[\s(\u2014\u2013:-])/i;
+const LEAF_DELEGATION_CLAUSE_SPLIT_RE = /[,;:.()\u2014\u2013]+|\b(?:but|however|except|though|although|yet)\b/i;
+const LEAF_DELEGATION_GRANT_RE =
+  /\b(?:allow(?:s|ed)?|permit(?:s|ted)?|grant(?:s|ed)?|enabl(?:e|es|ed)|authori[zs](?:e|es|ed|ation)|can\s+delegate|may\s+delegate)\b/gi;
+const LEAF_DELEGATION_PRE_NEG_RE =
+  /(?:^|\s)(?:no|not|never|cannot|can't|without|non|zero)(?:\s+(?:delegation|subagents?|agents?))?[\s-]+$/i;
+const LEAF_DELEGATION_POST_NEG_RE =
+  /^\s+(?:no|not|nothing|none|zero)\b(?!\s+more\s+than\b(?!\s+(?:zero|0)\b)|\s+(?:less|fewer)\s+than\b|\s+(?:only|just)\b)/i;
+
+function hasUnnegatedLeafDelegationGrant(value: string): boolean {
+  const match = LEAF_DELEGATION_OK_RE.exec(value);
+  if (!match) return false;
+  const trailing = value.slice(match[0].length);
+  for (const clause of trailing.split(LEAF_DELEGATION_CLAUSE_SPLIT_RE)) {
+    LEAF_DELEGATION_GRANT_RE.lastIndex = 0;
+    for (const grant of clause.matchAll(LEAF_DELEGATION_GRANT_RE)) {
+      const start = grant.index ?? 0;
+      const before = clause.slice(0, start);
+      const after = clause.slice(start + grant[0].length);
+      if (!LEAF_DELEGATION_PRE_NEG_RE.test(before) && !LEAF_DELEGATION_POST_NEG_RE.test(after)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
 // see packages/engine/src/domains/workflow/review-selection.ts `DelegationReason`
 const DELEGATION_REASON_VALUES: readonly DelegationReason[] = [
@@ -725,7 +750,13 @@ export function validateAssignmentFields(assignmentText: string, opts: ValidateA
   const extraction = extractFrontmatterAndBody(assignmentText);
   violations.push(
     ...validateDocumentFrontmatterExtraction("assignment", extraction, "assignment", opts.entries === undefined && opts.parseError === undefined ? {} : { entries: opts.entries, parseError: opts.parseError }).violations.filter(
-      (schemaViolation) => schemaViolation.code !== "document.frontmatter.missing" && !schemaViolation.message.includes("invalid branch declaration"),
+      (schemaViolation) =>
+        schemaViolation.code !== "document.frontmatter.missing"
+        && !schemaViolation.message.includes("invalid branch declaration")
+        && !(
+          schemaViolation.code === "document.frontmatter.invalid"
+          && /invalid delegation \u2014 accepted values: a non-blank scalar, not (?:a blank value|an empty map)$/.test(schemaViolation.message)
+        ),
     ),
   );
   const entries = opts.entries !== undefined ? opts.entries : extraction.fenced ? safeEntries(extraction.frontmatter) : null;
@@ -745,7 +776,10 @@ export function validateAssignmentFields(assignmentText: string, opts: ValidateA
       violations.push(
         violation("high", "assignment.field.delegation", "delegation must be non-empty", DELEGATION_RECOVERY),
       );
-    } else if (normalizedRole !== "project-manager" && !LEAF_DELEGATION_OK_RE.test(fields.delegation.trim())) {
+    } else if (
+      normalizedRole !== "project-manager"
+      && (!LEAF_DELEGATION_OK_RE.test(fields.delegation.trim()) || hasUnnegatedLeafDelegationGrant(fields.delegation.trim()))
+    ) {
       violations.push(
         violation(
           "high",

@@ -568,22 +568,21 @@ export function validateDocumentFrontmatterExtraction(
         value === null ||
         ((typeof value === "string" || typeof value === "number" || typeof value === "boolean") &&
           String(value).trim() === "");
-      if (isList || isMap || isBlockScalar) {
-        const shape = isList ? "a list" : isMap ? "a nested map" : "a block scalar";
+      if (isList || isMap || isBlockScalar || isBlankScalar || isEmptyMap) {
+        const shape = isList
+          ? "a list"
+          : isMap
+            ? "a nested map"
+            : isEmptyMap
+              ? "an empty map"
+              : isBlockScalar
+                ? "a block scalar"
+                : "a blank value";
         violations.push(
           violation(
             "high",
             "document.frontmatter.invalid",
             `${source}:${delegationEntry.line}: invalid delegation \u2014 accepted values: a non-blank scalar, not ${shape}`,
-            "omit delegation (defaults to forbidden for leaf roles)",
-          ),
-        );
-      } else if (isBlankScalar || isEmptyMap) {
-        violations.push(
-          violation(
-            "high",
-            "document.frontmatter.missing",
-            `${source}:${delegationEntry.line}: missing required field delegation`,
             "omit delegation (defaults to forbidden for leaf roles)",
           ),
         );

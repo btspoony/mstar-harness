@@ -237,31 +237,32 @@ export function Issues(props: IssuesProps) {
 
       <Panel labelledBy={FILTERS_HEAD_ID}>
         <PanelHead id={FILTERS_HEAD_ID} title={copy.filtersHeading} />
-        <FilterBar
-          fields={filterFields(copy, props.options, filters)}
-          onFieldChange={(key, value) =>
-            props.onQueryChange({
-              // A filter change starts a new result set, so the offset resets.
-              filters: { ...filters, [key]: value } as IssueFilters,
-              offset: 0,
-            })
-          }
-          search={{
-            value: filters.q,
-            placeholder: copy.filters.search,
-            onChange: (value) => props.onQueryChange({ filters: { ...filters, q: value }, offset: 0 }),
-          }}
-          applied={applied}
-          onClearFilter={(key) =>
-            props.onQueryChange({
-              filters: { ...filters, [key]: key === "disposition" ? DEFAULT_ISSUE_FILTERS.disposition : "" } as IssueFilters,
-              offset: 0,
-            })
-          }
-          onClearAll={() => props.onQueryChange({ filters: { ...DEFAULT_ISSUE_FILTERS }, offset: 0 })}
-          clearLabel={copy.filters.clear}
-          resultSummary={copy.resultSummary(model.total)}
-        />
+        <PanelBody>
+          <FilterBar
+            fields={filterFields(copy, props.options, filters)}
+            onFieldChange={(key, value) =>
+              props.onQueryChange({
+                filters: { ...filters, [key]: value } as IssueFilters,
+                offset: 0,
+              })
+            }
+            search={{
+              value: filters.q,
+              placeholder: copy.filters.search,
+              onChange: (value) => props.onQueryChange({ filters: { ...filters, q: value }, offset: 0 }),
+            }}
+            applied={applied}
+            onClearFilter={(key) =>
+              props.onQueryChange({
+                filters: { ...filters, [key]: key === "disposition" ? DEFAULT_ISSUE_FILTERS.disposition : "" } as IssueFilters,
+                offset: 0,
+              })
+            }
+            onClearAll={() => props.onQueryChange({ filters: { ...DEFAULT_ISSUE_FILTERS }, offset: 0 })}
+            clearLabel={copy.filters.clear}
+            resultSummary={copy.resultSummary(model.total)}
+          />
+        </PanelBody>
         {model.rows.kind === "populated" ? (
           <>
             <PanelBody tight={true}>

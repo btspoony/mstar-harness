@@ -536,15 +536,6 @@
   }
 }
 
-/* The residual tally lives in the overview's right column, which is ~460px at every
-   supported width (the grid is `minmax(0,1.85fr) minmax(0,1fr)` of a 1440 cap). The
-   prototype's one-column layout comes from a container query measured against that
-   column; ours measures against `.ms-container`, so the query never fires and the tally
-   stayed two-up. One column is what the column can actually hold. */
-.ms-container .res-grid.res-grid {
-  grid-template-columns: minmax(0, 1fr);
-}
-
 /* The milestone feature body. It used to wear `.chip` — an 18px inline badge —
    which flattened a whole section and only worked by accident, because the badge's
    inline-flex also kept the goal rows from overlapping. A block container does the same
@@ -748,14 +739,16 @@
  * present. Copied from the prototype, which defines them as a segmented control and a
  * 26px square button.
  */
-.ms-container .seg {
+.ms-container .seg,
+.ms-container .app-seg {
   display: inline-flex;
   border: 1px solid var(--ms-border-hairline);
   border-radius: var(--ms-radius-sm);
   overflow: hidden;
 }
 
-.ms-container .seg button {
+.ms-container .seg button,
+.ms-container .app-seg button {
   appearance: none;
   border: 0;
   background: var(--ms-bg-surface);
@@ -767,16 +760,19 @@
   font-weight: 500;
 }
 
-.ms-container .seg button + button {
+.ms-container .seg button + button,
+.ms-container .app-seg button + button {
   border-left: 1px solid var(--ms-border-hairline);
 }
 
-.ms-container .seg button[aria-pressed="true"] {
+.ms-container .seg button[aria-pressed="true"],
+.ms-container .app-seg button[aria-pressed="true"] {
   background: var(--ms-bg-inset);
   color: var(--ms-text-primary);
 }
 
-.ms-container .icon-btn {
+.ms-container .icon-btn,
+.ms-container .app-icon-btn {
   appearance: none;
   width: 26px;
   height: 26px;
@@ -791,11 +787,13 @@
   cursor: pointer;
 }
 
-.ms-container .icon-btn svg {
+.ms-container .icon-btn svg,
+.ms-container .app-icon-btn svg {
   display: block;
 }
 
-.ms-container .icon-btn:hover {
+.ms-container .icon-btn:hover,
+.ms-container .app-icon-btn:hover {
   color: var(--ms-text-primary);
   background: var(--ms-bg-hover);
 }

@@ -407,9 +407,9 @@ select.ctl { cursor: pointer; max-width: 180px; }
 
 /* --- milestones ----------------------------------------------------------- */
 .timeline { display: flex; gap: 10px; position: relative; margin: 6px 0 4px; padding: 4px 0 16px; }
-.timeline::before { content: ""; position: absolute; left: 0; right: 0; top: 22px; height: 2px; background: var(--ms-border-hairline); }
-.tl-node { position: relative; flex: 1 1 0; min-width: 0; padding-top: 26px; }
-.tl-node::before { content: ""; position: absolute; top: 15px; left: 0; width: 12px; height: 12px; border-radius: 50%; background: var(--ms-bg-surface); border: 2px solid var(--ms-neutral); }
+.timeline::before { content: ""; position: absolute; left: 0; right: 0; top: 17px; height: 2px; background: var(--ms-border-hairline); }
+.tl-node { position: relative; flex: 1 1 0; min-width: 0; padding-top: 28px; }
+.tl-node::before { content: ""; position: absolute; top: 8px; left: 0; width: 12px; height: 12px; border-radius: 50%; background: var(--ms-bg-surface); border: 2px solid var(--ms-neutral); }
 .tl-node.run::before { border-color: var(--ms-accent); }
 .tl-node.done::before { border-color: var(--ms-success); background: var(--ms-success); }
 .tl-name { font-size: var(--ms-fs-12); line-height: var(--ms-lh-12); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -427,8 +427,8 @@ select.ctl { cursor: pointer; max-width: 180px; }
 .milestone-block-name { font-size: var(--ms-fs-13); font-weight: 500; }
 .milestone-block-id { font-family: var(--ms-font-mono); font-size: 10px; color: var(--ms-text-muted); }
 .milestone-block-counts { margin-left: auto; display: flex; align-items: center; gap: 10px; font-family: var(--ms-font-mono); font-size: var(--ms-fs-11); color: var(--ms-text-secondary); }
-.milestone-block-counts span { display: inline-flex; align-items: baseline; gap: 3px; }
-.milestone-block-counts span + span::before { content: "·"; color: var(--ms-border-strong); margin-right: 7px; }
+.milestone-block-counts > span { display: inline-flex; align-items: baseline; gap: 3px; }
+.milestone-block-counts > span + span::before { content: "·"; color: var(--ms-border-strong); margin-right: 7px; }
 .milestone-count-label { font-family: var(--ms-font-sans); font-size: 10px; color: var(--ms-text-muted); }
 .assigned { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
 .assigned-id { display: inline-flex; align-items: center; gap: 4px; font-family: var(--ms-font-mono); font-size: var(--ms-fs-11); color: var(--ms-text-secondary); border: 1px solid var(--ms-border-hairline); border-radius: var(--ms-radius-xs); padding: 1px 4px; }
@@ -647,7 +647,7 @@ select.ctl { cursor: pointer; max-width: 180px; }
   .subtabs { overflow-x: auto; scrollbar-width: none; }
   .subtabs button { padding: 0 8px; }
   .milestone-block-counts { flex-wrap: wrap; gap: 4px 8px; flex: 1 1 100%; margin-left: 0; padding-left: 12px; }
-  .milestone-block-counts span + span::before { display: none; }
+  .milestone-block-counts > span + span::before { display: none; }
   .fields { grid-template-columns: minmax(0, 1fr); }
   .field dt { flex-basis: 92px; }
   .panel-head, .panel-body { padding-left: 10px; padding-right: 10px; }
@@ -908,7 +908,7 @@ select.ctl { cursor: pointer; max-width: 180px; }
         <div class="panel-head" style="min-height:0;padding:8px 12px">
           <h2 class="panel-title" id="issues-list-title" data-t="filter.filters">Filters</h2>
         </div>
-        <div style="padding:8px 12px 6px">
+        <div class="panel-body">
           <div class="filters">
             <span class="filter-field">
               <label for="f-disposition" data-t="f.disposition">Disposition</label>

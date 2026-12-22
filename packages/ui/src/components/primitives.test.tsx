@@ -608,4 +608,5 @@ describe("the component layer obeys the token rules", () => {
     for (const block of css.match(/@media[^{]+\{/g) ?? []) {
       expect(block).not.toContain("max-width: 6");
     }
-  });});
+  });
+});
