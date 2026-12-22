@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import type { OverviewDTO } from "@mstar-harness/engine/application";
@@ -308,5 +310,12 @@ describe("Overview — the absence arms, and the short-container order", () => {
     expect(compact).toContain('href="#/milestones"');
     expect(compact).toContain('data-ms-severity="critical"');
     expect(compact).not.toContain("data-ms-projection");
+  });
+
+  test("residual grid stays two columns above the narrow stack floor", () => {
+    const productCss = readFileSync(join(import.meta.dir, "..", "styles", "product.css"), "utf8");
+    const baseCss = readFileSync(join(import.meta.dir, "..", "styles", "base.css"), "utf8");
+    expect(productCss).toMatch(/\.res-grid\s*\{\s*display:\s*grid;\s*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+    expect(baseCss).not.toContain(".res-grid.res-grid");
   });
 });
