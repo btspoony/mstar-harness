@@ -34,6 +34,10 @@
       "types": "./dist/domains/lint/index.d.ts",
       "default": "./dist/domains/lint/index.js"
     },
+    "./view": {
+      "types": "./dist/domains/view/index.d.ts",
+      "default": "./dist/domains/view/index.js"
+    },
     "./application": {
       "types": "./dist/application/index.d.ts",
       "default": "./dist/application/index.js"
