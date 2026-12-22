@@ -95,11 +95,12 @@ Bundled auxiliary skills and Layer 3 distillations derived from [cursor/plugins 
 | `skills/mstar-skill-authoring/references/agent-text-ablation.md` | Sanitized naming, no chain-eliciting cues, position/verbosity-bias controls, negative-control task, and intention-to-treat (ITT) reporting |
 | `skills/mstar-roles/references/` (`prototyper.md`, `writing-specialist.md`) | Throwaway prototype discipline with variant switcher and empirical forks; Diátaxis 4-mode separation, STE instruction discipline, and `unslop`/`technical-writing` pointers |
 | `skills/mstar-iteration/references/pr-stack.md` | `git patch-id` check for unchanged upper-layer patches across a base move |
+| `skills/mgr/` (`SKILL.md`, `references/adversarial-and-arena.md`) | Adversarial proof-by-run verification (`interrogate`), multi-candidate blind arena & hand-graft (`arena`), and append-only TSV decision trail (`show-me-your-work`) adapted to `mgr` non-delivery Layer 0 boundaries |
 | `skills/orche/references/report.md` | Pointer to bundled `ketchup` for Owner-facing catch-up digests |
 
 ### Not adopted
 
-The following upstream components and postures are not adopted: `poteto-mode`, `poteto-agent`, `setup-pstack`, `automate-me`, `make-bot-ui`, `automations/benny`, `ketchup-video`, `interrogate`, `arena`, `show-me-your-work`, the `statechart` TLA+/Lean 4 toolchain, the 24 standalone `principle-*` directories, Cursor-proprietary model slugs/rules/transcript paths, and the anti-planning posture.
+The following upstream components and postures are not adopted: `poteto-mode`, `poteto-agent`, `setup-pstack`, `automate-me`, `make-bot-ui`, `automations/benny`, `ketchup-video`, the `statechart` TLA+/Lean 4 toolchain, the 24 standalone `principle-*` directories, Cursor-proprietary model slugs/rules/transcript paths, and the anti-planning posture.
 
 ### Upstream MIT notice
 
