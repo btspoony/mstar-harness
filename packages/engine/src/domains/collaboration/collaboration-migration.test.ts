@@ -245,13 +245,22 @@ function confirmedReceipt(permit: WindowPermit, recordId: string): Record<string
     observedAt: new Date().toISOString(),
     outcome: {
       kind: "confirmed",
-      identity: {
-        provider: request.binding.provider,
-        workspaceId: request.binding.workspaceId,
-        teamId: request.binding.teamId,
-        projectId: request.binding.projectId,
-        issueId: request.event.change.kind === "issue-create" ? recordId : request.target,
-      },
+      identity:
+        request.binding.provider === "linear"
+          ? {
+              provider: "linear",
+              workspaceId: request.binding.workspaceId,
+              teamId: request.binding.teamId,
+              projectId: request.binding.projectId,
+              issueId: request.event.change.kind === "issue-create" ? recordId : request.target,
+            }
+          : {
+              provider: "github",
+              owner: request.binding.owner,
+              repo: request.binding.repo,
+              repositoryId: request.binding.repositoryId,
+              issueId: request.event.change.kind === "issue-create" ? recordId : request.target,
+            },
       recordId: request.event.change.kind === "issue-create" ? recordId : randomUUID(),
       event: request.event,
     },
@@ -1300,13 +1309,22 @@ describe("migrate-admit", () => {
         observedAt: new Date().toISOString(),
         outcome: {
           kind: "confirmed",
-          identity: {
-            provider: conflicted.binding.provider,
-            workspaceId: conflicted.binding.workspaceId,
-            teamId: conflicted.binding.teamId,
-            projectId: conflicted.binding.projectId,
-            issueId: conflicted.target!,
-          },
+          identity:
+            conflicted.binding.provider === "linear"
+              ? {
+                  provider: "linear",
+                  workspaceId: conflicted.binding.workspaceId,
+                  teamId: conflicted.binding.teamId,
+                  projectId: conflicted.binding.projectId,
+                  issueId: conflicted.target!,
+                }
+              : {
+                  provider: "github",
+                  owner: conflicted.binding.owner,
+                  repo: conflicted.binding.repo,
+                  repositoryId: conflicted.binding.repositoryId,
+                  issueId: conflicted.target!,
+                },
           recordId: randomUUID(),
           event: replacement,
         },

@@ -30,7 +30,7 @@ describe("remote read repository evidence", () => {
   test("a fresh cache serves repository issues and milestones without project rows", async () => {
     const { context } = await admittedScope("fresh");
     const view = await openRemoteReadView(context);
-    expect(view.evidence.scope.projectId).toBe(REMOTE_IDS.providerProjectId);
+    expect(view.evidence.scope).toMatchObject({ provider: "linear", projectId: REMOTE_IDS.providerProjectId });
     expect(view.evidence.completeness).toBe("complete");
     expect("projectIds" in view).toBe(false);
     expect("projects" in view).toBe(false);

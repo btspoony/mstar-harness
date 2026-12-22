@@ -153,8 +153,11 @@ function recoveryFor(code: string, verb: OutboxVerb, details?: Record<string, un
     }
     return "Correct the fact this refusal names, then inspect the intent with mstar store collaboration remote outbox-show --harness <abs> --operation <uuid> and rerun the same verb; a refused request records nothing.";
   }
+  if (code === "remote.unsafe-fidelity") {
+    return "Ensure all four mandatory capabilities (fullRead, appendOnly, exactLookup, fieldFidelity) hold and no credentials, URL userinfo, or filesystem paths appear in the snapshot. For a public/non-private GitHub repository, either make the repository private and re-verify, or publish a reviewed selector with binding.audiencePolicy: \"public-opt-in\" and resubmit a scopeCheck declaring audiencePolicy: \"public-opt-in\" with capabilities.privateAudience: false (Linear bindings accept only \"private-required\"). Inspect the binding with mstar store collaboration remote status --harness <abs> before resubmitting.";
+  }
   if (code === "remote.scope-mismatch" || code === "remote.denied" || code === "remote.revoked") {
-    return "Correct the verified scope, permission or selection this refusal names: re-prove this checkout's scope with mstar store collaboration remote status --harness <abs>, then rerun the same verb with the same operation id; a refused request records nothing.";
+    return "Correct the verified provider scope (Linear workspace/team/project UUIDs, or GitHub owner/repo/canonical base-10 numeric repositoryId), immutable provider IDs (never #number or title), audiencePolicy alignment, permission or selection this refusal names: re-prove this checkout's scope with mstar store collaboration remote status --harness <abs>, then rerun the same verb with the same operation id; a refused request records nothing.";
   }
   if (code === "collaboration.stale-binding") {
     return "Re-prove the checked selection and this checkout's binding with mstar store collaboration remote status --harness <abs>, then complete the reviewed bind with mstar store collaboration remote bind --harness <abs> --input <file|->; a draining generation is recovered, never resent.";
@@ -256,7 +259,7 @@ function outboxDefinition(verb: OutboxVerb): CommandDefinition<OutboxInput, unkn
   const shape = Object.fromEntries(optionKeys.map((key) => [key, true])) as { [Key in keyof OutboxInput]?: true };
   const optionHelp: Partial<Record<keyof OutboxInput, string>> = {
     harness: "absolute path to this checkout's harness (the operation target, never discovered from the working directory)",
-    operation: "the caller-owned operation UUID this verb addresses (never a display id)",
+    operation: "the caller-owned operation UUID this verb addresses (never a provider display id such as ENG-42 or #42)",
     input: verb === "outbox-dispatch"
       ? `optional path (absolute, or relative to the working directory) to the host ForkObservation JSON, or - for stdin; required only to dispatch a reviewed resolution, and refused for an ordinary intent. The document shape publishes as payloadSchemas.inputDocument in \`mstar schema --command ${id}\``
       : verb === "outbox-resolve"

@@ -6,7 +6,13 @@ import {
   type CollaborationProviderScope,
   type CollaborationScope,
 } from "../../kernel/collaboration-store.js";
-import { resolveCollaborationLocation, assertSelectionUnchanged, type CollaborationLocation, type CollaborationSelectorBinding } from "../../kernel/collaboration-identity.js";
+import {
+  resolveCollaborationLocation,
+  assertSelectionUnchanged,
+  isGitHubId,
+  type CollaborationLocation,
+  type CollaborationSelectorBinding,
+} from "../../kernel/collaboration-identity.js";
 import {
   conflictMerged,
   REMOTE_SCOPE_TTL_MS,
@@ -68,9 +74,13 @@ export type RemoteReadView = Readonly<{
 }>;
 
 type StoredEvidenceRow = {
-  workspace_id: string,
-  team_id: string;
-  provider_project_id: string;
+  provider: string;
+  workspace_id: string | null;
+  team_id: string | null;
+  provider_project_id: string | null;
+  github_owner: string | null;
+  github_repo: string | null;
+  github_repository_id: string | null;
   journal_issue_id: string;
   verified_at: string;
   verification_json: string;
@@ -141,8 +151,9 @@ export async function openRemoteReadView(
     }
     const rows = handle.db
       .prepare(
-        "select b.workspace_id, b.team_id, b.provider_project_id, b.journal_issue_id, b.verified_at, " +
-          "b.verification_json, o.revision, o.as_of, o.completeness, o.code, o.snapshot_json " +
+        "select b.provider, b.workspace_id, b.team_id, b.provider_project_id, b.github_owner, b.github_repo, " +
+          "b.github_repository_id, b.journal_issue_id, b.verified_at, b.verification_json, " +
+          "o.revision, o.as_of, o.completeness, o.code, o.snapshot_json " +
           "from remote_bindings b left join remote_observations o on o.generation = b.generation " +
           "where b.generation = ?",
       )
@@ -183,12 +194,7 @@ export async function openRemoteReadView(
     const evidence: RemoteEvidence = row === undefined || unresolved
       ? unavailableEvidence(selection.binding, unresolved ? "remote.effect-conflict" : undefined)
       : {
-          scope: {
-            provider: "linear" as const,
-            workspaceId: row.workspace_id,
-            teamId: row.team_id,
-            projectId: row.provider_project_id,
-          },
+          scope: scopeFromEvidenceRow(row),
           journalIssueId: row.journal_issue_id,
           revision: typeof row.revision === "number" ? row.revision : 0,
           asOf: row.as_of,
@@ -224,25 +230,67 @@ export async function openRemoteReadView(
   }
 }
 
+function scopeFromEvidenceRow(row: StoredEvidenceRow): ProviderProjectScope {
+  if (row.provider === "github") {
+    if (
+      typeof row.github_owner !== "string" || row.github_owner === "" ||
+      typeof row.github_repo !== "string" || row.github_repo === "" ||
+      typeof row.github_repository_id !== "string" || row.github_repository_id === ""
+    ) {
+      throw new StoreError(
+        "collaboration.unreadable",
+        "The stored GitHub repository binding carries incomplete scope columns; rerun the reviewed remote bind. Nothing was read.",
+      );
+    }
+    return {
+      provider: "github",
+      owner: row.github_owner,
+      repo: row.github_repo,
+      repositoryId: row.github_repository_id,
+    };
+  }
+  if (row.provider === "linear") {
+    if (
+      typeof row.workspace_id !== "string" || row.workspace_id === "" ||
+      typeof row.team_id !== "string" || row.team_id === "" ||
+      typeof row.provider_project_id !== "string" || row.provider_project_id === ""
+    ) {
+      throw new StoreError(
+        "collaboration.unreadable",
+        "The stored Linear repository binding carries incomplete scope columns; rerun the reviewed remote bind. Nothing was read.",
+      );
+    }
+    return {
+      provider: "linear",
+      workspaceId: row.workspace_id,
+      teamId: row.team_id,
+      projectId: row.provider_project_id,
+    };
+  }
+  throw new StoreError(
+    "collaboration.unreadable",
+    `The stored repository binding carries unsupported provider '${String(row.provider)}'; rerun the reviewed remote bind. Nothing was read.`,
+  );
+}
+
 function unavailableEvidence(
   selected: CollaborationSelectorBinding,
   code = "remote.unavailable",
 ): RemoteEvidence {
-  if (selected.provider !== "linear") {
-    throw new StoreError(
-      "remote.scope-mismatch",
-      `The remote read path currently accepts only Linear selector bindings, not '${selected.provider}'. ` +
-        `Publish a Linear selector binding for ${selected.provider}-free operations or use a build that wires ` +
-        `${selected.provider} remote reads; nothing was read.`,
-    );
-  }
   return {
-    scope: {
-      provider: "linear",
-      workspaceId: selected.workspaceId,
-      teamId: selected.teamId,
-      projectId: selected.projectId,
-    },
+    scope: selected.provider === "github"
+      ? {
+          provider: "github",
+          owner: selected.owner,
+          repo: selected.repo,
+          repositoryId: selected.repositoryId,
+        }
+      : {
+          provider: "linear",
+          workspaceId: selected.workspaceId,
+          teamId: selected.teamId,
+          projectId: selected.projectId,
+        },
     journalIssueId: selected.journalIssueId,
     revision: 0,
     asOf: null,
@@ -340,7 +388,7 @@ export function remoteCollaborationObservation(
 ): CollaborationObservation {
   const evidence = view.evidence;
   const providerScopes: CollaborationProviderScope[] = [{
-    projectId: evidence.scope.projectId,
+    projectId: evidence.scope.provider === "linear" ? evidence.scope.projectId : evidence.scope.repositoryId,
     scope: evidence.scope,
     completeness: evidence.completeness,
     asOf: evidence.asOf,
@@ -558,12 +606,12 @@ export type RemoteIssueRead =
   | Readonly<{ kind: "mstar"; detail: IssueDetail }>
   | Readonly<{ kind: "native"; detail: ProviderOnlyIssue }>;
 
-/** Resolve an IssueRef or exact provider UUID within the repository's observed scope. */
+/** Resolve an IssueRef or exact immutable provider issue id within the repository's observed scope. */
 export function remoteIssueRead(view: RemoteReadView, id: string): RemoteIssueRead {
-  if (!ISSUE_REF_PATTERN.test(id) && !PROVIDER_ISSUE_ID.test(id)) {
+  if (!ISSUE_REF_PATTERN.test(id) && !PROVIDER_ISSUE_ID.test(id) && !isGitHubId(id)) {
     throw new IssueError(
       "issue.scope-refused",
-      `Issue detail addresses an 'mstar:issue:<uuid>' reference or exact provider UUID, not ${JSON.stringify(id)}.`,
+      `Issue detail addresses an 'mstar:issue:<uuid>' reference or exact immutable provider issue id (Linear UUID or canonical base-10 GitHub numeric id), not ${JSON.stringify(id)}.`,
     );
   }
   const evidence = requireRemoteEvidence(view);
@@ -643,7 +691,7 @@ function mstarDetail(issue: RemoteIssue, view: RemoteReadView): IssueDetail {
     createdAt: textField(issue, "createdAt"),
     updatedAt: textField(issue, "updatedAt"),
     revision: numberField(issue, "revision"),
-    provider: "linear",
+    provider: issue.identity.provider,
     externalId: issue.identity.issueId,
     url: null,
     identityKey: issueRef,

@@ -958,7 +958,9 @@ export type CollaborationScope = Readonly<{
 /** One selected project's provider scope and completeness evidence. */
 export type CollaborationProviderScope = Readonly<{
   projectId: string;
-  scope: Readonly<{ provider: "linear"; workspaceId: string; teamId: string; projectId: string }>;
+  scope:
+    | Readonly<{ provider: "linear"; workspaceId: string; teamId: string; projectId: string }>
+    | Readonly<{ provider: "github"; owner: string; repo: string; repositoryId: string }>;
   completeness: "complete" | "partial" | "unavailable";
   asOf: string | null;
   revision: number;
@@ -1129,13 +1131,21 @@ export type IssueLink =
   | { relation: IssueRelationKind; issueId: string }
   | { kind: IssueProvenanceKind; target: string };
 
-export type ProviderIssueIdentity = Readonly<{
-  provider: "linear";
-  workspaceId: string;
-  teamId: string;
-  projectId: string;
-  issueId: string;
-}>;
+export type ProviderIssueIdentity =
+  | Readonly<{
+      provider: "linear";
+      workspaceId: string;
+      teamId: string;
+      projectId: string;
+      issueId: string;
+    }>
+  | Readonly<{
+      provider: "github";
+      owner: string;
+      repo: string;
+      repositoryId: string;
+      issueId: string;
+    }>;
 
 export type IssueReceipt = {
   issueId: string;

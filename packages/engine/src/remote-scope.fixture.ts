@@ -318,8 +318,17 @@ function receiptOf(
 }
 
 function receiptIdentity(read: RemoteIntentRead, issueId: string): Record<string, unknown> {
+  if (read.binding.provider === "github") {
+    return {
+      provider: "github",
+      owner: read.binding.owner,
+      repo: read.binding.repo,
+      repositoryId: read.binding.repositoryId,
+      issueId,
+    };
+  }
   return {
-    provider: read.binding.provider,
+    provider: "linear",
     workspaceId: read.binding.workspaceId,
     teamId: read.binding.teamId,
     projectId: read.binding.projectId,

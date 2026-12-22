@@ -45,10 +45,14 @@ import {
 import {
   assertSelectionUnchanged,
   CollaborationIdentityError,
+  isGitHubId,
+  isGitHubOwner,
+  isGitHubRepo,
   resolveCollaborationLocation,
+  type AudiencePolicy,
   type CollaborationLocation,
   type CollaborationSelection,
-  type LinearSelectorBinding,
+  type CollaborationSelectorBinding,
 } from "../../kernel/collaboration-identity.js";
 import { declinedReservationCause } from "../../kernel/uow.js";
 import {
@@ -89,22 +93,29 @@ export function setRemoteReplayAdmissionGapForTest(callback: (() => void | Promi
   remoteReplayAdmissionGapForTest = callback;
 }
 
-/** note: The bound provider record an MStar issue is anchored to. */
-export type ProviderIssueIdentity = Readonly<{
+/** note: The dedicated Linear project the repository is bound to. */
+export type LinearProjectScope = Readonly<{
   provider: "linear";
   workspaceId: string;
   teamId: string;
   projectId: string;
-  issueId: string;
 }>;
 
-/** note: The dedicated provider project the repository is bound to. */
-export type ProviderProjectScope = Readonly<{
-  provider: "linear";
-  workspaceId: string;
-  teamId: string;
-  projectId: string;
+/** note: The dedicated GitHub Issues repository the repository is bound to. */
+export type GitHubProjectScope = Readonly<{
+  provider: "github";
+  owner: string;
+  repo: string;
+  repositoryId: string;
 }>;
+
+/** note: The dedicated provider scope (Linear project or GitHub repository) the repository is bound to. */
+export type ProviderProjectScope = LinearProjectScope | GitHubProjectScope;
+
+/** note: The bound provider record an MStar issue is anchored to. */
+export type ProviderIssueIdentity =
+  | (LinearProjectScope & Readonly<{ issueId: string }>)
+  | (GitHubProjectScope & Readonly<{ issueId: string }>);
 
 /** note: The five capabilities a binding must prove before it can hold authority. */
 export type ScopeCapabilities = Readonly<{
@@ -127,8 +138,9 @@ export type ScopeOutcome =
 
 /** note: One project's verified (or refused) access at the host's `checkedAt`. */
 export type ScopeCheck = Readonly<{
-  scope: ProviderProjectScope,
+  scope: ProviderProjectScope;
   journalIssueId: string;
+  audiencePolicy?: AudiencePolicy;
   checkedAt: string;
   outcome: ScopeOutcome;
 }>;
@@ -214,6 +226,7 @@ const LINEAR_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 const UUID = LINEAR_ID;
 
 const CAPABILITY_KEYS = ["fullRead", "appendOnly", "exactLookup", "fieldFidelity", "privateAudience"] as const;
+const MANDATORY_CAPABILITY_KEYS = ["fullRead", "appendOnly", "exactLookup", "fieldFidelity"] as const;
 
 /** note: A positive access check expires 60 seconds after `checkedAt`. */
 export const REMOTE_SCOPE_TTL_MS = 60_000;
@@ -436,10 +449,83 @@ function linearId(value: unknown, path: string): string {
   return raw;
 }
 
+function githubId(value: unknown, path: string): string {
+  const raw = text(value, path);
+  if (!isGitHubId(raw)) {
+    invalid(path, "must be an immutable GitHub numeric id (canonical base-10 string; never '#number', leading zeros, node_id, or title)");
+  }
+  return raw;
+}
+
+function githubOwnerSlug(value: unknown, path: string): string {
+  const raw = text(value, path);
+  if (!isGitHubOwner(raw)) invalid(path, "must be a normalized lowercase GitHub owner login");
+  return raw;
+}
+
+function githubRepoSlug(value: unknown, path: string): string {
+  const raw = text(value, path);
+  if (!isGitHubRepo(raw)) invalid(path, "must be a normalized lowercase GitHub repository name (not '.', '..', or trailing '.git')");
+  return raw;
+}
+
+function providerRecordId(value: unknown, provider: "linear" | "github", path: string): string {
+  return provider === "github" ? githubId(value, path) : linearId(value, path);
+}
+
+function anyProviderRecordId(value: unknown, path: string): string {
+  const raw = text(value, path);
+  if (LINEAR_ID.test(raw) || isGitHubId(raw)) return raw;
+  invalid(path, "must be an immutable provider object id (Linear lowercase UUID or canonical base-10 GitHub numeric id)");
+}
+
+function effectiveAudiencePolicy(value: AudiencePolicy | undefined): AudiencePolicy {
+  return value ?? "private-required";
+}
+
+function parseOptionalAudiencePolicy(
+  value: unknown,
+  provider: "linear" | "github",
+  path: string,
+): AudiencePolicy | undefined {
+  if (value === undefined) return undefined;
+  const parsed = oneOf(value, ["private-required", "public-opt-in"] as const, path);
+  if (provider === "linear" && parsed === "public-opt-in") {
+    throw new StoreError(
+      "remote.unsafe-fidelity",
+      `${path}: audiencePolicy 'public-opt-in' applies only to GitHub bindings. Remove audiencePolicy or set it to 'private-required' and resubmit; nothing was written.`,
+    );
+  }
+  return parsed;
+}
+
 function projectScope(value: unknown, path: string, errors?: string[]): ProviderProjectScope {
   const body = record(value, path);
+  const provider = collected(errors, () => oneOf(body.provider, ["linear", "github"] as const, `${path}.provider`), "linear");
+  if (provider === "github") {
+    for (const forbidden of ["workspaceId", "teamId", "projectId"]) {
+      if (Object.hasOwn(body, forbidden)) {
+        const message = `${path}.${forbidden}: is not a contract field for a GitHub scope`;
+        if (errors === undefined) invalid(`${path}.${forbidden}`, "is not a contract field for a GitHub scope");
+        errors.push(message);
+      }
+    }
+    return {
+      provider: "github",
+      owner: collected(errors, () => githubOwnerSlug(body.owner, `${path}.owner`), ""),
+      repo: collected(errors, () => githubRepoSlug(body.repo, `${path}.repo`), ""),
+      repositoryId: collected(errors, () => githubId(body.repositoryId, `${path}.repositoryId`), ""),
+    };
+  }
+  for (const forbidden of ["owner", "repo", "repositoryId"]) {
+    if (Object.hasOwn(body, forbidden)) {
+      const message = `${path}.${forbidden}: is not a contract field for a Linear scope`;
+      if (errors === undefined) invalid(`${path}.${forbidden}`, "is not a contract field for a Linear scope");
+      errors.push(message);
+    }
+  }
   return {
-    provider: collected(errors, () => oneOf(body.provider, ["linear"] as const, `${path}.provider`), "linear"),
+    provider: "linear",
     workspaceId: collected(errors, () => linearId(body.workspaceId, `${path}.workspaceId`), ""),
     teamId: collected(errors, () => linearId(body.teamId, `${path}.teamId`), ""),
     projectId: collected(errors, () => linearId(body.projectId, `${path}.projectId`), ""),
@@ -448,16 +534,51 @@ function projectScope(value: unknown, path: string, errors?: string[]): Provider
 
 function issueIdentity(value: unknown, path: string, errors?: string[]): ProviderIssueIdentity {
   const body = record(value, path);
+  if (body.provider === "github") {
+    allowOnly(body, path, ["provider", "owner", "repo", "repositoryId", "issueId"], errors);
+    const scope = projectScope(body, path, errors);
+    if (scope.provider !== "github") {
+      return {
+        provider: "github",
+        owner: "",
+        repo: "",
+        repositoryId: "",
+        issueId: collected(errors, () => githubId(body.issueId, `${path}.issueId`), ""),
+      };
+    }
+    return { ...scope, issueId: collected(errors, () => githubId(body.issueId, `${path}.issueId`), "") };
+  }
   allowOnly(body, path, ["provider", "workspaceId", "teamId", "projectId", "issueId"], errors);
-  return { ...projectScope(body, path, errors), issueId: collected(errors, () => linearId(body.issueId, `${path}.issueId`), "") };
+  const scope = projectScope(body, path, errors);
+  if (scope.provider !== "linear") {
+    return {
+      provider: "linear",
+      workspaceId: "",
+      teamId: "",
+      projectId: "",
+      issueId: collected(errors, () => linearId(body.issueId, `${path}.issueId`), ""),
+    };
+  }
+  return { ...scope, issueId: collected(errors, () => linearId(body.issueId, `${path}.issueId`), "") };
 }
 
 function sameScope(left: ProviderProjectScope, right: ProviderProjectScope): boolean {
-  return (
-    left.workspaceId === right.workspaceId &&
-    left.teamId === right.teamId &&
-    left.projectId === right.projectId
-  );
+  if (left.provider !== right.provider) return false;
+  if (left.provider === "linear" && right.provider === "linear") {
+    return (
+      left.workspaceId === right.workspaceId &&
+      left.teamId === right.teamId &&
+      left.projectId === right.projectId
+    );
+  }
+  if (left.provider === "github" && right.provider === "github") {
+    return (
+      left.owner === right.owner &&
+      left.repo === right.repo &&
+      left.repositoryId === right.repositoryId
+    );
+  }
+  return false;
 }
 
 function capabilities(value: unknown, path: string): ScopeCapabilities {
@@ -476,7 +597,7 @@ function scopeOutcome(value: unknown, path: string): ScopeOutcome {
   const kind = body.kind;
   if (kind === "verified") {
     const proven = capabilities(body.capabilities, `${path}.capabilities`);
-    for (const key of CAPABILITY_KEYS) {
+    for (const key of MANDATORY_CAPABILITY_KEYS) {
       if (!proven[key]) invalid(`${path}.capabilities.${key}`, "an authoritative binding needs every capability");
     }
     return {
@@ -499,10 +620,13 @@ const NEGATIVE_OUTCOME_CODES: Readonly<Record<Exclude<ScopeOutcome["kind"], "ver
 
 function scopeCheck(value: unknown, path: string): ScopeCheck {
   const body = record(value, path);
-  allowOnly(body, path, ["scope", "journalIssueId", "checkedAt", "outcome"]);
+  allowOnly(body, path, ["scope", "journalIssueId", "audiencePolicy", "checkedAt", "outcome"]);
+  const scope = projectScope(body.scope, `${path}.scope`);
+  const audiencePolicy = parseOptionalAudiencePolicy(body.audiencePolicy, scope.provider, `${path}.audiencePolicy`);
   return {
-    scope: projectScope(body.scope, `${path}.scope`),
-    journalIssueId: linearId(body.journalIssueId, `${path}.journalIssueId`),
+    scope,
+    journalIssueId: providerRecordId(body.journalIssueId, scope.provider, `${path}.journalIssueId`),
+    ...(audiencePolicy === undefined ? {} : { audiencePolicy }),
     checkedAt: instant(body.checkedAt, `${path}.checkedAt`),
     outcome: scopeOutcome(body.outcome, `${path}.outcome`),
   };
@@ -859,7 +983,7 @@ function snapshot(value: unknown, check: ScopeCheck): RemoteSnapshot {
     if (!sameScope(issue.identity, check.scope)) {
       throw new StoreError(
         "remote.scope-mismatch",
-        `Issue ${issue.identity.issueId} belongs to another workspace, team or provider project than the verified scope; a snapshot never carries foreign scope. Nothing was written.`,
+        `Issue ${issue.identity.issueId} belongs to another provider scope than the verified scope; a snapshot never carries foreign scope. Nothing was written.`,
       );
     }
     if (providers.has(issue.identity.issueId)) {
@@ -911,32 +1035,93 @@ function remoteSelection(location: CollaborationLocation): CollaborationSelectio
   return location.selection;
 }
 
-function selectedBinding(selection: CollaborationSelection): LinearSelectorBinding {
+function selectedBinding(selection: CollaborationSelection): CollaborationSelectorBinding {
   if (selection.binding === null) {
     throw new StoreError("remote.scope-mismatch", "The checked remote selector publishes no repository binding. Nothing was written.");
-  }
-  if (selection.binding.provider !== "linear") {
-    throw new StoreError(
-      "remote.scope-mismatch",
-      `The remote write path currently accepts only Linear selector bindings, not '${selection.binding.provider}'. ` +
-        `Publish a Linear selector binding or use a build that wires ${selection.binding.provider} remote writes; ` +
-        `nothing was written.`,
-    );
   }
   return selection.binding;
 }
 
-function assertCheckAddresses(check: ScopeCheck, selected: LinearSelectorBinding): void {
-  const mismatch =
-    check.scope.provider !== selected.provider ||
-    check.scope.workspaceId !== selected.workspaceId ||
-    check.scope.teamId !== selected.teamId ||
-    check.scope.projectId !== selected.projectId ||
-    check.journalIssueId !== selected.journalIssueId;
-  if (mismatch) {
+function assertAudiencePolicy(check: ScopeCheck, selected: CollaborationSelectorBinding): AudiencePolicy {
+  const selectorPolicy: AudiencePolicy =
+    selected.provider === "github" ? effectiveAudiencePolicy(selected.audiencePolicy) : "private-required";
+  const hostPolicy: AudiencePolicy = effectiveAudiencePolicy(check.audiencePolicy);
+
+  if (selected.provider === "linear" && hostPolicy === "public-opt-in") {
+    throw new StoreError(
+      "remote.unsafe-fidelity",
+      "The host scope check declares audiencePolicy 'public-opt-in' for a Linear binding, which applies only to GitHub " +
+        "bindings. Remove audiencePolicy or set it to 'private-required' and resubmit the scope check; nothing was written.",
+    );
+  }
+  if (check.outcome.kind !== "verified") return selectorPolicy;
+
+  const isPrivate = check.outcome.capabilities.privateAudience;
+  if (selectorPolicy === "private-required") {
+    if (isPrivate) {
+      if (hostPolicy === "public-opt-in") {
+        throw new StoreError(
+          "remote.unsafe-fidelity",
+          "The host scope check declares audiencePolicy 'public-opt-in', which does not match this 'private-required' " +
+            "selector binding. Resubmit the scope check with audiencePolicy omitted or 'private-required'; nothing was written.",
+        );
+      }
+      return "private-required";
+    }
+    if (hostPolicy === "public-opt-in") {
+      throw new StoreError(
+        "remote.unsafe-fidelity",
+        "The host scope check declares audiencePolicy 'public-opt-in' for a non-private repository, but the checked " +
+          "selector binding requires 'private-required'. Host opt-in alone never overrides a private-required selector: " +
+          "make the repository private and re-verify, or publish a reviewed selector with " +
+          "binding.audiencePolicy: 'public-opt-in' and resubmit; nothing was written.",
+      );
+    }
+    throw new StoreError(
+      "remote.unsafe-fidelity",
+      "The repository is not private (capabilities.privateAudience is false) and the binding requires " +
+        "'private-required'. Make the repository private and re-verify, or (for GitHub only) publish a reviewed " +
+        "selector with binding.audiencePolicy: 'public-opt-in' and resubmit a scopeCheck declaring " +
+        "audiencePolicy: 'public-opt-in'; nothing was written.",
+    );
+  }
+  if (isPrivate) {
     throw new StoreError(
       "remote.scope-mismatch",
-      "The check does not address the repository's selected provider project. Nothing was written.",
+      "The selector binding declares audiencePolicy 'public-opt-in', but the host reports the repository is now private " +
+        "(capabilities.privateAudience is true). Publish a reviewed selector rotating binding.audiencePolicy back to " +
+        "'private-required', then re-run bind/observe; nothing was written.",
+    );
+  }
+  if (hostPolicy !== "public-opt-in") {
+    throw new StoreError(
+      "remote.scope-mismatch",
+      "The selector binding declares audiencePolicy 'public-opt-in' for a public/non-private GitHub repository, " +
+        "but the host scope check does not explicitly acknowledge it (audiencePolicy omitted or 'private-required'). " +
+        "Resubmit a fresh scopeCheck with audiencePolicy: 'public-opt-in' and capabilities.privateAudience: false; " +
+        "nothing was written.",
+    );
+  }
+  return "public-opt-in";
+}
+
+function assertCheckAddresses(check: ScopeCheck, selected: CollaborationSelectorBinding): AudiencePolicy {
+  const scopeMismatch =
+    check.scope.provider !== selected.provider ||
+    check.journalIssueId !== selected.journalIssueId ||
+    (check.scope.provider === "linear" && selected.provider === "linear"
+      ? check.scope.workspaceId !== selected.workspaceId ||
+        check.scope.teamId !== selected.teamId ||
+        check.scope.projectId !== selected.projectId
+      : check.scope.provider === "github" && selected.provider === "github"
+        ? check.scope.owner !== selected.owner ||
+          check.scope.repo !== selected.repo ||
+          check.scope.repositoryId !== selected.repositoryId
+        : true);
+  if (scopeMismatch) {
+    throw new StoreError(
+      "remote.scope-mismatch",
+      "The check does not address the repository's selected provider scope (Linear workspace/team/project or GitHub owner/repo/repositoryId) and journalIssueId. Nothing was written.",
     );
   }
   if (check.outcome.kind === "verified" && check.outcome.writerId !== null && check.outcome.writerId !== selected.writerId) {
@@ -945,6 +1130,7 @@ function assertCheckAddresses(check: ScopeCheck, selected: LinearSelectorBinding
       "The verified writer is not the writer the checked selector names. Nothing was written.",
     );
   }
+  return assertAudiencePolicy(check, selected);
 }
 
 function assertCheckCurrent(check: ScopeCheck, now: number): void {
@@ -966,9 +1152,11 @@ function negativeRefusal(outcome: ScopeOutcome): StoreError {
 }
 
 export type RemoteProjectStatus = Readonly<{
-  scope: ProviderProjectScope,
+  scope: ProviderProjectScope;
   journalIssueId: string;
   writerId: string | null;
+  audiencePolicy: AudiencePolicy;
+  privateAudience: boolean | null;
   verifiedAt: string;
   outcome: string;
   revision: number;
@@ -995,11 +1183,16 @@ export type RemoteStatus = Readonly<{
 
 type StoredBindingRow = {
   selector_commit: string;
-  workspace_id: string;
-  team_id: string;
-  provider_project_id: string;
+  provider: string;
+  workspace_id: string | null;
+  team_id: string | null;
+  provider_project_id: string | null;
+  github_owner: string | null;
+  github_repo: string | null;
+  github_repository_id: string | null;
   journal_issue_id: string;
   writer_id: string | null;
+  audience_policy: string;
   verified_at: string;
   verification_json: string;
 };
@@ -1014,11 +1207,76 @@ type StoredObservationRow = {
 function bindingRows(db: StoreDb, generation: number): StoredBindingRow[] {
   return db
     .prepare(
-      "select selector_commit, workspace_id, team_id, provider_project_id, journal_issue_id, writer_id, " +
-        "verified_at, verification_json from remote_bindings where generation = ?",
+      "select selector_commit, provider, workspace_id, team_id, provider_project_id, " +
+        "github_owner, github_repo, github_repository_id, journal_issue_id, writer_id, " +
+        "audience_policy, verified_at, verification_json from remote_bindings where generation = ?",
     )
     .all(generation)
     .filter((row): row is StoredBindingRow => row !== null && typeof row === "object" && "selector_commit" in row);
+}
+
+function scopeFromBindingRow(row: Record<string, unknown>): ProviderProjectScope {
+  if (row.provider === "github") {
+    if (
+      typeof row.github_owner !== "string" || row.github_owner === "" ||
+      typeof row.github_repo !== "string" || row.github_repo === "" ||
+      typeof row.github_repository_id !== "string" || row.github_repository_id === ""
+    ) {
+      throw new StoreError(
+        "collaboration.unreadable",
+        "The cache's GitHub repository binding has incomplete scope columns; rerun the reviewed remote bind.",
+      );
+    }
+    return {
+      provider: "github",
+      owner: row.github_owner,
+      repo: row.github_repo,
+      repositoryId: row.github_repository_id,
+    };
+  }
+  if (row.provider === "linear") {
+    if (
+      typeof row.workspace_id !== "string" || row.workspace_id === "" ||
+      typeof row.team_id !== "string" || row.team_id === "" ||
+      typeof row.provider_project_id !== "string" || row.provider_project_id === ""
+    ) {
+      throw new StoreError(
+        "collaboration.unreadable",
+        "The cache's Linear repository binding has incomplete scope columns; rerun the reviewed remote bind.",
+      );
+    }
+    return {
+      provider: "linear",
+      workspaceId: row.workspace_id,
+      teamId: row.team_id,
+      projectId: row.provider_project_id,
+    };
+  }
+  throw new StoreError(
+    "collaboration.unreadable",
+    `The cache's repository binding carries unsupported provider '${String(row.provider)}'; rerun the reviewed remote bind.`,
+  );
+}
+
+function audiencePolicyFromRow(raw: unknown): AudiencePolicy {
+  return raw === "public-opt-in" ? "public-opt-in" : "private-required";
+}
+
+function verifiedPrivateAudience(verificationJson: string): boolean | null {
+  try {
+    const parsed: unknown = JSON.parse(verificationJson);
+    if (
+      isRecord(parsed) &&
+      isRecord(parsed.outcome) &&
+      parsed.outcome.kind === "verified" &&
+      isRecord(parsed.outcome.capabilities) &&
+      typeof parsed.outcome.capabilities.privateAudience === "boolean"
+    ) {
+      return parsed.outcome.capabilities.privateAudience;
+    }
+  } catch {
+  }
+  return null;
 }
 
 function observationRows(db: StoreDb, generation: number): StoredObservationRow[] {
@@ -1050,7 +1308,7 @@ function outcomeLabel(verificationJson: string): string {
 export async function readRemoteStatus(context: StoreContext): Promise<RemoteStatus> {
   const location = resolveCollaborationLocation(context);
   const selection = remoteSelection(location);
-  selectedBinding(selection);
+  const selected = selectedBinding(selection);
   const recorded = readCollaborationBinding(context);
   const bound = recorded !== null && recorded.version === 3 && recorded.repoKey === location.repoKey ? recorded : null;
   const binding =
@@ -1070,9 +1328,13 @@ export async function readRemoteStatus(context: StoreContext): Promise<RemoteSta
           epoch: null,
         };
   const unavailableStatus: RemoteProjectStatus = {
-    scope: { provider: "linear", workspaceId: "", teamId: "", projectId: "" },
+    scope: selected.provider === "github"
+      ? { provider: "github", owner: "", repo: "", repositoryId: "" }
+      : { provider: "linear", workspaceId: "", teamId: "", projectId: "" },
     journalIssueId: "",
     writerId: null,
+    audiencePolicy: selected.provider === "github" ? effectiveAudiencePolicy(selected.audiencePolicy) : "private-required",
+    privateAudience: null,
     verifiedAt: "",
     outcome: "unavailable",
     revision: 0,
@@ -1107,20 +1369,15 @@ export async function readRemoteStatus(context: StoreContext): Promise<RemoteSta
     const observation = observationRows(handle.db, bound.generation)[0];
     const now = Date.now();
     const projects = rows.map((row): RemoteProjectStatus => {
-
       const complete = observation?.completeness === "complete";
       const outcome = outcomeLabel(row.verification_json);
       const current = outcome === "verified" && Math.abs(now - Date.parse(row.verified_at)) <= REMOTE_SCOPE_TTL_MS;
       return {
-
-        scope: {
-          provider: "linear",
-          workspaceId: row.workspace_id,
-          teamId: row.team_id,
-          projectId: row.provider_project_id,
-        },
+        scope: scopeFromBindingRow(row),
         journalIssueId: row.journal_issue_id,
         writerId: row.writer_id,
+        audiencePolicy: audiencePolicyFromRow(row.audience_policy),
+        privateAudience: verifiedPrivateAudience(row.verification_json),
         verifiedAt: row.verified_at,
         outcome,
         revision: observation?.revision ?? 0,
@@ -1463,10 +1720,12 @@ export async function bindRemoteAuthority(context: StoreContext, input: unknown)
     publishStagedLane(db, authority, selection);
     const upsert = db.prepare(
       "insert into remote_bindings(generation, selector_commit, provider, workspace_id, team_id, " +
-        "provider_project_id, journal_issue_id, writer_id, verified_at, verification_json) " +
-        "values (?, ?, 'linear', ?, ?, ?, ?, ?, ?, ?) " +
+        "provider_project_id, github_owner, github_repo, github_repository_id, journal_issue_id, writer_id, " +
+        "audience_policy, verified_at, verification_json) " +
+        "values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
         "on conflict(generation) do update set selector_commit = excluded.selector_commit, " +
-        "writer_id = excluded.writer_id, verified_at = excluded.verified_at, verification_json = excluded.verification_json " +
+        "writer_id = excluded.writer_id, audience_policy = excluded.audience_policy, " +
+        "verified_at = excluded.verified_at, verification_json = excluded.verification_json " +
         "where remote_bindings.selector_commit = excluded.selector_commit",
     );
     const observation = db.prepare(
@@ -1477,6 +1736,7 @@ export async function bindRemoteAuthority(context: StoreContext, input: unknown)
     for (const check of checks) {
       const selected = selectedBinding(selection);
       if (check.outcome.kind !== "verified") throw negativeRefusal(check.outcome);
+      const audiencePolicy = assertAudiencePolicy(check, selected);
       const previous = db
         .prepare("select verified_at, verification_json from remote_bindings where generation = ?")
         .get(batch.generation);
@@ -1484,26 +1744,39 @@ export async function bindRemoteAuthority(context: StoreContext, input: unknown)
       upsert.run(
         batch.generation,
         batch.selectorCommit,
-        selected.workspaceId,
-        selected.teamId,
-        selected.projectId,
+        selected.provider,
+        selected.provider === "linear" ? selected.workspaceId : null,
+        selected.provider === "linear" ? selected.teamId : null,
+        selected.provider === "linear" ? selected.projectId : null,
+        selected.provider === "github" ? selected.owner : null,
+        selected.provider === "github" ? selected.repo : null,
+        selected.provider === "github" ? selected.repositoryId : null,
         selected.journalIssueId,
         check.outcome.writerId,
+        audiencePolicy,
         check.checkedAt,
         JSON.stringify(serializeCheck(check)),
       );
       const existing = db
         .prepare(
-          "select selector_commit, workspace_id, team_id, provider_project_id from remote_bindings where generation = ?",
+          "select selector_commit, provider, workspace_id, team_id, provider_project_id, " +
+            "github_owner, github_repo, github_repository_id, audience_policy " +
+            "from remote_bindings where generation = ?",
         )
         .get(batch.generation);
-      if (
-        !isRecord(existing) ||
-        existing.selector_commit !== batch.selectorCommit ||
-        existing.workspace_id !== selected.workspaceId ||
-        existing.team_id !== selected.teamId ||
-        existing.provider_project_id !== selected.projectId
-      ) {
+      const matchesSelected =
+        isRecord(existing) &&
+        existing.selector_commit === batch.selectorCommit &&
+        existing.provider === selected.provider &&
+        existing.audience_policy === audiencePolicy &&
+        (selected.provider === "linear"
+          ? existing.workspace_id === selected.workspaceId &&
+            existing.team_id === selected.teamId &&
+            existing.provider_project_id === selected.projectId
+          : existing.github_owner === selected.owner &&
+            existing.github_repo === selected.repo &&
+            existing.github_repository_id === selected.repositoryId);
+      if (!matchesSelected) {
         throw new StoreError(
           "collaboration.stale-binding",
           "The recorded repository binding disagrees with the checked selector; the lane is never re-keyed in place. Nothing was written.",
@@ -1607,6 +1880,7 @@ function serializeCheck(check: ScopeCheck): ScopeCheck {
   return {
     scope: { ...check.scope },
     journalIssueId: check.journalIssueId,
+    ...(check.audiencePolicy === undefined ? {} : { audiencePolicy: check.audiencePolicy }),
     checkedAt: check.checkedAt,
     outcome:
       check.outcome.kind === "verified"
@@ -1664,7 +1938,7 @@ export async function ingestRemoteObservation(
     );
   }
   const selected = selectedBinding(selection);
-  assertCheckAddresses(submission.check, selected);
+  const audiencePolicy = assertCheckAddresses(submission.check, selected);
   const checkedAt = Date.parse(submission.check.checkedAt);
   const now = Date.now();
   if (checkedAt > now) {
@@ -1702,7 +1976,7 @@ export async function ingestRemoteObservation(
   }
 
   const outcome = await withRemoteCacheWrite(context, ({ db, authority }) =>
-    recordObservation(db, authority.schemaVersion, submission, negative, snapshotValue, unsafe),
+    recordObservation(db, authority.schemaVersion, submission, audiencePolicy, negative, snapshotValue, unsafe),
     { settleOutbox: true },
   );
 
@@ -1727,6 +2001,7 @@ function recordObservation(
   db: StoreDb,
   schemaVersion: number,
   submission: ObservationHeader,
+  audiencePolicy: AudiencePolicy,
   negative: StoreError | null,
   snapshotValue: RemoteSnapshot | null,
   unsafe: StoreError | null,
@@ -1767,15 +2042,28 @@ function recordObservation(
   const refusal = negative ?? unsafe;
   const recordedCheck =
     negative === null && unsafe !== null ? { ...submission.check, outcome: { kind: "unsafe-fidelity" as const } } : submission.check;
-  db.prepare(
-    "update remote_bindings set verified_at = ?, verification_json = ?, writer_id = ? " +
-      "where generation = ?",
-  ).run(
-    submission.check.checkedAt,
-    JSON.stringify(serializeCheck(recordedCheck)),
-    refusal === null && submission.check.outcome.kind === "verified" ? submission.check.outcome.writerId : null,
-    submission.generation,
-  );
+  if (schemaVersion < 13) {
+    db.prepare(
+      "update remote_bindings set verified_at = ?, verification_json = ?, writer_id = ? " +
+        "where generation = ?",
+    ).run(
+      submission.check.checkedAt,
+      JSON.stringify(serializeCheck(recordedCheck)),
+      refusal === null && submission.check.outcome.kind === "verified" ? submission.check.outcome.writerId : null,
+      submission.generation,
+    );
+  } else {
+    db.prepare(
+      "update remote_bindings set verified_at = ?, verification_json = ?, writer_id = ?, audience_policy = ? " +
+        "where generation = ?",
+    ).run(
+      submission.check.checkedAt,
+      JSON.stringify(serializeCheck(recordedCheck)),
+      refusal === null && submission.check.outcome.kind === "verified" ? submission.check.outcome.writerId : null,
+      audiencePolicy,
+      submission.generation,
+    );
+  }
   if (refusal !== null) {
     db.prepare(
       "update remote_observations set revision = ?, as_of = null, completeness = 'unavailable', code = ?, " +
@@ -1972,7 +2260,7 @@ function replayedOnly(outcome: RemoteIntent | RemoteNoChange, operationId: strin
  * receipt has confirmed the exact event.
  */
 export async function prepareRemoteAdoption(context: StoreContext, request: RemoteAdoptionRequest): Promise<RemoteIntent> {
-  const issueId = linearId(request?.issueId, "issueId");
+  const issueId = anyProviderRecordId(request?.issueId, "issueId");
   const operationId = linearId(request?.operationId, "operationId");
   const adoption = adoptionDocument(request?.adoption);
   const issueRef = adoption.kind === "retain" ? adoption.issueRef : issueRefForOperation(operationId);
@@ -1982,7 +2270,8 @@ export async function prepareRemoteAdoption(context: StoreContext, request: Remo
   });
   if (replay !== null) return replayedOnly(replay, operationId);
   const scope = await readWriteScope(context);
-  selectedBinding(scope.selection);
+  const selected = selectedBinding(scope.selection);
+  providerRecordId(issueId, selected.provider, "issueId");
   const native = scope.snapshot.issues.find((issue) => issue.identity.issueId === issueId);
   if (native === undefined) {
     throw new IssueError("issue.not-found", `Provider issue ${issueId} is not observed in the repository binding; nothing was written.`);
@@ -2019,10 +2308,10 @@ export async function prepareRemoteAdoption(context: StoreContext, request: Remo
   }));
 }
 
-/** note: The provider binding an intent was frozen under, exactly as the cache materialized it. */
-export type RemoteIntentBinding = Readonly<{
+/** note: The Linear provider binding an intent was frozen under. */
+export type LinearRemoteIntentBinding = Readonly<{
   generation: number;
-  selectorCommit: string,
+  selectorCommit: string;
   provider: "linear";
   workspaceId: string;
   teamId: string;
@@ -2030,6 +2319,22 @@ export type RemoteIntentBinding = Readonly<{
   journalIssueId: string;
   writerId: string | null;
 }>;
+
+/** note: The GitHub Issues provider binding an intent was frozen under. */
+export type GitHubRemoteIntentBinding = Readonly<{
+  generation: number;
+  selectorCommit: string;
+  provider: "github";
+  owner: string;
+  repo: string;
+  repositoryId: string;
+  journalIssueId: string;
+  writerId: string | null;
+  audiencePolicy?: AudiencePolicy;
+}>;
+
+/** note: The provider binding an intent was frozen under, exactly as the cache materialized it. */
+export type RemoteIntentBinding = LinearRemoteIntentBinding | GitHubRemoteIntentBinding;
 
 export type RemoteEventChange =
   | Readonly<{
@@ -2228,24 +2533,91 @@ function frozenProjectSubject(
 
 function intentBinding(raw: unknown): RemoteIntentBinding {
   const body = record(raw, "request.binding");
-  allowOnly(body, "request.binding", [
-    "generation", "selectorCommit", "provider", "workspaceId", "teamId", "projectId", "journalIssueId",
-    "writerId",
-  ]);
+  const provider = oneOf(body.provider, ["linear", "github"] as const, "request.binding.provider");
+  if (provider === "linear" && body.audiencePolicy === "public-opt-in") {
+    throw new StoreError(
+      "remote.unsafe-fidelity",
+      "request.binding.audiencePolicy: 'public-opt-in' applies only to GitHub bindings. Remove audiencePolicy or set it to 'private-required'; nothing was written.",
+    );
+  }
   const selectorCommit = text(body.selectorCommit, "request.binding.selectorCommit");
   if (!GIT_OBJECT_ID.test(selectorCommit)) invalid("request.binding.selectorCommit", "must be a Git object id");
   const writerId = nullableString(body.writerId, "request.binding.writerId");
+  if (provider === "github") {
+    allowOnly(body, "request.binding", [
+      "generation", "selectorCommit", "provider", "owner", "repo", "repositoryId", "journalIssueId",
+      "writerId", "audiencePolicy",
+    ]);
+    const audiencePolicy = parseOptionalAudiencePolicy(body.audiencePolicy, "github", "request.binding.audiencePolicy");
+    return {
+      generation: positiveInteger(body.generation, "request.binding.generation"),
+      selectorCommit,
+      provider: "github",
+      owner: githubOwnerSlug(body.owner, "request.binding.owner"),
+      repo: githubRepoSlug(body.repo, "request.binding.repo"),
+      repositoryId: githubId(body.repositoryId, "request.binding.repositoryId"),
+      journalIssueId: githubId(body.journalIssueId, "request.binding.journalIssueId"),
+      writerId: writerId === null ? null : githubId(writerId, "request.binding.writerId"),
+      ...(audiencePolicy === undefined ? {} : { audiencePolicy }),
+    };
+  }
+  allowOnly(body, "request.binding", [
+    "generation", "selectorCommit", "provider", "workspaceId", "teamId", "projectId", "journalIssueId",
+    "writerId", "audiencePolicy",
+  ]);
   return {
     generation: positiveInteger(body.generation, "request.binding.generation"),
-
     selectorCommit,
-    provider: oneOf(body.provider, ["linear"] as const, "request.binding.provider"),
+    provider: "linear",
     workspaceId: linearId(body.workspaceId, "request.binding.workspaceId"),
     teamId: linearId(body.teamId, "request.binding.teamId"),
     projectId: linearId(body.projectId, "request.binding.projectId"),
     journalIssueId: linearId(body.journalIssueId, "request.binding.journalIssueId"),
     writerId: writerId === null ? null : linearId(writerId, "request.binding.writerId"),
   };
+}
+
+function sameBindingRow(stored: Record<string, unknown>, binding: RemoteIntentBinding): boolean {
+  if (
+    stored.selector_commit !== binding.selectorCommit ||
+    stored.provider !== binding.provider ||
+    stored.journal_issue_id !== binding.journalIssueId
+  ) {
+    return false;
+  }
+  if (binding.provider === "linear") {
+    return (
+      stored.workspace_id === binding.workspaceId &&
+      stored.team_id === binding.teamId &&
+      stored.provider_project_id === binding.projectId
+    );
+  }
+  return (
+    stored.github_owner === binding.owner &&
+    stored.github_repo === binding.repo &&
+    stored.github_repository_id === binding.repositoryId
+  );
+}
+
+function bindingAddressesSelected(binding: RemoteIntentBinding, selected: CollaborationSelectorBinding): boolean {
+  if (binding.provider !== selected.provider) return false;
+  if (binding.journalIssueId !== selected.journalIssueId || binding.writerId !== selected.writerId) return false;
+  if (binding.provider === "linear" && selected.provider === "linear") {
+    return (
+      binding.workspaceId === selected.workspaceId &&
+      binding.teamId === selected.teamId &&
+      binding.projectId === selected.projectId
+    );
+  }
+  if (binding.provider === "github" && selected.provider === "github") {
+    return (
+      binding.owner === selected.owner &&
+      binding.repo === selected.repo &&
+      binding.repositoryId === selected.repositoryId &&
+      effectiveAudiencePolicy(binding.audiencePolicy) === effectiveAudiencePolicy(selected.audiencePolicy)
+    );
+  }
+  return false;
 }
 
 function intentExecutionKey(raw: unknown, operationId: string): RemoteIntentExecutionKey {
@@ -2318,7 +2690,7 @@ function intentTarget(raw: unknown, change: RemoteEventChange, binding: RemoteIn
     if (raw !== null && raw !== undefined) invalid("request.target", "must be null for a create");
     return null;
   }
-  const target = linearId(raw, "request.target");
+  const target = providerRecordId(raw, binding.provider, "request.target");
   if (change.kind === "repository-replace" && target !== binding.journalIssueId) {
     invalid("request.target", "must be the selected journal anchor for a project event");
   }
@@ -2344,18 +2716,14 @@ function freezeIntentOn(handle: CollaborationStoreHandle, plan: FreezeRequestPla
   const db = handle.db;
   const stored = db
     .prepare(
-      "select selector_commit, provider, workspace_id, team_id, provider_project_id, journal_issue_id, writer_id " +
+      "select selector_commit, provider, workspace_id, team_id, provider_project_id, " +
+        "github_owner, github_repo, github_repository_id, journal_issue_id, writer_id, audience_policy " +
         "from remote_bindings where generation = ?",
     )
     .get(binding.generation) as Record<string, unknown> | undefined;
   const materialized =
     stored !== undefined &&
-    stored.selector_commit === binding.selectorCommit &&
-    stored.provider === binding.provider &&
-    stored.workspace_id === binding.workspaceId &&
-    stored.team_id === binding.teamId &&
-    stored.provider_project_id === binding.projectId &&
-    stored.journal_issue_id === binding.journalIssueId &&
+    sameBindingRow(stored, binding) &&
     (typeof stored.writer_id === "string" ? stored.writer_id : null) === binding.writerId;
   if (!materialized) {
     throw new StoreError(
@@ -2483,11 +2851,7 @@ export async function prepareRemoteIntent(
   const addresses =
     binding.generation === selection.generation &&
     binding.selectorCommit === selection.commit &&
-    binding.workspaceId === selected.workspaceId &&
-    binding.teamId === selected.teamId &&
-    binding.projectId === selected.projectId &&
-    binding.journalIssueId === selected.journalIssueId &&
-    binding.writerId === selected.writerId;
+    bindingAddressesSelected(binding, selected);
   if (!addresses) {
     throw new StoreError(
       "remote.scope-mismatch",
@@ -3173,11 +3537,12 @@ function settledClaim(row: OutboxIntentRow): SettledClaim | null {
     const recordedKey = row.executionKeyJson === null ? null : (JSON.parse(row.executionKeyJson) as unknown);
     const answer = recordedNoChange(plainJson(parsed.result, "request.result"));
     if (answer === null) invalid("request.result", "must record the no-change answer");
+    const binding = intentBinding(parsed.binding);
     return {
-      binding: intentBinding(parsed.binding),
+      binding,
       kind: oneOf(parsed.kind, REMOTE_CHANGE_KINDS, "request.kind"),
       issueRef: assertIssueRef(text(parsed.issueRef, "request.issueRef")),
-      target: linearId(parsed.target, "request.target"),
+      target: providerRecordId(parsed.target, binding.provider, "request.target"),
       executionKey: recordedKey === null ? null : intentExecutionKey(recordedKey, row.operationId),
       origin: writeOrigin(parsed.origin, "request.origin"),
       answer: answer.answer,
@@ -3198,22 +3563,20 @@ function noSettledClaim(row: OutboxIntentRow, attempt: string): void {
   );
 }
 
-function assertFrozenBinding(db: StoreDb, binding: RemoteIntentBinding, operationId: string): void {
+function assertFrozenBinding(
+  db: StoreDb,
+  binding: RemoteIntentBinding,
+  operationId: string,
+  schemaVersion: number,
+): void {
+  const columns = schemaVersion < 13
+    ? "selector_commit, provider, workspace_id, team_id, provider_project_id, journal_issue_id"
+    : "selector_commit, provider, workspace_id, team_id, provider_project_id, " +
+      "github_owner, github_repo, github_repository_id, journal_issue_id";
   const stored = db
-    .prepare(
-      "select selector_commit, provider, workspace_id, team_id, provider_project_id, journal_issue_id " +
-        "from remote_bindings where generation = ?",
-    )
+    .prepare(`select ${columns} from remote_bindings where generation = ?`)
     .get(binding.generation) as Record<string, unknown> | undefined;
-  if (
-    stored === undefined ||
-    stored.selector_commit !== binding.selectorCommit ||
-    stored.provider !== binding.provider ||
-    stored.workspace_id !== binding.workspaceId ||
-    stored.team_id !== binding.teamId ||
-    stored.provider_project_id !== binding.projectId ||
-    stored.journal_issue_id !== binding.journalIssueId
-  ) {
+  if (stored === undefined || !sameBindingRow(stored, binding)) {
     throw new StoreError(
       "collaboration.stale-binding",
       `Operation ${operationId} was frozen under a binding the cache no longer records at generation ` +
@@ -3353,10 +3716,18 @@ function receiptOutcome(
   }
   if (kind === "confirmed") {
     allowOnly(body, path, ["kind", "identity", "recordId", "event"], errors);
+    const identity = collected(errors, () => issueIdentity(body.identity, `${path}.identity`, errors), {} as ProviderIssueIdentity);
+    const recordId = collected(
+      errors,
+      () => identity.provider === "github" || identity.provider === "linear"
+        ? providerRecordId(body.recordId, identity.provider, `${path}.recordId`)
+        : anyProviderRecordId(body.recordId, `${path}.recordId`),
+      "",
+    );
     return {
       kind,
-      identity: collected(errors, () => issueIdentity(body.identity, `${path}.identity`, errors), {} as ProviderIssueIdentity),
-      recordId: collected(errors, () => linearId(body.recordId, `${path}.recordId`), ""),
+      identity,
+      recordId,
       event: collected(errors, () => frozenEvent(body.event, `${path}.event`, errors), undefined as unknown as RemoteEvent),
     };
   }
@@ -3389,13 +3760,21 @@ function receiptOutcome(
             const recordPath = `${path}.observedRecords[${index}]`;
             const record_ = collected(errors, () => record(entry, recordPath), {} as Record<string, unknown>);
             allowOnly(record_, recordPath, ["identity", "recordId", "event"], errors);
+            const identity = collected(
+              errors,
+              () => issueIdentity(record_.identity, `${recordPath}.identity`, errors),
+              {} as ProviderIssueIdentity,
+            );
+            const recordId = collected(
+              errors,
+              () => identity.provider === "github" || identity.provider === "linear"
+                ? providerRecordId(record_.recordId, identity.provider, `${recordPath}.recordId`)
+                : anyProviderRecordId(record_.recordId, `${recordPath}.recordId`),
+              "",
+            );
             return {
-              identity: collected(
-                errors,
-                () => issueIdentity(record_.identity, `${recordPath}.identity`, errors),
-                {} as ProviderIssueIdentity,
-              ),
-              recordId: collected(errors, () => linearId(record_.recordId, `${recordPath}.recordId`), ""),
+              identity,
+              recordId,
               event: collected(
                 errors,
                 () => frozenEvent(record_.event, `${recordPath}.event`, errors),
@@ -3432,9 +3811,7 @@ function assertReceiptTargets(outcome: RemoteReceiptOutcome, request: StoredRequ
   const kind = request.request.event.change.kind;
   const expectedIssue = kind === "issue-create" ? null : request.request.target;
   if (
-    outcome.identity.workspaceId !== scope.workspaceId ||
-    outcome.identity.teamId !== scope.teamId ||
-    outcome.identity.projectId !== scope.projectId ||
+    !sameScope(outcome.identity, scope) ||
     (expectedIssue !== null && outcome.identity.issueId !== expectedIssue) ||
     (expectedIssue === null && outcome.identity.issueId === scope.journalIssueId)
   ) {
@@ -3504,12 +3881,7 @@ function assertConflictEvidence(outcome: RemoteReceiptOutcome, request: StoredRe
   const heads: string[] = [];
   for (const observed of outcome.observedRecords) {
     const identity = observed.identity;
-    if (
-      identity.workspaceId !== scope.workspaceId ||
-      identity.teamId !== scope.teamId ||
-      identity.projectId !== scope.projectId ||
-      identity.issueId !== frozen.target
-    ) {
+    if (!sameScope(identity, scope) || identity.issueId !== frozen.target) {
       return foreign("observes a record outside the intent's bound target", { observedIssue: identity.issueId });
     }
     if (recordIds.has(observed.recordId)) {
@@ -3658,7 +4030,7 @@ async function recordReceiptEvidence(
 ): Promise<RemoteIntentRead> {
   const envelope = receiptEnvelope(raw, source);
   return withRemoteCacheRecoveryWrite(context, (handle) => {
-    const settled = settleReceiptOn(handle.db, envelope, source, admittedLane(context));
+    const settled = settleReceiptOn(handle.db, envelope, source, admittedLane(context), handle.authority.schemaVersion);
     if (settled.invalidate === "confirmed") {
       invalidateConfirmedBase(handle.db, settled.generation);
     } else if (settled.invalidate === "conflict") {
@@ -3682,6 +4054,7 @@ function settleReceiptOn(
   envelope: RemoteReceiptEnvelope,
   source: "receipt" | "reconcile",
   lane: SettledLane,
+  schemaVersion: number,
 ): SettledReceipt {
   const row = intentRow(db, envelope.operationId);
   noSettledClaim(row, "A receipt names what one dispatched attempt observed, and this claim was never sent.");
@@ -3734,7 +4107,7 @@ function settleReceiptOn(
     .get(envelope.operationId, receiptHash) as { found?: number } | undefined;
   if (recorded !== undefined) {
     return {
-      read: intentRead(db, row, stored, readPermission(db, row.generation)),
+      read: intentRead(db, row, stored, readPermission(db, row.generation, schemaVersion)),
       generation: row.generation,
 
       issueRef,
@@ -3805,7 +4178,7 @@ function settleReceiptOn(
     invalidate = "conflict";
   }
   return {
-    read: intentRead(db, intentRow(db, envelope.operationId), stored, readPermission(db, row.generation)),
+    read: intentRead(db, intentRow(db, envelope.operationId), stored, readPermission(db, row.generation, schemaVersion)),
     generation: row.generation,
 
     issueRef,
@@ -4216,7 +4589,7 @@ async function admitManifest(
     const generation = scope.binding.generation;
 
     assertScopeCurrent(
-      scopeRow(db, generation),
+      scopeRow(db, generation, handle.authority.schemaVersion),
       scope.binding,
       (detail): never => {
         throw new StoreError(
@@ -5003,7 +5376,7 @@ export async function dispatchRemoteBatch(
       } satisfies RemoteBatchDispatch;
     }
     const stored = storedRequest(item);
-    assertFrozenBinding(db, stored.request.binding, item.operationId);
+    assertFrozenBinding(db, stored.request.binding, item.operationId, handle.authority.schemaVersion);
     const asOf = typeof batch.as_of === "string" ? batch.as_of : null;
     const observation = {
       generation,
@@ -5041,11 +5414,11 @@ export async function dispatchRemoteBatch(
         );
       }
       const writerId = (() => {
-        const scope = scopeRow(db, generation);
+        const scope = scopeRow(db, generation, handle.authority.schemaVersion);
         return typeof scope?.writer_id === "string" ? scope.writer_id : null;
       })();
       if (
-        readPermission(db, generation) !== "full" ||
+        readPermission(db, generation, handle.authority.schemaVersion) !== "full" ||
         stored.request.binding.writerId === null ||
         writerId !== stored.request.binding.writerId
       ) {
@@ -5177,7 +5550,7 @@ export async function recordRemoteBatchReceipt(context: StoreContext, raw: unkno
           },
         );
       }
-      const settled = settleReceiptOn(db, envelope, "receipt", lane);
+      const settled = settleReceiptOn(db, envelope, "receipt", lane, handle.authority.schemaVersion);
       if (settled.invalidate !== null) invalidated = true;
       if (settled.invalidate === "conflict") conflicted = true;
       items.push({
@@ -5274,8 +5647,8 @@ function claimIntentRead(
   };
 }
 
-function readPermission(db: StoreDb, generation: number): "full" | "metadata" {
-  const scope = scopeRow(db, generation);
+function readPermission(db: StoreDb, generation: number, schemaVersion: number): "full" | "metadata" {
+  const scope = scopeRow(db, generation, schemaVersion);
   if (
     scope === undefined ||
     typeof scope.verification_json !== "string" ||
@@ -5306,13 +5679,13 @@ export async function readRemoteIntent(context: StoreContext, operationId: strin
     const claim = settledClaim(row);
     const stored = claim === null ? storedRequest(row) : null;
     const frozenBinding = claim === null ? stored!.request.binding : claim.binding;
-    assertFrozenBinding(handle.db, frozenBinding, target);
+    assertFrozenBinding(handle.db, frozenBinding, target, handle.authority.schemaVersion);
     const admitted =
       row.generation === lane.generation &&
       frozenBinding.selectorCommit === lane.selectorCommit &&
       laneStillRecorded(context, lane) &&
       laneStillPublished(context, lane);
-    const disclosure = admitted ? readPermission(handle.db, row.generation) : "metadata";
+    const disclosure = admitted ? readPermission(handle.db, row.generation, handle.authority.schemaVersion) : "metadata";
     return claim === null
       ? intentRead(handle.db, row, stored!, disclosure)
       : claimIntentRead(handle.db, row, claim, disclosure);
@@ -5321,12 +5694,16 @@ export async function readRemoteIntent(context: StoreContext, operationId: strin
   }
 }
 
-function scopeRow(db: StoreDb, generation: number): Record<string, unknown> | undefined {
+function scopeRow(db: StoreDb, generation: number, schemaVersion: number): Record<string, unknown> | undefined {
+  const columns = schemaVersion < 13
+    ? "b.selector_commit, b.provider, b.workspace_id, b.team_id, b.provider_project_id, b.journal_issue_id, " +
+      "b.writer_id, b.verified_at, b.verification_json, o.revision, o.as_of, o.completeness, o.snapshot_json"
+    : "b.selector_commit, b.provider, b.workspace_id, b.team_id, b.provider_project_id, " +
+      "b.github_owner, b.github_repo, b.github_repository_id, b.journal_issue_id, " +
+      "b.writer_id, b.audience_policy, b.verified_at, b.verification_json, o.revision, o.as_of, o.completeness, o.snapshot_json";
   return (db
     .prepare(
-      "select b.selector_commit, b.provider, b.workspace_id, b.team_id, b.provider_project_id, b.journal_issue_id, " +
-        "b.writer_id, b.verified_at, b.verification_json, o.revision, o.as_of, o.completeness, o.snapshot_json " +
-        "from remote_bindings b left join remote_observations o " +
+      `select ${columns} from remote_bindings b left join remote_observations o ` +
         "on o.generation = b.generation " +
         "where b.generation = ?",
     )
@@ -5408,7 +5785,7 @@ function forkObservationOf(raw: unknown, operationId?: string): ForkObservation 
   if (!Array.isArray(raw.heads) || raw.heads.length === 0) return refuse("names no fork head");
   const heads = raw.heads.map((entry, index) => {
     if (!isRecord(entry)) return refuse(`has an unreadable head at index ${String(index)}`);
-    if (typeof entry.recordId !== "string" || !LINEAR_ID.test(entry.recordId)) {
+    if (typeof entry.recordId !== "string" || (!LINEAR_ID.test(entry.recordId) && !isGitHubId(entry.recordId))) {
       return refuse(`has no provider record id at index ${String(index)}`);
     }
     if (typeof entry.issueRef !== "string" || !ISSUE_REF_PATTERN.test(entry.issueRef)) {
@@ -5441,8 +5818,9 @@ function assertDispatchBase(
   row: OutboxIntentRow,
   stored: StoredRequest,
   observation: ForkObservation | null,
+  schemaVersion: number,
 ): void {
-  const scope = scopeRow(db, row.generation);
+  const scope = scopeRow(db, row.generation, schemaVersion);
   const refuse = (detail: string, facts: Record<string, unknown> = {}): never => {
     throw new StoreError(
       "remote.dispatch-refused",
@@ -5772,8 +6150,8 @@ export function conflictMerged(
   return repairContinued(db, repair.request.binding, remoteEventHead(repair.request.event), heads[0]);
 }
 
-function storedSnapshot(db: StoreDb, generation: number): RemoteSnapshot | null {
-  const scope = scopeRow(db, generation);
+function storedSnapshot(db: StoreDb, generation: number, schemaVersion: number): RemoteSnapshot | null {
+  const scope = scopeRow(db, generation, schemaVersion);
   if (scope === undefined || typeof scope.snapshot_json !== "string") return null;
   try {
     return JSON.parse(scope.snapshot_json) as RemoteSnapshot;
@@ -5856,7 +6234,7 @@ export async function dispatchRemoteIntent(
     }
     noSettledClaim(row, "Only an enqueued intent is dispatched, and this claim was already carried by the observation.");
     const stored = storedRequest(row);
-    assertFrozenBinding(db, stored.request.binding, target);
+    assertFrozenBinding(db, stored.request.binding, target, handle.authority.schemaVersion);
     if (row.generation !== selection.generation) {
       throw new StoreError(
         "collaboration.stale-binding",
@@ -5901,7 +6279,7 @@ export async function dispatchRemoteIntent(
     const observation =
       resolution && forkObservation !== undefined && forkObservation !== null ? forkObservationOf(forkObservation, target) : null;
     const chain = outboxChain(db, row.generation);
-    const snapshot = storedSnapshot(db, row.generation);
+    const snapshot = storedSnapshot(db, row.generation, handle.authority.schemaVersion);
     const blocking = db
       .prepare(
         "select operation_id, state from remote_outbox where generation = ? " +
@@ -5941,7 +6319,7 @@ export async function dispatchRemoteIntent(
         );
       }
     }
-    const scope = scopeRow(db, row.generation);
+    const scope = scopeRow(db, row.generation, handle.authority.schemaVersion);
     if (scope === undefined) {
       throw new StoreError(
         "collaboration.stale-binding",
@@ -5950,7 +6328,7 @@ export async function dispatchRemoteIntent(
       );
     }
     assertDispatchScope(scope, stored, target, row.resolves !== null);
-    assertDispatchBase(db, row, stored, observation);
+    assertDispatchBase(db, row, stored, observation, handle.authority.schemaVersion);
     const attemptId = randomUUID();
     const at = nowRfc3339();
     const changed = db
@@ -6051,7 +6429,7 @@ export async function prepareRemoteResolution(
     const original = intentRow(db, conflicted);
     noSettledClaim(original, "A reviewed resolution needs a conflicted fork, and a settled claim has no fork.");
     const stored = storedRequest(original);
-    assertFrozenBinding(db, stored.request.binding, conflicted);
+    assertFrozenBinding(db, stored.request.binding, conflicted, handle.authority.schemaVersion);
     assertAdmittedLane(admittedLane(context), original, stored.request.binding, conflicted, "a reviewed resolution");
     const binding = stored.request.binding;
     const event = remoteEvent(resolution.event, binding, undefined, "resolution.event");
@@ -6251,7 +6629,7 @@ export async function abandonRemoteIntent(
     noSettledClaim(row, "An abandonment names an unpublished request, and this claim was already settled by the observation.");
     const stored = storedRequest(row);
     assertAdmittedLane(admittedLane(context), row, stored.request.binding, operationId, "an abandonment");
-    const disclosure = readPermission(db, row.generation);
+    const disclosure = readPermission(db, row.generation, handle.authority.schemaVersion);
     if (row.state === "abandoned") {
       const retained = disclosure === "full" ? ` (${String(row.abandonReason)})` : "";
       throw new StoreError(
@@ -6314,16 +6692,36 @@ function materializedIntentBinding(scope: Record<string, unknown>): RemoteIntent
     }
     return value;
   };
-  return {
-    generation: 0,
-    selectorCommit: text_(scope.selector_commit, "selector commit"),
-    provider: "linear",
-    workspaceId: text_(scope.workspace_id, "workspace id"),
-    teamId: text_(scope.team_id, "team id"),
-    projectId: text_(scope.provider_project_id, "provider project id"),
-    journalIssueId: text_(scope.journal_issue_id, "journal issue id"),
-    writerId: typeof scope.writer_id === "string" ? scope.writer_id : null,
-  };
+  const provider = scope.provider;
+  if (provider === "github") {
+    return {
+      generation: 0,
+      selectorCommit: text_(scope.selector_commit, "selector commit"),
+      provider: "github",
+      owner: text_(scope.github_owner, "GitHub owner"),
+      repo: text_(scope.github_repo, "GitHub repo"),
+      repositoryId: text_(scope.github_repository_id, "GitHub repository id"),
+      journalIssueId: text_(scope.journal_issue_id, "journal issue id"),
+      writerId: typeof scope.writer_id === "string" ? scope.writer_id : null,
+      audiencePolicy: audiencePolicyFromRow(scope.audience_policy),
+    };
+  }
+  if (provider === "linear") {
+    return {
+      generation: 0,
+      selectorCommit: text_(scope.selector_commit, "selector commit"),
+      provider: "linear",
+      workspaceId: text_(scope.workspace_id, "workspace id"),
+      teamId: text_(scope.team_id, "team id"),
+      projectId: text_(scope.provider_project_id, "provider project id"),
+      journalIssueId: text_(scope.journal_issue_id, "journal issue id"),
+      writerId: typeof scope.writer_id === "string" ? scope.writer_id : null,
+    };
+  }
+  throw new StoreError(
+    "collaboration.unreadable",
+    `The cache's repository binding carries unsupported provider '${String(provider)}'; nothing was enqueued.`,
+  );
 }
 
 function traversalCurrent(asOf: unknown): boolean {
@@ -6355,7 +6753,7 @@ async function readWriteScope(context: StoreContext): Promise<ObservedScope> {
   }
   const handle = await openRemoteCache(context, "read", { location, binding });
   try {
-    const scope = scopeRow(handle.db, binding.generation);
+    const scope = scopeRow(handle.db, binding.generation, handle.authority.schemaVersion);
     if (scope === undefined) {
       throw new StoreError(
         "remote.scope-mismatch",
@@ -6749,7 +7147,9 @@ export async function prepareRemoteIssueWrite(
         : null
       : issueRefForOperation(operationId));
   const replayTarget =
-    addressedIssue === undefined || !UUID.test(addressedIssue) ? undefined : linearId(addressedIssue, "issueId");
+    addressedIssue === undefined || (!UUID.test(addressedIssue) && !isGitHubId(addressedIssue))
+      ? undefined
+      : anyProviderRecordId(addressedIssue, "issueId");
 
   const replay = await replayedIntent(
     context,
