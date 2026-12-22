@@ -23,7 +23,7 @@
   },
   "files": ["dist"],
   "scripts": {
-    "build": "bun run src/dashboard/build-web.ts && rm -rf dist && bun run scripts/build.ts && bunx tsc",
+    "build": "bun run src/dashboard/build-web.ts && bun run ../cli/web-view/build.ts && rm -rf dist && bun run scripts/build.ts && bunx tsc",
     "test": "bun run src/dashboard/build-web.ts && bun test --parallel --timeout 30000"
   },
   "dependencies": {
