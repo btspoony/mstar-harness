@@ -1373,3 +1373,104 @@ describe("selector observation withdrawal", () => {
     expect(existsSync(out)).toBe(false);
   });
 });
+
+const SELECTED_GITHUB_REPO = {
+  provider: "github",
+  owner: "acme",
+  repo: "widgets",
+  repositoryId: "123456789",
+  journalIssueId: "987654321",
+  writerId: "420001",
+} as const;
+
+describe("GitHub selector bindings and audience policy", () => {
+  test("accepts a valid GitHub selector binding and defaults audiencePolicy to private-required", () => {
+    const origin = makeSelectorOrigin();
+    origin.publish(selectorPayload({ binding: SELECTED_GITHUB_REPO }));
+    const repo = remoteRepo(origin.bare);
+    const resolved = resolveAt(repo);
+    expect(resolved.selection?.binding).toEqual({
+      ...SELECTED_GITHUB_REPO,
+      audiencePolicy: "private-required",
+    });
+  });
+
+  test("accepts explicit private-required and public-opt-in on GitHub bindings", () => {
+    for (const audiencePolicy of ["private-required", "public-opt-in"] as const) {
+      const origin = makeSelectorOrigin();
+      origin.publish(selectorPayload({ binding: { ...SELECTED_GITHUB_REPO, audiencePolicy } }));
+      const repo = remoteRepo(origin.bare);
+      expect(resolveAt(repo).selection?.binding).toEqual({
+        ...SELECTED_GITHUB_REPO,
+        audiencePolicy,
+      });
+    }
+  });
+
+  test("accepts Linear bindings with omitted or private-required audiencePolicy", () => {
+    const origin = makeSelectorOrigin();
+    origin.publish(selectorPayload({ binding: { ...SELECTED_PROJECT, audiencePolicy: "private-required" } }));
+    const repo = remoteRepo(origin.bare);
+    expect(resolveAt(repo).selection?.binding).toEqual(SELECTED_PROJECT);
+  });
+
+  test("refuses Linear bindings with public-opt-in using remote.unsafe-fidelity and recovery", () => {
+    const origin = makeSelectorOrigin();
+    origin.publish(selectorPayload({ binding: { ...SELECTED_PROJECT, audiencePolicy: "public-opt-in" } }));
+    const repo = remoteRepo(origin.bare);
+    const failure = refusal(() => resolveAt(repo));
+    expect(failure.code).toBe("remote.unsafe-fidelity");
+    expect(failure.message).toContain("public-opt-in");
+    expect(failure.recovery).toContain("private-required");
+  });
+
+  for (const field of ["repositoryId", "journalIssueId", "writerId"] as const) {
+    test(`rejects non-canonical GitHub ${field} values (#number, leading zero, zero, node ID, title)`, () => {
+      const origin = makeSelectorOrigin();
+      const repo = remoteRepo(origin.bare);
+      for (const badId of ["#42", "0123", "0", "R_kgDOABCDEF", "Issue Title", "123456789012345678901"]) {
+        origin.publish(selectorPayload({ binding: { ...SELECTED_GITHUB_REPO, [field]: badId } }));
+        const failure = refusal(() => resolveAt(repo));
+        expect(failure.code).toBe("remote.selector-unavailable");
+        expect(failure.message).toContain(field);
+      }
+    });
+  }
+
+  test("rejects non-normalized GitHub owner and repo slugs", () => {
+    const origin = makeSelectorOrigin();
+    const repo = remoteRepo(origin.bare);
+    for (const badOwner of ["", "Acme", "-acme", "acme-", `a${"b".repeat(39)}`]) {
+      origin.publish(selectorPayload({ binding: { ...SELECTED_GITHUB_REPO, owner: badOwner } }));
+      const failure = refusal(() => resolveAt(repo));
+      expect(failure.code).toBe("remote.selector-unavailable");
+      expect(failure.message).toContain("owner");
+    }
+    for (const badRepo of ["", ".", "..", "widgets.git", "Widgets", "a".repeat(101)]) {
+      origin.publish(selectorPayload({ binding: { ...SELECTED_GITHUB_REPO, repo: badRepo } }));
+      const failure = refusal(() => resolveAt(repo));
+      expect(failure.code).toBe("remote.selector-unavailable");
+      expect(failure.message).toContain("repo");
+    }
+  });
+
+  test("rejects mixed Linear/GitHub binding fields and unsupported providers or audience policies", () => {
+    const origin = makeSelectorOrigin();
+    const repo = remoteRepo(origin.bare);
+    const cases: readonly Record<string, unknown>[] = [
+      { ...SELECTED_GITHUB_REPO, workspaceId: SELECTED_PROJECT.workspaceId },
+      { ...SELECTED_GITHUB_REPO, teamId: SELECTED_PROJECT.teamId },
+      { ...SELECTED_GITHUB_REPO, projectId: SELECTED_PROJECT.projectId },
+      { ...SELECTED_PROJECT, owner: "acme" },
+      { ...SELECTED_PROJECT, repo: "widgets" },
+      { ...SELECTED_PROJECT, repositoryId: "123456" },
+      { ...SELECTED_GITHUB_REPO, provider: "gitlab" },
+      { ...SELECTED_GITHUB_REPO, audiencePolicy: "public" },
+    ];
+    for (const binding of cases) {
+      origin.publish(selectorPayload({ binding }));
+      const failure = refusal(() => resolveAt(repo));
+      expect(failure.code).toBe("remote.selector-unavailable");
+    }
+  });
+});

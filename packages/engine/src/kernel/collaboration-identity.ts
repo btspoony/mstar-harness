@@ -22,8 +22,11 @@ export const AUTHORITY_FILE = "authority.json";
 export const COLLABORATION_BINDING_FILE = "collaboration-binding.json";
 const SELECTOR_OBSERVATION_FILE = "collaboration-selector-observation.json";
 
-/** note: The repository's optional dedicated Linear project binding. */
-export type CollaborationSelectorBinding = Readonly<{
+/** note: Whether a remote binding requires a private provider repository or opts into a public one. */
+export type AudiencePolicy = "private-required" | "public-opt-in";
+
+/** note: The repository's dedicated Linear project binding. */
+export type LinearSelectorBinding = Readonly<{
   provider: "linear";
   workspaceId: string;
   teamId: string;
@@ -31,6 +34,20 @@ export type CollaborationSelectorBinding = Readonly<{
   journalIssueId: string;
   writerId: string;
 }>;
+
+/** note: The repository's dedicated GitHub Issues repository binding. */
+export type GitHubSelectorBinding = Readonly<{
+  provider: "github";
+  owner: string;
+  repo: string;
+  repositoryId: string;
+  journalIssueId: string;
+  writerId: string;
+  audiencePolicy?: AudiencePolicy;
+}>;
+
+/** note: The repository's optional dedicated remote provider binding. */
+export type CollaborationSelectorBinding = LinearSelectorBinding | GitHubSelectorBinding;
 
 /** note: The prior active generation a transition supersedes. */
 export type CollaborationSelectorPrevious = Readonly<{
@@ -87,7 +104,8 @@ export type CollaborationIdentityCode =
   | "collaboration.mode-invalid"
   | "collaboration.stale-binding"
   | "collaboration.withdrawal-refused"
-  | "remote.selector-unavailable";
+  | "remote.selector-unavailable"
+  | "remote.unsafe-fidelity";
 
 /** Named refusal: a stable code plus the exact supported recovery. */
 export class CollaborationIdentityError extends Error {
@@ -343,11 +361,55 @@ function nonEmpty(value: unknown): value is string {
 }
 
 const LINEAR_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** note: Canonical base-10 GitHub REST numeric `id` / GraphQL `databaseId` (rejects `#number`, leading zeros, and node IDs). */
+export const GITHUB_ID = /^[1-9][0-9]{0,19}$/;
+/** note: Normalized lowercase GitHub owner login slug. */
+export const GITHUB_OWNER = /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+/** note: Normalized lowercase GitHub repository name slug (rejecting `.`, `..`, and trailing `.git`). */
+export const GITHUB_REPO = /^[a-z0-9._-]{1,100}$/;
 
 const CANONICAL_SHA256 = /^[0-9a-f]{64}$/;
 
 function providerId(value: unknown): value is string {
   return typeof value === "string" && LINEAR_ID.test(value);
+}
+
+/** Check whether a value is a canonical base-10 GitHub immutable numeric id. */
+export function isGitHubId(value: unknown): value is string {
+  return typeof value === "string" && GITHUB_ID.test(value);
+}
+
+/** Check whether a value is a normalized lowercase GitHub owner login slug. */
+export function isGitHubOwner(value: unknown): value is string {
+  return typeof value === "string" && GITHUB_OWNER.test(value);
+}
+
+/** Check whether a value is a normalized lowercase GitHub repository name slug. */
+export function isGitHubRepo(value: unknown): value is string {
+  return typeof value === "string" && GITHUB_REPO.test(value) && value !== "." && value !== ".." && !value.endsWith(".git");
+}
+
+const LINEAR_PUBLIC_OPT_IN_RECOVERY =
+  `Remove audiencePolicy or set audiencePolicy to 'private-required' on the Linear selector binding in ` +
+  `${AUTHORITY_FILE}, publish the reviewed ${AUTHORITY_REF}, and re-run; 'public-opt-in' applies only to GitHub bindings`;
+
+/** Parse and validate `audiencePolicy` for the given provider (omission defaults to `"private-required"`). */
+export function parseAudiencePolicy(raw: unknown, provider: "linear" | "github"): AudiencePolicy {
+  if (raw === undefined) return "private-required";
+  if (raw !== "private-required" && raw !== "public-opt-in") {
+    selectorUnavailable(
+      `The selector binding's audiencePolicy ${JSON.stringify(raw)} is not 'private-required' or 'public-opt-in'`,
+    );
+  }
+  if (provider === "linear" && raw === "public-opt-in") {
+    throw new CollaborationIdentityError(
+      "remote.unsafe-fidelity",
+      `The selector's Linear binding declares audiencePolicy 'public-opt-in', which applies only to GitHub bindings. ` +
+        LINEAR_PUBLIC_OPT_IN_RECOVERY,
+      LINEAR_PUBLIC_OPT_IN_RECOVERY,
+    );
+  }
+  return raw;
 }
 
 function positiveInteger(value: unknown, name: string): number {
@@ -369,18 +431,60 @@ function parseSelectorBinding(raw: unknown, mode: CollaborationMode): Collaborat
   if (Object.hasOwn(binding, "projects") || Object.hasOwn(binding, "binding")) {
     selectorUnavailable("The selector's binding repeats another binding list");
   }
-  if (binding.provider !== "linear") selectorUnavailable("The selector binding's provider is not linear");
-  for (const key of ["workspaceId", "teamId", "projectId", "journalIssueId", "writerId"]) {
-    if (!providerId(binding[key])) selectorUnavailable(`The selector binding's ${key} is not an immutable provider id`);
+  if (binding.provider === "linear") {
+    for (const forbidden of ["owner", "repo", "repositoryId"]) {
+      if (Object.hasOwn(binding, forbidden)) {
+        selectorUnavailable(`The selector's Linear binding must not carry GitHub field ${forbidden}`);
+      }
+    }
+    parseAudiencePolicy(binding.audiencePolicy, "linear");
+    for (const key of ["workspaceId", "teamId", "projectId", "journalIssueId", "writerId"]) {
+      if (!providerId(binding[key])) selectorUnavailable(`The selector binding's ${key} is not an immutable provider id`);
+    }
+    return {
+      provider: "linear",
+      workspaceId: binding.workspaceId as string,
+      teamId: binding.teamId as string,
+      projectId: binding.projectId as string,
+      journalIssueId: binding.journalIssueId as string,
+      writerId: binding.writerId as string,
+    };
   }
-  return {
-    provider: "linear",
-    workspaceId: binding.workspaceId as string,
-    teamId: binding.teamId as string,
-    projectId: binding.projectId as string,
-    journalIssueId: binding.journalIssueId as string,
-    writerId: binding.writerId as string,
-  };
+  if (binding.provider === "github") {
+    for (const forbidden of ["workspaceId", "teamId", "projectId"]) {
+      if (Object.hasOwn(binding, forbidden)) {
+        selectorUnavailable(`The selector's GitHub binding must not carry Linear field ${forbidden}`);
+      }
+    }
+    if (!isGitHubOwner(binding.owner)) {
+      selectorUnavailable(
+        "The selector binding's owner is not a normalized lowercase GitHub owner login",
+      );
+    }
+    if (!isGitHubRepo(binding.repo)) {
+      selectorUnavailable(
+        "The selector binding's repo is not a normalized lowercase GitHub repository name (must not be '.', '..', or end with '.git')",
+      );
+    }
+    for (const key of ["repositoryId", "journalIssueId", "writerId"]) {
+      if (!isGitHubId(binding[key])) {
+        selectorUnavailable(
+          `The selector binding's ${key} is not a canonical base-10 GitHub numeric id (rejecting '#number', leading zeros, and node IDs)`,
+        );
+      }
+    }
+    const audiencePolicy = parseAudiencePolicy(binding.audiencePolicy, "github");
+    return {
+      provider: "github",
+      owner: binding.owner,
+      repo: binding.repo,
+      repositoryId: binding.repositoryId as string,
+      journalIssueId: binding.journalIssueId as string,
+      writerId: binding.writerId as string,
+      audiencePolicy,
+    };
+  }
+  selectorUnavailable("The selector binding's provider must be 'linear' or 'github'");
 }
 
 function parseSelectorPrevious(raw: unknown, generation: number): CollaborationSelectorPrevious | null {
@@ -707,7 +811,7 @@ const CACHE_OUTBOX_SCHEMA_VERSION = 3;
  * `COLLABORATION_MIGRATIONS` owns. It is restated here because importing that module would close a
  * kernel cycle, and a parity test pins the two together (`collaboration-identity.test.ts`).
  */
-export const DECLARED_COLLABORATION_SCHEMA_VERSION = 12;
+export const DECLARED_COLLABORATION_SCHEMA_VERSION = 13;
 
 function recordedBinding(context: StoreContext, repoKey: string): RecordedBinding | null {
   const path = join(context.harnessDir, COLLABORATION_BINDING_FILE);

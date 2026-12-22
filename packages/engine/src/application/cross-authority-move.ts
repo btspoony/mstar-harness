@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   collaborationLocationOfRepoKey,
+  isGitHubId,
   resolveCollaborationLocation,
   type CollaborationLocation,
 } from "../kernel/collaboration-identity.js";
@@ -85,6 +86,7 @@ export {
 
 const routeIsRemoteSourced = (route: IssueMoveRoute): boolean => route.startsWith("remote-");
 const PROVIDER_ISSUE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const isRemoteProviderRecordId = (value: string): boolean => PROVIDER_ISSUE_ID.test(value) || isGitHubId(value);
 
 let moveGapForTest: ((point: "stage" | "switch" | "discard") => void | Promise<void>) | undefined;
 export function setMoveGapForTest(
@@ -1710,9 +1712,9 @@ function assertAdmissionConfirmed(
   if (handoff.destinationIssueId === null) {
     return refusal("names no admitted record, and a real admission always names the provider issue it adopted");
   }
-  if (!PROVIDER_ISSUE_ID.test(handoff.destinationIssueId)) {
+  if (!isRemoteProviderRecordId(handoff.destinationIssueId)) {
     return refusal(
-      `names admitted record ${handoff.destinationIssueId}, which is not a provider issue id; a real admission always ` +
+      `names admitted record ${handoff.destinationIssueId}, which is not a provider issue id (Linear UUID or canonical base-10 GitHub numeric id); a real admission always ` +
         `names the provider record the confirmed create landed as`,
     );
   }
@@ -1728,9 +1730,9 @@ function assertAdmissionConfirmed(
       `names create step ${confirmation.operationId}, not the ${createOperationId} this move freezes`,
     );
   }
-  if (!PROVIDER_ISSUE_ID.test(confirmation.providerIssueId)) {
+  if (!isRemoteProviderRecordId(confirmation.providerIssueId)) {
     return refusal(
-      `confirms provider record ${confirmation.providerIssueId}, which is not a provider issue id`,
+      `confirms provider record ${confirmation.providerIssueId}, which is not a provider issue id (Linear UUID or canonical base-10 GitHub numeric id)`,
     );
   }
   if (confirmation.providerIssueId !== handoff.destinationIssueId) {

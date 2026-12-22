@@ -16,7 +16,7 @@ Lifecycle-independent (Layer 3 pure domain method). Load on demand from the call
 ## Mode dispatch
 
 - **`local` / `mirror`** — local issue/milestone/binding work uses this page; to mirror local issues to Linear or ingest Linear state back, open `references/linear-mirror.md`.
-- **`remote`** — a provider-authoritative checkout binds provider scope, observes, adopts, dispatches queued effects and migrates through `references/remote-provider.md`. A `local`/`mirror` checkout has no checked remote selector.
+- **`remote`** — a provider-authoritative checkout (`linear | github`) binds provider scope, observes, adopts, dispatches queued effects and migrates through `references/remote-provider.md`. A `local`/`mirror` checkout has no checked remote selector.
 
 ## Repository Linear binding（0..1 可选）
 
@@ -84,6 +84,6 @@ Live capture and closure use § Issue capture and contract §4 closure authority
 
 - **`mstar-artifacts`**（`mstar-artifacts/references/status-and-residuals.md`）— 需要 severity/lifecycle 语义、findings cleanup mode 全文或 close 协议时打开；字段语义 SSOT：severity 含义与门禁关系、findings cleanup modes 全文、close 协议、engine-check 查询示例
 - `references/linear-mirror.md` — 运行 `mstar issue-sync pending|apply|ingest`、配置宿主 Linear MCP / DSH `@deepseek-ai/dsh-linear` 连接器时打开
-- `references/remote-provider.md` — 进入 `remote` provider-authoritative checkout 的 bind / observe / adopt / outbox / migration 流程时打开
+- `references/remote-provider.md` — 进入 `remote`（`linear | github`）provider-authoritative checkout 的 bind / observe / adopt / outbox / migration 流程时打开
 - **`mstar-conventions`** — `{NOTES_DIR}` / `{WORKFLOW_DIR}` 路径符号、`.mstarc` 声明、gitignore 策略
 - **`mstar-review-qc`** — PM QC 编排与 findings 捕获 / QC gate（PM 同轮必读）

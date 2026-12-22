@@ -38,6 +38,13 @@ import {
   type IssueRef,
 } from "./contracts.js";
 import {
+  COLLABORATION_GITHUB_PROVIDER_NAME,
+  COLLABORATION_GITHUB_PROVIDER_SQL,
+  COLLABORATION_GITHUB_PROVIDER_VERSION,
+  REMOTE_BINDINGS_PROVIDER_COLUMNS_CHECK,
+  applyCollaborationGitHubProvider,
+} from "./collaboration-github-provider.js";
+import {
   COLLABORATION_REPOSITORY_SCOPE_NAME,
   COLLABORATION_REPOSITORY_SCOPE_SQL,
   COLLABORATION_REPOSITORY_SCOPE_VERSION,
@@ -1024,7 +1031,13 @@ const COLLABORATION_REPOSITORY_SCOPE_SCHEMA: Migration = {
   sql: COLLABORATION_REPOSITORY_SCOPE_SQL,
 };
 
-/** note: The lane's ordered migrations: v1 is immutable; v2, the v3 outbox, the v4 move ledger, the v5 route, v6, v7, the v8 catalog home, the v9 remote batch, the v10 batch state, the v11 catalog-free ledgers and the v12 repository-scope cut are appended. */
+const COLLABORATION_GITHUB_PROVIDER_SCHEMA: Migration = {
+  version: COLLABORATION_GITHUB_PROVIDER_VERSION,
+  name: COLLABORATION_GITHUB_PROVIDER_NAME,
+  sql: COLLABORATION_GITHUB_PROVIDER_SQL,
+};
+
+/** note: The lane's ordered migrations: v1 is immutable; v2 through v13 (the GitHub provider widening) are appended. */
 export const COLLABORATION_MIGRATIONS: readonly Migration[] = [
   COLLABORATION_SCHEMA,
   COLLABORATION_REMOTE_SCHEMA,
@@ -1038,6 +1051,7 @@ export const COLLABORATION_MIGRATIONS: readonly Migration[] = [
   COLLABORATION_BATCH_STATE_SCHEMA,
   COLLABORATION_CATALOG_FREE_SCHEMA,
   COLLABORATION_REPOSITORY_SCOPE_SCHEMA,
+  COLLABORATION_GITHUB_PROVIDER_SCHEMA,
 ];
 
 const COLLABORATION_REMOTE_TABLES: readonly string[] = [
@@ -1299,8 +1313,8 @@ export const COLLABORATION_V11_COLUMNS: Readonly<Record<string, readonly string[
   ),
 };
 
-/** The current v12 inventory: v11 without project tiers, with repository milestones and singleton remote tables. */
-export const COLLABORATION_CURRENT_COLUMNS: Readonly<Record<string, readonly string[]>> = {
+/** The v12 inventory: v11 without project tiers, with repository milestones and singleton remote tables. */
+export const COLLABORATION_V12_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   ...Object.fromEntries(
     Object.entries(COLLABORATION_V11_COLUMNS).filter(([table]) => !COLLABORATION_DROPPED_TABLES.includes(table)),
   ),
@@ -1315,6 +1329,16 @@ export const COLLABORATION_CURRENT_COLUMNS: Readonly<Record<string, readonly str
   remote_outbox: COLLABORATION_V11_COLUMNS.remote_outbox!.filter((column) => column !== "project_key"),
   remote_outbox_batches: COLLABORATION_V11_COLUMNS.remote_outbox_batches!.filter((column) => column !== "project_key"),
   issue_moves: COLLABORATION_V11_COLUMNS.issue_moves!.filter((column) => column !== "destination_project"),
+};
+
+/** The current v13 inventory: v12 with explicit GitHub scope columns and `audience_policy` on `remote_bindings`. */
+export const COLLABORATION_CURRENT_COLUMNS: Readonly<Record<string, readonly string[]>> = {
+  ...COLLABORATION_V12_COLUMNS,
+  remote_bindings: [
+    "generation", "selector_commit", "provider", "workspace_id", "team_id", "provider_project_id",
+    "github_owner", "github_repo", "github_repository_id",
+    "journal_issue_id", "writer_id", "audience_policy", "verified_at", "verification_json",
+  ],
 };
 
 type ForeignKeyLayout = readonly (readonly [column: string, table: string, target: string])[];
@@ -1617,6 +1641,37 @@ const COLLABORATION_KEY_LAYOUT_REPOSITORY_SCOPE: readonly KeyLayout[] = [
     ],
   },
 ];
+
+const COLLABORATION_KEY_LAYOUT_V13: readonly KeyLayout[] = COLLABORATION_KEY_LAYOUT_REPOSITORY_SCOPE.map(
+  (layout) => {
+    if (layout.table === "repository_binding") {
+      return {
+        ...layout,
+        checks: ["check (id = 1)", "check (provider in ('linear', 'github'))", "check (revision > 0)"],
+      };
+    }
+    if (layout.table === "remote_bindings") {
+      return {
+        ...layout,
+        notNull: [
+          "generation", "selector_commit", "provider", "journal_issue_id", "audience_policy", "verified_at",
+          "verification_json",
+        ],
+        uniqueIndexes: [
+          { columns: ["generation", "provider", "workspace_id", "provider_project_id"], where: "where provider = 'linear'" },
+          { columns: ["generation", "provider", "github_repository_id"], where: "where provider = 'github'" },
+        ],
+        checks: [
+          "check (typeof(generation) = 'integer' and generation > 0)",
+          "check (provider in ('linear', 'github'))",
+          "check (audience_policy in ('private-required', 'public-opt-in'))",
+          REMOTE_BINDINGS_PROVIDER_COLUMNS_CHECK,
+        ],
+      };
+    }
+    return layout;
+  },
+);
 
 const COLLABORATION_KEY_LAYOUT_REMOTE_BATCH: readonly KeyLayout[] = [
   ...COLLABORATION_KEY_LAYOUT_V2,
@@ -1931,6 +1986,12 @@ function assertAdmittedTarget(dbPath: string): void {
 
 function assertCurrentSchema(db: StoreDb, dbPath: string): void {
   assertInventory(db, dbPath, COLLABORATION_TABLES, COLLABORATION_CURRENT_COLUMNS, true);
+  assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_V13);
+}
+
+/** see packages/engine/src/kernel/collaboration-store.ts - The exact v12 shape an upgrade from v12 proves before the GitHub provider widening: a partial v13 refuses. */
+function assertRepositoryScopeSchema(db: StoreDb, dbPath: string): void {
+  assertInventory(db, dbPath, COLLABORATION_TABLES, COLLABORATION_V12_COLUMNS, true);
   assertKeyLayout(db, dbPath, COLLABORATION_KEY_LAYOUT_REPOSITORY_SCOPE);
 }
 
@@ -1995,6 +2056,7 @@ function assertCatalogHomeSchema(db: StoreDb, dbPath: string): void {
 function assertVersionInventory(db: StoreDb, dbPath: string, version: number): void {
   const inventory = collaborationInventoryOf(version);
   if (inventory === COLLABORATION_CURRENT_COLUMNS) assertCurrentSchema(db, dbPath);
+  else if (inventory === COLLABORATION_V12_COLUMNS) assertRepositoryScopeSchema(db, dbPath);
   else if (inventory === COLLABORATION_V11_COLUMNS) assertCatalogFreeSchema(db, dbPath);
   else if (inventory === COLLABORATION_V10_COLUMNS) assertBatchStateSchema(db, dbPath);
   else if (inventory === COLLABORATION_V9_COLUMNS) assertRemoteBatchSchema(db, dbPath);
@@ -2427,8 +2489,8 @@ type CarriedOutboxLedger = Readonly<{
 }>;
 
 const CARRIED_BINDING_COLUMNS =
-  "generation, selector_commit, provider, workspace_id, team_id, provider_project_id, journal_issue_id, writer_id, " +
-  "verified_at, verification_json";
+  "generation, selector_commit, provider, workspace_id, team_id, provider_project_id, github_owner, github_repo, " +
+  "github_repository_id, journal_issue_id, writer_id, audience_policy, verified_at, verification_json";
 const CARRIED_INTENT_COLUMNS =
   "operation_id, generation, request_hash, request_json, execution_key_json, state, attempt_id, created_at, " +
   "updated_at, abandon_reason, resolves, resolved_by";
@@ -2454,11 +2516,20 @@ async function readSettledOutboxLedger(dbPath: string, timeout: number): Promise
       : undefined;
     const predecessorMode = typeof metaMode === "string" ? metaMode : null;
     if (!tables.has("remote_outbox")) return { bindings: [], intents: [], receipts: [], moves, predecessorMode };
+    const bindingColumns = (db.prepare("pragma table_info(remote_bindings)").all() as Array<{ name?: unknown }>)
+      .map((column) => (typeof column?.name === "string" ? column.name : ""));
+    const bindingSelect = CARRIED_BINDING_COLUMNS.split(", ")
+      .map((column) => {
+        if (bindingColumns.includes(column)) return column;
+        if (column === "audience_policy") return "'private-required' as audience_policy";
+        return `null as ${column}`;
+      })
+      .join(", ");
     return {
       moves,
       predecessorMode,
       bindings: rows(
-        `select ${CARRIED_BINDING_COLUMNS} from remote_bindings b where exists ` +
+        `select ${bindingSelect} from remote_bindings b where exists ` +
           `(select 1 from remote_outbox o where o.generation = b.generation) order by generation`,
       ),
       intents: rows(`select ${CARRIED_INTENT_COLUMNS} from remote_outbox order by operation_id`),
@@ -2491,7 +2562,7 @@ function carrySettledOutbox(db: StoreDb, carried: CarriedOutboxLedger): void {
     for (const row of rows) insert.run(...row);
   };
   copy(
-    "insert into remote_bindings(" + CARRIED_BINDING_COLUMNS + ") values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "insert into remote_bindings(" + CARRIED_BINDING_COLUMNS + ") values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     carried.bindings,
   );
   copy(
@@ -3148,6 +3219,7 @@ export function collaborationInventoryOf(version: number): Readonly<Record<strin
   if (version < COLLABORATION_BATCH_STATE_SCHEMA.version) return COLLABORATION_V9_COLUMNS;
   if (version < COLLABORATION_CATALOG_FREE_SCHEMA.version) return COLLABORATION_V10_COLUMNS;
   if (version < COLLABORATION_REPOSITORY_SCOPE_VERSION) return COLLABORATION_V11_COLUMNS;
+  if (version < COLLABORATION_GITHUB_PROVIDER_VERSION) return COLLABORATION_V12_COLUMNS;
   return COLLABORATION_CURRENT_COLUMNS;
 }
 
@@ -3374,6 +3446,16 @@ export function applyCollaborationLadder(
       COLLABORATION_REPOSITORY_SCOPE_SCHEMA.version,
       COLLABORATION_REPOSITORY_SCOPE_SCHEMA.name,
       migrationChecksum(COLLABORATION_REPOSITORY_SCOPE_SCHEMA),
+      nowRfc3339(),
+    );
+  }
+  if (appliedMax < COLLABORATION_GITHUB_PROVIDER_SCHEMA.version) {
+    assertRepositoryScopeSchema(db, dbPath);
+    applyCollaborationGitHubProvider(db, dbPath);
+    db.prepare("insert into schema_version(version, name, checksum, applied_at) values (?, ?, ?, ?)").run(
+      COLLABORATION_GITHUB_PROVIDER_SCHEMA.version,
+      COLLABORATION_GITHUB_PROVIDER_SCHEMA.name,
+      migrationChecksum(COLLABORATION_GITHUB_PROVIDER_SCHEMA),
       nowRfc3339(),
     );
   }

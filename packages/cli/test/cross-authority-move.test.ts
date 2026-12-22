@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { appendOccurrence, captureIssue, closeIssue, discardMove, getIssue, linkIssue, listIssues, moveAcrossAuthorities, moveIssue, reopenIssue } from "@mstar-harness/engine/application/issue";
-import { REPOSITORY_BINDING_ID, collaborationLocationOfRepoKey, initializeStore, openCollaborationStore, resolveCollaborationLocation, withCollaborationWrite, type CaptureInput, type IssueDetail, type MoveRequest, type StoreContext } from "@mstar-harness/engine/kernel";
+import { REPOSITORY_BINDING_ID, collaborationLocationOfRepoKey, initializeStore, moveHandoffDocumentSchema, openCollaborationStore, resolveCollaborationLocation, withCollaborationWrite, type CaptureInput, type IssueDetail, type MoveRequest, type StoreContext } from "@mstar-harness/engine/kernel";
 import { ensureCollaborationAuthority, queryDashboard, queryOpenIssueRollup, withStoreRead } from "@mstar-harness/engine/application";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-cross-authority-move-acceptance-"));
@@ -488,4 +488,44 @@ describe("criterion 7 — cross-authority move", () => {
     expect(envelope.collaboration?.completeness).toBe("complete");
     expect((await getIssue(source, holder)).id).toBe(holder);
   }, 120_000);
+
+  test("Handoff document accepts canonical GitHub numeric IDs and rejects #number/non-canonical IDs", () => {
+    const base = {
+      version: 1 as const,
+      phase: "admission" as const,
+      route: "local-remote" as const,
+      operationId: "11111111-1111-4111-8111-111111111111",
+      issueRef: "mstar:issue:22222222-2222-4222-8222-222222222222",
+      sourceAuthority: "github.com/org/source",
+      destinationAuthority: "github.com/org/dest",
+      actor: "project-manager",
+      reason: "move to GitHub remote authority",
+      payloadJson: "{}",
+      payloadDigest: "a".repeat(64),
+      stagedCounts: "{}",
+      sourceStoreId: "store-1",
+      sourceEpoch: 1,
+      sourceIssueId: "I-000001",
+      destinationIssueId: "900000042",
+      confirmation: {
+        operationId: "33333333-3333-4333-8333-333333333333",
+        providerIssueId: "900000042",
+        counts: { occurrences: 1, issueTransitions: 0, provenance: 1, relations: 0 },
+      },
+    };
+    expect(moveHandoffDocumentSchema.safeParse(base).success).toBe(true);
+
+    for (const badId of ["#42", "00900000042", "I_kwDOAbc123", "issue-42", "0", ""]) {
+      expect(moveHandoffDocumentSchema.safeParse({ ...base, destinationIssueId: badId }).success).toBe(false);
+      expect(
+        moveHandoffDocumentSchema.safeParse({
+          ...base,
+          confirmation: { ...base.confirmation, providerIssueId: badId },
+        }).success,
+      ).toBe(false);
+    }
+
+    expect(moveHandoffDocumentSchema.safeParse({ ...base, operationId: "900000042" }).success).toBe(false);
+    expect(moveHandoffDocumentSchema.safeParse({ ...base, issueRef: "mstar:issue:900000042" }).success).toBe(false);
+  });
 });

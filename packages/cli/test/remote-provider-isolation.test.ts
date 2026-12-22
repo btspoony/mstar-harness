@@ -5,10 +5,13 @@ import { afterEach, describe, expect, test } from "bun:test";
 import type { RunResult } from "./harness";
 import {
   FIXTURE_ISSUE_ID,
+  GITHUB_FIXTURE_ISSUE_ID,
+  GITHUB_REMOTE_PROJECT,
   REMOTE_PROJECT,
   RemoteCollaborationFixture,
   boundedRun,
   parseSandboxCommand,
+  type GitHubOutboxPermit,
   type OutboxIntent,
   type OutboxPermit,
   type OutboxReceiptDocument,
@@ -292,6 +295,14 @@ describe("provider isolation: the shipped remote path", () => {
     const stdio = readFileSync(join(REPO_ROOT, "packages/cli/src/mcp/stdio.ts"), "utf8");
     expect(stdio).toContain('from "@modelcontextprotocol/server/stdio"');
     expect(stdio).not.toContain("@modelcontextprotocol/client");
+
+    for (const githubFile of [
+      "packages/engine/src/kernel/collaboration-github-provider.ts",
+      "packages/engine/src/kernel/move-handoff-document.ts",
+      "packages/engine/src/domains/collaboration/remote-documents.ts",
+    ]) {
+      expect([...files.keys()]).toContain(join(REPO_ROOT, githubFile));
+    }
   });
 
   test("the walk crosses a workspace package boundary and would reject a provider import behind it", () => {
@@ -555,6 +566,79 @@ describe("provider isolation: the built CLI under the deny-and-record guard", ()
     } finally {
       if (ambientCredential === undefined) delete process.env.LINEAR_API_KEY;
       else process.env.LINEAR_API_KEY = ambientCredential;
+    }
+  }, 60_000);
+
+  test("the GitHub Issues remote lifecycle runs with zero token, client, or outbound transport attempts", () => {
+    const githubCredential = "ghp_fixtureHostTokenNeverSerialized000000";
+    const ghCredential = "gho_fixtureGhTokenNeverSerialized0000000";
+    const ambientGithub = process.env.GITHUB_TOKEN;
+    const ambientGh = process.env.GH_TOKEN;
+    process.env.GITHUB_TOKEN = githubCredential;
+    process.env.GH_TOKEN = ghCredential;
+    try {
+      fixture = new RemoteCollaborationFixture("remote-github-provider-isolation");
+      const published = fixture.publishGitHub(1);
+      const sandbox = fixture.sandbox("github-guarded");
+      const guard = guardUnder(sandbox.dir);
+      const answers: SandboxCommand[] = [];
+      const cli = (args: readonly string[]): SandboxCommand => {
+        const answer = guardedJson(sandbox, guard, args);
+        answers.push(answer);
+        return answer;
+      };
+      const harness = sandbox.harness;
+
+      fixture.setIssues([
+        { issueId: GITHUB_FIXTURE_ISSUE_ID, title: "Guarded GitHub native issue", status: "open", updatedAt: "2026-11-20T00:00:00.000Z" },
+      ]);
+      const bound = cli([
+        ...REMOTE, "bind", "--harness", harness,
+        "--input", sandbox.writeJson("gh-bind", {
+          version: 1,
+          selectorCommit: published.commit,
+          generation: published.generation,
+          checks: [fixture.verifyGitHub()],
+        }),
+      ]);
+      expect(bound.exitCode).toBe(0);
+      expect(cli(["store", "init", "--harness", harness]).exitCode).toBe(0);
+      const observed = cli([
+        ...REMOTE, "observe", "--harness", harness,
+        "--input", sandbox.writeJson("gh-observe", fixture.observeGitHub(GITHUB_REMOTE_PROJECT, 0)),
+      ]);
+      expect(observed.exitCode).toBe(0);
+
+      const operation = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+      const adopted = cli([
+        ...REMOTE, "adopt-issue", "--harness", harness,
+        "--issue", GITHUB_FIXTURE_ISSUE_ID,
+        "--operation", operation,
+        "--input", sandbox.writeJson("gh-adopt", adoptionDocument(operation)),
+      ]);
+      expect(adopted.exitCode).toBe(0);
+      expect(adopted.data.state).toBe("enqueued");
+
+      const dispatched = cli([...REMOTE, "outbox-dispatch", "--harness", harness, "--operation", operation]);
+      expect(dispatched.exitCode).toBe(0);
+      const permit = dispatched.data.permit as unknown as GitHubOutboxPermit;
+      expect(permit.binding.provider).toBe("github");
+      const confirmed = fixture.sendGitHub(permit);
+      const recorded = cli([
+        ...REMOTE, "outbox-receipt", "--harness", harness,
+        "--input", sandbox.writeJson("gh-receipt", confirmed),
+      ]);
+      expect(recorded.exitCode).toBe(0);
+      expect(recorded.data.state).toBe("confirmed");
+
+      assertCredentialAbsent(githubCredential, sandbox, answers, guard);
+      assertCredentialAbsent(ghCredential, sandbox, answers, guard);
+      assertGuardClean(guard);
+    } finally {
+      if (ambientGithub === undefined) delete process.env.GITHUB_TOKEN;
+      else process.env.GITHUB_TOKEN = ambientGithub;
+      if (ambientGh === undefined) delete process.env.GH_TOKEN;
+      else process.env.GH_TOKEN = ambientGh;
     }
   }, 60_000);
 });

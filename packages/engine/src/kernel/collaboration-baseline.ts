@@ -12,10 +12,10 @@ export const REMOTE_OUTBOX_UNSETTLED_INDEX_SQL =
   `create index if not exists remote_outbox_unsettled on remote_outbox(state, created_at, operation_id) where ${REMOTE_OUTBOX_UNSETTLED_PREDICATE_SQL}`;
 
 /**
- * One fresh 6.0 collaboration store baseline (schema v12).
+ * One fresh 6.0 collaboration store baseline (schema v13).
  *
  * A new collaboration lane executes this final schema directly and records the
- * immutable v1..v12 migration ledger rows; existing v11 lanes still advance
+ * immutable v1..v13 migration ledger rows; existing pre-v13 lanes still advance
  * through `applyCollaborationLadder` so their data is transformed in place.
  */
 export const COLLABORATION_BASELINE_SQL = `
@@ -151,7 +151,7 @@ CREATE TABLE "cutover_publications"(
 );
 CREATE TABLE repository_binding(
   id integer primary key check (id = 1),
-  provider text not null check (provider = 'linear'),
+  provider text not null check (provider in ('linear', 'github')),
   workspace text not null,
   team text not null,
   remote_project text not null,
@@ -219,17 +219,37 @@ CREATE TABLE issue_moves(
 CREATE TABLE remote_bindings(
   generation integer not null check (typeof(generation) = 'integer' and generation > 0),
   selector_commit text not null,
-  provider text not null check (provider = 'linear'),
-  workspace_id text not null,
-  team_id text not null,
-  provider_project_id text not null,
+  provider text not null check (provider in ('linear', 'github')),
+  workspace_id text,
+  team_id text,
+  provider_project_id text,
+  github_owner text,
+  github_repo text,
+  github_repository_id text,
   journal_issue_id text not null,
   writer_id text,
+  audience_policy text not null default 'private-required'
+    check (audience_policy in ('private-required', 'public-opt-in')),
   verified_at text not null,
   verification_json text not null,
   primary key (generation),
-  unique (generation, provider, workspace_id, provider_project_id)
+  check (
+    (provider = 'linear'
+      and workspace_id is not null and team_id is not null and provider_project_id is not null
+      and github_owner is null and github_repo is null and github_repository_id is null
+      and audience_policy = 'private-required')
+    or
+    (provider = 'github'
+      and workspace_id is null and team_id is null and provider_project_id is null
+      and github_owner is not null and github_repo is not null and github_repository_id is not null)
+  )
 );
+CREATE UNIQUE INDEX remote_bindings_linear_scope
+  on remote_bindings(generation, provider, workspace_id, provider_project_id)
+  where provider = 'linear';
+CREATE UNIQUE INDEX remote_bindings_github_scope
+  on remote_bindings(generation, provider, github_repository_id)
+  where provider = 'github';
 CREATE TABLE remote_observations(
   generation integer not null,
   revision integer not null default 0 check (revision >= 0),
