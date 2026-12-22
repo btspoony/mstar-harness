@@ -1091,7 +1091,7 @@ describe("generated CLI adapter — minted identity transport", () => {
  * writes stay idempotent and preserving, previews never probe.
  * see packages/cli/src/adapters/opencode.ts
  */
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spyOn } from "bun:test";
@@ -1544,16 +1544,20 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
     expect(result.stdout).not.toContain("Missing opencode.json");
   }, 20_000);
 
+  const harnessRepoRoot = resolve(import.meta.dirname, "../../..");
+
   function seedLocalHarness(home: string): string {
     const harness = join(home, ".mstar", "harness");
     mkdirSync(join(harness, ".codex-plugin"), { recursive: true });
     writeFileSync(join(harness, ".codex-plugin", "plugin.json"), JSON.stringify({ name: "morning-star-harness" }), "utf8");
     mkdirSync(join(harness, ".antigravity-plugin"), { recursive: true });
     writeFileSync(join(harness, ".antigravity-plugin", "plugin.json"), JSON.stringify({ name: "morning-star-harness" }), "utf8");
+    cpSync(join(harnessRepoRoot, "codex", "agents"), join(harness, "codex", "agents"), { recursive: true });
+    cpSync(join(harnessRepoRoot, "agy", "agents"), join(harness, "agy", "agents"), { recursive: true });
     return harness;
   }
 
-  function setupHealthyCodexFixture(home: string, projectRoot: string): string {
+  function setupHealthyCodexFixture(home: string, projectRoot: string, scope: "project" | "global" = "project"): string {
     seedLocalHarness(home);
     mkdirSync(join(home, ".codex"), { recursive: true });
     writeFileSync(
@@ -1561,7 +1565,9 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
       '[mcp_servers.mstar]\ncommand = "npx"\nargs = ["@mstar-harness/cli", "mcp"]\n',
       "utf8",
     );
-    mkdirSync(join(projectRoot, ".codex", "agents"), { recursive: true });
+    const agentsDir = scope === "global" ? join(home, ".codex", "agents") : join(projectRoot, ".codex", "agents");
+    mkdirSync(agentsDir, { recursive: true });
+    cpSync(join(harnessRepoRoot, "codex", "agents"), agentsDir, { recursive: true });
     const binDir = mkdtempSync(join(tmpdir(), "codex-fake-"));
     tempRoots.push(binDir);
     const script = join(binDir, "codex");
@@ -1584,7 +1590,7 @@ exit 1
     return binDir;
   }
 
-  function setupHealthyAgyFixture(home: string, projectRoot: string): string {
+  function setupHealthyAgyFixture(home: string, projectRoot: string, scope: "project" | "global" = "project"): string {
     seedLocalHarness(home);
     const pluginRoot = join(home, ".gemini", "config", "plugins", "morning-star-harness");
     mkdirSync(join(pluginRoot, "skills"), { recursive: true });
@@ -1596,7 +1602,11 @@ exit 1
     writeFileSync(join(home, ".gemini", "config", "mcp_config.json"), JSON.stringify({
       mcpServers: { "morning-star": { command: "npx", args: ["@mstar-harness/cli", "mcp"] } },
     }), "utf8");
-    mkdirSync(join(projectRoot, ".agents", "agents"), { recursive: true });
+    const agentsDir = scope === "global"
+      ? join(home, ".gemini", "config", "agents")
+      : join(projectRoot, ".agents", "agents");
+    mkdirSync(agentsDir, { recursive: true });
+    cpSync(join(harnessRepoRoot, "agy", "agents"), agentsDir, { recursive: true });
     const binDir = mkdtempSync(join(tmpdir(), "agy-fake-"));
     tempRoots.push(binDir);
     const script = join(binDir, "agy");
@@ -1732,6 +1742,129 @@ exit 1
     expect(agyEntry?.exitCode).toBe(1);
     expect(agyEntry?.result?.details?.retiredAgents?.join("\n")).toContain("qa-engineer.md");
   }, 20_000);
+
+  for (const scope of ["global", "project"] as const) {
+    test(`doctor --target codex --scope ${scope} flags missing, symlinked, and stale active agent shells`, () => {
+      const home = tempProject();
+      const projectRoot = tempProject();
+      const binDir = setupHealthyCodexFixture(home, projectRoot, scope);
+      const nodeDir = stubNode(aboveFloorNodeVersion);
+      const pathValue = `${binDir}:${nodeDir}:${ISOLATED_PATH}`;
+      const agentsDir = scope === "global" ? join(home, ".codex", "agents") : join(projectRoot, ".codex", "agents");
+      const sourceDir = join(home, ".mstar", "harness", "codex", "agents");
+      const sample = readdirSync(sourceDir).filter((name) => name.endsWith(".toml")).sort()[0]!;
+      const target = join(agentsDir, sample);
+      const source = join(sourceDir, sample);
+      const expectedHint = `mstar-harness init --target codex --scope ${scope}`;
+
+      const healthy = runDoctorCli(["doctor", "--target", "codex", "--scope", scope], pathValue, home, projectRoot);
+      expect(healthy.exitCode).toBe(0);
+      expect((JSON.parse(healthy.stdout) as { code?: string }).code).toBe("doctor.ok");
+
+      unlinkSync(target);
+      const missing = runDoctorCli(["doctor", "--target", "codex", "--scope", scope], pathValue, home, projectRoot);
+      expect(missing.exitCode).toBe(1);
+      const missingParsed = JSON.parse(missing.stdout) as {
+        code?: string;
+        details?: { activeAgents?: string[]; errors?: string[]; recovery?: string };
+      };
+      expect(missingParsed.code).toBe("doctor.unhealthy");
+      expect(missingParsed.details?.activeAgents?.join("\n")).toContain(`Missing agent file: ${target}`);
+      expect(missingParsed.details?.errors?.join("\n")).toContain(sample);
+      expect(missingParsed.details?.recovery).toContain(expectedHint);
+
+      symlinkSync(source, target);
+      const linked = runDoctorCli(["doctor", "--target", "codex", "--scope", scope], pathValue, home, projectRoot);
+      expect(linked.exitCode).toBe(1);
+      const linkedParsed = JSON.parse(linked.stdout) as {
+        code?: string;
+        details?: { activeAgents?: string[]; recovery?: string };
+      };
+      expect(linkedParsed.code).toBe("doctor.unhealthy");
+      expect(linkedParsed.details?.activeAgents?.join("\n")).toContain("must not be a symlink");
+      expect(linkedParsed.details?.recovery).toContain(expectedHint);
+
+      unlinkSync(target);
+      writeFileSync(target, 'name = "stale"\n', "utf8");
+      const stale = runDoctorCli(["doctor", "--target", "codex", "--scope", scope], pathValue, home, projectRoot);
+      expect(stale.exitCode).toBe(1);
+      const staleParsed = JSON.parse(stale.stdout) as {
+        code?: string;
+        details?: { activeAgents?: string[]; recovery?: string };
+      };
+      expect(staleParsed.code).toBe("doctor.unhealthy");
+      expect(staleParsed.details?.activeAgents?.join("\n")).toContain("stale or customized");
+      expect(staleParsed.details?.recovery).toContain(expectedHint);
+    }, 20_000);
+
+    test(`doctor --target agy --scope ${scope} flags missing, symlinked, stale, and missing-tools active agent shells`, () => {
+      const home = tempProject();
+      const projectRoot = tempProject();
+      const binDir = setupHealthyAgyFixture(home, projectRoot, scope);
+      const nodeDir = stubNode(aboveFloorNodeVersion);
+      const pathValue = `${binDir}:${nodeDir}:${ISOLATED_PATH}`;
+      const agentsDir = scope === "global"
+        ? join(home, ".gemini", "config", "agents")
+        : join(projectRoot, ".agents", "agents");
+      const sourceDir = join(home, ".mstar", "harness", "agy", "agents");
+      const sample = readdirSync(sourceDir).filter((name) => name.endsWith(".md")).sort()[0]!;
+      const target = join(agentsDir, sample);
+      const source = join(sourceDir, sample);
+      const expectedHint = `mstar-harness init --target agy --scope ${scope}`;
+
+      const healthy = runDoctorCli(["doctor", "--target", "agy", "--scope", scope], pathValue, home, projectRoot);
+      expect(healthy.exitCode).toBe(0);
+      expect((JSON.parse(healthy.stdout) as { code?: string }).code).toBe("doctor.ok");
+
+      unlinkSync(target);
+      const missing = runDoctorCli(["doctor", "--target", "agy", "--scope", scope], pathValue, home, projectRoot);
+      expect(missing.exitCode).toBe(1);
+      const missingParsed = JSON.parse(missing.stdout) as {
+        code?: string;
+        details?: { activeAgents?: string[]; errors?: string[]; recovery?: string };
+      };
+      expect(missingParsed.code).toBe("doctor.unhealthy");
+      expect(missingParsed.details?.activeAgents?.join("\n")).toContain(`Missing agent file: ${target}`);
+      expect(missingParsed.details?.errors?.join("\n")).toContain(sample);
+      expect(missingParsed.details?.recovery).toContain(expectedHint);
+
+      symlinkSync(source, target);
+      const linked = runDoctorCli(["doctor", "--target", "agy", "--scope", scope], pathValue, home, projectRoot);
+      expect(linked.exitCode).toBe(1);
+      const linkedParsed = JSON.parse(linked.stdout) as {
+        code?: string;
+        details?: { activeAgents?: string[]; recovery?: string };
+      };
+      expect(linkedParsed.code).toBe("doctor.unhealthy");
+      expect(linkedParsed.details?.activeAgents?.join("\n")).toContain("must not be a symlink");
+      expect(linkedParsed.details?.recovery).toContain(expectedHint);
+
+      unlinkSync(target);
+      writeFileSync(target, "---\nname: customized\n---\n\nbody\n", "utf8");
+      const stale = runDoctorCli(["doctor", "--target", "agy", "--scope", scope], pathValue, home, projectRoot);
+      expect(stale.exitCode).toBe(1);
+      const staleParsed = JSON.parse(stale.stdout) as {
+        code?: string;
+        details?: { activeAgents?: string[]; recovery?: string };
+      };
+      expect(staleParsed.code).toBe("doctor.unhealthy");
+      expect(staleParsed.details?.activeAgents?.join("\n")).toContain("stale or customized");
+      expect(staleParsed.details?.recovery).toContain(expectedHint);
+
+      const noTools = "---\nname: architect\nsubagent: true\nmainAgent: false\n---\n\nbody\n";
+      writeFileSync(source, noTools, "utf8");
+      writeFileSync(target, noTools, "utf8");
+      const missingTools = runDoctorCli(["doctor", "--target", "agy", "--scope", scope], pathValue, home, projectRoot);
+      expect(missingTools.exitCode).toBe(1);
+      const missingToolsParsed = JSON.parse(missingTools.stdout) as {
+        code?: string;
+        details?: { activeAgents?: string[]; recovery?: string };
+      };
+      expect(missingToolsParsed.code).toBe("doctor.unhealthy");
+      expect(missingToolsParsed.details?.activeAgents?.join("\n")).toContain("explicit tools declaration");
+      expect(missingToolsParsed.details?.recovery).toContain(expectedHint);
+    }, 20_000);
+  }
 
   test("the scope-split recovery is real: the same flat row does not block a global-scope v2 init", () => {
     const root = tempProject();

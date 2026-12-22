@@ -328,6 +328,7 @@ agy plugin install https://github.com/btspoony/mstar-harness
 **Notes:**
 
 - Antigravity native plugins load `.antigravity-plugin/plugin.json`, `skills/`, `agents/`, and `mcp_config.json` (not `commands/`), so `--scope project` links `commands/*.md` into `.agents/skills/` for `/amazing-audit`, `/amazing-wish`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, and `/codebase-skills-improve`; the lead entries are the `pm` and `pm-iteration` skills.
+- Bare `agy plugin install` mounts plugin `agents/*.md` without explicit `tools:` declarations (read-only fallback), so run `mstar-harness init --target agy --scope <global|project>` on first install and after plugin updates that add or update agent shells. `mstar-harness doctor --target agy --scope <global|project>` verifies the installed active agent shells.
 - No Antigravity lifecycle hooks (`hooks.json`) ship; skills, agents, MCP, and the CLI carry the workflow.
 - Enter PM with `/pm`. Host adapter: **`mstar-host`** → `references/hosts/agy.md`.
 

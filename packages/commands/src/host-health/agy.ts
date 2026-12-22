@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { extractFrontmatterAndBody, parseDocumentFrontmatter } from "@mstar-harness/engine/kernel";
 import { PLUGIN_VERSION_SHAPE_RE } from "./plugin-version-alignment.js";
 
 export const AGY_BIN = "agy";
@@ -130,4 +131,81 @@ export function diagnoseAgyHost(
   }
 
   return { location, errors, notes };
+}
+
+function statIfPresent(target: string) {
+  try {
+    return fs.lstatSync(target);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+function checkParent(target: string): void {
+  const parent = path.dirname(target);
+  const stat = statIfPresent(parent);
+  if (stat && !stat.isDirectory()) throw new Error(`Agent directory must be a real directory: ${parent}`);
+}
+
+function hasExplicitToolsDeclaration(raw: string): boolean {
+  const { frontmatter, fenced } = extractFrontmatterAndBody(raw);
+  if (!fenced || frontmatter.trim() === "") return false;
+  try {
+    const parsed = parseDocumentFrontmatter(frontmatter, "agy-agent");
+    return Array.isArray(parsed.tools)
+      && parsed.tools.length > 0
+      && parsed.tools.every((item) => typeof item === "string" && item.trim() !== "");
+  } catch {
+    return false;
+  }
+}
+
+/** Validate one installed Antigravity custom agent file (regular file, source parity, explicit tools frontmatter). */
+export function validateAgyAgentFile(source: string, target: string, scope: string): string[] {
+  const hint = `Run: mstar-harness init --target agy --scope ${scope}`;
+  try {
+    checkParent(target);
+    const stat = statIfPresent(target);
+    if (!stat) return [`Missing agent file: ${target}. ${hint}`];
+    if (stat.isSymbolicLink()) return [`Agent file must not be a symlink: ${target}. ${hint}`];
+    if (!stat.isFile()) return [`Agent path must be a regular file: ${target}. Move it aside, then ${hint}`];
+    const fd = fs.openSync(target, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    try {
+      const actual = fs.readFileSync(fd);
+      if (!actual.equals(fs.readFileSync(source))) {
+        return [`Agent file is stale or customized: ${target}. ${hint} (backs up differing bytes before refresh).`];
+      }
+      if (!hasExplicitToolsDeclaration(actual.toString("utf8"))) {
+        return [`Agent file is missing an explicit tools declaration in frontmatter: ${target}. ${hint}`];
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+    return [];
+  } catch (error) {
+    return [`Could not validate agent file ${target}: ${error instanceof Error ? error.message : String(error)}. ${hint}`];
+  }
+}
+
+/** Validate every Antigravity custom agent markdown file in `sourceDir` against `targetDir`. */
+export function validateAgyAgentFiles(sourceDir: string, targetDir: string, scope: string): string[] {
+  const hint = `Run: mstar-harness init --target agy --scope ${scope}`;
+  let files: string[];
+  try {
+    const stat = statIfPresent(sourceDir);
+    if (!stat) return [`Missing Antigravity agent sources directory: ${sourceDir}. ${hint}`];
+    if (!stat.isDirectory()) return [`Antigravity agent sources path must be a directory: ${sourceDir}. ${hint}`];
+    files = fs.readdirSync(sourceDir).filter((name) => name.endsWith(".md")).sort();
+  } catch (error) {
+    return [`Could not read Antigravity agent sources directory ${sourceDir}: ${error instanceof Error ? error.message : String(error)}. ${hint}`];
+  }
+  if (files.length === 0) {
+    return [`No Antigravity agent files found in ${sourceDir}. ${hint}`];
+  }
+  const errors: string[] = [];
+  for (const fileName of files) {
+    errors.push(...validateAgyAgentFile(path.join(sourceDir, fileName), path.join(targetDir, fileName), scope));
+  }
+  return errors;
 }

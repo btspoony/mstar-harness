@@ -11,6 +11,7 @@ import { z } from "zod";
 import { refusalEnvelope } from "../envelope.js";
 import { commandEnvelopeSchema } from "../envelope.js";
 import {
+  agyAgentsRoot,
   collectRetiredAgentFindings,
   detectDoctorTargets,
   diagnoseAgyHost,
@@ -29,7 +30,9 @@ import {
   projectInstallPath,
   resolveCliPath,
   resolveDshProfileDir,
+  validateAgyAgentFiles,
   validateAgentPlugin,
+  validateCodexAgentFiles,
 } from "../host-health.js";
 import type { DoctorScope, DoctorTarget } from "../host-health.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
@@ -157,8 +160,8 @@ function pluginRoot(explicit: string | undefined, workspace: string): string {
   return candidate;
 }
 
-function doctorRecovery(target: DoctorTarget, scope: DoctorScope, hasRetiredAgents: boolean): string {
-  if (!hasRetiredAgents) return "Resolve the health findings listed in the doctor report. Run mstar doctor.";
+function doctorRecovery(target: DoctorTarget, scope: DoctorScope, hasAgentFindings: boolean): string {
+  if (!hasAgentFindings) return "Resolve the health findings listed in the doctor report. Run mstar doctor.";
   if (target === "codex") {
     return scope === "global"
       ? "Resolve the health findings listed in the doctor report. Run: mstar-harness init --target codex --scope global"
@@ -746,12 +749,28 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
               );
             }
           }
+          const home = os.homedir();
+          const activeAgents = target === "agy"
+            ? validateAgyAgentFiles(
+                path.join(home, ".mstar", "harness", "agy", "agents"),
+                scope === "global" ? agyAgentsRoot(home) : path.join(projectRoot, ".agents", "agents"),
+                scope,
+              )
+            : target === "codex"
+              ? validateCodexAgentFiles(
+                  path.join(home, ".mstar", "harness", "codex", "agents"),
+                  scope === "global" ? path.join(home, ".codex", "agents") : path.join(projectRoot, ".codex", "agents"),
+                  scope,
+                )
+              : [];
+          const hasActiveAgents = activeAgents.length > 0;
           const retiredAgents = collectRetiredAgentFindings(target, scope, projectRoot);
           const hasRetiredAgents = retiredAgents.length > 0;
-          const errors = [...result.errors, ...mcpHealth.errors, ...pluginRuntimeErrors, ...retiredAgents];
+          const errors = [...result.errors, ...mcpHealth.errors, ...pluginRuntimeErrors, ...activeAgents, ...retiredAgents];
           const data = {
             ...result,
             errors,
+            ...(hasActiveAgents ? { activeAgents } : {}),
             ...(hasRetiredAgents ? { retiredAgents } : {}),
             notes: [...result.notes, ...mcpHealth.notes],
             mcpHealth,
@@ -774,7 +793,7 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
                 exitCode: 1,
                 message: `${errors.length} issue(s)`,
                 details: data,
-                recovery: doctorRecovery(target, scope, hasRetiredAgents),
+                recovery: doctorRecovery(target, scope, hasActiveAgents || hasRetiredAgents),
               });
         };
 
