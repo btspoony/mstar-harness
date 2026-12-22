@@ -89,7 +89,11 @@ function schemaHintFor(id: string): string {
 }
 
 export function issueRecoveryFor(id: string, code: string, message: string, issueRecoveryIssueId: string, remoteEffectOperationId: string, remoteEffectState?: string): string {
-  return code === "remote.effect-pending"
+  return id === "issue.batch" && code === "issue.scope-refused" && message.includes("`move`")
+    ? "Cross-authority move is strictly single-item and is not accepted inside a remote issue batch. Remove the move operation from this manifest and run `mstar issue move --id <id> --to-authority <repo-key> --expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor project-manager --payload '{\"reason\":\"<text>\"}'` separately."
+    : id === "issue.batch" && code === "milestone.revision-conflict"
+      ? "Read the current observation revision with `mstar store collaboration remote status --harness <abs>` (or `mstar issue list` locally), then reissue the same manifest with that expectStore under a fresh `--operation-id`."
+      : code === "remote.effect-pending"
     ? id === "issue.move"
       ? remoteEffectState === "conflict"
         ? `The move is blocked by a conflicted remote outbox intent: record the reviewed resolution with \`mstar store collaboration remote outbox-resolve --harness <abs> --operation ${remoteEffectOperationId} --input <file>\`, then reissue this move with the same --operation-id once it is settled.`
@@ -633,8 +637,11 @@ function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
     input: commandInput,
     ...(mcpInputOverrides === undefined ? {} : { mcpInputOverrides }),
     description: isBatch
-      ? `apply one manifest of add/occurrence/triage/close/reopen/move/link/assign-milestone operations in one transaction; ` +
-        `the manifest shape publishes as payloadSchemas.inputDocument and carries at most ${ISSUE_BATCH_LIMIT} operations, ` +
+      ? `apply one manifest of add/occurrence/triage/close/reopen/link/assign-milestone operations: in local/mirror mode ` +
+        `one collaboration transaction; in remote mode admission into the shared remote_outbox_batches ledger with ` +
+        `enqueued intents and no send permit (dispatch with \`remote migrate-dispatch\`, settle with \`remote migrate-receipt\`). ` +
+        `Cross-authority \`move\` is strictly single-item (\`mstar issue move\`). ` +
+        `The manifest shape publishes as payloadSchemas.inputDocument and carries at most ${ISSUE_BATCH_LIMIT} operations, ` +
         `each keeping its single-item payload schema. Actor vocabulary: project-manager, mgr, orche.`
       : [
           `${verb} issue operation; ${payloadType[verb] === undefined ? "no JSON payload" : `payload schema: mstar schema ${payloadType[verb]}`}.`,

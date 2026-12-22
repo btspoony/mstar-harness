@@ -47,14 +47,14 @@ export type IssueBatchReceipt = {
   results: IssueBatchResult[];
 };
 
-function issueBatchRequestHash(actor: string, batch: IssueBatchManifest): string {
+export function issueBatchRequestHash(actor: string, batch: IssueBatchManifest): string {
   const pin = batch.expectStore === undefined ? null : batch.expectStore;
   return createHash("sha256")
     .update(`issueBatch\n${JSON.stringify({ actor, expectStore: pin, operations: batch.operations })}`, "utf8")
     .digest("hex");
 }
 
-function referenceRefusal(reference: string, index: number, detail: string): IssueError {
+export function referenceRefusal(reference: string, index: number, detail: string): IssueError {
   const error = new IssueError("issue.not-found", `operations[${index}].id ${detail}; nothing was changed.`);
   error.details = { reference, index };
   return error;
@@ -182,14 +182,12 @@ function runBatchOperation(
 type IssueBatchResultComposed = Parameters<typeof appendOccurrenceOn>[4];
 
 /**
- * Apply one manifest of local issue mutations in ONE collaboration transaction:
- * a batch receipt, a single store-revision advance, deterministic child
- * operation ids and `$<index>` references to earlier results. The whole
- * manifest is validated before the lane opens; any item's refusal rolls back
- * every item and the batch row, and re-running the recorded operation id
- * answers the recorded receipt.
+ * Apply one manifest of issue mutations in `local`/`mirror` mode inside ONE
+ * collaboration transaction with a batch receipt, a single store-revision
+ * advance, deterministic child operation ids and `$<index>` references to
+ * earlier results.
  */
-export async function batchIssues(
+export async function batchIssuesLocal(
   context: StoreContext,
   manifest: unknown,
   mutation: { operationId: string; actor: string },
@@ -198,14 +196,13 @@ export async function batchIssues(
   if (typeof mutation.operationId !== "string" || mutation.operationId.trim() === "") {
     throw new IssueError("issue.invalid-operation-id", "operationId must be a non-empty string");
   }
-  const batch = parseIssueBatch(manifest);
   if (resolveCollaborationLocation(context).mode === "remote") {
     throw new StoreError(
       "collaboration.mode-unavailable",
-      "A local issue batch composes local write bodies in one transaction; under remote issue authority there is no local " +
-        "transaction to hold them, so nothing was changed. Use the single-item remote verbs.",
+      "batchIssues requires remote collaboration composition in remote mode; invoke it through application/issue.",
     );
   }
+  const batch = parseIssueBatch(manifest);
   const hash = issueBatchRequestHash(mutation.actor, batch);
   return withCollaborationWrite(context, (handle: CollaborationStoreHandle) => {
     const db = handle.db;

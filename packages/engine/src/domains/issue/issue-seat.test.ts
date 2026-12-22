@@ -26,7 +26,7 @@ import {
   reopenIssue,
   triageIssue,
 } from "../../application/issue-use-cases.js";
-import { batchIssues } from "./issue-batch.js";
+import { batchIssues } from "../../application/issue-batch.js";
 
 const root = mkdtempSync(join(tmpdir(), "issue-seat-"));
 const context: StoreContext = { harnessDir: join(root, ".mstar") };
