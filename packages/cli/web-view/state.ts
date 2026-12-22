@@ -1,4 +1,4 @@
-import type { ViewRoot } from "../../engine/src/domains/view/types";
+import type { ViewPacket, ViewRoot } from "../../engine/src/domains/view/types";
 import type { KeyValueStorage } from "./locale";
 
 const PINS_STORAGE_KEY = "mstar-view-pins";
@@ -103,4 +103,50 @@ export function isOfflineAssetUrl(url: string): boolean {
     !value.startsWith("https://") &&
     !value.startsWith("//")
   );
+}
+
+export function reconcileViewRefresh<
+  T extends {
+    activePacketId: string | null;
+    activeFileRel: string | null;
+    scrollTop: number;
+    activeRevision: string | null;
+    pins: ReviewPin[];
+  },
+>(current: T, refreshedPackets: readonly ViewPacket[]): T {
+  const survivingTargets = new Set<string>();
+  for (const packet of refreshedPackets) {
+    survivingTargets.add(packet.relPath);
+    for (const file of packet.files) survivingTargets.add(file.relPath);
+  }
+  const keptPins = current.pins.filter((pin) => survivingTargets.has(pin.target));
+  const pins = keptPins.length === current.pins.length ? current.pins : keptPins;
+
+  const active = current.activePacketId
+    ? refreshedPackets.find((packet) => packet.bundleId === current.activePacketId)
+    : undefined;
+  if (!active) {
+    return Object.assign({}, current, {
+      activePacketId: null,
+      activeFileRel: null,
+      scrollTop: 0,
+      activeRevision: null,
+      pins,
+    });
+  }
+
+  const activeFileRel =
+    current.activeFileRel && active.files.some((file) => file.relPath === current.activeFileRel)
+      ? current.activeFileRel
+      : null;
+  const activeRevision =
+    current.activeRevision && active.files.some((file) => file.revision === current.activeRevision)
+      ? current.activeRevision
+      : null;
+  return Object.assign({}, current, {
+    activePacketId: active.bundleId,
+    activeFileRel,
+    activeRevision,
+    pins,
+  });
 }

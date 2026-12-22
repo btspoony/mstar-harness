@@ -1,4 +1,5 @@
 import type {
+  OwnerDecisionRecord,
   ViewDecisionOption,
   ViewEvidenceSummary,
   ViewFile,
@@ -23,16 +24,21 @@ import {
   filterPackets,
   loadPins,
   nextPendingDecision,
+  reconcileViewRefresh,
   removePin,
   type PacketFilter,
   type ReviewPin,
 } from "./state";
+import { buildSandboxUrl, clampCurtainPosition, sortPrototypeRevisions } from "./prototype";
+import { pairEvidenceCaptures } from "./evidence";
+import { isDecisionStale, supersedeDecision, systemDecisionLabels } from "./decisions";
 
-type PacketItem = ViewPacket & { pendingCount: number };
+type PacketItem = ViewPacket & { pendingCount?: number; sandboxCapability?: string };
 type DecisionItem = ViewPendingDecision & { id: string; rationale?: string };
 type KeyValueStore = { getItem(key: string): string | null; setItem(key: string, value: string): void };
 type Receipt = {
   id: string;
+  receiptId?: string;
   decisionId: string;
   bundleId: string;
   targetRevision: string;
@@ -41,10 +47,111 @@ type Receipt = {
   timestamp: string;
   status: "active" | "superseded";
 };
+type EvidenceCapture = { checkpoint: string; scenario: string; relPath: string };
 
 type RootFilter = PacketFilter["root"];
 
 const THEME_KEY = "mstar-view-theme";
+const AUTO_REFRESH_KEY = "mstar-view-auto-refresh";
+
+const EXTRA: Record<Locale, Record<string, string>> = {
+  zh: {
+    choiceKindLabel: "选项决策",
+    splitView: "分屏视图",
+    splitDocPane: "契约文档",
+    prototypePane: "原型预览",
+    protoViewport: "原型视口宽度",
+    protoSwitch: "原型版本切换",
+    noPrototypeDoc: "当前 packet 没有可并排的 Markdown 文档。",
+    compareTitle: "Base vs CP 图像对比",
+    sideBySide: "并排对比",
+    curtainMode: "滑帘对比",
+    checkpointLabel: "检查点",
+    baseLabel: "基线 Base",
+    missingObservation: "该检查点暂无采集截图",
+    zoomImage: "放大查看",
+    curtainDrag: "拖动滑帘对比 Base 与检查点截图",
+    sseLive: "实时更新",
+    sseConnected: "已连接文件监听",
+    sseOffline: "事件流未连接",
+    sseWatching: "Agent 写入新版本时在此提示，不自动打断阅读",
+    sseAutoRefresh: "自动刷新（保留阅读位置）",
+    sseChanged: "检测到文件变更（可能有新版本原型或证据）",
+    sseRefreshNow: "立即刷新",
+    sseDismiss: "忽略",
+    reopenPlan: "重开计划",
+    staleNotice: "目标版本已更新（{from} → {to}），请重新确认",
+    planPointerHint: "根外只读指针",
+    refusalTitle: "请求被安全策略拒绝",
+    refusalReason: "原因",
+    backToPacket: "返回 Packet",
+    reloadPage: "重新加载会话",
+    readOnlyMode: "只读模式",
+    readOnlyHint: "服务端处于只读模式，提交已锁定；决策摘要仍可复制",
+    backToDoc: "返回当前文档",
+    viewUpdated: "已刷新视图，阅读位置与原型状态已保留",
+  },
+  en: {
+    choiceKindLabel: "Option choice",
+    splitView: "Split View",
+    splitDocPane: "Contract document",
+    prototypePane: "Prototype preview",
+    protoViewport: "Prototype viewport width",
+    protoSwitch: "Prototype revision switcher",
+    noPrototypeDoc: "This packet has no Markdown document to show beside the prototype.",
+    compareTitle: "Base vs CP Capture Comparison",
+    sideBySide: "Side-by-Side",
+    curtainMode: "Curtain Slider",
+    checkpointLabel: "Checkpoint",
+    baseLabel: "Base",
+    missingObservation: "No capture for this checkpoint",
+    zoomImage: "Zoom image",
+    curtainDrag: "Drag to compare Base and checkpoint capture",
+    sseLive: "Live updates",
+    sseConnected: "Watching for file changes",
+    sseOffline: "Event stream disconnected",
+    sseWatching: "New agent revisions appear here without interrupting reading",
+    sseAutoRefresh: "Auto-refresh (preserve reading state)",
+    sseChanged: "Files changed on disk (new prototype or evidence may be ready)",
+    sseRefreshNow: "Refresh now",
+    sseDismiss: "Dismiss",
+    reopenPlan: "Reopen plan",
+    staleNotice: "Target revision advanced ({from} → {to}); please confirm again",
+    planPointerHint: "Out-of-root read-only pointer",
+    refusalTitle: "Request refused by security policy",
+    refusalReason: "Reason",
+    backToPacket: "Back to packet",
+    reloadPage: "Reload session",
+    readOnlyMode: "Read-only mode",
+    readOnlyHint: "Server is read-only; submissions are locked while Copy Summary stays available",
+    backToDoc: "Back to current document",
+    viewUpdated: "Refreshed while preserving reading position and prototype state",
+  },
+};
+
+function xt(key: string): string {
+  return EXTRA[state.locale][key] ?? t()[key] ?? key;
+}
+
+function actionDisplayLabel(action: string): string {
+  const labels = t();
+  switch (action) {
+    case "approve":
+      return labels.approve;
+    case "request-changes":
+      return labels.requestChanges;
+    case "select":
+      return labels.confirmChoice;
+    case "fix-reverify":
+      return systemDecisionLabels(state.locale, "steering").primaryActionLabel;
+    case "owner-waive":
+      return systemDecisionLabels(state.locale, "steering").secondaryActionLabel;
+    case "reopen-plan":
+      return xt("reopenPlan");
+    default:
+      return action;
+  }
+}
 
 function createMemoryFallback() {
   const map = new Map<string, string>();
@@ -126,42 +233,50 @@ function makeFixturePackets(): PacketItem[] {
       root: "notes",
       bundleId: "checkout",
       title: "Checkout Flow Redesign",
-      relPath: "notes/2026-12-23/checkout",
+      relPath: "2026-12-23/checkout",
       bundleDir: "notes/2026-12-23/checkout",
       pendingCount: 2,
+      sandboxCapability: "fixture-checkout",
       files: [
-        { relPath: "notes/2026-12-23/checkout/goal-contract.md", kind: "markdown" },
-        { relPath: "notes/2026-12-23/checkout/notes.md", kind: "markdown" },
+        { relPath: "2026-12-23/checkout/goal-contract.md", kind: "markdown" },
+        { relPath: "2026-12-23/checkout/notes.md", kind: "markdown" },
+        { relPath: "2026-12-23/checkout/prototypes/p1.html", kind: "prototype", revision: "p1" },
+        { relPath: "2026-12-23/checkout/prototypes/p2.html", kind: "prototype", revision: "p2" },
       ],
     },
     {
       root: "iterations",
       bundleId: "billing",
       title: "Billing Invoice Stack",
-      relPath: "iterations/iter-billing",
+      relPath: "iter-billing",
       bundleDir: "iterations/iter-billing",
       pendingCount: 1,
-      files: [{ relPath: "iterations/iter-billing/goal-contract.md", kind: "markdown" }],
+      sandboxCapability: "fixture-billing",
+      files: [{ relPath: "iter-billing/goal-contract.md", kind: "markdown" }],
     },
     {
       root: "evidence",
       bundleId: "verify-checkout",
       title: "Checkout UI Verify Pack",
-      relPath: "evidence/verify-ui",
+      relPath: "verify-ui",
       bundleDir: "evidence/verify-ui",
+      sandboxCapability: "fixture-verify",
       evidence: {
         verdict: "needs-attention",
         verificationSurface: "browser",
         verificationCadence: "async-sidecar",
         baseSha: "4e8a91c",
-        checkpoints: ["CP1"],
+        checkpoints: ["CP1", "CP2"],
         goalContractRevision: "r3",
         prototypeRevision: "p2",
+        planPath: "plans/20261223-checkout-ui.md",
       },
       pendingCount: 1,
       files: [
-        { relPath: "evidence/verify-ui/digest.md", kind: "markdown" },
-        { relPath: "evidence/verify-ui/captures/cp1.png", kind: "image" },
+        { relPath: "verify-ui/digest.md", kind: "markdown" },
+        { relPath: "verify-ui/captures/base/cta-390.png", kind: "image" },
+        { relPath: "verify-ui/captures/cp1/cta-390.png", kind: "image" },
+        { relPath: "verify-ui/captures/cp2/cta-390.png", kind: "image" },
       ],
     },
   ];
@@ -261,6 +376,20 @@ type ViewState = {
   apiMode: boolean;
   device: string;
   navOpen: boolean;
+  activeRevision: string | null;
+  protoWidth: number;
+  splitView: boolean;
+  evidMode: "sbs" | "curtain";
+  activeCheckpoint: string | null;
+  curtainPct: number;
+  evidScenario: string | null;
+  sseDirty: boolean;
+  sseConnected: boolean;
+  autoRefresh: boolean;
+  readOnly: boolean;
+  records: OwnerDecisionRecord[];
+  submitting: Set<string>;
+  adhocDoc: { root: ViewRoot; relPath: string; doc: ViewRenderedDocument } | null;
 };
 
 const state: ViewState = {
@@ -290,6 +419,20 @@ const state: ViewState = {
   apiMode: false,
   device: "desktop",
   navOpen: false,
+  activeRevision: null,
+  protoWidth: 1440,
+  splitView: false,
+  evidMode: "sbs",
+  activeCheckpoint: null,
+  curtainPct: 50,
+  evidScenario: null,
+  sseDirty: false,
+  sseConnected: false,
+  autoRefresh: false,
+  readOnly: false,
+  records: [],
+  submitting: new Set(),
+  adhocDoc: null,
 };
 
 function t(): Record<string, string> {
@@ -311,24 +454,19 @@ function activeFile(packet: PacketItem): ViewFile | undefined {
 }
 
 function pendingCountFor(bundleId: string): number {
-  const ids = new Set(state.decisions.filter((d) => d.bundleId === bundleId).map((d) => d.id));
-  if (ids.size === 0) return 0;
-  const decided = new Set(
-    state.receipts.filter((r) => r.status === "active" && ids.has(r.decisionId)).map((r) => r.decisionId),
-  );
-  return [...ids].filter((id) => !decided.has(id)).length;
+  return state.decisions.filter((d) => d.bundleId === bundleId && !isDecided(d.id)).length;
 }
 
 function totalPending(): number {
-  const ids = new Set(state.decisions.map((d) => d.id));
-  const decided = new Set(
-    state.receipts.filter((r) => r.status === "active" && ids.has(r.decisionId)).map((r) => r.decisionId),
-  );
-  return [...ids].filter((id) => !decided.has(id)).length;
+  return state.decisions.filter((d) => !isDecided(d.id)).length;
 }
 
 function isDecided(id: string): boolean {
-  return state.receipts.some((r) => r.decisionId === id && r.status === "active");
+  const receipt = activeReceipt(id);
+  if (!receipt) return false;
+  const decision = state.decisions.find((d) => d.id === id);
+  if (decision && isDecisionStale(receipt.targetRevision, decision.targetRevision)) return false;
+  return true;
 }
 
 function activeReceipt(id: string): Receipt | undefined {
@@ -339,8 +477,41 @@ function historyCount(id: string): number {
   return state.receipts.filter((r) => r.decisionId === id && r.status === "superseded").length;
 }
 
+function rootRelPath(packet: ViewPacket, relPath: string): string {
+  if (!packet.relPath || relPath.startsWith(`${packet.relPath}/`)) return relPath;
+  return `${packet.relPath}/${relPath}`;
+}
+
+function bundleRelPath(packet: ViewPacket, relPath: string): string {
+  const prefix = `${packet.relPath}/`;
+  return packet.relPath && relPath.startsWith(prefix) ? relPath.slice(prefix.length) : relPath;
+}
+
+function fileContentUrl(packet: ViewPacket, relPath: string): string {
+  const rootRel = rootRelPath(packet, relPath);
+  return `/view/${packet.root}/${rootRel.split("/").map(encodeURIComponent).join("/")}`;
+}
+
+function sandboxCapabilityFor(packet: PacketItem): string {
+  return packet.sandboxCapability && packet.sandboxCapability.trim() !== ""
+    ? packet.sandboxCapability
+    : encodeURIComponent(packet.bundleId);
+}
+
 function docKey(root: ViewRoot, relPath: string): string {
   return `${root}:${relPath}`;
+}
+
+function docKeyFor(packet: ViewPacket, relPath: string): string {
+  return docKey(packet.root, rootRelPath(packet, relPath));
+}
+
+function csrfToken(): string {
+  return (
+    document.documentElement.dataset.csrf ??
+    document.querySelector('meta[name="csrf-token"]')?.getAttribute("content") ??
+    ""
+  );
 }
 
 async function fetchWithTimeout(url: string, init?: RequestInit): Promise<Response> {
@@ -354,7 +525,7 @@ async function fetchWithTimeout(url: string, init?: RequestInit): Promise<Respon
 }
 
 async function loadDoc(packet: PacketItem, file: ViewFile): Promise<void> {
-  const key = docKey(packet.root, file.relPath);
+  const key = docKeyFor(packet, file.relPath);
   state.loadError = null;
   if (state.docs.has(key)) {
     renderMain();
@@ -368,8 +539,9 @@ async function loadDoc(packet: PacketItem, file: ViewFile): Promise<void> {
   state.loadingDoc = true;
   renderMain();
   try {
+    const relPath = rootRelPath(packet, file.relPath);
     const res = await fetchWithTimeout(
-      `/api/document?root=${encodeURIComponent(packet.root)}&relPath=${encodeURIComponent(file.relPath)}`,
+      `/api/document?root=${encodeURIComponent(packet.root)}&relPath=${encodeURIComponent(relPath)}`,
     );
     const body = await res.json();
     if (!res.ok || body?.ok === false) {
@@ -384,6 +556,27 @@ async function loadDoc(packet: PacketItem, file: ViewFile): Promise<void> {
     state.loadingDoc = false;
     renderMain();
   }
+}
+
+function rebuildReceipts(records: readonly OwnerDecisionRecord[], activeIds?: ReadonlySet<string>): void {
+  const superseded = new Set(records.map((r) => r.supersedes).filter((id): id is string => typeof id === "string"));
+  state.receipts = records.map((record, index) => {
+    const card = state.decisions.find(
+      (d) => d.bundleId === record.bundleId && d.decisionKey === record.decisionKey,
+    );
+    const isActive = activeIds ? activeIds.has(record.decisionId) : !superseded.has(record.decisionId);
+    return {
+      id: `OD-${String(index + 1).padStart(3, "0")}`,
+      receiptId: record.decisionId,
+      decisionId: card?.id ?? `${record.bundleId}:${record.decisionKey}`,
+      bundleId: record.bundleId,
+      targetRevision: record.targetRevision,
+      action: record.action,
+      note: record.note ?? "",
+      timestamp: record.decidedAt,
+      status: isActive ? "active" : "superseded",
+    };
+  });
 }
 
 function renderChrome(): void {
@@ -467,11 +660,15 @@ function renderChrome(): void {
   ($("copy-drawer-btn") as HTMLButtonElement).textContent = dict.copySummary;
   ($("select-drawer-btn") as HTMLButtonElement).textContent = dict.copySummary;
   $("lightbox-close-btn").textContent = `${dict.closeLightbox} (Esc)`;
+  const zoomFit = document.querySelector<HTMLButtonElement>('#lightbox-zoom [data-zoom="fit"]');
+  if (zoomFit) zoomFit.textContent = state.locale === "zh" ? "适应窗口" : "Fit";
+  renderSseBanner();
 }
 
 function renderSidebar(): void {
   const dict = t();
-  const filtered = filterPackets(state.packets, state);
+  const livePackets = state.packets.map((p) => ({ ...p, pendingCount: pendingCountFor(p.bundleId) }));
+  const filtered = filterPackets(livePackets, state);
   const list = $("sidebar-list");
   if (filtered.length === 0) {
     list.innerHTML = `<div class="empty-state">${esc(dict.noPackets)}</div>`;
@@ -507,9 +704,11 @@ function renderEvidenceBar(evidence: ViewEvidenceSummary): string {
   return `<div class="evid-meta-bar" style="display:flex;flex-wrap:wrap;gap:10px;padding:8px 12px;border:var(--ms-hairline);border-radius:var(--ms-radius-sm);background:var(--ms-bg-surface);font-size:var(--ms-fs-11);">
     ${evidence.verdict ? `<span class="pill ${evidence.verdict === "passed" ? "pill-success" : "pill-warning"} pill-mono">${esc(evidence.verdict)}</span>` : ""}
     ${evidence.baseSha ? `<span class="mono">base ${esc(evidence.baseSha)}</span>` : ""}
+    ${evidence.verificationSurface ? `<span class="mono">${esc(evidence.verificationSurface)}</span>` : ""}
     ${evidence.verificationCadence ? `<span class="mono">${esc(evidence.verificationCadence)}</span>` : ""}
     ${evidence.checkpoints?.length ? `<span class="mono">${esc(evidence.checkpoints.join(", "))}</span>` : ""}
     ${evidence.prototypeRevision ? `<span class="mono">${esc(evidence.prototypeRevision)}</span>` : ""}
+    ${evidence.planPath ? `<button type="button" class="pill pill-warning mono plan-pointer-btn" data-plan-path="${esc(evidence.planPath)}" title="${esc(xt("planPointerHint"))}">plan_path: ${esc(evidence.planPath)} · ${esc(xt("planPointerHint"))}</button>` : ""}
   </div>`;
 }
 
@@ -520,39 +719,69 @@ function renderDecisionCard(decision: DecisionItem): string {
   const decided = isDecided(d.id);
   const formOpen = !decided || state.editing.has(d.id);
   const focused = state.focusedDecisionId === d.id;
+  const locked = state.readOnly || state.submitting.has(d.id);
   const cls = `d-card ${formOpen ? "is-pending" : "is-decided"}${focused ? " is-focused" : ""}`;
   const statusBadge = formOpen
     ? `<span class="pill pill-warning pill-mono">${esc(dict.pendingOwner)}</span>`
     : `<span class="pill pill-success pill-mono">${esc(dict.decided)} ✓</span>`;
+  const kindLabel =
+    d.kind === "approval"
+      ? systemDecisionLabels(state.locale, "approval").kindLabel
+      : d.kind === "steering"
+        ? systemDecisionLabels(state.locale, "steering").kindLabel
+        : xt("choiceKindLabel");
 
   const head = `<div class="d-head"><div>
-    <div class="d-title"><span class="pill pill-neutral pill-mono">${esc(d.decisionKey)}</span><span>${esc(d.title)}</span><span class="pill pill-accent pill-mono">${esc(d.targetRevision)}</span>${statusBadge}</div>
+    <div class="d-title"><span class="pill pill-neutral pill-mono">${esc(kindLabel)}</span><span>${esc(d.title)}</span><span class="pill pill-accent pill-mono">${esc(d.targetRevision)}</span>${statusBadge}</div>
     <div class="d-sub">${esc(d.prompt)}</div>
   </div></div>`;
 
   const rationale = d.rationale ? `<div class="d-rationale">${esc(d.rationale)}</div>` : "";
   const history = historyCount(d.id);
   const historyLine = history > 0 ? `<div class="d-rationale">${esc(formatCount(dict.historyPreserved, history))}</div>` : "";
+  const prior = activeReceipt(d.id);
+  const staleLine =
+    prior && isDecisionStale(prior.targetRevision, d.targetRevision)
+      ? `<div class="d-stale-banner" role="status">${esc(xt("staleNotice").replace("{from}", prior.targetRevision).replace("{to}", d.targetRevision))}</div>`
+      : "";
 
   if (!formOpen) {
-    const receipt = activeReceipt(d.id);
     return `<div class="${cls}" id="dcard-${esc(d.id)}">${head}${rationale}
       <div class="d-actions"><div>
-        <div style="font-weight:600;color:var(--ms-success);">${esc(receipt?.action ?? "")}${receipt?.note ? `<div class="d-rationale">“${esc(receipt.note)}”</div>` : ""}</div>
-        <div class="d-receipt"><span>${esc(receipt?.id ?? "")}</span><span>·</span><span>${esc(receipt?.targetRevision ?? "")}</span><span>·</span><span>${esc(receipt?.timestamp ?? "")}</span></div>
-      </div><button type="button" class="btn btn-sm" data-d-revise="${esc(d.id)}">${esc(dict.revise)}</button></div>
+        <div style="font-weight:600;color:var(--ms-success);">${esc(actionDisplayLabel(prior?.action ?? ""))}${prior?.note ? `<div class="d-rationale">“${esc(prior.note)}”</div>` : ""}</div>
+        <div class="d-receipt"><span>${esc(prior?.id ?? "")}</span><span>·</span><span>${esc(prior?.targetRevision ?? "")}</span><span>·</span><span>${esc(prior?.timestamp ?? "")}</span></div>
+      </div><button type="button" class="btn btn-sm" data-d-revise="${esc(d.id)}"${locked ? " disabled" : ""}>${esc(dict.revise)}</button></div>
       ${historyLine}</div>`;
   }
 
   const note = state.draftNote.get(d.id) ?? "";
   if (d.kind === "approval") {
-    return `<div class="${cls}" id="dcard-${esc(d.id)}">${head}${rationale}
-      <input type="text" class="d-note-input" data-d-note="${esc(d.id)}" value="${esc(note)}" placeholder="${esc(dict.optionalNote)}" />
+    const labels = systemDecisionLabels(state.locale, "approval");
+    return `<div class="${cls}" id="dcard-${esc(d.id)}">${head}${rationale}${staleLine}
+      <input type="text" class="d-note-input" data-d-note="${esc(d.id)}" value="${esc(note)}" placeholder="${esc(dict.optionalNote)}"${locked ? " disabled" : ""} />
       <div class="d-actions"><div class="d-actions-left">
-        <button type="button" class="btn btn-success btn-touch" data-d-action="${esc(d.id)}|approve">${esc(dict.approve)} ${esc(d.targetRevision)}</button>
-        <button type="button" class="btn btn-warning-outline btn-touch" data-d-action="${esc(d.id)}|request">${esc(dict.requestChanges)}</button>
+        <button type="button" class="btn btn-success btn-touch" data-d-action="${esc(d.id)}|approve"${locked ? " disabled" : ""}>${esc(labels.primaryActionLabel)} ${esc(d.targetRevision)}</button>
+        <button type="button" class="btn btn-warning-outline btn-touch" data-d-action="${esc(d.id)}|request-changes"${locked ? " disabled" : ""}>${esc(labels.secondaryActionLabel)}</button>
         ${decided ? `<button type="button" class="btn btn-sm" data-d-cancel="${esc(d.id)}">${esc(dict.cancel)}</button>` : ""}
       </div><span class="mono d-rationale">${esc(dict.target)}: ${esc(d.targetRevision)}</span></div>
+      ${historyLine}</div>`;
+  }
+
+  if (d.kind === "steering") {
+    const labels = systemDecisionLabels(state.locale, "steering");
+    const steeringActions: Array<{ id: string; label: string; cls: string }> = [
+      { id: "fix-reverify", label: labels.primaryActionLabel, cls: "btn-primary" },
+      { id: "owner-waive", label: labels.secondaryActionLabel, cls: "btn" },
+      { id: "reopen-plan", label: xt("reopenPlan"), cls: "btn-warning-outline" },
+    ];
+    return `<div class="${cls}" id="dcard-${esc(d.id)}">${head}${rationale}${staleLine}
+      <input type="text" class="d-note-input" data-d-note="${esc(d.id)}" value="${esc(note)}" placeholder="${esc(dict.optionalRationale)}"${locked ? " disabled" : ""} />
+      <div class="d-actions"><div class="d-actions-left">${steeringActions
+        .map(
+          (item) =>
+            `<button type="button" class="btn btn-touch ${item.cls}" data-d-steering="${esc(d.id)}|${item.id}"${locked ? " disabled" : ""}>${esc(item.label)}</button>`,
+        )
+        .join("")}${decided ? `<button type="button" class="btn btn-sm" data-d-cancel="${esc(d.id)}">${esc(dict.cancel)}</button>` : ""}</div></div>
       ${historyLine}</div>`;
   }
 
@@ -566,11 +795,10 @@ function renderDecisionCard(decision: DecisionItem): string {
         </button>`,
     )
     .join("")}</div>`;
-  const confirmLabel = d.kind === "steering" ? dict.recordSteering : dict.confirmChoice;
-  return `<div class="${cls}" id="dcard-${esc(d.id)}">${head}${rationale}${optionsHtml}
-    <input type="text" class="d-note-input" data-d-note="${esc(d.id)}" value="${esc(note)}" placeholder="${esc(dict.optionalRationale)}" />
+  return `<div class="${cls}" id="dcard-${esc(d.id)}">${head}${rationale}${staleLine}${optionsHtml}
+    <input type="text" class="d-note-input" data-d-note="${esc(d.id)}" value="${esc(note)}" placeholder="${esc(dict.optionalRationale)}"${locked ? " disabled" : ""} />
     <div class="d-actions"><div class="d-actions-left">
-      <button type="button" class="btn btn-primary btn-touch" data-d-confirm="${esc(d.id)}"${selected ? "" : " disabled"}>${esc(confirmLabel)}</button>
+      <button type="button" class="btn btn-primary btn-touch" data-d-confirm="${esc(d.id)}"${selected && !locked ? "" : " disabled"}>${esc(dict.confirmChoice)}</button>
       ${decided ? `<button type="button" class="btn btn-sm" data-d-cancel="${esc(d.id)}">${esc(dict.cancel)}</button>` : ""}
     </div></div>${historyLine}</div>`;
 }
@@ -582,9 +810,12 @@ function renderDeck(packet: PacketItem): string {
   const body = items.length
     ? items.map(renderDecisionCard).join("")
     : `<div class="d-rationale">${esc(dict.allDecidedHint)}</div>`;
+  const readOnlyNote = state.readOnly
+    ? `<div class="readonly-note">${esc(xt("readOnlyHint"))}</div>`
+    : "";
   return `<section class="decision-deck" aria-label="${esc(dict.ownerDeck)}">
-    <div class="deck-head"><span class="deck-title"><span class="dot ${pending > 0 ? "dot-warning" : "dot-success"}"></span>${esc(dict.ownerDeck)}<span class="pill ${pending > 0 ? "pill-warning" : "pill-success"} pill-mono">${pending > 0 ? formatCount(dict.decisionsWaiting, pending) : `${esc(dict.allDecided)} ✓`}</span></span><span class="mono" style="font-size:10.5px;color:var(--ms-text-muted);">${esc(dict.appendOnly)}</span></div>
-    <div class="deck-body">${body}</div></section>`;
+    <div class="deck-head"><span class="deck-title"><span class="dot ${pending > 0 ? "dot-warning" : "dot-success"}"></span>${esc(dict.ownerDeck)}<span class="pill ${pending > 0 ? "pill-warning" : "pill-success"} pill-mono">${pending > 0 ? formatCount(dict.decisionsWaiting, pending) : `${esc(dict.allDecided)} ✓`}</span>${state.readOnly ? `<span class="pill pill-neutral pill-mono">${esc(xt("readOnlyMode"))}</span>` : ""}</span><span class="mono" style="font-size:10.5px;color:var(--ms-text-muted);">${esc(dict.appendOnly)}</span></div>
+    ${readOnlyNote}<div class="deck-body">${body}</div></section>`;
 }
 
 function renderFrontmatter(fm: Record<string, unknown> | undefined): string {
@@ -614,6 +845,171 @@ function renderPinComposer(target: string): string {
       <button type="button" class="btn btn-sm btn-primary" data-pin-save="${esc(target)}">${esc(dict.savePin)}</button></span></div></div>`;
 }
 
+function renderPrototypeViewer(packet: PacketItem, file: ViewFile): string {
+  const protos = packet.files.filter((f) => f.kind === "prototype");
+  const orderedLabels = sortPrototypeRevisions(protos.map((f) => f.revision ?? fileBasename(f.relPath)));
+  const byLabel = new Map<string, ViewFile>();
+  for (const proto of protos) {
+    const label = proto.revision ?? fileBasename(proto.relPath);
+    if (!byLabel.has(label)) byLabel.set(label, proto);
+  }
+  const switcher = `<div class="segmented proto-rev-switcher" role="group" aria-label="${esc(xt("protoSwitch"))}">${orderedLabels
+    .map((label) => {
+      const proto = byLabel.get(label)!;
+      const selected = proto.relPath === file.relPath;
+      return `<button type="button" data-proto-rev="${esc(proto.relPath)}" aria-pressed="${selected}">${esc(label)}</button>`;
+    })
+    .join("")}</div>`;
+
+  const presets = `<div class="segmented proto-width-switcher" role="group" aria-label="${esc(xt("protoViewport"))}">${VIEWPORT_PRESETS.map(
+    (preset) =>
+      `<button type="button" data-proto-width="${preset.width}" aria-pressed="${state.protoWidth === preset.width}" title="${preset.width}px">${preset.width}</button>`,
+  ).join("")}</div>`;
+
+  const toolbar = `<div class="proto-toolbar">
+    <div class="proto-toolbar-left">${switcher}${presets}</div>
+    <div class="proto-toolbar-right"><button type="button" class="btn btn-sm" data-proto-split="1" aria-pressed="${state.splitView}">${esc(xt("splitView"))}</button></div>
+  </div>`;
+
+  const sandboxUrl = buildSandboxUrl(sandboxCapabilityFor(packet), bundleRelPath(packet, file.relPath));
+  const framePane = `<div class="proto-pane"><div class="proto-pane-caption mono">${esc(file.relPath)} · sandbox</div>
+    <div class="proto-frame-wrap">${sandboxUrl
+      ? `<iframe class="proto-frame" sandbox="allow-scripts" style="width:${state.protoWidth}px" src="${esc(sandboxUrl)}" title="${esc(file.relPath)}"></iframe>`
+      : `<div class="empty-state">${esc(t().documentUnavailable)}</div>`}</div></div>`;
+
+  if (!state.splitView) {
+    return `<section class="proto-viewer">${toolbar}${framePane}</section>`;
+  }
+
+  const splitDoc =
+    packet.files.find(
+      (f) => f.kind === "markdown" && (f.relPath.includes("goal-contract") || f.relPath.includes("delivery-compass")),
+    ) ?? packet.files.find((f) => f.kind === "markdown");
+  const splitDocObj = splitDoc ? state.docs.get(docKeyFor(packet, splitDoc.relPath)) : undefined;
+  const docPane = `<div class="proto-pane split-doc-pane"><div class="proto-pane-caption">${esc(xt("splitDocPane"))}${splitDoc ? ` · ${esc(fileBasename(splitDoc.relPath))}` : ""}</div>
+    <div class="doc-card md">${splitDocObj ? `<div class="doc-body">${splitDocObj.html}</div>` : `<p>${esc(xt("noPrototypeDoc"))}</p>`}</div></div>`;
+  return `<section class="proto-viewer">${toolbar}<div class="split-layout">${docPane}${framePane}</div></section>`;
+}
+
+function normalizeCheckpoint(raw: string): string | null {
+  if (/^base$/i.test(raw)) return "Base";
+  const match = /^cp[-_]?(\d+)$/i.exec(raw);
+  return match ? `CP${match[1]}` : null;
+}
+
+function toEvidenceCapture(packet: PacketItem, file: ViewFile): EvidenceCapture | null {
+  const bundleRel = bundleRelPath(packet, file.relPath);
+  const parts = bundleRel.split("/").filter(Boolean);
+  const filename = parts.pop() ?? "";
+  const stem = filename.replace(/\.[^.]+$/, "");
+  const dirs = parts[0] === "captures" ? parts.slice(1) : parts;
+  for (let i = 0; i < dirs.length; i++) {
+    const cp = normalizeCheckpoint(dirs[i]!);
+    if (cp) {
+      const rest = [...dirs.slice(0, i), ...dirs.slice(i + 1)];
+      if (stem && !normalizeCheckpoint(stem)) rest.push(stem);
+      return { checkpoint: cp, scenario: rest.join("/") || "default", relPath: file.relPath };
+    }
+  }
+  const stemCp = normalizeCheckpoint(stem);
+  if (stemCp) {
+    return { checkpoint: stemCp, scenario: dirs.join("/") || "default", relPath: file.relPath };
+  }
+  const prefixed = /^(base|cp[-_]?\d+)[-_](.+)$/i.exec(stem);
+  if (prefixed) {
+    const cp = normalizeCheckpoint(prefixed[1]!);
+    if (cp) return { checkpoint: cp, scenario: [...dirs, prefixed[2]!].join("/"), relPath: file.relPath };
+  }
+  return null;
+}
+
+function renderShot(packet: PacketItem, capture: EvidenceCapture | null, label: string, extraClass = ""): string {
+  const src = capture ? fileContentUrl(packet, capture.relPath) : null;
+  return `<figure class="evid-shot ${extraClass}">${src
+    ? `<img src="${esc(src)}" alt="${esc(label)}" data-zoom-image="${esc(src)}" />`
+    : `<div class="evid-missing">${esc(xt("missingObservation"))}</div>`}<figcaption class="mono">${esc(label)}</figcaption></figure>`;
+}
+
+function renderEvidenceSection(packet: PacketItem): string {
+  const captures = packet.files
+    .filter((f) => f.kind === "image")
+    .map((f) => toEvidenceCapture(packet, f))
+    .filter((c): c is EvidenceCapture => c !== null);
+  const pairs = pairEvidenceCaptures(packet.evidence?.checkpoints ?? [], captures);
+  if (pairs.length === 0) return "";
+
+  const currentFile = activeFile(packet);
+  const activeCapture = currentFile && currentFile.kind === "image" ? toEvidenceCapture(packet, currentFile) : null;
+  const selectedScenario =
+    state.evidScenario && pairs.some((p) => p.scenario === state.evidScenario)
+      ? state.evidScenario
+      : activeCapture && pairs.some((p) => p.scenario === activeCapture.scenario)
+        ? activeCapture.scenario
+        : pairs[0]!.scenario;
+  const pair = pairs.find((p) => p.scenario === selectedScenario) ?? pairs[0]!;
+  const selectedCp =
+    state.activeCheckpoint && pair.checkpoints.some((e) => e.checkpoint === state.activeCheckpoint)
+      ? state.activeCheckpoint
+      : (pair.checkpoints.find((e) => e.capture)?.checkpoint ?? pair.checkpoints[0]?.checkpoint ?? "");
+  const cpEntry = pair.checkpoints.find((e) => e.checkpoint === selectedCp);
+  const hasCp = pair.checkpoints.length > 0;
+  const mode = hasCp ? state.evidMode : "sbs";
+
+  const scenarioBar = pairs.length > 1
+    ? `<div class="segmented evid-scenario-bar" role="group" aria-label="Scenario">${pairs
+        .map(
+          (p) =>
+            `<button type="button" data-evid-scenario="${esc(p.scenario)}" aria-pressed="${p.scenario === pair.scenario}">${esc(p.scenario)}</button>`,
+        )
+        .join("")}</div>`
+    : `<span class="mono evid-scenario-name">${esc(pair.scenario)}</span>`;
+
+  const modeBar = hasCp
+    ? `<div class="segmented evid-mode-bar" role="group" aria-label="${esc(xt("compareTitle"))}">
+        <button type="button" data-evid-mode="sbs" aria-pressed="${mode === "sbs"}">${esc(xt("sideBySide"))}</button>
+        <button type="button" data-evid-mode="curtain" aria-pressed="${mode === "curtain"}">${esc(xt("curtainMode"))}</button>
+      </div>`
+    : "";
+
+  const cpBar = hasCp
+    ? `<div class="evid-cp-row"><span class="evid-toolbar-label">${esc(xt("checkpointLabel"))}</span><div class="segmented evid-cp-bar" role="group" aria-label="${esc(xt("checkpointLabel"))}">${pair.checkpoints
+        .map(
+          (entry) =>
+            `<button type="button" data-evid-cp="${esc(entry.checkpoint)}" aria-pressed="${entry.checkpoint === selectedCp}">${esc(entry.checkpoint)}${entry.capture ? "" : " · —"}</button>`,
+        )
+        .join("")}</div></div>`
+    : "";
+
+  let body = "";
+  if (mode === "curtain" && hasCp) {
+    const pct = clampCurtainPosition(state.curtainPct);
+    const cpLabel = cpEntry?.checkpoint ?? "CP";
+    body = `<div class="curtain-wrap">
+      <div class="curtain-shell" data-curtain-shell="1" style="--curtain:${pct}%">
+        ${renderShot(packet, cpEntry?.capture ?? null, cpLabel, "curtain-layer")}
+        ${renderShot(packet, pair.base, xt("baseLabel"), "curtain-layer curtain-overlay")}
+        <span class="curtain-tag curtain-tag-left mono">BASE</span>
+        <span class="curtain-tag curtain-tag-right mono">${esc(cpLabel)}</span>
+        <div class="curtain-divider"></div>
+        <button type="button" class="curtain-handle" data-curtain-handle="1" aria-label="${esc(xt("curtainDrag"))}">⇆</button>
+      </div>
+      <div class="curtain-range-row"><span class="mono">BASE</span><input type="range" min="0" max="100" step="1" value="${pct}" data-curtain-range="1" aria-label="${esc(xt("curtainDrag"))}" /><span class="mono" data-curtain-readout="1">${Math.round(pct)}%</span></div>
+    </div>`;
+  } else {
+    body = `<div class="evid-grid">${renderShot(packet, pair.base, xt("baseLabel"))}${hasCp ? renderShot(packet, cpEntry?.capture ?? null, cpEntry?.checkpoint ?? "CP") : ""}</div>`;
+  }
+
+  return `<section class="evid-panel" aria-label="${esc(xt("compareTitle"))}">
+    <div class="evid-panel-head"><strong>${esc(xt("compareTitle"))}</strong>${scenarioBar}${modeBar}</div>
+    ${cpBar}${body}</section>`;
+}
+
+function renderSingleImage(packet: PacketItem, file: ViewFile): string {
+  const src = fileContentUrl(packet, file.relPath);
+  return `<div class="doc-card single-image-card"><div class="mono single-image-meta">${esc(file.relPath)}</div>
+    <img src="${esc(src)}" alt="${esc(fileBasename(file.relPath))}" data-zoom-image="${esc(src)}" /></div>`;
+}
+
 function renderMain(): void {
   const dict = t();
   const main = $("main-content");
@@ -621,11 +1017,19 @@ function renderMain(): void {
   if (state.refusal) {
     const r = state.refusal;
     main.innerHTML = `<div class="pane-header"><div class="breadcrumb"><span class="mono">mstar view</span><span>/</span><span style="color:var(--ms-danger);">HTTP ${esc(r.status)}</span></div>
-      <button type="button" class="btn btn-sm btn-primary" data-refusal-reset="1">${esc(dict.rootAll)} →</button></div>
+      <button type="button" class="btn btn-sm btn-primary" data-refusal-reset="1">${esc(xt("backToPacket"))} →</button></div>
       <div class="pane-scroll"><div class="refusal-card" role="alert"><div class="refusal-code">HTTP ${esc(r.status)} · ${esc(r.code)}</div>
-      <h1 class="refusal-title">${esc(r.reason)}</h1>
-      <dl class="refusal-kv"><dt>path</dt><dd class="mono">${esc(r.path)}</dd><dt>${esc(dict.recovery)}</dt><dd>${esc(r.recovery)}</dd></dl>
-      <button type="button" class="btn btn-primary" data-refusal-reset="1">${esc(dict.rootAll)}</button></div></div>`;
+      <h1 class="refusal-title">${esc(xt("refusalTitle"))}</h1>
+      <dl class="refusal-kv"><dt>path</dt><dd class="mono">${esc(r.path)}</dd><dt>${esc(xt("refusalReason"))}</dt><dd>${esc(r.reason)}</dd><dt>${esc(dict.recovery)}</dt><dd>${esc(r.recovery)}</dd></dl>
+      <div class="d-actions-left"><button type="button" class="btn btn-primary" data-refusal-reset="1">${esc(xt("backToPacket"))}</button><button type="button" class="btn" data-refusal-reload="1">${esc(xt("reloadPage"))}</button></div></div></div>`;
+    return;
+  }
+
+  if (state.adhocDoc) {
+    const adhoc = state.adhocDoc;
+    main.innerHTML = `<div class="pane-header"><div class="breadcrumb"><span class="mono">${esc(adhoc.root)}/</span><span class="crumb-current">${esc(adhoc.relPath)}</span></div>
+      <button type="button" class="btn btn-sm" data-adhoc-back="1">${esc(xt("backToDoc"))}</button></div>
+      <div class="pane-scroll"><div class="doc-grid${adhoc.doc.toc?.length ? "" : " no-toc"}"><article class="doc-card md">${renderFrontmatter(adhoc.doc.frontmatter)}<div class="doc-body">${adhoc.doc.html}</div></article>${renderToc(adhoc.doc.toc)}</div></div>`;
     return;
   }
 
@@ -643,29 +1047,30 @@ function renderMain(): void {
     .join("")}</div>`;
 
   let bodyHtml = "";
-  if (state.loadingDoc) {
+  if (file && file.kind === "prototype") {
+    bodyHtml = renderPrototypeViewer(packet, file);
+  } else if (state.loadingDoc && file?.kind === "markdown") {
     bodyHtml = `<div class="doc-card md">…</div>`;
-  } else if (state.loadError) {
+  } else if (state.loadError && file?.kind === "markdown") {
     bodyHtml = `<div class="doc-card md"><p>${esc(dict.loadFailed)}: ${esc(state.loadError)}</p></div>`;
   } else if (file && file.kind === "markdown") {
-    const doc = state.docs.get(docKey(packet.root, file.relPath));
-    bodyHtml =
-      renderPinComposer(file.relPath) +
-      `<div class="doc-grid${doc?.toc?.length ? "" : " no-toc"}"><article class="doc-card md">${renderFrontmatter(doc?.frontmatter)}${doc ? `<div class="doc-body">${doc.html}</div>` : `<p>${esc(dict.documentUnavailable)}</p>`}</article>${renderToc(doc?.toc)}</div>`;
-  } else if (file) {
-    bodyHtml = `<div class="doc-card md"><p class="mono">${esc(file.relPath)}</p><p>${esc(file.kind)}${file.revision ? ` · ${esc(file.revision)}` : ""}</p></div>`;
+    const doc = state.docs.get(docKeyFor(packet, file.relPath));
+    bodyHtml = `<div class="doc-grid${doc?.toc?.length ? "" : " no-toc"}"><article class="doc-card md md-main">${renderFrontmatter(doc?.frontmatter)}${doc ? `<div class="doc-body">${doc.html}</div>` : `<p>${esc(dict.documentUnavailable)}</p>`}</article>${renderToc(doc?.toc)}</div>`;
+  } else if (file && file.kind === "image") {
+    bodyHtml = renderSingleImage(packet, file);
   }
 
+  const evidenceSection = renderEvidenceSection(packet);
   main.innerHTML = `<div class="pane-header">
     <div class="breadcrumb"><span class="mono">${esc(packet.root)}/</span><span>${esc(packet.title)}</span><span>/</span><span class="crumb-current">${esc(file ? fileBasename(file.relPath) : "")}</span></div>
     <div class="pane-actions">${file ? `<button type="button" class="btn btn-sm" data-pin-open="${esc(file.relPath)}">${esc(dict.addPin)}</button>` : ""}</div>
   </div>
-  <div class="pane-scroll" id="pane-scroll">${renderDeck(packet)}${packet.evidence ? renderEvidenceBar(packet.evidence) : ""}${fileTabs}${bodyHtml}</div>`;
+  <div class="pane-scroll" id="pane-scroll">${renderPinComposer(file?.relPath ?? "")}${renderDeck(packet)}${packet.evidence ? renderEvidenceBar(packet.evidence) : ""}${evidenceSection}${fileTabs}${bodyHtml}</div>`;
 
   if (file && file.kind === "markdown" && !state.loadingDoc && !state.loadError) {
-    const doc = state.docs.get(docKey(packet.root, file.relPath));
+    const doc = state.docs.get(docKeyFor(packet, file.relPath));
     if (doc) {
-      const article = main.querySelector(".doc-card.md .doc-body");
+      const article = main.querySelector(".md-main .doc-body");
       for (const h2 of article?.querySelectorAll("h2") ?? []) {
         if (!h2.id) continue;
         const btn = document.createElement("button");
@@ -674,12 +1079,6 @@ function renderMain(): void {
         btn.dataset.pinOpen = `${file.relPath}#${h2.id}`;
         btn.textContent = dict.addPin;
         h2.appendChild(btn);
-      }
-    }
-    if (state.pinDraftTarget) {
-      const composer = renderPinComposer(state.pinDraftTarget);
-      if (composer && !main.querySelector(".pin-composer")) {
-        main.querySelector(".pane-scroll")?.insertAdjacentHTML("afterbegin", composer);
       }
     }
   }
@@ -714,7 +1113,7 @@ function renderDrawer(): void {
         (r) => `<div class="pin-item${r.status === "superseded" ? " is-superseded" : ""}">
           <div class="pin-item-head"><span class="pill ${r.status === "superseded" ? "pill-neutral" : "pill-success"} pill-mono">${esc(r.id)} · ${esc(r.decisionId)}</span>${r.status === "superseded" ? `<span class="pill pill-warning pill-mono">${esc(dict.superseded)}</span>` : ""}<span class="mono" style="font-size:10px;color:var(--ms-text-muted);">${esc(r.timestamp)}</span></div>
           <div class="pin-target">${esc(r.bundleId)}/owner-decisions.md · ${esc(r.targetRevision)}</div>
-          <div class="pin-text"><strong>${esc(r.action)}</strong>${r.note ? `\n${esc(r.note)}` : ""}</div></div>`,
+          <div class="pin-text"><strong>${esc(actionDisplayLabel(r.action))}</strong><span class="mono d-action-code"> (${esc(r.action)})</span>${r.note ? `\n${esc(r.note)}` : ""}</div></div>`,
       )
       .join("");
     body.innerHTML = `${entries || `<div class="empty-state">${esc(dict.noReceipts)}</div>`}
@@ -770,27 +1169,37 @@ function jumpNextPending(): void {
   setFocusDecision(target.id);
 }
 
+function splitPair(value: string): [string, string] {
+  const idx = value.lastIndexOf("|");
+  return idx === -1 ? [value, ""] : [value.slice(0, idx), value.slice(idx + 1)];
+}
+
 function selectPacket(bundleId: string): void {
   state.refusal = null;
+  state.adhocDoc = null;
   const packet = state.packets.find((p) => p.bundleId === bundleId);
   if (!packet) return;
   state.activePacketId = packet.bundleId;
   const current = packet.files.find((f) => f.relPath === state.activeFileRel);
   const nextFile = current ?? packet.files.find((f) => f.kind === "markdown") ?? packet.files[0];
   state.activeFileRel = nextFile?.relPath ?? "";
+  state.activeRevision = nextFile?.kind === "prototype" ? (nextFile.revision ?? null) : null;
   state.pinDraftTarget = null;
   state.navOpen = false;
   renderAll();
   if (nextFile && nextFile.kind === "markdown") void loadDoc(packet, nextFile);
+  if (state.splitView) void ensureSplitMarkdown(packet);
 }
 
 function selectFile(bundleId: string, relPath: string): void {
   state.refusal = null;
+  state.adhocDoc = null;
   const packet = state.packets.find((p) => p.bundleId === bundleId) ?? activePacket();
   if (!packet) return;
   state.activePacketId = packet.bundleId;
   const file = packet.files.find((f) => f.relPath === relPath);
   state.activeFileRel = relPath;
+  state.activeRevision = file?.kind === "prototype" ? (file.revision ?? null) : null;
   state.pinDraftTarget = null;
   state.navOpen = false;
   if (file && file.kind === "markdown") {
@@ -798,64 +1207,320 @@ function selectFile(bundleId: string, relPath: string): void {
   } else {
     renderAll();
   }
+  if (state.splitView) void ensureSplitMarkdown(packet);
 }
 
-async function performDecision(id: string, kind: "approve" | "request" | "confirm"): Promise<void> {
+function ensureSplitMarkdown(packet: PacketItem | undefined): Promise<void> {
+  if (!packet) return Promise.resolve();
+  const splitDoc =
+    packet.files.find(
+      (f) => f.kind === "markdown" && (f.relPath.includes("goal-contract") || f.relPath.includes("delivery-compass")),
+    ) ?? packet.files.find((f) => f.kind === "markdown");
+  if (!splitDoc || state.docs.has(docKeyFor(packet, splitDoc.relPath))) return Promise.resolve();
+  return loadDoc(packet, splitDoc);
+}
+
+function priorActiveRecordId(decision: DecisionItem): string | undefined {
+  const superseded = new Set(
+    state.records.map((r) => r.supersedes).filter((id): id is string => typeof id === "string"),
+  );
+  const active = state.records.filter(
+    (r) =>
+      r.bundleId === decision.bundleId &&
+      r.decisionKey === decision.decisionKey &&
+      !superseded.has(r.decisionId),
+  );
+  return active.at(-1)?.decisionId;
+}
+
+async function performDecision(id: string, action: string, optionId?: string): Promise<void> {
   const decision = state.decisions.find((d) => d.id === id);
-  if (!decision) return;
+  if (!decision || state.submitting.has(id) || state.readOnly) return;
   const dict = t();
   const note = (state.draftNote.get(id) ?? "").trim();
   const defaultOpt = decision.options.find((o) => o.recommended) ?? decision.options[0];
-  const selectedId = state.selectedOption.get(id) ?? defaultOpt?.id ?? "";
-  const option = decision.options.find((o) => o.id === selectedId);
-  const actionLabel =
-    kind === "approve"
-      ? `${dict.approve} ${decision.targetRevision}`
-      : kind === "request"
-        ? dict.requestChanges
-        : `${dict.confirmChoice}: ${option?.label ?? ""}`;
+  const pickedOptionId =
+    action === "select"
+      ? (optionId ?? state.selectedOption.get(id) ?? defaultOpt?.id ?? "")
+      : optionId && decision.options.some((o) => o.id === optionId)
+        ? optionId
+        : undefined;
+  const selectedOption = pickedOptionId && pickedOptionId !== "" ? pickedOptionId : undefined;
+  const supersedesDecisionId = priorActiveRecordId(decision);
+  state.submitting.add(id);
 
-  if (state.apiMode) {
-    try {
+  let nextRecord: OwnerDecisionRecord | undefined;
+  try {
+    if (state.apiMode) {
       const res = await fetchWithTimeout("/api/decisions", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-Mstar-View-Token": csrfToken(),
+        },
         body: JSON.stringify({
           bundleId: decision.bundleId,
           decisionKey: decision.decisionKey,
           targetRevision: decision.targetRevision,
-          action: actionLabel,
+          action,
+          selectedOption,
           note,
-          option: option?.label,
+          supersedesDecisionId,
         }),
       });
-      if (!res.ok) {
-        showToast(`${dict.loadFailed}: HTTP ${res.status}`);
+      const body = await res.json().catch(() => null);
+      if (!res.ok || body?.ok === false) {
+        if (res.status === 403) {
+          state.refusal = (body?.refusal ?? {
+            status: 403,
+            code: "view.out-of-root",
+            path: "/api/decisions",
+            reason: dict.loadFailed,
+            recovery: xt("reloadPage"),
+          }) as ViewRefusal;
+        } else {
+          showToast(`${dict.loadFailed}: HTTP ${res.status}`);
+        }
+        state.submitting.delete(id);
+        renderAll();
         return;
+      }
+      const candidate = body?.record ?? body?.decision ?? (body?.decisionId ? body : undefined);
+      if (candidate && typeof candidate === "object" && typeof candidate.decisionId === "string") {
+        nextRecord = candidate as OwnerDecisionRecord;
+      }
+    }
+
+    const stamp = new Date().toISOString();
+    const localRecord: OwnerDecisionRecord = nextRecord ?? {
+      decisionId: `local-${Date.now().toString(36)}-${state.records.length + 1}`,
+      bundleId: decision.bundleId,
+      decisionKey: decision.decisionKey,
+      targetRevision: decision.targetRevision,
+      action,
+      ...(selectedOption !== undefined ? { selectedOption } : {}),
+      ...(note !== "" ? { note } : {}),
+      ...(supersedesDecisionId !== undefined ? { supersedes: supersedesDecisionId } : {}),
+      decidedAt: stamp,
+    };
+    const updated = supersedeDecision(state.records, localRecord);
+    state.records = updated.records;
+    rebuildReceipts(state.records, new Set(updated.active.map((r) => r.decisionId)));
+    state.editing.delete(id);
+    state.draftNote.set(id, "");
+    state.submitting.delete(id);
+    renderAll();
+  } catch (error) {
+    state.submitting.delete(id);
+    renderAll();
+    showToast(error instanceof Error ? error.message : String(error));
+  }
+}
+
+function mergeDecisions(incoming: readonly DecisionItem[]): void {
+  const merged: DecisionItem[] = state.decisions.map((d) => ({ ...d }));
+  const byKey = new Map<string, DecisionItem>();
+  for (const item of merged) byKey.set(`${item.bundleId}::${item.decisionKey}`, item);
+  for (const item of incoming) {
+    const key = `${item.bundleId}::${item.decisionKey}`;
+    const existing = byKey.get(key);
+    if (existing) {
+      Object.assign(existing, item, { id: existing.id });
+    } else {
+      const next = { ...item };
+      merged.push(next);
+      byKey.set(key, next);
+    }
+  }
+  state.decisions = merged;
+}
+
+async function refreshFromServer(): Promise<void> {
+  if (state.apiMode) {
+    try {
+      const res = await fetchWithTimeout("/api/packets");
+      if (res.ok) {
+        const body = await res.json();
+        const list = Array.isArray(body) ? body : body?.packets;
+        if (Array.isArray(list)) state.packets = list;
+        if (body && !Array.isArray(body) && typeof body.readOnly === "boolean") state.readOnly = body.readOnly;
+      }
+      const dRes = await fetchWithTimeout("/api/decisions");
+      if (dRes.ok) {
+        const dBody = await dRes.json();
+        const list = Array.isArray(dBody) ? dBody : dBody?.decisions;
+        if (Array.isArray(list)) {
+          mergeDecisions(
+            list.map((d: DecisionItem) => ({
+              ...d,
+              id: d.id ?? `${d.bundleId}:${d.decisionKey}`,
+            })),
+          );
+        }
+        const records = !Array.isArray(dBody) ? dBody?.records : undefined;
+        if (Array.isArray(records)) {
+          state.records = records;
+          rebuildReceipts(state.records);
+        }
+        if (dBody && !Array.isArray(dBody) && typeof dBody.readOnly === "boolean") state.readOnly = dBody.readOnly;
       }
     } catch (error) {
       showToast(error instanceof Error ? error.message : String(error));
-      return;
     }
   }
 
-  for (const r of state.receipts) {
-    if (r.decisionId === id && r.status === "active") r.status = "superseded";
-  }
-  const stamp = new Date().toISOString();
-  state.receipts.push({
-    id: `OD-${String(state.receipts.length + 1).padStart(3, "0")}`,
-    decisionId: id,
-    bundleId: decision.bundleId,
-    targetRevision: decision.targetRevision,
-    action: actionLabel,
-    note,
-    timestamp: stamp.slice(0, 16).replace("T", " ") + "Z",
-    status: "active",
-  });
-  state.editing.delete(id);
-  state.draftNote.set(id, "");
+  const pane = document.getElementById("pane-scroll");
+  const next = reconcileViewRefresh(
+    {
+      activePacketId: state.activePacketId || null,
+      activeFileRel: state.activeFileRel || null,
+      scrollTop: pane?.scrollTop ?? 0,
+      activeRevision: state.activeRevision,
+      pins: state.pins,
+    },
+    state.packets,
+  );
+  state.activePacketId = next.activePacketId ?? state.packets[0]?.bundleId ?? "";
+  state.activeFileRel = next.activeFileRel ?? "";
+  state.activeRevision = next.activeRevision;
+  state.pins = next.pins;
+  sessionStore.setItem("mstar-view-pins", JSON.stringify(state.pins));
+  state.docs.clear();
+  state.sseDirty = false;
   renderAll();
+
+  const active = activePacket();
+  const activeF = active ? activeFile(active) : undefined;
+  const docLoads: Promise<void>[] = [];
+  if (active && activeF && activeF.kind === "markdown") docLoads.push(loadDoc(active, activeF));
+  if (state.splitView) docLoads.push(ensureSplitMarkdown(active));
+
+  const restoreScroll = () => {
+    const el = document.getElementById("pane-scroll");
+    if (el) el.scrollTop = next.scrollTop;
+  };
+  restoreScroll();
+  await Promise.all(docLoads);
+  restoreScroll();
+  showToast(xt("viewUpdated"));
+}
+
+function renderSseBanner(): void {
+  let banner = document.getElementById("sse-banner");
+  if (!banner) {
+    banner = document.createElement("div");
+    banner.id = "sse-banner";
+    banner.className = "sse-banner";
+    banner.setAttribute("role", "region");
+    $("topbar").insertAdjacentElement("afterend", banner);
+  }
+  const statusText = state.sseConnected ? xt("sseConnected") : xt("sseOffline");
+  banner.innerHTML = `<div class="sse-banner-main">
+    <span class="sse-status"><span class="dot ${state.sseConnected ? "dot-success" : "dot-warning"}"></span><strong>${esc(xt("sseLive"))}</strong><span class="sse-status-sub">${esc(statusText)}</span></span>
+    <label class="sse-auto-label"><input type="checkbox" data-auto-refresh="1"${state.autoRefresh ? " checked" : ""} /><span>${esc(xt("sseAutoRefresh"))}</span></label>
+    ${state.sseDirty ? `<span class="sse-dirty-msg" role="status">${esc(xt("sseChanged"))}</span><button type="button" class="btn btn-sm btn-primary" data-sse-refresh="1">${esc(xt("sseRefreshNow"))}</button><button type="button" class="btn btn-sm" data-sse-dismiss="1">${esc(xt("sseDismiss"))}</button>` : `<span class="sse-watch-hint hide-tablet">${esc(xt("sseWatching"))}</span>`}
+  </div>`;
+}
+
+let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+function connectEvents(): void {
+  if (typeof EventSource === "undefined" || window.location.protocol === "file:") {
+    renderSseBanner();
+    return;
+  }
+  const source = new EventSource("/api/events");
+  const onUpdate = () => {
+    state.sseDirty = true;
+    renderSseBanner();
+    if (state.autoRefresh) {
+      clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => void refreshFromServer(), 350);
+    }
+  };
+  source.onopen = () => {
+    state.sseConnected = true;
+    renderSseBanner();
+  };
+  source.onerror = () => {
+    state.sseConnected = false;
+    renderSseBanner();
+  };
+  source.onmessage = onUpdate;
+  source.addEventListener("update", onUpdate);
+}
+
+async function openPlanPointer(planPath: string): Promise<void> {
+  const root: ViewRoot = activePacket()?.root ?? "notes";
+  if (!state.apiMode) {
+    state.refusal = {
+      status: 403,
+      code: "view.out-of-root",
+      path: planPath,
+      reason:
+        state.locale === "zh"
+          ? "该 plan_path 指针位于三个开放根目录之外，仅作为只读元数据保留"
+          : "This plan_path pointer lives outside the three open roots and is kept as read-only metadata",
+      recovery:
+        state.locale === "zh"
+          ? "返回 Packet 视图，选择 notes / iterations / evidence 内的文件"
+          : "Return to the packet view and choose a file under notes, iterations, or evidence",
+    };
+    renderAll();
+    return;
+  }
+  try {
+    const res = await fetchWithTimeout(
+      `/api/document?root=${encodeURIComponent(root)}&relPath=${encodeURIComponent(planPath)}`,
+    );
+    const body = await res.json().catch(() => null);
+    if (!res.ok || body?.ok === false) {
+      state.refusal = (body?.refusal ?? {
+        status: res.status || 403,
+        code: "view.out-of-root",
+        path: planPath,
+        reason: xt("refusalTitle"),
+        recovery: xt("backToPacket"),
+      }) as ViewRefusal;
+      renderAll();
+    } else {
+      showToast(t().documentUnavailable);
+    }
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : String(error));
+  }
+}
+
+async function openViewLink(rootRaw: string, rootRelPath: string): Promise<void> {
+  if (rootRaw !== "notes" && rootRaw !== "iterations" && rootRaw !== "evidence") return;
+  const root = rootRaw as ViewRoot;
+  for (const packet of state.packets) {
+    if (packet.root !== root) continue;
+    const file = packet.files.find((f) => rootRelPath(packet, f.relPath) === rootRelPath);
+    if (file) {
+      selectFile(packet.bundleId, file.relPath);
+      return;
+    }
+  }
+  if (!state.apiMode) {
+    showToast(t().documentUnavailable);
+    return;
+  }
+  try {
+    const res = await fetchWithTimeout(
+      `/api/document?root=${encodeURIComponent(root)}&relPath=${encodeURIComponent(rootRelPath)}`,
+    );
+    const body = await res.json().catch(() => null);
+    if (!res.ok || body?.ok === false) {
+      state.refusal = (body?.refusal ?? body) as ViewRefusal;
+      renderAll();
+    } else {
+      const doc = (body?.document ?? body) as ViewRenderedDocument;
+      state.adhocDoc = { root, relPath: rootRelPath, doc };
+      renderMain();
+    }
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : String(error));
+  }
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
@@ -905,6 +1570,22 @@ function closeLightbox(): void {
   $("lightbox-img-wrap").innerHTML = "";
 }
 
+let curtainDragging = false;
+
+function setCurtainFromClientX(clientX: number): void {
+  const shell = document.querySelector<HTMLElement>("[data-curtain-shell]");
+  if (!shell) return;
+  const rect = shell.getBoundingClientRect();
+  if (rect.width <= 0) return;
+  const pct = clampCurtainPosition(((clientX - rect.left) / rect.width) * 100);
+  state.curtainPct = pct;
+  shell.style.setProperty("--curtain", `${pct}%`);
+  const range = document.querySelector<HTMLInputElement>("[data-curtain-range]");
+  if (range) range.value = String(pct);
+  const readout = document.querySelector<HTMLElement>("[data-curtain-readout]");
+  if (readout) readout.textContent = `${Math.round(pct)}%`;
+}
+
 function bindEvents(): void {
   document.addEventListener("click", (event) => {
     const target = event.target as HTMLElement;
@@ -914,6 +1595,90 @@ function bindEvents(): void {
     if (deviceBtn) {
       state.device = deviceBtn.dataset.setDevice!;
       renderChrome();
+      return;
+    }
+    if (closest("[data-curtain-shell]")) return;
+    if (closest("[data-sse-refresh]")) {
+      void refreshFromServer();
+      return;
+    }
+    if (closest("[data-sse-dismiss]")) {
+      state.sseDirty = false;
+      renderSseBanner();
+      return;
+    }
+    const protoRevBtn = closest("[data-proto-rev]");
+    if (protoRevBtn) {
+      const relPath = protoRevBtn.dataset.protoRev!;
+      const packet = activePacket();
+      const file = packet?.files.find((f) => f.relPath === relPath);
+      if (packet && file) {
+        selectFile(packet.bundleId, file.relPath);
+      }
+      return;
+    }
+    const protoWidthBtn = closest("[data-proto-width]");
+    if (protoWidthBtn) {
+      state.protoWidth = Number(protoWidthBtn.dataset.protoWidth) || 1440;
+      for (const btn of document.querySelectorAll<HTMLButtonElement>("[data-proto-width]")) {
+        btn.setAttribute("aria-pressed", String(Number(btn.dataset.protoWidth) === state.protoWidth));
+      }
+      const frame = document.querySelector<HTMLIFrameElement>(".proto-frame");
+      if (frame) frame.style.width = `${state.protoWidth}px`;
+      return;
+    }
+    if (closest("[data-proto-split]")) {
+      state.splitView = !state.splitView;
+      renderMain();
+      if (state.splitView) void ensureSplitMarkdown(activePacket());
+      return;
+    }
+    const evidModeBtn = closest("[data-evid-mode]");
+    if (evidModeBtn) {
+      state.evidMode = evidModeBtn.dataset.evidMode === "curtain" ? "curtain" : "sbs";
+      renderMain();
+      return;
+    }
+    const evidCpBtn = closest("[data-evid-cp]");
+    if (evidCpBtn) {
+      state.activeCheckpoint = evidCpBtn.dataset.evidCp!;
+      renderMain();
+      return;
+    }
+    const evidScenarioBtn = closest("[data-evid-scenario]");
+    if (evidScenarioBtn) {
+      state.evidScenario = evidScenarioBtn.dataset.evidScenario!;
+      renderMain();
+      return;
+    }
+    const planBtn = closest("[data-plan-path]");
+    if (planBtn) {
+      void openPlanPointer(planBtn.dataset.planPath!);
+      return;
+    }
+    const adhocBack = closest("[data-adhoc-back]");
+    if (adhocBack) {
+      state.adhocDoc = null;
+      renderAll();
+      return;
+    }
+    const zoomImageBtn = closest("[data-zoom-image]");
+    if (zoomImageBtn && !target.closest(".curtain-shell")) {
+      openLightbox(zoomImageBtn.dataset.zoomImage!, zoomImageBtn.getAttribute("alt") ?? "");
+      return;
+    }
+    const viewLink = closest('.doc-body a[href^="/view/"]') as HTMLAnchorElement | null;
+    if (viewLink) {
+      event.preventDefault();
+      const url = new URL(viewLink.getAttribute("href") ?? "", window.location.origin);
+      const segments = url.pathname.split("/");
+      let rel = "";
+      try {
+        rel = segments.slice(3).map((part) => decodeURIComponent(part)).join("/");
+      } catch {
+        return;
+      }
+      void openViewLink(segments[2] ?? "", rel);
       return;
     }
     const localeBtn = closest("[data-set-locale]");
@@ -990,8 +1755,13 @@ function bindEvents(): void {
     }
     if (closest("[data-refusal-reset]")) {
       state.refusal = null;
-      const first = state.packets[0];
-      if (first) selectPacket(first.bundleId);
+      const targetPacket = state.packets.find((p) => p.bundleId === state.activePacketId) ?? state.packets[0];
+      if (targetPacket) selectPacket(targetPacket.bundleId);
+      else renderAll();
+      return;
+    }
+    if (closest("[data-refusal-reload]")) {
+      window.location.reload();
       return;
     }
 
@@ -1000,20 +1770,26 @@ function bindEvents(): void {
 
     const pickBtn = closest("[data-d-pick]");
     if (pickBtn) {
-      const [id, optId] = pickBtn.dataset.dPick!.split("|");
-      state.selectedOption.set(id!, optId!);
+      const [id, optId] = splitPair(pickBtn.dataset.dPick!);
+      state.selectedOption.set(id, optId);
       renderMain();
       return;
     }
     const confirmBtn = closest("[data-d-confirm]");
     if (confirmBtn) {
-      void performDecision(confirmBtn.dataset.dConfirm!, "confirm");
+      void performDecision(confirmBtn.dataset.dConfirm!, "select");
+      return;
+    }
+    const steeringBtn = closest("[data-d-steering]");
+    if (steeringBtn) {
+      const [id, action] = splitPair(steeringBtn.dataset.dSteering!);
+      void performDecision(id, action, action);
       return;
     }
     const actionBtn = closest("[data-d-action]");
     if (actionBtn) {
-      const [id, kind] = actionBtn.dataset.dAction!.split("|");
-      void performDecision(id!, kind as "approve" | "request");
+      const [id, action] = splitPair(actionBtn.dataset.dAction!);
+      void performDecision(id, action);
       return;
     }
     const reviseBtn = closest("[data-d-revise]");
@@ -1029,12 +1805,21 @@ function bindEvents(): void {
       return;
     }
 
-    const img = target.closest(".md img") as HTMLImageElement | null;
-    if (img) {
-      openLightbox(img.src, img.alt);
+    const lightboxImg = target.closest("#lightbox-img-wrap img") as HTMLImageElement | null;
+    if (lightboxImg) {
+      const mode = $("lightbox-img-wrap").dataset.zoom === "fit" ? "full" : "fit";
+      $("lightbox-img-wrap").dataset.zoom = mode;
+      for (const btn of document.querySelectorAll<HTMLButtonElement>("#lightbox-zoom button")) {
+        btn.setAttribute("aria-pressed", String(btn.dataset.zoom === mode));
+      }
       return;
     }
-    if (closest("#lightbox-close-btn") || target.id === "lightbox") closeLightbox();
+    const img = target.closest(".md img, .evid-panel img, .single-image-card img") as HTMLImageElement | null;
+    if (img) {
+      openLightbox(img.getAttribute("src") ?? img.src, img.alt);
+      return;
+    }
+    if (closest("#lightbox-close-btn") || target.id === "lightbox" || target.id === "lightbox-stage") closeLightbox();
     const zoomBtn = closest("#lightbox-zoom [data-zoom]");
     if (zoomBtn) {
       const mode = zoomBtn.dataset.zoom!;
@@ -1107,8 +1892,40 @@ function bindEvents(): void {
       renderSidebar();
     } else if (el.dataset.dNote) {
       state.draftNote.set(el.dataset.dNote, el.value);
+    } else if (el.dataset.curtainRange !== undefined) {
+      const pct = clampCurtainPosition(Number(el.value));
+      state.curtainPct = pct;
+      document.querySelector<HTMLElement>("[data-curtain-shell]")?.style.setProperty("--curtain", `${pct}%`);
+      const readout = document.querySelector<HTMLElement>("[data-curtain-readout]");
+      if (readout) readout.textContent = `${Math.round(pct)}%`;
     }
   });
+
+  document.addEventListener("change", (event) => {
+    const el = event.target as HTMLInputElement;
+    if (el.dataset.autoRefresh !== undefined) {
+      state.autoRefresh = el.checked;
+      localStore.setItem(AUTO_REFRESH_KEY, state.autoRefresh ? "1" : "0");
+      if (state.autoRefresh && state.sseDirty) void refreshFromServer();
+      else renderSseBanner();
+    }
+  });
+
+  document.addEventListener("pointerdown", (event) => {
+    const handle = (event.target as HTMLElement).closest("[data-curtain-handle]");
+    if (!handle) return;
+    curtainDragging = true;
+    event.preventDefault();
+    setCurtainFromClientX(event.clientX);
+  });
+  window.addEventListener("pointermove", (event) => {
+    if (curtainDragging) setCurtainFromClientX(event.clientX);
+  });
+  const endDrag = () => {
+    curtainDragging = false;
+  };
+  window.addEventListener("pointerup", endDrag);
+  window.addEventListener("pointercancel", endDrag);
 
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
@@ -1116,12 +1933,26 @@ function bindEvents(): void {
       state.drawerOpen = false;
       state.navOpen = false;
       renderChrome();
+      renderDrawer();
       return;
     }
     const tag = (event.target as HTMLElement | null)?.tagName;
-    if (event.key.toLowerCase() === "n" && tag !== "INPUT" && tag !== "TEXTAREA" && !event.metaKey && !event.ctrlKey) {
+    const inField = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+    if (inField || event.metaKey || event.ctrlKey || event.altKey) return;
+    const key = event.key.toLowerCase();
+    if (key === "n") {
       event.preventDefault();
       jumpNextPending();
+    } else if (key === "/") {
+      event.preventDefault();
+      ($("search-input") as HTMLInputElement).focus();
+    } else if (key === "j" || key === "k") {
+      if (state.packets.length === 0) return;
+      event.preventDefault();
+      const currentIndex = state.packets.findIndex((p) => p.bundleId === activePacket()?.bundleId);
+      const delta = key === "j" ? 1 : -1;
+      const nextIndex = Math.max(0, Math.min(state.packets.length - 1, (currentIndex === -1 ? 0 : currentIndex) + delta));
+      selectPacket(state.packets[nextIndex]!.bundleId);
     }
   });
 }
@@ -1137,28 +1968,43 @@ async function boot(): Promise<void> {
   state.locale = loadLocale(localStore, navigator.language);
   const savedTheme = localStore.getItem(THEME_KEY);
   state.theme = savedTheme === "dark" ? "dark" : "light";
+  state.autoRefresh = localStore.getItem(AUTO_REFRESH_KEY) === "1";
   state.packets = makeFixturePackets();
   state.decisions = makeFixtureDecisions();
   const firstPacket = state.packets[0]!;
   state.activePacketId = firstPacket.bundleId;
   state.activeFileRel = firstPacket.files[0]!.relPath;
 
-  // Try the view API first; any unavailable/unreachable server falls back to offline fixture data.
+  // Try the view API first; unreachable servers keep offline fixture data active.
   try {
     const res = await fetchWithTimeout("/api/packets");
     if (res.ok) {
       const body = await res.json();
       const apiPackets: PacketItem[] | undefined = Array.isArray(body) ? body : body?.packets;
-      if (Array.isArray(apiPackets) && apiPackets.length > 0) {
+      if (Array.isArray(apiPackets)) {
         state.packets = apiPackets;
         state.apiMode = true;
-        state.activePacketId = apiPackets[0]!.bundleId;
-        state.activeFileRel = apiPackets[0]!.files[0]?.relPath ?? "";
+        if (!Array.isArray(body) && typeof body?.readOnly === "boolean") state.readOnly = body.readOnly;
+        state.activePacketId = apiPackets[0]?.bundleId ?? "";
+        state.activeFileRel = apiPackets[0]?.files[0]?.relPath ?? "";
+        state.activeRevision =
+          apiPackets[0]?.files[0]?.kind === "prototype"
+            ? (apiPackets[0]!.files[0]!.revision ?? null)
+            : null;
         const dRes = await fetchWithTimeout("/api/decisions");
         if (dRes.ok) {
           const dBody = await dRes.json();
           const list: DecisionItem[] = Array.isArray(dBody) ? dBody : (dBody?.decisions ?? []);
-          state.decisions = list.map((d, i) => ({ ...d, id: (d as DecisionItem).id ?? `D${i + 1}` }));
+          state.decisions = list.map((d) => ({
+            ...d,
+            id: d.id ?? `${d.bundleId}:${d.decisionKey}`,
+          }));
+          if (!Array.isArray(dBody) && typeof dBody?.readOnly === "boolean") state.readOnly = dBody.readOnly;
+          const records = !Array.isArray(dBody) ? dBody?.records : undefined;
+          if (Array.isArray(records)) {
+            state.records = records;
+            rebuildReceipts(state.records);
+          }
         }
       }
     }
@@ -1170,6 +2016,7 @@ async function boot(): Promise<void> {
   renderAll();
   await loadDocumentContent();
   renderAll();
+  connectEvents();
 }
 
 void boot();
