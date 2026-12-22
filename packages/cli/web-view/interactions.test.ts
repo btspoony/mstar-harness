@@ -1,0 +1,274 @@
+import { describe, expect, test } from "bun:test";
+import type {
+  OwnerDecisionRecord,
+  ViewPacket,
+  ViewPendingDecision,
+} from "../../engine/src/domains/view/types";
+import { localizeDecision, type Locale } from "./locale";
+import {
+  buildSandboxUrl,
+  clampCurtainPosition,
+  sortPrototypeRevisions,
+} from "./prototype";
+import { pairEvidenceCaptures } from "./evidence";
+import {
+  isDecisionStale,
+  supersedeDecision,
+  systemDecisionLabels,
+} from "./decisions";
+import { reconcileViewRefresh } from "./state";
+import type { ReviewPin } from "./state";
+
+describe("prototype.ts revision ordering and curtain clamping", () => {
+  test("orders numeric prototype revisions naturally so p9 precedes p10 without mutating input", () => {
+    const input = ["p10", "p2", "p9", "p1"];
+    expect(sortPrototypeRevisions(input)).toEqual(["p1", "p2", "p9", "p10"]);
+    expect(input).toEqual(["p10", "p2", "p9", "p1"]);
+  });
+
+  test("clamps curtain position into the 0..100 range", () => {
+    expect(clampCurtainPosition(-25)).toBe(0);
+    expect(clampCurtainPosition(0)).toBe(0);
+    expect(clampCurtainPosition(37.5)).toBe(37.5);
+    expect(clampCurtainPosition(100)).toBe(100);
+    expect(clampCurtainPosition(130)).toBe(100);
+  });
+});
+
+describe("prototype.ts sandbox URL admission", () => {
+  test("builds a sandbox route only for the current capability and a contained relative path", () => {
+    expect(buildSandboxUrl("cap-current", "prototypes/p2.html")).toBe(
+      "/sandbox/cap-current/prototypes/p2.html",
+    );
+    expect(buildSandboxUrl("cap-current", "assets/img/logo.svg")).toBe(
+      "/sandbox/cap-current/assets/img/logo.svg",
+    );
+  });
+
+  test("rejects traversal, absolute paths, and cross-capability escapes", () => {
+    const rejected = [
+      "../secret.md",
+      "prototypes/../../secret.md",
+      "../other-cap/prototypes/p2.html",
+      "prototypes\\..\\secret.md",
+      "/etc/passwd",
+      "/sandbox/other-cap/prototypes/p2.html",
+      "",
+    ];
+    for (const relPath of rejected) {
+      expect(buildSandboxUrl("cap-current", relPath)).toBeNull();
+    }
+    expect(buildSandboxUrl("bad/cap", "prototypes/p2.html")).toBeNull();
+  });
+});
+
+describe("evidence.ts Base vs CP capture pairing", () => {
+  type Capture = { checkpoint: string; scenario: string; relPath: string };
+
+  test("orders Base first and CP checkpoints numerically while keeping missing observations explicit", () => {
+    const baseCta: Capture = {
+      checkpoint: "Base",
+      scenario: "cta-390",
+      relPath: "captures/base/cta.png",
+    };
+    const cp1Cta: Capture = {
+      checkpoint: "CP1",
+      scenario: "cta-390",
+      relPath: "captures/cp1/cta.png",
+    };
+    const cp10Fold: Capture = {
+      checkpoint: "CP10",
+      scenario: "fold-390",
+      relPath: "captures/cp10/fold.png",
+    };
+    const pairs = pairEvidenceCaptures(
+      ["CP10", "CP2", "CP1"],
+      [cp10Fold, cp1Cta, baseCta],
+    );
+
+    const byScenario = new Map(pairs.map((pair) => [pair.scenario, pair]));
+    const cta = byScenario.get("cta-390")!;
+    expect(cta.base).toEqual(baseCta);
+    expect(cta.checkpoints.map((entry) => entry.checkpoint)).toEqual([
+      "CP1",
+      "CP2",
+      "CP10",
+    ]);
+    expect(cta.checkpoints[0]!.capture).toEqual(cp1Cta);
+    expect("capture" in cta.checkpoints[1]!).toBe(true);
+    expect(cta.checkpoints[1]!.capture).toBeNull();
+    expect(cta.checkpoints[2]!.capture).toBeNull();
+
+    const fold = byScenario.get("fold-390")!;
+    expect("base" in fold).toBe(true);
+    expect(fold.base).toBeNull();
+    expect(fold.checkpoints.map((entry) => entry.capture)).toEqual([
+      null,
+      null,
+      cp10Fold,
+    ]);
+  });
+});
+
+describe("decisions.ts staleness, superseding, and system label localization", () => {
+  test("reopens stale decisions on newer numeric rN/pN target revisions", () => {
+    expect(isDecisionStale("r2", "r2")).toBe(false);
+    expect(isDecisionStale("p9", "p9")).toBe(false);
+    expect(isDecisionStale("p9", "p10")).toBe(true);
+    expect(isDecisionStale("r2", "r3")).toBe(true);
+    expect(isDecisionStale("r2+p9", "r2+p10")).toBe(true);
+    expect(isDecisionStale("r2+p9", "r3+p9")).toBe(true);
+  });
+
+  test("appends a superseding record linked to the prior active decision without mutating history", () => {
+    const prior: OwnerDecisionRecord = Object.freeze({
+      decisionId: "dec-1",
+      bundleId: "checkout",
+      decisionKey: "approve",
+      targetRevision: "r2+p2",
+      action: "approve",
+      decidedAt: "2026-12-23T00:00:00.000Z",
+    });
+    const records: OwnerDecisionRecord[] = [prior];
+    const next = {
+      decisionId: "dec-2",
+      bundleId: "checkout",
+      decisionKey: "approve",
+      targetRevision: "r2+p3",
+      action: "approve",
+      decidedAt: "2026-12-23T00:05:00.000Z",
+    };
+
+    const updated = supersedeDecision(records, next);
+    expect(updated.records).toHaveLength(2);
+    expect(updated.records[0]).toEqual(prior);
+    expect(prior.supersedes).toBeUndefined();
+    expect(records).toEqual([prior]);
+    expect(updated.records[1]).toMatchObject({
+      decisionId: "dec-2",
+      supersedes: "dec-1",
+      targetRevision: "r2+p3",
+    });
+    expect(updated.active.map((record) => record.decisionId)).toEqual(["dec-2"]);
+  });
+
+  test("localizes system-generated approval/steering labels while keeping authored text verbatim", () => {
+    for (const kind of ["approval", "steering"] as const) {
+      const zhLabels = systemDecisionLabels("zh", kind);
+      const enLabels = systemDecisionLabels("en", kind);
+      for (const labels of [zhLabels, enLabels]) {
+        expect(labels.kindLabel.trim().length).toBeGreaterThan(0);
+        expect(labels.primaryActionLabel.trim().length).toBeGreaterThan(0);
+        expect(labels.secondaryActionLabel.trim().length).toBeGreaterThan(0);
+      }
+      expect(zhLabels.kindLabel).not.toBe(enLabels.kindLabel);
+      expect(zhLabels.primaryActionLabel).not.toBe(enLabels.primaryActionLabel);
+      expect(zhLabels.secondaryActionLabel).not.toBe(enLabels.secondaryActionLabel);
+    }
+
+    const authored: ViewPendingDecision & { rationale: string } = {
+      bundleId: "checkout",
+      decisionKey: "steering:memo-001",
+      targetRevision: "r2+p2",
+      kind: "steering",
+      title: "CP1 遮挡方向裁决 / Steering memo-001",
+      prompt: "请确认 390px 下吸底按钮修复方向 — keep authored wording.",
+      rationale: "原始理由：Owner 要求保留中文与 English 原文。",
+      options: [
+        { id: "fix", label: "抬高 24px 后复测 CP2", recommended: true },
+        { id: "keep", label: "Keep current layout for now", recommended: false },
+      ],
+    };
+    for (const locale of ["zh", "en"] as const satisfies readonly Locale[]) {
+      const localized = localizeDecision(authored, locale) as typeof authored;
+      expect(localized).toEqual(authored);
+      expect(localized.title).toBe(authored.title);
+      expect(localized.prompt).toBe(authored.prompt);
+      expect(localized.rationale).toBe(authored.rationale);
+      expect(localized.options.map((option) => option.label)).toEqual(
+        authored.options.map((option) => option.label),
+      );
+    }
+  });
+});
+
+describe("state.ts SSE packet refresh preservation", () => {
+  type RefreshState = {
+    activePacketId: string | null;
+    activeFileRel: string | null;
+    scrollTop: number;
+    activeRevision: string | null;
+    pins: ReviewPin[];
+  };
+
+  function packet(id: string, files: ViewPacket["files"]): ViewPacket {
+    return {
+      root: "notes",
+      bundleId: id,
+      title: `Title ${id}`,
+      relPath: `notes/${id}`,
+      bundleDir: `notes/${id}`,
+      files,
+    };
+  }
+
+  test("preserves active packet/file, scroll, prototype revision, and valid pins across refresh", () => {
+    const pins: ReviewPin[] = [
+      { id: "pin-doc", target: "notes/checkout/goal-contract.md", text: "keep" },
+      { id: "pin-p2", target: "notes/checkout/prototypes/p2.html", text: "pin p2" },
+    ];
+    const current: RefreshState = {
+      activePacketId: "checkout",
+      activeFileRel: "notes/checkout/prototypes/p2.html",
+      scrollTop: 418,
+      activeRevision: "p2",
+      pins,
+    };
+    const refreshed = [
+      packet("checkout", [
+        { relPath: "notes/checkout/goal-contract.md", kind: "markdown" },
+        { relPath: "notes/checkout/prototypes/p2.html", kind: "prototype", revision: "p2" },
+        { relPath: "notes/checkout/prototypes/p3.html", kind: "prototype", revision: "p3" },
+      ]),
+    ];
+
+    const next = reconcileViewRefresh(current, refreshed);
+    expect(next).toEqual(current);
+    expect(next.pins).toBe(pins);
+  });
+
+  test("clears or drops only references whose target item disappeared", () => {
+    const current: RefreshState = {
+      activePacketId: "checkout",
+      activeFileRel: "notes/checkout/old.md",
+      scrollTop: 260,
+      activeRevision: "p2",
+      pins: [
+        { id: "pin-live", target: "notes/checkout/goal-contract.md", text: "keep" },
+        { id: "pin-gone", target: "notes/checkout/old.md", text: "drop" },
+      ],
+    };
+    const refreshed = [
+      packet("checkout", [
+        { relPath: "notes/checkout/goal-contract.md", kind: "markdown" },
+        { relPath: "notes/checkout/prototypes/p3.html", kind: "prototype", revision: "p3" },
+      ]),
+    ];
+
+    expect(reconcileViewRefresh(current, refreshed)).toEqual({
+      activePacketId: "checkout",
+      activeFileRel: null,
+      scrollTop: 260,
+      activeRevision: null,
+      pins: [current.pins[0]!],
+    });
+
+    expect(reconcileViewRefresh(current, [])).toEqual({
+      activePacketId: null,
+      activeFileRel: null,
+      scrollTop: 0,
+      activeRevision: null,
+      pins: [],
+    });
+  });
+});
