@@ -256,7 +256,7 @@ function familyDescription(
   // not exist.
   const example = members[0]!.definition.id;
   lines.push(single
-    ? `Fields: mstar_schema {"command":"${example}"}``.
+    ? `Fields: mstar_schema {"command":"${example}"}.`
     : `Fields: mstar_schema {"command":"<family>.<action>"} (e.g. "${example}").`);
   return lines.join("\n");
 }
