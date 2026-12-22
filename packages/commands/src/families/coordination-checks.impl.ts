@@ -44,7 +44,7 @@ function assertWorkflowId(id: string): void {
   if (id === "" || id === "." || id === ".." || id.includes("/") || id.includes("\\")) throw new Error(`invalid workflow id ${JSON.stringify(id)}`);
 }
 
-export type CoordinationCheckVerb = "iteration.status" | "iteration.next" | "iteration.push-check";
+type CoordinationCheckVerb = "iteration.status" | "iteration.next" | "iteration.push-check";
 
 export async function executeCoordinationCheck(
   verb: CoordinationCheckVerb,
@@ -318,7 +318,7 @@ function phaseGateFor(
   return { gate, layerViolations };
 }
 
-export type RegisteredPhaseGate =
+type RegisteredPhaseGate =
   | { ok: true; facts: { snapshot: WorkflowSnapshot; compassPath: string; gate: PhaseGateResult } }
   | { ok: false; failure: { code: string; message: string; details?: Record<string, unknown>; recovery: string } };
 
