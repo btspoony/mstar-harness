@@ -219,7 +219,7 @@ This decision preserves the host-owned I/O boundary without exception:
 
 - **One provider boundary, two adapters.** Both Linear and GitHub share the same selector lifecycle, outbox state machine, canonical event digest chain, batch migration loop, cross-authority move protocol, and zero-network engine boundary; only identity validation, SQLite scope columns, and `audiencePolicy` branch on `provider`.
 - **Lossless v12 → v13 upgrade for existing stores.** Every existing local, mirror, and Linear remote store advances cleanly to v13 with `audience_policy = 'private-required'` and `null` GitHub columns. Below-current remote caches continue to follow the existing reviewed `remote bind` replacement rule rather than in-place migration when holding unsettled intents.
-- **Downstream implementation surface.** Subsequent changes implement:
+- **Implemented surface.** This change implements:
   - `packages/engine/src/kernel/collaboration-identity.ts` (discriminated union binding, `GITHUB_ID`/slug parsing, `audiencePolicy`, `DECLARED_COLLABORATION_SCHEMA_VERSION = 13`),
   - `packages/engine/src/kernel/collaboration-github-provider.ts` (new v13 migration SQL + runner + key layout, registered in `collaboration-store.ts`),
   - `packages/engine/src/kernel/collaboration-store.ts` (`COLLABORATION_MIGRATIONS` v13, v12 historical inventory retention, `CARRIED_BINDING_COLUMNS`),
