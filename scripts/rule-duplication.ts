@@ -134,8 +134,8 @@ export function ruleFingerprintHash(normalized: string): string {
 export function collectRuleCandidates(text: string): RuleCandidate[] {
   const candidates: RuleCandidate[] = [];
   let run: Array<{ content: string; line: number }> = [];
-  let fence: { char: string; len: number; quote: string } | null = null;
-  const quoteOf = (value: string): string => (value.match(/^\s*((?:>\s*)+)/)?.[1] ?? "").trim();
+  let fence: { char: string; len: number; quoteDepth: number } | null = null;
+  const quoteDepthOf = (value: string): number => (value.match(/^\s*((?:>\s*)+)/)?.[1] ?? "").replace(/[^>]/g, "").length;
 
   const flush = (): void => {
     if (run.length >= BLOCK_MIN_LINES && run.some((entry) => hasRuleSignal(entry.content))) {
@@ -150,13 +150,11 @@ export function collectRuleCandidates(text: string): RuleCandidate[] {
   // see packages/engine/src/domains/lint/markdown-wrap.ts — strip leading BOM so line 1 fingerprints consistently.
   text.replace(/^\uFEFF/, "").split(/\r?\n/).forEach((raw, index) => {
     const delimiter = raw.match(/^\s*((?:>\s*)*)(`{3,}|~{3,})(.*)$/);
-    const quote = quoteOf(raw);
+    const quoteDepth = quoteDepthOf(raw);
     if (fence !== null) {
-      const sameContainer = fence.quote === "" || quote === fence.quote;
-      const quoteLine = /^\s*>/.test(raw) && fence.quote === "";
+      const sameContainer = quoteDepth >= fence.quoteDepth;
       const closes =
-        sameContainer &&
-        !quoteLine &&
+        quoteDepth === fence.quoteDepth &&
         delimiter !== null &&
         delimiter[2][0] === fence.char &&
         delimiter[2].length >= fence.len &&
@@ -170,7 +168,7 @@ export function collectRuleCandidates(text: string): RuleCandidate[] {
     }
     if (delimiter !== null && !(delimiter[2][0] === "`" && delimiter[3].includes("`"))) {
       flush();
-      fence = { char: delimiter[2][0], len: delimiter[2].length, quote };
+      fence = { char: delimiter[2][0], len: delimiter[2].length, quoteDepth };
       return;
     }
     const content = ruleContent(normalizeRuleLine(raw));

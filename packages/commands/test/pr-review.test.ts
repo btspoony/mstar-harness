@@ -993,6 +993,9 @@ describe("pr-review command family", () => {
       { path: "src/e.ts", line: 11, body: "Fence inside replacement\n\nFix sketch: keep the marker.\n\n```suggestion\nconst a = 1;\n```\nconst b = 2;\n```" },
       { path: "src/f.ts", line: 5, body: "Race on cache\n\nEvidence:\n\n```suggestion\ncache.set(k,v)\n```\n\nImpact: lost writes.\n\n```ts\ncache.set(k, v)\n```" },
       { path: "src/g.ts", line: 22, start_line: 20, start_side: "RIGHT", body: "Range finding\n\nFix sketch: tighten it.\n\n```suggestion\nconst a = 1;\nconst b = 2;\n```" },
+      { path: "src/h.ts", line: 15, body: "Doc snippet fix\n\nFix sketch: wrap nested fence with four backticks.\n\n````suggestion\nconst nested = 1;\n```\n\n```\nconst afterBlank = 2;\n````" },
+      { path: "src/i.ts", line: 16, body: "Blank line after suggestion\n\n```suggestion\nconst blankCase = 1;\n```\n\nImpact: keep blank-line prose.\n\n```\nconst siblingBlock = 2;\n```" },
+      { path: "src/j.ts", line: 17, body: "Tight prose before bare fence\n\n```suggestion\nconst tightCase = 1;\n```\nImpact: keep tight prose.\n```\nconst tightSibling = 2;\n```" },
     ]));
     let apiCalls = 0;
     context.effects.spawn = async (request) => {
@@ -1010,8 +1013,7 @@ describe("pr-review command family", () => {
     const retried = JSON.parse(calls[4]!.stdin ?? "") as { body: string; comments?: unknown };
     expect(retried.comments).toBeUndefined();
     expect(retried.body).toContain("## Inline comments folded into this summary");
-    // why: a range comment keeps its start anchor in the fold; single-line
-    // comments stay `path:line`.
+    // see skills/mstar-audit/references/pr-review.md — a range comment keeps its start anchor in the fold; single-line comments stay `path:line`.
     expect(retried.body).toContain("`src/g.ts:20-22` — Range finding");
     expect(retried.body).toContain("`src/a.ts:3` — Unhandled null deref");
     expect(retried.body).toContain("`src/b.ts:9` — (inline suggestion omitted: no line anchor in the summary)");
@@ -1025,11 +1027,20 @@ describe("pr-review command family", () => {
     expect(retried.body).toContain("Fix sketch: keep the prose after the quote.");
     expect(retried.body).toContain("Fence inside replacement");
     expect(retried.body).toContain("Fix sketch: keep the marker.");
-    expect(retried.body).not.toContain("const a = 1;");
-    expect(retried.body).not.toContain("const b = 2;");
+    // see skills/mstar-audit/references/pr-review.md — triple backticks close at the first bare fence, so src/e.ts keeps its trailing lines; src/h.ts uses four backticks and strips cleanly.
+    expect(retried.body).toContain("const a = 1;");
+    expect(retried.body).toContain("const b = 2;");
+    expect(retried.body).toContain("Doc snippet fix");
+    expect(retried.body).toContain("Fix sketch: wrap nested fence with four backticks.");
+    expect(retried.body).not.toContain("const nested = 1;");
+    expect(retried.body).not.toContain("const afterBlank = 2;");
+    expect(retried.body).toContain("Impact: keep blank-line prose.");
+    expect(retried.body).toContain("const siblingBlock = 2;");
+    expect(retried.body).toContain("Impact: keep tight prose.");
+    expect(retried.body).toContain("const tightSibling = 2;");
     expect(retried.body).toContain("Impact: lost writes.");
     expect(retried.body).toContain("cache.set(k, v)");
-    expect(retried.body.split("```suggestion")).toHaveLength(4); // why: two quoted examples plus the unbalanced src/f body stay, the trailing blocks are gone
+    expect(retried.body.split("```suggestion")).toHaveLength(7); // see skills/mstar-audit/references/pr-review.md — src/c, src/d, src/e, src/f, src/i, src/j keep their non-trailing triple-backtick fences; src/a, src/b, src/g, src/h are stripped.
     expect(retried.body).not.toContain("const v = fallback;");
     expect(retried.body).not.toContain("const x = 1;");
   });

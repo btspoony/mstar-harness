@@ -182,6 +182,7 @@ const REQUIRED_FIELDS: ReadonlyArray<{ key: "executeAs" | "taskCategory"; label:
 
 const DELEGATION_RECOVERY = "omit delegation (defaults to forbidden for leaf roles)";
 const LEAF_DELEGATION_OK_RE = /^(?:forbidden|n\/a|none)(?:$|[\s(\u2014\u2013:-])/i;
+const LEAF_DELEGATION_GRANT_RE = /\b(?:allow(?:ed)?|permit(?:ted)?|grant(?:ed)?|enabl(?:e|ed)|authoriz(?:e|ed)|can\s+delegate|may\s+delegate)\b/i;
 
 // see packages/engine/src/domains/workflow/review-selection.ts `DelegationReason`
 const DELEGATION_REASON_VALUES: readonly DelegationReason[] = [
@@ -725,7 +726,13 @@ export function validateAssignmentFields(assignmentText: string, opts: ValidateA
   const extraction = extractFrontmatterAndBody(assignmentText);
   violations.push(
     ...validateDocumentFrontmatterExtraction("assignment", extraction, "assignment", opts.entries === undefined && opts.parseError === undefined ? {} : { entries: opts.entries, parseError: opts.parseError }).violations.filter(
-      (schemaViolation) => schemaViolation.code !== "document.frontmatter.missing" && !schemaViolation.message.includes("invalid branch declaration"),
+      (schemaViolation) =>
+        schemaViolation.code !== "document.frontmatter.missing"
+        && !schemaViolation.message.includes("invalid branch declaration")
+        && !(
+          schemaViolation.code === "document.frontmatter.invalid"
+          && /invalid delegation \u2014 accepted values: a non-blank scalar, not (?:a blank value|an empty map)$/.test(schemaViolation.message)
+        ),
     ),
   );
   const entries = opts.entries !== undefined ? opts.entries : extraction.fenced ? safeEntries(extraction.frontmatter) : null;
@@ -745,7 +752,10 @@ export function validateAssignmentFields(assignmentText: string, opts: ValidateA
       violations.push(
         violation("high", "assignment.field.delegation", "delegation must be non-empty", DELEGATION_RECOVERY),
       );
-    } else if (normalizedRole !== "project-manager" && !LEAF_DELEGATION_OK_RE.test(fields.delegation.trim())) {
+    } else if (
+      normalizedRole !== "project-manager"
+      && (!LEAF_DELEGATION_OK_RE.test(fields.delegation.trim()) || LEAF_DELEGATION_GRANT_RE.test(fields.delegation))
+    ) {
       violations.push(
         violation(
           "high",

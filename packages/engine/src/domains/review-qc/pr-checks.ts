@@ -228,9 +228,15 @@ function compareMatches(compare: PrCompareInput | null | undefined, reviewedHead
 /** Evaluate deterministic CI, review-bot, push-idle, and settlement status for a PR head. */
 export function evaluatePrChecks(input: EvaluatePrChecksInput): PrChecksResult {
   const botCheck = input.botCheck ?? DEFAULT_PR_BOT_CHECK;
+  const defaultMarkerPrefix = defaultMarkerPrefixForBotCheck(botCheck);
+  if (input.markerPrefix !== undefined && input.markerPrefix.trim() === "" && defaultMarkerPrefix !== "") {
+    throw new Error(
+      `markerPrefix cannot be empty for marker-publishing bot "${botCheck}"; omit markerPrefix to use "${defaultMarkerPrefix}" or pass a non-empty prefix`,
+    );
+  }
   const markerPrefix = input.markerPrefix !== undefined
     ? input.markerPrefix
-    : defaultMarkerPrefixForBotCheck(botCheck);
+    : defaultMarkerPrefix;
   const activeBlockers: string[] = [];
 
   let green = 0;

@@ -33,6 +33,18 @@ describe("parseBotReviewComment", () => {
     expect(defaultMarkerPrefixForBotCheck(DEFAULT_PR_BOT_CHECK)).toBe(DEFAULT_INSPECTOR_MARKER_PREFIX);
     expect(defaultMarkerPrefixForBotCheck("Greptile Review")).toBe("");
   });
+
+  test("rejects explicit empty markerPrefix for default marker-publishing bot", () => {
+    for (const markerPrefix of ["", "   "]) {
+      expect(() => evaluatePrChecks({
+        head: HEAD,
+        requiredChecks: [],
+        checkRuns: [],
+        botCheck: DEFAULT_PR_BOT_CHECK,
+        markerPrefix,
+      })).toThrow(/markerPrefix cannot be empty/);
+    }
+  });
 });
 
 describe("evaluatePrChecks", () => {

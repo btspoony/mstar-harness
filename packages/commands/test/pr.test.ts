@@ -652,4 +652,55 @@ describe("pr checks", () => {
     const excessivePages = await checks.execute({ pr: "9", maxPages: "501" }, context);
     expect(excessivePages).toMatchObject({ status: "usage", exitCode: 2 });
   });
+
+  test("refuses explicit empty marker-prefix for default marker-publishing bot while allowing custom marker-less bots", async () => {
+    const { context } = fixture();
+    const checks = command("pr.checks");
+
+    for (const markerPrefix of ["", "   "]) {
+      const refused = await checks.execute({ pr: "9", markerPrefix }, context);
+      expect(refused).toMatchObject({ status: "refused", code: "pr.checks.marker-prefix-required", exitCode: 1 });
+      expect(refused.status === "ok" ? "" : (refused.details?.recovery as string)).toContain("mstar pr checks --pr <n>");
+    }
+
+    context.effects.spawn = async (request) => {
+      const argv = request.argv.map(String);
+      if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view") {
+        return { exitCode: 0, signal: null, stderr: "", stdout: JSON.stringify({ url: "https://github.com/my-org/my_repo.js/pull/9", headRefOid: HEAD, commits: [{ oid: HEAD }] }) };
+      }
+      if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "checks") {
+        return { exitCode: 0, signal: null, stderr: "", stdout: JSON.stringify([]) };
+      }
+      if (argv[0] === "gh" && argv[1] === "api" && argv[2]?.includes("/check-runs")) {
+        return {
+          exitCode: 0, signal: null, stderr: "",
+          stdout: JSON.stringify({ check_runs: [{ name: "Greptile Review", status: "completed", conclusion: "success", head_sha: HEAD }] }),
+        };
+      }
+      return { exitCode: 0, signal: null, stderr: "", stdout: JSON.stringify([]) };
+    };
+    const customOk = await checks.execute({ pr: "9", botCheck: "Greptile Review", markerPrefix: "" }, context);
+    expect(customOk).toMatchObject({ status: "ok", code: "pr.checks.ok" });
+    expect(customOk.status === "ok" ? customOk.data : {}).toMatchObject({ settled: true, bot: { state: "settled" } });
+  });
+
+  test("rejects traversal and invalid owner/repo characters in PR URLs", async () => {
+    const { context } = fixture();
+    const checks = command("pr.checks");
+
+    for (const url of [
+      "https://github.com/../repo/pull/9",
+      "https://github.com/owner/./pull/9",
+      "https://github.com/owner/bad%2frepo/pull/9",
+      "https://github.com/bad owner/repo/pull/9",
+      "https://github.com/owner/repo?x=1/pull/9",
+    ]) {
+      context.effects.spawn = async () => ({
+        exitCode: 0, signal: null, stderr: "",
+        stdout: JSON.stringify({ url, headRefOid: HEAD, commits: [{ oid: HEAD }] }),
+      });
+      const refused = await checks.execute({ pr: "9" }, context);
+      expect(refused).toMatchObject({ status: "refused", code: "pr.checks.unavailable", exitCode: 1 });
+    }
+  });
 });

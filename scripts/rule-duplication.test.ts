@@ -386,6 +386,57 @@ describe("rule duplication", () => {
     }
   });
 
+  test("blockquoted fences normalize quote depth across spacing and nesting", () => {
+    const afterRule = "- MUST verify the normalized blockquote fence closing rule always.";
+    const quotedFenced = [
+      "> > ```markdown",
+      ">> - NEVER dispatch subagents from a leaf session, ever.",
+      ">> ```",
+      `> > ${afterRule}`,
+      "",
+      "> ```text",
+      ">> ```",
+      ">> - Do not push feature branches without explicit owner approval.",
+      ">```",
+      "",
+    ].join("\n");
+    const repo = fixture({
+      "skills/a/SKILL.md": quotedFenced,
+      "skills/b/SKILL.md": quotedFenced,
+    });
+    try {
+      const result = checkRuleDuplication(repo.root, [
+        "skills/a/SKILL.md",
+        "skills/b/SKILL.md",
+      ]);
+      expect(result.duplicates).toHaveLength(1);
+      expect(result.duplicates[0].normalized).toBe(normalizeRuleLine(afterRule).toLowerCase());
+    } finally {
+      repo.close();
+    }
+
+    const exited = [
+      "> > ```text",
+      "> > - NEVER dispatch subagents from a leaf session, ever.",
+      `> ${afterRule}`,
+      "",
+    ].join("\n");
+    const exitedRepo = fixture({
+      "skills/a/SKILL.md": exited,
+      "skills/b/SKILL.md": exited,
+    });
+    try {
+      const result = checkRuleDuplication(exitedRepo.root, [
+        "skills/a/SKILL.md",
+        "skills/b/SKILL.md",
+      ]);
+      expect(result.duplicates).toHaveLength(1);
+      expect(result.duplicates[0].normalized).toBe(normalizeRuleLine(afterRule).toLowerCase());
+    } finally {
+      exitedRepo.close();
+    }
+  });
+
   test("negative controls: must-fix labels, lowercase hard, and short lines do not false-trigger", () => {
     const lines = [
       "- Merge class labels use must-fix for blocking defects across review stages.",

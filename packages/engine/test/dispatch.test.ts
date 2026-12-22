@@ -176,12 +176,24 @@ describe("validateAssignmentFields — required field matrix", () => {
   });
 
   test("explicit empty delegation or leaf delegation grant refuses with recovery", () => {
-    for (const value of ['""', "allowed", "allowed (parallel)"]) {
-      const r = validateAssignmentFields(assignment({ delegation: value, task_budget: "S — one round" }));
+    for (const value of [
+      '""',
+      "allowed",
+      "allowed (parallel)",
+      "none \u2014 allowed",
+      '"forbidden: permitted to spawn"',
+      '"n/a (can delegate)"',
+      '"none — granted"',
+    ]) {
+      const r = validateAssignmentFields(assignment({ delegation: value, task_budget: "S \u2014 one round" }));
       expect(r.ok).toBe(false);
       const delegation = r.violations.find((v) => v.code === "assignment.field.delegation");
       expect(delegation).toBeDefined();
       expect(delegation?.fix).toBe("omit delegation (defaults to forbidden for leaf roles)");
+    }
+    for (const value of ["forbidden", "forbidden (strict zero delegation)", "none \u2014 leaf executor", "n/a"]) {
+      const r = validateAssignmentFields(assignment({ delegation: value, task_budget: "S \u2014 one round" }));
+      expect(r.violations.some((v) => v.code === "assignment.field.delegation")).toBe(false);
     }
   });
 
