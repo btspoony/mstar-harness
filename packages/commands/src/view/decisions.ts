@@ -1,0 +1,245 @@
+import { createHash } from "node:crypto";
+import { dirname } from "node:path";
+import {
+  appendOwnerDecision,
+  buildPacketIndex,
+  extractPendingDecisions,
+  readOwnerDecisions,
+  type OwnerDecisionRecord,
+  type ViewDecisionOption,
+  type ViewFile,
+  type ViewPacket,
+  type ViewPendingDecision,
+  type ViewRoots,
+} from "@mstar-harness/engine/view";
+import type { SandboxCapability } from "./security.js";
+
+export type ClientPacket = Omit<ViewPacket, "files"> & {
+  pendingCount: number;
+  sandboxCapability?: string;
+  files: ViewFile[];
+};
+
+export type ClientDecision = ViewPendingDecision & { id: string };
+
+export type PacketCatalog = {
+  packets: ClientPacket[];
+  capabilities: SandboxCapability[];
+  decisions: ClientDecision[];
+};
+
+export type DecisionInput = {
+  bundleId: string;
+  decisionKey: string;
+  targetRevision: string;
+  action: string;
+  selectedOption?: string;
+  note?: string;
+  supersedesDecisionId?: string;
+};
+
+export type DecisionRefusal = {
+  status: number;
+  code: string;
+  path: string;
+  reason: string;
+  recovery: string;
+};
+
+export type DecisionAppendResult =
+  | { ok: true; receipt: OwnerDecisionRecord; records: OwnerDecisionRecord[] }
+  | { ok: false; refusal: DecisionRefusal };
+
+const DECISION_ID_SEPARATOR = "::";
+const ACTION_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const ALLOWED_KEYS = new Set([
+  "bundleId",
+  "decisionKey",
+  "targetRevision",
+  "action",
+  "selectedOption",
+  "note",
+  "supersedesDecisionId",
+]);
+
+function capabilityFor(secret: string, bundleId: string): string {
+  return `cap-${createHash("sha256").update(`${secret}\0${bundleId}`).digest("hex").slice(0, 32)}`;
+}
+
+function prototypeDirFor(packet: ViewPacket): string | null {
+  const prototype = packet.files.find((file) => file.kind === "prototype");
+  if (!prototype) return null;
+  const dir = dirname(prototype.relPath).replace(/\\/g, "/");
+  return dir === "" ? "." : dir;
+}
+
+function decisionIdFor(decision: ViewPendingDecision): string {
+  return `${decision.bundleId}${DECISION_ID_SEPARATOR}${decision.decisionKey}`;
+}
+
+/** Build the client-facing packet index, sandbox capabilities, and pending decisions. */
+export function buildPacketCatalog(roots: ViewRoots, secret: string): PacketCatalog {
+  const raw = buildPacketIndex(roots);
+  const packets: ClientPacket[] = [];
+  const capabilities: SandboxCapability[] = [];
+  const decisions: ClientDecision[] = [];
+
+  for (const packet of raw) {
+    const pending = extractPendingDecisions(packet);
+    for (const decision of pending) decisions.push({ ...decision, id: decisionIdFor(decision) });
+    const prototypeDir = prototypeDirFor(packet);
+    const sandboxCapability = prototypeDir === null ? undefined : capabilityFor(secret, packet.bundleId);
+    if (prototypeDir !== null && sandboxCapability !== undefined) {
+      capabilities.push({ capability: sandboxCapability, root: packet.root, packetRelPath: packet.relPath, prototypeDir });
+    }
+    packets.push({
+      ...packet,
+      pendingCount: pending.length,
+      ...(sandboxCapability !== undefined ? { sandboxCapability } : {}),
+      files: packet.files.map((file) => ({
+        ...file,
+        relPath: `${packet.relPath}/${file.relPath}`.replace(/^\/+/, ""),
+      })),
+    });
+  }
+  return { packets, capabilities, decisions };
+}
+
+/** Read the append-only owner decision history across the three roots. */
+export function readDecisionRecords(roots: ViewRoots): OwnerDecisionRecord[] {
+  const records: OwnerDecisionRecord[] = [];
+  for (const packet of buildPacketIndex(roots)) {
+    records.push(...readOwnerDecisions(packet.bundleDir).records);
+  }
+  return records;
+}
+
+function refuse(
+  code: string,
+  path: string,
+  reason: string,
+  recovery: string,
+  status = 403,
+): DecisionAppendResult {
+  return { ok: false, refusal: { status, code, path, reason, recovery } };
+}
+
+function stringField(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
+/** Parse and validate the locked decision payload shape. */
+export function parseDecisionInput(body: unknown): DecisionInput | null {
+  if (body === null || typeof body !== "object" || Array.isArray(body)) return null;
+  const data = body as Record<string, unknown>;
+  for (const key of Object.keys(data)) {
+    if (!ALLOWED_KEYS.has(key)) return null;
+  }
+  const bundleId = stringField(data.bundleId);
+  const decisionKey = stringField(data.decisionKey);
+  const targetRevision = stringField(data.targetRevision);
+  const action = stringField(data.action);
+  if (!bundleId || !decisionKey || !targetRevision || !action) return null;
+  const selectedOption = data.selectedOption === undefined ? undefined : stringField(data.selectedOption);
+  const note = data.note === undefined ? undefined : stringField(data.note);
+  const supersedesDecisionId = data.supersedesDecisionId === undefined ? undefined : stringField(data.supersedesDecisionId);
+  if (data.selectedOption !== undefined && selectedOption === undefined) return null;
+  if (data.note !== undefined && note === undefined) return null;
+  if (data.supersedesDecisionId !== undefined && (supersedesDecisionId === undefined || supersedesDecisionId === "")) return null;
+  return {
+    bundleId,
+    decisionKey,
+    targetRevision,
+    action,
+    ...(selectedOption !== undefined ? { selectedOption } : {}),
+    ...(note !== undefined ? { note } : {}),
+    ...(supersedesDecisionId !== undefined ? { supersedesDecisionId } : {}),
+  };
+}
+
+function actionAllowed(decision: ViewPendingDecision, action: string, selectedOption: string | undefined): boolean {
+  if (!ACTION_RE.test(action)) return false;
+  const options: readonly ViewDecisionOption[] = decision.options;
+  if (action === "select") {
+    return selectedOption !== undefined && (options.length === 0 || options.some((option) => option.id === selectedOption));
+  }
+  if (options.length === 0) return true;
+  if (!options.some((option) => option.id === action)) return false;
+  return selectedOption === undefined || options.some((option) => option.id === selectedOption);
+}
+
+/** Validate a decision against the current bundle state and append it to the bundle log only. */
+export function appendDecision(
+  roots: ViewRoots,
+  input: DecisionInput,
+  options: { readOnly: boolean },
+): DecisionAppendResult {
+  if (options.readOnly) {
+    return refuse(
+      "view.read-only",
+      "/api/decisions",
+      "the workbench is running in read-only mode",
+      "restart mstar view without --read-only to record owner decisions",
+    );
+  }
+  const packets = buildPacketIndex(roots);
+  const packet = packets.find((candidate) => candidate.bundleId === input.bundleId);
+  if (!packet) {
+    return refuse(
+      "view.unknown-bundle",
+      input.bundleId,
+      "bundle is not present in notes, iterations, or evidence",
+      "refresh the packet list and pick an existing bundle",
+    );
+  }
+  const pending = extractPendingDecisions(packet);
+  const decision = pending.find((candidate) => candidate.decisionKey === input.decisionKey);
+  if (!decision || decision.targetRevision !== input.targetRevision) {
+    return refuse(
+      "view.stale-decision",
+      `${input.bundleId}/${input.decisionKey}`,
+      "decision is not pending at the supplied target revision",
+      "refresh the packet list and confirm the current pending decision revision",
+    );
+  }
+  if (!actionAllowed(decision, input.action, input.selectedOption)) {
+    return refuse(
+      "view.invalid-action",
+      `${input.bundleId}/${input.decisionKey}`,
+      "action does not match the current pending decision options",
+      "reload the workbench and choose an offered decision option",
+    );
+  }
+  if (input.supersedesDecisionId !== undefined) {
+    const records = readOwnerDecisions(packet.bundleDir).records;
+    const target = records.find((record) => record.decisionId === input.supersedesDecisionId && record.bundleId === input.bundleId);
+    if (!target) {
+      return refuse(
+        "view.unknown-supersedes",
+        input.supersedesDecisionId,
+        "superseded decision is not in this bundle's history",
+        "refresh the decision history and revise the active receipt",
+      );
+    }
+  }
+  let receipt: OwnerDecisionRecord;
+  try {
+    receipt = appendOwnerDecision(packet.bundleDir, {
+      bundleId: input.bundleId,
+      decisionKey: input.decisionKey,
+      targetRevision: input.targetRevision,
+      action: input.action,
+      ...(input.selectedOption !== undefined ? { selectedOption: input.selectedOption } : {}),
+      ...(input.note !== undefined ? { note: input.note } : {}),
+      ...(input.supersedesDecisionId !== undefined ? { supersedes: input.supersedesDecisionId } : {}),
+    });
+  } catch (error) {
+    return refuse(
+      "view.decision-write-refused",
+      `${input.bundleId}/owner-decisions.md`,
+      error instanceof Error ? error.message : "decision append failed",
+      "inspect the bundle owner-decisions.md target and retry from the owner workbench",
+    );
+  }
+  return { ok: true, receipt, records: readDecisionRecords(roots) };
+}
