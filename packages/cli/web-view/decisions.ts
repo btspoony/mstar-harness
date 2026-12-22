@@ -30,6 +30,21 @@ export function isDecisionStale(approvedTargetRevision: string, currentTargetRev
   return false;
 }
 
+export function selectActiveReceipt<T extends { decisionId: string; targetRevision: string; status: string }>(
+  receipts: readonly T[],
+  decisionId: string,
+  targetRevision?: string,
+): T | undefined {
+  return receipts
+    .filter(
+      (receipt) =>
+        receipt.decisionId === decisionId &&
+        receipt.status === "active" &&
+        (targetRevision === undefined || receipt.targetRevision === targetRevision),
+    )
+    .at(-1);
+}
+
 export function priorActiveRecordId(
   records: readonly OwnerDecisionRecord[],
   decision: { bundleId: string; decisionKey: string; targetRevision: string },

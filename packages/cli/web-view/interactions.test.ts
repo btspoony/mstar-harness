@@ -14,6 +14,7 @@ import {
   isDecisionDecided,
   isDecisionStale,
   priorActiveRecordId,
+  selectActiveReceipt,
   supersedeDecision,
   systemDecisionLabels,
 } from "./decisions";
@@ -129,6 +130,25 @@ describe("decisions.ts staleness, superseding, and system label localization", (
     expect(isDecisionDecided("notes:a::k", receipt, decision, { apiMode: true, serverPending: new Set(["notes:a::k"]) })).toBe(false);
     expect(isDecisionDecided("notes:a::k", receipt, decision, { apiMode: true, serverPending: new Set() })).toBe(true);
     expect(isDecisionDecided("notes:a::k", undefined, decision, { apiMode: true, serverPending: new Set() })).toBe(false);
+  });
+
+  test("selects the latest active receipt for a revision while unconstrained selection returns the latest active receipt", () => {
+    const receipts = [
+      { id: "OD-001", decisionId: "notes:demo::approve", targetRevision: "r1+p1", status: "active" },
+      { id: "OD-002", decisionId: "notes:demo::approve", targetRevision: "r1+p2", status: "active" },
+      { id: "OD-003", decisionId: "notes:demo::approve", targetRevision: "r1+p3", status: "superseded" },
+      { id: "OD-004", decisionId: "notes:other::approve", targetRevision: "r1+p2", status: "active" },
+    ];
+    expect(selectActiveReceipt(receipts, "notes:demo::approve", "r1+p2")?.id).toBe("OD-002");
+    expect(selectActiveReceipt(receipts, "notes:demo::approve", "r1+p1")?.id).toBe("OD-001");
+    expect(selectActiveReceipt(receipts, "notes:demo::approve")?.id).toBe("OD-002");
+    expect(selectActiveReceipt(receipts, "notes:demo::approve", "r1+p3")).toBeUndefined();
+    expect(selectActiveReceipt(receipts, "notes:other::approve")).toEqual(receipts[3]);
+
+    const oldOnly = [receipts[0]!];
+    const latest = selectActiveReceipt(oldOnly, "notes:demo::approve");
+    expect(latest?.targetRevision).toBe("r1+p1");
+    expect(isDecisionStale(latest!.targetRevision, "r1+p2")).toBe(true);
   });
 
   test("does not reuse a prior active receipt from an older target revision", () => {

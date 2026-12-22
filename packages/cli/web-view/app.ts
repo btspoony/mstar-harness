@@ -33,7 +33,14 @@ import {
 } from "./state";
 import { buildSandboxUrl, clampCurtainPosition, sortPrototypeRevisions } from "./prototype";
 import { pairEvidenceCaptures } from "./evidence";
-import { isDecisionDecided, isDecisionStale, priorActiveRecordId, supersedeDecision, systemDecisionLabels } from "./decisions";
+import {
+  isDecisionDecided,
+  isDecisionStale,
+  priorActiveRecordId,
+  selectActiveReceipt,
+  supersedeDecision,
+  systemDecisionLabels,
+} from "./decisions";
 
 type PacketItem = ClientPacket;
 type DecisionItem = ViewPendingDecision & { id: string; rationale?: string };
@@ -465,16 +472,12 @@ function totalPending(): number {
 }
 
 function isDecided(id: string): boolean {
-  const receipt = activeReceipt(id);
   const decision = state.decisions.find((d) => d.id === id);
+  const receipt = selectActiveReceipt(state.receipts, id, decision?.targetRevision);
   return isDecisionDecided(id, receipt, decision, {
     apiMode: state.apiMode,
     serverPending: state.serverPending,
   });
-}
-
-function activeReceipt(id: string): Receipt | undefined {
-  return state.receipts.find((r) => r.decisionId === id && r.status === "active");
 }
 
 function historyCount(id: string): number {
@@ -735,17 +738,18 @@ function renderDecisionCard(decision: DecisionItem): string {
   const rationale = d.rationale ? `<div class="d-rationale">${esc(d.rationale)}</div>` : "";
   const history = historyCount(d.id);
   const historyLine = history > 0 ? `<div class="d-rationale">${esc(formatCount(dict.historyPreserved, history))}</div>` : "";
-  const prior = activeReceipt(d.id);
+  const latestReceipt = selectActiveReceipt(state.receipts, d.id);
+  const receipt = selectActiveReceipt(state.receipts, d.id, d.targetRevision);
   const staleLine =
-    prior && (state.apiMode ? prior.targetRevision !== d.targetRevision : isDecisionStale(prior.targetRevision, d.targetRevision))
-      ? `<div class="d-stale-banner" role="status">${esc(xt("staleNotice").replace("{from}", prior.targetRevision).replace("{to}", d.targetRevision))}</div>`
+    latestReceipt && (state.apiMode ? latestReceipt.targetRevision !== d.targetRevision : isDecisionStale(latestReceipt.targetRevision, d.targetRevision))
+      ? `<div class="d-stale-banner" role="status">${esc(xt("staleNotice").replace("{from}", latestReceipt.targetRevision).replace("{to}", d.targetRevision))}</div>`
       : "";
 
   if (!formOpen) {
     return `<div class="${cls}" id="dcard-${esc(d.id)}">${head}${rationale}
       <div class="d-actions"><div>
-        <div style="font-weight:600;color:var(--ms-success);">${esc(actionDisplayLabel(prior?.action ?? ""))}${prior?.note ? `<div class="d-rationale">“${esc(prior.note)}”</div>` : ""}</div>
-        <div class="d-receipt"><span>${esc(prior?.id ?? "")}</span><span>·</span><span>${esc(prior?.targetRevision ?? "")}</span><span>·</span><span>${esc(prior?.timestamp ?? "")}</span></div>
+        <div style="font-weight:600;color:var(--ms-success);">${esc(actionDisplayLabel(receipt?.action ?? ""))}${receipt?.note ? `<div class="d-rationale">“${esc(receipt.note)}”</div>` : ""}</div>
+        <div class="d-receipt"><span>${esc(receipt?.id ?? "")}</span><span>·</span><span>${esc(receipt?.targetRevision ?? "")}</span><span>·</span><span>${esc(receipt?.timestamp ?? "")}</span></div>
       </div><button type="button" class="btn btn-sm" data-d-revise="${esc(d.id)}"${locked ? " disabled" : ""}>${esc(dict.revise)}</button></div>
       ${historyLine}</div>`;
   }
