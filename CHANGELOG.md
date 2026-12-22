@@ -8,6 +8,42 @@ Package-specific histories: [`packages/cli/CHANGELOG.md`](packages/cli/CHANGELOG
 
 ## [Unreleased]
 
+## [6.1.0] - 2026-12-22
+
+### Breaking
+
+- **Breaking (clean cut, no compatibility alias):** moved `batchIssues` from `@mstar-harness/engine/issue` to `@mstar-harness/engine/application/issue` so remote orchestration stays in the application layer without cross-domain imports (`lint:engine-deps`); `@mstar-harness/engine/issue` now exports `batchIssuesLocal` for pure `local`/`mirror` callers. Update direct SDK imports accordingly.
+- Added **remote `issue batch` admission** over the shared `remote_outbox_batches` / `remote_outbox` ledger for both Linear and GitHub bindings: operations targeting the same issue fold into one `issue-create` or `issue-replace` intent (with deterministic `$<index>` resolution to the derived `IssueRef`), freeze as `enqueued` with `attempt_id: null` and no permit issued at admission time, dispatch one item at a time through `remote migrate-dispatch` (replay returns state only; `outbox-dispatch` refuses `reason: "batch-item"`), and settle through `remote migrate-receipt`.
+- Refused cross-authority `move` inside a remote `issue batch` with `issue.scope-refused` naming the item index and single-item `mstar issue move` recovery; `local`/`mirror` transactional `issue batch` behavior is unchanged.
+- Updated `docs/specs/architecture/collaboration-authority.md`, `skills/mstar-collaboration/SKILL.md`, and `skills/mstar-collaboration/references/remote-provider.md` to document remote batch admission.
+
+### Added
+
+- Added **GitHub Issues as a host-mediated remote collaboration provider** (`provider: "linear" | "github"`) with canonical base-10 numeric `GITHUB_ID` identifiers, normalized lowercase `owner`/`repo` slugs, and five-capability mapping onto GitHub Issues (genesis event in issue body, append-only comments, SHA-256 `head`/`parents`).
+- Added the clean-cut **v13 collaboration schema migration** (`collaboration-github-provider`) widening `repository_binding.provider` and `remote_bindings.provider`, adding nullable GitHub scope columns and `audience_policy` with mutually exclusive per-provider checks and partial unique indexes.
+- Added the **dual-declaration `public-opt-in` gate** for public/non-private GitHub repositories: omitted by default (`private-required`, refusing `remote.unsafe-fidelity`), requiring both selector `binding.audiencePolicy: "public-opt-in"` and host `scopeCheck.audiencePolicy: "public-opt-in"`, and surfaced in `remote status` alongside `privateAudience`.
+- Added controlled-host GitHub fixture, round-trip, cross-authority handoff ID, and static/runtime provider-isolation tests proving **zero GitHub token, client, or outbound transport** in `packages/engine` and `packages/cli`. Live GitHub permissions and rate limits remain outside controlled-fixture evidence until separately authorized release acceptance.
+- Added **three optional `mgr` non-delivery orchestration modes** in `skills/mgr/references/adversarial-and-arena.md` (preserving Layer 0 read-only/no-store/no-merge boundaries): adversarial proof-by-run verification with independent `mgr` re-runs, hidden-rubric multi-candidate blind arena & hand-graft in disposable scratch workspaces (handed off to `pm`/`drt`), and optional append-only TSV decision trail (`start` row, formula-prefix escaping, and closing `Attention` audit).
+- Wired `skills/mgr/SKILL.md`, `skills/mstar-man/SKILL.md`, `docs/runtime-reference.md`, `scripts/skill-budgets.manifest.json`, and `ATTRIBUTION.md` (moving `interrogate`, `arena`, and `show-me-your-work` out of *Not adopted* under `pstack` `aa9d1dfe` provenance).
+- Added **8 bundled auxiliary skills** (`bro`, `ketchup`, `reframe`, `sharpen`, `teach`, `technical-writing`, `unslop`, `why`) registered as non-runtime-entry assets in `mstar-harness-core/references/entry-inventory.md` and `docs/runtime-reference.md` (45 skill directories total).
+- Added **3 Layer 3 pure domain skills and thin direct command packs**: `mstar-man` (`/amazing-help`, state-aware read-only manual and entry/skill/command router), `mstar-blast-radius` (`/amazing-impact-check`, non-grep change-impact analysis and 5-rung safety evidence ladder), and `mstar-perf` (`/amazing-perf-check`, benchmark anti-gaming checklist, profile forensics, and hillclimb measurement discipline), indexed in `mstar-harness-core`, `docs/commands.md`, `docs/runtime-reference.md`, `README.md`, `README_CN.md`, and `packages/omp/README.md`.
+- Added a **Bundled auxiliary skills** section to `README.md` and `README_CN.md` listing all 9 standalone zero-ceremony auxiliary skills (`grill-me`, `bro`, `ketchup`, `teach`, `why`, `reframe`, `sharpen`, `unslop`, `technical-writing`), and added minimal optional entry pointers inside `mstar-prepare`, `mstar-roles` (`pr-description.md`), `pm`, and `orche` (`wish-handoff.md`).
+- Distilled engineering and authoring practices into existing owners: `mstar-coding-behavior` (`references/engineering-disciplines.md`, constraint-comment checks, `mstar-perf` evidence pointer), `mstar-verification` (`references/execution/project-verify-harness.md`), `mstar-skill-authoring` (ablation blinding and ITT controls), `mstar-roles` (`prototyper` throwaway discipline, `writing-specialist` Diátaxis/STE/style pointers), `mstar-iteration` (`git patch-id` check), and `orche` (`ketchup` digest pointer).
+- Recorded upstream `pstack` (`aa9d1dfe`, MIT, Copyright (c) 2026 Lauren Tan) provenance and license notice in `ATTRIBUTION.md`.
+
+### Fixed
+
+- **Folded suggestion fences follow CommonMark semantics:** `withoutSuggestion()` in `pr review post` matches 3+-backtick suggestion openers, closes at the first bare fence of at least the opening length, and keeps the trailing-only guard so prose after a fence is never swallowed while 4-backtick suggestion blocks wrapping nested triple backticks and blank lines strip cleanly.
+- **Reusable lint workflow identity guard verified:** `.github/workflows/lint.yml` retains `job.workflow_ref` / `job.workflow_sha` with empty-identity refusal and same-repository skip (no inspector suppression mechanism exists in `.github/`).
+- **Blockquote fence depth normalization:** Guard 10 (`scripts/rule-duplication.ts`) now compares normalized blockquote depth (`>=` inside a fence, `===` to close) instead of raw prefix strings, handling varied quote spacing and nested quotes without exiting fences prematurely.
+- **Stricter leaf delegation validation and optional-field wording:** `dispatch.ts` rejects contradictory grant tokens in trailing leaf `delegation` text; `document-schema.ts` reports blank or empty-map `delegation` as `document.frontmatter.invalid` instead of a missing required field (`validation.impl.ts` already returns role-aware `derivedDefaults.delegation`).
+- **Explicit empty marker-prefix guard and tighter PR URL validation:** `pr checks` refuses explicit empty `--marker-prefix` for marker-publishing bots (`mstar-inspector review`) with `pr.checks.marker-prefix-required` while preserving marker-less support for custom bots; `evaluatePrChecks` matches the same guard; `PR_URL_PATTERN` is shared across `merge-gate` and `checks` and tightens host, owner, and repo character classes to reject path-traversal and invalid segments.
+- **Collaboration UI visual polish:** aligned Milestones timeline dots and divider spacing (dropping redundant mid-dots), wrapped Issues filters in `PanelBody` for horizontal inset, restored the 2-column Overview residual grid, and applied hairline borders and active inset fills to host controls across `packages/ui` (`prototype.html`, stylesheets, and screens; `DESIGN.md` and `snapshot.json` already matched).
+
+### Version alignment
+
+- Bump every release surface (monorepo root, @mstar-harness/cli, @mstar-harness/engine, @mstar-harness/commands, @mstar-harness/ui, @mstar-harness/opencode-v2, @mstar-harness/dsh, @mstar-harness/omp, Cursor plugin, Codex plugin, Kimi plugin, Devin plugin, ZCode plugin, omp plugin, Claude plugin, Antigravity plugin, Qoder plugin, StepCode plugin, Agent Plugins manifest, Claude marketplace manifest, ZCode marketplace manifest, StepCode marketplace manifest): **→ 6.1.0**
+
 ## [6.0.1] - 2026-12-21
 
 ### Changed

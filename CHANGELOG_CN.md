@@ -6,6 +6,42 @@
 
 ## [Unreleased]
 
+## [6.1.0] - 2026-12-22
+
+### Breaking
+
+- **破坏性变更（彻底切换，无兼容别名）：** 将 `batchIssues` 从 `@mstar-harness/engine/issue` 迁移至 `@mstar-harness/engine/application/issue`，避免域间导入（`lint:engine-deps`）；`@mstar-harness/engine/issue` 现导出 `batchIssuesLocal` 供纯 `local`/`mirror` 调用方使用。请同步更新直接 SDK 导入。
+- 新增基于共享 `remote_outbox_batches` / `remote_outbox` 账本的**远程 `issue batch` 准入**（同时支持 Linear 与 GitHub 绑定）：指向同一 issue 的操作按清单顺序折叠为一条 `issue-create` 或 `issue-replace` intent（`$<index>` 确定性解析为派生 `IssueRef`），准入时以 `enqueued`（`attempt_id: null`）冻结且不发放 permit；通过 `remote migrate-dispatch` 逐项派发（重放仅返回状态；`outbox-dispatch` 以 `reason: "batch-item"` 拒绝），通过 `remote migrate-receipt` 统一结算。
+- 远程 `issue batch` 中的跨权威 `move` 以 `issue.scope-refused` 明确拒绝，指明条目索引并给出单条 `mstar issue move` 恢复指引；`local`/`mirror` 模式的单事务 `issue batch` 行为保持不变。
+- 同步更新 `docs/specs/architecture/collaboration-authority.md`、`skills/mstar-collaboration/SKILL.md` 和 `skills/mstar-collaboration/references/remote-provider.md`。
+
+### Added
+
+- 新增 **GitHub Issues 宿主介导远程协作 provider**（`provider: "linear" | "github"`）：使用规范十进制数字 `GITHUB_ID` 标识与归一化小写 `owner`/`repo` slug，并将五项能力映射到 GitHub Issues（创世事件写入 issue body、追加只写评论、SHA-256 `head`/`parents`）。
+- 新增 **v13 协作库 schema 迁移**（`collaboration-github-provider`）：扩展 `repository_binding.provider` 与 `remote_bindings.provider`，在 `remote_bindings` 中新增可空 GitHub 作用域列与 `audience_policy`，并以按 provider 互斥的 CHECK 约束和部分唯一索引保证一致性。
+- 新增面向公开/非私有 GitHub 仓库的 **双声明 `public-opt-in` 门禁**：默认 `private-required`（拒绝 `remote.unsafe-fidelity`），须同时在 selector `binding.audiencePolicy` 与宿主 `scopeCheck.audiencePolicy` 声明 `"public-opt-in"`，并在 `remote status` 中持续展示 `audiencePolicy` 与 `privateAudience`。
+- 新增受控宿主 GitHub fixture、端到端往返、跨权威交接 ID 校验与静态/运行时 provider 隔离测试，证明 `packages/engine` 与 `packages/cli` 中**零 GitHub token、客户端与出站传输**。真实 GitHub 权限与速率限制仍处于受控 fixture 证据边界之外，待单独授权的发布验收核验。
+- 在 `skills/mgr/references/adversarial-and-arena.md` 中新增 **三项可选的 `mgr` 非交付编排模式**（严守 Layer 0 只读、不写 `store.db`、不批准合并与 `Done` 边界）：要求独立复跑的对抗式实跑验证、隔离草稿工作区中的隐藏评分标准盲测竞技场与择优嫁接（综合结果交由 `pm`/`drt` 实施），以及可选的追加式 TSV 决策轨迹（`start` 首行、公式前缀转义与收尾 `Attention` 审计）。
+- 同步更新 `skills/mgr/SKILL.md`、`skills/mstar-man/SKILL.md`、`docs/runtime-reference.md`、`scripts/skill-budgets.manifest.json` 与 `ATTRIBUTION.md`（将 `interrogate`、`arena` 与 `show-me-your-work` 从 *Not adopted* 移入 `pstack` `aa9d1dfe` 来源清单）。
+- 新增 **8 个随包辅助 skill**（`bro`、`ketchup`、`reframe`、`sharpen`、`teach`、`technical-writing`、`unslop`、`why`），以非运行时入口资产登记于 `mstar-harness-core/references/entry-inventory.md` 与 `docs/runtime-reference.md`（共 45 个 skill 目录）。
+- 新增 **3 个 Layer 3 纯领域 skill 及其轻量直达命令包**：`mstar-man`（`/amazing-help`，状态感知只读手册与入口/skill/命令路由）、`mstar-blast-radius`（`/amazing-impact-check`，非 grep 变更爆炸半径与五阶安全实证梯）、`mstar-perf`（`/amazing-perf-check`，性能评测防伪清单、剖析取证与爬坡度量纪律），并纳入 `mstar-harness-core`、`docs/commands.md`、`docs/runtime-reference.md`、`README.md`、`README_CN.md` 与 `packages/omp/README.md` 索引。
+- 在 `README.md` 与 `README_CN.md` 中新增 **Bundled auxiliary skills / 内置辅助技能** 小节（列出包含 `grill-me` 在内的全部 9 个独立零仪式辅助技能），并在 `mstar-prepare`、`mstar-roles`（`pr-description.md`）、`pm` 与 `orche`（`wish-handoff.md`）中补充最小可选入口指针。
+- 向既有责任 skill 蒸馏工程与写作实践：`mstar-coding-behavior`（`references/engineering-disciplines.md`、约束注释复核、`mstar-perf` 证据指针）、`mstar-verification`（`references/execution/project-verify-harness.md`）、`mstar-skill-authoring`（消融盲测与 ITT 报告控制）、`mstar-roles`（`prototyper` 一次性原型纪律、`writing-specialist` Diátaxis/STE/风格指针）、`mstar-iteration`（`git patch-id` 核对）以及 `orche`（`ketchup` 摘要指针）。
+- 在 `ATTRIBUTION.md` 中补充上游 `pstack`（`aa9d1dfe`，MIT，Copyright (c) 2026 Lauren Tan）来源与许可声明。
+
+### Fixed
+
+- **折叠建议代码块遵循 CommonMark 语义：** `pr review post` 中的 `withoutSuggestion()` 现匹配 3 个及以上反引号的 suggestion 起始围栏，在首个长度不少于起始围栏的裸围栏处闭合，并保留仅移除末尾块的保护，避免吞掉围栏后的正文；使用 4 个反引号包裹嵌套三反引号与空行的建议块仍可干净剥离。
+- **核验可复用 lint 工作流身份校验：** `.github/workflows/lint.yml` 保留 `job.workflow_ref` / `job.workflow_sha`、空身份拒绝与同仓库跳过逻辑（`.github/` 中不存在 inspector 抑制机制）。
+- **引用块围栏深度归一化：** Guard 10（`scripts/rule-duplication.ts`）改为比较归一化后的引用深度（围栏内 `>=`，闭合时 `===`），而非原始前缀字符串，正确处理不同空格写法与嵌套引用，避免围栏提前退出。
+- **收紧叶节点 delegation 校验与可选字段报错：** `dispatch.ts` 拒绝叶节点 `delegation` 尾部自相矛盾的授权词；`document-schema.ts` 将空值或空映射的 `delegation` 报为 `document.frontmatter.invalid`，不再误报为缺失必填字段（`validation.impl.ts` 已按角色返回 `derivedDefaults.delegation`）。
+- **显式空 marker-prefix 拒绝与 PR URL 校验收紧：** `pr checks` 对会发布标记的机器人（`mstar-inspector review`）拒绝显式空 `--marker-prefix` 并返回 `pr.checks.marker-prefix-required`，同时保留自定义无标记机器人的支持；`evaluatePrChecks` 保持一致；`merge-gate` 与 `checks` 共用收紧后的 `PR_URL_PATTERN`，拒绝路径穿越与非法 host/owner/repo 字符。
+- **协作界面视觉打磨：** 对齐里程碑时间线圆点与分隔间距（去除冗余中点），将问题筛选栏包裹于 `PanelBody` 以补足水平内边距，恢复概览页双列残余网格，并为 `packages/ui` 中的宿主控件应用细线边框与激活态内嵌填充（涉及 `prototype.html`、样式表与页面；`DESIGN.md` 与 `snapshot.json` 已一致）。
+
+### 版本对齐
+
+- 提升全部发布面（monorepo 根、@mstar-harness/cli、@mstar-harness/engine、@mstar-harness/commands、@mstar-harness/ui、@mstar-harness/opencode-v2、@mstar-harness/dsh、@mstar-harness/omp、Cursor 插件、Codex 插件、Kimi 插件、Devin 插件、ZCode 插件、omp 插件、Claude 插件、Antigravity 插件、Qoder 插件、StepCode 插件、Agent Plugins 清单、Claude marketplace 清单、ZCode marketplace 清单、StepCode marketplace 清单）：**→ 6.1.0**。
+
 ## [6.0.1] - 2026-12-21
 
 ### Changed
