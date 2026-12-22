@@ -23,7 +23,7 @@ import {
 const AGY_LOCAL_TIMEOUT_MS = 10_000;
 const AGY_INSTALL_TIMEOUT_MS = 60_000;
 
-export const GLOBAL_COMMAND_SKILLS_NOTE =
+const GLOBAL_COMMAND_SKILLS_NOTE =
   `Antigravity project-scoped command skills (${PROJECT_COMMAND_NAMES.join(" / ")}) are linked under .agents/skills/ only with --scope project (plugins mount skills/ directly, not commands/).`;
 
 function runAgy(args: string[], dryRun: boolean, timeoutMs: number): string {
