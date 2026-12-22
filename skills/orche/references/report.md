@@ -27,3 +27,5 @@ A timeout is not a failure. Inspect the channel state, or ask for the target's l
 - Each observed state with the basis the host exposed; a state the host does not show is reported unconfirmed.
 - Open questions and anything still outstanding.
 - Memory written, if any, with the address it records.
+
+For an Owner-facing plain-language catch-up digest with decision-ready action items, use the bundled `ketchup` skill.

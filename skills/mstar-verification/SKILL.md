@@ -65,3 +65,4 @@ The producer returns the shared contract's observation fields in its existing re
 | Preparing or checking a blind review | `references/evaluation/blind-review.md` |
 | Async shadow sidecar capture or blind diff verification | `references/shared/async-sidecar.md` |
 | Scoring is requested | `references/evaluation/scoring-rubric.md` |
+| Bootstrapping or maintaining a project-local app verification harness and feature map | `references/execution/project-verify-harness.md` |

@@ -70,6 +70,8 @@ Completion means the requested behavior meets its acceptance criteria, supported
 ## References
 
 - `references/evidence-selection.md` — load when choosing which checks evidence a change, or judging whether a result is enough to claim done.
+- `references/engineering-disciplines.md` — load when diagnosing repeated gate failures, designing idempotent/concurrent/typed boundaries, or running multi-unit migrations.
+- `mstar-perf` / `mstar-blast-radius` — load when vetting performance numbers/profiles or proving non-grep change blast radius.
 - `references/test-reliability.md` — load when the change adds, reviews or diagnoses a test that owns a port, process, clock, temporary root, global state or async teardown.
 - `references/constraint-ladder.md` — load when a correction recurs, to pick the strongest constraint that survives it.
 - `references/architecture-governance.md` — load when a change's target is the codebase's shape rather than one feature: the seven properties and their owners, batch selection by total complexity, closed-batch conditions, rejected moves, stop conditions.

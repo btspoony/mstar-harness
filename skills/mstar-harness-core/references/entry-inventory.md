@@ -17,4 +17,4 @@ The entry's own `## Entry` block is authoritative for Mode and View; this invent
 | `/codebase-comment-cleanup` | `direct · writable` | `fullstack-dev` | `pack` |
 | `/codebase-arch-governance` | `direct · writable` | `fullstack-dev` | `pack` |
 | `/codebase-skills-improve` | `direct · writable` | `prompt-engineer` | `pack` |
-`grill-me` is a bundled auxiliary skill, not a runtime entry: it declares no Mode/View/Closure and loads only on demand as a named asset of an owning entry. `orche-with-wish` is retired with no alias; its `wish` and `handoff` stages live in `orche/references/wish-handoff.md`.
+`grill-me`, `bro`, `ketchup`, `reframe`, `sharpen`, `teach`, `technical-writing`, `unslop`, and `why` are bundled auxiliary skills, not runtime entries: they declare no Mode/View/Closure and load only on demand as named assets of an owning entry. `orche-with-wish` is retired with no alias; its `wish` and `handoff` stages live in `orche/references/wish-handoff.md`.
