@@ -134,7 +134,7 @@ export function ensurePrChecksProvider(id: string, provider: PrChecksProvider): 
 }
 
 
-export const reviewPublishers = new Map<string, ReviewPublisher>();
+const reviewPublishers = new Map<string, ReviewPublisher>();
 
 /** why: the seam exists so a second forge — or a test fixture — plugs in by id; production registers GitHub only. */
 export function registerReviewPublisher(id: string, publisher: ReviewPublisher): void {
@@ -142,7 +142,7 @@ export function registerReviewPublisher(id: string, publisher: ReviewPublisher):
 }
 
 /** Install the built-in publisher only where nothing is registered yet (default-before-override). */
-export function ensureReviewPublisher(id: string, publisher: ReviewPublisher): void {
+function ensureReviewPublisher(id: string, publisher: ReviewPublisher): void {
   if (!reviewPublishers.has(id)) reviewPublishers.set(id, publisher);
 }
 
