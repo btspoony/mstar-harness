@@ -80,7 +80,7 @@ Bundled auxiliary skills and Layer 3 distillations derived from [cursor/plugins 
 | `pstack/skills/sharpen` | `skills/sharpen/SKILL.md` | Verbatim import (non-runtime-entry auxiliary asset) |
 | `pstack/skills/technical-writing` | `skills/technical-writing/SKILL.md` | Verbatim import (non-runtime-entry auxiliary asset) |
 | `pstack/skills/unslop` | `skills/unslop/SKILL.md` | Verbatim import (non-runtime-entry auxiliary asset) |
-| `pstack/skills/why` | `skills/why/SKILL.md` | Verbatim import (non-runtime-entry auxiliary asset) |
+| `pstack/skills/why` | `skills/why/SKILL.md` | Adapted import (non-runtime-entry auxiliary asset; description routes runtime behavior to `teach`) |
 | `pstack/skills/teach` (folded with `how` mechanics, `why` archaeology, and `unslop`) | `skills/teach/SKILL.md` | Adapted host-agnostic auxiliary asset (non-runtime-entry) |
 
 ### Layer 3 skills, thin command packs, and distilled owners
