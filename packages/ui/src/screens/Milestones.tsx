@@ -778,7 +778,9 @@ function MilestoneBoard(props: {
               )}
             </span>
           </div>
-          <MilestoneTimeline model={model} copy={copy} />
+          <div className="panel-body">
+            <MilestoneTimeline model={model} copy={copy} />
+          </div>
           {model.milestones.map((milestone) => (
             <MilestoneBlock
               key={milestone.milestoneId}

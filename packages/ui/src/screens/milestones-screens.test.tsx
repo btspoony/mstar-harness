@@ -7,6 +7,8 @@
  * - no project identity head, scope chip or feature tab exists.
  */
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { MilestoneRead } from "@mstar-harness/engine/kernel";
 import type { OverviewMember } from "@mstar-harness/engine/application";
@@ -739,5 +741,31 @@ describe("Milestones — the assign picker's three arms", () => {
     expect(html).toContain('data-ms-assign-error=""');
     expect(html).toContain("timeout");
     expect(html).not.toContain("data-ms-assign-retry");
+  });
+});
+
+describe("Milestones — timeline dot clearance and count separators", () => {
+  const productCss = readFileSync(join(import.meta.dir, "..", "styles", "product.css"), "utf8");
+
+  test("the timeline sits inside panel-body so the first dot clears the panel border", () => {
+    const html = renderMilestones();
+    expect(html).toContain('<div class="panel-body"><div class="timeline" data-ms-milestone-timeline=""');
+  });
+
+  test("timeline dots align with the divider and clear the node label", () => {
+    const trackTop = Number(productCss.match(/\.timeline::before\s*\{[^}]*top:\s*(\d+)px/)?.[1]);
+    const trackHeight = Number(productCss.match(/\.timeline::before\s*\{[^}]*height:\s*(\d+)px/)?.[1]);
+    const timelinePadTop = Number(productCss.match(/\.timeline\s*\{[^}]*padding:\s*(\d+)px/)?.[1]);
+    const dotTop = Number(productCss.match(/\.tl-node::before\s*\{[^}]*top:\s*(\d+)px/)?.[1]);
+    const dotSize = Number(productCss.match(/\.tl-node::before\s*\{[^}]*height:\s*(\d+)px/)?.[1]);
+    const labelTop = Number(productCss.match(/\.tl-node\s*\{[^}]*padding-top:\s*(\d+)px/)?.[1]);
+
+    expect(timelinePadTop + dotTop + dotSize / 2).toBe(trackTop + trackHeight / 2);
+    expect(labelTop).toBeGreaterThanOrEqual(dotTop + dotSize + 6);
+  });
+
+  test("milestone count mid-dot separators target direct child pairs only", () => {
+    expect(productCss).toContain(".milestone-block-counts > span + span::before");
+    expect(productCss).not.toMatch(/\.milestone-block-counts\s+span\s*\+\s*span::before/);
   });
 });

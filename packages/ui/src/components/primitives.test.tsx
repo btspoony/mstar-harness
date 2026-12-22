@@ -608,4 +608,14 @@ describe("the component layer obeys the token rules", () => {
     for (const block of css.match(/@media[^{]+\{/g) ?? []) {
       expect(block).not.toContain("max-width: 6");
     }
-  });});
+  });
+
+  test("controls use hairline borders and active locale buttons use inset fill", () => {
+    const base = stylesheet("base");
+    expect(base).toMatch(/\.ms-container\s+select\.ctl\s*\{[^}]*border:\s*1px solid var\(--ms-border-hairline\)/);
+    expect(base).toMatch(/\.ms-container\s+\.seg,\s*\.ms-container\s+\.app-seg\s*\{[^}]*border:\s*1px solid var\(--ms-border-hairline\)/);
+    expect(base).toMatch(/\.ms-container\s+\.seg button \+ button,\s*\.ms-container\s+\.app-seg button \+ button\s*\{[^}]*border-left:\s*1px solid var\(--ms-border-hairline\)/);
+    expect(base).toMatch(/\.ms-container\s+\.seg button\[aria-pressed="true"\],\s*\.ms-container\s+\.app-seg button\[aria-pressed="true"\]\s*\{[^}]*background:\s*var\(--ms-bg-inset\)/);
+    expect(base).toMatch(/\.ms-container\s+\.icon-btn,\s*\.ms-container\s+\.app-icon-btn\s*\{[^}]*border:\s*1px solid var\(--ms-border-hairline\)/);
+  });
+});
