@@ -16,7 +16,7 @@ description: "Use when launching an `orche` `handoff` middle-layer lead (optiona
 
 ## Load Order
 
-Read `mstar-harness-core`, `mstar-harness-core/references/entry-contract.md`, `mstar-dispatch-gates`. By workload: shadow verify → `mgr/references/async-shadow-verification.md`; audit/PR → `mstar-audit`/`mstar-pr-loop`; findings → `mstar-collaboration`; E2E → `mstar-e2e`; channel → `orche/references/channel.md`.
+Read `mstar-harness-core`, `mstar-harness-core/references/entry-contract.md`, `mstar-dispatch-gates`. By workload: shadow verify → `mgr/references/async-shadow-verification.md`; adversarial verify / arena / decision trail → `mgr/references/adversarial-and-arena.md`; audit/PR → `mstar-audit`/`mstar-pr-loop`; findings → `mstar-collaboration`; E2E → `mstar-e2e`; channel → `orche/references/channel.md`.
 
 ## Workflows
 
@@ -25,6 +25,7 @@ Read `mstar-harness-core`, `mstar-harness-core/references/entry-contract.md`, `m
 - **Multi-seat codebase / PR audit** -- bounded read-only `drt` (`execute_as: code-reviewer`) under `mstar-audit`/`mstar-pr-loop`; capture confirmed findings via `mstar-collaboration` (`--actor mgr`). One `COMMENT` review only with explicit Owner auth; else local (`comments: n/a-not-authorized`). Never approve or request changes.
 - **Multi-scenario E2E** -- `drt` `ops-engineer` seats only for Owner-named scenarios and authorization (`mstar-e2e`).
 - **Cross-repo research** -- independent read-only `drt` researchers with absolute repo paths; sourced memo.
+- **Adversarial proof-by-run / blind arena / TSV decision trail** -- run `mgr/references/adversarial-and-arena.md` for reproducible bug triage (with independent `mgr` re-runs), hidden-rubric multi-candidate arenas in scratch workspaces (handed off to `pm`/`drt`), and optional append-only TSV decision logs (`start` row, formula escaping, `Attention` audit).
 
 ## Decision Rules
 
@@ -43,4 +44,5 @@ Artifact (digest/report/memo) plus dispatch ledger (unit → seat → result) an
 | When | Open |
 |---|---|
 | Running an async shadow-verification sidecar | `references/async-shadow-verification.md` |
+| Running adversarial proof-by-run verification, a multi-candidate blind arena, or an append-only TSV decision trail | `references/adversarial-and-arena.md` |
 | Launching, sending to, reading or cleaning up another session | `orche/references/channel.md` |

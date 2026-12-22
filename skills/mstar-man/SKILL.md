@@ -23,7 +23,7 @@ Lifecycle-independent (Layer 3 pure domain method). Load on demand from the call
 | Layer | Entry / Skill | When to use |
 | --- | --- | --- |
 | Layer 0 | `orche` | Cross-session supervision, launching/patrolling/relaying `pm`/`mgr`/`drt`, `wish`/`handoff` |
-| Layer 0 | `mgr` | Middle-layer non-delivery lead orchestrating multiple `drt` seats (shadow verification, multi-seat audits, cross-repo research) |
+| Layer 0 | `mgr` | Middle-layer non-delivery lead orchestrating multiple `drt` seats (shadow verification, adversarial proof-by-run, blind arena, TSV decision trail, multi-seat audits, cross-repo research) |
 | Layer 0 | `pm` | Single-plan or hotfix delivery lead via `project-manager` (plan → SDD → QC → PM Acceptance → PR) |
 | Layer 0 | `pm-iteration` | Multi-plan iteration lifecycle with direction lock, stacked layer PRs, iteration-close, and Workflow Close Out |
 | Layer 0 | `drt` | Direct single-seat leaf execution or verification with no plan row, Done, or delivery chain |
