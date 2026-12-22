@@ -66,7 +66,10 @@ describe("shipped direct-entry registry", () => {
         .sort();
       rowsFound.set(match[1]!, refs);
     }
-    expect(rowsFound.size).toBe(7);
+    const expectedPackCount = rows.filter(
+      (row) => row.form === "command" && row.closure === "pack" && row.name !== "amazing-wish",
+    ).length;
+    expect(rowsFound.size).toBe(expectedPackCount);
     for (const [pack, refs] of rowsFound) {
       const parsed = parseClosure(corpus.commands[`commands/${pack}.md`] ?? "", pack);
       expect(parsed.closure, pack).not.toBeNull();
@@ -134,6 +137,32 @@ type MigratedPack = {
 };
 
 const MIGRATED_PACKS: MigratedPack[] = [
+  {
+    pack: "amazing-help",
+    skill: "mstar-man",
+    card: "references/command-entries/amazing-help.md",
+    constraints: ["read-only"],
+    scenarios: {
+      troubleshoot: "references/troubleshooting.md",
+    },
+  },
+  {
+    pack: "amazing-impact-check",
+    skill: "mstar-blast-radius",
+    card: "references/command-entries/amazing-impact-check.md",
+    constraints: ["read-only"],
+    scenarios: {},
+  },
+  {
+    pack: "amazing-perf-check",
+    skill: "mstar-perf",
+    card: "references/command-entries/amazing-perf-check.md",
+    constraints: ["read-only"],
+    scenarios: {
+      vet: "references/benchmark-checklist.md",
+      forensics: "references/direct/perf-forensics.md",
+    },
+  },
   {
     pack: "amazing-audit",
     skill: "mstar-audit",

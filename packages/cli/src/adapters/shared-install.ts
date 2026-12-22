@@ -26,6 +26,9 @@ export const PROJECT_COMMAND_NAMES = [
   "amazing-pr-review",
   "amazing-e2e-check",
   "amazing-wish",
+  "amazing-help",
+  "amazing-impact-check",
+  "amazing-perf-check",
 ] as const;
 
 function harnessMarkerPath() {

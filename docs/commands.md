@@ -1,6 +1,6 @@
 # Command reference
 
-The slash commands this repository ships live in [`commands/`](../commands). This page indexes all eight direct commands: the work mode and view each one runs, what it does, the argument form it accepts, which sibling to reach for, and the skill that owns its semantics. Iteration work is reached through the `pm-iteration` skill entry and single-plan/hotfix work through `pm`; the former `/iteration-*` commands are retired with no alias.
+The slash commands this repository ships live in [`commands/`](../commands). This page indexes all eleven direct commands: the work mode and view each one runs, what it does, the argument form it accepts, which sibling to reach for, and the skill that owns its semantics. Iteration work is reached through the `pm-iteration` skill entry and single-plan/hotfix work through `pm`; the former `/iteration-*` commands are retired with no alias.
 
 Two boundaries hold across the page. Every command is a **user entry point** — none of them is a subagent target, and a leaf executor that receives one refuses it on role grounds. And this page is a **router, not a second protocol home**: the mode contract is **`mstar-harness-core`** → `references/entry-contract.md`, every behavioural rule stays with its owning skill, while the `mstar-harness` binary reference — the `plan` verbs, flags and exit codes — stays with the **`mstar-use-cli`** skill, and install / `init` / `doctor` with [`INSTALL.md`](../INSTALL.md).
 
@@ -15,7 +15,7 @@ Every entry declares one of four modes under the four Layer 0 execution identiti
 
 A direct command never becomes a coordinator and dispatches no second role seat; read-only `scout` / `explore` fan-out is not a direct-entry exception. When a request needs multi-plan or iteration work, the delivery chain, merge authorization or independent multi-seat review, the direct entry stops and names the lead entry to use instead (an `mgr` review session for non-delivery multi-seat audit, or `pm` / `pm-iteration` for delivery).
 
-The routed direct **skill** entry is `drt`: skill-form only, with no slash command of its own — a skill-invoking host loads it as a skill (e.g. `/skill:drt`), and it selects its own closure from the role capability declarations at run time. A registered standalone task pack (`/amazing-wish`, `/amazing-audit`, `/amazing-test-audit`, `/amazing-pr-review`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve`, `orche`) never passes through that loader: it boots only the bounded closure its own card declares (`mstar-harness-core` → `references/entry-contract.md` § Standalone task-pack boot). `drt` routes by explicit binding first, then request shape, and runs under the same direct contract. Naming: `amazing-*` is a direct command without repository writes (read-only or verification), `codebase-*` is a direct command with repository writes, and `iteration-*` is retired without alias (iteration work → the `pm-iteration` skill). `orche`, `mgr`, `pm`, `pm-iteration` and `drt` are skill entries; `orche` owns the folded `wish`/`handoff` workflow and none of them is a command.
+The routed direct **skill** entry is `drt`: skill-form only, with no slash command of its own — a skill-invoking host loads it as a skill (e.g. `/skill:drt`), and it selects its own closure from the role capability declarations at run time. A registered standalone task pack (`/amazing-wish`, `/amazing-audit`, `/amazing-test-audit`, `/amazing-pr-review`, `/amazing-e2e-check`, `/amazing-help`, `/amazing-impact-check`, `/amazing-perf-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve`, `orche`) never passes through that loader: it boots only the bounded closure its own card declares (`mstar-harness-core` → `references/entry-contract.md` § Standalone task-pack boot). `drt` routes by explicit binding first, then request shape, and runs under the same direct contract. Naming: `amazing-*` is a direct command without repository writes (read-only or verification), `codebase-*` is a direct command with repository writes, and `iteration-*` is retired without alias (iteration work → the `pm-iteration` skill). `orche`, `mgr`, `pm`, `pm-iteration` and `drt` are skill entries; `orche` owns the folded `wish`/`handoff` workflow and none of them is a command.
 
 ## Store CLI: bootstrap, collaboration upgrade, backup and recovery
 
@@ -60,6 +60,9 @@ Runtime sequence → `mstar-iteration/references/phase-2-worktree-lease.md`; fie
 | [`/amazing-test-audit`](#amazing-test-audit) | `direct · read-only` | `code-reviewer` | Read-only test-suite audit → findings to delete / repair / consolidate tests | `mstar-audit` (`tests` focus) |
 | [`/amazing-pr-review`](#amazing-pr-review) | `direct · read-only` | `code-reviewer` | Read-only pre-merge review of a PR / branch / diff → one verdict | `mstar-audit` (`pr` variant) |
 | [`/amazing-e2e-check`](#amazing-e2e-check) | `direct · verification` | `ops-engineer` | Explicitly requested E2E / browser / device / deployment verification | `mstar-e2e` |
+| [`/amazing-help`](#amazing-help) | `direct · read-only` | `none` | State-aware manual and entry/skill/command/troubleshooting router | `mstar-man` |
+| [`/amazing-impact-check`](#amazing-impact-check) | `direct · read-only` | `none` | Non-grep change-impact analysis with a 5-rung safety proof ladder | `mstar-blast-radius` |
+| [`/amazing-perf-check`](#amazing-perf-check) | `direct · read-only` | `none` | Benchmark anti-gaming checklist, mantras, and trace/live forensics | `mstar-perf` |
 | [`/codebase-comment-cleanup`](#codebase-comment-cleanup) | `direct · writable` | `fullstack-dev` | Triage every code comment into delete / ADR / issue / keep-with-shape, ratcheted per PR | `mstar-coding-behavior` |
 | [`/codebase-arch-governance`](#codebase-arch-governance) | `direct · writable` | `fullstack-dev` | Converge a codebase toward its ideal shape in closed, verified batches | `mstar-coding-behavior` |
 | [`/codebase-skills-improve`](#codebase-skills-improve) | `direct · writable` | `prompt-engineer` | Audit agent-facing text and lift each requirement to its strongest carrier | `mstar-skill-authoring` |
@@ -191,3 +194,45 @@ Runtime sequence → `mstar-iteration/references/phase-2-worktree-lease.md`; fie
 **Execution** — the session is the `ops-engineer` view and runs the scenarios itself under the request's explicit authorization; routine development acceptance does not authorize E2E or insert it into an iteration. The deliverable is the evidence report naming each command, environment and result.
 
 **Defined in** — [`commands/amazing-e2e-check.md`](../commands/amazing-e2e-check.md); direct card → `mstar-e2e/references/command-entries/amazing-e2e-check.md`; triggered direct pages → `references/direct/verification.md` (`method`), `references/report-template.md` (`report`); lead-only detail, never the startup path → the `mstar-e2e` skill body.
+
+## /amazing-help
+
+```text
+/amazing-help [question|topic|symptom]
+```
+
+**Purpose** — a read-only, state-aware manual and router for Morning Star 6.0. It inspects live workspace state only when it changes the answer (using read-only CLI checks when available), reads the owning skill or `--help` / `schema --command <id>` output before quoting flags, disambiguates close-call entries, and returns exact pointers with at most one copy-ready prompt. It never writes tracked files, opens plans, or runs the underlying task.
+
+**When** — when an operator asks how Morning Star works, which entry or skill fits a task, how to troubleshoot a refusal/error/stalled run, or which CLI/MCP command answers a need. If the request asks to build, fix, audit, or review directly, route straight to the owning entry instead.
+
+**Args** — `question|topic|symptom` names the question, skill/entry topic, or runtime symptom to diagnose; with no argument it summarizes the entry and skill map.
+
+**Defined in** — [`commands/amazing-help.md`](../commands/amazing-help.md); direct card → `mstar-man/references/command-entries/amazing-help.md`; troubleshooting reference → `mstar-man/references/troubleshooting.md`; procedure → the `mstar-man` skill body.
+
+## /amazing-impact-check
+
+```text
+/amazing-impact-check [pr|branch|scope]
+```
+
+**Purpose** — a read-only, non-grep change-impact analysis that isolates "the one fact it is safe because of" and drives it down the 5-rung Safety Evidence Ladder (asserted → cited `file:line` → branch walk → executed script/test → reproduced in running app). It inspects pinned dependency source, async/teardown ordering, wire/DB formats, and downstream consumers up to three hops, separating confirmed risks from cleared items. No source edits, plan rows, or PR publication.
+
+**When** — when assessing what a diff or small change could break outside itself, or populating the `Blast radius` line under `## Merge danger` in a PR description. Use `/amazing-audit` for broad codebase findings, `/amazing-pr-review` for full pre-merge review, and `why` for design rationale.
+
+**Args** — `pr|branch|scope` names the PR, branch, diff, or subsystem to trace; with no argument it inspects the current diff or HEAD change.
+
+**Defined in** — [`commands/amazing-impact-check.md`](../commands/amazing-impact-check.md); direct card → `mstar-blast-radius/references/command-entries/amazing-impact-check.md`; procedure → the `mstar-blast-radius` skill body.
+
+## /amazing-perf-check
+
+```text
+/amazing-perf-check [vet|forensics] [target|artifact]
+```
+
+**Purpose** — a read-only performance vetting and forensics pass. In `vet` mode it checks benchmark claims, library/config comparisons, and hillclimb harnesses against the anti-gaming checklist; in `forensics` mode it inspects captured CPU/heap/trace/spindump artifacts or live runtime bottlenecks and applies the 7 Performance Mantras. Every number closes with one strict verdict (`faster` | `slower` | `no measurable difference` | `inconclusive`) carrying unit, run count, median plus range, and profiled limiter. No source edits, issues, plan/workflow rows, or commits.
+
+**When** — when vetting a speedup/regression claim or PR performance table, diagnosing captured trace/profile artifacts, or preparing a metric-driven hillclimb baseline. Pair with `mstar-verification` when a deliverable also owes functional or visual evidence.
+
+**Args** — optional mode token (`vet` or `forensics`) plus the target claim, benchmark, code path, or captured artifact path to inspect.
+
+**Defined in** — [`commands/amazing-perf-check.md`](../commands/amazing-perf-check.md); direct card → `mstar-perf/references/command-entries/amazing-perf-check.md`; triggered direct pages → `mstar-perf/references/direct/perf-forensics.md`, `mstar-perf/references/benchmark-checklist.md`; full reference → `mstar-perf/references/hillclimb-and-forensics.md` and the `mstar-perf` skill body.

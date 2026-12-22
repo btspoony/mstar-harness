@@ -5,7 +5,7 @@
 Semantic feature/goal -> `wish` (no keyword). Coordination/patrol/launch/handoff -> skip `wish`. Authority -> `orche/SKILL.md`.
 
 ## `wish`
-1. Goal + constraints; ask once if empty.
+1. Goal + constraints (bundled `reframe`/`sharpen` when goal is unnamed); ask once if empty.
 2. `mstar-wish`: no invented baseline (`unknown`+measure). Report: Evidence, Constraints, Problem-existence, 3 Approaches (Delusional lead), Metric/Falsifier, Track Split, **Verification Topology** (`surface x cadence x mgr`, or single-session `sync-checkpoint` fallback, `references/dispatch.md`), Open Decisions; omit Wish Prompt.
 3. Read-only. Stop for Owner (no same-turn `handoff`); next optional anchor/prototype (`references/anchor-prepare.md`), `handoff`, or `pm`/`pm-iteration`.
 

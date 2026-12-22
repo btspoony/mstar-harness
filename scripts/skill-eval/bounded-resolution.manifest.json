@@ -1646,6 +1646,15 @@
       "amazing-e2e-check": {
         "excluded": "requires installed deployments and real devices"
       },
+      "amazing-help": {
+        "excluded": "read-only entry/symptom router over live harness docs and state; no synthetic input/output pair authored in this set"
+      },
+      "amazing-impact-check": {
+        "excluded": "requires a concrete diff or change scope and downstream consumer graph; no synthetic input/output pair authored in this set"
+      },
+      "amazing-perf-check": {
+        "excluded": "requires benchmark results or captured profile/trace artifacts; no synthetic input/output pair authored in this set"
+      },
       "amazing-pr-review": {
         "scenario": "bounded-res-slash-review-cold"
       },

@@ -35,7 +35,7 @@ List every open issue linked to the delivered plan(s) with its severity, trackin
 
 ## Merge danger
 
-Write `Door: one-way | two-way` and one `Blast radius` line naming the affected users, systems or data. Door describes rollback cost, not severity: a change that cannot be reverted without external coordination is `one-way`; otherwise it is `two-way`.
+Write `Door: one-way | two-way` and one `Blast radius` line naming the affected users, systems or data. Door describes rollback cost, not severity: a change that cannot be reverted without external coordination is `one-way`; otherwise it is `two-way`. Optionally use bundled `unslop` / `technical-writing` for crisp PR prose and `mstar-blast-radius` (`/amazing-impact-check`) when a diff carries subtle non-grep `Blast radius` risk.
 
 ## Iteration-only additions
 

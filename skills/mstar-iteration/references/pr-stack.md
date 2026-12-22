@@ -41,7 +41,7 @@
 ## Propagation
 
 - Fix the layer that owns the finding. At a named checkpoint the coordinator serializes the delivery-line update, then each affected published upper layer has exactly one pusher that fast-forwards or merges its updated predecessor in an isolated checkout under that PR's push cadence. No rebase, force-push, branch replacement or moving an active task's base.
-- Compare the live base and head and the actual check inputs, not the displayed diff alone: an unchanged upper head with the same displayed delta can produce a different merge candidate after the target moves (`git merge-tree --write-tree`). Refresh affected evidence, keeping only what its owning rule permits.
+- Compare the live base and head and the actual check inputs, not the displayed diff alone: an unchanged upper head with the same displayed delta can produce a different merge candidate after the target moves (`git merge-tree --write-tree`), and `git patch-id` checks whether an upper layer's patch stayed unchanged across a base move. Refresh affected evidence, keeping only what its owning rule permits.
 
 ## Records
 

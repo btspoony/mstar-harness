@@ -71,7 +71,9 @@ One explanation has one home; essential contract facts may repeat locally. Each 
 ### Doc standards
 
 - **Atomic-move rule**: a move = remove + add + fixing every inbound link in the same change; no orphaned references may survive the change set.
-- **Tutorial vs reference**: user-facing docs are either a tutorial (ordered steps to an observable outcome) or a reference (explicitly scoped lookup).
+- **Diátaxis 4-mode separation**: keep one document in one mode — Tutorial (learning by doing), How-to (steps to a goal), Reference (facts for lookup), or Explanation (understanding and why) — splitting and linking rather than mixing modes.
+- **STE instruction discipline**: write one instruction per sentence and put the condition before the step.
+- **Style and slop scrubbing**: apply bundled `unslop` to strip AI tells and `technical-writing` for layered doc style rules.
 
 ## Skill Preset (PM-Activated)
 

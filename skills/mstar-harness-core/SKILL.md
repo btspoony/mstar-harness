@@ -10,7 +10,7 @@ description: "Lifecycle and authorization authority. Use for lifecycle, authoriz
 ## 与其它 `mstar-*` skill 的加载契约
 
 - 本 skill 持有 lifecycle / authorization、状态机、Done、门禁、路由与 Boot；identity / preset → `mstar-roles`；四身份矩阵 → `mstar-dispatch-gates`。
-- Layer 3 纯领域方法（声明 `Lifecycle-independent (Layer 3 pure domain method)`，按需加载、不要求 core-first）：`mstar-verification`、`mstar-audit`、`mstar-wish`、`mstar-prepare`、`mstar-coding-behavior`、`mstar-design-md`、`mstar-design-system`、`mstar-doc-corpus`、`mstar-knowledge`、`mstar-prose`、`mstar-solution-options`、`mstar-skill-authoring`、`mstar-feedback`、`mstar-e2e`、`mstar-collaboration`、`mstar-pr-loop`、`mstar-conventions`、`mstar-use-cli`。
+- Layer 3 纯领域方法（声明 `Lifecycle-independent (Layer 3 pure domain method)`，按需加载、不要求 core-first）：`mstar-verification`、`mstar-audit`、`mstar-wish`、`mstar-prepare`、`mstar-coding-behavior`、`mstar-design-md`、`mstar-design-system`、`mstar-doc-corpus`、`mstar-knowledge`、`mstar-prose`、`mstar-solution-options`、`mstar-skill-authoring`、`mstar-feedback`、`mstar-e2e`、`mstar-collaboration`、`mstar-pr-loop`、`mstar-conventions`、`mstar-use-cli`、`mstar-man`、`mstar-blast-radius`、`mstar-perf`。
 - Standalone task pack → `references/entry-contract.md` § Standalone task-pack boot。每任务加载 1–3 专题；`none` 保留身份与证据义务。
 
 ## Standalone harness（`mstar-*` 自洽）
@@ -77,6 +77,9 @@ Boot → `references/entry-contract.md`；细则 → **`references/execution-con
 | `mstar-wish` | product wish |
 | `mstar-pr-loop` | Layer 3 PR review→fix |
 | `mstar-e2e` | 独立 E2E |
+| `mstar-man` | Layer 3 交互手册与入口路由 |
+| `mstar-blast-radius` | Layer 3 变更爆炸半径与安全实证 |
+| `mstar-perf` | Layer 3 性能评测防伪与爬坡取证 |
 | `mstar-roles` | 角色、preset |
 | `mstar-host` | 宿主检测与适配 |
 

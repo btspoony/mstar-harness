@@ -131,11 +131,32 @@ Morning Star 6.0 是一款面向 12 款 AI 编程工具的确定性多代理交�
 | `/amazing-test-audit [scope] [quick\|deep] [campaign]` | 只读审计测试面，产出精简、修复、合并或迁移测试的方案。 |
 | `/amazing-wish [product\|goal] [constraints]` | 将一个产品设想重写为大胆的 10×/100× 愿望、最低成本可证伪实验与可复用提示词。 |
 | `/amazing-e2e-check [environment] [scenarios]` | 在独立的 `external-e2e` 工作流中执行明确请求的浏览器、真机或安装部署场景。 |
+| `/amazing-help [question\|topic\|symptom]` | 只读状态感知手册与入口/技能/故障路由。 |
+| `/amazing-impact-check [pr\|branch\|scope]` | 只读非 grep 变更爆炸半径分析与 5 级安全实证阶梯。 |
+| `/amazing-perf-check [vet\|forensics] [target\|artifact]` | 只读性能评测防伪清单、优化口诀与 trace/实时取证。 |
 | `/codebase-comment-cleanup [path\|subsystem] [dry-run]` | 将注释归类为删除 / ADR / issue / 按规范保留；按 PR ratchet 检查改动触及的注释。 |
 | `/codebase-arch-governance [path\|subsystem] [dry-run] [rounds N]` | 以闭环验证批次收敛代码库：每批落地一项复杂度最低的改动，迁移全部调用方并移除被替代路径。 |
 | `/codebase-skills-improve [path\|subsystem] [dry-run]` | 审计并压缩 agent 可见文本，把每条要求提升到最强载体。 |
 
 lead 审查轮次在获得 Owner 明确授权时发布 GitHub `COMMENT` 审查；`/amazing-e2e-check` 在明确请求与真实环境授权下运行。完整参数与归属 skill 见 [`docs/commands.md`](docs/commands.md)，`mstar-feedback` 可按需导出单个任务的脱敏反馈报告（见 [角色与技能](docs/runtime-reference.md#roles-and-skills)）。
+
+### 内置辅助技能
+
+以下 9 个独立的零仪式辅助技能按需加载，不产生计划行、生命周期或 store 记录（在适用处由标准工作流直接引用）：
+
+| 技能 | 适用场景 |
+| --- | --- |
+| `grill-me` | 逐分支盘问方案或设计，直至消除歧义并达成共识。 |
+| `bro` | 用直白的人话重写上一条消息，去除术语堆砌。 |
+| `ketchup` | 汇总本会话自上次回复以来的变化，并列出待决策项。 |
+| `teach` | 用浅显语言串讲某次改动、模块或子系统的工作原理。 |
+| `why` | 给出代码、决策或阈值“为何如此”的带引用溯源与权衡。 |
+| `reframe` | 引入相邻领域的专业词汇，并用其重新描述当前问题。 |
+| `sharpen` | 让任务更深而不是更大，然后重写提示词。 |
+| `unslop` | 去除文本、文档或 PR 描述中的 AI 腔与模板化表达。 |
+| `technical-writing` | 分层技术写作规范（Diátaxis、Google 风格、STE、Global English）。 |
+
+第三方来源归属（含 `pstack`）见 [`ATTRIBUTION.md`](ATTRIBUTION.md)。
 
 ## 工作流
 

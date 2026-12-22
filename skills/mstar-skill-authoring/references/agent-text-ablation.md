@@ -61,6 +61,11 @@ A gap is reported for a later change; an authoring round does not patch runtime 
 - Each arm's model-visible text differs from the other arm's; arm labels and provenance alone are not a comparison.
 - Model identity is observed per run, not inferred from configuration.
 - Grading is blind against a rubric registered before the first run.
+- **Sanitized naming**: keep `eval`, `test`, `judge`, `rubric`, `score`, `compare`, `benchmark`, `candidate`, and `arena` out of candidate prompts and working directory names so runs do not shift behavior under awareness of being evaluated.
+- **No chain-eliciting cues**: avoid asking candidates which skills or principles they used; verify adherence from transcript file reads and observable output shape instead.
+- **Position-bias and verbosity-bias controls**: for pairwise judging, swap A/B order across two passes and record order flips as ties; inspect whether winners are merely longer than losers.
+- **Negative-control task**: include an unrelated task to confirm the edited text does not over-trigger or bloat unaffected work.
+- **Intention-to-treat (ITT) reporting**: when dropouts or non-adherence occur, report totals over all assigned runs before any per-protocol slice.
 
 `scripts/skill-eval` is a maintenance-only harness whose `ablations.json` records `evidencePolicy.armMaterializationLimitation`: the runner does not materialize closure content, arm divergence is provenance-only, and model-visible inputs were identical, so a behavioral effect is not causally established. Until arms materialize, a paired run returns `insufficient evidence` rather than a verdict. A passing static check is correctness, and correctness is never reported as efficacy.
 A removal with no replacement proof above — no executable constraint, verified canonical link or no-op probe — needs a declared comparison before it lands: the authored document names the profile, the one finding, the source failure, the baseline, completion criteria, rollback, held-out boundary and re-evaluation owner; `scripts/skill-eval/README.md` documents prepare/run/report/compare, and adoption/rollback plus the model/host re-evaluation trigger are owned by `docs/adr/implemented/testing/2026-12-10-model-calibrated-harness-maintenance.md`.

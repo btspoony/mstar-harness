@@ -65,3 +65,66 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## pstack verbatim imports and distillation
+
+Bundled auxiliary skills and Layer 3 distillations derived from [cursor/plugins — `pstack`](https://github.com/cursor/plugins/tree/aa9d1dfe/pstack), pinned at `aa9d1dfe` (MIT, Copyright (c) 2026 Lauren Tan).
+
+### Bundled auxiliary skills
+
+| Upstream skill | Target surface | Mode |
+| --- | --- | --- |
+| `pstack/skills/bro` | `skills/bro/SKILL.md` | Verbatim import (non-runtime-entry auxiliary asset) |
+| `pstack/skills/ketchup` | `skills/ketchup/SKILL.md` | Verbatim import (non-runtime-entry auxiliary asset) |
+| `pstack/skills/reframe` | `skills/reframe/SKILL.md` | Verbatim import (non-runtime-entry auxiliary asset) |
+| `pstack/skills/sharpen` | `skills/sharpen/SKILL.md` | Verbatim import (non-runtime-entry auxiliary asset) |
+| `pstack/skills/technical-writing` | `skills/technical-writing/SKILL.md` | Verbatim import (non-runtime-entry auxiliary asset) |
+| `pstack/skills/unslop` | `skills/unslop/SKILL.md` | Verbatim import (non-runtime-entry auxiliary asset) |
+| `pstack/skills/why` | `skills/why/SKILL.md` | Adapted import (non-runtime-entry auxiliary asset; description routes runtime behavior to `teach`) |
+| `pstack/skills/teach` (folded with `how` mechanics, `why` archaeology, and `unslop`) | `skills/teach/SKILL.md` | Adapted host-agnostic auxiliary asset (non-runtime-entry) |
+
+### Layer 3 skills, thin command packs, and distilled owners
+
+| Target surface | Role / scope |
+| --- | --- |
+| `skills/mstar-man/` (`SKILL.md`, `references/troubleshooting.md`, `references/command-entries/amazing-help.md`); `commands/amazing-help.md` | New Layer 3 pure domain method and thin direct command pack (`/amazing-help`): state-aware read-only manual and entry/skill/command router |
+| `skills/mstar-blast-radius/` (`SKILL.md`, `references/command-entries/amazing-impact-check.md`); `commands/amazing-impact-check.md` | New Layer 3 pure domain method and thin direct command pack (`/amazing-impact-check`): non-grep change-impact analysis and 5-rung safety evidence ladder |
+| `skills/mstar-perf/` (`SKILL.md`, `references/benchmark-checklist.md`, `references/hillclimb-and-forensics.md`, `references/command-entries/amazing-perf-check.md`, `references/direct/perf-forensics.md`); `commands/amazing-perf-check.md` | New Layer 3 pure domain method and thin direct command pack (`/amazing-perf-check`): benchmark anti-gaming checklist, profile forensics, and hillclimb measurement discipline |
+| `skills/mstar-coding-behavior/` (`SKILL.md`, `references/engineering-disciplines.md`, `references/comment-cleanup.md`, `references/evidence-selection.md`) | Six tactical engineering disciplines (attack the premise, idempotency, boundary discipline, etc.), live-path/history check for thin constraint comments, and benchmark evidence pointer to `mstar-perf` |
+| `skills/mstar-verification/` (`SKILL.md`, `references/execution/project-verify-harness.md`) | Project-local `verify-<app>` harness bootstrap and feature-map guidance |
+| `skills/mstar-skill-authoring/references/agent-text-ablation.md` | Sanitized naming, no chain-eliciting cues, position/verbosity-bias controls, negative-control task, and intention-to-treat (ITT) reporting |
+| `skills/mstar-roles/references/` (`prototyper.md`, `writing-specialist.md`) | Throwaway prototype discipline with variant switcher and empirical forks; Diátaxis 4-mode separation, STE instruction discipline, and `unslop`/`technical-writing` pointers |
+| `skills/mstar-iteration/references/pr-stack.md` | `git patch-id` check for unchanged upper-layer patches across a base move |
+| `skills/orche/references/report.md` | Pointer to bundled `ketchup` for Owner-facing catch-up digests |
+
+### Not adopted
+
+The following upstream components and postures are not adopted: `poteto-mode`, `poteto-agent`, `setup-pstack`, `automate-me`, `make-bot-ui`, `automations/benny`, `ketchup-video`, `interrogate`, `arena`, `show-me-your-work`, the `statechart` TLA+/Lean 4 toolchain, the 24 standalone `principle-*` directories, Cursor-proprietary model slugs/rules/transcript paths, and the anti-planning posture.
+
+### Upstream MIT notice
+
+The following [upstream LICENSE](https://raw.githubusercontent.com/cursor/plugins/aa9d1dfe/pstack/LICENSE) notice applies to the imported and adapted material above:
+
+```text
+MIT License
+
+Copyright (c) 2026 Lauren Tan
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
