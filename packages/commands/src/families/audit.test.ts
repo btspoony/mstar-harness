@@ -36,6 +36,7 @@ function context(cwd: string): InvocationContext {
       async readInput() { return ""; },
       async spawn() { throw new Error("audit.validate does not spawn"); },
       async startDashboard() { throw new Error("audit.validate does not start a dashboard"); },
+      async startView() { throw new Error("audit.validate does not start a viewer"); },
       async openBrowser() { throw new Error("audit.validate does not open a browser"); },
     },
   };

@@ -23,6 +23,7 @@ function context(cwd: string, sessionId?: string, spawn?: InvocationContext["eff
       async readInput() { return ""; },
       spawn: spawn ?? (async () => { throw new Error("iteration and worktree commands must not spawn a process"); }),
       async startDashboard() { throw new Error("dashboard is unavailable in this test"); },
+      async startView() { throw new Error("viewer is unavailable in this test"); },
       async openBrowser() { throw new Error("browser is unavailable in this test"); },
     },
   };

@@ -23,6 +23,7 @@ function invocation(cwd: string): InvocationContext {
       async readInput() { return ""; },
       async spawn() { return { exitCode: 1, signal: null, stdout: "", stderr: "" }; },
       async startDashboard() { throw new Error("must not start a listener after a refusal"); },
+      async startView() { throw new Error("must not start a viewer after a refusal"); },
       async openBrowser() { throw new Error("must not open a browser after a refusal"); },
     },
   };

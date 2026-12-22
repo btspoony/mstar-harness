@@ -118,6 +118,7 @@ describe("shared host-health helpers", () => {
         readInput: async () => "",
         spawn: async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" }),
         startDashboard: async () => ({ url: "", close: async () => {} }),
+        startView: async () => ({ url: "", port: 0, close: async () => {} }),
         openBrowser: async () => {},
       },
     });
@@ -177,6 +178,7 @@ describe("shared host-health helpers", () => {
         readInput: async () => "",
         spawn: async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" }),
         startDashboard: async () => ({ url: "", close: async () => {} }),
+        startView: async () => ({ url: "", port: 0, close: async () => {} }),
         openBrowser: async () => {},
       },
     };
@@ -258,6 +260,7 @@ describe("shared host-health helpers", () => {
         readInput: async () => "",
         spawn: async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" }),
         startDashboard: async () => ({ url: "", close: async () => {} }),
+        startView: async () => ({ url: "", port: 0, close: async () => {} }),
         openBrowser: async () => {},
       },
     };
@@ -315,6 +318,7 @@ describe("shared host-health helpers", () => {
         readInput: async () => "",
         spawn: async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" }),
         startDashboard: async () => ({ url: "", close: async () => {} }),
+        startView: async () => ({ url: "", port: 0, close: async () => {} }),
         openBrowser: async () => {},
       },
     });
@@ -365,6 +369,7 @@ describe("shared host-health helpers", () => {
         readInput: async () => "",
         spawn: async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" }),
         startDashboard: async () => ({ url: "", close: async () => {} }),
+        startView: async () => ({ url: "", port: 0, close: async () => {} }),
         openBrowser: async () => {},
       },
     });
@@ -404,6 +409,7 @@ describe("shared host-health helpers", () => {
         readInput: async () => "",
         spawn: async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" }),
         startDashboard: async () => ({ url: "", close: async () => {} }),
+        startView: async () => ({ url: "", port: 0, close: async () => {} }),
         openBrowser: async () => {},
       },
     });
@@ -442,6 +448,7 @@ describe("shared host-health helpers", () => {
         readInput: async () => "",
         spawn: async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" }),
         startDashboard: async () => ({ url: "", close: async () => {} }),
+        startView: async () => ({ url: "", port: 0, close: async () => {} }),
         openBrowser: async () => {},
       },
     });
@@ -486,6 +493,7 @@ describe("shared host-health helpers", () => {
         readInput: async () => "",
         spawn: async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" }),
         startDashboard: async () => ({ url: "", close: async () => {} }),
+        startView: async () => ({ url: "", port: 0, close: async () => {} }),
         openBrowser: async () => {},
       },
     });
@@ -519,6 +527,7 @@ describe("shared host-health helpers", () => {
         readInput: async () => "",
         spawn: async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" }),
         startDashboard: async () => ({ url: "", close: async () => {} }),
+        startView: async () => ({ url: "", port: 0, close: async () => {} }),
         openBrowser: async () => {},
       },
     });
@@ -551,6 +560,7 @@ describe("shared host-health helpers", () => {
           readInput: async () => "",
           spawn: async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" }),
           startDashboard: async () => ({ url: "", close: async () => {} }),
+          startView: async () => ({ url: "", port: 0, close: async () => {} }),
           openBrowser: async () => {},
         },
       });
@@ -590,6 +600,7 @@ describe("shared host-health helpers", () => {
         readInput: async () => "",
         spawn: async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" }),
         startDashboard: async () => ({ url: "", close: async () => {} }),
+        startView: async () => ({ url: "", port: 0, close: async () => {} }),
         openBrowser: async () => {},
       },
     });
@@ -807,6 +818,7 @@ describe("doctor OpenCode scope", () => {
         readInput: async () => "",
         spawn: async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" }),
         startDashboard: async () => ({ url: "", close: async () => {} }),
+        startView: async () => ({ url: "", port: 0, close: async () => {} }),
         openBrowser: async () => {},
       },
     };
@@ -852,6 +864,7 @@ describe("doctor OpenCode scope", () => {
         readInput: async () => "",
         spawn: async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" }),
         startDashboard: async () => ({ url: "", close: async () => {} }),
+        startView: async () => ({ url: "", port: 0, close: async () => {} }),
         openBrowser: async () => {},
       },
     };
@@ -1126,6 +1139,7 @@ describe("trusted root, author.declared ignore, and host capability", () => {
         readInput: async () => "",
         spawn: async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" }),
         startDashboard: async () => ({ url: "", close: async () => {} }),
+        startView: async () => ({ url: "", port: 0, close: async () => {} }),
         openBrowser: async () => {},
       },
     };
@@ -1148,6 +1162,7 @@ describe("trusted root, author.declared ignore, and host capability", () => {
         readInput: async () => "",
         spawn: async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" }),
         startDashboard: async () => ({ url: "", close: async () => {} }),
+        startView: async () => ({ url: "", port: 0, close: async () => {} }),
         openBrowser: async () => {},
       },
     };

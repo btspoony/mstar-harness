@@ -31,6 +31,7 @@ function context(cwd: string, spawn?: CommandEffects["spawn"]): InvocationContex
       async readInput() { return ""; },
       async spawn(request) { return spawn ? spawn(request) : { exitCode: 127, signal: null, stdout: "", stderr: "command unavailable" }; },
       async startDashboard() { throw new Error("unused"); },
+      async startView() { throw new Error("unused"); },
       async openBrowser() { throw new Error("unused"); },
     },
   };

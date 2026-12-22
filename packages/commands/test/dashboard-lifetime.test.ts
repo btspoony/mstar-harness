@@ -79,6 +79,9 @@ function serviceEffects(handles: RunningDashboard[], onOpen?: (url: string) => P
       handles.push(handle);
       return handle;
     },
+    async startView() {
+      throw new Error("dashboard lifetime tests must not start a viewer");
+    },
     async openBrowser(url) {
       if (onOpen !== undefined) await onOpen(url);
     },

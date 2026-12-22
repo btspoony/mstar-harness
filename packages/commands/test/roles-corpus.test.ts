@@ -25,6 +25,7 @@ function context(cwd: string): InvocationContext {
       async readInput() { return ""; },
       async spawn(request) { return { exitCode: 127, signal: null, stdout: "", stderr: `command unavailable: ${request.argv[0]}` }; },
       async startDashboard() { throw new Error("unused"); },
+      async startView() { throw new Error("unused"); },
       async openBrowser() { throw new Error("unused"); },
     },
   };

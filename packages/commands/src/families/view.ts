@@ -69,7 +69,7 @@ function serviceFor(context: InvocationContext, request: StartViewRequest): { sl
   const slot = {} as ViewSlot;
   slot.delivered = false;
   slot.waiters = 0;
-  slot.server = context.effects.startView!(request).catch((error: unknown) => {
+  slot.server = context.effects.startView(request).catch((error: unknown) => {
     services!.delete(key);
     throw error;
   });
@@ -147,9 +147,6 @@ async function executeServe(input: ServeInput, context: InvocationContext): Prom
   if (!parsed.success) return invalidInput(SERVE_ID, parsed.error, input);
   const root = resolveHarnessFor(SERVE_ID, parsed.data.harness, context);
   if (!root.ok) return root.envelope;
-  if (context.effects.startView === undefined) {
-    return failure(SERVE_ID, "command.effect-unavailable", new Error("this transport cannot start the view workbench"));
-  }
 
   const request: StartViewRequest = {
     harnessDir: root.harnessDir,

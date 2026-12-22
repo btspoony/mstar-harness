@@ -62,6 +62,7 @@ function fixture(): { root: string; harness: string; ctx: InvocationContext } {
       async readInput() { return ""; },
       async spawn() { throw new Error("no spawn"); },
       async startDashboard() { throw new Error("no dashboard"); },
+      async startView() { throw new Error("no viewer"); },
       async openBrowser() { throw new Error("no browser"); },
     },
   };

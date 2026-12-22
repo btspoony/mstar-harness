@@ -57,6 +57,7 @@ function invocation(cwd: string, control = controlRoot): InvocationContext {
       async readInput() { return ""; },
       async spawn() { return { exitCode: 1, signal: null, stdout: "", stderr: "" }; },
       async startDashboard() { throw new Error("not available in this command family"); },
+      async startView() { throw new Error("not available in this command family"); },
       async openBrowser() { throw new Error("not available in this command family"); },
     },
   };

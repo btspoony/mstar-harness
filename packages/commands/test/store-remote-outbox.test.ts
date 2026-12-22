@@ -182,6 +182,9 @@ function invocation(cwd: string, input?: string): InvocationContext {
       async startDashboard() {
         throw new Error("not available in this command family");
       },
+      async startView() {
+        throw new Error("not available in this command family");
+      },
       async openBrowser() {
         throw new Error("not available in this command family");
       },

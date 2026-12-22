@@ -85,7 +85,7 @@ export interface CommandEffects {
     signal: AbortSignal;
   }): Promise<{ exitCode: number | null; signal: string | null; stdout: string; stderr: string; timeout?: { observed: string } }>;
   startDashboard(request: { harnessDir: string; port: number }): Promise<{ url: string; close(): Promise<void> }>;
-  startView?(request: StartViewRequest): Promise<RunningViewHandle>;
+  startView(request: StartViewRequest): Promise<RunningViewHandle>;
   openBrowser(url: string): Promise<void>;
   writeStderr?(message: string): void;
   /**

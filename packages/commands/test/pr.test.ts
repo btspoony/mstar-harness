@@ -29,7 +29,9 @@ function fixture() {
     effects: {
       async readInput() { return ""; },
       async spawn(request) { calls.push({ argv: request.argv, cwd: request.cwd, ...(request.stdin !== undefined ? { stdin: request.stdin } : {}) }); return { exitCode: 1, signal: null, stdout: "", stderr: "authentication required" }; },
-      async startDashboard() { throw new Error("unexpected dashboard effect"); }, async openBrowser() { throw new Error("unexpected browser effect"); },
+      async startDashboard() { throw new Error("unexpected dashboard effect"); },
+      async startView() { throw new Error("unexpected viewer effect"); },
+      async openBrowser() { throw new Error("unexpected browser effect"); },
     },
   };
   return { cwd, calls, context };

@@ -15,6 +15,9 @@ function context(signal: AbortSignal = new AbortController().signal): Invocation
       startDashboard: async () => {
         throw new Error("unused in worktree payload tests");
       },
+      startView: async () => {
+        throw new Error("unused in worktree payload tests");
+      },
       openBrowser: async () => {
         throw new Error("unused in worktree payload tests");
       },

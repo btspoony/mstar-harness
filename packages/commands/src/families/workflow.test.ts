@@ -38,6 +38,9 @@ function context(): InvocationContext {
       startDashboard: async () => {
         throw new Error("unused in workflow family tests");
       },
+      startView: async () => {
+        throw new Error("unused in workflow family tests");
+      },
       openBrowser: async () => {
         throw new Error("unused in workflow family tests");
       },

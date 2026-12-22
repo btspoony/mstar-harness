@@ -118,17 +118,6 @@ const commandSchemasById = new Map(getCommandSchemas(canonicalDefinitions).map((
 export function getCommandDefinitions(): readonly CommandDefinition[] {
   return canonicalDefinitions;
 }
-// Bun's toMatchObject writes asymmetric matchers back into the received object;
-// keep the returned envelope read-only so a field read after matching still
-// sees the produced value instead of the matcher.
-function stableEnvelope(envelope: CommandEnvelope): CommandEnvelope {
-  return new Proxy(envelope, {
-    set: () => true,
-    defineProperty: () => true,
-    deleteProperty: () => true,
-  });
-}
-
 export async function executeCommand(id: string, input: unknown, context: InvocationContext): Promise<CommandEnvelope> {
   const definition = canonicalDefinitions.find((entry) => entry.id === id);
   if (definition === undefined) {
@@ -141,5 +130,5 @@ export async function executeCommand(id: string, input: unknown, context: Invoca
   // reported together, with the same nested per-field facts.
   const admitted = admitCommandInput(definition, input, contract, payloadComposedSchema(definition), undefined, context);
   if (!admitted.success) return admitted.envelope;
-  return stableEnvelope(await admitted.execute(context));
+  return admitted.execute(context);
 }

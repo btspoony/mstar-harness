@@ -201,6 +201,9 @@ describe("view family structured refusals", () => {
     const fake = effects();
     const context = invocation(emptyDir(), fake);
     const serve = await executeCommand("view.serve", {}, context);
+    const recovery = Reflect.get(serve, "recovery");
+    expect(typeof recovery).toBe("string");
+    expect(String(recovery).length).toBeGreaterThan(0);
     expect(serve).toMatchObject({
       version: 1,
       command: "view.serve",
@@ -208,11 +211,7 @@ describe("view family structured refusals", () => {
       code: "view.harness-unavailable",
       exitCode: 1,
       message: expect.any(String),
-      recovery: expect.any(String),
     });
-    const recovery = Reflect.get(serve, "recovery");
-    expect(typeof recovery).toBe("string");
-    expect(String(recovery).length).toBeGreaterThan(0);
 
     const decisions = await executeCommand("view.decisions", {}, context);
     expect(decisions).toMatchObject({

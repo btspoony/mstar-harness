@@ -69,6 +69,7 @@ export function ctxOf(f: Fixture, opts: { sessionId?: string; cwd?: string; cont
       readInput: async () => "",
       spawn: opts.spawn ?? (async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" })),
       startDashboard: async () => ({ url: "http://127.0.0.1:0/", close: async () => {} }) as never,
+      startView: async () => { throw new Error("unused"); },
       openBrowser: async () => undefined,
     },
   };

@@ -55,6 +55,7 @@ function invocation(cwd: string): InvocationContext {
       async readInput() { return ""; },
       async spawn() { return { exitCode: 1, signal: null, stdout: "", stderr: "" }; },
       async startDashboard() { throw new Error("not available in this command family"); },
+      async startView() { throw new Error("not available in this command family"); },
       async openBrowser() { throw new Error("not available in this command family"); },
       writeStderr(message) { messages.push(message); },
     },
@@ -837,7 +838,9 @@ describe("store family navigation", () => {
         signal: new AbortController().signal,
         effects: {
           readInput: async () => "", spawn: async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" }),
-          startDashboard: async () => { throw new Error("unused"); }, openBrowser: async () => { throw new Error("unused"); },
+          startDashboard: async () => { throw new Error("unused"); },
+          startView: async () => { throw new Error("unused"); },
+          openBrowser: async () => { throw new Error("unused"); },
         },
       };
       const result = await executeCommand("store.init", { harness }, context);

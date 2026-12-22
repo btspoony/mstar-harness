@@ -54,6 +54,7 @@ function invocation(cwd: string): InvocationContext {
       async readInput() { return ""; },
       async spawn() { return { exitCode: 1, signal: null, stdout: "", stderr: "" }; },
       async startDashboard() { throw new Error("not available in this test"); },
+      async startView() { throw new Error("not available in this test"); },
       async openBrowser() { throw new Error("not available in this test"); },
     },
   };

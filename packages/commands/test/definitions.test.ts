@@ -30,6 +30,9 @@ function context(): InvocationContext {
       startDashboard: async () => {
         throw new Error("unused in definition tests");
       },
+      startView: async () => {
+        throw new Error("unused in definition tests");
+      },
       openBrowser: async () => {
         throw new Error("unused in definition tests");
       },
