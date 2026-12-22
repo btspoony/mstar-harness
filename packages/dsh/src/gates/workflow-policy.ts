@@ -192,9 +192,6 @@ export class WorkflowAskCache {
   }
 }
 
-/** The four-tier policy decision vocabulary (plan W-B3). */
-export type WorkflowPolicyDecision = 'allow' | 'warn' | 'ask' | 'deny'
-
 /**
  * One policy verdict: the decision + a human-readable reason + the violation
  * code for the warn/ask/deny vocabulary (the caller emits `code` in the
