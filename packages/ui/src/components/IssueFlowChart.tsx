@@ -61,9 +61,6 @@ export function IssueFlowChart(props: IssueFlowChartProps) {
     1,
     ...points.map((point) => Math.max(point.captured, point.retired)),
   );
-  // The prototype's axis does not start at zero: its three grid lines are evenly spaced
-  // and label 800 / 850 / 900 — the series' own floor and ceiling. Drawing from 0 flattens
-  // a narrow band into a nearly straight line.
   // An empty series has no floor: `Math.min()` of nothing is `Infinity`, and a span of
   // `ceiling - Infinity` would be `-Infinity` inside every path coordinate.
   const min =
@@ -92,10 +89,6 @@ export function IssueFlowChart(props: IssueFlowChartProps) {
       <title>{props.label}</title>
       <line className="grid" x1={0} x2={VIEW_WIDTH} y1={PAD} y2={PAD} />
       <line className="grid" x1={0} x2={VIEW_WIDTH} y1={baseline} y2={baseline} />
-      {/* The prototype labels the axis in its own `<text class="axis-text">`; this SVG
-          stretches (`preserveAspectRatio="none"`), so the labels live outside it — see
-          `.chart-y-axis` in the stylesheet. The two numbers are the top of the plot and
-          the baseline. */}
       <path
         className="line-captured"
         d={stepPath(
