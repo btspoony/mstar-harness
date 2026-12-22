@@ -110,7 +110,7 @@ export type FoldMember = Readonly<{
  * supplied selector instead of letting the action's schema strip it silently,
  * and to name the actions that do accept it in the recovery.
  */
-export type FamilySelector = Readonly<{
+type FamilySelector = Readonly<{
   key: string;
   /** The actions that declare this selector, in declaration order. */
   actions: readonly string[];
@@ -256,7 +256,7 @@ function familyDescription(
   // not exist.
   const example = members[0]!.definition.id;
   lines.push(single
-    ? `Fields: mstar_schema {"command":"${example}"}.`
+    ? `Fields: mstar_schema {"command":"${example}"}``.
     : `Fields: mstar_schema {"command":"<family>.<action>"} (e.g. "${example}").`);
   return lines.join("\n");
 }
@@ -391,7 +391,7 @@ export function foldFamilyTools(members: readonly FoldMember[]): readonly Folded
  * `undefined` is an unknown action, which the caller must refuse with the
  * family's action list.
  */
-export function definitionForAction(family: FoldedFamilyTool, action: string): CommandDefinition | undefined {
+function definitionForAction(family: FoldedFamilyTool, action: string): CommandDefinition | undefined {
   return family.definitions.find((definition) => actionOf(definition.id) === action);
 }
 
