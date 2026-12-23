@@ -2095,6 +2095,10 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
     if (effectivePrototypeFile !== null) {
       prototypeLines.push(`- prototype_file: ${effectivePrototypeFile}`);
     }
+    const baseLines: string[] = [`- base_status: ${nextBase.base_status ?? "N/A"}`];
+    if (nextBase.base_reason !== null) {
+      baseLines.push(`- base_reason: ${cell(nextBase.base_reason)}`);
+    }
 
     const lines: string[] = [
       `# Verification Packet: ${safeCp} (${attemptId})`,
@@ -2105,6 +2109,7 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
       `- attempt_id: ${attemptId}`,
       `- verification_cadence: ${manifest.verification_cadence}`,
       `- goal_contract_revision: ${manifest.goal_contract_revision}`,
+      ...baseLines,
       ...prototypeLines,
       `- in_slice_claims: ${inSliceClaims}`,
       `- deferred_exclusions: ${deferredExclusions}`,

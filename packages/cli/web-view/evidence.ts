@@ -14,7 +14,7 @@ export type PairedCaptures<C extends CaptureLike> = {
 };
 
 const WRAPPER_DIR = /^(?:captures|screenshots)$/i;
-const ATTEMPT_ID_DIR = /^att-\d+$/i;
+const ATTEMPT_ID_DIR = /^att-[a-z0-9][a-z0-9._-]*$/i;
 const BASE_ATTEMPT_DIR = /^base-[a-z0-9][a-z0-9._-]*$/i;
 const CP_ATTEMPT_DIR = /^cp[-_]?(\d+)-[a-z0-9][a-z0-9._-]*$/i;
 
@@ -40,7 +40,8 @@ export function parseEvidenceCapturePath(bundleRelPath: string): ParsedEvidenceC
   let inWrapper = false;
   const rest: string[] = [];
 
-  for (const segment of parts) {
+  for (let i = 0; i < parts.length; i += 1) {
+    const segment = parts[i]!;
     if (WRAPPER_DIR.test(segment)) {
       inWrapper = true;
       continue;
@@ -51,6 +52,11 @@ export function parseEvidenceCapturePath(bundleRelPath: string): ParsedEvidenceC
       continue;
     }
     if (!inWrapper && attempt === undefined) {
+      const nextSegment = parts[i + 1];
+      if (checkpoint !== null && nextSegment !== undefined && WRAPPER_DIR.test(nextSegment)) {
+        attempt = segment;
+        continue;
+      }
       if (ATTEMPT_ID_DIR.test(segment)) {
         attempt = segment;
         continue;
@@ -132,13 +138,18 @@ function lookupSelectedAttempt(
       : undefined;
 }
 
+/** Return the stable selection key for an attempt or historical capture without an attempt name. */
+export function captureAttemptKey(capture: CaptureLike): string {
+  return capture.attempt ?? capture.relPath;
+}
+
 function pickAttempt<C extends CaptureLike>(
   sorted: readonly C[],
   wanted: string | undefined,
 ): C | null {
   if (sorted.length === 0) return null;
   if (wanted !== undefined) {
-    const exact = sorted.find((capture) => capture.attempt === wanted);
+    const exact = sorted.find((capture) => captureAttemptKey(capture) === wanted);
     if (exact) return exact;
   }
   return sorted[sorted.length - 1] ?? null;

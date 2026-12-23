@@ -291,6 +291,24 @@ describe("evidence.ts Base vs CP capture pairing", () => {
       checkpoint: "CP1",
       scenario: "base-view/desktop",
     });
+    expect(parseEvidenceCapturePath("cp-1/att-fixed/captures/desktop.png")).toEqual({
+      checkpoint: "CP1",
+      scenario: "desktop",
+      attempt: "att-fixed",
+    });
+    expect(parseEvidenceCapturePath("cp-1/rerun-v2/screenshots/desktop.png")).toEqual({
+      checkpoint: "CP1",
+      scenario: "desktop",
+      attempt: "rerun-v2",
+    });
+    const historicalCaps = [
+      { checkpoint: "Base", scenario: "desktop", relPath: "base/desktop.png" },
+      { checkpoint: "Base", scenario: "desktop", relPath: "captures/base/desktop.png" },
+    ];
+    const pickedHistorical = pairEvidenceCaptures([], historicalCaps, {
+      Base: "base/desktop.png",
+    })[0]!;
+    expect(pickedHistorical.base?.relPath).toBe("base/desktop.png");
   });
 });
 

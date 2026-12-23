@@ -54,7 +54,7 @@ import {
   pinTargetBelongsToFile,
   sortPrototypeRevisions,
 } from "./prototype";
-import { pairEvidenceCaptures, parseEvidenceCapturePath } from "./evidence";
+import { captureAttemptKey, pairEvidenceCaptures, parseEvidenceCapturePath } from "./evidence";
 import {
   createSelfWriteWindow,
   decisionListsFromResponse,
@@ -1101,14 +1101,15 @@ function renderAttemptSelect(
 ): string {
   if (attempts.length <= 1) return "";
   const dict = t();
-  const activeAttempt = selected?.attempt ?? attempts[attempts.length - 1]?.attempt ?? "";
+  const activeKey = selected ? captureAttemptKey(selected) : captureAttemptKey(attempts[attempts.length - 1]!);
   const ariaLabel = `${slotKey} ${dict.attemptLabel}`;
   return `<label class="evid-attempt-control"><span class="evid-toolbar-label">${esc(slotKey)} ${esc(dict.attemptLabel)}</span><select class="evid-attempt-select mono" data-evid-attempt="${esc(slotKey)}" aria-label="${esc(ariaLabel)}">${attempts
     .map((item, idx) => {
-      const value = item.attempt ?? String(idx);
-      const isSelected = value === activeAttempt || item === selected;
+      const value = captureAttemptKey(item);
+      const isSelected = value === activeKey;
       const suffix = idx === attempts.length - 1 ? dict.attemptLatestSuffix : "";
-      return `<option value="${esc(value)}"${isSelected ? " selected" : ""}>${esc(value)}${esc(suffix)}</option>`;
+      const label = item.attempt ?? item.relPath;
+      return `<option value="${esc(value)}"${isSelected ? " selected" : ""}>${esc(label)}${esc(suffix)}</option>`;
     })
     .join("")}</select></label>`;
 }

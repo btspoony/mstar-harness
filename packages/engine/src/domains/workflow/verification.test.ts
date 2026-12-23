@@ -2942,6 +2942,9 @@ describe("verification runtime", () => {
       baseReason: "New visual route absent at base SHA",
     });
     expect(existsSync(absentPkt.packet_path)).toBe(true);
+    const absentPktText = readFileSync(absentPkt.packet_path, "utf8");
+    expect(absentPktText).toContain("- base_status: feature-absent");
+    expect(absentPktText).toContain("- base_reason: New visual route absent at base SHA");
     const vsStatus = inspectVerification({ harnessRoot: harness, workflowId: "wf-vs", planId: "p-visual-sync" });
     expect(vsStatus.base_status).toBe("feature-absent");
     expect(vsStatus.base_reason).toBe("New visual route absent at base SHA");
