@@ -234,7 +234,7 @@ code, pre, .mono { font-family: var(--ms-font-mono); }
 
 .main { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--ms-bg-canvas); }
 .pane-header {
-  min-height: var(--ms-header-h); display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  flex-shrink: 0; min-height: var(--ms-header-h); display: flex; align-items: center; justify-content: space-between; gap: 10px;
   padding: 6px 16px; background: var(--ms-bg-surface); border-bottom: var(--ms-hairline); flex-wrap: wrap;
 }
 .breadcrumb { display: flex; align-items: center; gap: 6px; font-size: var(--ms-fs-12); color: var(--ms-text-secondary); min-width: 0; flex-wrap: wrap; }

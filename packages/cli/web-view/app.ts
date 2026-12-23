@@ -1061,7 +1061,7 @@ function pickGreenfieldPrototype(packet: PacketItem): ClientViewFile | undefined
 function greenfieldHeadline(evidence: ViewEvidenceSummary | undefined): string {
   const dict = t();
   if (evidence?.baseSha) {
-    return dict.greenfieldBaseline.replace("{sha}", evidence.baseSha);
+    return dict.greenfieldBaseline.replace("{sha}", evidence.baseSha.slice(0, 7));
   }
   return dict.greenfieldBaselineNoSha;
 }
