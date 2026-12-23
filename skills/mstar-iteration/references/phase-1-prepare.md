@@ -52,7 +52,7 @@ Direct skill entry defaults to `interactive` direction lock; explicit caller opt
 
 - **Visual UI / 多屏 UX / 高歧义体验**：在 `{ITERATION_DIR}/<iteration-id>/prototypes/` 跑 `mstar-prepare` § Workflow 3–5 保留可读 HTML 原型；`interactive` 须显式确认当前 revision，`autonomous`（仅显式 opt-in）保留 HTML/Markdown/JSON 及 rationale 与 disposition。
 - **开放行为契约 / CLI UX**：推荐轻量 Goal Contract + 可选文本/transcript/状态预览，不强求 HTML 原型。**非 UI / backend / refactor / doc 迭代**：跳过 HTML 原型与 `prototyper`，记 `N/A` 后直接进入 §1.3（不造仪式原型）。
-- **Owner preview**：CLI 可达、Owner 面向 session 时，展示保留原型前主动后台启动 `mstar-harness view serve --target <iteration-id>`（复用 harness root 现有监听；Tailscale `100.64.0.0/10`/远程用 `--bind tailscale`，否则 loopback `127.0.0.1`；`--lang <zh|en>` 匹配 Owner 语言；tokenized workbench URL 为主链接、原始路径其次；Owner 确认/关闭后停止监听）；仅当 CLI 或端口绑定受限时回退 raw/Plan-mode 链接。
+- **Owner preview**：CLI 可达、Owner 面向 session 时，展示原型前主动后台启动 `mstar-harness view serve --target <iteration-id>`（当前 session 可达则复用 harness root 监听，否则启动；Tailscale `100.64.0.0/10`/远程用 `--bind tailscale`，否则 `127.0.0.1`；`--lang <zh|en>` 匹配 Owner 语言；tokenized workbench URL 为主、原始路径其次；Owner 确认/关闭后停止监听）；CLI/端口绑定受限时回退 raw/Plan-mode 链接。
 - **Plan mode**：需原型时在同 session plan 链接临时 HTML，确认前反馈结束不算批准（`mstar-host/references/plan-mode-bridge.md`）。
 
 **出口**：UI 目标保留已确认当前设计（或 autonomous disposition）且无阻塞疑问；非 UI 记 `N/A`。实质变更重确认；方向变更重开 §1.2。
