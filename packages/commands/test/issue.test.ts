@@ -3,8 +3,15 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import * as nodeOs from "node:os";
 import path from "node:path";
-import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
-import { initializeStore, ISSUE_ACTION_NAMES, openStore } from "@mstar-harness/engine/kernel";
+import { ensureCollaborationAuthority, moveAcrossAuthorities } from "@mstar-harness/engine/application";
+import {
+  collaborationLocationOfRepoKey,
+  initializeCollaborationStore,
+  initializeStore,
+  ISSUE_ACTION_NAMES,
+  openStore,
+  writeCollaborationStage,
+} from "@mstar-harness/engine/kernel";
 import { admitCommandInput, executeCommand, getCommandDefinitions, getCommandSchemas, getPayloadSchema } from "../src/index.js";
 import { failure as milestoneFailure } from "../src/families/milestone.js";
 import { issueRecoveryFor } from "../src/families/issue.js";
@@ -1240,4 +1247,79 @@ describe("issue command family", () => {
       expect(refused.message).toContain("--actor pm");
     }
   });
+
+  test("unfinished moves recorded under project-manager resume and discard with --actor pm", async () => {
+    const context = await testContext();
+    const command = definition("issue.move");
+    if (context.controlRoot === null) throw new Error("test context must provide an isolated harness");
+    const repoKey = `github.com/acme/retired-move-${roots.length}`;
+    const location = collaborationLocationOfRepoKey(repoKey, "local");
+    mkdirSync(path.join(location.dbPath, ".."), { recursive: true, mode: 0o700 });
+    await initializeCollaborationStore(location);
+    await writeCollaborationStage(location, ({ db: lane }) => {
+      lane.prepare("update collaboration_meta set authority_state = 'active' where id = 1").run();
+    });
+
+    const seedIssue = async (tag: string) => {
+      const added = await executeCommand("issue.add", {
+        payload: capture({
+          occurrenceKey: `occ-${tag}`,
+          sourceIdentity: `review/${tag}`,
+          rootCauseKey: `root-${tag}`,
+          acceptanceKey: `accept-${tag}`,
+        }),
+        operationId: `seed-${tag}`,
+        actor: "pm",
+      }, context);
+      if (added.status !== "ok") throw new Error(`seed failed: ${JSON.stringify(added)}`);
+      const issue = added.data as { issueId: string; revision: number };
+      const page = await definition("issue.list").execute({}, context);
+      if (page.status !== "ok") throw new Error("issue.list failed");
+      const pageData = page.data;
+      if (typeof pageData !== "object" || pageData === null || !("storeRevision" in pageData) || typeof pageData.storeRevision !== "number") {
+        throw new Error("issue.list returned no storeRevision");
+      }
+      return { issue, storeRevision: pageData.storeRevision };
+    };
+    const stageRecorded = async (tag: string) => {
+      const { issue, storeRevision } = await seedIssue(tag);
+      const operationId = `move-retired-${tag}`;
+      const reason = `recorded before the clean cut ${tag}`;
+      await moveAcrossAuthorities({ harnessDir: context.controlRoot! }, {
+        operationId, actor: "project-manager", sourceIssueId: issue.issueId,
+        destinationAuthority: repoKey, reason,
+      }, "staged");
+      return { issue, storeRevision, operationId, reason };
+    };
+
+    const finished = await stageRecorded("finish");
+    const resumed = await command.execute({
+      id: finished.issue.issueId, expect: finished.issue.revision, expectStore: finished.storeRevision,
+      actor: "pm", operationId: finished.operationId, toAuthority: repoKey,
+      payload: { reason: finished.reason },
+    }, context);
+    expect(resumed).toMatchObject({ status: "ok", data: { phase: "published", resumedFrom: "staged" } });
+
+    const discarded = await stageRecorded("discard");
+    const receipt = await command.execute({
+      id: discarded.issue.issueId, expect: discarded.issue.revision,
+      actor: "pm", operationId: discarded.operationId, toAuthority: repoKey, discard: true,
+      payload: { reason: discarded.reason },
+    }, context);
+    expect(receipt).toMatchObject({ status: "ok", data: { phase: "discarded", resumedFrom: "staged" } });
+
+    const fresh = await seedIssue("fresh");
+    const refused = await command.execute({
+      id: fresh.issue.issueId, expect: fresh.issue.revision, expectStore: fresh.storeRevision,
+      actor: "project-manager", operationId: "move-retired-fresh", toAuthority: repoKey,
+      payload: { reason: "fresh retired actor write" },
+    }, context);
+    expect(refused).toMatchObject({ status: "refused", code: "issue.scope-refused" });
+    if (refused.status === "refused") {
+      expect(refused.message).toContain("project-manager");
+      expect(refused.message).toContain("--actor pm");
+      expect(refused.details?.recovery).toEqual(expect.stringContaining("--actor pm"));
+      expect(refused.details?.recovery).toEqual(expect.stringContaining("recorded actor stays unchanged"));
+    }
+  }, 120_000);
 });

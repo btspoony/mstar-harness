@@ -8,8 +8,9 @@ import { DatabaseSync } from "node:sqlite";
 import { collaborationLocationOfRepoKey, resolveCollaborationLocation } from "../kernel/collaboration-identity.js";
 import { initializeCollaborationStore, readCollaborationStage, writeCollaborationStage } from "../kernel/collaboration-store.js";
 import { appendOccurrence, captureIssue, getIssue, moveIssue, type CaptureInput } from "./issue-use-cases.js";
-import { moveAcrossAuthorities, stageMove, discardMove } from "./cross-authority-move.js";
+import { discardAcrossAuthorities, moveAcrossAuthorities, stageMove, discardMove } from "./cross-authority-move.js";
 import { ensureCollaborationAuthority } from "./store-activation.js";
+import { advanceIssueMove, readIssueMove } from "../kernel/contracts.js";
 import { initializeStore, type StoreContext, type StoreDb } from "../kernel/store-db.js";
 
 const root = mkdtempSync(join(tmpdir(), "issue-move-"));
@@ -41,6 +42,13 @@ function destinationLane(name: string): string {
   const location = collaborationLocationOfRepoKey(repoKey, "local");
   mkdirSync(join(location.dbPath, ".."), { recursive: true, mode: 0o700 });
   return repoKey;
+}
+async function activeDestinationLane(name: string) {
+  const repoKey = destinationLane(name);
+  const location = collaborationLocationOfRepoKey(repoKey, "local");
+  await initializeCollaborationStore(location);
+  await writeCollaborationStage(location, ({ db: lane }) => lane.prepare("update collaboration_meta set authority_state = 'active' where id = 1").run());
+  return { repoKey, location };
 }
 
 beforeAll(async () => {
@@ -134,4 +142,91 @@ describe("repository-scoped issue move", () => {
     expect(await getIssue(context, issue.issueId)).toMatchObject({ id: issue.issueId });
     expect(await readCollaborationStage(location, ({ db: lane }) => lane.prepare("select count(*) as n from issue_moves").get())).toEqual({ n: 0 });
   }, 60_000);
+});
+
+describe("retired project-manager move recovery", () => {
+  test("resumes unfinished moves recorded under project-manager to publication at every phase", async () => {
+    for (const phase of ["staged", "verified", "switched"] as const) {
+      const issue = await captureIssue(context, capture(`occ-retired-finish-${phase}`), {
+        actor: "pm", operationId: `capture-retired-finish-${phase}`,
+      });
+      const destination = await activeDestinationLane(`retired-finish-${phase}`);
+      const operationId = `move-retired-finish-${phase}`;
+      const reason = "recorded before the actor clean cut";
+      const recorded = {
+        operationId, actor: "project-manager", sourceIssueId: issue.issueId,
+        destinationAuthority: destination.repoKey, reason,
+      };
+      await moveAcrossAuthorities(context, recorded, phase);
+      expect(readIssueMove(db, operationId, "source")).toMatchObject({ phase, actor: "project-manager" });
+
+      await expect(moveIssue(context, issue.issueId, { reason: `${reason} changed`, toAuthority: destination.repoKey }, {
+        actor: "pm", operationId, expectedRevision: issue.revision, expectedStoreRevision: revision(),
+      })).rejects.toMatchObject({ code: "store.operation-conflict", details: { differing_fields: ["reason"] } });
+      await expect(moveIssue(context, issue.issueId, { reason, toAuthority: destination.repoKey }, {
+        actor: "mgr", operationId, expectedRevision: issue.revision, expectedStoreRevision: revision(),
+      })).rejects.toMatchObject({ code: "store.operation-conflict", details: { differing_fields: ["actor"] } });
+
+      const resumed = await moveIssue(context, issue.issueId, { reason, toAuthority: destination.repoKey }, {
+        actor: "pm", operationId, expectedRevision: issue.revision, expectedStoreRevision: revision(),
+      });
+      expect(resumed).toMatchObject({ phase: "published", resumedFrom: phase });
+      expect(readIssueMove(db, operationId, "source")).toMatchObject({ phase: "published", actor: "project-manager" });
+      const admitted = await readCollaborationStage(destination.location, ({ db: lane }) => ({
+        row: readIssueMove(lane, operationId, "destination"),
+        issues: lane.prepare("select count(*) as n from issues").get(),
+      }));
+      expect(admitted.row).toMatchObject({ actor: "project-manager", destinationIssueId: "I-000001" });
+      expect(admitted.issues).toEqual({ n: 1 });
+    }
+  }, 120_000);
+
+  test("discards unfinished moves recorded under project-manager through the supported discard route", async () => {
+    for (const phase of ["staged", "verified", "switched"] as const) {
+      const issue = await captureIssue(context, capture(`occ-retired-discard-${phase}`), {
+        actor: "pm", operationId: `capture-retired-discard-${phase}`,
+      });
+      const destination = await activeDestinationLane(`retired-discard-${phase}`);
+      const operationId = `move-retired-discard-${phase}`;
+      const reason = "recorded before the actor clean cut";
+      const recorded = {
+        operationId, actor: "project-manager", sourceIssueId: issue.issueId,
+        destinationAuthority: destination.repoKey, reason,
+      };
+      if (phase === "switched") {
+        await moveAcrossAuthorities(context, recorded, "verified");
+        advanceIssueMove(db, { operationId, role: "source", from: "verified", to: "switched" });
+      } else {
+        await moveAcrossAuthorities(context, recorded, phase);
+      }
+      expect(readIssueMove(db, operationId, "source")).toMatchObject({ phase, actor: "project-manager" });
+
+      const request = {
+        operationId, actor: "pm", sourceIssueId: issue.issueId,
+        destinationAuthority: destination.repoKey, reason, expectedRevision: issue.revision,
+      };
+      const receipt = phase === "switched"
+        ? await discardMove(context, request)
+        : await discardAcrossAuthorities(context, request);
+      expect(receipt).toMatchObject({ phase: "discarded", resumedFrom: phase });
+      expect(readIssueMove(db, operationId, "source")).toMatchObject({ phase: "discarded", actor: "project-manager" });
+      expect(await getIssue(context, issue.issueId)).toMatchObject({ id: issue.issueId });
+      expect(await readCollaborationStage(destination.location, ({ db: lane }) => lane.prepare("select count(*) as n from issues").get())).toEqual({ n: 0 });
+      if (phase === "switched") {
+        expect(await readCollaborationStage(destination.location, ({ db: lane }) => lane.prepare("select count(*) as n from issue_moves").get())).toEqual({ n: 0 });
+      }
+    }
+  }, 120_000);
+
+  test("a fresh move under project-manager still refuses with issue.scope-refused", async () => {
+    const issue = await captureIssue(context, capture("occ-retired-fresh"), { actor: "pm", operationId: "capture-retired-fresh" });
+    const destination = await activeDestinationLane("retired-fresh");
+    const refused = await moveIssue(context, issue.issueId, { reason: "fresh", toAuthority: destination.repoKey }, {
+      actor: "project-manager", operationId: "move-retired-fresh",
+      expectedRevision: issue.revision, expectedStoreRevision: revision(),
+    }).then(() => null, (error: unknown) => error as { code?: string; message?: string });
+    expect(refused?.code).toBe("issue.scope-refused");
+    expect(refused?.message).toContain("--actor pm");
+    expect(readIssueMove(db, "move-retired-fresh", "source")).toBeNull();
+  });
 });

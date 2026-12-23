@@ -110,9 +110,11 @@ export function issueRecoveryFor(id: string, code: string, message: string, issu
     : code === "issue.revision-conflict"
     ? `Run \`mstar issue show --id ${issueRecoveryIssueId}\` against the same harness selection if one was supplied, then rerun the original command with \`--expect <current-revision>\` added or replacing the stale value, keeping \`--operation-id\`, \`--actor\`, and the original payload unchanged.`
     : id === "issue.move" && code === "issue.scope-refused"
-      ? message.includes("authorized issue-write seat")
-        ? "Retry `mstar issue move --id <id> --to-authority <repo-key> --expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor pm --payload <json>` with an authorized lead seat (`--actor pm`, `--actor mgr`, or `--actor orche`)."
-        : "Use the staged cross-authority move route: run `mstar issue move --id <id> --to-authority <repo-key> --expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor pm --payload <json>` (authorized lead seats: `pm`, `mgr`, or `orche`)."
+      ? message.includes("project-manager") && message.includes("retired")
+        ? "Actor `project-manager` is retired: new issue moves must use `--actor pm`, `--actor mgr`, or `--actor orche`. To finish or `--discard` an unfinished move recorded under `project-manager`, rerun the same move with `--actor pm` and the same `--operation-id`; the recorded actor stays unchanged."
+        : message.includes("authorized issue-write seat")
+          ? "Retry `mstar issue move --id <id> --to-authority <repo-key> --expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor pm --payload <json>` with an authorized lead seat (`--actor pm`, `--actor mgr`, or `--actor orche`)."
+          : "Use the staged cross-authority move route: run `mstar issue move --id <id> --to-authority <repo-key> --expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor pm --payload <json>` (authorized lead seats: `pm`, `mgr`, or `orche`)."
       : id === "issue.move" && code === "issue.invalid-payload" && message.startsWith("expect is required for a move")
         ? "Read the issue revision with `mstar issue show --id <id>`, then retry `mstar issue move --id <id> --to-authority <repo-key> --expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor pm --payload <json>`."
         : id === "issue.move" && code === "collaboration.not-initialized"
@@ -587,7 +589,13 @@ function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
     ...(verb === "move" && key === "out"
       ? { help: "Absolute path where this side writes the handoff document the other checkout needs next; create-only." }
       : {}),
-    ...(key === "actor" ? { help: "Actor role performing the issue operation (pm | mgr | orche)." } : {}),
+    ...(key === "actor"
+      ? {
+          help: verb === "move"
+            ? "Actor role performing the issue operation (pm | mgr | orche). An unfinished move recorded under the retired project-manager actor resumes or discards with --actor pm."
+            : "Actor role performing the issue operation (pm | mgr | orche).",
+        }
+      : {}),
     ...(key === "payload" && payloadType[verb] !== undefined ? { help: `Inline JSON payload (schema: mstar schema ${payloadType[verb]}).` } : {}),
     ...(key === "file" && payloadType[verb] !== undefined ? { help: "Absolute path to a UTF-8 JSON file (alternative to --payload)." } : {}),
     ...(key === "disposition" ? { help: "Filter or target issue disposition." } : {}),
@@ -658,7 +666,10 @@ function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
             ? ["Requires `--expect` with the current revision from `mstar issue show --id <id>`."]
             : []),
           ...(verb === "move"
-            ? ["Requires `--expect-store` with the current `storeRevision` from `mstar issue list`, except with `--discard`, which honours the record's revision alone."]
+            ? [
+                "Requires `--expect-store` with the current `storeRevision` from `mstar issue list`, except with `--discard`, which honours the record's revision alone.",
+                "An unfinished move recorded under the retired project-manager actor resumes or discards with `--actor pm`, preserving the recorded actor.",
+              ]
             : []),
           ...(readVerbs[verb] === true ? [] : ["Actor vocabulary: pm, mgr, orche."]),
         ].join(" "),

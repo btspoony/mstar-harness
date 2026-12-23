@@ -530,12 +530,16 @@ function shellQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
+const RETIRED_MOVE_ACTOR = "project-manager";
+const RETIRED_MOVE_RECOVERY_ACTOR = "pm";
+
 function moveResumeCommand(db: StoreDb, row: IssueMoveRecord): string {
   const issue = db.prepare("select revision from issues where id = ?").get(row.sourceIssueId) as { revision?: unknown } | undefined;
   const store = db.prepare("select revision from collaboration_meta where id = 1").get() as { revision?: unknown } | undefined;
   const issueRevision = typeof issue?.revision === "number" ? issue.revision : 0;
   const storeRevision = typeof store?.revision === "number" ? store.revision : 0;
   const payload = JSON.stringify({ reason: row.reason });
+  const actor = row.actor === RETIRED_MOVE_ACTOR ? RETIRED_MOVE_RECOVERY_ACTOR : row.actor;
   return [
     "mstar issue move",
     "--id",
@@ -549,7 +553,7 @@ function moveResumeCommand(db: StoreDb, row: IssueMoveRecord): string {
     "--expect-store",
     String(storeRevision),
     "--actor",
-    shellQuote(row.actor),
+    shellQuote(actor),
     "--operation-id",
     shellQuote(row.operationId),
   ].join(" ");
@@ -568,9 +572,14 @@ function assertBoundRequest(db: StoreDb, row: IssueMoveRecord, request: MoveRequ
     actor: request.actor,
     reason: request.reason,
   };
-  const differing = (Object.keys(recorded) as Array<keyof typeof recorded>).filter(
-    (field) => recorded[field] !== requested[field],
-  );
+  const differing: Array<keyof typeof recorded> = [];
+  if (recorded.sourceIssueId !== requested.sourceIssueId) differing.push("sourceIssueId");
+  if (recorded.destinationAuthority !== requested.destinationAuthority) differing.push("destinationAuthority");
+  const actorMatches =
+    recorded.actor === requested.actor ||
+    (recorded.actor === RETIRED_MOVE_ACTOR && requested.actor === RETIRED_MOVE_RECOVERY_ACTOR);
+  if (!actorMatches) differing.push("actor");
+  if (recorded.reason !== requested.reason) differing.push("reason");
   if (differing.length === 0) return;
   throw issueRefusal(
     "store.operation-conflict",
@@ -1756,7 +1765,10 @@ function assertDocumentBound(document: IssueMoveDocument, request: MoveRequest):
   if (document.operationId !== request.operationId) differing.push("operationId");
   if (document.destinationAuthority !== request.destinationAuthority) differing.push("destinationAuthority");
 
-  if (document.actor !== request.actor) differing.push("actor");
+  const actorMatches =
+    document.actor === request.actor ||
+    (document.actor === RETIRED_MOVE_ACTOR && request.actor === RETIRED_MOVE_RECOVERY_ACTOR);
+  if (!actorMatches) differing.push("actor");
   if (document.reason !== request.reason) differing.push("reason");
   if (document.issueRef !== request.sourceIssueId) differing.push("sourceIssueId");
   if (differing.length === 0) return;

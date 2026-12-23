@@ -1278,7 +1278,7 @@ export function assertIssueWriteSeat(actor: string): void {
   if (seat === "project-manager") {
     throw new IssueError(
       "issue.scope-refused",
-      `Actor "project-manager" is retired and no longer holds an issue-write seat; historical SQLite rows recorded with actor "project-manager" remain readable without migration. Recovery: Rerun the command with --actor pm (or --actor mgr / --actor orche for non-delivery or portfolio triage).`,
+      `Actor "project-manager" is retired and no longer holds an issue-write seat; historical SQLite rows recorded with actor "project-manager" remain readable without migration. Unfinished cross-authority moves recorded under "project-manager" resume or discard with --actor pm while their recorded actor stays unchanged. Recovery: Rerun the command with --actor pm (or --actor mgr / --actor orche for non-delivery or portfolio triage).`,
     );
   }
   if (!ISSUE_WRITE_SEATS.has(seat)) {

@@ -682,6 +682,47 @@ describe("cross-authority move phase engine", () => {
     }
   }, 60_000);
 
+  test("resumes and discards a two-checkout source recorded under project-manager with --actor pm", async () => {
+    const { context, db } = await sourceCheckout();
+    try {
+      const destination = await destinationLane();
+      const issueId = await seededRecord(context, db);
+      const request = {
+        operationId: "move-exchange-retired",
+        actor: "project-manager",
+        sourceIssueId: issueId,
+        destinationAuthority: destination.repoKey,
+        reason: "exchange before the actor clean cut",
+      };
+      const staged = await exchangeLocalToRemote(context, request, null);
+      expect(staged.phase).toBe("staged");
+      expect(staged.document).toMatchObject({ actor: "project-manager", phase: "request" });
+      if (staged.document === null) throw new Error("staged exchange emitted no request document");
+
+      const resumed = await exchangeLocalToRemote(context, { ...request, actor: "pm" }, null);
+      expect(resumed).toMatchObject({ phase: "staged", side: "source", document: { actor: "project-manager" } });
+      const peerRefusal = await exchangeLocalToRemote(context, { ...request, actor: "pm" }, staged.document).then(
+        () => null,
+        (error: unknown) => error as { code?: string; message?: string },
+      );
+      expect(peerRefusal?.code).toBe("collaboration.move-phase-invalid");
+      const refusedActor = await exchangeLocalToRemote(context, { ...request, actor: "mgr" }, null).then(
+        () => null,
+        (error: unknown) => error as { code?: string; details?: Record<string, unknown> },
+      );
+      expect(refusedActor?.code).toBe("store.operation-conflict");
+      expect(refusedActor?.details?.differing_fields).toEqual(["actor"]);
+
+      expect(await discardAcrossAuthorities(context, { ...request, actor: "pm" })).toMatchObject({
+        phase: "discarded",
+        resumedFrom: "staged",
+      });
+      expect(readIssueMove(db, request.operationId, "source")).toMatchObject({ phase: "discarded", actor: "project-manager" });
+    } finally {
+      db.close();
+    }
+  }, 60_000);
+
   test("a count or digest mismatch discards the move and leaves the source record untouched", async () => {
     const { context, db } = await sourceCheckout();
     try {
