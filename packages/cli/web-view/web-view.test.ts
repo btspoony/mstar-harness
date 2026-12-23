@@ -49,6 +49,15 @@ type ViewAppRuntime = {
     docs: Map<string, ViewRenderedDocument>;
   };
   renderPrototypeViewer: (packet: ClientPacket, file: ClientViewFile) => string;
+  makeFixturePackets: () => ClientPacket[];
+  makeFixtureDecisions: () => Array<{ id: string; bundleId: string }>;
+  isProcessGroupOpen: (
+    open: ReadonlySet<string>,
+    bundleId: string,
+    processFiles: readonly { relPath: string }[],
+    activeFileRel: string,
+  ) => boolean;
+  withProcessGroupOpen: (open: ReadonlySet<string>, bundleId: string, expanded: boolean) => Set<string>;
 };
 
 declare global {
@@ -520,6 +529,39 @@ describe("app.ts split-view document pane", () => {
       runtime.state.docs.delete(docKey);
       runtime.state.splitView = false;
     }
+  });
+});
+
+describe("app.ts offline demo fixtures", () => {
+  test("keep iteration packets free of pending decisions and fixture counts consistent", () => {
+    const runtime = globalThis.__mstarViewTest;
+    if (!runtime) throw new Error("app runtime not exposed for non-browser tests");
+    const packets = runtime.makeFixturePackets();
+    const decisions = runtime.makeFixtureDecisions();
+    const iterations = packets.filter((packet) => packet.root === "iterations");
+    expect(iterations.length).toBeGreaterThan(0);
+    expect(decisions.some((decision) => iterations.some((packet) => packet.bundleId === decision.bundleId))).toBe(false);
+    for (const packet of iterations) expect(packet.pendingCount).toBe(0);
+    for (const packet of packets) {
+      expect(packet.pendingCount).toBe(decisions.filter((decision) => decision.bundleId === packet.bundleId).length);
+    }
+  });
+});
+
+describe("app.ts sidebar process-file group state", () => {
+  test("preserves a manually expanded group across rerenders while still auto-opening active process files", () => {
+    const runtime = globalThis.__mstarViewTest;
+    if (!runtime) throw new Error("app runtime not exposed for non-browser tests");
+    const processFiles = [{ relPath: "verify-ui/cp-1/observation.md" }];
+    expect(runtime.isProcessGroupOpen(new Set(), "verify-ui", processFiles, "verify-ui/digest.md")).toBe(false);
+    expect(runtime.isProcessGroupOpen(new Set(), "verify-ui", processFiles, "verify-ui/cp-1/observation.md")).toBe(true);
+
+    const opened = runtime.withProcessGroupOpen(new Set(), "verify-ui", true);
+    expect(runtime.isProcessGroupOpen(opened, "verify-ui", processFiles, "verify-ui/digest.md")).toBe(true);
+    expect(runtime.isProcessGroupOpen(opened, "other", processFiles, "other/digest.md")).toBe(false);
+
+    const closed = runtime.withProcessGroupOpen(opened, "verify-ui", false);
+    expect(runtime.isProcessGroupOpen(closed, "verify-ui", processFiles, "verify-ui/digest.md")).toBe(false);
   });
 });
 

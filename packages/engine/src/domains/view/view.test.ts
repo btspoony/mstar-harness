@@ -392,6 +392,16 @@ describe("buildPacketIndex", () => {
     expect(notes.some((packet) => packet.relPath === "archive/old.md")).toBe(false);
   });
 
+  test("excludes date-directory owner-decisions.md receipt logs from standalone notes", () => {
+    const harnessDir = makeHarness();
+    writeFixture(harnessDir, "notes/2026-12-23/owner-decisions.md", "# Owner Decisions\n");
+    writeFixture(harnessDir, "notes/2026-12-23/note.md", "# Note\n");
+
+    const notes = buildPacketIndex(resolveViewRoots(harnessDir)).filter((packet) => packet.root === "notes");
+    expect(notes.some((packet) => packet.relPath === "2026-12-23/owner-decisions.md")).toBe(false);
+    expect(notes.some((packet) => packet.relPath === "2026-12-23/note.md" && packet.standalone === true)).toBe(true);
+  });
+
   test("does not index standalone notes that symlink outside the notes root", () => {
     const harnessDir = makeHarness();
     const outsideRoot = mkdtempSync(join(tmpdir(), "mstar-view-outside-"));

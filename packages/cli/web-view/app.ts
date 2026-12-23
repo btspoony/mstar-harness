@@ -286,7 +286,7 @@ function makeFixturePackets(): PacketItem[] {
       bundleId: "billing",
       title: "Billing Invoice Stack",
       relPath: "iter-billing",
-      pendingCount: 1,
+      pendingCount: 0,
       files: [{ relPath: "iter-billing/goal-contract.md", kind: "markdown" }],
     },
     {
@@ -344,20 +344,6 @@ function makeFixtureDecisions(): DecisionItem[] {
       ],
     },
     {
-      id: "D3",
-      bundleId: "billing",
-      decisionKey: "decision-billing-rev",
-      targetRevision: "p2",
-      kind: "choice",
-      title: "Invoice density: choose the billing table rhythm",
-      prompt: "Should invoice rows stay compact (32px) or move to a comfortable 40px rhythm for bulk review?",
-      rationale: "Keep row density aligned with the harness design tokens.",
-      options: [
-        { id: "opt-a", label: "Compact 32px rows — matches harness tables (Recommended)", recommended: true },
-        { id: "opt-b", label: "Comfortable 40px rows — roomier touch targets", recommended: false },
-      ],
-    },
-    {
       id: "D4",
       bundleId: "verify-checkout",
       decisionKey: "memo-001",
@@ -397,6 +383,7 @@ type ViewState = {
   pendingOnly: boolean;
   search: string;
   sidebarVisibleCount: number;
+  processGroupsOpen: Set<string>;
   focusedDecisionId: string | null;
   lastSpotlightId: string | null;
   editing: Set<string>;
@@ -442,6 +429,7 @@ const state: ViewState = {
   pendingOnly: false,
   search: "",
   sidebarVisibleCount: SIDEBAR_PAGE_SIZE,
+  processGroupsOpen: new Set(),
   focusedDecisionId: null,
   lastSpotlightId: null,
   editing: new Set(),
@@ -727,6 +715,22 @@ function expandSidebarForBundle(bundleId: string | null | undefined): void {
   );
 }
 
+function isProcessGroupOpen(
+  open: ReadonlySet<string>,
+  bundleId: string,
+  processFiles: readonly { relPath: string }[],
+  activeFileRel: string,
+): boolean {
+  return open.has(bundleId) || processFiles.some((item) => item.relPath === activeFileRel);
+}
+
+function withProcessGroupOpen(open: ReadonlySet<string>, bundleId: string, expanded: boolean): Set<string> {
+  const next = new Set(open);
+  if (expanded) next.add(bundleId);
+  else next.delete(bundleId);
+  return next;
+}
+
 function scrollActivePacketCardIntoView(): void {
   if (!state.activePacketId) return;
   for (const card of document.querySelectorAll<HTMLElement>("[data-packet-card]")) {
@@ -781,10 +785,10 @@ function renderSidebar(): void {
         const labels = packetFileLabels(pkt.relPath, pkt.files);
         const renderFile = (item: ClientViewFile) =>
           `<button type="button" class="packet-file-btn${item.relPath === state.activeFileRel ? " is-active" : ""}" title="${esc(item.relPath)}" data-select-file="${esc(pkt.bundleId)}|${esc(item.relPath)}"><span class="packet-file-label">${esc(labels.get(item.relPath) ?? fileBasename(item.relPath))}</span>${item.revision ? `<span class="mono">${esc(item.revision)}</span>` : ""}</button>`;
-        const processOpen = groups.process.some((item) => item.relPath === state.activeFileRel);
+        const processOpen = isProcessGroupOpen(state.processGroupsOpen, pkt.bundleId, groups.process, state.activeFileRel);
         files = `<div class="packet-files">${groups.primary.map(renderFile).join("")}${
           groups.process.length
-            ? `<details class="packet-process-files"${processOpen ? " open" : ""}><summary class="packet-process-summary">${esc(formatCount(dict.processSubFiles, groups.process.length))}</summary><div class="packet-process-list">${groups.process.map(renderFile).join("")}</div></details>`
+            ? `<details class="packet-process-files" data-process-files="${esc(pkt.bundleId)}"${processOpen ? " open" : ""}><summary class="packet-process-summary">${esc(formatCount(dict.processSubFiles, groups.process.length))}</summary><div class="packet-process-list">${groups.process.map(renderFile).join("")}</div></details>`
             : ""
         }</div>`;
       }
@@ -2047,6 +2051,17 @@ function bindEvents(): void {
   });
 
   $("sidebar-list").addEventListener(
+    "toggle",
+    (event) => {
+      const details = event.target as HTMLDetailsElement | null;
+      const bundleId = details?.dataset?.processFiles;
+      if (!details || !bundleId || !details.isConnected) return;
+      state.processGroupsOpen = withProcessGroupOpen(state.processGroupsOpen, bundleId, details.open);
+    },
+    true,
+  );
+
+  $("sidebar-list").addEventListener(
     "scroll",
     () => {
       const list = $("sidebar-list");
@@ -2181,7 +2196,16 @@ async function boot(): Promise<void> {
 }
 
 if (typeof document === "undefined") {
-  Object.assign(globalThis, { __mstarViewTest: { state, renderPrototypeViewer } });
+  Object.assign(globalThis, {
+    __mstarViewTest: {
+      state,
+      renderPrototypeViewer,
+      makeFixturePackets,
+      makeFixtureDecisions,
+      isProcessGroupOpen,
+      withProcessGroupOpen,
+    },
+  });
 } else {
   void boot();
 }

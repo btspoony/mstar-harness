@@ -230,6 +230,8 @@ function packetsForRoot(roots: ViewRoots, root: ViewRoot): IndexedPacket[] {
         continue;
       }
       for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+        // see packages/engine/src/domains/view/decisions.ts: date-directory receipt logs are generated history, not standalone notes.
+        if (entry.name === "owner-decisions.md") continue;
         if (entry.isSymbolicLink() || !entry.isFile() || !MARKDOWN_EXT.test(entry.name)) continue;
         addStandalone(date, entry.name);
       }
