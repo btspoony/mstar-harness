@@ -225,7 +225,7 @@ function failed(
         : error.code === "verify.packet-contaminated"
           ? "Capture a clean observation without source files, diff headers, or review reports, then retry mstar verify packet --workflow <workflow-id> [--plan <plan-id>] --cp <CPk> --observation <abs-path> (or --observation-text <text>, or --base-observation <abs-path> --cp-observation <abs-path> for async-sidecar)."
           : error.code === "verify.base-missing"
-            ? 'Capture Base at <base_sha> into <harness>/evidence/<workflow-id>/base/<attempt>/ and pass mstar verify packet --workflow <workflow-id> [--plan <plan-id>] --cp <CPk> --base-observation <abs-path> --cp-observation <abs-path>; OR pass mstar verify packet --workflow <workflow-id> [--plan <plan-id>] --cp <CPk> --observation <abs-path> --base-status feature-absent --base-reason "<proof>".'
+            ? 'Capture Base at <base_sha> into <harness>/evidence/<workflow-id>/base/<attempt>/ (or <harness>/evidence/<workflow-id>/<plan-id>/base/<attempt>/ when --plan differs from --workflow) and pass mstar verify packet --workflow <workflow-id> [--plan <plan-id>] --cp <CPk> --base-observation <abs-path> --cp-observation <abs-path>; OR pass mstar verify packet --workflow <workflow-id> [--plan <plan-id>] --cp <CPk> --observation <abs-path> --base-status feature-absent --base-reason "<proof>".'
             : error.code === "verify.attempt-duplicate"
             ? "Inspect recorded attempts with mstar verify status --workflow <workflow-id> [--plan <plan-id>], then retry with a fresh --attempt-id or omit --attempt-id to auto-allocate the next sequence id."
             : error.code === "verify.memo-not-found"

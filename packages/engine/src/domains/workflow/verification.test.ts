@@ -2986,6 +2986,25 @@ describe("verification runtime", () => {
     });
     expect(existsSync(vaPaired.packet_path)).toBe(true);
 
+    mkdirSync(join(harness, "plans"), { recursive: true });
+    writeFileSync(
+      join(harness, "plans", "p-lazy-visual.md"),
+      readFileSync(visualSyncPlan, "utf8"),
+      "utf8",
+    );
+    expectVerificationError(
+      () =>
+        buildVerificationPacket({
+          harnessRoot: harness,
+          workflowId: "wf-lazy-vis",
+          planId: "p-lazy-visual",
+          cp: "CP1",
+          observationPath: obsPath,
+        }),
+      "verify.base-missing",
+    );
+    expect(existsSync(join(harness, "evidence", "wf-lazy-vis", "p-lazy-visual", "manifest.json"))).toBe(false);
+
     const passiveWf = "wf-passive-visual";
     initVerification({ harnessRoot: harness, workflowId: passiveWf, planId: "p-visual-sync", planFilePath: visualSyncPlan });
     recordVerification({ harnessRoot: harness, workflowId: passiveWf, planId: "p-visual-sync", cp: "CP1", cpSha: "sha-1", verdict: "on-track" });
