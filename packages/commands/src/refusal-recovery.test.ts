@@ -166,6 +166,12 @@ describe("registry-generated refusal recovery text", () => {
     expect(prepared.message.split("\n").filter((line) => line.startsWith("Recovery: "))).toHaveLength(1);
   });
 
+  test("view.harness-unavailable renders the harness paths repair", () => {
+    const text = renderRecovery("view.harness-unavailable", { harness: "/repo/.mstar" });
+    expect(text).toContain("mstar harness paths");
+    expect(text).not.toContain("mstar view");
+  });
+
   test("the repository rebind refusal recovers through store collaboration show", () => {
     const text = renderRecovery("linear.rebind-refused", { harness: "/repo/.mstar" });
     expect(text).toContain("mstar store collaboration show --harness /repo/.mstar");

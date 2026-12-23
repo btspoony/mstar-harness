@@ -172,4 +172,9 @@ describe("the refusal recovery registry", () => {
     expect(REFUSAL_RECOVERIES.find((one) => one.code === "coordination.invalid-transition")
       ?.recoveries.some((step) => contextKey(step.producingContext) === "lifecycle:completed")).toBe(false);
   });
+
+  test("the view harness refusal uses the shared harness paths recovery", () => {
+    expect(recoveryFor("view.harness-unavailable")?.intent).toBe("harness.paths");
+    expect(recoveryFor("view.harness-unavailable")?.producingContext).toEqual(preconditionContext("harness-dir"));
+  });
 });

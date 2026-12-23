@@ -43,13 +43,17 @@ export type StartViewOptions = {
 
 export type RunningView = { url: string; port: number; close(): Promise<void> };
 
-const COOKIE_NAME = "mstar-view-session";
 const MAX_BODY_BYTES = 16 * 1024;
 const CLOSE_DRAIN_MS = 250;
 
 const WORKBENCH_CSP =
   "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
-const SANDBOX_CSP = "sandbox allow-scripts";
+const SANDBOX_CSP =
+  "sandbox allow-scripts; default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; frame-ancestors 'none'";
+
+function cookieNameFor(port: number): string {
+  return `mstar-view-session-${port}`;
+}
 
 const MIME_BY_EXT: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -443,6 +447,7 @@ function createViewHandler(
   catalog: PacketCatalogCache,
 ): (req: IncomingMessage, res: ServerResponse) => void {
   const trustProxy = options.trustProxy === true;
+  const cookieName = cookieNameFor(port);
   const dispatch = (req: IncomingMessage, res: ServerResponse): void => {
     let url: URL;
     try {
@@ -489,13 +494,13 @@ function createViewHandler(
           302,
           baseHeaders({
             location: "/",
-            "set-cookie": `${COOKIE_NAME}=${session.token}; Path=/; HttpOnly; SameSite=Lax`,
+            "set-cookie": `${cookieName}=${session.token}; Path=/; HttpOnly; SameSite=Lax`,
           }),
         );
         res.end();
         return;
       }
-      const cookie = parseCookies(req.headers.cookie)[COOKIE_NAME];
+      const cookie = parseCookies(req.headers.cookie)[cookieName];
       if (!cookie || !safeEqual(cookie, session.token)) {
         sendRefusal(res, makeRefusal(403, "view.auth-required", pathname, "a valid workbench session cookie is required", "open the exact URL printed at startup to start a session"));
         return;
@@ -523,7 +528,7 @@ function createViewHandler(
     }
 
     if (pathname.startsWith("/view/")) {
-      const cookie = parseCookies(req.headers.cookie)[COOKIE_NAME];
+      const cookie = parseCookies(req.headers.cookie)[cookieName];
       if (!cookie || !safeEqual(cookie, session.token)) {
         sendRefusal(res, makeRefusal(403, "view.auth-required", pathname, "a valid workbench session cookie is required", "open the exact URL printed at startup to start a session"));
         return;
@@ -537,7 +542,7 @@ function createViewHandler(
     }
 
     if (pathname.startsWith("/api/")) {
-      const cookie = parseCookies(req.headers.cookie)[COOKIE_NAME];
+      const cookie = parseCookies(req.headers.cookie)[cookieName];
       if (!cookie || !safeEqual(cookie, session.token)) {
         sendRefusal(res, makeRefusal(403, "view.auth-required", pathname, "a valid workbench session cookie is required", "open the exact URL printed at startup to start a session"));
         return;

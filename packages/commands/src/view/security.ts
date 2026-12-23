@@ -55,6 +55,49 @@ export function verifyCsrf(session: ViewSession, value: string | undefined): boo
   }
 }
 
+function ipv6Groups(literal: string): number[] | null {
+  if (!literal.includes(":") || literal.includes(":::")) return null;
+  const halves = literal.split("::");
+  if (halves.length > 2) return null;
+  const parseSide = (side: string, allowIpv4: boolean): number[] | null => {
+    if (side === "") return [];
+    const tokens = side.split(":");
+    const groups: number[] = [];
+    for (let index = 0; index < tokens.length; index += 1) {
+      const token = tokens[index]!;
+      if (token.includes(".")) {
+        if (!allowIpv4 || index !== tokens.length - 1) return null;
+        const parts = token.split(".");
+        if (parts.length !== 4 || parts.some((part) => !/^\d{1,3}$/.test(part))) return null;
+        const octets = parts.map((part) => Number(part));
+        if (octets.some((part) => part > 255)) return null;
+        groups.push((octets[0]! << 8) | octets[1]!, (octets[2]! << 8) | octets[3]!);
+        continue;
+      }
+      if (!/^[0-9a-fA-F]{1,4}$/.test(token)) return null;
+      groups.push(Number.parseInt(token, 16));
+    }
+    return groups;
+  };
+  if (halves.length === 1) {
+    const groups = parseSide(halves[0]!, true);
+    return groups && groups.length === 8 ? groups : null;
+  }
+  const head = parseSide(halves[0]!, false);
+  const tail = parseSide(halves[1]!, true);
+  if (!head || !tail) return null;
+  const missing = 8 - head.length - tail.length;
+  if (missing < 1) return null;
+  return [...head, ...new Array<number>(missing).fill(0), ...tail];
+}
+
+function normalizeHostname(hostname: string): string {
+  const lower = hostname.toLowerCase();
+  if (!lower.includes(":")) return lower;
+  const groups = ipv6Groups(lower);
+  return groups ? groups.map((group) => group.toString(16)).join(":") : lower;
+}
+
 function parseHostHeader(header: string): { hostname: string; port: number | null } | null {
   if (header.length === 0 || /[\s/@\\]/.test(header)) return null;
   const bracketed = /^\[([0-9a-fA-F:.]+)\](?::(\d{1,5}))?$/.exec(header);
@@ -75,12 +118,12 @@ export function isAllowedHost(allowed: HostCheck, hostHeader: string | undefined
   if (typeof hostHeader !== "string") return false;
   const parsed = parseHostHeader(hostHeader);
   if (!parsed) return false;
-  const hostname = parsed.hostname.toLowerCase();
-  if (hostname === allowed.host.toLowerCase()) {
+  const hostname = normalizeHostname(parsed.hostname);
+  if (hostname === normalizeHostname(allowed.host)) {
     return parsed.port === allowed.port;
   }
   if (allowed.trustProxy === true && allowed.proxyHost) {
-    const proxy = allowed.proxyHost.toLowerCase();
+    const proxy = normalizeHostname(allowed.proxyHost);
     if (hostname === proxy) return parsed.port === null || parsed.port > 0;
   }
   return false;

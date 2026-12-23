@@ -71,6 +71,20 @@ function csrfFromHtml(html: string): string {
   return match[1];
 }
 
+function prototypeCapability(packet: unknown, filename = "p2.html"): string {
+  const files = field(packet, "files");
+  if (!Array.isArray(files)) throw new Error("expected files array");
+  const prototype = files.find(
+    (file) =>
+      field(file, "kind") === "prototype" &&
+      typeof field(file, "relPath") === "string" &&
+      String(field(file, "relPath")).endsWith(`/${filename}`),
+  );
+  const capability = field(prototype, "sandboxCapability");
+  if (typeof capability !== "string" || capability.length === 0) throw new Error("expected prototype file capability");
+  return capability;
+}
+
 function writeFile(harnessDir: string, relPath: string, content: string): string {
   const abs = join(harnessDir, relPath);
   mkdirSync(dirname(abs), { recursive: true });
@@ -78,7 +92,7 @@ function writeFile(harnessDir: string, relPath: string, content: string): string
   return abs;
 }
 
-function makeHarness(): string {
+function makeHarness(options: { inline?: boolean } = {}): string {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "mstar-view-server-")));
   cleanup.push(base);
   const harnessDir = join(base, ".mstar");
@@ -116,13 +130,20 @@ This body must stay byte-for-byte unchanged after a decision append.
     "notes/2026-12-23/demo/prototypes/p2.html",
     "<!doctype html><html><body><h1>Prototype p2</h1></body></html>\n",
   );
+  if (options.inline === true) {
+    writeFile(
+      harnessDir,
+      "notes/2026-12-23/demo/prototypes/inline.html",
+      "<!doctype html><html><head><style>body{color:#111}</style></head><body><h1>Inline local</h1><script>document.body.dataset.ready='1';</script></body></html>\n",
+    );
+  }
   return harnessDir;
 }
 
 type Session = { view: RunningView; port: number; cookie: string; csrf: string; html: string; harnessDir: string };
 
-async function openSession(options: { readOnly?: boolean } = {}): Promise<Session> {
-  const harnessDir = makeHarness();
+async function openSession(options: { readOnly?: boolean; inline?: boolean } = {}): Promise<Session> {
+  const harnessDir = makeHarness({ ...(options.inline === true ? { inline: true } : {}) });
   const view = await startView({ harnessDir, port: 0, bind: "127.0.0.1", lang: "en", readOnly: options.readOnly });
   running.push(view);
   const parsed = new URL(view.url);
@@ -187,6 +208,29 @@ describe("auth and strict Host", () => {
     expect(session.html).toContain(`data-csrf="${session.csrf}"`);
     expect(session.cookie).not.toContain(session.csrf);
   });
+
+  test("uses listener-specific cookie names so two ports keep independent sessions", async () => {
+    const first = await openSession();
+    const second = await openSession();
+    const firstName = first.cookie.slice(0, first.cookie.indexOf("="));
+    const secondName = second.cookie.slice(0, second.cookie.indexOf("="));
+    expect(firstName.length).toBeGreaterThan(0);
+    expect(secondName.length).toBeGreaterThan(0);
+    expect(firstName).not.toBe(secondName);
+
+    for (const session of [first, second]) {
+      const res = await request(session.port, {
+        path: "/api/packets",
+        headers: { host: `127.0.0.1:${session.port}`, cookie: session.cookie },
+      });
+      expect(res.status).toBe(200);
+    }
+    const crossed = await request(second.port, {
+      path: "/api/packets",
+      headers: { host: `127.0.0.1:${second.port}`, cookie: first.cookie },
+    });
+    expect(crossed.status).toBe(403);
+  });
 });
 
 describe("read API", () => {
@@ -208,9 +252,8 @@ describe("read API", () => {
     expect(field(packet, "bundleId")).toBe("notes:2026-12-23/demo");
     expect(typeof field(packet, "pendingCount")).toBe("number");
     expect(field(packet, "pendingCount")).toBeGreaterThan(0);
-    const capability = field(packet, "sandboxCapability");
-    expect(typeof capability).toBe("string");
-    expect((capability as string).length).toBeGreaterThan(0);
+    expect(field(packet, "sandboxCapability")).toBeUndefined();
+    expect(prototypeCapability(packet).length).toBeGreaterThan(0);
 
     const files = field(packet, "files");
     expect(Array.isArray(files)).toBe(true);
@@ -445,7 +488,7 @@ describe("POST /api/decisions", () => {
 });
 
 describe("sandbox capability routing", () => {
-  test("serves a prototype with CSP sandbox allow-scripts and refuses cross-capability escape", async () => {
+  test("serves a prototype with hardened CSP and refuses cross-capability escape", async () => {
     const session = await openSession();
     const host = `127.0.0.1:${session.port}`;
     const packetsRes = await request(session.port, {
@@ -454,8 +497,7 @@ describe("sandbox capability routing", () => {
     });
     const packets = field(parseJson(packetsRes.body), "packets");
     if (!Array.isArray(packets) || packets.length === 0) throw new Error("expected packets");
-    const capability = field(packets[0], "sandboxCapability");
-    if (typeof capability !== "string") throw new Error("expected sandboxCapability");
+    const capability = prototypeCapability(packets[0]);
 
     const served = await request(session.port, {
       path: `/sandbox/${capability}/p2.html`,
@@ -464,6 +506,8 @@ describe("sandbox capability routing", () => {
     expect(served.status).toBe(200);
     const csp = served.headers["content-security-policy"];
     expect(typeof csp).toBe("string");
+    expect(csp).toContain("default-src 'self'");
+    expect(csp).toContain("connect-src 'none'");
     expect(csp).toContain("sandbox allow-scripts");
     expect(csp).not.toContain("allow-same-origin");
     expect(served.headers["set-cookie"]).toBeUndefined();
@@ -485,6 +529,33 @@ describe("sandbox capability routing", () => {
       headers: { host },
     });
     expect(crossCap.status).toBe(403);
+  });
+
+  test("serves a self-contained inline prototype under the hardened CSP", async () => {
+    const session = await openSession({ inline: true });
+    const host = `127.0.0.1:${session.port}`;
+    const packetsRes = await request(session.port, {
+      path: "/api/packets",
+      headers: { host, cookie: session.cookie },
+    });
+    const packets = field(parseJson(packetsRes.body), "packets");
+    if (!Array.isArray(packets) || packets.length === 0) throw new Error("expected packets");
+    const inlineCapability = prototypeCapability(packets[0], "inline.html");
+    expect(inlineCapability).toBe(prototypeCapability(packets[0], "p2.html"));
+    const served = await request(session.port, {
+      path: `/sandbox/${inlineCapability}/inline.html`,
+      headers: { host },
+    });
+    expect(served.status).toBe(200);
+    expect(served.body).toContain("Inline local");
+    const csp = served.headers["content-security-policy"];
+    expect(csp).toContain("default-src 'self'");
+    expect(csp).toContain("script-src 'self' 'unsafe-inline'");
+    expect(csp).toContain("style-src 'self' 'unsafe-inline'");
+    expect(csp).toContain("img-src 'self' data: blob:");
+    expect(csp).toContain("connect-src 'none'");
+    expect(csp).toContain("sandbox allow-scripts");
+    expect(csp).not.toContain("allow-same-origin");
   });
 });
 

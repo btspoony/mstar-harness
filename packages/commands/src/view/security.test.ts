@@ -90,6 +90,24 @@ describe("session auth and Host/Origin guards", () => {
     expect(isAllowedHost({ host: "100.101.102.103", port: 4321, trustProxy: false }, "127.0.0.1:4321")).toBe(false);
   });
 
+  test("accepts compressed and expanded IPv6 loopback Host spellings while keeping the port check", () => {
+    const allowed = { host: "::1", port: 4321, trustProxy: false };
+    for (const host of [
+      "[::1]:4321",
+      "[0:0:0:0:0:0:0:1]:4321",
+      "[0000:0000:0000:0000:0000:0000:0000:0001]:4321",
+    ]) {
+      expect(isAllowedHost(allowed, host), host).toBe(true);
+    }
+    expect(isAllowedHost(allowed, "[::1]:9999")).toBe(false);
+    expect(isAllowedHost(allowed, "[0:0:0:0:0:0:0:1]:9999")).toBe(false);
+    expect(isAllowedHost({ ...allowed, host: "0:0:0:0:0:0:0:1" }, "[::1]:4321")).toBe(true);
+
+    const mapped = { host: "::ffff:127.0.0.1", port: 4321, trustProxy: false };
+    expect(isAllowedHost(mapped, "[::ffff:7f00:1]:4321")).toBe(true);
+    expect(isAllowedHost(mapped, "[::ffff:7f00:1]:9999")).toBe(false);
+  });
+
   test("trust-proxy accepts the reverse-proxied Host only when explicitly enabled", () => {
     const proxied = { host: "127.0.0.1", port: 4321, trustProxy: true, proxyHost: "review.tailnet.ts.net" };
     expect(isAllowedHost(proxied, "review.tailnet.ts.net")).toBe(true);

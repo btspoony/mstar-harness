@@ -312,6 +312,39 @@ describe("view serve service handle", () => {
     expect(other.starts).toHaveLength(1);
   });
 
+  test("a reused delivered listener survives openBrowser failure and stays reusable", async () => {
+    const harness = harnessRoot();
+    const fake = effects();
+    let openAttempts = 0;
+    Reflect.set(fake, "openBrowser", async () => {
+      openAttempts++;
+      throw Object.assign(new Error("no browser available"), { code: "capability.browser.unavailable" });
+    });
+    const context = invocation(process.cwd(), fake);
+
+    const first = await executeCommand("view.serve", { harness }, context);
+    expect(first.status).toBe("ok");
+    expect(fake.starts).toHaveLength(1);
+    expect(fake.closed).toEqual([]);
+
+    const failedOpen = await executeCommand("view.serve", { harness, open: true }, context);
+    expect(openAttempts).toBe(1);
+    expect(failedOpen).toMatchObject({
+      version: 1,
+      command: "view.serve",
+      status: "error",
+      code: "capability.browser.unavailable",
+      exitCode: 1,
+    });
+    expect(fake.starts).toHaveLength(1);
+    expect(fake.closed).toEqual([]);
+
+    const reused = await executeCommand("view.serve", { harness }, context);
+    expect(reused.status).toBe("ok");
+    expect(fake.starts).toHaveLength(1);
+    expect(fake.closed).toEqual([]);
+  });
+
   test("cancelling an undelivered in-flight start closes that handle", async () => {
     const harness = harnessRoot();
     const starts: unknown[] = [];

@@ -201,6 +201,7 @@ async function executeServe(input: ServeInput, context: InvocationContext): Prom
     }
     return cancelled(SERVE_ID);
   }
+  const alreadyDelivered = slot.delivered;
   slot.delivered = true;
 
   if (parsed.data.open === true) {
@@ -211,8 +212,10 @@ async function executeServe(input: ServeInput, context: InvocationContext): Prom
         ? error.code
         : undefined;
       if (code === "command.cancelled") return cancelled(SERVE_ID);
-      forget(context, started.key);
-      await server.close();
+      if (!alreadyDelivered) {
+        forget(context, started.key);
+        await server.close();
+      }
       return {
         version: 1,
         command: SERVE_ID,
