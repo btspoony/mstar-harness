@@ -127,8 +127,7 @@ describe("agent projection (frontmatter -> V2 agent info)", () => {
     const agents = loadAgentsFromDir(agentsDirWith(ORCHESTRATOR_PRIMARY_SEAT));
     const projected = projectAgentDefinition(agents["orchestrator"]);
 
-    // @opencode/schema pins effect 4.1.0, so its own `Agent.Info.make` must validate
-    // the projection: a mismatched effect Schema instance cannot decode its AST.
+    // see packages/opencode-v2/package.json — effect must stay aligned with @opencode/schema so its own `Agent.Info.make` validates the projection (a mismatched effect Schema instance cannot decode its AST).
     const decoded = Agent.Info.make({
       id: "orchestrator",
       name: projected.name,
