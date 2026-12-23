@@ -8,7 +8,7 @@
  *
  * Locale is deliberately *not* a theme concern and *not* a routing concern: the
  * product has one copy tree per locale and one token set per scheme, and neither
- * may read the other (plan Technical decisions §4).
+ * may read the other. see packages/ui/README.md
  */
 import { createContext, useContext, useMemo, type ReactNode } from "react";
 

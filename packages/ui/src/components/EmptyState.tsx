@@ -28,7 +28,7 @@ export type EmptyStateProps = {
   arm: AbsenceArm;
   /**
    * The state's own label word, rendered as text (IA §5 rule 2). The caller
-   * passes the localized word; Task 5 owns the strings.
+   * passes the localized word. see packages/ui/README.md
    */
   labelWord: string;
   /** The panel heading stays even when the body is absent (IA §5 structure). */
@@ -90,7 +90,7 @@ export function EmptyState(props: EmptyStateProps) {
  * An empty result under non-default filters is **not** the same fact as an empty
  * store: one says "nothing matches", the other says "nothing exists". They get
  * different copy families so a translation pass cannot flatten them (IA §5 rule
- * 5), and Task 4 picks between them with this helper instead of re-deriving it.
+ * 5).
  */
 export function listEmptyFamily(filtersActive: boolean): {
   arm: Extract<AbsenceArm, "empty">;

@@ -30,7 +30,7 @@ import type { CSSProperties, ReactNode } from "react";
 export type DataTableColumn<T> = {
   /** Stable key, used for the column hook and the React key. */
   key: string;
-  /** Header text. Localized by the caller (Task 5 owns strings). */
+  /** Localized by the caller. see packages/ui/README.md */
   header: string;
   render: (row: T) => ReactNode;
   /**
