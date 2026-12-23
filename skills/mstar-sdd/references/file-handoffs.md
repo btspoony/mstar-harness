@@ -4,7 +4,7 @@ PM and subagents move artifacts as **files** when a durable handoff helps; direc
 
 ## Before implementer dispatch
 
-**PM owns shared coordination writes.** Keep one canonical per-plan `{SDD_DIR}` root; only PM writes its `context.json` and `progress.md` when used. Subdirectories namespace artifacts, not a second SDD root.
+**PM owns shared coordination writes.** Keep one canonical per-plan `{SDD_DIR}` root; only PM writes its `context.json` and `progress.md` when used. Subdirectories namespace artifacts, not a second SDD root. **Pure-SDD boundary:** `{SDD_DIR}/` holds dev-task process, diffs, `review/` bundles, and optional unit-test command logs only — **never** Goal/Verification captures, observations, or blind verifier reports (those live exclusively under `{HARNESS_DIR}/evidence/<workflow-id>/`).
 
 Fix absolute destinations for each dispatch (Assignment front matter `worktree_path` / `working_branch`, plan file, optional brief/report/diff paths); verify actual Git facts. Context updates for another task never alter dispatched inputs; parallel leaves do not invoke shared-context helpers.
 
@@ -72,14 +72,14 @@ Expected: <determinate expected outcome>
 Actual: <observed outcome>
 Outcome: passed | failed | blocked
 Coverage: <what this capture proves and what it leaves unverified>
-Artifact: {SDD_DIR}/evidence/<task-id>/<name>.png|mp4
+Artifact: {HARNESS_DIR}/evidence/<workflow-id>/{base,cp-<k>}/<attempt>/captures/<scenario-id>.png|mp4
 ```
 
-Record only what was actually observed on that head: missing, failed, blocked or unretained evidence is incomplete — repair or Blocked, never downgrade the plan to `behavioral`. Both baselines carry separate results; a prototype change after comparison is repaired by updating the record to declared revisions with both results `missing` or by recapturing. For appended fixes, begin each new block with `## Verification round: <concrete label>`; only the last round is active and earlier rounds remain history. Blank/placeholder fields fail. `assertSddTddTriple` / `mstar lint <task-report> --type report --profile mstar` validate structure; add `--plan <plan-file>` to compare declared revisions. PM/QC check the actual changed range and evidence.
+Goal/Verification captures, observations, and blind verifier reports live exclusively under `{HARNESS_DIR}/evidence/<workflow-id>/` — never `{SDD_DIR}/`. Record only what was actually observed on that head: missing, failed, blocked or unretained evidence is incomplete — repair or Blocked, never downgrade the plan to `behavioral`. Both baselines carry separate results; a prototype change after comparison is repaired by updating the record to declared revisions with both results `missing` or by recapturing. For appended fixes, begin each new block with `## Verification round: <concrete label>`; only the last round is active and earlier rounds remain history. Blank/placeholder fields fail. `assertSddTddTriple` / `mstar lint <task-report> --type report --profile mstar` validate structure; add `--plan <plan-file>` to compare declared revisions. PM/QC check the actual changed range and evidence.
 
 ### Optional retained output
 
-The task report's command and observed result are the evidence; an already-authorized check runs **once**. Retaining raw output is optional — redirect into `{SDD_DIR}/evidence/<task-id>.log` under the active `## Verification round` heading and cite the path. The redirect records no exit status, so the report states the observed result; a log is never a pass/fail or coverage seal — the reviewer never re-runs the cited command. Non-executable docs/policy use `scoped-check`; historical manual evidence stays manual/unverified. `mstar sdd exec` stays PM-only (§ Bound child launch); hosted leaves never use it.
+The task report's command and observed result are the evidence; an already-authorized check runs **once**. Retaining raw **unit-test command logs** is optional — redirect into `{SDD_DIR}/evidence/<task-id>.log` under the active `## Verification round` heading and cite the path (dev-task logs only; never Goal/Verification captures, observations, or verifier reports). The redirect records no exit status, so the report states the observed result; a log is never a pass/fail or coverage seal — the reviewer never re-runs the cited command. Non-executable docs/policy use `scoped-check`; historical manual evidence stays manual/unverified. `mstar sdd exec` stays PM-only (§ Bound child launch); hosted leaves never use it.
 
 ## After implementer DONE
 

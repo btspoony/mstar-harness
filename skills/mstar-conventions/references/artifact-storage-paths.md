@@ -1,11 +1,9 @@
 # 产物存储路径（SSOT · 路径符号解析后）
 
-> **Authority**: `mstar-conventions` `references/artifact-storage-paths.md`.
-> Symbol definitions (`{HARNESS_DIR}`, `{KNOWLEDGE_DIR}`, `{PLAN_DIR}`, etc.) → `mstar-conventions` SKILL.md § 路径符号。
-> All `mstar-*` skills that produce or operate on files **must** follow this table; do not redefine paths locally.
+> **Authority**: `mstar-conventions` `references/artifact-storage-paths.md`（符号定义 → SKILL.md § 路径符号）。所有 `mstar-*` 技能必须遵守，禁止本地重定义路径。
 
 ## Harness 子树内（`{HARNESS_DIR}/` 下）
-这些是 agent handoff 用的结构化产物。**Git 跟踪**遵循 `mstar-conventions` SKILL.md「Git 跟踪策略」：**进程本地、结果共享** — `{HARNESS_DIR}` 整体（`plans/`、`iterations/`、`sdd/`、`reviews/`、`status.json`、`workflows/`、`notes/`（`{NOTES_DIR}`）、`store.db`）默认 gitignored；tracked 结果默认在 `.agents/AGENTS.md`、`.agents/knowledge/**`、`.agents/specs/**`、`.agents/adr/**`（`.mstarc` 声明时以声明为准；这三层不在 `{HARNESS_DIR}` 下，迁移前的 `{HARNESS_DIR}/<kind>/` 仅作 legacy 只读，`mstar harness paths --check` 按 Git 实况核对）。Historical execution/register file shapes (`status.json`, workflow `snapshot.json`, legacy project `residuals.json`) are migration history only: no execution route or live writer; follow the published prior release line bridge in `docs/migration-6.0.md` before upgrading.
+结构化 handoff 产物默认 gitignored（`plans/`、`iterations/`、`sdd/`、`evidence/`、`reviews/`、`status.json`、`workflows/`、`notes/`、`store.db`）；tracked 结果默认在 `.agents/AGENTS.md`、`.agents/knowledge/**`、`.agents/specs/**`、`.agents/adr/**`（`.mstarc` 声明为准；迁移前 `{HARNESS_DIR}/<kind>/` 仅 legacy 只读，`mstar harness paths --check` 核对 Git）。历史 `status.json`/snapshot/`residuals.json` 仅作迁移历史、无 live writer（升级前见 `docs/migration-6.0.md`）。
 
 | 产物 | 解析后路径（默认 `.mstar/`） | 读写的技能 |
 |------|---------------------------|-----------|
@@ -13,7 +11,8 @@
 | **知识 README（散文）** | `.agents/knowledge/README.md`（或 `{KNOWLEDGE_DIR}` 下同名文件；可选导览散文；**不是**登记索引 — 见下） | `mstar-knowledge`（散文指向；**不再**维护索引行） |
 | **主 plan** | `.mstar/plans/<plan-id>-<name>.md`（gitignored；authored artifact，非执行状态权威） | PM / `mstar-artifacts` |
 | **Review bundle (QC / PM Acceptance raw reports)** | `{HARNESS_DIR}/sdd/<plan-id>/review/` (gitignored) | `mstar-sdd`, `mstar-review-qc`, primary `project-manager` |
-| **Plan workspace** | `{SDD_DIR}/`（gitignored；per-task handoff、`review/` bundle；独立开发 plan 的外置原型放 `prototypes/`，短示例可直接写入主 plan） | `mstar-sdd`, `mstar-prepare` |
+| **Plan workspace** | `{SDD_DIR}/`（gitignored；仅限开发执行：briefs、task reports、可选单测日志、diffs、`progress.md`、`review/`；独立 plan 原型放 `prototypes/`，短示例可写主 plan；**禁放** Goal/Verification 截图、观测或盲审报告） | `mstar-sdd`, `mstar-prepare` |
+| **Verification evidence** | `{HARNESS_DIR}/evidence/<workflow-id>/`（plan 不同时 `<workflow-id>/<plan-id>/`；gitignored）：`{base,cp-<k>}/<attempt>/{observation.md,captures/<scenario-id>.png,report.md}`、`packets/`、`steering/`、`diff-index.md`、`digest.md`、`manifest.json` | `mstar-verification`, `mstar-roles` |
 | **status.json (legacy root)** | `{HARNESS_DIR}/status.json` (gitignored; read-only history; no live writer) | No live writer |
 | **workflow snapshot (legacy)** | `{WORKFLOW_DIR}/<id>/snapshot.json` (gitignored; read-only history; no live writer) | No live writer |
 | **workflow notes log** | `{WORKFLOW_DIR}/<id>/notes.jsonl` (gitignored; plain append-only notes, repeated IDs allowed, not accepted-operation authority) | `mstar-artifacts`, `mstar-iteration` |
