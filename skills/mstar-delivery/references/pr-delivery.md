@@ -1,6 +1,6 @@
 # PR delivery: publish, merge-ready, authorize and verify
 
-> Responsibility: publish a PR, drive it to merge-ready, authorize and verify the merge, then hand off to `mstar-roles/references/project-manager/workflow-close.md`. **Read `mstar-harness-core` first.**
+> Responsibility: publish a PR, drive it to merge-ready, authorize and verify the merge, then hand off to `mstar-artifacts/references/workflow-close.md`. **Read `mstar-harness-core` first.**
 
 | Caller | Route inputs |
 | --- | --- |
@@ -24,7 +24,7 @@
    - **Pre-PR local gate** (plan-driven PRs): selected SDD task review clean, independent plan QC done, and `mstar worktree verify --delivery-check <json>` (covering cross-package/example integration tests) passing before the first `gh pr create`. Iteration layers follow `pr-stack.md` § Sizing; standalone without a plan uses its own review bar.
 3. Create PR: iteration head = `iteration-stack/<workflow-id>/sNN` (including final close-delta layer); standalone = registered delivery branch → target.
 4. **Iteration:** PR body includes residual disclosure (open `R#`: id + severity + tracker + blocker-defer flag, or `N/A — none open` → `mstar-artifacts`「Findings cleanup modes」) and compass `pr_merge_policy` (`reviewed-auto` / `reviewed-bot` / `owner-gated`).
-5. Follow `mstar-roles/references/project-manager/pr-description.md`. After creation, publish every named scenario's evidence on the PR itself (`mstar-phase-gates/references/verification.md` § Phase 2): summary + key screenshots in `## Visual evidence`, long logs/videos in linked comments. Read body and comments back to confirm every link resolves on this head before merge-ready; delete local artifacts last. A surface-changing push invalidates affected rows until recaptured and re-verified. `behavioral`/`none` plans owe test/lint evidence only.
+5. Follow `mstar-delivery/references/pr-description.md`. After creation, publish every named scenario's evidence on the PR itself (`mstar-phase-gates/references/verification.md` § Phase 2): summary + key screenshots in `## Visual evidence`, long logs/videos in linked comments. Read body and comments back to confirm every link resolves on this head before merge-ready; delete local artifacts last. A surface-changing push invalidates affected rows until recaptured and re-verified. `behavioral`/`none` plans owe test/lint evidence only.
 6. Record PR URL/number and link the PM Task Board task (`mstar-dispatch-gates` § PR feedback ownership (PM only)).
 7. Proceed immediately to `## Merge-ready loop` (PR delivery exit ≠ delivery complete).
 
@@ -187,4 +187,4 @@ Read live PR head (`gh pr view <n> --json headRefOid`, or provider equivalent) a
 
 - **`reviewed-auto` / `reviewed-bot`:** PM executes merge once `## Merge authorization` and `## Unresolved conversation gate` pass.
 - **`owner-gated` / standalone:** human owner merges directly, or PM executes merge after human owner written approval or recorded opt-in `orche` PR Merge Sign-Off (`orche` itself does not run `git merge` / `gh pr merge`) once deterministic gates and the conversation gate pass.
-- **Post-merge:** standalone enters `mstar-roles/references/project-manager/workflow-close.md`; iteration records layer merge evidence and enters Close Out only after whole-chain proof (`mstar-iteration/references/pr-stack.md`). Merge is not lifecycle end.
+- **Post-merge:** standalone enters `mstar-artifacts/references/workflow-close.md`; iteration records layer merge evidence and enters Close Out only after whole-chain proof (`mstar-iteration/references/pr-stack.md`). Merge is not lifecycle end.

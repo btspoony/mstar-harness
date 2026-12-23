@@ -1,6 +1,6 @@
 # Project Manager Dispatch & Assignment Reference
 
-Use this reference for detailed dispatch mechanics and Assignment authoring. The concise gate summary remains in `references/project-manager.md`.
+Use this reference for detailed dispatch mechanics and Assignment authoring. The concise gate summary remains in `mstar-roles/references/project-manager.md`.
 
 ## Core Dispatch Invariants
 
@@ -8,12 +8,12 @@ Use this reference for detailed dispatch mechanics and Assignment authoring. The
 - Each independent Assignment needs one matching host invoke: counting, dispatch-turn ordering, batch-readiness and the paste-only failure → **`mstar-host`** § `1. Delegation & Role Binding`.
 - **Same-repo writable parallel tracks**: tool concurrency and worktree isolation are **separate gates**. Before implement invokes, complete **`mstar-branch-worktree`** → **`mstar-branch-worktree/references/parallel-writable-pre-dispatch.md`**.
 - **Scope and stopping are explicit**: apply `mstar-harness-core` § 定向执行与验证边界. Give each leaf one result, owned paths/symbols, relevant inputs, named checks/selectors, and an evidence-based stopping condition. Reuse unaffected evidence; do not inject a suite merely because the repo exposes it. Independent ready assignments run concurrently after their dependency/isolation checks.
-- **Delegation decision**: evaluate lead vs child via `decideDelegation` (`packages/engine/src/domains/workflow/review-selection.ts`). Optional Assignment front matter carries the decision (`delegation_reasons`, `delegation_reason`, `delegation_isolated`, `delegation_unit`); `mstar roles dispatch` checks it and returns `delegation`. Contract → `references/project-manager.md` § Delegation record contract.
+- **Delegation decision**: evaluate lead vs child via `decideDelegation` (`packages/engine/src/domains/workflow/review-selection.ts`). Optional Assignment front matter carries the decision (`delegation_reasons`, `delegation_reason`, `delegation_isolated`, `delegation_unit`); `mstar roles dispatch` checks it and returns `delegation`. Contract → `mstar-roles/references/project-manager.md` § Delegation record contract.
 - **Review/QC rounds are quantitative, not adjectival**: a read-only review / QC dispatch declares `budget` (expansion cap) and `return_shape`, so the seat stops when its assigned questions are answered or the cap is reached, returns its verdict plus a truncated-coverage declaration, and never expands until a human steers. Defaults, truncation marker, and `Unconfirmed` → `mstar-harness-core` § 定向执行与验证边界. Severity bar → `mstar-artifacts/references/status-and-residuals.md`.
 - **Run limits and recovery are explicit:** `capped` / `timed_out` / `interrupted` outcomes, checkpoint/resume, inherited run origin and unsupported disclosure follow **`mstar-harness-core/references/run-outcome.md`** § Per-limit facts; `task_budget` is presence-only capacity, never elapsed/remaining measurement.
 - **Skill preset activation is PM-owned**: each role's preset menu lives in its `Skill Preset (PM-Activated)` section (`mstar-roles/references/<role>.md`), not self-loaded defaults; the omission / `none` / default-`standard` decision → **`mstar-roles`** § Load Order.
 - **Dispatched startup consumes a materialized Assignment file**: write the Assignment as a normalized Markdown file at an absolute path using this schema before dispatch. `mstar roles direct --assignment <absolute file>` reads only that file; inline Assignment text alone is not a selector input, and no stdin, `--assignment-text` or second format is accepted. Materialize it at an absolute path first — inline-only delivery cannot start a seat.
-- **One primary coordinator:** project-manager never runs as a subagent or as another per-row PM session (`references/project-manager.md` § Primary coordinator authority).
+- **One primary coordinator:** project-manager never runs as a subagent or as another per-row PM session (`mstar-roles/references/project-manager.md` § Primary coordinator authority).
 - **Plan/task scope travels with Assignment:** absolute `plan_path`, `plan_id`, and `sdd_dir` are inherited; the control harness root is derived from Git (`readMainWorktree`). Children do not select/prepare rows, mutate workflow/root/shared projections or clear a delivery merge exclusion.
 - **No state authority travels with an Assignment:** session paths/references, CAS tokens and operation IDs stay with the primary coordinator. These are checked context, not bearer credentials, and never authorize a leaf. A leaf receiving them stops and reports the mismatch. Leaf Assignments are task instructions, not sealed plan admission records.
 
@@ -117,7 +117,7 @@ Authoritative schema: `packages/engine/src/kernel/document-schema.ts` (`ASSIGNME
 | | `working_branch`, `branch_policy` | Exactly one required for writable assignments (never both). `working_branch` accepts `<existing>`, `create <new> from <base>`, or a flat string list for parallel tracks; `branch_policy` is `direct on <branch> — <reason>`. |
 | | `control_write_paths` | List of concrete Git-ignored paths inside the control root (no globs). Required when `write_domain: control`. |
 | Derived default (1) | `delegation` | Optional non-blank scalar. When omitted, `mstar roles dispatch` derives `forbidden` for non-PM leaf roles and `allowed` for `project-manager` (plus output-only `acceptance_gate: pm-acceptance`, `findings_cleanup: allow-residual`, `who_runs_this_turn: <execute_as>`). |
-| Active optional (21) | `delegation_reasons` (list), `delegation_reason`, `delegation_isolated`, `delegation_unit` | Checked delegation decision facts (`references/project-manager.md` § Delegation record contract). |
+| Active optional (21) | `delegation_reasons` (list), `delegation_reason`, `delegation_isolated`, `delegation_unit` | Checked delegation decision facts (`mstar-roles/references/project-manager.md` § Delegation record contract). |
 | | `review_risks` (list), `review_handoffs` (list) | SDD review selection inputs (`none` scalar accepted); omitted `review_risks` on `sdd` refuses `review-selection.risks.missing`. |
 | | `execution_mode`, `sdd_dir`, `skill_presets`, `qc_mode` | `execution_mode` (`sdd` / `inline` / `N/A`), absolute `sdd_dir`, PM-activated `skill_presets` (`standard` / list / `none`), `qc_mode` override. |
 | | `review_package_path`, `review_report_path`, `qc_report_path` | Concrete read-only diff path, L2 task review path (`<abs SDD dir>/task-N-review.md`), and QC report path (`N/A` only without a plan row). |
@@ -191,7 +191,7 @@ Do **not** waive worktree because default-gitignored `plans/` are missing under 
 **Decisions needed**: ...
 **Evidence Snapshot**: ...
 **Residuals disclosure**: <open R# list — id + severity + tracking location; `N/A — none open` when none>
-**PM Acceptance**: <required before Done: report pointer, per-AC evidence/results/applicability, coverage/gaps and issue dispositions — see acceptance.md>
+**PM Acceptance**: <required before Done: report pointer, per-AC evidence/results/applicability, coverage/gaps and issue dispositions — see `mstar-roles/references/project-manager/acceptance.md`>
 **Effort note (agent-oriented)**: ...
 ```
 
