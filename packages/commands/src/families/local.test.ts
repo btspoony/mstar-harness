@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getLocalCommandDefinitions } from "./local.js";
@@ -327,6 +327,117 @@ describe("harness language preferences and config command", () => {
           context(root),
         );
         expect(refused).toMatchObject({ status: "refused", code: "path.harness-not-found", exitCode: 1 });
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("harness.config refuses explicit nonexistent --harness directory without creating it", async () => {
+    const root = tempRepo("mstar-local-lang-missing-harness-");
+    try {
+      await withIsolatedHome(async () => {
+        const missingHarness = join(root, "does-not-exist");
+        const refused = await executeLocalCommand(
+          "harness.config",
+          { scope: "project", harness: missingHarness, processLang: "zh" },
+          context(root),
+        );
+        expect(refused).toMatchObject({ status: "refused", code: "path.harness-not-found", exitCode: 1 });
+        expect(existsSync(missingHarness)).toBe(false);
+        if (refused.status !== "ok" && refused.status !== "usage") {
+          expect(String(refused.details?.recovery ?? "")).toContain("mstar harness paths");
+        }
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("harness.config validates non-target layers before writing and still repairs a corrupted target file", async () => {
+    const root = tempRepo("mstar-local-lang-prewrite-");
+    try {
+      await withIsolatedHome(async (home) => {
+        const harnessDir = join(root, ".mstar");
+        const projectConfigPath = join(harnessDir, "config.ini");
+        const globalConfigPath = join(home, ".mstar", "config.ini");
+        mkdirSync(harnessDir, { recursive: true });
+        mkdirSync(join(home, ".mstar"), { recursive: true });
+        writeFileSync(projectConfigPath, "[language]\nprocess=en\n", "utf8");
+        writeFileSync(globalConfigPath, "[language]\nprocess=broken\n", "utf8");
+
+        const refusedByOtherLayer = await executeLocalCommand(
+          "harness.config",
+          { scope: "project", processLang: "zh" },
+          context(root),
+        );
+        expect(refusedByOtherLayer).toMatchObject({ status: "refused", code: "language.invalid-value", exitCode: 1 });
+        expect(readFileSync(projectConfigPath, "utf8")).toBe("[language]\nprocess=en\n");
+
+        writeFileSync(globalConfigPath, "[language]\nprocess=en\n", "utf8");
+        process.env.MSTAR_PROCESS_LANG = "fr";
+        const refusedByEnv = await executeLocalCommand(
+          "harness.config",
+          { scope: "project", processLang: "zh" },
+          context(root),
+        );
+        expect(refusedByEnv).toMatchObject({ status: "refused", code: "language.invalid-value", exitCode: 1 });
+        expect(readFileSync(projectConfigPath, "utf8")).toBe("[language]\nprocess=en\n");
+        delete process.env.MSTAR_PROCESS_LANG;
+
+        writeFileSync(projectConfigPath, "[language]\nprocess=corrupted\n", "utf8");
+        const repaired = await executeLocalCommand(
+          "harness.config",
+          { scope: "project", processLang: "zh" },
+          context(root),
+        );
+        expect(repaired.status).toBe("ok");
+        expect(readFileSync(projectConfigPath, "utf8")).toBe("[language]\nprocess=zh\n");
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("harness.config refuses symlinked config.ini with scope-specific recovery and targetFile details", async () => {
+    const root = tempRepo("mstar-local-lang-symlink-");
+    try {
+      await withIsolatedHome(async (home) => {
+        const harnessDir = join(root, ".mstar");
+        const globalDir = join(home, ".mstar");
+        mkdirSync(harnessDir, { recursive: true });
+        mkdirSync(globalDir, { recursive: true });
+
+        const realTarget = join(root, "real-config.ini");
+        writeFileSync(realTarget, "[language]\nprocess=en\n", "utf8");
+
+        const projectConfigPath = join(harnessDir, "config.ini");
+        symlinkSync(realTarget, projectConfigPath);
+        const projectRefused = await executeLocalCommand(
+          "harness.config",
+          { scope: "project", processLang: "zh" },
+          context(root),
+        );
+        expect(projectRefused).toMatchObject({ status: "refused", code: "language.symlink-refused", exitCode: 1 });
+        if (projectRefused.status !== "ok" && projectRefused.status !== "usage") {
+          expect(String(projectRefused.details?.recovery ?? "")).toContain("--scope project");
+          expect(projectRefused.details).toMatchObject({ scope: "project", targetFile: projectConfigPath });
+        }
+        rmSync(projectConfigPath);
+
+        const globalConfigPath = join(globalDir, "config.ini");
+        symlinkSync(realTarget, globalConfigPath);
+        const globalRefused = await executeLocalCommand(
+          "harness.config",
+          { scope: "global", processLang: "zh" },
+          context(root),
+        );
+        expect(globalRefused).toMatchObject({ status: "refused", code: "language.symlink-refused", exitCode: 1 });
+        if (globalRefused.status !== "ok" && globalRefused.status !== "usage") {
+          expect(String(globalRefused.details?.recovery ?? "")).toContain("--scope global");
+          expect(globalRefused.details).toMatchObject({ scope: "global", targetFile: globalConfigPath });
+        }
+        expect(readFileSync(realTarget, "utf8")).toBe("[language]\nprocess=en\n");
       });
     } finally {
       rmSync(root, { recursive: true, force: true });

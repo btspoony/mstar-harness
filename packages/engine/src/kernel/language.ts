@@ -1,5 +1,6 @@
 /**
- * Two-lane language preference resolution and `config.ini` writer.
+ * see packages/engine/src/kernel/mstarc.ts — two-lane language preference
+ * resolution and `config.ini` writer.
  *
  * `tracked` comes from repository `.mstarc` `[language].tracked` (default `"en"`).
  * `process` resolves highest-to-lowest across:
@@ -11,9 +12,10 @@
  * layer that explicitly declared `"auto"`, or `"default"` when none did.
  * Invalid values in any layer throw `LanguageConfigError` without masking.
  */
-import { lstatSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { lstatSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import {
   LANGUAGE_SECTION,
   LanguageConfigError,
@@ -128,9 +130,10 @@ function readProcessConfigFile(filePath: string, sourceLabel: string): ProcessLa
     return parseLanguageConfig(readFileSync(filePath, "utf8")).process;
   } catch (error) {
     if (error instanceof LanguageConfigError) {
+      const detail = error.message.replace(/^language\.invalid-value:\s*/, "");
       throw new LanguageConfigError(
         error.code,
-        `language.invalid-value: ${filePath} has an invalid [${LANGUAGE_SECTION}] ${MSTARC_PROCESS_LANG_KEY} value (${sourceLabel}): ${error.message}`,
+        `language.invalid-value: ${filePath} has an invalid [${LANGUAGE_SECTION}] ${MSTARC_PROCESS_LANG_KEY} value (${sourceLabel}): ${detail}`,
         `Update ${filePath} or run mstar harness config --process-lang <auto|zh|en>.`,
       );
     }
@@ -149,12 +152,21 @@ function readMstarcLanguage(filePath: string): { tracked?: TrackedLanguage; proc
   }
 }
 
-/**
- * Resolve effective two-lane language preferences across all configuration
- * layers. Every present layer is validated so an invalid value is never masked
- * by a higher-priority layer.
- */
-export function resolveLanguagePreferences(options: ResolveLanguagePreferencesOptions = {}): LanguagePreferences {
+type ResolvedLayers = {
+  explicitValue: ProcessLanguage | undefined;
+  envValue: ProcessLanguage | undefined;
+  projectValue: ProcessLanguage | undefined;
+  globalValue: ProcessLanguage | undefined;
+  mstarcLanguage: { tracked?: TrackedLanguage; process?: ProcessLanguage } | undefined;
+  mstarcPath: string | null;
+  projectConfigPath: string | null;
+  globalConfigPath: string | null;
+};
+
+function resolveAndValidateLayers(
+  options: ResolveLanguagePreferencesOptions,
+  skipLayer?: "project-config" | "global-config",
+): ResolvedLayers {
   const env = options.env ?? process.env;
   const userHome = resolveUserHome(options, env);
 
@@ -194,9 +206,58 @@ export function resolveLanguagePreferences(options: ResolveLanguagePreferencesOp
         )
       : undefined;
 
-  const projectValue = projectConfigPath !== null ? readProcessConfigFile(projectConfigPath, "project-config") : undefined;
-  const globalValue = globalConfigPath !== null ? readProcessConfigFile(globalConfigPath, "global-config") : undefined;
+  const projectValue =
+    skipLayer !== "project-config" && projectConfigPath !== null
+      ? readProcessConfigFile(projectConfigPath, "project-config")
+      : undefined;
+  const globalValue =
+    skipLayer !== "global-config" && globalConfigPath !== null
+      ? readProcessConfigFile(globalConfigPath, "global-config")
+      : undefined;
   const mstarcLanguage = mstarcPath !== null ? readMstarcLanguage(mstarcPath) : undefined;
+
+  return {
+    explicitValue,
+    envValue,
+    projectValue,
+    globalValue,
+    mstarcLanguage,
+    mstarcPath,
+    projectConfigPath,
+    globalConfigPath,
+  };
+}
+
+/**
+ * Validate `explicitProcess` and every configuration layer except the target
+ * `config.ini` being written, so a refused write never modifies disk while
+ * repairing a corrupted target file remains possible.
+ */
+export function validateLanguageConfigForWrite(
+  options: ResolveLanguagePreferencesOptions & { targetScope: "project" | "global" },
+): void {
+  resolveAndValidateLayers(
+    options,
+    options.targetScope === "global" ? "global-config" : "project-config",
+  );
+}
+
+/**
+ * Resolve effective two-lane language preferences across all configuration
+ * layers. Every present layer is validated so an invalid value is never masked
+ * by a higher-priority layer.
+ */
+export function resolveLanguagePreferences(options: ResolveLanguagePreferencesOptions = {}): LanguagePreferences {
+  const {
+    explicitValue,
+    envValue,
+    projectValue,
+    globalValue,
+    mstarcLanguage,
+    mstarcPath,
+    projectConfigPath,
+    globalConfigPath,
+  } = resolveAndValidateLayers(options);
   const mstarcProcessValue = mstarcLanguage?.process;
 
   const candidates: Array<{ source: ProcessLanguageSource; value: ProcessLanguage | undefined }> = [
@@ -333,11 +394,12 @@ export function writeProcessLanguageConfig(targetPath: string, processLang: Proc
         `Replace the symlink at ${resolvedTarget} with a regular file (or remove it) before running mstar harness config.`,
       );
     }
-    if (stat.isDirectory()) {
+    if (!stat.isFile()) {
+      const kind = stat.isDirectory() ? "directory" : "non-regular file";
       throw new LanguageConfigError(
         "language.invalid-value",
-        `language.invalid-value: cannot write language config to directory ${resolvedTarget}`,
-        `Remove or rename the directory at ${resolvedTarget} before running mstar harness config.`,
+        `language.invalid-value: cannot write language config to ${kind} ${resolvedTarget}`,
+        `Remove or rename the ${kind} at ${resolvedTarget} before running mstar harness config.`,
       );
     }
     existingText = readFileSync(resolvedTarget, "utf8");
@@ -347,6 +409,18 @@ export function writeProcessLanguageConfig(targetPath: string, processLang: Proc
     if (code !== "ENOENT") throw error;
   }
 
-  mkdirSync(dirname(resolvedTarget), { recursive: true });
-  writeFileSync(resolvedTarget, updateLanguageProcessIni(existingText, validated), "utf8");
+  const parent = dirname(resolvedTarget);
+  mkdirSync(parent, { recursive: true });
+  const tmp = join(parent, `.${basename(resolvedTarget)}.${process.pid}.${randomUUID()}.tmp`);
+  try {
+    writeFileSync(tmp, updateLanguageProcessIni(existingText, validated), "utf8");
+    renameSync(tmp, resolvedTarget);
+  } catch (error) {
+    try {
+      unlinkSync(tmp);
+    } catch {
+      // see packages/engine/src/kernel/core.ts — temp file already removed
+    }
+    throw error;
+  }
 }

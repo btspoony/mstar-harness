@@ -8,6 +8,7 @@ import {
   MSTAR_PROCESS_LANG_ENV,
   parseLanguageConfig,
   resolveLanguagePreferences,
+  validateLanguageConfigForWrite,
   writeProcessLanguageConfig,
 } from "./language.js";
 import { LanguageConfigError } from "./mstarc.js";
@@ -304,5 +305,87 @@ describe("writeProcessLanguageConfig", () => {
     expect(symlinkError).toMatchObject({ code: "language.symlink-refused" });
     expect((symlinkError as LanguageConfigError).recovery).toContain(link);
     expect(readFileSync(target, "utf8")).toBe("[language]\nprocess=en\n");
+
+    const dirTarget = join(userHome, GLOBAL_CONFIG_DIR, "dir-config.ini");
+    mkdirSync(dirTarget);
+    let dirError: unknown;
+    try {
+      writeProcessLanguageConfig(dirTarget, "zh");
+    } catch (error) {
+      dirError = error;
+    }
+    expect(dirError).toBeInstanceOf(LanguageConfigError);
+    expect(dirError).toMatchObject({ code: "language.invalid-value" });
+    expect((dirError as LanguageConfigError).message).toContain("directory");
+  });
+
+  test("readProcessConfigFile emits a single language.invalid-value prefix", () => {
+    const { repoRoot, harnessDir, userHome } = makeSandbox();
+    const projectConfigPath = join(harnessDir, LOCAL_CONFIG_FILE);
+    writeFileSync(projectConfigPath, "[language]\nprocess=jp\n", "utf8");
+
+    let caught: unknown;
+    try {
+      resolveLanguagePreferences({ harnessDir, repoRoot, userHome, env: {} });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(LanguageConfigError);
+    const message = (caught as LanguageConfigError).message;
+    expect(message.match(/language\.invalid-value:/g)).toHaveLength(1);
+    expect(message).toContain(projectConfigPath);
+  });
+
+  test("validateLanguageConfigForWrite skips only the target config layer and rejects invalid non-target layers", () => {
+    const { repoRoot, harnessDir, userHome } = makeSandbox();
+    const projectConfigPath = join(harnessDir, LOCAL_CONFIG_FILE);
+    const globalConfigPath = join(userHome, GLOBAL_CONFIG_DIR, LOCAL_CONFIG_FILE);
+
+    writeFileSync(projectConfigPath, "[language]\nprocess=bad\n", "utf8");
+    expect(() =>
+      validateLanguageConfigForWrite({
+        harnessDir,
+        repoRoot,
+        userHome,
+        env: {},
+        explicitProcess: "zh",
+        targetScope: "project",
+      }),
+    ).not.toThrow();
+
+    expect(() =>
+      validateLanguageConfigForWrite({
+        harnessDir,
+        repoRoot,
+        userHome,
+        env: {},
+        explicitProcess: "zh",
+        targetScope: "global",
+      }),
+    ).toThrow(LanguageConfigError);
+
+    writeFileSync(projectConfigPath, "[language]\nprocess=en\n", "utf8");
+    writeFileSync(globalConfigPath, "[language]\nprocess=bad\n", "utf8");
+    expect(() =>
+      validateLanguageConfigForWrite({
+        harnessDir,
+        repoRoot,
+        userHome,
+        env: {},
+        explicitProcess: "zh",
+        targetScope: "global",
+      }),
+    ).not.toThrow();
+
+    expect(() =>
+      validateLanguageConfigForWrite({
+        harnessDir,
+        repoRoot,
+        userHome,
+        env: {},
+        explicitProcess: "zh",
+        targetScope: "project",
+      }),
+    ).toThrow(LanguageConfigError);
   });
 });

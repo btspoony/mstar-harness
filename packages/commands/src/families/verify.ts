@@ -1,5 +1,5 @@
 import path from "node:path";
-import { PROCESS_LANGUAGES, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
+import { LanguageConfigError, PROCESS_LANGUAGES, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import type { ProcessLanguage } from "@mstar-harness/engine/kernel";
 import {
   BASE_STATUSES,
@@ -202,6 +202,18 @@ function failed(
   context: InvocationContext,
   refusalContext?: VerifyRefusalContext,
 ): CommandEnvelope<never> {
+  if (error instanceof LanguageConfigError) {
+    const mergedDetails = withVerifyContext(undefined, refusalContext);
+    return refusalEnvelope({
+      command: id,
+      status: "refused",
+      code: error.code,
+      exitCode: 1,
+      message: error.message,
+      ...(mergedDetails === undefined ? {} : { details: mergedDetails }),
+      recovery: "Fix the invalid language setting in --lang <auto|zh|en>, MSTAR_PROCESS_LANG, {HARNESS_DIR}/config.ini, ~/.mstar/config.ini, or .mstarc [language], or run mstar harness config --process-lang <auto|zh|en> to inspect or update it.",
+    });
+  }
   if (!(error instanceof VerificationError)) {
     const { code, details } = engineErrorFacts(error);
     if (code === undefined) return unexpectedThrowFailure(id, error, context);

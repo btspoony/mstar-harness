@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { scaffoldHarness } from "@mstar-harness/engine/application";
-import { CollaborationIdentityError, CoordinationError, detectHost, emitGitignoreSnippet, GLOBAL_CONFIG_DIR, HarnessLayoutKeyRetiredError, hasHarnessRootDeclaration, LanguageConfigError, LOCAL_CONFIG_FILE, readMainWorktree, resolveAdrDir, resolveCollaborationLocation, resolveHarnessDir, resolveIterationDir, resolveKnowledgeDir, resolveLanguagePreferences, resolveNotesDir, resolvePlanDir, resolveProcessHarnessDir, resolveProjectRoot as projectRootFrom, resolveReviewDir, resolveScaffoldDirs, resolveSddDir, resolveSkillRoot, resolveSpecsDir, resolveTrackedResultDir, resolveWorkflowDir, writeProcessLanguageConfig } from "@mstar-harness/engine/kernel";
+import { CollaborationIdentityError, CoordinationError, detectHost, emitGitignoreSnippet, GLOBAL_CONFIG_DIR, HarnessLayoutKeyRetiredError, hasHarnessRootDeclaration, LanguageConfigError, LOCAL_CONFIG_FILE, readMainWorktree, resolveAdrDir, resolveCollaborationLocation, resolveHarnessDir, resolveIterationDir, resolveKnowledgeDir, resolveLanguagePreferences, resolveNotesDir, resolvePlanDir, resolveProcessHarnessDir, resolveProjectRoot as projectRootFrom, resolveReviewDir, resolveScaffoldDirs, resolveSddDir, resolveSkillRoot, resolveSpecsDir, resolveTrackedResultDir, resolveWorkflowDir, validateLanguageConfigForWrite, writeProcessLanguageConfig } from "@mstar-harness/engine/kernel";
 import type { CollaborationLocation, HostId, ProcessLanguage, StoreContext, ToolSignal } from "@mstar-harness/engine/kernel";
 import { checkPathOwnership, isResultPath, nearestExistingDir, pathOwnershipWarning, probeCheckoutRoot, probePathOwnership, setArtifactStore, createFsStore } from "@mstar-harness/engine/workflow";
 import type { PathOwnershipFinding, PathOwnershipTarget, PathOwnershipWarning } from "@mstar-harness/engine/workflow";
@@ -71,10 +71,27 @@ function ok(id: string, data: unknown): CommandEnvelope {
 
 function localUserHome(): string {
   const envHome = process.env.HOME?.trim();
-  return envHome !== undefined && envHome !== "" ? envHome : os.homedir();
+  if (envHome !== undefined && envHome !== "") return envHome;
+  const envProfile = process.env.USERPROFILE?.trim();
+  if (envProfile !== undefined && envProfile !== "") return envProfile;
+  return os.homedir();
 }
 
-async function withLayoutRefusal(commandId: string, run: () => Promise<CommandEnvelope>): Promise<CommandEnvelope> {
+function isExistingDir(dirPath: string): boolean {
+  try {
+    return fs.statSync(dirPath).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+type LayoutRefusalContext = { scope?: "project" | "global"; targetFile?: string };
+
+async function withLayoutRefusal(
+  commandId: string,
+  run: () => Promise<CommandEnvelope>,
+  contextInfo?: LayoutRefusalContext,
+): Promise<CommandEnvelope> {
   try {
     return await run();
   } catch (error) {
@@ -89,14 +106,22 @@ async function withLayoutRefusal(commandId: string, run: () => Promise<CommandEn
       });
     }
     if (error instanceof LanguageConfigError) {
+      const details: Record<string, unknown> = {};
+      if (contextInfo?.scope !== undefined) details.scope = contextInfo.scope;
+      if (contextInfo?.targetFile !== undefined) details.targetFile = contextInfo.targetFile;
+      const hasDetails = Object.keys(details).length > 0;
       if (error.code === "language.symlink-refused") {
+        const recovery = contextInfo?.scope === "global"
+          ? "Replace the symlinked config.ini with a regular file (or remove it), then rerun mstar harness config --scope global --process-lang <auto|zh|en>."
+          : "Replace the symlinked config.ini with a regular file (or remove it), then rerun mstar harness config --scope project --process-lang <auto|zh|en>.";
         return refusalEnvelope({
           command: commandId,
           status: "refused",
           code: "language.symlink-refused",
           exitCode: 1,
           message: error.message,
-          recovery: "Replace the symlinked config.ini with a regular file (or remove it), then rerun mstar harness config --process-lang <auto|zh|en>.",
+          ...(hasDetails ? { details } : {}),
+          recovery,
         });
       }
       return refusalEnvelope({
@@ -105,6 +130,7 @@ async function withLayoutRefusal(commandId: string, run: () => Promise<CommandEn
         code: "language.invalid-value",
         exitCode: 1,
         message: error.message,
+        ...(hasDetails ? { details } : {}),
         recovery: "Set [language] tracked to en or zh in .mstarc and [language] process to auto, zh, or en in .mstarc, config.ini, or MSTAR_PROCESS_LANG (or run mstar harness config --process-lang <auto|zh|en>).",
       });
     }
@@ -681,8 +707,10 @@ async function handleHarnessConfig(
   commandId: string,
   input: { scope?: "project" | "global"; processLang?: string; harness?: string },
   context: InvocationContext,
+  refusalContext?: LayoutRefusalContext,
 ): Promise<CommandEnvelope> {
   const scope = input.scope ?? "project";
+  if (refusalContext !== undefined) refusalContext.scope = scope;
   const userHome = localUserHome();
   let harnessDir: string | null = null;
   let repoRoot: string | null = null;
@@ -716,6 +744,10 @@ async function handleHarnessConfig(
         ? null
         : path.join(harnessDir, LOCAL_CONFIG_FILE);
 
+  if (refusalContext !== undefined && targetFile !== null) {
+    refusalContext.targetFile = targetFile;
+  }
+
   if (input.processLang === undefined) {
     const language = resolveLanguagePreferences({ harnessDir, repoRoot, userHome, env: process.env });
     return ok(commandId, { scope, updated: false, targetFile, language });
@@ -732,6 +764,29 @@ async function handleHarnessConfig(
     });
   }
 
+  if (scope === "project" && input.harness !== undefined && !isExistingDir(harnessDir!)) {
+    return refusalEnvelope({
+      command: commandId,
+      status: "refused",
+      code: "path.harness-not-found",
+      exitCode: 1,
+      message: `harness dir does not exist: ${harnessDir}`,
+      details: { harnessDir, scope, targetFile },
+      recovery: "Run mstar harness init to create the harness directory, or run mstar harness paths to locate an existing one.",
+    });
+  }
+
+  // see packages/engine/src/kernel/language.ts — validate non-target layers
+  // before writing so a refusal leaves disk untouched while repairing a
+  // corrupted target config.ini remains possible.
+  validateLanguageConfigForWrite({
+    harnessDir,
+    repoRoot,
+    userHome,
+    env: process.env,
+    explicitProcess: input.processLang as ProcessLanguage,
+    targetScope: scope,
+  });
   writeProcessLanguageConfig(targetFile!, input.processLang as ProcessLanguage);
   const language = resolveLanguagePreferences({ harnessDir, repoRoot, userHome, env: process.env });
   return ok(commandId, { scope, updated: true, targetFile, language });
@@ -780,7 +835,12 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
       effects: ["read", "write"],
       description: "Read effective two-lane language preferences or write [language].process to project or global config.ini without modifying tracked .mstarc.",
       async execute(input, context) {
-        return withLayoutRefusal("harness.config", () => handleHarnessConfig("harness.config", input, context));
+        const refusalContext: LayoutRefusalContext = { scope: input.scope ?? "project" };
+        return withLayoutRefusal(
+          "harness.config",
+          () => handleHarnessConfig("harness.config", input, context, refusalContext),
+          refusalContext,
+        );
       },
     }),
     command("doctor", {
