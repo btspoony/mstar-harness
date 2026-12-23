@@ -167,6 +167,8 @@ describe("SSE updates", () => {
       const ownerMarker = "OWNER-DECISION-SECRET-BODY";
       const otherMarker = "OTHER-MARKDOWN-SECRET-BODY";
       writeFile(harnessDir, "notes/2026-12-23/demo/owner-decisions.md", `# Owner Decisions\n\n${ownerMarker}\n`);
+      // Real fs.watch delivery needs two distinct events inside the 40ms debounce window.
+      await new Promise((done) => setTimeout(done, 10));
       writeFile(harnessDir, "notes/2026-12-23/demo/review-notes.md", `# Review Notes\n\n${otherMarker}\n`);
       await done.promise;
       const ownerEvent = seen.find((entry) => /event:\s*owner-decision/.test(entry));

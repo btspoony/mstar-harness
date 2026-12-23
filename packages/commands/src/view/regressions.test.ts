@@ -689,10 +689,10 @@ describe("R14: packet catalog cache and request error boundary", () => {
       writeFileSync(external, "# External\n", "utf8");
       symlinkSync(external, join(harnessDir, "notes/2026-12-23/demo/owner-decisions.md"));
       const corrupted = await sse.readUntil(
-        (text) => (text.match(/event:\s*update/g) ?? []).length >= 2,
+        (text) => /event:\s*owner-decision/.test(text),
         5_000,
       );
-      expect((corrupted.match(/event:\s*update/g) ?? []).length).toBeGreaterThanOrEqual(2);
+      expect(corrupted).toContain("event: owner-decision");
 
       const failed = await request(session.port, {
         path: "/api/packets",

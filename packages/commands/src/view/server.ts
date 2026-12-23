@@ -409,6 +409,16 @@ function handleDocument(ctx: RequestContext): void {
 
 function handleEvents(ctx: RequestContext, hub: ViewEventHub, clients: Set<ServerResponse>): void {
   const { req, res } = ctx;
+  const unsubscribe = hub.subscribe((payload) => {
+    if (!res.writableEnded) res.write(payload);
+  });
+  clients.add(res);
+  const cleanup = (): void => {
+    unsubscribe();
+    clients.delete(res);
+  };
+  req.on("close", cleanup);
+  res.on("close", cleanup);
   res.writeHead(
     200,
     baseHeaders({
@@ -420,16 +430,6 @@ function handleEvents(ctx: RequestContext, hub: ViewEventHub, clients: Set<Serve
     }),
   );
   res.write(": connected\n\n");
-  clients.add(res);
-  const unsubscribe = hub.subscribe((payload) => {
-    if (!res.writableEnded) res.write(payload);
-  });
-  const cleanup = (): void => {
-    unsubscribe();
-    clients.delete(res);
-  };
-  req.on("close", cleanup);
-  res.on("close", cleanup);
 }
 
 function createViewHandler(
@@ -657,7 +657,9 @@ export async function startView(options: StartViewOptions = {}): Promise<Running
   const hub = createViewEventHub(roots);
   const catalog = createPacketCatalogCache(roots, secret, initialCatalog);
   hub.subscribe((payload) => {
-    if (payload.startsWith("event: update")) catalog.invalidate();
+    if (payload.startsWith("event: update") || payload.startsWith("event: owner-decision")) {
+      catalog.invalidate();
+    }
   });
   handler = createViewHandler(
     roots,
