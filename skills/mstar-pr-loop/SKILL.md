@@ -86,6 +86,6 @@ Return the PR identity and current head, latest report path and review URL, tall
 ## References
 
 - open when running a review seat or synthesizing its verdict — Review, tier inference, revalidation, settlement, tally, new COMMENT posting and report archival → `mstar-audit` → `mstar-audit/references/pr-review.md` §§ Re-review (same target, later head), Verdict synthesis, Review depth (tiers), Comment posting, Local report archive.
-- open when a verdict turns into an iteration fix batch — Iteration-only delivery fix and shared push timing → `mstar-roles` → `mstar-delivery/references/pr-delivery.md`「Fix boundary」/「Push cadence」; legal STOP semantics → `mstar-iteration/references/command-shared-invariants.md`.
+- open when a verdict turns into an iteration fix batch — Iteration-only delivery fix and shared push timing → `mstar-delivery/references/pr-delivery.md`「Fix boundary」/「Push cadence」; legal STOP semantics → `mstar-iteration/references/command-shared-invariants.md`.
 - Checkout/write-domain ownership → `mstar-branch-worktree`; Assignment and dispatch shape → `mstar-dispatch-gates`.
 - open when the review runs on a separate live seat — External review-seat channel round contract → `references/external-review-seat.md`; carrier mechanics → `orche/references/channel.md`.
