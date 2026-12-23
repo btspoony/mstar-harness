@@ -158,15 +158,10 @@ describe("built OpenCode V2 package integration", () => {
   test("registers pm and pm-iteration entry skills alongside the orchestrator primary entry", async () => {
     const fixture = hostFixture();
     await setup(fixture);
-    const skill = fixture.skills.pm;
-    expect(skill).toBeDefined();
+    expect(fixture.agents["orchestrator"]).toMatchObject({ mode: "primary", name: "Orchestrator" });
+    expect(fixture.skills.pm).toBeDefined();
     expect(fixture.skills["pm-iteration"]).toBeDefined();
-    expect(fixture.agents["orchestrator"]).toMatchObject({ mode: "primary" });
-    if (!skill) return;
-    const routedRoles = [...skill.content.matchAll(/→\s*\*\*`?([A-Za-z][\w-]*)`?\*\*/g)]
-      .map((match) => match[1]!)
-      .filter((roleId) => fixture.agents[roleId]);
-    expect(routedRoles).not.toContain("project-manager");
+    expect(fixture.agents["project-manager"]).toBeUndefined();
   });
 
   test("registers a bundled command with its template through the built entry", async () => {

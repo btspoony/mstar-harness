@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { extractFrontmatterAndBody, parseSimpleFrontmatter } from "@mstar-harness/engine/kernel";
+import { Agent } from "@opencode/schema/agent";
 import {
   loadAgentsFromDir,
   loadCommandsFromDir,
@@ -120,6 +121,24 @@ describe("agent projection (frontmatter -> V2 agent info)", () => {
       { action: "shell", resource: "*", effect: "allow" },
       { action: "subagent", resource: "*", effect: "allow" },
     ]);
+  });
+
+  test("projected orchestrator satisfies the pinned V2 Agent.Info schema", () => {
+    const agents = loadAgentsFromDir(agentsDirWith(ORCHESTRATOR_PRIMARY_SEAT));
+    const projected = projectAgentDefinition(agents["orchestrator"]);
+
+    // @opencode/schema pins effect 4.1.0, so its own `Agent.Info.make` must validate
+    // the projection: a mismatched effect Schema instance cannot decode its AST.
+    const decoded = Agent.Info.make({
+      id: "orchestrator",
+      name: projected.name,
+      mode: projected.mode,
+      hidden: false,
+      permissions: projected.permissions,
+      instructions: projected.instructions,
+      request: { settings: {}, headers: {}, body: {} },
+    } as unknown as Parameters<typeof Agent.Info.make>[0]);
+    expect(decoded.instructions).toBe("Use the orche skill.");
   });
 
   test("read-only seat: subagent mode, prompt becomes system, and ordered deny/allow rules", () => {
