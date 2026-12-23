@@ -10,6 +10,7 @@
  * one-way routing between the workflow, Agent Teams and subagent branches.
  *
  * No barrel: importers name this module by explicit relative path.
+ * see docs/knowledge/architecture-patterns/dsh-delegation-channel-contract.md
  */
 import { type Context } from '@deepseek-ai/cordis'
 import { applyEnforcement } from '@mstar-harness/engine/kernel'
@@ -34,7 +35,6 @@ import { hasTerminalRefusal } from './dispatch-core.ts'
 import { gateWorkflow } from './dispatch-workflow-branch.ts'
 import { handOffResolvedCarrier } from './role-persona.ts'
 
-/** The hard-mode veto reason: one line per violation + the refusal channel. */
 function denyReason(tool: string, verdict: GateResult, cause: string): string {
   return [
     `subagent dispatch (${tool}) blocked by ${cause} — the dispatch gate refused it`,
@@ -45,15 +45,17 @@ function denyReason(tool: string, verdict: GateResult, cause: string): string {
 
 /**
  * The Assignment gate core shared by the subagent and the Agent Teams
- * branches (`gateDispatch` / {@link gateTeamDispatch}): header-region scoping,
- * the shape guard, ONE hard resolution, the adapter's shared dispatch-gate
- * core (lease + worktree L1/L2 + field + branch + anti-recursion), then the
- * warn advisory or the hard veto. `exec.name` is the ACTUAL carrier tool, so
- * both the deny reason and the advisory name the tool that carried the text
- * rather than assuming `subagent`.
+ * branches (`gateDispatch` / {@link gateTeamDispatch}): the shape guard, ONE
+ * source resolution, ONE front matter parse, ONE hard resolution, the
+ * adapter's shared dispatch-gate core (lease + worktree L1/L2 + field +
+ * branch + anti-recursion), then the warn advisory or the hard veto.
+ * `exec.name` is the ACTUAL carrier tool, so both the deny reason and the
+ * advisory name the tool that carried the text rather than assuming
+ * `subagent`.
  *
- * `prompt` is the raw carrier text — the header slice is computed here ONCE
- * and never fed back into the core (the adapter re-derives the same slice).
+ * `prompt` is the raw carrier text; the resolved document and its parse are
+ * threaded into the adapter's core so no stage re-reads or reparses it.
+ * see docs/knowledge/architecture-patterns/assignment-file-carrier.md
  */
 async function gateAssignmentText(
   ctx: Context,
@@ -67,13 +69,13 @@ async function gateAssignmentText(
   const toolName = exec.name
   // Shape guard on the raw carrier text: an inline document is read whole
   // (the front matter scanners fence-scope themselves); a pointer line
-  // (`Assignment file: <abs>`, compass D14) is shaped by its own prefix so
+  // (`Assignment file: <abs>`) is shaped by its own prefix so
   // the source resolution verdict — success OR refusal — is always gated.
   // The D16 legacy body-label shape is assignment-shaped too: the document
   // must reach the gate's legacy-format refusal, never pass silently.
   // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
   if (!isAssignmentShaped(prompt) && !/^[ \t]*Assignment file:[ \t]*\S/m.test(prompt)) return undefined
-  // compass D14 — the ONE source resolution, BEFORE enforcement and the
+  // the ONE source resolution, BEFORE enforcement and the
   // advisory role are derived: an `Assignment file: <abs>` pointer resolves
   // to the document it names, so `enforcement: hard` inside that document
   // hardens exactly as the inline form does, and the advisory names the
@@ -146,6 +148,7 @@ async function gateAssignmentText(
  * treats its result — `undefined` included — as TERMINAL for that name, so a
  * team name that also appears in `Config.dispatchTools` is never re-gated by
  * the subagent branch (one decision, one ledger record per call).
+ * see docs/knowledge/architecture-patterns/dsh-delegation-channel-contract.md
  */
 async function gateTeamDispatch(
   ctx: Context,
@@ -164,11 +167,12 @@ async function gateTeamDispatch(
 
 /**
  * Run the dispatch gate over one delegation tool call (opencode
- * `validateDispatchAssignment` parity — the SAME engine fns, so violation
+ * dispatch gate parity — the SAME engine fns, so violation
  * codes are identical). Returns the veto decision in hard mode, undefined
  * otherwise (warn mode: log + advisory emit; the caller delegates via `next()`).
  * Non-subagent tools, non-Assignment prompts and malformed payloads are pure
  * pass-through (undefined).
+ * see docs/knowledge/architecture-patterns/dsh-delegation-channel-contract.md
  */
 async function gateDispatch(
   ctx: Context,
@@ -190,16 +194,13 @@ async function gateDispatch(
   // calls are neither a workflow tool nor a dispatch tool — deriving eagerly
   // would charge every one of them a binding-store read for a hint no branch
   // reads. The thunk below memoizes the one derivation a gated call needs.
+  // see packages/dsh/src/gates/adapter.ts
   let derived: SessionHintRead | undefined
-  // The caller may own the memo (the listener shares ONE derivation with its
-  // catalog-registration veto — the D4 "derived only where the gate reads it,
-  // once per call" contract); otherwise this branch memoizes its own.
   const hintReadOf: () => SessionHintRead = readHint ?? (() => (derived ??= adapter.sessionHintFor(exec.agent)))
-  // WORKFLOW/RALPH BRANCH — BEFORE the subagent prompt branch: `workflow`/`ralph` carry no
-  // `args.prompt`, so the prompt guard below would pass them through even
-  // if the names were added to the dispatch-tool match list (W4 double
-  // no-op). Keyed on the FIXED tool names — the workflow tools are gated
-  // by their own branch, never by `DEFAULT_DISPATCH_TOOLS` addition.
+  // WORKFLOW/RALPH BRANCH — BEFORE the subagent prompt branch: the workflow
+  // tools are gated by their own fixed-name branch, never by
+  // `DEFAULT_DISPATCH_TOOLS` addition.
+  // see docs/knowledge/architecture-patterns/dsh-workflow-composition-gate-coverage.md
   const workflowDecision = await gateWorkflow(ctx, harnessDir, config, adapter, exec, hintReadOf)
   if (workflowDecision !== undefined) return workflowDecision
   // AGENT TEAMS BRANCH — BEFORE and TERMINAL FOR the names it owns (the
@@ -210,6 +211,7 @@ async function gateDispatch(
   // `undefined` included — is what makes the ownership terminal: a team name
   // a caller also added to `Config.dispatchTools` can no longer fall through
   // into the subagent match below and be gated (and ledger-recorded) twice.
+  // see docs/knowledge/architecture-patterns/dsh-delegation-channel-contract.md
   if (isTeamDispatchTool(exec.name)) {
     return gateTeamDispatch(ctx, harnessDir, config, adapter, exec, hintReadOf)
   }
@@ -245,7 +247,6 @@ export async function preExecuteListener(
   let veto: PreToolDecision | undefined
   try {
     const harnessDir = resolver.forAgent(exec.agent)
-    // One session-hint derivation for the gate reads in this call.
     let hintRead: SessionHintRead | undefined
     const readHint = (): SessionHintRead => (hintRead ??= adapter.sessionHintFor(exec.agent))
     veto = await gateDispatch(ctx, harnessDir, config, adapter, exec, readHint)
@@ -254,8 +255,6 @@ export async function preExecuteListener(
     try {
       ctx.emit('mstar/dispatch-gate', { tool: exec.name, role: '', result: { ok: true, violations: [] }, hard: false, degraded: true })
     } catch (emitError) {
-      // Best-effort observability: a throwing advisory consumer must not take
-      // the gate down with it (the error log above is the durable signal).
       ctx.logger(DISPATCH_LOGGER).error(`dispatch gate degraded advisory emit failed: ${(emitError as Error).message}`)
     }
   }

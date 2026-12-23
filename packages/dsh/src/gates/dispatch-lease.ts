@@ -23,17 +23,13 @@ import { activeRowsOf, readExecutionWorkflowSource } from './workflow-selection.
 import type { ExecutionWorkflowSourceRead, SessionHint } from './workflow-selection.ts'
 import { assignmentEntriesValue, firstToken, isNaValue } from './dispatch-assignment.ts'
 
-/**
- * One lease-gate violation line (dsh-side codes live in the `lease.dispatch.*`
- * namespace; the engine emits `lease.verify.*` / `lease.execution-lease.*`).
- */
 function leaseViolation(code: string, message: string, fix?: string): ValidationResult {
   return { ok: false, severity: 'high', code, message, fix }
 }
 
 /**
  * Lease gate — ADDITIVE beyond the opencode parity field set:
- * opencode's `validateDispatchAssignment` does NOT run lease checks at
+ * the opencode dispatch gate does NOT run lease checks at
  * dispatch, so every violation emitted here is dsh-only and clearly scoped.
  * The trigger is the RESOLVED PLAN ID, not the execution mode: the seat
  * selection never decides it, because every writable dispatch that names a
@@ -83,7 +79,7 @@ export async function leaseGateViolations(
   activeSource?: ExecutionWorkflowSourceRead,
 ): Promise<ValidationResult[]> {
   if (harnessDir === null || writable === false) return []
-  // compass D14 — the lease consumes the dispatch's ONE resolution: the
+  // the lease consumes the dispatch's ONE resolution: the
   // caller hands its already-resolved `AssignmentSourceResult`; this gate
   // NEVER reads the source itself, so a pointer and the inline form answer
   // the same row-scope questions from the SAME document the core validated.
@@ -108,6 +104,7 @@ export async function leaseGateViolations(
     // The Assignment names its plan row: that row belongs to exactly one ACTIVE
     // lifecycle, so it identifies the lifecycle even when several are active and
     // the cwd cannot discriminate (parallel worktrees under one control root).
+    // see docs/knowledge/architecture-patterns/dsh-workflow-multi-active-selection.md
     const selectionHint = { ...hint, planId }
     source = activeSource ?? await readExecutionWorkflowSource({ harnessDir }, selectionHint)
   } catch {

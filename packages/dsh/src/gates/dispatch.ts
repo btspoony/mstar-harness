@@ -29,24 +29,25 @@ export const DISPATCH_LOGGER = 'mstar/dispatch-gate'
 
 /**
  * Default delegation tool names the dispatch gate matches (tool-subagent
- * default id + its fork sibling — roadmap §9 W-B1: fork dispatches carry the
- * same Assignment-shaped `{ description, prompt }` args and must be gated
- * like `subagent`). Exported SHARED with the agent-flow settle pairing
+ * default id + its fork sibling — fork dispatches carry the same
+ * Assignment-shaped `{ description, prompt }` args and must be gated like
+ * `subagent`). Exported SHARED with the agent-flow settle pairing
  * (`registerSettleListener` matches the same tool set) so the default cannot drift between
  * the gate and the settle seam.
+ * see docs/knowledge/architecture-patterns/dsh-delegation-channel-contract.md
  */
 export const DEFAULT_DISPATCH_TOOLS = ['subagent', 'subagent_fork'] as const
 
 /**
- * The fixed workflow/ralph tool names the workflow gate matches (plan
- *   — architect-verified): the workflow tool
- * registers under Config-default name `'workflow'` and is RENAMEABLE per
+ * The fixed workflow/ralph tool names the workflow gate matches: the workflow
+ * tool registers under Config-default name `'workflow'` and is RENAMEABLE per
  * instance (`toolName`, `tool-workflow/src/index.ts:41`); `ralph` is a
  * fixed name (`tool-ralph/src/index.ts:413`). A renamed instance is out
  * of reach until its name is configured — the same documented caveat as
  * `DEFAULT_DISPATCH_TOOLS`. The workflow tools are gated by THEIR OWN
- * branch, never by addition to `DEFAULT_DISPATCH_TOOLS` (plan Global
- * Constraint — that list stays `['subagent', 'subagent_fork']`).
+ * branch, never by addition to `DEFAULT_DISPATCH_TOOLS` (that list stays
+ * `['subagent', 'subagent_fork']`).
+ * see docs/knowledge/architecture-patterns/dsh-workflow-composition-gate-coverage.md
  */
 export const DEFAULT_WORKFLOW_TOOLS = ['workflow', 'ralph'] as const
 
@@ -89,19 +90,20 @@ export function isTeamDispatchTool(name: string): name is TeamDispatchTool {
 }
 
 /**
- * Advisory emitted on warn-mode dispatch-gate passes (the * `mstar/status-gate` decision reused for the dispatch gate — dsh's
- * `agent/status` lifecycle event stays untouched). Consumers (later tasks,
- * catalogs) observe this event for model-visible/session-log surfacing.
+ * Advisory emitted on warn-mode dispatch-gate passes (the `mstar/status-gate`
+ * decision reused for the dispatch gate — dsh's `agent/status` lifecycle event
+ * stays untouched). Consumers observe this event for model-visible/session-log
+ * surfacing.
  */
 export interface DispatchGateAdvisory {
-  /** The matched delegation tool name. */
+  /** The matched delegation tool name. see packages/dsh/src/gates/dispatch-listener.ts */
   tool: string
-  /** The Assignment's declared `Execute as` ('' when missing). */
+  /** The Assignment's declared `Execute as` ('' when missing). see packages/dsh/src/gates/dispatch-listener.ts */
   role: string
-  /** The gate verdict (warn-mode: `hardBlocked` is false). */
+  /** The gate verdict (warn-mode: `hardBlocked` is false). see packages/dsh/src/gates/dispatch-listener.ts */
   result: GateResult
-  /** Whether hard enforcement is on (advisory events are warn-mode by construction). */
+  /** Whether hard enforcement is on. see packages/dsh/src/gates/dispatch-listener.ts */
   hard: boolean
-  /** True when the gate errored internally and degraded to allow (structured degraded advisory). */
+  /** True when the gate errored internally and degraded to allow (structured degraded advisory). see packages/dsh/src/gates/dispatch-listener.ts */
   degraded?: boolean
 }

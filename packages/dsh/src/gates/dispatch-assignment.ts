@@ -105,13 +105,11 @@ function labelToFrontmatterKey(label: string): string {
 }
 
 /**
- * Strip ONE wrapping markdown code span from a header value.
- *
- * Only a single clean pair is stripped: a value that wraps several spans
- * (`` `/a`, `/b` ``) has backticks inside and is left untouched, so no other
- * reading of the line changes.
- * @param value - the trimmed header value.
- * @returns the value without one wrapping pair of backticks.
+ * Strip ONE wrapping markdown code span from a header value. Only a single
+ * clean pair is stripped: a value that wraps several spans (`` `/a`, `/b` ``)
+ * has backticks inside and is left untouched, so no other reading of the line
+ * changes.
+ * see docs/knowledge/conventions/plan-frontmatter-declarations.md
  */
 function stripWrappingCodeSpan(value: string): string {
   if (value.length < 2 || !value.startsWith('`') || !value.endsWith('`')) return value

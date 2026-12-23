@@ -9,6 +9,7 @@
  * shared dispatch core folds these violations into ONE verdict.
  *
  * No barrel: importers name this module by explicit relative path.
+ * see skills/mstar-branch-worktree/references/parallel-writable-pre-dispatch.md
  */
 import { readMainWorktree } from '@mstar-harness/engine/kernel'
 import {
@@ -30,11 +31,6 @@ import { activeRowsOf, readExecutionWorkflowSource, refusalOf } from './workflow
 import type { ExecutionWorkflowSourceRead, SessionHint } from './workflow-selection.ts'
 import { assignmentEntriesValue } from './dispatch-assignment.ts'
 
-/**
- * One worktree-gate violation line (dsh-side codes live in the
- * `worktree.l2.*` namespace beside the engine's `worktree.l1.*` /
- * `worktree.l2.*` emit).
- */
 function worktreeViolation(code: string, message: string, fix?: string): ValidationResult {
   return { ok: false, severity: 'high', code, message, fix }
 }
@@ -55,7 +51,7 @@ function worktreeViolation(code: string, message: string, fix?: string): Validat
  *
  * Pure over the parsed fields + the filesystem; the engine probes
  * `git -C <path> branch --show-current` per valid track (bounded, fails
- * closed). compass D14 — the caller passes the parse it already made of the
+ * closed). The caller passes the parse it already made of the
  * RESOLVED assignment document (`assignmentFrontmatterEntries`), so a pointer
  * and the inline form answer the same track questions and no leg reparses the
  * document.
@@ -85,11 +81,12 @@ export function worktreeL2Violations(entries: Map<string, FrontmatterEntry> | nu
     }
   } else if (workingBranches.length === 1) {
     // One Working branch line applies to every track (同分支多目录例外).
+    // see skills/mstar-branch-worktree/references/worktree-concurrency-and-qc-alignment.md
     for (const path of worktreePaths) tracks.push({ worktreePath: path, workingBranch: workingBranches[0]! })
   } else {
     violations.push(worktreeViolation(
       'worktree.l2.track-count-mismatch',
-      `parallel-track declaration pairs ${worktreePaths.length} Worktree path entr${worktreePaths.length === 1 ? 'y' : 'ies'} with ${workingBranches.length} Working branch entries — every track needs its own absolute Worktree path AND Working branch (or one shared branch for all tracks)`,
+      `parallel-track declaration pairs ${worktreePaths.length} Worktree path ent${worktreePaths.length === 1 ? 'y' : 'ies'} with ${workingBranches.length} Working branch entries — every track needs its own absolute Worktree path AND Working branch (or one shared branch for all tracks)`,
       'align the track counts in the Assignment header (one Worktree path + Working branch per track, or a single Working branch for all tracks)',
     ))
     const n = Math.min(worktreePaths.length, workingBranches.length)
@@ -123,13 +120,9 @@ export function worktreeL2Violations(entries: Map<string, FrontmatterEntry> | nu
 }
 
 interface ActiveSnapshotRead {
-  /** The snapshot's plan rows ([] when the doc has no plans array); null when the read did not reach the rows. */
   rows: Record<string, unknown>[] | null
-  /** The canonical snapshot (non-null exactly when `rows` is non-null). */
   snapshot: WorkflowSnapshot | null
-  /** The selected workflow id (register key — the sibling scan skips it). */
   workflowId: string | null
-  /** True when the lifecycle cannot be attributed (selection failure / unreadable / refused snapshot). */
   unreadable: boolean
 }
 
@@ -160,8 +153,9 @@ async function activeSnapshotRows(harnessDir: string, hint?: SessionHint, active
  * canonical delivery topology (`delivery_worktree_path` + `delivery.head_ref`),
  * and the lifecycle-owned branches collected from
  * all active workflow snapshots (the governing one plus every sibling in
- * the v2 register — a scan refusal is a high violation, CLI parity, never
- * a silent skip).
+ * the execution registry — a scan refusal is a high violation, CLI parity,
+ * never a silent skip).
+ * see docs/specs/architecture/store-authority.md
  *
  * Fires ONLY when the row scope metadata is present (the "L1 checks when
  * metadata present" contract): no harness dir, unresolvable plan id,
