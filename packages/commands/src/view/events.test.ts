@@ -152,6 +152,37 @@ describe("SSE updates", () => {
     }
   });
 
+  test("types owner-decisions.md as owner-decision and other Markdown as update with independent debounce", async () => {
+    const harnessDir = makeHarness();
+    const hub = createViewEventHub(resolveViewRoots(harnessDir));
+    const seen: string[] = [];
+    const done = Promise.withResolvers<void>();
+    const unsubscribe = hub.subscribe((payload) => {
+      seen.push(payload);
+      const hasOwner = seen.some((entry) => /event:\s*owner-decision/.test(entry));
+      const hasUpdate = seen.some((entry) => /event:\s*update/.test(entry));
+      if (hasOwner && hasUpdate) done.resolve();
+    });
+    try {
+      const ownerMarker = "OWNER-DECISION-SECRET-BODY";
+      const otherMarker = "OTHER-MARKDOWN-SECRET-BODY";
+      writeFile(harnessDir, "notes/2026-12-23/demo/owner-decisions.md", `# Owner Decisions\n\n${ownerMarker}\n`);
+      writeFile(harnessDir, "notes/2026-12-23/demo/review-notes.md", `# Review Notes\n\n${otherMarker}\n`);
+      await done.promise;
+      const ownerEvent = seen.find((entry) => /event:\s*owner-decision/.test(entry));
+      const updateEvent = seen.find((entry) => /event:\s*update/.test(entry));
+      expect(ownerEvent).toContain('data: {"type":"owner-decision"}');
+      expect(updateEvent).toContain('data: {"type":"update"}');
+      const combined = seen.join("");
+      expect(combined).not.toContain(ownerMarker);
+      expect(combined).not.toContain(otherMarker);
+      expect(combined).not.toContain("review-notes.md");
+    } finally {
+      unsubscribe();
+      hub.close();
+    }
+  }, 5_000);
+
   test("requires session authentication for /api/events", async () => {
     const harnessDir = makeHarness();
     const view = await startView({ harnessDir, port: 0, bind: "127.0.0.1", lang: "en" });
