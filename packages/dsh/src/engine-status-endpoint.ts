@@ -288,12 +288,13 @@ export function mstarEngineStatusContribution(): TypertContribution {
       // The panel's store-backed read rides this contribution (one per package
       // face) while serving from its OWN service — see the import note above.
       mstarPanelSnapshotInvocation(),
-      // The per-view read (Task 4a): one invocation answers every engine
-      // dashboard view, so a screen reads its own view instead of receiving a
-      // polled envelope of five.
+      // The per-view read: one invocation answers every engine dashboard view,
+      // so a screen reads its own view instead of receiving a polled envelope
+      // of five (see docs/knowledge/architecture-patterns/dsh-panel-store-backed-snapshot.md).
       mstarDashboardViewInvocation(),
-      // The milestone write channel (the dashboard alignment change, Task 4):
-      // one invocation per engine verb, on the same service and gateway.
+      // The milestone write channel: one invocation per engine verb, on the
+      // same service and gateway (see
+      // docs/knowledge/architecture-patterns/dashboard-iteration-truth-and-write-channel.md).
       mstarMilestoneAddInvocation(),
       mstarMilestoneUpdateInvocation(),
       mstarMilestoneAssignInvocation(),
