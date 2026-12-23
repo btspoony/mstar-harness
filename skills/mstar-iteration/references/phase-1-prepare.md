@@ -42,22 +42,22 @@ Direct skill entry defaults to `interactive` direction lock; explicit caller opt
 | `interactive` | 默认 | 逐问收敛方向与 branch policy；不静默默认 `main`/`master` |
 | `autonomous` | 仅显式声明 `Direction lock mode: autonomous` 或书面 opt-in | 代码调研 → 排序 → 锁定推荐方向并落盘 rationale（细则 → `references/autonomous-direction-lock.md`） |
 
-- **宿主 Plan UX（interactive）**：同一 session plan 维护大纲、推荐 branch policy 与 rationale（不用宿主 Todo、不另开第二份 plan）；反馈结束仅追问剩余阻塞缺口。§1.2.5 前不写正式 compass/plans/specs。
+- **宿主 Plan UX（interactive）**：同一 session plan 维护大纲、推荐 branch policy 与 rationale（不用宿主 Todo、不另开 plan）；反馈结束仅追问剩余阻塞缺口。§1.2.5 前不写正式 compass/plans/specs。
 - **Branch policy gate（interactive）**：未明示 `iteration_base_branch`/`target_branch` 时核查当前分支并确认（不因默认分支存在而自动采用；门禁 → `mstar-branch-worktree/references/branch-authorization-and-policy.md`）。`autonomous` 解析顺序与缺失 STOP → `references/autonomous-direction-lock.md`。
 - 不在未显式 opt-in 时自行切换到 `autonomous`。
 
 ### 1.2.5 Prototype checkpoint — before formal authoring
 
-有已确认 `orche` Anchor Bundle 时按引用继承、免重跑；否则按目标形态判定（对齐 `orche/references/anchor-prepare.md`，zero forced ceremony）：
+有已确认 `orche` Anchor Bundle 时按引用继承、免重跑；否则按目标形态判定（对齐 `orche/references/anchor-prepare.md`，zero ceremony）：
 
-- **Visual UI / 多屏 UX / 高歧义体验**：在 `{ITERATION_DIR}/<iteration-id>/prototypes/` 跑 `mstar-prepare` § Workflow 3–5 保留可读 HTML 原型；`interactive` 须显式确认当前 revision，`autonomous`（仅显式 opt-in）保留 HTML/Markdown/JSON 及 rationale 与 disposition。
-- **开放行为契约 / CLI UX**：推荐轻量 Goal Contract + 可选文本/transcript/状态预览，不强求 HTML 原型。**非 UI / backend / refactor / doc 迭代**：跳过 HTML 原型与 `prototyper`，记 `N/A` 后直接进入 §1.3（不造仪式原型）。
-- **Owner preview**：CLI 可达、Owner 面向 session 时，展示原型前主动后台启动 `mstar-harness view serve --target <iteration-id>`（当前 session 可达则复用 harness root 监听，否则启动；Tailscale `100.64.0.0/10`/远程用 `--bind tailscale`，否则 `127.0.0.1`；`--lang <zh|en>` 匹配 Owner 语言；tokenized workbench URL 为主、原始路径其次；Owner 确认/关闭后停止监听）；CLI/端口绑定受限时回退 raw/Plan-mode 链接。
+- **Visual UI / 多屏 UX / 高歧义体验**：在 `{ITERATION_DIR}/<iteration-id>/prototypes/` 跑 `mstar-prepare` § Workflow 3–5 保留 HTML 原型；`interactive` 须显式确认当前 revision，`autonomous`（仅显式 opt-in）保留 HTML/Markdown/JSON 及 rationale 与 disposition。
+- **开放行为契约 / CLI UX**：推荐轻量 Goal Contract + 可选文本/transcript/状态预览，不强求 HTML。**非 UI / backend / refactor / doc 迭代**：跳过 HTML 原型与 `prototyper`，记 `N/A` 直接进入 §1.3（不造仪式原型）。
+- **Owner preview**：CLI 可达、Owner 面向 session 时，展示前主动后台启动 `mstar-harness view serve --target <iteration-id>`（当前 session 可达则复用该 root 监听，否则启动；Tailscale `100.64.0.0/10`/远程用 `--bind tailscale`，否则 `127.0.0.1`；`--lang <zh|en>` 匹配 Owner 语言；tokenized workbench URL 为主、原始路径其次；Owner 确认/关闭后停止监听）；CLI/端口绑定受限时回退 raw/Plan-mode 链接。
 - **Plan mode**：需原型时在同 session plan 链接临时 HTML，确认前反馈结束不算批准（`mstar-host/references/plan-mode-bridge.md`）。
 
 **出口**：UI 目标保留已确认当前设计（或 autonomous disposition）且无阻塞疑问；非 UI 记 `N/A`。实质变更重确认；方向变更重开 §1.2。
 
-- **语义重锁不等于新宿主启动**：同 iteration/workflow 内保留已执行的 `direction-lock` 绑定；换新 iteration 走宿主文档化恢复路径。
+- **语义重锁不等于新宿主启动**：同 iteration/workflow 内保留已执行的 `direction-lock` 绑定；换新 iteration 走宿主文档化恢复。
 - **验收基线**：已确认 prototype revision 写入 `prototype_revision`/`prototype_confirmation` 作 visual 基线；nonvisual/`behavioral`/`none` 填 `N/A`。
 
 ## 1.3 Author the iteration package + compass
