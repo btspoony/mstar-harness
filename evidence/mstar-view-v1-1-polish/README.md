@@ -16,3 +16,5 @@ Files:
 - `70-mobile-nav.png` — 390px mobile sidebar.
 - `72-mobile-prototype-fit.png` — default Fit prototype viewport on mobile.
 - `85-desktop-deeplink-autoreveal.png` — window-outside Markdown deep-link auto-reveal.
+
+- `87-desktop-process-group-persist.png` — process-file group remains expanded after sidebar pagination/rerender.
