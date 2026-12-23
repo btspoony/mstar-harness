@@ -169,7 +169,7 @@ See [`ATTRIBUTION.md`](ATTRIBUTION.md) for third-party provenance (including `ps
 
 ### Review Workbench (`mstar view`)
 
-Review `Goal Contract`, sandboxed interactive prototypes, side-by-side `Base` vs `CP` visual evidence, and Steering Memos on one local, Tailscale, or LAN port. Shareable `/p/...` links open one focused packet (no unrelated bundles, no `.json` noise), and decisions append strictly to `owner-decisions.md` before agents read them back through `mstar view decisions`.
+Review `Goal Contract`, sandboxed interactive prototypes, side-by-side `Base` and `CP` visual evidence, and Steering Memos on one local, Tailscale, or LAN port. Shareable `/p/...` links open one focused packet and list only Markdown, image, and HTML prototype files in that bundle. Owner decisions append to `owner-decisions.md`, and agents read them back through `mstar view decisions`.
 
 | Decision & revision approval | Side-by-side visual evidence |
 | :---: | :---: |
@@ -180,17 +180,17 @@ mstar-harness view serve --bind tailscale --target <bundle-or-file>
 mstar-harness view decisions
 ```
 
-Flags, security boundary, focused deeplinks, and receipt format: [`docs/commands.md#review-packet-workbench-mstar-view`](docs/commands.md#review-packet-workbench-mstar-view).
+Read [`docs/commands.md#review-packet-workbench-mstar-view`](docs/commands.md#review-packet-workbench-mstar-view) for flags, security boundaries, focused deeplinks, and receipt format.
 
 ### Two-Lane Process Language (`harness config`)
 
-Git-tracked code, docs, and commits stay in English (declared in `.mstarc`), while local `.mstar/` process artifacts, `mstar verify` digests, and default `mstar view` chrome can follow your preferred language via `~/.mstar/config.ini` (global) or `.mstar/config.ini` (project). Pass `en` or `auto` instead of `zh` to switch back or follow preferences.
+Repository `.mstarc` keeps Git-tracked code, docs, and commits in English. Local `.mstar/` process artifacts, `mstar verify` digests, and default `mstar view` chrome read your language from `~/.mstar/config.ini` (global) or `.mstar/config.ini` (project). Pass `en` to use English, or pass `auto` to follow the preference chain.
 
 ```bash
 mstar-harness harness config --scope global --process-lang zh
 ```
 
-Precedence chain, `harness paths` output, and write safety: [`docs/commands.md#process-language-configuration-mstar-harness-config`](docs/commands.md#process-language-configuration-mstar-harness-config).
+Read [`docs/commands.md#process-language-configuration-mstar-harness-config`](docs/commands.md#process-language-configuration-mstar-harness-config) for the precedence chain, `harness paths` output, and write safety rules.
 
 ## Planning, Issues & Dashboard
 

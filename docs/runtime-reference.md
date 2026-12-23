@@ -138,7 +138,7 @@ Payload fields: reason (required) (string), references (requiredWhen: resolved) 
 
 **Views and the one write route.** `mstar-harness dashboard` serves five repository-scoped collaboration-only views (`overview`, `issues`, `issue-detail`, `issue-flow`, `milestones`; execution screens and `/api/runtime`, `/api/workflows`, `/api/iterations` are retired) on `127.0.0.1` (loopback only; GET only outside the one write path), plus `POST /api/milestones` — the bounded repository milestone create/edit/assign/remove route, guarded by the observed store revision (a stale observation answers `milestone.revision-conflict`) and by the engine's own validation. All five views have zero execution-store or projection dependency; no project selector or project detail view exists, and no other write path exists. Flags are listed by `mstar-harness dashboard --help`.
 
-For packet review and owner decisions see [`mstar view`](commands.md#review-packet-workbench-mstar-view); for two-lane process language preferences see [`mstar harness config`](commands.md#process-language-configuration-mstar-harness-config).
+Use [`mstar view`](commands.md#review-packet-workbench-mstar-view) for packet review and owner decisions. Use [`mstar harness config`](commands.md#process-language-configuration-mstar-harness-config) for two-lane process language preferences.
 
 **Passive workflow and Red/Yellow gates.** Workflow state is a passive ledger:
 

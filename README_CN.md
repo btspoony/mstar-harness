@@ -170,7 +170,7 @@ lead 审查轮次在获得 Owner 明确授权时发布 GitHub `COMMENT` 审查�
 
 ### 审查工作台（`mstar view`）
 
-在单个本地、Tailscale 或局域网端口审阅 `Goal Contract`、沙箱交互原型、`Base` 与 `CP` 并排视觉证据以及 Steering Memo。聚焦链接 `/p/...` 只打开单个包（无无关包、无 `.json` 噪音），决策仅追加写入 `owner-decisions.md`，再由 Agent 经 `mstar view decisions` 读回。
+在单个本地、Tailscale 或局域网端口审阅 `Goal Contract`、沙箱交互原型、`Base` 与 `CP` 并排视觉证据以及 Steering Memo。聚焦链接 `/p/...` 只打开目标包，仅列出该包内的 Markdown、图片和 HTML 原型文件。Owner 决策追加写入 `owner-decisions.md`，再由 Agent 经 `mstar view decisions` 读取。
 
 | 决策与修订审批 | 并排视觉证据对比 |
 | :---: | :---: |
@@ -181,17 +181,17 @@ mstar-harness view serve --bind tailscale --target <bundle-or-file>
 mstar-harness view decisions
 ```
 
-选项、安全边界、聚焦深链与回执格式：[`docs/commands.md#review-packet-workbench-mstar-view`](docs/commands.md#review-packet-workbench-mstar-view)。
+选项、安全边界、聚焦深链与回执格式见 [`docs/commands.md#review-packet-workbench-mstar-view`](docs/commands.md#review-packet-workbench-mstar-view)。
 
 ### 双轨过程文档语言（`harness config`）
 
-受 Git 跟踪的代码、文档与提交保持英文（声明于 `.mstarc`），而本地 `.mstar/` 过程文档、`mstar verify` 摘要与 `mstar view` 默认界面可经全局 `~/.mstar/config.ini` 或项目 `.mstar/config.ini` 切换为母语；改回 `en` 或 `auto` 可恢复英文或按偏好链自动解析。
+Git 跟踪的代码、文档和提交记录由 `.mstarc` 配置为英文。本地 `.mstar/` 过程文档、`mstar verify` 摘要和 `mstar view` 默认界面语言可在全局 `~/.mstar/config.ini` 或项目 `.mstar/config.ini` 中设为中文。传入 `en` 切回英文，传入 `auto` 按偏好链自动解析。
 
 ```bash
 mstar-harness harness config --scope global --process-lang zh
 ```
 
-优先级链、`harness paths` 输出与写入安全：[`docs/commands.md#process-language-configuration-mstar-harness-config`](docs/commands.md#process-language-configuration-mstar-harness-config)。
+优先级链、`harness paths` 输出和写入安全规则见 [`docs/commands.md#process-language-configuration-mstar-harness-config`](docs/commands.md#process-language-configuration-mstar-harness-config)。
 
 ## 计划看板、多模式 Issues 与本地 Dashboard
 

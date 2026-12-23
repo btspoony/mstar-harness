@@ -9,12 +9,12 @@ workflow diagrams.
 
 ## Review workbench screenshots
 
-Four `1280×800` PNG captures illustrate `mstar view` in English and Chinese:
+Four `1280×800` PNG captures show `mstar view` in English and Chinese:
 
-- `view-approval.png` (EN) and `view-approval.zh.png` (ZH) — decision and revision-approval deck for `notes:2099-01-01/checkout-redesign` (`goal-contract.md`, choice option with recommendation badge, `Approve r2+p2` / `Request changes`, and append-only `owner-decisions.md` hint).
-- `view-evidence.png` (EN) and `view-evidence.zh.png` (ZH) — side-by-side `Base` vs `CP1` visual evidence comparison for `evidence:2099-01-01-checkout-verify` (`on-track`, `captured`, `4e8a91c`, digest preview).
+- `view-approval.png` (EN) and `view-approval.zh.png` (ZH) show the decision and revision-approval deck for `notes:2099-01-01/checkout-redesign` (`goal-contract.md`, a recommended choice option, `Approve r2+p2`, `Request changes`, and the append-only `owner-decisions.md` hint).
+- `view-evidence.png` (EN) and `view-evidence.zh.png` (ZH) show the side-by-side `Base` and `CP1` visual evidence comparison for `evidence:2099-01-01-checkout-verify` (`on-track`, `captured`, `4e8a91c`, and the digest preview).
 
-All four captures were generated from isolated, purely synthetic showcase harnesses (`notes:2099-01-01/checkout-redesign` and `evidence:2099-01-01-checkout-verify`) served via local `mstar-harness view serve` with explicit `--lang en|zh` and temporary `HOME`, then captured via headless Chromium after token-stripping redirect. They contain no real project IDs, local paths, or session tokens.
+All four captures come from isolated synthetic bundles (`notes:2099-01-01/checkout-redesign` and `evidence:2099-01-01-checkout-verify`) served by local `mstar-harness view serve` with `--lang en|zh` and a temporary `HOME`. Headless Chromium captured each page after the token-stripping redirect. Every identifier, path, and figure in these captures is synthetic fixture data.
 
 ## Hand-authored hero assets
 
