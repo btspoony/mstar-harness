@@ -16,22 +16,30 @@ const makeTmpDir = (prefix: string) => {
 };
 
 let previousXdgConfigHome: string | undefined;
+let previousOpencodeConfig: string | undefined;
 let isolatedConfigHome = "";
 
 beforeEach(() => {
   previousXdgConfigHome = process.env.XDG_CONFIG_HOME;
+  previousOpencodeConfig = process.env.OPENCODE_CONFIG;
   isolatedConfigHome = makeTmpDir("opencode-v2-entry-config-");
   process.env.XDG_CONFIG_HOME = isolatedConfigHome;
+  delete process.env.OPENCODE_CONFIG;
 });
 
 afterEach(() => {
   if (previousXdgConfigHome === undefined) delete process.env.XDG_CONFIG_HOME;
   else process.env.XDG_CONFIG_HOME = previousXdgConfigHome;
+  if (previousOpencodeConfig === undefined) delete process.env.OPENCODE_CONFIG;
+  else process.env.OPENCODE_CONFIG = previousOpencodeConfig;
   for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-const makeContext = (userPreseed: Record<string, Record<string, unknown>> = {}) => {
-  const projectDir = makeTmpDir("opencode-v2-entry-project-");
+const makeContext = (
+  userPreseed: Record<string, Record<string, unknown>> = {},
+  options: { projectDir?: string } = {},
+) => {
+  const projectDir = options.projectDir ?? makeTmpDir("opencode-v2-entry-project-");
   const agents = new Map<string, Record<string, unknown>>([
     ["orchestrator", { name: "Orchestrator", model: "user/provider-model", ...userPreseed["orchestrator"] }],
   ]);
@@ -195,6 +203,71 @@ describe("OpenCode V2 native entry registration", () => {
       JSON.stringify({ default_agent: "build" }),
       "utf8",
     );
+    const fixture = makeContext();
+    await runSetup(fixture.context);
+    expect(fixture.defaultCalls).toEqual([]);
+  });
+
+  test("respects JSONC comments and trailing commas in project opencode.jsonc", async () => {
+    const fixture = makeContext();
+    fs.writeFileSync(
+      path.join(fixture.projectDir, "opencode.jsonc"),
+      `{
+        // explicit default agent
+        "default_agent": "build", /* block comment */
+      }`,
+      "utf8",
+    );
+    await runSetup(fixture.context);
+    expect(fixture.defaultCalls).toEqual([]);
+  });
+
+  test("respects an explicit default_agent in .opencode/opencode.json", async () => {
+    const fixture = makeContext();
+    const projectConfigDir = path.join(fixture.projectDir, ".opencode");
+    fs.mkdirSync(projectConfigDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(projectConfigDir, "opencode.json"),
+      JSON.stringify({ default_agent: "build" }),
+      "utf8",
+    );
+    await runSetup(fixture.context);
+    expect(fixture.defaultCalls).toEqual([]);
+  });
+
+  test("respects an explicit default_agent in an ancestor directory config", async () => {
+    const outerDir = makeTmpDir("opencode-v2-entry-ancestor-");
+    const projectDir = path.join(outerDir, "nested", "project");
+    fs.mkdirSync(projectDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(outerDir, "opencode.json"),
+      JSON.stringify({ default_agent: "build" }),
+      "utf8",
+    );
+    const fixture = makeContext({}, { projectDir });
+    await runSetup(fixture.context);
+    expect(fixture.defaultCalls).toEqual([]);
+  });
+
+  test("respects an explicit global default_agent in opencode.jsonc", async () => {
+    const globalDir = path.join(isolatedConfigHome, "opencode");
+    fs.mkdirSync(globalDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(globalDir, "opencode.jsonc"),
+      `{
+        "default_agent": "build", // trailing comma next
+      }`,
+      "utf8",
+    );
+    const fixture = makeContext();
+    await runSetup(fixture.context);
+    expect(fixture.defaultCalls).toEqual([]);
+  });
+
+  test("respects an explicit default_agent in OPENCODE_CONFIG", async () => {
+    const configFile = path.join(makeTmpDir("opencode-v2-entry-env-"), "custom-config.jsonc");
+    fs.writeFileSync(configFile, `{ "default_agent": "build", }`, "utf8");
+    process.env.OPENCODE_CONFIG = configFile;
     const fixture = makeContext();
     await runSetup(fixture.context);
     expect(fixture.defaultCalls).toEqual([]);
