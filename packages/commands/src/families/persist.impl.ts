@@ -16,7 +16,7 @@ import { kindSchema, type PersistKind, type PersistVerb } from "./persist.js";
  * inside the asynchronous `execute` boundary, so publishing the catalog never
  * initializes `review-qc` or `workflow`.
  */
-export type PersistInput = {
+type PersistInput = {
   kind: string; key: string; input?: string; file?: string; store?: string; schema?: string; harness?: string;
   validate?: boolean; versioned?: boolean;
 };

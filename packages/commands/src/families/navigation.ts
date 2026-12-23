@@ -122,7 +122,7 @@ export function scopedArgv(argv: readonly string[], scope: NavigationScope): str
  * like a remaining gap — no terminal write is ever advertised on a guess.
  * see packages/engine/src/domains/workflow/execution-discard.ts (already-recorded promotionGaps)
  */
-export type TerminalRepairStep = "discard" | "retry" | "escalate";
+type TerminalRepairStep = "discard" | "retry" | "escalate";
 export function terminalRepairStep(details: Record<string, unknown> | undefined): TerminalRepairStep {
   const gaps = details?.promotionGaps;
   if (!Array.isArray(gaps) || gaps.length > 0) return "escalate";
@@ -204,7 +204,7 @@ export function bindArgv(workflow: string, identity?: string): string[] {
 // One close argv per open finding: the refusal lists every issue, in order, and the
 // builder is imported so its runtime operands stay outside the single-file token proof.
 // see packages/engine/src/application/execution-coordination.ts (findingsOpenRefusal)
-export function issueCloseArgv(workflow: string, plan: string, issue: string): string[] {
+function issueCloseArgv(workflow: string, plan: string, issue: string): string[] {
   return ["mstar", "plan", "issue-close", "--workflow", workflow, "--plan", plan,
     "--issue", issue, "--disposition", "<disposition>", "--expect-issue", "<issue-revision>",
     "--file", "<absolute-evidence.json>"];

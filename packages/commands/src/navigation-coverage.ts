@@ -10,12 +10,12 @@ import type { CommandDefinition, CommandEnvelope, InvocationContext } from "./ty
  */
 export type OutcomeCell = TerminalReason;
 
-export type CommandOutcomeCells = Readonly<{
+type CommandOutcomeCells = Readonly<{
   ok: TerminalReason;
   refused: TerminalReason;
 }>;
 
-export type OutcomeClassification = Readonly<Record<string, CommandOutcomeCells>>;
+type OutcomeClassification = Readonly<Record<string, CommandOutcomeCells>>;
 
 const TERMINAL_REASONS: Readonly<Record<TerminalReason, true>> = {
   "root-unresolved": true,

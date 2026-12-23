@@ -12,7 +12,7 @@ import type { DashboardView } from "@mstar-harness/engine/application";
 export { MAX_DASHBOARD_SEARCH_LENGTH, dashboardFailure, dashboardFilters, readDashboardView } from "@mstar-harness/engine/application";
 
 /** The fixed list routes; `/api/<resource>/<id>` selects the detail view. */
-export const DASHBOARD_API_VIEWS = {
+const DASHBOARD_API_VIEWS = {
   "/api/issues": "issues",
   "/api/issue-flow": "issue-flow",
   "/api/milestones": "milestones",
