@@ -9,7 +9,7 @@ import type { ReactNode } from "react";
 
 
 export type FieldProps = {
-  /** Localized field label (Task 5 owns the string). */
+  /** Localized field label. see packages/ui/README.md */
   label: string;
   children: ReactNode;
   /** Monospace value — ids, paths, timestamps, enum values. */

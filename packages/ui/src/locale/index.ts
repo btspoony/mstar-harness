@@ -2,10 +2,12 @@
  * The locale surface: two dictionaries, one shape, and the per-screen copy
  * objects the screens already take as props.
  *
- * The screens were written prop-driven on purpose — Task 5 is what fills those
- * props, rather than a rewrite of every screen. `copyFor(locale)` is the seam:
- * each section of the dictionary *is* the matching screen's copy object, so a
- * screen needs no adapter and a dictionary change cannot leave one screen behind.
+ * The screens take copy as props, filled by `copyFor(locale)` rather than a
+ * per-screen lookup. That is the seam: each section of the dictionary *is* the
+ * matching screen's copy object, so a screen needs no adapter and a dictionary
+ * change cannot leave one screen behind.
+ *
+ * see packages/ui/README.md
  */
 import { en, type Copy } from "./en.ts";
 import { zh } from "./zh.ts";

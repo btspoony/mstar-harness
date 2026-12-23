@@ -13,7 +13,7 @@ export type PagerProps = {
   pageSize: number;
   /** Called with the next offset; the caller owns the URL. */
   onOffsetChange: (offset: number) => void;
-  /** Localized labels; Task 5 owns the strings. */
+  /** Localized labels. see packages/ui/README.md */
   previousLabel: string;
   nextLabel: string;
   /** Localized `X–Y of N` builder. */

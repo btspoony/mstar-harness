@@ -1,10 +1,9 @@
 /**
  * `@mstar-harness/ui` — the host-agnostic presentation layer.
  *
- * Consumed as TypeScript source, shipped as type declarations only (plan
- * Technical decisions §1): a JS build would be a second artifact to keep in
- * step with the source both hosts already bundle, and a copied CSS file could
- * drift from the tokens beside it.
+ * Consumed as TypeScript source, shipped as type declarations only: a JS
+ * build would be a second artifact to keep in step with the source both hosts
+ * already bundle, and a copied CSS file could drift from the tokens beside it.
  * see packages/ui/README.md
  *
  * The stylesheets are side-effect imports; a host that wants only the tokens
@@ -24,7 +23,7 @@ export * from "./view-model/overview.ts";
 export * from "./view-model/collaboration.ts";
 
 /**
- * The primitives (Task 3). Each is exported by name, not by a namespace glob:
+ * The primitives. Each is exported by name, not by a namespace glob:
  * the API both hosts mount should be readable in one list, and a component that
  * later stops existing (a `Sparkline` with the trend it drew) disappears from
  * this file rather than lingering behind a wildcard.
@@ -63,7 +62,7 @@ export type { NavItem, NavProps } from "./components/Nav.tsx";
 export type { AppliedFilter, FilterBarProps, FilterField, FilterOption } from "./components/FilterBar.tsx";
 
 /**
- * The business screens (Task 4), one batch at a time. Each takes its data, its
+ * The business screens. Each takes its data, its
  * copy and its compact/locale decisions as props: fetching, routing and the host
  * shell stay with the adapter, and every absence arm it renders was resolved by
  * `state.ts` before it arrived.
@@ -81,7 +80,7 @@ export type { MilestonesCopy, MilestonesProps } from "./screens/Milestones.tsx";
 export type { AssignableIssue, AssignableIssuesRead, CreateDraft, MilestoneDraftStore, MilestoneWriteSurface } from "./screens/Milestones.tsx";
 
 /**
- * The bilingual dictionary and the provider (Task 5).
+ * The bilingual dictionary and the provider.
  *
  * A screen's `*Copy` prop stays the shape; the dictionary is what fills it in
  * each locale, and `useCopy()` is how a host hands it down.
@@ -100,7 +99,7 @@ export const MS_THEME_ATTRIBUTE = "data-ms-theme" as const;
  * The status tone vocabulary, in the order `DESIGN.md` § Status treatments
  * lists it. The values are owned by `view-model/status.ts` so the transform
  * layer and the components cannot disagree about them; re-exported here because
- * `StatusDot` (Task 3) takes one.
+ * `StatusDot` takes one.
  */
 export const MS_TONES = TONES;
 
