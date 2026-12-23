@@ -438,4 +438,28 @@ describe("default-on Owner workbench presentation contract", () => {
     expect(corpus).toMatch(/stop the listener/i);
     expect(corpus).toMatch(/confirmation or close/i);
   });
+
+  test("the four Owner-preview surfaces reuse a listener only when reachable with the requested bundle and settings", () => {
+    const settings = ["target", "bind", "lang", "read-only", "trust-proxy"];
+    const englishSurfaces = [
+      ["skills/orche/references/anchor-prepare.md", anchorPrepare],
+      ["skills/mstar-prepare/SKILL.md", prepareSkill],
+      ["skills/mstar-use-cli/SKILL.md", useCliSkill],
+    ] as const;
+    for (const [rel, doc] of englishSurfaces) {
+      const line = doc.split("\n").find((l) => /reuse an active listener/i.test(l)) ?? "";
+      expect(line, rel).toMatch(/reuse an active listener only (?:if|when) reachable (?:in )?(?:this|the current) session/i);
+      expect(line, rel).toMatch(/target\/config(?:uration)? includes the requested bundle/i);
+      for (const setting of settings) {
+        expect(line, rel).toContain(setting);
+      }
+      expect(line, rel).toMatch(/else start (?:a new listener|one)/i);
+    }
+    const phasePreview = phaseOne.split("\n").find((line) => line.includes("mstar-harness view serve --target <iteration-id>")) ?? "";
+    expect(phasePreview).toMatch(/仅当[^\n]*session[^\n]*可达且[^\n]*target\/配置[^\n]*(?:包含|含)所请求 bundle/);
+    expect(phasePreview).toMatch(/所需设置[^\n]*时复用[^\n]*否则(?:另启|启动新监听)/);
+    for (const setting of settings) {
+      expect(phasePreview).toContain(setting);
+    }
+  });
 });
