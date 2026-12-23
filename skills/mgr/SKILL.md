@@ -16,7 +16,7 @@ description: "Use when launching an `orche` `handoff` middle-layer lead (optiona
 
 ## Load Order
 
-Load on demand: `mstar-dispatch-gates`, `mstar-host` (native subagents for `drt`). Workload: shadow verify → `mgr/references/async-shadow-verification.md`; arena/adversarial/TSV → `mgr/references/adversarial-and-arena.md`; audit/PR → `mstar-audit`/`mstar-pr-loop`; findings → `mstar-collaboration`; E2E → `mstar-e2e`; `orche`/`pm`/fallback → `orche/references/channel.md`.
+Entry loads `mstar-dispatch-gates` (core-free for Layer 0 thin entries). Load on demand: `mstar-host` (native subagents for `drt`); workload: shadow verify → `mgr/references/async-shadow-verification.md`; arena/adversarial/TSV → `mgr/references/adversarial-and-arena.md`; audit/PR → `mstar-audit`/`mstar-pr-loop`; findings → `mstar-collaboration`; E2E → `mstar-e2e`; `orche`/`pm`/fallback → `orche/references/channel.md`.
 
 ## Workflows
 
