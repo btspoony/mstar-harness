@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,7 +14,29 @@ function record(value: unknown): Record<string, unknown> {
 }
 
 const cleanup: string[] = [];
+let savedHome: string | undefined;
+let savedUserProfile: string | undefined;
+let savedProcessLang: string | undefined;
+let isolatedHome = "";
+
+beforeEach(() => {
+  savedHome = process.env.HOME;
+  savedUserProfile = process.env.USERPROFILE;
+  savedProcessLang = process.env.MSTAR_PROCESS_LANG;
+  isolatedHome = realpathSync(mkdtempSync(join(tmpdir(), "mstar-view-family-home-")));
+  cleanup.push(isolatedHome);
+  process.env.HOME = isolatedHome;
+  delete process.env.USERPROFILE;
+  delete process.env.MSTAR_PROCESS_LANG;
+});
+
 afterEach(() => {
+  if (savedHome === undefined) delete process.env.HOME;
+  else process.env.HOME = savedHome;
+  if (savedUserProfile === undefined) delete process.env.USERPROFILE;
+  else process.env.USERPROFILE = savedUserProfile;
+  if (savedProcessLang === undefined) delete process.env.MSTAR_PROCESS_LANG;
+  else process.env.MSTAR_PROCESS_LANG = savedProcessLang;
   for (const dir of cleanup.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -506,6 +528,59 @@ decisions:
 
     const pending = await executeCommand("view.decisions", { harness, pending: true }, context);
     expect(record(Reflect.get(pending, "data")).records).toEqual([]);
+  });
+});
+
+describe("view serve language preference resolution", () => {
+  test("passes resolved global config language and separates listener keys when config changes", async () => {
+    const harness = harnessRoot();
+    mkdirSync(join(isolatedHome, ".mstar"), { recursive: true });
+    writeFileSync(join(isolatedHome, ".mstar", "config.ini"), "[language]\nprocess=zh\n", "utf8");
+    const fake = effects();
+    const context = invocation(process.cwd(), fake);
+
+    const first = await executeCommand("view.serve", { harness }, context);
+    expect(first.status).toBe("ok");
+    expect(fake.starts).toHaveLength(1);
+    expect(fake.starts[0]).toMatchObject({ harnessDir: harness, lang: "zh" });
+
+    const reused = await executeCommand("view.serve", { harness, lang: "auto" }, context);
+    expect(reused.status).toBe("ok");
+    expect(fake.starts).toHaveLength(1);
+
+    writeFileSync(join(harness, "config.ini"), "[language]\nprocess=en\n", "utf8");
+    const switched = await executeCommand("view.serve", { harness, lang: "auto" }, context);
+    expect(switched.status).toBe("ok");
+    expect(fake.starts).toHaveLength(2);
+    expect(fake.starts[1]).toMatchObject({ harnessDir: harness, lang: "en" });
+  });
+
+  test("refuses invalid MSTAR_PROCESS_LANG for auto while keeping explicit --lang authoritative", async () => {
+    const harness = harnessRoot();
+    process.env.MSTAR_PROCESS_LANG = "fr";
+    const fake = effects();
+    const context = invocation(process.cwd(), fake);
+
+    const refused = await executeCommand("view.serve", { harness, lang: "auto" }, context);
+    expect(refused).toMatchObject({
+      version: 1,
+      command: "view.serve",
+      status: "refused",
+      code: "language.invalid-value",
+      exitCode: 1,
+    });
+    const recovery = String(record(refused.details).recovery ?? Reflect.get(refused, "recovery") ?? "");
+    expect(recovery).toContain("MSTAR_PROCESS_LANG");
+    expect(recovery).toContain("config.ini");
+    expect(recovery).toContain(".mstarc");
+    expect(recovery).toContain("mstar view serve --lang");
+    expect(recovery).toContain("mstar harness config --process-lang");
+    expect(fake.starts).toHaveLength(0);
+
+    const explicit = await executeCommand("view.serve", { harness, lang: "en" }, context);
+    expect(explicit.status).toBe("ok");
+    expect(fake.starts).toHaveLength(1);
+    expect(fake.starts[0]).toMatchObject({ harnessDir: harness, lang: "en" });
   });
 });
 
