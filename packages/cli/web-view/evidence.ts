@@ -26,35 +26,49 @@ function normalizeCheckpoint(raw: string): string | null {
 
 /** Parse a bundle-relative capture path into normalized checkpoint, scenario, and optional attempt. */
 export function parseEvidenceCapturePath(bundleRelPath: string): ParsedEvidenceCapture | null {
-  const parts = bundleRelPath.replace(/\\/g, "/").split("/").filter(Boolean);
+  const rawParts = bundleRelPath.replace(/\\/g, "/");
+  if (rawParts.endsWith("/")) return null;
+  const parts = rawParts.split("/").filter(Boolean);
+  if (parts.length === 0 || parts.some((segment) => segment === "." || segment === "..")) {
+    return null;
+  }
   const filename = parts.pop() ?? "";
   const stem = filename.replace(/\.[^.]+$/, "");
 
   let checkpoint: string | null = null;
   let attempt: string | undefined;
+  let inWrapper = false;
   const rest: string[] = [];
 
   for (const segment of parts) {
-    if (WRAPPER_DIR.test(segment)) continue;
+    if (WRAPPER_DIR.test(segment)) {
+      inWrapper = true;
+      continue;
+    }
     const directCp = normalizeCheckpoint(segment);
     if (directCp) {
       if (checkpoint === null) checkpoint = directCp;
       continue;
     }
-    if (ATTEMPT_ID_DIR.test(segment)) {
-      if (attempt === undefined) attempt = segment;
-      continue;
-    }
-    if (BASE_ATTEMPT_DIR.test(segment)) {
-      if (checkpoint === null) checkpoint = "Base";
-      if (attempt === undefined) attempt = segment;
-      continue;
-    }
-    const cpAttempt = CP_ATTEMPT_DIR.exec(segment);
-    if (cpAttempt) {
-      if (checkpoint === null) checkpoint = `CP${cpAttempt[1]}`;
-      if (attempt === undefined) attempt = segment;
-      continue;
+    if (!inWrapper && attempt === undefined) {
+      if (ATTEMPT_ID_DIR.test(segment)) {
+        attempt = segment;
+        continue;
+      }
+      if (BASE_ATTEMPT_DIR.test(segment) && (checkpoint === null || checkpoint === "Base")) {
+        checkpoint = "Base";
+        attempt = segment;
+        continue;
+      }
+      const cpAttempt = CP_ATTEMPT_DIR.exec(segment);
+      if (cpAttempt) {
+        const parsedCp = `CP${cpAttempt[1]}`;
+        if (checkpoint === null || checkpoint === parsedCp) {
+          checkpoint = parsedCp;
+          attempt = segment;
+          continue;
+        }
+      }
     }
     rest.push(segment);
   }
@@ -113,7 +127,9 @@ function lookupSelectedAttempt(
   if (!selectedAttempts) return undefined;
   return isAttemptMap(selectedAttempts)
     ? selectedAttempts.get(checkpointKey)
-    : selectedAttempts[checkpointKey];
+    : Object.hasOwn(selectedAttempts, checkpointKey)
+      ? selectedAttempts[checkpointKey]
+      : undefined;
 }
 
 function pickAttempt<C extends CaptureLike>(

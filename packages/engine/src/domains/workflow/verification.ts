@@ -18,7 +18,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   extractFrontmatterAndBody,
   fencedCodeTracker,
@@ -570,9 +570,29 @@ type SddBoundaryContext = {
   planId?: string;
 };
 
+function normalizeForBoundaryCompare(value: string): string {
+  return process.platform === "darwin" || process.platform === "win32" ? value.toLowerCase() : value;
+}
+
 function isSameOrInsideDir(candidate: string, dir: string): boolean {
-  const rel = relative(dir, candidate);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  const rel = relative(normalizeForBoundaryCompare(dir), normalizeForBoundaryCompare(candidate));
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+function realpathNearestAncestor(targetPath: string): string {
+  const trailing: string[] = [];
+  let cursor = resolve(targetPath);
+  while (!existsSync(cursor)) {
+    const parent = dirname(cursor);
+    if (parent === cursor) return resolve(targetPath);
+    trailing.unshift(basename(cursor));
+    cursor = parent;
+  }
+  try {
+    return join(realpathSync(cursor), ...trailing);
+  } catch {
+    return resolve(targetPath);
+  }
 }
 
 function sddBoundaryRoots(harnessRoot: string): string[] {
@@ -607,7 +627,7 @@ function sddBoundaryRecovery(ctx: SddBoundaryContext): string {
 function assertNotInsideSddDir(targetPath: string, ctx: SddBoundaryContext, field: string): void {
   const sddRoots = sddBoundaryRoots(ctx.harnessRoot);
   const lexicalTarget = resolve(targetPath);
-  const candidates = new Set<string>([lexicalTarget]);
+  const candidates = new Set<string>([lexicalTarget, realpathNearestAncestor(lexicalTarget)]);
   if (existsSync(lexicalTarget)) {
     try {
       candidates.add(realpathSync(lexicalTarget));
@@ -1093,7 +1113,7 @@ function renderDigest(manifest: VerificationManifest): string {
     `- goal_contract: ${goalContractSummary}`,
     `- base_sha: ${manifest.base_sha ?? "N/A"}`,
     `- base_status: ${manifest.base_status ?? "N/A"}`,
-    `- base_reason: ${manifest.base_reason ?? "N/A"}`,
+    `- base_reason: ${manifest.base_reason !== null ? cell(manifest.base_reason) : "N/A"}`,
     `- declared_checkpoints: ${manifest.declared_checkpoints.length > 0 ? manifest.declared_checkpoints.join(", ") : "N/A"}`,
     `- attempts: ${manifest.attempts.length}`,
     `- paired_captures: ${pairedCount} / ${manifest.attempts.length}`,
@@ -1903,7 +1923,6 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
     ...(input.planId === undefined ? {} : { planId: input.planId }),
   };
   const existingManifest = existsSync(paths.manifestPath) ? readManifest(paths) : null;
-  const surfaceHint = existingManifest?.verification_surface ?? "unspecified";
   const cadenceHint = existingManifest?.verification_cadence ?? "ad-hoc";
   const warnings: string[] = [];
 
@@ -1943,34 +1962,37 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
     );
   }
 
-  const effectiveBase = resolveBaseState(existingManifest, validatedBase, isPaired);
-  const featureAbsentOk = hasFeatureAbsentBaseline(effectiveBase.base_status, effectiveBase.base_reason);
-  if (
-    (surfaceHint === "visual" && !isPaired && !featureAbsentOk) ||
-    (cadenceHint === "async-sidecar" && isSingleObs && !featureAbsentOk)
-  ) {
-    const reasonLabel = surfaceHint === "visual"
-      ? "Visual verification requires paired Base and CP observations or an explicit feature-absent baseline."
-      : "async-sidecar verification requires paired Base and CP observations instead of an unpaired lone observation.";
-    throw new VerificationError(
-      "verify.base-missing",
-      `${reasonLabel} ${baseMissingRecovery(input.harnessRoot, input.workflowId, input.planId, existingManifest?.base_sha)}`,
-      {
-        verification_surface: surfaceHint,
-        verification_cadence: cadenceHint,
-        base_status: effectiveBase.base_status,
-        base_sha: existingManifest?.base_sha ?? null,
-      },
-    );
-  }
-
   const goalContract = resolveGoalContract(input.goal, input.goalFile);
 
   return withManifestLock(paths, () => {
     const manifestExisted = existsSync(paths.manifestPath);
+    const lockedManifest = manifestExisted ? readManifest(paths) : null;
+    const lockedSurface = lockedManifest?.verification_surface ?? "unspecified";
+    const lockedCadence = lockedManifest?.verification_cadence ?? "ad-hoc";
+    const effectiveBase = resolveBaseState(lockedManifest, validatedBase, isPaired);
+    const featureAbsentOk = hasFeatureAbsentBaseline(effectiveBase.base_status, effectiveBase.base_reason);
+    if (
+      (lockedSurface === "visual" && !isPaired && !featureAbsentOk) ||
+      (lockedCadence === "async-sidecar" && isSingleObs && !featureAbsentOk)
+    ) {
+      const reasonLabel = lockedSurface === "visual"
+        ? "Visual verification requires paired Base and CP observations or an explicit feature-absent baseline."
+        : "async-sidecar verification requires paired Base and CP observations instead of an unpaired lone observation.";
+      throw new VerificationError(
+        "verify.base-missing",
+        `${reasonLabel} ${baseMissingRecovery(input.harnessRoot, input.workflowId, input.planId, lockedManifest?.base_sha)}`,
+        {
+          verification_surface: lockedSurface,
+          verification_cadence: lockedCadence,
+          base_status: effectiveBase.base_status,
+          base_sha: lockedManifest?.base_sha ?? null,
+        },
+      );
+    }
+
     let manifest: VerificationManifest;
-    if (manifestExisted) {
-      manifest = readManifest(paths);
+    if (lockedManifest !== null) {
+      manifest = lockedManifest;
       assertPrototypeRevisionMatches(
         input.workflowId,
         paths.manifestPath,

@@ -2947,6 +2947,23 @@ describe("verification runtime", () => {
     expect(vsStatus.base_reason).toBe("New visual route absent at base SHA");
     expect(vsStatus.warnings.some((w) => w.includes("feature-absent baseline"))).toBe(false);
 
+    const dotDotObs = join(harness, "sdd", "..obs.txt");
+    mkdirSync(join(harness, "sdd"), { recursive: true });
+    writeFileSync(dotDotObs, "clean\n", "utf8");
+    expectVerificationError(
+      () =>
+        buildVerificationPacket({
+          harnessRoot: harness,
+          workflowId: "wf-vs",
+          planId: "p-visual-sync",
+          cp: "CP9",
+          observationPath: dotDotObs,
+          baseStatus: "feature-absent",
+          baseReason: "Boundary check",
+        }),
+      "verify.invalid-input",
+    );
+
     const vsSecondPkt = buildVerificationPacket({
       harnessRoot: harness,
       workflowId: "wf-vs",

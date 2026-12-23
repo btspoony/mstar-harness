@@ -817,7 +817,7 @@ function renderSidebar(): void {
 
 function baseStatusPillClass(status: string): string {
   if (status === "feature-absent") return "pill-accent";
-  if (status === "present" || status === "captured") return "pill-success";
+  if (status === "captured") return "pill-success";
   return "pill-neutral";
 }
 
@@ -1060,8 +1060,9 @@ function pickGreenfieldPrototype(packet: PacketItem): ClientViewFile | undefined
 
 function greenfieldHeadline(evidence: ViewEvidenceSummary | undefined): string {
   const dict = t();
-  if (evidence?.baseSha) {
-    return dict.greenfieldBaseline.replace("{sha}", evidence.baseSha.slice(0, 7));
+  const sha = evidence?.baseSha?.trim();
+  if (sha) {
+    return dict.greenfieldBaseline.replace("{sha}", () => sha.slice(0, 7));
   }
   return dict.greenfieldBaselineNoSha;
 }
@@ -1995,8 +1996,8 @@ function bindEvents(): void {
     }
     const fileBtn = closest("[data-select-file]");
     if (fileBtn) {
-      const [bundleId, relPath] = fileBtn.dataset.selectFile!.split("|");
-      void selectFile(bundleId!, relPath!);
+      const [bundleId, relPath] = splitPair(fileBtn.dataset.selectFile!);
+      void selectFile(bundleId, relPath);
       return;
     }
     const pktBtn = closest("[data-select-pkt]");

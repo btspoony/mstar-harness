@@ -278,6 +278,19 @@ describe("evidence.ts Base vs CP capture pairing", () => {
     )[0]!;
     expect(mapOverride.checkpoints[0]!.capture?.attempt).toBe("att-001");
     expect(mapOverride.base?.attempt).toBe("base-002");
+
+    expect(parseEvidenceCapturePath("base/../secret.png")).toBeNull();
+    expect(parseEvidenceCapturePath("cp-1/att-001/../base/desktop.png")).toBeNull();
+    expect(parseEvidenceCapturePath("base/")).toBeNull();
+    expect(parseEvidenceCapturePath("cp-1/att-001/captures/base-form/desktop.png")).toEqual({
+      checkpoint: "CP1",
+      scenario: "base-form/desktop",
+      attempt: "att-001",
+    });
+    expect(parseEvidenceCapturePath("cp-1/base-view/desktop.png")).toEqual({
+      checkpoint: "CP1",
+      scenario: "base-view/desktop",
+    });
   });
 });
 
