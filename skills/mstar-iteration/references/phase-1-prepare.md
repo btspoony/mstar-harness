@@ -43,16 +43,16 @@ Direct skill entry defaults to `interactive` direction lock; explicit caller opt
 | `autonomous` | 仅显式声明 `Direction lock mode: autonomous` 或书面 opt-in | 代码调研 → 排序 → 锁定推荐方向并落盘 rationale（细则 → `references/autonomous-direction-lock.md`） |
 
 - **宿主 Plan UX（interactive）**：同一 session plan 维护大纲、推荐 branch policy 与 rationale（不用宿主 Todo、不另开 plan）；反馈结束仅追问剩余阻塞缺口。§1.2.5 前不写正式 compass/plans/specs。
-- **Branch policy gate（interactive）**：未明示 `iteration_base_branch`/`target_branch` 时核查当前分支并确认（不因默认分支存在而自动采用；门禁 → `mstar-branch-worktree/references/branch-authorization-and-policy.md`）。`autonomous` 解析顺序与缺失 STOP → `references/autonomous-direction-lock.md`。
-- 不在未显式 opt-in 时自行切换到 `autonomous`。
+- **Branch policy gate（interactive）**：未明示 `iteration_base_branch`/`target_branch` 时核查当前分支并确认（不自动采用默认分支；门禁 → `mstar-branch-worktree/references/branch-authorization-and-policy.md`）。`autonomous` 解析顺序与缺失 STOP → `references/autonomous-direction-lock.md`。
+- 未显式 opt-in 不自行切换到 `autonomous`。
 
 ### 1.2.5 Prototype checkpoint — before formal authoring
 
 有已确认 `orche` Anchor Bundle 时按引用继承、免重跑；否则按目标形态判定（对齐 `orche/references/anchor-prepare.md`，zero ceremony）：
 
-- **Visual UI / 多屏 UX / 高歧义体验**：在 `{ITERATION_DIR}/<iteration-id>/prototypes/` 跑 `mstar-prepare` § Workflow 3–5 保留 HTML 原型；`interactive` 须显式确认当前 revision，`autonomous`（仅显式 opt-in）保留 HTML/Markdown/JSON 及 rationale 与 disposition。
+- **Visual UI / 多屏 UX / 高歧义体验**：在 `{ITERATION_DIR}/<iteration-id>/prototypes/` 跑 `mstar-prepare` § Workflow 3–5 保留 HTML 原型；`interactive` 须显式确认当前 revision；`autonomous`（仅显式 opt-in）保留 HTML/Markdown/JSON、rationale、disposition。
 - **开放行为契约 / CLI UX**：推荐轻量 Goal Contract + 可选文本/transcript/状态预览，不强求 HTML。**非 UI / backend / refactor / doc 迭代**：跳过 HTML 原型与 `prototyper`，记 `N/A` 直接进入 §1.3（不造仪式原型）。
-- **Owner preview**：CLI 可达、Owner 面向 session 时，展示前主动后台启动 `mstar-harness view serve --target <iteration-id>`（当前 session 可达则复用该 root 监听，否则启动；Tailscale `100.64.0.0/10`/远程用 `--bind tailscale`，否则 `127.0.0.1`；`--lang <zh|en>` 匹配 Owner 语言；tokenized workbench URL 为主、原始路径其次；Owner 确认/关闭后停止监听）；CLI/端口绑定受限时回退 raw/Plan-mode 链接。
+- **Owner preview**：CLI 可达、Owner 面向 session 时，展示前主动后台启动 `mstar-harness view serve --target <iteration-id>`（仅当当前 session 可达且 target/配置含所请求 bundle 与所需设置（target、bind、lang、read-only、trust-proxy）时复用，否则另启；Tailscale `100.64.0.0/10`/远程用 `--bind tailscale`，否则 `127.0.0.1`；`--lang <zh|en>` 匹配 Owner 语言；tokenized workbench URL 为主、原始路径其次；Owner 确认/关闭后停止监听）；CLI/端口绑定受限时回退 raw/Plan-mode 链接。
 - **Plan mode**：需原型时在同 session plan 链接临时 HTML，确认前反馈结束不算批准（`mstar-host/references/plan-mode-bridge.md`）。
 
 **出口**：UI 目标保留已确认当前设计（或 autonomous disposition）且无阻塞疑问；非 UI 记 `N/A`。实质变更重确认；方向变更重开 §1.2。
@@ -122,7 +122,7 @@ plans: []
 
 ## 1.4 迭代身份载体（execution + collaboration）
 
-迭代 identity、compass 指针与归属存放在 `{HARNESS_DIR}/store.db`（本地默认 gitignored，长期事实保留在 compass 与 collaboration 记录）。`{ITERATION_DIR}/README.md` 仅为散文导览；文档根即权威，不维护注册表。唯一登记入口是 §1.5 `mstar iteration run`。
+迭代 identity、compass 指针与归属存放在 `{HARNESS_DIR}/store.db`（本地默认 gitignored；长期事实见 compass/collaboration 记录）。`{ITERATION_DIR}/README.md` 仅为散文导览；文档根即权威，不维护注册表。唯一登记入口是 §1.5 `mstar iteration run`。
 
 ## 1.5 登记执行状态（formal iteration 必填）
 
@@ -133,10 +133,10 @@ plans: []
 > Execute the active host reference's `## Host hooks` declaration for `direction-lock`; this file defines no host action.
 
 - **ACTIVE 注册**：`mstar iteration run --operation <id>` 原子写入 workflow / Todo plan 行 / `execution_registry` 并发布 receipt（契约 → `mstar-artifacts/references/plan-workflow-lifecycle-contract.md` §4a；flags → `mstar iteration run --help`）。注册不授权实现。
-- **锚点与路径解析**：workflow `branch` 锚定 `base`（=`iteration_base_branch`）与 `target`（=PR 目标），须与 compass 一致。各 plan 行 `file` 仅接受规范绝对路径 `{PLAN_DIR}/<plan-id>.md` 或规范化 harness 相对路径（拒绝 `.mstar/plans/<id>.md` 仓库相对拼写）。`metadata.iteration_refs` 由 producer 派生；退役字段 `spec_integration_branch` / `merge_target` 会被拒绝。
+- **锚点与路径解析**：workflow `branch` 锚定 `base`（=`iteration_base_branch`）与 `target`（=PR 目标），须与 compass 一致。各 plan 行 `file` 仅接受规范绝对路径 `{PLAN_DIR}/<plan-id>.md` 或规范化 harness 相对路径（拒绝 `.mstar/plans/<id>.md` 仓库相对拼写）。`metadata.iteration_refs` 由 producer 派生；退役字段 `spec_integration_branch`/`merge_target` 会被拒绝。
 - **重试与 phase 写入**：相同意图与 fingerprint 的 `mstar iteration run` 重试返回原 receipt；意图冲突报 `execution.operation-conflict`。Prepare 省略 `--operation` 只读 receipt；phase 迁移缺 `--operation` 报 `iteration.run.operation-required`。
-- **中途修订与席位恢复**：不手改受保护状态。`mstar plan status` 读行；安全缺漏由 auto-prepare 补齐，显式修订用 `mstar plan prepare`（source worktree/branch、PM Acceptance gate、findings cleanup）；`mstar worktree register` / `mstar workflow config` 分别改 delivery checkout 与 execution policy；席位丢失用 `mstar workflow resume --recover`（CLI 按 `--session-id` → `MSTAR_EXECUTION_IDENTITY` → `DSH_SESSION_ID` → `MSTAR_HOST_SESSION_ID` 解析归属，不替代已取得 binding；权威 → `mstar-artifacts/references/status-and-residuals.md`）。
-- **行集核对追加**：以 coordinator 身份对注册 compass 重跑 `mstar iteration run --compass <注册 compass> --operation <id>`，可在评估 phase gate 前一次性原子追加 `plans[]` 中尚未注册的 plan 为 `Todo`（不改既有行；仍需经 `plan prepare` → `progress` → `done` 完成）。常见拒绝与恢复：
+- **中途修订与席位恢复**：不手改受保护状态。`mstar plan status` 读行；安全缺漏由 auto-prepare 补齐，显式修订用 `mstar plan prepare`（source worktree/branch、PM Acceptance gate、findings cleanup）；`mstar worktree register` / `mstar workflow config` 分别改 delivery checkout/execution policy；席位丢失用 `mstar workflow resume --recover`（CLI 按 `--session-id` → `MSTAR_EXECUTION_IDENTITY` → `DSH_SESSION_ID` → `MSTAR_HOST_SESSION_ID` 解析归属，不替代已取得 binding；权威 → `mstar-artifacts/references/status-and-residuals.md`）。
+- **行集核对追加**：以 coordinator 身份重跑 `mstar iteration run --compass <注册 compass> --operation <id>`，可在 phase gate 前一次性原子追加 `plans[]` 未注册 plan 为 `Todo`（不改既有行；仍需经 `plan prepare` → `progress` → `done` 完成）。常见拒绝与恢复：
   - `coordination.scope-mismatch`：改传注册 compass，或用 `mstar workflow config` 修指针。
   - `plan-path.*` / `coordination.invalid-input`：修复被点名 plan 文档或去除 `plans[]` 重复 id。
   - `execution.plan-target-conflict`：收束占用该 plan 的 ACTIVE `plan` workflow 或移出本行集。
