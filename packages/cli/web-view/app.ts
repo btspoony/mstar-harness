@@ -719,9 +719,7 @@ function expandSidebarForBundle(bundleId: string | null | undefined): void {
     { root: state.root, pendingOnly: state.pendingOnly, search: state.search },
     bundleId,
   );
-  state.root = nextFilter.root;
-  state.pendingOnly = nextFilter.pendingOnly;
-  state.search = nextFilter.search;
+  setPacketFilter(nextFilter);
   state.sidebarVisibleCount = visibleCountIncludingTarget(
     filterPackets(livePackets, nextFilter),
     state.sidebarVisibleCount,
