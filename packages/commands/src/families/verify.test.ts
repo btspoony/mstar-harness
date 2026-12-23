@@ -1099,6 +1099,7 @@ describe("verify command family", () => {
       harness: f.harness,
     }, ctx);
     expect(sddRefused.status).toBe("refused");
+    if (sddRefused.status !== "refused") throw new Error("expected refusal");
     expect(sddRefused.code).toBe("verify.invalid-input");
     expect(sddRefused.message).toContain(path.join(f.harness, "evidence", "wf-sdd-cli"));
 
@@ -1144,6 +1145,7 @@ describe("verify command family", () => {
       harness: f.harness,
     }, ctx);
     expect(blankReason.status).toBe("refused");
+    if (blankReason.status !== "refused") throw new Error("expected refusal");
     expect(blankReason.code).toBe("verify.invalid-input");
     expect(blankReason.message).toContain('--base-reason "<proof>"');
 
