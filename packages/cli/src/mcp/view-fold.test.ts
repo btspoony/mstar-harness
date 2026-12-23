@@ -17,7 +17,8 @@ import {
 import { FAMILY_PURPOSE, definitionForCall, familyToolName, foldFamilyTools, publishedTriple } from "./fold.js";
 import { seatDefinitions } from "./server.js";
 import { createMcpEffects } from "./effects.js";
-import { cliDefinitionsFor, commandIdFromArgv } from "../command-adapter.js";
+import { CommanderError } from "commander";
+import { cliDefinitionsFor, mapParserError } from "../command-adapter.js";
 
 async function viewDefinitions(): Promise<readonly CommandDefinition[]> {
   const loaders: object = commandFamilyLoaders;
@@ -151,7 +152,12 @@ describe("CLI adapter view routing", () => {
     for (const [argv, id] of cases) {
       const loaded = await cliDefinitionsFor(argv);
       expect(loaded.map((definition) => definition.id)).toEqual(["view.serve", "view.decisions"]);
-      expect(commandIdFromArgv(argv, loaded)).toBe(id);
+      const envelope = mapParserError(
+        new CommanderError(2, "commander.unknownOption", "error: unknown option '--bogus'"),
+        argv,
+        loaded,
+      );
+      expect(envelope?.command).toBe(id);
     }
   });
 });
