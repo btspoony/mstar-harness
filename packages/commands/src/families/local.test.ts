@@ -443,4 +443,47 @@ describe("harness language preferences and config command", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  test("linked worktree resolves process language from main checkout .mstarc and tracked from linked checkout", async () => {
+    const mainRoot = tempRepo("mstar-local-lang-wt-main-");
+    const linkedParent = realpathSync(mkdtempSync(join(tmpdir(), "mstar-local-lang-wt-parent-")));
+    const linkedRoot = join(linkedParent, "linked");
+    try {
+      await withIsolatedHome(async () => {
+        mkdirSync(join(mainRoot, ".mstar"), { recursive: true });
+        writeFileSync(join(mainRoot, ".mstarc"), "[language]\nprocess=zh\ntracked=en\n", "utf8");
+        execFileSync("git", ["-C", mainRoot, "worktree", "add", "-q", "-b", "feat/linked-lang", linkedRoot], {
+          stdio: "ignore",
+        });
+        writeFileSync(join(linkedRoot, ".mstarc"), "[language]\nprocess=en\ntracked=zh\n", "utf8");
+
+        const pathsResult = await executeLocalCommand("harness.paths", {}, context(linkedRoot));
+        expect(pathsResult.status).toBe("ok");
+        if (pathsResult.status === "ok") {
+          expect((pathsResult.data as { language?: Record<string, unknown> }).language).toMatchObject({
+            process: "zh",
+            tracked: "zh",
+            sources: { process: "mstarc", tracked: "mstarc" },
+          });
+        }
+
+        const configResult = await executeLocalCommand("harness.config", {}, context(linkedRoot));
+        expect(configResult.status).toBe("ok");
+        if (configResult.status === "ok") {
+          expect((configResult.data as { language?: Record<string, unknown> }).language).toMatchObject({
+            process: "zh",
+            tracked: "zh",
+            sources: { process: "mstarc", tracked: "mstarc" },
+          });
+        }
+      });
+    } finally {
+      try {
+        execFileSync("git", ["-C", mainRoot, "worktree", "remove", "--force", linkedRoot], { stdio: "ignore" });
+      } catch {
+      }
+      rmSync(linkedParent, { recursive: true, force: true });
+      rmSync(mainRoot, { recursive: true, force: true });
+    }
+  });
 });

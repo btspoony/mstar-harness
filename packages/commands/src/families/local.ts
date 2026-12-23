@@ -544,7 +544,7 @@ async function resolveHarnessPaths(commandId: string, input: { path?: string }, 
       notesDir: resolveNotesDir(controlRoot),
       reviewDir: resolveReviewDir(controlRoot),
       collaboration: collaborationDiagnostic({ harnessDir: controlHarnessDir, checkoutRoot: controlRoot }),
-      language: resolveLanguagePreferences({ harnessDir: controlHarnessDir, repoRoot: trackedBase, userHome: localUserHome(), env: process.env }),
+      language: resolveLanguagePreferences({ harnessDir: controlHarnessDir, repoRoot: trackedBase, processRepoRoot: controlRoot, userHome: localUserHome(), env: process.env }),
       ...control,
       local: {
         harnessDir,
@@ -715,11 +715,13 @@ async function handleHarnessConfig(
   const explicitHarness = input.harness !== undefined && input.harness.trim() !== "" ? input.harness : undefined;
   let harnessDir: string | null = null;
   let repoRoot: string | null = null;
+  let processRepoRoot: string | null = null;
 
   if (scope === "project") {
     if (explicitHarness !== undefined) {
       harnessDir = resolveCliPath(explicitHarness, context.cwd);
       repoRoot = probeCheckoutRoot(harnessDir) ?? path.dirname(harnessDir);
+      processRepoRoot = repoRoot;
     } else {
       const unnamedRoot = launchDirectoryRefusal(commandId, context, {
         fields: [{ field: "harness", subject: "the project harness directory", value: explicitHarness }],
@@ -728,14 +730,17 @@ async function handleHarnessConfig(
       const facts = controlFacts(context.cwd);
       harnessDir = facts.linkedWorktree && facts.controlRoot !== null ? facts.controlHarnessDir : facts.harnessDir;
       repoRoot = probeCheckoutRoot(context.cwd) ?? facts.controlRoot ?? context.cwd;
+      processRepoRoot = facts.linkedWorktree && facts.controlRoot !== null ? facts.controlRoot : repoRoot;
     }
   } else if (explicitHarness !== undefined) {
     harnessDir = resolveCliPath(explicitHarness, context.cwd);
     repoRoot = probeCheckoutRoot(harnessDir) ?? path.dirname(harnessDir);
+    processRepoRoot = repoRoot;
   } else if (!context.launchDirectory) {
     const facts = controlFacts(context.cwd);
     harnessDir = facts.linkedWorktree && facts.controlRoot !== null ? facts.controlHarnessDir : facts.harnessDir;
     repoRoot = probeCheckoutRoot(context.cwd) ?? facts.controlRoot ?? context.cwd;
+    processRepoRoot = facts.linkedWorktree && facts.controlRoot !== null ? facts.controlRoot : repoRoot;
   }
 
   const targetFile =
@@ -750,7 +755,7 @@ async function handleHarnessConfig(
   }
 
   if (input.processLang === undefined) {
-    const language = resolveLanguagePreferences({ harnessDir, repoRoot, userHome, env: process.env });
+    const language = resolveLanguagePreferences({ harnessDir, repoRoot, processRepoRoot, userHome, env: process.env });
     return ok(commandId, { scope, updated: false, targetFile, language });
   }
 
@@ -783,13 +788,14 @@ async function handleHarnessConfig(
   validateLanguageConfigForWrite({
     harnessDir,
     repoRoot,
+    processRepoRoot,
     userHome,
     env: process.env,
     explicitProcess: input.processLang as ProcessLanguage,
     targetScope: scope,
   });
   writeProcessLanguageConfig(targetFile!, input.processLang as ProcessLanguage);
-  const language = resolveLanguagePreferences({ harnessDir, repoRoot, userHome, env: process.env });
+  const language = resolveLanguagePreferences({ harnessDir, repoRoot, processRepoRoot, userHome, env: process.env });
   return ok(commandId, { scope, updated: true, targetFile, language });
 }
 

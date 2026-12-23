@@ -169,7 +169,7 @@ export function storeDbPath(context: Pick<StoreContext, "harnessDir">): string {
  */
 export function mstarcDirOverride(harnessDir: string, key: MstarcStringKey): string | null {
   const dir = resolve(harnessDir);
-  const rc = loadMstarc(dir, dirname(dir));
+  const rc = loadMstarc(dir, dirname(dir), { ignoreLanguage: true });
   const declared = rc?.config[key];
   return declared ? resolve(rc.dir, declared) : null;
 }
@@ -426,7 +426,7 @@ export function resolveAssignmentDir(opts: {
 
 function assignmentWriteBases(harnessDir: string): Array<{ name: AssignmentSourceHome["name"]; root: string }> {
   const base = resolve(harnessDir);
-  const rc = loadMstarc(base, dirname(base));
+  const rc = loadMstarc(base, dirname(base), { ignoreLanguage: true });
   const declared = (key: MstarcStringKey, fallback: string): string => {
     const value = rc?.config[key];
     return value ? resolve(rc!.dir, value) : join(base, fallback);

@@ -16,6 +16,7 @@ import {
   MSTARC_TRACKED_LANG_KEY,
   PROCESS_LANGUAGES,
   TRACKED_LANGUAGES,
+  loadMstarc,
   parseLinearBinding,
   parseMstarc,
   readRepoLinearBinding,
@@ -200,5 +201,16 @@ describe("parseMstarc [language] section", () => {
     expect(pe.message).toContain("process");
     expect(pe.message).toContain("auto, zh, en");
     expect(pe.recovery).toContain("auto, zh, en");
+  });
+
+  test("ignoreLanguage skips invalid [language] entries while default remains strict", () => {
+    const dir = mkdtempSync(join(tmpdir(), "mstar-mstarc-ignore-lang-"));
+    const invalidText = "[config]\nnotes_dir=local/notes\n[language]\nprocess=invalid\n";
+    writeFileSync(join(dir, ".mstarc"), invalidText, "utf8");
+
+    expect(() => parseMstarc(invalidText)).toThrow(LanguageConfigError);
+    expect(() => loadMstarc(dir, dir)).toThrow(LanguageConfigError);
+    expect(parseMstarc(invalidText, { ignoreLanguage: true })).toEqual({ notesDir: "local/notes" });
+    expect(loadMstarc(dir, dir, { ignoreLanguage: true })?.config).toEqual({ notesDir: "local/notes" });
   });
 });

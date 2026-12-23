@@ -3,6 +3,7 @@ import http from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { LanguageConfigError, resolveLanguagePreferences } from "@mstar-harness/engine/kernel";
 import { appendOwnerDecision } from "@mstar-harness/engine/view";
 import { startView, type RunningView } from "./server";
 
@@ -1097,6 +1098,25 @@ describe("language preference resolution", () => {
     running.push(view);
     const html = await exchangeShell(view);
     expect(html).toContain('data-ms-lang="auto"');
+  });
+
+  test("starts with explicit lang=en|zh even when .mstarc has invalid [language], while auto still rejects", async () => {
+    const harnessDir = makeHarness();
+    const userHome = makeUserHome();
+    writeFileSync(join(dirname(harnessDir), ".mstarc"), "[language]\nprocess=invalid\n", "utf8");
+
+    const enView = await startView({ harnessDir, port: 0, bind: "127.0.0.1", lang: "en", userHome, env: {} });
+    running.push(enView);
+    expect(await exchangeShell(enView)).toContain('data-ms-lang="en"');
+
+    const zhView = await startView({ harnessDir, port: 0, bind: "127.0.0.1", lang: "zh", userHome, env: {} });
+    running.push(zhView);
+    expect(await exchangeShell(zhView)).toContain('data-ms-lang="zh"');
+
+    await expect(
+      startView({ harnessDir, port: 0, bind: "127.0.0.1", lang: "auto", userHome, env: {} }),
+    ).rejects.toBeInstanceOf(LanguageConfigError);
+    expect(() => resolveLanguagePreferences({ harnessDir, userHome, env: {} })).toThrow(LanguageConfigError);
   });
 });
 

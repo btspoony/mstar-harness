@@ -126,11 +126,16 @@ const CONFIG_KEYS: Record<string, keyof MstarcConfig> = {
   [MSTARC_ENFORCEMENT_KEY]: "enforcement",
 };
 
+/** Options for `parseMstarc` / `loadMstarc`. */
+export type ParseMstarcOptions = {
+  ignoreLanguage?: boolean;
+};
+
 /**
  * Parse `.mstarc` text — minimal INI subset: `#`/`;` comments, `[section]`
  * headers, `key=value` pairs (trimmed).
  */
-export function parseMstarc(text: string): MstarcConfig {
+export function parseMstarc(text: string, options: ParseMstarcOptions = {}): MstarcConfig {
   let section: string | null = null;
   const out: MstarcConfig = {};
   const linear: Record<string, string> = {};
@@ -171,6 +176,7 @@ export function parseMstarc(text: string): MstarcConfig {
       continue;
     }
     if (section === LANGUAGE_SECTION) {
+      if (options.ignoreLanguage === true) continue;
       const eq = line.indexOf("=");
       if (eq === -1) continue;
       const key = line.slice(0, eq).trim();
@@ -359,11 +365,11 @@ export type LoadedMstarc = {
  * Find + parse the nearest `.mstarc` at or below `boundary` from
  * `startDir`. Returns `null` when no config exists in scope.
  */
-export function loadMstarc(startDir: string, boundary: string): LoadedMstarc | null {
+export function loadMstarc(startDir: string, boundary: string, options: ParseMstarcOptions = {}): LoadedMstarc | null {
   const file = findMstarc(startDir, boundary);
   if (file === null) return null;
   try {
-    return { file, dir: dirname(file), config: parseMstarc(readFileSync(file, "utf8")) };
+    return { file, dir: dirname(file), config: parseMstarc(readFileSync(file, "utf8"), options) };
   } catch (error) {
     if (error instanceof HarnessLayoutKeyRetiredError) throw new HarnessLayoutKeyRetiredError(error.key, file);
     throw error;

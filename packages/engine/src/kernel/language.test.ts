@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   GLOBAL_CONFIG_DIR,
   LOCAL_CONFIG_FILE,
@@ -221,6 +221,29 @@ describe("resolveLanguagePreferences", () => {
       files: { mstarc: mstarcPath },
     });
   });
+
+  test("reads tracked from repoRoot and process from processRepoRoot when both are provided", () => {
+    const { repoRoot, harnessDir, userHome } = makeSandbox();
+    const linkedRoot = join(dirname(repoRoot), "linked");
+    mkdirSync(linkedRoot, { recursive: true });
+    writeFileSync(join(repoRoot, ".mstarc"), "[language]\ntracked=en\nprocess=zh\n", "utf8");
+    writeFileSync(join(linkedRoot, ".mstarc"), "[language]\ntracked=zh\nprocess=en\n", "utf8");
+
+    expect(
+      resolveLanguagePreferences({
+        harnessDir,
+        repoRoot: linkedRoot,
+        processRepoRoot: repoRoot,
+        userHome,
+        env: {},
+      }),
+    ).toMatchObject({
+      tracked: "zh",
+      process: "zh",
+      sources: { tracked: "mstarc", process: "mstarc" },
+      files: { mstarc: join(linkedRoot, ".mstarc") },
+    });
+  });
 });
 
 describe("writeProcessLanguageConfig", () => {
@@ -387,5 +410,19 @@ describe("writeProcessLanguageConfig", () => {
         targetScope: "project",
       }),
     ).toThrow(LanguageConfigError);
+  });
+
+  test("preserves existing 0600 file permissions and creates new config files with 0600", () => {
+    if (process.platform === "win32") return;
+    const { userHome } = makeSandbox();
+    const configPath = join(userHome, GLOBAL_CONFIG_DIR, LOCAL_CONFIG_FILE);
+
+    writeProcessLanguageConfig(configPath, "en");
+    expect(statSync(configPath).mode & 0o777).toBe(0o600);
+
+    chmodSync(configPath, 0o600);
+    writeProcessLanguageConfig(configPath, "zh");
+    expect(statSync(configPath).mode & 0o777).toBe(0o600);
+    expect(readFileSync(configPath, "utf8")).toBe("[language]\nprocess=zh\n");
   });
 });

@@ -5,7 +5,7 @@
  * `tracked` comes from repository `.mstarc` `[language].tracked` (default `"en"`).
  * `process` resolves highest-to-lowest across:
  *   explicitProcess -> env (`MSTAR_PROCESS_LANG`) -> `{harnessDir}/config.ini`
- *   -> `{userHome}/.mstar/config.ini` -> `{repoRoot}/.mstarc` -> `"auto"`.
+ *   -> `{userHome}/.mstar/config.ini` -> `{processRepoRoot ?? repoRoot}/.mstarc` -> `"auto"`.
  * A valid `"auto"` in a higher layer does not stop lookup; resolution keeps
  * falling through for a concrete `"zh"` or `"en"`. When every layer is absent
  * or `"auto"`, `process` is `"auto"` and `sources.process` records the highest
@@ -13,7 +13,7 @@
  * Invalid values in any layer throw `LanguageConfigError` without masking.
  */
 import { randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import {
@@ -61,6 +61,7 @@ export type LanguagePreferences = {
 export type ResolveLanguagePreferencesOptions = {
   harnessDir?: string | null;
   repoRoot?: string | null;
+  processRepoRoot?: string | null;
   userHome?: string;
   env?: Record<string, string | undefined>;
   explicitProcess?: ProcessLanguage;
@@ -157,7 +158,8 @@ type ResolvedLayers = {
   envValue: ProcessLanguage | undefined;
   projectValue: ProcessLanguage | undefined;
   globalValue: ProcessLanguage | undefined;
-  mstarcLanguage: { tracked?: TrackedLanguage; process?: ProcessLanguage } | undefined;
+  mstarcTrackedValue: TrackedLanguage | undefined;
+  mstarcProcessValue: ProcessLanguage | undefined;
   mstarcPath: string | null;
   projectConfigPath: string | null;
   globalConfigPath: string | null;
@@ -172,6 +174,10 @@ function resolveAndValidateLayers(
 
   const harnessDir = options.harnessDir != null && options.harnessDir.trim() !== "" ? resolve(options.harnessDir) : null;
   const repoRoot = options.repoRoot != null && options.repoRoot.trim() !== "" ? resolve(options.repoRoot) : null;
+  const processRepoRoot =
+    options.processRepoRoot != null && options.processRepoRoot.trim() !== ""
+      ? resolve(options.processRepoRoot)
+      : null;
 
   const mstarcCandidate =
     repoRoot !== null
@@ -180,6 +186,11 @@ function resolveAndValidateLayers(
         ? join(dirname(harnessDir), MSTARC_FILE)
         : null;
   const mstarcPath = mstarcCandidate !== null && isFile(mstarcCandidate) ? mstarcCandidate : null;
+
+  const processMstarcCandidate =
+    processRepoRoot !== null ? join(processRepoRoot, MSTARC_FILE) : mstarcCandidate;
+  const processMstarcPath =
+    processMstarcCandidate !== null && isFile(processMstarcCandidate) ? processMstarcCandidate : null;
 
   const projectConfigCandidate = harnessDir !== null ? join(harnessDir, LOCAL_CONFIG_FILE) : null;
   const projectConfigPath = projectConfigCandidate !== null && isFile(projectConfigCandidate) ? projectConfigCandidate : null;
@@ -215,14 +226,21 @@ function resolveAndValidateLayers(
       ? readProcessConfigFile(globalConfigPath, "global-config")
       : undefined;
   const mstarcLanguage = mstarcPath !== null ? readMstarcLanguage(mstarcPath) : undefined;
+  const processMstarcLanguage =
+    processMstarcPath === null
+      ? undefined
+      : processMstarcPath === mstarcPath
+        ? mstarcLanguage
+        : readMstarcLanguage(processMstarcPath);
 
   return {
     explicitValue,
     envValue,
     projectValue,
     globalValue,
-    mstarcLanguage,
-    mstarcPath,
+    mstarcTrackedValue: mstarcLanguage?.tracked,
+    mstarcProcessValue: processMstarcLanguage?.process,
+    mstarcPath: mstarcPath ?? processMstarcPath,
     projectConfigPath,
     globalConfigPath,
   };
@@ -253,12 +271,12 @@ export function resolveLanguagePreferences(options: ResolveLanguagePreferencesOp
     envValue,
     projectValue,
     globalValue,
-    mstarcLanguage,
+    mstarcTrackedValue,
+    mstarcProcessValue,
     mstarcPath,
     projectConfigPath,
     globalConfigPath,
   } = resolveAndValidateLayers(options);
-  const mstarcProcessValue = mstarcLanguage?.process;
 
   const candidates: Array<{ source: ProcessLanguageSource; value: ProcessLanguage | undefined }> = [
     { source: "explicit", value: explicitValue },
@@ -285,8 +303,8 @@ export function resolveLanguagePreferences(options: ResolveLanguagePreferencesOp
     resolvedProcessSource = firstAutoSource;
   }
 
-  const tracked: TrackedLanguage = mstarcLanguage?.tracked ?? "en";
-  const trackedSource: TrackedLanguageSource = mstarcLanguage?.tracked !== undefined ? "mstarc" : "default";
+  const tracked: TrackedLanguage = mstarcTrackedValue ?? "en";
+  const trackedSource: TrackedLanguageSource = mstarcTrackedValue !== undefined ? "mstarc" : "default";
 
   return {
     tracked,
@@ -385,6 +403,7 @@ export function writeProcessLanguageConfig(targetPath: string, processLang: Proc
 
   const resolvedTarget = resolve(targetPath);
   let existingText = "";
+  let existingMode: number | undefined;
   try {
     const stat = lstatSync(resolvedTarget);
     if (stat.isSymbolicLink()) {
@@ -402,6 +421,7 @@ export function writeProcessLanguageConfig(targetPath: string, processLang: Proc
         `Remove or rename the ${kind} at ${resolvedTarget} before running mstar harness config.`,
       );
     }
+    existingMode = stat.mode & 0o777;
     existingText = readFileSync(resolvedTarget, "utf8");
   } catch (error) {
     if (error instanceof LanguageConfigError) throw error;
@@ -413,7 +433,10 @@ export function writeProcessLanguageConfig(targetPath: string, processLang: Proc
   mkdirSync(parent, { recursive: true });
   const tmp = join(parent, `.${basename(resolvedTarget)}.${process.pid}.${randomUUID()}.tmp`);
   try {
-    writeFileSync(tmp, updateLanguageProcessIni(existingText, validated), "utf8");
+    writeFileSync(tmp, updateLanguageProcessIni(existingText, validated), { encoding: "utf8", mode: 0o600 });
+    if (existingMode !== undefined) {
+      chmodSync(tmp, existingMode);
+    }
     renameSync(tmp, resolvedTarget);
   } catch (error) {
     try {

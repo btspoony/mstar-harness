@@ -492,6 +492,40 @@ PROBES["harness.paths"] = {
   ok: (f) => ok(run(f, "harness.paths", {}, { cwd: f.root })),
   refused: (f) => refused(run(f, "harness.paths", {}, { cwd: f.scratch, controlRoot: null })),
 };
+PROBES["harness.config"] = {
+  ok: async (f) => {
+    const home = join(f.scratch, "config-home");
+    mkdirSync(home, { recursive: true });
+    const previousHome = process.env.HOME;
+    const previousEnvLang = process.env.MSTAR_PROCESS_LANG;
+    process.env.HOME = home;
+    delete process.env.MSTAR_PROCESS_LANG;
+    try {
+      return await ok(run(f, "harness.config", {}, { cwd: f.root }));
+    } finally {
+      if (previousHome === undefined) delete process.env.HOME;
+      else process.env.HOME = previousHome;
+      if (previousEnvLang === undefined) delete process.env.MSTAR_PROCESS_LANG;
+      else process.env.MSTAR_PROCESS_LANG = previousEnvLang;
+    }
+  },
+  refused: async (f) => {
+    const home = join(f.scratch, "config-home-refused");
+    mkdirSync(home, { recursive: true });
+    const previousHome = process.env.HOME;
+    const previousEnvLang = process.env.MSTAR_PROCESS_LANG;
+    process.env.HOME = home;
+    delete process.env.MSTAR_PROCESS_LANG;
+    try {
+      return await refused(run(f, "harness.config", { scope: "project", processLang: "invalid", harness: f.harness }, { cwd: f.root }));
+    } finally {
+      if (previousHome === undefined) delete process.env.HOME;
+      else process.env.HOME = previousHome;
+      if (previousEnvLang === undefined) delete process.env.MSTAR_PROCESS_LANG;
+      else process.env.MSTAR_PROCESS_LANG = previousEnvLang;
+    }
+  },
+};
 PROBES["doctor"] = {
   ok: async (f) => {
     // see packages/commands/src/host-health/dsh.ts — hermetic fake dsh + profile versions so CI's real PATH/home never decides health.
