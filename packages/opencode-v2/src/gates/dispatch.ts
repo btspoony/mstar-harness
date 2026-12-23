@@ -33,7 +33,7 @@ export const DEFAULT_DISPATCH_GATE_API = {
  resolveHarnessDir,
  resolveRepoEnforcement,
 };
-export type DispatchGateApi = typeof DEFAULT_DISPATCH_GATE_API;
+type DispatchGateApi = typeof DEFAULT_DISPATCH_GATE_API;
 export type DispatchGateServices = {
  /** Test substitution: the real engine is the default. */
  engine?: DispatchGateApi;
