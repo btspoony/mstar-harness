@@ -89,7 +89,7 @@ function queryParams(value: unknown): Record<string, string | undefined> {
 }
 
 /**
- * ONE answer shape for every milestone write (contract C1): the engine's own
+ * ONE answer shape for every milestone write: the engine's own
  * refusal passes through verbatim — the client maps nothing and rewords
  * nothing — and a success carries the engine's own receipt.
  */
@@ -274,7 +274,7 @@ export class MstarPanelSnapshotGateway extends TypertRemoteService {
     }
   }
 
-  /** see packages/dsh/src/panel/panel-snapshot-endpoint.ts - Create one milestone (engine `addMilestone`) under the observed store revision (contract C2: `expectedStoreRevision` comes from the overview read's envelope). One request, one transaction, no partial write. */
+  /** see packages/dsh/src/panel/panel-snapshot-endpoint.ts - Create one milestone (engine `addMilestone`) under the observed store revision (`expectedStoreRevision` comes from the overview read's envelope). One request, one transaction, no partial write. */
   async milestoneAdd(
     sessionId: string,
     cwd: string,
@@ -537,7 +537,7 @@ export function mstarDashboardViewInvocation(): TypertContribution['invocations'
 }
 
 /**
- * The milestone write descriptors (plan Task 4, contract C1). Each is one
+ * The milestone write descriptors. Each is one
  * plain-object argument wire on the SAME service/namespace as the reads, and
  * each is carried by `mstarEngineStatusContribution()` beside the read
  * descriptors (one contribution per package face).
