@@ -1,6 +1,6 @@
 # Anchor and prototype preparation (optional pre-handoff)
 
-Adaptive 3-stage flow: `wish -> [anchor/prototype] -> handoff`. `wish` stays read-only; this stage produces an Owner-confirmed **Anchor Bundle** inside gitignored `{NOTES_DIR}/YYYY-MM-DD/<slug>/{goal-contract.md, prototypes/}` before `handoff` fans out to `pm`, `pm-iteration`, or `mgr`.
+Adaptive 3-stage flow: `wish -> [anchor/prototype] -> handoff`. `wish` stays read-only; this stage produces an Owner-confirmed **Anchor Bundle** in gitignored `{NOTES_DIR}/YYYY-MM-DD/<slug>/{goal-contract.md, prototypes/}` before `handoff` fans out to `pm`/`pm-iteration`/`mgr`.
 
 ## When to trigger (heuristic recommendation)
 
@@ -10,7 +10,7 @@ Adaptive 3-stage flow: `wish -> [anchor/prototype] -> handoff`. `wish` stays rea
 | Open behavioral contract or CLI UX with competing interaction models | Recommend lightweight Goal Contract + concrete text/transcript trial | `goal-contract.md` (`rN`) + optional `prototypes/` preview (`pN`) |
 | Pure docs, narrow fixes, or internal refactors | Skip `prototyper` (zero forced ceremony) | Proceed straight from `wish` to `handoff` |
 
-Owner decides whether to run or skip this stage. Layer 3 method details live in `mstar-prepare`; role craft lives in `mstar-roles/references/prototyper.md`.
+Owner decides whether to run or skip this stage. Layer 3 method details live in `mstar-prepare`; role craft in `mstar-roles/references/prototyper.md`.
 
 ## Dual orchestration
 
@@ -21,15 +21,16 @@ Owner decides whether to run or skip this stage. Layer 3 method details live in 
 ## Anchor Bundle contract
 
 - `goal-contract.md` — versioned `r1`, `r2`, ... capturing actor, costly moment, observable before/after, exclusions, and falsifiers.
-- `prototypes/` — versioned `p1`, `p2`, ... holding the smallest trial (HTML, markdown, transcript, or state model) plus simulation labels and open trade-offs.
-- Record the exact confirmed revisions (`rN`, `pN`) and confirmation source (`owner-confirmed`). Silence or approval of an older revision leaves the current revision unconfirmed.
+- `prototypes/` — versioned `p1`, `p2`, ... holding the smallest trial (HTML, markdown, transcript, or state model) plus simulation labels and trade-offs.
+- Record exact confirmed revisions (`rN`, `pN`) and source (`owner-confirmed`). Silence or older-revision approval leaves the current unconfirmed.
 
 ## Feedback loop and mid-flight revision broadcast
 
-- **Pre-handoff loop (`p1 -> p2 -> confirmed pN`):** present preview and open decisions to the Owner; route feedback to the same seat, keep prior decisions, bump `pN`, and re-confirm before `handoff`.
-- **Mid-flight revision (`r1->r2` / `p1->p2`):** on post-`handoff` changes, update the bundle, bump `rN`/`pN`, and broadcast revision pointers + delta to affected `pm`/`mgr` sessions so plans and packets re-bind before resuming.
-- Optional Owner preview: `mstar-harness view serve --target <selector>`; read receipts with `mstar-harness view decisions` (`owner-decisions.md` append-only, no `store.db`).
+- **Pre-handoff loop (`p1 -> p2 -> confirmed pN`):** present preview and open decisions to the Owner; route feedback to the same seat, keep decisions, bump `pN`, re-confirm before `handoff`.
+- **Mid-flight revision (`r1->r2` / `p1->p2`):** on post-`handoff` changes, update the bundle, bump `rN`/`pN`, and broadcast revision pointers + delta to affected `pm`/`mgr` sessions so plans and packets re-bind.
+- **Owner preview (default).** In an Owner-facing session (never a short-lived subagent) with CLI reachable, proactively start `mstar-harness view serve --target <selector>` in the background for Owner bundle/decision review; reuse an active listener for the harness root. Use `--bind tailscale` on Tailscale `100.64.0.0/10`/remote sessions (else loopback `127.0.0.1`), `--lang <zh|en>` matching Owner language; lead with the tokenized workbench URL, raw path second.
+- Stop the listener after Owner confirmation or close. Fall back to raw path only when CLI or port binding is unavailable (state why). Read receipts with `mstar-harness view decisions` (`owner-decisions.md` append-only, no `store.db`).
 
 ## Handoff outputs
 
-Pass absolute `anchor_dir`, `goal_contract_path` @ `rN`, and (when present) `prototype_path` @ `pN` into Lead Design and launch prompts (`references/wish-handoff.md`, `references/dispatch.md`). Downstream `pm` / `pm-iteration` inherit confirmed revisions by reference instead of re-interviewing the Owner.
+Pass absolute `anchor_dir`, `goal_contract_path` @ `rN`, and (when present) `prototype_path` @ `pN` into Lead Design and launch prompts (`references/wish-handoff.md`, `references/dispatch.md`). Downstream `pm` / `pm-iteration` inherit confirmed revisions instead of re-interviewing the Owner.
