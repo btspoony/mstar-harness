@@ -1,7 +1,6 @@
 /**
  * Host adapter — the plugin's engine `HostAdapter` implementation (`host:
- * 'dsh'`), the host-facing facade over the gate internals (plan
- *   §13 extraction).
+ * 'dsh'`), the host-facing facade over the gate internals.
  *
  * The adapter owns the SHARED status/dispatch gate cores (`statusGate` /
  * `dispatchGate` — the SAME validation paths the fs-intent listeners and the
@@ -78,21 +77,22 @@ export interface DshHostAdapterOptions {
   /** The plugin Config the gates resolve enforcement + anti-recursion binding from. */
   readonly config: Config
   /**
-   * The apply-scoped agent-flow pairing store (plan
-   *   Task 1 — created by the entry `apply`,
+   * The apply-scoped agent-flow pairing store (created by the entry `apply`,
    * shared with the settle listener): passed to `recordDispatch` so an
    * exec-bound dispatch registers `callId → dispatchRef` for the later
    * post-execute settle pairing. Absent (host-adapter tests / direct
    * construction) → no pairing registration (record-only).
+   * see docs/knowledge/architecture-patterns/dsh-agent-flow-ledger.md
    */
   readonly pairing?: AgentFlowPairing
   /**
-   * The P-c first-seen ask cache (plan  workflow name → resolved decision, apply-scoped. Absent (the
-   * entry relies on this default — `index.ts` constructs the adapter
-   * without it) → the constructor builds ONE cache per adapter per apply,
-   * shared by the gate and any answerer integration via the readonly
-   * property. An explicit instance may be passed to share a specific cache
-   * (host-adapter tests / direct construction).
+   * The P-c first-seen ask cache (workflow name → resolved decision),
+   * apply-scoped. Absent (the entry relies on this default — `index.ts`
+   * constructs the adapter without it) → the constructor builds ONE cache per
+   * adapter per apply, shared by the gate and any answerer integration via
+   * the readonly property. An explicit instance may be passed to share a
+   * specific cache (host-adapter tests / direct construction).
+   * see docs/knowledge/architecture-patterns/dsh-workflow-gate-implementation.md
    */
   readonly workflowAskCache?: WorkflowAskCache
   /**
@@ -115,7 +115,7 @@ export interface DshHostAdapterOptions {
  *   `path` via the gate's single-read `validateStatusDoc` semantics (missing
  *   file = first create = pass). The path is classified against the resolved
  *   harness dir (v2 root / workflow snapshot — the
- *   P2-fixed `harnessDocKindOfTarget` shape) and validated with the MATCHING
+ *   `harnessDocKindOfTarget` shape) and validated with the MATCHING
  *   engine validator; non-coordination paths pass. Both inputs flow through
  *   `validateStatusValue` — the same pipeline the fs-intent gate runs, so
  *   codes match by construction. Returns the FIRST violation: the engine
@@ -134,10 +134,8 @@ export interface DshHostAdapterOptions {
  *   registration selection's legacy file route is never read: the hook
  *   refuses with the engine's own code first.
  * - `beforeMerge(lease)` — thin wrapper over the engine
- *   `validateIntegrationMergeLease` (reserve/validate the integration merge
- *   lease; the reservation WRITE into status.json is a P3 seam) plus the
- *   no-steal comparison against the ACTIVE snapshot's recorded lease — a
- *   legacy-file read the execution authority is asked about first.
+ *   `validateIntegrationMergeLease` plus the no-steal comparison against the
+ *   ACTIVE snapshot's recorded lease.
  */
 export class DshHostAdapter extends Service implements HostAdapter {
   /** Engine host identity (`HostId` union). */
@@ -183,7 +181,7 @@ export class DshHostAdapter extends Service implements HostAdapter {
 
   /**
    * Shared status-gate core (plugin-internal): the fs-intent listeners and
-   * the `beforeStatusWrite` on-disk fallback route through this method — see docs/specs/architecture/store-authority.md
+   * the `beforeStatusWrite` on-disk fallback route through this method —
    * ONE validation code path, kind-dispatched (v2 root / workflow snapshot
    *   — the matching engine validator per
    * {@link validateStatusValue}). Missing file = first create = pass (the
@@ -195,6 +193,7 @@ export class DshHostAdapter extends Service implements HostAdapter {
    * @param kind - the target's {@link HarnessDocKind}.
    * @param harnessDir - the resolved `{HARNESS_DIR}` (the store context of
    * the snapshot kind's cleanup extension).
+   * see docs/knowledge/architecture-patterns/host-gate-post-state-validation.md
    */
   async statusGate(path: string, kind: HarnessDocKind, harnessDir: string | null): Promise<GateResult> {
     if (!existsSync(path)) return { ok: true, violations: [] }
@@ -262,7 +261,7 @@ export class DshHostAdapter extends Service implements HostAdapter {
    * field/branch/worktree checks.
    * @param prompt - the Assignment text (engine header grammar).
    * @param exec - the in-flight delegation tool call (listener path only).
-   * @param hard - the caller's ONE `resolveDispatchHard` resolution): passed in so the record block and
+   * @param hard - the caller's ONE `resolveDispatchHard` resolution: passed in so the record block and
    * the caller's enforcement decision share a single compass resolution;
    * when omitted (external callers) the adapter resolves it itself.
    * @param hintRead - the caller's already-derived hint read (the
@@ -286,7 +285,7 @@ export class DshHostAdapter extends Service implements HostAdapter {
     const harnessDir = this.resolver.forAgent(exec?.agent)
     const session = hintRead ?? this.sessionHintFor(exec?.agent)
     const hint = session.hint
-    // compass D14 — the ONE resolution PER DISPATCH: an `Assignment file:
+    // compass — the ONE resolution PER DISPATCH: an `Assignment file:
     // <abs>` pointer resolves exactly once, HERE (or at the caller, which
     // hands its own result in via `preResolved`), BEFORE the first
     // asynchronous step. The resolution RESULT — never a re-read of the
@@ -326,14 +325,14 @@ export class DshHostAdapter extends Service implements HostAdapter {
       violations.push(...await leaseGateViolations(harnessDir, writable, assignmentSource, { entries, planId }, selectionHint, activeSource))
     }
     // Agent-flow ledger — the ONE recording point for both dispatch paths
-    // (spec §2.1.1: this shared core sits behind the `tools/pre-execute`
+    // (this shared core sits behind the `tools/pre-execute`
     // listener AND the host `beforeDispatch` hook). Recorded UNCONDITIONALLY
     // for Assignment-shaped text (verdict derivation covers clean / advisory
     // / hard deny) and advisory-only: `recordDispatch` is fully
     // try/catch-contained and this belt-and-braces guard keeps a ledger bug
     // from ever reaching the gate. The SHAPE GUARD lives here too: the listener path guards before calling, and the exec-less
     // host-hook path must stay equally silent for non-Assignment text — no
-    // phantom records on either surface (spec §2.1.1 "非 Assignment 不记录").
+    // phantom records on either surface.
     // The apply-scoped `pairing` rides along: an exec-bound record registers
     // `callId → dispatchRef` inside `recordDispatch`, so the later
     // `tools/post-execute` for the same call can settle with the same
@@ -394,10 +393,9 @@ export class DshHostAdapter extends Service implements HostAdapter {
   }
 
   /**
-   * Record one workflow/ralph gate verdict row (plan
-   *   Task 4 — the durable ledger row for every
-   * gated workflow/ralph call: verdict + metaName/objective + mode, via the
-   * ledger plan's record path). `gateWorkflow` routes the record through
+   * Record one workflow/ralph gate verdict row (the durable ledger row for
+   * every gated workflow/ralph call: verdict + metaName/objective + mode,
+   * via the ledger record path). `gateWorkflow` routes the record through
    * this adapter method so dispatch-workflow-branch.ts stays free of a runtime agent-flow
    * import (the ledger imports dispatch helpers — the adapter is the
    * acyclic junction, the same role it plays for `dispatchGate`). The
@@ -405,6 +403,7 @@ export class DshHostAdapter extends Service implements HostAdapter {
    * logs and never reaches the gate) — this method never throws.
    * @param input - the gate's decision identity (harness dir + tool +
    *   workflow/objective + mode + verdict + code).
+   * see docs/knowledge/architecture-patterns/dsh-agent-flow-ledger.md
    */
   recordWorkflowVerdict(input: WorkflowVerdictInput): void {
     appendWorkflowVerdict(input)
@@ -412,11 +411,11 @@ export class DshHostAdapter extends Service implements HostAdapter {
 
   /**
    * `HostAdapter.beforeStatusWrite` — see the class doc for the doc-first /
-   * on-disk-fallback semantics, now KIND-DISPATCHED: the path is classified see docs/specs/architecture/store-authority.md
+   * on-disk-fallback semantics, now KIND-DISPATCHED: the path is classified
    * against the resolved harness dir (`harnessDocKindOfTarget` — root
-   * status.json / workflow snapshot, the P2-fixed shape)
+   * status.json / workflow snapshot)
    * and validated with the matching engine validator
-   * (`validateStatusValue`). FW-1/G4b: the store-authority paths are decided
+   * (`validateStatusValue`). The store-authority paths are decided
    * BEFORE that classification and refuse in BOTH enforcement modes — a hand
    * write of the store database (`store.direct-write-refused`) or of a
    * retired/unreadable coordination document (`execution.direct-write-refused` /
@@ -429,11 +428,11 @@ export class DshHostAdapter extends Service implements HostAdapter {
    * @param path - the coordination-document target path.
    * @param doc - the document about to be written (undefined → validate the
    * on-disk document at `path`).
+   * see docs/specs/architecture/store-authority.md
    */
   async beforeStatusWrite(path: string, doc: unknown): Promise<ValidationResult> {
     const harnessDir = this.resolver.forWorkspace(undefined)
     const kind = harnessDir === null ? null : harnessDocKindOfTarget(harnessDir, path)
-    // FW-1/G4b: the authority invariant is decided before the document path.
     const authorityRefusals = await storeAuthorityRefusals({
       resolvedHarnessDir: harnessDir,
       directKind: kind,
@@ -536,4 +535,3 @@ export class DshHostAdapter extends Service implements HostAdapter {
     return { ok: violations.length === 0, violations }
   }
 }
-
