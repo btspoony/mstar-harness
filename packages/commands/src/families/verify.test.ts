@@ -1077,4 +1077,96 @@ describe("verify command family", () => {
     expect(alreadyResolved).toMatchObject({ status: "refused", code: "verify.memo-already-resolved" });
     expect(recoveryOf(alreadyResolved)).toContain("--plan <plan-id>");
   });
+
+  test("exposes --base-status and --base-reason and enforces pure-SDD and verify.base-missing contracts (AC-1, AC-2, AC-3)", async () => {
+    const f = fixture();
+    const ctx = invocation(f.root);
+    const defs = getVerifyCommandDefinitions();
+    for (const verb of ["init", "packet", "record"]) {
+      const def = defs.find((entry) => entry.id === `verify.${verb}`);
+      const flags = def?.cli.options.map((option) => option.flags) ?? [];
+      expect(flags).toContain("--base-status <captured|feature-absent|not-applicable>");
+      expect(flags).toContain("--base-reason <text>");
+    }
+
+    const sddObs = path.join(f.harness, "sdd", "plan-a", "obs.txt");
+    mkdirSync(path.dirname(sddObs), { recursive: true });
+    writeFileSync(sddObs, "clean\n", "utf8");
+    const sddRefused = await executeCommand("verify.packet", {
+      workflow: "wf-sdd-cli",
+      cp: "CP1",
+      observation: sddObs,
+      harness: f.harness,
+    }, ctx);
+    expect(sddRefused.status).toBe("refused");
+    expect(sddRefused.code).toBe("verify.invalid-input");
+    expect(sddRefused.message).toContain(path.join(f.harness, "evidence", "wf-sdd-cli"));
+
+    const visualPlan = path.join(f.root, "visual-plan.md");
+    writeFileSync(visualPlan, readFileSync(f.syncPlan, "utf8").replace("verification_surface: cli", "verification_surface: visual"), "utf8");
+    const initRes = await executeCommand("verify.init", {
+      workflow: "wf-vis-cli",
+      plan: "p-vis",
+      planFile: visualPlan,
+      harness: f.harness,
+    }, ctx);
+    expect(initRes.status).toBe("ok");
+
+    const baseMissing = await executeCommand("verify.packet", {
+      workflow: "wf-vis-cli",
+      plan: "p-vis",
+      cp: "CP1",
+      observation: f.obsFile,
+      harness: f.harness,
+    }, ctx);
+    expect(baseMissing.status).toBe("refused");
+    expect(baseMissing.code).toBe("verify.base-missing");
+    expect(baseMissing.exitCode).toBe(1);
+    const missingRecovery = recoveryOf(baseMissing);
+    expect(missingRecovery).toContain("--base-observation <abs-path> --cp-observation <abs-path>");
+    expect(missingRecovery).toContain('--base-status feature-absent --base-reason "<proof>"');
+
+    const invalidStatus = await executeCommand("verify.init", {
+      workflow: "wf-vis-cli",
+      baseStatus: "bogus",
+      harness: f.harness,
+    }, ctx);
+    expect(invalidStatus.status).toBe("usage");
+    expect(invalidStatus.exitCode).toBe(2);
+
+    const blankReason = await executeCommand("verify.packet", {
+      workflow: "wf-vis-cli",
+      plan: "p-vis",
+      cp: "CP1",
+      observation: f.obsFile,
+      baseStatus: "feature-absent",
+      baseReason: "   ",
+      harness: f.harness,
+    }, ctx);
+    expect(blankReason.status).toBe("refused");
+    expect(blankReason.code).toBe("verify.invalid-input");
+    expect(blankReason.message).toContain('--base-reason "<proof>"');
+
+    const absentOk = await executeCommand("verify.packet", {
+      workflow: "wf-vis-cli",
+      plan: "p-vis",
+      cp: "CP1",
+      observation: f.obsFile,
+      baseStatus: "feature-absent",
+      baseReason: "Brand new panel absent at base",
+      harness: f.harness,
+    }, ctx);
+    expect(absentOk.status).toBe("ok");
+
+    const statusRes = await executeCommand("verify.status", {
+      workflow: "wf-vis-cli",
+      plan: "p-vis",
+      harness: f.harness,
+    }, ctx);
+    expect(statusRes.status).toBe("ok");
+    const statusData = dataOf(statusRes);
+    expect(statusData.base_status).toBe("feature-absent");
+    expect(statusData.base_reason).toBe("Brand new panel absent at base");
+    expect(statusData.paired_attempts_count).toBe(0);
+  });
 });

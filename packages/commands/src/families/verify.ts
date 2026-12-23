@@ -1,6 +1,7 @@
 import path from "node:path";
 import { resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import {
+  BASE_STATUSES,
   MEMO_DISPOSITIONS,
   VERIFICATION_VERDICTS,
   VerificationError,
@@ -10,7 +11,7 @@ import {
   recordVerification,
   resolveSteeringMemo,
 } from "@mstar-harness/engine/workflow";
-import type { MemoDisposition, VerificationVerdict } from "@mstar-harness/engine/workflow";
+import type { BaseStatus, MemoDisposition, VerificationVerdict } from "@mstar-harness/engine/workflow";
 import { z } from "zod";
 import { commandEnvelopeSchema, refusalEnvelope } from "../envelope.js";
 import { decodeInputDiagnostics } from "../input-diagnostics.js";
@@ -36,6 +37,8 @@ type VerifyInput = {
   prototypeRevision?: string;
   prototypeFile?: string;
   baseSha?: string;
+  baseStatus?: BaseStatus;
+  baseReason?: string;
   cp?: string;
   observation?: string;
   observationText?: string;
@@ -70,6 +73,8 @@ const inputSchemas: Record<VerifyVerb, z.ZodType<VerifyInput>> = {
     prototypeRevision: nonBlank.optional(),
     prototypeFile: absolutePath.optional(),
     baseSha: nonBlank.optional(),
+    baseStatus: z.enum(BASE_STATUSES).optional(),
+    baseReason: z.string().optional(),
     harness: z.string().optional(),
   }).strict() as z.ZodType<VerifyInput>,
   packet: z.object({
@@ -80,6 +85,8 @@ const inputSchemas: Record<VerifyVerb, z.ZodType<VerifyInput>> = {
     observationText: z.string().optional(),
     baseObservation: absolutePath.optional(),
     cpObservation: absolutePath.optional(),
+    baseStatus: z.enum(BASE_STATUSES).optional(),
+    baseReason: z.string().optional(),
     inSlice: z.string().optional(),
     deferred: z.string().optional(),
     attemptId: nonBlank.optional(),
@@ -104,6 +111,8 @@ const inputSchemas: Record<VerifyVerb, z.ZodType<VerifyInput>> = {
     packet: absolutePath.optional(),
     baseObservation: absolutePath.optional(),
     cpObservation: absolutePath.optional(),
+    baseStatus: z.enum(BASE_STATUSES).optional(),
+    baseReason: z.string().optional(),
     attemptId: nonBlank.optional(),
     counterexample: z.string().optional(),
     gap: z.string().optional(),
@@ -215,7 +224,9 @@ function failed(
         ? "Inspect the existing manifest with mstar verify status --workflow <workflow-id> [--plan <plan-id>], then rerun the same command with matching flags (for example matching --prototype-revision, or matching plan id and cadence on init), or use a distinct --workflow id."
         : error.code === "verify.packet-contaminated"
           ? "Capture a clean observation without source files, diff headers, or review reports, then retry mstar verify packet --workflow <workflow-id> [--plan <plan-id>] --cp <CPk> --observation <abs-path> (or --observation-text <text>, or --base-observation <abs-path> --cp-observation <abs-path> for async-sidecar)."
-          : error.code === "verify.attempt-duplicate"
+          : error.code === "verify.base-missing"
+            ? 'Capture Base at <base_sha> into <harness>/evidence/<workflow-id>/base/<attempt>/ and pass mstar verify packet --workflow <workflow-id> [--plan <plan-id>] --cp <CPk> --base-observation <abs-path> --cp-observation <abs-path>; OR pass mstar verify packet --workflow <workflow-id> [--plan <plan-id>] --cp <CPk> --observation <abs-path> --base-status feature-absent --base-reason "<proof>".'
+            : error.code === "verify.attempt-duplicate"
             ? "Inspect recorded attempts with mstar verify status --workflow <workflow-id> [--plan <plan-id>], then retry with a fresh --attempt-id or omit --attempt-id to auto-allocate the next sequence id."
             : error.code === "verify.memo-not-found"
               ? "Inspect recorded Steering Memos with mstar verify status --workflow <workflow-id> [--plan <plan-id>], then retry mstar verify resolve-memo --workflow <workflow-id> [--plan <plan-id>] --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived>."
@@ -288,6 +299,8 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
         ...(data.prototypeRevision === undefined ? {} : { prototypeRevision: data.prototypeRevision }),
         ...(data.prototypeFile === undefined ? {} : { prototypeFile: data.prototypeFile }),
         ...(data.baseSha === undefined ? {} : { baseSha: data.baseSha }),
+        ...(data.baseStatus === undefined ? {} : { baseStatus: data.baseStatus }),
+        ...(data.baseReason === undefined ? {} : { baseReason: data.baseReason }),
         cwd: context.cwd,
       }));
     }
@@ -301,6 +314,8 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
         ...(data.observationText === undefined ? {} : { observationText: data.observationText }),
         ...(data.baseObservation === undefined ? {} : { baseObservationPath: data.baseObservation }),
         ...(data.cpObservation === undefined ? {} : { cpObservationPath: data.cpObservation }),
+        ...(data.baseStatus === undefined ? {} : { baseStatus: data.baseStatus }),
+        ...(data.baseReason === undefined ? {} : { baseReason: data.baseReason }),
         ...(data.inSlice === undefined ? {} : { inSliceClaims: data.inSlice }),
         ...(data.deferred === undefined ? {} : { deferredExclusions: data.deferred }),
         ...(data.attemptId === undefined ? {} : { attemptId: data.attemptId }),
@@ -327,6 +342,8 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
         ...(data.packet === undefined ? {} : { packetPath: data.packet }),
         ...(data.baseObservation === undefined ? {} : { baseObservationPath: data.baseObservation }),
         ...(data.cpObservation === undefined ? {} : { cpObservationPath: data.cpObservation }),
+        ...(data.baseStatus === undefined ? {} : { baseStatus: data.baseStatus }),
+        ...(data.baseReason === undefined ? {} : { baseReason: data.baseReason }),
         ...(data.attemptId === undefined ? {} : { attemptId: data.attemptId }),
         ...(data.counterexample === undefined ? {} : { counterexample: data.counterexample }),
         ...(data.gap === undefined ? {} : { gap: data.gap }),
@@ -379,6 +396,8 @@ const contract: Record<VerifyVerb, {
       { key: "prototypeRevision", flags: "--prototype-revision <rev>", required: false, help: "Prototype baseline revision; defaults to ad-hoc when --prototype-file is given without a plan." },
       { key: "prototypeFile", flags: "--prototype-file <abs-path>", required: false, help: "Absolute path to an existing readable prototype baseline file (pointer only, never inlined into blind packets)." },
       { key: "baseSha", flags: "--base-sha <sha>", required: false, help: "Defaults to plan ## Async Verification base_sha, git rev-parse HEAD, or unpinned." },
+      { key: "baseStatus", flags: `--base-status <${BASE_STATUSES.join("|")}>`, required: false, help: "Baseline capture status (captured | feature-absent | not-applicable); feature-absent requires --base-reason." },
+      { key: "baseReason", flags: "--base-reason <text>", required: false, help: "Required proof when --base-status is feature-absent; optional rationale otherwise." },
       { key: "harness", flags: "--harness <dir>", required: false, help: "Control harness root directory containing evidence storage." },
     ],
     effects: ["read", "write"],
@@ -394,6 +413,8 @@ const contract: Record<VerifyVerb, {
       { key: "observationText", flags: "--observation-text <text>", required: false, help: "Inline observation text alternative to --observation." },
       { key: "baseObservation", flags: "--base-observation <abs-path>", required: false, help: "Baseline observation file for paired async-sidecar verification." },
       { key: "cpObservation", flags: "--cp-observation <abs-path>", required: false, help: "Checkpoint observation file for paired async-sidecar verification." },
+      { key: "baseStatus", flags: `--base-status <${BASE_STATUSES.join("|")}>`, required: false, help: "Baseline capture status (captured | feature-absent | not-applicable); feature-absent requires --base-reason." },
+      { key: "baseReason", flags: "--base-reason <text>", required: false, help: "Required proof when --base-status is feature-absent; optional rationale otherwise." },
       { key: "inSlice", flags: "--in-slice <text>", required: false, help: "Auto-extracted from the matching CP line in the plan when omitted." },
       { key: "deferred", flags: "--deferred <text>", required: false, help: "Auto-extracted from the matching CP line in the plan when omitted." },
       { key: "attemptId", flags: "--attempt-id <id>", required: false, help: "Optional explicit attempt id for the generated blind packet." },
@@ -423,6 +444,8 @@ const contract: Record<VerifyVerb, {
       { key: "prototypeFile", flags: "--prototype-file <abs-path>", required: false, help: "Absolute path to an existing readable prototype baseline file (pointer only, never inlined into blind packets)." },
       { key: "baseObservation", flags: "--base-observation <abs-path>", required: false, help: "Baseline observation file recorded with the attempt (checked for contamination)." },
       { key: "cpObservation", flags: "--cp-observation <abs-path>", required: false, help: "Checkpoint observation file recorded with the attempt (checked for contamination)." },
+      { key: "baseStatus", flags: `--base-status <${BASE_STATUSES.join("|")}>`, required: false, help: "Baseline capture status (captured | feature-absent | not-applicable); feature-absent requires --base-reason." },
+      { key: "baseReason", flags: "--base-reason <text>", required: false, help: "Required proof when --base-status is feature-absent; optional rationale otherwise." },
       { key: "attemptId", flags: "--attempt-id <id>", required: false, help: "Optional unique attempt id; generated when omitted." },
       { key: "counterexample", flags: "--counterexample <text>", required: false, help: "Observed counterexample recorded on a Steering Memo when drifting." },
       { key: "gap", flags: "--gap <text>", required: false, help: "Observed gap between expected and actual behavior." },

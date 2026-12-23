@@ -3,6 +3,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  BASE_STATUSES,
+  type BaseStatus,
   VerificationError,
   type VerificationErrorCode,
   buildVerificationPacket,
@@ -2674,5 +2676,376 @@ describe("verification runtime", () => {
       () => initVerification({ harnessRoot: harness, workflowId: "iter-res", planId: "steering", goal: "Bad" }),
       "verify.invalid-input",
     );
+  });
+
+  test("pure-SDD boundary refuses observation, base/cp observation, report, sdd dir itself, and symlinks into sdd/ (AC-1)", () => {
+    const harness = makeTempDir("pure-sdd");
+    const sddDir = join(harness, "sdd");
+    const sddObs = writeText(join(sddDir, "plan-a", "obs.txt"), "clean output\n");
+    const sddReport = writeText(join(sddDir, "plan-a", "report.md"), "clean report\n");
+    const cleanObs = writeText(join(harness, "evidence", "wf-sdd", "cp-1", "att-001", "obs.txt"), "clean output\n");
+    const siblingObs = writeText(join(harness, "sdd-notes", "obs.txt"), "clean sibling output\n");
+    const linkToSddObs = join(harness, "evidence", "wf-sdd", "link-obs.txt");
+    const linkToSddReport = join(harness, "evidence", "wf-sdd", "link-report.md");
+    symlinkSync(sddObs, linkToSddObs);
+    symlinkSync(sddReport, linkToSddReport);
+
+    for (const badPath of [sddObs, sddDir, linkToSddObs]) {
+      const obsErr = expectVerificationError(
+        () =>
+          buildVerificationPacket({
+            harnessRoot: harness,
+            workflowId: "wf-sdd",
+            cp: "CP1",
+            observationPath: badPath,
+          }),
+        "verify.invalid-input",
+      );
+      expect(obsErr.message).toContain(join(harness, "evidence", "wf-sdd"));
+      expect(obsErr.message).toContain("{base,cp-<k>}/<attempt>/");
+
+      const baseErr = expectVerificationError(
+        () =>
+          buildVerificationPacket({
+            harnessRoot: harness,
+            workflowId: "wf-sdd",
+            planId: "plan-a",
+            cp: "CP1",
+            baseObservationPath: badPath,
+            cpObservationPath: cleanObs,
+          }),
+        "verify.invalid-input",
+      );
+      expect(baseErr.message).toContain(join(harness, "evidence", "wf-sdd", "plan-a"));
+
+      const cpErr = expectVerificationError(
+        () =>
+          recordVerification({
+            harnessRoot: harness,
+            workflowId: "wf-sdd",
+            cp: "CP1",
+            verdict: "on-track",
+            cpObservationPath: badPath,
+          }),
+        "verify.invalid-input",
+      );
+      expect(cpErr.message).toContain("{base,cp-<k>}/<attempt>/");
+    }
+
+    for (const badReport of [sddReport, sddDir, linkToSddReport]) {
+      const reportErr = expectVerificationError(
+        () =>
+          recordVerification({
+            harnessRoot: harness,
+            workflowId: "wf-sdd",
+            cp: "CP1",
+            verdict: "on-track",
+            reportPath: badReport,
+          }),
+        "verify.invalid-input",
+      );
+      expect(reportErr.message).toContain(join(harness, "evidence", "wf-sdd"));
+    }
+
+    expect(existsSync(join(harness, "evidence", "wf-sdd", "manifest.json"))).toBe(false);
+
+    const siblingPacket = buildVerificationPacket({
+      harnessRoot: harness,
+      workflowId: "wf-sdd-sibling",
+      cp: "CP1",
+      observationPath: siblingObs,
+    });
+    expect(existsSync(siblingPacket.packet_path)).toBe(true);
+
+    const contaminated = writeText(join(harness, "evidence", "wf-sdd-sibling", "bad.diff"), "diff --git a/x b/x\n");
+    expectVerificationError(
+      () =>
+        buildVerificationPacket({
+          harnessRoot: harness,
+          workflowId: "wf-sdd-sibling",
+          cp: "CP2",
+          observationPath: contaminated,
+        }),
+      "verify.packet-contaminated",
+    );
+  });
+
+  test("base_status and base_reason validate cleanly, persist across verbs, and normalize historical manifests without mutation (AC-2)", () => {
+    const harness = makeTempDir("base-status");
+    expect(BASE_STATUSES).toEqual(["captured", "feature-absent", "not-applicable"]);
+
+    expectVerificationError(
+      () =>
+        initVerification({
+          harnessRoot: harness,
+          workflowId: "wf-base-bad",
+          baseStatus: "unknown" as BaseStatus,
+        }),
+      "verify.invalid-input",
+    );
+
+    for (const badReason of [undefined, "", "   "]) {
+      const err = expectVerificationError(
+        () =>
+          initVerification({
+            harnessRoot: harness,
+            workflowId: "wf-base-bad",
+            baseStatus: "feature-absent",
+            ...(badReason === undefined ? {} : { baseReason: badReason }),
+          }),
+        "verify.invalid-input",
+      );
+      expect(err.message).toContain('--base-reason "<proof>"');
+    }
+
+    const legacyManifestPath = join(harness, "evidence", "wf-legacy-base", "manifest.json");
+    writeText(
+      legacyManifestPath,
+      JSON.stringify({
+        version: 1,
+        workflow_id: "wf-legacy-base",
+        plan_id: "ad-hoc",
+        plan_path: "",
+        verification_surface: "unspecified",
+        verification_cadence: "ad-hoc",
+        goal_contract_revision: "ad-hoc",
+        prototype_revision: "N/A",
+        base_sha: null,
+        declared_checkpoints: [],
+        async_config: null,
+        worktrees: [],
+        attempts: [],
+        memos: [],
+        created_at: "2026-01-01T00:00:00.000Z",
+        updated_at: "2026-01-01T00:00:00.000Z",
+      }),
+    );
+    const legacyStatus = inspectVerification({ harnessRoot: harness, workflowId: "wf-legacy-base" });
+    expect(legacyStatus.base_status).toBeNull();
+    expect(legacyStatus.base_reason).toBeNull();
+    expect(legacyStatus.manifest!.base_status).toBeNull();
+    expect(legacyStatus.manifest!.base_reason).toBeNull();
+    const rawOnDisk = JSON.parse(readFileSync(legacyManifestPath, "utf8")) as Record<string, unknown>;
+    expect("base_status" in rawOnDisk).toBe(false);
+    expect("base_reason" in rawOnDisk).toBe(false);
+
+    const baseObs = writeText(join(harness, "evidence", "wf-auto-cap", "base", "att-001", "obs.txt"), "base ok\n");
+    const cpObs = writeText(join(harness, "evidence", "wf-auto-cap", "cp-1", "att-001", "obs.txt"), "cp ok\n");
+    initVerification({ harnessRoot: harness, workflowId: "wf-auto-cap", goal: "Check auto capture." });
+    buildVerificationPacket({
+      harnessRoot: harness,
+      workflowId: "wf-auto-cap",
+      cp: "CP1",
+      baseObservationPath: baseObs,
+      cpObservationPath: cpObs,
+    });
+    const afterPair = inspectVerification({ harnessRoot: harness, workflowId: "wf-auto-cap" });
+    expect(afterPair.base_status).toBe("captured");
+
+    const absentBaseObs = writeText(join(harness, "evidence", "wf-keep-absent", "base", "att-001", "obs.txt"), "base\n");
+    const absentCpObs = writeText(join(harness, "evidence", "wf-keep-absent", "cp-1", "att-001", "obs.txt"), "cp\n");
+    initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-keep-absent",
+      goal: "Greenfield feature.",
+      baseStatus: "feature-absent",
+      baseReason: "Endpoint did not exist at base commit",
+    });
+    recordVerification({
+      harnessRoot: harness,
+      workflowId: "wf-keep-absent",
+      cp: "CP1",
+      verdict: "on-track",
+      baseObservationPath: absentBaseObs,
+      cpObservationPath: absentCpObs,
+    });
+    const afterAbsent = inspectVerification({ harnessRoot: harness, workflowId: "wf-keep-absent" });
+    expect(afterAbsent.base_status).toBe("feature-absent");
+    expect(afterAbsent.base_reason).toBe("Endpoint did not exist at base commit");
+  });
+
+  test("verify.base-missing hard gate covers visual sync/async and behavioral async-sidecar without altering Passive gate (AC-2)", () => {
+    const harness = makeTempDir("base-missing-gate");
+    const visualSyncPlan = writeText(
+      join(harness, "plans", "p-visual-sync.md"),
+      syncPlanMarkdown().replace("verification_surface: api", "verification_surface: visual"),
+    );
+    const visualAsyncPlan = writeText(
+      join(harness, "plans", "p-visual-async.md"),
+      asyncPlanMarkdown().replace("verification_surface: cli", "verification_surface: visual"),
+    );
+    const behavioralAsyncPlan = writeText(
+      join(harness, "plans", "p-beh-async.md"),
+      asyncPlanMarkdown().replace("verification_surface: cli", "verification_surface: behavioral"),
+    );
+    const obsPath = writeText(join(harness, "evidence", "obs-only.txt"), "lone capture\n");
+    const baseObs = writeText(join(harness, "evidence", "base-obs.txt"), "base capture\n");
+    const cpObs = writeText(join(harness, "evidence", "cp-obs.txt"), "cp capture\n");
+
+    for (const [wfId, planId, planPath] of [
+      ["wf-vs", "p-visual-sync", visualSyncPlan],
+      ["wf-va", "p-visual-async", visualAsyncPlan],
+      ["wf-ba", "p-beh-async", behavioralAsyncPlan],
+    ] as const) {
+      initVerification({ harnessRoot: harness, workflowId: wfId, planId, planFilePath: planPath });
+
+      const loneFileErr = expectVerificationError(
+        () =>
+          buildVerificationPacket({
+            harnessRoot: harness,
+            workflowId: wfId,
+            planId,
+            cp: "CP1",
+            observationPath: obsPath,
+          }),
+        "verify.base-missing",
+      );
+      expect(loneFileErr.message).toContain("--base-observation <abs-path> --cp-observation <abs-path>");
+      expect(loneFileErr.message).toContain('--base-status feature-absent --base-reason "<proof>"');
+
+      expectVerificationError(
+        () =>
+          buildVerificationPacket({
+            harnessRoot: harness,
+            workflowId: wfId,
+            planId,
+            cp: "CP1",
+            observationText: "lone text",
+          }),
+        "verify.base-missing",
+      );
+
+      expectVerificationError(
+        () =>
+          buildVerificationPacket({
+            harnessRoot: harness,
+            workflowId: wfId,
+            planId,
+            cp: "CP1",
+            observationPath: obsPath,
+            baseStatus: "not-applicable",
+            baseReason: "Should not bypass gate",
+          }),
+        "verify.base-missing",
+      );
+
+      expect(readdirSync(join(harness, "evidence", wfId, planId, "packets"))).toEqual([]);
+    }
+
+    const absentPkt = buildVerificationPacket({
+      harnessRoot: harness,
+      workflowId: "wf-vs",
+      planId: "p-visual-sync",
+      cp: "CP1",
+      observationPath: obsPath,
+      baseStatus: "feature-absent",
+      baseReason: "New visual route absent at base SHA",
+    });
+    expect(existsSync(absentPkt.packet_path)).toBe(true);
+    const vsStatus = inspectVerification({ harnessRoot: harness, workflowId: "wf-vs", planId: "p-visual-sync" });
+    expect(vsStatus.base_status).toBe("feature-absent");
+    expect(vsStatus.base_reason).toBe("New visual route absent at base SHA");
+    expect(vsStatus.warnings.some((w) => w.includes("feature-absent baseline"))).toBe(false);
+
+    const vsSecondPkt = buildVerificationPacket({
+      harnessRoot: harness,
+      workflowId: "wf-vs",
+      planId: "p-visual-sync",
+      cp: "CP2",
+      observationText: "Inherits persisted feature-absent",
+    });
+    expect(existsSync(vsSecondPkt.packet_path)).toBe(true);
+
+    const vaPaired = buildVerificationPacket({
+      harnessRoot: harness,
+      workflowId: "wf-va",
+      planId: "p-visual-async",
+      cp: "CP1",
+      baseObservationPath: baseObs,
+      cpObservationPath: cpObs,
+    });
+    expect(existsSync(vaPaired.packet_path)).toBe(true);
+
+    const passiveWf = "wf-passive-visual";
+    initVerification({ harnessRoot: harness, workflowId: passiveWf, planId: "p-visual-sync", planFilePath: visualSyncPlan });
+    recordVerification({ harnessRoot: harness, workflowId: passiveWf, planId: "p-visual-sync", cp: "CP1", cpSha: "sha-1", verdict: "on-track" });
+    recordVerification({ harnessRoot: harness, workflowId: passiveWf, planId: "p-visual-sync", cp: "CP2", cpSha: "sha-2", verdict: "on-track" });
+    const passiveGate = evaluateVerificationGate({
+      harnessRoot: harness,
+      workflowId: passiveWf,
+      planId: "p-visual-sync",
+      planFilePath: visualSyncPlan,
+    });
+    expect(passiveGate.ok).toBe(true);
+    expect(passiveGate.open_memos).toEqual([]);
+  });
+
+  test("diff-index.md generates for both sync-checkpoint and async-sidecar and digest/status surface pairing counts (AC-3)", () => {
+    const harness = makeTempDir("diff-index-both");
+    const visualSyncPlan = writeText(
+      join(harness, "plans", "p-vs.md"),
+      syncPlanMarkdown().replace("verification_surface: api", "verification_surface: visual"),
+    );
+    const visualAsyncPlan = writeText(
+      join(harness, "plans", "p-va.md"),
+      asyncPlanMarkdown().replace("verification_surface: cli", "verification_surface: visual"),
+    );
+    const baseObs = writeText(join(harness, "evidence", "base.txt"), "base\n");
+    const cpObs = writeText(join(harness, "evidence", "cp.txt"), "cp\n");
+
+    initVerification({ harnessRoot: harness, workflowId: "wf-sync-diff", planId: "p-vs", planFilePath: visualSyncPlan });
+    const preStatus = inspectVerification({ harnessRoot: harness, workflowId: "wf-sync-diff", planId: "p-vs" });
+    expect(preStatus.base_status).toBeNull();
+    expect(preStatus.paired_attempts_count).toBe(0);
+    expect(preStatus.warnings.some((w) => w.includes("feature-absent baseline"))).toBe(true);
+
+    const syncRec = recordVerification({
+      harnessRoot: harness,
+      workflowId: "wf-sync-diff",
+      planId: "p-vs",
+      cp: "CP1",
+      cpSha: "sha-sync-1",
+      verdict: "on-track",
+      baseObservationPath: baseObs,
+      cpObservationPath: cpObs,
+    });
+    expect(syncRec.diff_index_path).not.toBeNull();
+    expect(existsSync(syncRec.diff_index_path!)).toBe(true);
+    expect(readFileSync(syncRec.diff_index_path!, "utf8")).toContain("sha-sync-1");
+
+    recordVerification({
+      harnessRoot: harness,
+      workflowId: "wf-sync-diff",
+      planId: "p-vs",
+      cp: "CP2",
+      cpSha: "sha-sync-2",
+      verdict: "on-track",
+    });
+
+    const syncStatus = inspectVerification({ harnessRoot: harness, workflowId: "wf-sync-diff", planId: "p-vs" });
+    expect(syncStatus.base_status).toBe("captured");
+    expect(syncStatus.paired_attempts_count).toBe(1);
+    expect(syncStatus.diff_index_path).toBe(syncRec.diff_index_path);
+    expect(syncStatus.warnings.some((w) => w.includes("feature-absent baseline"))).toBe(false);
+
+    const syncDigest = readFileSync(syncStatus.digest_path, "utf8");
+    expect(syncDigest).toContain("- base_status: captured");
+    expect(syncDigest).toContain("- base_reason: N/A");
+    expect(syncDigest).toContain("- paired_captures: 1 / 2");
+
+    initVerification({ harnessRoot: harness, workflowId: "wf-async-diff", planId: "p-va", planFilePath: visualAsyncPlan });
+    const asyncRec = recordVerification({
+      harnessRoot: harness,
+      workflowId: "wf-async-diff",
+      planId: "p-va",
+      cp: "CP1",
+      cpSha: "sha-async-1",
+      verdict: "on-track",
+      baseObservationPath: baseObs,
+      cpObservationPath: cpObs,
+    });
+    expect(asyncRec.diff_index_path).not.toBeNull();
+    expect(existsSync(asyncRec.diff_index_path!)).toBe(true);
+    expect(readFileSync(asyncRec.diff_index_path!, "utf8")).toContain("sha-async-1");
   });
 });

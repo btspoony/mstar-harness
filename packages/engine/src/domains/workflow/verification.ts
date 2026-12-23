@@ -46,12 +46,16 @@ export type MemoDisposition = (typeof MEMO_DISPOSITIONS)[number];
 export const VERIFICATION_CADENCES = ["sync-checkpoint", "async-sidecar", "ad-hoc"] as const;
 export type VerificationCadence = (typeof VERIFICATION_CADENCES)[number];
 
+export const BASE_STATUSES = ["captured", "feature-absent", "not-applicable"] as const;
+export type BaseStatus = (typeof BASE_STATUSES)[number];
+
 export const VERIFICATION_ERROR_CODES = [
   "verify.invalid-input",
   "verify.manifest-not-found",
   "verify.manifest-conflict",
   "verify.attempt-duplicate",
   "verify.packet-contaminated",
+  "verify.base-missing",
   "verify.memo-not-found",
   "verify.memo-already-resolved",
   "verify.recovery-invalid",
@@ -130,6 +134,8 @@ export type VerificationManifest = {
   prototype_file: string | null;
   goal_contract: string | null;
   base_sha: string | null;
+  base_status: BaseStatus | null;
+  base_reason: string | null;
   declared_checkpoints: string[];
   async_config: VerificationAsyncConfig | null;
   worktrees: VerificationWorktreeRecord[];
@@ -149,6 +155,8 @@ export type InitVerificationInput = {
   prototypeRevision?: string;
   prototypeFile?: string;
   baseSha?: string;
+  baseStatus?: BaseStatus;
+  baseReason?: string;
   cwd?: string;
 };
 
@@ -177,6 +185,8 @@ export type BuildVerificationPacketInput = {
   goalFile?: string;
   prototypeRevision?: string;
   prototypeFile?: string;
+  baseStatus?: BaseStatus;
+  baseReason?: string;
 };
 
 export type BuildVerificationPacketResult = {
@@ -211,6 +221,8 @@ export type RecordVerificationInput = {
   goalFile?: string;
   prototypeRevision?: string;
   prototypeFile?: string;
+  baseStatus?: BaseStatus;
+  baseReason?: string;
   cwd?: string;
 };
 
@@ -271,6 +283,9 @@ export type InspectVerificationResult = {
   goal_contract: string | null;
   prototype_revision: string | null;
   prototype_file: string | null;
+  base_status: BaseStatus | null;
+  base_reason: string | null;
+  paired_attempts_count: number;
   attempts_count: number;
   gate: VerificationGateResult | null;
   warnings: string[];
@@ -468,6 +483,146 @@ function withManifestLock<T>(paths: EvidencePaths, fn: () => T): T {
     try {
       unlinkSync(lockPath);
     } catch {
+    }
+  }
+}
+
+function validateBaseStatusInput(
+  baseStatus: BaseStatus | undefined,
+  baseReason: string | undefined,
+): { baseStatus: BaseStatus | undefined; baseReason: string | undefined } {
+  if (baseStatus !== undefined && !(BASE_STATUSES as readonly unknown[]).includes(baseStatus)) {
+    throw new VerificationError(
+      "verify.invalid-input",
+      `baseStatus must be one of: ${BASE_STATUSES.join(", ")}.`,
+      { field: "baseStatus", value: baseStatus },
+    );
+  }
+  const trimmedReason = baseReason === undefined ? undefined : baseReason.trim();
+  const normalizedReason = trimmedReason === undefined || trimmedReason === "" ? undefined : trimmedReason;
+  if (baseStatus === "feature-absent" && normalizedReason === undefined) {
+    throw new VerificationError(
+      "verify.invalid-input",
+      'baseStatus "feature-absent" requires a non-empty --base-reason "<proof>".',
+      { field: "baseReason", base_status: baseStatus },
+    );
+  }
+  return { baseStatus, baseReason: normalizedReason };
+}
+
+function resolveBaseState(
+  existing: Pick<VerificationManifest, "base_status" | "base_reason"> | null,
+  input: { baseStatus: BaseStatus | undefined; baseReason: string | undefined },
+  pairedObservations: boolean,
+): { base_status: BaseStatus | null; base_reason: string | null; changed: boolean } {
+  const prevStatus = existing?.base_status ?? null;
+  const prevReason = existing?.base_reason ?? null;
+  let nextStatus = prevStatus;
+  let nextReason = prevReason;
+
+  if (input.baseStatus !== undefined) {
+    nextStatus = input.baseStatus;
+    nextReason =
+      input.baseReason !== undefined
+        ? input.baseReason
+        : input.baseStatus === prevStatus
+          ? prevReason
+          : null;
+  } else if (input.baseReason !== undefined) {
+    nextReason = input.baseReason;
+  } else if (pairedObservations && prevStatus !== "feature-absent") {
+    nextStatus = "captured";
+  }
+
+  return {
+    base_status: nextStatus,
+    base_reason: nextReason,
+    changed: nextStatus !== prevStatus || nextReason !== prevReason,
+  };
+}
+
+function hasFeatureAbsentBaseline(baseStatus: BaseStatus | null, baseReason: string | null): boolean {
+  return baseStatus === "feature-absent" && typeof baseReason === "string" && baseReason.trim() !== "";
+}
+
+function baseMissingRecovery(
+  harnessRoot: string,
+  workflowId: string,
+  planId: string | undefined,
+  baseSha: string | null | undefined,
+): string {
+  const resolvedHarness = resolve(harnessRoot);
+  const wf = workflowId.trim() || "<workflow-id>";
+  const trimmedPlan = planId?.trim() ?? "";
+  const planFlag = trimmedPlan !== "" && trimmedPlan !== wf ? ` --plan ${trimmedPlan}` : "";
+  const evidenceScope = trimmedPlan !== "" && trimmedPlan !== wf ? `${wf}/${trimmedPlan}` : wf;
+  const shaLabel = baseSha !== null && baseSha !== undefined && baseSha.trim() !== "" ? baseSha.trim() : "<base_sha>";
+  return (
+    `Capture Base at ${shaLabel} into ${join(resolvedHarness, "evidence", evidenceScope, "base", "<attempt>")}/ ` +
+    `and pass \`mstar verify packet --workflow ${wf}${planFlag} --cp <CPk> --base-observation <abs-path> --cp-observation <abs-path>\`; ` +
+    `OR pass \`mstar verify packet --workflow ${wf}${planFlag} --cp <CPk> --observation <abs-path> --base-status feature-absent --base-reason "<proof>"\`.`
+  );
+}
+
+type SddBoundaryContext = {
+  harnessRoot: string;
+  workflowId: string;
+  planId?: string;
+};
+
+function isSameOrInsideDir(candidate: string, dir: string): boolean {
+  const rel = relative(dir, candidate);
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
+function sddBoundaryRoots(harnessRoot: string): string[] {
+  const lexicalHarness = resolve(harnessRoot);
+  const roots = new Set<string>([join(lexicalHarness, "sdd")]);
+  if (existsSync(lexicalHarness)) {
+    try {
+      roots.add(join(realpathSync(lexicalHarness), "sdd"));
+    } catch {
+    }
+  }
+  const lexicalSdd = join(lexicalHarness, "sdd");
+  if (existsSync(lexicalSdd)) {
+    try {
+      roots.add(realpathSync(lexicalSdd));
+    } catch {
+    }
+  }
+  return [...roots];
+}
+
+function sddBoundaryRecovery(ctx: SddBoundaryContext): string {
+  const resolvedHarness = resolve(ctx.harnessRoot);
+  const wf = ctx.workflowId.trim() || "<workflow-id>";
+  const trimmedPlan = ctx.planId?.trim() ?? "";
+  if (trimmedPlan !== "" && trimmedPlan !== wf) {
+    return `Store verification observations, captures, and blind verifier reports under ${join(resolvedHarness, "evidence", wf, trimmedPlan)}/{base,cp-<k>}/<attempt>/, then retry.`;
+  }
+  return `Store verification observations, captures, and blind verifier reports under ${join(resolvedHarness, "evidence", wf)}/{base,cp-<k>}/<attempt>/ (or ${join(resolvedHarness, "evidence", wf, "<plan-id>")}/{base,cp-<k>}/<attempt>/ when planId differs from workflowId), then retry.`;
+}
+
+function assertNotInsideSddDir(targetPath: string, ctx: SddBoundaryContext, field: string): void {
+  const sddRoots = sddBoundaryRoots(ctx.harnessRoot);
+  const lexicalTarget = resolve(targetPath);
+  const candidates = new Set<string>([lexicalTarget]);
+  if (existsSync(lexicalTarget)) {
+    try {
+      candidates.add(realpathSync(lexicalTarget));
+    } catch {
+    }
+  }
+  for (const candidate of candidates) {
+    for (const sddRoot of sddRoots) {
+      if (isSameOrInsideDir(candidate, sddRoot)) {
+        throw new VerificationError(
+          "verify.invalid-input",
+          `${field} must not resolve inside the SDD directory (${sddRoot}). ${sddBoundaryRecovery(ctx)}`,
+          { field, path: lexicalTarget, resolved_path: candidate, sdd_dir: sddRoot },
+        );
+      }
     }
   }
 }
@@ -822,6 +977,8 @@ function isValidManifest(value: unknown): value is VerificationManifest {
     typeof obj.plan_path === "string" &&
     (obj.prototype_file === undefined || obj.prototype_file === null || typeof obj.prototype_file === "string") &&
     (obj.goal_contract === undefined || obj.goal_contract === null || typeof obj.goal_contract === "string") &&
+    (obj.base_status === undefined || obj.base_status === null || (BASE_STATUSES as readonly unknown[]).includes(obj.base_status)) &&
+    (obj.base_reason === undefined || obj.base_reason === null || typeof obj.base_reason === "string") &&
     (VERIFICATION_CADENCES as readonly unknown[]).includes(obj.verification_cadence) &&
     Array.isArray(obj.declared_checkpoints) &&
     Array.isArray(obj.attempts) &&
@@ -854,6 +1011,14 @@ function readManifest(paths: EvidencePaths): VerificationManifest {
   }
   if (typeof parsed.prototype_file !== "string") parsed.prototype_file = null;
   if (typeof parsed.goal_contract !== "string") parsed.goal_contract = null;
+  if (
+    parsed.base_status === undefined ||
+    parsed.base_status === null ||
+    !(BASE_STATUSES as readonly unknown[]).includes(parsed.base_status)
+  ) {
+    parsed.base_status = null;
+  }
+  if (typeof parsed.base_reason !== "string") parsed.base_reason = null;
   return parsed;
 }
 
@@ -903,8 +1068,15 @@ function cell(value: string | null | undefined): string {
   return value.replace(/\r?\n/g, " ").replace(/\|/g, "\\|").trim();
 }
 
+function countPairedAttempts(manifest: VerificationManifest): number {
+  return manifest.attempts.filter(
+    (attempt) => attempt.base_observation_path !== null && attempt.cp_observation_path !== null,
+  ).length;
+}
+
 function renderDigest(manifest: VerificationManifest): string {
   const openCount = manifest.memos.filter((m) => m.status === "open").length;
+  const pairedCount = countPairedAttempts(manifest);
   const goalContractSummary =
     manifest.goal_contract === null || manifest.goal_contract.trim() === ""
       ? "N/A"
@@ -920,8 +1092,11 @@ function renderDigest(manifest: VerificationManifest): string {
     `- prototype_file: ${manifest.prototype_file ?? "N/A"}`,
     `- goal_contract: ${goalContractSummary}`,
     `- base_sha: ${manifest.base_sha ?? "N/A"}`,
+    `- base_status: ${manifest.base_status ?? "N/A"}`,
+    `- base_reason: ${manifest.base_reason ?? "N/A"}`,
     `- declared_checkpoints: ${manifest.declared_checkpoints.length > 0 ? manifest.declared_checkpoints.join(", ") : "N/A"}`,
     `- attempts: ${manifest.attempts.length}`,
+    `- paired_captures: ${pairedCount} / ${manifest.attempts.length}`,
     `- open_memos: ${openCount}`,
     `- updated_at: ${manifest.updated_at}`,
     "",
@@ -1043,10 +1218,15 @@ function checkObservationTextRules(
   }
 }
 
-function inspectObservationFile(filePath: string, field: string): { resolvedPath: string; content: string; warnings: string[] } {
+function inspectObservationFile(
+  filePath: string,
+  field: string,
+  sddCtx: SddBoundaryContext,
+): { resolvedPath: string; content: string; warnings: string[] } {
   if (typeof filePath !== "string" || filePath.trim() === "") {
     throw new VerificationError("verify.invalid-input", `${field} must be a non-empty file path.`, { field });
   }
+  assertNotInsideSddDir(filePath, sddCtx, field);
   const resolvedPath = resolve(filePath);
   if (!existsSync(resolvedPath)) {
     throw new VerificationError("verify.invalid-input", `${field} does not exist: ${resolvedPath}`, { field, path: resolvedPath });
@@ -1352,6 +1532,8 @@ function createAdHocManifest(args: {
   prototypeRevision?: string;
   prototypeFile?: string;
   baseSha?: string;
+  baseStatus?: BaseStatus | null;
+  baseReason?: string | null;
   cwd?: string;
   now: string;
 }): VerificationManifest {
@@ -1369,6 +1551,8 @@ function createAdHocManifest(args: {
     prototype_file: prototypeFile,
     goal_contract: args.goalContract,
     base_sha: args.baseSha?.trim() || resolveGitHeadShaOrNull(args.cwd ?? process.cwd()),
+    base_status: args.baseStatus ?? null,
+    base_reason: args.baseReason ?? null,
     declared_checkpoints: [],
     async_config: null,
     worktrees: [],
@@ -1433,6 +1617,7 @@ function missingCheckpointsFor(
 export function initVerification(input: InitVerificationInput): InitVerificationResult {
   const prototypeRevision = validatePrototypeRevision(input.prototypeRevision);
   const prototypeFile = validatePrototypeFile(input.prototypeFile);
+  const validatedBase = validateBaseStatusInput(input.baseStatus, input.baseReason);
   const goalContract = resolveGoalContract(input.goal, input.goalFile);
   const hasExplicitPlanFile = typeof input.planFilePath === "string" && input.planFilePath.trim() !== "";
   const explicitPlanId = input.planId?.trim() ?? "";
@@ -1487,6 +1672,7 @@ export function initVerification(input: InitVerificationInput): InitVerification
               : (prototypeFile ?? existing.prototype_file) !== null
                 ? "ad-hoc"
                 : existing.prototype_revision || "N/A";
+        const nextBase = resolveBaseState(existing, validatedBase, false);
         manifest = {
           ...existing,
           plan_path: "",
@@ -1496,12 +1682,15 @@ export function initVerification(input: InitVerificationInput): InitVerification
           prototype_file: prototypeFile ?? existing.prototype_file,
           goal_contract: goalContract ?? existing.goal_contract,
           base_sha: input.baseSha?.trim() || existing.base_sha || resolveGitHeadShaOrNull(input.cwd ?? process.cwd()),
+          base_status: nextBase.base_status,
+          base_reason: nextBase.base_reason,
           declared_checkpoints: [],
           async_config: null,
           updated_at: now,
         };
         reinitialized = true;
       } else {
+        const initialBase = resolveBaseState(null, validatedBase, false);
         manifest = createAdHocManifest({
           workflowId: input.workflowId,
           planId: safePlanId,
@@ -1509,6 +1698,8 @@ export function initVerification(input: InitVerificationInput): InitVerification
           prototypeRevision,
           prototypeFile,
           baseSha: input.baseSha,
+          baseStatus: initialBase.base_status,
+          baseReason: initialBase.base_reason,
           cwd: input.cwd,
           now,
         });
@@ -1604,6 +1795,7 @@ export function initVerification(input: InitVerificationInput): InitVerification
               : (prototypeFile ?? existing.prototype_file) !== null
                 ? "ad-hoc"
                 : existing.prototype_revision || "N/A";
+      const nextBase = resolveBaseState(existing, validatedBase, false);
       manifest = {
         ...existing,
         plan_path: resolvedPath,
@@ -1613,6 +1805,8 @@ export function initVerification(input: InitVerificationInput): InitVerification
         prototype_file: prototypeFile ?? existing.prototype_file,
         goal_contract: goalContract ?? existing.goal_contract,
         base_sha: input.baseSha?.trim() || existing.base_sha || baseSha,
+        base_status: nextBase.base_status,
+        base_reason: nextBase.base_reason,
         declared_checkpoints: declaredCheckpoints,
         async_config: asyncConfig,
         updated_at: now,
@@ -1623,6 +1817,7 @@ export function initVerification(input: InitVerificationInput): InitVerification
         planPrototypeRevision !== "N/A"
           ? planPrototypeRevision
           : prototypeRevision ?? (prototypeFile !== undefined ? "ad-hoc" : "N/A");
+      const initialBase = resolveBaseState(null, validatedBase, false);
       manifest = {
         version: 1,
         workflow_id: input.workflowId,
@@ -1635,6 +1830,8 @@ export function initVerification(input: InitVerificationInput): InitVerification
         prototype_file: prototypeFile ?? null,
         goal_contract: goalContract,
         base_sha: baseSha,
+        base_status: initialBase.base_status,
+        base_reason: initialBase.base_reason,
         declared_checkpoints: declaredCheckpoints,
         async_config: asyncConfig,
         worktrees: [],
@@ -1699,7 +1896,14 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
   const safeCp = safeComponent(cp, "cp");
   const prototypeRevision = validatePrototypeRevision(input.prototypeRevision);
   const prototypeFile = validatePrototypeFile(input.prototypeFile);
+  const validatedBase = validateBaseStatusInput(input.baseStatus, input.baseReason);
+  const sddCtx: SddBoundaryContext = {
+    harnessRoot: input.harnessRoot,
+    workflowId: input.workflowId,
+    ...(input.planId === undefined ? {} : { planId: input.planId }),
+  };
   const existingManifest = existsSync(paths.manifestPath) ? readManifest(paths) : null;
+  const surfaceHint = existingManifest?.verification_surface ?? "unspecified";
   const cadenceHint = existingManifest?.verification_cadence ?? "ad-hoc";
   const warnings: string[] = [];
 
@@ -1708,6 +1912,8 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
   const hasCp = typeof input.cpObservationPath === "string" && input.cpObservationPath.trim() !== "";
   const hasObsFile = typeof input.observationPath === "string" && input.observationPath.trim() !== "";
   const hasObsText = typeof input.observationText === "string" && input.observationText.trim() !== "";
+  const isPaired = hasBase && hasCp;
+  const isSingleObs = !hasBase && !hasCp && (hasObsFile || hasObsText);
 
   if (hasBase || hasCp) {
     if (!hasBase || !hasCp) {
@@ -1717,13 +1923,13 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
         { field: hasBase ? "cpObservationPath" : "baseObservationPath", verification_cadence: cadenceHint },
       );
     }
-    const baseObs = inspectObservationFile(input.baseObservationPath!, "baseObservationPath");
-    const cpObs = inspectObservationFile(input.cpObservationPath!, "cpObservationPath");
+    const baseObs = inspectObservationFile(input.baseObservationPath!, "baseObservationPath", sddCtx);
+    const cpObs = inspectObservationFile(input.cpObservationPath!, "cpObservationPath", sddCtx);
     warnings.push(...baseObs.warnings, ...cpObs.warnings);
     observations.push({ heading: "### Base Observation Bundle", content: baseObs.content });
     observations.push({ heading: "### CP Observation Bundle", content: cpObs.content });
   } else if (hasObsFile) {
-    const obs = inspectObservationFile(input.observationPath!, "observationPath");
+    const obs = inspectObservationFile(input.observationPath!, "observationPath", sddCtx);
     warnings.push(...obs.warnings);
     observations.push({ heading: "### Producer Observation", content: obs.content });
   } else if (hasObsText) {
@@ -1734,6 +1940,27 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
       "verify.invalid-input",
       "Provide --observation <abs-path>, --observation-text <text>, or paired --base-observation <abs-path> --cp-observation <abs-path>.",
       { field: cadenceHint === "async-sidecar" ? "baseObservationPath" : "observationPath", verification_cadence: cadenceHint },
+    );
+  }
+
+  const effectiveBase = resolveBaseState(existingManifest, validatedBase, isPaired);
+  const featureAbsentOk = hasFeatureAbsentBaseline(effectiveBase.base_status, effectiveBase.base_reason);
+  if (
+    (surfaceHint === "visual" && !isPaired && !featureAbsentOk) ||
+    (cadenceHint === "async-sidecar" && isSingleObs && !featureAbsentOk)
+  ) {
+    const reasonLabel = surfaceHint === "visual"
+      ? "Visual verification requires paired Base and CP observations or an explicit feature-absent baseline."
+      : "async-sidecar verification requires paired Base and CP observations instead of an unpaired lone observation.";
+    throw new VerificationError(
+      "verify.base-missing",
+      `${reasonLabel} ${baseMissingRecovery(input.harnessRoot, input.workflowId, input.planId, existingManifest?.base_sha)}`,
+      {
+        verification_surface: surfaceHint,
+        verification_cadence: cadenceHint,
+        base_status: effectiveBase.base_status,
+        base_sha: existingManifest?.base_sha ?? null,
+      },
     );
   }
 
@@ -1752,12 +1979,15 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
         prototypeRevision,
       );
     } else {
+      const initialBase = resolveBaseState(null, validatedBase, isPaired);
       manifest = createAdHocManifest({
         workflowId: input.workflowId,
         planId: input.planId,
         goalContract,
         prototypeRevision,
         prototypeFile,
+        baseStatus: initialBase.base_status,
+        baseReason: initialBase.base_reason,
         cwd: process.cwd(),
         now: new Date().toISOString(),
       });
@@ -1824,9 +2054,12 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
     });
     const effectivePrototypeRevision = protoUpdate.prototypeRevision;
     const effectivePrototypeFile = protoUpdate.prototypeFile;
-    if (manifestExisted && protoUpdate.changed) {
+    const nextBase = resolveBaseState(manifest, validatedBase, isPaired);
+    if (manifestExisted && (protoUpdate.changed || nextBase.changed)) {
       manifest.prototype_revision = effectivePrototypeRevision;
       manifest.prototype_file = effectivePrototypeFile;
+      manifest.base_status = nextBase.base_status;
+      manifest.base_reason = nextBase.base_reason;
       manifest.updated_at = new Date().toISOString();
       writeFileAtomic(paths.manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
       writeFileAtomic(paths.digestPath, renderDigest(manifest));
@@ -1903,9 +2136,18 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
 
   const prototypeRevision = validatePrototypeRevision(input.prototypeRevision);
   const prototypeFile = validatePrototypeFile(input.prototypeFile);
+  const validatedBase = validateBaseStatusInput(input.baseStatus, input.baseReason);
+  const sddCtx: SddBoundaryContext = {
+    harnessRoot: input.harnessRoot,
+    workflowId: input.workflowId,
+    ...(input.planId === undefined ? {} : { planId: input.planId }),
+  };
   const cpSha = input.cpSha?.trim() || resolveGitHeadSha(input.cwd ?? process.cwd());
   const reportPath = input.reportPath?.trim() ? resolve(input.reportPath) : null;
-  if (reportPath !== null) ensureReadableFile(reportPath, "reportPath");
+  if (reportPath !== null) {
+    assertNotInsideSddDir(reportPath, sddCtx, "reportPath");
+    ensureReadableFile(reportPath, "reportPath");
+  }
   const trimmedPacketPath = input.packetPath?.trim() ?? "";
   let packetPath: string | null = null;
   if (trimmedPacketPath !== "") {
@@ -1922,15 +2164,16 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
   const trimmedBaseObs = input.baseObservationPath?.trim() ?? "";
   const baseObservationPath = trimmedBaseObs !== "" ? resolve(trimmedBaseObs) : null;
   if (baseObservationPath !== null) {
-    const inspected = inspectObservationFile(baseObservationPath, "baseObservationPath");
+    const inspected = inspectObservationFile(baseObservationPath, "baseObservationPath", sddCtx);
     obsWarnings.push(...inspected.warnings);
   }
   const trimmedCpObs = input.cpObservationPath?.trim() ?? "";
   const cpObservationPath = trimmedCpObs !== "" ? resolve(trimmedCpObs) : null;
   if (cpObservationPath !== null) {
-    const inspected = inspectObservationFile(cpObservationPath, "cpObservationPath");
+    const inspected = inspectObservationFile(cpObservationPath, "cpObservationPath", sddCtx);
     obsWarnings.push(...inspected.warnings);
   }
+  const isPaired = baseObservationPath !== null && cpObservationPath !== null;
   const goalContract = resolveGoalContract(input.goal, input.goalFile);
 
   return withManifestLock(paths, () => {
@@ -1963,12 +2206,15 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
         );
       }
     } else {
+      const initialBase = resolveBaseState(null, validatedBase, isPaired);
       manifest = createAdHocManifest({
         workflowId: input.workflowId,
         planId: input.planId,
         goalContract,
         prototypeRevision,
         prototypeFile,
+        baseStatus: initialBase.base_status,
+        baseReason: initialBase.base_reason,
         cwd: input.cwd ?? process.cwd(),
         now: new Date().toISOString(),
       });
@@ -2058,6 +2304,11 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
       if (protoUpdate.changed) {
         manifest.prototype_revision = protoUpdate.prototypeRevision;
         manifest.prototype_file = protoUpdate.prototypeFile;
+      }
+      const nextBase = resolveBaseState(manifest, validatedBase, isPaired);
+      if (nextBase.changed) {
+        manifest.base_status = nextBase.base_status;
+        manifest.base_reason = nextBase.base_reason;
       }
     }
 
@@ -2643,6 +2894,7 @@ export function inspectVerification(input: InspectVerificationInput): InspectVer
 
   const warnings: string[] = [];
   const next: string[][] = [];
+  const pairedAttemptsCount = manifest === null ? 0 : countPairedAttempts(manifest);
 
   if (!exists) {
     warnings.push(`Verification manifest is not initialized for workflow ${input.workflowId}.`);
@@ -2650,6 +2902,15 @@ export function inspectVerification(input: InspectVerificationInput): InspectVer
   } else if (manifest !== null) {
     if (manifest.verification_cadence === "ad-hoc") {
       warnings.push("Workspace is initialized in ad-hoc cadence mode.");
+    }
+    if (
+      manifest.verification_surface === "visual" &&
+      pairedAttemptsCount === 0 &&
+      !hasFeatureAbsentBaseline(manifest.base_status, manifest.base_reason)
+    ) {
+      warnings.push(
+        'Visual verification has no paired Base/CP captures and no recorded feature-absent baseline; capture Base at base_sha or pass --base-status feature-absent --base-reason "<proof>".',
+      );
     }
     const unpinnedCount = manifest.attempts.filter((a) => a.cp_sha === "unpinned").length;
     if (unpinnedCount > 0) {
@@ -2701,6 +2962,9 @@ export function inspectVerification(input: InspectVerificationInput): InspectVer
     goal_contract: manifest?.goal_contract ?? null,
     prototype_revision: manifest?.prototype_revision ?? null,
     prototype_file: manifest?.prototype_file ?? null,
+    base_status: manifest?.base_status ?? null,
+    base_reason: manifest?.base_reason ?? null,
+    paired_attempts_count: pairedAttemptsCount,
     attempts_count: manifest?.attempts.length ?? 0,
     gate,
     warnings,
