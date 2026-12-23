@@ -14,11 +14,11 @@ const SKILLS_DIR = join(REPO_ROOT, "skills");
 const WISH_EXCLUDED_SKILLS = ["mstar-harness-core", "mstar-roles", "mstar-host"] as const;
 export const WISH_TOKENS = ["empty", "constrained", "past-read-only", "user-requested-reusable-prompt", "cross-product-comparison"] as const;
 
-export type WishViolation = { code: string; message: string };
+type WishViolation = { code: string; message: string };
 type WishReference = { path: string; tokens: string[] };
 type WishContract = { skill: string; unconditional: string[]; excluded: string[]; references: WishReference[] };
 type WishEdge = { from: string; to: string; tokens: string[] | null };
-export type WishModel = {
+type WishModel = {
   skill: string;
   root: string;
   card: string;
@@ -29,7 +29,7 @@ export type WishModel = {
   edges: WishEdge[];
   violations: WishViolation[];
 };
-export type WishScenario = { name: string; tokens: string[]; expect: string[]; forbid: string[] };
+type WishScenario = { name: string; tokens: string[]; expect: string[]; forbid: string[] };
 
 const WISH_SCENARIOS: WishScenario[] = [
   { name: "ordinary argument", tokens: [], expect: [], forbid: [WISH_PROMPT_REF_REL] },
@@ -365,7 +365,7 @@ function closureFrom(edges: WishEdge[], activeTokens: Set<string>): Set<string> 
   return seen;
 }
 
-export function wishReachable(model: WishModel, activeTokens: Set<string>): Set<string> {
+function wishReachable(model: WishModel, activeTokens: Set<string>): Set<string> {
   return closureFrom(model.edges, activeTokens);
 }
 
