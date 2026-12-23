@@ -10,6 +10,7 @@ import type {
 } from "../../engine/src/domains/view/types";
 import {
   dictionaries,
+  formatCount,
   localizeDecision,
   resolveSessionLocale,
   saveLocale,
@@ -34,6 +35,8 @@ import {
 import { buildSandboxUrl, clampCurtainPosition, sortPrototypeRevisions } from "./prototype";
 import { pairEvidenceCaptures } from "./evidence";
 import {
+  createSelfWriteWindow,
+  decisionListsFromResponse,
   isDecisionDecided,
   isDecisionStale,
   priorActiveRecordId,
@@ -47,11 +50,12 @@ type DecisionItem = ViewPendingDecision & { id: string; rationale?: string };
 type KeyValueStore = { getItem(key: string): string | null; setItem(key: string, value: string): void };
 type Receipt = {
   id: string;
-  receiptId?: string;
+  recordId: string;
   decisionId: string;
   bundleId: string;
   targetRevision: string;
   action: string;
+  selectedOption?: string;
   note: string;
   timestamp: string;
   status: "active" | "superseded";
@@ -62,6 +66,8 @@ type RootFilter = PacketFilter["root"];
 
 const THEME_KEY = "mstar-view-theme";
 const AUTO_REFRESH_KEY = "mstar-view-auto-refresh";
+const SELF_WRITE_WINDOW_MS = 2_000;
+const selfWriteWindow = createSelfWriteWindow(SELF_WRITE_WINDOW_MS);
 
 const EXTRA: Record<Locale, Record<string, string>> = {
   zh: {
@@ -153,6 +159,10 @@ function actionDisplayLabel(action: string): string {
       return labels.requestChanges;
     case "select":
       return labels.confirmChoice;
+    case "lock-direction":
+      return systemDecisionLabels(state.locale, "lock").primaryActionLabel;
+    case "request-revision":
+      return systemDecisionLabels(state.locale, "lock").secondaryActionLabel;
     case "fix-reverify":
       return systemDecisionLabels(state.locale, "steering").primaryActionLabel;
     case "owner-waive":
@@ -193,10 +203,6 @@ const esc = (value: unknown): string =>
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
-
-function formatCount(template: string, n: number): string {
-  return template.replace("{n}", String(n));
-}
 
 function fileBasename(relPath: string): string {
   const parts = relPath.split("/");
@@ -559,18 +565,19 @@ async function loadDoc(packet: PacketItem, file: ClientViewFile): Promise<void> 
 
 function rebuildReceipts(records: readonly OwnerDecisionRecord[], activeIds?: ReadonlySet<string>): void {
   const superseded = new Set(records.map((r) => r.supersedes).filter((id): id is string => typeof id === "string"));
-  state.receipts = records.map((record, index) => {
+  state.receipts = records.map((record) => {
     const card = state.decisions.find(
       (d) => d.bundleId === record.bundleId && d.decisionKey === record.decisionKey,
     );
     const isActive = activeIds ? activeIds.has(record.decisionId) : !superseded.has(record.decisionId);
     return {
-      id: `OD-${String(index + 1).padStart(3, "0")}`,
-      receiptId: record.decisionId,
-      decisionId: card?.id ?? `${record.bundleId}:${record.decisionKey}`,
+      id: record.receiptId,
+      recordId: record.decisionId,
+      decisionId: card?.id ?? `${record.bundleId}::${record.decisionKey}`,
       bundleId: record.bundleId,
       targetRevision: record.targetRevision,
       action: record.action,
+      ...(record.selectedOption !== undefined ? { selectedOption: record.selectedOption } : {}),
       note: record.note ?? "",
       timestamp: record.decidedAt,
       status: isActive ? "active" : "superseded",
@@ -594,10 +601,13 @@ function renderChrome(): void {
   const spotlight = $("spotlight-bar");
   spotlight.dataset.state = pending > 0 ? "pending" : "done";
   $("spotlight-dot").className = `dot ${pending > 0 ? "dot-warning" : "dot-success"}`;
-  $("spotlight-text").textContent = pending > 0 ? formatCount(dict.decisionsWaiting, pending) : dict.allDecided;
+  $("spotlight-text").textContent = pending > 0
+    ? formatCount(dict.decisionsWaiting, pending, dict.decisionsWaitingSingular)
+    : dict.allDecided;
   const nextBtn = $("next-pending-btn") as HTMLButtonElement;
   nextBtn.textContent = `${dict.nextPending} →`;
   nextBtn.disabled = pending === 0;
+  nextBtn.classList.toggle("hidden", pending === 0);
 
   $("theme-toggle-btn").setAttribute("aria-label", dict.themeToggle);
   $("theme-toggle-btn").setAttribute("title", dict.themeToggle);
@@ -605,10 +615,11 @@ function renderChrome(): void {
   $("mobile-nav-btn").setAttribute("aria-expanded", String(state.navOpen));
   $("workbench").dataset.navOpen = String(state.navOpen);
   $("drawer-btn-label").textContent = dict.openDrawer;
-  $("drawer-count-badge").textContent = String(state.pins.length);
+  $("drawer-count-badge").textContent = String(state.receipts.length + state.pins.length);
   $("drawer-btn").setAttribute("aria-expanded", String(state.drawerOpen));
   $("notes-drawer").classList.toggle("hidden", !state.drawerOpen);
   $("backdrop").classList.toggle("hidden", !state.drawerOpen);
+  $("sidebar-backdrop").classList.toggle("hidden", !state.navOpen);
 
   const deviceGroup = $("device-switcher");
   deviceGroup.setAttribute("aria-label", dict.previewWidth);
@@ -653,12 +664,13 @@ function renderChrome(): void {
   $("notes-drawer-title").textContent = dict.openDrawer;
   $("drawer-subtitle").textContent = dict.drawerSubtitle;
   $("notes-close-btn").setAttribute("aria-label", dict.closeDrawer);
-  $("dtab-decisions").textContent = `${dict.decisionsTab} (${state.receipts.filter((r) => r.status === "active").length})`;
+  $("dtab-decisions").textContent = `${dict.decisionsTab} (${state.receipts.length})`;
   $("dtab-decisions").setAttribute("aria-selected", String(state.drawerTab === "decisions"));
   $("dtab-pins").textContent = `${dict.pins} (${state.pins.length})`;
   $("dtab-pins").setAttribute("aria-selected", String(state.drawerTab === "pins"));
-  ($("copy-drawer-btn") as HTMLButtonElement).textContent = dict.copySummary;
-  ($("select-drawer-btn") as HTMLButtonElement).textContent = dict.copySummary;
+  ($("copy-drawer-btn") as HTMLButtonElement).textContent =
+    state.drawerTab === "decisions" ? dict.copySummary : dict.copyReviewDigest;
+  ($("select-drawer-btn") as HTMLButtonElement).textContent = dict.selectText;
   $("lightbox-close-btn").textContent = `${dict.closeLightbox} (Esc)`;
   const zoomFit = document.querySelector<HTMLButtonElement>('#lightbox-zoom [data-zoom="fit"]');
   if (zoomFit) zoomFit.textContent = state.locale === "zh" ? "适应窗口" : "Fit";
@@ -728,7 +740,9 @@ function renderDecisionCard(decision: DecisionItem): string {
       ? systemDecisionLabels(state.locale, "approval").kindLabel
       : d.kind === "steering"
         ? systemDecisionLabels(state.locale, "steering").kindLabel
-        : xt("choiceKindLabel");
+        : d.kind === "lock"
+          ? systemDecisionLabels(state.locale, "lock").kindLabel
+          : xt("choiceKindLabel");
 
   const head = `<div class="d-head"><div>
     <div class="d-title"><span class="pill pill-neutral pill-mono">${esc(kindLabel)}</span><span>${esc(d.title)}</span><span class="pill pill-accent pill-mono">${esc(d.targetRevision)}</span>${statusBadge}</div>
@@ -745,10 +759,13 @@ function renderDecisionCard(decision: DecisionItem): string {
       ? `<div class="d-stale-banner" role="status">${esc(xt("staleNotice").replace("{from}", latestReceipt.targetRevision).replace("{to}", d.targetRevision))}</div>`
       : "";
 
+  const chosenOption = receipt?.selectedOption
+    ? d.options.find((option) => option.id === receipt.selectedOption)?.label ?? receipt.selectedOption
+    : undefined;
   if (!formOpen) {
     return `<div class="${cls}" id="dcard-${esc(d.id)}">${head}${rationale}
       <div class="d-actions"><div>
-        <div style="font-weight:600;color:var(--ms-success);">${esc(actionDisplayLabel(receipt?.action ?? ""))}${receipt?.note ? `<div class="d-rationale">“${esc(receipt.note)}”</div>` : ""}</div>
+        <div style="font-weight:600;color:var(--ms-success);">${esc(actionDisplayLabel(receipt?.action ?? ""))}${chosenOption ? ` — ${esc(chosenOption)}` : ""}${receipt?.note ? `<div class="d-rationale">“${esc(receipt.note)}”</div>` : ""}</div>
         <div class="d-receipt"><span>${esc(receipt?.id ?? "")}</span><span>·</span><span>${esc(receipt?.targetRevision ?? "")}</span><span>·</span><span>${esc(receipt?.timestamp ?? "")}</span></div>
       </div><button type="button" class="btn btn-sm" data-d-revise="${esc(d.id)}"${locked ? " disabled" : ""}>${esc(dict.revise)}</button></div>
       ${historyLine}</div>`;
@@ -764,6 +781,18 @@ function renderDecisionCard(decision: DecisionItem): string {
         <button type="button" class="btn btn-warning-outline btn-touch" data-d-action="${esc(d.id)}|request-changes"${locked ? " disabled" : ""}>${esc(labels.secondaryActionLabel)}</button>
         ${decided ? `<button type="button" class="btn btn-sm" data-d-cancel="${esc(d.id)}">${esc(dict.cancel)}</button>` : ""}
       </div><span class="mono d-rationale">${esc(dict.target)}: ${esc(d.targetRevision)}</span></div>
+      ${historyLine}</div>`;
+  }
+
+  if (d.kind === "lock") {
+    const labels = systemDecisionLabels(state.locale, "lock");
+    return `<div class="${cls}" id="dcard-${esc(d.id)}">${head}${rationale}${staleLine}
+      <input type="text" class="d-note-input" data-d-note="${esc(d.id)}" value="${esc(note)}" placeholder="${esc(dict.lockNotePlaceholder)}"${locked ? " disabled" : ""} />
+      <div class="d-actions"><div class="d-actions-left">
+        <button type="button" class="btn btn-success btn-touch" data-d-lock="${esc(d.id)}|lock-direction"${locked ? " disabled" : ""}>${esc(labels.primaryActionLabel)}</button>
+        <button type="button" class="btn btn-warning-outline btn-touch" data-d-lock="${esc(d.id)}|request-revision"${locked ? " disabled" : ""}>${esc(labels.secondaryActionLabel)}</button>
+        ${decided ? `<button type="button" class="btn btn-sm" data-d-cancel="${esc(d.id)}">${esc(dict.cancel)}</button>` : ""}
+      </div><span class="mono d-rationale">${esc(dict.appendOnly)}</span></div>
       ${historyLine}</div>`;
   }
 
@@ -814,7 +843,7 @@ function renderDeck(packet: PacketItem): string {
     ? `<div class="readonly-note">${esc(xt("readOnlyHint"))}</div>`
     : "";
   return `<section class="decision-deck" aria-label="${esc(dict.ownerDeck)}">
-    <div class="deck-head"><span class="deck-title"><span class="dot ${pending > 0 ? "dot-warning" : "dot-success"}"></span>${esc(dict.ownerDeck)}<span class="pill ${pending > 0 ? "pill-warning" : "pill-success"} pill-mono">${pending > 0 ? formatCount(dict.decisionsWaiting, pending) : `${esc(dict.allDecided)} ✓`}</span>${state.readOnly ? `<span class="pill pill-neutral pill-mono">${esc(xt("readOnlyMode"))}</span>` : ""}</span><span class="mono" style="font-size:10.5px;color:var(--ms-text-muted);">${esc(dict.appendOnly)}</span></div>
+    <div class="deck-head"><span class="deck-title"><span class="dot ${pending > 0 ? "dot-warning" : "dot-success"}"></span>${esc(dict.ownerDeck)}<span class="pill ${pending > 0 ? "pill-warning" : "pill-success"} pill-mono">${pending > 0 ? formatCount(dict.decisionsWaiting, pending, dict.decisionsWaitingSingular) : `${esc(dict.allDecided)} ✓`}</span>${state.readOnly ? `<span class="pill pill-neutral pill-mono">${esc(xt("readOnlyMode"))}</span>` : ""}</span><span class="mono" style="font-size:10.5px;color:var(--ms-text-muted);">${esc(dict.appendOnly)}</span></div>
     ${readOnlyNote}<div class="deck-body">${body}</div></section>`;
 }
 
@@ -822,7 +851,7 @@ function renderFrontmatter(fm: Record<string, unknown> | undefined): string {
   if (!fm || Object.keys(fm).length === 0) return "";
   const dict = t();
   const entries = Object.entries(fm);
-  return `<details class="frontmatter"><summary><span>${esc(formatCount(dict.metadataFields, entries.length))}</span><span>${esc(dict.expand)} ▾</span></summary><div class="frontmatter-kv">${entries
+  return `<details class="frontmatter"><summary><span>${esc(formatCount(dict.metadataFields, entries.length, dict.metadataFieldsSingular))}</span><span>${esc(dict.expand)} ▾</span></summary><div class="frontmatter-kv">${entries
     .map(([k, v]) => `<span class="frontmatter-k">${esc(k)}</span><span class="frontmatter-v">${esc(typeof v === "string" ? v : JSON.stringify(v))}</span>`)
     .join("")}</div></details>`;
 }
@@ -1087,7 +1116,7 @@ function renderMain(): void {
 function buildDecisionsMarkdown(): string {
   const lines = ["# owner-decisions.md", ""];
   for (const r of state.receipts) {
-    lines.push(`- [${r.status}] ${r.id} (${r.decisionId}) → ${r.action} · ${r.targetRevision} · ${r.timestamp}`);
+    lines.push(`- [${r.status}] ${r.id} (${r.recordId}) → ${r.action}${r.selectedOption ? ` [${r.selectedOption}]` : ""} · ${r.targetRevision} · ${r.timestamp}`);
     if (r.note) lines.push(`  - Note: ${r.note}`);
   }
   if (state.receipts.length === 0) lines.push("_No decisions appended yet._");
@@ -1111,9 +1140,9 @@ function renderDrawer(): void {
       .reverse()
       .map(
         (r) => `<div class="pin-item${r.status === "superseded" ? " is-superseded" : ""}">
-          <div class="pin-item-head"><span class="pill ${r.status === "superseded" ? "pill-neutral" : "pill-success"} pill-mono">${esc(r.id)} · ${esc(r.decisionId)}</span>${r.status === "superseded" ? `<span class="pill pill-warning pill-mono">${esc(dict.superseded)}</span>` : ""}<span class="mono" style="font-size:10px;color:var(--ms-text-muted);">${esc(r.timestamp)}</span></div>
+          <div class="pin-item-head"><span class="pill ${r.status === "superseded" ? "pill-neutral" : "pill-success"} pill-mono">${esc(r.id)} · ${esc(r.recordId)}</span>${r.status === "superseded" ? `<span class="pill pill-warning pill-mono">${esc(dict.superseded)}</span>` : ""}<span class="mono" style="font-size:10px;color:var(--ms-text-muted);">${esc(r.timestamp)}</span></div>
           <div class="pin-target">${esc(r.bundleId)}/owner-decisions.md · ${esc(r.targetRevision)}</div>
-          <div class="pin-text"><strong>${esc(actionDisplayLabel(r.action))}</strong><span class="mono d-action-code"> (${esc(r.action)})</span>${r.note ? `\n${esc(r.note)}` : ""}</div></div>`,
+          <div class="pin-text"><strong>${esc(actionDisplayLabel(r.action))}</strong><span class="mono d-action-code"> (${esc(r.action)}${r.selectedOption ? `: ${esc(r.selectedOption)}` : ""})</span>${r.note ? `\n${esc(r.note)}` : ""}</div></div>`,
       )
       .join("");
     body.innerHTML = `${entries || `<div class="empty-state">${esc(dict.noReceipts)}</div>`}
@@ -1238,6 +1267,7 @@ async function performDecision(id: string, action: string, optionId?: string): P
 
   try {
     if (state.apiMode) {
+      selfWriteWindow.begin(Date.now());
       const res = await fetchWithTimeout("/api/decisions", {
         method: "POST",
         headers: {
@@ -1256,6 +1286,7 @@ async function performDecision(id: string, action: string, optionId?: string): P
       });
       const body = await res.json().catch(() => null);
       if (!res.ok || body?.ok === false) {
+        selfWriteWindow.finish(Date.now(), false);
         if (res.status === 403) {
           state.refusal = (body?.refusal ?? {
             status: 403,
@@ -1273,6 +1304,7 @@ async function performDecision(id: string, action: string, optionId?: string): P
       }
       const receipt = body?.receipt;
       if (!receipt || typeof receipt !== "object" || typeof receipt.decisionId !== "string") {
+        selfWriteWindow.finish(Date.now(), false);
         showToast(dict.loadFailed);
         state.submitting.delete(id);
         renderAll();
@@ -1286,6 +1318,7 @@ async function performDecision(id: string, action: string, optionId?: string): P
         state.records = updated.records;
         rebuildReceipts(state.records, new Set(updated.active.map((r) => r.decisionId)));
       }
+      selfWriteWindow.finish(Date.now(), true);
       state.serverPending.delete(id);
       state.editing.delete(id);
       state.draftNote.set(id, "");
@@ -1295,8 +1328,10 @@ async function performDecision(id: string, action: string, optionId?: string): P
     }
 
     const stamp = new Date().toISOString();
+    const nextReceiptOrdinal = state.records.filter((record) => record.bundleId === decision.bundleId).length + 1;
     const localRecord: OwnerDecisionRecord = {
       decisionId: `local-${Date.now().toString(36)}-${state.records.length + 1}`,
+      receiptId: `OD-${String(nextReceiptOrdinal).padStart(3, "0")}`,
       bundleId: decision.bundleId,
       decisionKey: decision.decisionKey,
       targetRevision: decision.targetRevision,
@@ -1314,6 +1349,7 @@ async function performDecision(id: string, action: string, optionId?: string): P
     state.submitting.delete(id);
     renderAll();
   } catch (error) {
+    selfWriteWindow.finish(Date.now(), false);
     state.submitting.delete(id);
     renderAll();
     showToast(error instanceof Error ? error.message : String(error));
@@ -1351,16 +1387,10 @@ async function refreshFromServer(): Promise<void> {
       const dRes = await fetchWithTimeout("/api/decisions");
       if (dRes.ok) {
         const dBody = await dRes.json();
-        const list = Array.isArray(dBody) ? dBody : dBody?.decisions;
-        if (Array.isArray(list)) {
-          const incoming: DecisionItem[] = list.map((d: DecisionItem) => ({
-            ...d,
-            id: d.id ?? `${d.bundleId}:${d.decisionKey}`,
-          }));
-          state.serverPending = new Set(incoming.map((d) => d.id));
-          mergeDecisions(incoming);
-        }
-        const records = !Array.isArray(dBody) ? dBody?.records : undefined;
+        const lists = decisionListsFromResponse<DecisionItem>(dBody);
+        state.serverPending = new Set(lists.pending.map((d) => d.id));
+        mergeDecisions(lists.all);
+        const records = dBody && !Array.isArray(dBody) ? dBody.records : undefined;
         if (Array.isArray(records)) {
           state.records = records;
           rebuildReceipts(state.records);
@@ -1433,6 +1463,7 @@ function connectEvents(): void {
   }
   const source = new EventSource("/api/events");
   const onUpdate = () => {
+    if (selfWriteWindow.shouldSuppress(Date.now())) return;
     state.sseDirty = true;
     renderSseBanner();
     if (state.autoRefresh) {
@@ -1789,6 +1820,12 @@ function bindEvents(): void {
       void performDecision(id, action, action);
       return;
     }
+    const lockBtn = closest("[data-d-lock]");
+    if (lockBtn) {
+      const [id, action] = splitPair(lockBtn.dataset.dLock!);
+      void performDecision(id, action);
+      return;
+    }
     const actionBtn = closest("[data-d-action]");
     if (actionBtn) {
       const [id, action] = splitPair(actionBtn.dataset.dAction!);
@@ -2001,14 +2038,11 @@ async function boot(): Promise<void> {
         const dRes = await fetchWithTimeout("/api/decisions");
         if (dRes.ok) {
           const dBody = await dRes.json();
-          const list: DecisionItem[] = Array.isArray(dBody) ? dBody : (dBody?.decisions ?? []);
-          state.decisions = list.map((d) => ({
-            ...d,
-            id: d.id ?? `${d.bundleId}:${d.decisionKey}`,
-          }));
-          state.serverPending = new Set(state.decisions.map((d) => d.id));
-          if (!Array.isArray(dBody) && typeof dBody?.readOnly === "boolean") state.readOnly = dBody.readOnly;
-          const records = !Array.isArray(dBody) ? dBody?.records : undefined;
+          const lists = decisionListsFromResponse<DecisionItem>(dBody);
+          state.decisions = lists.all;
+          state.serverPending = new Set(lists.pending.map((d) => d.id));
+          if (dBody && !Array.isArray(dBody) && typeof dBody.readOnly === "boolean") state.readOnly = dBody.readOnly;
+          const records = dBody && !Array.isArray(dBody) ? dBody.records : undefined;
           if (Array.isArray(records)) {
             state.records = records;
             rebuildReceipts(state.records);

@@ -34,9 +34,11 @@ export const dictionaries: Record<Locale, Record<string, string>> = {
     ownerDeck: "Owner 决策面板",
     appendOnly: "仅追加写入 owner-decisions.md",
     decisionsWaiting: "{n} 项决策待定",
+    decisionsWaitingSingular: "1 项决策待定",
     allDecidedHint: "当前没有待决事项",
     onThisPage: "本页目录",
     metadataFields: "文档元数据 · {n} 个字段",
+    metadataFieldsSingular: "文档元数据 · 1 个字段",
     expand: "展开",
     offlineDemo: "离线演示数据",
     apiMode: "已连接 API",
@@ -50,6 +52,12 @@ export const dictionaries: Record<Locale, Record<string, string>> = {
     decisionsTab: "决策回执",
     clearPins: "清空批注",
     copySummary: "复制决策摘要",
+    copyReviewDigest: "复制审查摘要",
+    selectText: "选择文本",
+    lockNotePlaceholder: "可选的锁定条件或修订说明…",
+    approvalGoalContractTitle: "批准目标契约",
+    approvalDeliveryCompassTitle: "批准交付指南",
+    approvalPrompt: "批准 {file}（{revision}）。",
     copied: "已复制到剪贴板",
     copySelected: "请按 Ctrl/Cmd+C 复制已选文本",
     noPins: "暂无批注。使用「添加批注」在当前文档记录一条。",
@@ -94,9 +102,11 @@ export const dictionaries: Record<Locale, Record<string, string>> = {
     ownerDeck: "Owner Decision Deck",
     appendOnly: "Append-only to owner-decisions.md",
     decisionsWaiting: "{n} decisions waiting",
+    decisionsWaitingSingular: "1 decision waiting",
     allDecidedHint: "Nothing is waiting for an owner decision",
     onThisPage: "On this page",
     metadataFields: "Document metadata · {n} fields",
+    metadataFieldsSingular: "Document metadata · 1 field",
     expand: "expand",
     offlineDemo: "Offline demo data",
     apiMode: "Connected to API",
@@ -110,6 +120,12 @@ export const dictionaries: Record<Locale, Record<string, string>> = {
     decisionsTab: "Decision receipts",
     clearPins: "Clear all",
     copySummary: "Copy decision summary",
+    copyReviewDigest: "Copy review digest",
+    selectText: "Select Text",
+    lockNotePlaceholder: "Optional lock condition or revision note…",
+    approvalGoalContractTitle: "Approve Goal Contract",
+    approvalDeliveryCompassTitle: "Approve Delivery Compass",
+    approvalPrompt: "Approve {file} at {revision}.",
     copied: "Copied to clipboard",
     copySelected: "Press Ctrl/Cmd+C to copy the selected text",
     noPins: "No Review Pins yet. Add one to the current document with Add Pin.",
@@ -173,10 +189,25 @@ export function resolveSessionLocale(
   return loadLocale(storage, autoTag);
 }
 
-// see docs/adr/implemented/architecture/2026-12-23-mstar-view-review-workbench.md — authored decision content is returned untouched in every locale.
+export function formatCount(template: string, count: number, singularTemplate?: string): string {
+  const source = count === 1 && singularTemplate !== undefined ? singularTemplate : template;
+  return source.replace("{n}", String(count));
+}
+
+// see docs/adr/implemented/architecture/2026-12-23-mstar-view-review-workbench.md — authored decision content is returned untouched in every locale; only the engine-derived approval title and prompt are chrome.
 export function localizeDecision<T extends ViewPendingDecision>(
   decision: T,
-  _locale: Locale,
+  locale: Locale,
 ): T {
-  return decision;
+  if (locale !== "zh" || decision.kind !== "approval" || decision.decisionKey !== "approve") return decision;
+  const dict = dictionaries.zh;
+  let title: string | undefined;
+  if (decision.title === "Approve Goal Contract") title = dict.approvalGoalContractTitle;
+  else if (decision.title === "Approve Delivery Compass") title = dict.approvalDeliveryCompassTitle;
+  if (title === undefined) return decision;
+  const match = /^Approve (goal-contract\.md|delivery-compass\.md) at (.+)\.$/.exec(decision.prompt);
+  const prompt = match
+    ? dict.approvalPrompt.replace("{file}", match[1]!).replace("{revision}", match[2]!)
+    : decision.prompt;
+  return { ...decision, title, prompt };
 }

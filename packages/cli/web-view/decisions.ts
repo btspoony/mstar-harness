@@ -86,14 +86,72 @@ export function supersedeDecision(
 
 export function systemDecisionLabels(
   locale: Locale,
-  kind: "approval" | "steering",
+  kind: "approval" | "steering" | "lock",
 ): { kindLabel: string; primaryActionLabel: string; secondaryActionLabel: string } {
   if (kind === "approval") {
     return locale === "zh"
       ? { kindLabel: "修订审批", primaryActionLabel: "批准", secondaryActionLabel: "要求修改" }
       : { kindLabel: "Revision approval", primaryActionLabel: "Approve", secondaryActionLabel: "Request changes" };
   }
+  if (kind === "lock") {
+    return locale === "zh"
+      ? { kindLabel: "方向锁定", primaryActionLabel: "锁定方向", secondaryActionLabel: "请求修订" }
+      : { kindLabel: "Direction lock", primaryActionLabel: "Lock Direction", secondaryActionLabel: "Request Revision" };
+  }
   return locale === "zh"
     ? { kindLabel: "方向决策", primaryActionLabel: "修复并复验", secondaryActionLabel: "Owner 豁免" }
     : { kindLabel: "Steering disposition", primaryActionLabel: "Fix & Reverify", secondaryActionLabel: "Owner waive" };
+}
+
+export type DecisionResponseLists<T> = { pending: T[]; all: T[] };
+
+export function decisionListsFromResponse<
+  T extends { id?: string; bundleId: string; decisionKey: string },
+>(body: unknown): DecisionResponseLists<T & { id: string }> {
+  const payload =
+    body !== null && typeof body === "object" && !Array.isArray(body)
+      ? (body as Record<string, unknown>)
+      : {};
+  const withId = (item: T): T & { id: string } => ({
+    ...item,
+    id: item.id ?? `${item.bundleId}::${item.decisionKey}`,
+  });
+  const all = Array.isArray(payload.allDecisions) ? (payload.allDecisions as T[]).map(withId) : [];
+  const pending = Array.isArray(payload.decisions) ? (payload.decisions as T[]).map(withId) : [];
+  return { pending, all };
+}
+
+export type SelfWriteWindow = {
+  begin(now: number): void;
+  finish(now: number, succeeded: boolean): void;
+  shouldSuppress(now: number): boolean;
+};
+
+export function createSelfWriteWindow(windowMs: number): SelfWriteWindow {
+  let startedAt: number | null = null;
+  let armed = false;
+  return {
+    begin(now) {
+      startedAt = now;
+      armed = false;
+    },
+    finish(now, succeeded) {
+      if (!succeeded || startedAt === null || now - startedAt > windowMs) {
+        startedAt = null;
+        armed = false;
+        return;
+      }
+      armed = true;
+    },
+    shouldSuppress(now) {
+      if (!armed || startedAt === null || now - startedAt > windowMs) {
+        startedAt = null;
+        armed = false;
+        return false;
+      }
+      startedAt = null;
+      armed = false;
+      return true;
+    },
+  };
 }

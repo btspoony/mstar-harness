@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { resolveSessionLocale, type KeyValueStorage } from "./locale";
+import {
+  dictionaries,
+  formatCount,
+  localizeDecision,
+  resolveSessionLocale,
+  type KeyValueStorage,
+} from "./locale";
 
 function memoryStorage(initial: Record<string, string> = {}): KeyValueStorage {
   const values = new Map(Object.entries(initial));
@@ -20,6 +26,55 @@ describe("R3: session locale override", () => {
     expect(resolveSessionLocale("zh", savedEn, "en-US")).toBe("zh");
     expect(resolveSessionLocale("en", memoryStorage(), "zh-TW")).toBe("en");
     expect(resolveSessionLocale("zh", memoryStorage(), "en-GB")).toBe("zh");
+  });
+
+  test("localizes the system approval title and prompt under zh while preserving authored decisions", () => {
+    const approval = {
+      bundleId: "notes:demo",
+      decisionKey: "approve",
+      targetRevision: "r1+p2",
+      kind: "approval" as const,
+      title: "Approve Goal Contract",
+      prompt: "Approve goal-contract.md at r1+p2.",
+      options: [
+        { id: "approve", label: "Approve", recommended: true },
+        { id: "request-changes", label: "Request changes", recommended: false },
+      ],
+    };
+    const zh = localizeDecision(approval, "zh");
+    expect(zh.title).toBe("批准目标契约");
+    expect(zh.prompt).toBe("批准 goal-contract.md（r1+p2）。");
+    expect(localizeDecision(approval, "en")).toEqual(approval);
+
+    const compass = { ...approval, title: "Approve Delivery Compass", prompt: "Approve delivery-compass.md at r2." };
+    expect(localizeDecision(compass, "zh").title).toBe("批准交付指南");
+    expect(localizeDecision(compass, "zh").prompt).toBe("批准 delivery-compass.md（r2）。");
+
+    const authored = {
+      ...approval,
+      decisionKey: "custom-approval",
+      title: "Approve the pricing matrix",
+      prompt: "Keep this authored prompt verbatim.",
+    };
+    expect(localizeDecision(authored, "zh")).toEqual(authored);
+  });
+
+  test("uses en singular forms for one decision waiting and one metadata field", () => {
+    expect(formatCount(dictionaries.en.decisionsWaiting, 1, dictionaries.en.decisionsWaitingSingular)).toBe(
+      "1 decision waiting",
+    );
+    expect(formatCount(dictionaries.en.decisionsWaiting, 2, dictionaries.en.decisionsWaitingSingular)).toBe(
+      "2 decisions waiting",
+    );
+    expect(formatCount(dictionaries.en.metadataFields, 1, dictionaries.en.metadataFieldsSingular)).toBe(
+      "Document metadata · 1 field",
+    );
+    expect(formatCount(dictionaries.en.metadataFields, 3, dictionaries.en.metadataFieldsSingular)).toBe(
+      "Document metadata · 3 fields",
+    );
+    expect(formatCount(dictionaries.zh.decisionsWaiting, 1, dictionaries.zh.decisionsWaitingSingular)).toBe(
+      "1 项决策待定",
+    );
   });
 
   test("auto keeps the saved preference first and otherwise uses browser detection", () => {

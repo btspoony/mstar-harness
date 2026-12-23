@@ -11,6 +11,8 @@ import {
 } from "./prototype";
 import { pairEvidenceCaptures } from "./evidence";
 import {
+  createSelfWriteWindow,
+  decisionListsFromResponse,
   isDecisionDecided,
   isDecisionStale,
   priorActiveRecordId,
@@ -151,10 +153,11 @@ describe("decisions.ts staleness, superseding, and system label localization", (
     expect(isDecisionStale(latest!.targetRevision, "r1+p2")).toBe(true);
   });
 
-  test("does not reuse a prior active receipt from an older target revision", () => {
+  test("reuses the latest active same-key receipt across revisions for supersession", () => {
     const records: OwnerDecisionRecord[] = [
       {
         decisionId: "dec-r1p1",
+        receiptId: "OD-001",
         bundleId: "notes:demo",
         decisionKey: "approve",
         targetRevision: "r1+p1",
@@ -168,19 +171,71 @@ describe("decisions.ts staleness, superseding, and system label localization", (
         decisionKey: "approve",
         targetRevision: "r1+p2",
       }),
-    ).toBeUndefined();
+    ).toBe("dec-r1p1");
     expect(
       priorActiveRecordId(records, {
         bundleId: "notes:demo",
-        decisionKey: "approve",
-        targetRevision: "r1+p1",
+        decisionKey: "other",
+        targetRevision: "r1+p2",
       }),
-    ).toBe("dec-r1p1");
+    ).toBeUndefined();
+  });
+
+  test("splits pending and all decisions from the API response without falling back", () => {
+    const pending = {
+      id: "notes:demo::approve",
+      bundleId: "notes:demo",
+      decisionKey: "approve",
+      targetRevision: "r1+p2",
+      kind: "approval" as const,
+      title: "Approve Goal Contract",
+      prompt: "Approve goal-contract.md at r1+p2.",
+      options: [],
+    };
+    const decided = {
+      ...pending,
+      id: "notes:demo::timeout-ux",
+      decisionKey: "timeout-ux",
+      targetRevision: "r1+p1",
+      kind: "choice" as const,
+    };
+    const lists = decisionListsFromResponse({
+      decisions: [pending],
+      allDecisions: [pending, decided],
+      records: [],
+    });
+    expect(lists.pending.map((entry) => entry.id)).toEqual(["notes:demo::approve"]);
+    expect(lists.all.map((entry) => entry.id)).toEqual(["notes:demo::approve", "notes:demo::timeout-ux"]);
+    const noFallback = decisionListsFromResponse({ decisions: [pending] });
+    expect(noFallback.pending).toHaveLength(1);
+    expect(noFallback.all).toEqual([]);
+  });
+
+  test("suppresses exactly one SSE update inside the bounded pre-POST self-write window", () => {
+    const window = createSelfWriteWindow(1_000);
+    expect(window.shouldSuppress(900)).toBe(false);
+    window.begin(1_000);
+    window.finish(1_050, true);
+    expect(window.shouldSuppress(1_100)).toBe(true);
+    expect(window.shouldSuppress(1_150)).toBe(false);
+
+    window.begin(2_000);
+    window.finish(2_050, true);
+    expect(window.shouldSuppress(3_100)).toBe(false);
+
+    window.begin(4_000);
+    window.finish(4_050, false);
+    expect(window.shouldSuppress(4_100)).toBe(false);
+
+    window.begin(5_000);
+    window.finish(6_100, true);
+    expect(window.shouldSuppress(6_200)).toBe(false);
   });
 
   test("appends a superseding record linked to the prior active decision without mutating history", () => {
     const prior: OwnerDecisionRecord = Object.freeze({
       decisionId: "dec-1",
+      receiptId: "OD-001",
       bundleId: "checkout",
       decisionKey: "approve",
       targetRevision: "r2+p2",
@@ -190,6 +245,7 @@ describe("decisions.ts staleness, superseding, and system label localization", (
     const records: OwnerDecisionRecord[] = [prior];
     const next = {
       decisionId: "dec-2",
+      receiptId: "OD-002",
       bundleId: "checkout",
       decisionKey: "approve",
       targetRevision: "r2+p3",
@@ -210,8 +266,20 @@ describe("decisions.ts staleness, superseding, and system label localization", (
     expect(updated.active.map((record) => record.decisionId)).toEqual(["dec-2"]);
   });
 
+  test("publishes lock kind and action labels in both locales", () => {
+    for (const locale of ["zh", "en"] as const satisfies readonly Locale[]) {
+      const labels = systemDecisionLabels(locale, "lock");
+      expect(labels.kindLabel.trim().length).toBeGreaterThan(0);
+      expect(labels.primaryActionLabel.trim().length).toBeGreaterThan(0);
+      expect(labels.secondaryActionLabel.trim().length).toBeGreaterThan(0);
+    }
+    expect(systemDecisionLabels("zh", "lock").primaryActionLabel).toBe("锁定方向");
+    expect(systemDecisionLabels("en", "lock").primaryActionLabel).toBe("Lock Direction");
+    expect(systemDecisionLabels("en", "lock").secondaryActionLabel).toBe("Request Revision");
+  });
+
   test("localizes system-generated approval/steering labels while keeping authored text verbatim", () => {
-    for (const kind of ["approval", "steering"] as const) {
+    for (const kind of ["approval", "steering", "lock"] as const) {
       const zhLabels = systemDecisionLabels("zh", kind);
       const enLabels = systemDecisionLabels("en", kind);
       for (const labels of [zhLabels, enLabels]) {
