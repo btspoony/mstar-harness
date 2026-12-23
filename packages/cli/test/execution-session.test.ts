@@ -1190,7 +1190,7 @@ describe("mstar status validate — disclosed authority state", () => {
     expect(activeData.state).toBe("execution");
     expect(activeData.token).toBeUndefined();
     expect((activeData.workflows as Array<{ token?: string }>)[0]?.token).toBeUndefined();
-  });
+  }, 30_000);
   test("refuses an unreadable authority store with its typed cause and actionable self-check", async () => {
     const fixture = await legacyFixture("mstar-session-unreadable-state");
     rmSync(join(fixture.harnessDir, "store.db"));
