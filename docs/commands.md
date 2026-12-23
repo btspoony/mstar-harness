@@ -114,6 +114,15 @@ mstar-harness view decisions --bundle notes:2099-01-01/example-review
 
 Design rationale and consequences: [Review workbench ADR](adr/implemented/architecture/2026-12-23-mstar-view-review-workbench.md).
 
+## Verification evidence (`mstar verify`)
+
+The `verify` family (`mstar-harness verify`, MCP `mstar_verify`) manages Base-first verification manifests, blind verifier packets, verdicts, Steering Memos, and owner digests across both `sync-checkpoint` and `async-sidecar`. Command help (`mstar-harness verify <verb> --help` / `mstar-harness schema --command verify.<verb>`) is the flag authority.
+
+- **Pure-SDD storage boundary (`verify.invalid-input`):** All verification observations, captures (`captures/<scenario-id>.png`), and blind verifier reports live exclusively under `<harnessRoot>/evidence/<workflow-id>/{base,cp-<k>}/<attempt>/` (or `<workflow-id>/<plan-id>/` when distinct). Any `--observation`, `--base-observation`, `--cp-observation`, or `--report` resolving inside `<harnessRoot>/sdd/` is refused with `verify.invalid-input` and recovery naming `<harnessRoot>/evidence/<workflow-id>/`.
+- **Base-first model (`--base-status`, `--base-reason`):** `init`, `packet`, and `record` accept `--base-status <captured|feature-absent|not-applicable>` and `--base-reason <text>`. Both fields are persisted in `manifest.json` and surfaced in `verify status` and `digest.md` alongside Base ↔ CP capture pairing counts.
+- **`verify.base-missing` visual gate:** Under `verification_surface: visual` (both `sync-checkpoint` and `async-sidecar`), `verify packet` hard-refuses `verify.base-missing` when neither paired Base observation/captures nor `--base-status feature-absent --base-reason "<proof>"` is supplied. Under `async-sidecar`, an unpaired lone `--observation` is also refused unless `feature-absent` + reason is recorded. `plan done` Passive Workflow semantics remain unchanged (only unresolved Steering Memos hard-refuse via `coordination.steering-unresolved`).
+- **Paired diff index:** `diff-index.md` is generated for both `sync-checkpoint` and `async-sidecar` whenever paired Base and CP observations exist.
+
 ## /amazing-audit
 
 ```text
