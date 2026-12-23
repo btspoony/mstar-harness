@@ -28,7 +28,7 @@ Host **Build** / `ExitPlanMode` / `/plan` resolve switches from planning to Agen
 
 1. Reload `mstar-harness-core` → `mstar-host` → this bridge, and resume as `project-manager` for coordination and dispatch only.
 2. Read SSOT state via `mstar status validate` and `mstar plan status`, trusting them over host plan UI or chat summaries.
-3. Require a valid PM Assignment (`execute_as`, `delegation`, SSOT `plan_path`, and exactly one branch form — `working_branch` or `branch_policy` → `mstar-branch-worktree` § Assignment 要求（PM）; template → `mstar-roles/references/project-manager/dispatch-and-assignment.md`) for every writable task, or return `Blocked` until repaired.
+3. Require a valid PM Assignment (`execute_as`, `delegation`, SSOT `plan_path`, and exactly one branch form — `working_branch` or `branch_policy` → `mstar-branch-worktree` § Assignment 要求（PM）; template → `mstar-dispatch-gates/references/dispatch-and-assignment.md`) for every writable task, or return `Blocked` until repaired.
 
 The parent Build session may maintain plans/status, route decisions, author Assignments, and dispatch subagents; direct execution follows `mstar-roles/references/project-manager.md` § `PM Execution Boundary` (bounded `facts-in-context` stay-in-lead units are allowed only when preserved controls hold, with a recorded `DelegationDecision`; narrow PM Acceptance checks → `mstar-roles/references/project-manager/acceptance.md`).
 

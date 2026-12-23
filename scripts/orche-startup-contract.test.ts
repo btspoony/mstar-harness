@@ -141,7 +141,7 @@ describe("orche anchor-prepare and bounded prototyper contract", () => {
 });
 
 /** Section body starting at `## <heading>` and ending before the next `## ` heading.
- *  see skills/mstar-roles/references/project-manager/pr-delivery.md */
+ *  see skills/mstar-delivery/references/pr-delivery.md */
 function markdownSection(doc: string, heading: string): string {
   const escaped = heading.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const startMatch = new RegExp(`^${escaped}\\b[^\\n]*$`, "m").exec(doc);
@@ -157,14 +157,14 @@ function markdownSection(doc: string, heading: string): string {
 }
 
 // see skills/orche/SKILL.md, skills/orche/references/wish-handoff.md, skills/mstar-dispatch-gates/SKILL.md,
-// skills/mstar-harness-core/references/entry-contract.md, skills/mstar-roles/references/project-manager/pr-delivery.md, AGENTS.md
+// skills/mstar-harness-core/references/entry-contract.md, skills/mstar-delivery/references/pr-delivery.md, AGENTS.md
 describe("orche opt-in Owner-delegated PR Merge Sign-Off contract", () => {
   const readDoc = (rel: string) => readFileSync(join(ROOT, rel), "utf8");
   const orcheCard = readDoc("skills/orche/SKILL.md");
   const wishHandoff = readDoc("skills/orche/references/wish-handoff.md");
   const dispatchGates = readDoc("skills/mstar-dispatch-gates/SKILL.md");
   const entryContract = readDoc("skills/mstar-harness-core/references/entry-contract.md");
-  const prDelivery = readDoc("skills/mstar-roles/references/project-manager/pr-delivery.md");
+  const prDelivery = readDoc("skills/mstar-delivery/references/pr-delivery.md");
   const agentsMd = readDoc("AGENTS.md");
 
   test("orche defaults to no PR merge sign-off and requires explicit opt-in Owner delegation at startup", () => {
@@ -240,7 +240,7 @@ describe("orche opt-in Owner-delegated PR Merge Sign-Off contract", () => {
       ["skills/orche/references/wish-handoff.md", wishHandoff],
       ["skills/mstar-dispatch-gates/SKILL.md", dispatchGates],
       ["skills/mstar-harness-core/references/entry-contract.md", entryContract],
-      ["skills/mstar-roles/references/project-manager/pr-delivery.md", prDelivery],
+      ["skills/mstar-delivery/references/pr-delivery.md", prDelivery],
       ["AGENTS.md", agentsMd],
     ] as const) {
       expect(text, rel).not.toMatch(/orche never approves merges/i);

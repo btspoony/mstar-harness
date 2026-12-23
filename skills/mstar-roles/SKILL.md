@@ -39,7 +39,7 @@ Summary only — each role reference owns its named member list and triggers (se
 
 | Role | Preset menu |
 | --- | --- |
-| `project-manager` | `mstar-dispatch-gates`, `mstar-phase-gates`, `mstar-conventions`, `mstar-prepare`, `mstar-solution-options`, `mstar-review-qc`, `mstar-branch-worktree`, `mstar-artifacts`, `mstar-skill-authoring`, `mstar-prose` (on demand), `mstar-iteration`, `mstar-pr-loop` (explicit / `reviewed-auto`), `mstar-knowledge`, `mstar-use-cli`; + `references/project-manager/acceptance.md`, `references/project-manager/pr-delivery.md`, `references/project-manager/workflow-close.md` |
+| `project-manager` | `mstar-dispatch-gates`, `mstar-phase-gates`, `mstar-conventions`, `mstar-prepare`, `mstar-solution-options`, `mstar-review-qc`, `mstar-branch-worktree`, `mstar-artifacts`, `mstar-skill-authoring`, `mstar-prose` (on demand), `mstar-iteration`, `mstar-pr-loop` (explicit / `reviewed-auto`), `mstar-knowledge`, `mstar-use-cli`; + `references/project-manager/acceptance.md`, `mstar-delivery`, `mstar-artifacts/references/workflow-close.md` |
 | `fullstack-dev*`, `frontend-dev` | `mstar-coding-behavior`, `mstar-dispatch-gates`, `mstar-branch-worktree`, `mstar-solution-options`, `mstar-conventions`, `mstar-design-md`, `mstar-design-system`, `mstar-verification`, `mstar-use-cli` |
 | `qc-specialist*` | `mstar-branch-worktree`, `mstar-artifacts`, `mstar-coding-behavior`, `mstar-design-md`, `mstar-design-system`, `mstar-use-cli` (role-owned: `references/qc-specialist/`) |
 | `architect` | `mstar-phase-gates`, `mstar-doc-corpus`, `mstar-artifacts`, `mstar-solution-options`, `mstar-design-md`, `mstar-knowledge`, `mstar-use-cli` |

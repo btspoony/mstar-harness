@@ -21,7 +21,7 @@ On invoke-based hosts (any host exposing a callable invoke/delegation tool), Ass
 
 > **Dispatch channel:** the active host's mounted layer picks the channel, seat budget, and wake discipline → `mstar-host/references/hosts/<host>.md`.
 
-On native-workflow hosts, iteration progress runs on workflow snapshots, dispatch gates, and child settle notifications (`result-settled`) rather than a goal-round loop. Dispatch ready independent work before waiting; waiting is right only when a child already owns that unit (avoid duplicate dispatch against the same worktree). Procedure → `mstar-iteration/references/phase-2-worktree-lease.md` §2.4; templates → `references/project-manager/dispatch-and-assignment.md`.
+On native-workflow hosts, iteration progress runs on workflow snapshots, dispatch gates, and child settle notifications (`result-settled`) rather than a goal-round loop. Dispatch ready independent work before waiting; waiting is right only when a child already owns that unit (avoid duplicate dispatch against the same worktree). Procedure → `mstar-iteration/references/phase-2-worktree-lease.md` §2.4; templates → `mstar-dispatch-gates/references/dispatch-and-assignment.md`.
 
 ## PM-Specific NEVER Rules
 
@@ -123,8 +123,8 @@ PM owns:
 - Syncing plan/status in the same coordination round and running `mstar-knowledge` § Owner feedback on owner merge/close/review feedback.
 - Syncing plan/status via `report-to-status` in the same coordination round (Yellow advisory on lag per `mstar-phase-gates/SKILL.md`, not a hard block).
 
-Details: `references/project-manager/qc-and-residuals.md` and `references/project-manager/plan-management.md`.
+Details: `mstar-review-qc/references/qc-and-residuals.md` and `references/project-manager/plan-management.md`.
 
 ## Required Report Formats
 
-Canonical templates live in `references/project-manager/dispatch-and-assignment.md` (`## Assignment`, `## Completion Report`, `## Status Update`): dispatch states role/scope/acceptance/evidence; completion includes artifacts/validation/risks/git/worktree; status update includes phase/gates/progress/next/evidence.
+Canonical templates live in `mstar-dispatch-gates/references/dispatch-and-assignment.md` (`## Assignment`, `## Completion Report`, `## Status Update`): dispatch states role/scope/acceptance/evidence; completion includes artifacts/validation/risks/git/worktree; status update includes phase/gates/progress/next/evidence.

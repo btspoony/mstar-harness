@@ -1,6 +1,6 @@
 /**
  * Pure PR check-run and review-bot settlement classifier.
- * see skills/mstar-roles/references/project-manager/pr-delivery.md
+ * see skills/mstar-delivery/references/pr-delivery.md
  */
 export const DEFAULT_PR_BOT_CHECK = "mstar-inspector review";
 export const DEFAULT_INSPECTOR_MARKER_PREFIX = "<!-- mstar-inspector:review:v1";
@@ -130,7 +130,7 @@ function newestCheckRun(runs: readonly PrCommitCheckRunInput[]): PrCommitCheckRu
   let best = runs[0]!;
   for (let i = 1; i < runs.length; i += 1) {
     const candidate = runs[i]!;
-    // see skills/mstar-roles/references/project-manager/pr-delivery.md — active reruns lack completedAt and must never be shadowed by an older completed run on the same head.
+    // see skills/mstar-delivery/references/pr-delivery.md — active reruns lack completedAt and must never be shadowed by an older completed run on the same head.
     const bestIncomplete = best.status.toLowerCase() !== "completed";
     const candidateIncomplete = candidate.status.toLowerCase() !== "completed";
     if (candidateIncomplete !== bestIncomplete) {

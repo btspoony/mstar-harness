@@ -7,7 +7,7 @@
  *   assignment conditional budget rule
  *   (`packages/engine/src/domains/workflow/dispatch.ts` `validateAssignmentFields` /
  *   `REVIEW_SEAT_ROLES`), the canonical-PM-template unknown-field rule
- *   (`skills/mstar-roles/references/project-manager/dispatch-and-assignment.md`
+ *   (`skills/mstar-dispatch-gates/references/dispatch-and-assignment.md`
  *   `Assignment Template (Canonical)`).
  * - Violation codes: `document.frontmatter.missing` / `.unknown` /
  *   `.invalid` / `.absent`; severity missing/invalid/unknown = high.

@@ -17,7 +17,7 @@ Parallel ready tasks use fresh sessions and task-specific paths inside one canon
 
 ## Assignment fields (implement dispatch)
 
-Front matter is the only field contract (full key set → `mstar-roles/references/project-manager/dispatch-and-assignment.md` § Assignment Template (Canonical)); the covered task id is body narrative, not a key:
+Front matter is the only field contract (full key set → `mstar-dispatch-gates/references/dispatch-and-assignment.md` § Assignment Template (Canonical)); the covered task id is body narrative, not a key:
 ```markdown
 ---
 execute_as: fullstack-dev

@@ -8,7 +8,7 @@ For **sticky** continuation (task 2+), use **`implementer-continuation-prompt.md
 Dispatch:
   Role: <execute_as role-id>          # omp agent / Cursor subagent_type / OpenCode subagent → mstar-host C5
   Name: <CamelCaseId>                 # omp/Cursor name
-  Assignment front matter: canonical keys (`mstar-roles/references/project-manager/dispatch-and-assignment.md` § Assignment Template (Canonical)) — MUST include **`task_budget`**: <budget copied from the plan task>; front matter is the only field contract, so a budget stated only in the body declares nothing. Supply the Assignment as a materialized normalized file at an absolute path; inline Assignment text is not a selector input.
+  Assignment front matter: canonical keys (`mstar-dispatch-gates/references/dispatch-and-assignment.md` § Assignment Template (Canonical)) — MUST include **`task_budget`**: <budget copied from the plan task>; front matter is the only field contract, so a budget stated only in the body declares nothing. Supply the Assignment as a materialized normalized file at an absolute path; inline Assignment text is not a selector input.
   Prompt body:
     <SUBAGENT-STOP> Skip PM orchestration skills. You are a leaf implementer.</SUBAGENT-STOP>
 
@@ -47,7 +47,7 @@ Dispatch:
 
     Use only the brief's owned files, inputs and named checks. Do not restart global exploration, extend scope, or run local full suites without explicit scoped permission. Reuse unaffected evidence. PR CI and `mstar-inspector` backstop quality after delivery; stop once the assigned criteria are evidenced and report concrete missing context instead of over-analyzing settled work.
 
-    **Task budget / overrun**: the dispatch front matter `task_budget` buys one implementer round closing this task's Files and verification gates (contract → `mstar-roles/references/project-manager/dispatch-and-assignment.md`). If the round cannot close them, stop adding work and return `NEEDS_CONTEXT` or `BLOCKED`: persist completed steps, remaining implementation, pending checks, evidence paths, worktree/branch state, and the boundary reached. An incomplete round never reports `DONE` / `DONE_WITH_CONCERNS` for remaining work. **Budget pressure MUST NOT shorten or waive any assigned scoped verification.** Split/re-dispatch authority → `mstar-artifacts/references/plan-quality-bar.md` item 7.
+    **Task budget / overrun**: the dispatch front matter `task_budget` buys one implementer round closing this task's Files and verification gates (contract → `mstar-dispatch-gates/references/dispatch-and-assignment.md`). If the round cannot close them, stop adding work and return `NEEDS_CONTEXT` or `BLOCKED`: persist completed steps, remaining implementation, pending checks, evidence paths, worktree/branch state, and the boundary reached. An incomplete round never reports `DONE` / `DONE_WITH_CONCERNS` for remaining work. **Budget pressure MUST NOT shorten or waive any assigned scoped verification.** Split/re-dispatch authority → `mstar-artifacts/references/plan-quality-bar.md` item 7.
 
     ## Your job
 

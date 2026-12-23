@@ -37,7 +37,7 @@ Each rung has a concrete settling test answerable from the artifact in hand:
 - **Separate confirmed risks from cleared items.** Record every search that found nothing as a cleared item with its scope; invent zero callers, APIs, or edge cases.
 - **Real likelihood and impact.** Every confirmed risk names mechanism, `file:line`, likelihood, impact, and cheapest check.
 - **Read-only boundary.** Seats authorized to run commands (such as `drt`, `fullstack-dev*`, `verifier`, or direct invocation) may execute temporary probes outside tracked files; read-only review/QC seats (`code-reviewer`, `qc-specialist*`) evaluate supplied rung 4–5 artifacts or stop at rung 3 and hand rung 4–5 execution to an authorized seat. Product edits and PR publication belong to the delivery seat.
-- **Feed PR descriptions cleanly.** Hand the resulting summary directly into the `Blast radius` line under `## Merge danger` (`mstar-roles/references/project-manager/pr-description.md`).
+- **Feed PR descriptions cleanly.** Hand the resulting summary directly into the `Blast radius` line under `## Merge danger` (`mstar-delivery/references/pr-description.md`).
 
 ## Evidence
 
@@ -54,7 +54,7 @@ Return a concise structured report with these five sections:
 | When | Open |
 | --- | --- |
 | Direct `/amazing-impact-check` read-only task card | `references/command-entries/amazing-impact-check.md` |
-| Populating `Door` and `Blast radius` in a PR body | `mstar-roles/references/project-manager/pr-description.md` (§ Merge danger) |
+| Populating `Door` and `Blast radius` in a PR body | `mstar-delivery/references/pr-description.md` (§ Merge danger) |
 | Broader codebase, PR, security, or test-suite audit | `mstar-audit` |
 | Explaining why existing code or a threshold has its shape | `why` |
 | Coordinating multi-seat independent passes on a wide or contested diff | `mgr` |

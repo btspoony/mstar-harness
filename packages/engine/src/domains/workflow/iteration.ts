@@ -756,7 +756,7 @@ export type PushCheckCommit = Readonly<{ sha: string; checkRuns: readonly PushCh
 export type PushCheckInspectorBlocker = Readonly<{ sha: string; name: string; status: string }>;
 
 /**
- * see skills/mstar-roles/references/project-manager/pr-delivery.md (Push cadence)
+ * see skills/mstar-delivery/references/pr-delivery.md (Push cadence)
  * Return every `mstar-inspector*` check-run that has not reached `completed`.
  */
 export function pushCheckInspectorBlockers(commits: readonly PushCheckCommit[]): PushCheckInspectorBlocker[] {

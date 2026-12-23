@@ -88,12 +88,12 @@ Dev spread, non-bypass constraints, host dispatch, PM NEVER rules, Task Board an
 |------|-------|
 | PM operating rules | `references/project-manager/operating-contract.md` |
 | Routing conflict + dev allocation | `references/project-manager/routing-and-dev-allocation.md` |
-| Dispatch mechanics + anti-recursion + templates | `references/project-manager/dispatch-and-assignment.md` |
-| QC (`mstar review seats`) + findings lifecycle | `references/project-manager/qc-and-residuals.md` |
+| Dispatch mechanics + anti-recursion + templates | `mstar-dispatch-gates/references/dispatch-and-assignment.md` |
+| QC (`mstar review seats`) + findings lifecycle | `mstar-review-qc/references/qc-and-residuals.md` |
 | Plan/status init + lifecycle | `references/project-manager/plan-management.md` |
 | PM Acceptance procedure | `references/project-manager/acceptance.md` |
-| Public PR body interface | `references/project-manager/pr-description.md` |
-| PR delivery + merge authorization | `references/project-manager/pr-delivery.md` |
-| Workflow Close Out after merge | `references/project-manager/workflow-close.md` |
+| Public PR body interface | `mstar-delivery/references/pr-description.md` |
+| PR delivery + merge authorization | `mstar-delivery/references/pr-delivery.md` |
+| Workflow Close Out after merge | `mstar-artifacts/references/workflow-close.md` |
 
 On conflict, `mstar-harness-core` wins.

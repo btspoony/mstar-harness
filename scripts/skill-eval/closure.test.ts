@@ -485,7 +485,7 @@ describe("skill load closure", () => {
 
 const ITERATION_SKILL = join(SKILLS_DIR, "mstar-iteration/SKILL.md");
 const ITERATION_DIR = join(SKILLS_DIR, "mstar-iteration");
-const SHARED_PR_DELIVERY = "mstar-roles/references/project-manager/pr-delivery.md";
+const SHARED_PR_DELIVERY = "mstar-delivery/references/pr-delivery.md";
 const PHASE_ROUTE_FILES = [
   "references/phase-1-prepare.md",
   "references/phase-2-worktree-lease.md",
@@ -494,7 +494,7 @@ const PHASE_ROUTE_FILES = [
 ] as const;
 const ALL_ROUTE_FILES = [...PHASE_ROUTE_FILES, SHARED_PR_DELIVERY];
 function routeFilePath(file: string): string {
-  return file === SHARED_PR_DELIVERY ? join(SKILLS_DIR, file) : join(ITERATION_DIR, file);
+  return file.startsWith("mstar-") ? join(SKILLS_DIR, file) : join(ITERATION_DIR, file);
 }
 /** Route → dispatched file + keywords that must share ONE route-map row, and
  * the entry heading that must exist in the dispatched file. */
@@ -537,7 +537,7 @@ describe("mstar-iteration phase route map ", () => {
       ...PHASE_ROUTE_FILES,
       SHARED_PR_DELIVERY,
       "references/pr-stack.md",
-      "mstar-roles/references/project-manager/workflow-close.md",
+      "mstar-artifacts/references/workflow-close.md",
     ];
     for (const file of routeFiles) {
       const path = file.startsWith("mstar-") ? join(SKILLS_DIR, file) : join(ITERATION_DIR, file);

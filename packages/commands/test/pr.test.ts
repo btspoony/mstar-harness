@@ -156,15 +156,15 @@ describe("pr merge-gate", () => {
     const refused = await command("pr.merge-gate").execute({ pr: "42", provider: "gitlab" }, context);
     expect(refused).toMatchObject({ status: "refused", code: "pr.merge-gate.unsupported-provider", exitCode: 1 });
     const recovery = refused.status === "ok" ? "" : (refused.details?.recovery as string | undefined) ?? "";
-    // see skills/mstar-roles/references/project-manager/pr-delivery.md
+    // see skills/mstar-delivery/references/pr-delivery.md
     // Typo reading: the registered ids still name the correction.
     expect(refused.status === "ok" ? "" : refused.message).toContain("gitlab");
     expect(recovery).toContain("rerun with a registered provider id");
-    // see skills/mstar-roles/references/project-manager/pr-delivery.md
+    // see skills/mstar-delivery/references/pr-delivery.md
     // why: github is listed to fix a typo, never as a suggestion that gh can
     // inspect a GitLab MR — the adapter must match the target forge.
     expect(recovery).toContain("matches the target forge");
-    // see skills/mstar-roles/references/project-manager/pr-delivery.md
+    // see skills/mstar-delivery/references/pr-delivery.md
     // Forge reading: an unsupported forge enumerates with the project's own
     // tooling per pr-delivery.md, and STOPs without a documented equivalent.
     expect(recovery).toContain("pr-delivery.md");
@@ -222,7 +222,7 @@ describe("pr merge-gate", () => {
     const recoveryOf = (envelope: Awaited<ReturnType<typeof gate.execute>>): string =>
       envelope.status === "ok" ? "" : (envelope.details?.recovery as string | undefined) ?? "";
 
-    // see skills/mstar-roles/references/project-manager/pr-delivery.md
+    // see skills/mstar-delivery/references/pr-delivery.md
     // why: each of these retries re-runs the same invocation, so every one must
     // keep `--provider` — otherwise following it rescans via GitHub — and every
     // refusal must carry the concrete id the operator has to pass.
@@ -318,7 +318,7 @@ describe("pr merge-gate", () => {
     const allowed = await gate.execute({ pr: "7", provider: "fixture", confirm }, context);
     expect(allowed).toMatchObject({ status: "ok" });
 
-    // see skills/mstar-roles/references/project-manager/pr-delivery.md
+    // see skills/mstar-delivery/references/pr-delivery.md
     // why: a head the provider reports differently on the next scan makes the
     // confirmed enumeration stale, so the seam must refuse the same way.
     pageHead = "9999999999999";
