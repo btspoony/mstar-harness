@@ -779,6 +779,11 @@ describe("R15: cross-revision re-approval supersedes the prior active receipt", 
     const firstId = field(firstReceipt, "decisionId");
     if (typeof firstId !== "string") throw new Error("expected first receipt id");
 
+    writeFileSync(
+      contractPath,
+      readFileSync(contractPath, "utf8").replace("prototype_revision: p1", "prototype_revision: p2"),
+      "utf8",
+    );
     writeFile(
       harnessDir,
       "notes/2026-12-23/demo/prototypes/p2.html",
@@ -1020,6 +1025,11 @@ describe("R19: newer-revision approval requires explicit supersession", () => {
     const firstId = field(firstReceipt, "decisionId");
     if (typeof firstId !== "string") throw new Error("expected first decision id");
 
+    writeFileSync(
+      contractPath,
+      readFileSync(contractPath, "utf8").replace("prototype_revision: p1", "prototype_revision: p2"),
+      "utf8",
+    );
     writeFile(
       harnessDir,
       "notes/2026-12-23/demo/prototypes/p2.html",
