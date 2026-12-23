@@ -1,6 +1,6 @@
 {
   "name": "morning-star-harness",
-  "version": "6.1.2",
+  "version": "6.2.0",
   "description": "Morning Star — Agent Plugin for harness engineering workflows: a TS Harness Workflow Engine (@mstar-harness/engine) that enforces deterministic workflow gates, plus mstar-* judgment skills for multi-agent code delivery across OpenCode, Cursor, Codex, Kimi Code, ZCode, and omp.",
   "author": {
     "name": "Bohao Tang",
@@ -27,7 +27,7 @@
   "mcpServers": {
     "morning-star": {
       "command": "npx",
-      "args": ["-y", "@mstar-harness/cli@6.1.2", "mcp"]
+      "args": ["-y", "@mstar-harness/cli@6.2.0", "mcp"]
     }
   },
   "sessionStart": {

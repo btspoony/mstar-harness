@@ -12,7 +12,7 @@ var __esm = (fn, res, err) => () => {
   return res;
 };
 
-// packages/engine/dist/chunks/index-y9ygphr9.js
+// packages/engine/dist/chunks/index-x4dpf6pg.js
 import { existsSync, mkdirSync, readFileSync as readFileSync2, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve as resolve2 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -494,13 +494,15 @@ function checkoutRootOrFailure2(startDir, opts = {}) {
     return { root: null, failed: !notARepository };
   }
 }
-function parseMstarc2(text) {
+function parseMstarc2(text, options = {}) {
   let section = null;
   const out = {};
   const linear = {};
   const linearMapping = {};
   const collaboration = {};
   let collaborationConfigured = false;
+  const language = {};
+  let languageConfigured = false;
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     if (line === "" || line.startsWith("#") || line.startsWith(";"))
@@ -536,6 +538,31 @@ function parseMstarc2(text) {
       }
       continue;
     }
+    if (section === LANGUAGE_SECTION2) {
+      if (options.ignoreLanguage === true)
+        continue;
+      const eq = line.indexOf("=");
+      if (eq === -1)
+        continue;
+      const key = line.slice(0, eq).trim();
+      const value = line.slice(eq + 1).trim();
+      if (key === "" || value === "")
+        continue;
+      if (key === MSTARC_TRACKED_LANG_KEY2) {
+        if (!TRACKED_LANGUAGES2.includes(value)) {
+          throw new LanguageConfigError2("language.invalid-value", `language.invalid-value: [language] ${MSTARC_TRACKED_LANG_KEY2}="${value}" is invalid; allowed values are ${TRACKED_LANGUAGES2.join(", ")}`, `Set [language] ${MSTARC_TRACKED_LANG_KEY2} to one of: ${TRACKED_LANGUAGES2.join(", ")} in .mstarc.`);
+        }
+        language.tracked = value;
+        languageConfigured = true;
+      } else if (key === MSTARC_PROCESS_LANG_KEY2) {
+        if (!PROCESS_LANGUAGES2.includes(value)) {
+          throw new LanguageConfigError2("language.invalid-value", `language.invalid-value: [language] ${MSTARC_PROCESS_LANG_KEY2}="${value}" is invalid; allowed values are ${PROCESS_LANGUAGES2.join(", ")}`, `Set [language] ${MSTARC_PROCESS_LANG_KEY2} to one of: ${PROCESS_LANGUAGES2.join(", ")} in .mstarc (or run mstar harness config --process-lang <auto|zh|en>).`);
+        }
+        language.process = value;
+        languageConfigured = true;
+      }
+      continue;
+    }
     if (section !== MSTARC_SECTION2)
       continue;
     const eq = line.indexOf("=");
@@ -560,6 +587,8 @@ function parseMstarc2(text) {
     out.linearMapping = linearMapping;
   if (collaborationConfigured)
     out.collaboration = collaboration;
+  if (languageConfigured)
+    out.language = language;
   return out;
 }
 function getEnumValues(entries) {
@@ -3566,7 +3595,7 @@ function isDirectory2(dir) {
     return false;
   }
 }
-var CoordinationError2, writeAuthorizations, PLAN_PROGRESS_STATUSES2, SHA256_HEX, GIT_SHA, HASH_RE, DEFAULT_PROBE_TIMEOUT_MS = 1e4, GIT_OUTPUT_MAX_BYTES, MSTARC_FILE2 = ".mstarc", MSTARC_SECTION2 = "config", LINEAR_SECTION2 = "linear", LINEAR_MAPPING_SECTION2 = "linear.mapping", COLLABORATION_SECTION2 = "collaboration", MSTARC_PLAN_DIR_KEY2 = "plan_dir", MSTARC_SDD_DIR_KEY2 = "sdd_dir", MSTARC_ITERATION_DIR_KEY2 = "iteration_dir", MSTARC_KNOWLEDGE_DIR_KEY2 = "knowledge_dir", MSTARC_SPECS_DIR_KEY2 = "specs_dir", MSTARC_ADR_DIR_KEY2 = "adr_dir", MSTARC_WORKFLOW_DIR_KEY2 = "workflow_dir", MSTARC_NOTES_DIR_KEY2 = "notes_dir", RETIRED_PROJECT_DIR_KEY = "project_dir", HarnessLayoutKeyRetiredError2, MSTARC_REVIEW_DIR_KEY2 = "review_dir", MSTARC_ENFORCEMENT_KEY2 = "enforcement", CONFIG_KEYS, captureStackTrace, allowsEval, propertyKeyTypes, NUMBER_FORMAT_RANGES, BIGINT_FORMAT_RANGES, highSurrogate, installing, broke = false, breaker, CONSTANT_CATCH = "~constantCatch", _a, _zodDesc, _E, $ZodAsyncError, $ZodEncodeError, globalConfig, _messageDesc, _issuesDesc, _installedToString, initializer = (inst, def) => {
+var CoordinationError2, writeAuthorizations, PLAN_PROGRESS_STATUSES2, SHA256_HEX, GIT_SHA, HASH_RE, DEFAULT_PROBE_TIMEOUT_MS = 1e4, GIT_OUTPUT_MAX_BYTES, MSTARC_FILE2 = ".mstarc", MSTARC_SECTION2 = "config", LINEAR_SECTION2 = "linear", LINEAR_MAPPING_SECTION2 = "linear.mapping", COLLABORATION_SECTION2 = "collaboration", LANGUAGE_SECTION2 = "language", MSTARC_TRACKED_LANG_KEY2 = "tracked", MSTARC_PROCESS_LANG_KEY2 = "process", TRACKED_LANGUAGES2, PROCESS_LANGUAGES2, LanguageConfigError2, MSTARC_PLAN_DIR_KEY2 = "plan_dir", MSTARC_SDD_DIR_KEY2 = "sdd_dir", MSTARC_ITERATION_DIR_KEY2 = "iteration_dir", MSTARC_KNOWLEDGE_DIR_KEY2 = "knowledge_dir", MSTARC_SPECS_DIR_KEY2 = "specs_dir", MSTARC_ADR_DIR_KEY2 = "adr_dir", MSTARC_WORKFLOW_DIR_KEY2 = "workflow_dir", MSTARC_NOTES_DIR_KEY2 = "notes_dir", RETIRED_PROJECT_DIR_KEY = "project_dir", HarnessLayoutKeyRetiredError2, MSTARC_REVIEW_DIR_KEY2 = "review_dir", MSTARC_ENFORCEMENT_KEY2 = "enforcement", CONFIG_KEYS, captureStackTrace, allowsEval, propertyKeyTypes, NUMBER_FORMAT_RANGES, BIGINT_FORMAT_RANGES, highSurrogate, installing, broke = false, breaker, CONSTANT_CATCH = "~constantCatch", _a, _zodDesc, _E, $ZodAsyncError, $ZodEncodeError, globalConfig, _messageDesc, _issuesDesc, _installedToString, initializer = (inst, def) => {
   inst.name = "$ZodError";
   _issuesDesc.value = def;
   Object.defineProperty(inst, "issues", _issuesDesc);
@@ -4140,7 +4169,7 @@ var CoordinationError2, writeAuthorizations, PLAN_PROGRESS_STATUSES2, SHA256_HEX
 # Tracked results live under .agents/ and .mstarc declares the layout.
 .mstar/
 `, GITIGNORE_PROCESS_ENTRIES;
-var init_index_y9ygphr9 = __esm(() => {
+var init_index_x4dpf6pg = __esm(() => {
   CoordinationError2 = class CoordinationError2 extends Error {
     code;
     details;
@@ -4157,6 +4186,18 @@ var init_index_y9ygphr9 = __esm(() => {
   GIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
   HASH_RE = /^sha256:[0-9a-f]{64}$/;
   GIT_OUTPUT_MAX_BYTES = 16 * 1024 * 1024;
+  TRACKED_LANGUAGES2 = ["en", "zh"];
+  PROCESS_LANGUAGES2 = ["auto", "zh", "en"];
+  LanguageConfigError2 = class LanguageConfigError2 extends Error {
+    code;
+    recovery;
+    constructor(code, message, recovery) {
+      super(message);
+      this.code = code;
+      this.recovery = recovery;
+      this.name = "LanguageConfigError";
+    }
+  };
   HarnessLayoutKeyRetiredError2 = class HarnessLayoutKeyRetiredError2 extends Error {
     key;
     code = "harness.layout-key-retired";
@@ -7080,7 +7121,7 @@ end;
 `).filter((line) => line.startsWith(".mstar/") || line.startsWith("!.mstar/")).map((line) => line.trim());
 });
 
-// packages/engine/dist/chunks/index-ctaercyb.js
+// packages/engine/dist/chunks/index-fgyakfgb.js
 import { createRequire } from "node:module";
 import { createHash as createHash2, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -9858,8 +9899,8 @@ update remote_observations
       code = 'remote.reobserve-required', snapshot_json = null
   where snapshot_json is not null;
 `, COLLABORATION_CATALOG_FREE_SCHEMA, COLLABORATION_REPOSITORY_SCOPE_SCHEMA, COLLABORATION_GITHUB_PROVIDER_SCHEMA, COLLABORATION_MIGRATIONS2, COLLABORATION_REMOTE_TABLES, COLLABORATION_OUTBOX_TABLES, COLLABORATION_V7_TABLES, COLLABORATION_CATALOG_TABLES, COLLABORATION_V8_TABLES, COLLABORATION_V11_TABLES, COLLABORATION_DROPPED_TABLES, COLLABORATION_TABLES, COLLABORATION_V1_COLUMNS2, COLLABORATION_COLUMNS2, COLLABORATION_V2_COLUMNS, COLLABORATION_OUTBOX_COLUMNS, COLLABORATION_MOVE_COLUMNS, COLLABORATION_ROUTE_COLUMNS, COLLABORATION_V3_COLUMNS, COLLABORATION_V4_COLUMNS, COLLABORATION_V5_ROUTE_COLUMNS, COLLABORATION_V6_COLUMNS, COLLABORATION_V7_COLUMNS, COLLABORATION_V8_COLUMNS, COLLABORATION_V9_COLUMNS, COLLABORATION_V10_COLUMNS, COLLABORATION_V11_COLUMNS2, COLLABORATION_V12_COLUMNS2, COLLABORATION_CURRENT_COLUMNS2, COLLABORATION_KEY_LAYOUT_V2, COLLABORATION_KEY_LAYOUT_OUTBOX, COLLABORATION_KEY_LAYOUT, COLLABORATION_KEY_LAYOUT_MOVE, COLLABORATION_KEY_LAYOUT_ROUTE, COLLABORATION_KEY_LAYOUT_CURRENT, COLLABORATION_KEY_LAYOUT_PROJECTS, COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS, COLLABORATION_KEY_LAYOUT_CATALOG_HOME, COLLABORATION_KEY_LAYOUT_REPOSITORY_SCOPE, COLLABORATION_KEY_LAYOUT_V13, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH, COLLABORATION_MOVE_TABLES, COLLABORATION_V6_TABLES, COLLABORATION_V3_TABLES, COLLABORATION_V2_TABLES, COLLABORATION_V1_TABLES, PASS_THROUGH_STORE_CODES, TRANSACTION_CONTROL_KEYWORDS, CARRIED_BINDING_COLUMNS, CARRIED_INTENT_COLUMNS, SELECTOR_COMMIT, REMOTE_CACHE_RECOVERY_TABLES, RECOVERY_FORBIDDEN_FORM, RECOVERY_FORBIDDEN_REPLACE;
-var init_index_ctaercyb = __esm(() => {
-  init_index_y9ygphr9();
+var init_index_fgyakfgb = __esm(() => {
+  init_index_x4dpf6pg();
   RUNTIME_GLOBAL = globalThis;
   SCHEMA_VERSION_TABLE_SQL2 = "create table schema_version(" + "version integer primary key," + "name text not null unique," + "checksum text not null," + "applied_at text not null)";
   MIGRATIONS2 = [
@@ -11278,7 +11319,7 @@ end;
   RECOVERY_FORBIDDEN_REPLACE = /(?:^|;)\s*replace\s+into\b/;
 });
 
-// packages/engine/dist/chunks/index-9w0tsgbg.js
+// packages/engine/dist/chunks/index-dk21dr4e.js
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 function corruptExecution(detail) {
   return new StoreError2("store.corrupt", `${detail}; the execution authority cannot be verified`);
@@ -11380,9 +11421,9 @@ function createUnitOfWork2() {
   };
 }
 var ownedTransactions, unitOfWork2, STORED_COMPOSITE_KINDS;
-var init_index_9w0tsgbg = __esm(() => {
-  init_index_y9ygphr9();
-  init_index_ctaercyb();
+var init_index_dk21dr4e = __esm(() => {
+  init_index_x4dpf6pg();
+  init_index_fgyakfgb();
   ownedTransactions = new AsyncLocalStorage2;
   unitOfWork2 = createUnitOfWork2();
   STORED_COMPOSITE_KINDS = new Set([
@@ -11392,10 +11433,10 @@ var init_index_9w0tsgbg = __esm(() => {
   ]);
 });
 
-// packages/engine/dist/chunks/index-qkz9jp2h.js
+// packages/engine/dist/chunks/index-e47pksba.js
 var GOAL_CONTRACT_PARTS, GOAL_CONTRACT_PART_LIST, TRACE_COLUMNS, TRACE_COLUMN_LIST, TRACE_SEPARATOR_ROW, TRACE_SEPARATOR_REFUSAL;
-var init_index_qkz9jp2h = __esm(() => {
-  init_index_y9ygphr9();
+var init_index_e47pksba = __esm(() => {
+  init_index_x4dpf6pg();
   GOAL_CONTRACT_PARTS = ["Goal", "Target users", "Expected behavior change", "Non-goals", "Success signals", "Assumptions"];
   GOAL_CONTRACT_PART_LIST = GOAL_CONTRACT_PARTS.map((part) => `### ${part}`).join(", ");
   TRACE_COLUMNS = ["ID", "Contract revision", "Goal items", "Evidence type", "Prototype revision", "Definition"];
@@ -11417,12 +11458,12 @@ var init_index_qkz9jp2h = __esm(() => {
   };
 });
 
-// packages/engine/dist/chunks/index-3a3mvdfc.js
-var init_index_3a3mvdfc = __esm(() => {
-  init_index_y9ygphr9();
+// packages/engine/dist/chunks/index-47kc5jxj.js
+var init_index_47kc5jxj = __esm(() => {
+  init_index_x4dpf6pg();
 });
 
-// packages/engine/dist/chunks/index-66cawgfj.js
+// packages/engine/dist/chunks/index-p78ck10x.js
 import { basename as basename6, isAbsolute as isAbsolute2, relative as relative3, resolve as resolve24, sep as sep3 } from "node:path";
 function violation2(severity, code, message, fix) {
   return { ok: false, severity, code, message, fix };
@@ -12081,12 +12122,12 @@ async function readExecutionAuthority2(context, selection = {}) {
   return { data: view, token, storeId: state.storeId, epoch: state.epoch };
 }
 var OPERATION_CHECKOUT_KEYS, DELIVERY_COMMIT_RE, GitInputPinError2, COMMIT_PATTERN, SHA256_PATTERN, SESSION_DECODER, GIT_CAPTURE_MAX_BYTES2, RESERVED_PLAN_ID_SEGMENTS;
-var init_index_66cawgfj = __esm(() => {
-  init_index_y9ygphr9();
-  init_index_ctaercyb();
-  init_index_9w0tsgbg();
-  init_index_qkz9jp2h();
-  init_index_3a3mvdfc();
+var init_index_p78ck10x = __esm(() => {
+  init_index_x4dpf6pg();
+  init_index_fgyakfgb();
+  init_index_dk21dr4e();
+  init_index_e47pksba();
+  init_index_47kc5jxj();
   OPERATION_CHECKOUT_KEYS = [
     "path",
     "purpose",
@@ -12117,12 +12158,12 @@ var init_index_66cawgfj = __esm(() => {
 import { AsyncLocalStorage as AsyncLocalStorage3 } from "node:async_hooks";
 var invocation, MAX_OUTPUT_BYTES, REFLOG_DISABLED, REFLOG_ENABLED, MAX_STATUS_CONTENT_LENGTH, STORE_AUTHORITY_FILES, STORE_AUTHORITY_NAMES, fsStoreInstances, NOTE_KEYS, NOTE_KEY_ORDER, MARKER_KEYS, MARKER_KEY_ORDER, DROPPED_KEYS, DROPPED_KEY_ORDER;
 var init_workflow = __esm(() => {
-  init_index_y9ygphr9();
-  init_index_ctaercyb();
-  init_index_9w0tsgbg();
-  init_index_66cawgfj();
-  init_index_qkz9jp2h();
-  init_index_3a3mvdfc();
+  init_index_x4dpf6pg();
+  init_index_fgyakfgb();
+  init_index_dk21dr4e();
+  init_index_p78ck10x();
+  init_index_e47pksba();
+  init_index_47kc5jxj();
   invocation = new AsyncLocalStorage3;
   MAX_OUTPUT_BYTES = 1024 * 1024;
   REFLOG_DISABLED = new Set(["false", "0", "no", "off"]);
