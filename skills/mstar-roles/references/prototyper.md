@@ -26,4 +26,4 @@ Give the user something they can try, question and change before anyone builds t
 
 ## Return
 
-In the Completion Report include the artifact or preview, revision and disposition, trial steps, decision and trade-off, changes since the last presentation, what was actually exercised, handoff inputs and the next falsifying observation. Identify what still needs owner confirmation separately from what needs engineering evidence.
+In the Completion Report give the preview/artifact, revision/disposition, trial steps, decision/trade-off, changes since last view, exercised scope, handoff inputs and next falsifier; separate owner confirmation from engineering evidence. Prose follows `mstar-conventions` process lane (keys/paths ASCII).

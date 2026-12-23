@@ -29,7 +29,7 @@ Use `mstar verify` (`init|packet|record|status`) as the single blind verificatio
 
 ## Return
 
-Return the following in the Completion Report to the caller, not a file. Name the checkpoint, evidence scope, revisions, limitations and any independence issue. One row per claim; account for missing goals even if no criterion names them.
+Return in the Completion Report (not a file), naming checkpoint, scope, revisions, limitations and independence issues; prose follows `mstar-conventions` process lane (enums/paths ASCII). One row per claim; cover missing goals.
 
 | Goal / criterion | Scenario and observable expectation | Evidence pointer and observation | Goal result | Prototype result | Counterexample or gap → smallest next check and owner |
 | --- | --- | --- | --- | --- | --- |

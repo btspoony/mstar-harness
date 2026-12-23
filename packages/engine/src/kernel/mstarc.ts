@@ -15,6 +15,31 @@ export const LINEAR_SECTION = "linear";
 export const LINEAR_MAPPING_SECTION = "linear.mapping";
 /** `[collaboration]` — collaboration authority mode (`mirror|remote`; absent selects `local`) and optional origin-less id. */
 export const COLLABORATION_SECTION = "collaboration";
+/** `[language]` — two-lane language preferences (`tracked` in `.mstarc`, `process` across layers). */
+export const LANGUAGE_SECTION = "language";
+/** `[language]` key declaring the tracked repository document language (`en` | `zh`). */
+export const MSTARC_TRACKED_LANG_KEY = "tracked";
+/** `[language]` key declaring the process/communication language (`auto` | `zh` | `en`). */
+export const MSTARC_PROCESS_LANG_KEY = "process";
+/** Allowed values for `[language] tracked`. */
+export const TRACKED_LANGUAGES = ["en", "zh"] as const;
+export type TrackedLanguage = (typeof TRACKED_LANGUAGES)[number];
+/** Allowed values for `[language] process`. */
+export const PROCESS_LANGUAGES = ["auto", "zh", "en"] as const;
+export type ProcessLanguage = (typeof PROCESS_LANGUAGES)[number];
+export type LanguageConfigErrorCode = "language.invalid-value" | "language.symlink-refused";
+
+/** Refusal for an invalid language config value or unsafe write target. */
+export class LanguageConfigError extends Error {
+  constructor(
+    readonly code: LanguageConfigErrorCode,
+    message: string,
+    readonly recovery: string,
+  ) {
+    super(message);
+    this.name = "LanguageConfigError";
+  }
+}
 /** `[config]` key declaring `{PLAN_DIR}`. */
 export const MSTARC_PLAN_DIR_KEY = "plan_dir";
 /** `[config]` key declaring the `{SDD_DIR}` per-plan base. */
@@ -79,6 +104,7 @@ export type MstarcConfig = {
   linear?: Record<string, string>;
   linearMapping?: Record<string, string>;
   collaboration?: { mode?: string; repoId?: string };
+  language?: { tracked?: TrackedLanguage; process?: ProcessLanguage };
 };
 
 /** String-valued `[config]` keys — the resolvers' override surface; the
@@ -100,17 +126,24 @@ const CONFIG_KEYS: Record<string, keyof MstarcConfig> = {
   [MSTARC_ENFORCEMENT_KEY]: "enforcement",
 };
 
+/** Options for `parseMstarc` / `loadMstarc`. */
+export type ParseMstarcOptions = {
+  ignoreLanguage?: boolean;
+};
+
 /**
  * Parse `.mstarc` text — minimal INI subset: `#`/`;` comments, `[section]`
  * headers, `key=value` pairs (trimmed).
  */
-export function parseMstarc(text: string): MstarcConfig {
+export function parseMstarc(text: string, options: ParseMstarcOptions = {}): MstarcConfig {
   let section: string | null = null;
   const out: MstarcConfig = {};
   const linear: Record<string, string> = {};
   const linearMapping: Record<string, string> = {};
   const collaboration: { mode?: string; repoId?: string } = {};
   let collaborationConfigured = false;
+  const language: { tracked?: TrackedLanguage; process?: ProcessLanguage } = {};
+  let languageConfigured = false;
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     if (line === "" || line.startsWith("#") || line.startsWith(";")) continue;
@@ -142,6 +175,36 @@ export function parseMstarc(text: string): MstarcConfig {
       }
       continue;
     }
+    if (section === LANGUAGE_SECTION) {
+      if (options.ignoreLanguage === true) continue;
+      const eq = line.indexOf("=");
+      if (eq === -1) continue;
+      const key = line.slice(0, eq).trim();
+      const value = line.slice(eq + 1).trim();
+      if (key === "" || value === "") continue;
+      if (key === MSTARC_TRACKED_LANG_KEY) {
+        if (!(TRACKED_LANGUAGES as readonly string[]).includes(value)) {
+          throw new LanguageConfigError(
+            "language.invalid-value",
+            `language.invalid-value: [language] ${MSTARC_TRACKED_LANG_KEY}="${value}" is invalid; allowed values are ${TRACKED_LANGUAGES.join(", ")}`,
+            `Set [language] ${MSTARC_TRACKED_LANG_KEY} to one of: ${TRACKED_LANGUAGES.join(", ")} in .mstarc.`,
+          );
+        }
+        language.tracked = value as TrackedLanguage;
+        languageConfigured = true;
+      } else if (key === MSTARC_PROCESS_LANG_KEY) {
+        if (!(PROCESS_LANGUAGES as readonly string[]).includes(value)) {
+          throw new LanguageConfigError(
+            "language.invalid-value",
+            `language.invalid-value: [language] ${MSTARC_PROCESS_LANG_KEY}="${value}" is invalid; allowed values are ${PROCESS_LANGUAGES.join(", ")}`,
+            `Set [language] ${MSTARC_PROCESS_LANG_KEY} to one of: ${PROCESS_LANGUAGES.join(", ")} in .mstarc (or run mstar harness config --process-lang <auto|zh|en>).`,
+          );
+        }
+        language.process = value as ProcessLanguage;
+        languageConfigured = true;
+      }
+      continue;
+    }
     if (section !== MSTARC_SECTION) continue;
     const eq = line.indexOf("=");
     if (eq === -1) continue;
@@ -157,6 +220,7 @@ export function parseMstarc(text: string): MstarcConfig {
   if (Object.keys(linear).length > 0) out.linear = linear;
   if (Object.keys(linearMapping).length > 0) out.linearMapping = linearMapping;
   if (collaborationConfigured) out.collaboration = collaboration;
+  if (languageConfigured) out.language = language;
   return out;
 }
 
@@ -301,11 +365,11 @@ export type LoadedMstarc = {
  * Find + parse the nearest `.mstarc` at or below `boundary` from
  * `startDir`. Returns `null` when no config exists in scope.
  */
-export function loadMstarc(startDir: string, boundary: string): LoadedMstarc | null {
+export function loadMstarc(startDir: string, boundary: string, options: ParseMstarcOptions = {}): LoadedMstarc | null {
   const file = findMstarc(startDir, boundary);
   if (file === null) return null;
   try {
-    return { file, dir: dirname(file), config: parseMstarc(readFileSync(file, "utf8")) };
+    return { file, dir: dirname(file), config: parseMstarc(readFileSync(file, "utf8"), options) };
   } catch (error) {
     if (error instanceof HarnessLayoutKeyRetiredError) throw new HarnessLayoutKeyRetiredError(error.key, file);
     throw error;

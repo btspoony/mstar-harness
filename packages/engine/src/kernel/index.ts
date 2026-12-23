@@ -1,6 +1,7 @@
 export * from "./core.js";
 export * from "./git-probe.js";
 export * from "./mstarc.js";
+export * from "./language.js";
 export * from "./document-frontmatter.js";
 export * from "./redaction.js";
 export * from "./audit-validate.js";

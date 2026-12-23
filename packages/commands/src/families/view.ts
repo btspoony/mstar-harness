@@ -1,5 +1,7 @@
 import { randomBytes } from "node:crypto";
+import os from "node:os";
 import { z } from "zod";
+import { LanguageConfigError, resolveLanguagePreferences } from "@mstar-harness/engine/kernel";
 import { resolveViewRoots } from "@mstar-harness/engine/view";
 import { commandEnvelopeSchema, refusalEnvelope } from "../envelope.js";
 import { decodeInputDiagnostics } from "../input-diagnostics.js";
@@ -85,6 +87,14 @@ function serviceFor(context: InvocationContext, request: StartViewRequest): { sl
 
 function forget(context: InvocationContext, key: string): void {
   views.get(context.effects)?.delete(key);
+}
+
+function localUserHome(): string {
+  const envHome = process.env.HOME?.trim();
+  if (envHome !== undefined && envHome !== "") return envHome;
+  const envProfile = process.env.USERPROFILE?.trim();
+  if (envProfile !== undefined && envProfile !== "") return envProfile;
+  return os.homedir();
 }
 
 function cancelled(command: string): CommandEnvelope<never> {
@@ -179,11 +189,35 @@ async function executeServe(input: ServeInput, context: InvocationContext): Prom
   const root = resolveHarnessFor(SERVE_ID, parsed.data.harness, context);
   if (!root.ok) return root.envelope;
 
+  let effectiveLang: "auto" | "zh" | "en" = parsed.data.lang;
+  if (effectiveLang === "auto") {
+    try {
+      effectiveLang = resolveLanguagePreferences({
+        harnessDir: root.harnessDir,
+        explicitProcess: "auto",
+        userHome: localUserHome(),
+        env: process.env,
+      }).process;
+    } catch (error) {
+      if (error instanceof LanguageConfigError) {
+        return refusalEnvelope({
+          command: SERVE_ID,
+          status: "refused",
+          code: "language.invalid-value",
+          exitCode: 1,
+          message: error.message,
+          recovery: "Fix the invalid language setting in MSTAR_PROCESS_LANG, {HARNESS_DIR}/config.ini, ~/.mstar/config.ini, or .mstarc [language], pass mstar view serve --lang <auto|zh|en>, or run mstar harness config --process-lang <auto|zh|en>.",
+        });
+      }
+      throw error;
+    }
+  }
+
   const request: StartViewRequest = {
     harnessDir: root.harnessDir,
     port: parsed.data.port,
     bind: parsed.data.bind,
-    lang: parsed.data.lang,
+    lang: effectiveLang,
     readOnly: parsed.data.readOnly,
     trustProxy: parsed.data.trustProxy,
     ...(parsed.data.target !== undefined ? { target: parsed.data.target } : {}),
@@ -296,7 +330,7 @@ export function getViewCommandDefinitions(): readonly CommandDefinition[] {
           { key: "port", flags: "--port <port>", required: false, defaultValue: 0, help: "Bind port 0 to request an available local port; values 0-65535 are accepted." },
           { key: "target", flags: "--target <selector>", required: false, help: "Narrow the view to an exact bundle id, exact relPath, file path under {HARNESS_DIR}/{notes,iterations,evidence}/, or unique title substring." },
           { key: "file", flags: "--file <subPath>", required: false, help: "Open this packet-relative file path inside the --target packet; requires --target and overrides a file path passed to --target." },
-          { key: "lang", flags: "--lang <lang>", required: false, defaultValue: "auto", help: "Workbench chrome language: auto, zh, or en; defaults to auto." },
+          { key: "lang", flags: "--lang <lang>", required: false, defaultValue: "auto", help: "Workbench chrome language: auto, zh, or en; auto resolves from language preferences (defaults to auto)." },
           { key: "open", flags: "--open", required: false, defaultValue: false, help: "Open the workbench URL in a browser; defaults to false." },
           { key: "qr", flags: "--qr", required: false, defaultValue: false, help: "Write a terminal QR code for the workbench URL to stderr; defaults to false." },
           { key: "readOnly", flags: "--read-only", required: false, defaultValue: false, help: "Refuse owner decision writes and serve the catalog read-only; defaults to false." },

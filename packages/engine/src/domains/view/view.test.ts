@@ -18,6 +18,7 @@ import {
   type ViewRoots,
 } from "./index.js";
 import { resolveIterationDir, resolveNotesDir } from "../../kernel/path.js";
+import { initVerification, recordVerification } from "../workflow/verification.js";
 
 const tempRoots: string[] = [];
 
@@ -791,6 +792,52 @@ describe("extractPendingDecisions", () => {
     expect(steering[0].prompt).not.toContain("Resolved counterexample");
     expect(steering[0].options.length).toBeGreaterThanOrEqual(2);
     expect(steering[0].options.map((option) => option.id)).toEqual(["fix-reverify", "owner-waive", "reopen-plan"]);
+  });
+
+  test("extractDecisions extracts Finding from a zh-rendered steering memo created by recordVerification", () => {
+    const harnessDir = makeHarness();
+    const isolatedHome = realpathSync(mkdtempSync(join(tmpdir(), "mstar-view-zh-memo-home-")));
+    tempRoots.push(isolatedHome);
+    const counterexample = "\u7ED3\u8D26\u6309\u94AE\u5728\u79FB\u52A8\u7AEF\u88AB\u906E\u6321\uFF0C\u65E0\u6CD5\u70B9\u51FB\u3002";
+
+    initVerification({
+      harnessRoot: harnessDir,
+      workflowId: "wf-zh-memo",
+      goal: "### Goal\n\nKeep mobile checkout button clickable.\n",
+      cwd: harnessDir,
+      lang: "zh",
+      userHome: isolatedHome,
+      env: {},
+    });
+    const recorded = recordVerification({
+      harnessRoot: harnessDir,
+      workflowId: "wf-zh-memo",
+      cp: "CP1",
+      cpSha: "sha-zh-1",
+      verdict: "impl-drift",
+      summary: "\u53D1\u73B0\u6309\u94AE\u906E\u6321",
+      counterexample,
+      cwd: harnessDir,
+      lang: "zh",
+      userHome: isolatedHome,
+      env: {},
+    });
+    expect(recorded.memo?.status).toBe("open");
+    const memoPath = join(harnessDir, "evidence", "wf-zh-memo", "steering", `${recorded.memo!.memo_id}.md`);
+    const memoContent = readFileSync(memoPath, "utf8");
+    expect(memoContent).toContain("## Finding");
+    expect(memoContent).toContain("\u7EA0\u504F\u5907\u5FD8\u5F55");
+    expect(memoContent).toContain("## \u8BC1\u636E\u6307\u9488");
+
+    const roots = resolveViewRoots(harnessDir);
+    const evidencePacket = buildPacketIndex(roots).find(
+      (packet) => packet.root === "evidence" && packet.relPath === "wf-zh-memo",
+    );
+    if (!evidencePacket) throw new Error("expected evidence packet wf-zh-memo");
+    const steering = extractDecisions(evidencePacket).filter((decision) => decision.kind === "steering");
+    expect(steering).toHaveLength(1);
+    expect(steering[0].decisionKey).toBe(`steering:${recorded.memo!.memo_id}`);
+    expect(steering[0].prompt).toContain(counterexample);
   });
 
   test("honors authored lock kind or type and exposes no option cards", () => {

@@ -8,8 +8,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   HarnessLayoutKeyRetiredError,
+  LANGUAGE_SECTION,
+  LanguageConfigError,
   LINEAR_SECTION,
   MSTARC_NOTES_DIR_KEY,
+  MSTARC_PROCESS_LANG_KEY,
+  MSTARC_TRACKED_LANG_KEY,
+  PROCESS_LANGUAGES,
+  TRACKED_LANGUAGES,
+  loadMstarc,
   parseLinearBinding,
   parseMstarc,
   readRepoLinearBinding,
@@ -143,5 +150,67 @@ describe("parseLinearBinding", () => {
     expect(binding.kind).toBe("bound");
     expect(binding.kind === "bound" && binding.binding.team).toBe("Team B");
     expect(binding.kind === "bound" && binding.binding.enabled).toBe(true);
+  });
+});
+
+describe("parseMstarc [language] section", () => {
+  test("exports canonical language constants and parses valid [language] entries", () => {
+    expect(LANGUAGE_SECTION).toBe("language");
+    expect(MSTARC_TRACKED_LANG_KEY).toBe("tracked");
+    expect(MSTARC_PROCESS_LANG_KEY).toBe("process");
+    expect(TRACKED_LANGUAGES).toEqual(["en", "zh"]);
+    expect(PROCESS_LANGUAGES).toEqual(["auto", "zh", "en"]);
+
+    const parsed = parseMstarc([
+      "[language]",
+      "# comment",
+      "; semicolon comment",
+      "tracked = zh",
+      "process = auto",
+      "unknown_key = ignored",
+    ].join("\n"));
+    expect(parsed.language).toEqual({ tracked: "zh", process: "auto" });
+
+    expect(parseMstarc("[language]\nunknown_key=ignored\n").language).toBeUndefined();
+    expect(parseMstarc("[language]\ntracked=\nprocess=\n").language).toBeUndefined();
+  });
+
+  test("rejects invalid tracked and process values with structured LanguageConfigError", () => {
+    let trackedError: unknown;
+    try {
+      parseMstarc("[language]\ntracked=auto\n");
+    } catch (error) {
+      trackedError = error;
+    }
+    expect(trackedError).toBeInstanceOf(LanguageConfigError);
+    expect(trackedError).toMatchObject({ code: "language.invalid-value" });
+    const te = trackedError as LanguageConfigError;
+    expect(te.message).toContain("tracked");
+    expect(te.message).toContain("en, zh");
+    expect(te.recovery).toContain("en, zh");
+
+    let processError: unknown;
+    try {
+      parseMstarc("[language]\nprocess=fr\n");
+    } catch (error) {
+      processError = error;
+    }
+    expect(processError).toBeInstanceOf(LanguageConfigError);
+    expect(processError).toMatchObject({ code: "language.invalid-value" });
+    const pe = processError as LanguageConfigError;
+    expect(pe.message).toContain("process");
+    expect(pe.message).toContain("auto, zh, en");
+    expect(pe.recovery).toContain("auto, zh, en");
+  });
+
+  test("ignoreLanguage skips invalid [language] entries while default remains strict", () => {
+    const dir = mkdtempSync(join(tmpdir(), "mstar-mstarc-ignore-lang-"));
+    const invalidText = "[config]\nnotes_dir=local/notes\n[language]\nprocess=invalid\n";
+    writeFileSync(join(dir, ".mstarc"), invalidText, "utf8");
+
+    expect(() => parseMstarc(invalidText)).toThrow(LanguageConfigError);
+    expect(() => loadMstarc(dir, dir)).toThrow(LanguageConfigError);
+    expect(parseMstarc(invalidText, { ignoreLanguage: true })).toEqual({ notesDir: "local/notes" });
+    expect(loadMstarc(dir, dir, { ignoreLanguage: true })?.config).toEqual({ notesDir: "local/notes" });
   });
 });

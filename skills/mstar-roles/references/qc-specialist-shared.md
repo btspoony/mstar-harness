@@ -1,7 +1,7 @@
 # Role Reference: qc-specialist-shared
 
 Shared by `qc-specialist`, `qc-specialist-2`.
-Behavior is shared; reviewer identity is parameterized.
+Shared behavior; reviewer identity is parameterized.
 
 ## Parameters
 
@@ -72,7 +72,7 @@ Frontmatter `verdict` carries exactly `Approve | Request Changes | Needs Discuss
 
 ## Report path (required)
 
-Write the Assignment-provided path under **`{SDD_DIR}/review/{report_suffix}.md`** (seat N: `qc1`…`qc2`; inline: `qc.md`). No `<plan-id>` filename prefix.
+Write the Assignment path under **`{SDD_DIR}/review/{report_suffix}.md`** (seat N: `qc1`…`qc2`; inline: `qc.md`); no `<plan-id>` prefix. Prose follows `mstar-conventions` process lane (verdicts/enums/paths ASCII).
 
 ## Targeted re-review (same report file)
 
@@ -95,7 +95,7 @@ verdict: "Approve | Request Changes | Needs Discussion | Unconfirmed"
 generated_at: "YYYY-MM-DD"
 ---
 
-Verdict enumeration and rules (incl. `Unconfirmed` semantics) → **`references/qc-specialist/report-template.md`**.
+Verdict enum/rules (incl. `Unconfirmed`) → **`references/qc-specialist/report-template.md`**.
 ```
 
 ## Skill Preset (PM-Activated)

@@ -1,6 +1,6 @@
 # Leaf Executor Core (shared blocks)
 
-> Shared by all leaf-executor role references in `mstar-roles/references/` (Completion Report template, repo-write Git discipline, anti-recursion rules, and plan/doc pointers). Load selection follows `mstar-roles` § Load Order: under explicit `none`, this file plus role identity carry the boundary with no optional topic skill (including `mstar-harness-core`) required; `none` grants no delegation and waives no gates. When `mstar-harness-core` is loaded, it stays the global lifecycle/authority entry. Role-specific mission, responsibilities, and rules remain in each role file.
+> Shared by all leaf-executor role references in `mstar-roles/references/` (Completion Report template, repo-write Git discipline, anti-recursion rules, and plan/doc pointers). Load selection follows `mstar-roles` § Load Order: under explicit `none`, this file plus role identity carry the boundary with no optional topic skill (including `mstar-harness-core`) required; `none` grants no delegation and waives no gates. When `mstar-harness-core` is loaded, it stays the global lifecycle/authority entry. Role specifics stay in each role file.
 
 ## Assignment scope boundary
 
@@ -34,11 +34,11 @@ Every leaf executor returns this template (updating `**Agent**` and content fiel
 
 `{role_id}` is the role's own id (e.g. `fullstack-dev`, `frontend-dev`, `ops-engineer`, `architect`, `code-reviewer`, `prompt-engineer`, `writing-specialist`, `qc-specialist*`).
 
-For repo/process edits, supply the PM with actual edit time, editor seat, observable model (or `unknown`), iteration/workflow, and scope for the local ignored attribution record (`mstar-artifacts/references/plan-files-and-reports.md`). Leave unknown models as `unknown` and keep real provenance out of tracked files.
+For repo/process edits, supply the PM with actual edit time, editor seat, observable model (or `unknown`), iteration/workflow, and scope for the local ignored attribution record (`mstar-artifacts/references/plan-files-and-reports.md`). Leave unknown models as `unknown` and keep real provenance out of tracked files. Prose follows `mstar-conventions` two-lane language (tracked vs process; keys/enums/paths ASCII).
 
 ## Git NEVER (repo writes)
 
-Applies when the assignment writes tracked repo files. Where mounted, `hooks/git-guard.mjs` blocks default-branch commits, bare force pushes, irreversible destructive git, PR merges, and direct publishes; `hooks/mstar-write-gate.mjs` (source `hooks/src/mstar-write-gate.ts`) guards `store.db`, retired coordination-doc writes, and tamper-lock paths.
+When writing tracked files. Where mounted, `hooks/git-guard.mjs` blocks default-branch commits, bare force pushes, irreversible destructive git, PR merges, and direct publishes; `hooks/mstar-write-gate.mjs` (source `hooks/src/mstar-write-gate.ts`) guards `store.db`, retired coordination-doc writes, and tamper-lock paths.
 
 - **Per-task commits**: commit each task ID on the authorized `Working branch` so review and revert stay scoped; batch into one closing commit only when PM explicitly allows it.
 - **Checkout verification**: when `Worktree path` is assigned, `cd` into it and confirm `git rev-parse --show-toplevel` matches before the first write or commit — avoid falling back to the repo root, delivery checkout, or primary checkout (`Write domain: control` names the control root itself). Report **`Worktree path used`** (absolute).

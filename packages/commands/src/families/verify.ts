@@ -1,5 +1,6 @@
 import path from "node:path";
-import { resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
+import { LanguageConfigError, PROCESS_LANGUAGES, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
+import type { ProcessLanguage } from "@mstar-harness/engine/kernel";
 import {
   BASE_STATUSES,
   MEMO_DISPOSITIONS,
@@ -59,6 +60,7 @@ type VerifyInput = {
   disposition?: MemoDisposition;
   recoveryAttempt?: string;
   reason?: string;
+  lang?: ProcessLanguage;
   harness?: string;
 };
 
@@ -75,6 +77,7 @@ const inputSchemas: Record<VerifyVerb, z.ZodType<VerifyInput>> = {
     baseSha: nonBlank.optional(),
     baseStatus: z.enum(BASE_STATUSES).optional(),
     baseReason: z.string().optional(),
+    lang: z.enum(PROCESS_LANGUAGES).optional(),
     harness: z.string().optional(),
   }).strict() as z.ZodType<VerifyInput>,
   packet: z.object({
@@ -94,6 +97,7 @@ const inputSchemas: Record<VerifyVerb, z.ZodType<VerifyInput>> = {
     goalFile: absolutePath.optional(),
     prototypeRevision: nonBlank.optional(),
     prototypeFile: absolutePath.optional(),
+    lang: z.enum(PROCESS_LANGUAGES).optional(),
     harness: z.string().optional(),
   }).strict() as z.ZodType<VerifyInput>,
   record: z.object({
@@ -117,6 +121,7 @@ const inputSchemas: Record<VerifyVerb, z.ZodType<VerifyInput>> = {
     counterexample: z.string().optional(),
     gap: z.string().optional(),
     scope: z.string().optional(),
+    lang: z.enum(PROCESS_LANGUAGES).optional(),
     harness: z.string().optional(),
   }).strict() as z.ZodType<VerifyInput>,
   "resolve-memo": z.object({
@@ -126,6 +131,7 @@ const inputSchemas: Record<VerifyVerb, z.ZodType<VerifyInput>> = {
     disposition: z.enum(MEMO_DISPOSITIONS),
     recoveryAttempt: nonBlank.optional(),
     reason: z.string().optional(),
+    lang: z.enum(PROCESS_LANGUAGES).optional(),
     harness: z.string().optional(),
   }).strict() as z.ZodType<VerifyInput>,
   status: z.object({
@@ -196,6 +202,18 @@ function failed(
   context: InvocationContext,
   refusalContext?: VerifyRefusalContext,
 ): CommandEnvelope<never> {
+  if (error instanceof LanguageConfigError) {
+    const mergedDetails = withVerifyContext(undefined, refusalContext);
+    return refusalEnvelope({
+      command: id,
+      status: "refused",
+      code: error.code,
+      exitCode: 1,
+      message: error.message,
+      ...(mergedDetails === undefined ? {} : { details: mergedDetails }),
+      recovery: "Fix the invalid language setting in --lang <auto|zh|en>, MSTAR_PROCESS_LANG, {HARNESS_DIR}/config.ini, ~/.mstar/config.ini, or .mstarc [language], or run mstar harness config --process-lang <auto|zh|en> to inspect or update it.",
+    });
+  }
   if (!(error instanceof VerificationError)) {
     const { code, details } = engineErrorFacts(error);
     if (code === undefined) return unexpectedThrowFailure(id, error, context);
@@ -301,6 +319,7 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
         ...(data.baseSha === undefined ? {} : { baseSha: data.baseSha }),
         ...(data.baseStatus === undefined ? {} : { baseStatus: data.baseStatus }),
         ...(data.baseReason === undefined ? {} : { baseReason: data.baseReason }),
+        ...(data.lang === undefined ? {} : { lang: data.lang }),
         cwd: context.cwd,
       }));
     }
@@ -323,6 +342,7 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
         ...(data.goalFile === undefined ? {} : { goalFile: data.goalFile }),
         ...(data.prototypeRevision === undefined ? {} : { prototypeRevision: data.prototypeRevision }),
         ...(data.prototypeFile === undefined ? {} : { prototypeFile: data.prototypeFile }),
+        ...(data.lang === undefined ? {} : { lang: data.lang }),
       }));
     }
     if (verb === "record") {
@@ -348,6 +368,7 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
         ...(data.counterexample === undefined ? {} : { counterexample: data.counterexample }),
         ...(data.gap === undefined ? {} : { gap: data.gap }),
         ...(data.scope === undefined ? {} : { scope: data.scope }),
+        ...(data.lang === undefined ? {} : { lang: data.lang }),
         cwd: context.cwd,
       }));
     }
@@ -360,6 +381,7 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
         disposition: data.disposition as MemoDisposition,
         ...(data.recoveryAttempt === undefined ? {} : { recoveryAttemptId: data.recoveryAttempt }),
         ...(data.reason === undefined ? {} : { reason: data.reason }),
+        ...(data.lang === undefined ? {} : { lang: data.lang }),
       }));
     }
     return ok(id, inspectVerification({
@@ -398,6 +420,7 @@ const contract: Record<VerifyVerb, {
       { key: "baseSha", flags: "--base-sha <sha>", required: false, help: "Defaults to plan ## Async Verification base_sha, git rev-parse HEAD, or unpinned." },
       { key: "baseStatus", flags: `--base-status <${BASE_STATUSES.join("|")}>`, required: false, help: "Baseline capture status (captured | feature-absent | not-applicable); feature-absent requires --base-reason." },
       { key: "baseReason", flags: "--base-reason <text>", required: false, help: "Required proof when --base-status is feature-absent; optional rationale otherwise." },
+      { key: "lang", flags: `--lang <${PROCESS_LANGUAGES.join("|")}>`, required: false, help: "Process language for generated verification artifacts (auto | zh | en)." },
       { key: "harness", flags: "--harness <dir>", required: false, help: "Control harness root directory containing evidence storage." },
     ],
     effects: ["read", "write"],
@@ -422,6 +445,7 @@ const contract: Record<VerifyVerb, {
       { key: "goalFile", flags: "--goal-file <abs-path>", required: false, help: "Goal Contract file for a lazy-init ad-hoc workspace; --goal takes precedence." },
       { key: "prototypeRevision", flags: "--prototype-revision <rev>", required: false, help: "Prototype baseline revision for packet/lazy-init; defaults to ad-hoc when --prototype-file is given without a plan." },
       { key: "prototypeFile", flags: "--prototype-file <abs-path>", required: false, help: "Absolute path to an existing readable prototype baseline file (pointer only, never inlined into blind packets)." },
+      { key: "lang", flags: `--lang <${PROCESS_LANGUAGES.join("|")}>`, required: false, help: "Process language for generated verification artifacts (auto | zh | en)." },
       { key: "harness", flags: "--harness <dir>", required: false, help: "Control harness root directory containing evidence storage." },
     ],
     effects: ["read", "write"],
@@ -450,6 +474,7 @@ const contract: Record<VerifyVerb, {
       { key: "counterexample", flags: "--counterexample <text>", required: false, help: "Observed counterexample recorded on a Steering Memo when drifting." },
       { key: "gap", flags: "--gap <text>", required: false, help: "Observed gap between expected and actual behavior." },
       { key: "scope", flags: "--scope <text>", required: false, help: "Affected slice or scope description recorded with the attempt." },
+      { key: "lang", flags: `--lang <${PROCESS_LANGUAGES.join("|")}>`, required: false, help: "Process language for generated verification artifacts (auto | zh | en)." },
       { key: "harness", flags: "--harness <dir>", required: false, help: "Control harness root directory containing evidence storage." },
     ],
     effects: ["read", "write"],
@@ -464,6 +489,7 @@ const contract: Record<VerifyVerb, {
       { key: "disposition", flags: "--disposition <fixed-and-reverified|plan-reopened|owner-waived>", required: true, help: "Resolution disposition (fixed-and-reverified | plan-reopened | owner-waived)." },
       { key: "recoveryAttempt", flags: "--recovery-attempt <attempt-id>", required: false, help: "Optional for fixed-and-reverified; auto-binds latest post-failure on-track attempt for the same CP when omitted." },
       { key: "reason", flags: "--reason <text>", required: false, help: "Recommended rationale for plan-reopened/owner-waived, or fallback note when fixed-and-reverified has no post-failure on-track attempt." },
+      { key: "lang", flags: `--lang <${PROCESS_LANGUAGES.join("|")}>`, required: false, help: "Process language for generated verification artifacts (auto | zh | en)." },
       { key: "harness", flags: "--harness <dir>", required: false, help: "Control harness root directory containing evidence storage." },
     ],
     effects: ["read", "write"],

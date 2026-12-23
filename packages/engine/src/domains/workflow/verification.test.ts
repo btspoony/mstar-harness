@@ -3143,4 +3143,189 @@ describe("verification runtime", () => {
     expect(existsSync(asyncRec.diff_index_path!)).toBe(true);
     expect(readFileSync(asyncRec.diff_index_path!, "utf8")).toContain("sha-async-1");
   });
+
+  test("localizes digest, diff-index, steering memo, escalation card, message, and resolution block for process lang zh while keeping ASCII keys and ## Finding", () => {
+    const harness = makeTempDir("lang-zh-explicit");
+    const emptyHome = makeTempDir("lang-empty-home");
+    const planPath = writeText(join(harness, "plans", "p-zh.md"), syncPlanMarkdown());
+    const baseObs = writeText(join(harness, "evidence", "base.txt"), "base\n");
+    const cpObs = writeText(join(harness, "evidence", "cp.txt"), "cp\n");
+
+    const initZh = initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-zh",
+      planId: "p-zh",
+      planFilePath: planPath,
+      lang: "zh",
+      userHome: emptyHome,
+      env: {},
+    });
+    const emptyDigest = readFileSync(initZh.digest_path, "utf8");
+    expect(emptyDigest).toContain("# \u9A8C\u8BC1\u6458\u8981\uFF1Awf-zh");
+    expect(emptyDigest).toContain("- plan_id: p-zh");
+    expect(emptyDigest).toContain("- verification_cadence: sync-checkpoint");
+    expect(emptyDigest).toContain("## \u9A8C\u8BC1\u5C1D\u8BD5");
+    expect(emptyDigest).toContain("| \u5C1D\u8BD5 ID | \u68C0\u67E5\u70B9 | CP SHA | \u5224\u5B9A | \u76F2\u5305 | \u62A5\u544A | \u6458\u8981 | \u53CD\u4F8B / \u7F3A\u53E3 | L4 \u8303\u56F4 | \u8BB0\u5F55\u65F6\u95F4 |");
+    expect(emptyDigest).toContain("\u6682\u65E0\u8BB0\u5F55");
+    expect(emptyDigest).toContain("## \u7EA0\u504F\u5907\u5FD8\u5F55");
+    expect(emptyDigest).toContain("\u6682\u65E0\u5907\u5FD8\u5F55");
+
+    const drift = recordVerification({
+      harnessRoot: harness,
+      workflowId: "wf-zh",
+      planId: "p-zh",
+      cp: "CP1",
+      cpSha: "sha-drift-1",
+      verdict: "impl-drift",
+      baseObservationPath: baseObs,
+      cpObservationPath: cpObs,
+      lang: "zh",
+      userHome: emptyHome,
+      env: {},
+    });
+    expect(drift.memo).not.toBeNull();
+    expect(drift.diff_index_path).not.toBeNull();
+    expect(drift.message).toContain("[\u7EA0\u504F\u5907\u5FD8\u5F55]");
+    expect(drift.message).toContain("\u68C0\u67E5\u70B9: CP1 @ sha-drift-1");
+    expect(drift.message).toContain("\u5224\u5B9A: impl-drift");
+    expect(drift.message).toContain("\u8BE6\u89C1\u62A5\u544A");
+
+    const populatedDigest = readFileSync(drift.digest_path, "utf8");
+    expect(populatedDigest).toContain("# \u9A8C\u8BC1\u6458\u8981\uFF1Awf-zh");
+    expect(populatedDigest).toContain("| att-001 | CP1 | sha-drift-1 | impl-drift |");
+    expect(populatedDigest).toContain("| memo-001 | open | CP1 | sha-drift-1 | att-001 | impl-drift |");
+
+    const diffIndex = readFileSync(drift.diff_index_path!, "utf8");
+    expect(diffIndex).toContain("# \u9A8C\u8BC1\u5DEE\u5F02\u7D22\u5F15\uFF1Awf-zh");
+    expect(diffIndex).toContain("- plan_id: p-zh");
+    expect(diffIndex).toContain("- base_sha:");
+    expect(diffIndex).toContain("| \u5C1D\u8BD5 ID | \u68C0\u67E5\u70B9 | CP SHA | \u5224\u5B9A | \u57FA\u7EBF\u89C2\u6D4B | \u68C0\u67E5\u70B9\u89C2\u6D4B | \u76F2\u5305 | \u62A5\u544A |");
+
+    const memoContent = readFileSync(drift.memo!.memo_path, "utf8");
+    expect(memoContent).toContain("memo_id: memo-001");
+    expect(memoContent).toContain("status: open");
+    expect(memoContent).toContain("verdict: impl-drift");
+    expect(memoContent).toContain("# \u7EA0\u504F\u5907\u5FD8\u5F55 memo-001");
+    expect(memoContent).toContain("- workflow_id: wf-zh");
+    expect(memoContent).toContain("- plan_id: p-zh");
+    expect(memoContent).toMatch(/^##\s+Finding\s*$/m);
+    expect(memoContent).toContain("\u672A\u63D0\u4F9B\u53CD\u4F8B\u8BE6\u60C5\u3002");
+    expect(memoContent).toContain("## \u8BC1\u636E\u6307\u9488");
+    expect(memoContent).toContain("- report_path: N/A");
+    expect(memoContent).toContain("## \u6062\u590D\u64CD\u4F5C");
+    expect(memoContent).toContain("mstar verify resolve-memo --workflow <workflow-id> --plan p-zh --memo <memo-id> --disposition fixed-and-reverified");
+
+    const findingMatch = /^##\s+Finding\s*$/m.exec(memoContent);
+    expect(findingMatch).not.toBeNull();
+    expect(memoContent.slice(findingMatch!.index + findingMatch![0].length).trim()).toContain("\u672A\u63D0\u4F9B\u53CD\u4F8B\u8BE6\u60C5\u3002");
+
+    const escalation = recordVerification({
+      harnessRoot: harness,
+      workflowId: "wf-zh",
+      planId: "p-zh",
+      cp: "CP2",
+      cpSha: "sha-break-1",
+      verdict: "goal-or-assumption-break",
+      counterexample: "Contract broken",
+      lang: "zh",
+      userHome: emptyHome,
+      env: {},
+    });
+    expect(escalation.message).toContain("[\u5347\u7EA7\u5361\u7247]");
+    const escalationMemo = readFileSync(escalation.memo!.memo_path, "utf8");
+    expect(escalationMemo).toContain("# \u5347\u7EA7\u5361\u7247 memo-002");
+    expect(escalationMemo).toMatch(/^##\s+Finding\s*$/m);
+    expect(escalationMemo).toContain("Contract broken");
+
+    const recovery = recordVerification({
+      harnessRoot: harness,
+      workflowId: "wf-zh",
+      planId: "p-zh",
+      cp: "CP1",
+      cpSha: "sha-fix-1",
+      verdict: "on-track",
+      lang: "zh",
+      userHome: emptyHome,
+      env: {},
+    });
+    const resolved = resolveSteeringMemo({
+      harnessRoot: harness,
+      workflowId: "wf-zh",
+      planId: "p-zh",
+      memoId: "memo-001",
+      disposition: "fixed-and-reverified",
+      recoveryAttemptId: recovery.attempt.attempt_id,
+      lang: "zh",
+      userHome: emptyHome,
+      env: {},
+    });
+    expect(resolved.replayed).toBe(false);
+    const resolvedMemo = readFileSync(resolved.memo.memo_path, "utf8");
+    expect(resolvedMemo).toContain("status: resolved");
+    expect(resolvedMemo).toContain("disposition: fixed-and-reverified");
+    expect(resolvedMemo).toContain("## \u5904\u7F6E\u7ED3\u679C");
+    expect(resolvedMemo).toContain(`- recovery_attempt_id: ${recovery.attempt.attempt_id}`);
+    expect(resolvedMemo).toContain("- recovery_cp_sha: sha-fix-1");
+    expect(resolvedMemo).toMatch(/^##\s+Finding\s*$/m);
+
+    const diskOnlyHarness = makeTempDir("lang-zh-disk-only");
+    const diskMemoDir = join(diskOnlyHarness, "evidence", "wf-disk", "steering");
+    mkdirSync(diskMemoDir, { recursive: true });
+    writeFileSync(join(diskMemoDir, "memo-001.md"), resolvedMemo, "utf8");
+    const replayedDisk = resolveSteeringMemo({
+      harnessRoot: diskOnlyHarness,
+      workflowId: "wf-disk",
+      memoId: "memo-001",
+      disposition: "fixed-and-reverified",
+      recoveryAttemptId: recovery.attempt.attempt_id,
+      lang: "zh",
+      userHome: emptyHome,
+      env: {},
+    });
+    expect(replayedDisk.replayed).toBe(true);
+    expect(replayedDisk.memo.recovery_cp_sha).toBe("sha-fix-1");
+  });
+
+  test("resolves verification template language from isolated userHome config.ini and env while defaulting to English", () => {
+    const harness = makeTempDir("lang-layers");
+    const zhHome = makeTempDir("lang-zh-home");
+    const enHome = makeTempDir("lang-en-home");
+    mkdirSync(join(zhHome, ".mstar"), { recursive: true });
+    mkdirSync(join(enHome, ".mstar"), { recursive: true });
+    writeFileSync(join(zhHome, ".mstar", "config.ini"), "[language]\nprocess=zh\n", "utf8");
+    writeFileSync(join(enHome, ".mstar", "config.ini"), "[language]\nprocess=en\n", "utf8");
+
+    const fromHome = initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-home-zh",
+      userHome: zhHome,
+      env: {},
+    });
+    expect(readFileSync(fromHome.digest_path, "utf8")).toContain("# \u9A8C\u8BC1\u6458\u8981\uFF1Awf-home-zh");
+
+    const fromEnv = initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-env-zh",
+      userHome: enHome,
+      env: { MSTAR_PROCESS_LANG: "zh" },
+    });
+    expect(readFileSync(fromEnv.digest_path, "utf8")).toContain("# \u9A8C\u8BC1\u6458\u8981\uFF1Awf-env-zh");
+
+    const explicitEn = initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-explicit-en",
+      lang: "en",
+      userHome: zhHome,
+      env: { MSTAR_PROCESS_LANG: "zh" },
+    });
+    expect(readFileSync(explicitEn.digest_path, "utf8")).toContain("# Verification Digest: wf-explicit-en");
+
+    const defaultAuto = initVerification({
+      harnessRoot: harness,
+      workflowId: "wf-default-auto",
+      userHome: makeTempDir("lang-empty-auto"),
+      env: {},
+    });
+    expect(readFileSync(defaultAuto.digest_path, "utf8")).toContain("# Verification Digest: wf-default-auto");
+  });
 });

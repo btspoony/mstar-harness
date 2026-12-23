@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import { networkInterfaces } from "node:os";
 import { basename, extname, isAbsolute, join, resolve } from "node:path";
 import type { Socket } from "node:net";
-import { resolveHarnessDir } from "@mstar-harness/engine/kernel";
+import { resolveHarnessDir, resolveLanguagePreferences } from "@mstar-harness/engine/kernel";
 import {
   isContainedPath,
   renderViewMarkdown,
@@ -46,6 +46,8 @@ export type StartViewOptions = {
   trustProxy?: boolean;
   target?: string;
   file?: string;
+  userHome?: string;
+  env?: Record<string, string | undefined>;
 };
 
 type TargetLock = {
@@ -884,6 +886,15 @@ export async function startView(options: StartViewOptions = {}): Promise<Running
   if (!harnessDir) {
     throw new Error("harness dir not found; pass --harness <path> or run from a repository with .mstar");
   }
+  const effectiveLang: "auto" | "zh" | "en" =
+    options.lang === "zh" || options.lang === "en"
+      ? options.lang
+      : resolveLanguagePreferences({
+          harnessDir,
+          explicitProcess: "auto",
+          ...(options.userHome !== undefined ? { userHome: options.userHome } : {}),
+          ...(options.env !== undefined ? { env: options.env } : {}),
+        }).process;
   const roots = resolveViewRoots(harnessDir);
   const bind = resolveBindAddress(options.bind, networkInterfaces());
   if (!bind.ok) throw new Error(`${bind.reason}; ${bind.recovery}`);
@@ -949,7 +960,7 @@ export async function startView(options: StartViewOptions = {}): Promise<Running
     session,
     bindHost,
     actualPort,
-    options,
+    { ...options, lang: effectiveLang },
     targetLock,
     hub,
     sseClients,

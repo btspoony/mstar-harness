@@ -1026,6 +1026,7 @@ const CONTROL_ROOT_CLASS: Readonly<Record<string, "root" | "none">> = {
   "session.origin": "none",
   "harness.init": "none",
   "harness.paths": "none",
+  "harness.config": "root",
   "harness.report": "none",
   "doctor": "none",
   "host.plugin": "none",

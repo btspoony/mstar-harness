@@ -33,13 +33,17 @@ workflow_dir=process/workflows
 notes_dir=notes
 review_dir=process/reviews
 enforcement=hard
+
+[language]
+tracked=en
+process=auto
 ```
 
-- `#` / `;` 注释；`[section]` 头；`key=value`（去空白）。仅读 `[config]` 段，未知键忽略（向前兼容）。
-- 目录键：`plan_dir`（`{PLAN_DIR}`）、`sdd_dir`（`{SDD_DIR}` 的 per-plan 基目录，`<plan-id>` 仍会追加）、`iteration_dir`（`{ITERATION_DIR}`）、`knowledge_dir`（`{KNOWLEDGE_DIR}`，**权威**——声明后不再走候选链）、`specs_dir`（`{SPECS_DIR}`，**权威**——同上）、`adr_dir`（`{ADR_DIR}`，**权威**——同上）、`workflow_dir`（`{WORKFLOW_DIR}`）、`notes_dir`（`{NOTES_DIR}`，默认 `{HARNESS_DIR}/notes/`；必须 Git-ignored，否则 `mstar harness paths --check` 拒绝并给出 `.gitignore`/`notes_dir` recovery）、`review_dir`（`{REVIEW_DIR}`）。全部相对 `.mstarc` 所在目录解析（绝对路径亦可）；无需目录已存在（可后续 scaffold；`workflows/` / `reviews/` 子目录由 engine writers 按需创建）。`harness_dir` 不在列表中：它已退役，声明后值被忽略。`.mstarc project_dir` 已退役：遗留声明拒绝 `harness.layout-key-retired`，移除该键并改用 `notes_dir`；仍持有 file-era `projects/<id>/residuals.json` 的仓库先用 `docs/migration-6.0.md` 的已发布前代版本线 bridge 处理，再升级到当前 6.0 构建。
-- **`enforcement=hard|soft`**：仓库级硬门禁策略（`hard` 硬门禁、`soft` 本地回滚；其他值忽略）。优先级：显式 Config > Assignment front matter `enforcement: hard`（仅派发闸门）> `.mstarc` > 迭代 compass frontmatter > 默认 warn-only。`.mstarc` `soft` 可回滚 hard compass；`.mstarc` `hard` 硬化无标记的派发与各闸门。
-- 子目录键与 `enforcement` 由 engine `resolvePlanDir` / `resolveSddDir` / `resolveIterationDir` / `resolveKnowledgeDir` / `resolveSpecsDir` / `resolveAdrDir` / `resolveWorkflowDir` / `resolveNotesDir` / `resolveReviewDir` / `resolveRepoEnforcement` 读取：从 harness 目录与其父目录（仓库根，`.mstarc` 的文档化位置）向上找最近配置文件。
-- 优先级：`.mstarc` 只决定子目录与 corpus 布局，**不决定 harness 根**。`opts.harnessDir` / `--harness` 是调用方已经持有的值，由 transport 对照 Git 派生根校验，不是发现输入；Git 之外启动时才用它命名根。
+- `#`/`;` 注释；`[section]` 头；`key=value`（去空白）。读取 `[config]` 与 `[language]`，未知键忽略。
+- `[language]`：`tracked`（默认 `en`）约束 tracked 产物（代码、注释、commit、PR、`docs/`/`specs/`/`adr/`/`knowledge/`）；`process` 约束 `{HARNESS_DIR}/**`（`notes/`/`evidence/`/`plans/`/`iterations/`/`sdd/`/`reviews/`），优先级：CLI `--lang` > `MSTAR_PROCESS_LANG` > `{HARNESS_DIR}/config.ini` > `~/.mstar/config.ini` > `.mstarc [language].process` > `auto`（Owner 语言）。机器键、枚举、路径、命令保持 ASCII。
+- 目录键：`plan_dir`/`sdd_dir`（`<plan-id>` 仍追加）/`iteration_dir`/`knowledge_dir`（权威）/`specs_dir`（权威）/`adr_dir`（权威）/`workflow_dir`/`notes_dir`（默认 `{HARNESS_DIR}/notes/`，须 Git-ignored，否则 `mstar harness paths --check` 拒）/`review_dir`。相对 `.mstarc` 或绝对路径，可未建。`harness_dir` 已退役被忽略；`project_dir` 拒 `harness.layout-key-retired`，改用 `notes_dir`（旧 `residuals.json` 见 `docs/migration-6.0.md`）。
+- `enforcement=hard|soft`：优先级：显式 Config > Assignment `enforcement: hard` > `.mstarc` > compass frontmatter > warn-only。
+- 解析器从 harness 目录与仓库根向上找最近配置：`.mstarc` 仅定布局，不移根；`opts.harnessDir`/`--harness` 由 transport 对照 Git 根校验。
 
 ## Specs directory
 
@@ -57,4 +61,4 @@ enforcement=hard
 - `{KNOWLEDGE_DIR}`：`.mstarc` `knowledge_dir`（权威）→ `<repo-root>/.agents/knowledge/`（默认）→ 回退创建 `<repo-root>/.agents/knowledge/`（`resolveKnowledgeDir` 默认创建，`{ create: false }` 关闭）。
 - `{ADR_DIR}`：`.mstarc` `adr_dir`（权威）→ `<repo-root>/.agents/adr/`（默认）→ `<repo-root>/docs/adr/` → 回退创建 `<repo-root>/.agents/adr/`（`resolveAdrDir`）。
 
-`{HARNESS_DIR}/<kind>/` 与 legacy `designs/` **不再**是任何语料的读取源：迁移前的语料必须移到解析器实际支持的位置——specs → `.agents/specs`、`docs/specs` 或仓库根 `specs`；knowledge → `.agents/knowledge`；adr → `.agents/adr` 或 `docs/adr`——否则解析不到。`.mstarc` 已声明的仓库（含本仓库）corpus 布局不变——声明的 corpus 键仍权威。`.agents/` 默认值只描述未声明时的行为，且它位于 `{HARNESS_DIR}` 之外，所以 `.mstar/` 整体 gitignored 时 tracked 语料仍随仓库提交。`<repo-root>` 是**该 `.agents/` 默认值所属的检出**：调用方知道就传（`opts.repoRoot`——CLI 取 start 的 git top-level，scaffold 取 scaffold 根，文档发现取持有该 harness 的主 worktree），不知道时才是 harness 目录的父目录；harness 固定为 `<main worktree>/.mstar`，所以默认值始终在该检出内。
+`{HARNESS_DIR}/<kind>/` 与 legacy `designs/` **不再**是语料源；未迁语料须移至 `.agents/specs`、`docs/specs`、根 `specs`、`.agents/knowledge`、`.agents/adr` 或 `docs/adr`。`.mstarc` 已声明键仍权威；`.agents/` 默认在 `{HARNESS_DIR}` 外，`.mstar/` gitignored 时仍可 tracked。`<repo-root>` 取调用方 `opts.repoRoot`（CLI 取 git top-level，scaffold 取 scaffold 根，文档发现取主 worktree），否则取 harness 父目录。

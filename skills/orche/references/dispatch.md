@@ -8,7 +8,7 @@ When a Lead Design splits into decoupled tracks without ownership conflict, pref
 
 - **Disjoint ownership.** Name owned and forbidden sibling paths per track; no two concurrent tracks edit one file or shared registry (`Batch 1 -> merge -> Batch 2`).
 - **One worktree/branch per track.** Sibling worktree (`../<repo>.worktrees/<date>-<slug>`) from target base on a dedicated branch; never share a worktree/branch across writers; leave primary checkout untouched.
-- **Hub-and-spoke handoff.** Record track id, worktree/branch, owned/forbidden paths, merge order, validation surface, and Anchor pointers (`anchor_dir`, `goal_contract_path` @ `rN`, `prototype_path` @ `pN`) in `00-overview.md` + `track-<id>-<slug>.md` (N=1: `<slug>-lead-design.md`); give each `pm` absolute paths.
+- **Hub-and-spoke handoff.** Record track id, worktree/branch, owned/forbidden paths, merge order, validation surface, and Anchor pointers (`anchor_dir`, `goal_contract_path` @ `rN`, `prototype_path` @ `pN`, `process_lang`) in `00-overview.md` + `track-<id>-<slug>.md` (N=1: `<slug>-lead-design.md`); give each `pm` absolute paths.
 - **Explicit sequencing.** Dependencies, integration waits, post-merge reconciliation. `orche` aggregates; never implements/merges/marks Done (opt-in sign-off: `references/wish-handoff.md`).
 
 ## Verification Topology & Checkpoint/`mgr` default thresholds
