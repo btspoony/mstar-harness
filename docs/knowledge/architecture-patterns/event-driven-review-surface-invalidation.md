@@ -104,11 +104,30 @@ function onViewEvent(event: ViewEvent) {
 A revision comparison that follows the same explicit-order rule:
 
 ```ts
-function isNewerRevision(prior: string[], current: string[]): boolean {
-  const priorSet = new Set(prior);
-  const currentSet = new Set(current);
-  const addedToken = [...currentSet].some((token) => !priorSet.has(token));
-  // Numeric revision tokens additionally require numeric comparison.
-  return addedToken && [...priorSet].every((token) => currentSet.has(token));
+function revisionTokens(revision: string): Map<string, number> | null {
+  const tokens = new Map<string, number>();
+  for (const match of revision.matchAll(/([A-Za-z]+)(\d+)/g)) {
+    const tag = match[1]?.toLowerCase();
+    if (tag) tokens.set(tag, Number(match[2]));
+  }
+  return tokens.size > 0 ? tokens : null;
 }
+
+function isNewerRevision(prior: string, current: string): boolean {
+  if (prior === current) return false;
+  const prev = revisionTokens(prior);
+  const next = revisionTokens(current);
+  if (!prev || !next) return false;
+
+  let advanced = prev.size < next.size; // A newly added tag counts as progress.
+  for (const [tag, prevValue] of prev) {
+    const nextValue = next.get(tag);
+    if (nextValue === undefined || prevValue > nextValue) return false; // Missing prior tag or shrink rejects.
+    if (prevValue < nextValue) advanced = true;
+  }
+  return advanced;
+}
+
+// Handles "r1" -> "r1+p1", "r1" -> "r2", and "p1" -> "p2" (all true),
+// while "r2" -> "r1", "r1+p1" -> "r1", and equal strings return false.
 ```
