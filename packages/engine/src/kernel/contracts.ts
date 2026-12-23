@@ -827,6 +827,29 @@ export const LEAD_IDENTITIES = ["orche", "mgr", "pm"] as const;
 /** The coordinator seat that owns lifecycle, Done and delivery coordination. */
 export const COORDINATOR_SEAT = "pm" as const;
 
+/** One row of the role reference mapping (mstar-roles § Role Reference
+ * Mapping): `agentId` → skill-relative reference file. */
+export type RoleMappingEntry = { agentId: string; reference: string };
+
+export const ROLE_MAPPING: readonly RoleMappingEntry[] = [
+  { agentId: "prototyper", reference: "references/prototyper.md" },
+  { agentId: "verifier", reference: "references/verifier.md" },
+  { agentId: "architect", reference: "references/architect.md" },
+  { agentId: "code-reviewer", reference: "references/code-reviewer.md" },
+  { agentId: "fullstack-dev", reference: "references/fullstack-dev-shared.md" },
+  { agentId: "fullstack-dev-2", reference: "references/fullstack-dev-shared.md" },
+  { agentId: "frontend-dev", reference: "references/frontend-dev.md" },
+  { agentId: "qc-specialist", reference: "references/qc-specialist-shared.md" },
+  { agentId: "qc-specialist-2", reference: "references/qc-specialist-shared.md" },
+  { agentId: "ops-engineer", reference: "references/ops-engineer.md" },
+  { agentId: "writing-specialist", reference: "references/writing-specialist.md" },
+  { agentId: "prompt-engineer", reference: "references/prompt-engineer.md" },
+];
+
+/** Canonical role ids for binding, closure and shell checks — derived from
+ * the mapping so no consumer keeps a second role list. */
+export const CANONICAL_ROLE_IDS: readonly string[] = ROLE_MAPPING.map((row) => row.agentId);
+
 /** True when `rawCategory` names an audit category (tolerates suffix, rejects longer word). */
 export function isAuditTaskCategory(rawCategory: string): boolean {
   const category = rawCategory.replace(/^[*_`"'\s]+/, "").toLowerCase();

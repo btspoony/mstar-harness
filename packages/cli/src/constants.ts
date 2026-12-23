@@ -1,4 +1,4 @@
-import { CANONICAL_ROLE_IDS } from "@mstar-harness/engine/lint";
+import { CANONICAL_ROLE_IDS } from "@mstar-harness/engine/kernel";
 
 export const ALL_ROLES = ["orchestrator", ...CANONICAL_ROLE_IDS] as const;
 
