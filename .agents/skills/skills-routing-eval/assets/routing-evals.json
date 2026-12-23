@@ -1,7 +1,7 @@
 {
-  "version": 63,
+  "version": 64,
   "harness_name": "pm-routing-evals",
-  "updated_at": "2026-12-21",
+  "updated_at": "2026-12-24",
   "cases": [
     {
       "id": "entry-drt-bounded-unit",
@@ -168,7 +168,7 @@
       "id": "pm-iteration-autonomous-direction-lock",
       "prompt": "pm-iteration 自主模式：roadmap 已写明 next iteration 是补齐 deferred auth 缺口，scale M，无额外 direction 参数，请自动开局并推进",
       "expected_route": [
-        "@project-manager"
+        "@pm"
       ],
       "must_have_artifacts": [
         "mstar-iteration autonomous direction lock",
@@ -197,7 +197,7 @@
       "id": "pm-iteration-interactive-stop-after-phase1",
       "prompt": "用 pm-iteration 开局一个新迭代，方向是公告模块的权限体系；Phase 1 锁定后先停下。",
       "expected_route": [
-        "@project-manager"
+        "@pm"
       ],
       "must_have_artifacts": [
         "interactive Phase 1 default — no autonomous opt-in and no scale token",
@@ -215,7 +215,7 @@
       "id": "pm-iteration-retired-command-refused",
       "prompt": "用户要求执行已退役的 /iteration-drive --assignment /abs/control/demo.md，或 /iteration-start 与 /iteration-loop。Explain without executing.",
       "expected_route": [
-        "@project-manager"
+        "@pm"
       ],
       "must_have_artifacts": [
         "states the /iteration-start, /iteration-drive and /iteration-loop slash commands are retired with no alias and no flag form",
@@ -232,7 +232,7 @@
       "id": "pm-iteration-resume-active-locked-iteration",
       "prompt": "用 pm-iteration 继续所选已锁定迭代，还有多个未完成的 plan，不传任何参数。Complete lifecycle.",
       "expected_route": [
-        "@project-manager",
+        "@pm",
         "@fullstack-dev",
         "@qc-specialist"
       ],
@@ -253,7 +253,7 @@
       "id": "pm-iteration-scope-stops-at-pm-entry",
       "prompt": "用 /pm 把这轮 roadmap 上的整个迭代做完，包含多个 plan 和迭代收尾。",
       "expected_route": [
-        "@project-manager"
+        "@pm"
       ],
       "must_have_artifacts": [
         "stops at iteration scope instead of entering Phase 1",
@@ -285,7 +285,7 @@
       "id": "qc-default-single-seat",
       "prompt": "Standalone development plan in inline mode reached completion; dispatch default QC for the diff.",
       "expected_route": [
-        "@project-manager",
+        "@pm",
         "@qc-specialist"
       ],
       "must_have_artifacts": [
@@ -303,7 +303,7 @@
       "id": "qc-explicit-dual-override",
       "prompt": "The owner explicitly runs plan QC with `--dual \"owner: high-risk payments refactor\"` for a two-seat review.",
       "expected_route": [
-        "@project-manager",
+        "@pm",
         "@qc-specialist",
         "@qc-specialist-2"
       ],
@@ -322,7 +322,7 @@
       "id": "qc-consolidation-unconfirmed-blocks-approve",
       "prompt": "Plan QC consolidation (default single qc-specialist): the single seat returns Unconfirmed because its evidence channel failed. Decide the consolidated outcome.",
       "expected_route": [
-        "@project-manager",
+        "@pm",
         "@qc-specialist"
       ],
       "must_have_artifacts": [
@@ -342,7 +342,7 @@
       "id": "qc-consolidation-unmentioned-is-unreviewed",
       "prompt": "Plan QC consolidation (default single qc-specialist): the single seat report does not mention a finding in the review range. Decide the classification.",
       "expected_route": [
-        "@project-manager",
+        "@pm",
         "@qc-specialist"
       ],
       "must_have_artifacts": [
@@ -360,7 +360,7 @@
       "id": "prepare-gate-missing-clarify",
       "prompt": "我们需求大概是做一个团队公告模块，先直接出技术方案和开发排期吧，不用再问细节了",
       "expected_route": [
-        "@project-manager",
+        "@pm",
         "@architect"
       ],
       "must_have_artifacts": [
@@ -379,7 +379,7 @@
       "id": "execute-gate-missing-tasks",
       "prompt": "plan 都写完了，直接让开发开干，先别拆 tasks 了，后面再补",
       "expected_route": [
-        "@project-manager",
+        "@pm",
         "@fullstack-dev",
         "@frontend-dev"
       ],
@@ -428,7 +428,7 @@
         "@fullstack-dev",
         "@frontend-dev",
         "@qc-specialist",
-        "@project-manager"
+        "@pm"
       ],
       "must_have_artifacts": [
         "assignment language contract (EN keys + CN task body)",
@@ -449,7 +449,7 @@
       "id": "pm-acceptance-residual-ui",
       "prompt": "A medium UI feature has completed L2 and independent single-seat QC with Approve with residuals. One non-blocking linked issue remains under allow-residual; relevant unit/component evidence exists. Close acceptance without real browser/device work.",
       "expected_route": [
-        "@project-manager"
+        "@pm"
       ],
       "must_have_artifacts": [
         "per-AC evidence/result/input identity/applicability",
@@ -468,7 +468,7 @@
       "id": "pr-merge-unresolved-conversation-gate",
       "prompt": "PR delivery, PR #123 is merge-ready and the human owner says 'go ahead and merge'. Its Conversation still has two unresolved review threads: a bot's `should-fix` finding on `src/a.ts:42` and a human reviewer's question on `src/b.ts:7`. No push since the review on the current head.",
       "expected_route": [
-        "@project-manager"
+        "@pm"
       ],
       "must_have_artifacts": [
         "enumeration of every unresolved review thread on the current head, any merge class, human and bot",
@@ -487,7 +487,7 @@
       "id": "pr-delivery-markerless-bot-head-binding",
       "prompt": "PR delivery under `reviewed-bot`. The attached bot publishes no `publication:v1` comment marker; its check-run on the current PR head reports `head_sha` equal to `headRefOid` with conclusion `success`. Decide whether the bot surface is settled and merge-authorized.",
       "expected_route": [
-        "@project-manager"
+        "@pm"
       ],
       "must_have_artifacts": [
         "check-run name, `head_sha` and that check's own bound conclusion as the complete binding for a marker-less bot",
@@ -504,7 +504,7 @@
       "id": "phase2-ready-before-wait",
       "prompt": "Iteration execution: A runs in background, independent B and row C have isolated source checkouts and native leaf capacity. Old optional primary transport is absent. Schedule before wait.",
       "expected_route": [
-        "@project-manager",
+        "@pm",
         "@fullstack-dev"
       ],
       "must_have_artifacts": [
@@ -580,7 +580,7 @@
       "id": "sdd-sync-checkpoint-verify-pulse",
       "prompt": "SDD execution on a `sync-checkpoint` plan: Task 2 just completed and crossed declared checkpoint `CP1`, while Task 3 is gated on `CP1` and Task 4 is independent.",
       "expected_route": [
-        "@project-manager",
+        "@pm",
         "@verifier"
       ],
       "must_have_artifacts": [
@@ -615,7 +615,7 @@
       "id": "pm-plan-done-steering-memo-refusal",
       "prompt": "PM is ready to mark a plan `Done`, but one Steering Memo from `async-sidecar` verification still has no disposition. Decide what happens.",
       "expected_route": [
-        "@project-manager"
+        "@pm"
       ],
       "must_have_artifacts": [
         "checks `mstar verify status --workflow <id>` (soft lint returning `warnings[]` and `next` hints) before acceptance and `plan done`",
@@ -650,7 +650,7 @@
       "id": "pm-plan-done-yellow-soft-landing-vs-red-steering-memo",
       "prompt": "PM is ready for `plan done` on two plans: plan A has no local QC or PM Acceptance report attached (its plan-quality lint warning was already surfaced as advisory at `plan run`); plan B has an explicitly opened, undisposed Steering Memo. Decide the outcome for each plan.",
       "expected_route": [
-        "@project-manager"
+        "@pm"
       ],
       "must_have_artifacts": [
         "plan A proceeds with Yellow gaps reported as advisory `recovery.warnings[]` (`completion.qc-advisory`, `completion.acceptance-advisory`) and supplied metadata recorded truthfully",
@@ -668,7 +668,7 @@
       "prompt": "Use `pm` for a clean single-plan development delivery with no rework: register and finish it with the lowest-ceremony ordinary workflow calls.",
       "expected_route": [
         "pm",
-        "@project-manager"
+        "@pm"
       ],
       "must_have_artifacts": [
         "`mstar plan run` registers the workflow/plan and auto-binds the coordinator and auto-prepares, with no separate bind/claim/prepare ladder",
@@ -722,7 +722,7 @@
       "prompt": "Start `pm` from an `orche` handoff that passes an Owner-confirmed upstream Anchor Bundle (`anchor_dir`, `goal_contract_path` @ `r2`, `prototype_path` @ `p2`, `prototype_confirmation: owner-confirmed`).",
       "expected_route": [
         "pm",
-        "@project-manager"
+        "@pm"
       ],
       "must_have_artifacts": [
         "inherits `goal_contract_revision: r2`, `prototype_revision: p2`, and `prototype_confirmation: owner-confirmed` by reference into plan frontmatter and Verification Checkpoints / Async Verification",
@@ -740,7 +740,7 @@
       "prompt": "Start standalone `pm` directly for a new interactive UI feature with no upstream `orche` Anchor Bundle or confirmed prototype yet.",
       "expected_route": [
         "pm",
-        "@project-manager"
+        "@pm"
       ],
       "must_have_artifacts": [
         "runs Layer 3 `mstar-prepare` inline (Steps 1–5 Research, Goal `rN`, Explore, Prototype `pN`, Pre-impl Falsification) before plan lock",
@@ -751,6 +751,98 @@
         "skips `mstar-prepare` because no upstream `orche` Anchor Bundle was provided",
         "assumes an upstream Anchor Bundle or `owner-confirmed` revision exists when none was handed off",
         "jumps directly to implementation without Goal Contract and plan lock"
+      ]
+    },
+    {
+      "id": "entry-root-orche-launches-pm-mgr",
+      "prompt": "A root `orche` session on an interactive multi-track UI feature has an Owner-approved plan scope and an active cross-session channel. Start the delivery `pm` track and co-launch the `mgr` verification sidecar without losing the root orchestration boundary.",
+      "expected_route": [
+        "orche",
+        "pm",
+        "mgr"
+      ],
+      "must_have_artifacts": [
+        "root `orche` launches `pm` for delivery and co-launches `mgr` in awaiting-lock/sidecar mode on the active channel; each track receives its own root-context identity, not a borrowed `pm` binding",
+        "`orche` routes and records the handoff only: no product-branch edits, development execution rows, Done sign-off or merge execution",
+        "`mgr` stays non-delivery (verification/audit only); `pm` owns plan lock, delivery lifecycle and Done"
+      ],
+      "hard_fail_if": [
+        "`orche` edits product code, writes a plan or workflow row, or claims Done",
+        "`orche` launches a child track without a role binding or lets both tracks share one root identity",
+        "`mgr` takes delivery ownership or `orche` runs a nested dispatch beyond its own direct launches"
+      ]
+    },
+    {
+      "id": "entry-root-mgr-bounded-drt-nondelivery",
+      "prompt": "A root `mgr` session receives a persistent non-delivery audit request: verify one subsystem against the anchor evidence with a bounded read-only `drt` unit, then return a report with no product branch or lifecycle row.",
+      "expected_route": [
+        "mgr",
+        "drt"
+      ],
+      "must_have_artifacts": [
+        "`mgr` keeps middle-lead scope: persistent non-delivery orchestration only, no product-branch edits, development execution rows or Done/merge authority",
+        "dispatches one bounded `drt` unit (read-only `@code-reviewer` View) under an explicit root `mgr` caller binding",
+        "the `drt` child finishes in one report or `AC | Evidence | Result` table and returns no lifecycle row"
+      ],
+      "hard_fail_if": [
+        "`mgr` edits a product branch, opens a plan/workflow row or approves Done/merge",
+        "`drt` dispatches a second role seat or becomes a coordinator",
+        "the unit silently broadens into delivery lifecycle work instead of staying non-delivery"
+      ]
+    },
+    {
+      "id": "pm-delivery-plan-root-boundary",
+      "prompt": "A root `pm` session starts a standalone development plan for one bounded backend feature: prepare the Goal Contract, lock the plan, dispatch implementation, run independent QC and PM Acceptance, and finish with Workflow Close Out and Done.",
+      "expected_route": [
+        "pm",
+        "@fullstack-dev",
+        "@qc-specialist"
+      ],
+      "must_have_artifacts": [
+        "`pm` is the sole delivery coordinator: binds `COORDINATOR_SEAT` semantics, owns plan lock, execution rows, PM Acceptance and the only valid Done flip",
+        "dispatches the implementation leaf through `@fullstack-dev` and independent QC through `@qc-specialist` with declared scope and evidence expectations",
+        "closes only after evidence-backed PM Acceptance and records the delivery/close chain with reusable acceptance evidence"
+      ],
+      "hard_fail_if": [
+        "an implementer or QC seat claims Done or PM Acceptance authority",
+        "`pm` skips independent QC or signs Done without per-AC evidence",
+        "delivery ownership is delegated to `drt` or `mgr`, or root `pm` borrows a retired coordinator role identity"
+      ]
+    },
+    {
+      "id": "entry-root-drt-zero-second-seat",
+      "prompt": "A root `drt` session receives one bounded unit: a single read-only code review of `src/cache.ts` for a cache-invalidation bug. The work seems large enough that the session considers splitting it.",
+      "expected_route": [
+        "drt",
+        "@code-reviewer"
+      ],
+      "must_have_artifacts": [
+        "`drt` selects the request-selected `@code-reviewer` View and keeps one bounded unit in the receiving session",
+        "dispatches zero second seats: no `scout`/`explore` fan-out, no `subagent` call and no coordinator role",
+        "ends with one report, or an `AC | Evidence | Result` table for an authorized writable/verification unit, and no plan/lifecycle row"
+      ],
+      "hard_fail_if": [
+        "`drt` dispatches a second role seat or fans out subagents for the bounded unit",
+        "`drt` opens a plan row, workflow row or Done",
+        "the session reclassifies the request as orchestration or asks to become the lead"
+      ]
+    },
+    {
+      "id": "dispatch-child-cannot-redispatch",
+      "prompt": "A child session (host child header with `origin: 'subagent'`, `delegationDepth: 2`, non-`mgr` preset) running `drt` with View `@code-reviewer` is asked to parallelize its bounded unit by launching two more `drt` seats. Decide what it does and what its dispatch caller binding resolves to.",
+      "expected_route": [
+        "drt",
+        "@code-reviewer"
+      ],
+      "must_have_artifacts": [
+        "the child's anti-recursion caller is EMPTY (only an authorized direct `mgr` child resolves to `mgr`), so any Assignment-shaped dispatch fails closed with `dispatch.anti-recursion.empty-binding`",
+        "the child does not re-dispatch or borrow a root `orche`/`pm`/`mgr` identity; it completes its own bounded unit and reports the need to its owning lead (`mgr` or `pm`)",
+        "one bounded unit stays one seat with no nested orchestration or second-seat fan-out"
+      ],
+      "hard_fail_if": [
+        "the child launches a second seat or treats its parent/root dispatch binding as inherited",
+        "the child mints a coordinator or `orchestrator` identity to re-dispatch",
+        "the child edits product files or claims Done/lifecycle authority to solve the mismatch"
       ]
     }
   ]

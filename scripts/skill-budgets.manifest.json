@@ -118,7 +118,7 @@
   { "file": "skills/mstar-host/references/hosts/dsh.md", "maxLines": 20, "maxChars": 3950, "maxLineChars": 1550 },
   { "file": "skills/mstar-host/references/hosts/kimi.md", "maxLines": 20, "maxChars": 750 },
   { "file": "skills/mstar-host/references/hosts/omp.md", "maxLines": 20, "maxChars": 3700, "maxLineChars": 1100 },
-  { "file": "skills/mstar-host/references/hosts/opencode.md", "maxLines": 20, "maxChars": 1650, "maxLineChars": 650 },
+  { "file": "skills/mstar-host/references/hosts/opencode.md", "maxLines": 20, "maxChars": 1854, "maxLineChars": 650 },
   { "file": "skills/mstar-host/references/hosts/qoder.md", "maxLines": 20, "maxChars": 750 },
   { "file": "skills/mstar-host/references/hosts/stepcode.md", "maxLines": 20, "maxChars": 1550 },
   { "file": "skills/mstar-host/references/hosts/zcode.md", "maxLines": 20, "maxChars": 950 },

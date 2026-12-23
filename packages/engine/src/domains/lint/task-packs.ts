@@ -48,7 +48,7 @@ export const CLOSURE_LIMITS = {
 /** see docs/specs/architecture/task-pack-loading.md */
 const EXCLUDED_ORDER = ["mstar-harness-core", "mstar-roles", "mstar-host"] as const;
 
-/** `lead` = non-pack Layer 0 entry (no Closure line); `pack` = bounded direct pack; `tracked exception` = dynamic closure. `drt` stays only so the retired value reports untracked, not malformed. */
+/** `lead` = non-pack Layer 0 entry (no Closure line); `pack` = bounded direct pack; `tracked exception` = dynamic closure. `drt` stays only so the retired value reports untracked, not malformed; see skills/mstar-harness-core/references/entry-inventory.md. */
 const CLOSURE_VALUES: readonly string[] = ["lead", "pack", "tracked exception", "drt"];
 
 const TOKEN_RE = /^[a-z0-9-]+$/;
@@ -810,7 +810,7 @@ export function registeredPackSkills(skillsRoot: string): Set<string> {
     return registered;
   }
   for (const row of parseEntryInventory(text).rows) {
-    // Layer 0 entries (`lead`, e.g. `orche`) are non-pack and own no closure source.
+    // Layer 0 entries (`lead`, e.g. `orche`) own no closure source; see docs/specs/architecture/task-pack-loading.md
     if (row.closure !== "pack") continue;
     const file =
       row.form === "command" ? join(commandsRoot, `${row.name}.md`) : join(skillsRoot, row.name, "SKILL.md");

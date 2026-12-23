@@ -150,8 +150,7 @@ describe("validateRoleMapping", () => {
     () => {
       const rolesDir = join(CORPUS as string, "mstar-roles");
       const result = validateRoleMapping(rolesDir);
-      // The retired project-manager hub row lands with the skills relocation;
-      // every other corpus projection must already match the canonical inventory.
+      // see docs/adr/implemented/architecture/2026-12-24-layer0-identity-unification.md
       const unexpected = result.violations.filter(
         (violation) =>
           !(

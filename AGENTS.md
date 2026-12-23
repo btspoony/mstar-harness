@@ -57,7 +57,7 @@ A merge that landed without authorization is fixed forward in a follow-up PR —
 | Plugin metadata | Host plugin/marketplace manifests; release surfaces are listed in `scripts/release-surfaces.ts` |
 | Decision rationale that outlives the plan | `docs/adr/`; the contract is `skills/mstar-doc-corpus/references/adr.md`, while [its README](docs/adr/README.md) holds this repo's tree and gate |
 
-Edit canonical sources, never the generated `harness-skills/` or `harness-agents/` mirrors that host packages emit through `bundle-assets` (they are gitignored build products and edits there are lost on regeneration); installed plugins resolve bundled assets from their package, not the consumer's working directory. OpenCode's primary `project-manager` shell lives in `packages/opencode-v2/agents/`; shared `agents/` contains subagent shells.
+Edit canonical sources, never the generated `harness-skills/` or `harness-agents/` mirrors that host packages emit through `bundle-assets` (they are gitignored build products and edits there are lost on regeneration); installed plugins resolve bundled assets from their package, not the consumer's working directory. OpenCode's primary `orchestrator` shell lives in `packages/opencode-v2/agents/`; shared `agents/` contains subagent shells, and the `pm`, `pm-iteration`, `mgr` and `drt` entries use `Build` + `/skill:<name>`.
 
 ## Skills and host consistency
 

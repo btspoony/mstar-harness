@@ -183,7 +183,7 @@ working_branch: feature/x
 Do the thing.
 `
 
-/** Self-recursion against the SHIPPED default binding (`pm`). */
+/** Self-recursion fixture against the shipped default binding (`pm`); see docs/adr/implemented/architecture/2026-12-24-layer0-identity-unification.md. */
 const SELF_DISPATCH_COORDINATOR = `---
 execute_as: pm
 delegation: forbidden
@@ -727,9 +727,7 @@ describe('the anti-recursion caller is DERIVED from the calling session, never i
       process.env.MSTAR_SESSION_IDENTITY = seat
       try {
         expect(dispatchCallerOf({}, rootAgent)).toBe(seat)
-        // explicit binding wins verbatim over the host identity
         expect(dispatchCallerOf({ dispatchBinding: 'qc-specialist' }, rootAgent)).toBe('qc-specialist')
-        // child sessions ignore the ROOT-session identity
         expect(dispatchCallerOf({}, childAgent)).toBe('')
       } finally {
         delete process.env.MSTAR_SESSION_IDENTITY

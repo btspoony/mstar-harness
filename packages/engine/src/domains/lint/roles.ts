@@ -566,8 +566,7 @@ export function lintLoadOrder(skillTexts: Record<string, string>, registeredPack
       }
       continue;
     }
-    // Layer 0 thin entries (`orche`, `mgr`, `pm`, `pm-iteration`, `drt`) are
-    // non-`mstar-*` and never registered packs: no core-first requirement.
+    // Layer 0 thin entries are non-pack, never core-first; see docs/specs/architecture/task-pack-loading.md
     if (!isRegistered && !packShape) continue;
     if (!isRegistered) {
       violations.push(
