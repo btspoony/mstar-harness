@@ -20,7 +20,7 @@
 :root {
   /* ---- families -------------------------------------------------------- */
   --ms-font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans SC", Arial, sans-serif;
-  --ms-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --ms-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 
   /* ---- type ramp (size / line-height pair per step) --------------------- */
   --ms-fs-11: 11px;
@@ -90,7 +90,7 @@
  *
  *   900px  --ms-reflow-2col     two-column compositions fold to one column
  *   620px  --ms-reflow-table    table columns collapse into a two-line row
- *   480px  --ms-reflow-table    table columns collapse into a two-line row
+ *   480px  --ms-reflow-stack    chrome stacks, navigation wraps
  *   300px  --ms-table-floor     below this a table scrolls inside its own
  *                              labelled container, never the page
  *   220px  --ms-chart-floor     below this the chart is omitted and its
