@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { resolveViewRoots } from "@mstar-harness/engine/view";
-import { createViewEventHub } from "./events";
+import { createViewEventHub, matchesScope } from "./events";
 import { startView, type RunningView } from "./server";
 
 const cleanup: string[] = [];
@@ -234,6 +234,15 @@ describe("scoped SSE updates", () => {
       hub.close();
     }
   }, 5_000);
+
+  test("fails closed for null or empty filenames when a file scope filter is active", () => {
+    const scope = { root: "notes" as const, relPath: "2026-12-23/standalone-note.md" };
+    expect(matchesScope(null, scope)).toBe(false);
+    expect(matchesScope("", scope)).toBe(false);
+    expect(matchesScope("2026-12-23/other.md", scope)).toBe(false);
+    expect(matchesScope("2026-12-23/standalone-note.md", scope)).toBe(true);
+    expect(matchesScope(null, undefined)).toBe(true);
+  });
 });
 
 describe("missing roots", () => {
@@ -268,4 +277,13 @@ describe("missing roots", () => {
       hub.close();
     }
   }, 5_000);
+
+  test("fails closed for null or empty filenames when a file scope filter is active", () => {
+    const scope = { root: "notes" as const, relPath: "2026-12-23/standalone-note.md" };
+    expect(matchesScope(null, scope)).toBe(false);
+    expect(matchesScope("", scope)).toBe(false);
+    expect(matchesScope("2026-12-23/other.md", scope)).toBe(false);
+    expect(matchesScope("2026-12-23/standalone-note.md", scope)).toBe(true);
+    expect(matchesScope(null, undefined)).toBe(true);
+  });
 });

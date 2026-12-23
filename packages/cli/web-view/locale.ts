@@ -278,7 +278,9 @@ export function formatEvidenceEnum(
   locale: Locale,
 ): string {
   if (locale !== "zh") return value;
-  const zh = EVIDENCE_ENUM_ZH[category][value];
+  const table = EVIDENCE_ENUM_ZH[category];
+  if (!Object.hasOwn(table, value)) return value;
+  const zh = table[value];
   return zh ? `${zh} (${value})` : value;
 }
 

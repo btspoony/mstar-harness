@@ -663,7 +663,7 @@ describe("deeplinks and full-route target isolation", () => {
     const host = `127.0.0.1:${view.port}`;
     const parsed = new URL(view.url);
     expect(parsed.pathname).toBe("/p/notes/2026-12-23/demo");
-    expect(parsed.searchParams.get("file")).toBe("2026-12-23/demo/prototypes/p2.html");
+    expect(parsed.searchParams.get("file")).toBe("prototypes/p2.html");
     const token = parsed.searchParams.get("token");
     expect(token && token.length).toBeGreaterThan(16);
 
@@ -705,7 +705,7 @@ describe("deeplinks and full-route target isolation", () => {
     expect(rootRedirect.status).toBe(302);
     const loc2 = new URL(String(rootRedirect.headers.location), `http://${host}`);
     expect(loc2.pathname).toBe("/p/notes/2026-12-23/demo");
-    expect(loc2.searchParams.get("file")).toBe("2026-12-23/demo/prototypes/p2.html");
+    expect(loc2.searchParams.get("file")).toBe("prototypes/p2.html");
     expect(loc2.searchParams.get("decision")).toBe("timeout-ux");
 
     const rootTokenRedirect = await request(view.port, {
@@ -716,7 +716,7 @@ describe("deeplinks and full-route target isolation", () => {
     const loc3 = new URL(String(rootTokenRedirect.headers.location), `http://${host}`);
     expect(loc3.pathname).toBe("/p/notes/2026-12-23/demo");
     expect(loc3.searchParams.has("token")).toBe(false);
-    expect(loc3.searchParams.get("file")).toBe("2026-12-23/demo/prototypes/p2.html");
+    expect(loc3.searchParams.get("file")).toBe("prototypes/p2.html");
     expect(loc3.searchParams.get("decision")).toBe("approve");
 
     const invalidDeeplink = await request(view.port, {
@@ -890,6 +890,141 @@ decisions:
       headers: { host },
     });
     expect(foreignSandbox.status).toBe(403);
+  });
+
+  test("rejects out-of-scope /p/ deeplinks before issuing cookies, dirty target paths without side channels, duplicate tokens, and control chars", async () => {
+    const harnessDir = makeHarness();
+    writeFile(harnessDir, "notes/2026-12-23/other/goal-contract.md", "# Other\n");
+    writeFile(harnessDir, "notes/2026-12-23/other/.env", "SECRET=1\n");
+    writeFile(harnessDir, "notes/2026-12-23/other/manifest.json", "{\"secret\":true}\n");
+    writeFile(harnessDir, "notes/2026-12-23/standalone-note.md", "# Standalone Note\n");
+
+    const targetView = await startView({
+      harnessDir,
+      port: 0,
+      bind: "127.0.0.1",
+      lang: "en",
+      target: "notes:2026-12-23/demo",
+      file: "prototypes/p2.html",
+    });
+    running.push(targetView);
+    const host = `127.0.0.1:${targetView.port}`;
+    const parsed = new URL(targetView.url);
+    const token = parsed.searchParams.get("token")!;
+
+    expect(parsed.searchParams.get("file")).toBe("prototypes/p2.html");
+
+    const otherDeeplink = await request(targetView.port, {
+      path: `/p/notes/2026-12-23/other?token=${encodeURIComponent(token)}`,
+      headers: { host },
+    });
+    expect(otherDeeplink.status).toBe(403);
+    expect(field(field(parseJson(otherDeeplink.body), "refusal"), "code")).toBe("view.target-out-of-scope");
+    expect(otherDeeplink.headers["set-cookie"]).toBeUndefined();
+
+    const dupTokenRoot = await request(targetView.port, {
+      path: `/?token=${encodeURIComponent(token)}&token=extra`,
+      headers: { host },
+    });
+    expect(dupTokenRoot.status).toBe(403);
+    expect(field(field(parseJson(dupTokenRoot.body), "refusal"), "code")).toBe("view.invalid-token");
+
+    const dupTokenDeeplink = await request(targetView.port, {
+      path: `/p/notes/2026-12-23/demo?token=${encodeURIComponent(token)}&token=extra`,
+      headers: { host },
+    });
+    expect(dupTokenDeeplink.status).toBe(403);
+    expect(field(field(parseJson(dupTokenDeeplink.body), "refusal"), "code")).toBe("view.invalid-token");
+
+    const ctrlDeeplink = await request(targetView.port, {
+      path: "/p/notes/2026-12-23/demo%0a",
+      headers: { host },
+    });
+    expect(ctrlDeeplink.status).toBe(403);
+    expect(field(field(parseJson(ctrlDeeplink.body), "refusal"), "code")).toBe("view.out-of-root");
+
+    const exchange = await request(targetView.port, {
+      path: `${parsed.pathname}${parsed.search}`,
+      headers: { host },
+    });
+    const cookie = cookieFor(exchange.headers["set-cookie"]);
+
+    for (const badDocQuery of [
+      "root=notes&relPath=2026-12-23%2Fdemo%2F..%2Fother%2Fgoal-contract.md",
+      "root=notes&relPath=2026-12-23%2Fother%2F.env",
+      "root=notes&relPath=2026-12-23%2Fother%2Fmanifest.json",
+      "root=notes&relPath=2026-12-23%2Fother%2Fmissing.md",
+      "root=unknown&relPath=2026-12-23%2Fdemo%2Fgoal-contract.md",
+      "root=notes&relPath=2026-12-23%2Fdemo%5Cgoal-contract.md",
+      "root=notes&relPath=2026-12-23%2Fdemo%0a%2Fgoal-contract.md",
+    ]) {
+      const res = await request(targetView.port, {
+        path: `/api/document?${badDocQuery}`,
+        headers: { host, cookie },
+      });
+      expect(res.status, badDocQuery).toBe(403);
+      expect(field(field(parseJson(res.body), "refusal"), "code"), badDocQuery).toBe("view.target-out-of-scope");
+    }
+
+    for (const badAssetPath of [
+      "/view/notes/2026-12-23/demo/%2e%2e/other/shot.png",
+      "/view/notes/2026-12-23/other/.env",
+      "/view/notes/2026-12-23/other/manifest.json",
+      "/view/notes/2026-12-23/other/missing.png",
+      "/view/unknown/2026-12-23/demo/shot.png",
+      "/view/notes/2026-12-23/demo/%ZZ",
+      "/view/notes",
+    ]) {
+      const res = await request(targetView.port, {
+        path: badAssetPath,
+        headers: { host, cookie },
+      });
+      expect(res.status, badAssetPath).toBe(403);
+      expect(field(field(parseJson(res.body), "refusal"), "code"), badAssetPath).toBe("view.target-out-of-scope");
+    }
+
+    const standaloneView = await startView({
+      harnessDir,
+      port: 0,
+      bind: "127.0.0.1",
+      lang: "en",
+      target: ".mstar/notes/2026-12-23/standalone-note.md",
+    });
+    running.push(standaloneView);
+    const standaloneUrl = new URL(standaloneView.url);
+    expect(standaloneUrl.pathname).toBe("/p/notes/2026-12-23/standalone-note.md");
+    expect(standaloneUrl.searchParams.get("file")).toBe("standalone-note.md");
+  });
+
+  test("does not fall back to fuzzy substring matching when a locked target disappears", async () => {
+    const harnessDir = makeHarness();
+    writeFile(harnessDir, "notes/2026-12-23/other/goal-contract.md", "# Contains notes:2026-12-23/demo in title\n");
+    const targetView = await startView({
+      harnessDir,
+      port: 0,
+      bind: "127.0.0.1",
+      lang: "en",
+      target: "notes:2026-12-23/demo",
+    });
+    running.push(targetView);
+    const host = `127.0.0.1:${targetView.port}`;
+    const parsed = new URL(targetView.url);
+    const exchange = await request(targetView.port, {
+      path: `${parsed.pathname}${parsed.search}`,
+      headers: { host },
+    });
+    const cookie = cookieFor(exchange.headers["set-cookie"]);
+
+    rmSync(join(harnessDir, "notes/2026-12-23/demo"), { recursive: true, force: true });
+    await new Promise((done) => setTimeout(done, 250));
+
+    const packetsRes = await request(targetView.port, { path: "/api/packets", headers: { host, cookie } });
+    expect(packetsRes.status).toBe(404);
+    expect(field(field(parseJson(packetsRes.body), "refusal"), "code")).toBe("view.target-not-found");
+
+    const decisionsRes = await request(targetView.port, { path: "/api/decisions", headers: { host, cookie } });
+    expect(decisionsRes.status).toBe(404);
+    expect(field(field(parseJson(decisionsRes.body), "refusal"), "code")).toBe("view.target-not-found");
   });
 });
 

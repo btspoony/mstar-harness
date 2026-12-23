@@ -31,8 +31,9 @@ export type ViewEventHub = {
 export type ViewEventScope = { root: ViewRoot; relPath: string };
 export type ViewEventHubOptions = { scope?: ViewEventScope };
 
-function matchesScope(filename: string | null, scope: ViewEventScope | undefined): boolean {
-  if (!scope || typeof filename !== "string" || filename.length === 0) return true;
+export function matchesScope(filename: string | null, scope: ViewEventScope | undefined): boolean {
+  if (!scope) return true;
+  if (typeof filename !== "string" || filename.length === 0) return false;
   const normalized = filename.replace(/\\/g, "/");
   return normalized === scope.relPath || normalized.startsWith(`${scope.relPath}/`);
 }
@@ -65,7 +66,14 @@ export function createViewEventHub(roots: ViewRoots, options?: ViewEventHubOptio
   };
 
   const scopedTarget = scope ? join(roots[scope.root], scope.relPath) : undefined;
-  const scopedIsDir = scopedTarget !== undefined && existsSync(scopedTarget) && statSync(scopedTarget).isDirectory();
+  let scopedIsDir = false;
+  if (scopedTarget !== undefined) {
+    try {
+      scopedIsDir = statSync(scopedTarget).isDirectory();
+    } catch {
+      scopedIsDir = false;
+    }
+  }
   const watchedRoots = scope !== undefined
     ? [scopedIsDir ? scopedTarget! : roots[scope.root]]
     : Object.values(roots);

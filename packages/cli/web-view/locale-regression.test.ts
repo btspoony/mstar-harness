@@ -165,6 +165,8 @@ describe("R3: session locale override", () => {
     expect(formatEvidenceEnum("verificationCadence", "final", "zh")).toBe("终验 (final)");
 
     expect(formatEvidenceEnum("verdict", "custom-verdict", "zh")).toBe("custom-verdict");
+    expect(formatEvidenceEnum("verdict", "toString", "zh")).toBe("toString");
+    expect(formatEvidenceEnum("verdict", "constructor", "zh")).toBe("constructor");
     expect(formatEvidenceEnum("verdict", "on-track", "en")).toBe("on-track");
     expect(formatEvidenceEnum("baseStatus", "feature-absent", "en")).toBe("feature-absent");
     expect(formatEvidenceEnum("verificationSurface", "visual", "en")).toBe("visual");

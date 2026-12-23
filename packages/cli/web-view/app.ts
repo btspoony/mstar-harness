@@ -138,6 +138,7 @@ const EXTRA: Record<Locale, Record<string, string>> = {
     readOnlyHint: "服务端处于只读模式，提交已锁定；决策摘要仍可复制",
     backToDoc: "返回当前文档",
     viewUpdated: "已刷新视图，阅读位置与原型状态已保留",
+    outOfScopeLink: "已锁定在当前审查包，无法跳转到其他审查包",
   },
   en: {
     choiceKindLabel: "Option choice",
@@ -175,6 +176,7 @@ const EXTRA: Record<Locale, Record<string, string>> = {
     readOnlyHint: "Server is read-only; submissions are locked while Copy Summary stays available",
     backToDoc: "Back to current document",
     viewUpdated: "Refreshed while preserving reading position and prototype state",
+    outOfScopeLink: "Locked to the current packet; cannot navigate to another packet",
   },
 };
 
@@ -506,6 +508,12 @@ function currentScopedDecisions(): DecisionItem[] {
   return state.decisions.filter((d) => d.bundleId === state.activePacketId);
 }
 
+function scopedReceipts(): Receipt[] {
+  if (!inFocusedMode()) return state.receipts;
+  if (!state.activePacketId) return [];
+  return state.receipts.filter((r) => r.bundleId === state.activePacketId);
+}
+
 function activePacket(): PacketItem | undefined {
   if (inFocusedMode()) {
     return state.packets.find((p) => p.bundleId === state.activePacketId);
@@ -676,7 +684,7 @@ function renderChrome(): void {
   $("mobile-nav-btn").setAttribute("aria-expanded", String(state.navOpen));
   $("workbench").dataset.navOpen = String(state.navOpen);
   $("drawer-btn-label").textContent = dict.openDrawer;
-  $("drawer-count-badge").textContent = String(state.receipts.length + state.pins.length);
+  $("drawer-count-badge").textContent = String(scopedReceipts().length + state.pins.length);
   $("drawer-btn").setAttribute("aria-expanded", String(state.drawerOpen));
   $("notes-drawer").classList.toggle("hidden", !state.drawerOpen);
   $("backdrop").classList.toggle("hidden", !state.drawerOpen);
@@ -724,7 +732,7 @@ function renderChrome(): void {
   $("notes-drawer-title").textContent = dict.openDrawer;
   $("drawer-subtitle").textContent = dict.drawerSubtitle;
   $("notes-close-btn").setAttribute("aria-label", dict.closeDrawer);
-  $("dtab-decisions").textContent = `${dict.decisionsTab} (${state.receipts.length})`;
+  $("dtab-decisions").textContent = `${dict.decisionsTab} (${scopedReceipts().length})`;
   $("dtab-decisions").setAttribute("aria-selected", String(state.drawerTab === "decisions"));
   $("dtab-pins").textContent = `${dict.pins} (${state.pins.length})`;
   $("dtab-pins").setAttribute("aria-selected", String(state.drawerTab === "pins"));
@@ -1505,11 +1513,11 @@ function renderMain(): void {
 
 function buildDecisionsMarkdown(): string {
   const lines = ["# owner-decisions.md", ""];
-  for (const r of state.receipts) {
+  for (const r of scopedReceipts()) {
     lines.push(`- [${r.status}] ${r.id} (${r.recordId}) → ${r.action}${r.selectedOption ? ` [${r.selectedOption}]` : ""} · ${r.targetRevision} · ${r.timestamp}`);
     if (r.note) lines.push(`  - Note: ${r.note}`);
   }
-  if (state.receipts.length === 0) lines.push("_No decisions appended yet._");
+  if (scopedReceipts().length === 0) lines.push("_No decisions appended yet._");
   return lines.join("\n");
 }
 
@@ -1525,7 +1533,7 @@ function renderDrawer(): void {
   const body = $("drawer-body");
 
   if (state.drawerTab === "decisions") {
-    const entries = state.receipts
+    const entries = scopedReceipts()
       .slice()
       .reverse()
       .map(
@@ -1935,6 +1943,19 @@ function scrollToHeading(fragment: string | null): void {
 async function openViewLink(rootRaw: string, rootRelPath: string, fragment: string | null = null): Promise<void> {
   if (rootRaw !== "notes" && rootRaw !== "iterations" && rootRaw !== "evidence") return;
   const root = rootRaw as ViewRoot;
+  if (state.scope.mode === "target" || state.scopeLocked) {
+    const current = activePacket();
+    const file = current && current.root === root
+      ? current.files.find((f) => f.relPath === rootRelPath)
+      : undefined;
+    if (!current || !file) {
+      if (typeof document !== "undefined") showToast(xt("outOfScopeLink"));
+      return;
+    }
+    await selectFile(current.bundleId, file.relPath);
+    scrollToHeading(fragment);
+    return;
+  }
   for (const packet of state.packets) {
     if (packet.root !== root) continue;
     const file = packet.files.find((f) => f.relPath === rootRelPath);
@@ -2008,22 +2029,32 @@ async function copyDeeplink(): Promise<void> {
       ok = false;
     }
   }
-  state.copyLinkActive = true;
-  clearTimeout(copyLinkTimer);
-  copyLinkTimer = setTimeout(() => {
-    state.copyLinkActive = false;
-    const btn = document.getElementById("copy-deeplink-btn");
-    if (btn) {
-      btn.classList.remove("is-copied");
-      btn.textContent = t().copyLink;
-    }
-  }, 1800);
   const btn = document.getElementById("copy-deeplink-btn");
-  if (btn) {
-    btn.classList.add("is-copied");
-    btn.textContent = dict.linkCopied;
+  if (ok) {
+    state.copyLinkActive = true;
+    clearTimeout(copyLinkTimer);
+    copyLinkTimer = setTimeout(() => {
+      state.copyLinkActive = false;
+      const currentBtn = document.getElementById("copy-deeplink-btn");
+      if (currentBtn) {
+        currentBtn.classList.remove("is-copied");
+        currentBtn.textContent = t().copyLink;
+      }
+    }, 1800);
+    if (btn) {
+      btn.classList.add("is-copied");
+      btn.textContent = dict.linkCopied;
+    }
+    showToast(dict.linkCopied);
+    return;
   }
-  showToast(ok ? dict.linkCopied : url);
+  state.copyLinkActive = false;
+  clearTimeout(copyLinkTimer);
+  if (btn) {
+    btn.classList.remove("is-copied");
+    btn.textContent = dict.copyLink;
+  }
+  showToast(`${dict.copySelected}: ${url}`);
 }
 
 async function copyDrawerSummary(): Promise<void> {
@@ -2655,6 +2686,10 @@ if (typeof document === "undefined") {
       syncFocusedLocation,
       applyInitialTargetResolution,
       currentScopedDecisions,
+      scopedReceipts,
+      openViewLink,
+      copyDeeplink,
+      buildDecisionsMarkdown,
       inFocusedMode,
       canShowBackToAll,
       toEvidenceCapture,

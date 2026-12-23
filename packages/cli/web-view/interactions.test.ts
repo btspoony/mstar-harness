@@ -870,6 +870,7 @@ describe("app.ts focused target mode, current-packet rail, and deeplink sync", (
       scopeLocked: boolean;
       copyLinkActive: boolean;
       receipts: unknown[];
+      adhocDoc: unknown;
       serverPending: Set<string>;
       apiMode: boolean;
     };
@@ -885,6 +886,10 @@ describe("app.ts focused target mode, current-packet rail, and deeplink sync", (
       scopeLocked: boolean;
     }) => void;
     currentScopedDecisions: () => Array<{ id: string; bundleId: string }>;
+    scopedReceipts: () => Array<{ bundleId: string }>;
+    buildDecisionsMarkdown: () => string;
+    openViewLink: (rootRaw: string, rootRelPath: string, fragment?: string | null) => Promise<void>;
+    copyDeeplink: () => Promise<void>;
     inFocusedMode: () => boolean;
     canShowBackToAll: () => boolean;
   };
@@ -959,6 +964,7 @@ describe("app.ts focused target mode, current-packet rail, and deeplink sync", (
     rt.state.scopeLocked = false;
     rt.state.copyLinkActive = false;
     rt.state.receipts = [];
+    rt.state.adhocDoc = null;
     rt.state.serverPending = new Set();
     rt.state.apiMode = false;
   }
@@ -1094,6 +1100,124 @@ describe("app.ts focused target mode, current-packet rail, and deeplink sync", (
     } finally {
       if (originalWindow === undefined) delete (globalThis as { window?: unknown }).window;
       else (globalThis as { window?: unknown }).window = originalWindow;
+      resetFocused(rt);
+    }
+  });
+
+  test("blocks cross-packet openViewLink under scope=locked or target mode and filters drawer receipts in focused mode", async () => {
+    const rt = getFocusedRuntime();
+    resetFocused(rt);
+    try {
+      rt.state.packets = samplePackets();
+      rt.state.decisions = sampleDecisions();
+      rt.state.receipts = [
+        {
+          id: "OD-001",
+          recordId: "dec-alpha",
+          decisionId: "notes:2026-12-23/alpha::timeout-ux",
+          bundleId: "notes:2026-12-23/alpha",
+          targetRevision: "r1+p2",
+          action: "select",
+          note: "alpha note",
+          timestamp: "2026-12-23T00:00:00.000Z",
+          status: "active",
+        },
+        {
+          id: "OD-001",
+          recordId: "dec-beta",
+          decisionId: "evidence:ev-beta::steering:SM-001",
+          bundleId: "evidence:ev-beta",
+          targetRevision: "r1+p2",
+          action: "fix-reverify",
+          note: "beta secret note",
+          timestamp: "2026-12-23T00:00:00.000Z",
+          status: "active",
+        },
+      ];
+      rt.state.scope = { mode: "all" };
+      rt.applyInitialTargetResolution({
+        route: { root: "notes", relPath: "2026-12-23/alpha" },
+        file: "goal-contract.md",
+        decision: null,
+        scopeLocked: true,
+      });
+
+      await rt.openViewLink("evidence", "ev-beta/steering/SM-001.md");
+      expect(rt.state.activePacketId).toBe("notes:2026-12-23/alpha");
+      expect(rt.state.activeFileRel).toBe("2026-12-23/alpha/goal-contract.md");
+      expect(rt.state.adhocDoc).toBeNull();
+
+      rt.state.scopeLocked = false;
+      expect(rt.scopedReceipts().map((r) => r.bundleId)).toEqual(["notes:2026-12-23/alpha"]);
+      const markdown = rt.buildDecisionsMarkdown();
+      expect(markdown).toContain("alpha note");
+      expect(markdown).not.toContain("beta secret note");
+    } finally {
+      resetFocused(rt);
+    }
+  });
+
+  test("copyDeeplink does not set copied state when clipboard and execCommand both fail", async () => {
+    const rt = getFocusedRuntime();
+    resetFocused(rt);
+    const originalWindow = (globalThis as { window?: unknown }).window;
+    const originalDocument = (globalThis as { document?: unknown }).document;
+    const originalNavigator = (globalThis as { navigator?: unknown }).navigator;
+    const classes = new Set<string>();
+    const btn = {
+      textContent: "Copy link",
+      classList: {
+        add: (name: string) => classes.add(name),
+        remove: (name: string) => classes.delete(name),
+      },
+    };
+    const toastSlot = { innerHTML: "" };
+    (globalThis as { window?: unknown }).window = {
+      location: { origin: "http://127.0.0.1:4173" },
+    };
+    (globalThis as { navigator?: unknown }).navigator = {
+      clipboard: {
+        writeText: async () => {
+          throw new Error("denied");
+        },
+      },
+    };
+    (globalThis as { document?: unknown }).document = {
+      getElementById: (id: string) => {
+        if (id === "copy-deeplink-btn") return btn;
+        if (id === "toast-slot") return toastSlot;
+        return null;
+      },
+      createElement: () => ({
+        value: "",
+        style: {},
+        setAttribute: () => undefined,
+        select: () => undefined,
+        remove: () => undefined,
+      }),
+      body: { appendChild: () => undefined },
+      execCommand: () => false,
+    };
+    try {
+      const pkt = samplePackets()[0]!;
+      rt.state.packets = [pkt];
+      rt.state.activePacketId = pkt.bundleId;
+      rt.state.activeFileRel = pkt.files[0]!.relPath;
+      rt.state.copyLinkActive = true;
+      classes.add("is-copied");
+
+      await rt.copyDeeplink();
+      expect(rt.state.copyLinkActive).toBe(false);
+      expect(classes.has("is-copied")).toBe(false);
+      expect(btn.textContent).toBe("Copy link");
+      expect(toastSlot.innerHTML).toContain("Ctrl/Cmd+C");
+    } finally {
+      if (originalWindow === undefined) delete (globalThis as { window?: unknown }).window;
+      else (globalThis as { window?: unknown }).window = originalWindow;
+      if (originalDocument === undefined) delete (globalThis as { document?: unknown }).document;
+      else (globalThis as { document?: unknown }).document = originalDocument;
+      if (originalNavigator === undefined) delete (globalThis as { navigator?: unknown }).navigator;
+      else (globalThis as { navigator?: unknown }).navigator = originalNavigator;
       resetFocused(rt);
     }
   });
