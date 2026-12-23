@@ -166,6 +166,8 @@ function parseEvidence(bundleDir: string): ViewEvidenceSummary | undefined {
     verificationSurface: stringField(data.verification_surface),
     verificationCadence: stringField(data.verification_cadence),
     baseSha: stringField(data.base_sha),
+    baseStatus: stringField(data.base_status),
+    baseReason: stringField(data.base_reason),
     checkpoints,
     goalContractRevision: stringField(data.goal_contract_revision),
     prototypeRevision: stringField(data.prototype_revision),
