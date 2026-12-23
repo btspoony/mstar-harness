@@ -1,7 +1,7 @@
 /**
  * Durable engine-status store — the WRITE half of the catalog emission
  * (`dsh_status_emissions`, written by the pre-step) plus the per-session
- * workflow-selection CONTROL record (D4) the picker reads and commits.
+ * workflow-selection CONTROL record the picker reads and commits.
  *
  * Flushing that emission no longer has a plugin-side reader: the panel renders
  * the store-backed `readPanelSnapshot` (`src/panel/read-panel-snapshot.ts`), and
@@ -80,7 +80,7 @@ export interface EngineStatusSnapshotWriteInput {
 }
 
 /**
- * One session's durable workflow-selection CONTROL record (D4): the active
+ * One session's durable workflow-selection CONTROL record: the active
  * workflow this session picked plus the durable no-backfill floor. It is never
  * part of an emitted payload and is keyed by the durable `session.header.id`.
  */
@@ -230,7 +230,7 @@ export function readWorkflowSessionBinding(
 }
 
 /**
- * Durably record one session's workflow-selection binding (the D4 picker
+ * Durably record one session's workflow-selection binding (the picker
  * commit / exclusion-floor advance) in ONE store transaction: the stored
  * preference is preserved when the update omits one, the exclusion floor
  * merges by max (an older observation never walks the window back over rows
