@@ -20,3 +20,5 @@ Files:
 - `87-desktop-process-group-persist.png` — process-file group remains expanded after sidebar pagination/rerender.
 
 - `88-desktop-bug01-manual-expand-persist.png` — manual process-group expansion survives pagination without parser auto-open sticking.
+
+- `89-desktop-rendered-open-manual-expand-persist.png` — final manual expand/collapse state survives rerender and pagination.
