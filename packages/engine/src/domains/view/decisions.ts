@@ -83,7 +83,9 @@ function revisionOf(packet: ViewPacket): { contract: string; prototype: string }
   const contractFile = packet.files.find((file) => file.relPath === "goal-contract.md" || file.relPath === "delivery-compass.md");
   const contractFm = contractFile ? readFrontmatterFile(join(packet.bundleDir, contractFile.relPath)) : {};
   const contract = asString(contractFm.revision) ?? "r1";
-  const prototypes = packet.files.filter((file) => file.kind === "prototype" && file.revision);
+  const prototypes = packet.files.filter(
+    (file) => file.kind === "prototype" && file.revision !== undefined && /^p\d+$/i.test(file.revision),
+  );
   const latest =
     prototypes
       .map((file) => file.revision!)

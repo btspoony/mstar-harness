@@ -20,11 +20,11 @@ export type ClientViewFile = {
   relPath: string;
   kind: ViewFileKind;
   revision?: string;
+  sandboxCapability?: string;
 };
 
 export type ClientPacket = Omit<ViewPacket, "files" | "bundleDir"> & {
   pendingCount: number;
-  sandboxCapability?: string;
   files: ClientViewFile[];
 };
 
@@ -75,14 +75,12 @@ const ALLOWED_KEYS = new Set([
   "supersedesDecisionId",
 ]);
 
-function capabilityFor(secret: string, bundleId: string): string {
-  return `cap-${createHash("sha256").update(`${secret}\0${bundleId}`).digest("hex").slice(0, 32)}`;
+function capabilityFor(secret: string, bundleId: string, prototypeDir: string): string {
+  return `cap-${createHash("sha256").update(`${secret}\0${bundleId}\0${prototypeDir}`).digest("hex").slice(0, 32)}`;
 }
 
-function prototypeDirFor(packet: ViewPacket): string | null {
-  const prototype = packet.files.find((file) => file.kind === "prototype");
-  if (!prototype) return null;
-  const dir = dirname(prototype.relPath).replace(/\\/g, "/");
+function prototypeDirOf(relPath: string): string {
+  const dir = dirname(relPath).replace(/\\/g, "/");
   return dir === "" ? "." : dir;
 }
 
@@ -156,10 +154,14 @@ export function buildPacketCatalog(roots: ViewRoots, secret: string): PacketCata
     const all = extractDecisions(packet);
     for (const decision of pending) decisions.push({ ...decision, id: decisionIdFor(decision) });
     for (const decision of all) allDecisions.push({ ...decision, id: decisionIdFor(decision) });
-    const prototypeDir = prototypeDirFor(packet);
-    const sandboxCapability = prototypeDir === null ? undefined : capabilityFor(secret, packet.bundleId);
-    if (prototypeDir !== null && sandboxCapability !== undefined) {
-      capabilities.push({ capability: sandboxCapability, root: packet.root, packetRelPath: packet.relPath, prototypeDir });
+    const directoryCapabilities = new Map<string, string>();
+    for (const file of packet.files) {
+      if (file.kind !== "prototype") continue;
+      const prototypeDir = prototypeDirOf(file.relPath);
+      if (directoryCapabilities.has(prototypeDir)) continue;
+      const capability = capabilityFor(secret, packet.bundleId, prototypeDir);
+      directoryCapabilities.set(prototypeDir, capability);
+      capabilities.push({ capability, root: packet.root, packetRelPath: packet.relPath, prototypeDir });
     }
     packets.push({
       root: packet.root,
@@ -168,11 +170,16 @@ export function buildPacketCatalog(roots: ViewRoots, secret: string): PacketCata
       relPath: packet.relPath,
       ...(packet.evidence !== undefined ? { evidence: packet.evidence } : {}),
       pendingCount: pending.length,
-      ...(sandboxCapability !== undefined ? { sandboxCapability } : {}),
-      files: packet.files.map((file) => ({
-        ...file,
-        relPath: `${packet.relPath}/${file.relPath}`.replace(/^\/+/, ""),
-      })),
+      files: packet.files.map((file) => {
+        const relPath = `${packet.relPath}/${file.relPath}`.replace(/^\/+/, "");
+        const sandboxCapability =
+          file.kind === "prototype" ? directoryCapabilities.get(prototypeDirOf(file.relPath)) : undefined;
+        return {
+          ...file,
+          relPath,
+          ...(sandboxCapability !== undefined ? { sandboxCapability } : {}),
+        };
+      }),
     });
   }
   return { packets, capabilities, decisions, allDecisions };
@@ -313,6 +320,17 @@ export function appendDecision(
       "refresh the packet list and pick an existing bundle",
     );
   }
+  const activeSameKey = readOwnerDecisions(packet.bundleDir).active.filter(
+    (record) => record.bundleId === input.bundleId && record.decisionKey === input.decisionKey,
+  );
+  if (activeSameKey.length > 0 && input.supersedesDecisionId === undefined) {
+    return refuse(
+      "view.unknown-supersedes",
+      `${input.bundleId}/${input.decisionKey}`,
+      "an active receipt already exists for this decision; superseding it requires its decision id",
+      "refresh the decision history and resubmit with supersedesDecisionId set to the latest active receipt",
+    );
+  }
   const decision = extractDecisions(packet).find(
     (candidate) => candidate.decisionKey === input.decisionKey && candidate.targetRevision === input.targetRevision,
   );
@@ -344,11 +362,8 @@ export function appendDecision(
     );
   }
   if (input.supersedesDecisionId !== undefined) {
-    const active = readOwnerDecisions(packet.bundleDir).active.filter(
-      (record) => record.bundleId === input.bundleId && record.decisionKey === input.decisionKey,
-    );
-    const target = active.find((record) => record.decisionId === input.supersedesDecisionId);
-    const latest = active.at(-1);
+    const target = activeSameKey.find((record) => record.decisionId === input.supersedesDecisionId);
+    const latest = activeSameKey.at(-1);
     const validRevision =
       target !== undefined &&
       (target.targetRevision === input.targetRevision ||

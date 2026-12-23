@@ -202,7 +202,12 @@ describe("R1: sandbox never serves raw JSON", () => {
     const packetsRes = await request(session.port, { path: "/api/packets", headers: { host, cookie: session.cookie } });
     const packets = field(JSON.parse(packetsRes.body), "packets");
     if (!Array.isArray(packets)) throw new Error("expected packets");
-    const capability = field(packets[0], "sandboxCapability");
+    const files = field(packets[0], "files");
+    if (!Array.isArray(files)) throw new Error("expected files");
+    const prototypeFile = files.find(
+      (file) => typeof field(file, "relPath") === "string" && (field(file, "relPath") as string).endsWith("/p2.html"),
+    );
+    const capability = field(prototypeFile, "sandboxCapability");
     if (typeof capability !== "string") throw new Error("expected sandboxCapability");
 
     const html = await request(session.port, { path: `/sandbox/${capability}/p2.html`, headers: { host } });
@@ -651,7 +656,12 @@ describe("R13: sandbox refuses Markdown with a root-level prototype", () => {
     const packets = field(JSON.parse(packetsRes.body), "packets");
     if (!Array.isArray(packets)) throw new Error("expected packets");
     const packet = packets.find((entry) => field(entry, "bundleId") === "notes:2026-12-23/root");
-    const capability = field(packet, "sandboxCapability");
+    const files = field(packet, "files");
+    if (!Array.isArray(files)) throw new Error("expected files");
+    const prototypeFile = files.find(
+      (file) => typeof field(file, "relPath") === "string" && (field(file, "relPath") as string).endsWith("/index.html"),
+    );
+    const capability = field(prototypeFile, "sandboxCapability");
     if (typeof capability !== "string") throw new Error("expected sandboxCapability");
 
     const html = await request(session.port, { path: `/sandbox/${capability}/index.html`, headers: { host } });
@@ -979,5 +989,115 @@ decisions:
     });
     expect(requestRevision.status).toBe(200);
     expect(field(field(JSON.parse(requestRevision.body), "receipt"), "receiptId")).toBe("OD-002");
+  });
+});
+
+describe("R19: newer-revision approval requires explicit supersession", () => {
+  test("refuses a pending newer-revision POST without supersedesDecisionId, then accepts it with the latest active id", async () => {
+    const harnessDir = makeHarness({ prototypes: false });
+    const contractPath = join(harnessDir, "notes/2026-12-23/demo/goal-contract.md");
+    writeFileSync(
+      contractPath,
+      readFileSync(contractPath, "utf8")
+        .replace("revision: r2", "revision: r1")
+        .replace("prototype_revision: p2", "prototype_revision: p1"),
+      "utf8",
+    );
+    writeFile(
+      harnessDir,
+      "notes/2026-12-23/demo/prototypes/p1.html",
+      "<!doctype html><html><body><h1>Prototype p1</h1></body></html>\n",
+    );
+    const session = await openSession(harnessDir);
+    const first = await postDecision(session, {
+      bundleId: "notes:2026-12-23/demo",
+      decisionKey: "approve",
+      targetRevision: "r1+p1",
+      action: "approve",
+    });
+    expect(first.status).toBe(200);
+    const firstReceipt = field(JSON.parse(first.body), "receipt");
+    const firstId = field(firstReceipt, "decisionId");
+    if (typeof firstId !== "string") throw new Error("expected first decision id");
+
+    writeFile(
+      harnessDir,
+      "notes/2026-12-23/demo/prototypes/p2.html",
+      "<!doctype html><html><body><h1>Prototype p2</h1></body></html>\n",
+    );
+    const logPath = join(harnessDir, "notes/2026-12-23/demo/owner-decisions.md");
+    const before = readFileSync(logPath, "utf8");
+    const refused = await postDecision(session, {
+      bundleId: "notes:2026-12-23/demo",
+      decisionKey: "approve",
+      targetRevision: "r1+p2",
+      action: "approve",
+    });
+    expect(refused.status).toBe(403);
+    expect(field(field(JSON.parse(refused.body), "refusal"), "code")).toBe("view.unknown-supersedes");
+    expect(readFileSync(logPath, "utf8")).toBe(before);
+
+    const accepted = await postDecision(session, {
+      bundleId: "notes:2026-12-23/demo",
+      decisionKey: "approve",
+      targetRevision: "r1+p2",
+      action: "approve",
+      supersedesDecisionId: firstId,
+    });
+    expect(accepted.status).toBe(200);
+    const receipt = field(JSON.parse(accepted.body), "receipt");
+    expect(field(receipt, "supersedes")).toBe(firstId);
+    expect(field(receipt, "receiptId")).toBe("OD-002");
+    expect(readFileSync(logPath, "utf8")).toContain('receipt_id: "OD-002"');
+  });
+});
+
+describe("R20: per-prototype-directory sandbox capabilities", () => {
+  test("gives each nested prototype directory a distinct capability that serves its own file", async () => {
+    const harnessDir = makeHarness({ prototypes: false });
+    writeFile(
+      harnessDir,
+      "notes/2026-12-23/demo/prototypes/p1/index.html",
+      "<!doctype html><html><body>prototype-p1</body></html>\n",
+    );
+    writeFile(
+      harnessDir,
+      "notes/2026-12-23/demo/prototypes/p2/index.html",
+      "<!doctype html><html><body>prototype-p2</body></html>\n",
+    );
+    const session = await openSession(harnessDir);
+    const host = `127.0.0.1:${session.port}`;
+    const listed = await request(session.port, {
+      path: "/api/packets",
+      headers: { host, cookie: session.cookie },
+    });
+    expect(listed.status).toBe(200);
+    const packets = field(JSON.parse(listed.body), "packets");
+    if (!Array.isArray(packets)) throw new Error("expected packets");
+    const packet = packets.find((entry) => field(entry, "bundleId") === "notes:2026-12-23/demo");
+    expect(field(packet, "sandboxCapability")).toBeUndefined();
+    const files = field(packet, "files");
+    if (!Array.isArray(files)) throw new Error("expected files");
+    const capabilityFor = (suffix: string): unknown => {
+      const file = files.find(
+        (entry) => typeof field(entry, "relPath") === "string" && (field(entry, "relPath") as string).endsWith(suffix),
+      );
+      return field(file, "sandboxCapability");
+    };
+    const p1Capability = capabilityFor("/prototypes/p1/index.html");
+    const p2Capability = capabilityFor("/prototypes/p2/index.html");
+    expect(typeof p1Capability).toBe("string");
+    expect(typeof p2Capability).toBe("string");
+    expect(p1Capability).not.toBe(p2Capability);
+    if (typeof p1Capability !== "string" || typeof p2Capability !== "string") {
+      throw new Error("expected per-directory sandbox capabilities");
+    }
+
+    const p1 = await request(session.port, { path: `/sandbox/${p1Capability}/index.html`, headers: { host } });
+    const p2 = await request(session.port, { path: `/sandbox/${p2Capability}/index.html`, headers: { host } });
+    expect(p1.status).toBe(200);
+    expect(p1.body).toContain("prototype-p1");
+    expect(p2.status).toBe(200);
+    expect(p2.body).toContain("prototype-p2");
   });
 });
