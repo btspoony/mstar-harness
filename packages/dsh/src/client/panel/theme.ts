@@ -29,7 +29,7 @@ export type HostThemeFace = {
 }
 
 /** The structural face of the host's theme service (no host value import). */
-export type HostThemeService = {
+type HostThemeService = {
   getTheme(): { readonly active?: { readonly colorScheme?: unknown } }
 }
 

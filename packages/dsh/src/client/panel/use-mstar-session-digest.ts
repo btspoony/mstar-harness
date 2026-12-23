@@ -18,12 +18,12 @@ import type { MstarPanelSnapshotClient } from './panel-snapshot-client.ts'
 import { OnceReader, cachedReader, useOnceReader } from './once-reader.ts'
 
 /** The digest's state: a read phase plus the read's own answer kinds. */
-export type MstarSessionDigestState =
+type MstarSessionDigestState =
   | { readonly kind: 'waiting' }
   | { readonly kind: 'loading' }
   | PanelSnapshotRead
 
-export interface MstarSessionDigestSeats {
+interface MstarSessionDigestSeats {
   /** The plugin-bound client (absent in a composition without a transport). */
   readonly client: MstarPanelSnapshotClient | undefined
   /** The wire session identity, or null when none resolved yet. */

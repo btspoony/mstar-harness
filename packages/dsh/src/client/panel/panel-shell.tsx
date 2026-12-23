@@ -208,7 +208,7 @@ const FAILURE_KEYS: Record<string, PanelKey> = {
 }
 
 /** The dictionary key that explains one reason code (unknown maps to the generic one). */
-export function failureKey(reason: string): PanelKey {
+function failureKey(reason: string): PanelKey {
   return FAILURE_KEYS[reason] ?? 'state.failure.unknown'
 }
 
@@ -233,7 +233,7 @@ const NO_SUBSCRIBE = (): (() => void) => () => {}
  * Fail-closed: a refusal at any page ends the walk as `failed` with the store's
  * reason so the picker states the cause and offers retry instead of spinning.
  */
-export type AssignableWalk =
+type AssignableWalk =
   | { readonly kind: 'walking'; readonly pages: readonly AssignableRow[] }
   | { readonly kind: 'complete'; readonly pages: readonly AssignableRow[] }
   | { readonly kind: 'failed'; readonly reason: string }
@@ -316,11 +316,11 @@ function sessionCwd(useSessions: UseSessions | undefined, sessionId: SessionId |
 }
 
 /** True when a milestone write refusal means the observed store revision moved. */
-export function isRevisionConflictCode(code: string): boolean {
+function isRevisionConflictCode(code: string): boolean {
   return code === 'milestone.revision-conflict'
 }
 
-export type MilestoneWriteChannel = {
+type MilestoneWriteChannel = {
   readonly busy: boolean
   readonly refusal: string | null
   readonly keepDraft: boolean | undefined
@@ -507,7 +507,7 @@ function useMilestoneWrites(seats: {
 }
 
 /** One seat's props: visibility, destination, transport faces, and host bridges. */
-export type PanelSeatProps = {
+type PanelSeatProps = {
   visible: boolean
   destination: PanelDestination
   onSelect: (destination: string) => void
