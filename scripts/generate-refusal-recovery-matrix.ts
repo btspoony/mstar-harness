@@ -533,7 +533,6 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
         carrier,
         seen: carrier.code === "view.harness-unavailable",
         facts: { "<path>": state.root, "<harness>": state.harness },
-        // Clearing the precondition is proved by re-resolving the root, not by starting a listener that outlives the run.
         cleared: () => cli(["harness", "paths", state.root], state.root).status === "ok",
       };
     },
