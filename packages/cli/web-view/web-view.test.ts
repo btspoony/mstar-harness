@@ -14,18 +14,24 @@ import {
   saveLocale,
 } from "./locale";
 import {
+  DEFAULT_PROTO_WIDTH,
+  PROTO_VIEWPORT_PRESETS,
   SIDEBAR_PAGE_SIZE,
   VIEWPORT_PRESETS,
   addPin,
   adjacentFilteredPacket,
   applyPacketFilterChange,
   clearPins,
+  evidenceVerdictClass,
   filterPackets,
+  groupPacketFiles,
   isOfflineAssetUrl,
   loadPins,
   nextPendingDecision,
   packetDecisionSignal,
+  packetFileLabels,
   parsePacketsResponse,
+  protoFrameWidth,
   removePin,
   sidebarVisibleWindow,
   visibleCountIncludingTarget,
@@ -386,5 +392,73 @@ describe("state.ts sidebar pagination, resets, and filtered navigation", () => {
     expect(packetDecisionSignal(2, 0, 1)).toBe("pending");
     expect(packetDecisionSignal(2, 1, 0)).toBe("decided");
     expect(packetDecisionSignal(0, 1, 0)).toBe("decided");
+  });
+});
+
+describe("state.ts two-tier packet file grouping and labels", () => {
+  test("groups root docs and curated directories as primary and keeps Task 1 order without losing files", () => {
+    const packetRel = "verify-ui";
+    const files = [
+      { relPath: "verify-ui/digest.md", kind: "markdown" },
+      { relPath: "verify-ui/report.md", kind: "markdown" },
+      { relPath: "verify-ui/prototypes/p2.html", kind: "prototype" },
+      { relPath: "verify-ui/steering/notes.md", kind: "markdown" },
+      { relPath: "verify-ui/guides/run.md", kind: "markdown" },
+      { relPath: "verify-ui/specs/view.md", kind: "markdown" },
+      { relPath: "verify-ui/assignments/task-1.md", kind: "markdown" },
+      { relPath: "verify-ui/packets/review.md", kind: "markdown" },
+      { relPath: "verify-ui/captures/cp-1/shot.png", kind: "image" },
+      { relPath: "verify-ui/base/observation.md", kind: "markdown" },
+      { relPath: "verify-ui/cp-1/observation.md", kind: "markdown" },
+    ];
+    const grouped = groupPacketFiles(packetRel, files);
+    expect(grouped.primary.map((f) => f.relPath)).toEqual(files.slice(0, 6).map((f) => f.relPath));
+    expect(grouped.process.map((f) => f.relPath)).toEqual(files.slice(6).map((f) => f.relPath));
+    expect([...grouped.primary, ...grouped.process].length).toBe(files.length);
+    expect(new Set([...grouped.primary, ...grouped.process].map((f) => f.relPath))).toEqual(
+      new Set(files.map((f) => f.relPath)),
+    );
+  });
+
+  test("supports standalone packet paths without stripping the filename prefix", () => {
+    const files = [{ relPath: "2026-12-23/standalone.md", kind: "markdown" }];
+    expect(groupPacketFiles("2026-12-23/standalone.md", files)).toEqual({ primary: files, process: [] });
+  });
+
+  test("labels duplicate basenames with the minimal distinguishing parent suffix", () => {
+    const files = [
+      { relPath: "ev/cp-1/observation.md" },
+      { relPath: "ev/cp-2/observation.md" },
+      { relPath: "ev/attempts/a/cp-1/observation.md" },
+      { relPath: "ev/attempts/b/cp-1/observation.md" },
+      { relPath: "ev/digest.md" },
+      { relPath: "ev/notes/digest.md" },
+    ];
+    const labels = packetFileLabels("ev", files);
+    expect(labels.get("ev/digest.md")).toBe("digest.md");
+    expect(labels.get("ev/notes/digest.md")).toBe("notes/digest.md");
+    expect(labels.get("ev/cp-1/observation.md")).toBe("cp-1/observation.md");
+    expect(labels.get("ev/cp-2/observation.md")).toBe("cp-2/observation.md");
+    expect(labels.get("ev/attempts/a/cp-1/observation.md")).toBe("a/cp-1/observation.md");
+    expect(labels.get("ev/attempts/b/cp-1/observation.md")).toBe("b/cp-1/observation.md");
+  });
+});
+
+describe("state.ts prototype Fit presets and evidence verdict pills", () => {
+  test("defaults prototype width to Fit while leaving device VIEWPORT_PRESETS untouched", () => {
+    expect(DEFAULT_PROTO_WIDTH).toBe("fit");
+    expect(PROTO_VIEWPORT_PRESETS.map((p) => p.label)).toEqual(["Fit (100%)", "1440", "768", "390"]);
+    expect(PROTO_VIEWPORT_PRESETS.map((p) => p.width)).toEqual(["fit", 1440, 768, 390]);
+    expect(protoFrameWidth(DEFAULT_PROTO_WIDTH)).toBe("100%");
+    expect(protoFrameWidth(1440)).toBe("1440px");
+    expect(VIEWPORT_PRESETS.map((p) => p.width)).toEqual([1440, 768, 390]);
+  });
+
+  test("maps evidence verdicts to success, warning, and danger pills", () => {
+    expect(evidenceVerdictClass("on-track")).toBe("pill-success");
+    expect(evidenceVerdictClass("passed")).toBe("pill-success");
+    expect(evidenceVerdictClass("impl-drift")).toBe("pill-warning");
+    expect(evidenceVerdictClass("prototype-drift")).toBe("pill-warning");
+    expect(evidenceVerdictClass("goal-or-assumption-break")).toBe("pill-danger");
   });
 });

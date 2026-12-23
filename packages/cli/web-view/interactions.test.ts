@@ -28,6 +28,8 @@ import {
   SIDEBAR_PAGE_SIZE,
   adjacentFilteredPacket,
   filterPackets,
+  groupPacketFiles,
+  packetFileLabels,
   reconcileViewRefresh,
   sidebarVisibleWindow,
   visibleCountIncludingTarget,
@@ -499,5 +501,24 @@ describe("state.ts keyboard navigation with sidebar windowing", () => {
     expect(visibleCount).toBeGreaterThan(SIDEBAR_PAGE_SIZE);
     expect(visited).toEqual(filtered.slice(1).map((p) => p.bundleId));
     expect(adjacentFilteredPacket(filtered, activeId, 1)?.bundleId).toBe(activeId);
+  });
+});
+
+describe("state.ts large evidence packet grouping", () => {
+  test("keeps a 100+ capture bundle on a compact primary tier with disambiguated process labels", () => {
+    const files = [
+      { relPath: "bundle/digest.md", kind: "markdown" },
+      ...Array.from({ length: 105 }, (_, i) => ({
+        relPath: `bundle/cp-${i + 1}/observation.md`,
+        kind: "markdown" as const,
+      })),
+    ];
+    const grouped = groupPacketFiles("bundle", files);
+    expect(grouped.primary.map((f) => f.relPath)).toEqual(["bundle/digest.md"]);
+    expect(grouped.process).toHaveLength(105);
+    const labels = packetFileLabels("bundle", files);
+    const processLabels = grouped.process.map((f) => labels.get(f.relPath));
+    expect(new Set(processLabels).size).toBe(105);
+    expect(processLabels[0]).toBe("cp-1/observation.md");
   });
 });

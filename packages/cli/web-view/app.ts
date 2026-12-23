@@ -17,18 +17,24 @@ import {
   type Locale,
 } from "./locale";
 import {
+  DEFAULT_PROTO_WIDTH,
+  PROTO_VIEWPORT_PRESETS,
   SIDEBAR_PAGE_SIZE,
   VIEWPORT_PRESETS,
   addPin,
   adjacentFilteredPacket,
   applyPacketFilterChange,
   clearPins,
+  evidenceVerdictClass,
   filterPackets,
+  groupPacketFiles,
   loadPins,
   nextPendingDecision,
   packetDecisionSignal,
+  packetFileLabels,
   parsePacketsResponse,
   bootFailureRefusal,
+  protoFrameWidth,
   reconcileViewRefresh,
   removePin,
   sidebarVisibleWindow,
@@ -36,6 +42,7 @@ import {
   type ClientPacket,
   type ClientViewFile,
   type PacketFilter,
+  type ProtoWidth,
   type ReviewPin,
 } from "./state";
 import {
@@ -403,7 +410,7 @@ type ViewState = {
   device: string;
   navOpen: boolean;
   activeRevision: string | null;
-  protoWidth: number;
+  protoWidth: ProtoWidth;
   splitView: boolean;
   evidMode: "sbs" | "curtain";
   activeCheckpoint: string | null;
@@ -448,7 +455,7 @@ const state: ViewState = {
   device: "desktop",
   navOpen: false,
   activeRevision: null,
-  protoWidth: 1440,
+  protoWidth: DEFAULT_PROTO_WIDTH,
   splitView: false,
   evidMode: "sbs",
   activeCheckpoint: null,
@@ -760,14 +767,19 @@ function renderSidebar(): void {
           : signal === "decided"
             ? '<span class="dot dot-success"></span>'
             : "";
-      const files = active
-        ? `<div class="packet-files">${pkt.files
-            .map(
-              (file) =>
-                `<button type="button" class="packet-file-btn${file.relPath === state.activeFileRel ? " is-active" : ""}" data-select-file="${esc(pkt.bundleId)}|${esc(file.relPath)}"><span class="packet-file-label">${esc(fileBasename(file.relPath))}</span>${file.revision ? `<span class="mono">${esc(file.revision)}</span>` : ""}</button>`,
-            )
-            .join("")}</div>`
-        : "";
+      let files = "";
+      if (active) {
+        const groups = groupPacketFiles(pkt.relPath, pkt.files);
+        const labels = packetFileLabels(pkt.relPath, pkt.files);
+        const renderFile = (item: ClientViewFile) =>
+          `<button type="button" class="packet-file-btn${item.relPath === state.activeFileRel ? " is-active" : ""}" title="${esc(item.relPath)}" data-select-file="${esc(pkt.bundleId)}|${esc(item.relPath)}"><span class="packet-file-label">${esc(labels.get(item.relPath) ?? fileBasename(item.relPath))}</span>${item.revision ? `<span class="mono">${esc(item.revision)}</span>` : ""}</button>`;
+        const processOpen = groups.process.some((item) => item.relPath === state.activeFileRel);
+        files = `<div class="packet-files">${groups.primary.map(renderFile).join("")}${
+          groups.process.length
+            ? `<details class="packet-process-files"${processOpen ? " open" : ""}><summary class="packet-process-summary">${esc(formatCount(dict.processSubFiles, groups.process.length))}</summary><div class="packet-process-list">${groups.process.map(renderFile).join("")}</div></details>`
+            : ""
+        }</div>`;
+      }
       return `<div class="packet-card${active ? " is-active" : ""}" data-packet-card="${esc(pkt.bundleId)}">
         <button type="button" class="packet-btn" data-select-pkt="${esc(pkt.bundleId)}">
           <div class="packet-row-top"><span class="packet-title">${dot}${esc(pkt.title)}</span></div>
@@ -780,7 +792,7 @@ function renderSidebar(): void {
 
 function renderEvidenceBar(evidence: ViewEvidenceSummary): string {
   return `<div class="evid-meta-bar" style="display:flex;flex-wrap:wrap;gap:10px;padding:8px 12px;border:var(--ms-hairline);border-radius:var(--ms-radius-sm);background:var(--ms-bg-surface);font-size:var(--ms-fs-11);">
-    ${evidence.verdict ? `<span class="pill ${evidence.verdict === "passed" ? "pill-success" : "pill-warning"} pill-mono">${esc(evidence.verdict)}</span>` : ""}
+    ${evidence.verdict ? `<span class="pill ${evidenceVerdictClass(evidence.verdict)} pill-mono">${esc(evidence.verdict)}</span>` : ""}
     ${evidence.baseSha ? `<span class="mono">base ${esc(evidence.baseSha)}</span>` : ""}
     ${evidence.verificationSurface ? `<span class="mono">${esc(evidence.verificationSurface)}</span>` : ""}
     ${evidence.verificationCadence ? `<span class="mono">${esc(evidence.verificationCadence)}</span>` : ""}
@@ -959,9 +971,9 @@ function renderPrototypeViewer(packet: PacketItem, file: ClientViewFile): string
     })
     .join("")}</div>`;
 
-  const presets = `<div class="segmented proto-width-switcher" role="group" aria-label="${esc(xt("protoViewport"))}">${VIEWPORT_PRESETS.map(
+  const presets = `<div class="segmented proto-width-switcher" role="group" aria-label="${esc(xt("protoViewport"))}">${PROTO_VIEWPORT_PRESETS.map(
     (preset) =>
-      `<button type="button" data-proto-width="${preset.width}" aria-pressed="${state.protoWidth === preset.width}" title="${preset.width}px">${preset.width}</button>`,
+      `<button type="button" data-proto-width="${preset.width}" aria-pressed="${state.protoWidth === preset.width}" title="${preset.width === "fit" ? esc(preset.label) : `${preset.width}px`}">${esc(preset.label)}</button>`,
   ).join("")}</div>`;
 
   const toolbar = `<div class="proto-toolbar">
@@ -972,7 +984,7 @@ function renderPrototypeViewer(packet: PacketItem, file: ClientViewFile): string
   const sandboxUrl = buildSandboxUrl(file.sandboxCapability, bundleRelPath(packet, file.relPath));
   const framePane = `<div class="proto-pane"><div class="proto-pane-caption mono">${esc(file.relPath)} · sandbox</div>
     <div class="proto-frame-wrap">${sandboxUrl
-      ? `<iframe class="proto-frame" sandbox="allow-scripts" style="width:${state.protoWidth}px" src="${esc(sandboxUrl)}" title="${esc(file.relPath)}"></iframe>`
+      ? `<iframe class="proto-frame" sandbox="allow-scripts" style="width:${protoFrameWidth(state.protoWidth)}" src="${esc(sandboxUrl)}" title="${esc(file.relPath)}"></iframe>`
       : `<div class="empty-state">${esc(t().documentUnavailable)}</div>`}</div></div>`;
 
   if (!state.splitView) {
@@ -1137,12 +1149,18 @@ function renderMain(): void {
     return;
   }
   const file = activeFile(packet);
-  const fileTabs = `<div class="tabs-bar" role="tablist">${packet.files
-    .map(
-      (f) =>
-        `<button type="button" class="tab-btn" role="tab" aria-selected="${file?.relPath === f.relPath}" data-select-file="${esc(packet.bundleId)}|${esc(f.relPath)}">${esc(fileBasename(f.relPath))}</button>`,
-    )
-    .join("")}</div>`;
+  const groups = groupPacketFiles(packet.relPath, packet.files);
+  const labels = packetFileLabels(packet.relPath, packet.files);
+  const renderTab = (f: ClientViewFile) =>
+    `<button type="button" class="tab-btn" role="tab" aria-selected="${file?.relPath === f.relPath}" title="${esc(f.relPath)}" data-select-file="${esc(packet.bundleId)}|${esc(f.relPath)}">${esc(labels.get(f.relPath) ?? fileBasename(f.relPath))}</button>`;
+  const processOpen = groups.process.some((f) => f.relPath === file?.relPath);
+  const fileTabs = `<div class="tabs-bar" role="tablist">${groups.primary
+    .map(renderTab)
+    .join("")}${
+      groups.process.length
+        ? `<details class="tabs-process"${processOpen ? " open" : ""}><summary class="tab-btn tabs-process-summary">${esc(formatCount(dict.processSubFiles, groups.process.length))}</summary><div class="tabs-process-items">${groups.process.map(renderTab).join("")}</div></details>`
+        : ""
+    }</div>`;
 
   let bodyHtml = "";
   if (file && file.kind === "prototype") {
@@ -1161,7 +1179,7 @@ function renderMain(): void {
   const evidenceSection = renderEvidenceSection(packet);
   const pinComposerTarget = pinTargetBelongsToFile(state.pinDraftTarget, file?.relPath) ? state.pinDraftTarget ?? "" : "";
   main.innerHTML = `<div class="pane-header">
-    <div class="breadcrumb"><span class="mono">${esc(packet.root)}/</span><span>${esc(packet.title)}</span><span>/</span><span class="crumb-current">${esc(file ? fileBasename(file.relPath) : "")}</span></div>
+    <div class="breadcrumb"><span class="mono">${esc(packet.root)}/</span><span>${esc(packet.title)}</span><span>/</span><span class="crumb-current">${esc(file ? (labels.get(file.relPath) ?? fileBasename(file.relPath)) : "")}</span></div>
     <div class="pane-actions">${file ? `<button type="button" class="btn btn-sm" data-pin-open="${esc(file.relPath)}">${esc(dict.addPin)}</button>` : ""}</div>
   </div>
   <div class="pane-scroll" id="pane-scroll">${renderPinComposer(pinComposerTarget)}${renderDeck(packet)}${packet.evidence ? renderEvidenceBar(packet.evidence) : ""}${evidenceSection}${fileTabs}${bodyHtml}</div>`;
@@ -1259,7 +1277,7 @@ function jumpNextPending(): void {
   const packet = state.packets.find((p) => p.bundleId === target.bundleId);
   if (packet && packet.bundleId !== state.activePacketId) {
     state.activePacketId = packet.bundleId;
-    const md = packet.files.find((f) => f.kind === "markdown") ?? packet.files[0];
+    const md = packet.files[0];
     state.activeFileRel = md?.relPath ?? "";
     if (md) void loadDoc(packet, md);
   }
@@ -1280,9 +1298,11 @@ function selectPacket(bundleId: string): void {
   state.adhocDoc = null;
   const packet = state.packets.find((p) => p.bundleId === bundleId);
   if (!packet) return;
+  const current = state.activePacketId === packet.bundleId
+    ? packet.files.find((f) => f.relPath === state.activeFileRel)
+    : undefined;
   state.activePacketId = packet.bundleId;
-  const current = packet.files.find((f) => f.relPath === state.activeFileRel);
-  const nextFile = current ?? packet.files.find((f) => f.kind === "markdown") ?? packet.files[0];
+  const nextFile = current ?? packet.files[0];
   state.activeFileRel = nextFile?.relPath ?? "";
   state.activeRevision = nextFile?.kind === "prototype" ? (nextFile.revision ?? null) : null;
   state.pinDraftTarget = null;
@@ -1726,12 +1746,13 @@ function bindEvents(): void {
     }
     const protoWidthBtn = closest("[data-proto-width]");
     if (protoWidthBtn) {
-      state.protoWidth = Number(protoWidthBtn.dataset.protoWidth) || 1440;
+      const raw = protoWidthBtn.dataset.protoWidth!;
+      state.protoWidth = raw === "fit" ? "fit" : Number(raw) || 1440;
       for (const btn of document.querySelectorAll<HTMLButtonElement>("[data-proto-width]")) {
-        btn.setAttribute("aria-pressed", String(Number(btn.dataset.protoWidth) === state.protoWidth));
+        btn.setAttribute("aria-pressed", String(btn.dataset.protoWidth === String(state.protoWidth)));
       }
       const frame = document.querySelector<HTMLIFrameElement>(".proto-frame");
-      if (frame) frame.style.width = `${state.protoWidth}px`;
+      if (frame) frame.style.width = protoFrameWidth(state.protoWidth);
       return;
     }
     if (closest("[data-proto-split]")) {

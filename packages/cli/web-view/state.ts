@@ -98,6 +98,73 @@ export function nextPendingDecision<T extends { id: string; pending: boolean }>(
   return pending[(index + 1) % pending.length]!;
 }
 
+const PRIMARY_PACKET_DIRS: Record<string, true> = { prototypes: true, steering: true, guides: true, specs: true };
+
+function packetRelativeFilePath(packetRelPath: string, fileRelPath: string): string {
+  if (fileRelPath === packetRelPath) return fileRelPath.split("/").pop() ?? fileRelPath;
+  const prefix = `${packetRelPath}/`;
+  return fileRelPath.startsWith(prefix) ? fileRelPath.slice(prefix.length) : fileRelPath;
+}
+
+export function groupPacketFiles<T extends { relPath: string }>(
+  packetRelPath: string,
+  files: readonly T[],
+): { primary: T[]; process: T[] } {
+  const primary: T[] = [];
+  const process: T[] = [];
+  for (const file of files) {
+    const rel = packetRelativeFilePath(packetRelPath, file.relPath);
+    const slash = rel.indexOf("/");
+    if (slash === -1 || PRIMARY_PACKET_DIRS[rel.slice(0, slash)] === true) primary.push(file);
+    else process.push(file);
+  }
+  return { primary, process };
+}
+
+export function packetFileLabels(
+  packetRelPath: string,
+  files: readonly { relPath: string }[],
+): Map<string, string> {
+  const entries = files.map((file) => {
+    const parts = packetRelativeFilePath(packetRelPath, file.relPath).split("/");
+    return { key: file.relPath, parts, base: parts[parts.length - 1] || file.relPath };
+  });
+  const byBase = new Map<string, typeof entries>();
+  for (const entry of entries) {
+    const group = byBase.get(entry.base);
+    if (group) group.push(entry);
+    else byBase.set(entry.base, [entry]);
+  }
+  const labels = new Map<string, string>();
+  for (const group of byBase.values()) {
+    if (group.length === 1) {
+      labels.set(group[0]!.key, group[0]!.base);
+      continue;
+    }
+    const maxParts = Math.max(...group.map((item) => item.parts.length));
+    for (const item of group) {
+      for (let take = 2; take <= maxParts; take++) {
+        const candidate = item.parts.slice(Math.max(0, item.parts.length - take)).join("/");
+        const collisions = group.filter((other) => {
+          if (other.key === item.key) return false;
+          return other.parts.slice(Math.max(0, other.parts.length - take)).join("/") === candidate;
+        });
+        if (collisions.length === 0 || take === maxParts) {
+          labels.set(item.key, candidate);
+          break;
+        }
+      }
+    }
+  }
+  return labels;
+}
+
+export function evidenceVerdictClass(verdict: string | undefined): string {
+  if (verdict === "on-track" || verdict === "passed") return "pill-success";
+  if (verdict === "goal-or-assumption-break") return "pill-danger";
+  return "pill-warning";
+}
+
 export type ReviewPin = {
   id: string;
   target: string;
@@ -150,6 +217,21 @@ export const VIEWPORT_PRESETS: ViewportPreset[] = [
   { label: "iPad 768", width: 768 },
   { label: "Mobile 390", width: 390 },
 ];
+
+export type ProtoWidth = number | "fit";
+
+export const DEFAULT_PROTO_WIDTH: ProtoWidth = "fit";
+
+export const PROTO_VIEWPORT_PRESETS: Array<{ label: string; width: ProtoWidth }> = [
+  { label: "Fit (100%)", width: "fit" },
+  { label: "1440", width: 1440 },
+  { label: "768", width: 768 },
+  { label: "390", width: 390 },
+];
+
+export function protoFrameWidth(width: ProtoWidth): string {
+  return width === "fit" ? "100%" : `${width}px`;
+}
 
 export function isOfflineAssetUrl(url: string): boolean {
   const value = url.trim().toLowerCase();

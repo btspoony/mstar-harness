@@ -274,12 +274,22 @@ code, pre, .mono { font-family: var(--ms-font-mono); }
 .d-receipt { display: flex; flex-wrap: wrap; gap: 6px; font-family: var(--ms-font-mono); font-size: var(--ms-fs-11); color: var(--ms-text-muted); }
 
 /* Files, Markdown document and TOC */
-.tabs-bar { display: flex; align-items: center; gap: 4px; border-bottom: var(--ms-hairline); flex-wrap: wrap; }
+.tabs-bar { display: flex; align-items: center; gap: 4px; border-bottom: var(--ms-hairline); flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; max-width: 100%; }
 .tab-btn {
-  display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px;
+  display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; height: 34px; padding: 0 10px;
   border: 1px solid transparent; border-bottom: 0; border-radius: var(--ms-radius-sm) var(--ms-radius-sm) 0 0;
-  background: transparent; color: var(--ms-text-secondary); font-size: var(--ms-fs-12);
+  background: transparent; color: var(--ms-text-secondary); font-size: var(--ms-fs-12); white-space: nowrap;
 }
+.tabs-process { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.tabs-process-items { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; flex-shrink: 0; }
+.tabs-process:not([open]) .tabs-process-items { display: none; }
+.tabs-process-summary { list-style: none; cursor: pointer; user-select: none; }
+.tabs-process-summary::-webkit-details-marker { display: none; }
+.tabs-process-summary::after { content: " ▾"; }
+.packet-process-summary { display: block; cursor: pointer; padding: 5px 8px; color: var(--ms-text-muted); font-size: var(--ms-fs-11); list-style: none; user-select: none; }
+.packet-process-summary::-webkit-details-marker { display: none; }
+.packet-process-summary::after { content: " ▾"; }
+.packet-process-list { display: flex; flex-direction: column; gap: 2px; padding-left: 8px; }
 .tab-btn[aria-selected="true"] { background: var(--ms-bg-surface); border-color: var(--ms-border-hairline); color: var(--ms-accent); font-weight: var(--ms-fw-medium); }
 .doc-grid { display: grid; grid-template-columns: minmax(0, 1fr) 220px; gap: 16px; align-items: start; }
 .doc-grid.no-toc { grid-template-columns: minmax(0, 1fr); }

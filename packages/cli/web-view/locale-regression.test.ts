@@ -105,6 +105,11 @@ describe("R3: session locale override", () => {
     expect(dictionaries.en.loadMore).toBe("Load more");
   });
 
+  test("formats localized process and sub-files section titles", () => {
+    expect(formatCount(dictionaries.zh.processSubFiles, 12)).toBe("过程与子目录文件 (12)");
+    expect(formatCount(dictionaries.en.processSubFiles, 12)).toBe("Process & sub-files (12)");
+  });
+
   test("auto keeps the saved preference first and otherwise uses browser detection", () => {
     expect(resolveSessionLocale("auto", memoryStorage({ "mstar-view-locale": "en" }), "zh-CN")).toBe("en");
     expect(resolveSessionLocale("auto", memoryStorage({ "mstar-view-locale": "zh" }), "en-US")).toBe("zh");
