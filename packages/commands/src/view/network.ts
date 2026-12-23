@@ -99,7 +99,9 @@ export function resolveBindAddress(
     return { ok: true, host: tailscale };
   }
   if (bind === "lan") {
-    const lan = ipv4Addresses(interfaces).find((address) => !address.startsWith("127.") && !address.startsWith("169.254."));
+    const lan = ipv4Addresses(interfaces).find(
+      (address) => !address.startsWith("127.") && !address.startsWith("169.254.") && !isTailscaleAddress(address),
+    );
     if (!lan) {
       return {
         ok: false,

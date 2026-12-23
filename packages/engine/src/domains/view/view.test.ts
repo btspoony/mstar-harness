@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -312,10 +312,247 @@ describe("buildPacketIndex", () => {
     expect(steering.some((decision) => decision.decisionKey === "steering:memo-evil")).toBe(false);
     expect(steering.some((decision) => decision.decisionKey === "steering:memo-001")).toBe(true);
   });
+
+  test("orders notes, iterations, evidence, and the combined index newest-first by date, mtime, then relPath", () => {
+    const harnessDir = makeHarness();
+    const addBundle = (relDir: string, fileRel: string, content: string, mtimeMs: number): void => {
+      writeFixture(harnessDir, `${relDir}/${fileRel}`, content);
+      const when = new Date(mtimeMs);
+      utimesSync(join(harnessDir, `${relDir}/${fileRel}`), when, when);
+      utimesSync(join(harnessDir, relDir), when, when);
+    };
+
+    addBundle("notes/2026-12-20/old", "lead-design.md", "# Old\n", 1_000);
+    addBundle("notes/2026-12-23/new", "lead-design.md", "# New\n", 5_000);
+    addBundle("notes/2026-12-21/aaa", "lead-design.md", "# Aaa\n", 1_000);
+    addBundle("notes/2026-12-21/mmm", "lead-design.md", "# Mmm\n", 3_000);
+    addBundle("notes/2026-12-21/zzz", "lead-design.md", "# Zzz\n", 1_000);
+    addBundle("iterations/iter-20261220-billing", "delivery-compass.md", "# Billing\n", 2_000);
+    addBundle("iterations/iter-20261222-checkout", "delivery-compass.md", "# Checkout\n", 5_000);
+    addBundle("evidence/20261222-checkout-verify", "digest.md", "# Verify\n", 3_000);
+    addBundle("evidence/20261223-latest", "digest.md", "# Latest\n", 4_000);
+
+    const roots = resolveViewRoots(harnessDir);
+    const packets = buildPacketIndex(roots);
+    const relPaths = (root: ViewRoot): string[] =>
+      packets.filter((packet) => packet.root === root).map((packet) => packet.relPath);
+
+    expect(relPaths("notes")).toEqual([
+      "2026-12-23/new",
+      "2026-12-21/mmm",
+      "2026-12-21/zzz",
+      "2026-12-21/aaa",
+      "2026-12-20/old",
+    ]);
+    expect(relPaths("iterations")).toEqual(["iter-20261222-checkout", "iter-20261220-billing"]);
+    expect(relPaths("evidence")).toEqual(["20261223-latest", "20261222-checkout-verify"]);
+    expect(packets.map((packet) => `${packet.root}:${packet.relPath}`)).toEqual([
+      "notes:2026-12-23/new",
+      "evidence:20261223-latest",
+      "iterations:iter-20261222-checkout",
+      "evidence:20261222-checkout-verify",
+      "notes:2026-12-21/mmm",
+      "notes:2026-12-21/zzz",
+      "notes:2026-12-21/aaa",
+      "iterations:iter-20261220-billing",
+      "notes:2026-12-20/old",
+    ]);
+  });
+
+  test("indexes standalone dated Markdown notes alongside directory bundles with a browse-only marker", () => {
+    const harnessDir = makeHarness();
+    writeFixture(harnessDir, "notes/2026-12-23/lead-design.md", "# `mstar view` v1.1 Polish\n\nBody\n");
+    writeFixture(harnessDir, "notes/2026-12-23/demo/lead-design.md", "# Demo Bundle\n");
+    writeFixture(harnessDir, "notes/2026-12-23/notes.txt", "not markdown\n");
+
+    const roots = resolveViewRoots(harnessDir);
+    const notes = buildPacketIndex(roots).filter((packet) => packet.root === "notes");
+    const standalone = notes.find((packet) => packet.relPath === "2026-12-23/lead-design.md");
+    expect(standalone).toBeDefined();
+    expect(standalone?.standalone).toBe(true);
+    expect(standalone?.bundleId).toBe("notes:2026-12-23/lead-design.md");
+    expect(standalone?.title).toBe("mstar view v1.1 Polish");
+    expect(standalone?.bundleDir).toBe(realpathSync(join(harnessDir, "notes/2026-12-23")));
+    expect(standalone?.files).toEqual([{ relPath: "lead-design.md", kind: "markdown" }]);
+
+    const directoryBundle = notes.find((packet) => packet.relPath === "2026-12-23/demo");
+    expect(directoryBundle?.standalone).toBeUndefined();
+    expect(notes.some((packet) => packet.relPath.endsWith("notes.txt"))).toBe(false);
+  });
+  test("indexes standalone Markdown notes only under date-shaped notes directories", () => {
+    const harnessDir = makeHarness();
+    writeFixture(harnessDir, "notes/2026-12-23/kept.md", "# Kept Note\n");
+    writeFixture(harnessDir, "notes/templates/template.md", "# Template Note\n");
+    writeFixture(harnessDir, "notes/archive/old.md", "# Archived Note\n");
+
+    const packets = buildPacketIndex(resolveViewRoots(harnessDir));
+    const notes = packets.filter((packet) => packet.root === "notes");
+    expect(notes.find((packet) => packet.relPath === "2026-12-23/kept.md")?.standalone).toBe(true);
+    expect(notes.some((packet) => packet.relPath === "templates/template.md")).toBe(false);
+    expect(notes.some((packet) => packet.relPath === "archive/old.md")).toBe(false);
+  });
+
+  test("excludes date-directory owner-decisions.md receipt logs from standalone notes", () => {
+    const harnessDir = makeHarness();
+    writeFixture(harnessDir, "notes/2026-12-23/owner-decisions.md", "# Owner Decisions\n");
+    writeFixture(harnessDir, "notes/2026-12-23/note.md", "# Note\n");
+
+    const notes = buildPacketIndex(resolveViewRoots(harnessDir)).filter((packet) => packet.root === "notes");
+    expect(notes.some((packet) => packet.relPath === "2026-12-23/owner-decisions.md")).toBe(false);
+    expect(notes.some((packet) => packet.relPath === "2026-12-23/note.md" && packet.standalone === true)).toBe(true);
+  });
+
+  test("does not index standalone notes that symlink outside the notes root", () => {
+    const harnessDir = makeHarness();
+    const outsideRoot = mkdtempSync(join(tmpdir(), "mstar-view-outside-"));
+    tempRoots.push(outsideRoot);
+    const outsideFile = join(outsideRoot, "escape.md");
+    writeFileSync(outsideFile, "# Outside Secret\n", "utf8");
+    mkdirSync(join(harnessDir, "notes/2026-12-23"), { recursive: true });
+    symlinkSync(outsideFile, join(harnessDir, "notes/2026-12-23/escape.md"));
+    writeFixture(harnessDir, "notes/2026-12-23/inside.md", "# Inside Note\n");
+
+    const packets = buildPacketIndex(resolveViewRoots(harnessDir));
+    expect(packets.some((packet) => packet.relPath === "2026-12-23/escape.md")).toBe(false);
+    expect(
+      packets.some((packet) => packet.relPath === "2026-12-23/inside.md" && packet.standalone === true),
+    ).toBe(true);
+  });
+
+  test("excludes nested .mstar directories from packet file collection", () => {
+    const harnessDir = makeHarness();
+    writeFixture(harnessDir, "evidence/20261223-real/digest.md", "# Digest\n");
+    writeFixture(harnessDir, "evidence/20261223-real/fixture/real.png", "fake-png");
+    writeFixture(harnessDir, "evidence/20261223-real/fixture/.mstar/captures/fake.png", "fake-png");
+    writeFixture(harnessDir, "evidence/20261223-real/fixture/.mstar/prototypes/p9.html", "<!doctype html><html></html>\n");
+    writeFixture(harnessDir, "notes/2026-12-23/bundle/nested/.mstar/leak.md", "# Leak\n");
+    writeFixture(harnessDir, "notes/2026-12-23/.mstar/bundle-leak/leak.md", "# Leak\n");
+
+    const roots = resolveViewRoots(harnessDir);
+    const packets = buildPacketIndex(roots);
+    for (const packet of packets) {
+      expect(packet.relPath.split("/")).not.toContain(".mstar");
+      expect(packet.files.some((file) => file.relPath.split("/").includes(".mstar"))).toBe(false);
+    }
+    const evidence = packets.find((packet) => packet.relPath === "20261223-real");
+    expect(evidence?.files.some((file) => file.relPath === "fixture/real.png")).toBe(true);
+  });
+
+  test("orders packet files so the smart entry document is first", () => {
+    const harnessDir = makeHarness();
+    const cases: Array<{ slug: string; files: string[]; expected: string }> = [
+      {
+        slug: "goal-first",
+        files: ["00-overview.md", "delivery-compass.md", "goal-contract.md", "digest.md"],
+        expected: "goal-contract.md",
+      },
+      {
+        slug: "overview-first",
+        files: ["delivery-compass.md", "00-overview.md", "report.md"],
+        expected: "00-overview.md",
+      },
+      {
+        slug: "compass-first",
+        files: ["direction-lock.md", "delivery-compass.md", "digest.md"],
+        expected: "delivery-compass.md",
+      },
+      {
+        slug: "lock-first",
+        files: ["digest.md", "direction-lock.md"],
+        expected: "direction-lock.md",
+      },
+      {
+        slug: "digest-first",
+        files: ["report.md", "assignments/task-1.md", "digest.md", "zeta.md"],
+        expected: "digest.md",
+      },
+      {
+        slug: "report-first",
+        files: ["assignments/task-1.md", "zeta.md", "report.md"],
+        expected: "report.md",
+      },
+      {
+        slug: "top-level-first",
+        files: ["assignments/task-1.md", "beta.md", "alpha.md"],
+        expected: "alpha.md",
+      },
+      {
+        slug: "markdown-fallback",
+        files: ["guides/rollout.md", "assignments/task-1.md"],
+        expected: "assignments/task-1.md",
+      },
+    ];
+    for (const item of cases) {
+      for (const file of item.files) {
+        writeFixture(harnessDir, `notes/2026-12-23/${item.slug}/${file}`, "# Title\n");
+      }
+    }
+
+    const roots = resolveViewRoots(harnessDir);
+    const byRelPath = new Map(
+      buildPacketIndex(roots)
+        .filter((packet) => packet.root === "notes")
+        .map((packet) => [packet.relPath, packet]),
+    );
+    for (const item of cases) {
+      expect(byRelPath.get(`2026-12-23/${item.slug}`)?.files[0]?.relPath).toBe(item.expected);
+    }
+  });
+
+  test("extracts clean H1 titles from overview, report, direction-lock, and standalone note files", () => {
+    const harnessDir = makeHarness();
+    writeFixture(harnessDir, "notes/2026-12-23/t-overview/00-overview.md", "# `Overview` Title\n");
+    writeFixture(harnessDir, "notes/2026-12-23/t-report/report.md", "# Report `v2`\n");
+    writeFixture(harnessDir, "notes/2026-12-23/t-lock/direction-lock.md", "# Direction `Lock`\n");
+    writeFixture(harnessDir, "notes/2026-12-23/standalone-title.md", "# `Standalone` Note\n");
+
+    const roots = resolveViewRoots(harnessDir);
+    const byRelPath = new Map(
+      buildPacketIndex(roots)
+        .filter((packet) => packet.root === "notes")
+        .map((packet) => [packet.relPath, packet]),
+    );
+    expect(byRelPath.get("2026-12-23/t-overview")?.title).toBe("Overview Title");
+    expect(byRelPath.get("2026-12-23/t-report")?.title).toBe("Report v2");
+    expect(byRelPath.get("2026-12-23/t-lock")?.title).toBe("Direction Lock");
+    expect(byRelPath.get("2026-12-23/standalone-title.md")?.title).toBe("Standalone Note");
+  });
+
+  test("falls back to the latest attempt verdict when the evidence manifest has no top-level verdict", () => {
+    const harnessDir = makeHarness();
+    const manifestWithoutVerdict: Record<string, unknown> = { ...EVIDENCE_MANIFEST };
+    delete manifestWithoutVerdict.verdict;
+    manifestWithoutVerdict.attempts = [
+      { attempt_id: "a1", cp: "CP1", verdict: "goal-or-assumption-break" },
+      { attempt_id: "a2", cp: "CP2", verdict: "on-track" },
+    ];
+    const manifestWithTopLevel: Record<string, unknown> = {
+      ...manifestWithoutVerdict,
+      verdict: "passed",
+    };
+    const manifestWithoutAnyVerdict: Record<string, unknown> = { ...manifestWithoutVerdict, attempts: [] };
+
+    writeFixture(harnessDir, "evidence/20261223-attempts/manifest.json", JSON.stringify(manifestWithoutVerdict));
+    writeFixture(harnessDir, "evidence/20261223-attempts/digest.md", "# Attempts\n");
+    writeFixture(harnessDir, "evidence/20261223-top/manifest.json", JSON.stringify(manifestWithTopLevel));
+    writeFixture(harnessDir, "evidence/20261223-top/digest.md", "# Top\n");
+    writeFixture(harnessDir, "evidence/20261223-none/manifest.json", JSON.stringify(manifestWithoutAnyVerdict));
+    writeFixture(harnessDir, "evidence/20261223-none/digest.md", "# None\n");
+
+    const roots = resolveViewRoots(harnessDir);
+    const byRelPath = new Map(
+      buildPacketIndex(roots)
+        .filter((packet) => packet.root === "evidence")
+        .map((packet) => [packet.relPath, packet]),
+    );
+    expect(byRelPath.get("20261223-attempts")?.evidence?.verdict).toBe("on-track");
+    expect(byRelPath.get("20261223-top")?.evidence?.verdict).toBe("passed");
+    expect(byRelPath.get("20261223-none")?.evidence?.verdict).toBeUndefined();
+  });
 });
 
 describe("renderViewMarkdown", () => {
-  test("renders offline GFM, a collapsible frontmatter card, heading TOC, and language-tagged code blocks", () => {
+  test("renders offline GFM, returns frontmatter data without injecting a card, heading TOC, and language-tagged code blocks", () => {
     const harnessDir = makeHarness();
     const roots = resolveViewRoots(harnessDir);
     const document = renderViewMarkdown({
@@ -343,8 +580,9 @@ const gap = 12;
     });
 
     expect(document.frontmatter).toEqual({ revision: "r2", status: "ready-for-review" });
-    expect(document.html).toContain("<details");
-    expect(document.html).toContain("ready-for-review");
+    expect(document.html).not.toContain("<details");
+    expect(document.html).not.toContain("frontmatter");
+    expect(document.html).not.toContain("ready-for-review");
 
     const layout = document.toc.find((entry) => entry.id === "layout-architecture");
     expect(layout?.text).toBe("Layout Architecture");
@@ -484,16 +722,40 @@ describe("extractPendingDecisions", () => {
     expect(choice?.options.find((option) => option.id === "B")?.recommended).toBe(false);
   });
 
-  test("extracts iteration choices and open steering memos verbatim while ignoring resolved memos", () => {
+  test("returns no decisions for iteration packets and never reads their owner-decisions.md", () => {
+    const harnessDir = makeHarness();
+    seedHarness(harnessDir);
+    const iteration = packetFor(resolveViewRoots(harnessDir), "iterations");
+    const outside = join(dirname(harnessDir), "outside-iteration-decisions.md");
+    writeFileSync(outside, "## Owner decision\n", "utf8");
+    symlinkSync(outside, join(iteration.bundleDir, "owner-decisions.md"));
+
+    expect(extractDecisions(iteration)).toEqual([]);
+    expect(extractPendingDecisions(iteration)).toEqual([]);
+  });
+
+  test("keeps standalone dated notes browse-only without reading a shared owner-decisions.md", () => {
+    const harnessDir = makeHarness();
+    seedHarness(harnessDir);
+    writeFixture(harnessDir, "notes/2026-12-23/standalone-note.md", "# Standalone Note\n");
+    const roots = resolveViewRoots(harnessDir);
+    const standalone = buildPacketIndex(roots).find(
+      (packet) => packet.root === "notes" && packet.relPath === "2026-12-23/standalone-note.md",
+    );
+    expect(standalone?.standalone).toBe(true);
+    if (!standalone) throw new Error("expected standalone note packet");
+    const outside = join(dirname(harnessDir), "outside-standalone-decisions.md");
+    writeFileSync(outside, "## Owner decision\n", "utf8");
+    symlinkSync(outside, join(standalone.bundleDir, "owner-decisions.md"));
+
+    expect(extractDecisions(standalone)).toEqual([]);
+    expect(extractPendingDecisions(standalone)).toEqual([]);
+  });
+
+  test("extracts open steering memos verbatim while ignoring resolved memos", () => {
     const harnessDir = makeHarness();
     seedHarness(harnessDir);
     const roots = resolveViewRoots(harnessDir);
-
-    const lock = extractPendingDecisions(packetFor(roots, "iterations")).find(
-      (decision) => decision.decisionKey === "lock-direction",
-    );
-    expect(lock?.kind).toBe("choice");
-    expect(lock?.options.map((option) => option.id)).toEqual(["lock"]);
 
     const steering = extractPendingDecisions(packetFor(roots, "evidence")).filter(
       (decision) => decision.kind === "steering",
@@ -548,11 +810,32 @@ decisions:
     const roots = resolveViewRoots(harnessDir);
     const pending = extractPendingDecisions(packetFor(roots, "notes"));
     const approval = pending.find((decision) => decision.kind === "approval");
+    expect(approval?.approvalFile).toBe("goal-contract.md");
     expect(approval?.options.map((option) => option.id)).toEqual(["approve", "request-changes"]);
     expect(approval?.options.find((option) => option.id === "approve")?.recommended).toBe(true);
     const choice = pending.find((decision) => decision.decisionKey === "timeout-ux");
     expect(choice?.prompt).toBe("Select how checkout behaves after a payment provider timeout.");
     expect(choice?.options.map((option) => option.label)).toEqual(["Inline retry banner", "Modal dialog with countdown"]);
+  });
+
+  test("tags delivery-compass approvals with structured approvalFile metadata", () => {
+    const harnessDir = makeHarness();
+    writeFixture(
+      harnessDir,
+      "notes/2026-12-23/compass/delivery-compass.md",
+      `---
+iteration_id: iter-20261220-billing
+decisions: []
+---
+# Delivery Compass
+`,
+    );
+    const packet = packetFor(resolveViewRoots(harnessDir), "notes");
+    const approvals = extractDecisions(packet).filter((decision) => decision.kind === "approval");
+    expect(approvals.length).toBe(1);
+    expect(approvals[0]?.decisionKey).toBe("approve");
+    expect(approvals[0]?.approvalFile).toBe("delivery-compass.md");
+    expect(approvals[0]?.targetRevision).toBe("r1");
   });
 
   test("extractDecisions keeps decided approvals while extractPendingDecisions filters them", () => {

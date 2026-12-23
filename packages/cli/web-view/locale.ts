@@ -63,6 +63,9 @@ export const dictionaries: Record<Locale, Record<string, string>> = {
     noPins: "暂无批注。使用「添加批注」在当前文档记录一条。",
     noReceipts: "暂无决策记录。在决策面板提交后会出现在这里。",
     noPackets: "当前筛选条件下没有匹配的 packet。",
+    sidebarShowing: "已显示 {shown} / {total}",
+    loadMore: "加载更多",
+    processSubFiles: "过程与子目录文件 ({n})",
     addPin: "添加批注",
     savePin: "保存批注",
     cancel: "取消",
@@ -132,6 +135,9 @@ export const dictionaries: Record<Locale, Record<string, string>> = {
     noPins: "No Review Pins yet. Add one to the current document with Add Pin.",
     noReceipts: "No decision receipts yet. Answer a decision in the deck to append one.",
     noPackets: "No packets match this filter.",
+    sidebarShowing: "Showing {shown} of {total}",
+    loadMore: "Load more",
+    processSubFiles: "Process & sub-files ({n})",
     addPin: "+ Pin note",
     savePin: "Save pin",
     cancel: "Cancel",
@@ -202,14 +208,13 @@ export function localizeDecision<T extends ViewPendingDecision>(
   locale: Locale,
 ): T {
   if (locale !== "zh" || decision.kind !== "approval" || decision.decisionKey !== "approve") return decision;
+  const approvalFile = decision.approvalFile;
+  if (approvalFile !== "goal-contract.md" && approvalFile !== "delivery-compass.md") return decision;
   const dict = dictionaries.zh;
-  let title: string | undefined;
-  if (decision.title === "Approve Goal Contract") title = dict.approvalGoalContractTitle;
-  else if (decision.title === "Approve Delivery Compass") title = dict.approvalDeliveryCompassTitle;
-  if (title === undefined) return decision;
-  const match = /^Approve (goal-contract\.md|delivery-compass\.md) at (.+)\.$/.exec(decision.prompt);
-  const prompt = match
-    ? dict.approvalPrompt.replace("{file}", match[1]!).replace("{revision}", match[2]!)
-    : decision.prompt;
+  const title =
+    approvalFile === "goal-contract.md" ? dict.approvalGoalContractTitle : dict.approvalDeliveryCompassTitle;
+  const prompt = dict.approvalPrompt
+    .replace("{file}", approvalFile)
+    .replace("{revision}", decision.targetRevision);
   return { ...decision, title, prompt };
 }

@@ -435,6 +435,46 @@ describe("view target recovery", () => {
     const pending = await executeCommand("view.decisions", { harness, pending: true }, context);
     expect(record(Reflect.get(pending, "data")).records).toEqual([]);
   });
+
+  test("view decisions excludes iteration packets and stays pending-only under --pending", async () => {
+    const harness = decisionHarness();
+    mkdirSync(join(harness, "iterations/iter-1"), { recursive: true });
+    writeFileSync(
+      join(harness, "iterations/iter-1/direction-lock.md"),
+      `---
+revision: r1
+decisions:
+  - key: iter-1-choice
+    title: Iteration Choice
+    prompt: Pick an iteration option.
+    options:
+      - id: A
+        label: Option A
+        recommended: true
+---
+# Iteration Lock
+`,
+      "utf8",
+    );
+    appendOwnerDecision(join(harness, "iterations/iter-1"), {
+      bundleId: "iterations:iter-1",
+      decisionKey: "iter-1-choice",
+      targetRevision: "r1",
+      action: "select",
+      selectedOption: "A",
+    });
+    const context = invocation(process.cwd(), effects());
+    const full = await executeCommand("view.decisions", { harness }, context);
+    expect(full.status).toBe("ok");
+    const data = record(Reflect.get(full, "data"));
+    const decisions = data.decisions as Array<Record<string, unknown>>;
+    expect(decisions.every((decision) => decision.bundleId !== "iterations:iter-1")).toBe(true);
+    expect(decisions.some((decision) => decision.decisionKey === "iter-1-choice")).toBe(false);
+    expect(data.records).toEqual([]);
+
+    const pending = await executeCommand("view.decisions", { harness, pending: true }, context);
+    expect(record(Reflect.get(pending, "data")).records).toEqual([]);
+  });
 });
 
 describe("view serve QR delivery", () => {

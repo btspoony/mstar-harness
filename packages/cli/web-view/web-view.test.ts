@@ -1,8 +1,10 @@
+import "./app";
 import { describe, expect, test } from "bun:test";
 import type {
   ViewDecisionOption,
   ViewPacket,
   ViewPendingDecision,
+  ViewRenderedDocument,
   ViewRoot,
 } from "../../engine/src/domains/view/types";
 import {
@@ -14,16 +16,59 @@ import {
   saveLocale,
 } from "./locale";
 import {
+  DEFAULT_PROTO_WIDTH,
+  PROTO_VIEWPORT_PRESETS,
+  SIDEBAR_PAGE_SIZE,
   VIEWPORT_PRESETS,
   addPin,
+  adjacentFilteredPacket,
+  applyPacketFilterChange,
   clearPins,
+  evidenceVerdictClass,
   filterPackets,
+  groupPacketFiles,
   isOfflineAssetUrl,
   loadPins,
   nextPendingDecision,
+  packetDecisionSignal,
+  packetFilterForTarget,
+  packetFileLabels,
   parsePacketsResponse,
+  protoFrameWidth,
   removePin,
+  sidebarVisibleWindow,
+  visibleCountIncludingTarget,
 } from "./state";
+import type { ClientPacket, ClientViewFile } from "./state";
+
+type ViewAppRuntime = {
+  state: {
+    locale: "zh" | "en";
+    splitView: boolean;
+    protoWidth: "fit" | 1440 | 768 | 390;
+    docs: Map<string, ViewRenderedDocument>;
+  };
+  renderPrototypeViewer: (packet: ClientPacket, file: ClientViewFile) => string;
+  makeFixturePackets: () => ClientPacket[];
+  makeFixtureDecisions: () => Array<{ id: string; bundleId: string }>;
+  isProcessGroupOpen: (
+    open: ReadonlySet<string>,
+    bundleId: string,
+    processFiles: readonly { relPath: string }[],
+    activeFileRel: string,
+  ) => boolean;
+  withProcessGroupOpen: (open: ReadonlySet<string>, bundleId: string, expanded: boolean) => Set<string>;
+  processGroupToggle: (
+    open: Set<string>,
+    bundleId: string,
+    nextOpen: boolean,
+    renderedOpen: boolean,
+  ) => Set<string>;
+};
+
+declare global {
+  var __mstarViewTest: ViewAppRuntime | undefined;
+}
 
 function createMemoryStorage() {
   const entries = new Map<string, string>();
@@ -196,6 +241,23 @@ describe("state.ts packet filtering and next-pending navigation", () => {
     expect(filterPackets(packets, { root: "all", pendingOnly: false, search: "   " })).toEqual(packets);
   });
 
+  test("keeps an in-filter target and resets root, search, or pending-only exclusions", () => {
+    const matching = { root: "notes" as const, pendingOnly: false, search: "" };
+    expect(packetFilterForTarget(packets, matching, "checkout")).toBe(matching);
+    expect(packetFilterForTarget(packets, matching, undefined)).toBe(matching);
+
+    const reset = { root: "all" as const, pendingOnly: false, search: "" };
+    expect(
+      packetFilterForTarget(packets, { root: "notes", pendingOnly: false, search: "" }, "verify-checkout"),
+    ).toEqual(reset);
+    expect(
+      packetFilterForTarget(packets, { root: "all", pendingOnly: false, search: "billing" }, "verify-checkout"),
+    ).toEqual(reset);
+    expect(
+      packetFilterForTarget(packets, { root: "all", pendingOnly: true, search: "" }, "billing"),
+    ).toEqual(reset);
+  });
+
   test("next-pending cycles through pending items and returns null when none remain", () => {
     const items = [
       { id: "d1", pending: true },
@@ -301,5 +363,246 @@ describe("state.ts prototype viewport presets and offline URL admission", () => 
     ]) {
       expect(isOfflineAssetUrl(remote)).toBe(false);
     }
+  });
+});
+
+describe("state.ts sidebar pagination, resets, and filtered navigation", () => {
+  const manyPackets = Array.from({ length: 45 }, (_, i) =>
+    makePacket(
+      i % 2 === 0 ? "notes" : "iterations",
+      `pkt-${i}`,
+      `Packet ${i}`,
+      `notes/pkt-${i}`,
+      i % 3 === 0 ? 1 : 0,
+    ),
+  );
+
+  test("uses a 20-item page size and renders only the visible slice of filtered packets", () => {
+    expect(SIDEBAR_PAGE_SIZE).toBe(20);
+    const first = sidebarVisibleWindow(manyPackets, SIDEBAR_PAGE_SIZE);
+    expect(first).toHaveLength(20);
+    expect(first[0]?.bundleId).toBe("pkt-0");
+    expect(first[19]?.bundleId).toBe("pkt-19");
+
+    const second = sidebarVisibleWindow(manyPackets, 40);
+    expect(second).toHaveLength(40);
+    expect(second[20]?.bundleId).toBe("pkt-20");
+    expect(sidebarVisibleWindow(manyPackets, 60)).toHaveLength(45);
+  });
+
+  test("resets the visible window on root, pending-only, and search changes only", () => {
+    const current = { root: "all" as const, pendingOnly: false, search: "", sidebarVisibleCount: 40 };
+    expect(applyPacketFilterChange(current, { root: "notes" })).toEqual({
+      root: "notes",
+      pendingOnly: false,
+      search: "",
+      sidebarVisibleCount: SIDEBAR_PAGE_SIZE,
+    });
+    expect(applyPacketFilterChange(current, { pendingOnly: true }).sidebarVisibleCount).toBe(SIDEBAR_PAGE_SIZE);
+    expect(applyPacketFilterChange(current, { search: "checkout" }).sidebarVisibleCount).toBe(SIDEBAR_PAGE_SIZE);
+    expect(applyPacketFilterChange(current, { search: "" }).sidebarVisibleCount).toBe(40);
+  });
+
+  test("expands the visible window to include a target without shrinking loaded items", () => {
+    const target = manyPackets[27]!;
+    const expanded = visibleCountIncludingTarget(manyPackets, 20, target.bundleId);
+    expect(expanded).toBe(28);
+    expect(sidebarVisibleWindow(manyPackets, expanded).some((p) => p.bundleId === target.bundleId)).toBe(true);
+
+    expect(visibleCountIncludingTarget(manyPackets, 40, "pkt-2")).toBe(40);
+    expect(visibleCountIncludingTarget(manyPackets, 20, "not-in-filter")).toBe(20);
+    expect(visibleCountIncludingTarget(manyPackets, 20, null)).toBe(20);
+  });
+
+  test("j/k traversal steps through root, search, and pending-only filtered order", () => {
+    const pendingNotes = filterPackets(manyPackets, { root: "notes", pendingOnly: true, search: "" });
+    expect(pendingNotes.map((p) => p.bundleId)).toEqual([
+      "pkt-0",
+      "pkt-6",
+      "pkt-12",
+      "pkt-18",
+      "pkt-24",
+      "pkt-30",
+      "pkt-36",
+      "pkt-42",
+    ]);
+    expect(adjacentFilteredPacket(pendingNotes, "pkt-0", 1)?.bundleId).toBe("pkt-6");
+    expect(adjacentFilteredPacket(pendingNotes, "pkt-6", -1)?.bundleId).toBe("pkt-0");
+    expect(adjacentFilteredPacket(pendingNotes, "pkt-0", -1)?.bundleId).toBe("pkt-0");
+    expect(adjacentFilteredPacket(pendingNotes, "pkt-42", 1)?.bundleId).toBe("pkt-42");
+    expect(adjacentFilteredPacket(pendingNotes, null, 1)?.bundleId).toBe("pkt-0");
+    expect(adjacentFilteredPacket([], null, 1)).toBeNull();
+
+    const searchOnly = filterPackets(manyPackets, { root: "all", pendingOnly: false, search: "Packet 1" });
+    expect(adjacentFilteredPacket(searchOnly, "pkt-1", 1)?.bundleId).toBe("pkt-10");
+  });
+
+  test("suppresses decided badge and green-dot state only when decisions and receipts are both zero", () => {
+    expect(packetDecisionSignal(0, 0, 0)).toBe("none");
+    expect(packetDecisionSignal(2, 0, 1)).toBe("pending");
+    expect(packetDecisionSignal(2, 1, 0)).toBe("decided");
+    expect(packetDecisionSignal(0, 1, 0)).toBe("decided");
+  });
+});
+
+describe("state.ts two-tier packet file grouping and labels", () => {
+  test("groups root docs and curated directories as primary and keeps Task 1 order without losing files", () => {
+    const packetRel = "verify-ui";
+    const files = [
+      { relPath: "verify-ui/digest.md", kind: "markdown" },
+      { relPath: "verify-ui/report.md", kind: "markdown" },
+      { relPath: "verify-ui/prototypes/p2.html", kind: "prototype" },
+      { relPath: "verify-ui/steering/notes.md", kind: "markdown" },
+      { relPath: "verify-ui/guides/run.md", kind: "markdown" },
+      { relPath: "verify-ui/specs/view.md", kind: "markdown" },
+      { relPath: "verify-ui/assignments/task-1.md", kind: "markdown" },
+      { relPath: "verify-ui/packets/review.md", kind: "markdown" },
+      { relPath: "verify-ui/captures/cp-1/shot.png", kind: "image" },
+      { relPath: "verify-ui/base/observation.md", kind: "markdown" },
+      { relPath: "verify-ui/cp-1/observation.md", kind: "markdown" },
+    ];
+    const grouped = groupPacketFiles(packetRel, files);
+    expect(grouped.primary.map((f) => f.relPath)).toEqual(files.slice(0, 6).map((f) => f.relPath));
+    expect(grouped.process.map((f) => f.relPath)).toEqual(files.slice(6).map((f) => f.relPath));
+    expect([...grouped.primary, ...grouped.process].length).toBe(files.length);
+    expect(new Set([...grouped.primary, ...grouped.process].map((f) => f.relPath))).toEqual(
+      new Set(files.map((f) => f.relPath)),
+    );
+  });
+
+  test("supports standalone packet paths without stripping the filename prefix", () => {
+    const files = [{ relPath: "2026-12-23/standalone.md", kind: "markdown" }];
+    expect(groupPacketFiles("2026-12-23/standalone.md", files)).toEqual({ primary: files, process: [] });
+  });
+
+  test("labels duplicate basenames with the minimal distinguishing parent suffix", () => {
+    const files = [
+      { relPath: "ev/cp-1/observation.md" },
+      { relPath: "ev/cp-2/observation.md" },
+      { relPath: "ev/attempts/a/cp-1/observation.md" },
+      { relPath: "ev/attempts/b/cp-1/observation.md" },
+      { relPath: "ev/digest.md" },
+      { relPath: "ev/notes/digest.md" },
+    ];
+    const labels = packetFileLabels("ev", files);
+    expect(labels.get("ev/digest.md")).toBe("digest.md");
+    expect(labels.get("ev/notes/digest.md")).toBe("notes/digest.md");
+    expect(labels.get("ev/cp-1/observation.md")).toBe("cp-1/observation.md");
+    expect(labels.get("ev/cp-2/observation.md")).toBe("cp-2/observation.md");
+    expect(labels.get("ev/attempts/a/cp-1/observation.md")).toBe("a/cp-1/observation.md");
+    expect(labels.get("ev/attempts/b/cp-1/observation.md")).toBe("b/cp-1/observation.md");
+  });
+});
+
+describe("app.ts split-view document pane", () => {
+  test("renders one frontmatter card before the split-view Markdown body", () => {
+    const runtime = globalThis.__mstarViewTest;
+    if (!runtime) throw new Error("app runtime not exposed for non-browser tests");
+    runtime.state.locale = "en";
+    runtime.state.splitView = true;
+    runtime.state.protoWidth = "fit";
+    const packet: ClientPacket = {
+      root: "notes",
+      bundleId: "notes:2026-12-23/demo",
+      title: "Demo",
+      relPath: "2026-12-23/demo",
+      pendingCount: 0,
+      files: [
+        { relPath: "2026-12-23/demo/goal-contract.md", kind: "markdown" },
+        {
+          relPath: "2026-12-23/demo/prototypes/p1.html",
+          kind: "prototype",
+          revision: "p1",
+          sandboxCapability: "cap-demo",
+        },
+      ],
+    };
+    const docKey = "notes:2026-12-23/demo/goal-contract.md";
+    runtime.state.docs.set(docKey, {
+      frontmatter: { revision: "r2", status: "ready-for-review" },
+      html: "<p>Contract body</p>",
+      toc: [],
+      links: [],
+    });
+    try {
+      const html = runtime.renderPrototypeViewer(packet, packet.files[1]!);
+      const splitPane = html.slice(html.indexOf("split-doc-pane"));
+      expect(splitPane.match(/class="frontmatter"/g)?.length).toBe(1);
+      expect(splitPane).toContain("ready-for-review");
+      expect(splitPane.indexOf('class="frontmatter"')).toBeLessThan(splitPane.indexOf('class="doc-body"'));
+      expect(splitPane).toContain("Contract body");
+    } finally {
+      runtime.state.docs.delete(docKey);
+      runtime.state.splitView = false;
+    }
+  });
+});
+
+describe("app.ts offline demo fixtures", () => {
+  test("keep iteration packets free of fixture decisions", () => {
+    const runtime = globalThis.__mstarViewTest;
+    if (!runtime) throw new Error("app runtime not exposed for non-browser tests");
+    const packets = runtime.makeFixturePackets();
+    const decisions = runtime.makeFixtureDecisions();
+    const iterations = packets.filter((packet) => packet.root === "iterations");
+    expect(iterations.length).toBeGreaterThan(0);
+    expect(decisions.some((decision) => iterations.some((packet) => packet.bundleId === decision.bundleId))).toBe(false);
+  });
+});
+
+describe("app.ts sidebar process-file group state", () => {
+  test("preserves a manually expanded group across rerenders while still auto-opening active process files", () => {
+    const runtime = globalThis.__mstarViewTest;
+    if (!runtime) throw new Error("app runtime not exposed for non-browser tests");
+    const processFiles = [{ relPath: "verify-ui/cp-1/observation.md" }];
+    expect(runtime.isProcessGroupOpen(new Set(), "verify-ui", processFiles, "verify-ui/digest.md")).toBe(false);
+    expect(runtime.isProcessGroupOpen(new Set(), "verify-ui", processFiles, "verify-ui/cp-1/observation.md")).toBe(true);
+
+    const opened = runtime.withProcessGroupOpen(new Set(), "verify-ui", true);
+    expect(runtime.isProcessGroupOpen(opened, "verify-ui", processFiles, "verify-ui/digest.md")).toBe(true);
+    expect(runtime.isProcessGroupOpen(opened, "other", processFiles, "other/digest.md")).toBe(false);
+
+    const closed = runtime.withProcessGroupOpen(opened, "verify-ui", false);
+    expect(runtime.isProcessGroupOpen(closed, "verify-ui", processFiles, "verify-ui/digest.md")).toBe(false);
+  });
+
+  test("ignores rendered auto-open toggles while recording manual open and manual close", () => {
+    const runtime = globalThis.__mstarViewTest;
+    if (!runtime) throw new Error("app runtime not exposed for non-browser tests");
+    const base = new Set(["existing"]);
+
+    const autoOpened = runtime.processGroupToggle(base, "verify-ui", true, true);
+    expect(autoOpened).toBe(base);
+    expect(autoOpened.has("verify-ui")).toBe(false);
+    expect(runtime.processGroupToggle(base, "verify-ui", false, false)).toBe(base);
+
+    const manualOpen = runtime.processGroupToggle(base, "verify-ui", true, false);
+    expect(manualOpen).not.toBe(base);
+    expect(manualOpen.has("verify-ui")).toBe(true);
+    expect(base.has("verify-ui")).toBe(false);
+
+    const manualClose = runtime.processGroupToggle(manualOpen, "verify-ui", false, true);
+    expect(manualClose).not.toBe(manualOpen);
+    expect(manualClose.has("verify-ui")).toBe(false);
+    expect(manualClose.has("existing")).toBe(true);
+  });
+});
+
+describe("state.ts prototype Fit presets and evidence verdict pills", () => {
+  test("defaults prototype width to Fit while leaving device VIEWPORT_PRESETS untouched", () => {
+    expect(DEFAULT_PROTO_WIDTH).toBe("fit");
+    expect(PROTO_VIEWPORT_PRESETS.map((p) => p.label)).toEqual(["Fit (100%)", "1440", "768", "390"]);
+    expect(PROTO_VIEWPORT_PRESETS.map((p) => p.width)).toEqual(["fit", 1440, 768, 390]);
+    expect(protoFrameWidth(DEFAULT_PROTO_WIDTH)).toBe("100%");
+    expect(protoFrameWidth(1440)).toBe("1440px");
+    expect(VIEWPORT_PRESETS.map((p) => p.width)).toEqual([1440, 768, 390]);
+  });
+
+  test("maps evidence verdicts to success, warning, and danger pills", () => {
+    expect(evidenceVerdictClass("on-track")).toBe("pill-success");
+    expect(evidenceVerdictClass("passed")).toBe("pill-success");
+    expect(evidenceVerdictClass("impl-drift")).toBe("pill-warning");
+    expect(evidenceVerdictClass("prototype-drift")).toBe("pill-warning");
+    expect(evidenceVerdictClass("goal-or-assumption-break")).toBe("pill-danger");
   });
 });

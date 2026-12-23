@@ -322,3 +322,144 @@ describe("pm and mgr native subagent precedence contract", () => {
     expect(asyncShadow).not.toMatch(/dispatch ledger\s*\/\s*`digest\.md`/);
   });
 });
+
+describe("default-on Owner workbench presentation contract", () => {
+  const readDoc = (rel: string) => readFileSync(join(ROOT, rel), "utf8");
+  const anchorPrepare = readDoc("skills/orche/references/anchor-prepare.md");
+  const orcheCard = readDoc("skills/orche/SKILL.md");
+  const prepareSkill = readDoc("skills/mstar-prepare/SKILL.md");
+  const useCliSkill = readDoc("skills/mstar-use-cli/SKILL.md");
+  const taskIndex = readDoc("skills/mstar-use-cli/references/task-family-index.md");
+  const phaseOne = readDoc("skills/mstar-iteration/references/phase-1-prepare.md");
+  const sixDocs = [
+    ["skills/orche/references/anchor-prepare.md", anchorPrepare],
+    ["skills/orche/SKILL.md", orcheCard],
+    ["skills/mstar-prepare/SKILL.md", prepareSkill],
+    ["skills/mstar-use-cli/SKILL.md", useCliSkill],
+    ["skills/mstar-use-cli/references/task-family-index.md", taskIndex],
+    ["skills/mstar-iteration/references/phase-1-prepare.md", phaseOne],
+  ] as const;
+
+  test("anchor-prepare replaces Optional Owner preview with proactive default-on launch, fallback, stop hygiene and receipt read", () => {
+    expect(anchorPrepare).not.toMatch(/Optional Owner preview/i);
+    expect(anchorPrepare).toContain("mstar-harness view serve --target <selector>");
+    expect(anchorPrepare).toMatch(/\bproactively\b/i);
+    expect(anchorPrepare).toMatch(/Owner-facing session/i);
+    expect(anchorPrepare).toMatch(/short-lived subagent/i);
+    expect(anchorPrepare).toMatch(/reuse an active listener/i);
+    expect(anchorPrepare).toContain("--bind tailscale");
+    expect(anchorPrepare).toContain("100.64.0.0/10");
+    expect(anchorPrepare).toContain("127.0.0.1");
+    expect(anchorPrepare).toMatch(/--lang <zh\|en>/);
+    expect(anchorPrepare).toMatch(/tokenized workbench URL/i);
+    expect(anchorPrepare).toMatch(/raw path/i);
+    expect(anchorPrepare).toMatch(/stop the listener/i);
+    expect(anchorPrepare).toMatch(/confirmation or close/i);
+    expect(anchorPrepare).toMatch(/CLI or port binding is unavailable/i);
+    expect(anchorPrepare).toContain("mstar-harness view decisions");
+    for (const token of ["prototype-drift", "on-track", "impl-drift", "goal-or-assumption-break", "evidence-missing"]) {
+      expect(anchorPrepare).toContain(token);
+    }
+  });
+
+  test("orche card carries an always-loaded Owner preview decision rule", () => {
+    const decisions = markdownSection(orcheCard, "## Decision Rules");
+    expect(decisions).toMatch(/\*\*Owner preview\b/);
+    expect(decisions).toContain("mstar-harness view serve --target <selector>");
+    expect(decisions).toMatch(/proactively/i);
+    expect(decisions).toMatch(/Owner-facing session/i);
+    expect(decisions).toContain("references/anchor-prepare.md");
+  });
+
+  test("mstar-prepare Feedback leads with proactive view serve and notes/evidence-only decisions", () => {
+    const feedback = prepareSkill.split("\n").find((line) => line.startsWith("- **Feedback.**")) ?? "";
+    expect(feedback).toContain("mstar-harness view serve --target <selector>");
+    expect(feedback).toMatch(/proactive/i);
+    expect(feedback).toMatch(/default Owner preview\/decision surface/i);
+    expect(feedback).toMatch(/never ask first/i);
+    expect(feedback).toMatch(/raw path[^\n]*fallback only/i);
+    expect(feedback).toContain("--bind tailscale");
+    expect(feedback).toMatch(/--lang <zh\|en>/);
+    expect(feedback).toMatch(/`notes`\/`evidence`/);
+    expect(feedback).toMatch(/never `iterations`|not `iterations`/i);
+    expect(feedback).toContain("mstar-harness view decisions");
+  });
+
+  test("mstar-use-cli Review workbench declares view serve the proactive Owner preview/decision surface", () => {
+    const line = useCliSkill.split("\n").find((l) => l.startsWith("- **Review workbench (`view`).**")) ?? "";
+    expect(line).toContain("mstar-harness view serve --target <selector>");
+    expect(line).toMatch(/proactively/i);
+    expect(line).toMatch(/default Owner preview\/decision surface/i);
+    expect(line).toMatch(/Owner-facing session/i);
+    expect(line).toMatch(/never[^\n]*raw prototype URL[^\n]*asking first/i);
+    expect(line).toContain("--bind tailscale");
+    expect(line).toContain("--lang <zh|en>");
+    expect(line).toMatch(/`notes`\/`evidence`/);
+    expect(line).toMatch(/no `iterations`|not `iterations`/i);
+    expect(line).toMatch(/tokenized workbench URL/i);
+    expect(line).toMatch(/stop the listener/i);
+  });
+
+  test("task-family index routes mstar view serve and view decisions beside dashboard", () => {
+    const lines = taskIndex.split("\n");
+    const dashboard = lines.findIndex((line) => line.includes("`mstar dashboard`"));
+    expect(dashboard).toBeGreaterThan(-1);
+    const viewRow = lines.find((line) => line.includes("`mstar view serve`") && line.includes("`mstar view decisions`"));
+    expect(viewRow).toBeDefined();
+    expect(Math.abs(lines.indexOf(viewRow!) - dashboard)).toBeLessThanOrEqual(1);
+  });
+
+  test("phase-1 §1.2.5 launches view serve for retained prototypes with restricted-CLI fallback", () => {
+    const section = markdownSection(phaseOne, "### 1.2.5 Prototype checkpoint — before formal authoring");
+    expect(section).toContain("mstar-harness view serve --target <iteration-id>");
+    expect(section).toMatch(/Owner-facing|Owner 面向/i);
+    expect(section).toMatch(/proactive|主动/i);
+    expect(section).toMatch(/raw\/Plan-mode|Plan-mode/);
+    expect(section).toMatch(/CLI|port binding|端口绑定/i);
+  });
+
+  test("every Owner workbench skill surface routes to view serve", () => {
+    for (const [rel, doc] of sixDocs) {
+      expect(doc, rel).toContain("view serve");
+    }
+  });
+
+  test("the six docs collectively encode Owner-session, bind, language, URL and stop hygiene", () => {
+    const corpus = sixDocs.map(([, doc]) => doc).join("\n");
+    expect(corpus).toMatch(/Owner-facing session/i);
+    expect(corpus).toMatch(/short-lived subagent/i);
+    expect(corpus).toMatch(/reuse an active listener/i);
+    expect(corpus).toContain("--bind tailscale");
+    expect(corpus).toContain("100.64.0.0/10");
+    expect(corpus).toContain("127.0.0.1");
+    expect(corpus).toMatch(/--lang <zh\|en>/);
+    expect(corpus).toMatch(/tokenized workbench URL/i);
+    expect(corpus).toMatch(/raw path/i);
+    expect(corpus).toMatch(/stop the listener/i);
+    expect(corpus).toMatch(/confirmation or close/i);
+  });
+
+  test("the four Owner-preview surfaces reuse a listener only when reachable with the requested bundle and settings", () => {
+    const settings = ["target", "bind", "lang", "read-only", "trust-proxy"];
+    const englishSurfaces = [
+      ["skills/orche/references/anchor-prepare.md", anchorPrepare],
+      ["skills/mstar-prepare/SKILL.md", prepareSkill],
+      ["skills/mstar-use-cli/SKILL.md", useCliSkill],
+    ] as const;
+    for (const [rel, doc] of englishSurfaces) {
+      const line = doc.split("\n").find((l) => /reuse an active listener/i.test(l)) ?? "";
+      expect(line, rel).toMatch(/reuse an active listener only (?:if|when) reachable (?:in )?(?:this|the current) session/i);
+      expect(line, rel).toMatch(/target\/config(?:uration)? includes the requested bundle/i);
+      for (const setting of settings) {
+        expect(line, rel).toContain(setting);
+      }
+      expect(line, rel).toMatch(/else start (?:a new listener|one)/i);
+    }
+    const phasePreview = phaseOne.split("\n").find((line) => line.includes("mstar-harness view serve --target <iteration-id>")) ?? "";
+    expect(phasePreview).toMatch(/仅当[^\n]*session[^\n]*可达且[^\n]*target\/配置[^\n]*(?:包含|含)所请求 bundle/);
+    expect(phasePreview).toMatch(/所需设置[^\n]*时复用[^\n]*否则(?:另启|启动新监听)/);
+    for (const setting of settings) {
+      expect(phasePreview).toContain(setting);
+    }
+  });
+});

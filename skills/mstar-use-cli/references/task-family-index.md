@@ -5,7 +5,7 @@
 ## Index
 
 Start with the intended action, not a preflight chain: ref/token/operation id derive when unambiguous; explicit values validate. Pass --plan for row actions (select workflow when needed); prepare fills missing facts, defaults need no ceremony.
-The CLI publishes each command's owning skill (`details.skill` on refusals; `Skill:` in `--help`); read that skill for semantics. This table owns task→family grouping only.
+The CLI publishes each command's owning skill (`details.skill` on refusals; `Skill:` in `--help`); read it for semantics. This table owns task→family grouping.
 
 Red: safety/merge/store locks, `verify.packet-contaminated`, `coordination.steering-unresolved`. Yellow (`recovery.warnings[]`): QC/PM Acceptance, plan-quality lints, compass headers, missing CPs/manifest, `delivery.merge-unverified-locally`.
 
@@ -41,7 +41,8 @@ Red: safety/merge/store locks, `verify.packet-contaminated`, `coordination.steer
 | Resolve the harness / plan / SDD / workflow / project / specs / knowledge / adr dirs; check that resolved result paths are committable and process state stays in the control root | `mstar harness paths`, `mstar harness paths --check` |
 | Read/export or mutate issues in the repository collaboration issue store (`add` / `list` / `show` / `occurrence` / `triage` / `close` / `move` / `waive` / `duplicate` / `supersede` / `link` / `export`) | `mstar issue …` |
 | Serve the read-only local dashboard (issues, execution views, issue-flow chart) on `127.0.0.1` | `mstar dashboard` |
-| Create, update, or assign project milestones (structured project goals); read milestone rollups | the `milestone` group (`add` / `update` / `assign` / `list` / `status`) |
+| Serve the Owner preview/decision workbench; list decisions/receipts | `mstar view serve`, `mstar view decisions` |
+| Create/update/assign project milestones; read rollups | the `milestone` group (`add` / `update` / `assign` / `list` / `status`) |
 | Detect the active host; resolve a loaded skill root | `mstar host detect`, `mstar host skill-root` |
 | Lint harness artifacts by content type | `mstar lint` |
 | Lint a skill's frontmatter and five-question body | `mstar lint --type skill` |

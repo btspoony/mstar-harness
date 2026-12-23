@@ -93,18 +93,7 @@ function hrefFor(root: ViewRoot, relPath: string): string {
   return `/view/${root}/${relPath.split("/").map(encodeURIComponent).join("/")}`;
 }
 
-function frontmatterCard(frontmatter: Record<string, unknown>): string {
-  const entries = Object.entries(frontmatter);
-  if (entries.length === 0) return "";
-  const rows = entries
-    .map(([key, value]) => `<li><code>${escapeHtml(key)}</code>: ${escapeHtml(typeof value === "string" ? value : JSON.stringify(value))}</li>`)
-    .join("");
-  const summary = entries.find(([key]) => key === "status" || key === "revision") ?? entries[0]!;
-  const summaryText = `${summary[0]}: ${typeof summary[1] === "string" ? summary[1] : JSON.stringify(summary[1])}`;
-  return `<details class="frontmatter"><summary>${escapeHtml(summaryText)}</summary><ul>${rows}</ul></details>\n`;
-}
-
-/** Render a view document offline to HTML with frontmatter card, TOC, and rewritten links. */
+/** Render a view document offline to HTML with TOC and rewritten links; frontmatter is returned as data for the client card. */
 export function renderViewMarkdown(input: RenderViewMarkdownInput): ViewRenderedDocument {
   const { roots, root, relPath, source } = input;
   const { frontmatter, body } = extractFrontmatter(source);
@@ -221,6 +210,6 @@ export function renderViewMarkdown(input: RenderViewMarkdownInput): ViewRendered
     }
   };
 
-  const html = frontmatterCard(frontmatter) + renderChildren((tree as Root).children);
+  const html = renderChildren((tree as Root).children);
   return { frontmatter, html, toc, links };
 }

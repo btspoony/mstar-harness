@@ -171,7 +171,7 @@ export function buildPacketCatalog(roots: ViewRoots, secret: string): PacketCata
       ...(packet.evidence !== undefined ? { evidence: packet.evidence } : {}),
       pendingCount: pending.length,
       files: packet.files.map((file) => {
-        const relPath = `${packet.relPath}/${file.relPath}`.replace(/^\/+/, "");
+        const relPath = packet.standalone === true ? packet.relPath : `${packet.relPath}/${file.relPath}`.replace(/^\/+/, "");
         const sandboxCapability =
           file.kind === "prototype" ? directoryCapabilities.get(prototypeDirOf(file.relPath)) : undefined;
         return {
@@ -208,10 +208,11 @@ export function createPacketCatalogCache(
   };
 }
 
-/** Read the append-only owner decision history across the three roots. */
+/** Read the append-only owner decision history for bundle packets under the notes and evidence view roots. */
 export function readDecisionRecords(roots: ViewRoots): OwnerDecisionRecord[] {
   const records: OwnerDecisionRecord[] = [];
   for (const packet of buildPacketIndex(roots)) {
+    if (packet.root === "iterations" || packet.standalone === true) continue;
     records.push(...readOwnerDecisions(packet.bundleDir).records);
   }
   return records;
@@ -310,6 +311,14 @@ export function appendDecision(
       "restart mstar view without --read-only to record owner decisions",
     );
   }
+  if (input.bundleId.startsWith("iterations:")) {
+    return refuse(
+      "view.iterations-read-only",
+      input.bundleId,
+      "iteration packets are outside the notes/evidence owner-decision boundary",
+      "record owner decisions against a bundle under notes or evidence instead of iterations",
+    );
+  }
   const packets = buildPacketIndex(roots);
   const packet = packets.find((candidate) => candidate.bundleId === input.bundleId);
   if (!packet) {
@@ -318,6 +327,14 @@ export function appendDecision(
       input.bundleId,
       "bundle is not present in notes, iterations, or evidence",
       "refresh the packet list and pick an existing bundle",
+    );
+  }
+  if (packet.standalone === true) {
+    return refuse(
+      "view.standalone-browse-only",
+      input.bundleId,
+      "standalone dated notes are browse-only and accept no owner decisions",
+      "open a bundle directory under notes or evidence and record the decision there",
     );
   }
   const activeSameKey = readOwnerDecisions(packet.bundleDir).active.filter(
