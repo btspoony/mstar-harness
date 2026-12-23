@@ -45,8 +45,8 @@ export type IssueFilters = {
 export type IssueQuery = { filters: IssueFilters; offset: number };
 
 /**
- * List defaults: open-only across the repository. The dashboard's `D17`
- * ordering (open across the repository) is what makes the landing list answer
+ * List defaults: open-only across the repository. The dashboard's
+ * open-across-the-repository ordering is what makes the landing list answer
  * "what is wrong".
  */
 export const DEFAULT_ISSUE_FILTERS: Readonly<IssueFilters> = Object.freeze({
