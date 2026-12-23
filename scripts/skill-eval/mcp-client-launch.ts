@@ -13,7 +13,7 @@ interface McpLaunchConfig {
   args: string[];
 }
 
-export type ScriptedMcpAction =
+type ScriptedMcpAction =
   | Readonly<{ method: "tools/list" }>
   | Readonly<{ method: "tools/call"; name: string; arguments?: Record<string, unknown> }>;
 
@@ -23,7 +23,7 @@ export const MCP_GUESS_PATH_ACTIONS = [
   { method: "tools/call", name: "mstar_schema", arguments: { action: "schema", family: "issue" } },
 ] as const satisfies readonly ScriptedMcpAction[];
 
-export interface McpClientLaunchOptions {
+interface McpClientLaunchOptions {
   cliPath: string;
   actions?: readonly ScriptedMcpAction[];
   nodePath?: string;
@@ -133,12 +133,12 @@ export function summarizeMcpExchanges(exchanges: readonly McpExchangeOutcome[]):
   ].join("\n");
 }
 
-export interface McpRpcRequest {
+interface McpRpcRequest {
   id: number;
   response: Promise<McpJsonRpcResponse>;
 }
 
-export interface McpRpcDispatcher {
+interface McpRpcDispatcher {
   request(method: string, params: Record<string, unknown>): McpRpcRequest;
   receive(response: McpJsonRpcResponse): void;
   stop(reason: Error): void;
