@@ -5,8 +5,8 @@ import type { IssueFlowSeries } from "../view-model/overview.ts";
  *
  * The overview draws this same series as a chart. The issues screen shows it as a table,
  * because that screen is for reading exact counts: five numbers per bucket, which a 132px
- * sparkline cannot state. `product.css` already carries `.mini-table` (the compass
- * milestones use it), so this adds markup, not styling.
+ * sparkline cannot state. `product.css` already carries `.mini-table`, so this
+ * adds markup, not styling.
  */
 export type IssueFlowTableCopy = {
   readonly columns: {
