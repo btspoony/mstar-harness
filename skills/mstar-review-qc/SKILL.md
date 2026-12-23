@@ -67,7 +67,7 @@ Dual override 的 initial wave 需要两个角色 ID 分别为 `qc-specialist`�
 - **截断报告保留 verdict**：席位触达预算并声明 `Truncated coverage:` 时，其 verdict 仍有效，不升级为 `Unconfirmed`（`Unconfirmed` 专指证据通道失败）。
 - **未覆盖范围阻断批准**：verdict 只覆盖已审范围；Assignment 范围未完整覆盖时 gate decision 不能为 `Approve`。PM 二选一：按 targeted re-review 补完未覆盖范围，或显式收窄 `Review range` 并把依据记入 `qc-consolidated.md` 后再收敛，其余截断范围如实标为 `unreviewed`。
 
-> **Engine check:** run `mstar review validate-qc-report <report.md>` on dispatched seat reports (`validateQcReport`; skipped when `--pr-bot` + `--risks none` selects 0 seats; lint warnings soft-land as `completion.qc-advisory`), and `mstar roles dispatch <assignment-file>` (`budget` + `return_shape` or `task_budget` → `mstar-roles/references/project-manager/dispatch-and-assignment.md`). On `roles dispatch` `fail`, fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+> **Engine check:** run `mstar review validate-qc-report <report.md>` on dispatched seat reports (`validateQcReport`; skipped when `--pr-bot` + `--risks none` selects 0 seats; lint warnings soft-land as `completion.qc-advisory`), and `mstar roles dispatch <assignment-file>` (`budget` + `return_shape` or `task_budget` → `mstar-dispatch-gates/references/dispatch-and-assignment.md`). On `roles dispatch` `fail`, fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 ## 证据规则（PM · consolidated 输入）
 
@@ -81,7 +81,7 @@ Plan 全部 task 完成后 → PM 按 `mstar review seats` 定座次（`--pr-bot
 
 ## References
 
-- Leaf QC 执行（checklist / 报告模板 / 透镜）→ **`mstar-roles/references/qc-specialist/`**：本席执行 QC 检查、取报告模板或选透镜时打开
+- Leaf QC 执行（checklist / 报告模板 / 透镜）→ **`mstar-roles/references/qc-specialist/`**；汇总/残差 → **`references/qc-and-residuals.md`**：执行或汇总 QC 时打开
 - 捕获契约（唯一权威）→ **`mstar-collaboration`「Issue capture」**
 - Per-task review（L2，implement 波次内）→ **`mstar-sdd`**
 - Review bundle 命名与 QC 触发时机 → **`mstar-artifacts/references/plan-files-and-reports.md`**：排 QC 波次或给 review 报告命名时打开

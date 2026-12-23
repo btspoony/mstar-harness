@@ -22,9 +22,9 @@ Read `mstar-harness-core` first. Load only the current phase topic: paths → `m
 | **start** | `mstar-prepare` + `references/phase-1-prepare.md`（§1.1–§1.6） |
 | **execute / resume** | `references/phase-2-worktree-lease.md`（§2.0 五道闸、§2.1–§2.5、delivery-only 恢复） |
 | **close** | `references/phase-3-iteration-close.md`（§3.0–§3.5 specs/ADR promotion） |
-| **PR delivery**（PR / merge-ready） | `mstar-roles/references/project-manager/pr-delivery.md` |
+| **PR delivery**（PR / merge-ready） | `mstar-delivery/references/pr-delivery.md` |
 | **stack** | `references/pr-stack.md`（layer PR、tracker、整链证明） |
-| **Workflow Close Out** | `mstar-roles/references/project-manager/workflow-close.md` |
+| **Workflow Close Out** | `mstar-artifacts/references/workflow-close.md` |
 | **PR helper** | `references/pr-helper-discovery.md` |
 
 ## Phase transition gates（HARD — 防跳步）

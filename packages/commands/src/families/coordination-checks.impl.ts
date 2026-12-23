@@ -210,7 +210,7 @@ async function pushCheckGhJson(
 }
 
 function checkRunsPage(value: unknown): unknown[] | undefined {
-  // see skills/mstar-roles/references/project-manager/pr-delivery.md (Push cadence)
+  // see skills/mstar-delivery/references/pr-delivery.md (Push cadence)
   if (Array.isArray(value)) return value;
   if (value === null || typeof value !== "object" || !("check_runs" in value)) return undefined;
   const runs = value.check_runs;

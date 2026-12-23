@@ -370,7 +370,7 @@ export type WorkflowExecutionPolicy = {
   plan_parallelism?: unknown;
   worktree_mode?: unknown;
   push_policy?: unknown;
-  /** see skills/mstar-roles/references/project-manager/pr-delivery.md — the iteration's authored merge authorization policy. */
+  /** see skills/mstar-delivery/references/pr-delivery.md — the iteration's authored merge authorization policy. */
   pr_merge_policy?: unknown;
 };
 

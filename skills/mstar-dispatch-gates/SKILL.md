@@ -62,7 +62,7 @@ Methods state *how*; this matrix decides *who* may fan out seats, post a review,
 
 - 派发以**真实 invoke** 计数：Assignment 已写、invoke 为零（paste-only）或漏写角色绑定字段导致静默回退 generic worker，均判 **dispatch-incomplete**，不得进入下一 gate。
 
-> **Engine check:** run `mstar roles dispatch <assignment-file> [--branch <branch>]` to validate the Assignment front matter (field contract → `mstar-roles/references/project-manager/dispatch-and-assignment.md` § Assignment Template (Canonical); default-branch gate → `mstar-branch-worktree/references/branch-authorization-and-policy.md` § "Git 功能分支门禁（业务仓库）"). On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+> **Engine check:** run `mstar roles dispatch <assignment-file> [--branch <branch>]` to validate the Assignment front matter (field contract → `mstar-dispatch-gates/references/dispatch-and-assignment.md` § Assignment Template (Canonical); default-branch gate → `mstar-branch-worktree/references/branch-authorization-and-policy.md` § "Git 功能分支门禁（业务仓库）"). On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 - 同仓写隔离在 invoke 前由 `mstar worktree verify`（L1/L2/delivery-check）验证；红最终树阻断派发或发布（完整说明 → **`references/parallel-and-qc-dispatch.md`**）。
 - Leaf 命令可达性与 CLI/MCP 分歧由 `packages/commands/src/coordinator-seat.test.ts` 的现算 corpus 断言钉住（→ **`references/leaf-executor-contract.md`**）。
 

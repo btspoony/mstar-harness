@@ -2,7 +2,7 @@
 
 Status: implemented — `orche` denies PR Merge Sign-Off by default and may sign off an exact PR and current head SHA only under explicit, recorded opt-in Owner delegation while keeping deterministic gates and human-Owner-only waivers mandatory.
 Date: 2026-12-19
-Scope: `skills/orche/SKILL.md`, `skills/orche/references/wish-handoff.md`, `skills/orche/references/report.md`, `skills/mstar-dispatch-gates/SKILL.md`, `skills/mstar-harness-core/references/entry-contract.md`, `skills/pm-iteration/references/entry-modes.md`, `skills/mstar-roles/references/project-manager/pr-delivery.md`, and `AGENTS.md`.
+Scope: `skills/orche/SKILL.md`, `skills/orche/references/wish-handoff.md`, `skills/orche/references/report.md`, `skills/mstar-dispatch-gates/SKILL.md`, `skills/mstar-harness-core/references/entry-contract.md`, `skills/pm-iteration/references/entry-modes.md`, `skills/mstar-delivery/references/pr-delivery.md`, and `AGENTS.md`.
 
 ## Problem
 

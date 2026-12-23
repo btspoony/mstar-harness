@@ -7,15 +7,15 @@ description: "Use only when the user explicitly starts a review→fix loop on an
 
 ## Load Order
 
-Lifecycle-independent (Layer 3 pure domain method). Load on demand from the calling identity; read `mstar-harness-core` only on demand for a lifecycle or authorization conflict. Review method: `mstar-audit` (`pr` variant → `mstar-audit/references/pr-review.md`). Load on demand when dispatching fixes, enforcing push cadence, or consuming `reviewed-auto` merge auth: `mstar-roles/references/project-manager/pr-delivery.md`, `mstar-branch-worktree`, `mstar-dispatch-gates`.
+Lifecycle-independent (Layer 3 pure domain method). Load on demand from the calling identity; read `mstar-harness-core` only on demand for a lifecycle or authorization conflict. Review method: `mstar-audit` (`pr` variant → `mstar-audit/references/pr-review.md`). Load on demand when dispatching fixes, enforcing push cadence, or consuming `reviewed-auto` merge auth: `mstar-delivery/references/pr-delivery.md`, `mstar-branch-worktree`, `mstar-dispatch-gates`.
 
 The external review-seat channel is optional. PM orchestrates, implementers fix, review seats stay read-only.
 
 ## Scope
 
-The review→fix loop is lifecycle-independent (no `store.db`, plan, or `Done` required on an explicit user/`orche`/`mgr` run); seat, fix, and push permissions obey Layer 0 (`mstar-dispatch-gates`). Enter only on explicit request to loop review→fix on an existing ready PR, or when an active iteration recorded `pr_merge_policy: reviewed-auto` at Phase 1. Never under `reviewed-bot`: an attached review bot owns review production there, so findings are triaged under `mstar-roles/references/project-manager/pr-delivery.md`「Review paths and surfaces」. This is not routine review and never self-starts.
+The review→fix loop is lifecycle-independent (no `store.db`, plan, or `Done` required on an explicit user/`orche`/`mgr` run); seat, fix, and push permissions obey Layer 0 (`mstar-dispatch-gates`). Enter only on explicit request to loop review→fix on an existing ready PR, or when an active iteration recorded `pr_merge_policy: reviewed-auto` at Phase 1. Never under `reviewed-bot`: an attached review bot owns review production there, so findings are triaged under `mstar-delivery/references/pr-delivery.md`「Review paths and surfaces」. This is not routine review and never self-starts.
 
-Under a recorded Layer 2 `reviewed-auto`, this loop is the iteration's review gate and its `ship it` row grants merge auth per `mstar-roles/references/project-manager/pr-delivery.md`「Merge authorization」. Outside it, `ship it` authorizes neither merge nor lifecycle Done.
+Under a recorded Layer 2 `reviewed-auto`, this loop is the iteration's review gate and its `ship it` row grants merge auth per `mstar-delivery/references/pr-delivery.md`「Merge authorization」. Outside it, `ship it` authorizes neither merge nor lifecycle Done.
 
 - Resolve `pr:<n>`, else a branch with an open PR. On failure or draft PR, refuse with actual cause and accepted forms (`pr:<n>` or open, ready PR branch); supply target or mark ready and retry.
 - Optional tier: `quick`, `default`, or `deep`; else use § Review depth (tiers).
@@ -59,7 +59,7 @@ Leftover `unmet` acceptance criteria are separate tally increments, not findings
 
 | PR context | Head and fix site |
 | --- | --- |
-| Iteration PR | PR head = that PR's layer ref `iteration-stack/<workflow-id>/sNN`; edit and commit in a fix feature worktree, then that PR's single pusher merges the fix into its layer ref and the coordinator propagates the delivery-line update to affected upper layers per `mstar-iteration/references/pr-stack.md`「Propagation」. Follow `mstar-roles/references/project-manager/pr-delivery.md`「Fix boundary」. |
+| Iteration PR | PR head = that PR's layer ref `iteration-stack/<workflow-id>/sNN`; edit and commit in a fix feature worktree, then that PR's single pusher merges the fix into its layer ref and the coordinator propagates the delivery-line update to affected upper layers per `mstar-iteration/references/pr-stack.md`「Propagation」. Follow `mstar-delivery/references/pr-delivery.md`「Fix boundary」. |
 | Standalone `development` plan | PR head = registered `branch.work`; commits land in a dedicated worktree checked out on that branch, never the primary checkout. |
 
 The iteration merge ritual is not generalized to standalone plans.
@@ -86,6 +86,6 @@ Return the PR identity and current head, latest report path and review URL, tall
 ## References
 
 - open when running a review seat or synthesizing its verdict — Review, tier inference, revalidation, settlement, tally, new COMMENT posting and report archival → `mstar-audit` → `mstar-audit/references/pr-review.md` §§ Re-review (same target, later head), Verdict synthesis, Review depth (tiers), Comment posting, Local report archive.
-- open when a verdict turns into an iteration fix batch — Iteration-only delivery fix and shared push timing → `mstar-roles` → `mstar-roles/references/project-manager/pr-delivery.md`「Fix boundary」/「Push cadence」; legal STOP semantics → `mstar-iteration/references/command-shared-invariants.md`.
+- open when a verdict turns into an iteration fix batch — Iteration-only delivery fix and shared push timing → `mstar-delivery/references/pr-delivery.md`「Fix boundary」/「Push cadence」; legal STOP semantics → `mstar-iteration/references/command-shared-invariants.md`.
 - Checkout/write-domain ownership → `mstar-branch-worktree`; Assignment and dispatch shape → `mstar-dispatch-gates`.
 - open when the review runs on a separate live seat — External review-seat channel round contract → `references/external-review-seat.md`; carrier mechanics → `orche/references/channel.md`.

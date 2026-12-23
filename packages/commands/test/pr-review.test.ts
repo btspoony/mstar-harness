@@ -295,7 +295,7 @@ describe("pr-review command family", () => {
     const { context, calls } = fixture();
     const refused = await command("pr.review.post").execute({ pr: "42", bodyFile: "body.md", provider: "nope" }, context);
     expect(refused).toMatchObject({ status: "refused", code: "pr.review.post.unsupported-provider", exitCode: 1 });
-    // see skills/mstar-roles/references/project-manager/pr-delivery.md
+    // see skills/mstar-delivery/references/pr-delivery.md
     // why: the provider is refused before any file read or transport call.
     expect(calls).toHaveLength(0);
     expect(refused.status === "ok" ? "" : refused.message).toContain("nope");
@@ -303,20 +303,20 @@ describe("pr-review command family", () => {
     expect(details).toMatchObject({ provider: "nope" });
     expect(details.registered).toEqual(expect.arrayContaining(["github"]));
     const recovery = refused.status === "ok" ? "" : (refused.details?.recovery as string | undefined) ?? "";
-    // see skills/mstar-roles/references/project-manager/pr-delivery.md
+    // see skills/mstar-delivery/references/pr-delivery.md
     // Typo reading: the registered ids still name the correction.
     expect(recovery).toContain("github");
     expect(recovery).toContain("--provider <id>");
-    // see skills/mstar-roles/references/project-manager/pr-delivery.md
+    // see skills/mstar-delivery/references/pr-delivery.md
     // why: github is listed to fix a typo, never as a suggestion that gh can
     // post to a GitLab MR — the publisher must match the target forge.
     expect(recovery).toContain("matches the target forge");
-    // see skills/mstar-roles/references/project-manager/pr-delivery.md
+    // see skills/mstar-delivery/references/pr-delivery.md
     // Forge reading: an unsupported forge posts through the project's own
     // tooling per pr-delivery.md, and STOPs without a documented equivalent.
     expect(recovery).toContain("pr-delivery.md");
     expect(recovery).toContain("STOP");
-    // see skills/mstar-roles/references/project-manager/pr-delivery.md
+    // see skills/mstar-delivery/references/pr-delivery.md
     // why: the retry keeps the caller's other arguments, so the findings flag
     // is named only when the caller supplied it — never dropped silently.
     expect(recovery).toContain("keeping the original arguments and replacing only the provider id");

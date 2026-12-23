@@ -30,7 +30,7 @@ Direct skill entry defaults to `interactive` direction lock; explicit caller opt
 | **范围 / Plans / 里程碑 / 验收标准 / 非目标** | 锁定的 spec 点、预期 plan 列表、交付节点、迭代级 Done 与排除项 |
 | **Roadmap 上下文** | 来自 store envelope Direction 与仓库 `milestones`（引用 ID 与 issue 证据；区别于 compass `## Milestones`） |
 | **Delivery branch policy** | `iteration_base_branch`（delivery 起点 / 注册 `branch.base`）、`target_branch`（PR 目标） |
-| **PR merge policy** | 三选一写入 compass frontmatter `pr_merge_policy` 与 `## Decisions`（含 `source`）：`reviewed-auto`（`mstar-pr-loop`）/ `reviewed-bot`（挂载外部 review bot）/ `owner-gated`（人类 owner 批准当前 head）。`interactive` 与用户确认；`autonomous` 按 `references/autonomous-direction-lock.md` 推荐并记录 rationale。不静默默认；谓词 → `mstar-roles/references/project-manager/pr-delivery.md`「Merge authorization」 |
+| **PR merge policy** | 三选一写入 compass frontmatter `pr_merge_policy` 与 `## Decisions`（含 `source`）：`reviewed-auto`（`mstar-pr-loop`）/ `reviewed-bot`（挂载外部 review bot）/ `owner-gated`（人类 owner 批准当前 head）。`interactive` 与用户确认；`autonomous` 按 `references/autonomous-direction-lock.md` 推荐并记录 rationale。不静默默认；谓词 → `mstar-delivery/references/pr-delivery.md`「Merge authorization」 |
 | **Scale budget**（可选） | 仅显式 `autonomous` 适用（只计业务 plan：`S`=1 / `M`=2–3 / `L`=3–4 / `XL`>4）；详见 `references/autonomous-direction-lock.md` |
 
 ### Direction lock modes

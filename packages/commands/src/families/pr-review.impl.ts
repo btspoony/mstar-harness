@@ -565,13 +565,13 @@ async function execute(verb: Verb, input: Input, context: InvocationContext, com
       if (publisher === undefined) {
         const registered = registeredReviewPublisherIds();
         const recovery = input.findings !== undefined
-          ? "If the provider id is a typo, rerun with a registered provider id (github): Run mstar pr review post --pr <n> --body-file <file> [--findings <file.json>] --provider <id>, keeping the original arguments and replacing only the provider id. A registered id may be selected only when it matches the target forge's provider. For a forge no registered adapter serves, post the review with the project's own tooling per skills/mstar-roles/references/project-manager/pr-delivery.md (posting adds no authorization step of its own); when no documented equivalent exists, STOP — never post by hand."
-          : "If the provider id is a typo, rerun with a registered provider id (github): Run mstar pr review post --pr <n> --body-file <file> --provider <id>, keeping the original arguments and replacing only the provider id. A registered id may be selected only when it matches the target forge's provider. For a forge no registered adapter serves, post the review with the project's own tooling per skills/mstar-roles/references/project-manager/pr-delivery.md (posting adds no authorization step of its own); when no documented equivalent exists, STOP — never post by hand.";
+          ? "If the provider id is a typo, rerun with a registered provider id (github): Run mstar pr review post --pr <n> --body-file <file> [--findings <file.json>] --provider <id>, keeping the original arguments and replacing only the provider id. A registered id may be selected only when it matches the target forge's provider. For a forge no registered adapter serves, post the review with the project's own tooling per skills/mstar-delivery/references/pr-delivery.md (posting adds no authorization step of its own); when no documented equivalent exists, STOP — never post by hand."
+          : "If the provider id is a typo, rerun with a registered provider id (github): Run mstar pr review post --pr <n> --body-file <file> --provider <id>, keeping the original arguments and replacing only the provider id. A registered id may be selected only when it matches the target forge's provider. For a forge no registered adapter serves, post the review with the project's own tooling per skills/mstar-delivery/references/pr-delivery.md (posting adds no authorization step of its own); when no documented equivalent exists, STOP — never post by hand.";
         return refusalEnvelope({
           command: id, status: "refused", code: `${id}.unsupported-provider`, exitCode: 1,
           message: `pr-review posting provider ${providerId} is not registered`,
           details: { provider: providerId, registered },
-          // see skills/mstar-roles/references/project-manager/pr-delivery.md
+          // see skills/mstar-delivery/references/pr-delivery.md
           // why: an id that names a different forge is not a typo to correct — a
           // registered publisher can only post to its own forge's PR, so the
           // recovery must route an unsupported forge to the documented

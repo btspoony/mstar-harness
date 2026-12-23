@@ -43,5 +43,5 @@ Lifecycle-independent (Layer 3 pure domain method). Load on demand from the call
 | Direct forensics slice (7 Performance Mantras, Trace-to-SQLite, live diagnosis) | `references/direct/perf-forensics.md` |
 | Vetting any benchmark, before/after PR claim, library/config comparison, or hillclimb harness before freezing | `references/benchmark-checklist.md` |
 | Ordering optimization ideas (7 Performance Mantras), querying cpuprofile/heapsnapshot/trace/spindump via SQLite, live runtime forensics, or running a hillclimb loop | `references/hillclimb-and-forensics.md` |
-| Formatting the performance evidence section of a PR description | `mstar-roles/references/project-manager/pr-description.md` (§ Evidence) |
+| Formatting the performance evidence section of a PR description | `mstar-delivery/references/pr-description.md` (§ Evidence) |
 | Collecting or independently judging non-perf product evidence | `mstar-verification` |

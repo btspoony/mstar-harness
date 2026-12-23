@@ -6,7 +6,7 @@ Field semantics → `mstar-artifacts/references/status-and-residuals.md`; CLI sh
 
 ## When it applies
 
-Applies to Phase 2 (after Phase 1 via `pm-iteration`). Worktree isolation defaults remain active unless this turn explicitly passes `Worktree mode: waived` (§ Waiver); `Plan parallelism: serial` only serializes cross-plan implement scheduling and does not waive checkout isolation or serial delivery merges. 已发布 layer 的 merge-ready 修复走独立 fix feature worktree，不直接改 delivery checkout（`mstar-iteration/references/pr-stack.md`「Propagation」、`mstar-roles/references/project-manager/pr-delivery.md`「Fix boundary」）。
+Applies to Phase 2 (after Phase 1 via `pm-iteration`). Worktree isolation defaults remain active unless this turn explicitly passes `Worktree mode: waived` (§ Waiver); `Plan parallelism: serial` only serializes cross-plan implement scheduling and does not waive checkout isolation or serial delivery merges. 已发布 layer 的 merge-ready 修复走独立 fix feature worktree，不直接改 delivery checkout（`mstar-iteration/references/pr-stack.md`「Propagation」、`mstar-delivery/references/pr-delivery.md`「Fix boundary」）。
 
 **Findings cleanup（默认 `allow-residual`）**：open finding 先经 `mstar plan issue-add` 捕获为 store issue 再离 InReview，披露 id / severity / 跟踪位置；`zero-residual` 仅显式 opt-in（`mstar-artifacts`「Findings cleanup modes」）。
 

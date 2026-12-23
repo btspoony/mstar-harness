@@ -6,8 +6,8 @@
  * - skills/mstar-iteration/SKILL.md — §1.3 fields, phase transition gates, §2.6
  * - skills/mstar-iteration/references/iteration-compass-template.md — Fields guide
  * - skills/mstar-iteration/references/phase-3-iteration-close.md — §3.1, §3.5
- * - the project-manager `pr-delivery.md`「Push cadence」push gate 1 + 2
- * - the project-manager `workflow-close.md`「Cleanup handoff」+「Evidence」
+ * - `mstar-delivery/references/pr-delivery.md`「Push cadence」push gate 1 + 2
+ * - `mstar-artifacts/references/workflow-close.md`「Cleanup handoff」+「Evidence」
  */
 import { readFileSync } from "node:fs";
 import { parseDocumentFrontmatterEntries, setOwn } from "../../kernel/document-frontmatter.js";
@@ -756,7 +756,7 @@ export type PushCheckCommit = Readonly<{ sha: string; checkRuns: readonly PushCh
 export type PushCheckInspectorBlocker = Readonly<{ sha: string; name: string; status: string }>;
 
 /**
- * see skills/mstar-roles/references/project-manager/pr-delivery.md (Push cadence)
+ * see skills/mstar-delivery/references/pr-delivery.md (Push cadence)
  * Return every `mstar-inspector*` check-run that has not reached `completed`.
  */
 export function pushCheckInspectorBlockers(commits: readonly PushCheckCommit[]): PushCheckInspectorBlocker[] {

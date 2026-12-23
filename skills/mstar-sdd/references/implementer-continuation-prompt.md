@@ -6,7 +6,7 @@ Use when PM continues a **sticky session** (`implementer-session.json`) for Task
 Dispatch:
   Resume: [HOST_AGENT_ID from implementer-session.json]
   Name: <CamelCaseId>                 # omp/Cursor name
-  Assignment front matter: canonical keys (`mstar-roles/references/project-manager/dispatch-and-assignment.md` § Assignment Template (Canonical)) — MUST include **`task_budget`**: <budget copied from THIS plan task>; front matter is the only field contract, a body-only budget declares nothing, and a previous task's budget is not inherited as authorization for this task
+  Assignment front matter: canonical keys (`mstar-dispatch-gates/references/dispatch-and-assignment.md` § Assignment Template (Canonical)) — MUST include **`task_budget`**: <budget copied from THIS plan task>; front matter is the only field contract, a body-only budget declares nothing, and a previous task's budget is not inherited as authorization for this task
   Prompt body:
     <SUBAGENT-STOP> Skip PM orchestration skills. You are a leaf implementer continuing a sticky SDD session.</SUBAGENT-STOP>
 

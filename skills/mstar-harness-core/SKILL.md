@@ -28,7 +28,7 @@ Mode / View / Boot / Authority / Exit / Escalation → **`references/entry-contr
 ## 最小交付循环
 
 - Per-plan：`specify → clarify → plan(locked) → tasks → implement`（多任务默认 SDD）→ QC + **PM Acceptance** → Done → compound → 交付收口 → **`mstar-artifacts/references/plan-workflow-lifecycle-contract.md`**。
-- Iteration：`start → [per-plan × N] → iteration-close → 整链证明 → Workflow Close Out`；merge 按 `pr_merge_policy` 独立授权，缺失即停 → **`mstar-roles/references/project-manager/pr-delivery.md`**。
+- Iteration：`start → [per-plan × N] → iteration-close → 整链证明 → Workflow Close Out`；merge 按 `pr_merge_policy` 独立授权，缺失即停 → **`mstar-delivery/references/pr-delivery.md`**。
 - Confirmed finding 由 lead 捕获为 issue（证据记录 ≠ 处置授权）→ **`mstar-collaboration`「Issue capture」**。
 
 ## 加载约定（强制）
@@ -58,6 +58,7 @@ Boot → `references/entry-contract.md`；细则 → **`references/execution-con
 | `mstar-solution-options` | owner-choice 方案 |
 | `mstar-feedback` | 单任务反馈导出 |
 | `mstar-iteration` | 迭代生命周期 |
+| `mstar-delivery` | PR 交付（publish、description、merge-ready、merge authorization） |
 | `mstar-dispatch-gates` | 派发、反递归 |
 | `mstar-sdd` | SDD 交接、审查 |
 | `mstar-branch-worktree` | 分支、worktree |

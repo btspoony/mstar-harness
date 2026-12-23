@@ -1,6 +1,6 @@
 # Public PR Description Contract
 
-Use this body interface when opening a standalone development PR or an iteration PR. Readers should understand the change and its evidence without reading the diff. It adds no receipt, validator or hash requirement and changes no merge authorization; a `verification_surface: visual` plan's publication gate is owned by `pr-delivery.md` § Publish the PR. When a later push (including review fixes) invalidates published Evidence, Visual evidence, Untested or Open findings, refresh those sections in the same PR body. Write the following in order.
+Use this body interface when opening a standalone development PR or an iteration PR. Readers should understand the change and its evidence without reading the diff. It adds no receipt, validator or hash requirement and changes no merge authorization; a `verification_surface: visual` plan's publication gate is owned by `references/pr-delivery.md` § Publish the PR. When a later push (including review fixes) invalidates published Evidence, Visual evidence, Untested or Open findings, refresh those sections in the same PR body. Write the following in order.
 
 ## First line
 
@@ -15,7 +15,7 @@ Show actual, comparable before/after observations proving this change works, not
 - Performance: a before/after table from the same machine, dataset and command, stating the conditions.
 - Documentation or agent instructions: before/after counts from scoped static checks; these do not prove runtime compliance.
 
-Check selection belongs to the seat that produces the evidence; this interface specifies what readers see. Real-browser/E2E work beyond the plan's owner-confirmed `verification_surface: visual` capture task still needs separate authorization under `references/project-manager/acceptance.md` § Narrow acceptance-execution exception. Disclose unavailable evidence under Untested rather than inventing results or expanding verification authority.
+Check selection belongs to the seat that produces the evidence; this interface specifies what readers see. Real-browser/E2E work beyond the plan's owner-confirmed `verification_surface: visual` capture task still needs separate authorization under `mstar-roles/references/project-manager/acceptance.md` § Narrow acceptance-execution exception. Disclose unavailable evidence under Untested rather than inventing results or expanding verification authority.
 
 ## Visual evidence
 
@@ -31,7 +31,7 @@ List what was not verified, carrying forward PM Acceptance's unverified ACs and 
 
 ## Open findings
 
-List every open issue linked to the delivered plan(s) with its severity, tracking location and blocker-defer flag, or write `N/A — none open`. This applies to standalone and iteration PRs alike; the disclosure contract is `references/project-manager/qc-and-residuals.md`.
+List every open issue linked to the delivered plan(s) with its severity, tracking location and blocker-defer flag, or write `N/A — none open`. This applies to standalone and iteration PRs alike; the disclosure contract is `mstar-review-qc/references/qc-and-residuals.md`.
 
 ## Merge danger
 
@@ -39,6 +39,6 @@ Write `Door: one-way | two-way` and one `Blast radius` line naming the affected 
 
 ## Iteration-only additions
 
-Include the `pr_merge_policy` required by `mstar-roles/references/project-manager/pr-delivery.md`「Publish the PR」item 5; its definition stays there. For a layer PR also state the stack position: iteration id, layer order, predecessor PR and accountable plan (`mstar-iteration/references/pr-stack.md`「Opening」). Standalone PRs do not invent a compass or iteration policy.
+Include the `pr_merge_policy` required by `mstar-delivery/references/pr-delivery.md`「Publish the PR」item 5; its definition stays there. For a layer PR also state the stack position: iteration id, layer order, predecessor PR and accountable plan (`mstar-iteration/references/pr-stack.md`「Opening」). Standalone PRs do not invent a compass or iteration policy.
 
 Follow the project's title convention when one is declared.
