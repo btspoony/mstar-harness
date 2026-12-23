@@ -509,6 +509,8 @@ describe("sandbox capability routing", () => {
     expect(csp).toContain("default-src 'self'");
     expect(csp).toContain("connect-src 'none'");
     expect(csp).toContain("sandbox allow-scripts");
+    expect(csp).toContain("frame-ancestors 'self'");
+    expect(csp).not.toContain("frame-ancestors 'none'");
     expect(csp).not.toContain("allow-same-origin");
     expect(served.headers["set-cookie"]).toBeUndefined();
 
@@ -555,6 +557,7 @@ describe("sandbox capability routing", () => {
     expect(csp).toContain("img-src 'self' data: blob:");
     expect(csp).toContain("connect-src 'none'");
     expect(csp).toContain("sandbox allow-scripts");
+    expect(csp).toContain("frame-ancestors 'self'");
     expect(csp).not.toContain("allow-same-origin");
   });
 });
