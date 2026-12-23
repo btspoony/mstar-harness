@@ -47,11 +47,11 @@ describe("shipped direct-entry registry", () => {
     expect(result.violations.map((violation) => `${violation.code}: ${violation.message}`)).toEqual([]);
   });
 
-  test("shipped amazing-wish and orche still pass the task-pack gate", () => {
+  test("shipped amazing-wish pack and orche thin entry pass the task-pack gate", () => {
     const corpus = readShippedPackCorpus(SKILLS_ROOT);
     expect(lintTaskPacks(corpus)).toEqual({ ok: true, violations: [] });
     const inventoryRows = rows.map((row) => `${row.form}:${row.name}=${row.closure}`);
-    expect(inventoryRows).toEqual(expect.arrayContaining(["command:amazing-wish=pack", "skill:orche=pack"]));
+    expect(inventoryRows).toEqual(expect.arrayContaining(["command:amazing-wish=pack", "skill:orche=lead"]));
   });
 
   test("the registered-pack table matches each pack's Closure references", () => {
@@ -86,14 +86,15 @@ describe("shipped direct-entry registry", () => {
     expect(result.violations.map((violation) => `${violation.code}: ${violation.message}`)).toEqual([]);
   });
 
-  test("orche-with-wish is retired and its stages live in the orche pack", () => {
+  test("orche-with-wish is retired and its stages live in the orche thin entry", () => {
     const corpus = readShippedPackCorpus(SKILLS_ROOT);
     expect(corpus.files["skills/orche-with-wish/SKILL.md"]).toBeUndefined();
     expect(corpus.commands["commands/orche-with-wish.md"]).toBeUndefined();
     expect(rows.some((row) => row.name === "orche-with-wish")).toBe(false);
     expect(corpus.files["skills/orche/references/wish-handoff.md"]).toBeDefined();
     const card = corpus.files["skills/orche/SKILL.md"] ?? "";
-    expect(card).toContain("references/wish-handoff.md=wish+handoff");
+    expect(card).toContain("references/{channel,carriers,report,wish-handoff,dispatch,anchor-prepare}.md");
+    expect(card).not.toContain("Closure:");
     expect(corpus.files["skills/orche/references/wish-handoff.md"]).toContain("`dry-run`");
   });
 
@@ -116,13 +117,11 @@ describe("shipped direct-entry registry", () => {
     }
   });
 
-  test("the orche card ships under the 3,072-byte ceiling and its report page is routed", () => {
+  test("the orche thin-entry card stays within its byte ceiling and routes its report page on demand", () => {
     const card = readFileSync(join(SKILLS_ROOT, "orche", "SKILL.md"), "utf8");
-    expect(statSync(join(SKILLS_ROOT, "orche", "SKILL.md")).size).toBeLessThanOrEqual(CLOSURE_LIMITS.card);
+    expect(statSync(join(SKILLS_ROOT, "orche", "SKILL.md")).size).toBeLessThanOrEqual(3376);
     expect(card).toContain("Cross-session orchestration only");
-    expect(card).toContain("references/report.md=report");
-    expect(card).toContain("report through `report`");
-    expect(card).toContain("references/report.md=report");
+    expect(card).toContain("| `report` | `references/report.md` |");
     const report = readFileSync(join(SKILLS_ROOT, "orche", "references", "report.md"), "utf8");
     expect(Buffer.byteLength(report)).toBeLessThanOrEqual(CLOSURE_LIMITS.reference);
   });

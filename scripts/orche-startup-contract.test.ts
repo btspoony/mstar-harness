@@ -9,7 +9,7 @@
  *
  * Run: bun test scripts/orche-startup-contract.test.ts
  */
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "bun:test";
@@ -74,6 +74,39 @@ describe("orche pack selection", () => {
   });
 });
 
+describe("Layer 0 thin-entry contract", () => {
+  const orcheCard = readFileSync(join(ROOT, CARD_REL), "utf8");
+  const mgrCard = readFileSync(join(ROOT, "skills/mgr/SKILL.md"), "utf8");
+
+  test("orche is a thin entry: no Closure line, no standalone marker, no delivery core cold load, bytes <= 3376", () => {
+    expect(statSync(join(ROOT, CARD_REL)).size).toBeLessThanOrEqual(3376);
+    expect(orcheCard).not.toContain("Closure:");
+    expect(orcheCard).not.toMatch(/standalone task pack/i);
+    expect(orcheCard).not.toContain("mstar-harness-core");
+    expect(orcheCard).not.toMatch(/\bskill=orche\b/);
+  });
+
+  test("orche Entry and Load Order declare the unified Layer 0 thin-entry closure", () => {
+    expect(orcheCard).toMatch(/## Entry[\s\S]*?- Mode: `orchestration`; View: `none`/);
+    expect(orcheCard).toMatch(/- Boot: cold start loads only `skills\/orche\/SKILL\.md`/);
+    expect(orcheCard).not.toMatch(/- Boot:[^\n]*mstar-harness-core/);
+    expect(orcheCard).toMatch(
+      /## Load Order[\s\S]*On demand: `references\/\{channel,carriers,report,wish-handoff,dispatch,anchor-prepare\}\.md`/,
+    );
+    expect(orcheCard).toMatch(/`mstar-dispatch-gates`/);
+    expect(orcheCard).toMatch(/`mstar-collaboration`/);
+    expect(orcheCard).toMatch(/`mstar-prepare`/);
+    expect(orcheCard).toMatch(/`mstar-delivery` only for PR sign-off verification/);
+  });
+
+  test("mgr cold start loads dispatch gates and workload refs on demand, not delivery core", () => {
+    expect(statSync(join(ROOT, "skills/mgr/SKILL.md")).size).toBeLessThanOrEqual(4351);
+    expect(mgrCard).not.toContain("mstar-harness-core");
+    expect(mgrCard).toMatch(/- Boot: entry \u2192 `mstar-dispatch-gates` \(native subagents per `mstar-host`\)/);
+    expect(mgrCard).toMatch(/## Load Order[\s\S]*Load on demand:/);
+  });
+});
+
 // see skills/orche/references/anchor-prepare.md, skills/mstar-prepare/SKILL.md,
 // skills/mgr/SKILL.md, skills/mstar-dispatch-gates/SKILL.md
 describe("orche anchor-prepare and bounded prototyper contract", () => {
@@ -94,7 +127,7 @@ describe("orche anchor-prepare and bounded prototyper contract", () => {
   });
 
   test("anchor-prepare defines adaptive 3-stage flow, heuristic trigger, dual orchestration and revision loop", () => {
-    expect(orcheCard).toMatch(/references\/anchor-prepare\.md=anchor/);
+    expect(orcheCard).toContain("references/anchor-prepare.md");
     expect(orcheCard).toMatch(/wish -> \[anchor\/prototype\] -> handoff/);
     expect(anchorPrepare).toMatch(/wish -> \[anchor\/prototype\] -> handoff/);
     expect(anchorPrepare).toMatch(/prototyper/i);

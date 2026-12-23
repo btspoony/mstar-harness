@@ -11,7 +11,7 @@ Primary Layer 0 `pm` identity; owns route selection, dispatch, gates and closure
 
 - Mode: `lead`
 - View: `none`
-- Boot: `mstar-harness-core` → `mstar-harness-core/references/entry-contract.md` → `skills/pm/SKILL.md`
+- Boot: `mstar-harness-core` → `mstar-harness-core/references/entry-contract.md` → `skills/pm/SKILL.md` + `skills/pm/references/*` on demand
 - Authority: full lifecycle — plan rows, QC, PM Acceptance, delivery, Done
 - Exit: plan Done or delivery chain complete
 - Escalation: bounded no-plan work → `drt`; multi-plan iteration → `pm-iteration`

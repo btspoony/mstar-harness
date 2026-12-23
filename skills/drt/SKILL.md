@@ -8,7 +8,8 @@ description: "Direct leaf entry: one View completes one bounded unit and ends wi
 ## Entry
 
 - Mode: `direct · read-only` | `direct · writable` | `direct · verification`
-- View: explicit binding wins (a PM Assignment names it), else request shape selects one role
+- View: dynamic leaf role; explicit binding wins (a PM Assignment names it), else request shape selects one role
+- Boot: entry → `skills/drt/SKILL.md`; cold start never loads `mstar-harness-core`, `mstar-roles`, `mstar-host`, `mstar-dispatch-gates`, `mstar-phase-gates`; zero delegation
 - Authority: read-only report / scoped tracked writes / authorized environment checks
 - Exit: read-only report (dispatched review/QC writes its report path), `AC | Evidence | Result` table, or verification evidence report; no Done, plan row or plan QC ownership
 - Escalation: `pm` for a plan/hotfix; `pm-iteration` for iteration work
@@ -23,9 +24,6 @@ description: "Direct leaf entry: one View completes one bounded unit and ends wi
 `mstar roles direct --assignment <file>|--role <id>|--request-kind <kind> [--trigger <token>] [--preset direct|none] [--mode read-only|writable|verification] [--host <host-id>]` resolves the role, prints loaded entries and exit artifact, or refuses with recovery; `--facts` prints the SSOT vocabulary. Flag details → `references/closure-and-request-kinds.md`.
 
 The default corpus is the checkout's `skills/`; `--host omp|opencode|dsh|cursor|agy|codex|qoder` resolves that host's corpus to a concrete root: `omp`, `opencode`, `dsh` and `codex` serve a checkout `skills/` corpus first only when every selected closure target is a readable regular file there; only a selected target that is missing, unreadable or not a regular file permits fallback to an installed corpus that passes the same check, while a readable target whose declared chapter is absent keeps the checkout authoritative and refuses `roles.closure.chapter.missing`; `cursor`, `agy` and `qoder` resolve only their install and refuse when it is absent, even when the invocation directory has skills; the served tree is labelled `host:<id>:checkout` or `host:<id>:installed`; an explicitly selected corpus is never retried; explicit root flags outrank `--host`, and the response names the effective roots and their source.
-
-## Standalone packs
-Standalone task packs keep their own closures and never use this loader; registry → `mstar-harness-core/references/entry-inventory.md`, boot → `mstar-harness-core/references/entry-contract.md` § Standalone task-pack boot.
 
 ## Evidence
 The read-only report (or the Assignment's L2/QC report path), the `AC | Evidence | Result` table with a real check per AC (writable units publish the AC list before the first edit), or the verification evidence report.

@@ -7,14 +7,14 @@ description: "Use for `orche` driving, launching/patrolling/relaying `pm`/`mgr`/
 
 ## Entry
 
-- Mode: `orchestration`; View: none; Exit: report.
+- Mode: `orchestration`; View: `none`; Exit: report.
+- Boot: cold start loads only `skills/orche/SKILL.md`; no delivery core, roles or host skill at cold start.
 - Authority: **Cross-session orchestration only.** Launch lead/`drt` (+`pm`s, `mgr`; `references/dispatch.md`), <=3 read-only `drt`; bounded `drt` `prototyper` in gitignored `{NOTES_DIR}/.../prototypes/` (`references/anchor-prepare.md`). Repo issue/milestone writes only on owner instruction, steering, or triage; `wish` never auto-writes. Never code/branches, plan/execution rows, Layer 2 issues, Done, or merge; opt-in sign-off (`references/wish-handoff.md`).
 - Escalation: delivery -> `pm`/`pm-iteration`; non-delivery -> `mgr`; decision -> Owner.
 
 ## Load Order
 
-- Standalone task pack: stop and hand off lifecycle/auth.
-- Closure: `skill=orche; unconditional=SKILL.md; excluded=mstar-harness-core+mstar-roles+mstar-host; references/channel.md=host-herdr-core+host-herdr+host-rex+host-orca+host-tern+host-tmux; references/carriers.md=carriers; references/report.md=report; references/wish-handoff.md=wish+handoff; references/dispatch.md=dispatch; references/anchor-prepare.md=anchor`
+On demand: `references/{channel,carriers,report,wish-handoff,dispatch,anchor-prepare}.md`, `mstar-dispatch-gates`, `mstar-collaboration`, `mstar-prepare`; `mstar-delivery` only for PR sign-off verification.
 
 ## Workflow
 

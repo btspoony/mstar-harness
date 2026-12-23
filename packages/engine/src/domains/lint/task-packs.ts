@@ -6,11 +6,12 @@
  * Source of truth (semantic SSOT \u2014 this module implements their deterministic
  * rules, it never redefines them):
  * - `mstar-harness-core/references/entry-inventory.md` \u00a7 Entry inventory \u2014 the
- *   registry. Its `Closure` column is the only list of direct entries; a
- *   command-form pack declares its closure in `commands/<name>.md`, a
- *   skill-form pack in `skills/<name>/SKILL.md`.
+ *   registry. Its `Closure` column lists Layer 0 thin entries (`lead`:
+ *   `orche`, `mgr`, `pm`, `pm-iteration`), direct task packs (`pack`, closure
+ *   declared in `commands/<name>.md` or `skills/<name>/SKILL.md`) and the one
+ *   `tracked exception` (`drt`).
  * - `mstar-harness-core/references/entry-contract.md` \u00a7 Standalone task-pack
- *   boot \u2014 the loading contract the closure expresses.
+ *   boot \u2014 the loading contract the direct-pack closure expresses.
  * - the task-pack loading spec (`docs/specs/architecture`, `task-pack-loading`) \u2014
  *   pack structure, budgets, grammar, codes and the edge rule.
  *
@@ -47,6 +48,7 @@ export const CLOSURE_LIMITS = {
 /** see docs/specs/architecture/task-pack-loading.md */
 const EXCLUDED_ORDER = ["mstar-harness-core", "mstar-roles", "mstar-host"] as const;
 
+/** `lead` = non-pack Layer 0 entry (no Closure line); `pack` = bounded direct pack; `tracked exception` = dynamic closure. `drt` stays only so the retired value reports untracked, not malformed. */
 const CLOSURE_VALUES: readonly string[] = ["lead", "pack", "tracked exception", "drt"];
 
 const TOKEN_RE = /^[a-z0-9-]+$/;
@@ -96,7 +98,9 @@ function isDirectMode(mode: string): boolean {
 /**
  * Parse the entry inventory table: `Entry | Mode | View | Closure`. An entry
  * cell may name several entries (`/amazing-audit`, `pm-iteration skill`) and
- * may carry the `(standalone pack)` qualifier; `drt skill` is skill form.
+ * may carry a parenthetical qualifier (`(standalone pack)` on `/amazing-wish`);
+ * Layer 0 entries (`orche`, `mgr`, `pm`, `pm-iteration`) use `lead` and declare
+ * no Closure; `drt skill` is skill form.
  */
 export function parseEntryInventory(text: string): { rows: EntryInventoryRow[]; violations: ValidationResult[] } {
   const rows: EntryInventoryRow[] = [];
@@ -356,8 +360,9 @@ type Pack = {
 /**
  * Registry-driven task-pack gate (AC-1, AC-2, AC-5):
  * - `taskpack.inventory.missing|stale|duplicate|malformed|untracked` \u2014 the
- *   registry and the shipped closure declarations agree, and every direct row
- *   is a `pack` or a `tracked exception`;
+ *   registry and the shipped closure declarations agree; `lead` rows are
+ *   non-pack Layer 0 entries requiring no Closure, and every direct row is a
+ *   `pack` or a `tracked exception`;
  * - `taskpack.closure.malformed|excluded-set|memory-mode|cross-skill` \u2014 the
  *   grammar, the fixed excluded set, memory only for coordination, and every
  *   declared path inside its owning skill;
@@ -698,8 +703,9 @@ export function lintTaskPacks(input: TaskPackInput): GateResult {
  * command routers, edges are unconditional loads only \u2014
  * - a skill's Load Order / First action section: `Read \`<skill>\` first`;
  * - a command router's `Boot:` chain, or its Closure `skill=` owner.
- * On-demand pointers, Also-Read tables, `excluded=` segments and handoff prose
- * create no edge, so the on-demand cycles of the shipped corpus stay legal.
+ * On-demand pointers (including Layer 0 thin-entry Load Order prose),
+ * Also-Read tables, `excluded=` segments and handoff prose create no edge, so
+ * the on-demand cycles of the shipped corpus stay legal.
  * Violation: `graph.cycle` with its path.
  */
 export function lintShippedSkillGraph(skillTexts: Record<string, string>, commandTexts: Record<string, string>): GateResult {
@@ -770,9 +776,10 @@ export function lintShippedSkillGraph(skillTexts: Record<string, string>, comman
 /**
  * The registered pack set for `lintLoadOrder(skillTexts, registeredPacks)`:
  * each `pack` row's owning skill, read from its shipped closure declaration
- * (a command's router, or a skill's SKILL.md). Unreadable or absent files are
- * skipped \u2014 the gate reports the missing closure itself, and a validator must
- * not crash on a partial corpus.
+ * (a command's router, or a skill's SKILL.md). `lead` rows (Layer 0 thin
+ * entries including `orche`) and `tracked exception` rows register no pack.
+ * Unreadable or absent files are skipped \u2014 the gate reports the missing
+ * closure itself, and a validator must not crash on a partial corpus.
  */
 export function registeredPackSkills(skillsRoot: string): Set<string> {
   const registered = new Set<string>();
@@ -803,6 +810,7 @@ export function registeredPackSkills(skillsRoot: string): Set<string> {
     return registered;
   }
   for (const row of parseEntryInventory(text).rows) {
+    // Layer 0 entries (`lead`, e.g. `orche`) are non-pack and own no closure source.
     if (row.closure !== "pack") continue;
     const file =
       row.form === "command" ? join(commandsRoot, `${row.name}.md`) : join(skillsRoot, row.name, "SKILL.md");

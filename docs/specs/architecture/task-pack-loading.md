@@ -2,13 +2,13 @@
 
 ## Scope
 
-This page describes the current standalone direct-entry task-pack contract and its registered packs: router and task-card ownership, closure declaration, optional-reference triggers, excluded startup loads, and handoff behavior. It does not claim a token-efficacy result.
+This page describes the current standalone direct-entry task-pack contract and its registered packs: router and task-card ownership, closure declaration, optional-reference triggers, excluded startup loads, and handoff behavior. It does not claim a token-efficacy result. Layer 0 entries (`orche`, `mgr`, `pm`, `pm-iteration`) are non-pack thin entries and are not task packs.
 
 ## Current state
 
 ### Registry
 
-`skills/mstar-harness-core/references/entry-inventory.md` § Entry inventory is the one registry. Its `Closure` column holds `lead` (lifecycle entry, no pack), `pack` (a bounded direct task pack that declares its own `Closure:` line) or `tracked exception` (a dynamic closure whose owning skill's `SKILL.md` names `mstar-roles/references/capability-declarations.json` as its source; the row carries no source). Every direct row is therefore a bounded pack or a tracked exception; a direct row carrying any other value is `taskpack.inventory.untracked`, which is why the retired `drt` value no longer registers an entry. A command-form pack declares its closure in `commands/<name>.md`; a skill-form pack declares it in `skills/<name>/SKILL.md`. No other file lists packs: `lintLoadOrder(skillTexts, registeredPacks)` receives the skill names derived from the registry, and `registeredPackSkills(skillsRoot)` is the only reader.
+`skills/mstar-harness-core/references/entry-inventory.md` § Entry inventory is the one registry. Its `Closure` column holds `lead` (non-pack Layer 0 thin entry: `orche`, `mgr`, `pm`, `pm-iteration`), `pack` (a bounded direct task pack that declares its own `Closure:` line) or `tracked exception` (a dynamic closure whose owning skill's `SKILL.md` names `mstar-roles/references/capability-declarations.json` as its source; the row carries no source). Every direct row is therefore a bounded pack or a tracked exception; a direct row carrying any other value is `taskpack.inventory.untracked`, which is why the retired `drt` value no longer registers an entry. A command-form pack declares its closure in `commands/<name>.md`; a skill-form pack declares it in `skills/<name>/SKILL.md`. No other file lists packs: `lintLoadOrder(skillTexts, registeredPacks)` receives the skill names derived from the registry, and `registeredPackSkills(skillsRoot)` is the only reader.
 
 ### Pack structure
 
@@ -62,9 +62,11 @@ Also-Read tables, `→` pointers, "Optional by action" lists, `excluded=` segmen
 
 ### Registered packs
 
-The registered `pack` rows are `/amazing-wish`, `/amazing-help`, `/amazing-impact-check`, `/amazing-perf-check`, `/amazing-audit`, `/amazing-test-audit`, `/amazing-pr-review`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve` and `orche`. `/amazing-wish` is a command-form pack whose card is `skills/mstar-wish/SKILL.md`; `orche` is a skill-form pack whose own `SKILL.md` is the card, routing its one cross-session channel contract (`references/channel.md`, host tokens `host-herdr-core` / `host-herdr` / `host-rex` / `host-orca` / `host-tern` / `host-tmux`), its carrier detail (`references/carriers.md`, trigger `carriers`: per-carrier detection, launch, drive, observe and cleanup rows), its communication report (`references/report.md`, token `report`), its folded wish/handoff workflow (`references/wish-handoff.md`, tokens `wish` / `handoff`), its multi-PM / verification-cadence guidance (`references/dispatch.md`, token `dispatch`), and its upstream Anchor Bundle contract (`references/anchor-prepare.md`, token `anchor`). `dsh` and `omp` are supported hosts without an `orche` carrier: they reach cross-session work only through external terminal/runtime carriers. `orche-with-wish` is retired with no alias.
+The registered `pack` rows are `/amazing-wish`, `/amazing-help`, `/amazing-impact-check`, `/amazing-perf-check`, `/amazing-audit`, `/amazing-test-audit`, `/amazing-pr-review`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, and `/codebase-skills-improve`. `/amazing-wish` is a command-form pack whose card is `skills/mstar-wish/SKILL.md`. `dsh` and `omp` are supported hosts without an `orche` carrier: they reach cross-session work only through external terminal/runtime carriers. `orche-with-wish` is retired with no alias.
 
-`drt` is the one `tracked exception`: its closure is selected at run time from `mstar-roles/references/capability-declarations.json`, so it ships no `Closure:` line and no bounded file set. Its owning `skills/drt/SKILL.md` names that source, checked by `taskpack.exception.source`; the dynamic selection itself is validated by the role-capability asset checks. `mgr`, `pm` and `pm-iteration` are non-pack lead entries (`Closure: lead` in the inventory); `grill-me`, `bro`, `ketchup`, `reframe`, `sharpen`, `teach`, `technical-writing`, `unslop`, and `why` are bundled auxiliary skills with no Mode/View/Closure, not runtime entries (see `mstar-harness-core/references/entry-inventory.md`).
+`orche` is a Layer 0 thin entry (`orchestration`, View `none`, `Closure: lead` in the inventory), not a registered pack. It declares no `Closure:` line: cold start loads only `skills/orche/SKILL.md`, and its `Load Order` opens `references/{channel,carriers,report,wish-handoff,dispatch,anchor-prepare}.md`, `mstar-dispatch-gates`, `mstar-collaboration`, `mstar-prepare`, and `mstar-delivery` (PR sign-off verification only) on demand. Those references still own the cross-session channel contract (`references/channel.md`, host tokens `host-herdr-core` / `host-herdr` / `host-rex` / `host-orca` / `host-tern` / `host-tmux`), carrier detail, communication report, wish/handoff workflow, dispatch guidance, and Anchor Bundle contract.
+
+`drt` is the one `tracked exception`: its closure is selected at run time from `mstar-roles/references/capability-declarations.json`, so it ships no `Closure:` line and no bounded file set. Its owning `skills/drt/SKILL.md` names that source, checked by `taskpack.exception.source`; the dynamic selection itself is validated by the role-capability asset checks. `orche`, `mgr`, `pm` and `pm-iteration` are non-pack Layer 0 thin entries (`Closure: lead` in the inventory); `orche` and `mgr` never cold-load `mstar-harness-core`. `grill-me`, `bro`, `ketchup`, `reframe`, `sharpen`, `teach`, `technical-writing`, `unslop`, and `why` are bundled auxiliary skills with no Mode/View/Closure, not runtime entries (see `mstar-harness-core/references/entry-inventory.md`).
 
 The migrated direct commands share one command-form shape: the owning skill (`mstar-man`, `mstar-blast-radius`, `mstar-perf`, `mstar-audit`, `mstar-e2e`, `mstar-coding-behavior`, `mstar-skill-authoring`), `unconditional=references/command-entries/<name>.md`, the fixed excluded set, and one triggered reference per detail page (none for `/amazing-impact-check`). The card is the self-contained direct entry; lead `SKILL.md` bodies and method references stay out of the unconditional closure.
 
@@ -104,6 +106,8 @@ Each registered pack excludes `mstar-harness-core`, `mstar-roles`, and `mstar-ho
 
 This exception is limited to the registered owning skill and matching closure target. The load-order lint requires the explicit standalone marker, matching `skill=` owner target, excluded core, and stop-and-handoff declaration. Another skill copying the marker or closure shape is refused. A pack that names an excluded dependency outside its `excluded=` list contradicts the handoff and is refused.
 
+These rules apply only to registered `pack` rows. Layer 0 thin entries (`orche`, `mgr`, `pm`, `pm-iteration`) are not packs, declare no standalone closure, and register no `pack` row; `orche` and `mgr` cold-start without `mstar-harness-core` and use on-demand pointers that create no unconditional load edge.
+
 ### Evidence boundary
 
 The shipped pack's static file and byte measurements establish closure size only. They do not prove model routing, model-visible bytes, token savings, or installed-host behavior. Token efficacy requires the separate same-configuration measurement contract in [skill evaluation measurement](../tooling/skill-eval-measurement.md).
@@ -112,8 +116,8 @@ The task-pack direction and its rejected alternatives are recorded in [the zero-
 
 ## Invariants
 
-- The router and task card are the only unconditional files.
-- `Closure:` is the sole loading instruction; no Boot chain or prose bypass exists.
+- For a direct pack, the router and task card are the only unconditional files.
+- For a direct pack, `Closure:` is the sole loading instruction; no Boot chain or prose bypass exists. Layer 0 thin entries (`orche`, `mgr`, `pm`, `pm-iteration`, `drt`) use their `Entry` / `Load Order` or dynamic closure instead.
 - Every optional reference opens only on its declared trigger tokens.
 - Critical read-only, evidence, permission, and destructive-effect constraints stay in the task card before the action they govern.
 - Installed hosts resolve the task card by skill name, not a repository-relative source path.
@@ -137,6 +141,7 @@ The task-pack direction and its rejected alternatives are recorded in [the zero-
 | Registry, grammar, budgets, graph gates | `packages/engine/src/domains/lint/task-packs.ts` |
 | Closure graph and scenario checks | `scripts/skill-eval/wish-contract.test.ts`, `scripts/skill-eval/closure.test.ts` |
 | Shipped registry/budget/graph evidence | `scripts/skill-eval/direct-packs.test.ts`, `packages/engine/test/task-packs.test.ts` |
+| Layer 0 thin entries | `skills/orche/SKILL.md`, `skills/mgr/SKILL.md`, `skills/pm/SKILL.md`, `skills/pm-iteration/SKILL.md`, `skills/drt/SKILL.md` |
 | Standalone load-order registration and checks | `packages/engine/src/domains/lint/roles.ts`, `packages/engine/test/roles.test.ts` |
 | Authoritative entry/loading contract | `skills/mstar-harness-core/references/entry-contract.md`, `skills/mstar-harness-core/SKILL.md`, `skills/mstar-roles/SKILL.md` |
 
@@ -144,7 +149,7 @@ The task-pack direction and its rejected alternatives are recorded in [the zero-
 
 - A changed router, task-card, reference, trigger, byte target, or unconditional file set updates this page and the shipped closure declarations in the same change. A skill Markdown line-ceiling change also updates the budget manifest; passing that manifest does not prove the byte or aggregate targets.
 - A new standalone pack requires explicit registration in the entry inventory and load-order lint together with its spec and tests; copying `/amazing-wish` markup is not registration.
-- `orche`'s card moves detail to `references/report.md`, so Evidence, review and workflow obligations live in exactly one shipped page; a new page needs a `References` row and its Closure token.
+- `orche` is a Layer 0 thin entry: it routes `references/*` on demand through its `Load Order` and `References` table; a new page needs a `References` row and an on-demand pointer, not a Closure token.
 - A changed excluded dependency or handoff order updates the router, task card, command-entry reference, and this page in the same change.
 - A changed optional-reference trigger updates the closure grammar and scenario coverage in the same change.
 - A token-efficacy claim must cite same-configuration runtime evidence; updating static byte counts alone does not satisfy that obligation.
