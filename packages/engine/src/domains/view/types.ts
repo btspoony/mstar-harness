@@ -32,6 +32,7 @@ export type ViewPacket = {
   relPath: string;
   bundleDir: string;
   files: ViewFile[];
+  standalone?: true;
   evidence?: ViewEvidenceSummary;
 };
 
