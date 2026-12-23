@@ -1293,6 +1293,18 @@ describe("opencode adapter — V2-only config write set", () => {
     const warnings = opencodeAdapter.getDoctorWarnings!({ plugins: ["@mstar-harness/opencode-v2@latest"], agents: {} });
     expect(warnings.join("\n")).toContain("agents.<role>.model");
     expect(warnings.join("\n")).not.toContain("agent.<role>.model");
+    expect(warnings.join("\n")).not.toContain("retired");
+  });
+
+  test("doctor warns that agents.project-manager.model is retired with rename recovery", () => {
+    const warnings = opencodeAdapter.getDoctorWarnings!({
+      plugins: ["@mstar-harness/opencode-v2@latest"],
+      agents: { "project-manager": { model: "old-model" } },
+    });
+    const text = warnings.join("\n");
+    expect(text).toContain("retired");
+    expect(text).toContain("agents.project-manager.model");
+    expect(text).toContain("agents.orchestrator.model");
   });
 
   test("plural plugins drops legacy V1 harness slots on upgrade while keeping unrelated entries", async () => {
@@ -1313,8 +1325,8 @@ describe("opencode adapter — V2-only config write set", () => {
   });
 
   test("plural agents.<role>.model assignments apply only when caller-supplied", async () => {
-    const assigned = await mutate({}, { "project-manager": "model-x" }, { dryRun: false });
-    expect(recordValue(recordValue(recordValue(assigned, "agents"), "project-manager"), "model")).toBe("model-x");
+    const assigned = await mutate({}, { orchestrator: "model-x" }, { dryRun: false });
+    expect(recordValue(recordValue(recordValue(assigned, "agents"), "orchestrator"), "model")).toBe("model-x");
     const untouched = await mutate({}, {}, { dryRun: false });
     expect(untouched.agents).toBeUndefined();
   });

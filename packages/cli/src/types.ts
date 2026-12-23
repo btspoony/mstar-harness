@@ -11,7 +11,7 @@ export type InitOptions = {
   noFallbacks?: boolean;
   /** Skip installing the matching-version @mstar-harness/cli globally after init. */
   noGlobalCli?: boolean;
-  pmModel?: string;
+  orcheModel?: string;
   strategicModels?: string;
   devModels?: string;
   qcModels?: string;
@@ -38,7 +38,7 @@ export type MutateConfigForInitOptions = {
 };
 
 export type ModelSelections = {
-  pm: string[];
+  orche: string[];
   strategic: string[];
   dev: string[];
   qc: string[];

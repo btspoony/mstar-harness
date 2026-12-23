@@ -28,7 +28,7 @@ function logStep(message: string) {
 function hasExplicitModelFlags(options: InitOptions): boolean {
   // Presence is the option being supplied, not its truthiness: `--dev-models ""`
   // asked for an override and must not read as "no flag given".
-  return options.pmModel !== undefined || options.strategicModels !== undefined || options.devModels !== undefined
+  return options.orcheModel !== undefined || options.strategicModels !== undefined || options.devModels !== undefined
     || options.qcModels !== undefined || options.otherModels !== undefined;
 }
 
@@ -50,7 +50,7 @@ function resolveExplicitModelAssignments(options: InitOptions): Record<string, s
     return values;
   };
   return buildModelAssignments({
-    pm: allow("pm-model", modelFlagValues(options.pmModel, false), 1),
+    orche: allow("orche-model", modelFlagValues(options.orcheModel, false), 1),
     strategic: allow("strategic-models", modelFlagValues(options.strategicModels, true), 3),
     dev: allow("dev-models", modelFlagValues(options.devModels, true), 3),
     qc: allow("qc-models", modelFlagValues(options.qcModels, true), 3),
@@ -247,7 +247,7 @@ program
   .option("--dry-run", "Preview result without writing config")
   .option("--no-fallbacks", "Skip installing the dsh-llm-fallbacks plugin (dsh target only)")
   .option("--no-global-cli", "Skip installing the matching-version @mstar-harness/cli globally after init")
-  .option("--pm-model <model>", "Optional: model for project-manager (advanced override)")
+  .option("--orche-model <model>", "Optional: model for orchestrator (advanced override)")
   .option("--strategic-models <a,b,c>", "Optional: models for architect/prompt-engineer")
   .option("--dev-models <a,b,c>", "Optional: models for fullstack-dev/fullstack-dev-2/frontend-dev")
   .option("--qc-models <a,b,c>", "Optional: models for qc seats")

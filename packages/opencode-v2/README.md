@@ -30,22 +30,32 @@ See [`INSTALL.md`](./INSTALL.md) for the full setup flow and the installer's wri
 
 | Path in package | Contents |
 |-----------------|----------|
-| `harness-skills/` | `mstar-harness-core`, `mstar-iteration`, `mstar-sdd`, roles, phase/dispatch gates, …, plus the `pm`, `pm-iteration` and `drt` entries |
-| `harness-agents/` | Role shells (`project-manager`, `fullstack-dev`, `qc-specialist`, …); the OpenCode-only primary-seat overlays (`project-manager`, `drt`) are merged in at build |
+| `harness-skills/` | `mstar-harness-core`, `mstar-iteration`, `mstar-sdd`, roles, phase/dispatch gates, …, plus the `pm`, `pm-iteration`, `mgr` and `drt` entries |
+| `harness-agents/` | Role shells (`fullstack-dev`, `code-reviewer`, `qc-specialist`, …); the single OpenCode-only primary overlay (`orchestrator`) is merged in at build |
 | `harness-commands/` | The eight bundled commands — `/amazing-*` and `/codebase-*`; iteration is the `pm-iteration` skill entry; full set → `docs/commands.md` |
 
 The plugin resolves **only paths inside this package** — never `process.cwd()/skills` — so your app repo root does not affect harness loading. On the first user message it prepends the harness bootstrap to the outgoing model call (guarded by the `<IMPORTANT_FOR_HARNESS>` marker, deduplicated across continuations); `system` content is never touched and persisted session history is unchanged.
+
+## Default agent and entries
+
+On registration the plugin selects `orchestrator` as the default agent when no explicit `default_agent` is configured in the project or global `opencode.json`. The bundled overlay is `orchestrator.md` (id `orchestrator`, `name: Orchestrator`, `mode: primary`, `instructions: "Use the orche skill."`), so the default entry loads the `orche` skill while keeping OpenCode's default system prompt.
+
+Other entries use OpenCode's native `Build` agent with `/skill:pm`, `/skill:pm-iteration`, `/skill:mgr`, and `/skill:drt`.
+
+An explicit `default_agent` is always respected. To recover the bundled default set `"default_agent": "orchestrator"`; to return to the native entry set `"default_agent": "build"`.
 
 ## Config surface (what `init` writes)
 
 One `init` pass writes:
 
 - **`plugins`** — the canonical `@mstar-harness/opencode-v2@<version>` entry, appended after owned-slot dedupe. Owned slots are the V2 npm entries (string and `{package}` object forms), legacy V1 npm entries, and the legacy `morning-star@git+…` entries; every other entry keeps its position and shape.
-- **`agents.<role>.model`** — only for model overrides you supplied (`--pm-model`, `--dev-models`, …): the plural `agents` key, other keys preserved.
+- **`agents.<role>.model`** — only for model overrides you supplied (`--orche-model`, `--dev-models`, …): the plural `agents` key, other keys preserved; `--orche-model` writes `agents.orchestrator.model`.
 - **`mcp.servers["morning-star"]`** — the installer adds or refreshes the managed command `["npx","-y","@mstar-harness/cli@<version>","mcp"]` to match the selected release. It preserves custom launchers, unrelated servers and other `mcp` keys.
 - **`$schema`** — preserved when present, never invented: the pinned schema tag publishes no V2 `$schema` id, so the installer writes none.
 
 Preservation guarantees: repeat initialization is idempotent; unrelated plugin entries — **including V2 `{package, options}` objects, not just strings** — keep their positions and shapes.
+
+The retired `agents.project-manager.model` key is not auto-mapped: `mstar-harness doctor --target opencode` reports it, and you recover by renaming it to `agents.orchestrator.model` (or removing it).
 
 ## MCP server entry
 
@@ -70,7 +80,7 @@ Explicit **non-claims**: **`patch`** (its input shape at the pinned SDK tag is n
 
 ## Verification status
 
-These claims are declaration- and source-grounded at the pinned SDK tag declared in `packages/opencode-v2/package.json`, and the packaged artifact is exercised by a reproducible smoke (`npm pack` → temp-prefix install → a real Node child imports the installed entry and asserts the plugin id, the Effect lifecycle, the bundled agent/command/skill assets, a nested skill reference, and the engine metadata). **Installed-host behavior is not verified**: no OpenCode v2 host run is claimed here.
+These claims are declaration- and source-grounded at the pinned SDK tag declared in `packages/opencode-v2/package.json`: the `orchestrator` overlay, stem-keyed agent map, `instructions` projection, and `editor.default("orchestrator")` selection follow the pinned `@opencode/schema` and `@opencode/plugin` declarations. The packaged artifact is exercised by a reproducible smoke (`npm pack` → temp-prefix install → a real Node child imports the installed entry and asserts the plugin id, the Effect lifecycle, the bundled agent/command/skill assets, a nested skill reference, and the engine metadata). **Installed-host behavior is not verified**: no OpenCode v2 host run is claimed here.
 
 ## Docs
 

@@ -14,13 +14,13 @@ function installedFixture(options: { id?: string; effect?: boolean; nestedRefere
   roots.push(root);
   const assets = {
     "AGENTS.md": "# Harness rules\n",
-    "harness-agents/project-manager.md": "---\nname: project-manager\n---\n",
+    "harness-agents/orchestrator.md": "---\nname: orchestrator\n---\n",
     "harness-commands/amazing-audit.md": "---\nname: amazing-audit\n---\n",
     "harness-skills/mstar-roles/SKILL.md": "---\nname: mstar-roles\n---\n",
   };
   if (options.bootstrap === false) delete (assets as Partial<typeof assets>)["AGENTS.md"];
   if (options.nestedReference !== false) {
-    Object.assign(assets, { "harness-skills/mstar-roles/references/project-manager.md": "nested reference\n" });
+    Object.assign(assets, { "harness-skills/mstar-roles/references/architect.md": "nested reference\n" });
   }
   for (const [path, contents] of Object.entries(assets)) {
     const target = join(root, path);

@@ -93,8 +93,14 @@ function withEnforcement(text: string, enforcement: "hard"): string {
 describe("OpenCode V2 subagent dispatch gate", () => {
   test("allows a target whose input.agent matches the Assignment Execute as", async () => {
     const harness = await fixture();
-    await harness.invoke(makeEvent("project-manager", "fullstack-dev", validAssignment()));
+    await harness.invoke(makeEvent("orchestrator", "fullstack-dev", validAssignment()));
     expect(harness.kinds).toEqual(["execute.before"]);
+    expect(harness.bodyCalls()).toBe(1);
+  });
+
+  test("allows a build caller to dispatch a valid Assignment", async () => {
+    const harness = await fixture();
+    await harness.invoke(makeEvent("build", "fullstack-dev", validAssignment()));
     expect(harness.bodyCalls()).toBe(1);
   });
 
@@ -102,7 +108,7 @@ describe("OpenCode V2 subagent dispatch gate", () => {
     const logs: string[] = [];
     const harness = await fixture((_level, message) => logs.push(message));
     const prompt = validAssignment().replace("execute_as: fullstack-dev\n", "");
-    await harness.invoke(makeEvent("project-manager", "fullstack-dev", prompt));
+    await harness.invoke(makeEvent("orchestrator", "fullstack-dev", prompt));
     expect(harness.bodyCalls()).toBe(1);
     expect(logs.join("\n")).toContain("assignment.field.execute-as");
   });
@@ -110,7 +116,7 @@ describe("OpenCode V2 subagent dispatch gate", () => {
   test("hard mode returns typed Tool.Error before the body for missing core fields", async () => {
     const harness = await fixture();
     const prompt = withEnforcement(validAssignment().replace("execute_as: fullstack-dev\n", ""), "hard");
-    await expect(harness.invoke(makeEvent("project-manager", "fullstack-dev", prompt))).rejects.toBeInstanceOf(Tool.Error);
+    await expect(harness.invoke(makeEvent("orchestrator", "fullstack-dev", prompt))).rejects.toBeInstanceOf(Tool.Error);
     expect(harness.bodyCalls()).toBe(0);
   });
 
@@ -119,14 +125,14 @@ describe("OpenCode V2 subagent dispatch gate", () => {
     const warn = await fixture((_level, message) => logs.push(message));
     const missingBranch = validAssignment().replace("working_branch: feature/opencode-v2-dispatch-test", "");
     expect(parseAssignmentFields(missingBranch).workingBranch).toBeUndefined();
-    expect(composeDispatchGate(missingBranch, { caller: "project-manager", callerRequired: true }).violations.map((violation) => violation.code)).toContain("assignment.field.branch-missing");
-    await warn.invoke(makeEvent("project-manager", "fullstack-dev", missingBranch));
+    expect(composeDispatchGate(missingBranch, { caller: "orchestrator", callerRequired: true }).violations.map((violation) => violation.code)).toContain("assignment.field.branch-missing");
+    await warn.invoke(makeEvent("orchestrator", "fullstack-dev", missingBranch));
     expect(warn.bodyCalls()).toBe(1);
     expect(logs.join("\n")).toContain("assignment.field.branch-missing");
 
     const hard = await fixture();
     const prompt = withEnforcement(missingBranch, "hard");
-    await expect(hard.invoke(makeEvent("project-manager", "fullstack-dev", prompt))).rejects.toMatchObject({
+    await expect(hard.invoke(makeEvent("orchestrator", "fullstack-dev", prompt))).rejects.toMatchObject({
       _tag: "Tool.Error",
       message: expect.stringContaining("assignment.field.branch-missing"),
     });
@@ -137,13 +143,13 @@ describe("OpenCode V2 subagent dispatch gate", () => {
     const logs: string[] = [];
     const unsafeBranch = validAssignment().replace("feature/opencode-v2-dispatch-test", "main");
     const warn = await fixture((_level, message) => logs.push(message));
-    await warn.invoke(makeEvent("project-manager", "fullstack-dev", unsafeBranch));
+    await warn.invoke(makeEvent("orchestrator", "fullstack-dev", unsafeBranch));
     expect(warn.bodyCalls()).toBe(1);
     expect(logs.join("\n")).toContain("dispatch.default-branch.protected");
 
     const hard = await fixture();
     const prompt = withEnforcement(unsafeBranch, "hard");
-    await expect(hard.invoke(makeEvent("project-manager", "fullstack-dev", prompt))).rejects.toMatchObject({
+    await expect(hard.invoke(makeEvent("orchestrator", "fullstack-dev", prompt))).rejects.toMatchObject({
       _tag: "Tool.Error",
       message: expect.stringContaining("dispatch.default-branch.protected"),
     });
@@ -152,16 +158,16 @@ describe("OpenCode V2 subagent dispatch gate", () => {
 
   test("uses event.agent as caller rather than input.agent target", async () => {
     const harness = await fixture();
-    await harness.invoke(makeEvent("project-manager", "fullstack-dev", validAssignment("fullstack-dev", "enforcement: hard")));
+    await harness.invoke(makeEvent("orchestrator", "fullstack-dev", validAssignment("fullstack-dev", "enforcement: hard")));
     expect(harness.bodyCalls()).toBe(1);
   });
 
   test("refuses target/Execute as mismatch before a self-dispatch bypass", async () => {
     const harness = await fixture();
-    const prompt = withEnforcement(validAssignment("project-manager"), "hard");
+    const prompt = withEnforcement(validAssignment("orchestrator"), "hard");
     await expect(harness.invoke(makeEvent("fullstack-dev", "fullstack-dev", prompt))).rejects.toMatchObject({
       _tag: "Tool.Error",
-      message: expect.stringMatching(/input\.agent.*fullstack-dev[\s\S]*Execute as.*project-manager[\s\S]*align.*correct.*no subagent was spawned/i),
+      message: expect.stringMatching(/input\.agent.*fullstack-dev[\s\S]*Execute as.*orchestrator[\s\S]*align.*correct.*no subagent was spawned/i),
     });
     expect(harness.bodyCalls()).toBe(0);
   });
@@ -169,7 +175,7 @@ describe("OpenCode V2 subagent dispatch gate", () => {
   test("refuses a writable target disguised as a read-only Execute as role", async () => {
     const harness = await fixture();
     const prompt = withEnforcement(validAssignment("explore"), "hard");
-    await expect(harness.invoke(makeEvent("project-manager", "fullstack-dev", prompt))).rejects.toMatchObject({
+    await expect(harness.invoke(makeEvent("orchestrator", "fullstack-dev", prompt))).rejects.toMatchObject({
       _tag: "Tool.Error",
       message: expect.stringMatching(/dispatch\.target-role-mismatch[\s\S]*"fullstack-dev"[\s\S]*"explore"[\s\S]*align.*correct/i),
     });
@@ -179,7 +185,7 @@ describe("OpenCode V2 subagent dispatch gate", () => {
   test("refuses a read-only target disguised as a writable Execute as role", async () => {
     const harness = await fixture();
     const prompt = withEnforcement(validAssignment("fullstack-dev"), "hard");
-    await expect(harness.invoke(makeEvent("project-manager", "explore", prompt))).rejects.toMatchObject({
+    await expect(harness.invoke(makeEvent("orchestrator", "explore", prompt))).rejects.toMatchObject({
       _tag: "Tool.Error",
       message: expect.stringMatching(/dispatch\.target-role-mismatch[\s\S]*"explore"[\s\S]*"fullstack-dev"[\s\S]*align.*correct/i),
     });
@@ -188,7 +194,7 @@ describe("OpenCode V2 subagent dispatch gate", () => {
 
   test("refuses a missing input.agent target before dispatch admission", async () => {
     const harness = await fixture();
-    const event = makeEvent("project-manager", "fullstack-dev", validAssignment());
+    const event = makeEvent("orchestrator", "fullstack-dev", validAssignment());
     event.input = { description: "dispatch", prompt: validAssignment() };
     await expect(harness.invoke(event)).rejects.toMatchObject({
       _tag: "Tool.Error",
@@ -203,6 +209,16 @@ describe("OpenCode V2 subagent dispatch gate", () => {
     await expect(harness.invoke(makeEvent("fullstack-dev", "fullstack-dev", prompt))).rejects.toMatchObject({
       _tag: "Tool.Error",
       message: expect.stringMatching(/dispatch\.anti-recursion\.self-type[\s\S]*complete the work in this session/),
+    });
+    expect(harness.bodyCalls()).toBe(0);
+  });
+
+  test("hard mode refuses an orchestrator self-dispatch", async () => {
+    const harness = await fixture();
+    const prompt = withEnforcement(validAssignment("orchestrator"), "hard");
+    await expect(harness.invoke(makeEvent("orchestrator", "orchestrator", prompt))).rejects.toMatchObject({
+      _tag: "Tool.Error",
+      message: expect.stringContaining("dispatch.anti-recursion.self-type"),
     });
     expect(harness.bodyCalls()).toBe(0);
   });
@@ -225,7 +241,7 @@ describe("OpenCode V2 subagent dispatch gate", () => {
 
   test("missing prompt refuses as typed schema drift instead of skipping validation", async () => {
     const harness = await fixture();
-    const event = makeEvent("project-manager", "fullstack-dev", undefined);
+    const event = makeEvent("orchestrator", "fullstack-dev", undefined);
     event.input = { agent: "fullstack-dev", description: "dispatch" };
     await expect(harness.invoke(event)).rejects.toMatchObject({
       _tag: "Tool.Error",
@@ -257,7 +273,7 @@ describe("D14/D16 assignment source (pointer parity and legacy refusal)", () => 
     // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
     const inlineBranchless = validAssignment().replace("working_branch: feature/opencode-v2-dispatch-test", "");
     const warnInline = await fixture((_level, message) => logs.push("inline: " + message));
-    await warnInline.invoke(makeEvent("project-manager", "fullstack-dev", inlineBranchless));
+    await warnInline.invoke(makeEvent("orchestrator", "fullstack-dev", inlineBranchless));
     const inlineCodes = logs.filter((l) => l.startsWith("inline: ")).join("\n");
 
     const logs2: string[] = [];
@@ -265,7 +281,7 @@ describe("D14/D16 assignment source (pointer parity and legacy refusal)", () => 
     mkdirSync(join(controlRoot, ".mstar", "assignments"), { recursive: true });
     const file = join(controlRoot, ".mstar", "assignments", "pointer-target.md");
     writeFileSync(file, inlineBranchless);
-    await warnPointer.invoke(makeEvent("project-manager", "fullstack-dev", `Assignment file: ${file}`));
+    await warnPointer.invoke(makeEvent("orchestrator", "fullstack-dev", `Assignment file: ${file}`));
     expect(warnPointer.bodyCalls()).toBe(1);
     expect(logs2.join("\n")).toContain("assignment.field.branch-missing");
     // Same decision as inline: the one violation code matches.
@@ -281,7 +297,7 @@ describe("D14/D16 assignment source (pointer parity and legacy refusal)", () => 
  // enforcement — the typed Tool.Error refuses even on the soft tree, and
  // the tool body is never reached.
  // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
-    await expect(harness.invoke(makeEvent("project-manager", "fullstack-dev", `Assignment file: ${outside}`))).rejects.toMatchObject({
+    await expect(harness.invoke(makeEvent("orchestrator", "fullstack-dev", `Assignment file: ${outside}`))).rejects.toMatchObject({
       _tag: "Tool.Error",
       message: expect.stringContaining("dispatch.assignment.path"),
     });
@@ -297,7 +313,7 @@ describe("D14/D16 assignment source (pointer parity and legacy refusal)", () => 
     process.chdir(bare);
     try {
       const harness = await fixture();
-      await expect(harness.invoke(makeEvent("project-manager", "fullstack-dev", `Assignment file: ${join(bare, "a.md")}`))).rejects.toMatchObject({
+      await expect(harness.invoke(makeEvent("orchestrator", "fullstack-dev", `Assignment file: ${join(bare, "a.md")}`))).rejects.toMatchObject({
         _tag: "Tool.Error",
         message: expect.stringContaining("dispatch.assignment.path"),
       });
@@ -314,7 +330,7 @@ describe("D14/D16 assignment source (pointer parity and legacy refusal)", () => 
       const harness = await fixture();
       const outside = join(controlRoot, "outside-hard-assignment.md");
       writeFileSync(outside, validAssignment());
-      await expect(harness.invoke(makeEvent("project-manager", "fullstack-dev", `Assignment file: ${outside}`))).rejects.toMatchObject({
+      await expect(harness.invoke(makeEvent("orchestrator", "fullstack-dev", `Assignment file: ${outside}`))).rejects.toMatchObject({
         _tag: "Tool.Error",
         message: expect.stringContaining("dispatch.assignment.path"),
       });
@@ -329,7 +345,7 @@ describe("D14/D16 assignment source (pointer parity and legacy refusal)", () => 
     // No repo hard setting, no document enforcement: the retired format has
     // no verified declaration, so the subagent is never spawned.
     // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
-    await expect(harness.invoke(makeEvent("project-manager", "fullstack-dev", LEGACY_BODY_LABEL))).rejects.toMatchObject({
+    await expect(harness.invoke(makeEvent("orchestrator", "fullstack-dev", LEGACY_BODY_LABEL))).rejects.toMatchObject({
       _tag: "Tool.Error",
       message: expect.stringContaining("dispatch.assignment.legacy-format"),
     });
@@ -342,7 +358,7 @@ describe("D14/D16 assignment source (pointer parity and legacy refusal)", () => 
     writeFileSync(file, "");
     const logs: string[] = [];
     const soft = await fixture((_level, message) => logs.push(message));
-    await soft.invoke(makeEvent("project-manager", "fullstack-dev", `Assignment file: ${file}`));
+    await soft.invoke(makeEvent("orchestrator", "fullstack-dev", `Assignment file: ${file}`));
     expect(soft.bodyCalls()).toBe(1);
     // The pointer named an Assignment: an empty file is that Assignment's
     // shape violation, never the silent non-Assignment prompt path.
@@ -356,7 +372,7 @@ describe("D14/D16 assignment source (pointer parity and legacy refusal)", () => 
     // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md
     const unshapedHard = "---\nenforcement: hard\nexecute_as: fullstack-dev\n---\n\nMissing the rest.\n";
     const inline = await fixture();
-    const inlineError = await inline.invoke(makeEvent("project-manager", "fullstack-dev", unshapedHard)).catch((error: unknown) => error);
+    const inlineError = await inline.invoke(makeEvent("orchestrator", "fullstack-dev", unshapedHard)).catch((error: unknown) => error);
     expect(inlineError).toBeInstanceOf(Tool.Error);
     expect((inlineError as Tool.Error).message).toContain("assignment.field.task-category");
     expect(inline.bodyCalls()).toBe(0);
@@ -365,7 +381,7 @@ describe("D14/D16 assignment source (pointer parity and legacy refusal)", () => 
     const file = join(controlRoot, ".mstar", "assignments", "hard-parity.md");
     writeFileSync(file, unshapedHard);
     const pointer = await fixture();
-    const pointerError = await pointer.invoke(makeEvent("project-manager", "fullstack-dev", `Assignment file: ${file}`)).catch((error: unknown) => error);
+    const pointerError = await pointer.invoke(makeEvent("orchestrator", "fullstack-dev", `Assignment file: ${file}`)).catch((error: unknown) => error);
     expect(pointerError).toBeInstanceOf(Tool.Error);
     expect((pointerError as Tool.Error).message).toContain("assignment.field.task-category");
     expect(pointer.bodyCalls()).toBe(0);
@@ -375,7 +391,7 @@ describe("D14/D16 assignment source (pointer parity and legacy refusal)", () => 
     writeFileSync(join(controlRoot, ".mstarc"), "[config]\nenforcement=hard\n");
     try {
       const harness = await fixture();
-      await expect(harness.invoke(makeEvent("project-manager", "fullstack-dev", LEGACY_BODY_LABEL))).rejects.toMatchObject({
+      await expect(harness.invoke(makeEvent("orchestrator", "fullstack-dev", LEGACY_BODY_LABEL))).rejects.toMatchObject({
         _tag: "Tool.Error",
         message: expect.stringContaining("dispatch.assignment.legacy-format"),
       });

@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { extractFrontmatterAndBody, parseSimpleFrontmatter } from "@mstar-harness/engine/kernel";
+import { Agent } from "@opencode/schema/agent";
 import {
   loadAgentsFromDir,
   loadCommandsFromDir,
@@ -22,15 +23,15 @@ const writeFileUnder = (dir: string, rel: string, content: string) => {
 };
 
 /** Materialize a seat markdown into a temp `harness-agents` dir; returns the dir. */
-function agentsDirWith(content: string): string {
+function agentsDirWith(content: string, fileName = "orchestrator.md"): string {
   const dir = path.join(tmpRoot(), "harness-agents");
-  writeFileUnder(dir, "project-manager.md", content);
+  writeFileUnder(dir, fileName, content);
   return dir;
 }
 
-const PM_PRIMARY_SEAT = `---
-name: project-manager
-description: "Project Manager - coordinate the team."
+const ORCHESTRATOR_PRIMARY_SEAT = `---
+name: Orchestrator
+description: "Morning Star orchestrator - wish framing, anchor bundles, cross-session launch/patrol across pm, mgr, and drt."
 mode: primary
 tools:
   write: true
@@ -39,11 +40,8 @@ tools:
 permission:
   task:
     "*": allow
+instructions: "Use the orche skill."
 ---
-
-## Morning Star Role Binding
-
-You are \`project-manager\`.
 `;
 
 const READ_ONLY_SEAT = `---
@@ -63,9 +61,9 @@ Read-only body.
 
 describe("frontmatter parsing", () => {
   test("extracts frontmatter and body", () => {
-    const { frontmatter, body } = extractFrontmatterAndBody(PM_PRIMARY_SEAT);
-    expect(frontmatter).toContain("name: project-manager");
-    expect(body.startsWith("\n## Morning Star Role Binding")).toBe(true);
+    const { frontmatter, body } = extractFrontmatterAndBody(ORCHESTRATOR_PRIMARY_SEAT);
+    expect(frontmatter).toContain("name: Orchestrator");
+    expect(body.trim()).toBe("");
   });
 
   test("legacy edit restrictions expand to both V2 edit and write actions", () => {
@@ -102,12 +100,15 @@ describe("frontmatter parsing", () => {
 });
 
 describe("agent projection (frontmatter -> V2 agent info)", () => {
-  test("PM primary seat: prompt becomes system, legacy keys dropped, permissions projected", () => {
-    const agents = loadAgentsFromDir(agentsDirWith(PM_PRIMARY_SEAT));
-    const projected = projectAgentDefinition(agents["project-manager"]);
+  test("orchestrator primary seat: stem id, display name, instructions preserved, empty prompt omits system", () => {
+    const agents = loadAgentsFromDir(agentsDirWith(ORCHESTRATOR_PRIMARY_SEAT));
+    expect(Object.keys(agents)).toEqual(["orchestrator"]);
+    const projected = projectAgentDefinition(agents["orchestrator"]);
 
+    expect(projected.name).toBe("Orchestrator");
     expect(projected.mode).toBe("primary");
-    expect(projected.system).toContain("You are `project-manager`.");
+    expect(projected.instructions).toBe("Use the orche skill.");
+    expect(projected).not.toHaveProperty("system");
     expect(projected).not.toHaveProperty("prompt");
     expect(projected).not.toHaveProperty("tools");
     expect(projected).not.toHaveProperty("permission");
@@ -122,11 +123,29 @@ describe("agent projection (frontmatter -> V2 agent info)", () => {
     ]);
   });
 
-  test("read-only seat: subagent mode and ordered deny/allow rules", () => {
-    const agents = loadAgentsFromDir(agentsDirWith(READ_ONLY_SEAT));
+  test("projected orchestrator satisfies the pinned V2 Agent.Info schema", () => {
+    const agents = loadAgentsFromDir(agentsDirWith(ORCHESTRATOR_PRIMARY_SEAT));
+    const projected = projectAgentDefinition(agents["orchestrator"]);
+
+    // see https://github.com/anomalyco/opencode/blob/v2.5.1/packages/schema/src/agent.ts — Agent.Info.make validates the projection with @opencode/schema's pinned effect instance.
+    const decoded = Agent.Info.make({
+      id: "orchestrator",
+      name: projected.name,
+      mode: projected.mode,
+      hidden: false,
+      permissions: projected.permissions,
+      instructions: projected.instructions,
+      request: { settings: {}, headers: {}, body: {} },
+    } as unknown as Parameters<typeof Agent.Info.make>[0]);
+    expect(decoded.instructions).toBe("Use the orche skill.");
+  });
+
+  test("read-only seat: subagent mode, prompt becomes system, and ordered deny/allow rules", () => {
+    const agents = loadAgentsFromDir(agentsDirWith(READ_ONLY_SEAT, "writing-specialist.md"));
     const projected = projectAgentDefinition(agents["writing-specialist"]);
 
     expect(projected.mode).toBe("subagent");
+    expect(projected.system).toBe("Read-only body.");
     expect(projected.permissions).toEqual([
       { action: "write", resource: "*", effect: "allow" },
       { action: "subagent", resource: "*", effect: "deny" },
@@ -136,7 +155,7 @@ describe("agent projection (frontmatter -> V2 agent info)", () => {
 
   test("translates legacy bash and task actions for V2 permissions", () => {
     const projected = projectAgentDefinition({
-      name: "project-manager",
+      name: "orchestrator",
       tools: { task: true },
       permission: { bash: { "*": "deny" } },
     });
@@ -148,23 +167,26 @@ describe("agent projection (frontmatter -> V2 agent info)", () => {
   });
 
   test("description and other non-legacy keys are preserved", () => {
-    const agents = loadAgentsFromDir(agentsDirWith(PM_PRIMARY_SEAT));
-    const projected = projectAgentDefinition(agents["project-manager"]);
-    expect(projected.description).toBe("Project Manager - coordinate the team.");
-    expect(projected.name).toBe("project-manager");
+    const agents = loadAgentsFromDir(agentsDirWith(ORCHESTRATOR_PRIMARY_SEAT));
+    const projected = projectAgentDefinition(agents["orchestrator"]);
+    expect(projected.description).toBe(
+      "Morning Star orchestrator - wish framing, anchor bundles, cross-session launch/patrol across pm, mgr, and drt.",
+    );
+    expect(projected.name).toBe("Orchestrator");
+    expect(projected.instructions).toBe("Use the orche skill.");
   });
 
   test("mode outside the V2 enum is dropped, known modes pass through", () => {
-    const agents = loadAgentsFromDir(agentsDirWith(PM_PRIMARY_SEAT));
-    const base = agents["project-manager"];
+    const agents = loadAgentsFromDir(agentsDirWith(ORCHESTRATOR_PRIMARY_SEAT));
+    const base = agents["orchestrator"];
     expect(projectAgentDefinition({ ...base, mode: "all" }).mode).toBe("all");
     expect(projectAgentDefinition({ ...base, mode: "primary" }).mode).toBe("primary");
     expect(projectAgentDefinition({ ...base, mode: "bogus" }).mode).toBeUndefined();
   });
 
   test("invalid permission effect fails closed with the offending field named", () => {
-    const agents = loadAgentsFromDir(agentsDirWith(PM_PRIMARY_SEAT));
-    const base = agents["project-manager"];
+    const agents = loadAgentsFromDir(agentsDirWith(ORCHESTRATOR_PRIMARY_SEAT));
+    const base = agents["orchestrator"];
     expect(() =>
       projectAgentDefinition({
         ...base,
@@ -186,7 +208,7 @@ describe("bundled loaders resolve from the packed layout", () => {
 
   test("agents/commands/skills load from the fixture package root, not cwd", () => {
     const root = packedLayout();
-    writeFileUnder(root, "harness-agents/project-manager.md", PM_PRIMARY_SEAT);
+    writeFileUnder(root, "harness-agents/orchestrator.md", ORCHESTRATOR_PRIMARY_SEAT);
     writeFileUnder(
       root,
       "harness-commands/amazing-discuss.md",
@@ -195,8 +217,9 @@ describe("bundled loaders resolve from the packed layout", () => {
     writeFileUnder(root, "harness-skills/mstar-sdd/SKILL.md", "---\nname: mstar-sdd\n---\nSkill body");
 
     const agents = loadAgentsFromDir(path.join(root, "harness-agents"));
-    expect(Object.keys(agents)).toEqual(["project-manager"]);
-    expect(agents["project-manager"].mode).toBe("primary");
+    expect(Object.keys(agents)).toEqual(["orchestrator"]);
+    expect(agents["orchestrator"].mode).toBe("primary");
+    expect(agents["orchestrator"].name).toBe("Orchestrator");
 
     const commands = loadCommandsFromDir(path.join(root, "harness-commands"));
     expect(Object.keys(commands)).toEqual(["amazing-discuss"]);
@@ -300,7 +323,7 @@ Body.
     // V1 (`mstar.ts:139`) kept the quotes; V2 (`assets.ts:110`) stripped them,
     // so the object key differed per host. Both loaders now call this pair, so
     // the loaded seat — not just the parser — answers the bare `*` key.
-    const loaded = loadAgentsFromDir(agentsDirWith(QUOTED_KEY_SEAT))["quoted-seat"];
+    const loaded = loadAgentsFromDir(agentsDirWith(QUOTED_KEY_SEAT, "quoted-seat.md"))["quoted-seat"];
     expect(loaded.permission).toEqual({ edit: { "*": "deny" } });
     expect(loaded).toMatchObject(parseSimpleFrontmatter(extractFrontmatterAndBody(QUOTED_KEY_SEAT).frontmatter));
   });
@@ -324,8 +347,8 @@ Drive the iteration.
     const commandsDir = path.join(tmpRoot(), "harness-commands");
     writeFileUnder(commandsDir, "amazing-discuss.md", COMMAND_SEAT);
 
-    const loadedAgent = loadAgentsFromDir(agentsDirWith(PM_PRIMARY_SEAT))["project-manager"];
-    const parsedAgent = parseSimpleFrontmatter(extractFrontmatterAndBody(PM_PRIMARY_SEAT).frontmatter);
+    const loadedAgent = loadAgentsFromDir(agentsDirWith(ORCHESTRATOR_PRIMARY_SEAT))["orchestrator"];
+    const parsedAgent = parseSimpleFrontmatter(extractFrontmatterAndBody(ORCHESTRATOR_PRIMARY_SEAT).frontmatter);
     expect(loadedAgent).toMatchObject(parsedAgent);
     expect(loadedAgent.tools).toEqual({ write: true, edit: true, bash: true });
     expect((loadedAgent.permission as Record<string, Record<string, string>>).task["*"]).toBe("allow");
@@ -396,7 +419,7 @@ Drive the iteration.
       const { frontmatter } = extractFrontmatterAndBody(fs.readFileSync(path.join(dir, file), "utf8"));
       const parsed = parseSimpleFrontmatter(frontmatter);
       if (typeof parsed.description !== "string") continue;
-      const id = (typeof parsed.name === "string" ? parsed.name : "") || file.replace(extensions, "");
+      const id = file.replace(extensions, "");
       return { description: parsed.description, loaded: lookup(id) };
     }
     throw new Error(`no asset under ${dir} parses a string description`);

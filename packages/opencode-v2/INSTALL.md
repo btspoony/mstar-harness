@@ -39,7 +39,7 @@ One `init` pass produces, in the resolved `opencode.json` (the `agents` block ap
 {
   "plugins": ["@mstar-harness/opencode-v2@latest"],
   "agents": {
-    "project-manager": { "model": "<your override>" }
+    "orchestrator": { "model": "<your override>" }
   },
   "mcp": {
     "servers": {
@@ -53,8 +53,10 @@ One `init` pass produces, in the resolved `opencode.json` (the `agents` block ap
 ```
 
 - `plugins` — the owned `@mstar-harness/opencode-v2@latest` slot is appended after dedupe; every unrelated entry keeps its position and shape.
-- `agents.<role>.model` — written **only** for overrides you supplied (`--pm-model`, `--strategic-models`, `--dev-models`, `--qc-models`, `--other-models`); without them the key is left to OpenCode's default model.
+- `agents.<role>.model` — written **only** for overrides you supplied (`--orche-model`, `--strategic-models`, `--dev-models`, `--qc-models`, `--other-models`); `--orche-model` writes `agents.orchestrator.model`; without an override the key is left to OpenCode's default model.
+- The retired `agents.project-manager.model` key is neither written nor auto-mapped; `doctor` warns about it and recovery is to rename it to `agents.orchestrator.model` or remove it.
 - `mcp.servers["morning-star"]` — the installer adds or refreshes the managed command `["npx","-y","@mstar-harness/cli@<version>","mcp"]` to match the selected release (a custom launcher tail and other fields are kept); unrelated servers and other `mcp` keys survive.
+- **`default_agent`** — never forced into config. When absent from the project and global `opencode.json`, the plugin selects `orchestrator`; when you set it explicitly it is respected. Recover the bundled default with `"default_agent": "orchestrator"`, or keep the native entry with `"default_agent": "build"`.
 - `$schema` — preserved if your config already has one and never invented (the pinned schema tag publishes no V2 `$schema` id).
 
 Repeat runs are idempotent.
@@ -65,18 +67,19 @@ Verify the result:
 npx @mstar-harness/cli doctor --target opencode
 ```
 
-`doctor` validates the plural-key contract, reports MCP configuration as `aligned` / `mismatch` / `unavailable`, and checks the Node floor declared in `packages/cli/package.json#engines`.
+`doctor` validates the plural-key contract, reports MCP configuration as `aligned` / `mismatch` / `unavailable`, warns about the retired `agents.project-manager.model` key with its rename recovery, and checks the Node floor declared in `packages/cli/package.json#engines`.
 
 ## Usage
 
-- Keep your role models and permissions in `opencode.json` (`agents.<role>`).
+- Keep your role models and permissions in `opencode.json` (`agents.<role>`); model overrides live at `agents.orchestrator.model`.
+- The plugin selects the `orchestrator` primary overlay as the default entry when no explicit `default_agent` is configured; set `"default_agent": "orchestrator"` to restore it or `"default_agent": "build"` for the native entry and `/skill:pm`, `/skill:pm-iteration`, `/skill:mgr`, `/skill:drt`.
 - The plugin loads **only paths inside the `@mstar-harness/opencode-v2` package**:
-  - **`harness-skills/`** — copy of repo `skills/` from the release build (`prepublishOnly` runs `bundle-assets` before `bun build`), including **`mstar-host`**.
-  - **`harness-agents/`** — copy of repo `agents/` from the same build, plus this package's OpenCode-only primary-seat overlay.
+  - **`harness-skills/`** — copy of repo `skills/` from the release build (`prepublishOnly` runs `bundle-assets` before `bun build`), including **`mstar-host`** and the `pm`, `pm-iteration`, `mgr`, `drt` entries.
+  - **`harness-agents/`** — copy of repo `agents/` from the same build, plus this package's single OpenCode-only primary overlay (`orchestrator.md`).
   - **`harness-commands/`** — copy of repo `commands/`.
 - It does **not** read `<cwd>/skills` or `<cwd>/agents`, so OpenCode's `process.cwd()` (your app project root) does not affect harness resolution.
 - Bootstrap prompt entry is injected once with `<IMPORTANT_FOR_HARNESS>` on the first user message; `system` content is never touched.
-- **Capability boundary:** the runtime gates claim exactly `write` / `edit` / `subagent` coverage — `patch`, `shell`, and Code Mode (`execute`/`opencode`/`browser`) are explicit non-claims. **Installed-host behavior is unverified**: the packaged artifact is smoke-tested under Node, but no OpenCode v2 host run is claimed (see [`README.md`](./README.md)).
+- **Capability boundary:** the runtime gates claim exactly `write` / `edit` / `subagent` coverage — `patch`, `shell`, and Code Mode (`execute`/`opencode`/`browser`) are explicit non-claims. **Installed-host behavior is unverified**: the default-agent selection and `instructions` projection are source/declaration-grounded and the packaged artifact is smoke-tested under Node, but no OpenCode v2 host run is claimed (see [`README.md`](./README.md)).
 
 ## Monorepo / git checkout of this repository
 

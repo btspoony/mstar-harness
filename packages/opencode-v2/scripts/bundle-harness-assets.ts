@@ -42,8 +42,8 @@ export function mergeTree(label: string, from: string, to: string) {
 if (import.meta.main) {
   copyTree("skills", sourceSkills, destSkills);
   copyTree("agents", sourceAgents, destAgents);
-  // Primary seats (`mode: primary` project-manager and drt) are OpenCode-only —
-  // repo-root agents/ is the cross-host subagent surface and must not carry them.
+  // The single primary overlay (`mode: primary` orchestrator.md) is OpenCode-only —
+  // repo-root agents/ is the cross-host subagent surface and must not carry it.
   // see skills/mstar-harness-core/references/entry-contract.md
   mergeTree("opencode-v2-agents", sourceOpenCodeAgents, destAgents);
   copyTree("commands", sourceCommands, destCommands);

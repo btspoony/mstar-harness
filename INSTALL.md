@@ -206,7 +206,7 @@ Install the plugin in Kimi TUI (user-scoped — all projects):
 
 - Kimi plugins are **user-scoped** today (no project-level plugin install). Managed copy lives under `$KIMI_CODE_HOME/plugins/managed/`.
 - Plugin commands: the eight direct `commands/` entries — `/amazing-*` and `/codebase-*` for direct work. `pm`, `pm-iteration`, `mgr`, `drt` and `orche` are skill entries, not commands; the retired `/iteration-*` and `orche-with-wish` entries have no alias. Full set → [`docs/commands.md`](docs/commands.md).
-- New sessions auto-load **`pm`** via `sessionStart.skill`; use `/skill:pm` anytime, and `/skill:pm-iteration` for an iteration.
+- New sessions auto-load **`orche`** via `sessionStart.skill`; use `/skill:orche`, `/skill:pm`, `/skill:pm-iteration`, `/skill:mgr`, or `/skill:drt` anytime.
 - Project `.agents/skills/` symlinks are **not** required — skills and commands come from the plugin.
 
 ### StepCode
@@ -613,15 +613,15 @@ npx @mstar-harness/cli host plugin --root ~/.mstar/harness
 
 ## Post-install
 
-1. **Enter PM orchestration**
-   - OpenCode: start with the `Project Manager` role (`packages/opencode-v2/agents/project-manager.md`, typically `agents.project-manager` in `opencode.json`; OpenCode-only — other hosts use the `pm` skill).
-   - Cursor / Codex: use `/pm`.
-   - Kimi: use `/skill:pm`.
-   - Devin: use `/morning-star-harness:pm`.
-   - ZCode: use `/morning-star-harness:pm` or `/skill:pm` (no session auto-load).
-   - Qoder: select `/morning-star-harness:pm`.
-   - omp: use `/skill:pm` (no session auto-load).
-   - Antigravity CLI (`agy`): use `/pm`.
+1. **Enter orchestration**
+   - OpenCode: start with the `Orchestrator` role (`packages/opencode-v2/agents/orchestrator.md`, typically `agents.orchestrator.model` in `opencode.json`; OpenCode-only — other hosts use the `orche` / `pm` skills; `pm`, `pm-iteration`, `mgr`, `drt` use `Build` + `/skill:<name>`).
+   - Cursor / Codex: use `/orche` (or `/pm` for a single plan).
+   - Kimi: use `/skill:orche` (or `/skill:pm`).
+   - Devin: use `/morning-star-harness:orche` (or `:pm`).
+   - ZCode: use `/morning-star-harness:orche` (or `/skill:pm`; no session auto-load).
+   - Qoder: select `/morning-star-harness:orche` (or `:pm`).
+   - omp: use `/skill:orche` (or `/skill:pm`; no session auto-load).
+   - Antigravity CLI (`agy`): use `/orche` (or `/pm`).
 
 2. **Run an iteration** (see [README — Lead entries](README.md#delivery-lead-entries)) with the `pm-iteration` skill (`/skill:pm-iteration` where skills are slash-invoked)
    - **Deep / first iteration (default):** interactive Phase 1 direction lock (grill-me) → continues through execute, close and the delivery chain to Workflow Close Out; stop after Phase 1 when you choose and resume later through the same entry.

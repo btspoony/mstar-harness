@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, resolve, join } from "node:path";
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { Effect } from "effect";
 import { Tool } from "@opencode/schema/tool";
 import type { Context } from "@opencode/plugin/effect/plugin";
@@ -28,6 +28,17 @@ const message = (role: ContextMessage["role"], text = "hello"): ContextMessage =
   content: [{ type: "text", text }],
 });
 
+const tempDirs: string[] = [];
+const makeTempDir = (prefix: string) => {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+};
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
 function hostFixture() {
   const agents: Record<string, Record<string, unknown>> = {};
   const commands: Record<string, HostCommand> = {};
@@ -36,13 +47,25 @@ function hostFixture() {
   const toolHooks: Array<{ kind: string; handler: ToolHook }> = [];
   const registrations: Array<{ dispose: Effect.Effect<void> }> = [];
   const prompts: Array<Record<string, unknown>> = [];
+  const defaultCalls: Array<string | undefined> = [];
+  const projectDir = makeTempDir("opencode-v2-integration-project-");
+  const configHome = makeTempDir("opencode-v2-integration-config-");
   const context = {
-    agent: { transform: (edit: (editor: { update: (id: string, update: (current: Record<string, unknown>) => void) => void }) => void) =>
-      Effect.sync(() => edit({ update: (id, update) => {
-        const current = agents[id] ?? {};
-        update(current);
-        agents[id] = current;
-      } })) },
+    location: { directory: projectDir },
+    agent: { transform: (edit: (editor: {
+      update: (id: string, update: (current: Record<string, unknown>) => void) => void;
+      default: (id: string | undefined) => void;
+    }) => void) =>
+      Effect.sync(() => edit({
+        update: (id, update) => {
+          const current = agents[id] ?? {};
+          update(current);
+          agents[id] = current;
+        },
+        default: (id) => {
+          defaultCalls.push(id);
+        },
+      })) },
     command: { transform: (edit: (editor: { add: (command: HostCommand) => void }) => void) =>
       Effect.sync(() => edit({ add: (command) => { commands[command.name] = command; } })) },
     skill: { transform: (edit: (editor: { add: (skill: (typeof skills)[string]) => void }) => void) =>
@@ -75,14 +98,25 @@ function hostFixture() {
         return registration;
       }) },
   } as unknown as Context;
-  return { context, agents, commands, skills, sessionHooks, toolHooks, prompts, registrations };
+  return { context, agents, commands, skills, sessionHooks, toolHooks, prompts, registrations, defaultCalls, projectDir, configHome };
 }
 
 async function setup(fixture: ReturnType<typeof hostFixture>) {
   for (const registration of fixture.registrations.splice(0)) {
     await Effect.runPromise(registration.dispose);
   }
-  await Effect.runPromise(Effect.scoped(plugin.effect(fixture.context)));
+  const previousConfigHome = process.env.XDG_CONFIG_HOME;
+  const previousConfig = process.env.OPENCODE_CONFIG;
+  process.env.XDG_CONFIG_HOME = fixture.configHome;
+  delete process.env.OPENCODE_CONFIG;
+  try {
+    await Effect.runPromise(Effect.scoped(plugin.effect(fixture.context)));
+  } finally {
+    if (previousConfigHome === undefined) delete process.env.XDG_CONFIG_HOME;
+    else process.env.XDG_CONFIG_HOME = previousConfigHome;
+    if (previousConfig === undefined) delete process.env.OPENCODE_CONFIG;
+    else process.env.OPENCODE_CONFIG = previousConfig;
+  }
 }
 
 const validAssignment = [
@@ -110,24 +144,24 @@ const dispatchEvent = (caller: string, target: string, prompt: unknown, id = "ca
 });
 
 describe("built OpenCode V2 package integration", () => {
-  test("registers PM primary seat and spawnable leaf role", async () => {
+  test("registers orchestrator primary overlay and spawnable leaf role", async () => {
     const fixture = hostFixture();
     await setup(fixture);
     expect(plugin.id).toBe("morning-star-harness");
-    expect(fixture.agents["project-manager"]).toMatchObject({ mode: "primary" });
+    expect(fixture.agents["orchestrator"]).toMatchObject({ mode: "primary", name: "Orchestrator" });
     expect(fixture.agents["fullstack-dev"]).toMatchObject({ mode: "subagent" });
+    expect(fixture.agents["project-manager"]).toBeUndefined();
+    expect(fixture.agents["drt"]).toBeUndefined();
+    expect(fixture.defaultCalls).toEqual(["orchestrator"]);
   });
 
-  test("registers the PM entry skill with project-manager routing", async () => {
+  test("registers pm and pm-iteration entry skills alongside the orchestrator primary entry", async () => {
     const fixture = hostFixture();
     await setup(fixture);
-    const skill = fixture.skills.pm;
-    expect(skill).toBeDefined();
-    if (!skill) return;
-    const routedRoles = [...skill.content.matchAll(/→\s*\*\*`?([A-Za-z][\w-]*)`?\*\*/g)]
-      .map((match) => match[1]!)
-      .filter((roleId) => fixture.agents[roleId]?.mode === "primary");
-    expect(routedRoles).toContain("project-manager");
+    expect(fixture.agents["orchestrator"]).toMatchObject({ mode: "primary", name: "Orchestrator" });
+    expect(fixture.skills.pm).toBeDefined();
+    expect(fixture.skills["pm-iteration"]).toBeDefined();
+    expect(fixture.agents["project-manager"]).toBeUndefined();
   });
 
   test("registers a bundled command with its template through the built entry", async () => {
@@ -229,14 +263,14 @@ describe("built OpenCode V2 package integration", () => {
       const [dispatchGate, writeGate] = fixture.toolHooks.map(({ handler }) => handler);
       expect(dispatchGate).toBeDefined();
       expect(writeGate).toBeDefined();
-      await Effect.runPromise(dispatchGate!(dispatchEvent("project-manager", "fullstack-dev", validAssignment)));
+      await Effect.runPromise(dispatchGate!(dispatchEvent("orchestrator", "fullstack-dev", validAssignment)));
       expect(fixture.agents["fullstack-dev"]).toBeDefined();
       await expect(Effect.runPromise(dispatchGate!(dispatchEvent("fullstack-dev", "architect", validAssignment))))
         .rejects.toMatchObject({ _tag: "Tool.Error" });
       const refusedWrite: ExecuteBeforeEvent = {
         tool: "write",
         sessionID: "session-1" as ExecuteBeforeEvent["sessionID"],
-        agent: "project-manager" as ExecuteBeforeEvent["agent"],
+        agent: "orchestrator" as ExecuteBeforeEvent["agent"],
         messageID: "message-2" as ExecuteBeforeEvent["messageID"],
         id: "call-2" as ExecuteBeforeEvent["id"],
         input: { path: resolve(root, ".mstar/store.db"), content: "unauthorized" },
