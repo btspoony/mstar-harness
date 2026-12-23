@@ -540,7 +540,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "writes [language].process to project or global config.ini",
     protectedRisk: "a language preference written through a symlink or into an undeclared launch directory instead of the caller's config.ini",
     recovery: { registrationId: "command.invalid-input" },
-    testSelector: "packages/commands/src/families/local.test.ts::harness.config reads effective preferences and writes project/global config.ini without touching .mstarc",
+    testSelector: "packages/commands/src/families/local.test.ts::harness.config refuses an undeclared launch directory for project writes",
   },
 ];
 

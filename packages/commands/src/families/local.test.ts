@@ -399,6 +399,23 @@ describe("harness language preferences and config command", () => {
     }
   });
 
+  test("harness.config refuses an undeclared launch directory for project writes", async () => {
+    const root = tempRepo("mstar-local-lang-launch-");
+    try {
+      await withIsolatedHome(async () => {
+        mkdirSync(join(root, ".mstar"), { recursive: true });
+        const refused = await executeLocalCommand(
+          "harness.config",
+          { scope: "project", processLang: "zh" },
+          { ...context(root), launchDirectory: true },
+        );
+        expect(refused).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("harness.config refuses symlinked config.ini with scope-specific recovery and targetFile details", async () => {
     const root = tempRepo("mstar-local-lang-symlink-");
     try {
