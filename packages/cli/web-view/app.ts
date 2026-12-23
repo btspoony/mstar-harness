@@ -2072,6 +2072,7 @@ function bindEvents(): void {
         details.open,
         renderedOpen,
       );
+      details.dataset.renderedOpen = String(details.open);
     },
     true,
   );
