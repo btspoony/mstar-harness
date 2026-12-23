@@ -186,7 +186,7 @@ export async function writeMilestone(
  *    re-reads and the draft stays, so a retry replays the engine's receipt;
  *  - an assignment moves an ISSUE as well, so the issue list/picker re-read too.
  */
-export type MilestoneWriteFollowUp = {
+type MilestoneWriteFollowUp = {
   readonly reloadOverview: boolean;
   readonly refreshIssues: boolean;
   /** see packages/cli/web/milestones-data.ts - Keep the operator's typed draft (`false` clears it after an accepted write). */

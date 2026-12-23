@@ -14,7 +14,7 @@ export const THEME_KEY = "mstar.dashboard.theme";
 export const LOCALE_KEY = "mstar.dashboard.locale";
 
 /** The colour schemes the shared package's token block defines. */
-export const THEMES = ["light", "dark"] as const;
+const THEMES = ["light", "dark"] as const;
 export type Theme = (typeof THEMES)[number];
 
 /** The slice of `Storage` this module needs, so a test can supply its own. */

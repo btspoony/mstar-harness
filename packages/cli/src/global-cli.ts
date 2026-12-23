@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { runCliCommand } from "./exec";
 
-export type EnsureGlobalCliOpts = {
+type EnsureGlobalCliOpts = {
   version: string;
   dryRun: boolean;
   noGlobalCli: boolean;
