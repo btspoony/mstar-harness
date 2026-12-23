@@ -234,7 +234,7 @@ code, pre, .mono { font-family: var(--ms-font-mono); }
 
 .main { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--ms-bg-canvas); }
 .pane-header {
-  min-height: var(--ms-header-h); display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  flex-shrink: 0; min-height: var(--ms-header-h); display: flex; align-items: center; justify-content: space-between; gap: 10px;
   padding: 6px 16px; background: var(--ms-bg-surface); border-bottom: var(--ms-hairline); flex-wrap: wrap;
 }
 .breadcrumb { display: flex; align-items: center; gap: 6px; font-size: var(--ms-fs-12); color: var(--ms-text-secondary); min-width: 0; flex-wrap: wrap; }
@@ -452,8 +452,30 @@ code, pre, .mono { font-family: var(--ms-font-mono); }
 .evid-panel { border: 1px solid var(--ms-border-hairline); border-radius: var(--ms-radius-md); background: var(--ms-bg-surface); padding: 12px; display: flex; flex-direction: column; gap: 10px; }
 .evid-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: var(--ms-fs-13); }
 .evid-scenario-name { font-size: var(--ms-fs-12); color: var(--ms-text-secondary); }
-.evid-cp-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.evid-cp-row { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; }
+.evid-slot-group { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.evid-left-bar, .evid-cp-bar { flex-wrap: wrap; }
+.evid-attempt-control { display: inline-flex; align-items: center; gap: 6px; }
+.evid-attempt-select {
+  height: var(--ms-row-h-sm); padding: 0 8px; border: 1px solid var(--ms-border-strong);
+  border-radius: var(--ms-radius-sm); background: var(--ms-bg-surface); color: var(--ms-text-primary);
+  font-size: var(--ms-fs-11);
+}
+.evid-base-reason { color: var(--ms-text-secondary); flex: 1 1 100%; }
 .evid-toolbar-label { font-size: var(--ms-fs-11); color: var(--ms-text-muted); }
+.evid-greenfield-card {
+  display: flex; flex-direction: column; justify-content: center; gap: 10px; min-height: 220px;
+  padding: 16px; border: 1px solid var(--ms-accent); border-radius: var(--ms-radius-sm);
+  background: var(--ms-accent-soft); color: var(--ms-text-primary);
+}
+.evid-greenfield-card.is-compact {
+  flex-direction: row; align-items: center; justify-content: space-between; min-height: 0;
+  padding: 10px 12px; gap: 12px; flex-wrap: wrap;
+}
+.evid-greenfield-body { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 1 1 220px; }
+.evid-greenfield-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--ms-fs-13); }
+.evid-greenfield-reason { margin: 0; font-size: var(--ms-fs-12); color: var(--ms-text-secondary); line-height: 1.5; }
+.evid-greenfield-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .evid-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .evid-shot { margin: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .evid-shot img {
@@ -509,6 +531,11 @@ code, pre, .mono { font-family: var(--ms-font-mono); }
 
 @container wb (max-width: 620px) {
   .evid-grid { grid-template-columns: minmax(0, 1fr); }
+  .evid-greenfield-card { min-height: 0; padding: 12px; }
+  .evid-greenfield-card.is-compact { align-items: flex-start; }
+  .evid-cp-row { gap: 8px; }
+  .evid-attempt-control { width: 100%; justify-content: space-between; }
+  .evid-attempt-select { flex: 1 1 auto; max-width: 65%; }
   .sse-status-sub, .sse-auto-label span { font-size: 10.5px; }
   .sse-banner-main { gap: 6px 10px; }
   .proto-frame { height: 520px; }

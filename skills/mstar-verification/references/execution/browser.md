@@ -4,21 +4,19 @@ Read the current `ego-browser` skill and run its version-matched guide before a 
 
 ## Still of a display or interactive form
 
-1. Bind the scenario to build/head, input data, viewport, theme and interaction step.
-2. Drive the form or interaction in `ego-browser`; keep an interactive surface with it rather than forcing a recorder.
-3. Capture the still after the expected state is reached. Pair before/after when the surface changed.
-4. Read back the resulting page state. If the claim concerns saving or persistence, add the durable observation; the still alone cannot prove it.
+1. Bind scenario to build/head, input, viewport, theme, and step.
+2. Drive the surface in `ego-browser`; keep it interactive rather than forcing a recorder.
+3. Capture to `{HARNESS_DIR}/evidence/<workflow-id>/{base,cp-<k>}/<attempt>/captures/<scenario-id>.png` (never `{SDD_DIR}/`), pairing Base/CP unless `base_status` is `feature-absent` (`--base-reason`) or `not-applicable`.
+4. Read back state; stills alone cannot prove persistence.
 
-If `ego-browser` is unavailable or refuses the surface, use `agent-browser` or headless Chromium for the same declared still. Record the actual helper and why the primary could not be used. If no sanctioned still helper can reach the surface, repair or block the scenario.
+If `ego-browser` is unavailable or refuses, use `agent-browser` or headless Chromium for the same still and record why. If none can reach it, repair or block.
 
 ## Flow video
 
-Use an independent Playwright Chromium context for the entire flow. That context drives the first action, acknowledges screencast frames and encodes the clip. Do not pre-drive the scenario in `ego-browser`, attach Playwright to its bridge, or combine captures from different sessions into one flow.
+Use an independent Playwright Chromium context for the full flow (drives first action, acknowledges screencast frames, encodes clip). Never pre-drive in `ego-browser`, attach to its bridge, or splice sessions.
 
-The investigated `ego-browser` 2.2 runtime exposes no stable continuous-recording API and its restricted CDP bridge does not route screencast acknowledgements. Treat it as a stills and interaction helper. A declared flow video has no alternate automated recorder: repair the recording capability or block the scenario. A screenshot never stands in for it.
-
-Recordly may be used by a human operator to polish an already captured flow; it is not an agent-invoked fallback.
+`ego-browser` 2.2 exposes no stable continuous-recording API and its restricted CDP bridge drops screencast acknowledgements; treat it as stills/interaction only. Flow videos have no automated fallback: repair recording or block (never substitute a still). Recordly is human-only polish, not an agent fallback.
 
 ## Privacy and coverage
 
-Exclude credentials, tokens and personal data from the captured viewport and stored artifact. State which transitions the artifact shows and which states remain unobserved. Static frames cannot establish tab order, persistence or an announced error; request the smallest transition or accessible-state observation for those claims.
+Exclude credentials, tokens, and personal data. Note observed transitions and unobserved states; static frames cannot prove tab order, persistence, or announced errors — add the smallest transition or accessible-state check.

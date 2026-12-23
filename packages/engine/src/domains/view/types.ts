@@ -19,6 +19,8 @@ export type ViewEvidenceSummary = {
   verificationSurface?: string;
   verificationCadence?: string;
   baseSha?: string;
+  baseStatus?: string;
+  baseReason?: string;
   checkpoints: string[];
   goalContractRevision?: string;
   prototypeRevision?: string;

@@ -549,6 +549,32 @@ describe("buildPacketIndex", () => {
     expect(byRelPath.get("20261223-top")?.evidence?.verdict).toBe("passed");
     expect(byRelPath.get("20261223-none")?.evidence?.verdict).toBeUndefined();
   });
+
+  test("extracts base_status and base_reason from manifest while leaving missing fields undefined for historical bundles", () => {
+    const harnessDir = makeHarness();
+    const greenfieldManifest = {
+      ...EVIDENCE_MANIFEST,
+      base_status: "feature-absent",
+      base_reason: "Workbench route did not exist at base commit.",
+    };
+    const historicalManifest = { ...EVIDENCE_MANIFEST };
+    writeFixture(harnessDir, "evidence/20261223-greenfield/manifest.json", JSON.stringify(greenfieldManifest));
+    writeFixture(harnessDir, "evidence/20261223-greenfield/digest.md", "# Greenfield\n");
+    writeFixture(harnessDir, "evidence/20261223-historical/manifest.json", JSON.stringify(historicalManifest));
+    writeFixture(harnessDir, "evidence/20261223-historical/digest.md", "# Historical\n");
+
+    const byRelPath = new Map(
+      buildPacketIndex(resolveViewRoots(harnessDir))
+        .filter((packet) => packet.root === "evidence")
+        .map((packet) => [packet.relPath, packet]),
+    );
+    expect(byRelPath.get("20261223-greenfield")?.evidence?.baseStatus).toBe("feature-absent");
+    expect(byRelPath.get("20261223-greenfield")?.evidence?.baseReason).toBe(
+      "Workbench route did not exist at base commit.",
+    );
+    expect(byRelPath.get("20261223-historical")?.evidence?.baseStatus).toBeUndefined();
+    expect(byRelPath.get("20261223-historical")?.evidence?.baseReason).toBeUndefined();
+  });
 });
 
 describe("renderViewMarkdown", () => {

@@ -1,6 +1,8 @@
+import "./app";
 import { describe, expect, test } from "bun:test";
 import type {
   OwnerDecisionRecord,
+  ViewEvidenceSummary,
   ViewPendingDecision,
 } from "../../engine/src/domains/view/types";
 import { localizeDecision, type Locale } from "./locale";
@@ -12,7 +14,7 @@ import {
   pinTargetBelongsToFile,
   sortPrototypeRevisions,
 } from "./prototype";
-import { pairEvidenceCaptures } from "./evidence";
+import { pairEvidenceCaptures, parseEvidenceCapturePath } from "./evidence";
 import {
   createSelfWriteWindow,
   decisionListsFromResponse,
@@ -34,7 +36,31 @@ import {
   sidebarVisibleWindow,
   visibleCountIncludingTarget,
 } from "./state";
-import type { ClientPacket, ReviewPin } from "./state";
+import type { ClientPacket, ClientViewFile, ReviewPin } from "./state";
+
+type EvidenceTestRuntime = {
+  state: {
+    locale: Locale;
+    evidMode: "sbs" | "curtain";
+    evidLeftSlot: string | null;
+    activeCheckpoint: string | null;
+    evidScenario: string | null;
+    evidAttempts: Map<string, string>;
+    curtainPct: number;
+  };
+  renderEvidenceBar: (evidence: ViewEvidenceSummary) => string;
+  renderEvidenceSection: (packet: ClientPacket) => string;
+  toEvidenceCapture: (
+    packet: ClientPacket,
+    file: ClientViewFile,
+  ) => { checkpoint: string; scenario: string; relPath: string; attempt?: string } | null;
+};
+
+function getEvidenceRuntime(): EvidenceTestRuntime {
+  const runtime = (globalThis as { __mstarViewTest?: EvidenceTestRuntime }).__mstarViewTest;
+  if (!runtime) throw new Error("app runtime not exposed for non-browser tests");
+  return runtime;
+}
 
 describe("prototype.ts revision ordering and curtain clamping", () => {
   test("orders numeric prototype revisions naturally so p9 precedes p10 without mutating input", () => {
@@ -168,6 +194,268 @@ describe("evidence.ts Base vs CP capture pairing", () => {
       null,
       cp10Fold,
     ]);
+  });
+
+  test("parses canonical attempt-based, nested, and legacy capture paths and rejects non-captures", () => {
+    expect(parseEvidenceCapturePath("base/base-xxx/captures/desktop-zh.png")).toEqual({
+      checkpoint: "Base",
+      scenario: "desktop-zh",
+      attempt: "base-xxx",
+    });
+    expect(parseEvidenceCapturePath("cp-1/att-002/captures/desktop-zh.png")).toEqual({
+      checkpoint: "CP1",
+      scenario: "desktop-zh",
+      attempt: "att-002",
+    });
+    expect(parseEvidenceCapturePath("cp-2/cp2-892cf10-a2/screenshots/desktop-zh.png")).toEqual({
+      checkpoint: "CP2",
+      scenario: "desktop-zh",
+      attempt: "cp2-892cf10-a2",
+    });
+    expect(parseEvidenceCapturePath("captures/base/cta-390.png")).toEqual({
+      checkpoint: "Base",
+      scenario: "cta-390",
+    });
+    expect(parseEvidenceCapturePath("cp-1/att-001/captures/mobile/zh.png")).toEqual({
+      checkpoint: "CP1",
+      scenario: "mobile/zh",
+      attempt: "att-001",
+    });
+    expect(parseEvidenceCapturePath("base-desktop.png")).toEqual({
+      checkpoint: "Base",
+      scenario: "desktop",
+    });
+    expect(parseEvidenceCapturePath("cp1-desktop.png")).toEqual({
+      checkpoint: "CP1",
+      scenario: "desktop",
+    });
+    expect(parseEvidenceCapturePath("base/cta-390.png")).toEqual({
+      checkpoint: "Base",
+      scenario: "cta-390",
+    });
+    expect(parseEvidenceCapturePath("cp1/cta-390.png")).toEqual({
+      checkpoint: "CP1",
+      scenario: "cta-390",
+    });
+    expect(parseEvidenceCapturePath("notes/diagram.png")).toBeNull();
+    expect(parseEvidenceCapturePath("captures/logo.png")).toBeNull();
+    expect(parseEvidenceCapturePath("att-001/captures/desktop-zh.png")).toBeNull();
+  });
+
+  test("sorts attempts numerically, defaults to latest, and honors selectedAttempts overrides", () => {
+    const captures = [
+      { checkpoint: "Base", scenario: "desktop-zh", relPath: "base/base-002/captures/desktop-zh.png", attempt: "base-002" },
+      { checkpoint: "Base", scenario: "desktop-zh", relPath: "base/base-001/captures/desktop-zh.png", attempt: "base-001" },
+      { checkpoint: "CP1", scenario: "desktop-zh", relPath: "cp-1/att-010/captures/desktop-zh.png", attempt: "att-010" },
+      { checkpoint: "CP1", scenario: "desktop-zh", relPath: "cp-1/att-002/captures/desktop-zh.png", attempt: "att-002" },
+      { checkpoint: "CP1", scenario: "desktop-zh", relPath: "cp-1/att-001/captures/desktop-zh.png", attempt: "att-001" },
+      { checkpoint: "CP2", scenario: "desktop-zh", relPath: "cp-2/cp2-abc-a1/screenshots/desktop-zh.png", attempt: "cp2-abc-a1" },
+    ];
+
+    const defaultPair = pairEvidenceCaptures(["CP1", "CP2"], captures)[0]!;
+    expect(defaultPair.base?.attempt).toBe("base-002");
+    expect(defaultPair.baseAttempts.map((c) => c.attempt)).toEqual(["base-001", "base-002"]);
+    expect(defaultPair.checkpoints.map((c) => c.checkpoint)).toEqual(["CP1", "CP2"]);
+    expect(defaultPair.checkpoints[0]!.capture?.attempt).toBe("att-010");
+    expect(defaultPair.checkpoints[0]!.attempts.map((c) => c.attempt)).toEqual([
+      "att-001",
+      "att-002",
+      "att-010",
+    ]);
+    expect(defaultPair.checkpoints[1]!.capture?.attempt).toBe("cp2-abc-a1");
+
+    const recordOverride = pairEvidenceCaptures(["CP1", "CP2"], captures, {
+      Base: "base-001",
+      CP1: "att-002",
+    })[0]!;
+    expect(recordOverride.base?.attempt).toBe("base-001");
+    expect(recordOverride.checkpoints[0]!.capture?.attempt).toBe("att-002");
+
+    const mapOverride = pairEvidenceCaptures(
+      ["CP1", "CP2"],
+      captures,
+      new Map([["CP1", "att-001"]]),
+    )[0]!;
+    expect(mapOverride.checkpoints[0]!.capture?.attempt).toBe("att-001");
+    expect(mapOverride.base?.attempt).toBe("base-002");
+
+    expect(parseEvidenceCapturePath("base/../secret.png")).toBeNull();
+    expect(parseEvidenceCapturePath("cp-1/att-001/../base/desktop.png")).toBeNull();
+    expect(parseEvidenceCapturePath("base/")).toBeNull();
+    expect(parseEvidenceCapturePath("cp-1/att-001/captures/base-form/desktop.png")).toEqual({
+      checkpoint: "CP1",
+      scenario: "base-form/desktop",
+      attempt: "att-001",
+    });
+    expect(parseEvidenceCapturePath("cp-1/base-view/desktop.png")).toEqual({
+      checkpoint: "CP1",
+      scenario: "base-view/desktop",
+    });
+    expect(parseEvidenceCapturePath("cp-1/att-fixed/captures/desktop.png")).toEqual({
+      checkpoint: "CP1",
+      scenario: "desktop",
+      attempt: "att-fixed",
+    });
+    expect(parseEvidenceCapturePath("cp-1/rerun-v2/screenshots/desktop.png")).toEqual({
+      checkpoint: "CP1",
+      scenario: "desktop",
+      attempt: "rerun-v2",
+    });
+    const historicalCaps = [
+      { checkpoint: "Base", scenario: "desktop", relPath: "base/desktop.png" },
+      { checkpoint: "Base", scenario: "desktop", relPath: "captures/base/desktop.png" },
+    ];
+    const pickedHistorical = pairEvidenceCaptures([], historicalCaps, {
+      Base: "base/desktop.png",
+    })[0]!;
+    expect(pickedHistorical.base?.relPath).toBe("base/desktop.png");
+  });
+});
+
+describe("app.ts greenfield baseline card, attempt selector, and multi-CP comparison", () => {
+  function resetState(runtime: EvidenceTestRuntime): void {
+    runtime.state.locale = "en";
+    runtime.state.evidMode = "sbs";
+    runtime.state.evidLeftSlot = null;
+    runtime.state.activeCheckpoint = null;
+    runtime.state.evidScenario = null;
+    runtime.state.evidAttempts.clear();
+    runtime.state.curtainPct = 50;
+  }
+
+  test("renders baseStatus pill and baseReason in the evidence bar when present", () => {
+    const runtime = getEvidenceRuntime();
+    resetState(runtime);
+
+    const withMeta = runtime.renderEvidenceBar({
+      baseSha: "4e8a91c",
+      baseStatus: "feature-absent",
+      baseReason: "New surface absent at base",
+      checkpoints: ["CP1", "CP2"],
+    });
+    expect(withMeta).toContain('data-base-status="feature-absent"');
+    expect(withMeta).toContain("New surface absent at base");
+
+    const historical = runtime.renderEvidenceBar({
+      baseSha: "4e8a91c",
+      checkpoints: ["CP1"],
+    });
+    expect(historical).not.toContain("data-base-status=");
+    expect(historical).not.toContain("evid-base-reason");
+  });
+
+  test("delegates toEvidenceCapture to parseEvidenceCapturePath", () => {
+    const runtime = getEvidenceRuntime();
+    const packet: ClientPacket = {
+      root: "evidence",
+      bundleId: "evidence:ev-1",
+      title: "EV",
+      relPath: "ev-1",
+      pendingCount: 0,
+      files: [],
+    };
+    const file: ClientViewFile = {
+      relPath: "ev-1/cp-2/cp2-892cf10-a2/screenshots/desktop-zh.png",
+      kind: "image",
+    };
+    expect(runtime.toEvidenceCapture(packet, file)).toEqual({
+      checkpoint: "CP2",
+      scenario: "desktop-zh",
+      relPath: file.relPath,
+      attempt: "cp2-892cf10-a2",
+    });
+  });
+
+  test("renders localized greenfield baseline card with baseReason and prototype link without missing-image placeholder", () => {
+    const runtime = getEvidenceRuntime();
+    resetState(runtime);
+    const packet: ClientPacket = {
+      root: "evidence",
+      bundleId: "evidence:gf-1",
+      title: "Greenfield",
+      relPath: "gf-1",
+      pendingCount: 0,
+      evidence: {
+        baseSha: "4e8a91c",
+        baseStatus: "feature-absent",
+        baseReason: "Surface introduced in CP1",
+        prototypeRevision: "p2",
+        checkpoints: ["CP1"],
+      },
+      files: [
+        { relPath: "gf-1/digest.md", kind: "markdown" },
+        { relPath: "gf-1/prototypes/p2.html", kind: "prototype", revision: "p2" },
+        { relPath: "gf-1/cp-1/att-001/captures/desktop-zh.png", kind: "image" },
+      ],
+    };
+
+    try {
+      const enHtml = runtime.renderEvidenceSection(packet);
+      expect(enHtml).toContain("Greenfield baseline (surface absent at Base 4e8a91c)");
+      expect(enHtml).toContain("Surface introduced in CP1");
+      expect(enHtml).toContain('data-select-file="evidence:gf-1|gf-1/prototypes/p2.html"');
+      expect(enHtml).not.toContain("No capture for this checkpoint");
+
+      runtime.state.locale = "zh";
+      const zhHtml = runtime.renderEvidenceSection(packet);
+      expect(zhHtml).toContain("新功能基线（Base 4e8a91c 尚无此界面）");
+      expect(zhHtml).toContain("Surface introduced in CP1");
+      expect(zhHtml).not.toContain("该检查点暂无采集截图");
+    } finally {
+      resetState(runtime);
+    }
+  });
+
+  test("defaults greenfield multi-CP bundles to CP1 vs CP2, keeps dynamic curtain tags, and exposes attempt selectors", () => {
+    const runtime = getEvidenceRuntime();
+    resetState(runtime);
+    const packet: ClientPacket = {
+      root: "evidence",
+      bundleId: "evidence:gf-multi",
+      title: "Greenfield Multi CP",
+      relPath: "gf-multi",
+      pendingCount: 0,
+      evidence: {
+        baseSha: "4e8a91c",
+        baseStatus: "feature-absent",
+        baseReason: "No base route",
+        checkpoints: ["CP1", "CP2"],
+      },
+      files: [
+        { relPath: "gf-multi/digest.md", kind: "markdown" },
+        { relPath: "gf-multi/prototypes/p1.html", kind: "prototype", revision: "p1" },
+        { relPath: "gf-multi/cp-1/att-001/captures/desktop-zh.png", kind: "image" },
+        { relPath: "gf-multi/cp-1/att-002/captures/desktop-zh.png", kind: "image" },
+        { relPath: "gf-multi/cp-2/cp2-892cf10-a1/screenshots/desktop-zh.png", kind: "image" },
+      ],
+    };
+
+    try {
+      const sbsHtml = runtime.renderEvidenceSection(packet);
+      expect(sbsHtml).toContain('data-evid-left-slot="CP1"');
+      expect(sbsHtml).toContain('data-evid-right-slot="CP2"');
+      expect(sbsHtml).toContain('data-greenfield-baseline="1"');
+      expect(sbsHtml).toContain('data-evid-left="Base"');
+      expect(sbsHtml).toContain('data-evid-attempt="CP1"');
+      expect(sbsHtml).not.toContain('data-evid-attempt="CP2"');
+      expect(sbsHtml).toContain("att-002/captures/desktop-zh.png");
+      expect(sbsHtml).not.toContain("No capture for this checkpoint");
+
+      runtime.state.evidAttempts.set("CP1", "att-001");
+      runtime.state.evidMode = "curtain";
+      const curtainHtml = runtime.renderEvidenceSection(packet);
+      expect(curtainHtml).toContain("att-001/captures/desktop-zh.png");
+      expect(curtainHtml).toContain('<span class="curtain-tag curtain-tag-left mono">CP1</span>');
+      expect(curtainHtml).toContain('<span class="curtain-tag curtain-tag-right mono">CP2</span>');
+
+      runtime.state.evidLeftSlot = "Base";
+      const baseLeftHtml = runtime.renderEvidenceSection(packet);
+      expect(baseLeftHtml).toContain('<span class="curtain-tag curtain-tag-left mono">BASE</span>');
+      expect(baseLeftHtml).toContain('data-greenfield-baseline="1"');
+      expect(baseLeftHtml).not.toContain("No capture for this checkpoint");
+    } finally {
+      resetState(runtime);
+    }
   });
 });
 

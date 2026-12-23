@@ -54,7 +54,7 @@ import {
   pinTargetBelongsToFile,
   sortPrototypeRevisions,
 } from "./prototype";
-import { pairEvidenceCaptures } from "./evidence";
+import { captureAttemptKey, pairEvidenceCaptures, parseEvidenceCapturePath } from "./evidence";
 import {
   createSelfWriteWindow,
   decisionListsFromResponse,
@@ -82,7 +82,7 @@ type Receipt = {
   timestamp: string;
   status: "active" | "superseded";
 };
-type EvidenceCapture = { checkpoint: string; scenario: string; relPath: string };
+type EvidenceCapture = { checkpoint: string; scenario: string; relPath: string; attempt?: string };
 
 type RootFilter = PacketFilter["root"];
 
@@ -401,7 +401,9 @@ type ViewState = {
   protoWidth: ProtoWidth;
   splitView: boolean;
   evidMode: "sbs" | "curtain";
+  evidLeftSlot: string | null;
   activeCheckpoint: string | null;
+  evidAttempts: Map<string, string>;
   curtainPct: number;
   evidScenario: string | null;
   sseDirty: boolean;
@@ -447,7 +449,9 @@ const state: ViewState = {
   protoWidth: DEFAULT_PROTO_WIDTH,
   splitView: false,
   evidMode: "sbs",
+  evidLeftSlot: null,
   activeCheckpoint: null,
+  evidAttempts: new Map(),
   curtainPct: 50,
   evidScenario: null,
   sseDirty: false,
@@ -811,15 +815,23 @@ function renderSidebar(): void {
     .join("");
 }
 
+function baseStatusPillClass(status: string): string {
+  if (status === "feature-absent") return "pill-accent";
+  if (status === "captured") return "pill-success";
+  return "pill-neutral";
+}
+
 function renderEvidenceBar(evidence: ViewEvidenceSummary): string {
   return `<div class="evid-meta-bar" style="display:flex;flex-wrap:wrap;gap:10px;padding:8px 12px;border:var(--ms-hairline);border-radius:var(--ms-radius-sm);background:var(--ms-bg-surface);font-size:var(--ms-fs-11);">
     ${evidence.verdict ? `<span class="pill ${evidenceVerdictClass(evidence.verdict)} pill-mono">${esc(evidence.verdict)}</span>` : ""}
     ${evidence.baseSha ? `<span class="mono">base ${esc(evidence.baseSha)}</span>` : ""}
+    ${evidence.baseStatus ? `<span class="pill ${baseStatusPillClass(evidence.baseStatus)} pill-mono" data-base-status="${esc(evidence.baseStatus)}">${esc(evidence.baseStatus)}</span>` : ""}
     ${evidence.verificationSurface ? `<span class="mono">${esc(evidence.verificationSurface)}</span>` : ""}
     ${evidence.verificationCadence ? `<span class="mono">${esc(evidence.verificationCadence)}</span>` : ""}
     ${evidence.checkpoints?.length ? `<span class="mono">${esc(evidence.checkpoints.join(", "))}</span>` : ""}
     ${evidence.prototypeRevision ? `<span class="mono">${esc(evidence.prototypeRevision)}</span>` : ""}
     ${evidence.planPath ? `<button type="button" class="pill pill-warning mono plan-pointer-btn" data-plan-path="${esc(evidence.planPath)}" title="${esc(xt("planPointerHint"))}">plan_path: ${esc(evidence.planPath)} · ${esc(xt("planPointerHint"))}</button>` : ""}
+    ${evidence.baseReason ? `<span class="evid-base-reason">${esc(t().baseReasonLabel)}: ${esc(evidence.baseReason)}</span>` : ""}
   </div>`;
 }
 
@@ -1022,52 +1034,111 @@ function renderPrototypeViewer(packet: PacketItem, file: ClientViewFile): string
   return `<section class="proto-viewer">${toolbar}<div class="split-layout">${docPane}${framePane}</div></section>`;
 }
 
-function normalizeCheckpoint(raw: string): string | null {
-  if (/^base$/i.test(raw)) return "Base";
-  const match = /^cp[-_]?(\d+)$/i.exec(raw);
-  return match ? `CP${match[1]}` : null;
-}
-
 function toEvidenceCapture(packet: PacketItem, file: ClientViewFile): EvidenceCapture | null {
-  const bundleRel = bundleRelPath(packet, file.relPath);
-  const parts = bundleRel.split("/").filter(Boolean);
-  const filename = parts.pop() ?? "";
-  const stem = filename.replace(/\.[^.]+$/, "");
-  const dirs = parts[0] === "captures" ? parts.slice(1) : parts;
-  for (let i = 0; i < dirs.length; i++) {
-    const cp = normalizeCheckpoint(dirs[i]!);
-    if (cp) {
-      const rest = [...dirs.slice(0, i), ...dirs.slice(i + 1)];
-      if (stem && !normalizeCheckpoint(stem)) rest.push(stem);
-      return { checkpoint: cp, scenario: rest.join("/") || "default", relPath: file.relPath };
-    }
-  }
-  const stemCp = normalizeCheckpoint(stem);
-  if (stemCp) {
-    return { checkpoint: stemCp, scenario: dirs.join("/") || "default", relPath: file.relPath };
-  }
-  const prefixed = /^(base|cp[-_]?\d+)[-_](.+)$/i.exec(stem);
-  if (prefixed) {
-    const cp = normalizeCheckpoint(prefixed[1]!);
-    if (cp) return { checkpoint: cp, scenario: [...dirs, prefixed[2]!].join("/"), relPath: file.relPath };
-  }
-  return null;
+  const parsed = parseEvidenceCapturePath(bundleRelPath(packet, file.relPath));
+  if (!parsed) return null;
+  return {
+    checkpoint: parsed.checkpoint,
+    scenario: parsed.scenario,
+    relPath: file.relPath,
+    ...(parsed.attempt !== undefined ? { attempt: parsed.attempt } : {}),
+  };
 }
 
-function renderShot(packet: PacketItem, capture: EvidenceCapture | null, label: string, extraClass = ""): string {
+function pickGreenfieldPrototype(packet: PacketItem): ClientViewFile | undefined {
+  const protos = packet.files.filter((f) => f.kind === "prototype");
+  if (protos.length === 0) return undefined;
+  const preferred = packet.evidence?.prototypeRevision;
+  if (preferred) {
+    const exact = protos.find((f) => f.revision === preferred);
+    if (exact) return exact;
+  }
+  const ordered = sortPrototypeRevisions(protos.map((f) => f.revision ?? fileBasename(f.relPath)));
+  const latestLabel = ordered[ordered.length - 1];
+  return protos.find((f) => (f.revision ?? fileBasename(f.relPath)) === latestLabel) ?? protos[0];
+}
+
+function greenfieldHeadline(evidence: ViewEvidenceSummary | undefined): string {
+  const dict = t();
+  const sha = evidence?.baseSha?.trim();
+  if (sha) {
+    return dict.greenfieldBaseline.replace("{sha}", () => sha.slice(0, 7));
+  }
+  return dict.greenfieldBaselineNoSha;
+}
+
+function renderGreenfieldCard(packet: PacketItem, compact = false): string {
+  const evidence = packet.evidence;
+  const proto = pickGreenfieldPrototype(packet);
+  const title = greenfieldHeadline(evidence);
+  const reason = evidence?.baseReason
+    ? `<p class="evid-greenfield-reason">${esc(evidence.baseReason)}</p>`
+    : "";
+  const protoBtn = proto
+    ? `<button type="button" class="btn btn-sm btn-primary" data-select-file="${esc(packet.bundleId)}|${esc(proto.relPath)}">${esc(t().openPrototype)}${proto.revision ? ` (${esc(proto.revision)})` : ""}</button>`
+    : "";
+  return `<div class="evid-greenfield-card${compact ? " is-compact" : ""}" data-greenfield-baseline="1" role="status">
+    <div class="evid-greenfield-body">
+      <div class="evid-greenfield-title"><span class="pill pill-accent pill-mono">feature-absent</span><strong>${esc(title)}</strong></div>
+      ${reason}
+    </div>
+    ${protoBtn ? `<div class="evid-greenfield-actions">${protoBtn}</div>` : ""}
+  </div>`;
+}
+
+function slotDisplayLabel(slot: string): string {
+  return slot === "Base" ? xt("baseLabel") : slot;
+}
+
+function curtainSlotTag(slot: string): string {
+  return slot === "Base" ? "BASE" : slot;
+}
+
+function renderAttemptSelect(
+  slotKey: string,
+  attempts: readonly EvidenceCapture[],
+  selected: EvidenceCapture | null,
+): string {
+  if (attempts.length <= 1) return "";
+  const dict = t();
+  const activeKey = selected ? captureAttemptKey(selected) : captureAttemptKey(attempts[attempts.length - 1]!);
+  const ariaLabel = `${slotKey} ${dict.attemptLabel}`;
+  return `<label class="evid-attempt-control"><span class="evid-toolbar-label">${esc(slotKey)} ${esc(dict.attemptLabel)}</span><select class="evid-attempt-select mono" data-evid-attempt="${esc(slotKey)}" aria-label="${esc(ariaLabel)}">${attempts
+    .map((item, idx) => {
+      const value = captureAttemptKey(item);
+      const isSelected = value === activeKey;
+      const suffix = idx === attempts.length - 1 ? dict.attemptLatestSuffix : "";
+      const label = item.attempt ?? item.relPath;
+      return `<option value="${esc(value)}"${isSelected ? " selected" : ""}>${esc(label)}${esc(suffix)}</option>`;
+    })
+    .join("")}</select></label>`;
+}
+
+function renderShot(
+  packet: PacketItem,
+  capture: EvidenceCapture | null,
+  label: string,
+  extraClass = "",
+  missingHtml?: string,
+): string {
   const src = capture ? fileContentUrl(packet, capture.relPath) : null;
+  const fallback = missingHtml ?? `<div class="evid-missing">${esc(xt("missingObservation"))}</div>`;
   return `<figure class="evid-shot ${extraClass}">${src
     ? `<img src="${esc(src)}" alt="${esc(label)}" data-zoom-image="${esc(src)}" />`
-    : `<div class="evid-missing">${esc(xt("missingObservation"))}</div>`}<figcaption class="mono">${esc(label)}</figcaption></figure>`;
+    : fallback}<figcaption class="mono">${esc(label)}</figcaption></figure>`;
 }
 
 function renderEvidenceSection(packet: PacketItem): string {
+  const isFeatureAbsent = packet.evidence?.baseStatus === "feature-absent";
   const captures = packet.files
     .filter((f) => f.kind === "image")
     .map((f) => toEvidenceCapture(packet, f))
     .filter((c): c is EvidenceCapture => c !== null);
-  const pairs = pairEvidenceCaptures(packet.evidence?.checkpoints ?? [], captures);
-  if (pairs.length === 0) return "";
+  const pairs = pairEvidenceCaptures(packet.evidence?.checkpoints ?? [], captures, state.evidAttempts);
+  if (pairs.length === 0) {
+    if (!isFeatureAbsent) return "";
+    return `<section class="evid-panel evid-panel-greenfield" aria-label="${esc(xt("compareTitle"))}">${renderGreenfieldCard(packet)}</section>`;
+  }
 
   const currentFile = activeFile(packet);
   const activeCapture = currentFile && currentFile.kind === "image" ? toEvidenceCapture(packet, currentFile) : null;
@@ -1078,14 +1149,42 @@ function renderEvidenceSection(packet: PacketItem): string {
         ? activeCapture.scenario
         : pairs[0]!.scenario;
   const pair = pairs.find((p) => p.scenario === selectedScenario) ?? pairs[0]!;
+  const isGreenfieldNoBase = isFeatureAbsent && pair.base === null;
+  const hasCp = pair.checkpoints.length > 0;
+  const hasMultiCp = pair.checkpoints.length >= 2;
+
+  let defaultLeftSlot = "Base";
+  let defaultRightCp = pair.checkpoints.find((e) => e.capture)?.checkpoint ?? pair.checkpoints[0]?.checkpoint ?? "";
+  if (isGreenfieldNoBase && hasMultiCp) {
+    const capturedCps = pair.checkpoints.filter((e) => e.capture);
+    const firstCaptured = capturedCps[0]?.checkpoint ?? pair.checkpoints[0]!.checkpoint;
+    const lastCaptured = capturedCps[capturedCps.length - 1]?.checkpoint ?? pair.checkpoints[pair.checkpoints.length - 1]!.checkpoint;
+    defaultLeftSlot = firstCaptured;
+    defaultRightCp =
+      lastCaptured !== firstCaptured
+        ? lastCaptured
+        : (pair.checkpoints.find((e) => e.checkpoint !== firstCaptured)?.checkpoint ?? lastCaptured);
+  }
+
+  const leftOptions = ["Base", ...pair.checkpoints.map((e) => e.checkpoint)];
+  const leftSlot =
+    state.evidLeftSlot && leftOptions.includes(state.evidLeftSlot)
+      ? state.evidLeftSlot
+      : defaultLeftSlot;
   const selectedCp =
     state.activeCheckpoint && pair.checkpoints.some((e) => e.checkpoint === state.activeCheckpoint)
       ? state.activeCheckpoint
-      : (pair.checkpoints.find((e) => e.capture)?.checkpoint ?? pair.checkpoints[0]?.checkpoint ?? "");
+      : defaultRightCp;
+
+  const leftCpEntry = leftSlot === "Base" ? undefined : pair.checkpoints.find((e) => e.checkpoint === leftSlot);
+  const leftCapture = leftSlot === "Base" ? pair.base : (leftCpEntry?.capture ?? null);
+  const leftAttempts = leftSlot === "Base" ? pair.baseAttempts : (leftCpEntry?.attempts ?? []);
   const cpEntry = pair.checkpoints.find((e) => e.checkpoint === selectedCp);
-  const hasCp = pair.checkpoints.length > 0;
+  const rightCapture = cpEntry?.capture ?? null;
+  const rightAttempts = cpEntry?.attempts ?? [];
   const mode = hasCp ? state.evidMode : "sbs";
 
+  const dict = t();
   const scenarioBar = pairs.length > 1
     ? `<div class="segmented evid-scenario-bar" role="group" aria-label="Scenario">${pairs
         .map(
@@ -1102,8 +1201,22 @@ function renderEvidenceSection(packet: PacketItem): string {
       </div>`
     : "";
 
+  const leftSlotBar = hasMultiCp
+    ? `<div class="evid-slot-group"><span class="evid-toolbar-label">${esc(dict.compareLeftLabel)}</span><div class="segmented evid-left-bar" role="group" aria-label="${esc(dict.compareLeftLabel)}">${leftOptions
+        .map((option) => {
+          const hasShot =
+            option === "Base"
+              ? pair.base !== null
+              : Boolean(pair.checkpoints.find((e) => e.checkpoint === option)?.capture);
+          const suffix = hasShot || (option === "Base" && isGreenfieldNoBase) ? "" : " · —";
+          return `<button type="button" data-evid-left="${esc(option)}" aria-pressed="${option === leftSlot}">${esc(option)}${suffix}</button>`;
+        })
+        .join("")}</div></div>`
+    : "";
+
+  const rightLabel = hasMultiCp ? dict.compareRightLabel : xt("checkpointLabel");
   const cpBar = hasCp
-    ? `<div class="evid-cp-row"><span class="evid-toolbar-label">${esc(xt("checkpointLabel"))}</span><div class="segmented evid-cp-bar" role="group" aria-label="${esc(xt("checkpointLabel"))}">${pair.checkpoints
+    ? `<div class="evid-slot-group"><span class="evid-toolbar-label">${esc(rightLabel)}</span><div class="segmented evid-cp-bar" role="group" aria-label="${esc(rightLabel)}">${pair.checkpoints
         .map(
           (entry) =>
             `<button type="button" data-evid-cp="${esc(entry.checkpoint)}" aria-pressed="${entry.checkpoint === selectedCp}">${esc(entry.checkpoint)}${entry.capture ? "" : " · —"}</button>`,
@@ -1111,28 +1224,46 @@ function renderEvidenceSection(packet: PacketItem): string {
         .join("")}</div></div>`
     : "";
 
+  const leftAttemptSelect = renderAttemptSelect(leftSlot, leftAttempts, leftCapture);
+  const rightAttemptSelect =
+    hasCp && selectedCp !== leftSlot ? renderAttemptSelect(selectedCp, rightAttempts, rightCapture) : "";
+  const controlsRow =
+    leftSlotBar || cpBar || leftAttemptSelect || rightAttemptSelect
+      ? `<div class="evid-cp-row">${leftSlotBar}${cpBar}${leftAttemptSelect}${rightAttemptSelect}</div>`
+      : "";
+
+  const showGreenfieldBanner = isGreenfieldNoBase && (leftSlot !== "Base" || mode === "curtain");
+  const greenfieldBanner = showGreenfieldBanner ? renderGreenfieldCard(packet, true) : "";
+  const leftDisplayLabel = slotDisplayLabel(leftSlot);
+  const rightDisplayLabel = cpEntry?.checkpoint ?? "CP";
+  const leftMissingHtml =
+    leftSlot === "Base" && isGreenfieldNoBase ? renderGreenfieldCard(packet) : undefined;
+  const leftCaption = leftCapture?.attempt ? `${leftDisplayLabel} · ${leftCapture.attempt}` : leftDisplayLabel;
+  const rightCaption = rightCapture?.attempt ? `${rightDisplayLabel} · ${rightCapture.attempt}` : rightDisplayLabel;
+
   let body = "";
   if (mode === "curtain" && hasCp) {
     const pct = clampCurtainPosition(state.curtainPct);
-    const cpLabel = cpEntry?.checkpoint ?? "CP";
+    const leftTag = curtainSlotTag(leftSlot);
+    const rightTag = curtainSlotTag(rightDisplayLabel);
     body = `<div class="curtain-wrap">
       <div class="curtain-shell" data-curtain-shell="1" style="--curtain:${pct}%">
-        ${renderShot(packet, cpEntry?.capture ?? null, cpLabel, "curtain-layer")}
-        ${renderShot(packet, pair.base, xt("baseLabel"), "curtain-layer curtain-overlay")}
-        <span class="curtain-tag curtain-tag-left mono">BASE</span>
-        <span class="curtain-tag curtain-tag-right mono">${esc(cpLabel)}</span>
+        ${renderShot(packet, rightCapture, rightCaption, "curtain-layer")}
+        ${renderShot(packet, leftCapture, leftCaption, "curtain-layer curtain-overlay", leftMissingHtml)}
+        <span class="curtain-tag curtain-tag-left mono">${esc(leftTag)}</span>
+        <span class="curtain-tag curtain-tag-right mono">${esc(rightTag)}</span>
         <div class="curtain-divider"></div>
         <button type="button" class="curtain-handle" data-curtain-handle="1" aria-label="${esc(xt("curtainDrag"))}">⇆</button>
       </div>
-      <div class="curtain-range-row"><span class="mono">BASE</span><input type="range" min="0" max="100" step="1" value="${pct}" data-curtain-range="1" aria-label="${esc(xt("curtainDrag"))}" /><span class="mono" data-curtain-readout="1">${Math.round(pct)}%</span></div>
+      <div class="curtain-range-row"><span class="mono">${esc(leftTag)}</span><input type="range" min="0" max="100" step="1" value="${pct}" data-curtain-range="1" aria-label="${esc(xt("curtainDrag"))}" /><span class="mono" data-curtain-readout="1">${Math.round(pct)}%</span><span class="mono">${esc(rightTag)}</span></div>
     </div>`;
   } else {
-    body = `<div class="evid-grid">${renderShot(packet, pair.base, xt("baseLabel"))}${hasCp ? renderShot(packet, cpEntry?.capture ?? null, cpEntry?.checkpoint ?? "CP") : ""}</div>`;
+    body = `<div class="evid-grid">${renderShot(packet, leftCapture, leftCaption, "", leftMissingHtml)}${hasCp ? renderShot(packet, rightCapture, rightCaption) : ""}</div>`;
   }
 
-  return `<section class="evid-panel" aria-label="${esc(xt("compareTitle"))}">
+  return `<section class="evid-panel" data-evid-left-slot="${esc(leftSlot)}" data-evid-right-slot="${esc(selectedCp)}" aria-label="${esc(xt("compareTitle"))}">
     <div class="evid-panel-head"><strong>${esc(xt("compareTitle"))}</strong>${scenarioBar}${modeBar}</div>
-    ${cpBar}${body}</section>`;
+    ${greenfieldBanner}${controlsRow}${body}</section>`;
 }
 
 function renderSingleImage(packet: PacketItem, file: ClientViewFile): string {
@@ -1314,14 +1445,23 @@ function splitPair(value: string): [string, string] {
   return idx === -1 ? [value, ""] : [value.slice(0, idx), value.slice(idx + 1)];
 }
 
+function resetEvidenceSelection(): void {
+  state.evidLeftSlot = null;
+  state.activeCheckpoint = null;
+  state.evidScenario = null;
+  state.evidAttempts.clear();
+}
+
 function selectPacket(bundleId: string): void {
   state.refusal = null;
   state.adhocDoc = null;
   const packet = state.packets.find((p) => p.bundleId === bundleId);
   if (!packet) return;
-  const current = state.activePacketId === packet.bundleId
-    ? packet.files.find((f) => f.relPath === state.activeFileRel)
-    : undefined;
+  const switching = state.activePacketId !== packet.bundleId;
+  const current = switching
+    ? undefined
+    : packet.files.find((f) => f.relPath === state.activeFileRel);
+  if (switching) resetEvidenceSelection();
   state.activePacketId = packet.bundleId;
   const nextFile = current ?? packet.files[0];
   state.activeFileRel = nextFile?.relPath ?? "";
@@ -1340,6 +1480,7 @@ async function selectFile(bundleId: string, relPath: string): Promise<void> {
   state.adhocDoc = null;
   const packet = state.packets.find((p) => p.bundleId === bundleId) ?? activePacket();
   if (!packet) return;
+  if (state.activePacketId !== packet.bundleId) resetEvidenceSelection();
   state.activePacketId = packet.bundleId;
   const file = packet.files.find((f) => f.relPath === relPath);
   state.activeFileRel = relPath;
@@ -1788,6 +1929,12 @@ function bindEvents(): void {
       renderMain();
       return;
     }
+    const evidLeftBtn = closest("[data-evid-left]");
+    if (evidLeftBtn) {
+      state.evidLeftSlot = evidLeftBtn.dataset.evidLeft!;
+      renderMain();
+      return;
+    }
     const evidCpBtn = closest("[data-evid-cp]");
     if (evidCpBtn) {
       state.activeCheckpoint = evidCpBtn.dataset.evidCp!;
@@ -1850,8 +1997,8 @@ function bindEvents(): void {
     }
     const fileBtn = closest("[data-select-file]");
     if (fileBtn) {
-      const [bundleId, relPath] = fileBtn.dataset.selectFile!.split("|");
-      void selectFile(bundleId!, relPath!);
+      const [bundleId, relPath] = splitPair(fileBtn.dataset.selectFile!);
+      void selectFile(bundleId, relPath);
       return;
     }
     const pktBtn = closest("[data-select-pkt]");
@@ -2091,9 +2238,14 @@ function bindEvents(): void {
   );
 
   document.addEventListener("change", (event) => {
-    const el = event.target as HTMLInputElement;
+    const el = event.target as HTMLInputElement | HTMLSelectElement;
+    if (el.dataset.evidAttempt !== undefined) {
+      state.evidAttempts.set(el.dataset.evidAttempt, el.value);
+      renderMain();
+      return;
+    }
     if (el.dataset.autoRefresh !== undefined) {
-      state.autoRefresh = el.checked;
+      state.autoRefresh = (el as HTMLInputElement).checked;
       localStore.setItem(AUTO_REFRESH_KEY, state.autoRefresh ? "1" : "0");
       if (state.autoRefresh && state.sseDirty) void refreshFromServer();
       else renderSseBanner();
@@ -2216,6 +2368,9 @@ if (typeof document === "undefined") {
     __mstarViewTest: {
       state,
       renderPrototypeViewer,
+      renderEvidenceBar,
+      renderEvidenceSection,
+      toEvidenceCapture,
       makeFixturePackets,
       makeFixtureDecisions,
       isProcessGroupOpen,
