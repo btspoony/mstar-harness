@@ -149,6 +149,9 @@ const NATIVE_EFFECTS: CommandEffects = {
   startDashboard: () => {
     throw new Error('the dashboard effect is not available on the dsh native command surface')
   },
+  startView: () => {
+    throw new Error('the view effect is not available on the dsh native command surface')
+  },
   openBrowser: () => {
     throw new Error('the browser effect is not available on the dsh native command surface')
   },

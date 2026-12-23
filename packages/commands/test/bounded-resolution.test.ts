@@ -189,6 +189,9 @@ function testContext(root: string, options: { answer?: string; stderr?: string[]
       async startDashboard() {
         throw new Error("unexpected service effect");
       },
+      async startView() {
+        throw new Error("unexpected service effect");
+      },
       async openBrowser() {
         throw new Error("unexpected browser effect");
       },

@@ -150,6 +150,8 @@ export const OUTCOME_CLASSIFICATION: OutcomeClassification = {
   "host.detect": { ok: "peer-owned-surface", refused: "peer-owned-surface" },
   "host.skill-root": { ok: "peer-owned-surface", refused: "peer-owned-surface" },
   "dashboard": { ok: "caller-decides", refused: "caller-decides" },
+  "view.serve": { ok: "caller-decides", refused: "caller-decides" },
+  "view.decisions": { ok: "caller-decides", refused: "caller-decides" },
   "harness.report": { ok: "caller-decides", refused: "caller-decides" },
   "schema": { ok: "caller-decides", refused: "usage-correction" },
 };

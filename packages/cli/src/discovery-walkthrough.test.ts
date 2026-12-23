@@ -36,6 +36,7 @@ import "./navigation-fixtures/core.test.js";
 import { GROUP_IDS as ITERATION_WORKFLOW_IDS } from "./navigation-fixtures/iteration-workflow.test.js";
 import { GROUP_IDS as STORE_COLLABORATION_IDS } from "./navigation-fixtures/store-collaboration.test.js";
 import { GROUP_IDS as SDD_REVIEW_PROCESS_IDS } from "./navigation-fixtures/sdd-review-process.test.js";
+import { GROUP_IDS as VIEW_IDS } from "./navigation-fixtures/view.test.js";
 
 const WORKFLOW_ID = "p-walk";
 
@@ -196,6 +197,7 @@ describe("#324 fixture discovery walkthrough", () => {
       ...ITERATION_WORKFLOW_IDS,
       ...STORE_COLLABORATION_IDS,
       ...SDD_REVIEW_PROCESS_IDS,
+      ...VIEW_IDS,
     ];
     expect(groups.length).toBe(live.length);
     expect([...new Set(groups)].sort()).toEqual(live);

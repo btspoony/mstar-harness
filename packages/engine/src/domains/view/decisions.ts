@@ -1,0 +1,310 @@
+import { randomUUID } from "node:crypto";
+import { closeSync, constants, existsSync, lstatSync, openSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { parse as parseYaml } from "yaml";
+import { extractFrontmatterAndBody } from "../../kernel/document-frontmatter.js";
+import { isContainedPath } from "./paths.js";
+import type {
+  AppendOwnerDecisionInput,
+  OwnerDecisionRecord,
+  OwnerDecisionState,
+  ViewDecisionOption,
+  ViewPacket,
+  ViewPendingDecision,
+} from "./types.js";
+
+const DECISIONS_FILE = "owner-decisions.md";
+const RECORD_BLOCK = /```yaml\n([\s\S]*?)\n```/g;
+
+function frontmatterOf(content: string): Record<string, unknown> {
+  const { frontmatter, fenced } = extractFrontmatterAndBody(content);
+  if (!fenced) return {};
+  const data = parseYaml(frontmatter);
+  return typeof data === "object" && data !== null ? (data as Record<string, unknown>) : {};
+}
+
+function readFrontmatterFile(path: string): Record<string, unknown> {
+  if (!existsSync(path)) return {};
+  try {
+    return frontmatterOf(readFileSync(path, "utf8"));
+  } catch {
+    return {};
+  }
+}
+
+function asString(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
+function prototypeRevisionRank(revision: string): number | null {
+  const match = /^p(\d+)$/i.exec(revision);
+  return match ? Number(match[1]) : null;
+}
+
+function decisionsPath(bundleDir: string): string {
+  const dir = realpathSync(bundleDir);
+  const path = join(dir, DECISIONS_FILE);
+  try {
+    if (lstatSync(path).isSymbolicLink()) throw new Error("owner-decisions.md must not be a symbolic link");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  if (existsSync(path) && !isContainedPath(dir, path)) {
+    throw new Error("owner-decisions.md escapes the selected bundle");
+  }
+  return path;
+}
+
+function readNoFollow(path: string): string {
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    return readFileSync(fd, "utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function appendNoFollow(path: string, content: string): void {
+  const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | constants.O_NOFOLLOW, 0o644);
+  try {
+    writeFileSync(fd, content, "utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function optionsOf(raw: unknown): ViewDecisionOption[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((entry): entry is Record<string, unknown> => typeof entry === "object" && entry !== null)
+    .map((entry) => ({
+      id: String(entry.id ?? ""),
+      label: String(entry.label ?? entry.id ?? ""),
+      recommended: entry.recommended === true,
+    }));
+}
+
+function revisionOf(packet: ViewPacket): { contract: string; prototype: string } {
+  const contractFile = packet.files.find((file) => file.relPath === "goal-contract.md" || file.relPath === "delivery-compass.md");
+  const contractFm = contractFile ? readFrontmatterFile(join(packet.bundleDir, contractFile.relPath)) : {};
+  const contract = asString(contractFm.revision) ?? "r1";
+  const prototypes = packet.files.filter(
+    (file) => file.kind === "prototype" && file.revision !== undefined && /^p\d+$/i.test(file.revision),
+  );
+  let inferred: string | undefined;
+  let inferredRank: number | null = null;
+  for (const file of prototypes) {
+    const revision = file.revision!;
+    const rank = prototypeRevisionRank(revision);
+    if (rank === null) continue;
+    if (inferredRank === null || rank > inferredRank) {
+      inferred = revision;
+      inferredRank = rank;
+    }
+  }
+  const declared = asString(contractFm.prototype_revision);
+  let prototype: string;
+  if (declared === undefined) {
+    prototype = inferred ?? "";
+  } else {
+    const declaredRank = prototypeRevisionRank(declared);
+    prototype =
+      declaredRank !== null && inferredRank !== null && inferredRank > declaredRank ? inferred! : declared;
+  }
+  return { contract, prototype };
+}
+
+function targetRevisionFor(packet: ViewPacket): string {
+  const { contract, prototype } = revisionOf(packet);
+  if (packet.root === "evidence") {
+    const goal = packet.evidence?.goalContractRevision ?? "";
+    const proto = packet.evidence?.prototypeRevision ?? "";
+    return `${goal}+${proto}`;
+  }
+  return prototype ? `${contract}+${prototype}` : contract;
+}
+
+function activeDecisions(packet: ViewPacket): OwnerDecisionRecord[] {
+  return readOwnerDecisions(packet.bundleDir).active.filter((record) => record.bundleId === packet.bundleId);
+}
+
+/** Extract authored choices, revision approval, and open steering memos for a packet, decided or not. */
+export function extractDecisions(packet: ViewPacket): ViewPendingDecision[] {
+  const targetRevision = targetRevisionFor(packet);
+  const decisions: ViewPendingDecision[] = [];
+
+  const foundContract = packet.files.find((file) => file.relPath === "goal-contract.md" || file.relPath === "delivery-compass.md");
+  const contractFile = foundContract && isContainedPath(packet.bundleDir, join(packet.bundleDir, foundContract.relPath)) ? foundContract : undefined;
+  if (contractFile) {
+    const fm = readFrontmatterFile(join(packet.bundleDir, contractFile.relPath));
+    const authored = Array.isArray(fm.decisions) ? fm.decisions : [];
+    for (const entry of authored) {
+      if (typeof entry !== "object" || entry === null) continue;
+      const item = entry as Record<string, unknown>;
+      const decisionKey = asString(item.key) ?? asString(item.id);
+      if (!decisionKey) continue;
+      const authoredLock =
+        asString(item.kind)?.toLowerCase() === "lock" || asString(item.type)?.toLowerCase() === "lock";
+      decisions.push({
+        bundleId: packet.bundleId,
+        decisionKey,
+        targetRevision,
+        kind: authoredLock ? "lock" : "choice",
+        title: asString(item.title) ?? decisionKey,
+        prompt: asString(item.prompt) ?? "",
+        options: authoredLock ? [] : optionsOf(item.options),
+      });
+    }
+    const confirmed =
+      asString(fm.confirmation_status) === "owner-confirmed" || asString(fm.status) === "locked";
+    if (!confirmed) {
+      const title = contractFile.relPath === "goal-contract.md" ? "Approve Goal Contract" : "Approve Delivery Compass";
+      decisions.push({
+        bundleId: packet.bundleId,
+        decisionKey: "approve",
+        targetRevision,
+        kind: "approval",
+        title,
+        prompt: `Approve ${contractFile.relPath} at ${targetRevision}.`,
+        options: [
+          { id: "approve", label: "Approve", recommended: true },
+          { id: "request-changes", label: "Request changes", recommended: false },
+        ],
+      });
+    }
+  }
+
+  if (packet.root === "evidence") {
+    for (const file of packet.files) {
+      if (!file.relPath.startsWith("steering/") || file.kind !== "markdown") continue;
+      const steeringPath = join(packet.bundleDir, file.relPath);
+      if (!isContainedPath(packet.bundleDir, steeringPath)) continue;
+      const content = readFileSync(steeringPath, "utf8");
+      const fm = frontmatterOf(content);
+      if (asString(fm.status) !== "open") continue;
+      const memoId = asString(fm.memo_id) ?? file.relPath.replace(/^steering\//, "").replace(/\.md$/, "");
+      const body = extractFrontmatterAndBody(content).body;
+      const finding = /^##\s+Finding\s*$/m.exec(body);
+      const promptText = finding ? body.slice(finding.index + finding[0].length).trim() : body.trim();
+      decisions.push({
+        bundleId: packet.bundleId,
+        decisionKey: `steering:${memoId}`,
+        targetRevision,
+        kind: "steering",
+        title: `Steering Memo ${memoId}`,
+        prompt: promptText,
+        options: [
+          { id: "fix-reverify", label: "Fix and re-verify", recommended: true },
+          { id: "owner-waive", label: "Owner waive", recommended: false },
+          { id: "reopen-plan", label: "Reopen plan", recommended: false },
+        ],
+      });
+    }
+  }
+
+  return decisions;
+}
+
+/** Extract authored choices, revision approval, and open steering memos that remain undecided. */
+export function extractPendingDecisions(packet: ViewPacket): ViewPendingDecision[] {
+  const decided = activeDecisions(packet);
+  return extractDecisions(packet).filter(
+    (decision) =>
+      !decided.some(
+        (record) =>
+          record.decisionKey === decision.decisionKey && record.targetRevision === decision.targetRevision,
+      ),
+  );
+}
+
+function formatReceiptId(ordinal: number): string {
+  return `OD-${String(ordinal).padStart(3, "0")}`;
+}
+
+function parseRecord(data: Record<string, unknown>): OwnerDecisionRecord | null {
+  const decisionId = asString(data.decision_id);
+  const receiptId = asString(data.receipt_id);
+  const bundleId = asString(data.bundle_id);
+  const decisionKey = asString(data.decision_key);
+  const targetRevision = asString(data.target_revision);
+  const action = asString(data.action);
+  const decidedAt = asString(data.decided_at);
+  if (!decisionId || !receiptId || !bundleId || !decisionKey || !targetRevision || !action || !decidedAt) return null;
+  const record: OwnerDecisionRecord = { decisionId, receiptId, bundleId, decisionKey, targetRevision, action, decidedAt };
+  const selectedOption = asString(data.selected_option);
+  const note = asString(data.note);
+  const supersedes = asString(data.supersedes);
+  if (selectedOption !== undefined) record.selectedOption = selectedOption;
+  if (note !== undefined) record.note = note;
+  if (supersedes !== undefined) record.supersedes = supersedes;
+  return record;
+}
+
+function parseRecords(content: string): OwnerDecisionRecord[] {
+  const records: OwnerDecisionRecord[] = [];
+  for (const match of content.matchAll(RECORD_BLOCK)) {
+    try {
+      const data = parseYaml(match[1]!);
+      if (typeof data !== "object" || data === null) continue;
+      const record = parseRecord(data as Record<string, unknown>);
+      if (record) records.push(record);
+    } catch {
+      continue;
+    }
+  }
+  return records;
+}
+
+/** Read the append-only owner decision log and compute active (non-superseded) records. */
+export function readOwnerDecisions(bundleDir: string): OwnerDecisionState {
+  const path = decisionsPath(bundleDir);
+  if (!existsSync(path)) return { records: [], active: [] };
+  const records = parseRecords(readNoFollow(path));
+  const superseded = new Set(records.map((record) => record.supersedes).filter((id): id is string => typeof id === "string"));
+  return { records, active: records.filter((record) => !superseded.has(record.decisionId)) };
+}
+
+/** Append one owner decision record to `owner-decisions.md`, preserving prior content. */
+export function appendOwnerDecision(bundleDir: string, input: AppendOwnerDecisionInput): OwnerDecisionRecord {
+  const path = decisionsPath(bundleDir);
+  const existed = existsSync(path);
+  const existing = existed ? readNoFollow(path) : "";
+  const existingRecords = existed ? parseRecords(existing) : [];
+  const record: OwnerDecisionRecord = {
+    decisionId: `dec-${randomUUID()}`,
+    receiptId: formatReceiptId(existingRecords.length + 1),
+    bundleId: input.bundleId,
+    decisionKey: input.decisionKey,
+    targetRevision: input.targetRevision,
+    action: input.action,
+    decidedAt: new Date().toISOString(),
+    ...(input.selectedOption !== undefined ? { selectedOption: input.selectedOption } : {}),
+    ...(input.note !== undefined ? { note: input.note } : {}),
+    ...(input.supersedes !== undefined ? { supersedes: input.supersedes } : {}),
+  };
+  const lines = [
+    "## Owner decision",
+    "",
+    "```yaml",
+    `decision_id: ${JSON.stringify(record.decisionId)}`,
+    `receipt_id: ${JSON.stringify(record.receiptId)}`,
+    `bundle_id: ${JSON.stringify(record.bundleId)}`,
+    `decision_key: ${JSON.stringify(record.decisionKey)}`,
+    `target_revision: ${JSON.stringify(record.targetRevision)}`,
+    `action: ${JSON.stringify(record.action)}`,
+    ...(record.selectedOption !== undefined ? [`selected_option: ${JSON.stringify(record.selectedOption)}`] : []),
+    ...(record.note !== undefined ? [`note: ${JSON.stringify(record.note)}`] : []),
+    ...(record.supersedes !== undefined ? [`supersedes: ${JSON.stringify(record.supersedes)}`] : []),
+    `decided_at: ${JSON.stringify(record.decidedAt)}`,
+    "```",
+    "",
+    "",
+  ];
+  if (existed) {
+    const separator = existing.length > 0 && !existing.endsWith("\n") ? "\n" : "";
+    appendNoFollow(path, separator + lines.join("\n"));
+  } else {
+    appendNoFollow(path, "# Owner Decisions\n\n" + lines.join("\n"));
+  }
+  return record;
+}

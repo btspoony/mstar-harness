@@ -1,0 +1,710 @@
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { readFileSync, statSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { networkInterfaces } from "node:os";
+import { extname, resolve } from "node:path";
+import type { Socket } from "node:net";
+import { resolveHarnessDir } from "@mstar-harness/engine/kernel";
+import { renderViewMarkdown, resolveViewRoots, type ViewRoots } from "@mstar-harness/engine/view";
+import { viewCss, viewHtml, viewJs } from "./assets.generated.js";
+import {
+  appendDecision,
+  buildPacketCatalog,
+  createPacketCatalogCache,
+  parseDecisionInput,
+  readDecisionRecords,
+  selectViewTarget,
+  type PacketCatalogCache,
+} from "./decisions.js";
+import { createViewEventHub, type ViewEventHub } from "./events.js";
+import { resolveBindAddress } from "./network.js";
+import {
+  createSession,
+  isAllowedHost,
+  isAllowedOrigin,
+  makeRefusal,
+  resolveSandboxPath,
+  resolveViewDocumentRequest,
+  verifyCsrf,
+  type ViewSession,
+} from "./security.js";
+
+export type StartViewOptions = {
+  harnessDir?: string;
+  port?: number;
+  bind?: string;
+  lang?: "auto" | "zh" | "en";
+  open?: boolean;
+  readOnly?: boolean;
+  trustProxy?: boolean;
+  target?: string;
+};
+
+export type RunningView = { url: string; port: number; close(): Promise<void> };
+
+const MAX_BODY_BYTES = 16 * 1024;
+const CLOSE_DRAIN_MS = 250;
+
+const WORKBENCH_CSP =
+  "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
+const SANDBOX_CSP =
+  "sandbox allow-scripts; default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; frame-ancestors 'self'";
+
+function cookieNameFor(port: number): string {
+  return `mstar-view-session-${port}`;
+}
+
+const MIME_BY_EXT: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".htm": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".avif": "image/avif",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+  ".ttf": "font/ttf",
+  ".otf": "font/otf",
+};
+
+const IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".svg"]);
+
+function contentTypeFor(path: string): string {
+  return MIME_BY_EXT[extname(path).toLowerCase()] ?? "application/octet-stream";
+}
+
+function safeEqual(a: string, b: string): boolean {
+  const left = Buffer.from(a, "utf8");
+  const right = Buffer.from(b, "utf8");
+  if (left.length !== right.length) return false;
+  return timingSafeEqual(left, right);
+}
+
+function parseCookies(header: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!header) return out;
+  for (const part of header.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq < 0) continue;
+    const name = part.slice(0, eq).trim();
+    const value = part.slice(eq + 1).trim();
+    if (name) out[name] = value;
+  }
+  return out;
+}
+
+function firstHeader(value: string | string[] | undefined): string | undefined {
+  return Array.isArray(value) ? value[0] : value;
+}
+
+function isLoopbackPeer(req: IncomingMessage): boolean {
+  const address = req.socket.remoteAddress ?? "";
+  return address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1";
+}
+
+function baseHeaders(extra: Record<string, string>): Record<string, string> {
+  return {
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "no-referrer",
+    ...extra,
+  };
+}
+
+function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  const payload = JSON.stringify(body);
+  res.writeHead(status, baseHeaders({ "content-type": "application/json; charset=utf-8" }));
+  res.end(payload);
+}
+
+function sendRefusal(res: ServerResponse, refusal: { status: number; [key: string]: unknown }): void {
+  sendJson(res, refusal.status, { refusal });
+}
+
+function sendInternalError(res: ServerResponse, path: string): void {
+  if (res.writableEnded) return;
+  if (res.headersSent) {
+    res.end();
+    return;
+  }
+  sendRefusal(
+    res,
+    makeRefusal(
+      500,
+      "view.internal-error",
+      path,
+      "unexpected view request failure",
+      "retry the request; if it persists, restart mstar view and inspect the harness files",
+    ),
+  );
+}
+
+function sendText(res: ServerResponse, status: number, contentType: string, body: string, extra: Record<string, string> = {}): void {
+  res.writeHead(status, baseHeaders({ "content-type": contentType, ...extra }));
+  res.end(body);
+}
+
+function readBodyCapped(req: IncomingMessage, cap: number): Promise<{ ok: true; body: Buffer } | { ok: false }> {
+  return new Promise((resolvePromise) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let tooLarge = false;
+    req.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > cap) {
+        tooLarge = true;
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      resolvePromise(tooLarge ? { ok: false } : { ok: true, body: Buffer.concat(chunks) });
+    });
+    req.on("error", () => resolvePromise({ ok: false }));
+  });
+}
+
+function decodeSegmentPath(raw: string): string | null {
+  try {
+    return raw
+      .split("/")
+      .map((segment) => decodeURIComponent(segment))
+      .join("/");
+  } catch {
+    return null;
+  }
+}
+
+function htmlShell(session: ViewSession, lang: StartViewOptions["lang"]): string {
+  const mode = lang === "zh" || lang === "en" ? lang : "auto";
+  let html = viewHtml.replace(/<html\b([^>]*)>/, (_whole, attrs: string) => {
+    let nextAttrs = attrs;
+    if (mode === "en") nextAttrs = attrs.replace(/lang="[^"]*"/, 'lang="en"');
+    if (mode === "zh") nextAttrs = attrs.replace(/lang="[^"]*"/, 'lang="zh-CN"');
+    return `<html${nextAttrs} data-ms-lang="${mode}" data-csrf="${session.csrf}">`;
+  });
+  if (!html.includes('data-csrf="')) {
+    html = html.replace("<head>", `<head><meta name="csrf-token" content="${session.csrf}" />`);
+  }
+  return html;
+}
+
+type RequestContext = {
+  req: IncomingMessage;
+  res: ServerResponse;
+  url: URL;
+  bindHost: string;
+  port: number;
+  trustProxy: boolean;
+  session: ViewSession;
+  roots: ViewRoots;
+  readOnly: boolean;
+  lang: StartViewOptions["lang"];
+  target: string | undefined;
+  catalog: PacketCatalogCache;
+};
+
+function expectedOrigin(ctx: RequestContext): string {
+  const hostHeader = ctx.req.headers.host ?? "";
+  if (ctx.trustProxy && isLoopbackPeer(ctx.req)) {
+    const forwardedHost = firstHeader(ctx.req.headers["x-forwarded-host"]);
+    const forwardedProto = firstHeader(ctx.req.headers["x-forwarded-proto"])?.split(",")[0]?.trim();
+    if (forwardedHost) {
+      const scheme = forwardedProto === "http" || forwardedProto === "https" ? forwardedProto : "https";
+      try {
+        return new URL(`${scheme}://${forwardedHost}`).origin;
+      } catch {
+        return `${scheme}://${forwardedHost}`;
+      }
+    }
+  }
+  return `http://${hostHeader}`;
+}
+
+function handleSandbox(ctx: RequestContext): void {
+  const { res, url } = ctx;
+  const rest = url.pathname.slice("/sandbox/".length);
+  const slash = rest.indexOf("/");
+  if (slash <= 0) {
+    sendRefusal(res, makeRefusal(403, "view.out-of-root", url.pathname, "sandbox request is missing a capability or path", "open the prototype from the packet view"));
+    return;
+  }
+  let capability: string;
+  try {
+    capability = decodeURIComponent(rest.slice(0, slash));
+  } catch {
+    sendRefusal(res, makeRefusal(403, "view.out-of-root", url.pathname, "sandbox capability is malformed", "reload the packet view and open the prototype again"));
+    return;
+  }
+  const rel = rest.slice(slash + 1);
+  const catalog = ctx.catalog.get();
+  const resolved = resolveSandboxPath({ roots: ctx.roots, capabilities: catalog.capabilities }, capability, rel);
+  if (!resolved.ok) {
+    sendRefusal(res, resolved.refusal);
+    return;
+  }
+  let bytes: Buffer;
+  try {
+    bytes = readFileSync(resolved.absolutePath);
+  } catch {
+    sendRefusal(res, makeRefusal(403, "view.not-found", `${resolved.root}/${resolved.relPath}`, "sandbox asset could not be read", "reload the packet view and open the prototype again"));
+    return;
+  }
+  res.writeHead(
+    200,
+    baseHeaders({
+      "content-type": contentTypeFor(resolved.relPath),
+      "content-security-policy": SANDBOX_CSP,
+      "content-length": String(bytes.length),
+    }),
+  );
+  res.end(bytes);
+}
+
+function handleViewAsset(ctx: RequestContext): void {
+  const { res, url } = ctx;
+  const raw = url.pathname.slice("/view/".length);
+  const slash = raw.indexOf("/");
+  if (slash <= 0) {
+    sendRefusal(res, makeRefusal(403, "view.out-of-root", url.pathname, "view asset request is missing a root or path", "open the file from the packet view"));
+    return;
+  }
+  const root = raw.slice(0, slash);
+  const decoded = decodeSegmentPath(raw.slice(slash + 1));
+  if (decoded === null) {
+    sendRefusal(res, makeRefusal(403, "view.out-of-root", url.pathname, "view asset path is malformed", "open the file from the packet view"));
+    return;
+  }
+  const resolved = resolveViewDocumentRequest(ctx.roots, { root: root as never, relPath: decoded });
+  if (!resolved.ok) {
+    sendRefusal(res, resolved.refusal);
+    return;
+  }
+  const ext = extname(resolved.relPath).toLowerCase();
+  if (!IMAGE_EXTS.has(ext)) {
+    sendRefusal(res, makeRefusal(403, "view.out-of-root", `${resolved.root}/${resolved.relPath}`, "only image assets are served from this route", "open Markdown through the document API and HTML prototypes through the sandbox"));
+    return;
+  }
+  let bytes: Buffer;
+  try {
+    bytes = readFileSync(resolved.absolutePath);
+  } catch {
+    sendRefusal(res, makeRefusal(403, "view.not-found", `${resolved.root}/${resolved.relPath}`, "image asset could not be read", "check the path against the packet index"));
+    return;
+  }
+  res.writeHead(
+    200,
+    baseHeaders({
+      "content-type": contentTypeFor(resolved.relPath),
+      "content-security-policy": "default-src 'none'; sandbox",
+      "content-length": String(bytes.length),
+    }),
+  );
+  res.end(bytes);
+}
+
+async function handlePostDecision(ctx: RequestContext): Promise<void> {
+  const { req, res } = ctx;
+  const capped = await readBodyCapped(req, MAX_BODY_BYTES);
+  if (!capped.ok) {
+    sendRefusal(res, {
+      status: 413,
+      code: "view.body-too-large",
+      path: "/api/decisions",
+      reason: "decision payload exceeds the 16KB request cap",
+      recovery: "shorten the note and resubmit the decision from the workbench",
+    });
+    return;
+  }
+  const contentType = (firstHeader(req.headers["content-type"]) ?? "").split(";")[0]?.trim().toLowerCase();
+  if (contentType !== "application/json") {
+    sendRefusal(res, makeRefusal(403, "view.invalid-content-type", "/api/decisions", "decisions require Content-Type application/json", "reload the workbench and submit through the decision form"));
+    return;
+  }
+  const csrf = firstHeader(req.headers["x-mstar-view-token"]);
+  if (!verifyCsrf(ctx.session, csrf)) {
+    sendRefusal(res, makeRefusal(403, "view.csrf-mismatch", "/api/decisions", "CSRF token is missing or does not match this session", "reload the workbench page and submit the decision again"));
+    return;
+  }
+  if (!isAllowedOrigin(expectedOrigin(ctx), firstHeader(req.headers.origin))) {
+    sendRefusal(res, makeRefusal(403, "view.origin-mismatch", "/api/decisions", "decision Origin must exactly match the workbench origin", "reload the workbench from its printed URL and submit the decision again"));
+    return;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(capped.body.toString("utf8"));
+  } catch {
+    sendRefusal(res, makeRefusal(403, "view.invalid-json", "/api/decisions", "decision body is not valid JSON", "reload the workbench and submit the decision again"));
+    return;
+  }
+  const input = parseDecisionInput(parsed);
+  if (!input) {
+    sendRefusal(res, makeRefusal(403, "view.invalid-decision", "/api/decisions", "decision payload does not match the accepted shape", "reload the workbench and submit the decision form again"));
+    return;
+  }
+  const selected = selectViewTarget(ctx.catalog.get(), ctx.target);
+  if (!selected.ok) {
+    sendRefusal(res, selected.refusal);
+    return;
+  }
+  const allowed = new Set(selected.packets.map((packet) => packet.bundleId));
+  if ((ctx.target?.trim() ?? "") !== "" && !allowed.has(input.bundleId)) {
+    sendRefusal(
+      res,
+      makeRefusal(
+        403,
+        "view.target-out-of-scope",
+        input.bundleId,
+        "bundle is outside the active --target selection",
+        "restart mstar view with --target for this bundle or submit a decision for the selected packet",
+      ),
+    );
+    return;
+  }
+  const result = appendDecision(ctx.roots, input, { readOnly: ctx.readOnly });
+  if (!result.ok) {
+    sendRefusal(res, result.refusal);
+    return;
+  }
+  ctx.catalog.invalidate();
+  sendJson(res, 200, {
+    receipt: result.receipt,
+    records: result.records.filter((record) => allowed.has(record.bundleId)),
+  });
+}
+
+function handleDocument(ctx: RequestContext): void {
+  const { res, url } = ctx;
+  const root = url.searchParams.get("root") ?? "";
+  const relPath = url.searchParams.get("relPath") ?? "";
+  const resolved = resolveViewDocumentRequest(ctx.roots, { root: root as never, relPath });
+  if (!resolved.ok) {
+    sendRefusal(res, resolved.refusal);
+    return;
+  }
+  if (!/\.(?:md|markdown)$/i.test(resolved.relPath)) {
+    sendRefusal(res, makeRefusal(403, "view.out-of-root", `${resolved.root}/${resolved.relPath}`, "only Markdown documents are rendered by this endpoint", "open images and prototypes from the packet view"));
+    return;
+  }
+  let source: string;
+  try {
+    if (!statSync(resolved.absolutePath).isFile()) throw new Error("not a file");
+    source = readFileSync(resolved.absolutePath, "utf8");
+  } catch {
+    sendRefusal(res, makeRefusal(403, "view.not-found", `${resolved.root}/${resolved.relPath}`, "document could not be read", "check the path against the packet index"));
+    return;
+  }
+  const document = renderViewMarkdown({
+    roots: ctx.roots,
+    root: resolved.root,
+    relPath: resolved.relPath,
+    source,
+  });
+  sendJson(res, 200, { document });
+}
+
+function handleEvents(ctx: RequestContext, hub: ViewEventHub, clients: Set<ServerResponse>): void {
+  const { req, res } = ctx;
+  const unsubscribe = hub.subscribe((payload) => {
+    if (!res.writableEnded) res.write(payload);
+  });
+  clients.add(res);
+  const cleanup = (): void => {
+    unsubscribe();
+    clients.delete(res);
+  };
+  req.on("close", cleanup);
+  res.on("close", cleanup);
+  res.writeHead(
+    200,
+    baseHeaders({
+      "content-type": "text/event-stream; charset=utf-8",
+      "cache-control": "no-cache, no-store",
+      connection: "keep-alive",
+      "x-accel-buffering": "no",
+      "content-security-policy": WORKBENCH_CSP,
+    }),
+  );
+  res.write(": connected\n\n");
+}
+
+function createViewHandler(
+  roots: ViewRoots,
+  session: ViewSession,
+  bindHost: string,
+  port: number,
+  options: StartViewOptions,
+  hub: ViewEventHub,
+  sseClients: Set<ServerResponse>,
+  catalog: PacketCatalogCache,
+): (req: IncomingMessage, res: ServerResponse) => void {
+  const trustProxy = options.trustProxy === true;
+  const cookieName = cookieNameFor(port);
+  const dispatch = (req: IncomingMessage, res: ServerResponse): void => {
+    let url: URL;
+    try {
+      url = new URL(req.url ?? "/", "http://localhost");
+    } catch {
+      sendRefusal(res, makeRefusal(403, "view.invalid-request", req.url ?? "/", "request URL is malformed", "reload the workbench from its printed URL"));
+      return;
+    }
+    const proxyHost = trustProxy && isLoopbackPeer(req) ? firstHeader(req.headers["x-forwarded-host"])?.split(":")[0] : undefined;
+    if (!isAllowedHost({ host: bindHost, port, trustProxy, ...(proxyHost ? { proxyHost } : {}) }, req.headers.host)) {
+      sendRefusal(res, makeRefusal(403, "view.host-refused", url.pathname, "Host header does not match the workbench listener", "open the workbench from the exact URL printed at startup"));
+      return;
+    }
+    const ctx: RequestContext = {
+      req,
+      res,
+      url,
+      bindHost,
+      port,
+      trustProxy,
+      session,
+      roots,
+      readOnly: options.readOnly === true,
+      lang: options.lang ?? "auto",
+      target: options.target,
+      catalog,
+    };
+
+    const pathname = url.pathname;
+    const method = req.method ?? "GET";
+
+    if (pathname === "/" || pathname === "/index.html") {
+      if (method !== "GET") {
+        sendRefusal(res, makeRefusal(403, "view.method-not-allowed", pathname, "only GET is allowed for the workbench shell", "open the workbench URL in a browser"));
+        return;
+      }
+      if (url.searchParams.has("token")) {
+        const token = url.searchParams.get("token") ?? "";
+        if (!safeEqual(token, session.token)) {
+          sendRefusal(res, makeRefusal(403, "view.invalid-token", pathname, "session token does not match this workbench session", "open the exact URL printed at startup"));
+          return;
+        }
+        res.writeHead(
+          302,
+          baseHeaders({
+            location: "/",
+            "set-cookie": `${cookieName}=${session.token}; Path=/; HttpOnly; SameSite=Lax`,
+          }),
+        );
+        res.end();
+        return;
+      }
+      const cookie = parseCookies(req.headers.cookie)[cookieName];
+      if (!cookie || !safeEqual(cookie, session.token)) {
+        sendRefusal(res, makeRefusal(403, "view.auth-required", pathname, "a valid workbench session cookie is required", "open the exact URL printed at startup to start a session"));
+        return;
+      }
+      sendText(res, 200, "text/html; charset=utf-8", htmlShell(session, ctx.lang), { "content-security-policy": WORKBENCH_CSP });
+      return;
+    }
+
+    if (pathname === "/assets/app.js" || pathname === "/app.js") {
+      sendText(res, 200, "application/javascript; charset=utf-8", viewJs, { "content-security-policy": WORKBENCH_CSP });
+      return;
+    }
+    if (pathname === "/assets/styles.css" || pathname === "/styles.css") {
+      sendText(res, 200, "text/css; charset=utf-8", viewCss, { "content-security-policy": WORKBENCH_CSP });
+      return;
+    }
+
+    if (pathname.startsWith("/sandbox/")) {
+      if (method !== "GET") {
+        sendRefusal(res, makeRefusal(403, "view.method-not-allowed", pathname, "only GET is allowed for sandbox assets", "open the prototype from the packet view"));
+        return;
+      }
+      handleSandbox(ctx);
+      return;
+    }
+
+    if (pathname.startsWith("/view/")) {
+      const cookie = parseCookies(req.headers.cookie)[cookieName];
+      if (!cookie || !safeEqual(cookie, session.token)) {
+        sendRefusal(res, makeRefusal(403, "view.auth-required", pathname, "a valid workbench session cookie is required", "open the exact URL printed at startup to start a session"));
+        return;
+      }
+      if (method !== "GET") {
+        sendRefusal(res, makeRefusal(403, "view.method-not-allowed", pathname, "only GET is allowed for view assets", "open the file from the packet view"));
+        return;
+      }
+      handleViewAsset(ctx);
+      return;
+    }
+
+    if (pathname.startsWith("/api/")) {
+      const cookie = parseCookies(req.headers.cookie)[cookieName];
+      if (!cookie || !safeEqual(cookie, session.token)) {
+        sendRefusal(res, makeRefusal(403, "view.auth-required", pathname, "a valid workbench session cookie is required", "open the exact URL printed at startup to start a session"));
+        return;
+      }
+      if (pathname === "/api/packets") {
+        if (method !== "GET") {
+          sendRefusal(res, makeRefusal(403, "view.method-not-allowed", pathname, "only GET is allowed for the packet index", "reload the workbench page"));
+          return;
+        }
+        const selected = selectViewTarget(ctx.catalog.get(), ctx.target);
+        if (!selected.ok) {
+          sendRefusal(res, selected.refusal);
+          return;
+        }
+        sendJson(res, 200, { packets: selected.packets, readOnly: ctx.readOnly });
+        return;
+      }
+      if (pathname === "/api/decisions") {
+        if (method === "GET") {
+          const selected = selectViewTarget(ctx.catalog.get(), ctx.target);
+          if (!selected.ok) {
+            sendRefusal(res, selected.refusal);
+            return;
+          }
+          const allowed = new Set(selected.packets.map((packet) => packet.bundleId));
+          const records = readDecisionRecords(roots).filter((record) => allowed.has(record.bundleId));
+          sendJson(res, 200, {
+            decisions: selected.decisions,
+            allDecisions: selected.allDecisions,
+            records,
+            readOnly: ctx.readOnly,
+          });
+          return;
+        }
+        if (method === "POST") {
+          void handlePostDecision(ctx).catch(() => {
+            sendInternalError(res, "/api/decisions");
+          });
+          return;
+        }
+        sendRefusal(res, makeRefusal(403, "view.method-not-allowed", pathname, "only GET and POST are allowed for decisions", "reload the workbench page"));
+        return;
+      }
+      if (pathname === "/api/document") {
+        if (method !== "GET") {
+          sendRefusal(res, makeRefusal(403, "view.method-not-allowed", pathname, "only GET is allowed for documents", "reload the workbench page"));
+          return;
+        }
+        handleDocument(ctx);
+        return;
+      }
+      if (pathname === "/api/events") {
+        if (method !== "GET") {
+          sendRefusal(res, makeRefusal(403, "view.method-not-allowed", pathname, "only GET is allowed for events", "reload the workbench page"));
+          return;
+        }
+        handleEvents(ctx, hub, sseClients);
+        return;
+      }
+      sendRefusal(res, makeRefusal(403, "view.not-found", pathname, "unknown workbench API route", "reload the workbench page"));
+      return;
+    }
+
+    sendRefusal(res, makeRefusal(403, "view.not-found", pathname, "unknown workbench route", "open the workbench from its printed URL"));
+  };
+  return (req: IncomingMessage, res: ServerResponse): void => {
+    try {
+      dispatch(req, res);
+    } catch {
+      sendInternalError(res, req.url ?? "/");
+    }
+  };
+}
+
+/** Start the standalone review workbench HTTP server on the requested bind address. */
+export async function startView(options: StartViewOptions = {}): Promise<RunningView> {
+  const harnessDir = options.harnessDir !== undefined ? resolve(options.harnessDir) : resolveHarnessDir(process.cwd());
+  if (!harnessDir) {
+    throw new Error("harness dir not found; pass --harness <path> or run from a repository with .mstar");
+  }
+  const roots = resolveViewRoots(harnessDir);
+  const bind = resolveBindAddress(options.bind, networkInterfaces());
+  if (!bind.ok) throw new Error(`${bind.reason}; ${bind.recovery}`);
+  const bindHost = bind.host;
+  const secret = randomBytes(32).toString("hex");
+  const initialCatalog = buildPacketCatalog(roots, secret);
+  const preflight = selectViewTarget(initialCatalog, options.target);
+  if (!preflight.ok) {
+    throw Object.assign(new Error(preflight.refusal.reason), {
+      code: preflight.refusal.code,
+      recovery: preflight.refusal.recovery,
+      status: preflight.refusal.status,
+    });
+  }
+  const session = createSession();
+  const sseClients = new Set<ServerResponse>();
+  const sockets = new Set<Socket>();
+
+  let actualPort = options.port ?? 0;
+  let handler: ((req: IncomingMessage, res: ServerResponse) => void) | undefined;
+  const server = createServer((req, res) => handler?.(req, res));
+  server.on("connection", (socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+  });
+
+  await new Promise<void>((resolveListen, rejectListen) => {
+    server.once("error", rejectListen);
+    server.listen(actualPort, bindHost, () => {
+      server.off("error", rejectListen);
+      const address = server.address() as AddressInfo | null;
+      actualPort = address?.port ?? actualPort;
+      resolveListen();
+    });
+  });
+
+  const hub = createViewEventHub(roots);
+  const catalog = createPacketCatalogCache(roots, secret, initialCatalog);
+  hub.subscribe((payload) => {
+    if (payload.startsWith("event: update") || payload.startsWith("event: owner-decision")) {
+      catalog.invalidate();
+    }
+  });
+  handler = createViewHandler(
+    roots,
+    session,
+    bindHost,
+    actualPort,
+    options,
+    hub,
+    sseClients,
+    catalog,
+  );
+
+  const urlHost = bindHost.includes(":") ? `[${bindHost}]` : bindHost;
+  const url = `http://${urlHost}:${actualPort}/?token=${session.token}`;
+
+  let closing: Promise<void> | undefined;
+  const close = (): Promise<void> => {
+    if (closing) return closing;
+    closing = new Promise<void>((resolveClose) => {
+      hub.close();
+      for (const client of sseClients) {
+        try {
+          client.end();
+        } catch {
+        }
+      }
+      sseClients.clear();
+      const force = setTimeout(() => {
+        server.closeAllConnections?.();
+        for (const socket of sockets) socket.destroy();
+      }, CLOSE_DRAIN_MS);
+      force.unref?.();
+      server.close(() => {
+        clearTimeout(force);
+        resolveClose();
+      });
+      server.closeIdleConnections?.();
+    });
+    return closing;
+  };
+
+  return { url, port: actualPort, close };
+}

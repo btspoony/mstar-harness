@@ -133,6 +133,8 @@ export const RUNTIME_TOOL_PROFILE: readonly string[] = [
   "host.detect",
   "host.skill-root",
   "dashboard",
+  "view.serve",
+  "view.decisions",
   "harness.report",
   "schema",
 ];

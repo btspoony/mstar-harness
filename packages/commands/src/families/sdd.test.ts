@@ -46,6 +46,7 @@ function invocation(cwd: string): InvocationContext {
       async readInput() { return ""; },
       async spawn() { throw new Error("sdd resume verbs must not spawn a process"); },
       async startDashboard() { throw new Error("dashboard is unavailable in this test"); },
+      async startView() { throw new Error("viewer is unavailable in this test"); },
       async openBrowser() { throw new Error("browser is unavailable in this test"); },
       writeStderr() {},
     },
@@ -465,7 +466,9 @@ describe("sdd family navigation", () => {
       signal: new AbortController().signal,
       effects: {
         readInput: async () => "", spawn: async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" }),
-        startDashboard: async () => { throw new Error("unused"); }, openBrowser: async () => { throw new Error("unused"); },
+        startDashboard: async () => { throw new Error("unused"); },
+        startView: async () => { throw new Error("unused"); },
+        openBrowser: async () => { throw new Error("unused"); },
       },
     });
     expect(["ok", "refused"]).toContain(result.status);

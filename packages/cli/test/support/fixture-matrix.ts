@@ -58,7 +58,7 @@ export async function newFixture(opts: { deliveryKind?: "development" | "report-
   return f;
 }
 
-export function ctxOf(f: Fixture, opts: { sessionId?: string; cwd?: string; controlRoot?: string | null; spawn?: CommandEffects["spawn"] } = {}): InvocationContext {
+export function ctxOf(f: Fixture, opts: { sessionId?: string; cwd?: string; controlRoot?: string | null; spawn?: CommandEffects["spawn"]; startView?: CommandEffects["startView"] } = {}): InvocationContext {
   return {
     cwd: opts.cwd ?? f.root,
     controlRoot: opts.controlRoot === undefined ? f.harness : opts.controlRoot,
@@ -69,6 +69,7 @@ export function ctxOf(f: Fixture, opts: { sessionId?: string; cwd?: string; cont
       readInput: async () => "",
       spawn: opts.spawn ?? (async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" })),
       startDashboard: async () => ({ url: "http://127.0.0.1:0/", close: async () => {} }) as never,
+      startView: opts.startView ?? (async () => { throw new Error("unused"); }),
       openBrowser: async () => undefined,
     },
   };

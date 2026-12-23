@@ -1,0 +1,216 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import {
+  createSession,
+  isAllowedHost,
+  isAllowedOrigin,
+  resolveSandboxPath,
+  resolveViewDocumentRequest,
+  verifyCsrf,
+  type SecurityRoots,
+} from "./security";
+
+const cleanup: string[] = [];
+afterEach(() => {
+  for (const dir of cleanup.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function makeHarness(): { harnessDir: string; roots: SecurityRoots } {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "mstar-view-security-")));
+  cleanup.push(base);
+  const harnessDir = join(base, ".mstar");
+  mkdirSync(join(harnessDir, "notes"), { recursive: true });
+  mkdirSync(join(harnessDir, "iterations"), { recursive: true });
+  mkdirSync(join(harnessDir, "evidence"), { recursive: true });
+  return {
+    harnessDir,
+    roots: {
+      notes: realpathSync(join(harnessDir, "notes")),
+      iterations: realpathSync(join(harnessDir, "iterations")),
+      evidence: realpathSync(join(harnessDir, "evidence")),
+    },
+  };
+}
+
+function writeFile(harnessDir: string, relPath: string, content: string): string {
+  const abs = join(harnessDir, relPath);
+  mkdirSync(dirname(abs), { recursive: true });
+  writeFileSync(abs, content, "utf8");
+  return abs;
+}
+
+type RefusalShape = { status: number; code: string; reason: string; recovery: string };
+
+function isRefusalShape(value: unknown): value is RefusalShape {
+  if (value === null || typeof value !== "object") return false;
+  if (!("status" in value && "code" in value && "reason" in value && "recovery" in value)) return false;
+  return (
+    typeof value.status === "number" &&
+    typeof value.code === "string" &&
+    typeof value.reason === "string" &&
+    typeof value.recovery === "string"
+  );
+}
+
+function refusalOf(result: unknown): RefusalShape {
+  expect(result).toBeTruthy();
+  if (result === null || typeof result !== "object") throw new Error("expected a refusal object");
+  const candidate = "refusal" in result ? result.refusal : result;
+  if (!isRefusalShape(candidate)) throw new Error("expected a structured refusal");
+  expect(candidate.status).toBe(403);
+  expect(candidate.code.length).toBeGreaterThan(0);
+  expect(candidate.reason.length).toBeGreaterThan(0);
+  expect(candidate.recovery.length).toBeGreaterThan(0);
+  return candidate;
+}
+
+describe("session auth and Host/Origin guards", () => {
+  test("a session carries a high-entropy token and a separate CSRF token, and CSRF matches exactly", () => {
+    const session = createSession();
+    expect(session.token.length).toBeGreaterThanOrEqual(32);
+    expect(session.csrf.length).toBeGreaterThanOrEqual(32);
+    expect(session.token).not.toBe(session.csrf);
+
+    expect(verifyCsrf(session, session.csrf)).toBe(true);
+    expect(verifyCsrf(session, "forged-csrf")).toBe(false);
+    expect(verifyCsrf(session, "")).toBe(false);
+    expect(verifyCsrf(session, session.token)).toBe(false);
+  });
+
+  test("strict Host check accepts only the configured host:port and rejects rebinding hosts", () => {
+    const allowed = { host: "127.0.0.1", port: 4321, trustProxy: false };
+    expect(isAllowedHost(allowed, "127.0.0.1:4321")).toBe(true);
+    expect(isAllowedHost(allowed, "evil.example:4321")).toBe(false);
+    expect(isAllowedHost(allowed, "127.0.0.1:9999")).toBe(false);
+    expect(isAllowedHost(allowed, "localhost:4321")).toBe(false);
+    expect(isAllowedHost(allowed, "")).toBe(false);
+    expect(isAllowedHost({ ...allowed, host: "100.101.102.103" }, "100.101.102.103:4321")).toBe(true);
+    expect(isAllowedHost({ host: "100.101.102.103", port: 4321, trustProxy: false }, "127.0.0.1:4321")).toBe(false);
+  });
+
+  test("accepts compressed and expanded IPv6 loopback Host spellings while keeping the port check", () => {
+    const allowed = { host: "::1", port: 4321, trustProxy: false };
+    for (const host of [
+      "[::1]:4321",
+      "[0:0:0:0:0:0:0:1]:4321",
+      "[0000:0000:0000:0000:0000:0000:0000:0001]:4321",
+    ]) {
+      expect(isAllowedHost(allowed, host), host).toBe(true);
+    }
+    expect(isAllowedHost(allowed, "[::1]:9999")).toBe(false);
+    expect(isAllowedHost(allowed, "[0:0:0:0:0:0:0:1]:9999")).toBe(false);
+    expect(isAllowedHost({ ...allowed, host: "0:0:0:0:0:0:0:1" }, "[::1]:4321")).toBe(true);
+
+    const mapped = { host: "::ffff:127.0.0.1", port: 4321, trustProxy: false };
+    expect(isAllowedHost(mapped, "[::ffff:7f00:1]:4321")).toBe(true);
+    expect(isAllowedHost(mapped, "[::ffff:7f00:1]:9999")).toBe(false);
+  });
+
+  test("trust-proxy accepts the reverse-proxied Host only when explicitly enabled", () => {
+    const proxied = { host: "127.0.0.1", port: 4321, trustProxy: true, proxyHost: "review.tailnet.ts.net" };
+    expect(isAllowedHost(proxied, "review.tailnet.ts.net")).toBe(true);
+    expect(isAllowedHost(proxied, "review.tailnet.ts.net:443")).toBe(true);
+    expect(isAllowedHost(proxied, "review.tailnet.ts.net:8443")).toBe(true);
+    expect(isAllowedHost(proxied, "review.tailnet.ts.net:80")).toBe(true);
+    expect(isAllowedHost(proxied, "evil.example")).toBe(false);
+    expect(isAllowedHost({ ...proxied, trustProxy: false }, "review.tailnet.ts.net")).toBe(false);
+  });
+
+  test("Origin must exactly match the same origin, and Origin: null is refused", () => {
+    const origin = "http://127.0.0.1:4321";
+    expect(isAllowedOrigin(origin, origin)).toBe(true);
+    expect(isAllowedOrigin(origin, undefined)).toBe(false);
+    expect(isAllowedOrigin(origin, "null")).toBe(false);
+    expect(isAllowedOrigin(origin, "http://evil.example")).toBe(false);
+    expect(isAllowedOrigin(origin, "https://127.0.0.1:4321")).toBe(false);
+    expect(isAllowedOrigin(origin, "http://127.0.0.1:9999")).toBe(false);
+  });
+});
+
+describe("canonical three-root jail", () => {
+  test("serves an in-root markdown document through the document request resolver", () => {
+    const { harnessDir, roots } = makeHarness();
+    writeFile(harnessDir, "notes/2026-12-23/demo/goal-contract.md", "# Goal Contract\n");
+    const resolved = resolveViewDocumentRequest(roots, { root: "notes", relPath: "2026-12-23/demo/goal-contract.md" });
+    expect(resolved.ok).toBe(true);
+    if (!resolved.ok) throw new Error("expected resolution");
+    expect(resolved.root).toBe("notes");
+    expect(resolved.relPath).toBe("2026-12-23/demo/goal-contract.md");
+  });
+
+  test("refuses traversal and absolute paths with structured 403", () => {
+    const { roots } = makeHarness();
+    refusalOf(resolveViewDocumentRequest(roots, { root: "notes", relPath: "../../../etc/passwd" }));
+    refusalOf(resolveViewDocumentRequest(roots, { root: "notes", relPath: "/etc/passwd" }));
+    refusalOf(resolveViewDocumentRequest(roots, { root: "notes", relPath: "..\\..\\secret.md" }));
+    refusalOf(resolveViewDocumentRequest(roots, { root: "../plans" as never, relPath: "plan.md" }));
+  });
+
+  test("refuses a symlink that escapes the root", () => {
+    const { harnessDir, roots } = makeHarness();
+    const outside = join(dirname(harnessDir), "outside-secret.md");
+    writeFileSync(outside, "# SECRET\n", "utf8");
+    const linkPath = join(roots.notes, "escape.md");
+    symlinkSync(outside, linkPath);
+    refusalOf(resolveViewDocumentRequest(roots, { root: "notes", relPath: "escape.md" }));
+  });
+
+  test("refuses sensitive files and raw JSON with structured 403", () => {
+    const { harnessDir, roots } = makeHarness();
+    writeFile(harnessDir, "notes/2026-12-23/demo/.env", "SECRET=1\n");
+    writeFile(harnessDir, "notes/2026-12-23/demo/store.db", "binary");
+    writeFile(harnessDir, "notes/2026-12-23/demo/manifest.json", "{\"x\":1}");
+    refusalOf(resolveViewDocumentRequest(roots, { root: "notes", relPath: "2026-12-23/demo/.env" }));
+    refusalOf(resolveViewDocumentRequest(roots, { root: "notes", relPath: "2026-12-23/demo/store.db" }));
+    const rawJson = refusalOf(resolveViewDocumentRequest(roots, { root: "notes", relPath: "2026-12-23/demo/manifest.json" }));
+    expect(rawJson.code).toBe("view.raw-json");
+  });
+
+  test("sandbox capability resolves only within its own prototype directory", () => {
+    const { harnessDir, roots } = makeHarness();
+    writeFile(harnessDir, "notes/2026-12-23/demo/prototypes/p2.html", "<!doctype html><html><body>p2</body></html>\n");
+    writeFile(harnessDir, "notes/2026-12-23/demo/prototypes/app.js", "console.log('ok');\n");
+    writeFile(harnessDir, "notes/2026-12-23/other/prototypes/p2.html", "<!doctype html><html><body>other</body></html>\n");
+
+    const caps = [
+      { capability: "cap-notes-demo", root: "notes" as const, packetRelPath: "2026-12-23/demo", prototypeDir: "prototypes" },
+      { capability: "cap-notes-other", root: "notes" as const, packetRelPath: "2026-12-23/other", prototypeDir: "prototypes" },
+    ];
+    const sandbox = { roots, capabilities: caps };
+
+    const own = resolveSandboxPath(sandbox, "cap-notes-demo", "p2.html");
+    expect(own.ok).toBe(true);
+    if (own.ok) expect(own.relPath).toBe("2026-12-23/demo/prototypes/p2.html");
+
+    const sibling = resolveSandboxPath(sandbox, "cap-notes-demo", "app.js");
+    expect(sibling.ok).toBe(true);
+
+    refusalOf(resolveSandboxPath(sandbox, "cap-notes-demo", "../other/prototypes/p2.html"));
+    refusalOf(resolveSandboxPath(sandbox, "unknown-cap", "p2.html"));
+    refusalOf(resolveSandboxPath(sandbox, "cap-notes-demo", "/etc/passwd"));
+    refusalOf(resolveSandboxPath(sandbox, "cap-notes-demo", "..%2Fother%2Fprototypes%2Fp2.html"));
+  });
+
+  test("refuses Markdown and credential files from the sandbox even at bundle root", () => {
+    const { harnessDir, roots } = makeHarness();
+    writeFile(harnessDir, "notes/2026-12-23/demo/index.html", "<!doctype html><html><body>root</body></html>\n");
+    writeFile(harnessDir, "notes/2026-12-23/demo/goal-contract.md", "# Goal Contract\n");
+    writeFile(harnessDir, "notes/2026-12-23/demo/prototypes/p2.html", "<!doctype html><html><body>p2</body></html>\n");
+    writeFile(harnessDir, "notes/2026-12-23/demo/prototypes/README.md", "# Notes\n");
+    writeFile(harnessDir, "notes/2026-12-23/demo/prototypes/id_ed25519", "secret\n");
+
+    const caps = [
+      { capability: "cap-root", root: "notes" as const, packetRelPath: "2026-12-23/demo", prototypeDir: "." },
+      { capability: "cap-prototypes", root: "notes" as const, packetRelPath: "2026-12-23/demo", prototypeDir: "prototypes" },
+    ];
+    const sandbox = { roots, capabilities: caps };
+
+    const html = resolveSandboxPath(sandbox, "cap-root", "index.html");
+    expect(html.ok).toBe(true);
+    refusalOf(resolveSandboxPath(sandbox, "cap-root", "goal-contract.md"));
+    refusalOf(resolveSandboxPath(sandbox, "cap-prototypes", "README.md"));
+    refusalOf(resolveSandboxPath(sandbox, "cap-prototypes", "id_ed25519"));
+  });
+});

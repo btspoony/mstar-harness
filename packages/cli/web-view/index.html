@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN" data-ms-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>mstar view</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div id="stage" class="stage" data-device="desktop">
+      <div class="device-frame-bar">
+        <span id="device-frame-label" class="mono"></span>
+        <button type="button" class="btn btn-sm" id="device-reset-btn" data-set-device="desktop"></button>
+      </div>
+      <div id="workbench" class="workbench">
+        <header class="topbar" id="topbar">
+          <div class="topbar-left">
+            <button type="button" class="btn btn-icon mobile-menu-btn" id="mobile-nav-btn" aria-expanded="false">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg>
+            </button>
+            <span class="app-title" id="app-title">mstar view</span>
+            <span class="pill pill-neutral pill-mono hide-tablet" id="mode-status-pill"></span>
+          </div>
+          <div class="topbar-center">
+            <div id="spotlight-bar" class="spotlight-group" role="status" aria-live="polite">
+              <span class="dot dot-warning" id="spotlight-dot"></span>
+              <span id="spotlight-text"></span>
+              <button type="button" class="spotlight-next-btn" id="next-pending-btn"></button>
+            </div>
+          </div>
+          <div class="topbar-right">
+            <div class="segmented device-switcher-desktop" role="group" id="device-switcher"></div>
+            <div class="segmented" role="group" id="locale-switcher">
+              <button type="button" data-set-locale="zh">中文</button>
+              <button type="button" data-set-locale="en">EN</button>
+            </div>
+            <button type="button" class="btn btn-icon" id="theme-toggle-btn">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.2 9.9A5.6 5.6 0 0 1 6.1 2.8a5.6 5.6 0 1 0 7.1 7.1Z"/></svg>
+            </button>
+            <button type="button" class="btn" id="drawer-btn" aria-expanded="false" aria-controls="notes-drawer">
+              <span id="drawer-btn-label"></span>
+              <span class="btn-count" id="drawer-count-badge">0</span>
+            </button>
+          </div>
+        </header>
+
+        <div class="body">
+          <div class="sidebar-backdrop hidden" id="sidebar-backdrop"></div>
+          <aside class="sidebar" id="sidebar" aria-label="Packet navigation">
+            <div class="sidebar-head">
+              <div class="search-wrap">
+                <input type="search" id="search-input" class="search-input" />
+              </div>
+              <button type="button" class="needs-filter-btn" id="needs-decision-filter-btn" aria-pressed="false">
+                <span id="pending-only-label"></span>
+                <span class="mono" id="needs-decision-filter-count">0</span>
+              </button>
+              <div class="root-tabs" id="root-tabs" role="group"></div>
+            </div>
+            <div class="sidebar-list" id="sidebar-list"></div>
+            <div class="sidebar-foot" id="sidebar-foot"></div>
+          </aside>
+
+          <main class="main" id="main-content" aria-label="Packet review pane"></main>
+        </div>
+
+        <div id="backdrop" class="backdrop hidden" aria-hidden="true"></div>
+        <aside id="notes-drawer" class="notes-drawer hidden" role="dialog" aria-labelledby="notes-drawer-title">
+          <div class="drawer-head">
+            <div>
+              <div class="drawer-title" id="notes-drawer-title"></div>
+              <div class="drawer-sub" id="drawer-subtitle"></div>
+            </div>
+            <button type="button" class="btn btn-icon btn-sm" id="notes-close-btn">&#10005;</button>
+          </div>
+          <div class="drawer-tabs" role="tablist" id="drawer-tabs">
+            <button type="button" role="tab" id="dtab-decisions" data-drawer-tab="decisions"></button>
+            <button type="button" role="tab" id="dtab-pins" data-drawer-tab="pins"></button>
+          </div>
+          <div class="drawer-body" id="drawer-body"></div>
+          <div class="drawer-foot">
+            <div id="copy-status" class="status-note" aria-live="polite"></div>
+            <div class="drawer-foot-btns">
+              <button type="button" class="btn btn-primary" id="copy-drawer-btn"></button>
+              <button type="button" class="btn" id="select-drawer-btn"></button>
+            </div>
+          </div>
+        </aside>
+
+        <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-labelledby="lightbox-title">
+          <div class="lightbox-bar">
+            <div class="lightbox-meta-group">
+              <strong id="lightbox-title"></strong>
+              <span id="lightbox-meta" class="mono"></span>
+            </div>
+            <div class="lightbox-actions">
+              <div class="segmented lightbox-segmented" role="group" id="lightbox-zoom">
+                <button type="button" data-zoom="fit" aria-pressed="true">Fit</button>
+                <button type="button" data-zoom="full" aria-pressed="false">100%</button>
+              </div>
+              <button type="button" class="btn btn-sm lightbox-close" id="lightbox-close-btn"></button>
+            </div>
+          </div>
+          <div class="lightbox-stage" id="lightbox-stage">
+            <div class="lightbox-img-wrap" id="lightbox-img-wrap"></div>
+          </div>
+        </div>
+
+        <div id="toast-slot" aria-live="polite"></div>
+      </div>
+    </div>
+    <script src="./app.js" defer></script>
+  </body>
+</html>

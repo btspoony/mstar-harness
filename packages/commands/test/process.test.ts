@@ -26,6 +26,7 @@ function context(overrides: Partial<InvocationContext> = {}): InvocationContext 
     async readInput() { return ""; },
     spawn: spawnProcess,
     async startDashboard() { throw new Error("not used"); },
+    async startView() { throw new Error("not used"); },
     async openBrowser() { throw new Error("not used"); },
   };
   return { cwd, controlRoot: null, versions: { engine: null, cli: null, plugin: null, host: null, platform: null }, signal: new AbortController().signal, effects, ...overrides };
