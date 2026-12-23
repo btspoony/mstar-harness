@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   dictionaries,
   formatCount,
+  formatEvidenceEnum,
   localizeDecision,
   resolveSessionLocale,
   type KeyValueStorage,
@@ -117,5 +118,56 @@ describe("R3: session locale override", () => {
     expect(resolveSessionLocale("auto", memoryStorage(), "en-US")).toBe("en");
     expect(resolveSessionLocale(undefined, memoryStorage({ "mstar-view-locale": "zh" }), "en-US")).toBe("zh");
     expect(resolveSessionLocale("bogus", memoryStorage(), "zh-TW")).toBe("zh");
+  });
+
+  test("localizes engine-derived Steering Memo titles in zh while leaving Finding prompt and options verbatim", () => {
+    const memo = {
+      bundleId: "evidence:ev-alpha",
+      decisionKey: "steering:SM-001",
+      targetRevision: "r1+p2",
+      kind: "steering" as const,
+      title: "Steering Memo SM-001",
+      prompt: "Sticky CTA overlaps promo input by 12px on 390px viewport. Keep verbatim.",
+      options: [
+        { id: "fix-reverify", label: "Fix and re-verify", recommended: true },
+        { id: "owner-waive", label: "Owner waive", recommended: false },
+      ],
+    };
+    const zh = localizeDecision(memo, "zh");
+    expect(zh.title).toBe("方向备忘录 SM-001");
+    expect(zh.prompt).toBe(memo.prompt);
+    expect(zh.options).toEqual(memo.options);
+    expect(localizeDecision(memo, "en")).toEqual(memo);
+
+    const customTitle = { ...memo, title: "CP1 方向裁决 — authored title" };
+    expect(localizeDecision(customTitle, "zh")).toEqual(customTitle);
+  });
+
+  test("formats evidence metadata enums in zh with original enum values preserved and leaves en raw", () => {
+    expect(formatEvidenceEnum("verdict", "on-track", "zh")).toBe("推进正常 (on-track)");
+    expect(formatEvidenceEnum("verdict", "impl-drift", "zh")).toBe("实现漂移 (impl-drift)");
+    expect(formatEvidenceEnum("verdict", "evidence-missing", "zh")).toBe("证据缺失 (evidence-missing)");
+    expect(formatEvidenceEnum("verdict", "goal-or-assumption-break", "zh")).toBe("目标或假设破坏 (goal-or-assumption-break)");
+    expect(formatEvidenceEnum("verdict", "passed", "zh")).toBe("通过 (passed)");
+    expect(formatEvidenceEnum("verdict", "failed", "zh")).toBe("失败 (failed)");
+
+    expect(formatEvidenceEnum("baseStatus", "captured", "zh")).toBe("已采集 (captured)");
+    expect(formatEvidenceEnum("baseStatus", "feature-absent", "zh")).toBe("新功能缺席 (feature-absent)");
+    expect(formatEvidenceEnum("baseStatus", "not-applicable", "zh")).toBe("不适用 (not-applicable)");
+
+    expect(formatEvidenceEnum("verificationSurface", "visual", "zh")).toBe("视觉 (visual)");
+    expect(formatEvidenceEnum("verificationSurface", "behavioral", "zh")).toBe("行为 (behavioral)");
+    expect(formatEvidenceEnum("verificationSurface", "none", "zh")).toBe("无 (none)");
+
+    expect(formatEvidenceEnum("verificationCadence", "sync-checkpoint", "zh")).toBe("同步检查点 (sync-checkpoint)");
+    expect(formatEvidenceEnum("verificationCadence", "async-sidecar", "zh")).toBe("异步伴随 (async-sidecar)");
+    expect(formatEvidenceEnum("verificationCadence", "external-e2e", "zh")).toBe("外部端到端 (external-e2e)");
+    expect(formatEvidenceEnum("verificationCadence", "final", "zh")).toBe("终验 (final)");
+
+    expect(formatEvidenceEnum("verdict", "custom-verdict", "zh")).toBe("custom-verdict");
+    expect(formatEvidenceEnum("verdict", "on-track", "en")).toBe("on-track");
+    expect(formatEvidenceEnum("baseStatus", "feature-absent", "en")).toBe("feature-absent");
+    expect(formatEvidenceEnum("verificationSurface", "visual", "en")).toBe("visual");
+    expect(formatEvidenceEnum("verificationCadence", "async-sidecar", "en")).toBe("async-sidecar");
   });
 });

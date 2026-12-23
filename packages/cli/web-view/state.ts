@@ -299,9 +299,159 @@ export function reconcileViewRefresh<
   });
 }
 
+export type ViewScope =
+  | { mode: "all" }
+  | { mode: "target"; bundleId: string; file?: string };
+
+export type DeeplinkRoute = {
+  root: ViewRoot;
+  relPath: string;
+};
+
+export type ParsedDeeplinkLocation = {
+  route: DeeplinkRoute | null;
+  file: string | null;
+  decision: string | null;
+  scopeLocked: boolean;
+};
+
+const VALID_VIEW_ROOTS: Record<string, true> = {
+  notes: true,
+  iterations: true,
+  evidence: true,
+};
+
+function isSafeRelSegment(segment: string): boolean {
+  return (
+    segment.length > 0 &&
+    segment !== "." &&
+    segment !== ".." &&
+    !segment.includes("/") &&
+    !segment.includes("\\") &&
+    !segment.includes("\0")
+  );
+}
+
+/** Parse `/p/<root>/<encoded-relPath>` and its query parameters without trusting path traversal or tokens. */
+export function parseDeeplinkLocation(pathname: string, search: string): ParsedDeeplinkLocation {
+  const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
+  const rawFile = params.get("file");
+  const rawDecision = params.get("decision");
+  const file = rawFile !== null && rawFile.length > 0 ? rawFile : null;
+  const decision = rawDecision !== null && rawDecision.length > 0 ? rawDecision : null;
+  const scopeLocked = params.get("scope") === "locked";
+
+  let route: DeeplinkRoute | null = null;
+  if (pathname.startsWith("/p/")) {
+    const rest = pathname.slice(3).split("/");
+    const rootRaw = rest[0] ?? "";
+    const encodedSegments = rest.slice(1);
+    if (VALID_VIEW_ROOTS[rootRaw] === true && encodedSegments.length > 0) {
+      const decoded: string[] = [];
+      let valid = true;
+      for (const part of encodedSegments) {
+        if (!part) {
+          valid = false;
+          break;
+        }
+        let seg: string;
+        try {
+          seg = decodeURIComponent(part);
+        } catch {
+          valid = false;
+          break;
+        }
+        if (!isSafeRelSegment(seg)) {
+          valid = false;
+          break;
+        }
+        decoded.push(seg);
+      }
+      if (valid && decoded.length > 0) {
+        route = { root: rootRaw as ViewRoot, relPath: decoded.join("/") };
+      }
+    }
+  }
+
+  return { route, file, decision, scopeLocked };
+}
+
+/** Build a canonical token-free `/p/<root>/<encoded-relPath>` deeplink, optionally pinned to a file. */
+export function buildCanonicalPacketPath(
+  packet: { root: ViewRoot; relPath: string },
+  fileRelPath?: string | null,
+  options?: { scopeLocked?: boolean },
+): string {
+  const encodedRel = packet.relPath.split("/").map(encodeURIComponent).join("/");
+  const base = `/p/${packet.root}/${encodedRel}`;
+  const params = new URLSearchParams();
+  if (typeof fileRelPath === "string" && fileRelPath.trim() !== "") {
+    const value =
+      fileRelPath === packet.relPath
+        ? fileRelPath
+        : packetRelativeFilePath(packet.relPath, fileRelPath);
+    params.set("file", value);
+  }
+  if (options?.scopeLocked) params.set("scope", "locked");
+  const query = params.toString();
+  return query.length > 0 ? `${base}?${query}` : base;
+}
+
+export function isFocusedTargetMode(
+  scope: ViewScope,
+  route: DeeplinkRoute | null,
+): boolean {
+  return scope.mode === "target" || route !== null;
+}
+
+export function shouldShowBackToAll(
+  scope: ViewScope,
+  route: DeeplinkRoute | null,
+  scopeLocked: boolean,
+): boolean {
+  return scope.mode === "all" && route !== null && !scopeLocked;
+}
+
+export function matchPacketFile<T extends { relPath: string }>(
+  packet: { relPath: string; files: readonly T[] },
+  candidate: string | null | undefined,
+): T | undefined {
+  if (!candidate) return undefined;
+  const normalized = candidate.replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\/+/, "");
+  if (!normalized) return undefined;
+  const exact = packet.files.find((item) => item.relPath === normalized);
+  if (exact) return exact;
+  const prefixed = `${packet.relPath}/${normalized}`;
+  return packet.files.find(
+    (item) => item.relPath === prefixed || packetRelativeFilePath(packet.relPath, item.relPath) === normalized,
+  );
+}
+
+/** Strip any stray `token` query parameter from a relative URL string without disturbing other params or hash. */
+export function stripTokenFromSearch(pathname: string, search: string, hash = ""): string | null {
+  if (!search) return null;
+  const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
+  if (!params.has("token")) return null;
+  params.delete("token");
+  const query = params.toString();
+  return `${pathname}${query.length > 0 ? `?${query}` : ""}${hash}`;
+}
+
 export type BootPacketsOutcome =
-  | { kind: "api"; packets: ClientPacket[]; readOnly: boolean }
+  | { kind: "api"; packets: ClientPacket[]; readOnly: boolean; scope: ViewScope }
   | { kind: "error"; refusal: ViewRefusal };
+
+function parseViewScope(raw: unknown): ViewScope {
+  if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
+    const obj = raw as Record<string, unknown>;
+    if (obj.mode === "target" && typeof obj.bundleId === "string" && obj.bundleId.trim() !== "") {
+      return typeof obj.file === "string" && obj.file.trim() !== ""
+        ? { mode: "target", bundleId: obj.bundleId, file: obj.file }
+        : { mode: "target", bundleId: obj.bundleId };
+    }
+  }
+  return { mode: "all" };
+}
 
 function refusalFromResponse(status: number, body: unknown, path: string): ViewRefusal {
   const envelope = body !== null && typeof body === "object" ? (body as Record<string, unknown>) : undefined;
@@ -349,6 +499,7 @@ export function parsePacketsResponse(status: number, ok: boolean, body: unknown)
     kind: "api",
     packets: packets as ClientPacket[],
     readOnly: typeof envelope?.readOnly === "boolean" ? envelope.readOnly : false,
+    scope: parseViewScope(envelope?.scope),
   };
 }
 

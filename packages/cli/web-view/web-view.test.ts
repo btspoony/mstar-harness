@@ -1,4 +1,6 @@
 import "./app";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, test } from "bun:test";
 import type {
   ViewDecisionOption,
@@ -23,20 +25,26 @@ import {
   addPin,
   adjacentFilteredPacket,
   applyPacketFilterChange,
+  buildCanonicalPacketPath,
   clearPins,
   evidenceVerdictClass,
   filterPackets,
   groupPacketFiles,
+  isFocusedTargetMode,
   isOfflineAssetUrl,
   loadPins,
+  matchPacketFile,
   nextPendingDecision,
   packetDecisionSignal,
   packetFilterForTarget,
   packetFileLabels,
+  parseDeeplinkLocation,
   parsePacketsResponse,
   protoFrameWidth,
   removePin,
+  shouldShowBackToAll,
   sidebarVisibleWindow,
+  stripTokenFromSearch,
   visibleCountIncludingTarget,
 } from "./state";
 import type { ClientPacket, ClientViewFile } from "./state";
@@ -604,5 +612,125 @@ describe("state.ts prototype Fit presets and evidence verdict pills", () => {
     expect(evidenceVerdictClass("impl-drift")).toBe("pill-warning");
     expect(evidenceVerdictClass("prototype-drift")).toBe("pill-warning");
     expect(evidenceVerdictClass("goal-or-assumption-break")).toBe("pill-danger");
+  });
+});
+
+describe("state.ts deeplink routing, scope parsing, and escape hatch policy", () => {
+  test("index.html loads root-relative /styles.css and /app.js for nested /p/* routes", () => {
+    const html = readFileSync(path.join(import.meta.dir, "index.html"), "utf8");
+    expect(html).toContain('href="/styles.css"');
+    expect(html).toContain('src="/app.js"');
+    expect(html).not.toContain('href="./styles.css"');
+    expect(html).not.toContain('src="./app.js"');
+  });
+
+  test("parseDeeplinkLocation decodes valid /p/<root>/<relPath> routes and rejects invalid or traversal paths", () => {
+    expect(
+      parseDeeplinkLocation("/p/notes/2026-12-23/demo%20plan", "?file=prototypes%2Fp2.html&decision=timeout-ux&scope=locked"),
+    ).toEqual({
+      route: { root: "notes", relPath: "2026-12-23/demo plan" },
+      file: "prototypes/p2.html",
+      decision: "timeout-ux",
+      scopeLocked: true,
+    });
+
+    expect(parseDeeplinkLocation("/p/evidence/ev-alpha", "?token=secret-token")).toEqual({
+      route: { root: "evidence", relPath: "ev-alpha" },
+      file: null,
+      decision: null,
+      scopeLocked: false,
+    });
+
+    for (const invalid of [
+      "/",
+      "/p/unknown/foo",
+      "/p/notes",
+      "/p/notes/",
+      "/p/notes/../secret",
+      "/p/notes/2026-12-23/%2e%2e/secret",
+      "/p/notes/bad%ZZescape",
+      "/p/notes/a%2Fb",
+      "/p/notes/a//b",
+    ]) {
+      expect(parseDeeplinkLocation(invalid, "").route).toBeNull();
+    }
+  });
+
+  test("buildCanonicalPacketPath emits token-free /p/<root>/<relPath> paths with optional file and scope lock", () => {
+    const pkt = { root: "notes" as const, relPath: "2026-12-23/demo plan" };
+    expect(buildCanonicalPacketPath(pkt)).toBe("/p/notes/2026-12-23/demo%20plan");
+    expect(buildCanonicalPacketPath(pkt, "2026-12-23/demo plan/prototypes/p2.html")).toBe(
+      "/p/notes/2026-12-23/demo%20plan?file=prototypes%2Fp2.html",
+    );
+    expect(buildCanonicalPacketPath(pkt, "prototypes/p2.html", { scopeLocked: true })).toBe(
+      "/p/notes/2026-12-23/demo%20plan?file=prototypes%2Fp2.html&scope=locked",
+    );
+    expect(buildCanonicalPacketPath(pkt, "2026-12-23/demo plan/prototypes/p2.html")).not.toContain("token");
+  });
+
+  test("isFocusedTargetMode and shouldShowBackToAll enforce target and scope=locked escape hatch rules", () => {
+    const route = { root: "notes" as const, relPath: "2026-12-23/demo" };
+    const allScope = { mode: "all" as const };
+    const targetScope = { mode: "target" as const, bundleId: "notes:2026-12-23/demo" };
+
+    expect(isFocusedTargetMode(allScope, null)).toBe(false);
+    expect(isFocusedTargetMode(allScope, route)).toBe(true);
+    expect(isFocusedTargetMode(targetScope, null)).toBe(true);
+    expect(isFocusedTargetMode(targetScope, route)).toBe(true);
+
+    expect(shouldShowBackToAll(allScope, null, false)).toBe(false);
+    expect(shouldShowBackToAll(allScope, route, false)).toBe(true);
+    expect(shouldShowBackToAll(allScope, route, true)).toBe(false);
+    expect(shouldShowBackToAll(targetScope, route, false)).toBe(false);
+    expect(shouldShowBackToAll(targetScope, null, false)).toBe(false);
+    expect(shouldShowBackToAll(targetScope, route, true)).toBe(false);
+  });
+
+  test("parsePacketsResponse parses target scope and falls back to all mode when absent", () => {
+    const locked = parsePacketsResponse(200, true, {
+      packets: [{ root: "evidence", bundleId: "evidence:ev-1", title: "EV", relPath: "ev-1", files: [] }],
+      readOnly: false,
+      scope: { mode: "target", bundleId: "evidence:ev-1", file: "ev-1/steering/SM-001.md" },
+    });
+    expect(locked.kind).toBe("api");
+    if (locked.kind !== "api") throw new Error("expected api outcome");
+    expect(locked.scope).toEqual({
+      mode: "target",
+      bundleId: "evidence:ev-1",
+      file: "ev-1/steering/SM-001.md",
+    });
+
+    const open = parsePacketsResponse(200, true, {
+      packets: [],
+      readOnly: false,
+    });
+    expect(open.kind).toBe("api");
+    if (open.kind !== "api") throw new Error("expected api outcome");
+    expect(open.scope).toEqual({ mode: "all" });
+  });
+
+  test("matchPacketFile matches both full root-relative paths and packet-relative subpaths", () => {
+    const packet = {
+      relPath: "2026-12-23/alpha",
+      files: [
+        { relPath: "2026-12-23/alpha/goal-contract.md" },
+        { relPath: "2026-12-23/alpha/prototypes/p2.html" },
+      ],
+    };
+    expect(matchPacketFile(packet, "2026-12-23/alpha/prototypes/p2.html")?.relPath).toBe(
+      "2026-12-23/alpha/prototypes/p2.html",
+    );
+    expect(matchPacketFile(packet, "prototypes/p2.html")?.relPath).toBe(
+      "2026-12-23/alpha/prototypes/p2.html",
+    );
+    expect(matchPacketFile(packet, "missing.md")).toBeUndefined();
+  });
+
+  test("stripTokenFromSearch removes stray token params while keeping other query params and hash", () => {
+    expect(stripTokenFromSearch("/p/notes/a", "?token=abc&file=p1.html", "#d1")).toBe(
+      "/p/notes/a?file=p1.html#d1",
+    );
+    expect(stripTokenFromSearch("/p/notes/a", "?token=abc", "")).toBe("/p/notes/a");
+    expect(stripTokenFromSearch("/p/notes/a", "?file=p1.html", "")).toBeNull();
   });
 });

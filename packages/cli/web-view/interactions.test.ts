@@ -810,3 +810,291 @@ describe("state.ts large evidence packet grouping", () => {
     expect(processLabels[0]).toBe("cp-1/observation.md");
   });
 });
+
+describe("app.ts zh evidence metadata localization", () => {
+  test("localizes system enum labels in zh while preserving raw enum text and baseReason verbatim", () => {
+    const runtime = getEvidenceRuntime();
+    const prev = runtime.state.locale;
+    try {
+      runtime.state.locale = "zh";
+      const html = runtime.renderEvidenceBar({
+        verdict: "impl-drift",
+        baseSha: "4e8a91c",
+        baseStatus: "feature-absent",
+        baseReason: "New surface absent at base — keep raw.",
+        verificationSurface: "visual",
+        verificationCadence: "async-sidecar",
+        planPath: "plans/demo.md",
+      });
+      expect(html).toContain("实现漂移 (impl-drift)");
+      expect(html).toContain("基线 4e8a91c");
+      expect(html).toContain('data-base-status="feature-absent"');
+      expect(html).toContain("新功能缺席 (feature-absent)");
+      expect(html).toContain("视觉 (visual)");
+      expect(html).toContain("异步伴随 (async-sidecar)");
+      expect(html).toContain("根外只读指针");
+      expect(html).toContain("基线说明: New surface absent at base — keep raw.");
+
+      runtime.state.locale = "en";
+      const enHtml = runtime.renderEvidenceBar({
+        verdict: "impl-drift",
+        baseSha: "4e8a91c",
+        baseStatus: "feature-absent",
+        verificationSurface: "visual",
+        verificationCadence: "async-sidecar",
+      });
+      expect(enHtml).toContain(">impl-drift</span>");
+      expect(enHtml).toContain(">base 4e8a91c</span>");
+      expect(enHtml).toContain(">feature-absent</span>");
+      expect(enHtml).toContain(">visual</span>");
+      expect(enHtml).toContain(">async-sidecar</span>");
+    } finally {
+      runtime.state.locale = prev;
+    }
+  });
+});
+
+describe("app.ts focused target mode, current-packet rail, and deeplink sync", () => {
+  type FocusedRuntime = {
+    state: {
+      locale: Locale;
+      packets: ClientPacket[];
+      decisions: Array<ViewPendingDecision & { id: string }>;
+      activePacketId: string;
+      activeFileRel: string;
+      focusedDecisionId: string | null;
+      lastSpotlightId: string | null;
+      refusal: { status: number; code: string; path: string; reason: string; recovery: string } | null;
+      scope: { mode: "all" } | { mode: "target"; bundleId: string; file?: string };
+      route: { root: "notes" | "iterations" | "evidence"; relPath: string } | null;
+      scopeLocked: boolean;
+      copyLinkActive: boolean;
+      receipts: unknown[];
+      serverPending: Set<string>;
+      apiMode: boolean;
+    };
+    renderCurrentPacketRailHtml: () => string;
+    renderMainHeaderActions: (packet: ClientPacket, file: ClientViewFile | undefined) => string;
+    renderRefusalHtml: (refusal: { status: number; code: string; path: string; reason: string; recovery: string }) => string;
+    buildDeeplinkUrl: (packet: Pick<ClientPacket, "root" | "relPath">, fileRelPath?: string | null) => string;
+    syncFocusedLocation: (packet: Pick<ClientPacket, "root" | "relPath">, fileRelPath?: string | null) => void;
+    applyInitialTargetResolution: (loc: {
+      route: { root: "notes" | "iterations" | "evidence"; relPath: string } | null;
+      file: string | null;
+      decision: string | null;
+      scopeLocked: boolean;
+    }) => void;
+    currentScopedDecisions: () => Array<{ id: string; bundleId: string }>;
+    inFocusedMode: () => boolean;
+    canShowBackToAll: () => boolean;
+  };
+
+  function getFocusedRuntime(): FocusedRuntime {
+    const runtime = (globalThis as { __mstarViewTest?: FocusedRuntime }).__mstarViewTest;
+    if (!runtime) throw new Error("app runtime not exposed for non-browser tests");
+    return runtime;
+  }
+
+  function samplePackets(): ClientPacket[] {
+    return [
+      {
+        root: "notes",
+        bundleId: "notes:2026-12-23/alpha",
+        title: "Alpha Plan",
+        relPath: "2026-12-23/alpha",
+        pendingCount: 1,
+        files: [
+          { relPath: "2026-12-23/alpha/goal-contract.md", kind: "markdown" },
+          { relPath: "2026-12-23/alpha/prototypes/p2.html", kind: "prototype", revision: "p2" },
+          { relPath: "2026-12-23/alpha/assignments/t1.md", kind: "markdown" },
+        ],
+      },
+      {
+        root: "evidence",
+        bundleId: "evidence:ev-beta",
+        title: "Beta Evidence",
+        relPath: "ev-beta",
+        pendingCount: 1,
+        files: [{ relPath: "ev-beta/steering/SM-001.md", kind: "markdown" }],
+      },
+    ];
+  }
+
+  function sampleDecisions(): Array<ViewPendingDecision & { id: string }> {
+    return [
+      {
+        id: "notes:2026-12-23/alpha::timeout-ux",
+        bundleId: "notes:2026-12-23/alpha",
+        decisionKey: "timeout-ux",
+        targetRevision: "r1+p2",
+        kind: "choice",
+        title: "Timeout UX",
+        prompt: "Choose fallback",
+        options: [{ id: "retry", label: "Retry", recommended: true }],
+      },
+      {
+        id: "evidence:ev-beta::steering:SM-001",
+        bundleId: "evidence:ev-beta",
+        decisionKey: "steering:SM-001",
+        targetRevision: "r1+p2",
+        kind: "steering",
+        title: "Steering Memo SM-001",
+        prompt: "CTA overlap",
+        options: [{ id: "fix-reverify", label: "Fix", recommended: true }],
+      },
+    ];
+  }
+
+  function resetFocused(rt: FocusedRuntime): void {
+    rt.state.locale = "en";
+    rt.state.packets = [];
+    rt.state.decisions = [];
+    rt.state.activePacketId = "";
+    rt.state.activeFileRel = "";
+    rt.state.focusedDecisionId = null;
+    rt.state.lastSpotlightId = null;
+    rt.state.refusal = null;
+    rt.state.scope = { mode: "all" };
+    rt.state.route = null;
+    rt.state.scopeLocked = false;
+    rt.state.copyLinkActive = false;
+    rt.state.receipts = [];
+    rt.state.serverPending = new Set();
+    rt.state.apiMode = false;
+  }
+
+  test("renders Current-Packet Rail with pending chips and enforces escape-hatch rules for target and scope=locked", () => {
+    const rt = getFocusedRuntime();
+    resetFocused(rt);
+    try {
+      rt.state.packets = samplePackets();
+      rt.state.decisions = sampleDecisions();
+      rt.state.locale = "zh";
+
+      rt.state.scope = { mode: "all" };
+      rt.applyInitialTargetResolution({
+        route: { root: "notes", relPath: "2026-12-23/alpha" },
+        file: "prototypes/p2.html",
+        decision: "timeout-ux",
+        scopeLocked: false,
+      });
+      expect(rt.inFocusedMode()).toBe(true);
+      expect(rt.canShowBackToAll()).toBe(true);
+      expect(rt.state.activeFileRel).toBe("2026-12-23/alpha/prototypes/p2.html");
+      expect(rt.state.focusedDecisionId).toBe("notes:2026-12-23/alpha::timeout-ux");
+      expect(rt.currentScopedDecisions().map((d) => d.bundleId)).toEqual(["notes:2026-12-23/alpha"]);
+
+      const globalRail = rt.renderCurrentPacketRailHtml();
+      expect(globalRail).toContain('class="back-to-all-link"');
+      expect(globalRail).toContain("← 返回全部");
+      expect(globalRail).toContain('data-focus-decision="notes:2026-12-23/alpha::timeout-ux"');
+      expect(globalRail).toContain("Alpha Plan");
+      expect(globalRail).not.toContain("Beta Evidence");
+      expect(globalRail).toContain("<details class=\"packet-process-files\"");
+
+      rt.applyInitialTargetResolution({
+        route: { root: "notes", relPath: "2026-12-23/alpha" },
+        file: null,
+        decision: null,
+        scopeLocked: true,
+      });
+      expect(rt.canShowBackToAll()).toBe(false);
+      expect(rt.renderCurrentPacketRailHtml()).not.toContain("back-to-all-link");
+      expect(rt.renderCurrentPacketRailHtml()).not.toContain('href="/"');
+
+      rt.state.scope = {
+        mode: "target",
+        bundleId: "evidence:ev-beta",
+        file: "ev-beta/steering/SM-001.md",
+      };
+      rt.applyInitialTargetResolution({
+        route: { root: "evidence", relPath: "ev-beta" },
+        file: null,
+        decision: "steering:SM-001",
+        scopeLocked: false,
+      });
+      expect(rt.canShowBackToAll()).toBe(false);
+      const lockedRail = rt.renderCurrentPacketRailHtml();
+      expect(lockedRail).not.toContain("back-to-all-link");
+      expect(lockedRail).not.toContain('href="/"');
+      expect(lockedRail).toContain("方向备忘录 SM-001");
+      expect(rt.state.activeFileRel).toBe("ev-beta/steering/SM-001.md");
+      expect(rt.state.focusedDecisionId).toBe("evidence:ev-beta::steering:SM-001");
+    } finally {
+      resetFocused(rt);
+    }
+  });
+
+  test("renders 404 target-not-found refusal with back-to-all only when unlocked in global mode", () => {
+    const rt = getFocusedRuntime();
+    resetFocused(rt);
+    try {
+      rt.state.packets = samplePackets();
+      rt.state.scope = { mode: "all" };
+      rt.applyInitialTargetResolution({
+        route: { root: "notes", relPath: "2026-12-23/missing" },
+        file: null,
+        decision: null,
+        scopeLocked: false,
+      });
+      expect(rt.state.refusal?.status).toBe(404);
+      expect(rt.renderRefusalHtml(rt.state.refusal!)).toContain('href="/"');
+
+      rt.applyInitialTargetResolution({
+        route: { root: "notes", relPath: "2026-12-23/missing" },
+        file: null,
+        decision: null,
+        scopeLocked: true,
+      });
+      expect(rt.state.refusal?.status).toBe(404);
+      expect(rt.renderRefusalHtml(rt.state.refusal!)).not.toContain('href="/"');
+      expect(rt.renderRefusalHtml(rt.state.refusal!)).not.toContain("data-refusal-reset");
+    } finally {
+      resetFocused(rt);
+    }
+  });
+
+  test("syncFocusedLocation replaces history with file subpath, preserves scope=locked in global mode, and Copy link never includes token", () => {
+    const rt = getFocusedRuntime();
+    resetFocused(rt);
+    const originalWindow = (globalThis as { window?: unknown }).window;
+    const calls: string[] = [];
+    (globalThis as { window?: unknown }).window = {
+      location: { origin: "http://127.0.0.1:4173", pathname: "/p/notes/2026-12-23/alpha", search: "?token=secret&scope=locked" },
+      history: {
+        replaceState: (_data: unknown, _unused: string, url: string) => {
+          calls.push(url);
+        },
+      },
+    };
+    try {
+      const pkt = samplePackets()[0]!;
+      rt.state.packets = [pkt];
+      rt.state.scope = { mode: "all" };
+      rt.state.route = { root: "notes", relPath: pkt.relPath };
+      rt.state.scopeLocked = true;
+
+      rt.syncFocusedLocation(pkt, "2026-12-23/alpha/prototypes/p2.html");
+      expect(calls[0]).toBe("/p/notes/2026-12-23/alpha?file=prototypes%2Fp2.html&scope=locked");
+      expect(calls[0]).not.toContain("token");
+
+      rt.state.scope = { mode: "target", bundleId: pkt.bundleId };
+      rt.syncFocusedLocation(pkt, "2026-12-23/alpha/goal-contract.md");
+      expect(calls[1]).toBe("/p/notes/2026-12-23/alpha?file=goal-contract.md");
+      expect(calls[1]).not.toContain("token");
+
+      const copiedUrl = rt.buildDeeplinkUrl(pkt, "2026-12-23/alpha/prototypes/p2.html");
+      expect(copiedUrl).toBe("http://127.0.0.1:4173/p/notes/2026-12-23/alpha?file=prototypes%2Fp2.html");
+      expect(copiedUrl).not.toContain("token");
+
+      const actionsHtml = rt.renderMainHeaderActions(pkt, pkt.files[1]);
+      expect(actionsHtml).toContain('id="copy-deeplink-btn"');
+      expect(actionsHtml).toContain('data-deeplink-url="http://127.0.0.1:4173/p/notes/2026-12-23/alpha?file=prototypes%2Fp2.html"');
+      expect(actionsHtml).not.toContain("secret");
+    } finally {
+      if (originalWindow === undefined) delete (globalThis as { window?: unknown }).window;
+      else (globalThis as { window?: unknown }).window = originalWindow;
+      resetFocused(rt);
+    }
+  });
+});

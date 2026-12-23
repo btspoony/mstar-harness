@@ -89,6 +89,18 @@ export const dictionaries: Record<Locale, Record<string, string>> = {
     attemptLabel: "尝试",
     attemptLatestSuffix: "（最新）",
     baseReasonLabel: "基线说明",
+    backToAll: "← 返回全部",
+    copyLink: "复制链接",
+    linkCopied: "已复制链接",
+    currentPacket: "当前审查包",
+    pendingInPacket: "本包待决",
+    filesInPacket: "包内文件",
+    basePrefix: "基线",
+    targetNotFoundTitle: "未找到目标审查包",
+    targetNotFoundReason: "当前工作台索引中没有匹配此 deeplink 的审查包。",
+    targetNotFoundRecovery: "返回全部审查包，或从命令行重新打开最新链接。",
+    targetNotFoundLockedRecovery: "从命令行重新打开有效的目标链接。",
+    steeringMemoPrefix: "方向备忘录",
   },
   en: {
     appTitle: "mstar view · Review Workbench",
@@ -169,6 +181,18 @@ export const dictionaries: Record<Locale, Record<string, string>> = {
     attemptLabel: "Attempt",
     attemptLatestSuffix: " (latest)",
     baseReasonLabel: "Base reason",
+    backToAll: "← All packets",
+    copyLink: "Copy link",
+    linkCopied: "Link copied",
+    currentPacket: "Current packet",
+    pendingInPacket: "Pending here",
+    filesInPacket: "Files",
+    basePrefix: "base",
+    targetNotFoundTitle: "Target packet not found",
+    targetNotFoundReason: "No packet in this workbench index matches this deeplink.",
+    targetNotFoundRecovery: "Return to all packets, or reopen a fresh link from the CLI.",
+    targetNotFoundLockedRecovery: "Reopen a valid target link from the CLI.",
+    steeringMemoPrefix: "Steering Memo",
   },
 };
 
@@ -218,15 +242,61 @@ export function formatCount(template: string, count: number, singularTemplate?: 
   return source.replace("{n}", String(count));
 }
 
-// see docs/adr/implemented/architecture/2026-12-23-mstar-view-review-workbench.md — authored decision content is returned untouched in every locale; only the engine-derived approval title and prompt are chrome.
+const EVIDENCE_ENUM_ZH: Record<
+  "verdict" | "baseStatus" | "verificationSurface" | "verificationCadence",
+  Record<string, string>
+> = {
+  verdict: {
+    "on-track": "推进正常",
+    "impl-drift": "实现漂移",
+    "evidence-missing": "证据缺失",
+    "goal-or-assumption-break": "目标或假设破坏",
+    passed: "通过",
+    failed: "失败",
+  },
+  baseStatus: {
+    captured: "已采集",
+    "feature-absent": "新功能缺席",
+    "not-applicable": "不适用",
+  },
+  verificationSurface: {
+    visual: "视觉",
+    behavioral: "行为",
+    none: "无",
+  },
+  verificationCadence: {
+    "sync-checkpoint": "同步检查点",
+    "async-sidecar": "异步伴随",
+    "external-e2e": "外部端到端",
+    final: "终验",
+  },
+};
+
+export function formatEvidenceEnum(
+  category: "verdict" | "baseStatus" | "verificationSurface" | "verificationCadence",
+  value: string,
+  locale: Locale,
+): string {
+  if (locale !== "zh") return value;
+  const zh = EVIDENCE_ENUM_ZH[category][value];
+  return zh ? `${zh} (${value})` : value;
+}
+
+// see docs/adr/implemented/architecture/2026-12-23-mstar-view-review-workbench.md — authored decision content is returned untouched in every locale; only engine-derived approval and Steering Memo titles/prompts are chrome.
 export function localizeDecision<T extends ViewPendingDecision>(
   decision: T,
   locale: Locale,
 ): T {
-  if (locale !== "zh" || decision.kind !== "approval" || decision.decisionKey !== "approve") return decision;
+  if (locale !== "zh") return decision;
+  const dict = dictionaries.zh;
+  if (decision.kind === "steering") {
+    const match = /^Steering Memo\s+(.+)$/.exec(decision.title);
+    if (!match) return decision;
+    return { ...decision, title: `${dict.steeringMemoPrefix} ${match[1]}` };
+  }
+  if (decision.kind !== "approval" || decision.decisionKey !== "approve") return decision;
   const approvalFile = decision.approvalFile;
   if (approvalFile !== "goal-contract.md" && approvalFile !== "delivery-compass.md") return decision;
-  const dict = dictionaries.zh;
   const title =
     approvalFile === "goal-contract.md" ? dict.approvalGoalContractTitle : dict.approvalDeliveryCompassTitle;
   const prompt = dict.approvalPrompt
