@@ -604,13 +604,17 @@ function structuralViolations(declarations: readonly CapabilityDeclaration[]): V
     if (typeof row.target !== "string" || row.target.trim() === "") continue;
     if (!row.target.startsWith(ROLE_TARGET_PREFIX)) continue;
     const roleTarget = row.target.slice(ROLE_TARGET_PREFIX.length);
-    if (!ROLE_TARGET_SET.has(roleTarget)) {
+    // see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md
+    const allowedRoleTargets = row.load_class === "escalation-only" ? ROLE_TARGET_SET : ROLE_ID_SET;
+    if (!allowedRoleTargets.has(roleTarget)) {
       violations.push(
         violation(
           "medium",
           "roles.capability.target.unknown",
-          `declaration for "${row.role_id}" loads role "${roleTarget}" which is neither a canonical leaf role nor a Layer 0 identity`,
-          ROLE_TARGET_FIX,
+          row.load_class === "escalation-only"
+            ? `declaration for "${row.role_id}" loads role "${roleTarget}" which is neither a canonical leaf role nor a Layer 0 identity`
+            : `declaration for "${row.role_id}" loads role "${roleTarget}" which is not a canonical leaf role (Layer 0 identities are escalation-only handoff hints)`,
+          row.load_class === "escalation-only" ? ROLE_TARGET_FIX : INVENTORY_FIX,
         ),
       );
     }

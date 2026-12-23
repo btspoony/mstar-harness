@@ -612,6 +612,24 @@ describe("declaration schema", () => {
     expect(refusalCodes(widening)).not.toContain("roles.capability.field.unknown");
   });
 
+  test("Layer 0 role targets are allowed only on escalation-only rows", () => {
+    const nonEscalation: CapabilityDeclaration[] = [
+      { ...base, target: `role:${COORDINATOR_SEAT}` },
+      { role_id: "code-reviewer", load_class: "task-selected", target: `role:${COORDINATOR_SEAT}`, trigger: "cli" },
+    ];
+    for (const declaration of nonEscalation) {
+      expect(refusalCodes(validateCapabilityDeclarations([declaration]))).toContain("roles.capability.target.unknown");
+    }
+    const refusedSelection = selectCapabilityClosure("code-reviewer", {}, "standard", [nonEscalation[1]!]);
+    expect(refusedSelection.ok).toBe(false);
+    if (!refusedSelection.ok) expect(refusedSelection.refusal.code).toBe("roles.capability.target.unknown");
+
+    const escalation = validateCapabilityDeclarations([
+      { ...base, load_class: "escalation-only", target: `role:${COORDINATOR_SEAT}` },
+    ]);
+    expect(refusalCodes(escalation)).not.toContain("roles.capability.target.unknown");
+  });
+
   test("unknown role ids, unknown load classes and missing targets fail closed", () => {
     const unknownRole = validateCapabilityDeclarations([{ ...base, role_id: "architect-2" }]);
     expect(refusalCodes(unknownRole)).toContain("roles.capability.role.unknown");

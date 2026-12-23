@@ -1595,7 +1595,9 @@ export function composeDispatchGate(text: string, opts: ComposeDispatchGateOptio
  * anti-recursion cannot be proven — the dispatch must not proceed as if
  * the NEVER red line held. An empty `executeAs` with a set binding stays
  * ok (field presence is `validateAssignmentFields`' job, not this
- * precheck).
+ * precheck). A `drt` caller has ZERO delegation: any non-empty `executeAs`
+ * is refused (`dispatch.anti-recursion.zero-delegation`, critical) — the
+ * direct leaf seat completes in its own session or returns Blocked to `pm`.
  */
 export function antiRecursionPrecheck(subagentType: string, executeAs: string): GateResult {
   const binding = subagentType.trim().toLowerCase();
@@ -1610,6 +1612,19 @@ export function antiRecursionPrecheck(subagentType: string, executeAs: string): 
           "dispatch.anti-recursion.empty-binding",
           `empty caller role binding \u2014 the host cannot report which agent is calling, so anti-recursion cannot be proven (a dispatch could silently recurse)`,
           "declare the dispatching agent's own role binding (dsh Config `dispatchBinding`) before dispatching",
+        ),
+      ],
+    };
+  }
+  if (binding === "drt" && role !== "") {
+    return {
+      ok: false,
+      violations: [
+        violation(
+          "critical",
+          "dispatch.anti-recursion.zero-delegation",
+          `dispatch refused: role binding "${subagentType}" is the direct leaf seat with zero delegation`,
+          `complete the work in this session, or return Blocked to ${COORDINATOR_SEAT}`,
         ),
       ],
     };

@@ -151,15 +151,8 @@ describe("validateRoleMapping", () => {
       const rolesDir = join(CORPUS as string, "mstar-roles");
       const result = validateRoleMapping(rolesDir);
       // see docs/adr/implemented/architecture/2026-12-24-layer0-identity-unification.md
-      const unexpected = result.violations.filter(
-        (violation) =>
-          !(
-            violation.code === "roles.hub.mapping.mismatch" &&
-            violation.message.includes('role reference row "project-manager"')
-          ),
-      );
-      expect(unexpected).toEqual([]);
-      expect(result.violations.every((violation) => violation.code === "roles.hub.mapping.mismatch")).toBe(true);
+      expect(result.ok).toBe(true);
+      expect(result.violations).toEqual([]);
     },
   );
 

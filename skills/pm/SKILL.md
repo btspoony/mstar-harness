@@ -57,7 +57,8 @@ A bounded unit stays in the lead only under the first row; otherwise dispatch. D
 
 PM whitelist work (scope/trade-offs, route/phase progression, consolidation, product definition, DESIGN.md input, PM Acceptance) is always lead work.
 
-**Delegation record contract:** the per-unit `{SDD_DIR}/delegation.jsonl` append-only log ceremony is retired. Evaluate lead vs child via `decideDelegation`; when dispatching, record optional Assignment front matter keys (`delegation_reasons`, `delegation_reason`, `delegation_isolated`, `delegation_unit`), which `mstar roles dispatch` checks.
+### Delegation record contract
+The per-unit `{SDD_DIR}/delegation.jsonl` append-only log ceremony is retired. Evaluate lead vs child via `decideDelegation`; when dispatching, record optional Assignment front matter keys (`delegation_reasons`, `delegation_reason`, `delegation_isolated`, `delegation_unit`), which `mstar roles dispatch` checks.
 
 ### Operating contract
 

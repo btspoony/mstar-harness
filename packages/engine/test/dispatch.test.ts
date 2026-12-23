@@ -1196,22 +1196,37 @@ describe("Layer 0 identity delegation and anti-recursion matrix", () => {
     for (const caller of identities) {
       const self = antiRecursionPrecheck(caller, caller);
       expect(self.ok).toBe(false);
-      expect(self.violations[0]?.code).toBe("dispatch.anti-recursion.self-type");
-      expect(self.violations[0]?.fix).toContain("pm");
       expect(antiRecursionPrecheck(`  ${caller.toUpperCase()}  `, caller).ok).toBe(false);
-      for (const leaf of leaves) expect(antiRecursionPrecheck(caller, leaf).ok).toBe(true);
-      for (const target of identities.filter((id) => id !== caller)) {
-        expect(antiRecursionPrecheck(caller, target).ok).toBe(true);
-      }
       const child = antiRecursionPrecheck("   ", caller);
       expect(child.ok).toBe(false);
       expect(child.violations[0]?.code).toBe("dispatch.anti-recursion.empty-binding");
+      expect(antiRecursionPrecheck(caller, "").ok).toBe(true);
+      if (caller === "drt") {
+        for (const target of [...leaves, ...identities]) {
+          const refused = antiRecursionPrecheck(caller, target);
+          expect(refused.ok).toBe(false);
+          expect(refused.violations).toHaveLength(1);
+          expect(refused.violations[0]?.code).toBe("dispatch.anti-recursion.zero-delegation");
+          expect(refused.violations[0]?.severity).toBe("critical");
+          expect(refused.violations[0]?.fix).toContain("pm");
+        }
+        expect(antiRecursionPrecheck("  DRT  ", "fullstack-dev").violations[0]?.code).toBe(
+          "dispatch.anti-recursion.zero-delegation",
+        );
+      } else {
+        expect(self.violations[0]?.code).toBe("dispatch.anti-recursion.self-type");
+        expect(self.violations[0]?.fix).toContain("pm");
+        for (const leaf of leaves) expect(antiRecursionPrecheck(caller, leaf).ok).toBe(true);
+        for (const target of identities.filter((id) => id !== caller)) {
+          expect(antiRecursionPrecheck(caller, target).ok).toBe(true);
+        }
+      }
     }
   });
 
-  test("the gate refuses root self-dispatch and child empty bindings while legal dispatch passes", () => {
-    for (const identity of ["orche", "mgr", "pm", "drt"]) {
-      const base = { task_budget: "S \u2014 one round closing the matrix check" };
+  test("the gate refuses root self-dispatch, root drt zero delegation and child empty bindings while legal dispatch passes", () => {
+    const base = { task_budget: "S \u2014 one round closing the matrix check" };
+    for (const identity of ["orche", "mgr", "pm"]) {
       const self = composeDispatchGate(assignment({ ...base, execute_as: identity }), {
         caller: identity,
         callerRequired: true,
@@ -1227,7 +1242,16 @@ describe("Layer 0 identity delegation and anti-recursion matrix", () => {
       });
       expect(legal.ok).toBe(true);
     }
-    const childEmpty = composeDispatchGate(assignment({ task_budget: "S \u2014 one round closing the matrix check", execute_as: "fullstack-dev" }), {
+    for (const target of ["drt", "fullstack-dev", "pm", "mgr"]) {
+      const refused = composeDispatchGate(assignment({ ...base, execute_as: target }), {
+        caller: "drt",
+        callerRequired: true,
+        cwd,
+      });
+      expect(refused.ok).toBe(false);
+      expect(refused.violations.some((v) => v.code === "dispatch.anti-recursion.zero-delegation")).toBe(true);
+    }
+    const childEmpty = composeDispatchGate(assignment({ ...base, execute_as: "fullstack-dev" }), {
       caller: "",
       callerRequired: true,
       cwd,

@@ -558,6 +558,43 @@ describe('dispatch gate — hard mode (Config enforcement: hard)', () => {
     expect(decision.kind === 'deny' && decision.reason).toContain('[critical]')
   })
 
+  it('root drt has zero delegation: dispatching a leaf under hard → deny with [critical] dispatch.anti-recursion.zero-delegation', async () => {
+    const app = booted = await bootApp({ enforcement: 'hard', dispatchBinding: 'drt' })
+
+    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(VALID_WRITABLE, rootAgent), defaultAllow)
+
+    expect(decision.kind).toBe('deny')
+    expect(decision.kind === 'deny' && decision.reason).toContain('[critical] dispatch.anti-recursion.zero-delegation')
+  })
+
+  it('root drt via MSTAR_SESSION_IDENTITY is refused the same zero-delegation verdict under hard', async () => {
+    const savedSessionIdentity = process.env.MSTAR_SESSION_IDENTITY
+    process.env.MSTAR_SESSION_IDENTITY = 'drt'
+    try {
+      const app = booted = await bootApp({ enforcement: 'hard' })
+
+      const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(VALID_WRITABLE, rootAgent), defaultAllow)
+
+      expect(decision.kind).toBe('deny')
+      expect(decision.kind === 'deny' && decision.reason).toContain('[critical] dispatch.anti-recursion.zero-delegation')
+    } finally {
+      if (savedSessionIdentity === undefined) delete process.env.MSTAR_SESSION_IDENTITY
+      else process.env.MSTAR_SESSION_IDENTITY = savedSessionIdentity
+    }
+  })
+
+  it('root orche/mgr/pm still admit a legal leaf dispatch under hard', async () => {
+    for (const seat of ['orche', 'mgr', 'pm'] as const) {
+      const app = booted = await bootApp({ enforcement: 'hard', dispatchBinding: seat })
+
+      const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(VALID_WRITABLE, rootAgent), defaultAllow)
+
+      expect(decision, seat).toEqual({ kind: 'allow' })
+      await booted?.dispose()
+      booted = undefined
+    }
+  })
+
   it('explicitly blank dispatchBinding under hard → deny with dispatch.anti-recursion.empty-binding (fail closed)', async () => {
     const app = booted = await bootApp({ enforcement: 'hard', dispatchBinding: '' })
     let secondRan = false
