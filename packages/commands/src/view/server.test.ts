@@ -3,6 +3,7 @@ import http from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { appendOwnerDecision } from "@mstar-harness/engine/view";
 import { startView, type RunningView } from "./server";
 
 const cleanup: string[] = [];
@@ -142,8 +143,8 @@ This body must stay byte-for-byte unchanged after a decision append.
 
 type Session = { view: RunningView; port: number; cookie: string; csrf: string; html: string; harnessDir: string };
 
-async function openSession(options: { readOnly?: boolean; inline?: boolean } = {}): Promise<Session> {
-  const harnessDir = makeHarness({ ...(options.inline === true ? { inline: true } : {}) });
+async function openSession(options: { readOnly?: boolean; inline?: boolean; harnessDir?: string } = {}): Promise<Session> {
+  const harnessDir = options.harnessDir ?? makeHarness({ ...(options.inline === true ? { inline: true } : {}) });
   const view = await startView({ harnessDir, port: 0, bind: "127.0.0.1", lang: "en", readOnly: options.readOnly });
   running.push(view);
   const parsed = new URL(view.url);
@@ -262,6 +263,50 @@ describe("read API", () => {
     expect(relPaths).toContain("2026-12-23/demo/goal-contract.md");
     expect(relPaths).toContain("2026-12-23/demo/prototypes/p2.html");
     expect(relPaths.some((p) => typeof p === "string" && p.endsWith(".json"))).toBe(false);
+  });
+
+  test("GET /api/packets maps standalone dated notes to their packet path once", async () => {
+    const harnessDir = makeHarness();
+    writeFile(harnessDir, "notes/2026-12-23/standalone-note.md", "# Standalone Note\n");
+    const session = await openSession({ harnessDir });
+    const res = await request(session.port, {
+      path: "/api/packets",
+      headers: { host: `127.0.0.1:${session.port}`, cookie: session.cookie },
+    });
+    expect(res.status).toBe(200);
+    const packets = field(parseJson(res.body), "packets");
+    if (!Array.isArray(packets)) throw new Error("expected packets array");
+    const standalone = packets.find((packet) => field(packet, "bundleId") === "notes:2026-12-23/standalone-note.md");
+    if (standalone === undefined) throw new Error("expected standalone packet");
+    const files = field(standalone, "files");
+    if (!Array.isArray(files)) throw new Error("expected files array");
+    expect(files.map((file) => field(file, "relPath"))).toEqual(["2026-12-23/standalone-note.md"]);
+    expect(field(standalone, "pendingCount")).toBe(0);
+  });
+
+  test("GET /api/decisions excludes iteration and standalone receipt history", async () => {
+    const harnessDir = makeHarness();
+    writeFile(harnessDir, "iterations/iter-1/direction-lock.md", "# Direction Lock\n");
+    writeFile(harnessDir, "notes/2026-12-23/standalone-note.md", "# Standalone Note\n");
+    appendOwnerDecision(join(harnessDir, "iterations/iter-1"), {
+      bundleId: "iterations:iter-1",
+      decisionKey: "approve",
+      targetRevision: "r1",
+      action: "approve",
+    });
+    appendOwnerDecision(join(harnessDir, "notes/2026-12-23"), {
+      bundleId: "notes:2026-12-23/standalone-note.md",
+      decisionKey: "approve",
+      targetRevision: "r1",
+      action: "approve",
+    });
+    const session = await openSession({ harnessDir });
+    const res = await request(session.port, {
+      path: "/api/decisions",
+      headers: { host: `127.0.0.1:${session.port}`, cookie: session.cookie },
+    });
+    expect(res.status).toBe(200);
+    expect(field(parseJson(res.body), "records")).toEqual([]);
   });
 
   test("GET /api/decisions returns pending items with stable ids and receipt history", async () => {
@@ -472,6 +517,47 @@ describe("POST /api/decisions", () => {
 
     const logPath = join(session.harnessDir, "notes/2026-12-23/demo/owner-decisions.md");
     expect(existsSync(logPath)).toBe(false);
+  });
+
+  test("refuses iteration bundles with a structured 403 before reading or writing receipts", async () => {
+    const harnessDir = makeHarness();
+    writeFile(harnessDir, "iterations/iter-1/direction-lock.md", "# Direction Lock\n");
+    const session = await openSession({ harnessDir });
+    const res = await postDecision(session, {
+      bundleId: "iterations:iter-1",
+      decisionKey: "approve",
+      targetRevision: "r1",
+      action: "approve",
+    });
+    expect(res.status).toBe(403);
+    const refusal = field(parseJson(res.body), "refusal");
+    expect(field(refusal, "status")).toBe(403);
+    expect(field(refusal, "code")).toBe("view.iterations-read-only");
+    const recovery = String(field(refusal, "recovery"));
+    expect(recovery).toContain("notes");
+    expect(recovery).toContain("evidence");
+    expect(existsSync(join(harnessDir, "iterations/iter-1/owner-decisions.md"))).toBe(false);
+  });
+
+  test("refuses standalone dated notes as browse-only without writing date-directory receipts", async () => {
+    const harnessDir = makeHarness();
+    writeFile(harnessDir, "notes/2026-12-23/standalone-note.md", "# Standalone Note\n");
+    const session = await openSession({ harnessDir });
+    const res = await postDecision(session, {
+      bundleId: "notes:2026-12-23/standalone-note.md",
+      decisionKey: "approve",
+      targetRevision: "r2+p2",
+      action: "approve",
+    });
+    expect(res.status).toBe(403);
+    const refusal = field(parseJson(res.body), "refusal");
+    expect(field(refusal, "status")).toBe(403);
+    expect(field(refusal, "code")).toBe("view.standalone-browse-only");
+    const recovery = String(field(refusal, "recovery"));
+    expect(recovery).toContain("bundle");
+    expect(recovery).toContain("notes");
+    expect(recovery).toContain("evidence");
+    expect(existsSync(join(harnessDir, "notes/2026-12-23/owner-decisions.md"))).toBe(false);
   });
 
   test("returns structured 403 in read-only mode and writes nothing", async () => {

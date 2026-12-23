@@ -92,6 +92,26 @@ describe("loopback, LAN, and custom bind", () => {
     expect(resolved.host).not.toBe("0.0.0.0");
   });
 
+  test("lan excludes Tailscale RFC 6598 addresses even when their interface sorts first", () => {
+    const interfaces: Record<string, NetworkInterfaceInfo[]> = {
+      "a-tailscale": [iface({ address: "100.64.10.20", family: "IPv4" })],
+      "b-tailscale": [iface({ address: "100.100.100.100", family: "IPv4" })],
+      "z-lan": [iface({ address: "192.168.1.50", family: "IPv4" })],
+    };
+    const resolved = resolveBindAddress("lan", interfaces);
+    expect(resolved.host).toBe("192.168.1.50");
+  });
+
+  test("lan refuses when only Tailscale, loopback, and link-local IPv4 interfaces exist", () => {
+    const interfaces: Record<string, NetworkInterfaceInfo[]> = {
+      "a-tailscale": [iface({ address: "100.64.10.20", family: "IPv4" })],
+      lo0: [iface({ address: "127.0.0.1", family: "IPv4", internal: true })],
+      linklocal: [iface({ address: "169.254.1.2", family: "IPv4" })],
+    };
+    const resolved = resolveBindAddress("lan", interfaces);
+    expect(resolved.ok).toBe(false);
+  });
+
   test("lan refuses clearly when only loopback and IPv6 interfaces exist", () => {
     const interfaces: Record<string, NetworkInterfaceInfo[]> = {
       lo0: [iface({ address: "127.0.0.1", family: "IPv4", internal: true })],
