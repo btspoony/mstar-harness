@@ -12,6 +12,8 @@ import {
   IssueError,
   assertIssueWriteSeat,
   issueWriteSeat,
+  listIssuesLocal,
+  showIssueLocal,
   type CaptureInput,
   type OccurrenceInput,
 } from "./issue.js";
@@ -103,13 +105,29 @@ afterAll(() => {
 });
 
 describe("issue write seat authorization", () => {
-  test("assertIssueWriteSeat accepts project-manager, mgr, and orche including surrounding whitespace", () => {
-    expect(() => assertIssueWriteSeat("project-manager")).not.toThrow();
+  test("assertIssueWriteSeat accepts pm, mgr, and orche including surrounding whitespace", () => {
+    expect(() => assertIssueWriteSeat("pm")).not.toThrow();
     expect(() => assertIssueWriteSeat("mgr")).not.toThrow();
     expect(() => assertIssueWriteSeat("orche")).not.toThrow();
     expect(() => assertIssueWriteSeat("  mgr  ")).not.toThrow();
-    expect(() => assertIssueWriteSeat("  project-manager  ")).not.toThrow();
+    expect(() => assertIssueWriteSeat("  pm  ")).not.toThrow();
     expect(() => assertIssueWriteSeat("  orche  ")).not.toThrow();
+  });
+
+  test("retired project-manager actor refuses with issue.scope-refused and --actor pm recovery", () => {
+    let caught: unknown;
+    try {
+      assertIssueWriteSeat("project-manager");
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(IssueError);
+    const issueError = caught as IssueError;
+    expect(issueError.code).toBe("issue.scope-refused");
+    expect(issueError.message).toContain("project-manager");
+    expect(issueError.message).toContain("retired");
+    expect(issueError.message).toContain("--actor pm");
+    expect(issueError.message).toContain("remain readable");
   });
 
   test("assertIssueWriteSeat refuses non-lead seats and blanks with issue.scope-refused", () => {
@@ -123,7 +141,7 @@ describe("issue write seat authorization", () => {
       expect(caught).toBeInstanceOf(IssueError);
       const issueError = caught as IssueError;
       expect(issueError.code).toBe("issue.scope-refused");
-      expect(issueError.message).toContain("project-manager");
+      expect(issueError.message).toContain("pm");
       expect(issueError.message).toContain("mgr");
       expect(issueError.message).toContain("orche");
     }
@@ -140,8 +158,8 @@ describe("issue write seat authorization", () => {
     }
   });
 
-  test("Layer 2 issueWriteSeat stays coordinator -> project-manager only and refuses orche", () => {
-    expect(issueWriteSeat("coordinator")).toBe("project-manager");
+  test("Layer 2 issueWriteSeat stays coordinator -> pm only and refuses orche", () => {
+    expect(issueWriteSeat("coordinator")).toBe("pm");
     for (const role of ["mgr", "orche", "drt", "worker", ""]) {
       let caught: unknown;
       try {
@@ -159,14 +177,14 @@ describe("issue write seat authorization", () => {
     const created = await captureIssue(context, captureInput, { actor: "mgr", operationId: "seat-capture-1" });
     expect(created.created).toBe(true);
     await expect(
-      captureIssue(context, captureInput, { actor: "project-manager", operationId: "seat-capture-1" }),
+      captureIssue(context, captureInput, { actor: "pm", operationId: "seat-capture-1" }),
     ).rejects.toMatchObject({ code: "store.operation-conflict" });
 
     const occInput = occurrence("seat-occ-2", "seat-1");
     const appended = await appendOccurrence(context, created.issueId, occInput, { actor: "mgr", operationId: "seat-occ-op-1" });
     expect(appended.revision).toBe(created.revision + 1);
     await expect(
-      appendOccurrence(context, created.issueId, occInput, { actor: "project-manager", operationId: "seat-occ-op-1" }),
+      appendOccurrence(context, created.issueId, occInput, { actor: "pm", operationId: "seat-occ-op-1" }),
     ).rejects.toMatchObject({ code: "store.operation-conflict" });
 
     const linkPayload = { kind: "plan" as const, target: "plan-seat" };
@@ -178,7 +196,7 @@ describe("issue write seat authorization", () => {
     expect(linked.revision).toBe(appended.revision + 1);
     await expect(
       linkIssue(context, created.issueId, linkPayload, {
-        actor: "project-manager",
+        actor: "pm",
         operationId: "seat-link-1",
         expectedRevision: appended.revision,
       }),
@@ -193,7 +211,7 @@ describe("issue write seat authorization", () => {
     expect(triaged.revision).toBe(linked.revision + 1);
     await expect(
       triageIssue(context, created.issueId, triagePayload, {
-        actor: "project-manager",
+        actor: "pm",
         operationId: "seat-triage-1",
         expectedRevision: linked.revision,
       }),
@@ -218,7 +236,7 @@ describe("issue write seat authorization", () => {
         created.issueId,
         { milestoneId, reason: "planned by mgr" },
         {
-          actor: "project-manager",
+          actor: "pm",
           operationId: "seat-assign-1",
           expectedRevision: triaged.revision,
           expectedStoreRevision: assignedRev,
@@ -292,5 +310,40 @@ describe("issue write seat authorization", () => {
     );
     expect(batchReceipt.actor).toBe("orche");
     expect(batchReceipt.results).toHaveLength(1);
+  });
+
+  test("historical SQLite actor=project-manager rows stay readable and retired writes refuse", async () => {
+    const occurrenceKey = "seat-history-occ";
+    const created = await captureIssue(context, capture(occurrenceKey, "seat-history"), {
+      actor: "pm",
+      operationId: "seat-history-capture",
+    });
+
+    const lane = new DatabaseSync(resolveCollaborationLocation(context).dbPath);
+    try {
+      lane
+        .prepare(
+          "insert into issue_transitions(issue_id, from_disposition, to_disposition, actor, occurred_at, recorded_at, reason, evidence_json, imported, issue_revision) values (?, 'open', 'open', 'project-manager', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'historical fixture', '{}', 0, ?)",
+        )
+        .run(created.issueId, created.revision);
+    } finally {
+      lane.close();
+    }
+
+    const page = await listIssuesLocal(context, {});
+    expect(page.items.map((item) => item.id)).toContain(created.issueId);
+    const shown = await showIssueLocal(context, created.issueId);
+    if (!("transitions" in shown)) throw new Error("expected local issue detail");
+    expect(shown.transitions[0]?.actor).toBe("project-manager");
+
+    await expect(
+      captureIssue(context, capture("seat-retired-write", "seat-retired"), {
+        actor: "project-manager",
+        operationId: "seat-retired-capture",
+      }),
+    ).rejects.toMatchObject({
+      code: "issue.scope-refused",
+      message: expect.stringContaining("--actor pm"),
+    });
   });
 });

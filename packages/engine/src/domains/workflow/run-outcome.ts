@@ -59,7 +59,7 @@ export type RunLimit = {
 export const RUN_LIMITS = {
   "review-seat-expansion": {
     id: "review-seat-expansion",
-    owner: "project-manager \u2014 tightens the Assignment budget, never widens the core default",
+    owner: "pm \u2014 tightens the Assignment budget, never widens the core default",
     purpose: "bound read-only review, QC and L2 scope so unchanged scope cannot expand under a seat",
     measurementSource: "the seat's own report: file opens (pinned diff snapshot read excluded) and ONE shared wall clock started at dispatch",
     observableOutcome: "`capped`: the seat returns its earned verdict with `Truncated coverage:` for the unchecked scope; never a verified pass",
@@ -72,7 +72,7 @@ export const RUN_LIMITS = {
   },
   "implement-round-capacity": {
     id: "implement-round-capacity",
-    owner: "project-manager \u2014 declares one round's capacity in task_budget",
+    owner: "pm \u2014 declares one round's capacity in task_budget",
     purpose: "close one implementer round's declared Files list and verification gates without silent scope growth",
     measurementSource: "none \u2014 the declaration is prose capacity, never a measured token, turn, or spend counter",
     observableOutcome: "not observable as a number; the round closes as `completed` / `capped` / `quality_failure`, never conflated",

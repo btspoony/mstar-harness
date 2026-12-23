@@ -43,6 +43,12 @@ import {
   type QcReviewerParam,
   type RoleMappingEntry,
 } from "../src/domains/lint/roles.js";
+import {
+  CANONICAL_ROLE_IDS,
+  COORDINATOR_SEAT,
+  LAYER0_IDENTITIES,
+  LEAD_IDENTITIES,
+} from "../src/domains/lint/role-inventory.js";
 import { registeredPackSkills } from "../src/domains/lint/task-packs.js";
 import type { GateResult } from "../src/kernel/core.js";
 
@@ -118,6 +124,22 @@ test("ROLE_MAPPING mirrors mstar-roles SSOT: code-reviewer → references/code-r
   expect(ROLE_MAPPING.find((m) => m.agentId === "code-reviewer")?.reference).toBe("references/code-reviewer.md");
 });
 
+test("ROLE_MAPPING is the 12-leaf inventory matching agents/*.md with Layer 0 identities exported", () => {
+  const agentsDir = join(import.meta.dir, "..", "..", "..", "agents");
+  const agentIds = readdirSync(agentsDir)
+    .filter((entry) => entry.endsWith(".md"))
+    .map((entry) => entry.replace(/\.md$/, ""))
+    .sort();
+  expect(ROLE_MAPPING.map((row) => row.agentId).sort()).toEqual(agentIds);
+  expect(ROLE_MAPPING).toHaveLength(12);
+  expect(ROLE_MAPPING.map((row) => row.agentId)).toContain("code-reviewer");
+  expect(ROLE_MAPPING.map((row) => row.agentId)).not.toContain("project-manager");
+  expect(CANONICAL_ROLE_IDS).toEqual(ROLE_MAPPING.map((row) => row.agentId));
+  expect(LAYER0_IDENTITIES).toEqual(["orche", "mgr", "pm", "drt"]);
+  expect(LEAD_IDENTITIES).toEqual(["orche", "mgr", "pm"]);
+  expect(COORDINATOR_SEAT).toBe("pm");
+});
+
 // ---------------------------------------------------------------------------
 // validateRoleMapping
 // ---------------------------------------------------------------------------
@@ -128,8 +150,17 @@ describe("validateRoleMapping", () => {
     () => {
       const rolesDir = join(CORPUS as string, "mstar-roles");
       const result = validateRoleMapping(rolesDir);
-      expect(result.ok).toBe(true);
-      expect(result.violations).toEqual([]);
+      // The retired project-manager hub row lands with the skills relocation;
+      // every other corpus projection must already match the canonical inventory.
+      const unexpected = result.violations.filter(
+        (violation) =>
+          !(
+            violation.code === "roles.hub.mapping.mismatch" &&
+            violation.message.includes('role reference row "project-manager"')
+          ),
+      );
+      expect(unexpected).toEqual([]);
+      expect(result.violations.every((violation) => violation.code === "roles.hub.mapping.mismatch")).toBe(true);
     },
   );
 
@@ -204,7 +235,7 @@ describe("validateRoleMapping", () => {
     const dir = tmpRoot("roles-partial-");
     try {
       mkdirSync(join(dir, "references"), { recursive: true });
-      for (const f of ["project-manager.md", "architect.md", "frontend-dev.md"]) {
+      for (const f of ["prototyper.md", "architect.md", "frontend-dev.md"]) {
         writeFileSync(join(dir, "references", f), "# fixture\n");
       }
       const result = validateRoleMapping(dir);

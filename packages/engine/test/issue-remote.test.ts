@@ -437,7 +437,7 @@ function residualCloseRequest(
 
 test("a recurring remote capture returns the established occurrence without a second create", async () => {
   const fixture = await remoteFixture("capture-established");
-  const receipt = await captureIssue(fixture.context, captureInput(), { operationId: "30000000-0000-4000-8000-000000000001", actor: "project-manager" });
+  const receipt = await captureIssue(fixture.context, captureInput(), { operationId: "30000000-0000-4000-8000-000000000001", actor: "pm" });
   expect(receipt).toMatchObject({
     issueId: REMOTE_IDS.markedIssueId,
     occurrenceId: "11111111-1111-4111-8111-111111111111",
@@ -451,7 +451,7 @@ test("a recurring remote capture returns the established occurrence without a se
 test("the same identity appends one occurrence through one issue-replace", async () => {
   const fixture = await remoteFixture("capture-append");
   const refused = await refusalOf(() =>
-    captureIssue(fixture.context, captureInput({ occurrenceKey: "run-2" }), { operationId: "30000000-0000-4000-8000-000000000002", actor: "project-manager" }),
+    captureIssue(fixture.context, captureInput({ occurrenceKey: "run-2" }), { operationId: "30000000-0000-4000-8000-000000000002", actor: "pm" }),
   );
   expect(refused.code).toBe("remote.effect-pending");
   const rows = outboxRows(fixture.context);
@@ -469,7 +469,7 @@ test("the same identity appends one occurrence through one issue-replace", async
   const appendedEventId = (occurrences[1] as Record<string, unknown>).eventId;
   const confirmed = await captureIssue(fixture.context, captureInput({ occurrenceKey: "run-2" }), {
     operationId: "30000000-0000-4000-8000-000000000002",
-    actor: "project-manager",
+    actor: "pm",
   });
   expect(confirmed).toMatchObject({
     issueId: REMOTE_IDS.markedIssueId,
@@ -486,7 +486,7 @@ test("only a new identity enqueues issue-create", async () => {
     captureIssue(
       fixture.context,
       captureInput({ occurrenceKey: "brand-new", sourceIdentity: "review:other", rootCauseKey: "other.cause", acceptanceKey: "other.acceptance" }),
-      { operationId: "30000000-0000-4000-8000-000000000003", actor: "project-manager" },
+      { operationId: "30000000-0000-4000-8000-000000000003", actor: "pm" },
     ),
   );
   expect(refused.code).toBe("remote.effect-pending");
@@ -502,14 +502,14 @@ test("a reused occurrence key refuses like the local capture body", async () => 
   const conflict = await refusalOf(() =>
     captureIssue(fixture.context, captureInput({ observedBehavior: "a different observation reuses the key" }), {
       operationId: "30000000-0000-4000-8000-000000000004",
-      actor: "project-manager",
+      actor: "pm",
     }),
   );
   expect(conflict.code).toBe("issue.occurrence-conflict");
   const ambiguous = await refusalOf(() =>
     captureIssue(fixture.context, captureInput({ rootCauseKey: "different.cause" }), {
       operationId: "30000000-0000-4000-8000-000000000005",
-      actor: "project-manager",
+      actor: "pm",
     }),
   );
   expect(ambiguous.code).toBe("issue.ambiguous-identity");
@@ -532,7 +532,7 @@ test("a snapshot that moves under the dedupe read never freezes a second subject
   const refused = await refusalOf(() =>
     captureIssue(fixture.context, captureInput(identity), {
       operationId: "30000000-0000-4000-8000-000000000006",
-      actor: "project-manager",
+      actor: "pm",
     }),
   );
   expect(sampled).toBe(true);
@@ -542,7 +542,7 @@ test("a snapshot that moves under the dedupe read never freezes a second subject
 
   const established = await captureIssue(fixture.context, captureInput(identity), {
     operationId: "30000000-0000-4000-8000-000000000007",
-    actor: "project-manager",
+    actor: "pm",
   });
   expect(established).toMatchObject({ issueId: REMOTE_IDS.providerOnlyIssueId, created: false });
   expectNoChangeClaim(fixture.context);
@@ -562,7 +562,7 @@ test("an occurrence that arrives before the freeze answers the established recei
   });
   const receipt = await captureIssue(fixture.context, captureInput({ occurrenceKey: "race-key" }), {
     operationId: "30000000-0000-4000-8000-000000000008",
-    actor: "project-manager",
+    actor: "pm",
   });
   expect(sampled).toBe(true);
   expect(receipt).toMatchObject({ issueId: REMOTE_IDS.markedIssueId, created: false });
@@ -573,7 +573,7 @@ test("an operation id with a frozen entry answers through the replay gate, not a
   const fixture = await remoteFixture("capture-metadata-collision");
   const operationId = "30000000-0000-4000-8000-000000000009";
   const queued = await refusalOf(() =>
-    captureIssue(fixture.context, captureInput({ occurrenceKey: "run-2" }), { operationId, actor: "project-manager" }),
+    captureIssue(fixture.context, captureInput({ occurrenceKey: "run-2" }), { operationId, actor: "pm" }),
   );
   expect(queued.code).toBe("remote.effect-pending");
   expect(outboxRows(fixture.context)).toHaveLength(1);
@@ -585,7 +585,7 @@ test("an operation id with a frozen entry answers through the replay gate, not a
     db.close();
   }
   const replay = await refusalOf(() =>
-    captureIssue(fixture.context, captureInput({ occurrenceKey: "occurrence-one" }), { operationId, actor: "project-manager" }),
+    captureIssue(fixture.context, captureInput({ occurrenceKey: "occurrence-one" }), { operationId, actor: "pm" }),
   );
   expect(replay.code).toBe("remote.unavailable");
   expect(replay.message).toContain("cannot be replayed");
@@ -607,7 +607,7 @@ test("a key another subject carries answers the established receipt, never a sec
   });
   const established = await captureIssue(fixture.context, input, {
     operationId: "30000000-0000-4000-8000-00000000000a",
-    actor: "project-manager",
+    actor: "pm",
   });
   expect(sampled).toBe(true);
   expect(established).toMatchObject({
@@ -634,7 +634,7 @@ test("a scope that moves after the last sample refuses the freeze and keeps retr
   const refused = await refusalOf(() =>
     captureIssue(fixture.context, captureInput(identity), {
       operationId: "30000000-0000-4000-8000-00000000000b",
-      actor: "project-manager",
+      actor: "pm",
     }),
   );
   expect(samples).toBe(2);
@@ -643,7 +643,7 @@ test("a scope that moves after the last sample refuses the freeze and keeps retr
 
   const established = await captureIssue(fixture.context, captureInput(identity), {
     operationId: "30000000-0000-4000-8000-00000000000b",
-    actor: "project-manager",
+    actor: "pm",
   });
   expect(established).toMatchObject({ issueId: REMOTE_IDS.providerOnlyIssueId, created: false });
   expectNoChangeClaim(fixture.context);
@@ -690,7 +690,7 @@ test("a durable operation under the same id refuses an established no-op answer"
   const refused = await refusalOf(() =>
     captureIssue(fixture.context, captureInput({ occurrenceKey: "occurrence-one" }), {
       operationId,
-      actor: "project-manager",
+      actor: "pm",
     }),
   );
   expect(samples).toBe(2);
@@ -704,11 +704,11 @@ test("a durable operation under the same id refuses an established no-op answer"
 test("an established occurrence success is recorded and replays its own answer under the same id", async () => {
   const fixture = await remoteFixture("capture-established-replay");
   const operationId = "30000000-0000-4000-8000-00000000000d";
-  const established = await captureIssue(fixture.context, captureInput(), { operationId, actor: "project-manager" });
+  const established = await captureIssue(fixture.context, captureInput(), { operationId, actor: "pm" });
   expect(established).toMatchObject({ issueId: REMOTE_IDS.markedIssueId, created: false, storeRevision: 0 });
   expectNoChangeClaim(fixture.context);
 
-  const replayed = await captureIssue(fixture.context, captureInput(), { operationId, actor: "project-manager" });
+  const replayed = await captureIssue(fixture.context, captureInput(), { operationId, actor: "pm" });
   expect(replayed).toEqual(established);
   const rows = outboxRows(fixture.context);
   expect(rows).toHaveLength(1);
@@ -718,11 +718,11 @@ test("an established occurrence success is recorded and replays its own answer u
 test("a different payload under an established operation id refuses instead of reusing it", async () => {
   const fixture = await remoteFixture("capture-established-reuse");
   const operationId = "30000000-0000-4000-8000-00000000000e";
-  const established = await captureIssue(fixture.context, captureInput(), { operationId, actor: "project-manager" });
+  const established = await captureIssue(fixture.context, captureInput(), { operationId, actor: "pm" });
   expect(established).toMatchObject({ created: false });
 
   const refused = await refusalOf(() =>
-    captureIssue(fixture.context, captureInput({ occurrenceKey: "run-2" }), { operationId, actor: "project-manager" }),
+    captureIssue(fixture.context, captureInput({ occurrenceKey: "run-2" }), { operationId, actor: "pm" }),
   );
   expect(refused.code).toBe("remote.operation-conflict");
   expect(refused.message).toContain("frozen under the business request");
@@ -734,7 +734,7 @@ test("a remote closure refuses an already-terminal issue", async () => {
   const refused = await refusalOf(() =>
     closeIssue(fixture.context, REMOTE_IDS.markedIssueId, "resolved", resolvedEvidence, {
       operationId: "30000000-0000-4000-8000-000000000006",
-      actor: "project-manager",
+      actor: "pm",
       expectedRevision: 1,
     }),
   );
@@ -749,7 +749,7 @@ test("a terminal refusal addressed by provider id names an executable inspect co
   const refused = await refusalOf(() =>
     closeIssue(fixture.context, REMOTE_IDS.markedIssueId, "resolved", resolvedEvidence, {
       operationId: "30000000-0000-4000-8000-00000000000c",
-      actor: "project-manager",
+      actor: "pm",
       expectedRevision: 1,
     }),
   );
@@ -772,7 +772,7 @@ test("a terminal refusal addressed by portable reference names the reference for
   const refused = await refusalOf(() =>
     closeIssue(fixture.context, REMOTE_IDS.issueRef, "resolved", resolvedEvidence, {
       operationId: "30000000-0000-4000-8000-00000000000d",
-      actor: "project-manager",
+      actor: "pm",
       expectedRevision: 1,
     }),
   );
@@ -807,7 +807,7 @@ test("a closure whose scope moves after its sample refuses the freeze on the fre
       alignmentRef: "QA gate: Approve",
     }, {
       operationId: "30000000-0000-4000-8000-00000000000e",
-      actor: "project-manager",
+      actor: "pm",
       expectedRevision: 1,
     }),
   );
@@ -856,7 +856,7 @@ test("a remote closure enforces multi-plan acceptance against the observed proje
   const one = await refusalOf(() =>
     closeIssue(fixture.context, REMOTE_IDS.markedIssueId, "resolved", { ...resolvedEvidence, references: ["20261122-second-plan"] }, {
       operationId: "30000000-0000-4000-8000-000000000007",
-      actor: "project-manager",
+      actor: "pm",
       expectedRevision: 1,
     }),
   );
@@ -867,7 +867,7 @@ test("a remote closure enforces multi-plan acceptance against the observed proje
   const all = await refusalOf(() =>
     closeIssue(fixture.context, REMOTE_IDS.markedIssueId, "resolved", { ...resolvedEvidence, scope: "all" }, {
       operationId: "30000000-0000-4000-8000-000000000008",
-      actor: "project-manager",
+      actor: "pm",
       expectedRevision: 1,
     }),
   );
@@ -889,7 +889,7 @@ test("an unscoped remote closure enforces the canonical gate and stores the port
         issueId,
         disposition,
         { reason: "same defect", references: ["qa/run.md"], canonicalIssueId, alignmentRef: "QA gate: Approve" },
-        { operationId, actor: "project-manager", expectedRevision: 1 },
+        { operationId, actor: "pm", expectedRevision: 1 },
       ),
     );
 
@@ -998,7 +998,7 @@ test("a remote milestone assignment refuses on a stale store revision", async ()
       fixture.context,
       REMOTE_IDS.markedIssueId,
       { projectId: REMOTE_IDS.projectId, milestoneId: "milestone-1", reason: "tracked here" },
-      { operationId, actor: "project-manager", expectedRevision: 1, expectedStoreRevision },
+      { operationId, actor: "pm", expectedRevision: 1, expectedStoreRevision },
     );
   const stale = await refusalOf(() => assign("30000000-0000-4000-8000-000000000009", 0));
   expect(stale.code).toBe("milestone.revision-conflict");

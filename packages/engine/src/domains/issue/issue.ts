@@ -15,6 +15,7 @@ import { resolveCollaborationLocation } from "../../kernel/collaboration-identit
 import {
   ClosureEvidence,
   CaptureInput,
+  COORDINATOR_SEAT,
   ISSUE_ACTION_NAMES,
   ISSUE_ACTIONS,
   ISSUE_DISPOSITIONS,
@@ -71,6 +72,7 @@ import type { Severity } from "../../kernel/core.js";
 import { MIGRATIONS, StoreError, nowRfc3339 } from "../../kernel/store-db.js";
 
 export {
+  COORDINATOR_SEAT,
   ISSUE_ACTIONS,
   ISSUE_ACTION_NAMES,
   ISSUE_DISPOSITIONS,
@@ -1255,10 +1257,8 @@ export function assertTerminalDisposition(disposition: TerminalDisposition): voi
   }
 }
 
-const COORDINATOR_SEAT = "project-manager";
-
-const ISSUE_WRITE_SEATS = new Set(["project-manager", "mgr", "orche"]);
-const ISSUE_WRITE_SEAT_LIST = "project-manager, mgr, orche";
+const ISSUE_WRITE_SEATS = new Set([COORDINATOR_SEAT, "mgr", "orche"]);
+const ISSUE_WRITE_SEAT_LIST = [...ISSUE_WRITE_SEATS].join(", ");
 
 /** Derive the audited actor for coordinator-authorized issue capture and closure. */
 export function issueWriteSeat(role: string): string {
@@ -1275,6 +1275,12 @@ export function issueWriteSeat(role: string): string {
  */
 export function assertIssueWriteSeat(actor: string): void {
   const seat = requireNonblank("actor", actor);
+  if (seat === "project-manager") {
+    throw new IssueError(
+      "issue.scope-refused",
+      `Actor "project-manager" is retired and no longer holds an issue-write seat; historical SQLite rows recorded with actor "project-manager" remain readable without migration. Recovery: Rerun the command with --actor pm (or --actor mgr / --actor orche for non-delivery or portfolio triage).`,
+    );
+  }
   if (!ISSUE_WRITE_SEATS.has(seat)) {
     throw new IssueError(
       "issue.scope-refused",

@@ -23,7 +23,17 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, normalize, resolve } from "node:path";
 import type { GateResult, Severity, ValidationResult } from "../../kernel/core.js";
 import { isAuditTaskCategory, isEvidenceCollectionTaskCategory, isReadOnlyAssignmentRole } from "../../kernel/contracts.js";
-import { CANONICAL_ROLE_IDS, DEV_TRACK_PARAMS, LEAD_ROLE_ID, QC_REVIEWER_PARAMS, ROLE_MAPPING, SHARED_FAMILIES } from "./role-inventory.js";
+import {
+  CANONICAL_ROLE_IDS,
+  COORDINATOR_SEAT,
+  DEV_TRACK_PARAMS,
+  LAYER0_IDENTITIES,
+  LEAD_IDENTITIES,
+  QC_REVIEWER_PARAMS,
+  ROLE_MAPPING,
+  SHARED_FAMILIES,
+  type Layer0Identity,
+} from "./role-inventory.js";
 import {
   CAPABILITY_TRIGGER_FACTS,
   ROLE_CAPABILITY_DECLARATIONS,
@@ -102,8 +112,29 @@ const ROLE_TARGET_PREFIX = "role:";
 export const ROLE_OWNED_PREFIX = "references/";
 const ROLE_ID_SHAPE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const INVENTORY_FIX = `use one of: ${CANONICAL_ROLE_IDS.join(", ")}`;
+const ROLE_TARGET_FIX = `use one of: ${[...CANONICAL_ROLE_IDS, ...LAYER0_IDENTITIES].join(", ")}`;
 
 const ROLE_ID_SET = new Set(CANONICAL_ROLE_IDS);
+const ROLE_TARGET_SET = new Set<string>([...CANONICAL_ROLE_IDS, ...LAYER0_IDENTITIES]);
+const LAYER0_SET = new Set<string>(LAYER0_IDENTITIES);
+const LAYER0_ENTRY_RECOVERY: Record<Layer0Identity, string> = {
+  orche: "use the orche entry for cross-session orchestration",
+  mgr: "use the mgr entry for non-delivery orchestration",
+  pm: "use the pm entry for plan, delivery and lifecycle coordination (pm-iteration for iteration work)",
+  drt: "use the drt entry for direct leaf work",
+};
+
+function layer0Identity(roleId: string): Layer0Identity | undefined {
+  return LAYER0_SET.has(roleId) ? (roleId as Layer0Identity) : undefined;
+}
+
+function layer0BindingRefusal(roleId: Layer0Identity, code = "roles.binding.layer0-identity"): Refusal {
+  return refuse(
+    code,
+    `direct work cannot bind the Layer 0 identity "${roleId}", which is an entry seat rather than a dispatched leaf role`,
+    `bind a leaf role; ${LAYER0_ENTRY_RECOVERY[roleId]}`,
+  );
+}
 /** Canonical reference file per role — the identity-owned target every role
  * package must declare and every closure must load.
  * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
@@ -268,7 +299,7 @@ export type DirectRequestResolution =
 
 /** Resolve a direct request: an explicit binding wins; otherwise one request
  * kind selects one role. Request-kind and explicit trigger facts merge; a
- * multi-role request or the lead role refuses. */
+ * multi-role request or a Layer 0 identity refuses. */
 export function resolveDirectRequest(
   explicitBinding: string | undefined | null,
   requestKinds: readonly string[] = [],
@@ -315,13 +346,6 @@ export function resolveDirectRequest(
           : resolveRoleBinding(undefined, { namedRoleIds: [...kindRoles] })
       : resolveRoleBinding(explicitBinding);
   if (!binding.ok) return binding;
-  if (binding.roleId === LEAD_ROLE_ID) {
-    return refuse(
-      "roles.direct.lead-role",
-      `direct work cannot bind the lead role "${LEAD_ROLE_ID}"`,
-      `bind a leaf role, or use the "${LEAD_ROLE_ID === "project-manager" ? "pm" : LEAD_ROLE_ID}" entry for plan and delivery work`,
-    );
-  }
   return { ok: true, roleId: binding.roleId, source: binding.source, triggers: [...triggers] };
 }
 
@@ -580,13 +604,13 @@ function structuralViolations(declarations: readonly CapabilityDeclaration[]): V
     if (typeof row.target !== "string" || row.target.trim() === "") continue;
     if (!row.target.startsWith(ROLE_TARGET_PREFIX)) continue;
     const roleTarget = row.target.slice(ROLE_TARGET_PREFIX.length);
-    if (!ROLE_ID_SET.has(roleTarget)) {
+    if (!ROLE_TARGET_SET.has(roleTarget)) {
       violations.push(
         violation(
           "medium",
           "roles.capability.target.unknown",
-          `declaration for "${row.role_id}" loads role "${roleTarget}" which is not in the canonical inventory`,
-          INVENTORY_FIX,
+          `declaration for "${row.role_id}" loads role "${roleTarget}" which is neither a canonical leaf role nor a Layer 0 identity`,
+          ROLE_TARGET_FIX,
         ),
       );
     }
@@ -835,6 +859,8 @@ export function resolveRoleBinding(
         INVENTORY_FIX,
       );
     }
+    const layer0 = layer0Identity(id);
+    if (layer0 !== undefined) return layer0BindingRefusal(layer0);
     if (!ROLE_ID_SET.has(id)) {
       return refuse(
         "roles.binding.explicit.unknown",
@@ -873,6 +899,8 @@ export function resolveRoleBinding(
         INVENTORY_FIX,
       );
     }
+    const layer0 = layer0Identity(named);
+    if (layer0 !== undefined) return layer0BindingRefusal(layer0);
     if (!ROLE_ID_SET.has(named)) {
       return refuse(
         "roles.binding.inferred.unknown",
@@ -893,10 +921,10 @@ export function resolveRoleBinding(
 }
 
 /** Map an Assignment's `Skill presets:` decision to the direct selector's
- * preset: explicit none selects `none`; an ordinary leaf baseline (omitted or
- * `standard`) selects `direct`; the lead's standard baseline stays `standard`
- * and a direct unit refuses it. An unknown token refuses with the accepted
- * values.
+ * preset: explicit none selects `none`; a leaf role baseline (omitted or
+ * `standard`) selects `direct`; a lead identity's standard baseline stays
+ * `standard` and a direct unit refuses it. An unknown token refuses with the
+ * accepted values.
  * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
 export function resolveAssignmentPreset(
   roleId: string,
@@ -905,7 +933,8 @@ export function resolveAssignmentPreset(
   const token = skillPresets?.trim().toLowerCase() ?? "";
   if (token === "none") return { ok: true, preset: "none" };
   if (token === "standard" || token === "") {
-    return { ok: true, preset: roleId === LEAD_ROLE_ID ? "standard" : "direct" };
+    const lead = (LEAD_IDENTITIES as readonly string[]).includes(roleId);
+    return { ok: true, preset: lead ? "standard" : "direct" };
   }
   return refuse(
     "roles.direct.preset.unknown",
@@ -999,13 +1028,6 @@ export function resolveAssignmentDispatch(
   }
   const binding = resolveRoleBinding(executeAs);
   if (!binding.ok) return binding;
-  if (binding.roleId === LEAD_ROLE_ID) {
-    return refuse(
-      "roles.assignment.lead",
-      `Assignment execute_as "${LEAD_ROLE_ID}" is the lead role, not a dispatched seat`,
-      'bind a leaf role; lead work runs through the "pm" entry',
-    );
-  }
 
   const presetText = text(fields.skillPresets);
   let preset: PresetDecision;
@@ -1313,7 +1335,8 @@ export const CAPABILITY_ASSET_METADATA = {
   roleOwnedPrefix: ROLE_OWNED_PREFIX,
   triggerImplications: TRIGGER_IMPLICATIONS,
   directExclusions: Object.keys(DIRECT_STARTUP_EXCLUSIONS),
-  leadRoleId: LEAD_ROLE_ID,
+  coordinatorSeat: COORDINATOR_SEAT,
+  layer0Identities: LAYER0_IDENTITIES,
   sharedFamilies: SHARED_FAMILIES,
   devTrackParams: DEV_TRACK_PARAMS,
   qcReviewerParams: QC_REVIEWER_PARAMS,
@@ -1401,8 +1424,8 @@ export function validateCapabilityAsset(
  * `owner-choice` advice target selects under every preset. Escalation-only
  * targets are handoff hints. Identity-owned rows are never excluded by a
  * preset, so the closure always carries the full identity the validator
- * requires; the lead role's direct refusal belongs to the request binding and
- * the bounded-unit runner, which refuse it before selection is used.
+ * requires; Layer 0 identities are refused by the request binding and the
+ * bounded-unit runner before selection is used.
  * Selection validates declaration structure and the mandatory identity
  * declaration first; target existence and chapters are verified by
  * `validateClosure` / `runBoundedUnit` when the corpus roots are supplied. */
@@ -1722,15 +1745,12 @@ export function runBoundedUnit(
     return refuse(
       "roles.direct.escalate",
       `a direct unit does not perform ${intent} work`,
-      `stop the unit and hand off to ${LEAD_ROLE_ID}`,
+      `stop the unit and hand off to "${COORDINATOR_SEAT}" (use "${COORDINATOR_SEAT}-iteration" for iteration work)`,
     );
   }
-  if (roleId === LEAD_ROLE_ID) {
-    return refuse(
-      "roles.direct.lead-role",
-      `a direct unit cannot bind the lead role "${LEAD_ROLE_ID}"`,
-      `bind a leaf role, or use the "${LEAD_ROLE_ID === "project-manager" ? "pm" : LEAD_ROLE_ID}" entry for plan and delivery work`,
-    );
+  const layer0 = layer0Identity(roleId);
+  if (layer0 !== undefined) {
+    return layer0BindingRefusal(layer0, "roles.direct.layer0-identity");
   }
   if (!isPresetDecision(request.presetDecision)) {
     return refuse(

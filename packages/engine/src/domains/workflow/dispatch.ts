@@ -14,7 +14,7 @@
  *   body can never satisfy — or disable — the gate.
  * - Branch-field exactly-one rule + `<base>` requirement: `mstar-branch-worktree`
  * SKILL.md § "Assignment 要求（PM）" + § "`<base>` 与叠分支（stacked
- * branches）" ("若写新建但未写 `<base>`：实现侧应停下问 project-manager…
+ * branches）" ("若写新建但未写 `<base>`：实现侧应停下问 pm…
  * 禁止擅自假设「一定是 main」").
  * - Default-protected-branch gate (`main`/`master` unless an explicit
  * `Branch policy: direct on <branch> — <reason>` exception exists):
@@ -67,6 +67,8 @@ import {
 } from "./review-selection.js";
 import {
   BUDGET_LABELS,
+  COORDINATOR_SEAT,
+  LEAD_IDENTITIES,
   RETURN_SHAPE_LABELS,
   REVIEW_SEAT_ROLES,
   classifyReviewOrAuditRound,
@@ -766,6 +768,7 @@ export function validateAssignmentFields(assignmentText: string, opts: ValidateA
     requireField(violations, fields[key], label, code);
   }
   const normalizedRole = normalizeAssignmentRole(fields.executeAs ?? "");
+  const delegationAuthorized = (LEAD_IDENTITIES as readonly string[]).includes(normalizedRole);
   const delegationEntry = entries?.get("delegation");
   if (delegationEntry !== undefined && (fields.delegation === undefined || delegationEntry.kind === "block-scalar")) {
     violations.push(
@@ -777,14 +780,14 @@ export function validateAssignmentFields(assignmentText: string, opts: ValidateA
         violation("high", "assignment.field.delegation", "delegation must be non-empty", DELEGATION_RECOVERY),
       );
     } else if (
-      normalizedRole !== "project-manager"
+      !delegationAuthorized
       && (!LEAF_DELEGATION_OK_RE.test(fields.delegation.trim()) || hasUnnegatedLeafDelegationGrant(fields.delegation.trim()))
     ) {
       violations.push(
         violation(
           "high",
           "assignment.field.delegation",
-          `leaf role "${normalizedRole || fields.executeAs || "unknown"}" cannot grant delegation (${JSON.stringify(fields.delegation)})`,
+          `role "${normalizedRole || fields.executeAs || "unknown"}" cannot grant delegation (${JSON.stringify(fields.delegation)})`,
           DELEGATION_RECOVERY,
         ),
       );
@@ -1619,7 +1622,7 @@ export function antiRecursionPrecheck(subagentType: string, executeAs: string): 
           "critical",
           "dispatch.anti-recursion.self-type",
           `recursive dispatch refused: role binding "${subagentType}" equals Execute as "${executeAs}" (leaf executors must not re-invoke their own role)`,
-          "complete the work in this session, or return Blocked to project-manager",
+          `complete the work in this session, or return Blocked to ${COORDINATOR_SEAT}`,
         ),
       ],
     };

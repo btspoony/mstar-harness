@@ -6,16 +6,22 @@
  * Source skills (semantic SSOT — this module holds the machine data only):
  * see skills/mstar-roles/SKILL.md
  */
-/** The lead role: direct units escalate lifecycle, Done and delivery work to
- * it; it never appears as an escalation target of itself. */
-export const LEAD_ROLE_ID = "project-manager";
+import {
+  COORDINATOR_SEAT,
+  LAYER0_IDENTITIES,
+  LEAD_IDENTITIES,
+  type Layer0Identity,
+} from "../../kernel/contracts.js";
+
+/** Layer 0 identities: session entry seats (`orche`, `mgr`, `pm`, `drt`)
+ * that own orchestration and coordination; they are never leaf role ids. */
+export { COORDINATOR_SEAT, LAYER0_IDENTITIES, LEAD_IDENTITIES, type Layer0Identity };
 
 /** One row of the role reference mapping (mstar-roles § Role Reference
  * Mapping): `agentId` → skill-relative reference file. */
 export type RoleMappingEntry = { agentId: string; reference: string };
 
 export const ROLE_MAPPING: readonly RoleMappingEntry[] = [
-  { agentId: LEAD_ROLE_ID, reference: "references/project-manager.md" },
   { agentId: "prototyper", reference: "references/prototyper.md" },
   { agentId: "verifier", reference: "references/verifier.md" },
   { agentId: "architect", reference: "references/architect.md" },

@@ -2243,7 +2243,7 @@ describe("execution-issue-authority: the store is the capture authority", () => 
     await preparePlan(fixture, OWN_PLAN, "prepare-issue", undefined);
     const captured = await captureIssue(context, finding({ occurrenceKey: "occ-direct" }), {
       operationId: "direct-capture",
-      actor: "project-manager",
+      actor: "pm",
     });
     // The core capture records the issue; the plan link is a separate provenance
     // write that the scoped operation performs in its own transaction.

@@ -374,7 +374,7 @@ function makeExportFixture(prefix: string): ExportFixture {
       evidence: ["fixture"],
       discoveredAt: "2026-12-01T00:00:00Z",
     }),
-    "--actor", "project-manager",
+    "--actor", "pm",
     "--operation-id", "op-issue",
     "--harness", fixture.harness,
   ]);

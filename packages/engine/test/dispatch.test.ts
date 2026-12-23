@@ -1174,6 +1174,68 @@ describe("antiRecursionPrecheck — self-type NEVER red line", () => {
     expect(antiRecursionPrecheck("fullstack-dev", "   ").ok).toBe(true);
   });
 });
+
+describe("Layer 0 identity delegation and anti-recursion matrix", () => {
+  const cwd = gateFixture({ prefix: "dispatch-l0-matrix-", harness: true });
+  afterAll(() => rmSync(cwd, { recursive: true, force: true }));
+
+  test("lead identities may grant delegation while drt and leaf roles cannot", () => {
+    for (const identity of ["orche", "mgr", "pm"]) {
+      const r = validateAssignmentFields(assignment({ execute_as: identity, delegation: "allowed" }));
+      expect(r.violations.some((v) => v.code === "assignment.field.delegation")).toBe(false);
+    }
+    for (const role of ["drt", "fullstack-dev", "code-reviewer"]) {
+      const r = validateAssignmentFields(assignment({ execute_as: role, delegation: "allowed" }));
+      expect(r.violations.some((v) => v.code === "assignment.field.delegation")).toBe(true);
+    }
+  });
+
+  test("four Layer 0 identities × root and child sessions follow the anti-recursion matrix", () => {
+    const identities = ["orche", "mgr", "pm", "drt"];
+    const leaves = ["fullstack-dev", "code-reviewer"];
+    for (const caller of identities) {
+      const self = antiRecursionPrecheck(caller, caller);
+      expect(self.ok).toBe(false);
+      expect(self.violations[0]?.code).toBe("dispatch.anti-recursion.self-type");
+      expect(self.violations[0]?.fix).toContain("pm");
+      expect(antiRecursionPrecheck(`  ${caller.toUpperCase()}  `, caller).ok).toBe(false);
+      for (const leaf of leaves) expect(antiRecursionPrecheck(caller, leaf).ok).toBe(true);
+      for (const target of identities.filter((id) => id !== caller)) {
+        expect(antiRecursionPrecheck(caller, target).ok).toBe(true);
+      }
+      const child = antiRecursionPrecheck("   ", caller);
+      expect(child.ok).toBe(false);
+      expect(child.violations[0]?.code).toBe("dispatch.anti-recursion.empty-binding");
+    }
+  });
+
+  test("the gate refuses root self-dispatch and child empty bindings while legal dispatch passes", () => {
+    for (const identity of ["orche", "mgr", "pm", "drt"]) {
+      const base = { task_budget: "S \u2014 one round closing the matrix check" };
+      const self = composeDispatchGate(assignment({ ...base, execute_as: identity }), {
+        caller: identity,
+        callerRequired: true,
+        cwd,
+      });
+      expect(self.ok).toBe(false);
+      expect(self.violations.some((v) => v.code === "dispatch.anti-recursion.self-type")).toBe(true);
+
+      const legal = composeDispatchGate(assignment({ ...base, execute_as: "fullstack-dev" }), {
+        caller: identity,
+        callerRequired: true,
+        cwd,
+      });
+      expect(legal.ok).toBe(true);
+    }
+    const childEmpty = composeDispatchGate(assignment({ task_budget: "S \u2014 one round closing the matrix check", execute_as: "fullstack-dev" }), {
+      caller: "",
+      callerRequired: true,
+      cwd,
+    });
+    expect(childEmpty.ok).toBe(false);
+    expect(childEmpty.violations.some((v) => v.code === "dispatch.anti-recursion.empty-binding")).toBe(true);
+  });
+});
 describe("parseAssignmentBranchForms — engine single branch-form grammar", () => {
   test("working_branch: <existing> → workingBranch (first token)", () => {
     expect(parseAssignmentBranchForms(assignment({ working_branch: "feature/foo" })).workingBranch).toBe("feature/foo");
@@ -1841,7 +1903,7 @@ task_budget: S — one focused implementer round
   });
 
   test("caller != execute_as → no anti-recursion violation", () => {
-    const result = composeDispatchGate(VALID_ASSIGNMENT, { caller: "project-manager", cwd });
+    const result = composeDispatchGate(VALID_ASSIGNMENT, { caller: "pm", cwd });
     expect(result.ok).toBe(true);
     expect(result.violations).toEqual([]);
   });
@@ -1856,7 +1918,7 @@ task_budget: S — one focused implementer round
   });
 
   test("callerRequired + set caller → normal self-type semantics (no empty-binding)", () => {
-    const result = composeDispatchGate(VALID_ASSIGNMENT, { caller: "project-manager", callerRequired: true, cwd });
+    const result = composeDispatchGate(VALID_ASSIGNMENT, { caller: "pm", callerRequired: true, cwd });
     expect(result.ok).toBe(true);
     expect(result.violations).toEqual([]);
   });
@@ -2002,7 +2064,7 @@ enforcement: hard
 
 ## Assignment
 `;
-    const result = composeDispatchGate(text, { caller: "project-manager", cwd });
+    const result = composeDispatchGate(text, { caller: "pm", cwd });
     expect(result.enforcement).toEqual({ hard: true, source: "assignment" });
     expect(result.ok).toBe(true);
     expect(result.hardBlocked).toBe(false);
@@ -2022,7 +2084,7 @@ working_branch: main
 
 Example: working_branch: feature/body-only
 `;
-    const result = composeDispatchGate(text, { caller: "project-manager", cwd });
+    const result = composeDispatchGate(text, { caller: "pm", cwd });
     expect(result.ok).toBe(false);
     // The FRONT MATTER form (`main`) is the branch the gate checks; had the
     // body example been read, the gate would have checked `feature/body-only`

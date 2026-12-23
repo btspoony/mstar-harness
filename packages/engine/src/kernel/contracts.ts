@@ -816,6 +816,17 @@ export const BUDGET_LABELS: readonly string[] = ["Budget (review / QC seats)", "
 /** Body-label spellings of `Return shape (review / QC seats)` / `Return shape`. */
 export const RETURN_SHAPE_LABELS: readonly string[] = ["Return shape (review / QC seats)", "Return shape"];
 
+/** Layer 0 session identities: entry seats that own orchestration and
+ * coordination rather than a dispatched leaf role. */
+export const LAYER0_IDENTITIES = ["orche", "mgr", "pm", "drt"] as const;
+export type Layer0Identity = (typeof LAYER0_IDENTITIES)[number];
+
+/** Layer 0 identities that hold issue-write and delegation authority. */
+export const LEAD_IDENTITIES = ["orche", "mgr", "pm"] as const;
+
+/** The coordinator seat that owns lifecycle, Done and delivery coordination. */
+export const COORDINATOR_SEAT = "pm" as const;
+
 /** True when `rawCategory` names an audit category (tolerates suffix, rejects longer word). */
 export function isAuditTaskCategory(rawCategory: string): boolean {
   const category = rawCategory.replace(/^[*_`"'\s]+/, "").toLowerCase();
@@ -1629,7 +1640,7 @@ function closureRuleSelected(disposition: string, field: string): boolean {
 }
 
 const OBSOLETE_RECOVERY =
-  "Run `mstar issue close --id <id> --disposition obsolete --file <closure-evidence.json> --actor <project-manager|mgr|orche> " +
+  "Run `mstar issue close --id <id> --disposition obsolete --file <closure-evidence.json> --actor <pm|mgr|orche> " +
   "--expect <revision>` with a nonblank reason and at least one removal reference in references: the traceable " +
   "removal commit for the named subject plus the check that its symbol/path has no replacement caller at the " +
   "execution HEAD.";
@@ -2009,7 +2020,7 @@ export function terminalReopenRoute(showId: string): string {
     `Inspect the issue with \`mstar issue show --id ${showId}\`. Reopening a terminal issue is a deliberate ` +
     `change, never a default step: read the registered inputs with \`mstar issue reopen --help\` or ` +
     `\`mstar schema IssueReopen\`; the reason is that JSON payload's field, supplied with --payload or --file ` +
-    `alongside --actor <project-manager|mgr|orche> and the issue's current revision as --expect.`
+    `alongside --actor <pm|mgr|orche> and the issue's current revision as --expect.`
   );
 }
 
