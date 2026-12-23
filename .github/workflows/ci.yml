@@ -74,15 +74,18 @@ permissions:
 #     ~190.4s baseline) and test-cli-suite 5.0min (~245s across 54 files) —
 #     while every non-CLI-shard job stayed under 2 minutes, so they set the
 #     wall clock. Re-split into six shards; measured/expected balance:
-#   • test-cli-coordination — `test/plan-coordination.test.ts` alone, the
-#     single largest file.
-#   • test-cli-ops-a — worktree-cleanup 43.3, issue 22.3
-#     (~66s combined, run 37791505748).
-#   • test-cli-ops-b — execution-session 37.6, prreview-execution-cli 29.8,
-#     persist 22.5, audit-cli 22.2, sdd-cli 19.6 (~132s combined).
+#   • test-cli-coordination — plan-coordination 13.7 plus cross-authority-move-remote
+#     54.6, collaboration-acceptance 29.8, remote-issue-batch 23.0
+#     (~121.2s modelled from run 51239607911).
+#   • test-cli-ops-a — worktree-cleanup + issue 67.7, roles-cli 18.5,
+#     remote-sandbox-handoff 17.6, workflow-close 47.5 (~151.3s modelled from
+#     run 51239607911).
+#   • test-cli-ops-b — the five explicit ops files (~100.0s measured on run
+#     51239607911).
 #   • test-cli-suite-a / test-cli-suite-b — the dynamic remainder split by
-#     alternating rows of the `LC_ALL=C`-sorted discovery list (odd rows vs
-#     even rows, 27 files / ~124s each on run 37791505748). Sorting with a
+#     alternating rows of the `LC_ALL=C`-sorted discovery list (48 files each
+#     at this rebalance; before the moves the halves measured 322.55s / 207.23s
+#     on run 51239607911). Sorting with a
 #     fixed locale makes the two halves deterministic and complementary per
 #     runner: their union is the full remainder and their intersection is
 #     empty.
@@ -99,9 +102,10 @@ permissions:
 # Worst case for a file left in a half is a slower suite job, never a silently
 # skipped or double-run test.
 # Rebalancing = move a path between the explicit lists (the coordination job's
-# single path or the ops-a/ops-b paths); the remainder follows automatically.
-# Discovery note (at the re-split, 2026-10-08): `bun test` discovers 64
-# files — 63 under `test/` + `src/`, and `web/view-model.test.ts`. Every CLI
+# explicit paths or the ops-a/ops-b paths); the remainder follows automatically.
+# Discovery note (at this rebalance, 2026-12-23): `bun test` discovers 124
+# files — 90 under `test/`, 16 under `src/`, 4 under `web-view/`, and 14 under
+# `web/`. Every CLI
 # discovery step mirrors that: `find` from the package root over bun's four documented
 # filename classes — `*.test.*`, `*_test.*`, `*.spec.*`, `*_spec.*`, any
 # extension — pruning `node_modules` (bun skips it), `dist` and `.git`
@@ -112,9 +116,9 @@ permissions:
 # nothing, so a missing pattern class is harmless; only an empty suite-a half
 # is refused (an empty `web/` batch or suite-b half is legitimate and passes
 # with a notice).
-# Coverage = coordination (1) + ops-a (3) + ops-b (5) + remainder (54) + web
-# (1) = 64 discovered files at the re-split.
-# Evidence sources: CI runs 37018503961 and 37791505748.
+# Coverage at this rebalance = coordination (4) + ops-a (5) + ops-b (5) +
+# remainder (96) + web (14) = 124 discovered files.
+# Evidence sources: CI runs 37018503961, 37791505748, and 51239607911.
 jobs:
   # ── Delivery-form gate (ordered, cheap) ───────────────────────────────────
   # Steps here depend on each other's output and cannot be parallelized; the
@@ -229,9 +233,8 @@ jobs:
       - name: Test engine
         run: bun run --cwd packages/engine test
 
-  # ── CLI suite, shard 1/4: the single heaviest file ────────────────────────
-  # `test/plan-coordination.test.ts` alone was 163.6s on run 37018503961 — the
-  # largest file in the suite. Giving it its own job keeps it off the other
+  # ── CLI suite, shard 1/6: plan-coordination + the heaviest cross-authority
+  # and collaboration suites (measured on run 51239607911). Kept off the other
   # shards' critical path instead of dominating one combined run.
   test-cli-coordination:
     runs-on: ubuntu-latest
@@ -282,11 +285,16 @@ jobs:
       # a path between the explicit lists.
       - name: Test CLI (coordination shard)
         working-directory: packages/cli
-        run: bun test test/plan-coordination.test.ts
+        run: |
+          bun test \
+            test/plan-coordination.test.ts \
+            test/cross-authority-move-remote.test.ts \
+            test/collaboration-acceptance.test.ts \
+            test/remote-issue-batch.test.ts
 
   # ── CLI suite, shards 2/6 + 3/6: the next-heaviest files, listed ──────────
-  # explicitly in two balanced halves (measured seconds on run 37791505748 in
-  # the header block): ~129s vs ~132s of tests.
+  # explicitly in two balanced halves (measured/modelled seconds in the header
+  # block): ~151s vs ~100s of tests.
   test-cli-ops-a:
     runs-on: ubuntu-latest
     env:
@@ -326,13 +334,17 @@ jobs:
       - name: Build CLI
         run: bun run cli:build
 
-      # Shard 2/6 — the 2 heaviest files after plan-coordination.
+      # Shard 2/6 — worktree-cleanup, issue, plus the next heaviest files
+      # moved off the dynamic remainder.
       - name: Test CLI (ops-a shard)
         working-directory: packages/cli
         run: |
           bun test \
             test/worktree-cleanup.test.ts \
-            test/issue.test.ts
+            test/issue.test.ts \
+            test/roles-cli.test.ts \
+            test/remote-sandbox-handoff.test.ts \
+            test/workflow-close.test.ts
 
   test-cli-ops-b:
     runs-on: ubuntu-latest
@@ -373,7 +385,7 @@ jobs:
       - name: Build CLI
         run: bun run cli:build
 
-      # Shard 3/6 — the next 5 files after the ops-a three.
+      # Shard 3/6 — the next five explicit files after ops-a.
       - name: Test CLI (ops-b shard)
         working-directory: packages/cli
         run: |
@@ -389,7 +401,7 @@ jobs:
   # so a newly added test file is picked up automatically and full-suite
   # coverage is preserved by construction. The remainder is `LC_ALL=C`-sorted
   # and dealt out by alternating rows: suite-a runs the odd rows, suite-b the
-  # even rows (27/27 files on run 37791505748). The fixed locale makes the
+  # even rows (48/48 files at this rebalance). The fixed locale makes the
   # sort deterministic, so the halves are complementary per runner: union =
   # full remainder, intersection = empty. Worst case: an unlisted file makes
   # one half slower, never silently skipped or double-run. The globs cover
@@ -476,8 +488,14 @@ jobs:
               | sed 's|^\./||' \
               | grep -vxFf <(printf '%s\n' \
                 test/plan-coordination.test.ts \
+                test/cross-authority-move-remote.test.ts \
+                test/collaboration-acceptance.test.ts \
+                test/remote-issue-batch.test.ts \
                 test/worktree-cleanup.test.ts \
                 test/issue.test.ts \
+                test/roles-cli.test.ts \
+                test/remote-sandbox-handoff.test.ts \
+                test/workflow-close.test.ts \
                 test/execution-session.test.ts \
                 test/prreview-execution-cli.test.ts \
                 test/persist.test.ts \
@@ -552,8 +570,14 @@ jobs:
               | sed 's|^\./||' \
               | grep -vxFf <(printf '%s\n' \
                 test/plan-coordination.test.ts \
+                test/cross-authority-move-remote.test.ts \
+                test/collaboration-acceptance.test.ts \
+                test/remote-issue-batch.test.ts \
                 test/worktree-cleanup.test.ts \
                 test/issue.test.ts \
+                test/roles-cli.test.ts \
+                test/remote-sandbox-handoff.test.ts \
+                test/workflow-close.test.ts \
                 test/execution-session.test.ts \
                 test/prreview-execution-cli.test.ts \
                 test/persist.test.ts \
