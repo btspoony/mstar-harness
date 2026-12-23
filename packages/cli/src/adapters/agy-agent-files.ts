@@ -53,7 +53,7 @@ function pruneBackups(target: string, keep: string): void {
 }
 
 /** Install one Antigravity custom agent markdown file as a regular file with bounded backup on refresh. */
-export function ensureAgyAgentFile(source: string, target: string, dryRun: boolean): string[] {
+function ensureAgyAgentFile(source: string, target: string, dryRun: boolean): string[] {
   checkParent(target);
   const stat = statIfPresent(target);
   if (stat?.isSymbolicLink()) {

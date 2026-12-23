@@ -82,6 +82,9 @@ function invocation({ base, root }: { base: string; root: string }): InvocationC
       async startDashboard() {
         throw new Error("unused");
       },
+      async startView() {
+        throw new Error("unused");
+      },
       async openBrowser() {
         throw new Error("unused");
       },

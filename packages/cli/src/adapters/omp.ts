@@ -178,7 +178,7 @@ export function listInstalledPlugins(timeoutMs: number = OMP_LIST_TIMEOUT_MS): A
  * note may read a failed probe as "not installed", but install verification must
  * not report a successful install as a registration failure.
  */
-export function probeInstalledPlugins(
+function probeInstalledPlugins(
   timeoutMs: number = OMP_LIST_TIMEOUT_MS,
   scope: Scope = "global",
 ): { entries: Array<Record<string, unknown>>; error: string | null } {

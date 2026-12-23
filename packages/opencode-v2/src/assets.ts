@@ -39,20 +39,20 @@ import type { JsonObject } from "@mstar-harness/engine/kernel";
  * `mode: Schema.Literals(["subagent", "primary", "all"])`.
  * https://github.com/anomalyco/opencode/blob/v2.5.1/packages/schema/src/config/agent.ts */
 const V2_AGENT_MODES = ["subagent", "primary", "all"] as const;
-export type V2AgentMode = (typeof V2_AGENT_MODES)[number];
+type V2AgentMode = (typeof V2_AGENT_MODES)[number];
 
 /** V2 permission rule at v2.5.1
  * (installed: `@opencode/schema@2.5.1` `dist/permission.d.ts:288-302`):
  * `Rule = { action: string, resource: string, effect: "allow"|"deny"|"ask" }`,
  * `Ruleset = Rule[]` (ordered, last-match-wins).
  * https://github.com/anomalyco/opencode/blob/v2.5.1/packages/schema/src/permission.ts */
-export type PermissionRule = {
+type PermissionRule = {
   action: string;
   resource: string;
   effect: "allow" | "deny" | "ask";
 };
 
-export type ProjectedAgent = JsonObject & {
+type ProjectedAgent = JsonObject & {
   system: string;
   mode?: V2AgentMode;
   permissions: PermissionRule[];
@@ -71,9 +71,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 /** Published layout: `dist/mstar.js` (or `src/assets.ts`) -> package root is one level up. */
 export const packageRoot = path.resolve(__dirname, "..");
 
-export const bundledSkillsDir = path.join(packageRoot, "harness-skills");
-export const bundledAgentsDir = path.join(packageRoot, "harness-agents");
-export const bundledCommandsDir = path.join(packageRoot, "harness-commands");
+const bundledSkillsDir = path.join(packageRoot, "harness-skills");
+const bundledAgentsDir = path.join(packageRoot, "harness-agents");
+const bundledCommandsDir = path.join(packageRoot, "harness-commands");
 
 /** Join a readdir-derived entry name under the bundled directory it was listed
  * from; refuses a result that resolves outside that directory.

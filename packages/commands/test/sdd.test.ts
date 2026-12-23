@@ -24,6 +24,7 @@ function invocation(cwd: string): InvocationContext {
       async readInput() { return ""; },
       async spawn() { return { exitCode: 1, signal: null, stdout: "", stderr: "" }; },
       async startDashboard() { throw new Error("dashboard effect unavailable"); },
+      async startView() { throw new Error("view effect unavailable"); },
       async openBrowser() { throw new Error("browser effect unavailable"); },
     },
   };

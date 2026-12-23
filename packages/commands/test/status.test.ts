@@ -33,6 +33,7 @@ function context(cwd: string): InvocationContext {
       async readInput() { return ""; },
       async spawn() { return { exitCode: 0, signal: null, stdout: "", stderr: "" }; },
       async startDashboard() { return { url: "http://127.0.0.1", async close() {} }; },
+      async startView() { return { url: "http://127.0.0.1", port: 0, async close() {} }; },
       async openBrowser() {},
     },
   };

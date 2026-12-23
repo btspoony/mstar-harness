@@ -5,6 +5,7 @@ import {
   getCommandSchemas,
   spawnProcess,
   startDashboard,
+  startView,
   type CommandDefinition,
   type CommandSchemaDescriptor,
   type CommandEnvelope,
@@ -86,7 +87,7 @@ function invokedCommandToken(argv: readonly string[]): string | undefined {
   return (firstFlag < 0 ? tokens : tokens.slice(0, firstFlag))[0];
 }
 
-export function commandIdFromArgv(argv: readonly string[], definitions: readonly CommandDefinition[]): string {
+function commandIdFromArgv(argv: readonly string[], definitions: readonly CommandDefinition[]): string {
   const tokens = argv.slice(2).filter((token) => token !== "--");
   const commandTokens = tokens.slice(0, tokens.findIndex((token) => token.startsWith("-")) < 0
     ? tokens.length
@@ -634,7 +635,7 @@ function collectInput(definition: CommandDefinition, args: readonly unknown[]): 
  * broken launch: it is refused before any command runs, never repaired, guessed
  * or silently downgraded to the ambient host identity.
  */
-export class CliIdentityError extends Error {
+class CliIdentityError extends Error {
   constructor(readonly code: string, message: string) {
     super(message);
     this.name = "CliIdentityError";
@@ -888,7 +889,7 @@ function configureLeaf(command: Command, definition: CommandDefinition): void {
  * delivers nothing has nothing to read, and waiting forever would leave the
  * listeners attached with no observable end.
  */
-export const STDIN_IDLE_TIMEOUT_MS = 30_000;
+const STDIN_IDLE_TIMEOUT_MS = 30_000;
 
 /** The readable surface a stdin payload read needs; `isTTY` selects the mode. */
 type StdinSource = NodeJS.ReadableStream & { isTTY?: boolean };
@@ -983,6 +984,12 @@ function cliEffects(services: Array<{ close(): Promise<void> }>, signal: AbortSi
     async startDashboard(request) {
       const running = await startDashboard(request);
       const handle = { url: running.url, async close() { await running.close(); } };
+      services.push(handle);
+      return handle;
+    },
+    async startView(request) {
+      const running = await startView(request);
+      const handle = { url: running.url, port: running.port, async close() { await running.close(); } };
       services.push(handle);
       return handle;
     },

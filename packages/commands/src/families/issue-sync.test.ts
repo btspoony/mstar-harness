@@ -46,6 +46,9 @@ const UNUSED_EFFECTS = {
   startDashboard: async () => {
     throw new Error("unused");
   },
+  startView: async () => {
+    throw new Error("unused");
+  },
   openBrowser: async () => {
     throw new Error("unused");
   },

@@ -37,6 +37,7 @@ A harness operation travels through fixed layers, each with one responsibility:
 - **Three-domain write model** (`CONCEPTS.md`): process SSOT lives on the control worktree's filesystem, its `store.db`, and the user-level repository collaboration database; tracked results (knowledge, specs, ADR, contract homes) follow Git branches; product source changes happen only in feature worktrees. A linked worktree never bootstraps a second process SSOT.
 - **Engine vs skills.** The engine implements the machine-checkable subset (schemas, state machines, path conventions, gates); skills remain the semantic authority for both halves and cite the engine through engine-check callouts rather than depending on it at load time.
 - **Authority per fact.** Document identity, path, kind and content hash derive from Git; issue, milestone and repository-binding facts live in collaboration; active execution facts live in the store. README tables are prose, never registries.
+- **Review Packet Workbench boundary.** `@mstar-harness/engine/view` resolves packets and Owner decision receipts from `notes`, `iterations` (through the engine path resolvers), and `<harnessDir>/evidence` without reading or requiring `store.db`. `@mstar-harness/commands` lazily loads the offline HTTP server and inlined workbench assets for `view serve` (`view decisions` reads disk directly); it shares no code or bundle with `mstar dashboard` or `@mstar-harness/ui`. The workbench's only write target is `<bundle-dir>/owner-decisions.md`, appended through `O_APPEND | O_NOFOLLOW`; receipts carry no execution or verification authority.
 
 ## Invariants
 
@@ -45,6 +46,7 @@ A harness operation travels through fixed layers, each with one responsibility:
 - **Hosts never write a protected SQLite authority directly.** The execution store and the collaboration database are gated: every host-mediated write passes the shared gate path glue, which classifies the target before any document judgment. Git-tracked documents and source remain ordinary edit targets.
 - **Engine and skills stay separable.** The engine owns what a program can check; skills own what requires judgment, and neither becomes a hard load-time dependency of the other.
 - **Lookup facts have one owner.** Document identity derives from the Git path, work items from collaboration, planboard ordering pointers from `{HARNESS_DIR}/planboard.md`, and active execution state from the store; prose tables are navigation.
+- **Three-root review jail.** Review workbench catalog, document, image, and sandbox routes serve only `notes`, `iterations`, and `evidence` under canonical `realpath` containment. Raw `.json` files and sensitive filenames are never served; HTML prototypes run only on capability-scoped `sandbox allow-scripts` opaque origins; `--read-only` and decision-request guards gate the sole append target, `owner-decisions.md`.
 
 ## Where it lives
 
@@ -57,6 +59,8 @@ A harness operation travels through fixed layers, each with one responsibility:
 | Projection state | `projection_*` and dsh tables in the ACTIVE `store.db` |
 | Path and layout resolution | `packages/engine/src/kernel/path.ts`, configured by `.mstarc` |
 | Command contracts and their projections | `packages/commands`, `packages/cli/src/command-adapter.ts`, `packages/cli/src/mcp/` |
+| Review Packet Workbench (`view.serve` / `view.decisions`) | `packages/engine/src/domains/view/` (three-root domain), `packages/commands/src/view/` and `view-start.ts` (server and lazy entry), `packages/commands/src/families/view.ts` (definitions), `packages/cli/web-view/` (offline UI source) |
+| Owner decision receipts | `<bundle-dir>/owner-decisions.md` (append-only fenced YAML blocks; active receipts exclude superseded `decision_id`s) |
 | Host write gates | `packages/engine/src/domains/workflow/host-gate-paths.ts` plus each host's gate module |
 | Behavioral contracts | `docs/adr/` for decisions, `docs/specs/` for current state, `docs/knowledge/` for methodology |
 
@@ -67,4 +71,5 @@ This repository's `.mstarc` pins `specs_dir=docs/specs`, `adr_dir=docs/adr`, and
 - **New package, host plugin, skill family, or slash command** → update the repository layout in the same PR and, for a new command, `docs/commands.md`.
 - **New layer, projection, or gate in the request path** → add it to the data-flow list at its actual position and state its responsibility.
 - **New authority location or resolver** → update the authority table and the `.mstarc` pin statement here; a collaboration change also updates [collaboration-authority.md](collaboration-authority.md), and a resolver precedence change updates [document-corpus.md](document-corpus.md).
+- **View roots, decision record format, or workbench security boundary** → update the Review Packet Workbench entries above and [object-first command surface](object-first-command-surface.md) in the same change; rationale lives in [the review workbench ADR](../../adr/implemented/architecture/2026-12-23-mstar-view-review-workbench.md).
 - **Rationale for a structural decision** → an ADR under `docs/adr/`, linked from here; this page states only the resulting structure.

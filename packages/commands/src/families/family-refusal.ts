@@ -18,7 +18,7 @@
 import { classifyUnexpectedCommandError } from "@mstar-harness/engine/kernel";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
 
-export type EngineErrorFacts = Readonly<{
+type EngineErrorFacts = Readonly<{
   code: string | undefined;
   details: Record<string, unknown> | undefined;
 }>;

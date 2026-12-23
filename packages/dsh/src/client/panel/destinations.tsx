@@ -92,7 +92,7 @@ const ISSUE_OPTIONS = {
 }
 
 /** One destination's props: its read state, the locale and its interactive seat. */
-export type DestinationProps = {
+type DestinationProps = {
   readonly state: MstarDashboardViewState
   readonly locale: Locale
   readonly query?: IssueQuery
@@ -141,7 +141,7 @@ export function IssuesDestination({ state, locale, query, onQueryChange, onOpen,
 }
 
 /** The Milestones destination's props: its read plus the write channel and assign picker. */
-export type MilestonesDestinationProps = DestinationProps & {
+type MilestonesDestinationProps = DestinationProps & {
   readonly writes?: MilestoneWriteSurface
   readonly assignableIssues?: AssignableIssuesRead
   readonly onRetryAssignable?: () => void
@@ -191,7 +191,7 @@ export function MilestonesDestination({
 /** The single detail view a destination can open. */
 export type DetailView = 'issue-detail'
 
-export type DetailProps = {
+type DetailProps = {
   readonly view: DetailView
   readonly state: MstarDashboardViewState
   readonly locale: Locale

@@ -44,7 +44,7 @@ export type MilestoneWriteResult =
   | { readonly ok: false; readonly code: string; readonly message: string }
 
 /** Validate one write answer into the closed union; a malformed answer refuses. */
-export function parseMilestoneWriteResult(value: unknown): MilestoneWriteResult {
+function parseMilestoneWriteResult(value: unknown): MilestoneWriteResult {
   const row = value as { ok?: unknown; receipt?: unknown; code?: unknown; message?: unknown } | null | undefined
   if (row === null || typeof row !== 'object') return { ok: false, code: 'internal-error', message: 'malformed-answer' }
   if (row.ok === true) return { ok: true, receipt: row.receipt }
@@ -68,7 +68,7 @@ export interface MstarPanelSnapshotConnection {
 }
 
 /** The digest read's target: what the host needs to resolve the `{HARNESS_DIR}`. */
-export interface PanelSnapshotTarget {
+interface PanelSnapshotTarget {
   readonly sessionId: string
   readonly cwd: string
 }

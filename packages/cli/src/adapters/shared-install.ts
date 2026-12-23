@@ -202,7 +202,7 @@ export function ensureSymlink(target: string, linkPath: string, dryRun: boolean)
   return `Linked ${linkPath} -> ${target}`;
 }
 
-export function validateSymlink(target: string, linkPath: string) {
+function validateSymlink(target: string, linkPath: string) {
   const errors: string[] = [];
   if (!pathOrSymlinkExists(linkPath)) {
     errors.push(`Missing symlink: ${linkPath}`);
@@ -290,7 +290,7 @@ function inspectLegacyCommandSkillLink(skillName: string): LegacyCommandSkillLin
 }
 
 /** Drop the managed skill links the old install left behind for retired commands. */
-export function retireLegacyProjectCommandSkillLinks(dryRun: boolean): string[] {
+function retireLegacyProjectCommandSkillLinks(dryRun: boolean): string[] {
   const notes: string[] = [];
   for (const skillName of LEGACY_PROJECT_COMMAND_NAMES) {
     const link = inspectLegacyCommandSkillLink(skillName);

@@ -4,7 +4,7 @@ import { PRIMARY_DESTINATIONS, type Route } from "./route";
 
 /** The entries the navigation shows: the three primary collaboration destinations, in product order. */
 export const NAV_DESTINATIONS = PRIMARY_DESTINATIONS;
-export type NavDestination = (typeof NAV_DESTINATIONS)[number];
+type NavDestination = (typeof NAV_DESTINATIONS)[number];
 
 /**
  * Whether a `Nav` selection names a destination. `Nav` is shared with the dsh
@@ -15,7 +15,7 @@ export function isNavDestination(value: string): value is NavDestination {
   return (NAV_DESTINATIONS as readonly string[]).includes(value);
 }
 
-export type ShellChrome = {
+type ShellChrome = {
   navItems: readonly { id: NavDestination; label: string }[];
   skipLink: string;
   footer: string;

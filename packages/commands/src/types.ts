@@ -54,6 +54,18 @@ export type CommandRequirement = Readonly<{
 }>;
 export type CommandEffect = "read" | "validate" | "write" | "stdin" | "process" | "service" | "browser";
 
+export type StartViewRequest = Readonly<{
+  harnessDir: string;
+  port: number;
+  bind: string;
+  lang?: "auto" | "zh" | "en";
+  readOnly?: boolean;
+  trustProxy?: boolean;
+  target?: string;
+}>;
+
+export type RunningViewHandle = Readonly<{ url: string; port: number; close(): Promise<void> }>;
+
 export type SurfaceVersions = Readonly<{
   engine: string | null;
   cli: string | null;
@@ -73,6 +85,7 @@ export interface CommandEffects {
     signal: AbortSignal;
   }): Promise<{ exitCode: number | null; signal: string | null; stdout: string; stderr: string; timeout?: { observed: string } }>;
   startDashboard(request: { harnessDir: string; port: number }): Promise<{ url: string; close(): Promise<void> }>;
+  startView(request: StartViewRequest): Promise<RunningViewHandle>;
   openBrowser(url: string): Promise<void>;
   writeStderr?(message: string): void;
   /**

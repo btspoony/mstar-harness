@@ -15,6 +15,9 @@ function context(): InvocationContext {
       startDashboard: async () => {
         throw new Error("unused in input diagnostics tests");
       },
+      startView: async () => {
+        throw new Error("unused in input diagnostics tests");
+      },
       openBrowser: async () => {
         throw new Error("unused in input diagnostics tests");
       },

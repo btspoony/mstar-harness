@@ -22,6 +22,7 @@ import { getPrCommandDefinitions } from "./families/pr.js";
 import { getProcessCommandDefinitions } from "./families/process.js";
 import { getExecutionLedgerCommandDefinitions } from "./families/execution-ledgers.js";
 import { getDashboardCommandDefinitions } from "./families/dashboard.js";
+import { getViewCommandDefinitions } from "./families/view.js";
 import { getLocalCommandDefinitions } from "./families/local.js";
 import { getReportCommandDefinitions } from "./families/report.js";
 import { getCommandSchemas, getSchemaCommandDefinitions } from "./families/schema.js";
@@ -67,6 +68,7 @@ const catalogWithoutSchema: CommandDefinition[] = [
   ...getProcessCommandDefinitions(),
   ...getLocalCommandDefinitions(),
   ...getDashboardCommandDefinitions(),
+  ...getViewCommandDefinitions(),
   ...getReportCommandDefinitions(),
 ];
 // see docs/specs/architecture/agent-navigation.md — Two-phase: the schema family publishes a command that selects over the SAME

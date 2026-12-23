@@ -281,6 +281,8 @@ const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
   // listener. The repair is the same harness-root resolution every other command uses.
   // see packages/commands/src/families/dashboard.ts (failure)
   sharedGuard("dashboard.harness-unavailable", "packages/commands/src/families/dashboard.ts", "harness-dir", "harness.paths"),
+  // see packages/commands/src/families/view.ts (resolveHarnessFor)
+  sharedGuard("view.harness-unavailable", "packages/commands/src/families/view.ts", "harness-dir", "harness.paths"),
   // A persisted document the contract refuses; the repair is the same write with
   // the corrected payload.
   // see packages/commands/src/families/persist.impl.ts (persist write)

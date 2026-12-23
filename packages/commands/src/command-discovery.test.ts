@@ -21,6 +21,9 @@ function context(): InvocationContext {
       startDashboard: async () => {
         throw new Error("unused in discovery tests");
       },
+      startView: async () => {
+        throw new Error("unused in discovery tests");
+      },
       openBrowser: async () => {
         throw new Error("unused in discovery tests");
       },

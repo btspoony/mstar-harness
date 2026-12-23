@@ -36,6 +36,7 @@ async function testContext(): Promise<InvocationContext> {
     async readInput() { return ""; },
     async spawn() { throw new Error("not used"); },
     async startDashboard() { throw new Error("not used"); },
+    async startView() { throw new Error("not used"); },
     async openBrowser() { throw new Error("not used"); },
   };
   return {

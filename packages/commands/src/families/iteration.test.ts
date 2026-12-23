@@ -11,7 +11,9 @@ function context(spawn?: InvocationContext["effects"]["spawn"]): InvocationConte
     signal: new AbortController().signal,
     effects: {
       readInput: async () => "", spawn: spawn ?? (async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" })),
-      startDashboard: async () => { throw new Error("unused"); }, openBrowser: async () => { throw new Error("unused"); },
+      startDashboard: async () => { throw new Error("unused"); },
+      startView: async () => { throw new Error("unused"); },
+      openBrowser: async () => { throw new Error("unused"); },
     },
   };
 }

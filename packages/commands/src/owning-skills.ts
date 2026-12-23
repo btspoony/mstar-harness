@@ -23,6 +23,7 @@ const FAMILY_OWNING_SKILL: Readonly<Record<string, string>> = {
   harness: "mstar-conventions",
   host: "mstar-host",
   schema: "mstar-use-cli",
+  view: "mstar-use-cli",
   lint: "mstar-skill-authoring",
 };
 

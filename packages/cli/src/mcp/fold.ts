@@ -78,6 +78,7 @@ export const FAMILY_PURPOSE: Readonly<Record<string, string>> = {
   doctor: "Validate the host setup for one supported target.",
   host: "Host detection, skill-root resolution and plugin package validation.",
   dashboard: "Start the Morning Star dashboard on 127.0.0.1: read views and a bounded milestone write route (revision CAS).",
+  view: "Review Packet Workbench: serve review packets and owner decisions over a local, Tailscale, or LAN listener, or read pending decisions and receipt history without starting a server.",
   schema: "Bounded command-contract discovery: one leaf command, a family list or a payload schema.",
 };
 
@@ -110,7 +111,7 @@ export type FoldMember = Readonly<{
  * supplied selector instead of letting the action's schema strip it silently,
  * and to name the actions that do accept it in the recovery.
  */
-export type FamilySelector = Readonly<{
+type FamilySelector = Readonly<{
   key: string;
   /** The actions that declare this selector, in declaration order. */
   actions: readonly string[];
@@ -391,7 +392,7 @@ export function foldFamilyTools(members: readonly FoldMember[]): readonly Folded
  * `undefined` is an unknown action, which the caller must refuse with the
  * family's action list.
  */
-export function definitionForAction(family: FoldedFamilyTool, action: string): CommandDefinition | undefined {
+function definitionForAction(family: FoldedFamilyTool, action: string): CommandDefinition | undefined {
   return family.definitions.find((definition) => actionOf(definition.id) === action);
 }
 

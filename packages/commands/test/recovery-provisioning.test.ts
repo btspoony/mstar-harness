@@ -34,6 +34,9 @@ function context(cwd: string, sessionId: string): InvocationContext {
       async startDashboard() {
         throw new Error("unused");
       },
+      async startView() {
+        throw new Error("unused");
+      },
       async openBrowser() {
         throw new Error("unused");
       },

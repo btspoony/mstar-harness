@@ -1,0 +1,215 @@
+import type { ViewPendingDecision } from "../../engine/src/domains/view/types";
+
+export type Locale = "zh" | "en";
+
+export type KeyValueStorage = {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+};
+
+const LOCALE_STORAGE_KEY = "mstar-view-locale";
+
+export const dictionaries: Record<Locale, Record<string, string>> = {
+  zh: {
+    appTitle: "mstar view · 审查工作台",
+    searchPlaceholder: "搜索 packet、路径或文件名…",
+    pendingOnly: "只看待决",
+    nextPending: "下一项待决",
+    allDecided: "全部已决",
+    rootAll: "全部",
+    rootNotes: "笔记",
+    rootIterations: "迭代",
+    rootEvidence: "证据",
+    approve: "批准",
+    revise: "修订",
+    pins: "审查批注",
+    requestChanges: "请求修改",
+    confirmChoice: "确认选择",
+    recordSteering: "记录方向决策",
+    optionalNote: "补充说明（可选）…",
+    optionalRationale: "选择理由（可选）…",
+    recommended: "推荐",
+    decided: "已决定",
+    pendingOwner: "待 owner 决定",
+    ownerDeck: "Owner 决策面板",
+    appendOnly: "仅追加写入 owner-decisions.md",
+    decisionsWaiting: "{n} 项决策待定",
+    decisionsWaitingSingular: "1 项决策待定",
+    allDecidedHint: "当前没有待决事项",
+    onThisPage: "本页目录",
+    metadataFields: "文档元数据 · {n} 个字段",
+    metadataFieldsSingular: "文档元数据 · 1 个字段",
+    expand: "展开",
+    offlineDemo: "离线演示数据",
+    apiMode: "已连接 API",
+    themeToggle: "切换浅色 / 深色主题",
+    localeToggle: "切换界面语言",
+    openMenu: "展开导航侧栏",
+    openDrawer: "决策与批注",
+    closeDrawer: "关闭抽屉",
+    closeLightbox: "关闭预览",
+    previewWidth: "预览宽度",
+    decisionsTab: "决策回执",
+    clearPins: "清空批注",
+    copySummary: "复制决策摘要",
+    copyReviewDigest: "复制审查摘要",
+    selectText: "选择文本",
+    lockNotePlaceholder: "可选的锁定条件或修订说明…",
+    approvalGoalContractTitle: "批准目标契约",
+    approvalDeliveryCompassTitle: "批准交付指南",
+    approvalPrompt: "批准 {file}（{revision}）。",
+    copied: "已复制到剪贴板",
+    copySelected: "请按 Ctrl/Cmd+C 复制已选文本",
+    noPins: "暂无批注。使用「添加批注」在当前文档记录一条。",
+    noReceipts: "暂无决策记录。在决策面板提交后会出现在这里。",
+    noPackets: "当前筛选条件下没有匹配的 packet。",
+    addPin: "添加批注",
+    savePin: "保存批注",
+    cancel: "取消",
+    pinPlaceholder: "批注内容（仅保存在本浏览器会话）…",
+    pinSavedOnlyHere: "仅写入 sessionStorage，不改动仓库文件",
+    deletePin: "删除批注",
+    loadFailed: "文档加载失败",
+    recovery: "恢复方式",
+    documentUnavailable: "该文档暂无可显示内容。",
+    target: "目标",
+    of: "共",
+    superseded: "已取代",
+    historyPreserved: "已保留 {n} 条被取代的历史回执（从不删除）",
+    historyPreservedSingular: "已保留 1 条被取代的历史回执（从不删除）",
+    drawerSubtitle: "owner-decisions.md 回执 + 浏览器 Review Pins",
+  },
+  en: {
+    appTitle: "mstar view · Review Workbench",
+    searchPlaceholder: "Search packets, paths, or files…",
+    pendingOnly: "Pending only",
+    nextPending: "Next pending",
+    allDecided: "All decided",
+    rootAll: "All",
+    rootNotes: "Notes",
+    rootIterations: "Iterations",
+    rootEvidence: "Evidence",
+    approve: "Approve",
+    revise: "Revise",
+    pins: "Review Pins",
+    requestChanges: "Request changes",
+    confirmChoice: "Confirm choice",
+    recordSteering: "Record steering",
+    optionalNote: "Optional note (context for requesting changes)…",
+    optionalRationale: "Optional rationale for the chosen option…",
+    recommended: "Recommended",
+    decided: "Decided",
+    pendingOwner: "Pending owner",
+    ownerDeck: "Owner Decision Deck",
+    appendOnly: "Append-only to owner-decisions.md",
+    decisionsWaiting: "{n} decisions waiting",
+    decisionsWaitingSingular: "1 decision waiting",
+    allDecidedHint: "Nothing is waiting for an owner decision",
+    onThisPage: "On this page",
+    metadataFields: "Document metadata · {n} fields",
+    metadataFieldsSingular: "Document metadata · 1 field",
+    expand: "expand",
+    offlineDemo: "Offline demo data",
+    apiMode: "Connected to API",
+    themeToggle: "Toggle light and dark theme",
+    localeToggle: "Toggle interface language",
+    openMenu: "Toggle navigation sidebar",
+    openDrawer: "Decisions & Notes",
+    closeDrawer: "Close drawer",
+    closeLightbox: "Close preview",
+    previewWidth: "Preview width",
+    decisionsTab: "Decision receipts",
+    clearPins: "Clear all",
+    copySummary: "Copy decision summary",
+    copyReviewDigest: "Copy review digest",
+    selectText: "Select Text",
+    lockNotePlaceholder: "Optional lock condition or revision note…",
+    approvalGoalContractTitle: "Approve Goal Contract",
+    approvalDeliveryCompassTitle: "Approve Delivery Compass",
+    approvalPrompt: "Approve {file} at {revision}.",
+    copied: "Copied to clipboard",
+    copySelected: "Press Ctrl/Cmd+C to copy the selected text",
+    noPins: "No Review Pins yet. Add one to the current document with Add Pin.",
+    noReceipts: "No decision receipts yet. Answer a decision in the deck to append one.",
+    noPackets: "No packets match this filter.",
+    addPin: "+ Pin note",
+    savePin: "Save pin",
+    cancel: "Cancel",
+    pinPlaceholder: "Pin note (kept in this browser session only)…",
+    pinSavedOnlyHere: "Written to sessionStorage only; zero repo writes",
+    deletePin: "Delete pin",
+    loadFailed: "Failed to load document",
+    recovery: "Recovery",
+    documentUnavailable: "No renderable content for this document.",
+    target: "target",
+    of: "of",
+    superseded: "SUPERSEDED",
+    historyPreserved: "{n} superseded receipts preserved in owner-decisions.md (never deleted)",
+    historyPreservedSingular: "1 superseded receipt preserved in owner-decisions.md (never deleted)",
+    drawerSubtitle: "owner-decisions.md receipts + browser Review Pins",
+  },
+};
+
+function isLocale(value: unknown): value is Locale {
+  return value === "zh" || value === "en";
+}
+
+export function detectLocale(languageTag: string | null | undefined): Locale {
+  if (typeof languageTag !== "string") return "en";
+  const tag = languageTag.trim().toLowerCase();
+  if (tag === "zh" || tag.startsWith("zh-")) return "zh";
+  if (tag === "en" || tag.startsWith("en-")) return "en";
+  return "en";
+}
+
+export function resolveLocale(preference: string | null | undefined, autoTag: string): Locale {
+  if (isLocale(preference)) return preference;
+  return detectLocale(autoTag);
+}
+
+export function loadLocale(storage: KeyValueStorage, autoTag: string): Locale {
+  let saved: string | null = null;
+  try {
+    saved = storage.getItem(LOCALE_STORAGE_KEY);
+  } catch {
+    saved = null;
+  }
+  return resolveLocale(saved, autoTag);
+}
+
+export function saveLocale(storage: KeyValueStorage, locale: Locale): void {
+  storage.setItem(LOCALE_STORAGE_KEY, locale);
+}
+
+/** Resolve the initial locale from the server mode; explicit zh/en wins, auto keeps stored/browser preference. */
+export function resolveSessionLocale(
+  mode: string | null | undefined,
+  storage: KeyValueStorage,
+  autoTag: string,
+): Locale {
+  if (mode === "zh" || mode === "en") return mode;
+  return loadLocale(storage, autoTag);
+}
+
+export function formatCount(template: string, count: number, singularTemplate?: string): string {
+  const source = count === 1 && singularTemplate !== undefined ? singularTemplate : template;
+  return source.replace("{n}", String(count));
+}
+
+// see docs/adr/implemented/architecture/2026-12-23-mstar-view-review-workbench.md — authored decision content is returned untouched in every locale; only the engine-derived approval title and prompt are chrome.
+export function localizeDecision<T extends ViewPendingDecision>(
+  decision: T,
+  locale: Locale,
+): T {
+  if (locale !== "zh" || decision.kind !== "approval" || decision.decisionKey !== "approve") return decision;
+  const dict = dictionaries.zh;
+  let title: string | undefined;
+  if (decision.title === "Approve Goal Contract") title = dict.approvalGoalContractTitle;
+  else if (decision.title === "Approve Delivery Compass") title = dict.approvalDeliveryCompassTitle;
+  if (title === undefined) return decision;
+  const match = /^Approve (goal-contract\.md|delivery-compass\.md) at (.+)\.$/.exec(decision.prompt);
+  const prompt = match
+    ? dict.approvalPrompt.replace("{file}", match[1]!).replace("{revision}", match[2]!)
+    : decision.prompt;
+  return { ...decision, title, prompt };
+}

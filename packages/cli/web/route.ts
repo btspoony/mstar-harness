@@ -14,7 +14,7 @@ export type Route =
   | { name: "issue"; id: string };
 
 /** The landing route: `#`, `#/` and anything unrecognised. */
-export const OVERVIEW: Route = { name: "overview" };
+const OVERVIEW: Route = { name: "overview" };
 
 const DETAIL_PARENT = {
   issue: { name: "issues" },
@@ -32,7 +32,7 @@ function isDetailSegment(value: string): value is DetailSegment {
  * The record routes are the only ones with a Back that steps out to the page that
  * linked them; every other route is a page a record can be opened from and return to.
  */
-export function isDetailRoute(route: Route): boolean {
+function isDetailRoute(route: Route): boolean {
   return isDetailSegment(route.name);
 }
 
