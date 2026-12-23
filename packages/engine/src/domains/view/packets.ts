@@ -5,6 +5,7 @@ import type { ViewEvidenceSummary, ViewFile, ViewFileKind, ViewPacket, ViewRoot,
 
 const IMAGE_EXT = /\.(?:png|jpe?g|gif|webp|svg|avif)$/i;
 const MARKDOWN_EXT = /\.(?:md|markdown)$/i;
+const DATE_DIR = /^\d{4}-\d{2}-\d{2}$/;
 const ENTRY_PRIORITY = [
   "goal-contract.md",
   "00-overview.md",
@@ -95,7 +96,7 @@ function collectFiles(bundleDir: string, baseDir: string): ViewFile[] {
 function childDirs(dir: string): string[] {
   if (!isDirectory(dir)) return [];
   return readdirSync(dir, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && !isSensitivePath(entry.name))
+    .filter((entry) => entry.isDirectory() && entry.name !== ".mstar" && !isSensitivePath(entry.name))
     .map((entry) => entry.name)
     .sort();
 }
@@ -221,6 +222,7 @@ function packetsForRoot(roots: ViewRoots, root: ViewRoot): IndexedPacket[] {
     for (const date of childDirs(rootDir)) {
       const dateDir = join(rootDir, date);
       for (const bundle of childDirs(dateDir)) add(`${date}/${bundle}`);
+      if (!DATE_DIR.test(date)) continue;
       let entries;
       try {
         entries = readdirSync(dateDir, { withFileTypes: true });

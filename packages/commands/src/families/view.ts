@@ -314,7 +314,7 @@ export function getViewCommandDefinitions(): readonly CommandDefinition[] {
       output: commandEnvelopeSchema,
       effects: ["read"],
       rootInputs: ["harness"],
-      description: "Read pending owner decisions and append-only decision receipts directly from the notes, iterations, and evidence view roots without starting a server.",
+      description: "Read pending owner decisions and append-only decision receipts for bundle packets under the notes and evidence view roots without starting a server.",
       execute: executeDecisions,
     },
   ];

@@ -1,8 +1,10 @@
+import "./app";
 import { describe, expect, test } from "bun:test";
 import type {
   ViewDecisionOption,
   ViewPacket,
   ViewPendingDecision,
+  ViewRenderedDocument,
   ViewRoot,
 } from "../../engine/src/domains/view/types";
 import {
@@ -36,6 +38,21 @@ import {
   sidebarVisibleWindow,
   visibleCountIncludingTarget,
 } from "./state";
+import type { ClientPacket, ClientViewFile } from "./state";
+
+type ViewAppRuntime = {
+  state: {
+    locale: "zh" | "en";
+    splitView: boolean;
+    protoWidth: "fit" | 1440 | 768 | 390;
+    docs: Map<string, ViewRenderedDocument>;
+  };
+  renderPrototypeViewer: (packet: ClientPacket, file: ClientViewFile) => string;
+};
+
+declare global {
+  var __mstarViewTest: ViewAppRuntime | undefined;
+}
 
 function createMemoryStorage() {
   const entries = new Map<string, string>();
@@ -441,6 +458,50 @@ describe("state.ts two-tier packet file grouping and labels", () => {
     expect(labels.get("ev/cp-2/observation.md")).toBe("cp-2/observation.md");
     expect(labels.get("ev/attempts/a/cp-1/observation.md")).toBe("a/cp-1/observation.md");
     expect(labels.get("ev/attempts/b/cp-1/observation.md")).toBe("b/cp-1/observation.md");
+  });
+});
+
+describe("app.ts split-view document pane", () => {
+  test("renders one frontmatter card before the split-view Markdown body", () => {
+    const runtime = globalThis.__mstarViewTest;
+    if (!runtime) throw new Error("app runtime not exposed for non-browser tests");
+    runtime.state.locale = "en";
+    runtime.state.splitView = true;
+    runtime.state.protoWidth = "fit";
+    const packet: ClientPacket = {
+      root: "notes",
+      bundleId: "notes:2026-12-23/demo",
+      title: "Demo",
+      relPath: "2026-12-23/demo",
+      pendingCount: 0,
+      files: [
+        { relPath: "2026-12-23/demo/goal-contract.md", kind: "markdown" },
+        {
+          relPath: "2026-12-23/demo/prototypes/p1.html",
+          kind: "prototype",
+          revision: "p1",
+          sandboxCapability: "cap-demo",
+        },
+      ],
+    };
+    const docKey = "notes:2026-12-23/demo/goal-contract.md";
+    runtime.state.docs.set(docKey, {
+      frontmatter: { revision: "r2", status: "ready-for-review" },
+      html: "<p>Contract body</p>",
+      toc: [],
+      links: [],
+    });
+    try {
+      const html = runtime.renderPrototypeViewer(packet, packet.files[1]!);
+      const splitPane = html.slice(html.indexOf("split-doc-pane"));
+      expect(splitPane.match(/class="frontmatter"/g)?.length).toBe(1);
+      expect(splitPane).toContain("ready-for-review");
+      expect(splitPane.indexOf('class="frontmatter"')).toBeLessThan(splitPane.indexOf('class="doc-body"'));
+      expect(splitPane).toContain("Contract body");
+    } finally {
+      runtime.state.docs.delete(docKey);
+      runtime.state.splitView = false;
+    }
   });
 });
 

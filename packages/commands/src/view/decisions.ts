@@ -208,7 +208,7 @@ export function createPacketCatalogCache(
   };
 }
 
-/** Read the append-only owner decision history across the three roots. */
+/** Read the append-only owner decision history for bundle packets under the notes and evidence view roots. */
 export function readDecisionRecords(roots: ViewRoots): OwnerDecisionRecord[] {
   const records: OwnerDecisionRecord[] = [];
   for (const packet of buildPacketIndex(roots)) {

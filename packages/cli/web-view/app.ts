@@ -997,7 +997,7 @@ function renderPrototypeViewer(packet: PacketItem, file: ClientViewFile): string
     ) ?? packet.files.find((f) => f.kind === "markdown");
   const splitDocObj = splitDoc ? state.docs.get(docKeyFor(packet, splitDoc.relPath)) : undefined;
   const docPane = `<div class="proto-pane split-doc-pane"><div class="proto-pane-caption">${esc(xt("splitDocPane"))}${splitDoc ? ` · ${esc(fileBasename(splitDoc.relPath))}` : ""}</div>
-    <div class="doc-card md">${splitDocObj ? `<div class="doc-body">${splitDocObj.html}</div>` : `<p>${esc(xt("noPrototypeDoc"))}</p>`}</div></div>`;
+    <div class="doc-card md">${renderFrontmatter(splitDocObj?.frontmatter)}${splitDocObj ? `<div class="doc-body">${splitDocObj.html}</div>` : `<p>${esc(xt("noPrototypeDoc"))}</p>`}</div></div>`;
   return `<section class="proto-viewer">${toolbar}<div class="split-layout">${docPane}${framePane}</div></section>`;
 }
 
@@ -2172,4 +2172,8 @@ async function boot(): Promise<void> {
   connectEvents();
 }
 
-void boot();
+if (typeof document === "undefined") {
+  Object.assign(globalThis, { __mstarViewTest: { state, renderPrototypeViewer } });
+} else {
+  void boot();
+}

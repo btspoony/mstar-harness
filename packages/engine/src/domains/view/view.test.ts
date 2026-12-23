@@ -379,6 +379,35 @@ describe("buildPacketIndex", () => {
     expect(directoryBundle?.standalone).toBeUndefined();
     expect(notes.some((packet) => packet.relPath.endsWith("notes.txt"))).toBe(false);
   });
+  test("indexes standalone Markdown notes only under date-shaped notes directories", () => {
+    const harnessDir = makeHarness();
+    writeFixture(harnessDir, "notes/2026-12-23/kept.md", "# Kept Note\n");
+    writeFixture(harnessDir, "notes/templates/template.md", "# Template Note\n");
+    writeFixture(harnessDir, "notes/archive/old.md", "# Archived Note\n");
+
+    const packets = buildPacketIndex(resolveViewRoots(harnessDir));
+    const notes = packets.filter((packet) => packet.root === "notes");
+    expect(notes.find((packet) => packet.relPath === "2026-12-23/kept.md")?.standalone).toBe(true);
+    expect(notes.some((packet) => packet.relPath === "templates/template.md")).toBe(false);
+    expect(notes.some((packet) => packet.relPath === "archive/old.md")).toBe(false);
+  });
+
+  test("does not index standalone notes that symlink outside the notes root", () => {
+    const harnessDir = makeHarness();
+    const outsideRoot = mkdtempSync(join(tmpdir(), "mstar-view-outside-"));
+    tempRoots.push(outsideRoot);
+    const outsideFile = join(outsideRoot, "escape.md");
+    writeFileSync(outsideFile, "# Outside Secret\n", "utf8");
+    mkdirSync(join(harnessDir, "notes/2026-12-23"), { recursive: true });
+    symlinkSync(outsideFile, join(harnessDir, "notes/2026-12-23/escape.md"));
+    writeFixture(harnessDir, "notes/2026-12-23/inside.md", "# Inside Note\n");
+
+    const packets = buildPacketIndex(resolveViewRoots(harnessDir));
+    expect(packets.some((packet) => packet.relPath === "2026-12-23/escape.md")).toBe(false);
+    expect(
+      packets.some((packet) => packet.relPath === "2026-12-23/inside.md" && packet.standalone === true),
+    ).toBe(true);
+  });
 
   test("excludes nested .mstar directories from packet file collection", () => {
     const harnessDir = makeHarness();
@@ -387,10 +416,12 @@ describe("buildPacketIndex", () => {
     writeFixture(harnessDir, "evidence/20261223-real/fixture/.mstar/captures/fake.png", "fake-png");
     writeFixture(harnessDir, "evidence/20261223-real/fixture/.mstar/prototypes/p9.html", "<!doctype html><html></html>\n");
     writeFixture(harnessDir, "notes/2026-12-23/bundle/nested/.mstar/leak.md", "# Leak\n");
+    writeFixture(harnessDir, "notes/2026-12-23/.mstar/bundle-leak/leak.md", "# Leak\n");
 
     const roots = resolveViewRoots(harnessDir);
     const packets = buildPacketIndex(roots);
     for (const packet of packets) {
+      expect(packet.relPath.split("/")).not.toContain(".mstar");
       expect(packet.files.some((file) => file.relPath.split("/").includes(".mstar"))).toBe(false);
     }
     const evidence = packets.find((packet) => packet.relPath === "20261223-real");
