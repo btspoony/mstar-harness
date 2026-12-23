@@ -13,8 +13,7 @@
  * because a one-point line is a dot pretending to be a trend. The numbers the figure
  * encodes are text beside it: the legend's two open counts and the gap note. The
  * series' cumulative totals are NOT printed — the prototype's legend does not state
- * them, and the dated-history table that used to repeat them is gone (plan
- * the dashboard alignment change, Task 2).
+ * them.
  *
  * Not here, by construction and by test: the version, `{HARNESS_DIR}`, and any
  * revision counter.
@@ -34,7 +33,7 @@ import { StatusDot } from "../components/StatusDot.tsx";
 import { TruncatedText } from "../components/TruncatedText.tsx";
 import type { IssueFlowSeries, MilestoneRow, OverviewModel } from "../view-model/overview.ts";
 
-/** Every visible string this screen needs. Task 5 supplies them. */
+/** Every visible string this screen needs. */
 export type OverviewCopy = {
   pageTitle: string;
   /**
@@ -155,10 +154,9 @@ function MilestoneRowView(props: { row: MilestoneRow; copy: OverviewCopy }) {
 
 /**
  * The trend card: two cumulative lines, the axis labels, the legend with both
- * open counts, and the gap note (`prototype.html`, the `#ov-flow-title` trend panel). The dated-history
- * table that used to repeat the same numbers is gone (plan
- * the dashboard alignment change, Task 2), so the figure and its two text lines are
- * the whole card.
+ * open counts, and the gap note (`#ov-flow-title`) — the figure and its two
+ * text lines are the whole card.
+ * see packages/ui/design-system/prototype.html
  */
 function TrendPanel(props: { series: IssueFlowSeries; copy: OverviewCopy }) {
   const { series, copy } = props;

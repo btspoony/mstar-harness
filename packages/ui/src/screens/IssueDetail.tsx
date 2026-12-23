@@ -22,7 +22,7 @@ import { resolveRecord } from "../view-model/state.ts";
 import type { IssueDetailModel } from "../view-model/issues.ts";
 import type { ReadProjection } from "@mstar-harness/engine/application";
 
-/** Every visible string this screen needs. Task 5 supplies them. */
+/** Every visible string this screen needs. */
 export type IssueDetailCopy = {
   /** The trail back to the list. */
   breadcrumb: { label: string; current: string };

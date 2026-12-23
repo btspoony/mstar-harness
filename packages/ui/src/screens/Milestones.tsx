@@ -376,8 +376,6 @@ function MilestoneActions(props: {
   const setDraft = setDraftState;
   const [removing, setRemoving] = useState(false);
   const [effortError, setEffortError] = useState(false);
-  // why: the surface's keepDraft verdict (its host's conflict policy), not the submit itself, see packages/ui/design-system/prototype.html
-  // decides whether the draft closes — an accepted write clears it, a revision conflict keeps it.
   const [writeInFlight, setWriteInFlight] = useState(false);
   useEffect(() => {
     if (!writeInFlight || writes.busy) return;
@@ -625,8 +623,6 @@ function MilestoneCreateForm(props: { writes: MilestoneWriteSurface; nextOrdinal
     if (name === "" && effort === "") props.drafts?.clear(targetKey);
     else props.drafts?.write(targetKey, { name, effort });
   }, [name, effort, props.drafts, targetKey]);
-  // why: same rule as the editor — the surface's keepDraft verdict clears the form only on an see packages/ui/design-system/prototype.html
-  // accepted write, so a conflict (whose refusal text is present) keeps the typed values.
   const [writeInFlight, setWriteInFlight] = useState(false);
   useEffect(() => {
     if (!writeInFlight || writes.busy) return;

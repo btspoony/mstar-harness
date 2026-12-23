@@ -40,7 +40,7 @@ import type { IssueFlowSeries } from "../view-model/overview.ts";
 /** The filter panel's accessible name; the head carries the id. */
 const FILTERS_HEAD_ID = "ms-issues-filters";
 
-/** Every visible string this screen needs. Task 5 supplies them. */
+/** Every visible string this screen needs. */
 export type IssuesCopy = {
   pageTitle: string;
   /** The table's accessible caption. */
@@ -147,9 +147,6 @@ export function Issues(props: IssuesProps) {
   // The prototype's sequence (`packages/ui/design-system/prototype.html:1199-1207`), without the retired
   // project tier: ID, Title, Kind, Severity, Disposition, Last activity.
   const columns: DataTableColumn<IssueRow>[] = [
-        // The prototype sets the id cell with `.t-id` (mono, 12px, secondary tone, tight
-    // tracking). `mono t-12` renders the same size in the primary tone — close enough to
-    // look right and wrong by one colour role.
     { key: "id", header: copy.columns.id, width: "86px", cellClass: "t-id", render: (row) => <span>{row.id}</span> },
     { key: "title", header: copy.columns.title, cellClass: "t-title t-strong", render: (row) => <TruncatedText text={row.title} /> },
     { key: "kind", header: copy.columns.kind, width: "112px", secondary: true, cellClass: "secondary", render: (row) => <span>{row.kind}</span> },
