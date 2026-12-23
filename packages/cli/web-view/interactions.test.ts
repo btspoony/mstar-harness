@@ -1142,6 +1142,81 @@ describe("app.ts focused target mode, current-packet rail, and deeplink sync", (
     }
   });
 
+  test("buildDeeplinkUrl returns a root-relative path under opaque null or file origins", () => {
+    const rt = getFocusedRuntime();
+    resetFocused(rt);
+    const originalWindow = (globalThis as { window?: unknown }).window;
+    const pkt = samplePackets()[0]!;
+    rt.state.packets = [pkt];
+    rt.state.scope = { mode: "all" };
+    rt.state.route = { root: "notes", relPath: pkt.relPath };
+    rt.state.scopeLocked = false;
+    try {
+      (globalThis as { window?: unknown }).window = {
+        location: { origin: "null", protocol: "file:", pathname: "/p/notes/2026-12-23/alpha", search: "" },
+      };
+      expect(rt.buildDeeplinkUrl(pkt, "2026-12-23/alpha/prototypes/p2.html")).toBe(
+        "/p/notes/2026-12-23/alpha?file=prototypes%2Fp2.html",
+      );
+
+      (globalThis as { window?: unknown }).window = {
+        location: { origin: "file://", protocol: "file:", pathname: "/p/notes/2026-12-23/alpha", search: "" },
+      };
+      expect(rt.buildDeeplinkUrl(pkt, "2026-12-23/alpha/prototypes/p2.html")).toBe(
+        "/p/notes/2026-12-23/alpha?file=prototypes%2Fp2.html",
+      );
+    } finally {
+      if (originalWindow === undefined) delete (globalThis as { window?: unknown }).window;
+      else (globalThis as { window?: unknown }).window = originalWindow;
+      resetFocused(rt);
+    }
+  });
+
+  test("syncFocusedLocation preserves non-file/non-token query params such as decision while stripping token", () => {
+    const rt = getFocusedRuntime();
+    resetFocused(rt);
+    const originalWindow = (globalThis as { window?: unknown }).window;
+    const calls: string[] = [];
+    (globalThis as { window?: unknown }).window = {
+      location: {
+        origin: "http://127.0.0.1:4173",
+        pathname: "/p/notes/2026-12-23/alpha",
+        search: "?file=goal-contract.md&decision=timeout-ux&token=secret&scope=locked",
+      },
+      history: {
+        replaceState: (_data: unknown, _unused: string, url: string) => {
+          calls.push(url);
+        },
+      },
+    };
+    try {
+      const pkt = samplePackets()[0]!;
+      rt.state.packets = [pkt];
+      rt.state.scope = { mode: "all" };
+      rt.state.route = { root: "notes", relPath: pkt.relPath };
+      rt.state.scopeLocked = true;
+
+      rt.syncFocusedLocation(pkt, "2026-12-23/alpha/prototypes/p2.html");
+      expect(calls[0]).toBe(
+        "/p/notes/2026-12-23/alpha?file=prototypes%2Fp2.html&scope=locked&decision=timeout-ux",
+      );
+      expect(calls[0]).not.toContain("token");
+      expect(calls[0]).not.toContain("secret");
+
+      rt.state.scopeLocked = false;
+      rt.syncFocusedLocation(pkt, "2026-12-23/alpha/prototypes/p2.html");
+      expect(calls[1]).toBe(
+        "/p/notes/2026-12-23/alpha?file=prototypes%2Fp2.html&decision=timeout-ux",
+      );
+      expect(calls[1]).not.toContain("token");
+      expect(calls[1]).not.toContain("scope=locked");
+    } finally {
+      if (originalWindow === undefined) delete (globalThis as { window?: unknown }).window;
+      else (globalThis as { window?: unknown }).window = originalWindow;
+      resetFocused(rt);
+    }
+  });
+
   test("refreshFromServer shows view.target-not-found instead of falling back when a focused packet disappears", async () => {
     const rt = getFocusedRuntime();
     resetFocused(rt);

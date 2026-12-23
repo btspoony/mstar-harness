@@ -533,8 +533,21 @@ function totalPending(): number {
   return currentScopedDecisions().filter((d) => !isDecided(d.id)).length;
 }
 
+function isHttpOrigin(origin: string, protocol: string): boolean {
+  if (!origin || origin === "null") return false;
+  if (protocol && protocol !== "http:" && protocol !== "https:") return false;
+  try {
+    const parsed = new URL(origin);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 function buildDeeplinkUrl(packet: Pick<ClientPacket, "root" | "relPath">, fileRelPath?: string | null): string {
-  const origin = typeof window !== "undefined" && window.location?.origin ? window.location.origin : "";
+  const loc = typeof window !== "undefined" ? window.location : undefined;
+  const rawOrigin = loc?.origin ?? "";
+  const origin = isHttpOrigin(rawOrigin, loc?.protocol ?? "") ? rawOrigin : "";
   const preserveScopeLocked = state.scopeLocked && state.scope.mode === "all";
   return `${origin}${buildCanonicalPacketPath(packet, fileRelPath, { scopeLocked: preserveScopeLocked })}`;
 }
@@ -544,7 +557,22 @@ function syncFocusedLocation(packet: Pick<ClientPacket, "root" | "relPath">, fil
   if (typeof window === "undefined" || !window.history?.replaceState) return;
   const preserveScopeLocked = state.scopeLocked && state.scope.mode === "all";
   const nextPath = buildCanonicalPacketPath(packet, fileRelPath, { scopeLocked: preserveScopeLocked });
-  window.history.replaceState(null, "", nextPath);
+  const currentSearch = window.location?.search ?? "";
+  if (!currentSearch) {
+    window.history.replaceState(null, "", nextPath);
+    return;
+  }
+  const qIndex = nextPath.indexOf("?");
+  const pathname = qIndex === -1 ? nextPath : nextPath.slice(0, qIndex);
+  const params = new URLSearchParams(qIndex === -1 ? "" : nextPath.slice(qIndex + 1));
+  const existing = new URLSearchParams(currentSearch.startsWith("?") ? currentSearch.slice(1) : currentSearch);
+  for (const [key, value] of existing.entries()) {
+    if (key === "file" || key === "token") continue;
+    if (key === "scope" && (preserveScopeLocked || value === "locked")) continue;
+    params.append(key, value);
+  }
+  const query = params.toString();
+  window.history.replaceState(null, "", query.length > 0 ? `${pathname}?${query}` : pathname);
 }
 
 function isDecided(id: string): boolean {
