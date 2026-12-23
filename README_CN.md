@@ -166,6 +166,33 @@ lead 审查轮次在获得 Owner 明确授权时发布 GitHub `COMMENT` 审查�
 - 开发计划依次完成 Prepare（`Goal Contract`、原型与测试先行）、按风险选配的 QC、基于真实证据的 **PM Acceptance** 与显式合并授权（`owner-gated`、`reviewed-auto` 或 `reviewed-bot`），在验证合并与 Workflow Close Out 后收尾。
 - 确定性引擎在 `.mstar/` 内校验状态流转、分支与 worktree 对齐以及派发门禁，并与可选的 `enforcement: hard`、运行时 Hooks 及仓库 CI 协同工作。
 
+## 审查工作台与过程文档语言
+
+### 审查工作台（`mstar view`）
+
+在单个本地、Tailscale 或局域网端口审阅 `Goal Contract`、沙箱交互原型、`Base` 与 `CP` 并排视觉证据以及 Steering Memo。聚焦链接 `/p/...` 只打开目标包，仅列出该包内的 Markdown、图片和 HTML 原型文件。Owner 决策追加写入 `owner-decisions.md`，再由 Agent 经 `mstar view decisions` 读取。
+
+| 决策与修订审批 | 并排视觉证据对比 |
+| :---: | :---: |
+| ![mstar view 中文决策与修订审批面板，展示 notes:2099-01-01/checkout-redesign 的 goal-contract.md、推荐选项、批准 r2+p2、请求修改与仅追加写入 owner-decisions.md 提示](assets/view-approval.zh.png) | ![mstar view 中文 Base 与 CP1 并排视觉证据对比，展示 evidence:2099-01-01-checkout-verify 的 on-track 状态、captured 基线状态、提交 4e8a91c 与摘要预览](assets/view-evidence.zh.png) |
+
+```bash
+mstar-harness view serve --bind tailscale --target <bundle-or-file>
+mstar-harness view decisions
+```
+
+选项、安全边界、聚焦深链与回执格式见 [`docs/commands.md#review-packet-workbench-mstar-view`](docs/commands.md#review-packet-workbench-mstar-view)。
+
+### 双轨过程文档语言（`harness config`）
+
+Git 跟踪的代码、文档和提交记录由 `.mstarc` 配置为英文。本地 `.mstar/` 过程文档、`mstar verify` 摘要和 `mstar view` 默认界面语言可在全局 `~/.mstar/config.ini` 或项目 `.mstar/config.ini` 中设为中文。传入 `en` 切回英文，传入 `auto` 按偏好链自动解析。
+
+```bash
+mstar-harness harness config --scope global --process-lang zh
+```
+
+优先级链、`harness paths` 输出和写入安全规则见 [`docs/commands.md#process-language-configuration-mstar-harness-config`](docs/commands.md#process-language-configuration-mstar-harness-config)。
+
 ## 计划看板、多模式 Issues 与本地 Dashboard
 
 辅助跟踪机制与 `orche` 及 Goal/Checkpoints/Verification 协同运行：`planboard.md` 维护短期优先级指针，仓库级 Issues 与里程碑协同支持 `local`、`mirror`（可选 Linear 同步）与 `remote` 三种模式。运行 `mstar-harness dashboard` 并打开输出的 `127.0.0.1` `data.url`，即可查看 Overview、Issues 与 Milestones（[`docs/runtime-reference.md#cli-contract`](docs/runtime-reference.md#cli-contract)）。

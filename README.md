@@ -165,6 +165,33 @@ See [`ATTRIBUTION.md`](ATTRIBUTION.md) for third-party provenance (including `ps
 - Development plans run Prepare (`Goal Contract`, prototype/tests-first), risk-selected QC, evidence-backed **PM Acceptance**, and explicit merge authorization (`owner-gated`, `reviewed-auto`, or `reviewed-bot`), closing at verified merge plus Workflow Close Out.
 - The deterministic engine validates state transitions, branch/worktree alignment, and dispatch gates inside `.mstar/`, paired with opt-in `enforcement: hard`, runtime hooks, and repository CI.
 
+## Review Workbench & Process Language
+
+### Review Workbench (`mstar view`)
+
+Review `Goal Contract`, sandboxed interactive prototypes, side-by-side `Base` and `CP` visual evidence, and Steering Memos on one local, Tailscale, or LAN port. Shareable `/p/...` links open one focused packet and list only Markdown, image, and HTML prototype files in that bundle. Owner decisions append to `owner-decisions.md`, and agents read them back through `mstar view decisions`.
+
+| Decision & revision approval | Side-by-side visual evidence |
+| :---: | :---: |
+| ![mstar view decision and revision-approval deck for notes:2099-01-01/checkout-redesign showing goal-contract.md, recommended choice option, Approve r2+p2, Request changes, and append-only owner-decisions.md hint](assets/view-approval.png) | ![mstar view side-by-side Base vs CP1 visual evidence comparison for evidence:2099-01-01-checkout-verify showing on-track status, captured Base state, commit 4e8a91c, and digest preview](assets/view-evidence.png) |
+
+```bash
+mstar-harness view serve --bind tailscale --target <bundle-or-file>
+mstar-harness view decisions
+```
+
+Read [`docs/commands.md#review-packet-workbench-mstar-view`](docs/commands.md#review-packet-workbench-mstar-view) for flags, security boundaries, focused deeplinks, and receipt format.
+
+### Two-Lane Process Language (`harness config`)
+
+Repository `.mstarc` keeps Git-tracked code, docs, and commits in English. Local `.mstar/` process artifacts, `mstar verify` digests, and default `mstar view` chrome read your language from `~/.mstar/config.ini` (global) or `.mstar/config.ini` (project). Pass `en` to use English, or pass `auto` to follow the preference chain.
+
+```bash
+mstar-harness harness config --scope global --process-lang zh
+```
+
+Read [`docs/commands.md#process-language-configuration-mstar-harness-config`](docs/commands.md#process-language-configuration-mstar-harness-config) for the precedence chain, `harness paths` output, and write safety rules.
+
 ## Planning, Issues & Dashboard
 
 Supporting tracking runs alongside `orche` and Goal/Checkpoints/Verification: `planboard.md` holds short-term priority pointers, and repository-scoped Issues support `local`, `mirror` (with optional Linear sync), and `remote` modes alongside milestones. Run `mstar-harness dashboard` and open the printed `data.url` on `127.0.0.1` for Overview, Issues, and Milestones ([`docs/runtime-reference.md#cli-contract`](docs/runtime-reference.md#cli-contract)).
