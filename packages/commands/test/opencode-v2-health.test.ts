@@ -52,11 +52,11 @@ function writeMcpConfig(root: string, config: unknown): void {
   writeFileSync(join(configDir, "opencode.json"), JSON.stringify(config));
 }
 
-const ALL_ROLES = ["project-manager", "fullstack-dev"] as const;
+const ALL_ROLES = ["orchestrator", "fullstack-dev"] as const;
 
 const V2_CONFIG = {
   plugins: ["other-plugin", { package: "@some/pkg", options: { enabled: true } }, "@mstar-harness/opencode-v2@latest"],
-  agents: { "project-manager": { model: "model-a" }, "fullstack-dev": { model: "model-b" } },
+  agents: { orchestrator: { model: "model-a" }, "fullstack-dev": { model: "model-b" } },
   mcp: { servers: { "morning-star": { type: "local", command: ["npx", "@mstar-harness/cli", "mcp"] } } },
 };
 
@@ -147,6 +147,30 @@ describe("getOpencodeDoctorWarningsV2", () => {
   test("stays silent when every role carries a model", () => {
     expect(getOpencodeDoctorWarningsV2(V2_CONFIG, ALL_ROLES)).toEqual([]);
   });
+
+  test("warns that agents.project-manager.model is retired without auto-mapping it", () => {
+    const warnings = getOpencodeDoctorWarningsV2(
+      {
+        plugins: ["@mstar-harness/opencode-v2@latest"],
+        agents: {
+          "project-manager": { model: "old-model" },
+          orchestrator: { model: "new-model" },
+          "fullstack-dev": { model: "model-b" },
+        },
+      },
+      ALL_ROLES,
+    );
+    expect(warnings).toEqual([
+      "agents.project-manager.model is retired; rename it to agents.orchestrator.model (or remove it).",
+    ]);
+    expect(getOpencodeDoctorWarningsV2(
+      {
+        plugins: ["@mstar-harness/opencode-v2@latest"],
+        agents: { "project-manager": { model: "  " }, orchestrator: { model: "model-a" }, "fullstack-dev": { model: "model-b" } },
+      },
+      ALL_ROLES,
+    ).join("\n")).not.toContain("retired");
+  });
 });
 
 describe("diagnoseOpencodeV2Host", () => {
@@ -155,6 +179,25 @@ describe("diagnoseOpencodeV2Host", () => {
     const result = diagnoseOpencodeV2Host(root, ALL_ROLES);
     expect(result.errors).toEqual([]);
     expect(result.warnings).toEqual([]);
+  });
+
+  test("real doctor path warns about the retired agents.project-manager.model key", () => {
+    const retiredRoot = tempRoot({
+      plugins: ["@mstar-harness/opencode-v2@latest"],
+      agents: { "project-manager": { model: "old-model" } },
+    });
+    roots.push(retiredRoot);
+    const retiredResult = diagnoseOpencodeV2Host(retiredRoot, []);
+    expect(retiredResult.errors).toEqual([]);
+    expect(retiredResult.warnings).toEqual([
+      "agents.project-manager.model is retired; rename it to agents.orchestrator.model (or remove it).",
+    ]);
+
+    const cleanRoot = tempRoot(V2_CONFIG);
+    roots.push(cleanRoot);
+    const cleanResult = diagnoseOpencodeV2Host(cleanRoot, []);
+    expect(cleanResult.errors).toEqual([]);
+    expect(cleanResult.warnings).toEqual([]);
   });
 
   test("refuses a V1 config as missing the V2 plugin slot", () => {

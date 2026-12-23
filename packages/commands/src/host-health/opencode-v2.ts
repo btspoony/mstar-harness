@@ -85,6 +85,13 @@ export function getOpencodeDoctorWarningsV2(
       `${missingModels.length} role(s) have no explicit agents.<role>.model — OpenCode default model will be used (recommended for fastest setup).`,
     );
   }
+  const retired = agents["project-manager"];
+  const retiredModel = retired !== null && typeof retired === "object" && !Array.isArray(retired)
+    ? (retired as Record<string, unknown>).model
+    : undefined;
+  if (typeof retiredModel === "string" && retiredModel.trim() !== "") {
+    warnings.push("agents.project-manager.model is retired; rename it to agents.orchestrator.model (or remove it).");
+  }
   return warnings;
 }
 
