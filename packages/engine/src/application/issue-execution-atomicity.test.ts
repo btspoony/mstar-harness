@@ -99,7 +99,7 @@ afterAll(() => {
   rmSync(ROOT, { recursive: true, force: true });
 });
 
-const ACTOR = "project-manager";
+const ACTOR = "pm";
 
 function git(root: string, args: string[]): void {
   execFileSync("git", args, { cwd: root, stdio: "ignore" });

@@ -2872,7 +2872,7 @@ function completeSnapshot(check: ScopeCheck = positiveCheck()): RemoteSnapshot {
               eventId: "22222222-2222-4222-8222-222222222222",
               fromDisposition: "open",
               toDisposition: "resolved",
-              actor: "project-manager",
+              actor: "pm",
               occurredAt: at,
               recordedAt: at,
               reason: "fixed",
@@ -5417,7 +5417,7 @@ describe("remote outbox lifecycle", () => {
     await expect(
       prepareRemoteResolution(cache.context, conflicted, {
         operationId: resolutionId,
-        operator: "project-manager",
+        operator: "pm",
         reason: "resolve the fork",
         event: resolutionEvent as never,
       }),
@@ -5794,7 +5794,7 @@ describe("remote outbox lifecycle", () => {
       requestHash: "composite-remote-close-hash",
       target: { repoKey: cache.fixture.repoKey, mode: "remote", storeId: state.storeId, epoch: state.epoch },
       scope: { workflowId: null, planId: null },
-      actor: "project-manager",
+      actor: "pm",
       expectedExecution: state.token,
       frozenPayload: JSON.stringify({ issueId: MSTAR_ISSUE }),
     };
@@ -5851,7 +5851,7 @@ describe("remote outbox lifecycle", () => {
 
   test("an ordinary write freezes one provider event and never touches the local lane", async () => {
     const cache = await outboxCache("outbox-writers");
-    const actor = "project-manager";
+    const actor = "pm";
     const capture = {
       title: "A captured finding",
       kind: "bug" as const,
@@ -6067,7 +6067,7 @@ describe("remote outbox review fixes", () => {
         MSTAR_ISSUE,
         "resolved",
         { reason: "fixed", references: ["review-fixture"], alignmentRef: "qa-gate:accepted" },
-        { operationId: closeId, actor: "project-manager", expectedRevision: 1 },
+        { operationId: closeId, actor: "pm", expectedRevision: 1 },
       ),
     );
     expect(closed.code).toBe("remote.effect-pending");
@@ -6077,7 +6077,7 @@ describe("remote outbox review fixes", () => {
         PROVIDER_ONLY_ISSUE,
         "resolved",
         { reason: "fixed", references: ["review-fixture"], alignmentRef: "qa-gate:accepted" },
-        { operationId: closeId, actor: "project-manager", expectedRevision: 1 },
+        { operationId: closeId, actor: "pm", expectedRevision: 1 },
       ),
     ).rejects.toMatchObject({ code: "remote.operation-conflict" });
     expect(outboxRows(cache.dbPath)).toHaveLength(2);
@@ -6087,7 +6087,7 @@ describe("remote outbox review fixes", () => {
     const cache = await outboxCache("outbox-create-confirm");
     const operationId = "00000000-0000-4000-8000-000000000611";
     const capture = fixtureCapture() as never;
-    const queued = await refusalOf(() => captureIssue(cache.context, capture, { operationId, actor: "project-manager" }));
+    const queued = await refusalOf(() => captureIssue(cache.context, capture, { operationId, actor: "pm" }));
     expect(queued.code).toBe("remote.effect-pending");
     const permit = await dispatchRemoteIntent(cache.context, operationId);
     const attemptId = attemptOf(permit);
@@ -6132,10 +6132,10 @@ describe("remote outbox review fixes", () => {
     expect(confirmed.state).toBe("confirmed");
     expect(confirmed.confirmed?.identity.issueId).toBe(created);
 
-    const replay = await captureIssue(cache.context, capture, { operationId, actor: "project-manager" });
+    const replay = await captureIssue(cache.context, capture, { operationId, actor: "pm" });
     expect(replay).toMatchObject({ issueId: created, revision: 1, storeRevision: 0, created: true });
     await expect(
-      captureIssue(cache.context, fixtureCapture("Another finding") as never, { operationId, actor: "project-manager" }),
+      captureIssue(cache.context, fixtureCapture("Another finding") as never, { operationId, actor: "pm" }),
     ).rejects.toMatchObject({ code: "remote.operation-conflict" });
   });
 
@@ -6250,7 +6250,7 @@ describe("remote outbox review fixes", () => {
     });
     expect(await readRemoteIntent(cache.context, operationId)).toMatchObject({ disclosure: "metadata", event: null });
     await expect(
-      captureIssue(cache.context, fixtureCapture() as never, { operationId: "00000000-0000-4000-8000-000000000632", actor: "project-manager" }),
+      captureIssue(cache.context, fixtureCapture() as never, { operationId: "00000000-0000-4000-8000-000000000632", actor: "pm" }),
     ).rejects.toMatchObject({ code: "remote.unavailable" });
   });
 
@@ -6296,7 +6296,7 @@ describe("remote outbox review fixes", () => {
 
   test("a remote close enforces the observed revision and the open transition", async () => {
     const cache = await outboxCache("outbox-close-checks");
-    const actor = "project-manager";
+    const actor = "pm";
     await expect(
       closeIssue(
         cache.context,
@@ -6361,7 +6361,7 @@ describe("remote outbox review fixes", () => {
         cache.context,
         MSTAR_ISSUE,
         { milestoneId: "milestone-missing", reason: "assign it" },
-        { operationId: "00000000-0000-4000-8000-000000000663", actor: "project-manager", expectedRevision: 1, expectedStoreRevision: 0 },
+        { operationId: "00000000-0000-4000-8000-000000000663", actor: "pm", expectedRevision: 1, expectedStoreRevision: 0 },
       ),
     ).rejects.toMatchObject({ code: "milestone.not-found" });
     expect(outboxRows(cache.dbPath)).toEqual([]);
@@ -7895,7 +7895,7 @@ describe("remote composite flows", () => {
     writeFileSync(planFile, planFrontMatter(planId, "# Registered plan\n"));
     const request = {
       operationId: "registration-local-1",
-      actor: "project-manager",
+      actor: "pm",
       workflow: {
         kind: "plan" as const,
         workflowId: "wf-reg",
@@ -8717,7 +8717,7 @@ describe("remote outbox re-review", () => {
       }),
     ).rejects.toMatchObject({ code: "remote.operation-conflict" });
 
-    const actor = "project-manager";
+    const actor = "pm";
     const occurrence = {
       sourceIdentity: "review:fixture",
       rootCauseKey: "remote.observation",
@@ -8830,7 +8830,7 @@ describe("remote outbox re-review", () => {
 
   test("a repeated occurrence returns the established result instead of appending history", async () => {
     const cache = await outboxCache("outbox-occurrence-repeat");
-    const actor = "project-manager";
+    const actor = "pm";
     const observedOccurrence = {
       sourceIdentity: "review:fixture",
       rootCauseKey: "remote.observation",
@@ -8891,7 +8891,7 @@ describe("remote outbox re-review", () => {
 
   test("a recorded no-change claim stays readable over history the replacement contract refuses", async () => {
     const cache = await outboxCache("outbox-occurrence-claim-legacy");
-    const actor = "project-manager";
+    const actor = "pm";
     const observedOccurrence = {
       sourceIdentity: "review:fixture",
       rootCauseKey: "remote.observation",
@@ -9017,7 +9017,7 @@ describe("remote outbox re-review", () => {
       requestHash: "composite-multi-facts-hash",
       target: { repoKey: cache.fixture.repoKey, mode: "remote", storeId: state.storeId, epoch: state.epoch },
       scope: { workflowId: null, planId: null },
-      actor: "project-manager",
+      actor: "pm",
       expectedExecution: state.token,
       frozenPayload: JSON.stringify({ entries: 2 }),
     };
@@ -9837,7 +9837,7 @@ describe("remote outbox qc fixes", () => {
       requestHash: "composite-ack-failure-hash",
       target: { repoKey: cache.fixture.repoKey, mode: "remote", storeId: state.storeId, epoch: state.epoch },
       scope: { workflowId: null, planId: null },
-      actor: "project-manager",
+      actor: "pm",
       expectedExecution: state.token,
       frozenPayload: JSON.stringify({ entries: 1 }),
     };
@@ -9913,7 +9913,7 @@ describe("remote outbox qc fixes", () => {
         addressed,
         "resolved",
         { reason: "fixed", references: ["review-fixture"], alignmentRef: "qa-gate:accepted" },
-        { operationId, actor: "project-manager", expectedRevision: 1 },
+        { operationId, actor: "pm", expectedRevision: 1 },
       );
 
     await expect(close("00000000-0000-4000-8000-0000000008b1")).rejects.toMatchObject({ code: "remote.unavailable" });
@@ -10161,7 +10161,7 @@ describe("remote move fence", () => {
         destinationIssueId: null,
         sourceAuthority: "github.com/remote-fixture/elsewhere",
         destinationAuthority: "github.com/local-fixture/destination",
-        actor: "project-manager",
+        actor: "pm",
         reason: "fence fixture",
         phase: "staged",
         payloadJson: "{}",
@@ -10176,7 +10176,7 @@ describe("remote move fence", () => {
 
   test("a provider-id-addressed replacement meets the fence a reference-addressed one meets", async () => {
     const cache = await outboxCache("fence-provider-id");
-    const actor = "project-manager";
+    const actor = "pm";
     await stagedMoveRow(cache.context, FORGED_ISSUE_REF, "fence-provider-id");
     await expect(
       appendOccurrence(
@@ -10210,7 +10210,7 @@ describe("remote move fence", () => {
     await initializeCollaborationStore(localLane);
     const request = {
       operationId: "00000000-0000-4000-8000-000000000921",
-      actor: "project-manager",
+      actor: "pm",
       sourceIssueId: FORGED_ISSUE_REF,
       destinationAuthority: localKey,
       reason: "move to a local lane",
@@ -10232,7 +10232,7 @@ describe("remote move fence", () => {
 
   test("the fence is read inside the freeze transaction, not before it", async () => {
     const cache = await outboxCache("fence-inside-freeze");
-    const actor = "project-manager";
+    const actor = "pm";
     let staged = false;
     setRemoteWriteScopeGapForTest(async () => {
       if (staged) return;
@@ -10305,7 +10305,7 @@ describe("remote move conflict settlement", () => {
     const destinationKey = `github.com/remote-fixture/${name}-destination-${sequence++}`;
     const request = {
       operationId,
-      actor: "project-manager",
+      actor: "pm",
       sourceIssueId: FORGED_ISSUE_REF,
       destinationAuthority: destinationKey,
       reason: "move to a local lane",
@@ -10421,7 +10421,7 @@ describe("remote move conflict settlement", () => {
     const operationId = "00000000-0000-4000-8000-000000000b51";
     const staged = await moveAcrossByDocument(cache.context, {
       operationId,
-      actor: "project-manager",
+      actor: "pm",
       sourceIssueId: FORGED_ISSUE_REF,
       destinationAuthority: "github.com/remote-fixture/move-carry-no-intents-destination",
       reason: "move to a local lane",
@@ -10456,7 +10456,7 @@ describe("remote move conflict settlement", () => {
     const operationId = "00000000-0000-4000-8000-000000000b61";
     const request = {
       operationId,
-      actor: "project-manager",
+      actor: "pm",
       sourceIssueId: FORGED_ISSUE_REF,
       destinationAuthority: "github.com/remote-fixture/move-carry-v4-remote-destination",
       reason: "move to a local lane",
@@ -10502,7 +10502,7 @@ describe("remote move conflict settlement", () => {
     const operationId = "00000000-0000-4000-8000-000000000b62";
     const staged = await moveAcrossByDocument(cache.context, {
       operationId,
-      actor: "project-manager",
+      actor: "pm",
       sourceIssueId: FORGED_ISSUE_REF,
       destinationAuthority: "github.com/remote-fixture/move-carry-v5-routed-destination",
       reason: "move to a local lane",
@@ -10622,7 +10622,7 @@ describe("remote move conflict settlement", () => {
     const destinationKey = `github.com/remote-fixture/move-destination-${sequence++}`;
     const request = {
       operationId,
-      actor: "project-manager",
+      actor: "pm",
       sourceIssueId: FORGED_ISSUE_REF,
       destinationAuthority: destinationKey,
       reason: "move to a local lane",
@@ -10754,7 +10754,7 @@ describe("remote move conflict settlement", () => {
     const operationId = "00000000-0000-4000-8000-000000000946";
     const request = {
       operationId,
-      actor: "project-manager",
+      actor: "pm",
       sourceIssueId: FORGED_ISSUE_REF,
       destinationAuthority: `github.com/remote-fixture/move-destination-${sequence++}`,
       reason: "move to a local lane",
@@ -10796,7 +10796,7 @@ describe("remote move conflict settlement", () => {
     const operationId = "00000000-0000-4000-8000-000000000943";
     const request = {
       operationId,
-      actor: "project-manager",
+      actor: "pm",
       sourceIssueId: FORGED_ISSUE_REF,
       destinationAuthority: `github.com/remote-fixture/move-destination-${sequence++}`,
       reason: "move to a local lane",
@@ -10863,7 +10863,7 @@ describe("remote move conflict settlement", () => {
     const operationId = "00000000-0000-4000-8000-000000000945";
     const request = {
       operationId,
-      actor: "project-manager",
+      actor: "pm",
       sourceIssueId: FORGED_ISSUE_REF,
       destinationAuthority: `github.com/remote-fixture/move-destination-${sequence++}`,
       reason: "move to a local lane",
@@ -12018,7 +12018,7 @@ describe("pre-v3 remote cache recovery", () => {
       requestHash: "composite-carry-hash",
       target: { repoKey: fixture.repoKey, mode: "remote", storeId: state.storeId, epoch: state.epoch },
       scope: { workflowId: null, planId: null },
-      actor: "project-manager",
+      actor: "pm",
       expectedExecution: state.token,
       frozenPayload: JSON.stringify({ entries: 1 }),
     };
@@ -12470,7 +12470,7 @@ describe("pre-v3 remote cache recovery", () => {
 });
 
 describe("cross-authority move route and discard", () => {
-  const actor = "project-manager";
+  const actor = "pm";
 
   async function localSourceLane(name: string) {
     const key = `github.com/local-fixture/${name}`;
@@ -12669,7 +12669,7 @@ describe("cross-authority move route and discard", () => {
 
     await expect(discardAcrossAuthorities(sourceContext, {
       operationId,
-      actor: "project-manager",
+      actor: "pm",
       sourceIssueId: "I-000001",
       destinationAuthority: destLocation.repoKey,
       reason: "v4 move",
@@ -12896,7 +12896,7 @@ async function reserveRemoteComposite(
     requestHash: `${operationId}-hash`,
     target: { repoKey: authority.repoKey, mode: "remote", storeId: authority.storeId, epoch: authority.epoch },
     scope: { workflowId: null, planId: null },
-    actor: "project-manager",
+    actor: "pm",
     expectedExecution: state.token,
     frozenPayload,
   };
@@ -13218,7 +13218,7 @@ describe("store composite-abandon", () => {
       requestHash: "raced-admission-hash",
       target: { repoKey: authority.repoKey, mode: authority.mode, storeId: authority.storeId, epoch: authority.epoch },
       scope: { workflowId: null, planId: null },
-      actor: "project-manager",
+      actor: "pm",
       expectedExecution: state.token,
       frozenPayload: "{}",
     };

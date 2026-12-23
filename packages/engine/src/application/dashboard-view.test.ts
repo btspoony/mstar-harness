@@ -202,7 +202,7 @@ describe("readDashboardView over a real store", () => {
         evidence: ["isolated fixture"],
         discoveredAt: RECORDED_AT,
       },
-      { actor: "project-manager", operationId: "capture-detail-row" },
+      { actor: "pm", operationId: "capture-detail-row" },
     );
 
     // The declared contract: one envelope carrying the store's own DTO.
@@ -381,7 +381,7 @@ async function scopedOverviewWorkspace(name: string): Promise<StoreContext> {
         evidence: ["isolated fixture"],
         discoveredAt: RECORDED_AT,
       },
-      { actor: "project-manager", operationId: `capture-${id}` },
+      { actor: "pm", operationId: `capture-${id}` },
     );
   }
   return context;
@@ -443,7 +443,7 @@ describe("overview read model", () => {
         evidence: ["isolated fixture"],
         discoveredAt: RECORDED_AT,
       },
-      { actor: "project-manager", operationId: "capture-I-1" },
+      { actor: "pm", operationId: "capture-I-1" },
     );
     const overview = (await readDashboardView({ context, view: "overview" })).data as OverviewDTO;
     expect(overview).not.toHaveProperty("projectId");

@@ -1438,7 +1438,7 @@ describe("remote read boundary", () => {
         REMOTE_IDS.issueRef,
         "resolved",
         { reason: "native done", references: ["native-status"], alignmentRef: "fixture" },
-        { operationId: randomUUID(), actor: "project-manager" },
+        { operationId: randomUUID(), actor: "pm" },
       ),
     ).rejects.toMatchObject({ code: "issue.revision-conflict" });
     await expect(
@@ -1447,7 +1447,7 @@ describe("remote read boundary", () => {
         REMOTE_IDS.issueRef,
         "resolved",
         { reason: "native done", references: ["native-status"], alignmentRef: "fixture" },
-        { operationId: randomUUID(), actor: "project-manager", expectedRevision: 1 },
+        { operationId: randomUUID(), actor: "pm", expectedRevision: 1 },
       ),
     ).rejects.toMatchObject({ code: "remote.effect-pending" });
   });

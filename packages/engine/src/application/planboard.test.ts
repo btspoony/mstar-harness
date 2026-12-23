@@ -604,7 +604,7 @@ function captureInput(rootCauseKey: string): CaptureInput {
 }
 
 function mutation(operationId: string): MutationContext {
-  return { operationId, actor: "project-manager" };
+  return { operationId, actor: "pm" };
 }
 
 /** see packages/engine/src/application/planboard.test.ts - A fixture harness with one active collaboration lane, as real activation writes it. */

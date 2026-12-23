@@ -63,13 +63,13 @@ afterAll(() => {
 
 describe("repository-scoped issue move", () => {
   test("moves across repositories with a reason-only request and receipt", async () => {
-    const issue = await captureIssue(context, capture("occ-moved"), { actor: "project-manager", operationId: "capture-moved" });
+    const issue = await captureIssue(context, capture("occ-moved"), { actor: "pm", operationId: "capture-moved" });
     const repoKey = destinationLane("moved");
     const location = collaborationLocationOfRepoKey(repoKey, "local");
     mkdirSync(join(location.dbPath, ".."), { recursive: true });
     await initializeCollaborationStore(location);
     await writeCollaborationStage(location, ({ db: lane }) => lane.prepare("update collaboration_meta set authority_state = 'active' where id = 1").run());
-    const mutation = { actor: "project-manager", operationId: "move-moved", expectedRevision: issue.revision, expectedStoreRevision: revision() };
+    const mutation = { actor: "pm", operationId: "move-moved", expectedRevision: issue.revision, expectedStoreRevision: revision() };
     const request = { reason: "another repository", toAuthority: repoKey };
     const identityKey = issueRow(issue.issueId)?.identity_key;
     const receipt = await moveIssue(context, issue.issueId, request, mutation);
@@ -81,32 +81,32 @@ describe("repository-scoped issue move", () => {
   }, 60_000);
 
   test("refuses an intra-repository move before writing", async () => {
-    const issue = await captureIssue(context, capture("occ-same"), { actor: "project-manager", operationId: "capture-same" });
+    const issue = await captureIssue(context, capture("occ-same"), { actor: "pm", operationId: "capture-same" });
     const before = revision();
     await expect(moveIssue(context, issue.issueId, { reason: "same repository", toAuthority: resolveCollaborationLocation(context).repoKey }, {
-      actor: "project-manager", operationId: "move-same", expectedRevision: issue.revision, expectedStoreRevision: before,
+      actor: "pm", operationId: "move-same", expectedRevision: issue.revision, expectedStoreRevision: before,
     })).rejects.toMatchObject({ code: "issue.scope-refused" });
     expect(revision()).toBe(before);
     expect(await getIssue(context, issue.issueId)).toMatchObject({ id: issue.issueId });
   });
 
   test("preserves the source fence and resumes from a persisted phase", async () => {
-    const issue = await captureIssue(context, capture("occ-fenced"), { actor: "project-manager", operationId: "capture-fenced" });
+    const issue = await captureIssue(context, capture("occ-fenced"), { actor: "pm", operationId: "capture-fenced" });
     const repoKey = destinationLane("fenced");
     const location = collaborationLocationOfRepoKey(repoKey, "local");
     await initializeCollaborationStore(location);
     await writeCollaborationStage(location, ({ db: lane }) => lane.prepare("update collaboration_meta set authority_state = 'active' where id = 1").run());
-    const mutation = { actor: "project-manager", operationId: "move-fenced", expectedRevision: issue.revision, expectedStoreRevision: revision() };
+    const mutation = { actor: "pm", operationId: "move-fenced", expectedRevision: issue.revision, expectedStoreRevision: revision() };
     await moveAcrossAuthorities(context, { ...mutation, sourceIssueId: issue.issueId, destinationAuthority: repoKey, reason: "fenced" }, "staged");
     await expect(appendOccurrence(context, issue.issueId, {
       ...triple, occurrenceKey: "occ-during-fence", sourceKind: "test", location: "src/fenced.ts", observedBehavior: "observed", evidence: [], discoveredAt: "2026-11-21T00:00:05.000Z",
-    }, { actor: "project-manager", operationId: "occurrence-during-fence" })).rejects.toMatchObject({ code: "collaboration.operation-partial" });
+    }, { actor: "pm", operationId: "occurrence-during-fence" })).rejects.toMatchObject({ code: "collaboration.operation-partial" });
     const resumed = await moveIssue(context, issue.issueId, { reason: "fenced", toAuthority: repoKey }, mutation);
     expect(resumed).toMatchObject({ phase: "published", resumedFrom: "staged" });
   }, 60_000);
 
   test("a reused operation id cannot change the destination or reason", async () => {
-    const issue = await captureIssue(context, capture("occ-bound"), { actor: "project-manager", operationId: "capture-bound" });
+    const issue = await captureIssue(context, capture("occ-bound"), { actor: "pm", operationId: "capture-bound" });
     const repoKey = destinationLane("bound");
     const elsewhere = destinationLane("elsewhere");
     for (const key of [repoKey, elsewhere]) {
@@ -114,7 +114,7 @@ describe("repository-scoped issue move", () => {
       await initializeCollaborationStore(location);
       await writeCollaborationStage(location, ({ db: lane }) => lane.prepare("update collaboration_meta set authority_state = 'active' where id = 1").run());
     }
-    const mutation = { actor: "project-manager", operationId: "move-bound", expectedRevision: issue.revision, expectedStoreRevision: revision() };
+    const mutation = { actor: "pm", operationId: "move-bound", expectedRevision: issue.revision, expectedStoreRevision: revision() };
     await stageMove(context, { ...mutation, sourceIssueId: issue.issueId, destinationAuthority: repoKey, reason: "original" });
     await expect(moveIssue(context, issue.issueId, { reason: "hijacked", toAuthority: elsewhere }, mutation))
       .rejects.toMatchObject({ code: "store.operation-conflict", details: { differing_fields: ["destinationAuthority", "reason"] } });
@@ -123,12 +123,12 @@ describe("repository-scoped issue move", () => {
   }, 60_000);
 
   test("discard restores the source and removes destination staging", async () => {
-    const issue = await captureIssue(context, capture("occ-discard"), { actor: "project-manager", operationId: "capture-discard" });
+    const issue = await captureIssue(context, capture("occ-discard"), { actor: "pm", operationId: "capture-discard" });
     const repoKey = destinationLane("discard");
     const location = collaborationLocationOfRepoKey(repoKey, "local");
     await initializeCollaborationStore(location);
     await writeCollaborationStage(location, ({ db: lane }) => lane.prepare("update collaboration_meta set authority_state = 'active' where id = 1").run());
-    const request = { operationId: "move-discard", actor: "project-manager", sourceIssueId: issue.issueId, destinationAuthority: repoKey, reason: "discard" };
+    const request = { operationId: "move-discard", actor: "pm", sourceIssueId: issue.issueId, destinationAuthority: repoKey, reason: "discard" };
     await stageMove(context, request);
     expect(await discardMove(context, request)).toMatchObject({ phase: "discarded", resumedFrom: "staged" });
     expect(await getIssue(context, issue.issueId)).toMatchObject({ id: issue.issueId });

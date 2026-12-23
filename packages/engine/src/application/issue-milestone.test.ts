@@ -37,7 +37,7 @@ function issueRevision(id: string): number {
   const row = db.prepare("select revision from issues where id=?").get(id) as { revision: number };
   return row.revision;
 }
-function mutation(id: string, expectedRevision: number, expectedStoreRevision = revision(), actor = "project-manager") {
+function mutation(id: string, expectedRevision: number, expectedStoreRevision = revision(), actor = "pm") {
   return { operationId: id, actor, expectedRevision, expectedStoreRevision };
 }
 let milestoneId = "";
@@ -69,7 +69,7 @@ describe("issue milestone association", () => {
     expect((await listIssues(context, {})).items[0]?.milestoneId).toBeNull();
     expect((await getIssue(context, "milestone-assignment-issue")).milestoneId).toBeNull();
   });
-  test("successful assignment authorizes by the project-manager seat and advances both revisions once", async () => {
+  test("successful assignment authorizes by the pm seat and advances both revisions once", async () => {
     const made = await addMilestone(context, { name: `Milestone ${++issueNumber}`, effortSessions: null, ordinal: issueNumber }, { operationId: crypto.randomUUID(), expectedStoreRevision: revision() });
     milestoneId = made.milestoneId;
     const before = revision();
@@ -78,7 +78,7 @@ describe("issue milestone association", () => {
     expect((await getIssue(context, receipt.issueId)).milestoneId).toBe(milestoneId);
     expect((await listIssues(context, {})).items.find((issue) => issue.id === receipt.issueId)?.milestoneId).toBe(milestoneId);
   });
-  test("a non-project-manager actor is refused before payload validation and mutates nothing", async () => {
+  test("a non-pm actor is refused before payload validation and mutates nothing", async () => {
     const before = revision();
     await expect(assignIssueMilestone(context, "milestone-assignment-issue", { milestoneId: null, reason: "clear" }, mutation("milestone-wrong-actor", 2, before, "fullstack-dev"))).rejects.toMatchObject({ code: "issue.scope-refused" });
     // The seat refusal precedes every payload check a blank request would fail.
@@ -124,7 +124,7 @@ describe("issue milestone association", () => {
     const delivered = await addMilestone(context, { name: "Terminal delivered", effortSessions: null, ordinal: ++issueNumber }, { operationId: crypto.randomUUID(), expectedStoreRevision: revision() });
     makeIssue("milestone-terminal-closed");
     const seated = await assignIssueMilestone(context, "milestone-terminal-closed", { milestoneId: delivered.milestoneId, reason: "prepare delivery" }, mutation("milestone-terminal-prepare", 1));
-    await closeIssue(context, seated.issueId, "resolved", { reason: "done", references: ["test"], alignmentRef: "PM acceptance" }, { actor: "project-manager", operationId: "milestone-terminal-close", expectedRevision: seated.revision });
+    await closeIssue(context, seated.issueId, "resolved", { reason: "done", references: ["test"], alignmentRef: "PM acceptance" }, { actor: "pm", operationId: "milestone-terminal-close", expectedRevision: seated.revision });
     await updateMilestone(context, delivered.milestoneId, { status: "active" }, { operationId: crypto.randomUUID(), expectedStoreRevision: revision() });
     await updateMilestone(context, delivered.milestoneId, { status: "delivered" }, { operationId: crypto.randomUUID(), expectedStoreRevision: revision() });
     await expect(assignIssueMilestone(context, "milestone-assignment-issue", { milestoneId: delivered.milestoneId, reason: "delivered" }, mutation("milestone-terminal-delivered", issueRevision("milestone-assignment-issue")))).rejects.toMatchObject({ code: "milestone.terminal" });
@@ -147,9 +147,9 @@ describe("issue milestone association", () => {
   test("capture and close paths preserve existing milestone membership", async () => {
     const made = await addMilestone(context, { name: `Membership ${++issueNumber}`, effortSessions: null, ordinal: issueNumber }, { operationId: crypto.randomUUID(), expectedStoreRevision: revision() });
     const assigned = await assignIssueMilestone(context, "milestone-membership-issue", { milestoneId: made.milestoneId, reason: "associate" }, mutation("milestone-membership-assign", 1));
-    const capture = await captureIssue(context, { title: "Captured", kind: "bug", severity: "low", impact: "impact", acceptance: "acceptance", sourceIdentity: "milestone", rootCauseKey: "capture", acceptanceKey: "capture", occurrenceKey: "milestone-capture", sourceKind: "test", location: "test", observedBehavior: "observed", evidence: [], discoveredAt: "2026-09-29T00:00:00Z" }, { actor: "project-manager", operationId: "milestone-capture-op" });
+    const capture = await captureIssue(context, { title: "Captured", kind: "bug", severity: "low", impact: "impact", acceptance: "acceptance", sourceIdentity: "milestone", rootCauseKey: "capture", acceptanceKey: "capture", occurrenceKey: "milestone-capture", sourceKind: "test", location: "test", observedBehavior: "observed", evidence: [], discoveredAt: "2026-09-29T00:00:00Z" }, { actor: "pm", operationId: "milestone-capture-op" });
     expect((await getIssue(context, assigned.issueId)).milestoneId).toBe(made.milestoneId);
-    const closed = await closeIssue(context, assigned.issueId, "resolved", { reason: "done", references: ["test"], alignmentRef: "PM acceptance" }, { actor: "project-manager", operationId: "milestone-close", expectedRevision: assigned.revision });
+    const closed = await closeIssue(context, assigned.issueId, "resolved", { reason: "done", references: ["test"], alignmentRef: "PM acceptance" }, { actor: "pm", operationId: "milestone-close", expectedRevision: assigned.revision });
     expect(capture.created).toBe(true);
     expect(closed.revision).toBe(assigned.revision + 1);
     expect((await getIssue(context, assigned.issueId)).milestoneId).toBe(made.milestoneId);
@@ -189,7 +189,7 @@ describe("removeMilestone", () => {
       "milestone-assignment-issue",
       "resolved",
       { reason: "settled for the removal fixture", references: ["issue-milestone.test.ts"], alignmentRef: "PM acceptance" },
-      { actor: "project-manager", operationId: "remove-held-close", expectedRevision: assigned.revision },
+      { actor: "pm", operationId: "remove-held-close", expectedRevision: assigned.revision },
     );
     const retiredRefusal = await removeMilestone(context, held.milestoneId, {
       operationId: "remove-held-retired",

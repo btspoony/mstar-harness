@@ -9,10 +9,10 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
 import { parseDocument } from "yaml";
-import { CANONICAL_ROLE_IDS, LEAD_ROLE_ID } from "../packages/engine/src/domains/lint/role-inventory.ts";
+import { CANONICAL_ROLE_IDS } from "../packages/engine/src/domains/lint/role-inventory.ts";
 
 const ROOT = join(import.meta.dir, "..");
-const LEAF_ROLE_IDS = CANONICAL_ROLE_IDS.filter((roleId) => roleId !== LEAD_ROLE_ID).sort();
+const LEAF_ROLE_IDS = [...CANONICAL_ROLE_IDS].sort();
 const PRIMARY_OVERLAYS = ["packages/opencode-v2/agents/orchestrator.md"] as const;
 
 const ROUTING_PROCEDURE =
@@ -39,44 +39,6 @@ function parseDirective(body: string): { roleId: string | null } | null {
 
 function namedRoleIds(text: string): string[] {
   return CANONICAL_ROLE_IDS.filter((roleId) => new RegExp(`(^|[^a-z0-9-])${roleId}([^a-z0-9-]|$)`).test(text));
-}
-
-function namedLeadIdentity(body: string): string | undefined {
-  return /\byou\s+are\s+`?([a-z0-9]+(?:-[a-z0-9]+)*)`?/i.exec(body)?.[1];
-}
-
-/** Every `k=v` the lead shell publishes, across its parameter lines: the
- * complete projection, so a dropped or changed parameter (role_id, mode, …) is
- * drift rather than an unreported difference.
- * see docs/adr/implemented/architecture/2026-12-09-one-line-agent-role-binding.md */
-function leadParameters(body: string): Record<string, string> {
-  const parameters: Record<string, string> = {};
-  for (const line of body.matchAll(/^- Role parameters:(.*)$/gm)) {
-    for (const token of line[1]!.matchAll(/`([^`]+)`/g)) {
-      const [key, ...value] = token[1]!.split("=");
-      if (key === undefined || key.trim() === "") continue;
-      parameters[key.trim()] = value.join("=").trim();
-    }
-  }
-  return parameters;
-}
-
-/** The lead shell's binding facts: the identity it names, the role reference and
- * parameters it publishes, and the startup order it prescribes.
- * see docs/adr/implemented/architecture/2026-12-09-one-line-agent-role-binding.md */
-function leadBinding(body: string): {
-  identity?: string;
-  reference?: string;
-  parameters: Record<string, string>;
-  loadOrder: string[];
-} {
-  const startup = body.slice(body.indexOf("## Mandatory First Steps"));
-  return {
-    identity: namedLeadIdentity(body),
-    reference: /^- Role reference: `([^`]+)`/m.exec(body)?.[1],
-    parameters: leadParameters(body),
-    loadOrder: [...startup.matchAll(/→\s+`([^`]+)`/g)].map((match) => match[1]!),
-  };
 }
 
 type Shell = { frontmatter: Record<string, unknown>; body: string };
@@ -136,58 +98,18 @@ describe("mirror parity semantics", () => {
       `---\n${order === "name-first" ? "name: code-reviewer\nmode: subagent" : "mode: subagent\nname: code-reviewer"}\ndescription: review\ntools:\n  write: true\npermission:\n  task:\n    "*": deny\n---\n${body}\n`,
       "fixture",
     );
-  const LEAD_BODY = [
-    "You are `project-manager`.",
-    "",
-    "The lead plans and dispatches the round.",
-    "",
-    "## Role reference",
-    "",
-    "- Role reference: `references/project-manager.md`",
-    "- Role parameters: `role_id=project-manager`, `mode=primary`",
-    "",
-    "## Mandatory First Steps",
-    "",
-    "1. `mstar-harness-core` → `mstar-roles` → `references/project-manager.md`",
-  ].join("\n");
-  const leadShell = (body: string, mode = "primary"): Shell => parseShell(`---\nname: project-manager\nmode: ${mode}\n---\n${body}\n`, "fixture");
-
   test("reordered YAML keys and a harmless prose reflow are the same binding", () => {
     const canonical = LEAF_SHELL("name-first", "Use the drt skill and act as code-reviewer.");
     const published = LEAF_SHELL("mode-first", "Use the drt skill and act as\ncode-reviewer.");
     expect(bindingDrift(published, canonical)).toEqual([]);
   });
 
-  test("lead identity, reference, parameters and load order survive a prose reflow", () => {
-    const canonical = leadShell(LEAD_BODY);
-    const reflowed = leadShell(LEAD_BODY.replace("The lead plans and dispatches the round.", "The lead plans and\ndispatches the round."));
-    expect(bindingDrift(reflowed, canonical)).toEqual([]);
-  });
-
-  test("a changed directive or lead reference is reported as binding drift", () => {
+  test("a changed directive is reported as binding drift", () => {
     const canonical = LEAF_SHELL("name-first", "Use the drt skill and act as code-reviewer.");
     const wrongRole = LEAF_SHELL("name-first", "Use the drt skill and act as architect.");
     const directiveDrift = bindingDrift(wrongRole, canonical);
     expect(directiveDrift.some((row) => row.startsWith("directive"))).toBe(true);
     expect(directiveDrift.some((row) => row.includes("code-reviewer"))).toBe(true);
-
-    const referenceDrift = bindingDrift(
-      leadShell(LEAD_BODY.replace("- Role reference: `references/project-manager.md`", "- Role reference: `references/architect.md`")),
-      leadShell(LEAD_BODY),
-    );
-    expect(referenceDrift.some((row) => row.startsWith("lead"))).toBe(true);
-    expect(referenceDrift.every((row) => row.includes("architect"))).toBe(true);
-    expect(referenceDrift.some((row) => row.startsWith("metadata"))).toBe(false);
-  });
-
-  test("the lead parameter projection is complete and its mode is binding", () => {
-    expect(leadBinding(LEAD_BODY).parameters).toEqual({ role_id: "project-manager", mode: "primary" });
-    const canonical = leadShell(LEAD_BODY);
-    const parameterDrift = bindingDrift(leadShell(LEAD_BODY.replace("`mode=primary`", "`mode=subagent`")), canonical);
-    expect(parameterDrift.some((row) => row.startsWith("lead") && row.includes("subagent"))).toBe(true);
-    const modeDrift = bindingDrift(leadShell(LEAD_BODY, "subagent"), canonical);
-    expect(modeDrift.some((row) => row.startsWith("metadata") && row.includes("subagent"))).toBe(true);
-    expect(modeDrift.some((row) => row.startsWith("lead"))).toBe(false);
   });
 
   test("permission rule order is part of the binding", () => {
@@ -208,9 +130,8 @@ describe("mirror parity semantics", () => {
 describe("canonical root leaf shells", () => {
   const shells = stems("agents", ".md");
 
-  test("one subagent shell per canonical leaf role, and none for the lead", () => {
+  test("one subagent shell per canonical leaf role", () => {
     expect(shells).toEqual(LEAF_ROLE_IDS);
-    expect(shells).not.toContain(LEAD_ROLE_ID);
   });
 
   for (const roleId of LEAF_ROLE_IDS) {
@@ -316,8 +237,7 @@ function generatedFailure(mirror: string, packageName: string, error: unknown): 
 }
 
 /** A shell's binding facts: parsed metadata, permission rules, the directive it
- * teaches, the identities its prose names, and — for the lead — its identity,
- * reference, parameters and startup load order. Ordinary metadata key order and
+ * teaches, and the identities its prose names. Ordinary metadata key order and
  * prose wrapping are spelling, not facts.
  * see docs/adr/implemented/architecture/2026-12-09-one-line-agent-role-binding.md */
 function bindingFacts(shell: Shell): Record<string, unknown> {
@@ -327,7 +247,6 @@ function bindingFacts(shell: Shell): Record<string, unknown> {
     ...(permission === undefined ? {} : { permission }),
     directive: parseDirective(shell.body.replace(/\s+/g, " ").trim()),
     named: namedRoleIds(shell.body),
-    ...(shell.frontmatter["name"] === LEAD_ROLE_ID ? { lead: leadBinding(shell.body) } : {}),
   };
 }
 

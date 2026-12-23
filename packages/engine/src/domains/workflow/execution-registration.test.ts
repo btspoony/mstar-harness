@@ -157,7 +157,7 @@ function planRequest(options: {
   writePlanDocument(options.context.harnessDir, planId, title);
   return {
     operationId: options.operationId,
-    actor: "project-manager",
+    actor: "pm",
     workflow: {
       kind: "plan",
       workflowId,
@@ -183,7 +183,7 @@ function iterationRequest(fixture: Fixture, iterationId: string, operationId: st
   writePlanDocument(fixture.context.harnessDir, row.id, row.title);
   return {
     operationId,
-    actor: "project-manager",
+    actor: "pm",
     workflow: {
       kind: "iteration",
       workflowId: iterationId,
@@ -448,7 +448,7 @@ describe("execution-registration", () => {
     writePlanDocument(fixture.context.harnessDir, planId, `Plan ${planId}`);
     return {
       operationId,
-      actor: "project-manager",
+      actor: "pm",
       workflow: {
         kind: "iteration" as const,
         workflowId: iterationId,
@@ -576,7 +576,7 @@ describe("execution-registration", () => {
     writeReviewedCompass(fixture.context.harnessDir, iterationId);
     const request = iterationRequest(fixture, iterationId, "op-deleted-docs");
     const context: ExecutionContext = { ...fixture.context, caller: { ...fixture.caller, workflowId: iterationId } };
-    const shipped = { actor: "project-manager", workflow: request.workflow, operationId: request.operationId };
+    const shipped = { actor: "pm", workflow: request.workflow, operationId: request.operationId };
     const committed = await registerShippedExecution(context, { ...shipped, expected: fixture.rootToken });
     const accepted = await footprint(fixture.context);
 
@@ -597,7 +597,7 @@ describe("execution-registration", () => {
     const fixture = await activeFixture("plan-document-deleted");
     const reviewed = planRequest({ context: fixture.context, operationId: "op-plan-document-deleted" });
     const context: ExecutionContext = { ...fixture.context, caller: fixture.caller };
-    const shipped = { actor: "project-manager", workflow: reviewed.workflow, operationId: reviewed.operationId };
+    const shipped = { actor: "pm", workflow: reviewed.workflow, operationId: reviewed.operationId };
     const committed = await registerShippedExecution(context, { ...shipped, expected: fixture.rootToken });
     const accepted = await footprint(fixture.context);
 
@@ -622,7 +622,7 @@ describe("execution-registration", () => {
     const fixture = await activeFixture("plan-document-changed");
     const reviewed = planRequest({ context: fixture.context, operationId: "op-plan-document-changed" });
     const context: ExecutionContext = { ...fixture.context, caller: fixture.caller };
-    const shipped = { actor: "project-manager", workflow: reviewed.workflow, operationId: reviewed.operationId };
+    const shipped = { actor: "pm", workflow: reviewed.workflow, operationId: reviewed.operationId };
     const committed = await registerShippedExecution(context, { ...shipped, expected: fixture.rootToken });
     const accepted = await footprint(fixture.context);
 
@@ -669,7 +669,7 @@ describe("execution-registration", () => {
       { ...fixture.context, caller: { ...fixture.caller, workflowId: iterationId } },
       {
         operationId: "op-iteration-compass-alias",
-        actor: "project-manager",
+        actor: "pm",
         workflow: {
           kind: "iteration",
           workflowId: iterationId,
@@ -705,7 +705,7 @@ describe("execution-registration", () => {
     const context: ExecutionContext = { ...fixture.context, caller: { ...fixture.caller, workflowId: iterationId } };
     const request: IterationRegistrationRequest = {
       operationId: "op-iteration-compass-alias-replay",
-      actor: "project-manager",
+      actor: "pm",
       workflow: {
         kind: "iteration",
         workflowId: iterationId,
@@ -954,7 +954,7 @@ describe("execution-registration \u2014 recovery-first registration", () => {
     writePlanDocument(fixture.context.harnessDir, row.id, row.title);
     const identity = canonicalRegistrationIdentity({
       operationId: "op-identity-form",
-      actor: "project-manager",
+      actor: "pm",
       workflow: {
         kind: "iteration",
         workflowId: iterationId,
@@ -983,7 +983,7 @@ describe("execution-registration \u2014 recovery-first registration", () => {
     const reviewed = planRequest({ context: fixture.context, operationId: "unused-shipped-operation" });
     const context: ExecutionContext = { ...fixture.context, caller: fixture.caller };
     const receipt = await registerShippedExecution(context, {
-      actor: "project-manager",
+      actor: "pm",
       workflow: reviewed.workflow,
       expected: fixture.rootToken,
     });
@@ -998,7 +998,7 @@ describe("execution-registration \u2014 recovery-first registration", () => {
     const fixture = await activeFixture("shipped-registration-replay");
     const reviewed = planRequest({ context: fixture.context, operationId: "unused-shipped-replay" });
     const context: ExecutionContext = { ...fixture.context, caller: fixture.caller };
-    const constraints = { actor: "project-manager", workflow: reviewed.workflow, expected: fixture.rootToken };
+    const constraints = { actor: "pm", workflow: reviewed.workflow, expected: fixture.rootToken };
     const accepted = await registerShippedExecution(context, constraints);
     const registered = await footprint(fixture.context);
     expect(registered).toMatchObject({ root_revision: 2, operations: 1 });
@@ -1012,13 +1012,13 @@ describe("execution-registration \u2014 recovery-first registration", () => {
     const fixture = await activeFixture("shipped-registration-stale");
     const first = planRequest({ context: fixture.context, operationId: "op-shipped-first" });
     const context: ExecutionContext = { ...fixture.context, caller: fixture.caller };
-    await registerShippedExecution(context, { actor: "project-manager", workflow: first.workflow });
+    await registerShippedExecution(context, { actor: "pm", workflow: first.workflow });
 
     const second = planRequest({ context: fixture.context, operationId: "op-shipped-second", workflowId: WORKFLOW_ID_ALT, planId: PLAN_ID_ALT });
     const secondContext: ExecutionContext = { ...fixture.context, caller: { ...fixture.caller, workflowId: WORKFLOW_ID_ALT } };
     const staleRoot = await refusalOf(() =>
       registerShippedExecution(secondContext, {
-        actor: "project-manager",
+        actor: "pm",
         workflow: second.workflow,
         expected: fixture.rootToken,
       }),
@@ -1029,7 +1029,7 @@ describe("execution-registration \u2014 recovery-first registration", () => {
 
     const current = await readExecutionState(fixture.context);
     const accepted = await registerShippedExecution(secondContext, {
-      actor: "project-manager",
+      actor: "pm",
       workflow: second.workflow,
       expected: current.token,
     });
