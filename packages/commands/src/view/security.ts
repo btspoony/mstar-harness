@@ -223,9 +223,22 @@ export function resolveSandboxPath(
   sandbox: SandboxRoute,
   capability: string,
   rel: string,
+  targetScope?: { root: ViewRoot; relPath: string; standalone?: boolean },
 ): SandboxResolution {
   const cap = sandbox.capabilities.find((entry) => entry.capability === capability);
   if (!cap) return refusalForCapability(`/sandbox/${capability}/`, "unknown sandbox capability");
+  if (targetScope && (cap.root !== targetScope.root || cap.packetRelPath !== targetScope.relPath)) {
+    return {
+      ok: false,
+      refusal: makeRefusal(
+        403,
+        "view.target-out-of-scope",
+        `/sandbox/${capability}/`,
+        "sandbox capability belongs to a bundle outside the active --target selection",
+        "restart mstar view serve with --target for that bundle, or omit --target to browse all packets",
+      ),
+    };
+  }
   const shown = `${cap.root}/${cap.packetRelPath}/${cap.prototypeDir}/${rel}`;
   const decoded = decodeSandboxRel(rel);
   if (!decoded) return refusalForCapability(shown, "sandbox path escapes the prototype directory");

@@ -1,6 +1,6 @@
 import { existsSync, watch, type FSWatcher } from "node:fs";
 import { dirname } from "node:path";
-import type { ViewRoots } from "@mstar-harness/engine/view";
+import type { ViewRoot, ViewRoots } from "@mstar-harness/engine/view";
 
 const DEBOUNCE_MS = 40;
 const HEARTBEAT_MS = 15_000;
@@ -28,11 +28,22 @@ export type ViewEventHub = {
   close(): void;
 };
 
+export type ViewEventScope = { root: ViewRoot; relPath: string };
+export type ViewEventHubOptions = { scope?: ViewEventScope };
+
+export function matchesScope(filename: string | null, scope: ViewEventScope | undefined): boolean {
+  if (!scope) return true;
+  if (typeof filename !== "string" || filename.length === 0) return false;
+  const normalized = filename.replace(/\\/g, "/");
+  return normalized === scope.relPath || normalized.startsWith(`${scope.relPath}/`);
+}
+
 /**
- * Watch the three open roots and broadcast content-free `update` notices.
- * Only the fact that something changed is sent, never file paths or contents.
+ * Watch the three open roots (or only the scoped target root and relPath) and
+ * broadcast content-free `update` notices without file paths or contents.
  */
-export function createViewEventHub(roots: ViewRoots): ViewEventHub {
+export function createViewEventHub(roots: ViewRoots, options?: ViewEventHubOptions): ViewEventHub {
+  const scope = options?.scope;
   const subscribers = new Set<Subscriber>();
   const debounces: Partial<Record<ViewEventType, ReturnType<typeof setTimeout>>> = {};
   let closed = false;
@@ -54,7 +65,9 @@ export function createViewEventHub(roots: ViewRoots): ViewEventHub {
     debounces[type] = timer;
   };
 
-  const rootWatches: RootWatch[] = Object.values(roots).map((root) => ({
+  const watchedRoots = scope !== undefined ? [roots[scope.root]] : Object.values(roots);
+  const activeFilter = scope;
+  const rootWatches: RootWatch[] = watchedRoots.map((root) => ({
     root,
     watcher: undefined,
     watchedPath: undefined,
@@ -103,7 +116,10 @@ export function createViewEventHub(roots: ViewRoots): ViewEventHub {
     if (existsSync(entry.root)) {
       if (entry.watchedPath === entry.root) return;
       closeWatcher(entry);
-      watchPath(entry, entry.root, true, (filename) => schedule(eventTypeForFilename(filename)));
+      watchPath(entry, entry.root, true, (filename) => {
+        if (!matchesScope(filename, activeFilter)) return;
+        schedule(eventTypeForFilename(filename));
+      });
       return;
     }
     const ancestor = nearestExisting(entry.root);
@@ -113,7 +129,10 @@ export function createViewEventHub(roots: ViewRoots): ViewEventHub {
       if (closed) return;
       if (existsSync(entry.root)) {
         closeWatcher(entry);
-        watchPath(entry, entry.root, true, (filename) => schedule(eventTypeForFilename(filename)));
+        watchPath(entry, entry.root, true, (filename) => {
+          if (!matchesScope(filename, activeFilter)) return;
+          schedule(eventTypeForFilename(filename));
+        });
         schedule("update");
         return;
       }

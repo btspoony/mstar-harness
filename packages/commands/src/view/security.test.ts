@@ -191,6 +191,15 @@ describe("canonical three-root jail", () => {
     refusalOf(resolveSandboxPath(sandbox, "unknown-cap", "p2.html"));
     refusalOf(resolveSandboxPath(sandbox, "cap-notes-demo", "/etc/passwd"));
     refusalOf(resolveSandboxPath(sandbox, "cap-notes-demo", "..%2Fother%2Fprototypes%2Fp2.html"));
+
+    const targetScope = { root: "notes" as const, relPath: "2026-12-23/demo" };
+    const scopedOwn = resolveSandboxPath(sandbox, "cap-notes-demo", "p2.html", targetScope);
+    expect(scopedOwn.ok).toBe(true);
+    const scopedForeign = refusalOf(resolveSandboxPath(sandbox, "cap-notes-other", "p2.html", targetScope));
+    expect(scopedForeign.code).toBe("view.target-out-of-scope");
+    expect(scopedForeign.recovery).toContain("--target");
+    const scopedUnknown = refusalOf(resolveSandboxPath(sandbox, "unknown-cap", "p2.html", targetScope));
+    expect(scopedUnknown.code).toBe("view.out-of-root");
   });
 
   test("refuses Markdown and credential files from the sandbox even at bundle root", () => {

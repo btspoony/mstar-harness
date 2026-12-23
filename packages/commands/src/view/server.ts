@@ -1,12 +1,18 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { networkInterfaces } from "node:os";
-import { extname, resolve } from "node:path";
+import { basename, extname, isAbsolute, join, resolve } from "node:path";
 import type { Socket } from "node:net";
 import { resolveHarnessDir } from "@mstar-harness/engine/kernel";
-import { renderViewMarkdown, resolveViewRoots, type ViewRoots } from "@mstar-harness/engine/view";
+import {
+  isContainedPath,
+  renderViewMarkdown,
+  resolveViewRoots,
+  type ViewRoot,
+  type ViewRoots,
+} from "@mstar-harness/engine/view";
 import { viewCss, viewHtml, viewJs } from "./assets.generated.js";
 import {
   appendDecision,
@@ -39,7 +45,168 @@ export type StartViewOptions = {
   readOnly?: boolean;
   trustProxy?: boolean;
   target?: string;
+  file?: string;
 };
+
+type TargetLock = {
+  bundleId: string;
+  root: ViewRoot;
+  relPath: string;
+  standalone: boolean;
+  initialFile?: string;
+};
+
+const VIEW_ROOT_NAMES = new Set<ViewRoot>(["notes", "iterations", "evidence"]);
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
+const TARGET_OUT_OF_SCOPE_RECOVERY =
+  "restart mstar view serve with --target for that bundle, or omit --target to browse all packets";
+
+/** Percent-encode each segment of a root-relative path while keeping `/` separators. */
+export function encodeViewRelPath(relPath: string): string {
+  return relPath.split("/").map((segment) => encodeURIComponent(segment)).join("/");
+}
+
+/** Convert a root-relative client file path to the packet-relative `?file=` query value. */
+export function toQueryFileParam(
+  target: { relPath: string; standalone?: boolean },
+  clientFileRelPath: string,
+): string {
+  if (target.standalone === true || clientFileRelPath === target.relPath) {
+    return basename(clientFileRelPath);
+  }
+  const prefix = `${target.relPath}/`;
+  return clientFileRelPath.startsWith(prefix)
+    ? clientFileRelPath.slice(prefix.length)
+    : clientFileRelPath;
+}
+
+function canonicalTargetPath(target: Pick<TargetLock, "root" | "relPath">): string {
+  return `/p/${target.root}/${encodeViewRelPath(target.relPath)}`;
+}
+
+function isValidViewRoot(value: string): value is ViewRoot {
+  return VIEW_ROOT_NAMES.has(value as ViewRoot);
+}
+
+function isCleanRelPath(relPath: string): boolean {
+  if (relPath.length === 0 || CONTROL_CHAR_RE.test(relPath) || relPath.includes("\\")) return false;
+  if (relPath.startsWith("/") || isAbsolute(relPath)) return false;
+  return relPath.split("/").every((segment) => segment !== "" && segment !== "." && segment !== "..");
+}
+
+function parseDeeplinkPath(pathname: string): { root: ViewRoot; relPath: string } | null {
+  const rest = pathname.slice("/p/".length);
+  const slash = rest.indexOf("/");
+  if (slash <= 0) return null;
+  const root = rest.slice(0, slash);
+  if (!isValidViewRoot(root)) return null;
+  const rawRel = rest.slice(slash + 1);
+  if (rawRel.length === 0) return null;
+  const segments: string[] = [];
+  for (const rawSeg of rawRel.split("/")) {
+    if (rawSeg.length === 0) return null;
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(rawSeg);
+    } catch {
+      return null;
+    }
+    if (
+      decoded === "" ||
+      decoded === "." ||
+      decoded === ".." ||
+      CONTROL_CHAR_RE.test(decoded) ||
+      decoded.includes("\\") ||
+      decoded.includes("/")
+    ) {
+      return null;
+    }
+    segments.push(decoded);
+  }
+  return { root, relPath: segments.join("/") };
+}
+
+function isTargetMember(target: TargetLock, root: string, relPath: string): boolean {
+  if (root !== target.root) return false;
+  if (target.standalone) return relPath === target.relPath;
+  return relPath.startsWith(`${target.relPath}/`);
+}
+
+function canonicalFsPath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+function isPathInTargetLock(
+  roots: ViewRoots,
+  target: TargetLock,
+  root: string,
+  relPath: string,
+  absolutePath: string,
+): boolean {
+  if (!isTargetMember(target, root, relPath)) return false;
+  const canonicalTarget = canonicalFsPath(join(roots[target.root], target.relPath));
+  const canonicalFile = canonicalFsPath(absolutePath);
+  if (target.standalone) return canonicalFile === canonicalTarget;
+  return canonicalFile !== canonicalTarget && isContainedPath(canonicalTarget, canonicalFile);
+}
+
+function selectLockedTarget(ctx: RequestContext, targetLock: TargetLock) {
+  const targetOnDisk = join(ctx.roots[targetLock.root], targetLock.relPath);
+  if (!existsSync(targetOnDisk)) {
+    ctx.catalog.invalidate();
+    return {
+      ok: false as const,
+      refusal: makeRefusal(
+        404,
+        "view.target-not-found",
+        targetLock.bundleId,
+        `target bundle ${JSON.stringify(targetLock.bundleId)} is no longer available`,
+        TARGET_OUT_OF_SCOPE_RECOVERY,
+      ),
+    };
+  }
+  const catalog = ctx.catalog.get();
+  const packet = catalog.packets.find((candidate) => candidate.bundleId === targetLock.bundleId);
+  if (!packet) {
+    return {
+      ok: false as const,
+      refusal: makeRefusal(
+        404,
+        "view.target-not-found",
+        targetLock.bundleId,
+        `target bundle ${JSON.stringify(targetLock.bundleId)} is no longer available`,
+        TARGET_OUT_OF_SCOPE_RECOVERY,
+      ),
+    };
+  }
+  return {
+    ok: true as const,
+    packets: [packet],
+    decisions: catalog.decisions.filter((decision) => decision.bundleId === packet.bundleId),
+    allDecisions: catalog.allDecisions.filter((decision) => decision.bundleId === packet.bundleId),
+  };
+}
+
+function verifySingleToken(url: URL, session: ViewSession): boolean {
+  const tokens = url.searchParams.getAll("token");
+  return tokens.length === 1 && safeEqual(tokens[0]!, session.token);
+}
+
+function targetOutOfScopeRefusal(path: string, reason: string) {
+  return makeRefusal(403, "view.target-out-of-scope", path, reason, TARGET_OUT_OF_SCOPE_RECOVERY);
+}
+
+function buildRedirectLocation(basePath: string, query: URLSearchParams, defaultFile?: string): string {
+  const next = new URLSearchParams(query);
+  next.delete("token");
+  if (defaultFile !== undefined && !next.has("file")) next.set("file", defaultFile);
+  const qs = next.toString();
+  return qs.length > 0 ? `${basePath}?${qs}` : basePath;
+}
 
 export type RunningView = { url: string; port: number; close(): Promise<void> };
 
@@ -208,7 +375,7 @@ type RequestContext = {
   roots: ViewRoots;
   readOnly: boolean;
   lang: StartViewOptions["lang"];
-  target: string | undefined;
+  targetLock: TargetLock | undefined;
   catalog: PacketCatalogCache;
 };
 
@@ -246,9 +413,18 @@ function handleSandbox(ctx: RequestContext): void {
   }
   const rel = rest.slice(slash + 1);
   const catalog = ctx.catalog.get();
-  const resolved = resolveSandboxPath({ roots: ctx.roots, capabilities: catalog.capabilities }, capability, rel);
+  const resolved = resolveSandboxPath(
+    { roots: ctx.roots, capabilities: catalog.capabilities },
+    capability,
+    rel,
+    ctx.targetLock ? { root: ctx.targetLock.root, relPath: ctx.targetLock.relPath } : undefined,
+  );
   if (!resolved.ok) {
     sendRefusal(res, resolved.refusal);
+    return;
+  }
+  if (ctx.targetLock && !isPathInTargetLock(ctx.roots, ctx.targetLock, resolved.root, resolved.relPath, resolved.absolutePath)) {
+    sendRefusal(res, targetOutOfScopeRefusal(`${resolved.root}/${resolved.relPath}`, "sandbox asset is outside the active --target selection"));
     return;
   }
   let bytes: Buffer;
@@ -274,18 +450,34 @@ function handleViewAsset(ctx: RequestContext): void {
   const raw = url.pathname.slice("/view/".length);
   const slash = raw.indexOf("/");
   if (slash <= 0) {
+    if (ctx.targetLock) {
+      sendRefusal(res, targetOutOfScopeRefusal(url.pathname, "view asset is outside the active --target selection"));
+      return;
+    }
     sendRefusal(res, makeRefusal(403, "view.out-of-root", url.pathname, "view asset request is missing a root or path", "open the file from the packet view"));
     return;
   }
   const root = raw.slice(0, slash);
   const decoded = decodeSegmentPath(raw.slice(slash + 1));
   if (decoded === null) {
+    if (ctx.targetLock) {
+      sendRefusal(res, targetOutOfScopeRefusal(url.pathname, "view asset is outside the active --target selection"));
+      return;
+    }
     sendRefusal(res, makeRefusal(403, "view.out-of-root", url.pathname, "view asset path is malformed", "open the file from the packet view"));
+    return;
+  }
+  if (ctx.targetLock && (!isValidViewRoot(root) || !isCleanRelPath(decoded) || !isTargetMember(ctx.targetLock, root, decoded))) {
+    sendRefusal(res, targetOutOfScopeRefusal(`${root}/${decoded}`, "view asset is outside the active --target selection"));
     return;
   }
   const resolved = resolveViewDocumentRequest(ctx.roots, { root: root as never, relPath: decoded });
   if (!resolved.ok) {
     sendRefusal(res, resolved.refusal);
+    return;
+  }
+  if (ctx.targetLock && !isPathInTargetLock(ctx.roots, ctx.targetLock, resolved.root, resolved.relPath, resolved.absolutePath)) {
+    sendRefusal(res, targetOutOfScopeRefusal(`${resolved.root}/${resolved.relPath}`, "view asset is outside the active --target selection"));
     return;
   }
   const ext = extname(resolved.relPath).toLowerCase();
@@ -350,25 +542,21 @@ async function handlePostDecision(ctx: RequestContext): Promise<void> {
     sendRefusal(res, makeRefusal(403, "view.invalid-decision", "/api/decisions", "decision payload does not match the accepted shape", "reload the workbench and submit the decision form again"));
     return;
   }
-  const selected = selectViewTarget(ctx.catalog.get(), ctx.target);
+  if (ctx.targetLock && input.bundleId !== ctx.targetLock.bundleId) {
+    sendRefusal(
+      res,
+      targetOutOfScopeRefusal(input.bundleId, "bundle is outside the active --target selection"),
+    );
+    return;
+  }
+  const selected = ctx.targetLock
+    ? selectLockedTarget(ctx, ctx.targetLock)
+    : selectViewTarget(ctx.catalog.get(), undefined);
   if (!selected.ok) {
     sendRefusal(res, selected.refusal);
     return;
   }
   const allowed = new Set(selected.packets.map((packet) => packet.bundleId));
-  if ((ctx.target?.trim() ?? "") !== "" && !allowed.has(input.bundleId)) {
-    sendRefusal(
-      res,
-      makeRefusal(
-        403,
-        "view.target-out-of-scope",
-        input.bundleId,
-        "bundle is outside the active --target selection",
-        "restart mstar view with --target for this bundle or submit a decision for the selected packet",
-      ),
-    );
-    return;
-  }
   const result = appendDecision(ctx.roots, input, { readOnly: ctx.readOnly });
   if (!result.ok) {
     sendRefusal(res, result.refusal);
@@ -385,9 +573,17 @@ function handleDocument(ctx: RequestContext): void {
   const { res, url } = ctx;
   const root = url.searchParams.get("root") ?? "";
   const relPath = url.searchParams.get("relPath") ?? "";
+  if (ctx.targetLock && (!isValidViewRoot(root) || !isCleanRelPath(relPath) || !isTargetMember(ctx.targetLock, root, relPath))) {
+    sendRefusal(res, targetOutOfScopeRefusal(`${root}/${relPath}`, "document is outside the active --target selection"));
+    return;
+  }
   const resolved = resolveViewDocumentRequest(ctx.roots, { root: root as never, relPath });
   if (!resolved.ok) {
     sendRefusal(res, resolved.refusal);
+    return;
+  }
+  if (ctx.targetLock && !isPathInTargetLock(ctx.roots, ctx.targetLock, resolved.root, resolved.relPath, resolved.absolutePath)) {
+    sendRefusal(res, targetOutOfScopeRefusal(`${resolved.root}/${resolved.relPath}`, "document is outside the active --target selection"));
     return;
   }
   if (!/\.(?:md|markdown)$/i.test(resolved.relPath)) {
@@ -442,6 +638,7 @@ function createViewHandler(
   bindHost: string,
   port: number,
   options: StartViewOptions,
+  targetLock: TargetLock | undefined,
   hub: ViewEventHub,
   sseClients: Set<ServerResponse>,
   catalog: PacketCatalogCache,
@@ -472,7 +669,7 @@ function createViewHandler(
       roots,
       readOnly: options.readOnly === true,
       lang: options.lang ?? "auto",
-      target: options.target,
+      targetLock,
       catalog,
     };
 
@@ -485,15 +682,68 @@ function createViewHandler(
         return;
       }
       if (url.searchParams.has("token")) {
-        const token = url.searchParams.get("token") ?? "";
-        if (!safeEqual(token, session.token)) {
+        if (!verifySingleToken(url, session)) {
           sendRefusal(res, makeRefusal(403, "view.invalid-token", pathname, "session token does not match this workbench session", "open the exact URL printed at startup"));
           return;
         }
+        const defaultFile = targetLock?.initialFile !== undefined
+          ? toQueryFileParam(targetLock, targetLock.initialFile)
+          : undefined;
+        const location = targetLock
+          ? buildRedirectLocation(canonicalTargetPath(targetLock), url.searchParams, defaultFile)
+          : buildRedirectLocation("/", url.searchParams);
         res.writeHead(
           302,
           baseHeaders({
-            location: "/",
+            location,
+            "set-cookie": `${cookieName}=${session.token}; Path=/; HttpOnly; SameSite=Lax`,
+          }),
+        );
+        res.end();
+        return;
+      }
+      const cookie = parseCookies(req.headers.cookie)[cookieName];
+      if (!cookie || !safeEqual(cookie, session.token)) {
+        sendRefusal(res, makeRefusal(403, "view.auth-required", pathname, "a valid workbench session cookie is required", "open the exact URL printed at startup to start a session"));
+        return;
+      }
+      if (targetLock) {
+        const defaultFile = targetLock.initialFile !== undefined
+          ? toQueryFileParam(targetLock, targetLock.initialFile)
+          : undefined;
+        const location = buildRedirectLocation(canonicalTargetPath(targetLock), url.searchParams, defaultFile);
+        res.writeHead(302, baseHeaders({ location }));
+        res.end();
+        return;
+      }
+      sendText(res, 200, "text/html; charset=utf-8", htmlShell(session, ctx.lang), { "content-security-policy": WORKBENCH_CSP });
+      return;
+    }
+
+    if (pathname.startsWith("/p/")) {
+      if (method !== "GET") {
+        sendRefusal(res, makeRefusal(403, "view.method-not-allowed", pathname, "only GET is allowed for the workbench shell", "open the workbench URL in a browser"));
+        return;
+      }
+      const parsedDeeplink = parseDeeplinkPath(pathname);
+      if (!parsedDeeplink) {
+        sendRefusal(res, makeRefusal(403, "view.out-of-root", pathname, "deeplink path is invalid", "open a packet deeplink from the workbench URL"));
+        return;
+      }
+      if (targetLock && (parsedDeeplink.root !== targetLock.root || parsedDeeplink.relPath !== targetLock.relPath)) {
+        sendRefusal(res, targetOutOfScopeRefusal(pathname, "deeplink path is outside the active --target selection"));
+        return;
+      }
+      if (url.searchParams.has("token")) {
+        if (!verifySingleToken(url, session)) {
+          sendRefusal(res, makeRefusal(403, "view.invalid-token", pathname, "session token does not match this workbench session", "open the exact URL printed at startup"));
+          return;
+        }
+        const location = buildRedirectLocation(pathname, url.searchParams);
+        res.writeHead(
+          302,
+          baseHeaders({
+            location,
             "set-cookie": `${cookieName}=${session.token}; Path=/; HttpOnly; SameSite=Lax`,
           }),
         );
@@ -552,17 +802,28 @@ function createViewHandler(
           sendRefusal(res, makeRefusal(403, "view.method-not-allowed", pathname, "only GET is allowed for the packet index", "reload the workbench page"));
           return;
         }
-        const selected = selectViewTarget(ctx.catalog.get(), ctx.target);
+        const selected = ctx.targetLock
+          ? selectLockedTarget(ctx, ctx.targetLock)
+          : selectViewTarget(ctx.catalog.get(), undefined);
         if (!selected.ok) {
           sendRefusal(res, selected.refusal);
           return;
         }
-        sendJson(res, 200, { packets: selected.packets, readOnly: ctx.readOnly });
+        const scope = ctx.targetLock
+          ? {
+              mode: "target" as const,
+              bundleId: ctx.targetLock.bundleId,
+              ...(ctx.targetLock.initialFile !== undefined ? { file: ctx.targetLock.initialFile } : {}),
+            }
+          : { mode: "all" as const };
+        sendJson(res, 200, { packets: selected.packets, readOnly: ctx.readOnly, scope });
         return;
       }
       if (pathname === "/api/decisions") {
         if (method === "GET") {
-          const selected = selectViewTarget(ctx.catalog.get(), ctx.target);
+          const selected = ctx.targetLock
+            ? selectLockedTarget(ctx, ctx.targetLock)
+            : selectViewTarget(ctx.catalog.get(), undefined);
           if (!selected.ok) {
             sendRefusal(res, selected.refusal);
             return;
@@ -629,7 +890,10 @@ export async function startView(options: StartViewOptions = {}): Promise<Running
   const bindHost = bind.host;
   const secret = randomBytes(32).toString("hex");
   const initialCatalog = buildPacketCatalog(roots, secret);
-  const preflight = selectViewTarget(initialCatalog, options.target);
+  const preflight = selectViewTarget(initialCatalog, options.target, {
+    roots,
+    ...(options.file !== undefined ? { file: options.file } : {}),
+  });
   if (!preflight.ok) {
     throw Object.assign(new Error(preflight.refusal.reason), {
       code: preflight.refusal.code,
@@ -637,6 +901,17 @@ export async function startView(options: StartViewOptions = {}): Promise<Running
       status: preflight.refusal.status,
     });
   }
+  const hasTarget = (options.target?.trim() ?? "") !== "";
+  const lockedPacket = hasTarget ? preflight.packets[0] : undefined;
+  const targetLock: TargetLock | undefined = lockedPacket
+    ? {
+        bundleId: lockedPacket.bundleId,
+        root: lockedPacket.root,
+        relPath: lockedPacket.relPath,
+        standalone: lockedPacket.standalone === true,
+        ...(preflight.initialFile !== undefined ? { initialFile: preflight.initialFile } : {}),
+      }
+    : undefined;
   const session = createSession();
   const sseClients = new Set<ServerResponse>();
   const sockets = new Set<Socket>();
@@ -659,7 +934,10 @@ export async function startView(options: StartViewOptions = {}): Promise<Running
     });
   });
 
-  const hub = createViewEventHub(roots);
+  const hub = createViewEventHub(
+    roots,
+    targetLock ? { scope: { root: targetLock.root, relPath: targetLock.relPath } } : undefined,
+  );
   const catalog = createPacketCatalogCache(roots, secret, initialCatalog);
   hub.subscribe((payload) => {
     if (payload.startsWith("event: update") || payload.startsWith("event: owner-decision")) {
@@ -672,13 +950,24 @@ export async function startView(options: StartViewOptions = {}): Promise<Running
     bindHost,
     actualPort,
     options,
+    targetLock,
     hub,
     sseClients,
     catalog,
   );
 
   const urlHost = bindHost.includes(":") ? `[${bindHost}]` : bindHost;
-  const url = `http://${urlHost}:${actualPort}/?token=${session.token}`;
+  let url: string;
+  if (targetLock) {
+    const params = new URLSearchParams();
+    if (targetLock.initialFile !== undefined) {
+      params.set("file", toQueryFileParam(targetLock, targetLock.initialFile));
+    }
+    params.set("token", session.token);
+    url = `http://${urlHost}:${actualPort}${canonicalTargetPath(targetLock)}?${params.toString()}`;
+  } else {
+    url = `http://${urlHost}:${actualPort}/?token=${session.token}`;
+  }
 
   let closing: Promise<void> | undefined;
   const close = (): Promise<void> => {

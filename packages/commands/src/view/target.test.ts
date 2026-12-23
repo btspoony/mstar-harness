@@ -117,6 +117,126 @@ describe("view target selector filtering", () => {
     expect(selected.allDecisions.every((decision) => decision.bundleId === "notes:2026-12-23/alpha")).toBe(true);
   });
 
+  test("supports direct file paths for --target across absolute, .mstar, notes, and evidence roots", () => {
+    const harnessDir = makeHarness();
+    writeFile(harnessDir, "notes/2026-12-23/alpha/prototypes/p2.html", "<!doctype html><html><body>p2</body></html>\n");
+    writeFile(harnessDir, "notes/2026-12-23/standalone-note.md", "# Standalone Note\n");
+    writeFile(harnessDir, "evidence/ev-alpha/steering/SM-001.md", "# Steering Memo\n");
+    const roots = resolveViewRoots(harnessDir);
+    const catalog = buildPacketCatalog(roots, "synthetic-target-secret");
+
+    const cases = [
+      {
+        target: join(harnessDir, "notes/2026-12-23/alpha/prototypes/p2.html"),
+        bundleId: "notes:2026-12-23/alpha",
+        initialFile: "2026-12-23/alpha/prototypes/p2.html",
+      },
+      {
+        target: ".mstar/notes/2026-12-23/alpha/prototypes/p2.html",
+        bundleId: "notes:2026-12-23/alpha",
+        initialFile: "2026-12-23/alpha/prototypes/p2.html",
+      },
+      {
+        target: "notes/2026-12-23/alpha/goal-contract.md",
+        bundleId: "notes:2026-12-23/alpha",
+        initialFile: "2026-12-23/alpha/goal-contract.md",
+      },
+      {
+        target: "evidence/ev-alpha/steering/SM-001.md",
+        bundleId: "evidence:ev-alpha",
+        initialFile: "ev-alpha/steering/SM-001.md",
+      },
+      {
+        target: ".mstar/notes/2026-12-23/standalone-note.md",
+        bundleId: "notes:2026-12-23/standalone-note.md",
+        initialFile: "2026-12-23/standalone-note.md",
+      },
+      {
+        target: ".mstar/notes/2026-12-23/alpha",
+        bundleId: "notes:2026-12-23/alpha",
+        initialFile: undefined,
+      },
+    ];
+
+    for (const entry of cases) {
+      const selected = selectViewTarget(catalog, entry.target, { roots });
+      expect(selected.ok, entry.target).toBe(true);
+      if (!selected.ok) continue;
+      expect(selected.packets.map((packet) => packet.bundleId)).toEqual([entry.bundleId]);
+      expect(selected.initialFile).toBe(entry.initialFile);
+    }
+  });
+
+  test("explicit --file overrides derived target file and normalizes packet-relative or root-relative paths", () => {
+    const harnessDir = makeHarness();
+    writeFile(harnessDir, "notes/2026-12-23/alpha/prototypes/p2.html", "<!doctype html><html><body>p2</body></html>\n");
+    const roots = resolveViewRoots(harnessDir);
+    const catalog = buildPacketCatalog(roots, "synthetic-target-secret");
+
+    const overridden = selectViewTarget(catalog, ".mstar/notes/2026-12-23/alpha/prototypes/p2.html", {
+      roots,
+      file: "goal-contract.md",
+    });
+    expect(overridden.ok).toBe(true);
+    if (!overridden.ok) throw new Error("expected explicit --file override");
+    expect(overridden.initialFile).toBe("2026-12-23/alpha/goal-contract.md");
+
+    const rootRelative = selectViewTarget(catalog, "notes:2026-12-23/alpha", {
+      roots,
+      file: "2026-12-23/alpha/prototypes/p2.html",
+    });
+    expect(rootRelative.ok).toBe(true);
+    if (!rootRelative.ok) throw new Error("expected root-relative --file normalization");
+    expect(rootRelative.initialFile).toBe("2026-12-23/alpha/prototypes/p2.html");
+  });
+
+  test("missing, invalid, json, traversal, and targetless --file return 404 view.file-not-found with recovery", () => {
+    const harnessDir = makeHarness();
+    writeFile(harnessDir, "notes/2026-12-23/alpha/manifest.json", '{"ok":true}\n');
+    const roots = resolveViewRoots(harnessDir);
+    const catalog = buildPacketCatalog(roots, "synthetic-target-secret");
+
+    const targetless = selectViewTarget(catalog, undefined, { roots, file: "goal-contract.md" });
+    expect(targetless.ok).toBe(false);
+    if (!targetless.ok) {
+      expect(targetless.refusal.status).toBe(404);
+      expect(targetless.refusal.code).toBe("view.file-not-found");
+      expect(targetless.refusal.recovery).toContain("--target");
+    }
+
+    for (const badFile of [
+      "missing.md",
+      "manifest.json",
+      "../beta/goal-contract.md",
+      "/etc/passwd",
+      "bad\\path.md",
+      "bad\0.md",
+      "2026-12-23/beta/goal-contract.md",
+    ]) {
+      const refused = selectViewTarget(catalog, "notes:2026-12-23/alpha", { roots, file: badFile });
+      expect(refused.ok, badFile).toBe(false);
+      if (refused.ok) continue;
+      expect(refused.refusal.status).toBe(404);
+      expect(refused.refusal.code).toBe("view.file-not-found");
+      expect(refused.refusal.recovery.length).toBeGreaterThan(0);
+    }
+
+    const traversalTarget = selectViewTarget(catalog, "notes/2026-12-23/alpha/../../etc/passwd", { roots });
+    expect(traversalTarget.ok).toBe(false);
+    if (!traversalTarget.ok) {
+      expect(traversalTarget.refusal.status).toBe(404);
+      expect(traversalTarget.refusal.code).toBe("view.file-not-found");
+    }
+
+    const missingDerived = selectViewTarget(catalog, "notes/2026-12-23/alpha/no-such-file.md", { roots });
+    expect(missingDerived.ok).toBe(false);
+    if (!missingDerived.ok) {
+      expect(missingDerived.refusal.status).toBe(404);
+      expect(missingDerived.refusal.code).toBe("view.file-not-found");
+      expect(missingDerived.refusal.recovery).toContain("goal-contract.md");
+    }
+  });
+
   test("unknown and ambiguous targets return structured refusals with recovery", () => {
     const catalog = catalogFor(makeHarness());
 
@@ -179,18 +299,20 @@ describe("startView target refusal", () => {
     const sigintBefore = process.listenerCount("SIGINT");
     const sigtermBefore = process.listenerCount("SIGTERM");
 
-    for (const [target, code] of [
-      ["No Such Bundle", "view.target-not-found"],
-      ["Shared", "view.target-ambiguous"],
+    for (const [target, file, code] of [
+      ["No Such Bundle", undefined, "view.target-not-found"],
+      ["Shared", undefined, "view.target-ambiguous"],
+      ["notes:2026-12-23/alpha", "missing.md", "view.file-not-found"],
+      [undefined, "goal-contract.md", "view.file-not-found"],
     ] as const) {
       let caught: unknown;
       try {
-        await startView({ harnessDir, port: 0, bind: "127.0.0.1", lang: "en", target });
+        await startView({ harnessDir, port: 0, bind: "127.0.0.1", lang: "en", target, file });
       } catch (error) {
         caught = error;
       }
       expect(caught).toBeDefined();
-      if (caught === undefined) throw new Error(`startView accepted an invalid target: ${target}`);
+      if (caught === undefined) throw new Error(`startView accepted an invalid target/file: ${target} / ${file}`);
       const facts = structuredError(caught);
       expect(facts.code).toBe(code);
       expect(typeof facts.message).toBe("string");

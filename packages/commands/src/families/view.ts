@@ -24,6 +24,7 @@ const serveInputSchema = z.object({
   bind: z.string().regex(BIND_PATTERN, "bind must be 127.0.0.1, tailscale, lan, or an IP address").default("127.0.0.1"),
   port: z.coerce.number().int().min(0).max(65535).default(0),
   target: z.string().min(1).optional(),
+  file: z.string().min(1).optional(),
   lang: z.enum(["auto", "zh", "en"]).default("auto"),
   open: z.boolean().default(false),
   qr: z.boolean().default(false),
@@ -54,6 +55,7 @@ function viewKey(request: StartViewRequest): string {
     request.port,
     request.bind,
     request.target ?? null,
+    request.file ?? null,
     request.lang ?? "auto",
     request.readOnly ?? false,
     request.trustProxy ?? false,
@@ -121,16 +123,22 @@ function failure(command: string, code: string, error: unknown): CommandEnvelope
 function targetFailure(command: string, code: string, error: unknown): CommandEnvelope<never> {
   const { details } = engineErrorFacts(error);
   const message = error instanceof Error ? error.message : String(error);
+  const errorRecovery =
+    error !== null && typeof error === "object" && "recovery" in error && typeof error.recovery === "string" && error.recovery.trim().length > 0
+      ? error.recovery.trim()
+      : undefined;
   const recovery = code === "view.target-not-found"
     ? "Run mstar view decisions to list bundle ids, then pass an exact bundle id or relPath."
-    : "Run mstar view decisions to list bundle ids, then pass an exact bundle id or relPath that matches only one bundle.";
+    : code === "view.file-not-found"
+      ? "Run mstar view decisions to list bundle ids, then pass --target <selector> with a viewable --file <subPath>."
+      : "Run mstar view decisions to list bundle ids, then pass an exact bundle id or relPath that matches only one bundle.";
   return refusalEnvelope({
     command,
     status: "refused",
     code,
     exitCode: 1,
-    message,
-    details: { operation: command, ...(details ?? {}) },
+    message: code === "view.file-not-found" && errorRecovery !== undefined ? `${message} ${errorRecovery}` : message,
+    details: { operation: command, ...(details ?? {}), ...(errorRecovery !== undefined ? { hint: errorRecovery } : {}) },
     recovery,
   });
 }
@@ -179,6 +187,7 @@ async function executeServe(input: ServeInput, context: InvocationContext): Prom
     readOnly: parsed.data.readOnly,
     trustProxy: parsed.data.trustProxy,
     ...(parsed.data.target !== undefined ? { target: parsed.data.target } : {}),
+    ...(parsed.data.file !== undefined ? { file: parsed.data.file } : {}),
   };
   const started = serviceFor(context, request);
   const { slot } = started;
@@ -189,7 +198,9 @@ async function executeServe(input: ServeInput, context: InvocationContext): Prom
   } catch (error) {
     const { code } = engineErrorFacts(error);
     if (code === undefined) return unexpectedThrowFailure(SERVE_ID, error, context);
-    if (code === "view.target-not-found" || code === "view.target-ambiguous") return targetFailure(SERVE_ID, code, error);
+    if (code === "view.target-not-found" || code === "view.target-ambiguous" || code === "view.file-not-found") {
+      return targetFailure(SERVE_ID, code, error);
+    }
     return failure(SERVE_ID, code, error);
   } finally {
     slot.waiters--;
@@ -251,12 +262,12 @@ async function executeDecisions(input: DecisionsInput, context: InvocationContex
 
   const roots = resolveViewRoots(root.harnessDir);
   const catalog = buildPacketCatalog(roots, randomBytes(32).toString("hex"));
-  const selection = selectViewTarget(catalog, parsed.data.bundle);
+  const selection = selectViewTarget(catalog, parsed.data.bundle, { roots });
   if (!selection.ok) {
     return targetFailure(
       DECISIONS_ID,
       selection.refusal.code,
-      new Error(selection.refusal.reason),
+      Object.assign(new Error(selection.refusal.reason), { recovery: selection.refusal.recovery }),
     );
   }
   const allowed = new Set(selection.packets.map((packet) => packet.bundleId));
@@ -283,7 +294,8 @@ export function getViewCommandDefinitions(): readonly CommandDefinition[] {
         options: [
           { key: "bind", flags: "--bind <address>", required: false, defaultValue: "127.0.0.1", help: "Bind address: 127.0.0.1, tailscale, lan, or a specific IP address; defaults to 127.0.0.1." },
           { key: "port", flags: "--port <port>", required: false, defaultValue: 0, help: "Bind port 0 to request an available local port; values 0-65535 are accepted." },
-          { key: "target", flags: "--target <selector>", required: false, help: "Narrow the view to an exact bundle id, exact relPath, or unique title substring." },
+          { key: "target", flags: "--target <selector>", required: false, help: "Narrow the view to an exact bundle id, exact relPath, file path under {HARNESS_DIR}/{notes,iterations,evidence}/, or unique title substring." },
+          { key: "file", flags: "--file <subPath>", required: false, help: "Open this packet-relative file path inside the --target packet; requires --target and overrides a file path passed to --target." },
           { key: "lang", flags: "--lang <lang>", required: false, defaultValue: "auto", help: "Workbench chrome language: auto, zh, or en; defaults to auto." },
           { key: "open", flags: "--open", required: false, defaultValue: false, help: "Open the workbench URL in a browser; defaults to false." },
           { key: "qr", flags: "--qr", required: false, defaultValue: false, help: "Write a terminal QR code for the workbench URL to stderr; defaults to false." },

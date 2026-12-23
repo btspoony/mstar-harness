@@ -11,6 +11,7 @@ import type {
 import {
   dictionaries,
   formatCount,
+  formatEvidenceEnum,
   localizeDecision,
   resolveSessionLocale,
   saveLocale,
@@ -24,27 +25,36 @@ import {
   addPin,
   adjacentFilteredPacket,
   applyPacketFilterChange,
+  bootFailureRefusal,
+  buildCanonicalPacketPath,
   clearPins,
   evidenceVerdictClass,
   filterPackets,
   groupPacketFiles,
+  isFocusedTargetMode,
   loadPins,
+  matchPacketFile,
   nextPendingDecision,
   packetDecisionSignal,
-  packetFilterForTarget,
   packetFileLabels,
+  packetFilterForTarget,
+  parseDeeplinkLocation,
   parsePacketsResponse,
-  bootFailureRefusal,
   protoFrameWidth,
   reconcileViewRefresh,
   removePin,
+  shouldShowBackToAll,
   sidebarVisibleWindow,
+  stripTokenFromSearch,
   visibleCountIncludingTarget,
   type ClientPacket,
   type ClientViewFile,
+  type DeeplinkRoute,
   type PacketFilter,
+  type ParsedDeeplinkLocation,
   type ProtoWidth,
   type ReviewPin,
+  type ViewScope,
 } from "./state";
 import {
   applyDecisionRefresh,
@@ -128,6 +138,7 @@ const EXTRA: Record<Locale, Record<string, string>> = {
     readOnlyHint: "服务端处于只读模式，提交已锁定；决策摘要仍可复制",
     backToDoc: "返回当前文档",
     viewUpdated: "已刷新视图，阅读位置与原型状态已保留",
+    outOfScopeLink: "已锁定在当前审查包，无法跳转到其他审查包",
   },
   en: {
     choiceKindLabel: "Option choice",
@@ -165,6 +176,7 @@ const EXTRA: Record<Locale, Record<string, string>> = {
     readOnlyHint: "Server is read-only; submissions are locked while Copy Summary stays available",
     backToDoc: "Back to current document",
     viewUpdated: "Refreshed while preserving reading position and prototype state",
+    outOfScopeLink: "Locked to the current packet; cannot navigate to another packet",
   },
 };
 
@@ -414,6 +426,10 @@ type ViewState = {
   serverPending: Set<string>;
   submitting: Set<string>;
   adhocDoc: { root: ViewRoot; relPath: string; doc: ViewRenderedDocument } | null;
+  scope: ViewScope;
+  route: DeeplinkRoute | null;
+  scopeLocked: boolean;
+  copyLinkActive: boolean;
 };
 
 const state: ViewState = {
@@ -462,6 +478,10 @@ const state: ViewState = {
   serverPending: new Set(),
   submitting: new Set(),
   adhocDoc: null,
+  scope: { mode: "all" },
+  route: null,
+  scopeLocked: false,
+  copyLinkActive: false,
 };
 
 function t(): Record<string, string> {
@@ -474,7 +494,30 @@ function $(id: string): HTMLElement {
   return el;
 }
 
+function inFocusedMode(): boolean {
+  return isFocusedTargetMode(state.scope, state.route);
+}
+
+function canShowBackToAll(): boolean {
+  return shouldShowBackToAll(state.scope, state.route, state.scopeLocked);
+}
+
+function currentScopedDecisions(): DecisionItem[] {
+  if (!inFocusedMode()) return state.decisions;
+  if (!state.activePacketId) return [];
+  return state.decisions.filter((d) => d.bundleId === state.activePacketId);
+}
+
+function scopedReceipts(): Receipt[] {
+  if (!inFocusedMode()) return state.receipts;
+  if (!state.activePacketId) return [];
+  return state.receipts.filter((r) => r.bundleId === state.activePacketId);
+}
+
 function activePacket(): PacketItem | undefined {
+  if (inFocusedMode()) {
+    return state.packets.find((p) => p.bundleId === state.activePacketId);
+  }
   return state.packets.find((p) => p.bundleId === state.activePacketId) ?? state.packets[0];
 }
 
@@ -487,7 +530,49 @@ function pendingCountFor(bundleId: string): number {
 }
 
 function totalPending(): number {
-  return state.decisions.filter((d) => !isDecided(d.id)).length;
+  return currentScopedDecisions().filter((d) => !isDecided(d.id)).length;
+}
+
+function isHttpOrigin(origin: string, protocol: string): boolean {
+  if (!origin || origin === "null") return false;
+  if (protocol && protocol !== "http:" && protocol !== "https:") return false;
+  try {
+    const parsed = new URL(origin);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function buildDeeplinkUrl(packet: Pick<ClientPacket, "root" | "relPath">, fileRelPath?: string | null): string {
+  const loc = typeof window !== "undefined" ? window.location : undefined;
+  const rawOrigin = loc?.origin ?? "";
+  const origin = isHttpOrigin(rawOrigin, loc?.protocol ?? "") ? rawOrigin : "";
+  const preserveScopeLocked = state.scopeLocked && state.scope.mode === "all";
+  return `${origin}${buildCanonicalPacketPath(packet, fileRelPath, { scopeLocked: preserveScopeLocked })}`;
+}
+
+function syncFocusedLocation(packet: Pick<ClientPacket, "root" | "relPath">, fileRelPath?: string | null): void {
+  if (!inFocusedMode()) return;
+  if (typeof window === "undefined" || !window.history?.replaceState) return;
+  const preserveScopeLocked = state.scopeLocked && state.scope.mode === "all";
+  const nextPath = buildCanonicalPacketPath(packet, fileRelPath, { scopeLocked: preserveScopeLocked });
+  const currentSearch = window.location?.search ?? "";
+  if (!currentSearch) {
+    window.history.replaceState(null, "", nextPath);
+    return;
+  }
+  const qIndex = nextPath.indexOf("?");
+  const pathname = qIndex === -1 ? nextPath : nextPath.slice(0, qIndex);
+  const params = new URLSearchParams(qIndex === -1 ? "" : nextPath.slice(qIndex + 1));
+  const existing = new URLSearchParams(currentSearch.startsWith("?") ? currentSearch.slice(1) : currentSearch);
+  for (const [key, value] of existing.entries()) {
+    if (key === "file" || key === "token") continue;
+    if (key === "scope" && (preserveScopeLocked || value === "locked")) continue;
+    params.append(key, value);
+  }
+  const query = params.toString();
+  window.history.replaceState(null, "", query.length > 0 ? `${pathname}?${query}` : pathname);
 }
 
 function isDecided(id: string): boolean {
@@ -595,9 +680,15 @@ function rebuildReceipts(records: readonly OwnerDecisionRecord[], activeIds?: Re
 function renderChrome(): void {
   const dict = t();
   const pending = totalPending();
+  const focused = inFocusedMode();
   document.title = dict.appTitle;
   document.documentElement.lang = state.locale === "zh" ? "zh-CN" : "en";
   document.documentElement.dataset.msTheme = state.theme;
+  $("workbench").dataset.focusedMode = String(focused);
+  const sidebarEl = $("sidebar");
+  sidebarEl.dataset.focusedMode = String(focused);
+  sidebarEl.querySelector(".sidebar-head")?.classList.toggle("hidden", focused);
+  $("sidebar-foot").classList.toggle("hidden", focused);
 
   $("app-title").textContent = dict.appTitle;
   const modePill = $("mode-status-pill");
@@ -622,7 +713,7 @@ function renderChrome(): void {
   $("mobile-nav-btn").setAttribute("aria-expanded", String(state.navOpen));
   $("workbench").dataset.navOpen = String(state.navOpen);
   $("drawer-btn-label").textContent = dict.openDrawer;
-  $("drawer-count-badge").textContent = String(state.receipts.length + state.pins.length);
+  $("drawer-count-badge").textContent = String(scopedReceipts().length + state.pins.length);
   $("drawer-btn").setAttribute("aria-expanded", String(state.drawerOpen));
   $("notes-drawer").classList.toggle("hidden", !state.drawerOpen);
   $("backdrop").classList.toggle("hidden", !state.drawerOpen);
@@ -670,7 +761,7 @@ function renderChrome(): void {
   $("notes-drawer-title").textContent = dict.openDrawer;
   $("drawer-subtitle").textContent = dict.drawerSubtitle;
   $("notes-close-btn").setAttribute("aria-label", dict.closeDrawer);
-  $("dtab-decisions").textContent = `${dict.decisionsTab} (${state.receipts.length})`;
+  $("dtab-decisions").textContent = `${dict.decisionsTab} (${scopedReceipts().length})`;
   $("dtab-decisions").setAttribute("aria-selected", String(state.drawerTab === "decisions"));
   $("dtab-pins").textContent = `${dict.pins} (${state.pins.length})`;
   $("dtab-pins").setAttribute("aria-selected", String(state.drawerTab === "pins"));
@@ -685,6 +776,9 @@ function renderChrome(): void {
 
 function filteredSidebarPackets(): PacketItem[] {
   const livePackets = state.packets.map((p) => ({ ...p, pendingCount: pendingCountFor(p.bundleId) }));
+  if (inFocusedMode()) {
+    return livePackets.filter((p) => p.bundleId === state.activePacketId);
+  }
   return filterPackets(livePackets, state);
 }
 
@@ -754,8 +848,77 @@ function scrollActivePacketCardIntoView(): void {
   }
 }
 
+function renderCurrentPacketRailHtml(): string {
+  const dict = t();
+  const backLink = canShowBackToAll()
+    ? `<a href="/" class="back-to-all-link">${esc(dict.backToAll)}</a>`
+    : "";
+  const pkt = activePacket();
+  if (!pkt) {
+    return `${backLink}<div class="empty-state">${esc(dict.targetNotFoundTitle)}</div>`;
+  }
+  const pend = pendingCountFor(pkt.bundleId);
+  const signal = packetDecisionSignal(
+    state.decisions.filter((d) => d.bundleId === pkt.bundleId).length,
+    state.receipts.filter((r) => r.bundleId === pkt.bundleId).length,
+    pend,
+  );
+  const badge =
+    signal === "pending"
+      ? `<span class="pill pill-warning pill-mono">${pend} ${state.locale === "zh" ? "项待决" : "pending"}</span>`
+      : signal === "decided"
+        ? `<span class="pill pill-success pill-mono">✓ ${esc(dict.decided)}</span>`
+        : "";
+  const pendingDecisions = state.decisions.filter((d) => d.bundleId === pkt.bundleId && !isDecided(d.id));
+  const pendingChips =
+    pendingDecisions.length > 0
+      ? `<div class="rail-section">
+          <div class="rail-section-label">${esc(dict.pendingInPacket)} (${pendingDecisions.length})</div>
+          <div class="rail-pending-list">${pendingDecisions
+            .map((raw) => {
+              const d = localizeDecision(raw, state.locale);
+              const isFocused = state.focusedDecisionId === d.id;
+              return `<button type="button" class="rail-decision-chip${isFocused ? " is-focused" : ""}" data-focus-decision="${esc(d.id)}" title="${esc(d.title)}">
+                <span class="rail-decision-chip-title">${esc(d.title)}</span>
+                <span class="pill pill-accent pill-mono">${esc(d.targetRevision)}</span>
+              </button>`;
+            })
+            .join("")}</div>
+        </div>`
+      : "";
+  const groups = groupPacketFiles(pkt.relPath, pkt.files);
+  const labels = packetFileLabels(pkt.relPath, pkt.files);
+  const renderFile = (item: ClientViewFile) =>
+    `<button type="button" class="packet-file-btn${item.relPath === state.activeFileRel ? " is-active" : ""}" title="${esc(item.relPath)}" data-select-file="${esc(pkt.bundleId)}|${esc(item.relPath)}"><span class="packet-file-label">${esc(labels.get(item.relPath) ?? fileBasename(item.relPath))}</span>${item.revision ? `<span class="mono">${esc(item.revision)}</span>` : ""}</button>`;
+  const processOpen = isProcessGroupOpen(state.processGroupsOpen, pkt.bundleId, groups.process, state.activeFileRel);
+  const filesHtml = `<div class="rail-section">
+    <div class="rail-section-label">${esc(dict.filesInPacket)}</div>
+    <div class="packet-files">${groups.primary.map(renderFile).join("")}${
+      groups.process.length
+        ? `<details class="packet-process-files" data-process-files="${esc(pkt.bundleId)}" data-rendered-open="${processOpen}"${processOpen ? " open" : ""}><summary class="packet-process-summary">${esc(formatCount(dict.processSubFiles, groups.process.length))}</summary><div class="packet-process-list">${groups.process.map(renderFile).join("")}</div></details>`
+        : ""
+    }</div>
+  </div>`;
+  return `<div class="current-packet-rail" data-current-packet-rail="${esc(pkt.bundleId)}">
+    ${backLink}
+    <div class="rail-header">
+      <div class="rail-eyebrow">${esc(dict.currentPacket)}</div>
+      <div class="rail-title">${esc(pkt.title)}</div>
+      <div class="rail-sub mono">${esc(pkt.relPath)}</div>
+      <div class="rail-meta"><span class="pill pill-neutral pill-mono">${esc(pkt.root)}</span>${badge}</div>
+    </div>
+    ${pendingChips}
+    ${filesHtml}
+  </div>`;
+}
+
 function renderSidebar(): void {
   const dict = t();
+  const list = $("sidebar-list");
+  if (inFocusedMode()) {
+    list.innerHTML = renderCurrentPacketRailHtml();
+    return;
+  }
   const filtered = filteredSidebarPackets();
   const visible = sidebarVisibleWindow(filtered, state.sidebarVisibleCount);
   const countLabel = dict.sidebarShowing
@@ -766,7 +929,6 @@ function renderSidebar(): void {
       ? `<button type="button" class="btn btn-sm sidebar-load-more" data-load-more-packets="1">${esc(dict.loadMore)}</button>`
       : "";
   $("sidebar-foot").innerHTML = `<span>${esc(countLabel)}</span>${loadMore}`;
-  const list = $("sidebar-list");
   if (filtered.length === 0) {
     list.innerHTML = `<div class="empty-state">${esc(dict.noPackets)}</div>`;
     return;
@@ -822,16 +984,18 @@ function baseStatusPillClass(status: string): string {
 }
 
 function renderEvidenceBar(evidence: ViewEvidenceSummary): string {
+  const dict = t();
+  const loc = state.locale;
   return `<div class="evid-meta-bar" style="display:flex;flex-wrap:wrap;gap:10px;padding:8px 12px;border:var(--ms-hairline);border-radius:var(--ms-radius-sm);background:var(--ms-bg-surface);font-size:var(--ms-fs-11);">
-    ${evidence.verdict ? `<span class="pill ${evidenceVerdictClass(evidence.verdict)} pill-mono">${esc(evidence.verdict)}</span>` : ""}
-    ${evidence.baseSha ? `<span class="mono">base ${esc(evidence.baseSha)}</span>` : ""}
-    ${evidence.baseStatus ? `<span class="pill ${baseStatusPillClass(evidence.baseStatus)} pill-mono" data-base-status="${esc(evidence.baseStatus)}">${esc(evidence.baseStatus)}</span>` : ""}
-    ${evidence.verificationSurface ? `<span class="mono">${esc(evidence.verificationSurface)}</span>` : ""}
-    ${evidence.verificationCadence ? `<span class="mono">${esc(evidence.verificationCadence)}</span>` : ""}
+    ${evidence.verdict ? `<span class="pill ${evidenceVerdictClass(evidence.verdict)} pill-mono">${esc(formatEvidenceEnum("verdict", evidence.verdict, loc))}</span>` : ""}
+    ${evidence.baseSha ? `<span class="mono">${esc(dict.basePrefix)} ${esc(evidence.baseSha)}</span>` : ""}
+    ${evidence.baseStatus ? `<span class="pill ${baseStatusPillClass(evidence.baseStatus)} pill-mono" data-base-status="${esc(evidence.baseStatus)}">${esc(formatEvidenceEnum("baseStatus", evidence.baseStatus, loc))}</span>` : ""}
+    ${evidence.verificationSurface ? `<span class="mono">${esc(formatEvidenceEnum("verificationSurface", evidence.verificationSurface, loc))}</span>` : ""}
+    ${evidence.verificationCadence ? `<span class="mono">${esc(formatEvidenceEnum("verificationCadence", evidence.verificationCadence, loc))}</span>` : ""}
     ${evidence.checkpoints?.length ? `<span class="mono">${esc(evidence.checkpoints.join(", "))}</span>` : ""}
     ${evidence.prototypeRevision ? `<span class="mono">${esc(evidence.prototypeRevision)}</span>` : ""}
     ${evidence.planPath ? `<button type="button" class="pill pill-warning mono plan-pointer-btn" data-plan-path="${esc(evidence.planPath)}" title="${esc(xt("planPointerHint"))}">plan_path: ${esc(evidence.planPath)} · ${esc(xt("planPointerHint"))}</button>` : ""}
-    ${evidence.baseReason ? `<span class="evid-base-reason">${esc(t().baseReasonLabel)}: ${esc(evidence.baseReason)}</span>` : ""}
+    ${evidence.baseReason ? `<span class="evid-base-reason">${esc(dict.baseReasonLabel)}: ${esc(evidence.baseReason)}</span>` : ""}
   </div>`;
 }
 
@@ -1272,18 +1436,41 @@ function renderSingleImage(packet: PacketItem, file: ClientViewFile): string {
     <img src="${esc(src)}" alt="${esc(fileBasename(file.relPath))}" data-zoom-image="${esc(src)}" /></div>`;
 }
 
+function renderRefusalHtml(r: ViewRefusal): string {
+  const dict = t();
+  const isTargetMissing = r.code === "view.target-not-found";
+  const allowBackAll = canShowBackToAll();
+  const title = isTargetMissing ? dict.targetNotFoundTitle : xt("refusalTitle");
+  const headerAction = isTargetMissing
+    ? allowBackAll
+      ? `<a href="/" class="btn btn-sm btn-primary back-to-all-link">${esc(dict.backToAll)}</a>`
+      : ""
+    : `<button type="button" class="btn btn-sm btn-primary" data-refusal-reset="1">${esc(xt("backToPacket"))} →</button>`;
+  const bodyActions = isTargetMissing
+    ? `${allowBackAll ? `<a href="/" class="btn btn-primary back-to-all-link">${esc(dict.backToAll)}</a>` : ""}<button type="button" class="btn" data-refusal-reload="1">${esc(xt("reloadPage"))}</button>`
+    : `<button type="button" class="btn btn-primary" data-refusal-reset="1">${esc(xt("backToPacket"))}</button><button type="button" class="btn" data-refusal-reload="1">${esc(xt("reloadPage"))}</button>`;
+  return `<div class="pane-header"><div class="breadcrumb"><span class="mono">mstar view</span><span>/</span><span style="color:var(--ms-danger);">HTTP ${esc(r.status)}</span></div>
+      ${headerAction}</div>
+      <div class="pane-scroll"><div class="refusal-card" role="alert"><div class="refusal-code">HTTP ${esc(r.status)} · ${esc(r.code)}</div>
+      <h1 class="refusal-title">${esc(title)}</h1>
+      <dl class="refusal-kv"><dt>path</dt><dd class="mono">${esc(r.path)}</dd><dt>${esc(xt("refusalReason"))}</dt><dd>${esc(r.reason)}</dd><dt>${esc(dict.recovery)}</dt><dd>${esc(r.recovery)}</dd></dl>
+      <div class="d-actions-left">${bodyActions}</div></div></div>`;
+}
+
+function renderMainHeaderActions(packet: PacketItem, file: ClientViewFile | undefined): string {
+  const dict = t();
+  const copyLabel = state.copyLinkActive ? dict.linkCopied : dict.copyLink;
+  const copyBtn = `<button type="button" class="btn btn-sm${state.copyLinkActive ? " is-copied" : ""}" id="copy-deeplink-btn" data-copy-deeplink="1" data-deeplink-url="${esc(buildDeeplinkUrl(packet, file?.relPath))}">${esc(copyLabel)}</button>`;
+  const pinBtn = file ? `<button type="button" class="btn btn-sm" data-pin-open="${esc(file.relPath)}">${esc(dict.addPin)}</button>` : "";
+  return `${copyBtn}${pinBtn}`;
+}
+
 function renderMain(): void {
   const dict = t();
   const main = $("main-content");
 
   if (state.refusal) {
-    const r = state.refusal;
-    main.innerHTML = `<div class="pane-header"><div class="breadcrumb"><span class="mono">mstar view</span><span>/</span><span style="color:var(--ms-danger);">HTTP ${esc(r.status)}</span></div>
-      <button type="button" class="btn btn-sm btn-primary" data-refusal-reset="1">${esc(xt("backToPacket"))} →</button></div>
-      <div class="pane-scroll"><div class="refusal-card" role="alert"><div class="refusal-code">HTTP ${esc(r.status)} · ${esc(r.code)}</div>
-      <h1 class="refusal-title">${esc(xt("refusalTitle"))}</h1>
-      <dl class="refusal-kv"><dt>path</dt><dd class="mono">${esc(r.path)}</dd><dt>${esc(xt("refusalReason"))}</dt><dd>${esc(r.reason)}</dd><dt>${esc(dict.recovery)}</dt><dd>${esc(r.recovery)}</dd></dl>
-      <div class="d-actions-left"><button type="button" class="btn btn-primary" data-refusal-reset="1">${esc(xt("backToPacket"))}</button><button type="button" class="btn" data-refusal-reload="1">${esc(xt("reloadPage"))}</button></div></div></div>`;
+    main.innerHTML = renderRefusalHtml(state.refusal);
     return;
   }
 
@@ -1332,7 +1519,7 @@ function renderMain(): void {
   const pinComposerTarget = pinTargetBelongsToFile(state.pinDraftTarget, file?.relPath) ? state.pinDraftTarget ?? "" : "";
   main.innerHTML = `<div class="pane-header">
     <div class="breadcrumb"><span class="mono">${esc(packet.root)}/</span><span>${esc(packet.title)}</span><span>/</span><span class="crumb-current">${esc(file ? (labels.get(file.relPath) ?? fileBasename(file.relPath)) : "")}</span></div>
-    <div class="pane-actions">${file ? `<button type="button" class="btn btn-sm" data-pin-open="${esc(file.relPath)}">${esc(dict.addPin)}</button>` : ""}</div>
+    <div class="pane-actions">${renderMainHeaderActions(packet, file)}</div>
   </div>
   <div class="pane-scroll" id="pane-scroll">${renderPinComposer(pinComposerTarget)}${renderDeck(packet)}${packet.evidence ? renderEvidenceBar(packet.evidence) : ""}${evidenceSection}${fileTabs}${bodyHtml}</div>`;
 
@@ -1355,11 +1542,11 @@ function renderMain(): void {
 
 function buildDecisionsMarkdown(): string {
   const lines = ["# owner-decisions.md", ""];
-  for (const r of state.receipts) {
+  for (const r of scopedReceipts()) {
     lines.push(`- [${r.status}] ${r.id} (${r.recordId}) → ${r.action}${r.selectedOption ? ` [${r.selectedOption}]` : ""} · ${r.targetRevision} · ${r.timestamp}`);
     if (r.note) lines.push(`  - Note: ${r.note}`);
   }
-  if (state.receipts.length === 0) lines.push("_No decisions appended yet._");
+  if (scopedReceipts().length === 0) lines.push("_No decisions appended yet._");
   return lines.join("\n");
 }
 
@@ -1375,7 +1562,7 @@ function renderDrawer(): void {
   const body = $("drawer-body");
 
   if (state.drawerTab === "decisions") {
-    const entries = state.receipts
+    const entries = scopedReceipts()
       .slice()
       .reverse()
       .map(
@@ -1417,26 +1604,27 @@ function setFocusDecision(id: string | null): void {
 }
 
 function jumpNextPending(): void {
-  const pendingItems = state.decisions.map((d) => ({ id: d.id, pending: !isDecided(d.id) }));
+  const scoped = currentScopedDecisions();
+  const pendingItems = scoped.map((d) => ({ id: d.id, pending: !isDecided(d.id) }));
   const next = nextPendingDecision(pendingItems, state.lastSpotlightId);
   if (!next) {
     renderChrome();
     return;
   }
   state.lastSpotlightId = next.id;
-  const target = state.decisions.find((d) => d.id === next.id);
+  const target = scoped.find((d) => d.id === next.id);
   if (!target) return;
   const packet = state.packets.find((p) => p.bundleId === target.bundleId);
-  if (packet && packet.bundleId !== state.activePacketId) {
+  if (!inFocusedMode() && packet && packet.bundleId !== state.activePacketId) {
     state.activePacketId = packet.bundleId;
     const md = packet.files[0];
     state.activeFileRel = md?.relPath ?? "";
     if (md) void loadDoc(packet, md);
   }
   state.focusedDecisionId = target.id;
-  expandSidebarForBundle(packet?.bundleId);
+  if (!inFocusedMode()) expandSidebarForBundle(packet?.bundleId);
   renderAll();
-  scrollActivePacketCardIntoView();
+  if (!inFocusedMode()) scrollActivePacketCardIntoView();
   setFocusDecision(target.id);
 }
 
@@ -1487,9 +1675,10 @@ async function selectFile(bundleId: string, relPath: string): Promise<void> {
   state.activeRevision = file?.kind === "prototype" ? (file.revision ?? null) : null;
   state.pinDraftTarget = null;
   state.navOpen = false;
-  expandSidebarForBundle(packet.bundleId);
+  if (!inFocusedMode()) expandSidebarForBundle(packet.bundleId);
+  syncFocusedLocation(packet, relPath);
   renderAll();
-  scrollActivePacketCardIntoView();
+  if (!inFocusedMode()) scrollActivePacketCardIntoView();
   if (file && file.kind === "markdown") {
     await loadDoc(packet, file);
   }
@@ -1614,14 +1803,42 @@ async function performDecision(id: string, action: string, optionId?: string): P
 }
 
 async function refreshFromServer(): Promise<void> {
+  const missingTarget = (reason?: string, pathOverride?: string): void => {
+    const dict = t();
+    const locked = state.scopeLocked || state.scope.mode === "target";
+    const refusalPath = pathOverride ?? (state.route ? buildCanonicalPacketPath(state.route) : "/api/packets");
+    state.activePacketId = "";
+    state.activeFileRel = "";
+    state.activeRevision = null;
+    state.docs.clear();
+    state.sseDirty = false;
+    state.refusal = {
+      status: 404,
+      code: "view.target-not-found" as ViewRefusal["code"],
+      path: refusalPath,
+      reason: reason ?? dict.targetNotFoundReason,
+      recovery: locked ? dict.targetNotFoundLockedRecovery : dict.targetNotFoundRecovery,
+    };
+    renderAll();
+  };
+
   if (state.apiMode) {
     try {
       const res = await fetchWithTimeout("/api/packets");
-      if (res.ok) {
-        const body = await res.json();
-        const list = Array.isArray(body) ? body : body?.packets;
-        if (Array.isArray(list)) state.packets = list;
-        if (body && !Array.isArray(body) && typeof body.readOnly === "boolean") state.readOnly = body.readOnly;
+      const body = await res.json().catch(() => null);
+      const parsed = parsePacketsResponse(res.status, res.ok, body);
+      if (parsed.kind === "api") {
+        state.packets = parsed.packets;
+        state.readOnly = parsed.readOnly;
+        state.scope = parsed.scope;
+      } else if (
+        inFocusedMode() &&
+        parsed.refusal.status === 404 &&
+        parsed.refusal.code === "view.target-not-found"
+      ) {
+        state.packets = [];
+        missingTarget(parsed.refusal.reason, parsed.refusal.path);
+        return;
       }
       const dRes = await fetchWithTimeout("/api/decisions");
       if (dRes.ok) {
@@ -1646,10 +1863,26 @@ async function refreshFromServer(): Promise<void> {
     }
   }
 
+  let expectedBundleId: string | null = null;
+  if (inFocusedMode()) {
+    expectedBundleId =
+      state.scope.mode === "target"
+        ? state.scope.bundleId
+        : `${state.route!.root}:${state.route!.relPath}`;
+    if (!state.packets.some((p) => p.bundleId === expectedBundleId)) {
+      missingTarget();
+      return;
+    }
+    if (state.refusal?.code === "view.target-not-found") {
+      state.refusal = null;
+    }
+  }
+
   const pane = document.getElementById("pane-scroll");
+  const activeFallbackId = expectedBundleId ?? state.packets[0]?.bundleId ?? "";
   const next = reconcileViewRefresh(
     {
-      activePacketId: state.activePacketId || null,
+      activePacketId: state.activePacketId || activeFallbackId || null,
       activeFileRel: state.activeFileRel || null,
       scrollTop: pane?.scrollTop ?? 0,
       activeRevision: state.activeRevision,
@@ -1657,7 +1890,7 @@ async function refreshFromServer(): Promise<void> {
     },
     state.packets,
   );
-  state.activePacketId = next.activePacketId ?? state.packets[0]?.bundleId ?? "";
+  state.activePacketId = next.activePacketId ?? activeFallbackId;
   state.activeFileRel = next.activeFileRel ?? "";
   state.activeRevision = next.activeRevision;
   state.pins = next.pins;
@@ -1780,6 +2013,19 @@ function scrollToHeading(fragment: string | null): void {
 async function openViewLink(rootRaw: string, rootRelPath: string, fragment: string | null = null): Promise<void> {
   if (rootRaw !== "notes" && rootRaw !== "iterations" && rootRaw !== "evidence") return;
   const root = rootRaw as ViewRoot;
+  if (state.scope.mode === "target" || state.scopeLocked) {
+    const current = activePacket();
+    const file = current && current.root === root
+      ? current.files.find((f) => f.relPath === rootRelPath)
+      : undefined;
+    if (!current || !file) {
+      if (typeof document !== "undefined") showToast(xt("outOfScopeLink"));
+      return;
+    }
+    await selectFile(current.bundleId, file.relPath);
+    scrollToHeading(fragment);
+    return;
+  }
   for (const packet of state.packets) {
     if (packet.root !== root) continue;
     const file = packet.files.find((f) => f.relPath === rootRelPath);
@@ -1820,6 +2066,65 @@ function showToast(message: string): void {
   toastTimer = setTimeout(() => {
     slot.innerHTML = "";
   }, 2200);
+}
+
+let copyLinkTimer: ReturnType<typeof setTimeout> | undefined;
+async function copyDeeplink(): Promise<void> {
+  const packet = activePacket();
+  if (!packet) return;
+  const file = activeFile(packet);
+  const url = buildDeeplinkUrl(packet, file?.relPath);
+  const dict = t();
+  let ok = false;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(url);
+      ok = true;
+    }
+  } catch {
+    ok = false;
+  }
+  if (!ok && typeof document !== "undefined") {
+    try {
+      const area = document.createElement("textarea");
+      area.value = url;
+      area.setAttribute("readonly", "");
+      area.style.position = "fixed";
+      area.style.left = "-9999px";
+      document.body.appendChild(area);
+      area.select();
+      ok = typeof document.execCommand === "function" ? document.execCommand("copy") : false;
+      area.remove();
+    } catch {
+      ok = false;
+    }
+  }
+  const btn = document.getElementById("copy-deeplink-btn");
+  if (ok) {
+    state.copyLinkActive = true;
+    clearTimeout(copyLinkTimer);
+    copyLinkTimer = setTimeout(() => {
+      state.copyLinkActive = false;
+      const currentBtn = document.getElementById("copy-deeplink-btn");
+      if (currentBtn) {
+        currentBtn.classList.remove("is-copied");
+        currentBtn.textContent = t().copyLink;
+      }
+    }, 1800);
+    if (btn) {
+      btn.classList.add("is-copied");
+      btn.textContent = dict.linkCopied;
+    }
+    showToast(dict.linkCopied);
+    return;
+  }
+  state.copyLinkActive = false;
+  clearTimeout(copyLinkTimer);
+  if (btn) {
+    btn.classList.remove("is-copied");
+    btn.textContent = dict.copyLink;
+  }
+  showToast(`${dict.copySelected}: ${url}`);
 }
 
 async function copyDrawerSummary(): Promise<void> {
@@ -1993,6 +2298,19 @@ function bindEvents(): void {
       );
       renderSidebar();
       document.querySelector<HTMLButtonElement>("[data-load-more-packets]")?.focus();
+      return;
+    }
+    if (closest("[data-copy-deeplink]")) {
+      void copyDeeplink();
+      return;
+    }
+    const focusDecisionBtn = closest("[data-focus-decision]");
+    if (focusDecisionBtn) {
+      const id = focusDecisionBtn.dataset.focusDecision!;
+      state.navOpen = false;
+      state.focusedDecisionId = id;
+      renderAll();
+      setFocusDecision(id);
       return;
     }
     const fileBtn = closest("[data-select-file]");
@@ -2284,10 +2602,10 @@ function bindEvents(): void {
     if (key === "n") {
       event.preventDefault();
       jumpNextPending();
-    } else if (key === "/") {
+    } else if (key === "/" && !inFocusedMode()) {
       event.preventDefault();
       ($("search-input") as HTMLInputElement).focus();
-    } else if (key === "j" || key === "k") {
+    } else if ((key === "j" || key === "k") && !inFocusedMode()) {
       const filtered = filteredSidebarPackets();
       if (filtered.length === 0) return;
       event.preventDefault();
@@ -2304,18 +2622,82 @@ async function loadDocumentContent(): Promise<void> {
   if (file && file.kind === "markdown") await loadDoc(packet, file);
 }
 
+function applyInitialTargetResolution(parsedLoc: ParsedDeeplinkLocation): void {
+  state.route = parsedLoc.route;
+  state.scopeLocked = parsedLoc.scopeLocked;
+  state.focusedDecisionId = null;
+
+  let targetPacket: PacketItem | undefined;
+  if (state.scope.mode === "target") {
+    targetPacket = state.packets.find((p) => p.bundleId === state.scope.bundleId) ?? state.packets[0];
+  } else if (parsedLoc.route !== null) {
+    const expectedBundleId = `${parsedLoc.route.root}:${parsedLoc.route.relPath}`;
+    targetPacket = state.packets.find((p) => p.bundleId === expectedBundleId);
+    if (!targetPacket) {
+      const dict = t();
+      state.activePacketId = "";
+      state.activeFileRel = "";
+      state.activeRevision = null;
+      state.refusal = {
+        status: 404,
+        code: "view.target-not-found" as ViewRefusal["code"],
+        path: buildCanonicalPacketPath(parsedLoc.route),
+        reason: dict.targetNotFoundReason,
+        recovery: parsedLoc.scopeLocked ? dict.targetNotFoundLockedRecovery : dict.targetNotFoundRecovery,
+      };
+      return;
+    }
+  } else {
+    targetPacket = state.packets[0];
+  }
+
+  if (!targetPacket) {
+    state.activePacketId = "";
+    state.activeFileRel = "";
+    state.activeRevision = null;
+    return;
+  }
+
+  state.activePacketId = targetPacket.bundleId;
+  const scopeFile = state.scope.mode === "target" ? state.scope.file : undefined;
+  const matchedFile =
+    matchPacketFile(targetPacket, parsedLoc.file) ??
+    matchPacketFile(targetPacket, scopeFile) ??
+    targetPacket.files[0];
+  state.activeFileRel = matchedFile?.relPath ?? "";
+  state.activeRevision = matchedFile?.kind === "prototype" ? (matchedFile.revision ?? null) : null;
+
+  if (parsedLoc.decision) {
+    const matchedDecision = state.decisions.find(
+      (d) =>
+        d.bundleId === targetPacket!.bundleId &&
+        (d.decisionKey === parsedLoc.decision || d.id === parsedLoc.decision),
+    );
+    if (matchedDecision) {
+      state.focusedDecisionId = matchedDecision.id;
+      state.lastSpotlightId = matchedDecision.id;
+    }
+  }
+}
+
 async function boot(): Promise<void> {
   state.locale = resolveSessionLocale(document.documentElement.dataset.msLang, localStore, navigator.language);
   const savedTheme = localStore.getItem(THEME_KEY);
   state.theme = savedTheme === "dark" ? "dark" : "light";
   state.autoRefresh = localStore.getItem(AUTO_REFRESH_KEY) === "1";
 
+  const loc = typeof window !== "undefined" && window.location ? window.location : null;
+  const parsedLoc = parseDeeplinkLocation(loc?.pathname ?? "/", loc?.search ?? "");
+  if (loc && window.history?.replaceState) {
+    const cleaned = stripTokenFromSearch(loc.pathname, loc.search, loc.hash ?? "");
+    if (cleaned !== null) window.history.replaceState(null, "", cleaned);
+  }
+
   if (window.location.protocol === "file:") {
     state.packets = makeFixturePackets();
     state.decisions = makeFixtureDecisions();
-    const firstPacket = state.packets[0]!;
-    state.activePacketId = firstPacket.bundleId;
-    state.activeFileRel = firstPacket.files[0]!.relPath;
+    state.scope = { mode: "all" };
+    applyInitialTargetResolution(parsedLoc);
   } else {
     try {
       const res = await fetchWithTimeout("/api/packets");
@@ -2329,12 +2711,7 @@ async function boot(): Promise<void> {
         state.packets = parsed.packets;
         state.apiMode = true;
         state.readOnly = parsed.readOnly;
-        state.activePacketId = parsed.packets[0]?.bundleId ?? "";
-        state.activeFileRel = parsed.packets[0]?.files[0]?.relPath ?? "";
-        state.activeRevision =
-          parsed.packets[0]?.files[0]?.kind === "prototype"
-            ? (parsed.packets[0]!.files[0]!.revision ?? null)
-            : null;
+        state.scope = parsed.scope;
         const dRes = await fetchWithTimeout("/api/decisions");
         if (dRes.ok) {
           const dBody = await dRes.json();
@@ -2348,6 +2725,7 @@ async function boot(): Promise<void> {
             rebuildReceipts(state.records);
           }
         }
+        applyInitialTargetResolution(parsedLoc);
       }
     } catch (error) {
       state.packets = [];
@@ -2358,8 +2736,9 @@ async function boot(): Promise<void> {
 
   bindEvents();
   renderAll();
-  if (state.packets.length > 0) await loadDocumentContent();
+  if (state.packets.length > 0 && !state.refusal) await loadDocumentContent();
   renderAll();
+  if (state.focusedDecisionId) setFocusDecision(state.focusedDecisionId);
   connectEvents();
 }
 
@@ -2370,6 +2749,20 @@ if (typeof document === "undefined") {
       renderPrototypeViewer,
       renderEvidenceBar,
       renderEvidenceSection,
+      renderCurrentPacketRailHtml,
+      renderMainHeaderActions,
+      renderRefusalHtml,
+      buildDeeplinkUrl,
+      syncFocusedLocation,
+      applyInitialTargetResolution,
+      currentScopedDecisions,
+      scopedReceipts,
+      openViewLink,
+      refreshFromServer,
+      copyDeeplink,
+      buildDecisionsMarkdown,
+      inFocusedMode,
+      canShowBackToAll,
       toEvidenceCapture,
       makeFixturePackets,
       makeFixtureDecisions,

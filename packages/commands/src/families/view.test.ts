@@ -124,15 +124,16 @@ describe("view family definitions", () => {
     expect(decisions.effects).toEqual(["read"]);
   });
 
-  test("serve publishes its bind, port, target, lang, switch, and harness options with defaults and choices", () => {
+  test("serve publishes its bind, port, target, file, lang, switch, and harness options with defaults and choices", () => {
     const serve = definition("view.serve");
     expect(serve.cli.options.map((option) => option.key).sort()).toEqual(
-      ["bind", "harness", "lang", "open", "port", "qr", "readOnly", "target", "trustProxy"].sort(),
+      ["bind", "file", "harness", "lang", "open", "port", "qr", "readOnly", "target", "trustProxy"].sort(),
     );
     const flags = Object.fromEntries(serve.cli.options.map((option) => [option.key, option.flags]));
     expect(flags.bind).toContain("--bind");
     expect(flags.port).toContain("--port");
     expect(flags.target).toContain("--target");
+    expect(flags.file).toContain("--file");
     expect(flags.lang).toContain("--lang");
     expect(flags.open).toContain("--open");
     expect(flags.qr).toContain("--qr");
@@ -160,6 +161,8 @@ describe("view family definitions", () => {
     expect(serve.input.safeParse({ port: -1 }).success).toBe(false);
     expect(serve.input.safeParse({ open: "yes" }).success).toBe(false);
     expect(serve.input.safeParse({ target: "pr:42" }).success).toBe(true);
+    expect(serve.input.safeParse({ target: "pr:42", file: "prototypes/p1.html" }).success).toBe(true);
+    expect(serve.input.safeParse({ file: "" }).success).toBe(false);
     expect(serve.input.safeParse({ unexpected: true }).success).toBe(false);
   });
 
@@ -286,7 +289,7 @@ describe("view serve service handle", () => {
 
     const targeted = await executeCommand(
       "view.serve",
-      { harness, target: "notes:2026-12-23/alpha", lang: "en", trustProxy: true },
+      { harness, target: "notes:2026-12-23/alpha", file: "goal-contract.md", lang: "en", trustProxy: true },
       context,
     );
     expect(targeted.status).toBe("ok");
@@ -294,17 +297,26 @@ describe("view serve service handle", () => {
     expect(fake.starts[3]).toMatchObject({
       harnessDir: harness,
       target: "notes:2026-12-23/alpha",
+      file: "goal-contract.md",
       lang: "en",
       trustProxy: true,
     });
 
     const reused = await executeCommand(
       "view.serve",
-      { harness, target: "notes:2026-12-23/alpha", lang: "en", trustProxy: true },
+      { harness, target: "notes:2026-12-23/alpha", file: "goal-contract.md", lang: "en", trustProxy: true },
       context,
     );
     expect(reused.status).toBe("ok");
     expect(fake.starts).toHaveLength(4);
+
+    const differentFile = await executeCommand(
+      "view.serve",
+      { harness, target: "notes:2026-12-23/alpha", file: "prototypes/p2.html", lang: "en", trustProxy: true },
+      context,
+    );
+    expect(differentFile.status).toBe("ok");
+    expect(fake.starts).toHaveLength(5);
 
     const other = effects();
     const fresh = await executeCommand("view.serve", { harness }, invocation(process.cwd(), other));
@@ -404,6 +416,26 @@ describe("view target recovery", () => {
       expect(recovery).not.toMatch(/title/i);
       expect(bundleIds.length).toBeGreaterThan(0);
     }
+  });
+
+  test("serve forwards view.file-not-found refusals with their recovery text", async () => {
+    const harness = decisionHarness();
+    const fake = effects();
+    Reflect.set(fake, "startView", async () => {
+      throw Object.assign(new Error("file missing.md is not in target packet notes:2026-12-23/alpha"), {
+        code: "view.file-not-found",
+        recovery: "Available files in notes:2026-12-23/alpha: goal-contract.md. Pass one with --file <subPath>.",
+      });
+    });
+    const refusal = await executeCommand(
+      "view.serve",
+      { harness, target: "notes:2026-12-23/alpha", file: "missing.md" },
+      invocation(process.cwd(), fake),
+    );
+    expect(refusal).toMatchObject({ status: "refused", code: "view.file-not-found", exitCode: 1 });
+    expect(String(Reflect.get(refusal, "message"))).toContain("goal-contract.md");
+    expect(String(record(refusal.details).recovery)).toContain("mstar view decisions");
+    expect(String(record(refusal.details).hint)).toContain("goal-contract.md");
   });
 
   test("view decisions returns durable receipt ids while decisions stays pending-only", async () => {

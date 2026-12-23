@@ -62,6 +62,7 @@ export type StartViewRequest = Readonly<{
   readOnly?: boolean;
   trustProxy?: boolean;
   target?: string;
+  file?: string;
 }>;
 
 export type RunningViewHandle = Readonly<{ url: string; port: number; close(): Promise<void> }>;
