@@ -14,15 +14,21 @@ import {
   saveLocale,
 } from "./locale";
 import {
+  SIDEBAR_PAGE_SIZE,
   VIEWPORT_PRESETS,
   addPin,
+  adjacentFilteredPacket,
+  applyPacketFilterChange,
   clearPins,
   filterPackets,
   isOfflineAssetUrl,
   loadPins,
   nextPendingDecision,
+  packetDecisionSignal,
   parsePacketsResponse,
   removePin,
+  sidebarVisibleWindow,
+  visibleCountIncludingTarget,
 } from "./state";
 
 function createMemoryStorage() {
@@ -301,5 +307,84 @@ describe("state.ts prototype viewport presets and offline URL admission", () => 
     ]) {
       expect(isOfflineAssetUrl(remote)).toBe(false);
     }
+  });
+});
+
+describe("state.ts sidebar pagination, resets, and filtered navigation", () => {
+  const manyPackets = Array.from({ length: 45 }, (_, i) =>
+    makePacket(
+      i % 2 === 0 ? "notes" : "iterations",
+      `pkt-${i}`,
+      `Packet ${i}`,
+      `notes/pkt-${i}`,
+      i % 3 === 0 ? 1 : 0,
+    ),
+  );
+
+  test("uses a 20-item page size and renders only the visible slice of filtered packets", () => {
+    expect(SIDEBAR_PAGE_SIZE).toBe(20);
+    const first = sidebarVisibleWindow(manyPackets, SIDEBAR_PAGE_SIZE);
+    expect(first).toHaveLength(20);
+    expect(first[0]?.bundleId).toBe("pkt-0");
+    expect(first[19]?.bundleId).toBe("pkt-19");
+
+    const second = sidebarVisibleWindow(manyPackets, 40);
+    expect(second).toHaveLength(40);
+    expect(second[20]?.bundleId).toBe("pkt-20");
+    expect(sidebarVisibleWindow(manyPackets, 60)).toHaveLength(45);
+  });
+
+  test("resets the visible window on root, pending-only, and search changes only", () => {
+    const current = { root: "all" as const, pendingOnly: false, search: "", sidebarVisibleCount: 40 };
+    expect(applyPacketFilterChange(current, { root: "notes" })).toEqual({
+      root: "notes",
+      pendingOnly: false,
+      search: "",
+      sidebarVisibleCount: SIDEBAR_PAGE_SIZE,
+    });
+    expect(applyPacketFilterChange(current, { pendingOnly: true }).sidebarVisibleCount).toBe(SIDEBAR_PAGE_SIZE);
+    expect(applyPacketFilterChange(current, { search: "checkout" }).sidebarVisibleCount).toBe(SIDEBAR_PAGE_SIZE);
+    expect(applyPacketFilterChange(current, { search: "" }).sidebarVisibleCount).toBe(40);
+  });
+
+  test("expands the visible window to include a target without shrinking loaded items", () => {
+    const target = manyPackets[27]!;
+    const expanded = visibleCountIncludingTarget(manyPackets, 20, target.bundleId);
+    expect(expanded).toBe(28);
+    expect(sidebarVisibleWindow(manyPackets, expanded).some((p) => p.bundleId === target.bundleId)).toBe(true);
+
+    expect(visibleCountIncludingTarget(manyPackets, 40, "pkt-2")).toBe(40);
+    expect(visibleCountIncludingTarget(manyPackets, 20, "not-in-filter")).toBe(20);
+    expect(visibleCountIncludingTarget(manyPackets, 20, null)).toBe(20);
+  });
+
+  test("j/k traversal steps through root, search, and pending-only filtered order", () => {
+    const pendingNotes = filterPackets(manyPackets, { root: "notes", pendingOnly: true, search: "" });
+    expect(pendingNotes.map((p) => p.bundleId)).toEqual([
+      "pkt-0",
+      "pkt-6",
+      "pkt-12",
+      "pkt-18",
+      "pkt-24",
+      "pkt-30",
+      "pkt-36",
+      "pkt-42",
+    ]);
+    expect(adjacentFilteredPacket(pendingNotes, "pkt-0", 1)?.bundleId).toBe("pkt-6");
+    expect(adjacentFilteredPacket(pendingNotes, "pkt-6", -1)?.bundleId).toBe("pkt-0");
+    expect(adjacentFilteredPacket(pendingNotes, "pkt-0", -1)?.bundleId).toBe("pkt-0");
+    expect(adjacentFilteredPacket(pendingNotes, "pkt-42", 1)?.bundleId).toBe("pkt-42");
+    expect(adjacentFilteredPacket(pendingNotes, null, 1)?.bundleId).toBe("pkt-0");
+    expect(adjacentFilteredPacket([], null, 1)).toBeNull();
+
+    const searchOnly = filterPackets(manyPackets, { root: "all", pendingOnly: false, search: "Packet 1" });
+    expect(adjacentFilteredPacket(searchOnly, "pkt-1", 1)?.bundleId).toBe("pkt-10");
+  });
+
+  test("suppresses decided badge and green-dot state only when decisions and receipts are both zero", () => {
+    expect(packetDecisionSignal(0, 0, 0)).toBe("none");
+    expect(packetDecisionSignal(2, 0, 1)).toBe("pending");
+    expect(packetDecisionSignal(2, 1, 0)).toBe("decided");
+    expect(packetDecisionSignal(0, 1, 0)).toBe("decided");
   });
 });

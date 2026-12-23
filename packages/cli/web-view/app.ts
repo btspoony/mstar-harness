@@ -17,16 +17,22 @@ import {
   type Locale,
 } from "./locale";
 import {
+  SIDEBAR_PAGE_SIZE,
   VIEWPORT_PRESETS,
   addPin,
+  adjacentFilteredPacket,
+  applyPacketFilterChange,
   clearPins,
   filterPackets,
   loadPins,
   nextPendingDecision,
+  packetDecisionSignal,
   parsePacketsResponse,
   bootFailureRefusal,
   reconcileViewRefresh,
   removePin,
+  sidebarVisibleWindow,
+  visibleCountIncludingTarget,
   type ClientPacket,
   type ClientViewFile,
   type PacketFilter,
@@ -382,6 +388,7 @@ type ViewState = {
   root: RootFilter;
   pendingOnly: boolean;
   search: string;
+  sidebarVisibleCount: number;
   focusedDecisionId: string | null;
   lastSpotlightId: string | null;
   editing: Set<string>;
@@ -426,6 +433,7 @@ const state: ViewState = {
   root: "all",
   pendingOnly: false,
   search: "",
+  sidebarVisibleCount: SIDEBAR_PAGE_SIZE,
   focusedDecisionId: null,
   lastSpotlightId: null,
   editing: new Set(),
@@ -659,7 +667,6 @@ function renderChrome(): void {
     )
     .join("");
 
-  $("sidebar-foot").textContent = `${state.packets.length} packets · notes / iterations / evidence`;
   $("notes-drawer-title").textContent = dict.openDrawer;
   $("drawer-subtitle").textContent = dict.drawerSubtitle;
   $("notes-close-btn").setAttribute("aria-label", dict.closeDrawer);
@@ -676,23 +683,83 @@ function renderChrome(): void {
   renderSseBanner();
 }
 
+function filteredSidebarPackets(): PacketItem[] {
+  const livePackets = state.packets.map((p) => ({ ...p, pendingCount: pendingCountFor(p.bundleId) }));
+  return filterPackets(livePackets, state);
+}
+
+function setPacketFilter(patch: Partial<PacketFilter>): void {
+  const next = applyPacketFilterChange(
+    {
+      root: state.root,
+      pendingOnly: state.pendingOnly,
+      search: state.search,
+      sidebarVisibleCount: state.sidebarVisibleCount,
+    },
+    patch,
+  );
+  state.root = next.root;
+  state.pendingOnly = next.pendingOnly;
+  state.search = next.search;
+  state.sidebarVisibleCount = next.sidebarVisibleCount;
+}
+
+function expandSidebarForBundle(bundleId: string | null | undefined): void {
+  state.sidebarVisibleCount = visibleCountIncludingTarget(
+    filteredSidebarPackets(),
+    state.sidebarVisibleCount,
+    bundleId,
+  );
+}
+
+function scrollActivePacketCardIntoView(): void {
+  if (!state.activePacketId) return;
+  for (const card of document.querySelectorAll<HTMLElement>("[data-packet-card]")) {
+    if (card.dataset.packetCard === state.activePacketId) {
+      card.scrollIntoView({ block: "nearest" });
+      return;
+    }
+  }
+}
+
 function renderSidebar(): void {
   const dict = t();
-  const livePackets = state.packets.map((p) => ({ ...p, pendingCount: pendingCountFor(p.bundleId) }));
-  const filtered = filterPackets(livePackets, state);
+  const filtered = filteredSidebarPackets();
+  const visible = sidebarVisibleWindow(filtered, state.sidebarVisibleCount);
+  const countLabel = dict.sidebarShowing
+    .replace("{shown}", String(visible.length))
+    .replace("{total}", String(filtered.length));
+  const loadMore =
+    visible.length < filtered.length
+      ? `<button type="button" class="btn btn-sm sidebar-load-more" data-load-more-packets="1">${esc(dict.loadMore)}</button>`
+      : "";
+  $("sidebar-foot").innerHTML = `<span>${esc(countLabel)}</span>${loadMore}`;
   const list = $("sidebar-list");
   if (filtered.length === 0) {
     list.innerHTML = `<div class="empty-state">${esc(dict.noPackets)}</div>`;
     return;
   }
-  list.innerHTML = filtered
+  list.innerHTML = visible
     .map((pkt) => {
       const pend = pendingCountFor(pkt.bundleId);
       const active = pkt.bundleId === activePacket()?.bundleId;
+      const signal = packetDecisionSignal(
+        state.decisions.filter((d) => d.bundleId === pkt.bundleId).length,
+        state.receipts.filter((r) => r.bundleId === pkt.bundleId).length,
+        pend,
+      );
       const badge =
-        pend > 0
+        signal === "pending"
           ? `<span class="pill pill-warning pill-mono">${pend} ${state.locale === "zh" ? "项待决" : "pending"}</span>`
-          : `<span class="pill pill-success pill-mono">✓ ${esc(dict.decided)}</span>`;
+          : signal === "decided"
+            ? `<span class="pill pill-success pill-mono">✓ ${esc(dict.decided)}</span>`
+            : "";
+      const dot =
+        signal === "pending"
+          ? '<span class="dot dot-warning"></span>'
+          : signal === "decided"
+            ? '<span class="dot dot-success"></span>'
+            : "";
       const files = active
         ? `<div class="packet-files">${pkt.files
             .map(
@@ -701,9 +768,9 @@ function renderSidebar(): void {
             )
             .join("")}</div>`
         : "";
-      return `<div class="packet-card${active ? " is-active" : ""}">
+      return `<div class="packet-card${active ? " is-active" : ""}" data-packet-card="${esc(pkt.bundleId)}">
         <button type="button" class="packet-btn" data-select-pkt="${esc(pkt.bundleId)}">
-          <div class="packet-row-top"><span class="packet-title"><span class="dot ${pend > 0 ? "dot-warning" : "dot-success"}"></span>${esc(pkt.title)}</span></div>
+          <div class="packet-row-top"><span class="packet-title">${dot}${esc(pkt.title)}</span></div>
           <div class="packet-sub">${esc(pkt.relPath)}</div>
           <div class="packet-meta"><span class="pill pill-neutral pill-mono">${esc(pkt.root)}</span>${badge}</div>
         </button>${files}</div>`;
@@ -836,6 +903,7 @@ function renderDecisionCard(decision: DecisionItem): string {
 function renderDeck(packet: PacketItem): string {
   const dict = t();
   const items = state.decisions.filter((d) => d.bundleId === packet.bundleId);
+  if (items.length === 0 && !state.receipts.some((r) => r.bundleId === packet.bundleId)) return "";
   const pending = items.filter((d) => !isDecided(d.id)).length;
   const body = items.length
     ? items.map(renderDecisionCard).join("")
@@ -1196,7 +1264,9 @@ function jumpNextPending(): void {
     if (md) void loadDoc(packet, md);
   }
   state.focusedDecisionId = target.id;
+  expandSidebarForBundle(packet?.bundleId);
   renderAll();
+  scrollActivePacketCardIntoView();
   setFocusDecision(target.id);
 }
 
@@ -1217,7 +1287,9 @@ function selectPacket(bundleId: string): void {
   state.activeRevision = nextFile?.kind === "prototype" ? (nextFile.revision ?? null) : null;
   state.pinDraftTarget = null;
   state.navOpen = false;
+  expandSidebarForBundle(packet.bundleId);
   renderAll();
+  scrollActivePacketCardIntoView();
   if (nextFile && nextFile.kind === "markdown") void loadDoc(packet, nextFile);
   if (state.splitView) void ensureSplitMarkdown(packet);
 }
@@ -1233,10 +1305,11 @@ async function selectFile(bundleId: string, relPath: string): Promise<void> {
   state.activeRevision = file?.kind === "prototype" ? (file.revision ?? null) : null;
   state.pinDraftTarget = null;
   state.navOpen = false;
+  expandSidebarForBundle(packet.bundleId);
+  renderAll();
+  scrollActivePacketCardIntoView();
   if (file && file.kind === "markdown") {
     await loadDoc(packet, file);
-  } else {
-    renderAll();
   }
   if (state.splitView) await ensureSplitMarkdown(packet);
 }
@@ -1718,9 +1791,19 @@ function bindEvents(): void {
     }
     const rootBtn = closest("[data-root]");
     if (rootBtn) {
-      state.root = rootBtn.dataset.root as RootFilter;
+      setPacketFilter({ root: rootBtn.dataset.root as RootFilter });
       renderChrome();
       renderSidebar();
+      return;
+    }
+    const moreBtn = closest("[data-load-more-packets]");
+    if (moreBtn) {
+      state.sidebarVisibleCount = Math.min(
+        filteredSidebarPackets().length,
+        state.sidebarVisibleCount + SIDEBAR_PAGE_SIZE,
+      );
+      renderSidebar();
+      document.querySelector<HTMLButtonElement>("[data-load-more-packets]")?.focus();
       return;
     }
     const fileBtn = closest("[data-select-file]");
@@ -1898,7 +1981,7 @@ function bindEvents(): void {
       return;
     }
     if (target.id === "needs-decision-filter-btn" || target.closest("#needs-decision-filter-btn")) {
-      state.pendingOnly = !state.pendingOnly;
+      setPacketFilter({ pendingOnly: !state.pendingOnly });
       renderChrome();
       renderSidebar();
       return;
@@ -1921,7 +2004,7 @@ function bindEvents(): void {
   document.addEventListener("input", (event) => {
     const el = event.target as HTMLInputElement | HTMLTextAreaElement;
     if (el.id === "search-input") {
-      state.search = el.value;
+      setPacketFilter({ search: el.value });
       renderSidebar();
     } else if (el.dataset.dNote) {
       state.draftNote.set(el.dataset.dNote, el.value);
@@ -1933,6 +2016,19 @@ function bindEvents(): void {
       if (readout) readout.textContent = `${Math.round(pct)}%`;
     }
   });
+
+  $("sidebar-list").addEventListener(
+    "scroll",
+    () => {
+      const list = $("sidebar-list");
+      if (list.scrollHeight - list.scrollTop - list.clientHeight > 120) return;
+      const total = filteredSidebarPackets().length;
+      if (state.sidebarVisibleCount >= total) return;
+      state.sidebarVisibleCount = Math.min(total, state.sidebarVisibleCount + SIDEBAR_PAGE_SIZE);
+      renderSidebar();
+    },
+    { passive: true },
+  );
 
   document.addEventListener("change", (event) => {
     const el = event.target as HTMLInputElement;
@@ -1980,12 +2076,11 @@ function bindEvents(): void {
       event.preventDefault();
       ($("search-input") as HTMLInputElement).focus();
     } else if (key === "j" || key === "k") {
-      if (state.packets.length === 0) return;
+      const filtered = filteredSidebarPackets();
+      if (filtered.length === 0) return;
       event.preventDefault();
-      const currentIndex = state.packets.findIndex((p) => p.bundleId === activePacket()?.bundleId);
-      const delta = key === "j" ? 1 : -1;
-      const nextIndex = Math.max(0, Math.min(state.packets.length - 1, (currentIndex === -1 ? 0 : currentIndex) + delta));
-      selectPacket(state.packets[nextIndex]!.bundleId);
+      const next = adjacentFilteredPacket(filtered, activePacket()?.bundleId ?? null, key === "j" ? 1 : -1);
+      if (next) selectPacket(next.bundleId);
     }
   });
 }

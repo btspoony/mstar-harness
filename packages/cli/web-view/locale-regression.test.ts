@@ -94,6 +94,17 @@ describe("R3: session locale override", () => {
     );
   });
 
+  test("formats localized sidebar window counts and manual load-more labels", () => {
+    expect(
+      dictionaries.zh.sidebarShowing.replace("{shown}", "20").replace("{total}", "40"),
+    ).toBe("已显示 20 / 40");
+    expect(
+      dictionaries.en.sidebarShowing.replace("{shown}", "20").replace("{total}", "40"),
+    ).toBe("Showing 20 of 40");
+    expect(dictionaries.zh.loadMore).toBe("加载更多");
+    expect(dictionaries.en.loadMore).toBe("Load more");
+  });
+
   test("auto keeps the saved preference first and otherwise uses browser detection", () => {
     expect(resolveSessionLocale("auto", memoryStorage({ "mstar-view-locale": "en" }), "zh-CN")).toBe("en");
     expect(resolveSessionLocale("auto", memoryStorage({ "mstar-view-locale": "zh" }), "en-US")).toBe("zh");

@@ -24,7 +24,14 @@ import {
   supersedeDecision,
   systemDecisionLabels,
 } from "./decisions";
-import { reconcileViewRefresh } from "./state";
+import {
+  SIDEBAR_PAGE_SIZE,
+  adjacentFilteredPacket,
+  filterPackets,
+  reconcileViewRefresh,
+  sidebarVisibleWindow,
+  visibleCountIncludingTarget,
+} from "./state";
 import type { ClientPacket, ReviewPin } from "./state";
 
 describe("prototype.ts revision ordering and curtain clamping", () => {
@@ -463,5 +470,34 @@ describe("state.ts SSE packet refresh preservation", () => {
       activeRevision: null,
       pins: [],
     });
+  });
+});
+
+describe("state.ts keyboard navigation with sidebar windowing", () => {
+  test("j steps through filtered packets beyond the first page and auto-reveals each target", () => {
+    const all = Array.from({ length: 40 }, (_, i) => ({
+      root: (i % 4 === 0 ? "iterations" : "notes") as "iterations" | "notes",
+      bundleId: `b-${i}`,
+      title: `Item ${i}`,
+      relPath: `r/b-${i}`,
+      pendingCount: 1,
+    }));
+    const filtered = filterPackets(all, { root: "notes", pendingOnly: true, search: "" });
+    expect(filtered).toHaveLength(30);
+
+    let visibleCount = SIDEBAR_PAGE_SIZE;
+    let activeId: string = filtered[0]!.bundleId;
+    const visited: string[] = [];
+    for (let step = 0; step < filtered.length - 1; step++) {
+      const next = adjacentFilteredPacket(filtered, activeId, 1)!;
+      activeId = next.bundleId;
+      visibleCount = visibleCountIncludingTarget(filtered, visibleCount, activeId);
+      const window = sidebarVisibleWindow(filtered, visibleCount);
+      expect(window.some((p) => p.bundleId === activeId)).toBe(true);
+      visited.push(activeId);
+    }
+    expect(visibleCount).toBeGreaterThan(SIDEBAR_PAGE_SIZE);
+    expect(visited).toEqual(filtered.slice(1).map((p) => p.bundleId));
+    expect(adjacentFilteredPacket(filtered, activeId, 1)?.bundleId).toBe(activeId);
   });
 });

@@ -34,6 +34,58 @@ export function filterPackets<P extends FilterablePacket>(
   });
 }
 
+export const SIDEBAR_PAGE_SIZE = 20;
+
+export type PacketDecisionSignal = "pending" | "decided" | "none";
+
+export function packetDecisionSignal(
+  decisionCount: number,
+  receiptCount: number,
+  pendingCount: number,
+): PacketDecisionSignal {
+  if (pendingCount > 0) return "pending";
+  return decisionCount > 0 || receiptCount > 0 ? "decided" : "none";
+}
+
+export function sidebarVisibleWindow<T>(filtered: readonly T[], visibleCount: number): T[] {
+  return filtered.slice(0, Math.max(0, Math.min(filtered.length, Math.floor(visibleCount))));
+}
+
+export function applyPacketFilterChange<T extends PacketFilter>(
+  current: T & { sidebarVisibleCount: number },
+  patch: Partial<PacketFilter>,
+): T & { sidebarVisibleCount: number } {
+  const next = { ...current, ...patch };
+  const changed =
+    next.root !== current.root ||
+    next.pendingOnly !== current.pendingOnly ||
+    next.search !== current.search;
+  return { ...next, sidebarVisibleCount: changed ? SIDEBAR_PAGE_SIZE : next.sidebarVisibleCount };
+}
+
+export function visibleCountIncludingTarget<T extends { bundleId: string }>(
+  filtered: readonly T[],
+  currentVisible: number,
+  targetBundleId: string | null | undefined,
+): number {
+  const base = Math.max(SIDEBAR_PAGE_SIZE, Math.floor(currentVisible));
+  if (!targetBundleId) return base;
+  const index = filtered.findIndex((item) => item.bundleId === targetBundleId);
+  return index === -1 ? base : Math.min(filtered.length, Math.max(base, index + 1));
+}
+
+export function adjacentFilteredPacket<T extends { bundleId: string }>(
+  filtered: readonly T[],
+  currentBundleId: string | null | undefined,
+  delta: 1 | -1,
+): T | null {
+  if (filtered.length === 0) return null;
+  const currentIndex = filtered.findIndex((item) => item.bundleId === currentBundleId);
+  if (currentIndex === -1) return filtered[0]!;
+  const nextIndex = Math.max(0, Math.min(filtered.length - 1, currentIndex + delta));
+  return filtered[nextIndex]!;
+}
+
 export function nextPendingDecision<T extends { id: string; pending: boolean }>(
   items: readonly T[],
   currentId: string | null,
