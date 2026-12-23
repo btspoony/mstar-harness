@@ -32,7 +32,14 @@ import {
   type PacketFilter,
   type ReviewPin,
 } from "./state";
-import { buildSandboxUrl, clampCurtainPosition, sortPrototypeRevisions } from "./prototype";
+import {
+  applyDecisionRefresh,
+  buildSandboxUrl,
+  clampCurtainPosition,
+  parseViewLinkHref,
+  pinTargetBelongsToFile,
+  sortPrototypeRevisions,
+} from "./prototype";
 import { pairEvidenceCaptures } from "./evidence";
 import {
   createSelfWriteWindow,
@@ -253,12 +260,11 @@ function makeFixturePackets(): PacketItem[] {
       title: "Checkout Flow Redesign",
       relPath: "2026-12-23/checkout",
       pendingCount: 2,
-      sandboxCapability: "fixture-checkout",
       files: [
         { relPath: "2026-12-23/checkout/goal-contract.md", kind: "markdown" },
         { relPath: "2026-12-23/checkout/notes.md", kind: "markdown" },
-        { relPath: "2026-12-23/checkout/prototypes/p1.html", kind: "prototype", revision: "p1" },
-        { relPath: "2026-12-23/checkout/prototypes/p2.html", kind: "prototype", revision: "p2" },
+        { relPath: "2026-12-23/checkout/prototypes/p1.html", kind: "prototype", revision: "p1", sandboxCapability: "fixture-checkout" },
+        { relPath: "2026-12-23/checkout/prototypes/p2.html", kind: "prototype", revision: "p2", sandboxCapability: "fixture-checkout" },
       ],
     },
     {
@@ -267,7 +273,6 @@ function makeFixturePackets(): PacketItem[] {
       title: "Billing Invoice Stack",
       relPath: "iter-billing",
       pendingCount: 1,
-      sandboxCapability: "fixture-billing",
       files: [{ relPath: "iter-billing/goal-contract.md", kind: "markdown" }],
     },
     {
@@ -275,7 +280,6 @@ function makeFixturePackets(): PacketItem[] {
       bundleId: "verify-checkout",
       title: "Checkout UI Verify Pack",
       relPath: "verify-ui",
-      sandboxCapability: "fixture-verify",
       evidence: {
         verdict: "needs-attention",
         verificationSurface: "browser",
@@ -497,12 +501,6 @@ function bundleRelPath(packet: ClientPacket, relPath: string): string {
 
 function fileContentUrl(packet: ClientPacket, relPath: string): string {
   return `/view/${packet.root}/${relPath.split("/").map(encodeURIComponent).join("/")}`;
-}
-
-function sandboxCapabilityFor(packet: PacketItem): string {
-  return packet.sandboxCapability && packet.sandboxCapability.trim() !== ""
-    ? packet.sandboxCapability
-    : encodeURIComponent(packet.bundleId);
 }
 
 function docKey(root: ViewRoot, relPath: string): string {
@@ -869,7 +867,7 @@ function renderToc(toc: ViewTocEntry[] | undefined): string {
 
 function renderPinComposer(target: string): string {
   const dict = t();
-  if (state.pinDraftTarget !== target) return "";
+  if (!target || state.pinDraftTarget !== target) return "";
   return `<div class="pin-composer"><div class="pin-composer-head"><span>${esc(dict.addPin)}: <code class="mono">${esc(target)}</code></span></div>
     <textarea id="pin-text-input" placeholder="${esc(dict.pinPlaceholder)}"></textarea>
     <div class="pin-composer-foot"><span>${esc(dict.pinSavedOnlyHere)}</span><span style="display:flex;gap:6px;">
@@ -903,7 +901,7 @@ function renderPrototypeViewer(packet: PacketItem, file: ClientViewFile): string
     <div class="proto-toolbar-right"><button type="button" class="btn btn-sm" data-proto-split="1" aria-pressed="${state.splitView}">${esc(xt("splitView"))}</button></div>
   </div>`;
 
-  const sandboxUrl = buildSandboxUrl(sandboxCapabilityFor(packet), bundleRelPath(packet, file.relPath));
+  const sandboxUrl = buildSandboxUrl(file.sandboxCapability, bundleRelPath(packet, file.relPath));
   const framePane = `<div class="proto-pane"><div class="proto-pane-caption mono">${esc(file.relPath)} · sandbox</div>
     <div class="proto-frame-wrap">${sandboxUrl
       ? `<iframe class="proto-frame" sandbox="allow-scripts" style="width:${state.protoWidth}px" src="${esc(sandboxUrl)}" title="${esc(file.relPath)}"></iframe>`
@@ -1093,11 +1091,12 @@ function renderMain(): void {
   }
 
   const evidenceSection = renderEvidenceSection(packet);
+  const pinComposerTarget = pinTargetBelongsToFile(state.pinDraftTarget, file?.relPath) ? state.pinDraftTarget ?? "" : "";
   main.innerHTML = `<div class="pane-header">
     <div class="breadcrumb"><span class="mono">${esc(packet.root)}/</span><span>${esc(packet.title)}</span><span>/</span><span class="crumb-current">${esc(file ? fileBasename(file.relPath) : "")}</span></div>
     <div class="pane-actions">${file ? `<button type="button" class="btn btn-sm" data-pin-open="${esc(file.relPath)}">${esc(dict.addPin)}</button>` : ""}</div>
   </div>
-  <div class="pane-scroll" id="pane-scroll">${renderPinComposer(file?.relPath ?? "")}${renderDeck(packet)}${packet.evidence ? renderEvidenceBar(packet.evidence) : ""}${evidenceSection}${fileTabs}${bodyHtml}</div>`;
+  <div class="pane-scroll" id="pane-scroll">${renderPinComposer(pinComposerTarget)}${renderDeck(packet)}${packet.evidence ? renderEvidenceBar(packet.evidence) : ""}${evidenceSection}${fileTabs}${bodyHtml}</div>`;
 
   if (file && file.kind === "markdown" && !state.loadingDoc && !state.loadError) {
     const doc = state.docs.get(docKeyFor(packet, file.relPath));
@@ -1223,7 +1222,7 @@ function selectPacket(bundleId: string): void {
   if (state.splitView) void ensureSplitMarkdown(packet);
 }
 
-function selectFile(bundleId: string, relPath: string): void {
+async function selectFile(bundleId: string, relPath: string): Promise<void> {
   state.refusal = null;
   state.adhocDoc = null;
   const packet = state.packets.find((p) => p.bundleId === bundleId) ?? activePacket();
@@ -1235,11 +1234,11 @@ function selectFile(bundleId: string, relPath: string): void {
   state.pinDraftTarget = null;
   state.navOpen = false;
   if (file && file.kind === "markdown") {
-    void loadDoc(packet, file);
+    await loadDoc(packet, file);
   } else {
     renderAll();
   }
-  if (state.splitView) void ensureSplitMarkdown(packet);
+  if (state.splitView) await ensureSplitMarkdown(packet);
 }
 
 function ensureSplitMarkdown(packet: PacketItem | undefined): Promise<void> {
@@ -1359,24 +1358,6 @@ async function performDecision(id: string, action: string, optionId?: string): P
   }
 }
 
-function mergeDecisions(incoming: readonly DecisionItem[]): void {
-  const merged: DecisionItem[] = state.decisions.map((d) => ({ ...d }));
-  const byKey = new Map<string, DecisionItem>();
-  for (const item of merged) byKey.set(`${item.bundleId}::${item.decisionKey}`, item);
-  for (const item of incoming) {
-    const key = `${item.bundleId}::${item.decisionKey}`;
-    const existing = byKey.get(key);
-    if (existing) {
-      Object.assign(existing, item, { id: existing.id });
-    } else {
-      const next = { ...item };
-      merged.push(next);
-      byKey.set(key, next);
-    }
-  }
-  state.decisions = merged;
-}
-
 async function refreshFromServer(): Promise<void> {
   if (state.apiMode) {
     try {
@@ -1392,12 +1373,17 @@ async function refreshFromServer(): Promise<void> {
         const dBody = await dRes.json();
         const lists = decisionListsFromResponse<DecisionItem>(dBody);
         state.serverPending = new Set(lists.pending.map((d) => d.id));
-        mergeDecisions(lists.all);
         const records = dBody && !Array.isArray(dBody) ? dBody.records : undefined;
-        if (Array.isArray(records)) {
-          state.records = records;
-          rebuildReceipts(state.records);
-        }
+        const refreshed = applyDecisionRefresh(
+          { decisions: state.decisions, records: state.records },
+          {
+            all: lists.all,
+            records: Array.isArray(records) ? (records as OwnerDecisionRecord[]) : undefined,
+          },
+        );
+        state.decisions = refreshed.decisions;
+        state.records = refreshed.records;
+        rebuildReceipts(state.records);
         if (dBody && !Array.isArray(dBody) && typeof dBody.readOnly === "boolean") state.readOnly = dBody.readOnly;
       }
     } catch (error) {
@@ -1531,14 +1517,20 @@ async function openPlanPointer(planPath: string): Promise<void> {
   }
 }
 
-async function openViewLink(rootRaw: string, rootRelPath: string): Promise<void> {
+function scrollToHeading(fragment: string | null): void {
+  if (!fragment) return;
+  document.getElementById(fragment)?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+async function openViewLink(rootRaw: string, rootRelPath: string, fragment: string | null = null): Promise<void> {
   if (rootRaw !== "notes" && rootRaw !== "iterations" && rootRaw !== "evidence") return;
   const root = rootRaw as ViewRoot;
   for (const packet of state.packets) {
     if (packet.root !== root) continue;
     const file = packet.files.find((f) => f.relPath === rootRelPath);
     if (file) {
-      selectFile(packet.bundleId, file.relPath);
+      await selectFile(packet.bundleId, file.relPath);
+      scrollToHeading(fragment);
       return;
     }
   }
@@ -1558,6 +1550,7 @@ async function openViewLink(rootRaw: string, rootRelPath: string): Promise<void>
       const doc = (body?.document ?? body) as ViewRenderedDocument;
       state.adhocDoc = { root, relPath: rootRelPath, doc };
       renderMain();
+      scrollToHeading(fragment);
     }
   } catch (error) {
     showToast(error instanceof Error ? error.message : String(error));
@@ -1654,7 +1647,7 @@ function bindEvents(): void {
       const packet = activePacket();
       const file = packet?.files.find((f) => f.relPath === relPath);
       if (packet && file) {
-        selectFile(packet.bundleId, file.relPath);
+        void selectFile(packet.bundleId, file.relPath);
       }
       return;
     }
@@ -1711,15 +1704,8 @@ function bindEvents(): void {
     const viewLink = closest('.doc-body a[href^="/view/"]') as HTMLAnchorElement | null;
     if (viewLink) {
       event.preventDefault();
-      const url = new URL(viewLink.getAttribute("href") ?? "", window.location.origin);
-      const segments = url.pathname.split("/");
-      let rel = "";
-      try {
-        rel = segments.slice(3).map((part) => decodeURIComponent(part)).join("/");
-      } catch {
-        return;
-      }
-      void openViewLink(segments[2] ?? "", rel);
+      const link = parseViewLinkHref(viewLink.getAttribute("href") ?? "", window.location.origin);
+      if (link) void openViewLink(link.root, link.relPath, link.fragment);
       return;
     }
     const localeBtn = closest("[data-set-locale]");
@@ -1740,7 +1726,7 @@ function bindEvents(): void {
     const fileBtn = closest("[data-select-file]");
     if (fileBtn) {
       const [bundleId, relPath] = fileBtn.dataset.selectFile!.split("|");
-      selectFile(bundleId!, relPath!);
+      void selectFile(bundleId!, relPath!);
       return;
     }
     const pktBtn = closest("[data-select-pkt]");

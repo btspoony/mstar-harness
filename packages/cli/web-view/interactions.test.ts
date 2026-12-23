@@ -5,8 +5,11 @@ import type {
 } from "../../engine/src/domains/view/types";
 import { localizeDecision, type Locale } from "./locale";
 import {
+  applyDecisionRefresh,
   buildSandboxUrl,
   clampCurtainPosition,
+  parseViewLinkHref,
+  pinTargetBelongsToFile,
   sortPrototypeRevisions,
 } from "./prototype";
 import { pairEvidenceCaptures } from "./evidence";
@@ -50,7 +53,8 @@ describe("prototype.ts sandbox URL admission", () => {
     );
   });
 
-  test("rejects traversal, absolute paths, and cross-capability escapes", () => {
+  test("rejects absent capability and traversal, absolute paths, and cross-capability escapes", () => {
+    expect(buildSandboxUrl(undefined, "prototypes/p2.html")).toBeNull();
     const rejected = [
       "../secret.md",
       "prototypes/../../secret.md",
@@ -69,6 +73,49 @@ describe("prototype.ts sandbox URL admission", () => {
 
 describe("evidence.ts Base vs CP capture pairing", () => {
   type Capture = { checkpoint: string; scenario: string; relPath: string };
+
+  test("preserves document-link fragments and decodes heading targets", () => {
+    expect(
+      parseViewLinkHref(
+        "/view/notes/2026-12-23/demo/other.md#target%20heading",
+        "http://127.0.0.1:4173",
+      ),
+    ).toEqual({
+      root: "notes",
+      relPath: "2026-12-23/demo/other.md",
+      fragment: "target heading",
+    });
+    expect(parseViewLinkHref("/view/iterations/iter-1/delivery-compass.md", "http://127.0.0.1:4173")).toEqual({
+      root: "iterations",
+      relPath: "iter-1/delivery-compass.md",
+      fragment: null,
+    });
+    expect(parseViewLinkHref("/not-a-view/notes/a.md#x", "http://127.0.0.1:4173")).toBeNull();
+  });
+
+  test("matches heading pin targets to the active file and replaces decisions without dropping receipts", () => {
+    expect(pinTargetBelongsToFile("notes/demo/goal-contract.md#goals", "notes/demo/goal-contract.md")).toBe(true);
+    expect(pinTargetBelongsToFile("notes/demo/goal-contract.md", "notes/demo/goal-contract.md")).toBe(true);
+    expect(pinTargetBelongsToFile("notes/demo/other.md#goals", "notes/demo/goal-contract.md")).toBe(false);
+    expect(pinTargetBelongsToFile(null, "notes/demo/goal-contract.md")).toBe(false);
+
+    const removed = { id: "notes:demo::removed", bundleId: "notes:demo", decisionKey: "removed", targetRevision: "r1" };
+    const kept = { id: "notes:demo::kept", bundleId: "notes:demo", decisionKey: "kept", targetRevision: "r1" };
+    const receipt = { receiptId: "OD-001", decisionId: "dec-1", bundleId: "notes:demo" };
+    const refreshed = applyDecisionRefresh(
+      { decisions: [removed, kept], records: [receipt] },
+      { all: [kept] },
+    );
+    expect(refreshed.decisions).toEqual([kept]);
+    expect(refreshed.records).toEqual([receipt]);
+
+    const withRecords = applyDecisionRefresh(
+      { decisions: [removed, kept], records: [receipt] },
+      { all: [kept], records: [] },
+    );
+    expect(withRecords.decisions).toEqual([kept]);
+    expect(withRecords.records).toEqual([]);
+  });
 
   test("orders Base first and CP checkpoints numerically while keeping missing observations explicit", () => {
     const baseCta: Capture = {
