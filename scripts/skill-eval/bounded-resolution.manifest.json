@@ -1497,6 +1497,9 @@
       "harness.paths": {
         "excluded": "host-environment dependent or destructive corpus route; explicit unverified route"
       },
+      "harness.config": {
+        "excluded": "host-environment dependent or destructive corpus route; explicit unverified route"
+      },
       "host.detect": {
         "excluded": "host-environment dependent or destructive corpus route; explicit unverified route"
       },

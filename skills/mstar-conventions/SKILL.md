@@ -32,7 +32,7 @@ Lifecycle-independent (Layer 3 pure domain method). Load on demand from any iden
 | `{HARNESS_DIR}/store.db` | execution authority；document/issue/milestone 分界 → `mstar-artifacts` / `mstar-collaboration` |
 | `{HARNESS_DIR}/planboard.md` | 本地指针板；语法与读写 → `mstar-iteration` Phase 1 §1.1 / Phase 3 §3.3；漂移 → `mstar iteration planboard` |
 
-> **Engine check:** `resolveHarnessDir` / `resolvePlanDir` / `resolveSddDir` / `resolveIterationDir` / `resolveKnowledgeDir` / `resolveSpecsDir` / `resolveAdrDir` / `resolveWorkflowDir` / `resolveNotesDir` / `resolveReviewDir` — or `mstar harness paths [path]` (returns `specsDir`, `knowledgeDir`, `adrDir`). On `fail`, fix and re-run → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+> **Engine check:** `resolveHarnessDir` / `resolvePlanDir` / `resolveSddDir` / `resolveIterationDir` / `resolveKnowledgeDir` / `resolveSpecsDir` / `resolveAdrDir` / `resolveWorkflowDir` / `resolveNotesDir` / `resolveReviewDir` / `mstar harness paths [path]`. On `fail`, fix & re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 ### `{HARNESS_DIR}` 解析
 
@@ -50,7 +50,7 @@ INI 子集、目录键、`enforcement` 优先级与相邻配置查找 → **`ref
 
 声明权威、非空候选链、默认创建、legacy 位置与 `repoRoot` 语义 → **`references/path-resolution.md` § Knowledge and ADR directories**。Executable owners：`resolveKnowledgeDir` / `resolveAdrDir`。
 
-> **Engine check:** `resolveSpecsDir` / `resolveKnowledgeDir` / `resolveAdrDir` — or `mstar harness paths` (empty-dir-as-absent included). On `fail`, fix and re-run → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+> **Engine check:** `resolveSpecsDir` / `resolveKnowledgeDir` / `resolveAdrDir` / `mstar harness paths`. On `fail`, fix & re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 ## 内容边界（摘要）
 

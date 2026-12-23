@@ -712,24 +712,25 @@ async function handleHarnessConfig(
   const scope = input.scope ?? "project";
   if (refusalContext !== undefined) refusalContext.scope = scope;
   const userHome = localUserHome();
+  const explicitHarness = input.harness !== undefined && input.harness.trim() !== "" ? input.harness : undefined;
   let harnessDir: string | null = null;
   let repoRoot: string | null = null;
 
   if (scope === "project") {
-    if (input.harness !== undefined) {
-      harnessDir = resolveCliPath(input.harness, context.cwd);
+    if (explicitHarness !== undefined) {
+      harnessDir = resolveCliPath(explicitHarness, context.cwd);
       repoRoot = probeCheckoutRoot(harnessDir) ?? path.dirname(harnessDir);
     } else {
       const unnamedRoot = launchDirectoryRefusal(commandId, context, {
-        fields: [{ field: "harness", subject: "the project harness directory", value: input.harness }],
+        fields: [{ field: "harness", subject: "the project harness directory", value: explicitHarness }],
       });
       if (unnamedRoot !== undefined) return unnamedRoot;
       const facts = controlFacts(context.cwd);
       harnessDir = facts.linkedWorktree && facts.controlRoot !== null ? facts.controlHarnessDir : facts.harnessDir;
       repoRoot = probeCheckoutRoot(context.cwd) ?? facts.controlRoot ?? context.cwd;
     }
-  } else if (input.harness !== undefined) {
-    harnessDir = resolveCliPath(input.harness, context.cwd);
+  } else if (explicitHarness !== undefined) {
+    harnessDir = resolveCliPath(explicitHarness, context.cwd);
     repoRoot = probeCheckoutRoot(harnessDir) ?? path.dirname(harnessDir);
   } else if (!context.launchDirectory) {
     const facts = controlFacts(context.cwd);
@@ -764,7 +765,7 @@ async function handleHarnessConfig(
     });
   }
 
-  if (scope === "project" && input.harness !== undefined && !isExistingDir(harnessDir!)) {
+  if (scope === "project" && explicitHarness !== undefined && !isExistingDir(harnessDir!)) {
     return refusalEnvelope({
       command: commandId,
       status: "refused",
@@ -830,7 +831,7 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
       input: z.object({
         scope: z.enum(["project", "global"]).optional(),
         processLang: z.string().min(1).optional(),
-        harness: z.string().min(1).optional(),
+        harness: z.string().optional(),
       }),
       effects: ["read", "write"],
       description: "Read effective two-lane language preferences or write [language].process to project or global config.ini without modifying tracked .mstarc.",
