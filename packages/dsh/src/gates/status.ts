@@ -38,11 +38,11 @@ import type { DshHostAdapter } from './adapter.ts'
 /** Logger label for the status gate (dsh logger naming: `<scope>/<subject>`). */
 const LOGGER_NAME = 'mstar/status-gate'
 /**
- * Advisory emitted on status-gate decisions (the plan's "emit `agent/status`
- * (advisory)" step). Named `mstar/status-gate` instead: the dsh `agent/status`
+ * Advisory emitted on status-gate decisions. Named `mstar/status-gate`
+ * instead: the dsh `agent/status`
  * event is a lifecycle-only channel (`{ agent, status }`, idle ⇄ running, with
  * an invariant rejecting no-op transitions) — emitting gate warnings on it
- * would violate the seam contract. Consumers (later tasks, catalogs) observe
+ * would violate the seam contract. Consumers (catalogs) observe
  * this event for model-visible/session-log surfacing.
  *
  * The status gate throws only the typed veto ({@link StatusVetoError}) — the
@@ -75,10 +75,9 @@ export interface StatusGateAdvisory {
 }
 /**
  * Canonical `{HARNESS_DIR}` coordination-document kinds the status gate
- * covers (opencode-parity vocabulary — the SAME kinds the P2-fixed
- * opencode `harnessDocKindOfTarget` classifies): the v2 root `status.json`
- * and `workflows/<id>/snapshot.json`. Each kind maps to its matching engine
- * validator in {@link validateStatusValue}.
+ * covers: the v2 root `status.json` and `workflows/<id>/snapshot.json`.
+ * Each kind maps to its matching engine validator in
+ * {@link validateStatusValue}.
  */
 export type HarnessDocKind = 'status' | 'snapshot'
 
@@ -86,10 +85,9 @@ export type HarnessDocKind = 'status' | 'snapshot'
  * Classify one fs target as a canonical `{HARNESS_DIR}` coordination
  * document: basename ∈ {status.json, snapshot.json} AND the harness-relative
  * path matches the canonical home (root `status.json`,
- * `{WORKFLOW_DIR}/<id>/snapshot.json` — one path component each, mirroring
- * the P2-fixed opencode `harnessDocKindOfTarget`).
+ * `{WORKFLOW_DIR}/<id>/snapshot.json` — one path component each).
  *
- * Phase-5 F1: the snapshot rel is computed against the RESOLVED layout dir
+ * The snapshot rel is computed against the RESOLVED layout dir
  * (`resolveWorkflowDir` — a `.mstarc` `[config] workflow_dir` declaration
  * wins, default `workflows` under the harness dir), so a custom layout
  * classifies at the same location the runtime writes; resolver failure
@@ -97,11 +95,11 @@ export type HarnessDocKind = 'status' | 'snapshot'
  * name.
  *
  * dsh divergence from the opencode probe (documented): opencode resolves
- * the harness root by marker probe (W-REV-1) with a declared-root fallback;
+ * the harness root by marker probe with a declared-root fallback;
  * the dsh gates ALREADY resolve `{HARNESS_DIR}` per calling session
  * workspace through the shared `HarnessResolver` BEFORE the intent slot
  * runs, so classification here is against that resolved root — no second
- * probe, no W-REV-3 rebuild. Returns the kind when gated, `null` otherwise
+ * probe, no rebuild. Returns the kind when gated, `null` otherwise
  * (a non-coordination target, or a path outside the resolved harness dir —
  * the gate is inert for them).
  */
@@ -146,7 +144,7 @@ const CLEANUP_AUTHORITY_UNAVAILABLE_CODE = 'findings.cleanup-authority-unavailab
  * into an isError tool result carrying `{ name, code }`). Two decision
  * classes throw it:
  *
- * - the UNCONDITIONAL store-authority refusals (G4b, plan QC fix wave FW-1):
+ * - the UNCONDITIONAL store-authority refusals:
  *   a hand write of `{HARNESS_DIR}/store.db` (`store.direct-write-refused`) or
  *   of a retired execution coordination document (`execution.direct-write-refused`
  *   / `store.authority-unavailable`) — an authority invariant, vetoed in BOTH
@@ -177,7 +175,7 @@ export class StatusVetoError extends Error {
 /**
  * Validate a PARSED harness coordination document through the
  * kind-matched engine validator (v2 root / workflow snapshot — the
- * P2-fixed "one validator per kind" shape) plus the snapshot-only
+ * "one validator per kind" shape) plus the snapshot-only
  * `findingsCleanupGate` extension per plan row that CONFIGURES a mode (the
  * v1 per-plan-row cleanup gate relocated: plan rows live on the snapshot,
  * the plan's linked OPEN issues live in the issue store). Shared by
