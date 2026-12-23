@@ -1,5 +1,5 @@
 export const ALL_ROLES = [
-  "project-manager",
+  "orchestrator",
   "architect",
   "prompt-engineer",
   "fullstack-dev",
@@ -7,6 +7,7 @@ export const ALL_ROLES = [
   "frontend-dev",
   "qc-specialist",
   "qc-specialist-2",
+  "code-reviewer",
   "ops-engineer",
   "writing-specialist",
   "prototyper",

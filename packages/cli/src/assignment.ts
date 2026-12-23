@@ -20,7 +20,7 @@ function pickRandom(roleIds: readonly string[], selectedModels: string[]) {
 /** Excluded from `others` by group membership, not by what this call wrote: a
  *  caller supplying one group must not have the rest filled at random. */
 const GROUPED_ROLES = new Set<string>([
-  "project-manager",
+  "orchestrator",
   ...ROLE_GROUPS.strategic,
   ...ROLE_GROUPS.dev,
   ...ROLE_GROUPS.qc,
@@ -28,7 +28,7 @@ const GROUPED_ROLES = new Set<string>([
 
 export function buildModelAssignments(selections: ModelSelections) {
   const assignments: Record<string, string> = {};
-  if (selections.pm.length > 0) assignments["project-manager"] = selections.pm[0];
+  if (selections.orche.length > 0) assignments["orchestrator"] = selections.orche[0];
   const groups = [
     [ROLE_GROUPS.strategic, selections.strategic],
     [ROLE_GROUPS.dev, selections.dev],

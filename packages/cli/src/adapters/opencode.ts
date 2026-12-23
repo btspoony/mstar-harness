@@ -144,6 +144,19 @@ function applyV2Init(config: Record<string, unknown>, assignments: Record<string
  return mergeV2McpServer(applyV2Assignments(updateV2PluginList(config, version), assignments), version);
 }
 
+function retiredProjectManagerModelWarning(config: Record<string, unknown>): string[] {
+ const agents = config.agents !== null && typeof config.agents === "object" && !Array.isArray(config.agents)
+  ? config.agents as Record<string, unknown>
+  : {};
+ const retired = agents["project-manager"];
+ const model = retired !== null && typeof retired === "object" && !Array.isArray(retired)
+  ? (retired as Record<string, unknown>).model
+  : undefined;
+ return typeof model === "string" && model.trim() !== ""
+  ? ["agents.project-manager.model is retired; rename it to agents.orchestrator.model (or remove it)."]
+  : [];
+}
+
 export const opencodeAdapter: AgentAdapter = {
  target: "opencode",
  mode: "config",
@@ -157,7 +170,7 @@ export const opencodeAdapter: AgentAdapter = {
  return applyV2Init(config, assignments, version);
  },
  validateConfig: (config) => validateOpencodeConfigV2(config),
- getDoctorWarnings: (config) => getOpencodeDoctorWarningsV2(config, ALL_ROLES),
+ getDoctorWarnings: (config) => [...getOpencodeDoctorWarningsV2(config, ALL_ROLES), ...retiredProjectManagerModelWarning(config)],
  printPostSetupSummary: (config) => {
  const v2 = Array.isArray(config.plugins) ? config.plugins.find(isMstarHarnessOpencodeV2Slot) : undefined;
  if (v2 === undefined) {

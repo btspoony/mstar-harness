@@ -36,25 +36,25 @@ function withTempRoot(fn: (root: string) => void): void {
   }
 }
 
-const GROUPED = ["project-manager", ...ROLE_GROUPS.strategic, ...ROLE_GROUPS.dev, ...ROLE_GROUPS.qc];
+const GROUPED = ["orchestrator", ...ROLE_GROUPS.strategic, ...ROLE_GROUPS.dev, ...ROLE_GROUPS.qc];
 const UNGROUPED = ALL_ROLES.filter((role) => !(GROUPED as string[]).includes(role));
 
 describe("buildModelAssignments partial overrides", () => {
   test("others alone fills only the ungrouped roles", () => {
-    const assignments = buildModelAssignments({ pm: [], strategic: [], dev: [], qc: [], others: ["m"] });
+    const assignments = buildModelAssignments({ orche: [], strategic: [], dev: [], qc: [], others: ["m"] });
     expect(Object.keys(assignments).sort()).toEqual([...UNGROUPED].sort());
     expect(Object.values(assignments)).toEqual(UNGROUPED.map(() => "m"));
     for (const role of GROUPED) expect(assignments[role]).toBeUndefined();
   });
 
   test("dev plus others leaves every other grouped role unassigned", () => {
-    const assignments = buildModelAssignments({ pm: [], strategic: [], dev: ["a", "b"], qc: [], others: ["m"] });
+    const assignments = buildModelAssignments({ orche: [], strategic: [], dev: ["a", "b"], qc: [], others: ["m"] });
     expect(assignments["fullstack-dev"]).toBe("a");
     expect(assignments["fullstack-dev-2"]).toBe("b");
     expect(assignments["frontend-dev"]).toBe("a");
     expect(Object.keys(assignments).sort()).toEqual([...ROLE_GROUPS.dev, ...UNGROUPED].sort());
     for (const role of UNGROUPED) expect(assignments[role]).toBe("m");
-    for (const role of ["project-manager", ...ROLE_GROUPS.strategic, ...ROLE_GROUPS.qc]) expect(assignments[role]).toBeUndefined();
+    for (const role of ["orchestrator", ...ROLE_GROUPS.strategic, ...ROLE_GROUPS.qc]) expect(assignments[role]).toBeUndefined();
   });
 });
 
@@ -69,11 +69,19 @@ describe("init model override groups", () => {
     });
   });
 
-  test("an empty single-value --pm-model refuses instead of reading as an absent flag", () => {
+  test("an empty single-value --orche-model refuses instead of reading as an absent flag", () => {
     withTempRoot((root) => {
-      const result = runInit(root, ["--pm-model", " "]);
+      const result = runInit(root, ["--orche-model", " "]);
       expect(result.exitCode).toBe(1);
-      expect(result.output).toContain("pm-model: the supplied value names no model.");
+      expect(result.output).toContain("orche-model: the supplied value names no model.");
+    });
+  });
+
+  test("--orche-model writes agents.orchestrator.model", () => {
+    withTempRoot((root) => {
+      const result = runInit(root, ["--orche-model", "m"]);
+      expect(result.exitCode).toBe(0);
+      expect(result.output).toContain("  - orchestrator: m");
     });
   });
 
