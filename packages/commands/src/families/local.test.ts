@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getLocalCommandDefinitions } from "./local.js";
@@ -203,6 +203,132 @@ describe("shared doctor auto-detect and retired-agent checks", () => {
       }
     } finally {
       process.env.PATH = savedPath;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("harness language preferences and config command", () => {
+  function withIsolatedHome<T>(fn: (home: string) => Promise<T>): Promise<T> {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "mstar-local-home-")));
+    const savedHome = process.env.HOME;
+    const savedEnvLang = process.env.MSTAR_PROCESS_LANG;
+    process.env.HOME = home;
+    delete process.env.MSTAR_PROCESS_LANG;
+    return fn(home).finally(() => {
+      if (savedHome === undefined) delete process.env.HOME;
+      else process.env.HOME = savedHome;
+      if (savedEnvLang === undefined) delete process.env.MSTAR_PROCESS_LANG;
+      else process.env.MSTAR_PROCESS_LANG = savedEnvLang;
+      rmSync(home, { recursive: true, force: true });
+    });
+  }
+
+  test("harness.paths includes resolved language preferences", async () => {
+    const root = tempRepo("mstar-local-lang-paths-");
+    try {
+      await withIsolatedHome(async (home) => {
+        mkdirSync(join(root, ".mstar"), { recursive: true });
+        writeFileSync(join(root, ".mstarc"), "[language]\ntracked=zh\nprocess=en\n", "utf8");
+        mkdirSync(join(home, ".mstar"), { recursive: true });
+        writeFileSync(join(home, ".mstar", "config.ini"), "[language]\nprocess=zh\n", "utf8");
+
+        const result = await executeLocalCommand("harness.paths", { path: root }, context(root));
+        expect(result.status).toBe("ok");
+        if (result.status !== "ok") return;
+        const data = result.data as { language?: Record<string, unknown> };
+        expect(data.language).toMatchObject({
+          tracked: "zh",
+          process: "zh",
+          sources: { tracked: "mstarc", process: "global-config" },
+        });
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("harness.config reads effective preferences and writes project/global config.ini without touching .mstarc", async () => {
+    const root = tempRepo("mstar-local-lang-config-");
+    try {
+      await withIsolatedHome(async (home) => {
+        const harnessDir = join(root, ".mstar");
+        const mstarcPath = join(root, ".mstarc");
+        const originalMstarc = "[language]\ntracked=en\nprocess=auto\n";
+        mkdirSync(harnessDir, { recursive: true });
+        writeFileSync(mstarcPath, originalMstarc, "utf8");
+
+        const initialRead = await executeLocalCommand("harness.config", {}, context(root));
+        expect(initialRead.status).toBe("ok");
+        if (initialRead.status !== "ok") return;
+        expect(initialRead.data).toMatchObject({
+          scope: "project",
+          updated: false,
+          targetFile: join(harnessDir, "config.ini"),
+          language: { tracked: "en", process: "auto", sources: { tracked: "mstarc", process: "mstarc" } },
+        });
+
+        const globalWrite = await executeLocalCommand(
+          "harness.config",
+          { scope: "global", processLang: "en" },
+          context(root),
+        );
+        expect(globalWrite.status).toBe("ok");
+        if (globalWrite.status !== "ok") return;
+        const globalConfigPath = join(home, ".mstar", "config.ini");
+        expect(globalWrite.data).toMatchObject({
+          scope: "global",
+          updated: true,
+          targetFile: globalConfigPath,
+          language: { process: "en", sources: { process: "global-config" } },
+        });
+        expect(readFileSync(globalConfigPath, "utf8")).toBe("[language]\nprocess=en\n");
+
+        const projectWrite = await executeLocalCommand(
+          "harness.config",
+          { scope: "project", processLang: "zh" },
+          context(root),
+        );
+        expect(projectWrite.status).toBe("ok");
+        if (projectWrite.status !== "ok") return;
+        const projectConfigPath = join(harnessDir, "config.ini");
+        expect(projectWrite.data).toMatchObject({
+          scope: "project",
+          updated: true,
+          targetFile: projectConfigPath,
+          language: { process: "zh", sources: { process: "project-config" } },
+        });
+        expect(readFileSync(projectConfigPath, "utf8")).toBe("[language]\nprocess=zh\n");
+        expect(readFileSync(mstarcPath, "utf8")).toBe(originalMstarc);
+
+        const invalid = await executeLocalCommand(
+          "harness.config",
+          { scope: "project", processLang: "fr" },
+          context(root),
+        );
+        expect(invalid).toMatchObject({ status: "refused", code: "language.invalid-value", exitCode: 1 });
+        if (invalid.status !== "ok" && invalid.status !== "usage") {
+          expect(invalid.recovery ?? invalid.message).toContain("auto, zh, en");
+        }
+        expect(readFileSync(mstarcPath, "utf8")).toBe(originalMstarc);
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("harness.config refuses project writes when no harness dir exists", async () => {
+    const root = tempRepo("mstar-local-lang-noharness-");
+    try {
+      await withIsolatedHome(async () => {
+        const refused = await executeLocalCommand(
+          "harness.config",
+          { scope: "project", processLang: "zh" },
+          context(root),
+        );
+        expect(refused).toMatchObject({ status: "refused", code: "path.harness-not-found", exitCode: 1 });
+      });
+    } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });

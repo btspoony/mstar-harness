@@ -145,6 +145,7 @@ export const OUTCOME_CLASSIFICATION: OutcomeClassification = {
   "worktree.cleanup": { ok: "caller-decides", refused: "caller-decides" },
   "harness.init": { ok: "peer-owned-surface", refused: "peer-owned-surface" },
   "harness.paths": { ok: "peer-owned-surface", refused: "peer-owned-surface" },
+  "harness.config": { ok: "peer-owned-surface", refused: "peer-owned-surface" },
   "doctor": { ok: "peer-owned-surface", refused: "peer-owned-surface" },
   "host.plugin": { ok: "peer-owned-surface", refused: "peer-owned-surface" },
   "host.detect": { ok: "peer-owned-surface", refused: "peer-owned-surface" },

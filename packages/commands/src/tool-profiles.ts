@@ -129,6 +129,7 @@ export const RUNTIME_TOOL_PROFILE: readonly string[] = [
   "worktree.cleanup",
   "harness.init",
   "harness.paths",
+  "harness.config",
   "doctor",
   "host.detect",
   "host.skill-root",
