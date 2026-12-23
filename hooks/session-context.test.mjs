@@ -28,6 +28,11 @@ describe("bundled session-context standalone", () => {
       const context = output.hookSpecificOutput.additionalContext;
       expect(context).toContain("Harness workspace detected");
       expect(context).toContain("Standalone workspace (no store.db present)");
+      expect(context).toContain("Entry skills:");
+      expect(context).toContain("`orche`");
+      expect(context).toContain("`mgr`");
+      expect(context).toContain("`pm`");
+      expect(context).toContain("`drt`");
       expect(context).toContain("Layer 3 standalone skills");
       expect(context).not.toContain("store.not-initialized");
       expect(context).not.toContain("ACTIVE execution authority unavailable");
@@ -147,6 +152,11 @@ describe("bundled session-context standalone", () => {
       expect(result.status).toBe(0);
       expect(result.stderr).toBe("");
       const context = JSON.parse(result.stdout).hookSpecificOutput.additionalContext;
+      expect(context).toContain("Entry skills:");
+      expect(context).toContain("`orche`");
+      expect(context).toContain("`mgr`");
+      expect(context).toContain("`pm`");
+      expect(context).toContain("`drt`");
       expect(context).toContain("Layer 3 standalone skills");
       expect(context).toContain("mstar-harness-core");
       expect(context).not.toContain("ZCode:");

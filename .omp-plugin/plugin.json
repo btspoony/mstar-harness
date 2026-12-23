@@ -30,7 +30,7 @@
   "interface": {
     "displayName": "Morning Star Harness",
     "shortDescription": "Multi-agent code harness with role-based workflows and quality gates.",
-    "longDescription": "Morning Star provides a multi-agent code harness framework with role-based workflows, quality gates, and unified skills across OpenCode, Cursor, Codex, Kimi Code, ZCode, and omp. Start a usable multi-role workflow quickly with PM routing, specs, implementation tracks, QC review, and QA verification.",
+    "longDescription": "Morning Star provides a multi-agent code harness framework with role-based workflows, quality gates, and unified skills across OpenCode, Cursor, Codex, Kimi Code, ZCode, and omp. Start a usable multi-role workflow quickly from the orchestrator entry with specs, implementation tracks, QC review, and verified delivery across orche, pm, mgr, and drt entries.",
     "developerName": "Bohao Tang",
     "category": "Productivity",
     "capabilities": [
@@ -42,7 +42,7 @@
     "logo": "./assets/logo.svg",
     "logoDark": "./assets/logo-dark.svg",
     "defaultPrompt": [
-      "Start a new project with PM routing and role assignment.",
+      "Start with the orchestrator to scope a wish and launch parallel pm, mgr, and drt tracks.",
       "Run a QC review on recent changes.",
       "Create a product spec and implementation plan."
     ]
