@@ -7,6 +7,15 @@ workflow diagrams.
 
 `social-preview.png` is the repository's 1280×640 social preview image.
 
+## Review workbench screenshots
+
+Four `1280×800` PNG captures illustrate `mstar view` in English and Chinese:
+
+- `view-approval.png` (EN) and `view-approval.zh.png` (ZH) — decision and revision-approval deck for `notes:2099-01-01/checkout-redesign` (`goal-contract.md`, choice option with recommendation badge, `Approve r2+p2` / `Request changes`, and append-only `owner-decisions.md` hint).
+- `view-evidence.png` (EN) and `view-evidence.zh.png` (ZH) — side-by-side `Base` vs `CP1` visual evidence comparison for `evidence:2099-01-01-checkout-verify` (`on-track`, `captured`, `4e8a91c`, digest preview).
+
+All four captures were generated from isolated, purely synthetic showcase harnesses (`notes:2099-01-01/checkout-redesign` and `evidence:2099-01-01-checkout-verify`) served via local `mstar-harness view serve` with explicit `--lang en|zh` and temporary `HOME`, then captured via headless Chromium after token-stripping redirect. They contain no real project IDs, local paths, or session tokens.
+
 ## Hand-authored hero assets
 
 `hero.svg` (EN) and `hero.zh.svg` (ZH) are standalone, dual-theme SVGs (`viewBox="0 0 1200 660"`).
