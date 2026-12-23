@@ -599,6 +599,12 @@ decisions:
   test("reopens approval when natural prototype ordering moves from p9 to p10", () => {
     const harnessDir = makeHarness();
     seedHarness(harnessDir);
+    const contractPath = join(harnessDir, "notes/2026-12-23/demo-checkout/goal-contract.md");
+    writeFileSync(
+      contractPath,
+      readFileSync(contractPath, "utf8").replace("prototype_revision: p2\n", ""),
+      "utf8",
+    );
     const roots = resolveViewRoots(harnessDir);
     writeFixture(harnessDir, "notes/2026-12-23/demo-checkout/prototypes/p9.html", "<!doctype html><html><body>p9</body></html>\n");
     let packet = packetFor(roots, "notes");
@@ -657,6 +663,39 @@ prototype_revision: p2
     expect(approval?.targetRevision).toBe("r2+p3");
   });
 
+  test("prefers the declared prototype revision over a stale pN prototype filename and reopens when it changes", () => {
+    const harnessDir = makeHarness();
+    const contract = `---
+revision: r1
+prototype_revision: p2
+---
+# Declared Revision Contract
+`;
+    writeFixture(harnessDir, "notes/2026-12-23/declared/goal-contract.md", contract);
+    writeFixture(harnessDir, "notes/2026-12-23/declared/prototypes/p1.html", "<!doctype html><html><body>stale p1</body></html>\n");
+    const roots = resolveViewRoots(harnessDir);
+    let packet = packetFor(roots, "notes");
+    let approval = extractPendingDecisions(packet).find((decision) => decision.kind === "approval");
+    expect(approval?.targetRevision).toBe("r1+p2");
+    if (!approval) throw new Error("expected approval");
+    appendOwnerDecision(packet.bundleDir, {
+      bundleId: packet.bundleId,
+      decisionKey: approval.decisionKey,
+      targetRevision: approval.targetRevision,
+      action: "approve",
+    });
+    expect(extractPendingDecisions(packet).some((decision) => decision.kind === "approval")).toBe(false);
+
+    writeFixture(
+      harnessDir,
+      "notes/2026-12-23/declared/goal-contract.md",
+      contract.replace("prototype_revision: p2", "prototype_revision: p3"),
+    );
+    packet = packetFor(roots, "notes");
+    approval = extractPendingDecisions(packet).find((decision) => decision.kind === "approval");
+    expect(approval?.targetRevision).toBe("r1+p3");
+  });
+
   test("drops a decided item and reopens revision approval when a newer prototype or contract revision arrives", () => {
     const harnessDir = makeHarness();
     seedHarness(harnessDir);
@@ -687,6 +726,12 @@ prototype_revision: p2
     expect(pending.some((decision) => decision.decisionKey === choice.decisionKey)).toBe(false);
     expect(pending.some((decision) => decision.decisionKey === approval.decisionKey)).toBe(false);
 
+    const contractPath = join(packet.bundleDir, "goal-contract.md");
+    writeFileSync(
+      contractPath,
+      readFileSync(contractPath, "utf8").replace("prototype_revision: p2\n", ""),
+      "utf8",
+    );
     writeFixture(harnessDir, "notes/2026-12-23/demo-checkout/prototypes/p3.html", "<!doctype html><html><body>p3</body></html>\n");
     packet = packetFor(roots, "notes");
     pending = extractPendingDecisions(packet);
@@ -703,7 +748,6 @@ prototype_revision: p2
     });
     expect(extractPendingDecisions(packet).some((decision) => decision.decisionKey === approval.decisionKey)).toBe(false);
 
-    const contractPath = join(packet.bundleDir, "goal-contract.md");
     writeFileSync(contractPath, readFileSync(contractPath, "utf8").replace("revision: r2", "revision: r3"), "utf8");
     packet = packetFor(roots, "notes");
     const reopenedByContract = extractPendingDecisions(packet).find(

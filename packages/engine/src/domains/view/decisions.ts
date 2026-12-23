@@ -86,14 +86,14 @@ function revisionOf(packet: ViewPacket): { contract: string; prototype: string }
   const prototypes = packet.files.filter(
     (file) => file.kind === "prototype" && file.revision !== undefined && /^p\d+$/i.test(file.revision),
   );
-  const latest =
+  const prototype =
+    asString(contractFm.prototype_revision) ??
     prototypes
       .map((file) => file.revision!)
       .sort((a, b) => a.localeCompare(b, "en", { numeric: true }))
       .at(-1) ??
-    asString(contractFm.prototype_revision) ??
     "";
-  return { contract, prototype: latest };
+  return { contract, prototype };
 }
 
 function targetRevisionFor(packet: ViewPacket): string {
