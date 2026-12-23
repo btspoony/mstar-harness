@@ -17,6 +17,7 @@ import {
   isDecisionStale,
   priorActiveRecordId,
   selectActiveReceipt,
+  shouldSuppressSseEvent,
   supersedeDecision,
   systemDecisionLabels,
 } from "./decisions";
@@ -230,6 +231,25 @@ describe("decisions.ts staleness, superseding, and system label localization", (
     window.begin(5_000);
     window.finish(6_100, true);
     expect(window.shouldSuppress(6_200)).toBe(false);
+  });
+
+  test("never suppresses generic update events and applies the self-write window only to owner-decision", () => {
+    const window = createSelfWriteWindow(1_000);
+    window.begin(1_000);
+    window.finish(1_050, true);
+
+    expect(shouldSuppressSseEvent("update", window, 1_100)).toBe(false);
+    expect(shouldSuppressSseEvent("update", window, 1_120)).toBe(false);
+    expect(shouldSuppressSseEvent("owner-decision", window, 1_130)).toBe(true);
+    expect(shouldSuppressSseEvent("owner-decision", window, 1_140)).toBe(false);
+
+    window.begin(2_000);
+    window.finish(2_050, true);
+    expect(shouldSuppressSseEvent("owner-decision", window, 3_100)).toBe(false);
+
+    window.begin(4_000);
+    window.finish(4_050, false);
+    expect(shouldSuppressSseEvent("owner-decision", window, 4_100)).toBe(false);
   });
 
   test("appends a superseding record linked to the prior active decision without mutating history", () => {

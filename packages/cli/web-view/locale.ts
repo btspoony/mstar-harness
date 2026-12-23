@@ -76,6 +76,7 @@ export const dictionaries: Record<Locale, Record<string, string>> = {
     of: "共",
     superseded: "已取代",
     historyPreserved: "已保留 {n} 条被取代的历史回执（从不删除）",
+    historyPreservedSingular: "已保留 1 条被取代的历史回执（从不删除）",
     drawerSubtitle: "owner-decisions.md 回执 + 浏览器 Review Pins",
   },
   en: {
@@ -144,6 +145,7 @@ export const dictionaries: Record<Locale, Record<string, string>> = {
     of: "of",
     superseded: "SUPERSEDED",
     historyPreserved: "{n} superseded receipts preserved in owner-decisions.md (never deleted)",
+    historyPreservedSingular: "1 superseded receipt preserved in owner-decisions.md (never deleted)",
     drawerSubtitle: "owner-decisions.md receipts + browser Review Pins",
   },
 };

@@ -41,6 +41,7 @@ import {
   isDecisionStale,
   priorActiveRecordId,
   selectActiveReceipt,
+  shouldSuppressSseEvent,
   supersedeDecision,
   systemDecisionLabels,
 } from "./decisions";
@@ -751,7 +752,9 @@ function renderDecisionCard(decision: DecisionItem): string {
 
   const rationale = d.rationale ? `<div class="d-rationale">${esc(d.rationale)}</div>` : "";
   const history = historyCount(d.id);
-  const historyLine = history > 0 ? `<div class="d-rationale">${esc(formatCount(dict.historyPreserved, history))}</div>` : "";
+  const historyLine = history > 0
+    ? `<div class="d-rationale">${esc(formatCount(dict.historyPreserved, history, dict.historyPreservedSingular))}</div>`
+    : "";
   const latestReceipt = selectActiveReceipt(state.receipts, d.id);
   const receipt = selectActiveReceipt(state.receipts, d.id, d.targetRevision);
   const staleLine =
@@ -1463,13 +1466,16 @@ function connectEvents(): void {
   }
   const source = new EventSource("/api/events");
   const onUpdate = () => {
-    if (selfWriteWindow.shouldSuppress(Date.now())) return;
     state.sseDirty = true;
     renderSseBanner();
     if (state.autoRefresh) {
       clearTimeout(refreshTimer);
       refreshTimer = setTimeout(() => void refreshFromServer(), 350);
     }
+  };
+  const onOwnerDecision = () => {
+    if (shouldSuppressSseEvent("owner-decision", selfWriteWindow, Date.now())) return;
+    onUpdate();
   };
   source.onopen = () => {
     state.sseConnected = true;
@@ -1481,6 +1487,7 @@ function connectEvents(): void {
   };
   source.onmessage = onUpdate;
   source.addEventListener("update", onUpdate);
+  source.addEventListener("owner-decision", onOwnerDecision);
 }
 
 async function openPlanPointer(planPath: string): Promise<void> {

@@ -75,6 +75,12 @@ describe("R3: session locale override", () => {
     expect(formatCount(dictionaries.zh.decisionsWaiting, 1, dictionaries.zh.decisionsWaitingSingular)).toBe(
       "1 项决策待定",
     );
+    expect(formatCount(dictionaries.en.historyPreserved, 1, dictionaries.en.historyPreservedSingular)).toBe(
+      "1 superseded receipt preserved in owner-decisions.md (never deleted)",
+    );
+    expect(formatCount(dictionaries.en.historyPreserved, 2, dictionaries.en.historyPreservedSingular)).toBe(
+      "2 superseded receipts preserved in owner-decisions.md (never deleted)",
+    );
   });
 
   test("auto keeps the saved preference first and otherwise uses browser detection", () => {

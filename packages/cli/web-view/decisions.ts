@@ -127,6 +127,11 @@ export type SelfWriteWindow = {
   shouldSuppress(now: number): boolean;
 };
 
+export function shouldSuppressSseEvent(event: string, window: SelfWriteWindow, now: number): boolean {
+  if (event !== "owner-decision") return false;
+  return window.shouldSuppress(now);
+}
+
 export function createSelfWriteWindow(windowMs: number): SelfWriteWindow {
   let startedAt: number | null = null;
   let armed = false;
