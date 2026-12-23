@@ -1633,6 +1633,124 @@ function missingCheckpointsFor(
   return missing;
 }
 
+type PlanManifestState = {
+  resolvedPath: string;
+  surface: string;
+  cadence: VerificationCadence;
+  goalContractRevision: string;
+  planPrototypeRevision: string;
+  declaredCheckpoints: string[];
+  asyncConfig: VerificationAsyncConfig | null;
+  baseSha: string | null;
+};
+
+function resolvePlanCadence(rawCadence: string | null): VerificationCadence {
+  return rawCadence === "sync-checkpoint" || rawCadence === "async-sidecar" ? rawCadence : "ad-hoc";
+}
+
+function preparePlanManifestState(args: {
+  workflowId: string;
+  manifestPath: string;
+  planFilePath: string;
+  prototypeRevision?: string;
+  baseShaOverride?: string;
+  cwd?: string;
+  warnings: string[];
+}): PlanManifestState {
+  const { frontmatter, body, resolvedPath } = parsePlanDocument(args.planFilePath);
+  const { cadence: rawCadence, surface, goalContractRevision, prototypeRevision: planPrototypeRevision } =
+    extractCadenceAndSurface(frontmatter);
+  assertPrototypeRevisionMatches(
+    args.workflowId,
+    args.manifestPath,
+    "plan_prototype_revision",
+    planPrototypeRevision,
+    args.prototypeRevision,
+  );
+
+  const cadence = resolvePlanCadence(rawCadence);
+  if (cadence === "ad-hoc") {
+    const label = rawCadence ?? (surface === "none" ? "none" : "unset");
+    args.warnings.push(`Plan declares verification_cadence: ${label}; initialized ad-hoc verification workspace.`);
+  }
+
+  let declaredCheckpoints: string[] = [];
+  let asyncConfig: VerificationAsyncConfig | null = null;
+  const fallbackBaseSha = args.baseShaOverride?.trim() || resolveGitHeadSha(args.cwd ?? dirname(resolvedPath));
+  let baseSha: string | null = args.baseShaOverride?.trim() ? args.baseShaOverride.trim() : null;
+
+  if (cadence === "sync-checkpoint") {
+    declaredCheckpoints = parseDeclaredCheckpoints(body, args.warnings);
+    if (declaredCheckpoints.length === 0) {
+      args.warnings.push("sync-checkpoint plan has no CP<N> records under ## Verification Checkpoints; initialized workspace with empty checkpoint list.");
+    }
+    baseSha = baseSha ?? fallbackBaseSha;
+  } else if (cadence === "async-sidecar") {
+    asyncConfig = parseAsyncConfig(body, fallbackBaseSha, args.baseShaOverride, args.warnings);
+    baseSha = asyncConfig.base_sha;
+  } else {
+    declaredCheckpoints = parseDeclaredCheckpoints(body, args.warnings);
+    baseSha = baseSha ?? fallbackBaseSha;
+  }
+
+  return {
+    resolvedPath,
+    surface,
+    cadence,
+    goalContractRevision,
+    planPrototypeRevision,
+    declaredCheckpoints,
+    asyncConfig,
+    baseSha,
+  };
+}
+
+function createPlanManifest(args: {
+  workflowId: string;
+  planId: string;
+  state: PlanManifestState;
+  prototypeRevision?: string;
+  prototypeFile?: string;
+  goalContract: string | null;
+  baseStatus: BaseStatus | null;
+  baseReason: string | null;
+  now: string;
+}): VerificationManifest {
+  const initialPrototypeRevision =
+    args.state.planPrototypeRevision !== "N/A"
+      ? args.state.planPrototypeRevision
+      : args.prototypeRevision ?? (args.prototypeFile !== undefined ? "ad-hoc" : "N/A");
+  return {
+    version: 1,
+    workflow_id: args.workflowId,
+    plan_id: args.planId,
+    plan_path: args.state.resolvedPath,
+    verification_surface: args.state.surface,
+    verification_cadence: args.state.cadence,
+    goal_contract_revision: args.state.goalContractRevision,
+    prototype_revision: initialPrototypeRevision,
+    prototype_file: args.prototypeFile ?? null,
+    goal_contract: args.goalContract,
+    base_sha: args.state.baseSha,
+    base_status: args.baseStatus,
+    base_reason: args.baseReason,
+    declared_checkpoints: args.state.declaredCheckpoints,
+    async_config: args.state.asyncConfig,
+    worktrees: [],
+    attempts: [],
+    memos: [],
+    created_at: args.now,
+    updated_at: args.now,
+  };
+}
+
+function findPlanCandidate(harnessRoot: string, planId?: string): string | null {
+  const trimmed = typeof planId === "string" ? planId.trim() : "";
+  if (trimmed === "") return null;
+  const candidate = join(resolve(harnessRoot), "plans", `${safeComponent(trimmed, "planId")}.md`);
+  return existsSync(candidate) ? candidate : null;
+}
+
 /** Initialize or idempotently refresh verification state, soft-landing non-checkpoint cadences as ad-hoc. */
 export function initVerification(input: InitVerificationInput): InitVerificationResult {
   const prototypeRevision = validatePrototypeRevision(input.prototypeRevision);
@@ -1738,45 +1856,26 @@ export function initVerification(input: InitVerificationInput): InitVerification
     });
   }
 
-  const { frontmatter, body, resolvedPath } = parsePlanDocument(candidatePlanPath);
-  const { cadence: rawCadence, surface, goalContractRevision, prototypeRevision: planPrototypeRevision } =
-    extractCadenceAndSurface(frontmatter);
-  assertPrototypeRevisionMatches(
-    input.workflowId,
-    paths.manifestPath,
-    "plan_prototype_revision",
-    planPrototypeRevision,
-    prototypeRevision,
-  );
   const warnings: string[] = [];
-
-  let cadence: VerificationCadence;
-  if (rawCadence === "sync-checkpoint" || rawCadence === "async-sidecar") {
-    cadence = rawCadence;
-  } else {
-    cadence = "ad-hoc";
-    const label = rawCadence ?? (surface === "none" ? "none" : "unset");
-    warnings.push(`Plan declares verification_cadence: ${label}; initialized ad-hoc verification workspace.`);
-  }
-
-  let declaredCheckpoints: string[] = [];
-  let asyncConfig: VerificationAsyncConfig | null = null;
-  const fallbackBaseSha = input.baseSha?.trim() || resolveGitHeadSha(input.cwd ?? dirname(resolvedPath));
-  let baseSha: string | null = input.baseSha?.trim() ? input.baseSha.trim() : null;
-
-  if (cadence === "sync-checkpoint") {
-    declaredCheckpoints = parseDeclaredCheckpoints(body, warnings);
-    if (declaredCheckpoints.length === 0) {
-      warnings.push("sync-checkpoint plan has no CP<N> records under ## Verification Checkpoints; initialized workspace with empty checkpoint list.");
-    }
-    baseSha = baseSha ?? fallbackBaseSha;
-  } else if (cadence === "async-sidecar") {
-    asyncConfig = parseAsyncConfig(body, fallbackBaseSha, input.baseSha, warnings);
-    baseSha = asyncConfig.base_sha;
-  } else {
-    declaredCheckpoints = parseDeclaredCheckpoints(body, warnings);
-    baseSha = baseSha ?? fallbackBaseSha;
-  }
+  const planState = preparePlanManifestState({
+    workflowId: input.workflowId,
+    manifestPath: paths.manifestPath,
+    planFilePath: candidatePlanPath,
+    prototypeRevision,
+    baseShaOverride: input.baseSha,
+    cwd: input.cwd,
+    warnings,
+  });
+  const {
+    resolvedPath,
+    surface,
+    cadence,
+    goalContractRevision,
+    planPrototypeRevision,
+    declaredCheckpoints,
+    asyncConfig,
+    baseSha,
+  } = planState;
 
   return withManifestLock(paths, () => {
     const now = new Date().toISOString();
@@ -1833,33 +1932,18 @@ export function initVerification(input: InitVerificationInput): InitVerification
       };
       reinitialized = true;
     } else {
-      const initialPrototypeRevision =
-        planPrototypeRevision !== "N/A"
-          ? planPrototypeRevision
-          : prototypeRevision ?? (prototypeFile !== undefined ? "ad-hoc" : "N/A");
       const initialBase = resolveBaseState(null, validatedBase, false);
-      manifest = {
-        version: 1,
-        workflow_id: input.workflowId,
-        plan_id: safePlanId,
-        plan_path: resolvedPath,
-        verification_surface: surface,
-        verification_cadence: cadence,
-        goal_contract_revision: goalContractRevision,
-        prototype_revision: initialPrototypeRevision,
-        prototype_file: prototypeFile ?? null,
-        goal_contract: goalContract,
-        base_sha: baseSha,
-        base_status: initialBase.base_status,
-        base_reason: initialBase.base_reason,
-        declared_checkpoints: declaredCheckpoints,
-        async_config: asyncConfig,
-        worktrees: [],
-        attempts: [],
-        memos: [],
-        created_at: now,
-        updated_at: now,
-      };
+      manifest = createPlanManifest({
+        workflowId: input.workflowId,
+        planId: safePlanId,
+        state: planState,
+        prototypeRevision,
+        prototypeFile,
+        goalContract,
+        baseStatus: initialBase.base_status,
+        baseReason: initialBase.base_reason,
+        now,
+      });
     }
 
     writeManifestWorkspace(paths, manifest);
@@ -1967,18 +2051,20 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
   return withManifestLock(paths, () => {
     const manifestExisted = existsSync(paths.manifestPath);
     const lockedManifest = manifestExisted ? readManifest(paths) : null;
-    const planCandidate =
-      lockedManifest === null && typeof input.planId === "string" && input.planId.trim() !== ""
-        ? join(resolve(input.harnessRoot), "plans", `${safeComponent(input.planId.trim(), "planId")}.md`)
+    const planWarnings: string[] = [];
+    const planCandidate = lockedManifest === null ? findPlanCandidate(input.harnessRoot, input.planId) : null;
+    const planState =
+      planCandidate !== null
+        ? preparePlanManifestState({
+            workflowId: input.workflowId,
+            manifestPath: paths.manifestPath,
+            planFilePath: planCandidate,
+            prototypeRevision,
+            warnings: planWarnings,
+          })
         : null;
-    const parsedPlan = planCandidate !== null && existsSync(planCandidate) ? parsePlanDocument(planCandidate) : null;
-    const planMeta = parsedPlan !== null ? extractCadenceAndSurface(parsedPlan.frontmatter) : null;
-    const planCadence: VerificationCadence =
-      planMeta?.cadence === "sync-checkpoint" || planMeta?.cadence === "async-sidecar"
-        ? planMeta.cadence
-        : "ad-hoc";
-    const lockedSurface = lockedManifest?.verification_surface ?? planMeta?.surface ?? "unspecified";
-    const lockedCadence = lockedManifest?.verification_cadence ?? planCadence;
+    const lockedSurface = lockedManifest?.verification_surface ?? planState?.surface ?? "unspecified";
+    const lockedCadence = lockedManifest?.verification_cadence ?? planState?.cadence ?? "ad-hoc";
     const effectiveBase = resolveBaseState(lockedManifest, validatedBase, isPaired);
     const featureAbsentOk = hasFeatureAbsentBaseline(effectiveBase.base_status, effectiveBase.base_reason);
     if (
@@ -2013,51 +2099,21 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
         manifest.prototype_revision,
         prototypeRevision,
       );
-    } else if (parsedPlan !== null && planMeta !== null) {
+    } else if (planState !== null) {
       const initialBase = resolveBaseState(null, validatedBase, isPaired);
-      const now = new Date().toISOString();
-      const planPrototypeRevision = planMeta.prototypeRevision;
-      assertPrototypeRevisionMatches(
-        input.workflowId,
-        paths.manifestPath,
-        "plan_prototype_revision",
-        planPrototypeRevision,
+      manifest = createPlanManifest({
+        workflowId: input.workflowId,
+        planId: safeComponent(input.planId!.trim(), "planId"),
+        state: planState,
         prototypeRevision,
-      );
-      const fallbackBaseSha = resolveGitHeadSha(dirname(parsedPlan.resolvedPath));
-      const asyncConfig =
-        planCadence === "async-sidecar"
-          ? parseAsyncConfig(parsedPlan.body, fallbackBaseSha, undefined, warnings)
-          : null;
-      const declaredCheckpoints =
-        planCadence === "async-sidecar" ? [] : parseDeclaredCheckpoints(parsedPlan.body, warnings);
-      manifest = {
-        version: 1,
-        workflow_id: input.workflowId,
-        plan_id: safeComponent(input.planId!.trim(), "planId"),
-        plan_path: parsedPlan.resolvedPath,
-        verification_surface: planMeta.surface,
-        verification_cadence: planCadence,
-        goal_contract_revision: planMeta.goalContractRevision,
-        prototype_revision:
-          planPrototypeRevision !== "N/A"
-            ? planPrototypeRevision
-            : prototypeRevision ?? (prototypeFile !== undefined ? "ad-hoc" : "N/A"),
-        prototype_file: prototypeFile ?? null,
-        goal_contract: goalContract,
-        base_sha: asyncConfig?.base_sha ?? fallbackBaseSha,
-        base_status: initialBase.base_status,
-        base_reason: initialBase.base_reason,
-        declared_checkpoints: declaredCheckpoints,
-        async_config: asyncConfig,
-        worktrees: [],
-        attempts: [],
-        memos: [],
-        created_at: now,
-        updated_at: now,
-      };
+        prototypeFile,
+        goalContract,
+        baseStatus: initialBase.base_status,
+        baseReason: initialBase.base_reason,
+        now: new Date().toISOString(),
+      });
       writeManifestWorkspace(paths, manifest);
-      warnings.push("Auto-initialized verification workspace from plan document.");
+      warnings.push(...planWarnings, "Auto-initialized verification workspace from plan document.");
     } else {
       const initialBase = resolveBaseState(null, validatedBase, isPaired);
       manifest = createAdHocManifest({
@@ -2292,19 +2348,45 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
       }
     } else {
       const initialBase = resolveBaseState(null, validatedBase, isPaired);
-      manifest = createAdHocManifest({
-        workflowId: input.workflowId,
-        planId: input.planId,
-        goalContract,
-        prototypeRevision,
-        prototypeFile,
-        baseStatus: initialBase.base_status,
-        baseReason: initialBase.base_reason,
-        cwd: input.cwd ?? process.cwd(),
-        now: new Date().toISOString(),
-      });
-      writeManifestWorkspace(paths, manifest);
-      warnings.push("Auto-initialized ad-hoc verification workspace.");
+      const planCandidate = findPlanCandidate(input.harnessRoot, input.planId);
+      if (planCandidate !== null) {
+        const planWarnings: string[] = [];
+        const planState = preparePlanManifestState({
+          workflowId: input.workflowId,
+          manifestPath: paths.manifestPath,
+          planFilePath: planCandidate,
+          prototypeRevision,
+          cwd: input.cwd ?? process.cwd(),
+          warnings: planWarnings,
+        });
+        manifest = createPlanManifest({
+          workflowId: input.workflowId,
+          planId: safeComponent(input.planId!.trim(), "planId"),
+          state: planState,
+          prototypeRevision,
+          prototypeFile,
+          goalContract,
+          baseStatus: initialBase.base_status,
+          baseReason: initialBase.base_reason,
+          now: new Date().toISOString(),
+        });
+        writeManifestWorkspace(paths, manifest);
+        warnings.push(...planWarnings, "Auto-initialized verification workspace from plan document.");
+      } else {
+        manifest = createAdHocManifest({
+          workflowId: input.workflowId,
+          planId: input.planId,
+          goalContract,
+          prototypeRevision,
+          prototypeFile,
+          baseStatus: initialBase.base_status,
+          baseReason: initialBase.base_reason,
+          cwd: input.cwd ?? process.cwd(),
+          now: new Date().toISOString(),
+        });
+        writeManifestWorkspace(paths, manifest);
+        warnings.push("Auto-initialized ad-hoc verification workspace.");
+      }
     }
     const attemptId =
       input.attemptId !== undefined

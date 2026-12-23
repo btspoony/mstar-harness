@@ -3005,6 +3005,62 @@ describe("verification runtime", () => {
     );
     expect(existsSync(join(harness, "evidence", "wf-lazy-vis", "p-lazy-visual", "manifest.json"))).toBe(false);
 
+    writeFileSync(
+      join(harness, "plans", "p-lazy-final.md"),
+      [
+        "---",
+        "plan_id: p-lazy-final",
+        "verification_surface: behavioral",
+        "verification_cadence: final",
+        "goal_contract_revision: r1",
+        "---",
+        "",
+        "## Goal Contract",
+        "",
+        "Final cadence soft-landing parity.",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    const lazyFinal = buildVerificationPacket({
+      harnessRoot: harness,
+      workflowId: "wf-lazy-final",
+      planId: "p-lazy-final",
+      cp: "CP1",
+      observationPath: obsPath,
+    });
+    expect(lazyFinal.warnings).toContain(
+      "Plan declares verification_cadence: final; initialized ad-hoc verification workspace.",
+    );
+
+    writeFileSync(
+      join(harness, "plans", "p-lazy-empty-cp.md"),
+      [
+        "---",
+        "plan_id: p-lazy-empty-cp",
+        "verification_surface: behavioral",
+        "verification_cadence: sync-checkpoint",
+        "goal_contract_revision: r1",
+        "---",
+        "",
+        "## Goal Contract",
+        "",
+        "Empty checkpoint warning parity.",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    const lazyEmptyCp = buildVerificationPacket({
+      harnessRoot: harness,
+      workflowId: "wf-lazy-empty-cp",
+      planId: "p-lazy-empty-cp",
+      cp: "CP1",
+      observationPath: obsPath,
+    });
+    expect(lazyEmptyCp.warnings).toContain(
+      "sync-checkpoint plan has no CP<N> records under ## Verification Checkpoints; initialized workspace with empty checkpoint list.",
+    );
+
     const passiveWf = "wf-passive-visual";
     initVerification({ harnessRoot: harness, workflowId: passiveWf, planId: "p-visual-sync", planFilePath: visualSyncPlan });
     recordVerification({ harnessRoot: harness, workflowId: passiveWf, planId: "p-visual-sync", cp: "CP1", cpSha: "sha-1", verdict: "on-track" });
