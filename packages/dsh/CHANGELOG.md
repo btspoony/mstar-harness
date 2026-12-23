@@ -6,6 +6,17 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [6.2.0] - 2026-12-23
+
+### Changed
+
+- Raised the omp host baseline to @oh-my-pi/pi-coding-agent 19.8.10 in the root and @mstar-harness/omp devDependencies, and moved the optional omp peer to ^19.8.10. bun.lock re-resolves the @oh-my-pi/* stack to 19.8.10. No adapter change was required.
+- Moved both dsh-llm-fallbacks literals (the packages/dsh devDependency and the CLI's mstar.dshLlmFallbacks) from 0.9.2 to 0.9.3.
+
+- Version alignment with harness **6.2.0**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.2.0**.
+
 ## [6.1.2] - 2026-12-22
 
 - Version alignment with harness **6.1.2**.

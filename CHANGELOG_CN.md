@@ -6,6 +6,50 @@
 
 ## [Unreleased]
 
+## [6.2.0] - 2026-12-23
+
+### Added
+
+- 在 `README.md` 和 `README_CN.md` 新增**审查工作台与过程文档语言**章节，包含中英文 `mstar view` 配图（`assets/view-approval*.png`、`assets/view-evidence*.png`）与可直接复制的命令，并在 `assets/README.md` 说明这 4 张合成截图的来源。
+- 更新 `docs/commands.md`，补齐 `view serve --file`、`--target` 直传文件路径、规范 `/p/...` 聚焦深链、全 6 路由目标隔离、Focused Target Mode 规则、`--lang auto` 解析顺序，以及新增的**过程文档语言配置（`mstar harness config`）**参考章节。
+- 在 `docs/runtime-reference.md` 补充一行指向 `mstar view` 和 `mstar harness config` 的链接。
+- 新增 **Review Packet Workbench**（`mstar view serve`，或 MCP `mstar_view` 的 `action: serve`）：惰性加载的离线令牌鉴权审查服务，仅暴露 `notes`、`iterations` 与 `evidence` 三个根目录且不依赖 `store.db`。支持离线渲染 GFM Markdown、图片对比与按能力作用域沙箱隔离的 HTML 原型（`sandbox allow-scripts`），界面 chrome 支持完整 `zh`/`en` 切换（`--lang`）且决策原文保持逐字不变。默认绑定 `127.0.0.1` 与端口 `0`；`--bind tailscale|lan|<ip>` 选择指定接口并拒绝通配绑定，`--target <selector>` 按精确 bundle id、精确相对路径或唯一标题子串收窄目录，`--qr` 将工作台 URL 的终端二维码输出到 stderr，`--open`、`--read-only` 与 `--trust-proxy`（仅限回环代理来源）均为显式开启。
+- 新增 **`mstar view decisions`**（`mstar_view` 的 `action: decisions`）：无需启动服务器即可直接从磁盘读取待决选择与决策历史；`--pending` 省略回执记录，`--bundle <id>` 使用与 `--target` 相同的选择器语法，`--harness <path>` 指定显式 harness 根目录。两个子命令及其帮助均来自唯一命令注册表。
+- 新增 **仅追加（append-only）Owner 决策回执**至 `<bundle-dir>/owner-decisions.md`：经校验的决策（CSRF 令牌、精确且非 `null` 的 `Origin`、16 KiB 请求体上限与当前 `target_revision` 检查）以 `O_APPEND | O_NOFOLLOW` 追加可取代（supersede）旧记录的 YAML 代码块，绝不改写既有历史。当 `serve` 带有非空 `--target` 时，`POST /api/decisions` 仅写入所选 bundle，越界请求以 `view.target-out-of-scope`（HTTP `403`）拒绝；未预期的请求或决策 POST 处理失败返回 `view.internal-error`（HTTP `500`）。拒绝原始 `.json` 文件、敏感路径与越界/符号链接逃逸；工作台回执绝不写入 `store.db`，不代为执行 `verify` 解除 Steering Memo，也不改变 plan/workflow 状态。
+- 更新**决策、回执与重载语义**：回执在规范 `decision_id` 旁持久化 `receipt_id: "OD-NNN"`，并在 API/CLI 记录中同时返回 `receiptId` 与 `decisionId`（缺少 `receipt_id` 的记录块读取时忽略）；同版本 **Revise** 与新版本重新批准都会取代该键最新有效回执（`supersedes` 指向先前 `decision_id`）；frontmatter 中 `kind: lock` / `type: lock` 渲染无选项卡片的 **Lock Direction** / **Request Revision** 操作。`GET /api/decisions` 保持 `decisions` 仅含待决项并新增 `allDecisions` 使已决定卡片在刷新后保留，而 `mstar view decisions` 保持 `{ decisions, records }` 结构。`--harness` 是显式 harness 根目录选择器（支持测试/自动化使用的隔离非 Git 根目录，仍仅限定三个视图根目录，绝非 `--dir` 浏览器）；类型化的 `owner-decision` 与 `update` SSE 通知使浏览器最多抑制一次自身追加产生的回执通知，不屏蔽外部更新。
+
+### Changed
+
+- 强制落实 **Pure-SDD 与验证证据边界**：`{SDD_DIR}/` 仅存放开发任务过程、diff、`review/` 评审包和可选单测命令日志；Goal/Verification 观测、截图（`captures/<scenario-id>.png`）与盲审报告统一存放在 `{HARNESS_DIR}/evidence/<workflow-id>/`。`mstar verify` 会以 `verify.invalid-input` 拒绝任何落在 `<harnessRoot>/sdd/` 内的观测或报告路径。
+- 统一 **Base-first 验证模型**：在 `VerificationManifest`、`mstar verify`（`--base-status`、`--base-reason`）、`verify status` 与 `digest.md` 中新增 `base_status`（`captured | feature-absent | not-applicable`）与 `base_reason`；`visual` 表面缺少 Base 或未声明 `feature-absent` + reason 时，`verify packet` 硬拒绝 `verify.base-missing`，`async-sidecar` 同时拒绝未配对的单独 `--observation`；`verify record` 为 `sync-checkpoint` 与 `async-sidecar` 统一生成 `diff-index.md`。`plan done` Passive Workflow 语义保持不变。
+- 升级 **`mstar view` 证据配对与绿地基线体验**：规范化跨 attempt 与包装目录（`base-<id>`、`cp<k>-<id>`、`att-<nnn>`、`captures/`、`screenshots/`）的场景键，保留 attempt 元数据并默认选中最新 attempt（多 attempt 时提供选择器），对 `baseStatus === "feature-absent"` 渲染本地化绿地基线卡片，并在 `Base ↔ CPk` 之外支持 `CP1 ↔ CP2` 视觉对比。
+- 对齐相关规范技能（`mstar-conventions`、`mstar-verification`、`mstar-phase-gates`、`mstar-roles`、`mstar-sdd`、`mstar-use-cli`）与 `docs/commands.md`，全部保持在现有 Guard 14 预算内，并保留 Guard 17 判定词一致性与共享技能无宿主名约束。
+- 将 omp 宿主基线升至 @oh-my-pi/pi-coding-agent 19.8.10（根与 @mstar-harness/omp 开发依赖），并把可选 omp peer 升至 ^19.8.10。bun.lock 将 @oh-my-pi/* 栈重新解析到 19.8.10。无需适配层改动。
+- 将两处 dsh-llm-fallbacks 字面量（packages/dsh 开发依赖与 CLI 的 mstar.dshLlmFallbacks）从 0.9.2 升至 0.9.3。
+- 为 `mstar-harness view serve` 新增**规范 `/p/<root>/<encoded-relPath>` deeplink**：带 `--target` 启动时输出规范 deeplink，`302` token 交换保留非 `token` 查询参数并剥离 `token`，`/` 在 `--target` 下重定向到规范包路径，工作台静态资源改为根相对路径（`/styles.css`、`/app.js`）。
+- 扩展 **`--target` 并新增 `--file <subPath>`**：`--target` 支持直传 `{HARNESS_DIR}/{notes,iterations,evidence}/` 下的文件路径，`--file <subPath>` 定位包内文件并覆盖 `--target` 中的文件路径；缺少 `--target`、非法/越界路径或 `.json` 文件均在监听前拒绝并返回 `view.file-not-found`。
+- 在 `--target` 下强制执行**全 6 路由目标隔离**（`/api/packets`、`GET /api/decisions`、`POST /api/decisions`、`/api/document`、`/view/*`、`/sandbox/*`），越界请求返回 `403 view.target-out-of-scope`，`/api/packets` 携带 `scope`，并按目标包范围过滤 `/api/events` SSE 通知。
+- 上线**聚焦单包 UI 与 `zh` 系统元数据本地化**：目标模式与 `/p/...` 会话渲染当前审查包栏（Current-Packet Rail），通过 `history.replaceState` 同步文件切换，支持 `?decision=<id>` 聚焦与无 token 复制链接，`--target` 或 `?scope=locked` 下隐藏“返回全部”（全局未锁定 deeplink 保留），将证据元数据枚举本地化为 `<zh> (<raw>)`、`Steering Memo <id>` 标题本地化为 `方向备忘录 <id>`，同时保持作者原文零改写。
+- 修复了**真实规模下的 packet 发现、排序与元数据**：独立带日期 Markdown 笔记（`notes/YYYY-MM-DD/<slug>.md`）与目录型笔记包一并索引；笔记、迭代、证据与“全部”均按提取日期、mtime、再按 relPath 降序从新到旧排列；嵌套 `.mstar` 测试/夹具子目录保持不被索引；智能入口优先展示 `digest.md` 等入口文档，packet 标题去除 H1 中的行内反引号，证据摘要在缺少顶层 verdict 时回退到最近一次 `attempts` 的判定结果。
+- 落地了**决策清理与单一 frontmatter 卡片**：迭代包与独立笔记对 Owner 决策仅可浏览（不参与决策提取，`POST /api/decisions` 也会拒绝写入并在恢复提示中指向 `notes` 与 `evidence`）；无决策信号的 packet 不显示已决定徽标/圆点，也不渲染空 Decision Deck；Markdown 文档只通过客户端渲染一张 frontmatter 卡片，不再由引擎注入 HTML；`zh` 审批卡片的标题与提示改用结构化目标元数据本地化，不再匹配英文固定文案。
+- 扩展了**侧边栏规模、导航与决策抽屉**：侧边栏按 20 条一批渲染并显示本地化计数，接近底部时自动加载，同时提供手动“加载更多”兜底；筛选条件变化时重置批量窗口，并自动纳入深链接、下一待决与 `j`/`k` 目标；`j`/`k` 只在筛选后的 packet 列表中移动；flex 高度约束让侧边栏、内容面板和抽屉正文各自内部滚动，回执与批注条目保持完整高度不被压缩。
+- 改进了**文件分组、标签页与证据状态样式**：主要文件直接展示，过程/子目录文件归入默认折叠、可展开的本地区域；文件标签栏保持单行并可横向滚动；同名文件使用最短可区分的父路径后缀标签；`on-track`/`passed` 证据判定采用成功态配色。
+- 将**原型视口默认值**设为 **`Fit (100%)`**（`width: 100%`），保留原有 `1440` / `768` / `390` 宽度预设与设备框预设不变，使原型在桌面与 390px 手机视口下自适应宽度而不产生强制横向溢出。
+- 修正了 **`--bind lan` 地址选择**：挑选 LAN 绑定地址时排除 Tailscale RFC 6598（`100.64.0.0/10`）网段；`--bind tailscale` 仍严格只接受 IP，通配绑定继续被拒绝。
+- 将 **`mstar-harness view serve --target <selector>`** 设为各技能默认主动向 Owner 提供预览与决策的入口，使用 Tailscale 或回环地址并以 Owner 语言提供服务；仅在 CLI 或端口不可用时回退为原始文件路径；Owner 决策仅作用于 `notes` 与 `evidence`。
+- 在 `mstar-conventions`（`SKILL.md` 与 `references/path-resolution.md`）确立**双轨语言契约**：tracked 产物（代码、注释、commit、PR、tracked `docs/`/`specs/`/`adr/`/`knowledge/`）跟随 `.mstarc [language].tracked`（默认 `en`）；gitignored 过程产物（`{HARNESS_DIR}/**`）跟随 `process` 优先级（`--lang` > `MSTAR_PROCESS_LANG` > `{HARNESS_DIR}/config.ini` > `~/.mstar/config.ini` > `.mstarc [language].process` > `auto` 回落 Owner 语言）；机器键、枚举、路径、命令保持 ASCII。
+- 将 `project-manager.md` 中旧的 `code/reports/commits default to English` 替换为双轨语言契约，并同步精炼 `leaf-executor-core.md`、`verifier.md`、`prototyper.md`、`qc-specialist-shared.md`、`mstar-prepare` 与 `mstar-verification`。
+- 在 `orche` 的预交接 Anchor Bundle（`anchor-prepare.md`）与启动模板（`wish-handoff.md`）中透传 `process_lang`，并在 `scripts/orche-startup-contract.test.ts` 补齐契约断言。
+
+### Fixed
+
+- 修复主分支 CI 导出回归并重新平衡六个 CLI 测试分片：将最重的动态剩余文件移入 `test-cli-coordination` 与 `test-cli-ops-a`，保持每个测试文件恰好执行一次且作业名不变。
+- 更新 `.github/workflows/ci.yml`，建模最慢分片约 178.9s，低于 322.55s 基线。
+
+### 版本对齐
+
+- 提升全部发布面（monorepo 根、@mstar-harness/cli、@mstar-harness/engine、@mstar-harness/commands、@mstar-harness/ui、@mstar-harness/opencode-v2、@mstar-harness/dsh、@mstar-harness/omp、Cursor 插件、Codex 插件、Kimi 插件、Devin 插件、ZCode 插件、omp 插件、Claude 插件、Antigravity 插件、Qoder 插件、StepCode 插件、Agent Plugins 清单、Claude marketplace 清单、ZCode marketplace 清单、StepCode marketplace 清单）：**→ 6.2.0**。
+
 ## [6.1.2] - 2026-12-22
 
 ### Fixed
