@@ -22,7 +22,7 @@ export const SEVERITY_ORDER: readonly Severity[] = ["critical", "high", "medium"
 /**
  * Result of one harness validation check.
  *
- * Shape per roadmap §8.5 C4:
+ * Shape:
  * `{ ok: boolean, severity, code, message, fix? }`. v1 enforcement is
  * non-blocking: callers (CLI output readers, host hooks) surface it as a
  * warning, never a hard stop.
@@ -67,11 +67,11 @@ export type ValidationResult = {
 };
 
 /**
- * Aggregate of validation checks for one gate (spec: roadmap §8.2 core row).
+ * Aggregate of validation checks for one gate.
  * `ok` is the gate verdict over `violations` — a gate with any violation
  * does not pass.
  *
- * `hardBlocked` (Slice 5 / roadmap §8.5 C4 + D2) is the hard-enforcement
+ * `hardBlocked` is the hard-enforcement
  * overlay: `true` when the gate has violations AND the caller requested hard
  * mode via `applyEnforcement`. Absent/`false` means warn-only — the caller
  * may proceed with a warning. A caller that can refuse an action MUST refuse
@@ -91,7 +91,7 @@ export type GateResult = {
 };
 
 /**
- * Apply hard-enforcement semantics to a gate result (roadmap §8.5 C4/D2):
+ * Apply hard-enforcement semantics to a gate result:
  * `hardBlocked` is `true` exactly when `hard` is requested AND the gate has
  * violations. `ok` and `violations` are preserved — enforcement is an
  * overlay on the verdict, never a re-validation. When `hard` is false
