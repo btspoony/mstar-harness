@@ -114,7 +114,8 @@ async function openSession(
   });
   const rawCookie = Array.isArray(exchange.headers["set-cookie"]) ? exchange.headers["set-cookie"][0] : exchange.headers["set-cookie"];
   const cookie = (rawCookie ?? "").split(";")[0] ?? "";
-  const shell = await request(view.port, { path: "/", headers: { host: `127.0.0.1:${view.port}`, cookie } });
+  const shellPath = exchange.headers.location ?? "/";
+  const shell = await request(view.port, { path: shellPath, headers: { host: `127.0.0.1:${view.port}`, cookie } });
   const csrf = /data-csrf="([^"]+)"/.exec(shell.body)?.[1] ?? "";
   return { view, port: view.port, cookie, csrf, html: shell.body, harnessDir };
 }

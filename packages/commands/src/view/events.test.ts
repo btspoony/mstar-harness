@@ -198,6 +198,44 @@ describe("SSE updates", () => {
   });
 });
 
+describe("scoped SSE updates", () => {
+  test("ignores changes outside the target scope and emits updates for target changes without leaking paths", async () => {
+    const harnessDir = makeHarness();
+    writeFile(harnessDir, "notes/2026-12-23/other/note.md", "# Other\n");
+    writeFile(harnessDir, "evidence/ev-1/digest.md", "# Evidence\n");
+    const hub = createViewEventHub(resolveViewRoots(harnessDir), {
+      scope: { root: "notes", relPath: "2026-12-23/demo" },
+    });
+    const seen: string[] = [];
+    const targetHit = Promise.withResolvers<string>();
+    let armed = false;
+    const unsubscribe = hub.subscribe((payload) => {
+      seen.push(payload);
+      if (armed && /event:\s*update/.test(payload)) targetHit.resolve(payload);
+    });
+    try {
+      await new Promise((done) => setTimeout(done, 150));
+      const before = seen.length;
+      writeFile(harnessDir, "notes/2026-12-23/other/changed.md", "# Unrelated\n");
+      writeFile(harnessDir, "notes/2026-12-23/other/owner-decisions.md", "# Unrelated Decision\n");
+      writeFile(harnessDir, "evidence/ev-1/changed.md", "# Unrelated Evidence\n");
+      await new Promise((done) => setTimeout(done, 180));
+      expect(seen.slice(before)).toEqual([]);
+
+      armed = true;
+      const marker = "SCOPED-SECRET-BODY";
+      writeFile(harnessDir, "notes/2026-12-23/demo/in-scope.md", `# In Scope\n${marker}\n`);
+      const payload = await targetHit.promise;
+      expect(payload).toContain('data: {"type":"update"}');
+      expect(payload).not.toContain(marker);
+      expect(payload).not.toContain("in-scope.md");
+    } finally {
+      unsubscribe();
+      hub.close();
+    }
+  }, 5_000);
+});
+
 describe("missing roots", () => {
   test("emits an update after a root missing at startup is created and filled", async () => {
     const base = realpathSync(mkdtempSync(join(tmpdir(), "mstar-view-events-missing-")));

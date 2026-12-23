@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { dirname } from "node:path";
+import { existsSync, realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   appendOwnerDecision,
   buildPacketIndex,
@@ -11,6 +12,7 @@ import {
   type ViewFileKind,
   type ViewPacket,
   type ViewPendingDecision,
+  type ViewRoot,
   type ViewRoots,
 } from "@mstar-harness/engine/view";
 import type { SandboxCapability } from "./security.js";
@@ -38,8 +40,19 @@ export type PacketCatalog = {
 };
 
 export type ViewTargetSelection =
-  | { ok: true; packets: ClientPacket[]; decisions: ClientDecision[]; allDecisions: ClientDecision[] }
+  | {
+      ok: true;
+      packets: ClientPacket[];
+      decisions: ClientDecision[];
+      allDecisions: ClientDecision[];
+      initialFile?: string;
+    }
   | { ok: false; refusal: DecisionRefusal };
+
+export type SelectViewTargetOptions = {
+  roots?: ViewRoots;
+  file?: string;
+};
 
 export type DecisionInput = {
   bundleId: string;
@@ -88,13 +101,203 @@ function decisionIdFor(decision: ViewPendingDecision): string {
   return `${decision.bundleId}${DECISION_ID_SEPARATOR}${decision.decisionKey}`;
 }
 
+const VIEW_ROOT_NAMES: readonly ViewRoot[] = ["notes", "iterations", "evidence"];
+
+function canonicalPath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    const abs = resolve(path);
+    let dir = abs;
+    const tail: string[] = [];
+    while (!existsSync(dir)) {
+      const parent = resolve(dir, "..");
+      if (parent === dir) return abs;
+      tail.unshift(dir.slice(parent.length + (parent.endsWith(sep) ? 0 : 1)));
+      dir = parent;
+    }
+    try {
+      return join(realpathSync(dir), ...tail);
+    } catch {
+      return abs;
+    }
+  }
+}
+
+function hasInvalidRelSegments(relPath: string): boolean {
+  if (relPath.length === 0 || relPath.includes("\0") || relPath.includes("\\")) return true;
+  if (relPath.startsWith("/") || isAbsolute(relPath)) return true;
+  return relPath.split("/").some((segment) => segment === "" || segment === "." || segment === "..");
+}
+
+function availableFilesHint(packet: ClientPacket): string {
+  const prefix = packet.standalone === true ? "" : `${packet.relPath}/`;
+  const sample = packet.files
+    .slice(0, 5)
+    .map((file) => (prefix && file.relPath.startsWith(prefix) ? file.relPath.slice(prefix.length) : file.relPath));
+  if (sample.length === 0) {
+    return "This packet has no viewable files. Run mstar view decisions to inspect other bundles.";
+  }
+  const suffix = packet.files.length > 5 ? ` (and ${packet.files.length - 5} more)` : "";
+  return `Available files in ${packet.bundleId}: ${sample.join(", ")}${suffix}. Pass one with --file <subPath>, or run mstar view decisions.`;
+}
+
+function fileNotFoundRefusal(path: string, reason: string, recovery: string): DecisionRefusal {
+  return { status: 404, code: "view.file-not-found", path, reason, recovery };
+}
+
+function parseTargetPathCandidates(
+  raw: string,
+  roots: ViewRoots | undefined,
+): { candidates: Array<{ root: ViewRoot; rootRel: string }>; invalidRootPath?: string } {
+  if (raw.includes("\0")) return { candidates: [], invalidRootPath: raw };
+  const candidates: Array<{ root: ViewRoot; rootRel: string }> = [];
+
+  if (isAbsolute(raw)) {
+    if (!roots) return { candidates };
+    const abs = canonicalPath(raw);
+    for (const root of VIEW_ROOT_NAMES) {
+      const rootDir = canonicalPath(roots[root]);
+      const rel = relative(rootDir, abs);
+      if (rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)) {
+        const rootRel = rel.split(sep).join("/");
+        if (!hasInvalidRelSegments(rootRel)) candidates.push({ root, rootRel });
+        else return { candidates: [], invalidRootPath: raw };
+      } else if (raw.startsWith(`${rootDir}${sep}`) || raw.startsWith(`${resolve(roots[root])}${sep}`)) {
+        return { candidates: [], invalidRootPath: raw };
+      }
+    }
+    return { candidates };
+  }
+
+  const stripped = raw.startsWith("./") ? raw.slice(2) : raw;
+  const direct = /^(notes|iterations|evidence)\/(.+)$/.exec(stripped);
+  if (direct) {
+    const root = direct[1] as ViewRoot;
+    const rest = direct[2]!;
+    if (hasInvalidRelSegments(rest)) return { candidates: [], invalidRootPath: raw };
+    candidates.push({ root, rootRel: rest });
+    return { candidates };
+  }
+
+  const mstarPrefixed = /^\.mstar\/(notes|iterations|evidence)\/(.+)$/.exec(stripped);
+  if (mstarPrefixed) {
+    const root = mstarPrefixed[1] as ViewRoot;
+    const rest = mstarPrefixed[2]!;
+    if (hasInvalidRelSegments(rest)) return { candidates: [], invalidRootPath: raw };
+    candidates.push({ root, rootRel: rest });
+    return { candidates };
+  }
+
+  if (roots) {
+    for (const root of VIEW_ROOT_NAMES) {
+      const harnessBase = basename(dirname(roots[root]));
+      const prefix = `${harnessBase}/${root}/`;
+      if (stripped.startsWith(prefix)) {
+        const rest = stripped.slice(prefix.length);
+        if (hasInvalidRelSegments(rest)) return { candidates: [], invalidRootPath: raw };
+        candidates.push({ root, rootRel: rest });
+        return { candidates };
+      }
+    }
+  }
+
+  return { candidates };
+}
+
+function matchPacketByPath(
+  packets: readonly ClientPacket[],
+  candidates: ReadonlyArray<{ root: ViewRoot; rootRel: string }>,
+): { packet: ClientPacket; derivedFile?: string } | null {
+  for (const candidate of candidates) {
+    const exact = packets.find(
+      (packet) => packet.root === candidate.root && packet.relPath === candidate.rootRel,
+    );
+    if (exact) {
+      return exact.standalone === true
+        ? { packet: exact, derivedFile: exact.relPath }
+        : { packet: exact };
+    }
+    let longest: ClientPacket | undefined;
+    for (const packet of packets) {
+      if (packet.root !== candidate.root || packet.standalone === true) continue;
+      if (!candidate.rootRel.startsWith(`${packet.relPath}/`)) continue;
+      if (!longest || packet.relPath.length > longest.relPath.length) longest = packet;
+    }
+    if (longest) {
+      return {
+        packet: longest,
+        derivedFile: candidate.rootRel.slice(longest.relPath.length + 1),
+      };
+    }
+  }
+  return null;
+}
+
+function resolveInitialFile(
+  packet: ClientPacket,
+  rawFile: string,
+): { ok: true; relPath: string } | { ok: false; refusal: DecisionRefusal } {
+  const hint = availableFilesHint(packet);
+  if (rawFile.trim() === "" || hasInvalidRelSegments(rawFile)) {
+    return {
+      ok: false,
+      refusal: fileNotFoundRefusal(
+        rawFile,
+        `file path ${JSON.stringify(rawFile)} is invalid or escapes the target packet`,
+        hint,
+      ),
+    };
+  }
+  if (rawFile.toLowerCase().endsWith(".json")) {
+    return {
+      ok: false,
+      refusal: fileNotFoundRefusal(
+        rawFile,
+        `JSON file ${JSON.stringify(rawFile)} is not viewable in the workbench`,
+        hint,
+      ),
+    };
+  }
+  const candidate = packet.standalone === true
+    ? (rawFile === packet.relPath || rawFile === basename(packet.relPath) ? packet.relPath : rawFile)
+    : (rawFile.startsWith(`${packet.relPath}/`) ? rawFile : `${packet.relPath}/${rawFile}`);
+  const match = packet.files.find((file) => file.relPath === candidate);
+  if (!match) {
+    return {
+      ok: false,
+      refusal: fileNotFoundRefusal(
+        rawFile,
+        `file ${JSON.stringify(rawFile)} is not in target packet ${packet.bundleId}`,
+        hint,
+      ),
+    };
+  }
+  return { ok: true, relPath: match.relPath };
+}
+
 /**
- * Narrow a packet catalog to one exact bundle id/relPath or a unique title
- * substring; an absent target keeps the whole catalog.
+ * Narrow a packet catalog to one exact bundle id/relPath, a file path under a
+ * view root, or a unique title substring; an absent target keeps the whole catalog.
  */
-export function selectViewTarget(catalog: PacketCatalog, target: string | undefined): ViewTargetSelection {
+export function selectViewTarget(
+  catalog: PacketCatalog,
+  target: string | undefined,
+  options?: SelectViewTargetOptions,
+): ViewTargetSelection {
   const raw = target?.trim();
+  const explicitFile = options?.file;
   if (raw === undefined || raw === "") {
+    if (explicitFile !== undefined) {
+      return {
+        ok: false,
+        refusal: fileNotFoundRefusal(
+          explicitFile,
+          "--file requires --target to select a packet",
+          "Pass --target <selector> alongside --file <subPath>, or pass a file path directly to --target.",
+        ),
+      };
+    }
     return {
       ok: true,
       packets: catalog.packets,
@@ -102,42 +305,85 @@ export function selectViewTarget(catalog: PacketCatalog, target: string | undefi
       allDecisions: catalog.allDecisions,
     };
   }
-  const byId = catalog.packets.filter((packet) => packet.bundleId === raw);
-  const exact = byId.length > 0 ? byId : catalog.packets.filter((packet) => packet.relPath === raw);
-  const needle = raw.toLowerCase();
-  const matches = exact.length > 0
-    ? exact
-    : catalog.packets.filter((packet) => packet.title.toLowerCase().includes(needle));
-  if (matches.length === 0) {
-    return {
-      ok: false,
-      refusal: {
-        status: 404,
-        code: "view.target-not-found",
-        path: raw,
-        reason: `no view packet matches target ${JSON.stringify(raw)}`,
-        recovery: "Run mstar view decisions to list bundle ids, then pass an exact bundle id or relPath.",
-      },
-    };
-  }
-  if (matches.length > 1) {
+  let packet: ClientPacket | undefined;
+  let derivedFile: string | undefined;
+
+  const byId = catalog.packets.filter((candidate) => candidate.bundleId === raw);
+  const exact = byId.length > 0 ? byId : catalog.packets.filter((candidate) => candidate.relPath === raw);
+  if (exact.length === 1) {
+    packet = exact[0]!;
+  } else if (exact.length > 1) {
     return {
       ok: false,
       refusal: {
         status: 409,
         code: "view.target-ambiguous",
         path: raw,
-        reason: `target ${JSON.stringify(raw)} matches ${matches.length} view packets`,
+        reason: `target ${JSON.stringify(raw)} matches ${exact.length} view packets`,
         recovery: "Run mstar view decisions to list bundle ids, then pass an exact bundle id or relPath that matches only one bundle.",
       },
     };
+  } else {
+    const parsedPath = parseTargetPathCandidates(raw, options?.roots);
+    if (parsedPath.invalidRootPath !== undefined) {
+      return {
+        ok: false,
+        refusal: fileNotFoundRefusal(
+          raw,
+          `target file path ${JSON.stringify(raw)} is invalid or escapes the view root`,
+          "Pass a valid path inside notes, iterations, or evidence, or run mstar view decisions to list bundle ids.",
+        ),
+      };
+    }
+    const pathMatch = matchPacketByPath(catalog.packets, parsedPath.candidates);
+    if (pathMatch) {
+      packet = pathMatch.packet;
+      derivedFile = pathMatch.derivedFile;
+    } else {
+      const needle = raw.toLowerCase();
+      const matches = catalog.packets.filter((candidate) => candidate.title.toLowerCase().includes(needle));
+      if (matches.length === 0) {
+        return {
+          ok: false,
+          refusal: {
+            status: 404,
+            code: "view.target-not-found",
+            path: raw,
+            reason: `no view packet matches target ${JSON.stringify(raw)}`,
+            recovery: "Run mstar view decisions to list bundle ids, then pass an exact bundle id or relPath.",
+          },
+        };
+      }
+      if (matches.length > 1) {
+        return {
+          ok: false,
+          refusal: {
+            status: 409,
+            code: "view.target-ambiguous",
+            path: raw,
+            reason: `target ${JSON.stringify(raw)} matches ${matches.length} view packets`,
+            recovery: "Run mstar view decisions to list bundle ids, then pass an exact bundle id or relPath that matches only one bundle.",
+          },
+        };
+      }
+      packet = matches[0]!;
+    }
   }
-  const packet = matches[0]!;
+
+  const chosenFile = explicitFile !== undefined ? explicitFile : derivedFile;
+  let initialFile: string | undefined;
+  if (chosenFile !== undefined) {
+    const resolvedFile = resolveInitialFile(packet, chosenFile);
+    if (!resolvedFile.ok) return resolvedFile;
+    initialFile = resolvedFile.relPath;
+  }
+
   return {
     ok: true,
     packets: [packet],
     decisions: catalog.decisions.filter((decision) => decision.bundleId === packet.bundleId),
     allDecisions: catalog.allDecisions.filter((decision) => decision.bundleId === packet.bundleId),
+    ...(initialFile !== undefined ? { initialFile } : {}),
   };
 }
 
@@ -168,6 +414,7 @@ export function buildPacketCatalog(roots: ViewRoots, secret: string): PacketCata
       bundleId: packet.bundleId,
       title: packet.title,
       relPath: packet.relPath,
+      ...(packet.standalone === true ? { standalone: true as const } : {}),
       ...(packet.evidence !== undefined ? { evidence: packet.evidence } : {}),
       pendingCount: pending.length,
       files: packet.files.map((file) => {
