@@ -1631,6 +1631,12 @@
       },
       "review.run": {
         "excluded": "creates a review run record and prepares a worktree; no authored bounded-resolution outcome pair"
+      },
+      "view.serve": {
+        "excluded": "long-lived local review service; deterministic lifecycle/security coverage lives in packages/commands/src/view and packages/cli/test/view-service-signal.test.ts"
+      },
+      "view.decisions": {
+        "excluded": "read-only append-only receipt helper; deterministic coverage lives in packages/engine/src/domains/view and packages/commands/src/view"
       }
     },
     "slashDispositions": {
