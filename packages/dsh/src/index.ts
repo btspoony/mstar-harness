@@ -785,7 +785,7 @@ export function apply(ctx: Context, config: Config): void {
   const configuredBinding = liveConfigValue(config.dispatchBinding)
   if (effectiveHard && configuredBinding !== undefined && configuredBinding.trim() === '') {
     ctx.logger(DISPATCH_LOGGER).warn(
-      'Enforcement: hard is active but dispatchBinding is explicitly blank — the empty caller fails closed: every Assignment-shaped dispatch emits dispatch.anti-recursion.empty-binding (critical). Set the dispatching role in the dsh plugin settings form (live, no reload), or remove the blank value from the plugin config to derive the caller from the calling session (a root session reads as "project-manager"; a child session fails closed)',
+      'Enforcement: hard is active but dispatchBinding is explicitly blank — the empty caller fails closed: every Assignment-shaped dispatch emits dispatch.anti-recursion.empty-binding (critical). Set the dispatching role in the dsh plugin settings form (live, no reload), or remove the blank value from the plugin config to derive the caller from the calling session (a root session reads MSTAR_SESSION_IDENTITY when it names orche/mgr/pm/drt, else "pm"; a child session fails closed)',
     )
   }
   // Deploy-time observability: a renamed dsh subagent tool

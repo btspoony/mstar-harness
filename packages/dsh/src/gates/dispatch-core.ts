@@ -12,7 +12,7 @@
  * No barrel: importers name this module by explicit relative path.
  */
 import { dirname } from 'node:path'
-import { isReadOnlyAssignmentRole } from '@mstar-harness/engine/kernel'
+import { isReadOnlyAssignmentRole, LAYER0_IDENTITIES } from '@mstar-harness/engine/kernel'
 import {
   assignmentFrontmatterEntries,
   composeDispatchGate,
@@ -95,6 +95,21 @@ function isAuthorizedMgrChild(config: Config, agent: unknown): boolean {
 }
 
 /**
+ * The Layer 0 seat a host declares for a ROOT session through the
+ * `MSTAR_SESSION_IDENTITY` environment seam. Only the four Layer 0 identities
+ * are accepted; a blank or unknown value is ignored so the caller falls
+ * through to the coordinator-seat default instead of trusting an unrecognized
+ * label.
+ * see packages/engine/src/kernel/contracts.ts
+ */
+function rootSessionIdentity(): string | undefined {
+  const raw = process.env.MSTAR_SESSION_IDENTITY
+  if (typeof raw !== 'string') return undefined
+  const identity = raw.trim()
+  return (LAYER0_IDENTITIES as readonly string[]).includes(identity) ? identity : undefined
+}
+
+/**
  * The anti-recursion CALLER for one dispatch — DERIVED from the calling
  * session, never invented:
  *
@@ -108,14 +123,18 @@ function isAuthorizedMgrChild(config: Config, agent: unknown): boolean {
  * 3. every other CHILD session (`drt` leaf, arbitrary child, grandchild,
  *    non-subagent origin) → EMPTY, whatever `dispatchBinding` says;
  * 4. a ROOT session → an explicit `dispatchBinding` wins verbatim (blank
- *    fails closed), else `ROOT_SESSION_DISPATCH_BINDING`.
+ *    fails closed), else the root session identity from
+ *    `MSTAR_SESSION_IDENTITY` when it names a Layer 0 identity (`orche` /
+ *    `mgr` / `pm` / `drt`; blank or unknown falls through), else
+ *    `ROOT_SESSION_DISPATCH_BINDING` (`pm`).
  */
 export function dispatchCallerOf(config: Config, agent: unknown): string {
   const lineage = callingSessionOf(agent)
   if (lineage === 'unresolvable') return ''
   if (lineage === 'child') return isAuthorizedMgrChild(config, agent) ? MGR_CHILD_DISPATCH_BINDING : ''
   const explicit = liveConfigValue(config.dispatchBinding)
-  return explicit !== undefined ? explicit : ROOT_SESSION_DISPATCH_BINDING
+  if (explicit !== undefined) return explicit
+  return rootSessionIdentity() ?? ROOT_SESSION_DISPATCH_BINDING
 }
 
 /**

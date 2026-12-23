@@ -664,7 +664,7 @@ describe('milestoneAssign — the requested seat authorizes the write, not a ses
       { milestoneId, reason: 'fixture assign' },
       {
         operationId: 'op-assign-1',
-        actor: 'project-manager',
+        actor: 'pm',
         expectedRevision: 1,
         expectedStoreRevision: await observedRevision(endpoint, 'ses_assign', app.root),
       },
@@ -701,7 +701,7 @@ describe('milestoneAssign — the requested seat authorizes the write, not a ses
       app.root,
       'I-000001',
       { milestoneId: null, reason: 'no target' },
-      { operationId: 'op-assign-no-target', actor: 'project-manager', expectedRevision: 1, expectedStoreRevision: 0 },
+      { operationId: 'op-assign-no-target', actor: 'pm', expectedRevision: 1, expectedStoreRevision: 0 },
     )
     expect(result).toMatchObject({ ok: false, code: 'store.not-active' })
     expect(result.ok === false && result.message.length).toBeGreaterThan(0)

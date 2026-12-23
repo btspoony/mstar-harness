@@ -41,7 +41,7 @@ test("milestone failure recovery names executable commands for store and coordin
  expect(transitionRecovery).toContain("--status active"); expect(transitionRecovery).not.toContain("--status planned");
  const seatRefusal = failure("milestone.assign", Object.assign(new Error("refused"), { code: "issue.scope-refused" }));
  const seatRecovery = "details" in seatRefusal && typeof seatRefusal.details === "object" && seatRefusal.details !== null && "recovery" in seatRefusal.details && typeof seatRefusal.details.recovery === "string" ? seatRefusal.details.recovery : "";
- for (const seat of ["project-manager", "mgr", "orche"]) expect(seatRecovery).toContain(seat);
+ for (const seat of ["pm", "mgr", "orche"]) expect(seatRecovery).toContain(seat);
  for (const entry of cases) {
   const error = Object.assign(new Error(entry.detail), { code: entry.code });
   const envelope = failure("milestone.list", error);
@@ -132,7 +132,7 @@ const usageDiagnostics=(envelope:{status:string;details?:Record<string,unknown>}
 };
 const assignment=(clear:boolean)=>executeCommand("milestone.assign",{
  issue:"I-999999",clear,reason:"test",expectIssue:0,expectStore:storeRevision,
- operation:`assign-${clear}`,actor:"project-manager",harness,
+ operation:`assign-${clear}`,actor:"pm",harness,
 },invocation(cwd));
 // `clear=false` selects neither alternative: the selector admission refuses
 // `exactly one of id | clear=true` before any engine work.
@@ -162,7 +162,7 @@ test("milestone assignment authorizes by the actor seat and the revision CAS wit
  if(added.status!=="ok") return;
  const milestone=added.data as {milestoneId:string;storeRevision:number};
  // One frozen request: the replay below must re-present the revisions the first attempt was judged against.
- const request={issue:"I-000506",id:milestone.milestoneId,reason:"I-000506 acceptance",expectIssue:1,expectStore:milestone.storeRevision,operation:"assign-active",actor:"project-manager",harness};
+ const request={issue:"I-000506",id:milestone.milestoneId,reason:"I-000506 acceptance",expectIssue:1,expectStore:milestone.storeRevision,operation:"assign-active",actor:"pm",harness};
  const assign=(overrides:Record<string,unknown>)=>executeCommand("milestone.assign",{...request,...overrides},invocation(cwd));
  const wrongActor=await assign({operation:"assign-wrong-actor",actor:"fullstack-dev"});
  expect(wrongActor).toMatchObject({status:"refused",code:"issue.scope-refused",exitCode:1});
@@ -222,7 +222,7 @@ test("milestone.assign authorizes mgr and orche, refuses leaf seats with all lea
  const actorReqs=definition.requirements.filter((row)=>row.name==="actor");
  expect(actorReqs.map((row)=>row.route).sort()).toEqual(["cli","mcp"]);
  for (const req of actorReqs) {
-  expect(req.constraint).toContain("project-manager");
+  expect(req.constraint).toContain("pm");
   expect(req.constraint).toContain("mgr");
   expect(req.constraint).toContain("orche");
  }
@@ -241,11 +241,11 @@ test("milestone.assign authorizes mgr and orche, refuses leaf seats with all lea
   issue:"I-000601",id:milestone.milestoneId,reason:"leaf attempt",expectIssue:1,expectStore:milestone.storeRevision,operation:"assign-leaf",actor:"fullstack-dev",harness,
  },invocation(cwd));
  expect(refused).toMatchObject({status:"refused",code:"issue.scope-refused",exitCode:1});
- expect(refused.message).toContain("project-manager");
+ expect(refused.message).toContain("pm");
  expect(refused.message).toContain("mgr");
  expect(refused.message).toContain("orche");
  const refusalRecovery=String(refused.details?.recovery ?? "");
- expect(refusalRecovery).toContain("project-manager");
+ expect(refusalRecovery).toContain("pm");
  expect(refusalRecovery).toContain("mgr");
  expect(refusalRecovery).toContain("orche");
 
@@ -295,7 +295,7 @@ test("milestone write verbs auto-generate operation UUID and derive expectStore 
  expect(updatedData.operationId).toMatch(uuidRe);
  expect(updatedData.storeRevision).toBeGreaterThan(addedData.storeRevision);
  const assigned = await executeCommand("milestone.assign", {
-  issue: "I-000701", id: addedData.milestoneId, reason: "auto assign", expectIssue: 1, actor: "project-manager", harness,
+  issue: "I-000701", id: addedData.milestoneId, reason: "auto assign", expectIssue: 1, actor: "pm", harness,
  }, invocation(cwd));
  expect(assigned.status, JSON.stringify(assigned)).toBe("ok");
  if (assigned.status !== "ok") return;

@@ -203,7 +203,7 @@ describe("store and execution command surface", () => {
       observedBehavior: "The explicitly selected canonical store is the administration target.",
       evidence: ["fixture finding"],
       discoveredAt: "2026-10-07T00:00:00Z",
-    }, { operationId: "canonical-backup-issue", actor: "project-manager" });
+    }, { operationId: "canonical-backup-issue", actor: "pm" });
     const before = await storeSnapshot(harness);
     const out = join(root, "recovery.json");
     const caller = fixture("store-admin-caller");

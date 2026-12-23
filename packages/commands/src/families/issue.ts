@@ -90,7 +90,7 @@ function schemaHintFor(id: string): string {
 
 export function issueRecoveryFor(id: string, code: string, message: string, issueRecoveryIssueId: string, remoteEffectOperationId: string, remoteEffectState?: string): string {
   return id === "issue.batch" && code === "issue.scope-refused" && message.includes("`move`")
-    ? "Cross-authority move is strictly single-item and is not accepted inside a remote issue batch. Remove the move operation from this manifest and run `mstar issue move --id <id> --to-authority <repo-key> --expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor project-manager --payload '{\"reason\":\"<text>\"}'` separately."
+    ? "Cross-authority move is strictly single-item and is not accepted inside a remote issue batch. Remove the move operation from this manifest and run `mstar issue move --id <id> --to-authority <repo-key> --expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor pm --payload '{\"reason\":\"<text>\"}'` separately."
     : id === "issue.batch" && code === "store.revision-conflict"
       ? "Read the current observation revision with `mstar store collaboration remote status --harness <abs>` (or `mstar issue list` locally), then reissue the same manifest with that expectStore under a fresh `--operation-id`."
       : code === "collaboration.upgrade-required"
@@ -111,12 +111,12 @@ export function issueRecoveryFor(id: string, code: string, message: string, issu
     ? `Run \`mstar issue show --id ${issueRecoveryIssueId}\` against the same harness selection if one was supplied, then rerun the original command with \`--expect <current-revision>\` added or replacing the stale value, keeping \`--operation-id\`, \`--actor\`, and the original payload unchanged.`
     : id === "issue.move" && code === "issue.scope-refused"
       ? message.includes("authorized issue-write seat")
-        ? "Retry `mstar issue move --id <id> --to-authority <repo-key> --expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor project-manager --payload <json>` with an authorized lead seat (`--actor project-manager`, `--actor mgr`, or `--actor orche`)."
-        : "Use the staged cross-authority move route: run `mstar issue move --id <id> --to-authority <repo-key> --expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor project-manager --payload <json>` (authorized lead seats: `project-manager`, `mgr`, or `orche`)."
+        ? "Retry `mstar issue move --id <id> --to-authority <repo-key> --expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor pm --payload <json>` with an authorized lead seat (`--actor pm`, `--actor mgr`, or `--actor orche`)."
+        : "Use the staged cross-authority move route: run `mstar issue move --id <id> --to-authority <repo-key> --expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor pm --payload <json>` (authorized lead seats: `pm`, `mgr`, or `orche`)."
       : id === "issue.move" && code === "issue.invalid-payload" && message.startsWith("expect is required for a move")
-        ? "Read the issue revision with `mstar issue show --id <id>`, then retry `mstar issue move --id <id> --to-authority <repo-key> --expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor project-manager --payload <json>`."
+        ? "Read the issue revision with `mstar issue show --id <id>`, then retry `mstar issue move --id <id> --to-authority <repo-key> --expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor pm --payload <json>`."
         : id === "issue.move" && code === "collaboration.not-initialized"
-          ? "Initialize the destination authority first: run `mstar store init --harness <abs>` (with `mstar harness init` first when no harness root exists), then retry `mstar issue move --id <id> --to-authority <repo-key> --expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor project-manager --payload <json>`."
+          ? "Initialize the destination authority first: run `mstar store init --harness <abs>` (with `mstar harness init` first when no harness root exists), then retry `mstar issue move --id <id> --to-authority <repo-key> --expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor pm --payload <json>`."
           : code === "collaboration.not-initialized"
             ? "This checkout has no collaboration authority yet: run `mstar store init --harness <abs>` (with `mstar harness init` first when no harness root exists) for a fresh scope, or complete the reviewed `mstar store collaboration remote bind` or `mstar store collaboration restore --backup <abs-manifest>` flow, then retry the issue command."
             : id !== "issue.reopen"
@@ -132,7 +132,7 @@ export function issueRecoveryFor(id: string, code: string, message: string, issu
               : code === "issue.invalid-disposition"
                 ? `Run \`mstar issue show --id ${issueRecoveryIssueId}\`; only a terminal issue can reopen, and open issues stay open.`
                 : code === "issue.scope-refused"
-                  ? `Retry \`mstar issue reopen --id ${issueRecoveryIssueId}\` with an authorized lead seat (\`--actor project-manager\`, \`--actor mgr\`, or \`--actor orche\`); \`--operation-id\` is optional and a fresh replay id is generated when omitted.`
+                  ? `Retry \`mstar issue reopen --id ${issueRecoveryIssueId}\` with an authorized lead seat (\`--actor pm\`, \`--actor mgr\`, or \`--actor orche\`); \`--operation-id\` is optional and a fresh replay id is generated when omitted.`
                   : code === "issue.invalid-payload"
                     ? `Retry \`mstar issue reopen --id ${issueRecoveryIssueId}\` with a non-empty \`payload.reason\`.`
                     : `Run \`mstar issue show --id ${issueRecoveryIssueId}\` to verify the issue before retrying reopen.`;
@@ -431,7 +431,7 @@ async function execute(id: string, input: IssueInput, invocation: InvocationCont
         error.details = {
           recovery:
             `Run \`mstar issue move --id ${addressed} --to-authority <repo-key> --payload '{"reason":"<text>"}' ` +
-            `--expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor <project-manager|mgr|orche>\`.`,
+            `--expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor <pm|mgr|orche>\`.`,
         };
         throw error;
       }
@@ -587,7 +587,7 @@ function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
     ...(verb === "move" && key === "out"
       ? { help: "Absolute path where this side writes the handoff document the other checkout needs next; create-only." }
       : {}),
-    ...(key === "actor" ? { help: "Actor role performing the issue operation (project-manager | mgr | orche)." } : {}),
+    ...(key === "actor" ? { help: "Actor role performing the issue operation (pm | mgr | orche)." } : {}),
     ...(key === "payload" && payloadType[verb] !== undefined ? { help: `Inline JSON payload (schema: mstar schema ${payloadType[verb]}).` } : {}),
     ...(key === "file" && payloadType[verb] !== undefined ? { help: "Absolute path to a UTF-8 JSON file (alternative to --payload)." } : {}),
     ...(key === "disposition" ? { help: "Filter or target issue disposition." } : {}),
@@ -604,13 +604,13 @@ function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
   const requirements = isBatch
     ? (["cli", "mcp"] as const).flatMap((route) => [
         { name: "file", ownership: "caller" as const, route, required: true, constraint: "absolute path or - for stdin; the manifest shape publishes as payloadSchemas.inputDocument" },
-        { name: "actor", ownership: "caller" as const, route, required: true, constraint: "accepted actor vocabulary is project-manager, mgr, or orche" },
+        { name: "actor", ownership: "caller" as const, route, required: true, constraint: "accepted actor vocabulary is pm, mgr, or orche" },
         { name: "operationId", ownership: "caller" as const, route, required: false, constraint: mutationOperationHelp! },
       ])
     : isMutation
     ? (["cli", "mcp"] as const).flatMap((route) => [
         ...(requiresIssueId ? [{ name: "id", ownership: "caller" as const, route, required: true, constraint: "issue id from `mstar issue show --id <id>`" }] : []),
-        { name: "actor", ownership: "caller" as const, route, required: true, constraint: "accepted actor vocabulary is project-manager, mgr, or orche" },
+        { name: "actor", ownership: "caller" as const, route, required: true, constraint: "accepted actor vocabulary is pm, mgr, or orche" },
         { name: "operationId", ownership: "caller" as const, route, required: false, constraint: mutationOperationHelp! },
         { name: "payload", ownership: "caller" as const, route, required: true, condition: { field: "file", present: false }, constraint: `payload shape: mstar schema ${payloadType[verb]}` },
         { name: "file", ownership: "caller" as const, route, required: true, condition: { field: "payload", present: false }, constraint: "absolute JSON file alternative to payload" },
@@ -646,7 +646,7 @@ function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
         `enqueued intents and no send permit (dispatch with \`remote migrate-dispatch\`, settle with \`remote migrate-receipt\`). ` +
         `Cross-authority \`move\` is strictly single-item (\`mstar issue move\`). ` +
         `The manifest shape publishes as payloadSchemas.inputDocument and carries at most ${ISSUE_BATCH_LIMIT} operations, ` +
-        `each keeping its single-item payload schema. Actor vocabulary: project-manager, mgr, orche.`
+        `each keeping its single-item payload schema. Actor vocabulary: pm, mgr, orche.`
       : [
           `${verb} issue operation; ${payloadType[verb] === undefined ? "no JSON payload" : `payload schema: mstar schema ${payloadType[verb]}`}.`,
           ...(verb === "show"
@@ -660,7 +660,7 @@ function cliDefinition(id: string): CommandDefinition<IssueInput, unknown> {
           ...(verb === "move"
             ? ["Requires `--expect-store` with the current `storeRevision` from `mstar issue list`, except with `--discard`, which honours the record's revision alone."]
             : []),
-          ...(readVerbs[verb] === true ? [] : ["Actor vocabulary: project-manager, mgr, orche."]),
+          ...(readVerbs[verb] === true ? [] : ["Actor vocabulary: pm, mgr, orche."]),
         ].join(" "),
     requirements,
     output: commandEnvelopeSchema,

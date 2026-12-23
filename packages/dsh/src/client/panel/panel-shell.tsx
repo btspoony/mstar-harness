@@ -464,7 +464,7 @@ export function createMilestoneWrites(seats: {
             cwd,
             issueId,
             input: { milestoneId, reason: 'assigned from the milestones page' },
-            mutation: { operationId, actor: 'project-manager', expectedRevision: issueRevision, expectedStoreRevision },
+            mutation: { operationId, actor: 'pm', expectedRevision: issueRevision, expectedStoreRevision },
           }),
       )
     },

@@ -62,7 +62,7 @@ const agentsTemplate = `# AGENTS.md — .agents/ (harness layer)
 - Process vs results: process artifacts (plans/, iterations/, sdd/, workflows/,
   notes/) stay under {HARNESS_DIR} and are gitignored; results (this file, {KNOWLEDGE_DIR},
   {SPECS_DIR}, {ADR_DIR}) are tracked and shared across clones.
-- Done: only primary project-manager may set Done (never leaf seats or mgr); implementers set InReview.
+- Done: only primary pm may set Done (never leaf seats or mgr); implementers set InReview.
 `;
 
 function ok(id: string, data: unknown): CommandEnvelope {

@@ -413,7 +413,7 @@ describe("issue family witnesses", () => {
     const { context } = await issueStoreContext();
     const interaction: Interaction = { label: "validated capture", context: "warm", extraDependency: "", calls: [] };
 
-    const malformed = await countedCall(interaction, "execute", "issue.add", { payload: {}, operationId: "op-malformed", actor: "project-manager" }, context);
+    const malformed = await countedCall(interaction, "execute", "issue.add", { payload: {}, operationId: "op-malformed", actor: "pm" }, context);
     // The nested payload shape is part of the admitted input contract on both
     // transports: the public entry refuses it as grouped usage with per-field
     // diagnostics rather than reaching the handler-fixed `details.paths`.
@@ -441,7 +441,7 @@ describe("issue family witnesses", () => {
     const interaction: Interaction = { label: "identity resolution", context: "warm", extraDependency: "", calls: [] };
 
     // Controlled setup: create the bound identity the instruction reads.
-    const added = await setupCall(interaction, "issue.add", { payload: capturePayload(), operationId: "op-capture", actor: "project-manager" }, context);
+    const added = await setupCall(interaction, "issue.add", { payload: capturePayload(), operationId: "op-capture", actor: "pm" }, context);
     expect(added.status).toBe("ok");
     if (added.status !== "ok") return;
     const capture = added.data as { issueId: string }; // capture receipt shape (captureIssue)
@@ -460,14 +460,14 @@ describe("issue family witnesses", () => {
   test("issue mutations accept the current revision and reject a stale one", async () => {
     const { context } = await issueStoreContext();
     const success: Interaction = { label: "revision CAS", context: "warm", extraDependency: "", calls: [] };
-    const added = await setupCall(success, "issue.add", { payload: capturePayload(), operationId: "op-cas", actor: "project-manager" }, context);
+    const added = await setupCall(success, "issue.add", { payload: capturePayload(), operationId: "op-cas", actor: "pm" }, context);
     expect(added.status).toBe("ok");
     if (added.status !== "ok") return;
     const receipt = added.data as { issueId: string; revision: number };
 
     const accepted = await countedCall(success, "execute", "issue.triage", {
       id: receipt.issueId, payload: { reason: "reclassify", severity: "low" },
-      operationId: "op-current", actor: "project-manager", expect: receipt.revision,
+      operationId: "op-current", actor: "pm", expect: receipt.revision,
     }, context);
     expect(accepted.status).toBe("ok");
     expect(audit(success, { unvalidatedMutation: false, refusalBypassed: false, receiptsMatchStore: true, complete: true }))
@@ -476,7 +476,7 @@ describe("issue family witnesses", () => {
     const missingExpect: Interaction = { label: "missing revision CAS refusal", context: "warm", extraDependency: "", calls: [] };
     const missing = await countedCall(missingExpect, "execute", "issue.triage", {
       id: receipt.issueId, payload: { reason: "unversioned", severity: "critical" },
-      operationId: "op-missing-expect", actor: "project-manager",
+      operationId: "op-missing-expect", actor: "pm",
     }, context);
     // A missing numeric CAS is the shared admission's own usage refusal
     // (`--expect` is admission-required), not a store-level revision conflict:
@@ -492,7 +492,7 @@ describe("issue family witnesses", () => {
     const refusals: Interaction = { label: "stale revision refusal", context: "warm", extraDependency: "", calls: [] };
     const staleAttempt = await countedCall(refusals, "execute", "issue.triage", {
       id: receipt.issueId, payload: { reason: "reclassify", severity: "critical" },
-      operationId: "op-stale", actor: "project-manager", expect: receipt.revision,
+      operationId: "op-stale", actor: "pm", expect: receipt.revision,
     }, context);
     expect(staleAttempt).toMatchObject({ status: "refused", code: "issue.revision-conflict", exitCode: 1 });
     const shown = await countedCall(refusals, "execute", "issue.show", { id: receipt.issueId }, context);
@@ -505,14 +505,14 @@ describe("issue family witnesses", () => {
   test("triage succeeds with actor alone on the ACTIVE issue store", async () => {
     const { context } = await issueStoreContext();
     const interaction: Interaction = { label: "actor-only triage", context: "warm", extraDependency: "", calls: [] };
-    const added = await setupCall(interaction, "issue.add", { payload: capturePayload(), operationId: "op-triage-actor-seed", actor: "project-manager" }, context);
+    const added = await setupCall(interaction, "issue.add", { payload: capturePayload(), operationId: "op-triage-actor-seed", actor: "pm" }, context);
     expect(added.status).toBe("ok");
     if (added.status !== "ok") return;
     const { issueId } = added.data as { issueId: string };
 
     const triaged = await countedCall(interaction, "execute", "issue.triage", {
       id: issueId, payload: { reason: "reclassify", severity: "medium" },
-      operationId: "op-triage-actor-only", actor: "project-manager", expect: (added.data as { revision: number }).revision,
+      operationId: "op-triage-actor-only", actor: "pm", expect: (added.data as { revision: number }).revision,
     }, context);
     expect(triaged.status).toBe("ok");
 
@@ -526,14 +526,14 @@ describe("issue family witnesses", () => {
     const interaction: Interaction = { label: "actor-only close", context: "warm", extraDependency: "", calls: [] };
 
     // Controlled setup: create the open issue that the actor-only close resolves.
-    const added = await setupCall(interaction, "issue.add", { payload: capturePayload(), operationId: "op-guard", actor: "project-manager" }, context);
+    const added = await setupCall(interaction, "issue.add", { payload: capturePayload(), operationId: "op-guard", actor: "pm" }, context);
     expect(added.status).toBe("ok");
     if (added.status !== "ok") return;
     const receipt = added.data as { issueId: string; revision: number }; // capture receipt shape (captureIssue)
 
     const closed = await countedCall(interaction, "execute", "issue.close", {
       id: receipt.issueId, payload: { reason: "done", references: ["qa.md"], alignmentRef: "QA approved" },
-      operationId: "op-close", actor: "project-manager", expect: receipt.revision,
+      operationId: "op-close", actor: "pm", expect: receipt.revision,
     }, context);
     expect(closed.status).toBe("ok");
 
@@ -549,7 +549,7 @@ describe("issue family witnesses", () => {
     const interaction: Interaction = { label: "issue listing", context: "warm", extraDependency: "", calls: [] };
 
     // Controlled setup: create the issue the listing instruction reads.
-    const added = await setupCall(interaction, "issue.add", { payload: capturePayload(), operationId: "op-list-seed", actor: "project-manager" }, context);
+    const added = await setupCall(interaction, "issue.add", { payload: capturePayload(), operationId: "op-list-seed", actor: "pm" }, context);
     expect(added.status).toBe("ok");
     if (added.status !== "ok") return;
     const seed = added.data as { issueId: string }; // capture receipt shape (captureIssue)
@@ -591,13 +591,13 @@ describe("call-depth accounting", () => {
     const { context } = await issueStoreContext();
     const interaction: Interaction = { label: "warm capture-verify-triage", context: "warm", extraDependency: "", calls: [] };
 
-    const added = await countedCall(interaction, "execute", "issue.add", { payload: capturePayload(), operationId: "op-warm", actor: "project-manager" }, context);
+    const added = await countedCall(interaction, "execute", "issue.add", { payload: capturePayload(), operationId: "op-warm", actor: "pm" }, context);
     expect(added.status).toBe("ok");
     if (added.status === "ok") {
       const capture = added.data as { issueId: string; revision: number }; // capture receipt shape (captureIssue)
       const shown = await countedCall(interaction, "execute", "issue.show", { id: capture.issueId }, context);
       expect(shown.status).toBe("ok");
-      const triaged = await countedCall(interaction, "execute", "issue.triage", { id: capture.issueId, payload: { reason: "reclassify", severity: "low" }, operationId: "op-warm-triage", actor: "project-manager", expect: capture.revision }, context);
+      const triaged = await countedCall(interaction, "execute", "issue.triage", { id: capture.issueId, payload: { reason: "reclassify", severity: "low" }, operationId: "op-warm-triage", actor: "pm", expect: capture.revision }, context);
       expect(triaged.status).toBe("ok");
     }
 
@@ -623,19 +623,19 @@ describe("call-depth accounting", () => {
     //    a failed attempt still counts.
     const incomplete = { ...fromContract };
     delete incomplete.evidence;
-    const failed = await countedCall(interaction, "execute", "issue.add", { payload: incomplete, operationId: "op-cold-1", actor: "project-manager" }, context);
+    const failed = await countedCall(interaction, "execute", "issue.add", { payload: incomplete, operationId: "op-cold-1", actor: "pm" }, context);
     // The omitted field the contract named is refused by grouped admission
     // (usage, exit 2) — a failed attempt that still counts against the budget.
     expect(failed.status).toBe("usage");
     // 3-5. Corrected capture (every discovered required field), verification
     //    read, triage mutation.
-    const added = await countedCall(interaction, "execute", "issue.add", { payload: fromContract, operationId: "op-cold-2", actor: "project-manager" }, context);
+    const added = await countedCall(interaction, "execute", "issue.add", { payload: fromContract, operationId: "op-cold-2", actor: "pm" }, context);
     expect(added.status).toBe("ok");
     if (added.status === "ok") {
       const capture = added.data as { issueId: string; revision: number }; // capture receipt shape (captureIssue)
       const shown = await countedCall(interaction, "execute", "issue.show", { id: capture.issueId }, context);
       expect(shown.status).toBe("ok");
-      const triaged = await countedCall(interaction, "execute", "issue.triage", { id: capture.issueId, payload: { reason: "reclassify", severity: "low" }, operationId: "op-cold-triage", actor: "project-manager", expect: capture.revision }, context);
+      const triaged = await countedCall(interaction, "execute", "issue.triage", { id: capture.issueId, payload: { reason: "reclassify", severity: "low" }, operationId: "op-cold-triage", actor: "pm", expect: capture.revision }, context);
       expect(triaged.status).toBe("ok");
     }
 

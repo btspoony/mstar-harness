@@ -195,7 +195,7 @@ async function writeMilestoneRequest(
       const milestoneId = body.milestoneId === null ? null : requireField(body, "milestoneId", isText);
       return assignIssueMilestone(context, issueId, { milestoneId, reason: "assigned from the repository milestone page" }, {
         ...mutation,
-        actor: "project-manager",
+        actor: "pm",
         expectedRevision: issueRevision,
       });
     }

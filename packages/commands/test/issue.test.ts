@@ -130,7 +130,7 @@ describe("issue command family", () => {
       const command = definition(`issue.${verb}`);
       const contract = contracts.find(({ id }) => id === command.id);
       if (contract === undefined) throw new Error(`missing ${command.id} contract`);
-      const actorOnly = { id: "I-000001", actor: "project-manager", expect: 0 };
+      const actorOnly = { id: "I-000001", actor: "pm", expect: 0 };
       expect(command.input.safeParse(actorOnly).success).toBe(true);
       expect(admitCommandInput(command, actorOnly, contract).success).toBe(false);
     }
@@ -165,7 +165,7 @@ describe("issue command family", () => {
   test("public admission and execution preserve numeric CAS and structured issue refusals", async () => {
     const context = await testContext();
     const seed = await executeCommand("issue.add", {
-      payload: capture(), actor: "project-manager",
+      payload: capture(), actor: "pm",
     }, context);
     expect(seed.status).toBe("ok");
     if (seed.status !== "ok") return;
@@ -182,7 +182,7 @@ describe("issue command family", () => {
     if (triageContract === undefined) throw new Error("missing canonical issue.triage command contract");
     const triageInput = {
       id: shownIssue.id,
-      actor: "project-manager",
+      actor: "pm",
       payload: { reason: "publicly admitted numeric revision" },
     };
     const numericAdmission = admitCommandInput(triageDefinition, { ...triageInput, expect: shownIssue.revision }, triageContract);
@@ -221,7 +221,7 @@ describe("issue command family", () => {
     const beforeBlank = await issueState(context);
     const blank = await executeCommand("issue.add", {
       payload: capture({ sourceIdentity: "review/blank", rootCauseKey: "blank-root", acceptanceKey: "blank-accept", occurrenceKey: "blank-occ" }),
-      operationId: "", actor: "project-manager",
+      operationId: "", actor: "pm",
     }, context);
     expect(blank).toMatchObject({
       status: "refused", code: "issue.invalid-payload", details: { paths: ["operationId"] },
@@ -229,7 +229,7 @@ describe("issue command family", () => {
     expect(await issueState(context)).toEqual(beforeBlank);
 
     const beforeMalformed = await issueState(context);
-    const malformed = await executeCommand("issue.add", { payload: {}, actor: "project-manager" }, context);
+    const malformed = await executeCommand("issue.add", { payload: {}, actor: "pm" }, context);
     // The nested payload shape is part of the admitted input contract on both
     // transports, so the public entry refuses it at admission with the grouped
     // per-field diagnostics rather than reaching the family's own mapper.
@@ -242,7 +242,7 @@ describe("issue command family", () => {
     expect(await issueState(context)).toEqual(beforeMalformed);
     const nextGenerated = await executeCommand("issue.add", {
       payload: capture({ sourceIdentity: "review/next", rootCauseKey: "next-root", acceptanceKey: "next-accept", occurrenceKey: "next-occ" }),
-      actor: "project-manager",
+      actor: "pm",
     }, context);
     expect(nextGenerated).toMatchObject({ status: "ok", data: { issueId: "I-000002" } });
     if (nextGenerated.status === "ok") expect((nextGenerated.data as { operationId: string }).operationId).toMatch(/^[0-9a-f-]{36}$/);
@@ -251,19 +251,19 @@ describe("issue command family", () => {
       sourceIdentity: "review/replay", rootCauseKey: "replay-root", acceptanceKey: "replay-accept", occurrenceKey: "replay-occ",
     });
     const replayFirst = await executeCommand("issue.add", {
-      payload: replayInput, operationId: "public-replay", actor: "project-manager",
+      payload: replayInput, operationId: "public-replay", actor: "pm",
     }, context);
     expect(replayFirst).toMatchObject({ status: "ok", data: { operationId: "public-replay" } });
     if (replayFirst.status !== "ok") return;
     const beforeReplay = await issueState(context);
     const replay = await executeCommand("issue.add", {
-      payload: replayInput, operationId: "public-replay", actor: "project-manager",
+      payload: replayInput, operationId: "public-replay", actor: "pm",
     }, context);
     expect(replay).toEqual(replayFirst);
     expect(await issueState(context)).toEqual(beforeReplay);
     const conflict = await executeCommand("issue.add", {
       payload: { ...replayInput, title: "Conflicting request" },
-      operationId: "public-replay", actor: "project-manager",
+      operationId: "public-replay", actor: "pm",
     }, context);
     expect(conflict).toMatchObject({ status: "refused", code: "store.operation-conflict" });
     expect(await issueState(context)).toEqual(beforeReplay);
@@ -274,7 +274,7 @@ describe("issue command family", () => {
     const added = await executeCommand("issue.add", {
       payload: capture({ sourceIdentity: "review/closure-rules", rootCauseKey: "closure-rules", acceptanceKey: "closure-rules", occurrenceKey: "closure-rules" }),
       operationId: "closure-rules-seed",
-      actor: "project-manager",
+      actor: "pm",
     }, context);
     expect(added.status).toBe("ok");
     if (added.status !== "ok") return;
@@ -287,7 +287,7 @@ describe("issue command family", () => {
         ...(disposition === undefined ? {} : { disposition }),
         payload,
         operationId: `closure-rules-${++sequence}`,
-        actor: "project-manager",
+        actor: "pm",
       }, context);
 
     expect(await close("resolved", { reason: "fixed", references: ["qa/evidence.md"] })).toMatchObject({
@@ -311,7 +311,7 @@ describe("issue command family", () => {
     const target = await executeCommand("issue.add", {
       payload: capture({ sourceIdentity: "review/closure-rules-target", rootCauseKey: "closure-rules-target", acceptanceKey: "closure-rules-target", occurrenceKey: "closure-rules-target" }),
       operationId: "closure-rules-target",
-      actor: "project-manager",
+      actor: "pm",
     }, context);
     if (target.status !== "ok") throw new Error("target seed failed");
     const canonical = (target.data as { issueId: string }).issueId;
@@ -320,7 +320,7 @@ describe("issue command family", () => {
 
   test("malformed capture is rejected without creating an issue", async () => {
     const context = await testContext();
-    const result = await definition("issue.add").execute({ payload: {}, operationId: "bad-capture", actor: "project-manager" }, context);
+    const result = await definition("issue.add").execute({ payload: {}, operationId: "bad-capture", actor: "pm" }, context);
     expect(result.status).toBe("refused");
     const page = await definition("issue.list").execute({}, context);
     expect(page.status).toBe("ok");
@@ -331,14 +331,14 @@ describe("issue command family", () => {
     const context = await testContext();
     // A capture whose payload names individual fields: the recovery must point
     // at those fields, not at a `payload.reason` that add does not accept.
-    const invalid = await definition("issue.add").execute({ payload: { title: "only a title" }, operationId: "bad-capture-fields", actor: "project-manager" }, context);
+    const invalid = await definition("issue.add").execute({ payload: { title: "only a title" }, operationId: "bad-capture-fields", actor: "pm" }, context);
     expect(invalid.status).toBe("refused");
     const invalidRecovery = invalid.status === "refused" ? invalid.details?.recovery : undefined;
     expect(String(invalidRecovery)).toContain("Correct the payload field(s) named in this refusal");
     expect(String(invalidRecovery)).not.toContain("payload.reason");
     // A malformed --payload string (no field paths): guidance is about parsing,
     // and never directs the caller to show an issue that was never created.
-    const malformed = await definition("issue.add").execute({ payload: "{not json", operationId: "bad-capture-json", actor: "project-manager" }, context);
+    const malformed = await definition("issue.add").execute({ payload: "{not json", operationId: "bad-capture-json", actor: "pm" }, context);
     expect(malformed.status).toBe("refused");
     const malformedRecovery = malformed.status === "refused" ? malformed.details?.recovery : undefined;
     expect(String(malformedRecovery)).toContain("parses as a JSON object");
@@ -392,7 +392,7 @@ describe("issue command family", () => {
 
   test("reads list, show and export data from the same store", async () => {
     const context = await testContext();
-    const added = await definition("issue.add").execute({ payload: capture(), operationId: "capture-1", actor: "project-manager" }, context);
+    const added = await definition("issue.add").execute({ payload: capture(), operationId: "capture-1", actor: "pm" }, context);
     expect(added.status).toBe("ok");
     if (added.status !== "ok") return;
     const id = (added.data as { issueId: string }).issueId;
@@ -409,7 +409,7 @@ describe("issue command family", () => {
 
   test("collaboration command evidence: list and show carry the read's own observation", async () => {
     const context = await testContext();
-    const added = await definition("issue.add").execute({ payload: capture(), operationId: "capture-evidence", actor: "project-manager" }, context);
+    const added = await definition("issue.add").execute({ payload: capture(), operationId: "capture-evidence", actor: "pm" }, context);
     expect(added.status).toBe("ok");
     if (added.status !== "ok") return;
     const { issueId } = added.data as { issueId: string };
@@ -436,13 +436,13 @@ describe("issue command family", () => {
 
   test("actor-only disposition closes an issue without session authority", async () => {
     const context = await testContext();
-    const added = await definition("issue.add").execute({ payload: capture(), operationId: "capture-2", actor: "project-manager" }, context);
+    const added = await definition("issue.add").execute({ payload: capture(), operationId: "capture-2", actor: "pm" }, context);
     expect(added.status).toBe("ok");
     if (added.status !== "ok") return;
     const receipt = added.data as { issueId: string; revision: number };
     const closed = await definition("issue.close").execute({
       id: receipt.issueId, payload: { reason: "done", references: ["qa.md"], alignmentRef: "QA approved" },
-      operationId: "actor-only-close", actor: "project-manager", expect: receipt.revision,
+      operationId: "actor-only-close", actor: "pm", expect: receipt.revision,
     }, context);
     expect(closed.status).toBe("ok");
     const shown = await definition("issue.show").execute({ id: receipt.issueId }, context);
@@ -451,13 +451,13 @@ describe("issue command family", () => {
   });
   test("stale issue revision is refused without changing triage state", async () => {
     const context = await testContext();
-    const added = await definition("issue.add").execute({ payload: capture(), operationId: "capture-stale", actor: "project-manager" }, context);
+    const added = await definition("issue.add").execute({ payload: capture(), operationId: "capture-stale", actor: "pm" }, context);
     expect(added.status).toBe("ok");
     if (added.status !== "ok") return;
     const receipt = added.data as { issueId: string; revision: number };
     const triaged = await definition("issue.triage").execute({
       id: receipt.issueId, payload: { reason: "reclassify", severity: "low" },
-      operationId: "stale-triage", actor: "project-manager", expect: receipt.revision - 1,
+      operationId: "stale-triage", actor: "pm", expect: receipt.revision - 1,
     }, context);
     expect(triaged.status === "refused" ? triaged.details?.recovery : undefined).toBe(`Run \`mstar issue show --id ${receipt.issueId}\` against the same harness selection if one was supplied, then rerun the original command with \`--expect <current-revision>\` added or replacing the stale value, keeping \`--operation-id\`, \`--actor\`, and the original payload unchanged.`);
     const shown = await definition("issue.show").execute({ id: receipt.issueId }, context);
@@ -466,13 +466,13 @@ describe("issue command family", () => {
   });
   test("stale close revision recovery names the CLI flag and close verb", async () => {
     const context = await testContext();
-    const added = await definition("issue.add").execute({ payload: capture(), operationId: "capture-stale-close", actor: "project-manager" }, context);
+    const added = await definition("issue.add").execute({ payload: capture(), operationId: "capture-stale-close", actor: "pm" }, context);
     expect(added.status).toBe("ok");
     if (added.status !== "ok") return;
     const receipt = added.data as { issueId: string; revision: number };
     const closed = await definition("issue.close").execute({
       id: receipt.issueId, payload: { reason: "done", references: ["qa.md"], alignmentRef: "QA approved" },
-      operationId: "stale-close", actor: "project-manager", expect: receipt.revision - 1,
+      operationId: "stale-close", actor: "pm", expect: receipt.revision - 1,
     }, context);
     expect(closed.status === "refused" ? closed.details?.recovery : undefined).toBe(
       `Run \`mstar issue show --id ${receipt.issueId}\` against the same harness selection if one was supplied, then rerun the original command with \`--expect <current-revision>\` added or replacing the stale value, keeping \`--operation-id\`, \`--actor\`, and the original payload unchanged.`,
@@ -483,7 +483,7 @@ describe("issue command family", () => {
     const context = await testContext();
     const command = definition("issue.add");
     const result = await command.execute({
-      payload: JSON.stringify(capture()), operationId: "capture-json", actor: "project-manager",
+      payload: JSON.stringify(capture()), operationId: "capture-json", actor: "pm",
     }, context);
     expect(result.status).toBe("ok");
     expect(command.payloads).toHaveProperty("payload");
@@ -517,7 +517,7 @@ describe("issue command family", () => {
     const invalid = await command.execute({
       payload: { ...capture(), title: 42 },
       operationId: "invalid-payload",
-      actor: "project-manager",
+      actor: "pm",
     }, context);
     expect(invalid.status).toBe("refused");
     if (invalid.status === "refused") {
@@ -539,7 +539,7 @@ describe("issue command family", () => {
     const invalid = await definition("issue.add").execute({
       payload: { ...capture(), kind: "not-a-kind" },
       operationId: "invalid-enum",
-      actor: "project-manager",
+      actor: "pm",
     }, context);
     expect(invalid.status).toBe("refused");
     if (invalid.status !== "refused") return;
@@ -554,7 +554,7 @@ describe("issue command family", () => {
   test("an aggregated capture failure keeps its typed engine causes alongside the family paths", async () => {
     const context = await testContext();
     const ambiguous = capture({ sourceIdentity: "unknown", rootCauseKey: "unknown", acceptanceKey: "?" });
-    const refused = await definition("issue.add").execute({ payload: ambiguous, operationId: "ambiguous", actor: "project-manager" }, context);
+    const refused = await definition("issue.add").execute({ payload: ambiguous, operationId: "ambiguous", actor: "pm" }, context);
     expect(refused.status).toBe("refused");
     if (refused.status !== "refused") return;
     expect(refused.code).toBe("issue.ambiguous-identity");
@@ -574,13 +574,13 @@ describe("issue command family", () => {
     expect(triage?.safeParse({ reason: "reclassify", owner: 7 }).success).toBe(false);
     expect(triage?.safeParse({ reason: "reclassify", owner: { role: "pm" } }).success).toBe(false);
 
-    const added = await definition("issue.add").execute({ payload: capture(), operationId: "capture-owner", actor: "project-manager" }, context);
+    const added = await definition("issue.add").execute({ payload: capture(), operationId: "capture-owner", actor: "pm" }, context);
     expect(added.status).toBe("ok");
     if (added.status !== "ok") return;
     const receipt = added.data as { issueId: string; revision: number };
     const typed = await definition("issue.triage").execute({
       id: receipt.issueId, payload: { reason: "reclassify", owner: "reviewer" },
-      operationId: "triage-owner", actor: "project-manager", expect: receipt.revision,
+      operationId: "triage-owner", actor: "pm", expect: receipt.revision,
     }, context);
     expect(typed.status).toBe("ok");
     const shown = await definition("issue.show").execute({ id: receipt.issueId }, context);
@@ -589,7 +589,7 @@ describe("issue command family", () => {
   test("triage corrects the title without touching the dedup identity", async () => {
     const context = await testContext();
     const added = await definition("issue.add").execute({
-      payload: capture(), operationId: "capture-title", actor: "project-manager",
+      payload: capture(), operationId: "capture-title", actor: "pm",
     }, context);
     expect(added.status).toBe("ok");
     if (added.status !== "ok") return;
@@ -602,7 +602,7 @@ describe("issue command family", () => {
 
     const triaged = await definition("issue.triage").execute({
       id: receipt.issueId, payload: { reason: "sharpen the finding title", title: "Corrected finding title" },
-      operationId: "triage-title", actor: "project-manager", expect: beforeIssue.revision,
+      operationId: "triage-title", actor: "pm", expect: beforeIssue.revision,
     }, context);
     expect(triaged).toMatchObject({ status: "ok", data: { revision: beforeIssue.revision + 1 } });
     const after = await definition("issue.show").execute({ id: receipt.issueId }, context);
@@ -615,7 +615,7 @@ describe("issue command family", () => {
     // observation of one finding never rewrites the issue row.
     const recaptured = await definition("issue.add").execute({
       payload: capture({ occurrenceKey: "occ-2", title: "Stale title from the source" }),
-      operationId: "capture-title-again", actor: "project-manager",
+      operationId: "capture-title-again", actor: "pm",
     }, context);
     expect(recaptured).toMatchObject({ status: "ok", data: { issueId: receipt.issueId, created: false } });
     const settled = await definition("issue.show").execute({ id: receipt.issueId }, context);
@@ -625,7 +625,7 @@ describe("issue command family", () => {
   test("a blank triage title is refused without a write", async () => {
     const context = await testContext();
     const added = await definition("issue.add").execute({
-      payload: capture(), operationId: "capture-blank-title", actor: "project-manager",
+      payload: capture(), operationId: "capture-blank-title", actor: "pm",
     }, context);
     expect(added.status).toBe("ok");
     if (added.status !== "ok") return;
@@ -634,7 +634,7 @@ describe("issue command family", () => {
 
     const blank = await definition("issue.triage").execute({
       id: receipt.issueId, payload: { reason: "sharpen the finding title", title: "  " },
-      operationId: "triage-blank-title", actor: "project-manager", expect: receipt.revision,
+      operationId: "triage-blank-title", actor: "pm", expect: receipt.revision,
     }, context);
     expect(blank).toMatchObject({
       status: "refused",
@@ -649,11 +649,11 @@ describe("issue command family", () => {
     const command = definition("issue.add");
     const first = await command.execute({
       payload: capture({ sourceIdentity: "review/auto-1", rootCauseKey: "auto-root-1", occurrenceKey: "auto-occ-1" }),
-      actor: "project-manager",
+      actor: "pm",
     }, context);
     const second = await command.execute({
       payload: capture({ sourceIdentity: "review/auto-2", rootCauseKey: "auto-root-2", occurrenceKey: "auto-occ-2" }),
-      actor: "project-manager",
+      actor: "pm",
     }, context);
     expect(first.status).toBe("ok");
     expect(second.status).toBe("ok");
@@ -665,7 +665,7 @@ describe("issue command family", () => {
     const blank = await command.execute({
       payload: capture({ sourceIdentity: "review/blank", rootCauseKey: "blank-root", occurrenceKey: "blank-occ" }),
       operationId: "",
-      actor: "project-manager",
+      actor: "pm",
     }, context);
     expect(blank).toMatchObject({ status: "refused", code: "issue.invalid-payload", details: { paths: ["operationId"] } });
     const afterBlank = await definition("issue.list").execute({}, context);
@@ -673,7 +673,7 @@ describe("issue command family", () => {
     if (afterBlank.status === "ok") expect((afterBlank.data as { items: unknown[] }).items).toHaveLength(2);
     const next = await command.execute({
       payload: capture({ sourceIdentity: "review/auto-3", rootCauseKey: "auto-root-3", occurrenceKey: "auto-occ-3" }),
-      actor: "project-manager",
+      actor: "pm",
     }, context);
     expect(next.status).toBe("ok");
     if (next.status === "ok") expect((next.data as { issueId: string }).issueId).toBe("I-000003");
@@ -684,7 +684,7 @@ describe("issue command family", () => {
     const current = shown.data as { id: string; revision: number };
     const triaged = await definition("issue.triage").execute({
       id: current.id, payload: { reason: "reclassify", severity: "low" },
-      operationId: "triage-from-show", actor: "project-manager", expect: current.revision,
+      operationId: "triage-from-show", actor: "pm", expect: current.revision,
     }, context);
     expect(triaged).toMatchObject({ status: "ok", data: { operationId: "triage-from-show", issueId: current.id } });
     const final = await definition("issue.show").execute({ id: current.id }, context);
@@ -695,15 +695,15 @@ describe("issue command family", () => {
     const context = await testContext();
     const command = definition("issue.add");
     const input = capture();
-    const first = await command.execute({ payload: input, operationId: "capture-replay", actor: "project-manager" }, context);
+    const first = await command.execute({ payload: input, operationId: "capture-replay", actor: "pm" }, context);
     expect(first.status).toBe("ok");
     if (first.status !== "ok") return;
-    const replay = await command.execute({ payload: input, operationId: "capture-replay", actor: "project-manager" }, context);
+    const replay = await command.execute({ payload: input, operationId: "capture-replay", actor: "pm" }, context);
     expect(replay).toEqual(first);
     expect(replay).toMatchObject({ data: { operationId: "capture-replay" } });
     const conflict = await command.execute({
       payload: capture({ title: "Different issue", occurrenceKey: "different-occurrence" }),
-      operationId: "capture-replay", actor: "project-manager",
+      operationId: "capture-replay", actor: "pm",
     }, context);
     expect(conflict).toMatchObject({ status: "refused", code: "store.operation-conflict" });
     const page = await definition("issue.list").execute({}, context);
@@ -714,7 +714,7 @@ describe("issue command family", () => {
   test("published move action is cross-authority only and refuses project-scoped payloads", async () => {
     const context = await testContext();
     const added = await executeCommand("issue.add", {
-      payload: capture(), operationId: "move-seed", actor: "project-manager",
+      payload: capture(), operationId: "move-seed", actor: "pm",
     }, context);
     expect(added.status).toBe("ok");
     if (added.status !== "ok") return;
@@ -725,7 +725,7 @@ describe("issue command family", () => {
     const contract = getCommandSchemas(getCommandDefinitions()).find((entry) => entry.id === command.id);
     if (contract === undefined) throw new Error("missing issue.move contract");
     expect(admitCommandInput(command, {
-      id: seed.issueId, actor: "project-manager", expect: seed.revision, expectStore: 0, payload: { reason: "belongs elsewhere" }, toAuthority: "github.com/acme/elsewhere",
+      id: seed.issueId, actor: "pm", expect: seed.revision, expectStore: 0, payload: { reason: "belongs elsewhere" }, toAuthority: "github.com/acme/elsewhere",
     }, contract).success).toBe(true);
     expect(command.requirements).toContainEqual(expect.objectContaining({ name: "expect", route: "cli", required: true }));
     expect(command.requirements).toContainEqual(expect.objectContaining({
@@ -739,14 +739,14 @@ describe("issue command family", () => {
 
     const projectPayload = await command.execute({
       id: seed.issueId, expect: seed.revision, expectStore: beforeRevision,
-      actor: "project-manager", operationId: "move-project-payload",
+      actor: "pm", operationId: "move-project-payload",
       payload: { projectId: "proj-b", reason: "belongs to b" },
     }, context);
     expect(projectPayload).toMatchObject({ status: "refused", code: "issue.invalid-payload" });
 
     const noAuthority = await command.execute({
       id: seed.issueId, expect: seed.revision, expectStore: beforeRevision,
-      actor: "project-manager", operationId: "move-no-authority",
+      actor: "pm", operationId: "move-no-authority",
       payload: { reason: "intra-repository move removed" },
     }, context);
     expect(noAuthority).toMatchObject({ status: "refused", code: "issue.scope-refused", details: { paths: ["toAuthority"] } });
@@ -761,16 +761,16 @@ describe("issue command family", () => {
     expect(command.cli.options).toContainEqual(expect.objectContaining({ key: "toAuthority", flags: "--to-authority <repo-key>" }));
     expect(command.cli.options).toContainEqual(expect.objectContaining({ key: "discard", flags: "--discard" }));
     expect(command.input.safeParse({
-      id: "I-000001", actor: "project-manager", expect: 1, expectStore: 0,
+      id: "I-000001", actor: "pm", expect: 1, expectStore: 0,
       payload: { reason: "belongs elsewhere" }, toAuthority: "github.com/acme/elsewhere",
     }).success).toBe(true);
     expect(command.input.safeParse({
-      id: "I-000001", actor: "project-manager", expect: 1, expectStore: 0,
+      id: "I-000001", actor: "pm", expect: 1, expectStore: 0,
       payload: { reason: "belongs elsewhere" }, discard: true,
     }).success).toBe(true);
 
     const context = await testContext();
-    const added = await executeCommand("issue.add", { payload: capture(), operationId: "move-staged-seed", actor: "project-manager" }, context);
+    const added = await executeCommand("issue.add", { payload: capture(), operationId: "move-staged-seed", actor: "pm" }, context);
     expect(added.status).toBe("ok");
     if (added.status !== "ok") return;
     const seed = added.data as { issueId: string; revision: number };
@@ -780,7 +780,7 @@ describe("issue command family", () => {
 
     const discardedLocally = await command.execute({
       id: seed.issueId, expect: seed.revision, expectStore: storeRevision,
-      actor: "project-manager", operationId: "move-discard-local", discard: true,
+      actor: "pm", operationId: "move-discard-local", discard: true,
       payload: { reason: "nothing to abandon" },
     }, context);
     expect(discardedLocally).toMatchObject({ status: "refused", code: "issue.scope-refused", details: { paths: ["discard"] } });
@@ -790,13 +790,13 @@ describe("issue command family", () => {
     }
     const blankAuthority = await command.execute({
       id: seed.issueId, expect: seed.revision, expectStore: storeRevision,
-      actor: "project-manager", operationId: "move-blank-authority", toAuthority: "  ",
+      actor: "pm", operationId: "move-blank-authority", toAuthority: "  ",
       payload: { reason: "blank authority" },
     }, context);
     expect(blankAuthority).toMatchObject({ status: "refused", code: "issue.scope-refused" });
     const unknownAuthority = await command.execute({
       id: seed.issueId, expect: seed.revision, expectStore: storeRevision,
-      actor: "project-manager", operationId: "move-unknown-authority",
+      actor: "pm", operationId: "move-unknown-authority",
       toAuthority: "github.com/acme/never-created-authority",
       payload: { reason: "typo" },
     }, context);
@@ -809,7 +809,7 @@ describe("issue command family", () => {
 
     const discarded = await command.execute({
       id: seed.issueId, expect: seed.revision,
-      actor: "project-manager", operationId: "move-discard-authority", discard: true,
+      actor: "pm", operationId: "move-discard-authority", discard: true,
       toAuthority: "github.com/acme/never-created-authority",
       payload: { reason: "abandon a staged move" },
     }, context);
@@ -820,7 +820,7 @@ describe("issue command family", () => {
     });
     const storeBase = await command.execute({
       id: seed.issueId, expect: seed.revision, expectStore: storeRevision,
-      actor: "project-manager", operationId: "move-discard-store-base", discard: true,
+      actor: "pm", operationId: "move-discard-store-base", discard: true,
       toAuthority: "github.com/acme/never-created-authority",
       payload: { reason: "abandon with a lane base" },
     }, context);
@@ -828,7 +828,7 @@ describe("issue command family", () => {
     for (const flag of ["input", "out"] as const) {
       const handoffOnly = await command.execute({
         id: seed.issueId, expect: seed.revision, expectStore: storeRevision,
-        actor: "project-manager", operationId: `move-handoff-no-authority-${flag}`,
+        actor: "pm", operationId: `move-handoff-no-authority-${flag}`,
         ...(flag === "input" ? { input: "/nonexistent/handoff.json" } : { out: "/nonexistent/handoff.json" }),
         payload: { reason: "handoff without an authority" },
       }, context);
@@ -858,7 +858,7 @@ describe("issue command family", () => {
 
   test("discard through the public verb requires the issue-write seat and refuses without mutating", async () => {
     const context = await testContext();
-    const added = await executeCommand("issue.add", { payload: capture(), operationId: "discard-seat-seed", actor: "project-manager" }, context);
+    const added = await executeCommand("issue.add", { payload: capture(), operationId: "discard-seat-seed", actor: "pm" }, context);
     expect(added.status).toBe("ok");
     if (added.status !== "ok") return;
     const seed = added.data as { issueId: string; revision: number };
@@ -870,7 +870,7 @@ describe("issue command family", () => {
       payload: { reason: "not my seat" },
     }, context);
     expect(refused).toMatchObject({ status: "refused", code: "issue.scope-refused" });
-    if (refused.status === "refused") expect(refused.message).toEqual(expect.stringContaining("project-manager"));
+    if (refused.status === "refused") expect(refused.message).toEqual(expect.stringContaining("pm"));
     expect(await issueState(context)).toEqual(before);
     const shown = await executeCommand("issue.show", { id: seed.issueId }, context);
     expect(shown).toMatchObject({ status: "ok", data: { revision: seed.revision } });
@@ -878,7 +878,7 @@ describe("issue command family", () => {
 
   test("the move verb refuses a missing --expect at runtime unless a handoff document supplies the peer half", async () => {
     const context = await testContext();
-    const added = await executeCommand("issue.add", { payload: capture(), operationId: "move-expect-seed", actor: "project-manager" }, context);
+    const added = await executeCommand("issue.add", { payload: capture(), operationId: "move-expect-seed", actor: "pm" }, context);
     expect(added.status).toBe("ok");
     if (added.status !== "ok") return;
     const seed = added.data as { issueId: string; revision: number };
@@ -890,7 +890,7 @@ describe("issue command family", () => {
 
     const noExpect = await command.execute({
       id: seed.issueId, expectStore,
-      actor: "project-manager", operationId: "move-expect-missing",
+      actor: "pm", operationId: "move-expect-missing",
       payload: { reason: "no revision" },
     }, context);
     expect(noExpect).toMatchObject({ status: "refused", code: "issue.invalid-payload" });
@@ -902,7 +902,7 @@ describe("issue command family", () => {
 
     const stagedNoExpect = await command.execute({
       id: seed.issueId, expectStore,
-      actor: "project-manager", operationId: "move-expect-staged",
+      actor: "pm", operationId: "move-expect-staged",
       toAuthority: "github.com/acme/never-created-authority",
       payload: { reason: "staged without a CAS" },
     }, context);
@@ -910,7 +910,7 @@ describe("issue command family", () => {
 
     const handoff = await command.execute({
       id: seed.issueId, expectStore,
-      actor: "project-manager", operationId: "move-expect-handoff",
+      actor: "pm", operationId: "move-expect-handoff",
       toAuthority: "github.com/acme/never-created-authority",
       input: "/nonexistent/handoff.json",
       payload: { reason: "peer half" },
@@ -926,7 +926,7 @@ describe("issue command family", () => {
         expect(command.requirements).toContainEqual(expect.objectContaining({ name: "id", route, required: true }));
       }
       expect(command.cli.options).toContainEqual(expect.objectContaining({ key: "id", required: true }));
-      const missingId = command.input.safeParse({ actor: "project-manager" });
+      const missingId = command.input.safeParse({ actor: "pm" });
       expect(missingId.success).toBe(false);
     }
     const exportCommand = definition("issue.export");
@@ -935,7 +935,7 @@ describe("issue command family", () => {
     const addCommand = definition("issue.add");
     expect(addCommand.requirements).not.toContainEqual(expect.objectContaining({ name: "id" }));
     expect(addCommand.cli.options).not.toContainEqual(expect.objectContaining({ key: "id" }));
-    expect(addCommand.input.safeParse({ id: "I-000001", actor: "project-manager", payload: {} }).success).toBe(false);
+    expect(addCommand.input.safeParse({ id: "I-000001", actor: "pm", payload: {} }).success).toBe(false);
     for (const verb of ["triage", "close", "reopen", "move", "waive", "duplicate", "supersede", "link"]) {
       const conditional = verb === "move"
         ? { condition: { field: "input", present: false } }
@@ -944,7 +944,7 @@ describe("issue command family", () => {
         expect.objectContaining({ name: "expect", required: true, constraint: expect.stringContaining("mstar issue show"), ...conditional }),
       );
       const missingCas = definition(`issue.${verb}`).input.safeParse({
-        id: "I-000001", actor: "project-manager", payload: {},
+        id: "I-000001", actor: "pm", payload: {},
       });
       if (verb === "move") {
         const conditionalRequired = definition(`issue.${verb}`).requirements.filter(
@@ -954,7 +954,7 @@ describe("issue command family", () => {
           expect.objectContaining({ name: "expect", condition: { field: "input", present: false } }),
         );
         expect(definition(`issue.${verb}`).input.safeParse({
-          id: "I-000001", actor: "project-manager", expectStore: 0, payload: {},
+          id: "I-000001", actor: "pm", expectStore: 0, payload: {},
         }).success).toBe(true);
         continue;
       }
@@ -1030,7 +1030,7 @@ describe("issue command family", () => {
   test("a malformed optional payload field refuses through the CLI from the shared schema", async () => {
     const context = await testContext();
     const refused = await definition("issue.add").execute(
-      { payload: { ...capture(), owner: 42 }, actor: "project-manager", operationId: "cli-v18b" },
+      { payload: { ...capture(), owner: 42 }, actor: "pm", operationId: "cli-v18b" },
       context,
     );
     expect(refused).toMatchObject({ status: "refused", code: "issue.invalid-payload" });
@@ -1094,7 +1094,7 @@ describe("issue command family", () => {
       | undefined;
     expect(publishedProperties?.expectStore?.description).toContain("assign-milestone");
 
-    const first = await executeCommand("issue.batch", { file, actor: "project-manager", operationId: "cli-batch" }, context);
+    const first = await executeCommand("issue.batch", { file, actor: "pm", operationId: "cli-batch" }, context);
     expect(first).toMatchObject({ status: "ok", code: "issue.batch.ok" });
     if (first.status !== "ok") return;
     const receipt = first.data as { operationId: string; replayed: boolean; results: Array<{ index: number; op: string; issueId: string; revision: number }> };
@@ -1104,12 +1104,12 @@ describe("issue command family", () => {
       [1, "link", 2],
     ]);
 
-    const replay = await executeCommand("issue.batch", { file, actor: "project-manager", operationId: "cli-batch" }, context);
+    const replay = await executeCommand("issue.batch", { file, actor: "pm", operationId: "cli-batch" }, context);
     expect(replay).toMatchObject({ status: "ok", data: { replayed: true } });
 
     const unreadable = await executeCommand(
       "issue.batch",
-      { file: path.join(context.cwd, "missing.json"), actor: "project-manager" },
+      { file: path.join(context.cwd, "missing.json"), actor: "pm" },
       context,
     );
     expect(unreadable).toMatchObject({ status: "refused", code: "issue.invalid-payload", details: { paths: ["file"] } });
@@ -1184,7 +1184,7 @@ describe("issue command family", () => {
     }, context);
     expect(leafRefused).toMatchObject({ status: "refused", code: "issue.scope-refused" });
     if (leafRefused.status === "refused") {
-      expect(leafRefused.message).toContain("project-manager");
+      expect(leafRefused.message).toContain("pm");
       expect(leafRefused.message).toContain("mgr");
       expect(leafRefused.message).toContain("orche");
       const moveSeatRecovery = issueRecoveryFor(
@@ -1194,13 +1194,13 @@ describe("issue command family", () => {
         issueId,
         "<id>",
       );
-      expect(moveSeatRecovery).toContain("--actor project-manager");
+      expect(moveSeatRecovery).toContain("--actor pm");
       expect(moveSeatRecovery).toContain("--actor mgr");
       expect(moveSeatRecovery).toContain("--actor orche");
     }
 
     const reopenRecovery = issueRecoveryFor("issue.reopen", "issue.scope-refused", "refused", issueId, "<id>");
-    expect(reopenRecovery).toContain("--actor project-manager");
+    expect(reopenRecovery).toContain("--actor pm");
     expect(reopenRecovery).toContain("--actor mgr");
     expect(reopenRecovery).toContain("--actor orche");
     const moveRouteRecovery = issueRecoveryFor("issue.move", "issue.scope-refused", "requires --to-authority", issueId, "<id>");
@@ -1210,14 +1210,14 @@ describe("issue command family", () => {
 
     for (const id of ["issue.add", "issue.occurrence", "issue.batch"]) {
       const cmd = definition(id);
-      expect(cmd.description).toContain("project-manager");
+      expect(cmd.description).toContain("pm");
       expect(cmd.description).toContain("mgr");
       expect(cmd.description).toContain("orche");
       expect(cmd.cli.options.find((option) => option.key === "actor")?.help).toContain("orche");
       const actorReqs = cmd.requirements.filter((req) => req.name === "actor");
       expect(actorReqs.length).toBeGreaterThan(0);
       for (const req of actorReqs) {
-        expect(req.constraint).toContain("project-manager");
+        expect(req.constraint).toContain("pm");
         expect(req.constraint).toContain("mgr");
         expect(req.constraint).toContain("orche");
       }
@@ -1228,6 +1228,16 @@ describe("issue command family", () => {
     expect(show.cli.options.find((opt) => opt.key === "id")?.help).not.toContain("mstar issue show");
     for (const id of ["issue.show", "issue.list", "issue.export"]) {
       expect(definition(id).description).not.toContain("Actor vocabulary");
+    }
+  });
+
+  test("the retired project-manager actor is refused with --actor pm recovery", async () => {
+    const context = await testContext();
+    const refused = await executeCommand("issue.add", { payload: capture(), actor: "project-manager" }, context);
+    expect(refused).toMatchObject({ status: "refused", code: "issue.scope-refused" });
+    if (refused.status === "refused") {
+      expect(refused.message).toContain("project-manager");
+      expect(refused.message).toContain("--actor pm");
     }
   });
 });

@@ -12,7 +12,7 @@ var __esm = (fn, res, err) => () => {
   return res;
 };
 
-// packages/engine/dist/chunks/index-x4dpf6pg.js
+// packages/engine/dist/chunks/index-m60y6p10.js
 import { existsSync, mkdirSync, readFileSync as readFileSync2, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve as resolve2 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -4516,11 +4516,11 @@ var CoordinationError2, writeAuthorizations, PLAN_PROGRESS_STATUSES2, SHA256_HEX
       return this.issues.length === 0;
     }
   });
-}, ZodRealError, parse2, parseAsync, safeParse, safeParseAsync, encode, decode, encodeAsync, decodeAsync, safeEncode, safeDecode, safeEncodeAsync, safeDecodeAsync, ZodType, _ZodString, ZodString, ZodStringFormat, ZodISODateTime, ZodISODate, ZodISOTime, ZodISODuration, ZodEmail, ZodGUID, ZodUUID, ZodURL, ZodEmoji, ZodNanoID, ZodCUID, ZodCUID2, ZodULID, ZodXID, ZodKSUID, ZodIPv4, ZodIPv6, ZodCIDRv4, ZodCIDRv6, ZodBase64, ZodBase64URL, ZodE164, ZodJWT, ZodNumber, ZodNumberFormat, ZodBoolean, ZodUnknown, ZodNever, ZodArray, ZodObject, ZodUnion, ZodDiscriminatedUnion, ZodIntersection, ZodEnum, ZodLiteral, ZodTransform, ZodOptional, ZodExactOptional, ZodNullable, ZodDefault, ZodPrefault, ZodNonOptional, ZodCatch, ZodPipe, ZodReadonly, ZodCustom, BLOCKING_MOVE_PHASES_SQL2 = "'staged','verified','switched'", ISSUE_MOVES_BLOCKING_SOURCE_ISSUE_INDEX_SQL, UNSETTLED_OUTBOX_STATES_SQL = "'enqueued','unconfirmed','conflict'", REMOTE_OUTBOX_UNSETTLED_PREDICATE_SQL, REMOTE_OUTBOX_UNSETTLED_INDEX_SQL, COLLABORATION_BASELINE_SQL, StoreError2, ExecutionError2, WORKFLOW_SNAPSHOT_FILE2 = "snapshot.json", WORKFLOW_LIFECYCLE_STATUSES2, WORKFLOW_TERMINAL_STATUSES2, WORKFLOW_LIFECYCLE_TYPES2, WORKFLOW_DELIVERY_KINDS2, WORKFLOW_COMPOUND_OUTCOMES2, WORKFLOW_OPERATION_CHECKOUT_PURPOSES2, WORKFLOW_OPERATION_CHECKOUT_STATES2, LEASE_DATE_PART, LEASE_RFC3339_Z_RE, LEASE_DATE_ONLY_RE, PLAN_STATUSES, ISSUE_KINDS2, ISSUE_SEVERITIES2, TERMINAL_DISPOSITIONS2, ISSUE_DISPOSITIONS2, ISSUE_RELATIONS2, ISSUE_PROVENANCE_KINDS2, ISSUE_PAYLOAD_SCHEMAS2, ISSUE_ACTIONS2, ISSUE_ACTION_NAMES2, OBSOLETE_RECOVERY, ISSUE_BATCH_LIMIT2 = 100, revisionSchema, batchIdSchema, expectStoreSchema, addOperation, occurrenceOperation, triageOperation, reopenOperation, linkOperation, assignMilestoneOperation, closeOperations, operationSchemas, ISSUE_BATCH_SCHEMA2, publishedBatchDocument, ISSUE_BATCH_JSON_SCHEMA2, MOVE_COLUMNS2, TOKEN_KEY_DECODER, GITIGNORE_SNIPPET = `# Morning Star harness: the process root stays local.
+}, ZodRealError, parse2, parseAsync, safeParse, safeParseAsync, encode, decode, encodeAsync, decodeAsync, safeEncode, safeDecode, safeEncodeAsync, safeDecodeAsync, ZodType, _ZodString, ZodString, ZodStringFormat, ZodISODateTime, ZodISODate, ZodISOTime, ZodISODuration, ZodEmail, ZodGUID, ZodUUID, ZodURL, ZodEmoji, ZodNanoID, ZodCUID, ZodCUID2, ZodULID, ZodXID, ZodKSUID, ZodIPv4, ZodIPv6, ZodCIDRv4, ZodCIDRv6, ZodBase64, ZodBase64URL, ZodE164, ZodJWT, ZodNumber, ZodNumberFormat, ZodBoolean, ZodUnknown, ZodNever, ZodArray, ZodObject, ZodUnion, ZodDiscriminatedUnion, ZodIntersection, ZodEnum, ZodLiteral, ZodTransform, ZodOptional, ZodExactOptional, ZodNullable, ZodDefault, ZodPrefault, ZodNonOptional, ZodCatch, ZodPipe, ZodReadonly, ZodCustom, BLOCKING_MOVE_PHASES_SQL2 = "'staged','verified','switched'", ISSUE_MOVES_BLOCKING_SOURCE_ISSUE_INDEX_SQL, UNSETTLED_OUTBOX_STATES_SQL = "'enqueued','unconfirmed','conflict'", REMOTE_OUTBOX_UNSETTLED_PREDICATE_SQL, REMOTE_OUTBOX_UNSETTLED_INDEX_SQL, COLLABORATION_BASELINE_SQL, StoreError2, ExecutionError2, WORKFLOW_SNAPSHOT_FILE2 = "snapshot.json", WORKFLOW_LIFECYCLE_STATUSES2, WORKFLOW_TERMINAL_STATUSES2, WORKFLOW_LIFECYCLE_TYPES2, WORKFLOW_DELIVERY_KINDS2, WORKFLOW_COMPOUND_OUTCOMES2, WORKFLOW_OPERATION_CHECKOUT_PURPOSES2, WORKFLOW_OPERATION_CHECKOUT_STATES2, LEASE_DATE_PART, LEASE_RFC3339_Z_RE, LEASE_DATE_ONLY_RE, PLAN_STATUSES, COORDINATOR_SEAT2 = "pm", ISSUE_KINDS2, ISSUE_SEVERITIES2, TERMINAL_DISPOSITIONS2, ISSUE_DISPOSITIONS2, ISSUE_RELATIONS2, ISSUE_PROVENANCE_KINDS2, ISSUE_PAYLOAD_SCHEMAS2, ISSUE_ACTIONS2, ISSUE_ACTION_NAMES2, OBSOLETE_RECOVERY, ISSUE_BATCH_LIMIT2 = 100, revisionSchema, batchIdSchema, expectStoreSchema, addOperation, occurrenceOperation, triageOperation, reopenOperation, linkOperation, assignMilestoneOperation, closeOperations, operationSchemas, ISSUE_BATCH_SCHEMA2, publishedBatchDocument, ISSUE_BATCH_JSON_SCHEMA2, MOVE_COLUMNS2, TOKEN_KEY_DECODER, GITIGNORE_SNIPPET = `# Morning Star harness: the process root stays local.
 # Tracked results live under .agents/ and .mstarc declares the layout.
 .mstar/
 `, GITIGNORE_PROCESS_ENTRIES;
-var init_index_x4dpf6pg = __esm(() => {
+var init_index_m60y6p10 = __esm(() => {
   CoordinationError2 = class CoordinationError2 extends Error {
     code;
     details;
@@ -7479,7 +7479,7 @@ end;
     export: { payload: null, read: true, cas: false, disposition: null }
   };
   ISSUE_ACTION_NAMES2 = Object.keys(ISSUE_ACTIONS2);
-  OBSOLETE_RECOVERY = "Run `mstar issue close --id <id> --disposition obsolete --file <closure-evidence.json> --actor <project-manager|mgr|orche> " + "--expect <revision>` with a nonblank reason and at least one removal reference in references: the traceable " + "removal commit for the named subject plus the check that its symbol/path has no replacement caller at the " + "execution HEAD.";
+  OBSOLETE_RECOVERY = "Run `mstar issue close --id <id> --disposition obsolete --file <closure-evidence.json> --actor <pm|mgr|orche> " + "--expect <revision>` with a nonblank reason and at least one removal reference in references: the traceable " + "removal commit for the named subject plus the check that its symbol/path has no replacement caller at the " + "execution HEAD.";
   revisionSchema = number().int().nonnegative();
   batchIdSchema = string().min(1);
   expectStoreSchema = revisionSchema.optional().describe("The collaboration store revision the batch was planned against. Required when the manifest contains an assign-milestone operation, and CAS-checked whenever supplied.");
@@ -7573,7 +7573,7 @@ end;
 `).filter((line) => line.startsWith(".mstar/") || line.startsWith("!.mstar/")).map((line) => line.trim());
 });
 
-// packages/engine/dist/chunks/index-fgyakfgb.js
+// packages/engine/dist/chunks/index-8brnpdx8.js
 import { createRequire } from "node:module";
 import { createHash as createHash2, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -10351,8 +10351,8 @@ update remote_observations
       code = 'remote.reobserve-required', snapshot_json = null
   where snapshot_json is not null;
 `, COLLABORATION_CATALOG_FREE_SCHEMA, COLLABORATION_REPOSITORY_SCOPE_SCHEMA, COLLABORATION_GITHUB_PROVIDER_SCHEMA, COLLABORATION_MIGRATIONS2, COLLABORATION_REMOTE_TABLES, COLLABORATION_OUTBOX_TABLES, COLLABORATION_V7_TABLES, COLLABORATION_CATALOG_TABLES, COLLABORATION_V8_TABLES, COLLABORATION_V11_TABLES, COLLABORATION_DROPPED_TABLES, COLLABORATION_TABLES, COLLABORATION_V1_COLUMNS2, COLLABORATION_COLUMNS2, COLLABORATION_V2_COLUMNS, COLLABORATION_OUTBOX_COLUMNS, COLLABORATION_MOVE_COLUMNS, COLLABORATION_ROUTE_COLUMNS, COLLABORATION_V3_COLUMNS, COLLABORATION_V4_COLUMNS, COLLABORATION_V5_ROUTE_COLUMNS, COLLABORATION_V6_COLUMNS, COLLABORATION_V7_COLUMNS, COLLABORATION_V8_COLUMNS, COLLABORATION_V9_COLUMNS, COLLABORATION_V10_COLUMNS, COLLABORATION_V11_COLUMNS2, COLLABORATION_V12_COLUMNS2, COLLABORATION_CURRENT_COLUMNS2, COLLABORATION_KEY_LAYOUT_V2, COLLABORATION_KEY_LAYOUT_OUTBOX, COLLABORATION_KEY_LAYOUT, COLLABORATION_KEY_LAYOUT_MOVE, COLLABORATION_KEY_LAYOUT_ROUTE, COLLABORATION_KEY_LAYOUT_CURRENT, COLLABORATION_KEY_LAYOUT_PROJECTS, COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS, COLLABORATION_KEY_LAYOUT_CATALOG_HOME, COLLABORATION_KEY_LAYOUT_REPOSITORY_SCOPE, COLLABORATION_KEY_LAYOUT_V13, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH, COLLABORATION_MOVE_TABLES, COLLABORATION_V6_TABLES, COLLABORATION_V3_TABLES, COLLABORATION_V2_TABLES, COLLABORATION_V1_TABLES, PASS_THROUGH_STORE_CODES, TRANSACTION_CONTROL_KEYWORDS, CARRIED_BINDING_COLUMNS, CARRIED_INTENT_COLUMNS, SELECTOR_COMMIT, REMOTE_CACHE_RECOVERY_TABLES, RECOVERY_FORBIDDEN_FORM, RECOVERY_FORBIDDEN_REPLACE;
-var init_index_fgyakfgb = __esm(() => {
-  init_index_x4dpf6pg();
+var init_index_8brnpdx8 = __esm(() => {
+  init_index_m60y6p10();
   RUNTIME_GLOBAL = globalThis;
   SCHEMA_VERSION_TABLE_SQL2 = "create table schema_version(" + "version integer primary key," + "name text not null unique," + "checksum text not null," + "applied_at text not null)";
   MIGRATIONS2 = [
@@ -11771,7 +11771,7 @@ end;
   RECOVERY_FORBIDDEN_REPLACE = /(?:^|;)\s*replace\s+into\b/;
 });
 
-// packages/engine/dist/chunks/index-dk21dr4e.js
+// packages/engine/dist/chunks/index-5k8w0xdb.js
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 function corruptExecution(detail) {
   return new StoreError2("store.corrupt", `${detail}; the execution authority cannot be verified`);
@@ -11884,9 +11884,9 @@ function createUnitOfWork2() {
   };
 }
 var ownedTransactions, unitOfWork2, STORED_COMPOSITE_KINDS;
-var init_index_dk21dr4e = __esm(() => {
-  init_index_x4dpf6pg();
-  init_index_fgyakfgb();
+var init_index_5k8w0xdb = __esm(() => {
+  init_index_m60y6p10();
+  init_index_8brnpdx8();
   ownedTransactions = new AsyncLocalStorage2;
   unitOfWork2 = createUnitOfWork2();
   STORED_COMPOSITE_KINDS = new Set([
@@ -11896,10 +11896,10 @@ var init_index_dk21dr4e = __esm(() => {
   ]);
 });
 
-// packages/engine/dist/chunks/index-dnqe76df.js
+// packages/engine/dist/chunks/index-06965hfg.js
 var uuidId2, githubId2, remoteProviderRecordId2, githubOwner2, githubRepo2, sha256Digest2, issueRef2, moveHandoffDocumentSchema2;
-var init_index_dnqe76df = __esm(() => {
-  init_index_x4dpf6pg();
+var init_index_06965hfg = __esm(() => {
+  init_index_m60y6p10();
   uuidId2 = string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a lowercase UUID");
   githubId2 = string().regex(/^[1-9][0-9]{0,19}$/, "a canonical base-10 GitHub numeric id");
   remoteProviderRecordId2 = union([uuidId2, githubId2]);
@@ -11937,7 +11937,7 @@ var init_index_dnqe76df = __esm(() => {
   }).strict();
 });
 
-// packages/engine/dist/chunks/index-jxgjk4f2.js
+// packages/engine/dist/chunks/index-kbasph7a.js
 function checkMatchesProviderId(provider, value, field, ctx, path) {
   const schema = provider === "github" ? githubId2 : uuidId2;
   if (!schema.safeParse(value).success) {
@@ -11949,11 +11949,11 @@ function checkMatchesProviderId(provider, value, field, ctx, path) {
   }
 }
 var ZodIssueCode, ZodFirstPartyTypeKind, gitObjectId, rfc3339, audiencePolicy, linearProviderScope, githubProviderScope, providerScope, providerIssueIdentity, scopeCapabilities, scopeOutcome, scopeCheck, mstarSubjectFields, occurrenceRecord, closureEvidence, importedRecordSpellings, importedRecord, transitionRecord, relationRecord, provenanceKinds, provenanceRecord, subjectHistory, issueSubject, portableSubject, remoteIssue, milestoneDocument, snapshotProjectDocument, remoteSnapshotSchema2, frozenEvent, remoteBindDocumentSchema2, remoteObserveDocumentSchema2, remoteAdoptionDocumentSchema2, confirmedOutcome, unconfirmedOutcome, observedConflictRecord, conflictOutcome, notSentOutcome, receiptEnvelopeFields, remoteReceiptDocumentSchema2, remoteReconcileDocumentSchema2, migrationIssueDocument, remoteMigrationManifestSchema2, remoteBatchReceiptDocumentSchema2, remoteResolutionDocumentSchema2, remoteForkObservationDocumentSchema2, IMPORTED_RECORD_FIELDS, IMPORTED_RECORD_KEYS, TERMINAL, INSTANT_SECONDS_END;
-var init_index_jxgjk4f2 = __esm(() => {
-  init_index_x4dpf6pg();
-  init_index_dnqe76df();
-  init_index_fgyakfgb();
-  init_index_dk21dr4e();
+var init_index_kbasph7a = __esm(() => {
+  init_index_m60y6p10();
+  init_index_06965hfg();
+  init_index_8brnpdx8();
+  init_index_5k8w0xdb();
   ZodIssueCode = {
     invalid_type: "invalid_type",
     too_big: "too_big",
@@ -12300,26 +12300,27 @@ var init_index_jxgjk4f2 = __esm(() => {
   INSTANT_SECONDS_END = "YYYY-MM-DDTHH:MM:SS".length;
 });
 
-// packages/engine/dist/chunks/index-jvyvg5y8.js
-var DISPOSITIONS, ISSUE_KIND_MAP, ISSUE_SEVERITY_MAP, TERMINAL2, ISSUE_WRITE_SEATS, OTHER_RETIRED_DISPOSITION_SQL;
-var init_index_jvyvg5y8 = __esm(() => {
-  init_index_x4dpf6pg();
-  init_index_fgyakfgb();
+// packages/engine/dist/chunks/index-cntppenj.js
+var DISPOSITIONS, ISSUE_KIND_MAP, ISSUE_SEVERITY_MAP, TERMINAL2, ISSUE_WRITE_SEATS, ISSUE_WRITE_SEAT_LIST, OTHER_RETIRED_DISPOSITION_SQL;
+var init_index_cntppenj = __esm(() => {
+  init_index_m60y6p10();
+  init_index_8brnpdx8();
   DISPOSITIONS = vocabularyMap2(ISSUE_DISPOSITIONS2);
   ISSUE_KIND_MAP = vocabularyMap2(ISSUE_KINDS2);
   ISSUE_SEVERITY_MAP = vocabularyMap2(ISSUE_SEVERITIES2);
   TERMINAL2 = vocabularyMap2(TERMINAL_DISPOSITIONS2);
-  ISSUE_WRITE_SEATS = new Set(["project-manager", "mgr", "orche"]);
+  ISSUE_WRITE_SEATS = new Set([COORDINATOR_SEAT2, "mgr", "orche"]);
+  ISSUE_WRITE_SEAT_LIST = [...ISSUE_WRITE_SEATS].join(", ");
   OTHER_RETIRED_DISPOSITION_SQL = TERMINAL_DISPOSITIONS2.filter((value) => value !== "resolved").map((value) => `'${value}'`).join(",");
 });
 
-// packages/engine/dist/chunks/index-s29a1d2x.js
-var init_index_s29a1d2x = __esm(() => {
-  init_index_x4dpf6pg();
-  init_index_fgyakfgb();
-  init_index_dk21dr4e();
-  init_index_jxgjk4f2();
-  init_index_jvyvg5y8();
+// packages/engine/dist/chunks/index-73q0wtsm.js
+var init_index_73q0wtsm = __esm(() => {
+  init_index_m60y6p10();
+  init_index_8brnpdx8();
+  init_index_5k8w0xdb();
+  init_index_kbasph7a();
+  init_index_cntppenj();
 });
 
 // hooks/src/mstar-write-gate.ts
@@ -12380,17 +12381,17 @@ function displaySafe(text) {
 }
 
 // packages/engine/dist/domains/workflow/index.js
-init_index_x4dpf6pg();
-init_index_fgyakfgb();
-init_index_dk21dr4e();
+init_index_m60y6p10();
+init_index_8brnpdx8();
+init_index_5k8w0xdb();
 
-// packages/engine/dist/chunks/index-p78ck10x.js
-init_index_x4dpf6pg();
-init_index_fgyakfgb();
-init_index_dk21dr4e();
+// packages/engine/dist/chunks/index-wdnnvf8w.js
+init_index_m60y6p10();
+init_index_8brnpdx8();
+init_index_5k8w0xdb();
 
-// packages/engine/dist/chunks/index-e47pksba.js
-init_index_x4dpf6pg();
+// packages/engine/dist/chunks/index-y8q2rd5v.js
+init_index_m60y6p10();
 var GOAL_CONTRACT_PARTS = ["Goal", "Target users", "Expected behavior change", "Non-goals", "Success signals", "Assumptions"];
 var GOAL_CONTRACT_PART_LIST = GOAL_CONTRACT_PARTS.map((part) => `### ${part}`).join(", ");
 var TRACE_COLUMNS = ["ID", "Contract revision", "Goal items", "Evidence type", "Prototype revision", "Definition"];
@@ -12411,10 +12412,10 @@ var TRACE_SEPARATOR_REFUSAL = {
   }
 };
 
-// packages/engine/dist/chunks/index-47kc5jxj.js
-init_index_x4dpf6pg();
+// packages/engine/dist/chunks/index-53em8tjj.js
+init_index_m60y6p10();
 
-// packages/engine/dist/chunks/index-p78ck10x.js
+// packages/engine/dist/chunks/index-wdnnvf8w.js
 import { existsSync as existsSync4, readFileSync as readFileSync6, readdirSync as readdirSync2, realpathSync as realpathSync4 } from "node:fs";
 import { dirname as dirname7, join as join7, resolve as resolve7, sep as sep3 } from "node:path";
 import { basename as basename6, isAbsolute as isAbsolute22, relative as relative4, resolve as resolve24, sep as sep32 } from "node:path";
@@ -13313,21 +13314,21 @@ var DROPPED_KEYS = ["bytes", "lines", "records", "historical", "unrecognized"];
 var DROPPED_KEY_ORDER = [...DROPPED_KEYS].sort();
 
 // packages/engine/dist/application/index.js
-init_index_x4dpf6pg();
-init_index_fgyakfgb();
-init_index_dk21dr4e();
-init_index_jxgjk4f2();
-init_index_dnqe76df();
-init_index_jvyvg5y8();
-init_index_s29a1d2x();
+init_index_m60y6p10();
+init_index_8brnpdx8();
+init_index_5k8w0xdb();
+init_index_kbasph7a();
+init_index_06965hfg();
+init_index_cntppenj();
+init_index_73q0wtsm();
 
-// packages/engine/dist/chunks/index-q0h424bm.js
-init_index_x4dpf6pg();
+// packages/engine/dist/chunks/index-epa1tvn3.js
+init_index_m60y6p10();
 var MAX_DOCUMENT_BYTES2 = 1024 * 1024;
 var NO_PATHS = new Set;
 
-// packages/engine/dist/chunks/index-yh8d8v45.js
-init_index_x4dpf6pg();
+// packages/engine/dist/chunks/index-3ey3csf2.js
+init_index_m60y6p10();
 var RULES = [
   { category: "exact-pin", re: new RegExp(String.raw`["']?([@A-Za-z][\w./-]*)["']?\s*(?:=|:)\s*["'](v?\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.]+)?)["']`, "g"), name: (match) => match[1] },
   { category: "range", re: /["']?([@A-Za-z][\w./-]*)["']?\s*(?:=|:)\s*["'][\^~]=?\s?(v?\d+\.\d+(?:\.\d+)*)["']/g, name: (match) => match[1] },
@@ -13383,14 +13384,14 @@ var SCENARIO_RESULT_FIELDS = ["Contract result", "Prototype result"];
 var SCENARIO_FIELD_NAMES = [...SCENARIO_BASELINE_FIELDS, ...SCENARIO_RESULT_FIELDS, "Artifact"];
 var SCENARIO_FIELD_KEYS = new Map(SCENARIO_FIELD_NAMES.map((name) => [name.toLowerCase(), name]));
 
-// packages/engine/dist/chunks/index-xcb0dsbf.js
-init_index_x4dpf6pg();
-init_index_fgyakfgb();
+// packages/engine/dist/chunks/index-94yazx5f.js
+init_index_m60y6p10();
+init_index_8brnpdx8();
 
-// packages/engine/dist/chunks/index-fb5m07xk.js
-init_index_x4dpf6pg();
-init_index_fgyakfgb();
-init_index_jxgjk4f2();
+// packages/engine/dist/chunks/index-xdx948j5.js
+init_index_m60y6p10();
+init_index_8brnpdx8();
+init_index_kbasph7a();
 
 // packages/engine/dist/application/index.js
 var COMPASS_READ_LIMIT_BYTES = 1 << 20;

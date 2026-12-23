@@ -6,8 +6,8 @@
  * file stem equals the role id (`<agentsDir>/<roleId>.md`) supplies the
  * default persona from its frontmatter `description` block scalar; nothing
  * else → undefined (the channel skips). A shell is eligible when its
- * frontmatter `mode` is absent or `subagent` — a `primary` shell (e.g.
- * `project-manager`) is never offered as a subagent persona default.
+ * frontmatter `mode` is absent or `subagent` — a `primary` shell is never
+ * offered as a subagent persona default.
  *
  * Extraction is limited to the constrained frontmatter the repo owns (the
  * mirror is synced from repo-root `agents/` by `bundle-assets`): the
@@ -29,6 +29,7 @@
  * Module boundary: no barrel — the persona channel imports this module by
  * explicit relative path; the entry does not re-export it (the channel
  * is the only consumer; its public surface is `personaFor`).
+ * see docs/knowledge/conventions/dsh-plugin-authoring.md
  */
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, resolve, sep } from 'node:path'
@@ -99,7 +100,7 @@ export function personaFor(roleId: string, lookup: PersonaLookup, warn?: Persona
 /**
  * The mstar role-id set for one mirror: the file stems of the shells
  * eligible as subagent role defaults (`mode` absent-or-`subagent` — a
- * `primary` shell like `project-manager` is excluded), sorted for
+ * `primary` shell is excluded), sorted for
  * deterministic warn listings. The adoption advisory derives its taxonomy reference
  * from here — never hardcoded. Reads the mirror directory + each shell's
  * frontmatter once per call (the advisory invokes it once per apply — no
