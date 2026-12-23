@@ -16,7 +16,7 @@ import { useCallback, useState, useSyncExternalStore } from 'react'
 import type { MstarPanelSnapshotClient } from './panel-snapshot-client.ts'
 
 /** The three states of one requested read, plus the closed answer kinds. */
-export type OnceState<T extends { kind: string }> =
+type OnceState<T extends { kind: string }> =
   | { readonly kind: 'waiting' }
   | { readonly kind: 'loading' }
   | T

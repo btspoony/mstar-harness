@@ -21,7 +21,7 @@ export type MstarDashboardViewState =
   | { readonly kind: 'loading' }
   | DashboardViewRead
 
-export interface MstarDashboardViewSeats {
+interface MstarDashboardViewSeats {
   /** The plugin-bound client (absent in a composition without a transport). */
   readonly client: MstarPanelSnapshotClient | undefined
   /** The wire session identity, or null when none resolved yet. */

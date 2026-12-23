@@ -12,7 +12,7 @@ import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { MstarGlyph } from './mstar-glyph.tsx'
 
 /** The chip title seat's props: the framework-injected tab information hook. */
-export type MstarPanelTitleProps = PropsRuntime<'sidebar.right.pane.tab.title'>
+type MstarPanelTitleProps = PropsRuntime<'sidebar.right.pane.tab.title'>
 
 export function MstarPanelTitle({ useTabInfo }: MstarPanelTitleProps) {
   const { tab } = useTabInfo()
