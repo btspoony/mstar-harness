@@ -32,7 +32,7 @@ Lifecycle-independent (Layer 3 pure domain method). Load on demand from any iden
 | `{HARNESS_DIR}/store.db` | execution authority；document/issue/milestone 分界 → `mstar-artifacts` / `mstar-collaboration` |
 | `{HARNESS_DIR}/planboard.md` | 本地指针板；语法与读写 → `mstar-iteration` Phase 1 §1.1 / Phase 3 §3.3；漂移 → `mstar iteration planboard` |
 
-> **Engine check:** engine `resolveHarnessDir` / `resolvePlanDir` / `resolveSddDir` / `resolveIterationDir` / `resolveKnowledgeDir` / `resolveSpecsDir` / `resolveAdrDir` / `resolveWorkflowDir` / `resolveNotesDir` / `resolveReviewDir` — or run `mstar harness paths [path]`, whose JSON envelope prints the resolved dirs (including `specsDir`, `knowledgeDir`, `adrDir`) — to confirm the resolution below. On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+> **Engine check:** `resolveHarnessDir` / `resolvePlanDir` / `resolveSddDir` / `resolveIterationDir` / `resolveKnowledgeDir` / `resolveSpecsDir` / `resolveAdrDir` / `resolveWorkflowDir` / `resolveNotesDir` / `resolveReviewDir` — or `mstar harness paths [path]` (returns `specsDir`, `knowledgeDir`, `adrDir`). On `fail`, fix and re-run → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 ### `{HARNESS_DIR}` 解析
 
@@ -50,7 +50,7 @@ INI 子集、目录键、`enforcement` 优先级与相邻配置查找 → **`ref
 
 声明权威、非空候选链、默认创建、legacy 位置与 `repoRoot` 语义 → **`references/path-resolution.md` § Knowledge and ADR directories**。Executable owners：`resolveKnowledgeDir` / `resolveAdrDir`。
 
-> **Engine check:** engine `resolveSpecsDir` / `resolveKnowledgeDir` / `resolveAdrDir` — or run `mstar harness paths` (prints all three) — to confirm the candidate order (empty-dir-as-absent included). On `fail`, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+> **Engine check:** `resolveSpecsDir` / `resolveKnowledgeDir` / `resolveAdrDir` — or `mstar harness paths` (empty-dir-as-absent included). On `fail`, fix and re-run → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 ## 内容边界（摘要）
 
@@ -74,11 +74,16 @@ README 与目录索引不是登记面；文档 identity/kind/lifecycle 由路径
 2. per-plan SDD 子目录 → **`mstar-sdd`** → `mstar sdd workspace <plan-id>`；`workflows/` 由 domain writers 按需创建。
 3. gitignore 与 AGENTS 分层 → **`references/git-tracking-and-gitignore.md`** + **`references/harness-bootstrap-and-agents-layering.md`**；无 ACTIVE store 时执行被拒绝（`store.not-initialized`），先按上面的 bootstrap 运行 `mstar store init`，门禁照常。
 
-程序化初始化、幂等性、store 初始化/升级边界与跨 clone handoff 细节 → **`references/harness-bootstrap-and-agents-layering.md`**。
+初始化、幂等、store 边界与跨 clone handoff → **`references/harness-bootstrap-and-agents-layering.md`**。
 
 ## Git 跟踪策略（进程 vs 结果）
 
-**进程留在本地；结果与团队共享。** Tracked defaults、canonical snippet、author-owned 判定、multi-worktree 可见性与 `mstar harness paths --check` 语义 → **`references/git-tracking-and-gitignore.md`**（唯一契约本体）。
+**进程留在本地；结果与团队共享。** Tracked defaults、canonical snippet、author-owned 判定、worktree 可见性与 `mstar harness paths --check` → **`references/git-tracking-and-gitignore.md`**。
+
+## 语言契约（双轨）
+
+- **Tracked lane**（代码、注释、commit、PR、tracked `docs/`/`specs/`/`adr/`/`knowledge/`）→ `.mstarc [language].tracked`（默认 `en`）。
+- **Process lane**（gitignored `{HARNESS_DIR}/**`：`notes/`/`evidence/`/`plans/`/`iterations/`/`sdd/`/`reviews/`）→ 优先级：`--lang` > `MSTAR_PROCESS_LANG` > `{HARNESS_DIR}/config.ini` > `~/.mstar/config.ini` > `.mstarc [language].process` > `auto`（回落 Owner 语言）。机器键、枚举、路径、命令保持 ASCII；详情 → **`references/path-resolution.md`** § `.mstarc` format。
 
 ## Spec 驱动的分支模型（多 Plan · 同一 Spec）
 
@@ -98,7 +103,7 @@ Plans are written to **`{PLAN_DIR}`** when persistent plan tracking is enabled. 
 
 ## 未启用 Plan 时
 
-无 plan 目录或无 ACTIVE store：managed execution 被拒绝（`store.not-initialized`）；先运行 `mstar harness init` + `mstar store init` 建立执行权威，门禁（QC/PM Acceptance）仍适用。
+无 plan 目录或无 ACTIVE store：managed execution 拒 `store.not-initialized`；先 `mstar harness init` + `mstar store init`，门禁照常。
 
 ## 实现角色最小阅读
 
@@ -110,9 +115,9 @@ Plans are written to **`{PLAN_DIR}`** when persistent plan tracking is enabled. 
 
 ## References
 
-- `references/path-resolution.md` — 解析 harness/corpus 路径、authoring `.mstarc` 时打开
-- `references/harness-bootstrap-and-agents-layering.md` — 初始化新仓 harness、规划 `AGENTS.md` 分层时打开
-- `references/git-tracking-and-gitignore.md` — 改根 `.gitignore`、判断 tracked/ignored 或 multi-worktree 可见性时打开
-- `references/effort-estimation.md` — 写 Effort / 工期字段时打开
-- `references/artifact-storage-paths.md` — 落盘任何产物、需要路径符号解析结果时打开；产物存储路径 SSOT
-- **`mstar-artifacts`** — main plans、review bundles、execution/issue fields、knowledge 与 templates
+- `references/path-resolution.md` — 解析路径、`.mstarc`/`[language]` 时打开
+- `references/harness-bootstrap-and-agents-layering.md` — 新仓初始化/`AGENTS.md` 时打开
+- `references/git-tracking-and-gitignore.md` — 改 `.gitignore`/判断 tracked 时打开
+- `references/effort-estimation.md` — 写 Effort/工期时打开
+- `references/artifact-storage-paths.md` — 落盘产物时打开（SSOT）
+- **`mstar-artifacts`** — plans、review bundles、store/issue 字段与 templates

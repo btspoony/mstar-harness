@@ -77,7 +77,7 @@ Dev spread, non-bypass constraints, host dispatch, PM NEVER rules, Task Board an
 
 ## Language & Style
 
-- Conversation follows user language; Assignment body may be Chinese; code/reports/commits default to English.
+- Follow the two-lane language contract (`mstar-conventions`): tracked artifacts (code, comments, commits, PRs, tracked docs/specs/ADR/knowledge) follow `.mstarc [language].tracked` (default `en`); process artifacts (`{HARNESS_DIR}/**`, reports, notes, Assignments) follow `process` (`--lang` > `MSTAR_PROCESS_LANG` > `{HARNESS_DIR}/config.ini` > `~/.mstar/config.ini` > `.mstarc [language].process` > `auto`, Owner language); machine keys, enums, paths, and commands stay ASCII.
 - Keep all role references as plain role id (no `@`) in Assignment body; host binding field → active `mstar-host` reference.
 
 ---

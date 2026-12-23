@@ -20,9 +20,9 @@ Owner may run or skip this stage. Layer 3 method details in `mstar-prepare`; rol
 
 ## Anchor Bundle contract
 
-- `goal-contract.md` — versioned `r1`, `r2`, ... capturing actor, costly moment, observable before/after, exclusions, and falsifiers.
-- `prototypes/` — versioned `p1`, `p2`, ... holding the smallest trial (HTML, markdown, transcript, or state model) plus simulation labels and trade-offs.
-- Record exact confirmed revisions (`rN`, `pN`) and source (`owner-confirmed`). Silence or older-revision approval leaves the current unconfirmed.
+- `goal-contract.md` (`r1`, `r2`, ...) — actor, costly moment, before/after, exclusions, falsifiers; prose in `process_lang`.
+- `prototypes/` (`p1`, `p2`, ...) — smallest trial (HTML/md/transcript/state) + simulation labels, trade-offs.
+- Record confirmed `rN`/`pN`, `process_lang`, source (`owner-confirmed`); silence/older approval leaves current unconfirmed.
 
 ## Feedback loop and mid-flight revision broadcast
 
@@ -33,4 +33,4 @@ Owner may run or skip this stage. Layer 3 method details in `mstar-prepare`; rol
 
 ## Handoff outputs
 
-Pass absolute `anchor_dir`, `goal_contract_path` @ `rN`, and (when present) `prototype_path` @ `pN` to Lead Design/launch prompts (`references/wish-handoff.md`, `references/dispatch.md`). `pm` / `pm-iteration` inherit confirmed revisions without re-interviewing Owner.
+Pass `anchor_dir`, `goal_contract_path`@`rN`, `prototype_path`@`pN` (if any), and `process_lang` (`zh|en|auto`) to Lead Design/launch prompts (`references/wish-handoff.md`, `references/dispatch.md`); `pm`/`pm-iteration` inherit without re-interviewing.

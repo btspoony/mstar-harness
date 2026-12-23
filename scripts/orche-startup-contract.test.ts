@@ -463,3 +463,58 @@ describe("default-on Owner workbench presentation contract", () => {
     }
   });
 });
+
+describe("two-lane language contract and process_lang handoff", () => {
+  const readDoc = (rel: string) => readFileSync(join(ROOT, rel), "utf8");
+  const conventions = readDoc("skills/mstar-conventions/SKILL.md");
+  const pathResolution = readDoc("skills/mstar-conventions/references/path-resolution.md");
+  const pmRole = readDoc("skills/mstar-roles/references/project-manager.md");
+  const wishHandoff = readDoc("skills/orche/references/wish-handoff.md");
+  const anchorPrepare = readDoc("skills/orche/references/anchor-prepare.md");
+  const alignedDocs = [
+    "skills/mstar-roles/references/_shared/leaf-executor-core.md",
+    "skills/mstar-roles/references/verifier.md",
+    "skills/mstar-roles/references/prototyper.md",
+    "skills/mstar-roles/references/qc-specialist-shared.md",
+    "skills/mstar-prepare/SKILL.md",
+    "skills/mstar-verification/SKILL.md",
+  ];
+
+  test("mstar-conventions and path-resolution define tracked vs process lanes and precedence", () => {
+    for (const [rel, doc] of [
+      ["skills/mstar-conventions/SKILL.md", conventions],
+      ["skills/mstar-conventions/references/path-resolution.md", pathResolution],
+    ] as const) {
+      expect(doc, rel).toContain("[language]");
+      expect(doc, rel).toContain("MSTAR_PROCESS_LANG");
+      expect(doc, rel).toContain("{HARNESS_DIR}/config.ini");
+      expect(doc, rel).toContain("~/.mstar/config.ini");
+      expect(doc, rel).toContain("--lang");
+      expect(doc, rel).toContain("auto");
+      expect(doc, rel).toContain("ASCII");
+    }
+    expect(conventions).toContain("Tracked lane");
+    expect(conventions).toContain("Process lane");
+    expect(pathResolution).toContain("tracked=en");
+    expect(pathResolution).toContain("process=auto");
+    expect(pathResolution).not.toMatch(/仅读 `\[config\]` 段/);
+  });
+
+  test("project-manager replaces retired default-English rule with the two-lane contract", () => {
+    expect(pmRole).not.toContain("code/reports/commits default to English");
+    expect(pmRole).toContain("two-lane language contract");
+    expect(pmRole).toContain("mstar-conventions");
+    expect(pmRole).toContain("MSTAR_PROCESS_LANG");
+  });
+
+  test("wish-handoff and anchor-prepare carry process_lang and aligned roles point to mstar-conventions", () => {
+    expect(wishHandoff).toContain("process_lang <zh|en|auto>");
+    expect(anchorPrepare).toContain("process_lang");
+    expect(anchorPrepare).toContain("`process_lang` (`zh|en|auto`)");
+    for (const rel of alignedDocs) {
+      const doc = readDoc(rel);
+      expect(doc, rel).toContain("mstar-conventions");
+      expect(doc, rel).toContain("ASCII");
+    }
+  });
+});

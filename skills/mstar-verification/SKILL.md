@@ -52,7 +52,7 @@ Done means every goal and criterion has an independent result, evidence pointer,
 
 ## Evidence
 
-The producer returns the shared contract's observation fields in its existing report. The verifier returns one row per goal/criterion with expectation, observation, evidence pointer, goal result, prototype result, consequence or counterexample, and the smallest missing check with its owner. Optional scores use the five dimensions without a total.
+Producers return the shared contract fields in their existing report; verifiers return one row per goal/criterion (expectation, observation, pointer, goal/prototype results, counterexample, smallest next check and owner). Optional scores use five dimensions, no total. Prose follows `mstar-conventions` process lane (enums/paths ASCII).
 
 ## References
 
