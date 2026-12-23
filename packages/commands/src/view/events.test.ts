@@ -167,7 +167,7 @@ describe("SSE updates", () => {
       const ownerMarker = "OWNER-DECISION-SECRET-BODY";
       const otherMarker = "OTHER-MARKDOWN-SECRET-BODY";
       writeFile(harnessDir, "notes/2026-12-23/demo/owner-decisions.md", `# Owner Decisions\n\n${ownerMarker}\n`);
-      // Real fs.watch delivery needs two distinct events inside the 40ms debounce window.
+      // shortcut: real fs.watch may coalesce writes, so wait 10ms inside the 40ms debounce; upgrade: replace the timer with an injectable watch source when deterministic event tests are required.
       await new Promise((done) => setTimeout(done, 10));
       writeFile(harnessDir, "notes/2026-12-23/demo/review-notes.md", `# Review Notes\n\n${otherMarker}\n`);
       await done.promise;
@@ -207,16 +207,24 @@ describe("missing roots", () => {
     mkdirSync(join(harnessDir, "iterations"), { recursive: true });
     const roots = resolveViewRoots(harnessDir);
     const hub = createViewEventHub(roots);
-    const update = Promise.withResolvers<string>();
+    const first = Promise.withResolvers<string>();
+    const second = Promise.withResolvers<string>();
+    const updates: string[] = [];
     const unsubscribe = hub.subscribe((payload) => {
-      if (/event:\s*update/.test(payload)) update.resolve(payload);
+      if (!/event:\s*update/.test(payload)) return;
+      if (updates.length === 0) first.resolve(payload);
+      if (updates.length === 1) second.resolve(payload);
+      updates.push(payload);
     });
     try {
       mkdirSync(join(harnessDir, "evidence"), { recursive: true });
+      const rootPayload = await first.promise;
+      expect(rootPayload).toContain("event: update");
       writeFile(harnessDir, "evidence/20261222-first/digest.md", "# First\n");
-      const payload = await update.promise;
-      expect(payload).toContain("event: update");
-      expect(payload).not.toContain("digest.md");
+      const filePayload = await second.promise;
+      expect(filePayload).toContain("event: update");
+      expect(filePayload).not.toContain("digest.md");
+      expect(updates).toHaveLength(2);
     } finally {
       unsubscribe();
       hub.close();
