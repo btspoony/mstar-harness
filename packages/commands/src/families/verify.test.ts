@@ -1171,4 +1171,85 @@ describe("verify command family", () => {
     expect(statusData.base_reason).toBe("Brand new panel absent at base");
     expect(statusData.paired_attempts_count).toBe(0);
   });
+
+  test("exposes optional --lang on write verbs, validates values, and forwards zh/en to templates", async () => {
+    const f = fixture();
+    const ctx = invocation(f.root);
+    const defs = getVerifyCommandDefinitions();
+    for (const verb of ["init", "packet", "record", "resolve-memo"]) {
+      const def = defs.find((entry) => entry.id === `verify.${verb}`);
+      const flags = def?.cli.options.map((option) => option.flags) ?? [];
+      expect(flags).toContain("--lang <auto|zh|en>");
+    }
+    const statusDef = defs.find((entry) => entry.id === "verify.status");
+    expect(statusDef?.cli.options.map((option) => option.flags) ?? []).not.toContain("--lang <auto|zh|en>");
+
+    const invalidLang = await executeCommand("verify.init", {
+      workflow: "wf-bad-lang",
+      lang: "fr",
+      harness: f.harness,
+    }, ctx);
+    expect(invalidLang.status).toBe("usage");
+    expect(invalidLang.exitCode).toBe(2);
+
+    const initZh = await executeCommand("verify.init", {
+      workflow: "wf-cli-zh",
+      plan: "plan-sync",
+      planFile: f.syncPlan,
+      lang: "zh",
+      harness: f.harness,
+    }, ctx);
+    expect(initZh.status).toBe("ok");
+    expect(readFileSync(String(dataOf(initZh).digest_path), "utf8")).toContain("# 验证摘要：wf-cli-zh");
+
+    const pktZh = await executeCommand("verify.packet", {
+      workflow: "wf-cli-zh",
+      plan: "plan-sync",
+      cp: "CP1",
+      observation: f.obsFile,
+      lang: "zh",
+      harness: f.harness,
+    }, ctx);
+    expect(pktZh.status).toBe("ok");
+
+    const recZh = await executeCommand("verify.record", {
+      workflow: "wf-cli-zh",
+      plan: "plan-sync",
+      cp: "CP1",
+      verdict: "impl-drift",
+      baseObservation: f.baseObsFile,
+      cpObservation: f.cpObsFile,
+      lang: "zh",
+      harness: f.harness,
+    }, ctx);
+    expect(recZh.status).toBe("ok");
+    const recData = dataOf(recZh);
+    expect(readFileSync(String(recData.diff_index_path), "utf8")).toContain("# 验证差异索引：wf-cli-zh");
+    const memoPath = String((recData.memo as { memo_path: string }).memo_path);
+    const memoContent = readFileSync(memoPath, "utf8");
+    expect(memoContent).toContain("# 纠偏备忘录 memo-001");
+    expect(memoContent).toMatch(/^##\s+Finding\s*$/m);
+
+    const resolveZh = await executeCommand("verify.resolve-memo", {
+      workflow: "wf-cli-zh",
+      plan: "plan-sync",
+      memo: "memo-001",
+      disposition: "owner-waived",
+      reason: "accepted for test",
+      lang: "zh",
+      harness: f.harness,
+    }, ctx);
+    expect(resolveZh.status).toBe("ok");
+    expect(readFileSync(memoPath, "utf8")).toContain("## 处置结果");
+
+    const initEn = await executeCommand("verify.init", {
+      workflow: "wf-cli-en",
+      plan: "plan-sync",
+      planFile: f.syncPlan,
+      lang: "en",
+      harness: f.harness,
+    }, ctx);
+    expect(initEn.status).toBe("ok");
+    expect(readFileSync(String(dataOf(initEn).digest_path), "utf8")).toContain("# Verification Digest: wf-cli-en");
+  });
 });

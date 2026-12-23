@@ -25,6 +25,8 @@ import {
   parseDocumentFrontmatter,
 } from "../../kernel/document-frontmatter.js";
 import { gitOutput } from "../../kernel/git-probe.js";
+import { resolveLanguagePreferences } from "../../kernel/language.js";
+import type { ProcessLanguage } from "../../kernel/mstarc.js";
 import { assertSafePathComponent } from "../../kernel/path.js";
 
 export const VERIFICATION_VERDICTS = [
@@ -158,6 +160,9 @@ export type InitVerificationInput = {
   baseStatus?: BaseStatus;
   baseReason?: string;
   cwd?: string;
+  lang?: ProcessLanguage;
+  userHome?: string;
+  env?: Record<string, string | undefined>;
 };
 
 export type InitVerificationResult = {
@@ -187,6 +192,9 @@ export type BuildVerificationPacketInput = {
   prototypeFile?: string;
   baseStatus?: BaseStatus;
   baseReason?: string;
+  lang?: ProcessLanguage;
+  userHome?: string;
+  env?: Record<string, string | undefined>;
 };
 
 export type BuildVerificationPacketResult = {
@@ -224,6 +232,9 @@ export type RecordVerificationInput = {
   baseStatus?: BaseStatus;
   baseReason?: string;
   cwd?: string;
+  lang?: ProcessLanguage;
+  userHome?: string;
+  env?: Record<string, string | undefined>;
 };
 
 export type RecordVerificationResult = {
@@ -244,6 +255,9 @@ export type ResolveSteeringMemoInput = {
   disposition: MemoDisposition;
   recoveryAttemptId?: string;
   reason?: string;
+  lang?: ProcessLanguage;
+  userHome?: string;
+  env?: Record<string, string | undefined>;
 };
 
 export type ResolveSteeringMemoResult = {
@@ -1094,7 +1108,24 @@ function countPairedAttempts(manifest: VerificationManifest): number {
   ).length;
 }
 
-function renderDigest(manifest: VerificationManifest): string {
+const ZH_RESOLUTION_HEADING = "\u5904\u7F6E\u7ED3\u679C";
+
+function resolveVerificationLang(
+  harnessRoot: string,
+  explicitLang?: ProcessLanguage,
+  userHome?: string,
+  env?: Record<string, string | undefined>,
+): ProcessLanguage {
+  return resolveLanguagePreferences({
+    harnessDir: harnessRoot,
+    explicitProcess: explicitLang,
+    userHome,
+    env,
+  }).process;
+}
+
+function renderDigest(manifest: VerificationManifest, lang: ProcessLanguage = "en"): string {
+  const isZh = lang === "zh";
   const openCount = manifest.memos.filter((m) => m.status === "open").length;
   const pairedCount = countPairedAttempts(manifest);
   const goalContractSummary =
@@ -1102,7 +1133,9 @@ function renderDigest(manifest: VerificationManifest): string {
       ? "N/A"
       : manifest.goal_contract.replace(/\r?\n/g, " ").trim();
   const lines: string[] = [
-    `# Verification Digest: ${manifest.workflow_id}`,
+    isZh
+      ? `# \u9A8C\u8BC1\u6458\u8981\uFF1A${manifest.workflow_id}`
+      : `# Verification Digest: ${manifest.workflow_id}`,
     "",
     `- plan_id: ${manifest.plan_id}`,
     `- verification_cadence: ${manifest.verification_cadence}`,
@@ -1120,13 +1153,19 @@ function renderDigest(manifest: VerificationManifest): string {
     `- open_memos: ${openCount}`,
     `- updated_at: ${manifest.updated_at}`,
     "",
-    "## Attempts",
+    isZh ? "## \u9A8C\u8BC1\u5C1D\u8BD5" : "## Attempts",
     "",
-    "| Attempt | CP | CP SHA | Verdict | Packet | Report | Summary | Counterexample / Gap | L4 Scope | Recorded At |",
+    isZh
+      ? "| \u5C1D\u8BD5 ID | \u68C0\u67E5\u70B9 | CP SHA | \u5224\u5B9A | \u76F2\u5305 | \u62A5\u544A | \u6458\u8981 | \u53CD\u4F8B / \u7F3A\u53E3 | L4 \u8303\u56F4 | \u8BB0\u5F55\u65F6\u95F4 |"
+      : "| Attempt | CP | CP SHA | Verdict | Packet | Report | Summary | Counterexample / Gap | L4 Scope | Recorded At |",
     "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
   ];
   if (manifest.attempts.length === 0) {
-    lines.push("| - | - | - | - | - | - | - | No attempts recorded | - | - |");
+    lines.push(
+      isZh
+        ? "| - | - | - | - | - | - | - | \u6682\u65E0\u8BB0\u5F55 | - | - |"
+        : "| - | - | - | - | - | - | - | No attempts recorded | - | - |",
+    );
   } else {
     for (const attempt of manifest.attempts) {
       const note = attempt.counterexample ?? attempt.gap ?? "-";
@@ -1137,13 +1176,19 @@ function renderDigest(manifest: VerificationManifest): string {
   }
   lines.push(
     "",
-    "## Steering Memos",
+    isZh ? "## \u7EA0\u504F\u5907\u5FD8\u5F55" : "## Steering Memos",
     "",
-    "| Memo | Status | CP | CP SHA | Attempt | Verdict | Disposition | Recovery Attempt | Recovery CP SHA | Note |",
+    isZh
+      ? "| \u5907\u5FD8\u5F55 | \u72B6\u6001 | \u68C0\u67E5\u70B9 | CP SHA | \u5C1D\u8BD5 ID | \u5224\u5B9A | \u5904\u7F6E | \u6062\u590D\u5C1D\u8BD5 | \u6062\u590D CP SHA | \u5907\u6CE8 |"
+      : "| Memo | Status | CP | CP SHA | Attempt | Verdict | Disposition | Recovery Attempt | Recovery CP SHA | Note |",
     "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
   );
   if (manifest.memos.length === 0) {
-    lines.push("| - | - | - | - | - | - | - | - | - | No memos recorded |");
+    lines.push(
+      isZh
+        ? "| - | - | - | - | - | - | - | - | - | \u6682\u65E0\u5907\u5FD8\u5F55 |"
+        : "| - | - | - | - | - | - | - | - | - | No memos recorded |",
+    );
   } else {
     for (const memo of manifest.memos) {
       lines.push(
@@ -1155,18 +1200,23 @@ function renderDigest(manifest: VerificationManifest): string {
   return lines.join("\n");
 }
 
-function renderDiffIndex(manifest: VerificationManifest): string | null {
+function renderDiffIndex(manifest: VerificationManifest, lang: ProcessLanguage = "en"): string | null {
   const paired = manifest.attempts.filter(
     (attempt) => attempt.base_observation_path !== null && attempt.cp_observation_path !== null,
   );
   if (paired.length === 0) return null;
+  const isZh = lang === "zh";
   const lines: string[] = [
-    `# Verification Diff Index: ${manifest.workflow_id}`,
+    isZh
+      ? `# \u9A8C\u8BC1\u5DEE\u5F02\u7D22\u5F15\uFF1A${manifest.workflow_id}`
+      : `# Verification Diff Index: ${manifest.workflow_id}`,
     "",
     `- plan_id: ${manifest.plan_id}`,
     `- base_sha: ${manifest.base_sha ?? "N/A"}`,
     "",
-    "| Attempt | CP | CP SHA | Verdict | Base Observation | CP Observation | Packet | Report |",
+    isZh
+      ? "| \u5C1D\u8BD5 ID | \u68C0\u67E5\u70B9 | CP SHA | \u5224\u5B9A | \u57FA\u7EBF\u89C2\u6D4B | \u68C0\u67E5\u70B9\u89C2\u6D4B | \u76F2\u5305 | \u62A5\u544A |"
+      : "| Attempt | CP | CP SHA | Verdict | Base Observation | CP Observation | Packet | Report |",
     "| --- | --- | --- | --- | --- | --- | --- | --- |",
   ];
   for (const attempt of paired) {
@@ -1264,9 +1314,18 @@ function inspectObservationFile(
   return { resolvedPath, content, warnings };
 }
 
-function formatMemoFile(manifest: VerificationManifest, memo: VerificationMemo, attempt: VerificationAttempt): string {
-  const title =
-    memo.verdict === "goal-or-assumption-break"
+function formatMemoFile(
+  manifest: VerificationManifest,
+  memo: VerificationMemo,
+  attempt: VerificationAttempt,
+  lang: ProcessLanguage = "en",
+): string {
+  const isZh = lang === "zh";
+  const title = isZh
+    ? memo.verdict === "goal-or-assumption-break"
+      ? `\u5347\u7EA7\u5361\u7247 ${memo.memo_id}`
+      : `\u7EA0\u504F\u5907\u5FD8\u5F55 ${memo.memo_id}`
+    : memo.verdict === "goal-or-assumption-break"
       ? `Owner Escalation Card ${memo.memo_id}`
       : `Steering Memo ${memo.memo_id}`;
   const planHint = manifest.plan_id !== manifest.workflow_id ? ` --plan ${manifest.plan_id}` : "";
@@ -1287,22 +1346,27 @@ function formatMemoFile(manifest: VerificationManifest, memo: VerificationMemo, 
     `- plan_id: ${manifest.plan_id}`,
     `- created_at: ${memo.created_at}`,
     "",
+    // Keep exact English heading: packages/engine/src/domains/view/decisions.ts matches /^##\s+Finding\s*$/m.
     "## Finding",
     "",
-    memo.counterexample ?? attempt.gap ?? attempt.summary ?? "No counterexample detail provided.",
+    memo.counterexample ?? attempt.gap ?? attempt.summary ?? (
+      isZh ? "\u672A\u63D0\u4F9B\u53CD\u4F8B\u8BE6\u60C5\u3002" : "No counterexample detail provided."
+    ),
     "",
-    "## Evidence Pointers",
+    isZh ? "## \u8BC1\u636E\u6307\u9488" : "## Evidence Pointers",
     "",
     `- report_path: ${attempt.report_path ?? "N/A"}`,
     `- packet_path: ${attempt.packet_path ?? "N/A"}`,
     `- base_observation_path: ${attempt.base_observation_path ?? "N/A"}`,
     `- cp_observation_path: ${attempt.cp_observation_path ?? "N/A"}`,
     "",
-    "## Recovery",
+    isZh ? "## \u6062\u590D\u64CD\u4F5C" : "## Recovery",
     "",
-    "Resolve this memo using:",
+    isZh ? "\u4F7F\u7528\u4EE5\u4E0B\u547D\u4EE4\u5904\u7F6E\u6B64\u5907\u5FD8\u5F55\uFF1A" : "Resolve this memo using:",
     "",
-    `- \`mstar verify resolve-memo --workflow <workflow-id>${planHint} --memo <memo-id> --disposition fixed-and-reverified\` (auto-binds latest post-failure on-track attempt, or pass \`--recovery-attempt <attempt-id>\` / \`--reason <text>\`)`,
+    isZh
+      ? `- \`mstar verify resolve-memo --workflow <workflow-id>${planHint} --memo <memo-id> --disposition fixed-and-reverified\`\uFF08\u81EA\u52A8\u7ED1\u5B9A\u5931\u8D25\u540E\u540C\u4E00\u68C0\u67E5\u70B9\u7684\u6700\u65B0 on-track \u5C1D\u8BD5\uFF0C\u6216\u663E\u5F0F\u4F20\u5165 \`--recovery-attempt <attempt-id>\` / \`--reason <text>\`\uFF09`
+      : `- \`mstar verify resolve-memo --workflow <workflow-id>${planHint} --memo <memo-id> --disposition fixed-and-reverified\` (auto-binds latest post-failure on-track attempt, or pass \`--recovery-attempt <attempt-id>\` / \`--reason <text>\`)`,
     `- \`mstar verify resolve-memo --workflow <workflow-id>${planHint} --memo <memo-id> --disposition plan-reopened --reason <reopen-record>\``,
     `- \`mstar verify resolve-memo --workflow <workflow-id>${planHint} --memo <memo-id> --disposition owner-waived --reason <owner-rationale>\``,
     "",
@@ -1310,18 +1374,35 @@ function formatMemoFile(manifest: VerificationManifest, memo: VerificationMemo, 
   return lines.join("\n");
 }
 
-function formatChannelMessage(manifest: VerificationManifest, memo: VerificationMemo, attempt: VerificationAttempt): string {
-  const header =
-    memo.verdict === "goal-or-assumption-break"
+function formatChannelMessage(
+  manifest: VerificationManifest,
+  memo: VerificationMemo,
+  attempt: VerificationAttempt,
+  lang: ProcessLanguage = "en",
+): string {
+  const isZh = lang === "zh";
+  const header = isZh
+    ? memo.verdict === "goal-or-assumption-break"
+      ? `[\u5347\u7EA7\u5361\u7247] ${memo.memo_id} (${manifest.workflow_id} / ${manifest.plan_id})`
+      : `[\u7EA0\u504F\u5907\u5FD8\u5F55] ${memo.memo_id} (${manifest.workflow_id} / ${manifest.plan_id})`
+    : memo.verdict === "goal-or-assumption-break"
       ? `[Owner Escalation Card] ${memo.memo_id} (${manifest.workflow_id} / ${manifest.plan_id})`
       : `[Steering Memo] ${memo.memo_id} (${manifest.workflow_id} / ${manifest.plan_id})`;
-  return [
-    header,
-    `CP: ${memo.cp} @ ${memo.cp_sha} | Attempt: ${memo.attempt_id} | Verdict: ${memo.verdict}`,
-    `Counterexample: ${memo.counterexample ?? attempt.gap ?? attempt.summary ?? "See report"}`,
-    `Memo: ${memo.memo_path}`,
-    `Report: ${attempt.report_path ?? "N/A"}`,
-  ].join("\n");
+  return isZh
+    ? [
+        header,
+        `\u68C0\u67E5\u70B9: ${memo.cp} @ ${memo.cp_sha} | \u5C1D\u8BD5: ${memo.attempt_id} | \u5224\u5B9A: ${memo.verdict}`,
+        `\u53CD\u4F8B: ${memo.counterexample ?? attempt.gap ?? attempt.summary ?? "\u8BE6\u89C1\u62A5\u544A"}`,
+        `\u5907\u5FD8\u5F55: ${memo.memo_path}`,
+        `\u62A5\u544A: ${attempt.report_path ?? "N/A"}`,
+      ].join("\n")
+    : [
+        header,
+        `CP: ${memo.cp} @ ${memo.cp_sha} | Attempt: ${memo.attempt_id} | Verdict: ${memo.verdict}`,
+        `Counterexample: ${memo.counterexample ?? attempt.gap ?? attempt.summary ?? "See report"}`,
+        `Memo: ${memo.memo_path}`,
+        `Report: ${attempt.report_path ?? "N/A"}`,
+      ].join("\n");
 }
 
 function replaceOrAppendResolution(body: string, resolutionBlock: string): string {
@@ -1336,7 +1417,7 @@ function replaceOrAppendResolution(body: string, resolutionBlock: string): strin
     if (heading === null) continue;
     const level = heading[1]!.length;
     const name = heading[2]!.trim();
-    if (start === -1 && level === 2 && name === "Resolution") {
+    if (start === -1 && level === 2 && (name === "Resolution" || name === ZH_RESOLUTION_HEADING)) {
       start = i;
     } else if (start !== -1 && level <= 2) {
       end = i;
@@ -1379,22 +1460,38 @@ function rewriteMemoHeaderFields(header: string, disposition: string, ensurePres
   return updated;
 }
 
-function resolveMemoFileWithResolution(memo: VerificationMemo): string {
+function resolveMemoFileWithResolution(memo: VerificationMemo, lang: ProcessLanguage = "en"): string {
+  const isZh = lang === "zh";
   const raw = readFileSync(memo.memo_path, "utf8");
   const { frontmatter, body, fenced } = extractFrontmatterAndBody(raw);
   const disposition = memo.disposition ?? "pending";
-  const resolutionBlock = [
-    "",
-    "## Resolution",
-    "",
-    "- status: resolved",
-    `- disposition: ${memo.disposition ?? "N/A"}`,
-    `- recovery_attempt_id: ${memo.recovery_attempt_id ?? "N/A"}`,
-    `- recovery_cp_sha: ${memo.recovery_cp_sha ?? "N/A"}`,
-    `- recovery_note: ${memo.recovery_note ?? "N/A"}`,
-    `- resolved_at: ${memo.resolved_at ?? "N/A"}`,
-    "",
-  ].join("\n");
+  const resolutionBlock = isZh
+    ? [
+        "",
+        `## ${ZH_RESOLUTION_HEADING}`,
+        "",
+        "\u8BE5\u5907\u5FD8\u5F55\u5DF2\u5904\u7F6E\uFF08\u539F\u6709\u5931\u8D25\u5C1D\u8BD5\u4FDD\u6301\u4E0D\u53EF\u53D8\uFF09\uFF1A",
+        "",
+        "- status: resolved",
+        `- disposition: ${memo.disposition ?? "N/A"}`,
+        `- recovery_attempt_id: ${memo.recovery_attempt_id ?? "N/A"}`,
+        `- recovery_cp_sha: ${memo.recovery_cp_sha ?? "N/A"}`,
+        `- recovery_note: ${memo.recovery_note ?? "N/A"}`,
+        `- resolved_at: ${memo.resolved_at ?? "N/A"}`,
+        "",
+      ].join("\n")
+    : [
+        "",
+        "## Resolution",
+        "",
+        "- status: resolved",
+        `- disposition: ${memo.disposition ?? "N/A"}`,
+        `- recovery_attempt_id: ${memo.recovery_attempt_id ?? "N/A"}`,
+        `- recovery_cp_sha: ${memo.recovery_cp_sha ?? "N/A"}`,
+        `- recovery_note: ${memo.recovery_note ?? "N/A"}`,
+        `- resolved_at: ${memo.resolved_at ?? "N/A"}`,
+        "",
+      ].join("\n");
   if (fenced) {
     const updatedFrontmatter = rewriteMemoHeaderFields(frontmatter, disposition, true);
     return `---\n${updatedFrontmatter}\n---\n${replaceOrAppendResolution(body, resolutionBlock)}`;
@@ -1454,7 +1551,9 @@ function loadDiskMemoById(steeringDir: string, memoId: string): VerificationMemo
       rawDisp !== null && (MEMO_DISPOSITIONS as readonly string[]).includes(rawDisp)
         ? (rawDisp as MemoDisposition)
         : null;
-    const resolutionSection = extractLevel2SectionVisible(body, "Resolution")?.join("\n") ?? "";
+    const resolutionSection =
+      (extractLevel2SectionVisible(body, "Resolution") ??
+        extractLevel2SectionVisible(body, ZH_RESOLUTION_HEADING))?.join("\n") ?? "";
     const recoveryAttemptId =
       parseHeaderField(resolutionSection, "recovery_attempt_id") ??
       parseHeaderField(header, "recovery_attempt_id");
@@ -1583,11 +1682,15 @@ function createAdHocManifest(args: {
   };
 }
 
-function writeManifestWorkspace(paths: EvidencePaths, manifest: VerificationManifest): void {
+function writeManifestWorkspace(
+  paths: EvidencePaths,
+  manifest: VerificationManifest,
+  lang: ProcessLanguage = "en",
+): void {
   mkdirSync(paths.packetsDir, { recursive: true });
   mkdirSync(paths.steeringDir, { recursive: true });
   writeFileAtomic(paths.manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-  writeFileAtomic(paths.digestPath, renderDigest(manifest));
+  writeFileAtomic(paths.digestPath, renderDigest(manifest, lang));
 }
 
 function missingCheckpointsFor(
@@ -1753,6 +1856,7 @@ function findPlanCandidate(harnessRoot: string, planId?: string): string | null 
 
 /** Initialize or idempotently refresh verification state, soft-landing non-checkpoint cadences as ad-hoc. */
 export function initVerification(input: InitVerificationInput): InitVerificationResult {
+  const lang = resolveVerificationLang(input.harnessRoot, input.lang, input.userHome, input.env);
   const prototypeRevision = validatePrototypeRevision(input.prototypeRevision);
   const prototypeFile = validatePrototypeFile(input.prototypeFile);
   const validatedBase = validateBaseStatusInput(input.baseStatus, input.baseReason);
@@ -1843,7 +1947,7 @@ export function initVerification(input: InitVerificationInput): InitVerification
         });
       }
 
-      writeManifestWorkspace(paths, manifest);
+      writeManifestWorkspace(paths, manifest, lang);
 
       return {
         manifest,
@@ -1946,7 +2050,7 @@ export function initVerification(input: InitVerificationInput): InitVerification
       });
     }
 
-    writeManifestWorkspace(paths, manifest);
+    writeManifestWorkspace(paths, manifest, lang);
 
     return {
       manifest,
@@ -1992,6 +2096,7 @@ function resolvePrototypeUpdate(args: {
 
 /** Build an isolated blind verification packet containing only Goal Contract and observations. */
 export function buildVerificationPacket(input: BuildVerificationPacketInput): BuildVerificationPacketResult {
+  const lang = resolveVerificationLang(input.harnessRoot, input.lang, input.userHome, input.env);
   const paths = evidencePaths(input.harnessRoot, input.workflowId, input.planId);
   const cp = input.cp?.trim() ?? "";
   if (cp === "") {
@@ -2112,7 +2217,7 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
         baseReason: initialBase.base_reason,
         now: new Date().toISOString(),
       });
-      writeManifestWorkspace(paths, manifest);
+      writeManifestWorkspace(paths, manifest, lang);
       warnings.push(...planWarnings, "Auto-initialized verification workspace from plan document.");
     } else {
       const initialBase = resolveBaseState(null, validatedBase, isPaired);
@@ -2127,7 +2232,7 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
         cwd: process.cwd(),
         now: new Date().toISOString(),
       });
-      writeManifestWorkspace(paths, manifest);
+      writeManifestWorkspace(paths, manifest, lang);
       warnings.push("Auto-initialized ad-hoc verification workspace.");
     }
 
@@ -2198,7 +2303,7 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
       manifest.base_reason = nextBase.base_reason;
       manifest.updated_at = new Date().toISOString();
       writeFileAtomic(paths.manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-      writeFileAtomic(paths.digestPath, renderDigest(manifest));
+      writeFileAtomic(paths.digestPath, renderDigest(manifest, lang));
     }
     mkdirSync(paths.packetsDir, { recursive: true });
     const extracted =
@@ -2261,6 +2366,7 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
 
 /** Record an immutable verification attempt, emit a Steering Memo on drift/break, and regenerate digest outputs. */
 export function recordVerification(input: RecordVerificationInput): RecordVerificationResult {
+  const lang = resolveVerificationLang(input.harnessRoot, input.lang, input.userHome, input.env);
   const paths = evidencePaths(input.harnessRoot, input.workflowId, input.planId);
   const cpRaw = input.cp?.trim() ?? "";
   if (cpRaw === "") {
@@ -2370,7 +2476,7 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
           baseReason: initialBase.base_reason,
           now: new Date().toISOString(),
         });
-        writeManifestWorkspace(paths, manifest);
+        writeManifestWorkspace(paths, manifest, lang);
         warnings.push(...planWarnings, "Auto-initialized verification workspace from plan document.");
       } else {
         manifest = createAdHocManifest({
@@ -2384,7 +2490,7 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
           cwd: input.cwd ?? process.cwd(),
           now: new Date().toISOString(),
         });
-        writeManifestWorkspace(paths, manifest);
+        writeManifestWorkspace(paths, manifest, lang);
         warnings.push("Auto-initialized ad-hoc verification workspace.");
       }
     }
@@ -2456,9 +2562,9 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
         created_at: now,
         resolved_at: null,
       };
-      writeFileAtomic(memoPath, formatMemoFile(manifest, memo, attempt));
+      writeFileAtomic(memoPath, formatMemoFile(manifest, memo, attempt, lang));
       manifest.memos.push(memo);
-      message = formatChannelMessage(manifest, memo, attempt);
+      message = formatChannelMessage(manifest, memo, attempt, lang);
     }
 
     if (manifestExisted) {
@@ -2481,9 +2587,9 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
 
     manifest.updated_at = now;
     writeFileAtomic(paths.manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-    writeFileAtomic(paths.digestPath, renderDigest(manifest));
+    writeFileAtomic(paths.digestPath, renderDigest(manifest, lang));
 
-    const diffIndex = renderDiffIndex(manifest);
+    const diffIndex = renderDiffIndex(manifest, lang);
     let diffIndexPath: string | null = null;
     if (diffIndex !== null) {
       writeFileAtomic(paths.diffIndexPath, diffIndex);
@@ -2521,6 +2627,7 @@ function findLatestPostFailureRecovery(
 
 /** Resolve an open Steering Memo while keeping the original failing attempt immutable. */
 export function resolveSteeringMemo(input: ResolveSteeringMemoInput): ResolveSteeringMemoResult {
+  const lang = resolveVerificationLang(input.harnessRoot, input.lang, input.userHome, input.env);
   const paths = evidencePaths(input.harnessRoot, input.workflowId, input.planId);
   const safeMemoId = safeComponent(input.memoId, "memoId");
   if (!MEMO_DISPOSITIONS.includes(input.disposition)) {
@@ -2604,7 +2711,7 @@ export function resolveSteeringMemo(input: ResolveSteeringMemoInput): ResolveSte
       memo.recovery_cp_sha = null;
       memo.recovery_note = requestedReason ?? defaultNote;
       memo.resolved_at = now;
-      writeFileAtomic(safeMemoPath, resolveMemoFileWithResolution(memo));
+      writeFileAtomic(safeMemoPath, resolveMemoFileWithResolution(memo, lang));
 
       return {
         memo,
@@ -2641,8 +2748,8 @@ export function resolveSteeringMemo(input: ResolveSteeringMemoInput): ResolveSte
         memo.recovery_note === effectiveReason;
       if (sameResolution) {
         if (existsSync(safeMemoPath) && isFileStatusOpen(readFileSync(safeMemoPath, "utf8")).open) {
-          writeFileAtomic(safeMemoPath, resolveMemoFileWithResolution(memo));
-          writeFileAtomic(paths.digestPath, renderDigest(manifest));
+          writeFileAtomic(safeMemoPath, resolveMemoFileWithResolution(memo, lang));
+          writeFileAtomic(paths.digestPath, renderDigest(manifest, lang));
         }
         return {
           memo,
@@ -2743,9 +2850,9 @@ export function resolveSteeringMemo(input: ResolveSteeringMemoInput): ResolveSte
 
     writeFileAtomic(paths.manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
     if (existsSync(safeMemoPath)) {
-      writeFileAtomic(safeMemoPath, resolveMemoFileWithResolution(memo));
+      writeFileAtomic(safeMemoPath, resolveMemoFileWithResolution(memo, lang));
     }
-    writeFileAtomic(paths.digestPath, renderDigest(manifest));
+    writeFileAtomic(paths.digestPath, renderDigest(manifest, lang));
 
     return {
       memo,
