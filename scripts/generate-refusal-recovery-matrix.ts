@@ -524,6 +524,20 @@ const DRIVERS: Readonly<Record<string, Readonly<Record<string, Driver>>>> = {
       };
     },
   },
+  "view.harness-unavailable": {
+    "harness-dir": async (state) => {
+      // see packages/commands/src/families/view.ts (resolveHarnessFor) — a view serve run from a
+      // directory with no resolvable harness root refuses before starting its listener.
+      const carrier = cli(["view", "serve"], state.scratch);
+      return {
+        carrier,
+        seen: carrier.code === "view.harness-unavailable",
+        facts: { "<path>": state.root, "<harness>": state.harness },
+        // Clearing the precondition is proved by re-resolving the root, not by starting a listener that outlives the run.
+        cleared: () => cli(["harness", "paths", state.root], state.root).status === "ok",
+      };
+    },
+  },
   "persist.write-refused": {
     "persist-write": async (state) => {
       const carrier = cli(["persist", "write", "review", "--key", "matrix-k", "--input", "{}", "--harness", state.harness], state.root);
