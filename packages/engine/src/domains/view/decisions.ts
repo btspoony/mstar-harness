@@ -36,6 +36,11 @@ function asString(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
+function prototypeRevisionRank(revision: string): number | null {
+  const match = /^p(\d+)$/i.exec(revision);
+  return match ? Number(match[1]) : null;
+}
+
 function decisionsPath(bundleDir: string): string {
   const dir = realpathSync(bundleDir);
   const path = join(dir, DECISIONS_FILE);
@@ -86,13 +91,26 @@ function revisionOf(packet: ViewPacket): { contract: string; prototype: string }
   const prototypes = packet.files.filter(
     (file) => file.kind === "prototype" && file.revision !== undefined && /^p\d+$/i.test(file.revision),
   );
-  const prototype =
-    asString(contractFm.prototype_revision) ??
-    prototypes
-      .map((file) => file.revision!)
-      .sort((a, b) => a.localeCompare(b, "en", { numeric: true }))
-      .at(-1) ??
-    "";
+  let inferred: string | undefined;
+  let inferredRank: number | null = null;
+  for (const file of prototypes) {
+    const revision = file.revision!;
+    const rank = prototypeRevisionRank(revision);
+    if (rank === null) continue;
+    if (inferredRank === null || rank > inferredRank) {
+      inferred = revision;
+      inferredRank = rank;
+    }
+  }
+  const declared = asString(contractFm.prototype_revision);
+  let prototype: string;
+  if (declared === undefined) {
+    prototype = inferred ?? "";
+  } else {
+    const declaredRank = prototypeRevisionRank(declared);
+    prototype =
+      declaredRank !== null && inferredRank !== null && inferredRank > declaredRank ? inferred! : declared;
+  }
   return { contract, prototype };
 }
 
