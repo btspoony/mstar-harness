@@ -14,7 +14,7 @@ Red: safety/merge/store locks, `verify.packet-contaminated`, `coordination.steer
 | Read selected row state/configuration/evidence and token | `mstar plan status` |
 | Bootstrap/resume the workflow coordinator only | `mstar workflow resume` |
 | Revise row source metadata and acceptance/cleanup configuration (the Prepare view and its amendments) | `mstar plan prepare` |
-| Update progress; capture findings on this plan as linked issues; close one with its disposition | `mstar plan progress`, `mstar plan issue-add`, `mstar plan issue-close` |
+| Update progress; capture linked issues on this plan; close with disposition | `mstar plan progress`, `mstar plan issue-add`, `mstar plan issue-close` |
 | Record Done directly from QC/PM Acceptance and declared-route proof (Yellow warns; open Steering Memos hard-refuse) | `mstar plan done` |
 | Register a standalone plan workflow; record delivery evidence | `mstar plan run`, `mstar workflow evidence` |
 | Run/register an iteration; read status; query phase gate; check push cadence | `mstar iteration run`, `mstar iteration status`, `mstar iteration next`, `mstar iteration push-check` |
@@ -41,7 +41,7 @@ Red: safety/merge/store locks, `verify.packet-contaminated`, `coordination.steer
 | Resolve the harness / plan / SDD / workflow / project / specs / knowledge / adr dirs; check that resolved result paths are committable and process state stays in the control root | `mstar harness paths`, `mstar harness paths --check` |
 | Read/export or mutate issues in the repository collaboration issue store (`add` / `list` / `show` / `occurrence` / `triage` / `close` / `move` / `waive` / `duplicate` / `supersede` / `link` / `export`) | `mstar issue …` |
 | Serve the read-only local dashboard (issues, execution views, issue-flow chart) on `127.0.0.1` | `mstar dashboard` |
-| Serve the Owner preview/decision workbench; list decisions/receipts | `mstar view serve`, `mstar view decisions` |
+| Serve Owner workbench (`--target`/`--file` deeplink); list decisions/receipts | `mstar view serve`, `mstar view decisions` |
 | Create/update/assign project milestones; read rollups | the `milestone` group (`add` / `update` / `assign` / `list` / `status`) |
 | Detect the active host; resolve a loaded skill root | `mstar host detect`, `mstar host skill-root` |
 | Lint harness artifacts by content type | `mstar lint` |
