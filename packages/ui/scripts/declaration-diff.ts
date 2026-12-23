@@ -39,7 +39,6 @@ function rules(source: string, prefix: readonly string[] = []): Map<string, Map<
     const open = clean.indexOf("{", cursor);
     if (open < 0) break;
     const head = clean.slice(cursor, open).trim();
-    // Find this block's closing brace by depth.
     let depth = 1;
     let index = open + 1;
     while (index < clean.length && depth > 0) {
