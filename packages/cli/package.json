@@ -27,7 +27,7 @@
     "node": ">=24.18.0"
   },
   "mstar": {
-    "dshLlmFallbacks": "0.9.2"
+    "dshLlmFallbacks": "0.9.3"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.5.0",
