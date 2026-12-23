@@ -19,7 +19,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
   {
     id: "pr.review.post",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "publishes a review comment to a pull request",
     protectedRisk: "an external, publicly visible review body posted to the wrong PR or with unresolved findings",
     recovery: { registrationId: "pr.review.post.wrong-target" },
@@ -28,7 +28,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
   {
     id: "pr.merge-gate",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "clears a pull request for merge",
     protectedRisk: "a merge admitted with unresolved threads or an invalid two-confirmation record",
     recovery: { registrationId: "pr.merge-gate.unresolved" },
@@ -37,7 +37,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
   {
     id: "issue-sync.apply",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "records what the host's provider tools reported for planned items",
     protectedRisk: "a delivery marked confirmed when the remote write never landed, or a second create for one local issue",
     recovery: { registrationId: "sync.run-held" },
@@ -46,7 +46,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
   {
     id: "issue-sync.ingest",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "associates a provider listing with local issues",
     protectedRisk: "a marker-keyed association that pairs a remote issue with the wrong local record",
     recovery: { registrationId: "sync.illegal-transition" },
@@ -55,7 +55,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
   {
     id: "persist.write",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "replaces a retained review or artifact document",
     protectedRisk: "a governed document overwritten out of its schema or outside its kind namespace",
     recovery: { registrationId: "persist.write-refused" },
@@ -64,7 +64,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
   {
     id: "persist.delete",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "deletes a retained artifact document",
     protectedRisk: "an irrecoverable deletion of review evidence a gate or report still cites",
     recovery: { registrationId: "persist.delete-refused" },
@@ -100,7 +100,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
   {
     id: "store.collaboration.adopt",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "adopts an observed remote binding as this checkout's authority",
     protectedRisk: "a binding adopted while the observed remote state is stale or foreign",
     recovery: { registrationId: "collaboration.stale-binding" },
@@ -109,7 +109,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
   {
     id: "store.collaboration.bind",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "records the repository's external Linear project mirror binding",
     protectedRisk: "a rebind that repoints already-mirrored issues at a different remote project",
     recovery: { registrationId: "linear.rebind-refused" },
@@ -118,7 +118,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
   {
     id: "store.collaboration.withdraw",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "withdraws this checkout's collaboration selector observation",
     protectedRisk: "a withdrawal that drops a binding other lanes still address",
     recovery: { registrationId: "collaboration.cutover-required" },
@@ -136,7 +136,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
   {
     id: "store.collaboration.remote.bind",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "binds the remote authority provider for this repository",
     protectedRisk: "a remote authority bound to a provider identity the caller does not control",
     recovery: { registrationId: "collaboration.stale-binding" },
@@ -145,7 +145,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
   {
     id: "store.collaboration.remote.observe",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "ingests an observed remote list into the ledger",
     protectedRisk: "an observation recorded as current after the remote already moved",
     recovery: { registrationId: "collaboration.observation-stale" },
@@ -154,7 +154,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
   {
     id: "store.collaboration.remote.adopt-issue",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "adopts a remote issue into the local ledger",
     protectedRisk: "a remote record adopted onto a local issue that already mirrors another remote",
     recovery: { registrationId: "remote.intent-not-found" },
@@ -190,7 +190,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
   {
     id: "store.collaboration.remote.outbox-dispatch",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "sends one queued effect to the provider",
     protectedRisk: "a provider effect sent twice, or sent under a revoked authority",
     recovery: { registrationId: "remote.dispatch-refused" },
@@ -199,7 +199,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
   {
     id: "store.collaboration.remote.outbox-receipt",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "records what the provider answered for one dispatched effect",
     protectedRisk: "a receipt that marks an unconfirmed effect as delivered",
     recovery: { registrationId: "remote.operation-conflict" },
@@ -208,7 +208,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
   {
     id: "store.collaboration.remote.outbox-reconcile",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "reconciles a queued effect against the provider's current state",
     protectedRisk: "a reconciliation that resolves an intent the provider never received",
     recovery: { registrationId: "remote.input-invalid" },
@@ -217,7 +217,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
   {
     id: "store.collaboration.remote.outbox-resolve",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "resolves a recorded outbox conflict under a new intent",
     protectedRisk: "a resolution recorded without fresh fork evidence",
     recovery: { registrationId: "remote.operation-conflict" },
@@ -226,7 +226,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
   {
     id: "store.collaboration.remote.outbox-abandon",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "abandons a queued effect that will never be sent",
     protectedRisk: "an abandoned effect the provider actually applied",
     recovery: { registrationId: "remote.dispatch-refused" },
@@ -235,7 +235,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
   {
     id: "plan.run",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "registers a plan row and its execution authority",
     protectedRisk: "a plan row registered on a workflow the caller does not own, or with an unreadable or invalid plan document",
     recovery: { registrationId: "plan.run-quality" },
@@ -244,7 +244,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
   {
     id: "plan.done",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "completes a plan row with its delivery evidence",
     protectedRisk: "a row marked Done whose acceptance criteria or delivery evidence are unproven",
     recovery: { registrationId: "plan.done-ambiguous" },
@@ -253,7 +253,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
   {
     id: "workflow.resume",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "reopens or adopts a stopped or failed lifecycle",
     protectedRisk: "a stopped lifecycle resumed without the recorded recovery-scope attestation",
     recovery: { registrationId: "execution.session-unavailable" },
@@ -262,7 +262,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
   {
     id: "workflow.close",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "moves a lifecycle to a terminal status",
     protectedRisk: "a completed lifecycle amended, or closed while an operation checkout is still held",
     recovery: { registrationId: "coordination.invalid-transition" },
@@ -271,7 +271,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
   {
     id: "workflow.cleanup",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "discards a terminal lifecycle's retained rows and worktrees",
     protectedRisk: "cleanup of a lifecycle whose delivery or plan claims another operator still holds",
     recovery: { registrationId: "workflow.discard-not-terminal" },
@@ -289,7 +289,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
   {
     id: "iteration.run",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "registers an iteration or applies its phase gate",
     protectedRisk: "an iteration registered from an unreadable compass, or a phase applied without the gate proof",
     recovery: { registrationId: "iteration.run.anchor-missing" },
@@ -298,7 +298,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
   {
     id: "session.run",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "launches a child process under the caller's verified identity",
     protectedRisk: "an arbitrary program run with a minted coordinator identity that carries more scope than the request",
     recovery: { registrationId: "session.run-unbound" },
@@ -307,7 +307,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
   {
     id: "sdd.exec",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "runs a task implementer process under the inherited origin",
     protectedRisk: "a task process launched with no inherited origin, or with a corrupted one, minting a second identity",
     recovery: { registrationId: "sdd.exec.run-origin-missing" },
@@ -316,7 +316,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
   {
     id: "review.run",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "creates a review run record and its materials",
     protectedRisk: "a review run recorded against an unusable or moved comparison range",
     recovery: { registrationId: "review.run.unusable-range" },
@@ -325,7 +325,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
   {
     id: "review.prepare",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "prepares the review worktree and its materials",
     protectedRisk: "a review worktree prepared for an ambiguous or unresolved target",
     recovery: { registrationId: "prreview.setup.rollback-incomplete" },
@@ -334,7 +334,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
   {
     id: "review.cleanup",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "removes the recorded PR-review worktree and branch",
     protectedRisk: "a review worktree or branch removed without its saved report or against another recorded branch",
     recovery: { registrationId: "worktree.cleanup.refused" },
@@ -428,7 +428,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
   {
     id: "workflow.note",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "appends one note frame to the retained workflow-notes ledger",
     protectedRisk: "a note appended under a stale epoch or foreign scope, or a retained ledger overwritten by a concurrent compaction",
     recovery: { registrationId: "execution-ledgers.target-untrusted" },
@@ -437,7 +437,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
   {
     id: "sdd.workspace",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "creates the plan's SDD directory tree",
     protectedRisk: "an SDD directory created outside the plan's control root or over a symlinked escape",
     recovery: { registrationId: "sdd.check-context.refused" },
@@ -446,7 +446,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
   {
     id: "sdd.task-brief",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "writes a task brief into the SDD directory",
     protectedRisk: "a brief written over a destination the plan context refuses, or for a task the plan does not declare",
     recovery: { registrationId: "sdd.check-context.refused" },
@@ -455,7 +455,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
   {
     id: "sdd.review-package",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "writes the review package and its diff into the SDD directory",
     protectedRisk: "a package written outside the plan's artifact boundary, or an empty range published as a review",
     recovery: { registrationId: "sdd.check-context.refused" },
@@ -464,7 +464,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
   {
     id: "sdd.checkpoint",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "records a task boundary in the run ledger",
     protectedRisk: "a boundary recorded over an unsettled operation, or for a task the run does not address",
     recovery: { registrationId: "resume.ambiguous-operation" },
@@ -473,7 +473,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
   {
     id: "sdd.resume",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "rewrites the resume checkpoint for a run",
     protectedRisk: "a checkpoint rewritten from an unreadable or foreign ledger, losing the run's recorded progress",
     recovery: { registrationId: "resume.ledger-unreadable" },
@@ -482,7 +482,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
   {
     id: "verify.init",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "initializes or refreshes verification evidence state for a workflow",
     protectedRisk: "a verification manifest overwritten for a different plan id or cadence, breaking checkpoint tracking",
     recovery: { registrationId: "verify.manifest-conflict" },
@@ -491,7 +491,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
   {
     id: "verify.packet",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "writes a blind verification packet into workflow evidence storage",
     protectedRisk: "a contaminated review, diff, or source artifact admitted into an independent verification packet",
     recovery: { registrationId: "verify.packet-contaminated" },
@@ -500,7 +500,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
   {
     id: "verify.record",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "appends an immutable verification attempt and optional Steering Memo",
     protectedRisk: "a duplicate attempt id colliding with prior evidence or missing report pointers recorded as verified",
     recovery: { registrationId: "verify.attempt-duplicate" },
@@ -509,7 +509,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
   {
     id: "verify.resolve-memo",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "resolves an open Steering Memo inside workflow evidence storage",
     protectedRisk: "an open Steering Memo closed without valid recovery proof or owner rationale",
     recovery: { registrationId: "verify.recovery-invalid" },
@@ -518,7 +518,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
   {
     id: "audit.report",
     risk: "destructive-or-privileged",
-    owner: "project-manager",
+    owner: "pm",
     trigger: "writes the audit run report into its run directory",
     protectedRisk: "an audit report written into a directory the caller did not declare, over evidence it did not produce",
     recovery: { registrationId: "audit.scaffold.refused" },

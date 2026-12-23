@@ -114,7 +114,7 @@ describe("recovery executability at the repository gate", () => {
   });
 
   test("rejects a value supplied to a boolean flag in envelope recovery text", () => {
-    const findings = failures(envelope('recovery: "Run mstar issue move --discard true --id <id> --file <capture.json> --actor project-manager"'));
+    const findings = failures(envelope('recovery: "Run mstar issue move --discard true --id <id> --file <capture.json> --actor pm"'));
     expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
     expect(findings[0]?.reason).toMatch(/boolean flag --discard/);
   });
@@ -124,7 +124,7 @@ describe("recovery executability at the repository gate", () => {
     const source = `
       function repair(state: string): string {
         if (state === "read") return "Run mstar status validate.";
-        return "Run mstar issue move --discard true --id <id> --file <capture.json> --actor project-manager";
+        return "Run mstar issue move --discard true --id <id> --file <capture.json> --actor pm";
       }
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: repair(state) });
     `;
@@ -165,7 +165,7 @@ describe("recovery executability at the repository gate", () => {
     const closed = failures(`
       function repair(state: string): string {
         if (state === "read") return "Run mstar status validate.";
-        return "Run mstar issue move --discard --id <id> --file <capture.json> --actor project-manager.";
+        return "Run mstar issue move --discard --id <id> --file <capture.json> --actor pm.";
       }
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: repair(state) });
     `);
@@ -199,7 +199,7 @@ describe("recovery executability at the repository gate", () => {
   test("accepts a helper whose every recovery arm names an executable command", () => {
     const findings = failures(`
       function repair(state: string): string {
-        return state === "read" ? "Run mstar status validate." : "Run mstar issue move --discard --id <id> --file <capture.json> --actor project-manager.";
+        return state === "read" ? "Run mstar status validate." : "Run mstar issue move --discard --id <id> --file <capture.json> --actor pm.";
       }
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: repair(state) });
     `);
@@ -350,7 +350,7 @@ describe("recovery executability at the repository gate", () => {
   });
 
   test("rejects an empty attached value on a boolean flag", () => {
-    const findings = failures(envelope('recovery: "Run mstar issue move --discard= --id <id> --file <capture.json> --actor project-manager"'));
+    const findings = failures(envelope('recovery: "Run mstar issue move --discard= --id <id> --file <capture.json> --actor pm"'));
     expect(findings.map(({ classification }) => classification)).toEqual(["unreachable-recovery"]);
     expect(findings[0]?.reason).toMatch(/boolean flag --discard/);
   });

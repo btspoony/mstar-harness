@@ -267,7 +267,7 @@ describe("collaboration authority — ADR acceptance", () => {
           evidence: ["reclone"],
           discoveredAt: "2026-11-21T00:00:00.000Z",
         },
-        { operationId: "acceptance-reclone-capture", actor: "project-manager" },
+        { operationId: "acceptance-reclone-capture", actor: "pm" },
       );
       const seeded = await listIssues(first, {});
       expect(seeded.items.map((issue) => issue.title)).toEqual(["Reclone finding"]);
@@ -367,7 +367,7 @@ describe("collaboration authority — ADR acceptance", () => {
         "--to-authority", fixture.repoKey,
         "--expect", "1",
         "--expect-store", "0",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", moveOperation,
         "--harness", sandbox.harness,
         "--payload", JSON.stringify({ reason: "elsewhere" }),

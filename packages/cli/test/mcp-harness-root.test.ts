@@ -188,7 +188,7 @@ async function competingAuthorityRoots(): Promise<{ named: string; cwd: string }
   const cwd = path.join(root, "workspace");
   mkdirSync(path.join(cwd, ".mstar"), { recursive: true });
   await initializeHarness(named);
-  await captureIssue({ harnessDir: named }, { ...CAPTURE_INPUT }, { operationId: "mcp-harness-root-capture", actor: "project-manager" });
+  await captureIssue({ harnessDir: named }, { ...CAPTURE_INPUT }, { operationId: "mcp-harness-root-capture", actor: "pm" });
   return { named, cwd };
 }
 
@@ -880,7 +880,7 @@ async function twoInitializedHarnesses(): Promise<{ named: string; other: string
   const other = path.join(gitMainWorktree(root, "other"), ".mstar");
   await initializeHarness(named);
   await initializeHarness(other);
-  await captureIssue({ harnessDir: named }, { ...CAPTURE_INPUT }, { operationId: "mcp-harness-root-selector", actor: "project-manager" });
+  await captureIssue({ harnessDir: named }, { ...CAPTURE_INPUT }, { operationId: "mcp-harness-root-selector", actor: "pm" });
   return { named, other };
 }
 
@@ -893,7 +893,7 @@ async function relativeRootWorkspace(): Promise<{ base: string; harness: string;
   roots.push(base);
   const harness = path.join(gitMainWorktree(base, "x"), ".mstar");
   await initializeHarness(harness);
-  await captureIssue({ harnessDir: harness }, { ...CAPTURE_INPUT }, { operationId: "mcp-harness-root-relative", actor: "project-manager" });
+  await captureIssue({ harnessDir: harness }, { ...CAPTURE_INPUT }, { operationId: "mcp-harness-root-relative", actor: "pm" });
   return { base, harness, selector: path.join("x", ".mstar") };
 }
 
@@ -1864,7 +1864,7 @@ describe("MCP control-root admission class", () => {
       const added = await callRawTool(createContextResolver(), "issue.add", {
         harness: harnessB,
         payload: { ...CAPTURE_INPUT },
-        actor: "project-manager",
+        actor: "pm",
       });
       expect(added.isError).toBe(false);
       expect(rawEnvelope(added)).toMatchObject({ status: "ok", code: "issue.add.ok" });
@@ -1967,14 +1967,14 @@ describe("MCP control-root admission class", () => {
       const issue = tools.find((entry) => entry.name === "mstar_issue")!;
       expect(issue.description).toContain("Input: id, expect, actor, harness; payload via mstar_schema");
 
-      const omitted = await toolEnvelope(client, "mstar_issue", withAction("issue.close", { id: "issue-absent", actor: "project-manager", expect: 1 }));
+      const omitted = await toolEnvelope(client, "mstar_issue", withAction("issue.close", { id: "issue-absent", actor: "pm", expect: 1 }));
       expect(omitted).toMatchObject({ status: "usage", code: "command.invalid-input" });
       expect(omitted.message).toContain("harness");
       expect((omitted.details?.diagnostics as Array<{ path?: string }>).map((entry) => entry.path)).toContain("harness");
 
       // Naming the root reaches the command's own verdict: the harness
       // requirement is satisfied, and no harness diagnostic is reported.
-      const named = await toolEnvelope(client, "mstar_issue", withAction("issue.close", { id: "issue-absent", actor: "project-manager", expect: 1, harness: fixture.named }));
+      const named = await toolEnvelope(client, "mstar_issue", withAction("issue.close", { id: "issue-absent", actor: "pm", expect: 1, harness: fixture.named }));
       expect(named.message ?? "").not.toContain("needs the call's `harness` selector");
       expect((named.details?.diagnostics as Array<{ path?: string }> | undefined ?? []).map((entry) => entry.path)).not.toContain("harness");
     } finally {

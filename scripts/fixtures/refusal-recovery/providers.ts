@@ -296,7 +296,7 @@ function mirrorSetup(scratch: string, label: string): Workspace & { storeId: str
 
 function captureIssue(space: Workspace, title: string, operationId: string): Envelope {
   return cli(space.repo, [
-    "issue", "add", "--actor", "project-manager", "--operation-id", operationId,
+    "issue", "add", "--actor", "pm", "--operation-id", operationId,
     "--payload", JSON.stringify({
       title, kind: "bug", severity: "high", impact: "impact", acceptance: "acceptance",
       sourceIdentity: `review/${operationId}`, rootCauseKey: `root-${operationId}`, acceptanceKey: `accept-${operationId}`,
@@ -836,7 +836,7 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
           "issue", "move", "--id", localId, "--to-authority", destination.repoKey,
           "--payload", JSON.stringify({ reason: "belongs to the other authority" }),
           "--expect", String(issueRevision), "--expect-store", String(storeRevision),
-          "--actor", "project-manager", "--operation-id", operationId, "--harness", source.harness,
+          "--actor", "pm", "--operation-id", operationId, "--harness", source.harness,
         ];
         const carrier = cli(source.repo, moveArgs, source.env);
         if (!Number.isFinite(issueRevision) || !Number.isFinite(storeRevision)) {
@@ -861,7 +861,7 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
               "issue", "move", "--id", localId, "--to-authority", destination.repoKey,
               "--payload", JSON.stringify({ reason: "belongs to the other authority" }),
               "--expect", String(revision), "--expect-store", String(storeRevisionNow),
-              "--actor", "project-manager", "--operation-id", operationId, "--harness", source.harness,
+              "--actor", "pm", "--operation-id", operationId, "--harness", source.harness,
             ], source.env);
             return retried.status === "ok";
           },

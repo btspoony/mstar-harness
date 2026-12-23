@@ -805,7 +805,7 @@ describe("folded MCP command families", () => {
         expectIssue: 0,
         expectStore: 0,
         operation: "op-selector-free-assign",
-        actor: "project-manager",
+        actor: "pm",
       }));
       // The action's own definition answered — not the transport's selector guard.
       expect(admitted.command).toBe("milestone.assign");
@@ -933,7 +933,7 @@ describe("folded MCP command families", () => {
     const cases: ReadonlyArray<{ action: string; input: Record<string, unknown>; field: string; accepted: readonly string[] }> = [
       { action: "show", input: { id: "I-000001", query: "x", harness }, field: "query", accepted: ["harness", "id"] },
       { action: "list", input: { discard: true, harness }, field: "discard", accepted: ["disposition", "harness", "kind", "limit", "offset", "query", "severity"] },
-      { action: "add", input: { actor: "project-manager", payload: {}, offset: 1, harness }, field: "offset", accepted: ["actor", "file", "harness", "operationId", "payload"] },
+      { action: "add", input: { actor: "pm", payload: {}, offset: 1, harness }, field: "offset", accepted: ["actor", "file", "harness", "operationId", "payload"] },
     ];
     try {
       await withClient(async (client) => {

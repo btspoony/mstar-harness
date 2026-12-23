@@ -57,7 +57,7 @@ describe("coordinator-bound execution registration (ACTIVE seam)", () => {
     const { harnessDir, context, planId, execution } = await fixture("commit-");
     const expected = (await readExecutionState(context)).token;
     const receipt = await registerShippedExecution(execution, {
-      actor: "project-manager",
+      actor: "pm",
       workflow: workflowInput(harnessDir, planId),
       operationId: "op-coordinator",
       expected,
@@ -77,7 +77,7 @@ describe("coordinator-bound execution registration (ACTIVE seam)", () => {
     const { harnessDir, context, planId, execution } = await fixture("progress-");
     const expected = (await readExecutionState(context)).token;
     const input = {
-      actor: "project-manager",
+      actor: "pm",
       workflow: workflowInput(harnessDir, planId),
       operationId: "op-coordinator-progress",
       expected,

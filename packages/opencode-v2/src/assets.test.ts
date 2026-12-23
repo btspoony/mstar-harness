@@ -267,7 +267,7 @@ describe("bundled loaders resolve from the packed layout", () => {
       "codebase-comment-cleanup.md",
       entry("codebase-comment-cleanup", "- Mode: `direct · writable`; View: `fullstack-dev`; Exit: cleanup report.\n"),
     );
-    writeFileUnder(commandsDir, "lead-probe.md", entry("lead-probe", "- Work mode: `lead`\n- View: `project-manager`\n"));
+    writeFileUnder(commandsDir, "lead-probe.md", entry("lead-probe", "- Work mode: `lead`\n- View: `none`\n"));
 
     const commands = loadCommandsFromDir(commandsDir);
     expect(commands["amazing-audit"].agent).toBe("code-reviewer");

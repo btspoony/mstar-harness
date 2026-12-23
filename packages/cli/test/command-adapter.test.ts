@@ -416,7 +416,7 @@ describe("generated CLI adapter", () => {
 
 
   test("an issue --payload is decoded and validated by its own descriptor with pathful diagnostics", async () => {
-    const invalid = await run(["issue", "add", "--payload", "{}", "--operation-id", "probe", "--actor", "project-manager"]);
+    const invalid = await run(["issue", "add", "--payload", "{}", "--operation-id", "probe", "--actor", "pm"]);
     const body = JSON.parse(invalid.stdout) as {
       code?: string;
       message?: string;
@@ -479,7 +479,7 @@ describe("generated CLI adapter", () => {
         sourceIdentity: "s", rootCauseKey: "r", acceptanceKey: "a", occurrenceKey: "o", sourceKind: "qc",
         location: "l", observedBehavior: "o", evidence: ["e"], discoveredAt: "2026-09-26T10:00:00Z",
       };
-      const result = await run(["issue", "add", "--payload", JSON.stringify(payload), "--actor", "project-manager", "--harness", harness], undefined, false, invocation);
+      const result = await run(["issue", "add", "--payload", JSON.stringify(payload), "--actor", "pm", "--harness", harness], undefined, false, invocation);
       expect(result.status).toBe(2);
       const body = JSON.parse(result.stdout) as {
         details?: { diagnostics?: Array<{ path: string; code: string; expected?: string; received?: string }> };
@@ -503,7 +503,7 @@ describe("generated CLI adapter", () => {
         sourceIdentity: "unknown", rootCauseKey: "unknown", acceptanceKey: "?", occurrenceKey: "o", sourceKind: "qc",
         location: "l", observedBehavior: "o", evidence: ["e"], discoveredAt: "2026-09-26T10:00:00Z",
       };
-      const result = await run(["issue", "add", "--payload", JSON.stringify(payload), "--actor", "project-manager", "--harness", harness], undefined, false, invocation);
+      const result = await run(["issue", "add", "--payload", JSON.stringify(payload), "--actor", "pm", "--harness", harness], undefined, false, invocation);
       expect(result.status).toBe(1);
       const body = JSON.parse(result.stdout) as {
         code?: string;

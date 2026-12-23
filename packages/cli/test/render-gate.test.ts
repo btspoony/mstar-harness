@@ -412,7 +412,7 @@ describe.skipIf(!browserAvailable)("the render gate", () => {
         evidence: ["isolated fixture"],
         discoveredAt: RECORDED_AT,
       },
-      { actor: "project-manager", operationId: "render-gate-capture" },
+      { actor: "pm", operationId: "render-gate-capture" },
     );
     issueId = captured.issueId;
 
@@ -437,7 +437,7 @@ describe.skipIf(!browserAvailable)("the render gate", () => {
         evidence: ["isolated fixture"],
         discoveredAt: RECORDED_AT,
       },
-      { actor: "project-manager", operationId: "render-gate-capture-long-title" },
+      { actor: "pm", operationId: "render-gate-capture-long-title" },
     );
     longTitleIssueId = longTitle.issueId;
 
@@ -1064,7 +1064,7 @@ describe.skipIf(!browserAvailable)("the render gate", () => {
         evidence: ["isolated fixture"],
         discoveredAt: RECORDED_AT,
       },
-      { actor: "project-manager", operationId: "render-gate-flow-capture" },
+      { actor: "pm", operationId: "render-gate-flow-capture" },
     );
     await withCollaborationWrite(context, (handle) => {
       handle.db.prepare("update issues set registered_at = '2026-10-10T08:00:00.000Z' where id = (select min(id) from issues)").run();

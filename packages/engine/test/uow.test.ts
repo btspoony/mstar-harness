@@ -272,7 +272,7 @@ describe("kernel/uow — UnitOfWork port, atomicity, re-entrancy, and composite 
             requestHash: "req-hash-1",
             target: validStamp,
             scope: { workflowId: "wf-1", planId: "plan-1" },
-            actor: "project-manager",
+            actor: "pm",
             expectedExecution: executionRootTokenOf(tx),
             frozenPayload: JSON.stringify({ entries: [] }),
           };

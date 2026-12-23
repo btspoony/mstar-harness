@@ -219,7 +219,7 @@ function runBatch(sandbox: RemoteSandbox, manifest: unknown, operationId: string
     "--file",
     sandbox.writeJson("batch", manifest),
     "--actor",
-    "project-manager",
+    "pm",
     "--operation-id",
     operationId,
   ]);
@@ -271,7 +271,7 @@ describe("remote issue batch admission across Linear and GitHub", () => {
       expect(admitted.data).toMatchObject({
         kind: "admitted",
         operationId: "batch-mixed-1",
-        actor: "project-manager",
+        actor: "pm",
         replayed: false,
         storeRevision: rev,
         observationRevision: rev,

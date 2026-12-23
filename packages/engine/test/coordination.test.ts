@@ -93,7 +93,7 @@ describe("registration route parity — one canonical plan pointer (E07 fold)", 
       { harnessDir: dbRoot.harness, caller },
       {
         operationId: "op-route-db",
-        actor: "project-manager",
+        actor: "pm",
         expectedCatalogRevision: 0,
         workflow: {
           kind: "iteration",
@@ -133,7 +133,7 @@ describe("registration route parity — one canonical plan pointer (E07 fold)", 
         { harnessDir: dbRoot.harness, caller: { ...caller, workflowId: verbatimId } },
         {
           operationId: "op-route-verbatim",
-          actor: "project-manager",
+          actor: "pm",
           expectedCatalogRevision: 1,
           workflow: {
             kind: "iteration",
