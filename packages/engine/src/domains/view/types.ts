@@ -103,7 +103,7 @@ export type ViewPendingDecision = {
   bundleId: string;
   decisionKey: string;
   targetRevision: string;
-  kind: "choice" | "approval" | "steering";
+  kind: "choice" | "approval" | "steering" | "lock";
   title: string;
   prompt: string;
   options: ViewDecisionOption[];
@@ -111,6 +111,7 @@ export type ViewPendingDecision = {
 
 export type OwnerDecisionRecord = {
   decisionId: string;
+  receiptId: string;
   bundleId: string;
   decisionKey: string;
   targetRevision: string;

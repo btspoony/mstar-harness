@@ -359,6 +359,7 @@ describe("R7: same-target Revise supersedes the active receipt", () => {
     });
     expect(approve.status).toBe(200);
     const approveReceipt = field(JSON.parse(approve.body), "receipt");
+    expect(field(approveReceipt, "receiptId")).toBe("OD-001");
     const approveId = field(approveReceipt, "decisionId");
     if (typeof approveId !== "string") throw new Error("expected approve receipt id");
     const logPath = join(harnessDir, "notes/2026-12-23/demo/owner-decisions.md");
@@ -376,14 +377,18 @@ describe("R7: same-target Revise supersedes the active receipt", () => {
     const receipt = field(reviseBody, "receipt");
     expect(field(receipt, "action")).toBe("request-changes");
     expect(field(receipt, "supersedes")).toBe(approveId);
+    expect(field(receipt, "receiptId")).toBe("OD-002");
     expect(typeof field(receipt, "decisionId")).toBe("string");
     expect(field(receipt, "decisionId")).not.toBe(approveId);
     const log = readFileSync(logPath, "utf8");
     expect(log.startsWith(afterApprove)).toBe(true);
     expect(log).toContain(approveId);
+    expect(log).toContain('receipt_id: "OD-001"');
+    expect(log).toContain('receipt_id: "OD-002"');
     const records = field(reviseBody, "records");
     if (!Array.isArray(records)) throw new Error("expected records");
     expect(records.length).toBe(2);
+    expect(records.map((record) => field(record, "receiptId"))).toEqual(["OD-001", "OD-002"]);
 
     const decisionsRes = await request(session.port, {
       path: "/api/decisions",
@@ -395,13 +400,56 @@ describe("R7: same-target Revise supersedes the active receipt", () => {
     expect(pending.some((decision) => field(decision, "decisionKey") === "approve")).toBe(false);
   });
 
-  test("refuses superseding an active receipt recorded at a different target revision", async () => {
+  test("requires the superseded receipt to be the latest active same-key record", async () => {
     const harnessDir = makeHarness();
     const bundleDir = join(harnessDir, "notes/2026-12-23/demo");
-    const stale = appendOwnerDecision(bundleDir, {
+    const first = appendOwnerDecision(bundleDir, {
       bundleId: "notes:2026-12-23/demo",
       decisionKey: "approve",
       targetRevision: "r1+p1",
+      action: "approve",
+    });
+    const second = appendOwnerDecision(bundleDir, {
+      bundleId: "notes:2026-12-23/demo",
+      decisionKey: "approve",
+      targetRevision: "r1+p2",
+      action: "approve",
+    });
+    const session = await openSession(harnessDir);
+    const logPath = join(bundleDir, "owner-decisions.md");
+    const before = readFileSync(logPath, "utf8");
+
+    const supersededEarlier = await postDecision(session, {
+      bundleId: "notes:2026-12-23/demo",
+      decisionKey: "approve",
+      targetRevision: "r2+p2",
+      action: "approve",
+      supersedesDecisionId: first.decisionId,
+    });
+    expect(supersededEarlier.status).toBe(403);
+    expect(field(JSON.parse(supersededEarlier.body), "refusal")).toBeDefined();
+    expect(readFileSync(logPath, "utf8")).toBe(before);
+
+    const latest = await postDecision(session, {
+      bundleId: "notes:2026-12-23/demo",
+      decisionKey: "approve",
+      targetRevision: "r2+p2",
+      action: "approve",
+      supersedesDecisionId: second.decisionId,
+    });
+    expect(latest.status).toBe(200);
+    const latestReceipt = field(JSON.parse(latest.body), "receipt");
+    expect(field(latestReceipt, "supersedes")).toBe(second.decisionId);
+    expect(field(latestReceipt, "receiptId")).toBe("OD-003");
+  });
+
+  test("refuses superseding a newer active receipt", async () => {
+    const harnessDir = makeHarness();
+    const bundleDir = join(harnessDir, "notes/2026-12-23/demo");
+    const newer = appendOwnerDecision(bundleDir, {
+      bundleId: "notes:2026-12-23/demo",
+      decisionKey: "approve",
+      targetRevision: "r3+p3",
       action: "approve",
     });
     const session = await openSession(harnessDir);
@@ -413,7 +461,7 @@ describe("R7: same-target Revise supersedes the active receipt", () => {
       decisionKey: "approve",
       targetRevision: "r2+p2",
       action: "approve",
-      supersedesDecisionId: stale.decisionId,
+      supersedesDecisionId: newer.decisionId,
     });
     expect(res.status).toBe(403);
     expect(field(JSON.parse(res.body), "refusal")).toBeDefined();
@@ -692,8 +740,8 @@ describe("R14: packet catalog cache and request error boundary", () => {
   });
 });
 
-describe("R15: newer-revision re-approval without an old supersedes id", () => {
-  test("approves r1+p1, then approves r1+p2 after a newer prototype appears", async () => {
+describe("R15: cross-revision re-approval supersedes the prior active receipt", () => {
+  test("approves r1+p1, then approves r1+p2 with supersedesDecisionId naming the first record", async () => {
     const harnessDir = makeHarness({ prototypes: false });
     const contractPath = join(harnessDir, "notes/2026-12-23/demo/goal-contract.md");
     writeFileSync(
@@ -716,6 +764,10 @@ describe("R15: newer-revision re-approval without an old supersedes id", () => {
       action: "approve",
     });
     expect(first.status).toBe(200);
+    const firstReceipt = field(JSON.parse(first.body), "receipt");
+    expect(field(firstReceipt, "receiptId")).toBe("OD-001");
+    const firstId = field(firstReceipt, "decisionId");
+    if (typeof firstId !== "string") throw new Error("expected first receipt id");
 
     writeFile(
       harnessDir,
@@ -741,14 +793,147 @@ describe("R15: newer-revision re-approval without an old supersedes id", () => {
       decisionKey: "approve",
       targetRevision: "r1+p2",
       action: "approve",
+      supersedesDecisionId: firstId,
     });
     expect(second.status).toBe(200);
     const secondBody = JSON.parse(second.body);
     const secondReceipt = field(secondBody, "receipt");
     expect(field(secondReceipt, "targetRevision")).toBe("r1+p2");
-    expect(field(secondReceipt, "supersedes")).toBeUndefined();
+    expect(field(secondReceipt, "supersedes")).toBe(firstId);
+    expect(field(secondReceipt, "receiptId")).toBe("OD-002");
     const records = field(secondBody, "records");
     if (!Array.isArray(records)) throw new Error("expected records");
     expect(records.length).toBe(2);
+    expect(records.map((record) => field(record, "receiptId"))).toEqual(["OD-001", "OD-002"]);
+    const durable = readFileSync(join(harnessDir, "notes/2026-12-23/demo/owner-decisions.md"), "utf8");
+    expect(durable).toContain('receipt_id: "OD-001"');
+    expect(durable).toContain('receipt_id: "OD-002"');
+    expect(durable).toContain(`supersedes: ${JSON.stringify(firstId)}`);
+  });
+});
+
+describe("R16: decision receipt parity and allDecisions API", () => {
+  test("GET /api/decisions returns pending decisions plus allDecisions while receipt ids match durable blocks", async () => {
+    const harnessDir = makeHarness();
+    const session = await openSession(harnessDir);
+    const host = `127.0.0.1:${session.port}`;
+
+    const initialRes = await request(session.port, {
+      path: "/api/decisions",
+      headers: { host, cookie: session.cookie },
+    });
+    expect(initialRes.status).toBe(200);
+    const initialBody = JSON.parse(initialRes.body);
+    const initialPending = field(initialBody, "decisions");
+    const initialAll = field(initialBody, "allDecisions");
+    if (!Array.isArray(initialPending) || !Array.isArray(initialAll)) throw new Error("expected decisions and allDecisions");
+    expect(initialAll.map((decision) => field(decision, "decisionKey")).sort()).toEqual(["approve", "timeout-ux"]);
+    expect(initialAll.map((decision) => field(decision, "id")).sort()).toEqual(
+      initialPending.map((decision) => field(decision, "id")).sort(),
+    );
+
+    const approve = await postDecision(session, {
+      bundleId: "notes:2026-12-23/demo",
+      decisionKey: "approve",
+      targetRevision: "r2+p2",
+      action: "approve",
+    });
+    expect(approve.status).toBe(200);
+    const approveBody = JSON.parse(approve.body);
+    const receipt = field(approveBody, "receipt");
+    expect(field(receipt, "receiptId")).toBe("OD-001");
+    expect(typeof field(receipt, "decisionId")).toBe("string");
+    expect(field(receipt, "decisionId")).not.toBe("OD-001");
+    const records = field(approveBody, "records");
+    if (!Array.isArray(records)) throw new Error("expected records");
+    expect(field(records[0], "receiptId")).toBe("OD-001");
+    const durable = readFileSync(join(harnessDir, "notes/2026-12-23/demo/owner-decisions.md"), "utf8");
+    expect(durable).toContain('receipt_id: "OD-001"');
+
+    const afterRes = await request(session.port, {
+      path: "/api/decisions",
+      headers: { host, cookie: session.cookie },
+    });
+    expect(afterRes.status).toBe(200);
+    const afterBody = JSON.parse(afterRes.body);
+    const afterPending = field(afterBody, "decisions");
+    const afterAll = field(afterBody, "allDecisions");
+    if (!Array.isArray(afterPending) || !Array.isArray(afterAll)) throw new Error("expected decisions and allDecisions");
+    expect(afterPending.some((decision) => field(decision, "decisionKey") === "approve")).toBe(false);
+    expect(
+      afterAll.some(
+        (decision) => field(decision, "decisionKey") === "approve" && field(decision, "kind") === "approval",
+      ),
+    ).toBe(true);
+    expect(afterAll.some((decision) => field(decision, "decisionKey") === "timeout-ux")).toBe(true);
+  });
+});
+
+describe("R17: explicit lock-kind decisions", () => {
+  test("lock decisions expose no option cards and accept only lock-direction or request-revision", async () => {
+    const harnessDir = makeHarness({ prototypes: false });
+    writeFile(
+      harnessDir,
+      "notes/2026-12-23/demo/goal-contract.md",
+      `---
+revision: r1
+decisions:
+  - key: settlement-lock
+    kind: lock
+    title: Lock Settlement Direction
+    prompt: Confirm the settlement direction lock.
+  - key: revision-lock
+    type: lock
+    title: Request Revision Lock
+    prompt: Request a revision instead.
+---
+# Lock Contract
+`,
+    );
+    const session = await openSession(harnessDir);
+    const host = `127.0.0.1:${session.port}`;
+    const decisionsRes = await request(session.port, {
+      path: "/api/decisions",
+      headers: { host, cookie: session.cookie },
+    });
+    const decisionsBody = JSON.parse(decisionsRes.body);
+    const decisions = field(decisionsBody, "decisions");
+    if (!Array.isArray(decisions)) throw new Error("expected decisions");
+    const settlement = decisions.find((decision) => field(decision, "decisionKey") === "settlement-lock");
+    const revisionLock = decisions.find((decision) => field(decision, "decisionKey") === "revision-lock");
+    expect(field(settlement, "kind")).toBe("lock");
+    expect(field(settlement, "options")).toEqual([]);
+    expect(field(revisionLock, "kind")).toBe("lock");
+    expect(field(revisionLock, "options")).toEqual([]);
+
+    const invalid = await postDecision(session, {
+      bundleId: "notes:2026-12-23/demo",
+      decisionKey: "settlement-lock",
+      targetRevision: "r1",
+      action: "select",
+      selectedOption: "A",
+    });
+    expect(invalid.status).toBe(403);
+    expect(field(field(JSON.parse(invalid.body), "refusal"), "code")).toBe("view.invalid-action");
+
+    const lock = await postDecision(session, {
+      bundleId: "notes:2026-12-23/demo",
+      decisionKey: "settlement-lock",
+      targetRevision: "r1",
+      action: "lock-direction",
+    });
+    expect(lock.status).toBe(200);
+    const lockReceipt = field(JSON.parse(lock.body), "receipt");
+    expect(field(lockReceipt, "action")).toBe("lock-direction");
+    expect(field(lockReceipt, "receiptId")).toBe("OD-001");
+
+    const requestRevision = await postDecision(session, {
+      bundleId: "notes:2026-12-23/demo",
+      decisionKey: "revision-lock",
+      targetRevision: "r1",
+      action: "request-revision",
+    });
+    expect(requestRevision.status).toBe(200);
+    expect(field(field(JSON.parse(requestRevision.body), "receipt"), "receiptId")).toBe("OD-002");
   });
 });

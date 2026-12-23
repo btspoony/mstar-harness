@@ -34,10 +34,11 @@ export type PacketCatalog = {
   packets: ClientPacket[];
   capabilities: SandboxCapability[];
   decisions: ClientDecision[];
+  allDecisions: ClientDecision[];
 };
 
 export type ViewTargetSelection =
-  | { ok: true; packets: ClientPacket[]; decisions: ClientDecision[] }
+  | { ok: true; packets: ClientPacket[]; decisions: ClientDecision[]; allDecisions: ClientDecision[] }
   | { ok: false; refusal: DecisionRefusal };
 
 export type DecisionInput = {
@@ -96,7 +97,12 @@ function decisionIdFor(decision: ViewPendingDecision): string {
 export function selectViewTarget(catalog: PacketCatalog, target: string | undefined): ViewTargetSelection {
   const raw = target?.trim();
   if (raw === undefined || raw === "") {
-    return { ok: true, packets: catalog.packets, decisions: catalog.decisions };
+    return {
+      ok: true,
+      packets: catalog.packets,
+      decisions: catalog.decisions,
+      allDecisions: catalog.allDecisions,
+    };
   }
   const byId = catalog.packets.filter((packet) => packet.bundleId === raw);
   const exact = byId.length > 0 ? byId : catalog.packets.filter((packet) => packet.relPath === raw);
@@ -133,6 +139,7 @@ export function selectViewTarget(catalog: PacketCatalog, target: string | undefi
     ok: true,
     packets: [packet],
     decisions: catalog.decisions.filter((decision) => decision.bundleId === packet.bundleId),
+    allDecisions: catalog.allDecisions.filter((decision) => decision.bundleId === packet.bundleId),
   };
 }
 
@@ -142,10 +149,13 @@ export function buildPacketCatalog(roots: ViewRoots, secret: string): PacketCata
   const packets: ClientPacket[] = [];
   const capabilities: SandboxCapability[] = [];
   const decisions: ClientDecision[] = [];
+  const allDecisions: ClientDecision[] = [];
 
   for (const packet of raw) {
     const pending = extractPendingDecisions(packet);
+    const all = extractDecisions(packet);
     for (const decision of pending) decisions.push({ ...decision, id: decisionIdFor(decision) });
+    for (const decision of all) allDecisions.push({ ...decision, id: decisionIdFor(decision) });
     const prototypeDir = prototypeDirFor(packet);
     const sandboxCapability = prototypeDir === null ? undefined : capabilityFor(secret, packet.bundleId);
     if (prototypeDir !== null && sandboxCapability !== undefined) {
@@ -165,7 +175,7 @@ export function buildPacketCatalog(roots: ViewRoots, secret: string): PacketCata
       })),
     });
   }
-  return { packets, capabilities, decisions };
+  return { packets, capabilities, decisions, allDecisions };
 }
 
 export type PacketCatalogCache = {
@@ -243,8 +253,33 @@ export function parseDecisionInput(body: unknown): DecisionInput | null {
   };
 }
 
+function revisionTokens(revision: string): Map<string, number> | null {
+  const tokens = new Map<string, number>();
+  for (const match of revision.matchAll(/([A-Za-z]+)(\d+)/g)) {
+    tokens.set(match[1]!.toLowerCase(), Number(match[2]));
+  }
+  return tokens.size > 0 ? tokens : null;
+}
+
+function isOlderTargetRevision(previous: string, current: string): boolean {
+  if (previous === current) return false;
+  const prior = revisionTokens(previous);
+  const next = revisionTokens(current);
+  if (!prior || !next || prior.size !== next.size) return false;
+  let older = false;
+  for (const [tag, value] of next) {
+    const priorValue = prior.get(tag);
+    if (priorValue === undefined || priorValue > value) return false;
+    if (priorValue < value) older = true;
+  }
+  return older;
+}
+
 function actionAllowed(decision: ViewPendingDecision, action: string, selectedOption: string | undefined): boolean {
   if (!ACTION_RE.test(action)) return false;
+  if (decision.kind === "lock") {
+    return (action === "lock-direction" || action === "request-revision") && selectedOption === undefined;
+  }
   const options: readonly ViewDecisionOption[] = decision.options;
   if (action === "select") {
     return selectedOption !== undefined && (options.length === 0 || options.some((option) => option.id === selectedOption));
@@ -309,20 +344,21 @@ export function appendDecision(
     );
   }
   if (input.supersedesDecisionId !== undefined) {
-    const active = readOwnerDecisions(packet.bundleDir).active;
-    const target = active.find(
-      (record) =>
-        record.decisionId === input.supersedesDecisionId &&
-        record.bundleId === input.bundleId &&
-        record.decisionKey === input.decisionKey &&
-        record.targetRevision === input.targetRevision,
+    const active = readOwnerDecisions(packet.bundleDir).active.filter(
+      (record) => record.bundleId === input.bundleId && record.decisionKey === input.decisionKey,
     );
-    if (!target) {
+    const target = active.find((record) => record.decisionId === input.supersedesDecisionId);
+    const latest = active.at(-1);
+    const validRevision =
+      target !== undefined &&
+      (target.targetRevision === input.targetRevision ||
+        isOlderTargetRevision(target.targetRevision, input.targetRevision));
+    if (!target || target !== latest || !validRevision) {
       return refuse(
         "view.unknown-supersedes",
         input.supersedesDecisionId,
-        "superseded decision is not in this bundle's history",
-        "refresh the decision history and revise the active receipt",
+        "superseded decision must be the latest active receipt for this bundle decision key at this or an older revision",
+        "refresh the decision history and revise the latest active receipt",
       );
     }
   }

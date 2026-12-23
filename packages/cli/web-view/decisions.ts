@@ -47,7 +47,7 @@ export function selectActiveReceipt<T extends { decisionId: string; targetRevisi
 
 export function priorActiveRecordId(
   records: readonly OwnerDecisionRecord[],
-  decision: { bundleId: string; decisionKey: string; targetRevision: string },
+  decision: { bundleId: string; decisionKey: string; targetRevision?: string },
 ): string | undefined {
   const superseded = new Set(
     records.map((r) => r.supersedes).filter((id): id is string => typeof id === "string"),
@@ -56,7 +56,6 @@ export function priorActiveRecordId(
     (r) =>
       r.bundleId === decision.bundleId &&
       r.decisionKey === decision.decisionKey &&
-      r.targetRevision === decision.targetRevision &&
       !superseded.has(r.decisionId),
   );
   return active.at(-1)?.decisionId;

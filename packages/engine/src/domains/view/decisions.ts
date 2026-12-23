@@ -123,14 +123,16 @@ export function extractDecisions(packet: ViewPacket): ViewPendingDecision[] {
       const item = entry as Record<string, unknown>;
       const decisionKey = asString(item.key) ?? asString(item.id);
       if (!decisionKey) continue;
+      const authoredLock =
+        asString(item.kind)?.toLowerCase() === "lock" || asString(item.type)?.toLowerCase() === "lock";
       decisions.push({
         bundleId: packet.bundleId,
         decisionKey,
         targetRevision,
-        kind: "choice",
+        kind: authoredLock ? "lock" : "choice",
         title: asString(item.title) ?? decisionKey,
         prompt: asString(item.prompt) ?? "",
-        options: optionsOf(item.options),
+        options: authoredLock ? [] : optionsOf(item.options),
       });
     }
     const confirmed =
@@ -195,15 +197,24 @@ export function extractPendingDecisions(packet: ViewPacket): ViewPendingDecision
   );
 }
 
-function parseRecord(data: Record<string, unknown>): OwnerDecisionRecord | null {
+function formatReceiptId(ordinal: number): string {
+  return `OD-${String(ordinal).padStart(3, "0")}`;
+}
+
+function parseRecord(data: Record<string, unknown>, fallbackOrdinal: number): OwnerDecisionRecord | null {
   const decisionId = asString(data.decision_id);
+  const explicitReceiptId = asString(data.receipt_id);
+  const receiptId =
+    explicitReceiptId !== undefined && explicitReceiptId.length > 0
+      ? explicitReceiptId
+      : formatReceiptId(fallbackOrdinal);
   const bundleId = asString(data.bundle_id);
   const decisionKey = asString(data.decision_key);
   const targetRevision = asString(data.target_revision);
   const action = asString(data.action);
   const decidedAt = asString(data.decided_at);
   if (!decisionId || !bundleId || !decisionKey || !targetRevision || !action || !decidedAt) return null;
-  const record: OwnerDecisionRecord = { decisionId, bundleId, decisionKey, targetRevision, action, decidedAt };
+  const record: OwnerDecisionRecord = { decisionId, receiptId, bundleId, decisionKey, targetRevision, action, decidedAt };
   const selectedOption = asString(data.selected_option);
   const note = asString(data.note);
   const supersedes = asString(data.supersedes);
@@ -213,30 +224,39 @@ function parseRecord(data: Record<string, unknown>): OwnerDecisionRecord | null 
   return record;
 }
 
-/** Read the append-only owner decision log and compute active (non-superseded) records. */
-export function readOwnerDecisions(bundleDir: string): OwnerDecisionState {
-  const path = decisionsPath(bundleDir);
-  if (!existsSync(path)) return { records: [], active: [] };
-  const content = readNoFollow(path);
+function parseRecords(content: string): OwnerDecisionRecord[] {
   const records: OwnerDecisionRecord[] = [];
   for (const match of content.matchAll(RECORD_BLOCK)) {
     try {
       const data = parseYaml(match[1]!);
       if (typeof data !== "object" || data === null) continue;
-      const record = parseRecord(data as Record<string, unknown>);
+      const record = parseRecord(data as Record<string, unknown>, records.length + 1);
       if (record) records.push(record);
     } catch {
       continue;
     }
   }
+  return records;
+}
+
+/** Read the append-only owner decision log and compute active (non-superseded) records. */
+export function readOwnerDecisions(bundleDir: string): OwnerDecisionState {
+  const path = decisionsPath(bundleDir);
+  if (!existsSync(path)) return { records: [], active: [] };
+  const records = parseRecords(readNoFollow(path));
   const superseded = new Set(records.map((record) => record.supersedes).filter((id): id is string => typeof id === "string"));
   return { records, active: records.filter((record) => !superseded.has(record.decisionId)) };
 }
 
 /** Append one owner decision record to `owner-decisions.md`, preserving prior content. */
 export function appendOwnerDecision(bundleDir: string, input: AppendOwnerDecisionInput): OwnerDecisionRecord {
+  const path = decisionsPath(bundleDir);
+  const existed = existsSync(path);
+  const existing = existed ? readNoFollow(path) : "";
+  const existingRecords = existed ? parseRecords(existing) : [];
   const record: OwnerDecisionRecord = {
     decisionId: `dec-${randomUUID()}`,
+    receiptId: formatReceiptId(existingRecords.length + 1),
     bundleId: input.bundleId,
     decisionKey: input.decisionKey,
     targetRevision: input.targetRevision,
@@ -246,12 +266,12 @@ export function appendOwnerDecision(bundleDir: string, input: AppendOwnerDecisio
     ...(input.note !== undefined ? { note: input.note } : {}),
     ...(input.supersedes !== undefined ? { supersedes: input.supersedes } : {}),
   };
-  const path = decisionsPath(bundleDir);
   const lines = [
     "## Owner decision",
     "",
     "```yaml",
     `decision_id: ${JSON.stringify(record.decisionId)}`,
+    `receipt_id: ${JSON.stringify(record.receiptId)}`,
     `bundle_id: ${JSON.stringify(record.bundleId)}`,
     `decision_key: ${JSON.stringify(record.decisionKey)}`,
     `target_revision: ${JSON.stringify(record.targetRevision)}`,
@@ -264,8 +284,7 @@ export function appendOwnerDecision(bundleDir: string, input: AppendOwnerDecisio
     "",
     "",
   ];
-  if (existsSync(path)) {
-    const existing = readNoFollow(path);
+  if (existed) {
     const separator = existing.length > 0 && !existing.endsWith("\n") ? "\n" : "";
     appendNoFollow(path, separator + lines.join("\n"));
   } else {

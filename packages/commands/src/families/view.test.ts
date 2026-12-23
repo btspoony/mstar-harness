@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { appendOwnerDecision } from "@mstar-harness/engine/view";
 import { executeCommand, getCommandDefinitions } from "../definitions.js";
 import type { CommandDefinition, CommandEffects, CommandEnvelope, InvocationContext } from "../types.js";
 import { getViewCommandDefinitions } from "./view.js";
@@ -370,6 +371,36 @@ describe("view target recovery", () => {
       expect(recovery).not.toMatch(/title/i);
       expect(bundleIds.length).toBeGreaterThan(0);
     }
+  });
+
+  test("view decisions returns durable receipt ids while decisions stays pending-only", async () => {
+    const harness = decisionHarness();
+    const seeded = appendOwnerDecision(join(harness, "notes/2026-12-23/alpha"), {
+      bundleId: "notes:2026-12-23/alpha",
+      decisionKey: "alpha-choice",
+      targetRevision: "r1",
+      action: "select",
+      selectedOption: "A",
+    });
+    expect(seeded.receiptId).toBe("OD-001");
+    const context = invocation(process.cwd(), effects());
+    const full = await executeCommand("view.decisions", { harness }, context);
+    expect(full.status).toBe("ok");
+    const data = record(Reflect.get(full, "data"));
+    const records = data.records as Array<Record<string, unknown>>;
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      receiptId: "OD-001",
+      decisionId: seeded.decisionId,
+      bundleId: "notes:2026-12-23/alpha",
+    });
+    expect(Object.hasOwn(data, "allDecisions")).toBe(false);
+    const decisions = data.decisions as Array<Record<string, unknown>>;
+    expect(decisions.some((decision) => decision.decisionKey === "alpha-choice")).toBe(false);
+    expect(decisions.some((decision) => decision.decisionKey === "beta-choice")).toBe(true);
+
+    const pending = await executeCommand("view.decisions", { harness, pending: true }, context);
+    expect(record(Reflect.get(pending, "data")).records).toEqual([]);
   });
 });
 

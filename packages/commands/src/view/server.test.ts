@@ -242,6 +242,12 @@ describe("read API", () => {
       expect(typeof field(decision, "targetRevision")).toBe("string");
     }
     expect(Array.isArray(field(body, "records"))).toBe(true);
+    const allDecisions = field(body, "allDecisions");
+    expect(Array.isArray(allDecisions)).toBe(true);
+    if (!Array.isArray(allDecisions)) throw new Error("expected allDecisions array");
+    expect(allDecisions.map((decision) => field(decision, "id"))).toEqual(
+      decisions.map((decision) => field(decision, "id")),
+    );
 
     const second = await request(session.port, {
       path: "/api/decisions",
@@ -342,18 +348,23 @@ describe("POST /api/decisions", () => {
     const body = parseJson(res.body);
     const receipt = field(body, "receipt");
     expect(typeof field(receipt, "decisionId")).toBe("string");
+    expect(field(receipt, "receiptId")).toBe("OD-001");
     expect(field(receipt, "bundleId")).toBe("notes:2026-12-23/demo");
     expect(field(receipt, "decisionKey")).toBe("approve");
     expect(field(receipt, "action")).toBe("approve");
     expect(Array.isArray(field(body, "records"))).toBe(true);
     const records = field(body, "records");
-    if (Array.isArray(records)) expect(records.length).toBeGreaterThan(0);
+    if (Array.isArray(records)) {
+      expect(records.length).toBeGreaterThan(0);
+      expect(field(records[0], "receiptId")).toBe("OD-001");
+    }
 
     const logPath = join(harnessDir, "notes/2026-12-23/demo/owner-decisions.md");
     expect(existsSync(logPath)).toBe(true);
     const log = readFileSync(logPath, "utf8");
     expect(log).toContain("notes:2026-12-23/demo");
     expect(log).toContain("approve");
+    expect(log).toContain('receipt_id: "OD-001"');
 
     expect(readFileSync(storePath, "utf8")).toBe("sentinel-store-bytes");
     expect(readFileSync(contractPath, "utf8")).toBe(contractBefore);

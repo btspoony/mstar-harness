@@ -78,6 +78,9 @@ describe("view target selector filtering", () => {
     if (!selected.ok) throw new Error("expected full catalog selection");
     expect(selected.packets.map((packet) => packet.bundleId)).toEqual(catalog.packets.map((packet) => packet.bundleId));
     expect(selected.decisions.map((decision) => decision.id)).toEqual(catalog.decisions.map((decision) => decision.id));
+    expect(selected.allDecisions.map((decision) => decision.id)).toEqual(
+      catalog.allDecisions.map((decision) => decision.id),
+    );
   });
 
   test("an exact bundle id or relPath selects one packet and only its decisions", () => {
@@ -89,6 +92,8 @@ describe("view target selector filtering", () => {
       expect(selected.packets.map((packet) => packet.bundleId)).toEqual(["notes:2026-12-23/alpha"]);
       expect(selected.decisions.length).toBeGreaterThan(0);
       expect(selected.decisions.every((decision) => decision.bundleId === "notes:2026-12-23/alpha")).toBe(true);
+      expect(selected.allDecisions.length).toBeGreaterThan(0);
+      expect(selected.allDecisions.every((decision) => decision.bundleId === "notes:2026-12-23/alpha")).toBe(true);
     }
 
     const iterations = selectViewTarget(catalog, "iter-1");
@@ -96,6 +101,7 @@ describe("view target selector filtering", () => {
     if (!iterations.ok) throw new Error("expected exact relPath selection for the iteration packet");
     expect(iterations.packets.map((packet) => packet.bundleId)).toEqual(["iterations:iter-1"]);
     expect(iterations.decisions).toEqual([]);
+    expect(iterations.allDecisions).toEqual([]);
   });
 
   test("a unique title substring selects the one matching packet and its decisions", () => {
@@ -107,6 +113,8 @@ describe("view target selector filtering", () => {
     expect(selected.packets.map((packet) => packet.bundleId)).toEqual(["notes:2026-12-23/alpha"]);
     expect(selected.decisions.length).toBeGreaterThan(0);
     expect(selected.decisions.every((decision) => decision.bundleId === "notes:2026-12-23/alpha")).toBe(true);
+    expect(selected.allDecisions.length).toBeGreaterThan(0);
+    expect(selected.allDecisions.every((decision) => decision.bundleId === "notes:2026-12-23/alpha")).toBe(true);
   });
 
   test("unknown and ambiguous targets return structured refusals with recovery", () => {

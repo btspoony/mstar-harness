@@ -564,7 +564,12 @@ function createViewHandler(
           }
           const allowed = new Set(selected.packets.map((packet) => packet.bundleId));
           const records = readDecisionRecords(roots).filter((record) => allowed.has(record.bundleId));
-          sendJson(res, 200, { decisions: selected.decisions, records, readOnly: ctx.readOnly });
+          sendJson(res, 200, {
+            decisions: selected.decisions,
+            allDecisions: selected.allDecisions,
+            records,
+            readOnly: ctx.readOnly,
+          });
           return;
         }
         if (method === "POST") {

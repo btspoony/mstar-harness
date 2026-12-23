@@ -505,6 +505,43 @@ describe("extractPendingDecisions", () => {
     expect(steering[0].options.map((option) => option.id)).toEqual(["fix-reverify", "owner-waive", "reopen-plan"]);
   });
 
+  test("honors authored lock kind or type and exposes no option cards", () => {
+    const harnessDir = makeHarness();
+    seedHarness(harnessDir);
+    writeFixture(
+      harnessDir,
+      "notes/2026-12-23/demo-checkout/goal-contract.md",
+      `---
+revision: r2
+decisions:
+  - key: settlement-lock
+    kind: lock
+    title: Lock Settlement Direction
+    prompt: Confirm the settlement direction lock.
+  - key: release-lock
+    type: lock
+    title: Request Revision Lock
+    prompt: Request a revision instead.
+    options:
+      - id: A
+        label: Should be ignored
+        recommended: true
+---
+# Lock Contract
+`,
+    );
+    const roots = resolveViewRoots(harnessDir);
+    const decisions = extractDecisions(packetFor(roots, "notes"));
+    const settlement = decisions.find((decision) => decision.decisionKey === "settlement-lock");
+    expect(settlement?.kind).toBe("lock");
+    expect(settlement?.options).toEqual([]);
+    expect(settlement?.title).toBe("Lock Settlement Direction");
+    expect(settlement?.prompt).toBe("Confirm the settlement direction lock.");
+    const release = decisions.find((decision) => decision.decisionKey === "release-lock");
+    expect(release?.kind).toBe("lock");
+    expect(release?.options).toEqual([]);
+  });
+
   test("revision approvals expose approve and request-changes while choice options stay authored verbatim", () => {
     const harnessDir = makeHarness();
     seedHarness(harnessDir);
@@ -660,15 +697,18 @@ describe("owner-decisions append-only store", () => {
       note: "\u5148\u4FDD\u7559\u8868\u5355\u72B6\u6001\u3002",
     });
     expect(first.decisionId.length).toBeGreaterThan(0);
+    expect(first.receiptId).toBe("OD-001");
     expect(first.decidedAt.length).toBeGreaterThan(0);
 
     const afterFirst = readFileSync(decisionsPath, "utf8");
     expect(afterFirst.startsWith(header)).toBe(true);
     expect(afterFirst).toContain("decision_id");
     expect(afterFirst).toContain(first.decisionId);
+    expect(afterFirst).toContain('receipt_id: "OD-001"');
 
     let state = readOwnerDecisions(packet.bundleDir);
     expect(state.records.map((record) => record.decisionId)).toEqual([first.decisionId]);
+    expect(state.records.map((record) => record.receiptId)).toEqual(["OD-001"]);
     expect(state.active.map((record) => record.decisionId)).toEqual([first.decisionId]);
     expect(state.records[0].selectedOption).toBe("A");
     expect(state.records[0].note).toBe("\u5148\u4FDD\u7559\u8868\u5355\u72B6\u6001\u3002");
@@ -687,13 +727,66 @@ describe("owner-decisions append-only store", () => {
     expect(afterSecond.startsWith(afterFirst)).toBe(true);
     expect(afterSecond).toContain("supersedes");
     expect(afterSecond).toContain(second.decisionId);
+    expect(second.receiptId).toBe("OD-002");
+    expect(afterSecond).toContain('receipt_id: "OD-002"');
 
     state = readOwnerDecisions(packet.bundleDir);
     expect(state.records.map((record) => record.decisionId)).toEqual([first.decisionId, second.decisionId]);
+    expect(state.records.map((record) => record.receiptId)).toEqual(["OD-001", "OD-002"]);
     expect(state.records[0].selectedOption).toBe("A");
     expect(state.records[1].selectedOption).toBe("B");
     expect(state.records[1].supersedes).toBe(first.decisionId);
     expect(state.active.map((record) => record.decisionId)).toEqual([second.decisionId]);
+  });
+
+  test("parses explicit receipt_id values and continues legacy bundle ordinals", () => {
+    const harnessDir = makeHarness();
+    seedHarness(harnessDir);
+    const roots = resolveViewRoots(harnessDir);
+    const packet = packetFor(roots, "notes");
+    const decisionsPath = join(packet.bundleDir, "owner-decisions.md");
+    writeFileSync(
+      decisionsPath,
+      `# Owner Decisions
+
+## Owner decision
+
+\`\`\`yaml
+decision_id: "dec-explicit"
+receipt_id: "OD-007"
+bundle_id: ${JSON.stringify(packet.bundleId)}
+decision_key: "timeout-ux"
+target_revision: "r2"
+action: "select"
+selected_option: "A"
+decided_at: "2026-12-23T00:00:00.000Z"
+\`\`\`
+
+## Owner decision
+
+\`\`\`yaml
+decision_id: "dec-legacy"
+bundle_id: ${JSON.stringify(packet.bundleId)}
+decision_key: "approve"
+target_revision: "r2"
+action: "approve"
+decided_at: "2026-12-23T00:01:00.000Z"
+\`\`\`
+`,
+      "utf8",
+    );
+    let state = readOwnerDecisions(packet.bundleDir);
+    expect(state.records.map((record) => record.receiptId)).toEqual(["OD-007", "OD-002"]);
+    const next = appendOwnerDecision(packet.bundleDir, {
+      bundleId: packet.bundleId,
+      decisionKey: "timeout-ux",
+      targetRevision: "r2",
+      action: "select",
+      selectedOption: "B",
+    });
+    expect(next.receiptId).toBe("OD-003");
+    state = readOwnerDecisions(packet.bundleDir);
+    expect(state.records.map((record) => record.receiptId)).toEqual(["OD-007", "OD-002", "OD-003"]);
   });
 
   test("refuses a symlinked owner-decisions.md and leaves the external target unchanged", () => {
