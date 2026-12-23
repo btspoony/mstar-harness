@@ -731,6 +731,15 @@ function withProcessGroupOpen(open: ReadonlySet<string>, bundleId: string, expan
   return next;
 }
 
+function processGroupToggle(
+  open: Set<string>,
+  bundleId: string,
+  nextOpen: boolean,
+  renderedOpen: boolean,
+): Set<string> {
+  return nextOpen === renderedOpen ? open : withProcessGroupOpen(open, bundleId, nextOpen);
+}
+
 function scrollActivePacketCardIntoView(): void {
   if (!state.activePacketId) return;
   for (const card of document.querySelectorAll<HTMLElement>("[data-packet-card]")) {
@@ -788,7 +797,7 @@ function renderSidebar(): void {
         const processOpen = isProcessGroupOpen(state.processGroupsOpen, pkt.bundleId, groups.process, state.activeFileRel);
         files = `<div class="packet-files">${groups.primary.map(renderFile).join("")}${
           groups.process.length
-            ? `<details class="packet-process-files" data-process-files="${esc(pkt.bundleId)}"${processOpen ? " open" : ""}><summary class="packet-process-summary">${esc(formatCount(dict.processSubFiles, groups.process.length))}</summary><div class="packet-process-list">${groups.process.map(renderFile).join("")}</div></details>`
+            ? `<details class="packet-process-files" data-process-files="${esc(pkt.bundleId)}" data-rendered-open="${processOpen}"${processOpen ? " open" : ""}><summary class="packet-process-summary">${esc(formatCount(dict.processSubFiles, groups.process.length))}</summary><div class="packet-process-list">${groups.process.map(renderFile).join("")}</div></details>`
             : ""
         }</div>`;
       }
@@ -2056,7 +2065,13 @@ function bindEvents(): void {
       const details = event.target as HTMLDetailsElement | null;
       const bundleId = details?.dataset?.processFiles;
       if (!details || !bundleId || !details.isConnected) return;
-      state.processGroupsOpen = withProcessGroupOpen(state.processGroupsOpen, bundleId, details.open);
+      const renderedOpen = details.dataset.renderedOpen === "true";
+      state.processGroupsOpen = processGroupToggle(
+        state.processGroupsOpen,
+        bundleId,
+        details.open,
+        renderedOpen,
+      );
     },
     true,
   );
@@ -2204,6 +2219,7 @@ if (typeof document === "undefined") {
       makeFixtureDecisions,
       isProcessGroupOpen,
       withProcessGroupOpen,
+      processGroupToggle,
     },
   });
 } else {

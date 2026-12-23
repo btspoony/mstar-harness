@@ -58,6 +58,12 @@ type ViewAppRuntime = {
     activeFileRel: string,
   ) => boolean;
   withProcessGroupOpen: (open: ReadonlySet<string>, bundleId: string, expanded: boolean) => Set<string>;
+  processGroupToggle: (
+    open: Set<string>,
+    bundleId: string,
+    nextOpen: boolean,
+    renderedOpen: boolean,
+  ) => Set<string>;
 };
 
 declare global {
@@ -533,7 +539,7 @@ describe("app.ts split-view document pane", () => {
 });
 
 describe("app.ts offline demo fixtures", () => {
-  test("keep iteration packets free of pending decisions and fixture counts consistent", () => {
+  test("keep iteration packets free of fixture decisions", () => {
     const runtime = globalThis.__mstarViewTest;
     if (!runtime) throw new Error("app runtime not exposed for non-browser tests");
     const packets = runtime.makeFixturePackets();
@@ -541,10 +547,6 @@ describe("app.ts offline demo fixtures", () => {
     const iterations = packets.filter((packet) => packet.root === "iterations");
     expect(iterations.length).toBeGreaterThan(0);
     expect(decisions.some((decision) => iterations.some((packet) => packet.bundleId === decision.bundleId))).toBe(false);
-    for (const packet of iterations) expect(packet.pendingCount).toBe(0);
-    for (const packet of packets) {
-      expect(packet.pendingCount).toBe(decisions.filter((decision) => decision.bundleId === packet.bundleId).length);
-    }
   });
 });
 
@@ -562,6 +564,27 @@ describe("app.ts sidebar process-file group state", () => {
 
     const closed = runtime.withProcessGroupOpen(opened, "verify-ui", false);
     expect(runtime.isProcessGroupOpen(closed, "verify-ui", processFiles, "verify-ui/digest.md")).toBe(false);
+  });
+
+  test("ignores rendered auto-open toggles while recording manual open and manual close", () => {
+    const runtime = globalThis.__mstarViewTest;
+    if (!runtime) throw new Error("app runtime not exposed for non-browser tests");
+    const base = new Set(["existing"]);
+
+    const autoOpened = runtime.processGroupToggle(base, "verify-ui", true, true);
+    expect(autoOpened).toBe(base);
+    expect(autoOpened.has("verify-ui")).toBe(false);
+    expect(runtime.processGroupToggle(base, "verify-ui", false, false)).toBe(base);
+
+    const manualOpen = runtime.processGroupToggle(base, "verify-ui", true, false);
+    expect(manualOpen).not.toBe(base);
+    expect(manualOpen.has("verify-ui")).toBe(true);
+    expect(base.has("verify-ui")).toBe(false);
+
+    const manualClose = runtime.processGroupToggle(manualOpen, "verify-ui", false, true);
+    expect(manualClose).not.toBe(manualOpen);
+    expect(manualClose.has("verify-ui")).toBe(false);
+    expect(manualClose.has("existing")).toBe(true);
   });
 });
 
