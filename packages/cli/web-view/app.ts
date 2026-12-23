@@ -535,7 +535,8 @@ function totalPending(): number {
 
 function buildDeeplinkUrl(packet: Pick<ClientPacket, "root" | "relPath">, fileRelPath?: string | null): string {
   const origin = typeof window !== "undefined" && window.location?.origin ? window.location.origin : "";
-  return `${origin}${buildCanonicalPacketPath(packet, fileRelPath)}`;
+  const preserveScopeLocked = state.scopeLocked && state.scope.mode === "all";
+  return `${origin}${buildCanonicalPacketPath(packet, fileRelPath, { scopeLocked: preserveScopeLocked })}`;
 }
 
 function syncFocusedLocation(packet: Pick<ClientPacket, "root" | "relPath">, fileRelPath?: string | null): void {
@@ -1774,17 +1775,42 @@ async function performDecision(id: string, action: string, optionId?: string): P
 }
 
 async function refreshFromServer(): Promise<void> {
+  const missingTarget = (reason?: string, pathOverride?: string): void => {
+    const dict = t();
+    const locked = state.scopeLocked || state.scope.mode === "target";
+    const refusalPath = pathOverride ?? (state.route ? buildCanonicalPacketPath(state.route) : "/api/packets");
+    state.activePacketId = "";
+    state.activeFileRel = "";
+    state.activeRevision = null;
+    state.docs.clear();
+    state.sseDirty = false;
+    state.refusal = {
+      status: 404,
+      code: "view.target-not-found" as ViewRefusal["code"],
+      path: refusalPath,
+      reason: reason ?? dict.targetNotFoundReason,
+      recovery: locked ? dict.targetNotFoundLockedRecovery : dict.targetNotFoundRecovery,
+    };
+    renderAll();
+  };
+
   if (state.apiMode) {
     try {
       const res = await fetchWithTimeout("/api/packets");
-      if (res.ok) {
-        const body = await res.json();
-        const parsed = parsePacketsResponse(res.status, res.ok, body);
-        if (parsed.kind === "api") {
-          state.packets = parsed.packets;
-          state.readOnly = parsed.readOnly;
-          state.scope = parsed.scope;
-        }
+      const body = await res.json().catch(() => null);
+      const parsed = parsePacketsResponse(res.status, res.ok, body);
+      if (parsed.kind === "api") {
+        state.packets = parsed.packets;
+        state.readOnly = parsed.readOnly;
+        state.scope = parsed.scope;
+      } else if (
+        inFocusedMode() &&
+        parsed.refusal.status === 404 &&
+        parsed.refusal.code === "view.target-not-found"
+      ) {
+        state.packets = [];
+        missingTarget(parsed.refusal.reason, parsed.refusal.path);
+        return;
       }
       const dRes = await fetchWithTimeout("/api/decisions");
       if (dRes.ok) {
@@ -1809,10 +1835,26 @@ async function refreshFromServer(): Promise<void> {
     }
   }
 
+  let expectedBundleId: string | null = null;
+  if (inFocusedMode()) {
+    expectedBundleId =
+      state.scope.mode === "target"
+        ? state.scope.bundleId
+        : `${state.route!.root}:${state.route!.relPath}`;
+    if (!state.packets.some((p) => p.bundleId === expectedBundleId)) {
+      missingTarget();
+      return;
+    }
+    if (state.refusal?.code === "view.target-not-found") {
+      state.refusal = null;
+    }
+  }
+
   const pane = document.getElementById("pane-scroll");
+  const activeFallbackId = expectedBundleId ?? state.packets[0]?.bundleId ?? "";
   const next = reconcileViewRefresh(
     {
-      activePacketId: state.activePacketId || null,
+      activePacketId: state.activePacketId || activeFallbackId || null,
       activeFileRel: state.activeFileRel || null,
       scrollTop: pane?.scrollTop ?? 0,
       activeRevision: state.activeRevision,
@@ -1820,7 +1862,7 @@ async function refreshFromServer(): Promise<void> {
     },
     state.packets,
   );
-  state.activePacketId = next.activePacketId ?? state.packets[0]?.bundleId ?? "";
+  state.activePacketId = next.activePacketId ?? activeFallbackId;
   state.activeFileRel = next.activeFileRel ?? "";
   state.activeRevision = next.activeRevision;
   state.pins = next.pins;
@@ -2688,6 +2730,7 @@ if (typeof document === "undefined") {
       currentScopedDecisions,
       scopedReceipts,
       openViewLink,
+      refreshFromServer,
       copyDeeplink,
       buildDecisionsMarkdown,
       inFocusedMode,

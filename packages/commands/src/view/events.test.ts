@@ -243,6 +243,44 @@ describe("scoped SSE updates", () => {
     expect(matchesScope("2026-12-23/standalone-note.md", scope)).toBe(true);
     expect(matchesScope(null, undefined)).toBe(true);
   });
+
+  test("continues emitting updates after a scoped directory is removed, recreated, and written", async () => {
+    const harnessDir = makeHarness();
+    const targetDir = join(harnessDir, "notes/2026-12-23/demo");
+    const hub = createViewEventHub(resolveViewRoots(harnessDir), {
+      scope: { root: "notes", relPath: "2026-12-23/demo" },
+    });
+    const seen: string[] = [];
+    let targetHit = Promise.withResolvers<string>();
+    let armed = false;
+    const unsubscribe = hub.subscribe((payload) => {
+      seen.push(payload);
+      if (armed && /event:\s*update/.test(payload)) targetHit.resolve(payload);
+    });
+    try {
+      await new Promise((done) => setTimeout(done, 150));
+
+      rmSync(targetDir, { recursive: true, force: true });
+      await new Promise((done) => setTimeout(done, 180));
+
+      const beforeUnrelated = seen.length;
+      writeFile(harnessDir, "notes/2026-12-23/other/changed.md", "# Unrelated\n");
+      await new Promise((done) => setTimeout(done, 180));
+      expect(seen.slice(beforeUnrelated)).toEqual([]);
+
+      armed = true;
+      targetHit = Promise.withResolvers<string>();
+      const marker = "RECREATED-SCOPED-SECRET";
+      writeFile(harnessDir, "notes/2026-12-23/demo/recreated.md", `# Recreated\n${marker}\n`);
+      const payload = await targetHit.promise;
+      expect(payload).toContain('data: {"type":"update"}');
+      expect(payload).not.toContain(marker);
+      expect(payload).not.toContain("recreated.md");
+    } finally {
+      unsubscribe();
+      hub.close();
+    }
+  }, 5_000);
 });
 
 describe("missing roots", () => {
@@ -277,13 +315,4 @@ describe("missing roots", () => {
       hub.close();
     }
   }, 5_000);
-
-  test("fails closed for null or empty filenames when a file scope filter is active", () => {
-    const scope = { root: "notes" as const, relPath: "2026-12-23/standalone-note.md" };
-    expect(matchesScope(null, scope)).toBe(false);
-    expect(matchesScope("", scope)).toBe(false);
-    expect(matchesScope("2026-12-23/other.md", scope)).toBe(false);
-    expect(matchesScope("2026-12-23/standalone-note.md", scope)).toBe(true);
-    expect(matchesScope(null, undefined)).toBe(true);
-  });
 });

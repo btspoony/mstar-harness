@@ -862,6 +862,9 @@ describe("app.ts focused target mode, current-packet rail, and deeplink sync", (
       decisions: Array<ViewPendingDecision & { id: string }>;
       activePacketId: string;
       activeFileRel: string;
+      activeRevision: string | null;
+      docs: Map<string, unknown>;
+      sseDirty: boolean;
       focusedDecisionId: string | null;
       lastSpotlightId: string | null;
       refusal: { status: number; code: string; path: string; reason: string; recovery: string } | null;
@@ -889,6 +892,7 @@ describe("app.ts focused target mode, current-packet rail, and deeplink sync", (
     scopedReceipts: () => Array<{ bundleId: string }>;
     buildDecisionsMarkdown: () => string;
     openViewLink: (rootRaw: string, rootRelPath: string, fragment?: string | null) => Promise<void>;
+    refreshFromServer: () => Promise<void>;
     copyDeeplink: () => Promise<void>;
     inFocusedMode: () => boolean;
     canShowBackToAll: () => boolean;
@@ -956,6 +960,9 @@ describe("app.ts focused target mode, current-packet rail, and deeplink sync", (
     rt.state.decisions = [];
     rt.state.activePacketId = "";
     rt.state.activeFileRel = "";
+    rt.state.activeRevision = null;
+    rt.state.docs.clear();
+    rt.state.sseDirty = false;
     rt.state.focusedDecisionId = null;
     rt.state.lastSpotlightId = null;
     rt.state.refusal = null;
@@ -1092,6 +1099,7 @@ describe("app.ts focused target mode, current-packet rail, and deeplink sync", (
       const copiedUrl = rt.buildDeeplinkUrl(pkt, "2026-12-23/alpha/prototypes/p2.html");
       expect(copiedUrl).toBe("http://127.0.0.1:4173/p/notes/2026-12-23/alpha?file=prototypes%2Fp2.html");
       expect(copiedUrl).not.toContain("token");
+      expect(copiedUrl).not.toContain("scope=locked");
 
       const actionsHtml = rt.renderMainHeaderActions(pkt, pkt.files[1]);
       expect(actionsHtml).toContain('id="copy-deeplink-btn"');
@@ -1100,6 +1108,155 @@ describe("app.ts focused target mode, current-packet rail, and deeplink sync", (
     } finally {
       if (originalWindow === undefined) delete (globalThis as { window?: unknown }).window;
       else (globalThis as { window?: unknown }).window = originalWindow;
+      resetFocused(rt);
+    }
+  });
+
+  test("buildDeeplinkUrl preserves scope=locked only in global mode and omits token", () => {
+    const rt = getFocusedRuntime();
+    resetFocused(rt);
+    const originalWindow = (globalThis as { window?: unknown }).window;
+    (globalThis as { window?: unknown }).window = {
+      location: { origin: "http://127.0.0.1:4173", pathname: "/p/notes/2026-12-23/alpha", search: "?token=secret&scope=locked" },
+    };
+    try {
+      const pkt = samplePackets()[0]!;
+      rt.state.packets = [pkt];
+      rt.state.route = { root: "notes", relPath: pkt.relPath };
+      rt.state.scopeLocked = true;
+
+      rt.state.scope = { mode: "all" };
+      const globalLockedUrl = rt.buildDeeplinkUrl(pkt, "2026-12-23/alpha/prototypes/p2.html");
+      expect(globalLockedUrl).toBe("http://127.0.0.1:4173/p/notes/2026-12-23/alpha?file=prototypes%2Fp2.html&scope=locked");
+      expect(globalLockedUrl).not.toContain("token");
+
+      rt.state.scope = { mode: "target", bundleId: pkt.bundleId };
+      const targetUrl = rt.buildDeeplinkUrl(pkt, "2026-12-23/alpha/prototypes/p2.html");
+      expect(targetUrl).toBe("http://127.0.0.1:4173/p/notes/2026-12-23/alpha?file=prototypes%2Fp2.html");
+      expect(targetUrl).not.toContain("scope=locked");
+      expect(targetUrl).not.toContain("token");
+    } finally {
+      if (originalWindow === undefined) delete (globalThis as { window?: unknown }).window;
+      else (globalThis as { window?: unknown }).window = originalWindow;
+      resetFocused(rt);
+    }
+  });
+
+  test("refreshFromServer shows view.target-not-found instead of falling back when a focused packet disappears", async () => {
+    const rt = getFocusedRuntime();
+    resetFocused(rt);
+    const originalDocument = (globalThis as { document?: unknown }).document;
+    const originalFetch = globalThis.fetch;
+    const makeStubEl = () => ({
+      innerHTML: "",
+      textContent: "",
+      value: "",
+      scrollTop: 0,
+      hidden: false,
+      style: {},
+      dataset: {} as Record<string, string>,
+      classList: { add: () => undefined, remove: () => undefined, toggle: () => undefined, contains: () => false },
+      setAttribute: () => undefined,
+      getAttribute: () => null,
+      insertAdjacentElement: () => undefined,
+      appendChild: () => undefined,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      closest: () => null,
+    });
+    const elements = new Map<string, ReturnType<typeof makeStubEl>>();
+    (globalThis as { document?: unknown }).document = {
+      documentElement: { dataset: {}, classList: { toggle: () => undefined }, setAttribute: () => undefined },
+      getElementById: (id: string) => {
+        let el = elements.get(id);
+        if (!el) {
+          el = makeStubEl();
+          elements.set(id, el);
+        }
+        return el;
+      },
+      createElement: () => makeStubEl(),
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    };
+    const [alpha, beta] = samplePackets();
+    let packetsResponse: { status: number; body: unknown } = {
+      status: 200,
+      body: { packets: [beta!], readOnly: false, scope: { mode: "all" } },
+    };
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url === "/api/packets") {
+        return new Response(JSON.stringify(packetsResponse.body), {
+          status: packetsResponse.status,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url === "/api/decisions") {
+        return new Response(JSON.stringify({ decisions: [], allDecisions: [], records: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ frontmatter: {}, toc: [], html: "<p>alpha</p>" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    try {
+      rt.state.apiMode = true;
+      rt.state.packets = [alpha!, beta!];
+      rt.state.scope = { mode: "all" };
+      rt.state.route = { root: "notes", relPath: alpha!.relPath };
+      rt.state.scopeLocked = true;
+      rt.state.activePacketId = alpha!.bundleId;
+      rt.state.activeFileRel = alpha!.files[1]!.relPath;
+      rt.state.activeRevision = "p2";
+      rt.state.docs.set(`notes:${alpha!.files[0]!.relPath}`, { html: "<p>cached</p>", toc: [] });
+      rt.state.sseDirty = true;
+
+      await rt.refreshFromServer();
+      expect(rt.state.activePacketId).toBe("");
+      expect(rt.state.activeFileRel).toBe("");
+      expect(rt.state.activeRevision).toBeNull();
+      expect(rt.state.docs.size).toBe(0);
+      expect(rt.state.sseDirty).toBe(false);
+      expect(rt.state.refusal?.status).toBe(404);
+      expect(rt.state.refusal?.code).toBe("view.target-not-found");
+      expect(rt.renderRefusalHtml(rt.state.refusal!)).not.toContain('href="/"');
+
+      packetsResponse = {
+        status: 200,
+        body: { packets: [alpha!, beta!], readOnly: false, scope: { mode: "all" } },
+      };
+      await rt.refreshFromServer();
+      expect(rt.state.refusal).toBeNull();
+      expect(rt.state.activePacketId).toBe(alpha!.bundleId);
+
+      packetsResponse = {
+        status: 404,
+        body: {
+          refusal: {
+            status: 404,
+            code: "view.target-not-found",
+            path: "/p/notes/2026-12-23/alpha",
+            reason: "target removed",
+            recovery: "fallback recovery",
+          },
+        },
+      };
+      rt.state.scope = { mode: "target", bundleId: alpha!.bundleId };
+      rt.state.scopeLocked = false;
+      await rt.refreshFromServer();
+      expect(rt.state.activePacketId).toBe("");
+      expect(rt.state.refusal?.status).toBe(404);
+      expect(rt.state.refusal?.code).toBe("view.target-not-found");
+      expect(rt.renderRefusalHtml(rt.state.refusal!)).not.toContain('href="/"');
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (originalDocument === undefined) delete (globalThis as { document?: unknown }).document;
+      else (globalThis as { document?: unknown }).document = originalDocument;
       resetFocused(rt);
     }
   });

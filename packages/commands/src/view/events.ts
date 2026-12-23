@@ -1,5 +1,5 @@
-import { existsSync, statSync, watch, type FSWatcher } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, watch, type FSWatcher } from "node:fs";
+import { dirname } from "node:path";
 import type { ViewRoot, ViewRoots } from "@mstar-harness/engine/view";
 
 const DEBOUNCE_MS = 40;
@@ -65,19 +65,8 @@ export function createViewEventHub(roots: ViewRoots, options?: ViewEventHubOptio
     debounces[type] = timer;
   };
 
-  const scopedTarget = scope ? join(roots[scope.root], scope.relPath) : undefined;
-  let scopedIsDir = false;
-  if (scopedTarget !== undefined) {
-    try {
-      scopedIsDir = statSync(scopedTarget).isDirectory();
-    } catch {
-      scopedIsDir = false;
-    }
-  }
-  const watchedRoots = scope !== undefined
-    ? [scopedIsDir ? scopedTarget! : roots[scope.root]]
-    : Object.values(roots);
-  const activeFilter = scopedIsDir ? undefined : scope;
+  const watchedRoots = scope !== undefined ? [roots[scope.root]] : Object.values(roots);
+  const activeFilter = scope;
   const rootWatches: RootWatch[] = watchedRoots.map((root) => ({
     root,
     watcher: undefined,
