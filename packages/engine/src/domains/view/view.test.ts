@@ -739,7 +739,7 @@ describe("owner-decisions append-only store", () => {
     expect(state.active.map((record) => record.decisionId)).toEqual([second.decisionId]);
   });
 
-  test("parses explicit receipt_id values and continues legacy bundle ordinals", () => {
+  test("parses explicit receipt_id values, ignores blocks without receipt_id, and counts only valid records", () => {
     const harnessDir = makeHarness();
     seedHarness(harnessDir);
     const roots = resolveViewRoots(harnessDir);
@@ -772,11 +772,24 @@ target_revision: "r2"
 action: "approve"
 decided_at: "2026-12-23T00:01:00.000Z"
 \`\`\`
+
+## Owner decision
+
+\`\`\`yaml
+decision_id: "dec-explicit-two"
+receipt_id: "OD-009"
+bundle_id: ${JSON.stringify(packet.bundleId)}
+decision_key: "approve"
+target_revision: "r2"
+action: "approve"
+decided_at: "2026-12-23T00:02:00.000Z"
+\`\`\`
 `,
       "utf8",
     );
     let state = readOwnerDecisions(packet.bundleDir);
-    expect(state.records.map((record) => record.receiptId)).toEqual(["OD-007", "OD-002"]);
+    expect(state.records.map((record) => record.receiptId)).toEqual(["OD-007", "OD-009"]);
+    expect(state.records.map((record) => record.decisionKey)).toEqual(["timeout-ux", "approve"]);
     const next = appendOwnerDecision(packet.bundleDir, {
       bundleId: packet.bundleId,
       decisionKey: "timeout-ux",
@@ -786,7 +799,7 @@ decided_at: "2026-12-23T00:01:00.000Z"
     });
     expect(next.receiptId).toBe("OD-003");
     state = readOwnerDecisions(packet.bundleDir);
-    expect(state.records.map((record) => record.receiptId)).toEqual(["OD-007", "OD-002", "OD-003"]);
+    expect(state.records.map((record) => record.receiptId)).toEqual(["OD-007", "OD-009", "OD-003"]);
   });
 
   test("refuses a symlinked owner-decisions.md and leaves the external target unchanged", () => {

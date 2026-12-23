@@ -201,19 +201,15 @@ function formatReceiptId(ordinal: number): string {
   return `OD-${String(ordinal).padStart(3, "0")}`;
 }
 
-function parseRecord(data: Record<string, unknown>, fallbackOrdinal: number): OwnerDecisionRecord | null {
+function parseRecord(data: Record<string, unknown>): OwnerDecisionRecord | null {
   const decisionId = asString(data.decision_id);
-  const explicitReceiptId = asString(data.receipt_id);
-  const receiptId =
-    explicitReceiptId !== undefined && explicitReceiptId.length > 0
-      ? explicitReceiptId
-      : formatReceiptId(fallbackOrdinal);
+  const receiptId = asString(data.receipt_id);
   const bundleId = asString(data.bundle_id);
   const decisionKey = asString(data.decision_key);
   const targetRevision = asString(data.target_revision);
   const action = asString(data.action);
   const decidedAt = asString(data.decided_at);
-  if (!decisionId || !bundleId || !decisionKey || !targetRevision || !action || !decidedAt) return null;
+  if (!decisionId || !receiptId || !bundleId || !decisionKey || !targetRevision || !action || !decidedAt) return null;
   const record: OwnerDecisionRecord = { decisionId, receiptId, bundleId, decisionKey, targetRevision, action, decidedAt };
   const selectedOption = asString(data.selected_option);
   const note = asString(data.note);
@@ -230,7 +226,7 @@ function parseRecords(content: string): OwnerDecisionRecord[] {
     try {
       const data = parseYaml(match[1]!);
       if (typeof data !== "object" || data === null) continue;
-      const record = parseRecord(data as Record<string, unknown>, records.length + 1);
+      const record = parseRecord(data as Record<string, unknown>);
       if (record) records.push(record);
     } catch {
       continue;

@@ -265,14 +265,14 @@ function isOlderTargetRevision(previous: string, current: string): boolean {
   if (previous === current) return false;
   const prior = revisionTokens(previous);
   const next = revisionTokens(current);
-  if (!prior || !next || prior.size !== next.size) return false;
-  let older = false;
-  for (const [tag, value] of next) {
-    const priorValue = prior.get(tag);
-    if (priorValue === undefined || priorValue > value) return false;
-    if (priorValue < value) older = true;
+  if (!prior || !next) return false;
+  let newer = prior.size < next.size;
+  for (const [tag, priorValue] of prior) {
+    const nextValue = next.get(tag);
+    if (nextValue === undefined || priorValue > nextValue) return false;
+    if (priorValue < nextValue) newer = true;
   }
-  return older;
+  return newer;
 }
 
 function actionAllowed(decision: ViewPendingDecision, action: string, selectedOption: string | undefined): boolean {
