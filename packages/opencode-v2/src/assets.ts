@@ -116,8 +116,7 @@ export function loadAgentsFromDir(agentsDirPath: string): Record<string, JsonObj
     // attributes the violation to this asset (path, document line and fix).
     // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md
     const parsed = parseSimpleFrontmatter(frontmatter, filePath);
-    const parsedName = typeof parsed.name === "string" ? parsed.name : "";
-    const id = parsedName || file.replace(/\.md$/, "");
+    const id = file.replace(/\.md$/, "");
 
     result[id] = {
       ...parsed,
@@ -248,7 +247,9 @@ export function projectAgentDefinition(raw: JsonObject): ProjectedAgent {
     projected[key] = value;
   }
 
-  projected.system = typeof raw.prompt === "string" ? raw.prompt : "";
+  if (typeof raw.prompt === "string" && raw.prompt.trim() !== "") {
+    projected.system = raw.prompt;
+  }
   delete projected.mode;
   if (isV2AgentMode(raw.mode)) {
     projected.mode = raw.mode;

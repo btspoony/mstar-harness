@@ -2,7 +2,7 @@
  * one-line-role-shells.test.ts — Guard: every leaf host shell carries one
  * operative direct binding plus host-required metadata. Expected role ids come
  * from the engine's canonical inventory, never a second hand-maintained list.
- * Covers root agents, Codex, Antigravity (agy) and the OpenCode direct overlays.
+ * Covers root agents, Codex, Antigravity (agy) and the OpenCode primary overlay.
  * see docs/adr/implemented/architecture/2026-12-09-one-line-agent-role-binding.md
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -13,8 +13,7 @@ import { CANONICAL_ROLE_IDS, LEAD_ROLE_ID } from "../packages/engine/src/domains
 
 const ROOT = join(import.meta.dir, "..");
 const LEAF_ROLE_IDS = CANONICAL_ROLE_IDS.filter((roleId) => roleId !== LEAD_ROLE_ID).sort();
-const DIRECT_OVERLAYS = ["packages/opencode-v2/agents/drt.md"] as const;
-const LEAD_OVERLAYS = ["packages/opencode-v2/agents/project-manager.md"] as const;
+const PRIMARY_OVERLAYS = ["packages/opencode-v2/agents/orchestrator.md"] as const;
 
 const ROUTING_PROCEDURE =
   /Boot|Mandatory First Steps|references\/|mstar-harness-core|mstar-host|Completion Report|Do not spawn|Morning Star Role Binding/;
@@ -282,36 +281,18 @@ describe("Antigravity custom agent definitions", () => {
   }
 });
 
-describe("OpenCode primary direct overlays", () => {
-  const shells = DIRECT_OVERLAYS.map((file) => ({ file, ...readShell(file) }));
+describe("OpenCode primary overlays", () => {
+  const shells = PRIMARY_OVERLAYS.map((file) => ({ file, ...readShell(file) }));
 
   for (const { file, frontmatter, body } of shells) {
-    test(`${file}: direct identity and permission, no direct procedure`, () => {
-      expect(frontmatter.name).toBe("drt");
-      expect(frontmatter.mode).toBe("primary");
-      expect(frontmatter.tools).toEqual({ write: true, edit: true, bash: true });
-      expect(record(frontmatter.permission, file).task).toEqual({ "*": "deny" });
-      const line = operativeLine(body, file);
-      expect(parseDirective(line)).toEqual({ roleId: null });
-      expect(namedRoleIds(line)).toEqual([]);
-      expect(line).not.toMatch(ROUTING_PROCEDURE);
-    });
-  }
-});
-
-describe("OpenCode primary lead overlays", () => {
-  const shells = LEAD_OVERLAYS.map((file) => ({ file, ...readShell(file) }));
-
-  for (const { file, frontmatter, body } of shells) {
-    test(`${file}: lead identity, delegation profile and one-line entry binding`, () => {
-      expect(frontmatter.name).toBe(LEAD_ROLE_ID);
+    test(`${file}: orchestrator primary identity, permissions and non-overriding instructions`, () => {
+      expect(frontmatter.name).toBe("Orchestrator");
       expect(frontmatter.mode).toBe("primary");
       expect(frontmatter.tools).toEqual({ write: true, edit: true, bash: true });
       expect(record(frontmatter.permission, file).task).toEqual({ "*": "allow" });
-      const line = operativeLine(body, file);
-      expect(line).toBe("Use the pm skill.");
-      expect(namedRoleIds(line)).toEqual([]);
-      expect(line).not.toMatch(ROUTING_PROCEDURE);
+      expect(frontmatter.instructions).toBe("Use the orche skill.");
+      expect(frontmatter).not.toHaveProperty("system");
+      expect(body.trim()).toBe("");
     });
   }
 });
@@ -325,8 +306,8 @@ const MIRRORS = [
 /** The OpenCode V2 surface merges its own package overlays, so parity compares
  * its mirror against the overlay that generates it.
  * see packages/opencode-v2/scripts/bundle-harness-assets.ts */
-const MIRROR_OVERLAYS: Readonly<Record<string, { drt: string; lead: string }>> = {
-  "packages/opencode-v2/harness-agents": { drt: DIRECT_OVERLAYS[0], lead: LEAD_OVERLAYS[0] },
+const MIRROR_OVERLAYS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  "packages/opencode-v2/harness-agents": { orchestrator: PRIMARY_OVERLAYS[0] },
 };
 
 function generatedFailure(mirror: string, packageName: string, error: unknown): never {
@@ -403,7 +384,7 @@ describe("generated host mirrors", () => {
   for (const mirror of MIRRORS) {
     const packageName = mirror.split("/")[1]!;
     const overlays = MIRROR_OVERLAYS[mirror];
-    const expected = [...LEAF_ROLE_IDS, ...(overlays === undefined ? [] : ["drt", "project-manager"])].sort();
+    const expected = [...LEAF_ROLE_IDS, ...(overlays === undefined ? [] : Object.keys(overlays))].sort();
 
     test(`${mirror}: generated mirror is present`, () => {
       if (!existsSync(join(ROOT, mirror))) {
@@ -426,10 +407,11 @@ describe("generated host mirrors", () => {
     }
 
     if (overlays !== undefined) {
-      test(`${mirror}: carries primary overlays from its own canonical shells`, () => {
-        shellParity(mirror, "drt.md", overlays.drt);
-        shellParity(mirror, "project-manager.md", overlays.lead);
-      });
+      for (const [overlay, canonical] of Object.entries(overlays)) {
+        test(`${mirror}: carries primary overlay ${overlay} from its own canonical shell`, () => {
+          shellParity(mirror, `${overlay}.md`, canonical);
+        });
+      }
     }
   }
 });

@@ -1,33 +1,69 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { Effect } from "effect";
 import type { Plugin as EffectPlugin } from "@opencode/plugin/effect";
 import type { Context } from "@opencode/plugin/effect/plugin";
 
 import plugin from "./entry";
 
+const tempDirs: string[] = [];
+const makeTmpDir = (prefix: string) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+};
+
+let previousXdgConfigHome: string | undefined;
+let isolatedConfigHome = "";
+
+beforeEach(() => {
+  previousXdgConfigHome = process.env.XDG_CONFIG_HOME;
+  isolatedConfigHome = makeTmpDir("opencode-v2-entry-config-");
+  process.env.XDG_CONFIG_HOME = isolatedConfigHome;
+});
+
+afterEach(() => {
+  if (previousXdgConfigHome === undefined) delete process.env.XDG_CONFIG_HOME;
+  else process.env.XDG_CONFIG_HOME = previousXdgConfigHome;
+  for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
 const makeContext = (userPreseed: Record<string, Record<string, unknown>> = {}) => {
+  const projectDir = makeTmpDir("opencode-v2-entry-project-");
   const agents = new Map<string, Record<string, unknown>>([
-    ["project-manager", { name: "project-manager", model: "user/provider-model", ...userPreseed["project-manager"] }],
+    ["orchestrator", { name: "Orchestrator", model: "user/provider-model", ...userPreseed["orchestrator"] }],
   ]);
   for (const [id, def] of Object.entries(userPreseed)) {
-    if (id !== "project-manager") agents.set(id, { name: id, ...def });
+    if (id !== "orchestrator") agents.set(id, { name: id, ...def });
   }
   const commands = new Map<string, unknown>();
   const skills = new Map<string, unknown>();
+  const defaultCalls: Array<string | undefined> = [];
   let agentUpdates = 0;
   let commandAdds = 0;
   let skillAdds = 0;
 
   return {
     context: {
+      location: { directory: projectDir },
       agent: {
-        transform: (update: (editor: { update: (id: string, fn: (agent: Record<string, unknown>) => void) => void }) => void) =>
+        transform: (
+          update: (editor: {
+            update: (id: string, fn: (agent: Record<string, unknown>) => void) => void;
+            default: (id: string | undefined) => void;
+          }) => void,
+        ) =>
           Effect.sync(() => update({
             update: (id, fn) => {
               agentUpdates += 1;
               const current = agents.get(id) ?? { name: id };
               fn(current);
               agents.set(id, current);
+            },
+            default: (id) => {
+              defaultCalls.push(id);
             },
           })).pipe(Effect.as({ dispose: Effect.void })),
       },
@@ -56,9 +92,11 @@ const makeContext = (userPreseed: Record<string, Record<string, unknown>> = {}) 
         hook: () => Effect.succeed({ dispose: Effect.void }),
       },
     } as unknown as Context,
+    projectDir,
     agents,
     commands,
     skills,
+    defaultCalls,
     counts: () => ({ agentUpdates, commandAdds, skillAdds }),
   };
 };
@@ -77,14 +115,13 @@ describe("OpenCode V2 native entry registration", () => {
   test("a preconfigured stricter user permission rule survives registration as the last (winning) rule", async () => {
     const userDeny = { action: "shell", resource: "*", effect: "deny" };
     const fixture = makeContext({
-      "project-manager": {
-        name: "project-manager",
+      orchestrator: {
         permissions: [userDeny],
       },
     });
     await runSetup(fixture.context);
 
-    const registered = fixture.agents.get("project-manager") as {
+    const registered = fixture.agents.get("orchestrator") as {
       permissions?: Array<{ action: string; resource: string; effect: string }>;
     };
     expect(Array.isArray(registered.permissions)).toBe(true);
@@ -102,7 +139,7 @@ describe("OpenCode V2 native entry registration", () => {
     const fixture = makeContext();
     await runSetup(fixture.context);
 
-    expect(fixture.agents.get("project-manager")?.model).toBe("user/provider-model");
+    expect(fixture.agents.get("orchestrator")?.model).toBe("user/provider-model");
     expect(fixture.agents.size).toBeGreaterThan(0);
     expect(fixture.commands.size).toBeGreaterThan(0);
     expect(fixture.skills.size).toBeGreaterThan(0);
@@ -130,6 +167,43 @@ describe("OpenCode V2 native entry registration", () => {
     expect(fixture.counts().agentUpdates).toBe(firstCounts.agentUpdates * 2);
     expect(fixture.counts().commandAdds).toBe(firstCounts.commandAdds * 2);
     expect(fixture.counts().skillAdds).toBe(firstCounts.skillAdds * 2);
-    expect(fixture.agents.get("project-manager")?.model).toBe("user/provider-model");
+    expect(fixture.agents.get("orchestrator")?.model).toBe("user/provider-model");
+  });
+
+  test("selects orchestrator as default when no explicit default_agent is configured", async () => {
+    const fixture = makeContext();
+    await runSetup(fixture.context);
+    expect(fixture.defaultCalls).toEqual(["orchestrator"]);
+  });
+
+  test("respects an explicit project default_agent instead of overriding it", async () => {
+    const fixture = makeContext();
+    fs.writeFileSync(
+      path.join(fixture.projectDir, "opencode.json"),
+      JSON.stringify({ default_agent: "build" }),
+      "utf8",
+    );
+    await runSetup(fixture.context);
+    expect(fixture.defaultCalls).toEqual([]);
+  });
+
+  test("respects an explicit global default_agent instead of overriding it", async () => {
+    const globalDir = path.join(isolatedConfigHome, "opencode");
+    fs.mkdirSync(globalDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(globalDir, "opencode.json"),
+      JSON.stringify({ default_agent: "build" }),
+      "utf8",
+    );
+    const fixture = makeContext();
+    await runSetup(fixture.context);
+    expect(fixture.defaultCalls).toEqual([]);
+  });
+
+  test("treats malformed config without a usable default_agent as unset", async () => {
+    const fixture = makeContext();
+    fs.writeFileSync(path.join(fixture.projectDir, "opencode.json"), "{not json", "utf8");
+    await runSetup(fixture.context);
+    expect(fixture.defaultCalls).toEqual(["orchestrator"]);
   });
 });

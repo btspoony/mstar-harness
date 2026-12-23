@@ -5,7 +5,8 @@
  * - `dist/effect/plugin.d.ts:62-66`: `Plugin` has `id` and `effect`, and
  *   `Plugin.define(plugin)` is the constructor;
  * - `dist/effect/agent.d.ts:5-14`: `ctx.agent.transform(editor => ...)`, with
- *   `AgentEditor.update(id, fn)` as its upsert operation;
+ *   `AgentEditor.update(id, fn)` as its upsert operation and
+ *   `AgentEditor.default(id)` as its default-agent selection;
  * - `dist/effect/command.d.ts:12-22`: `ctx.command.transform(editor => ...)`,
  *   with `CommandEditor.add(definition)`;
  * - `dist/effect/skill.d.ts:5-14`: `ctx.skill.transform(editor => ...)`, with
@@ -15,6 +16,8 @@
  * These editor transform calls are the exact 2.5.1 registration surface.
  */
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { Plugin as NativePlugin, Skill } from "@opencode/plugin/effect";
 import type { Context } from "@opencode/plugin/effect/plugin";
 import { Effect } from "effect";
@@ -39,9 +42,34 @@ type BundledAssets = {
   skillContent: Record<string, string>;
 };
 
+/** True when the project or global OpenCode config sets a non-empty string
+ * `default_agent`; missing or unparseable config counts as unset. */
+export function hasExplicitDefaultAgent(directory?: string): boolean {
+  const globalConfigDir = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
+  const candidates = [
+    path.join(directory ?? "", "opencode.json"),
+    path.join(globalConfigDir, "opencode", "opencode.json"),
+  ];
+  return candidates.some((filePath) => {
+    try {
+      const parsed: unknown = JSON.parse(fs.readFileSync(filePath, "utf8"));
+      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+      const value = (parsed as Record<string, unknown>).default_agent;
+      return typeof value === "string" && value.trim() !== "";
+    } catch {
+      return false;
+    }
+  });
+}
+
 /** Register a preloaded immutable asset snapshot. Editor callbacks only mutate
  * their in-memory registrations; all package files were read before they run. */
-export function registerAssets(context: Context, assets: BundledAssets): Effect.Effect<void, never, Scope.Scope> {
+export function registerAssets(
+  context: Context,
+  assets: BundledAssets,
+  deps: { hasExplicitDefaultAgent?: (directory?: string) => boolean } = {},
+): Effect.Effect<void, never, Scope.Scope> {
+  const explicitDefaultAgent = deps.hasExplicitDefaultAgent ?? hasExplicitDefaultAgent;
   return Effect.gen(function* () {
     yield* context.agent.transform((editor) => {
       for (const [roleId, raw] of Object.entries(assets.agents)) {
@@ -62,6 +90,12 @@ export function registerAssets(context: Context, assets: BundledAssets): Effect.
           }
           Object.assign(current, merged);
         });
+      }
+      if (
+        Object.hasOwn(assets.agents, "orchestrator") &&
+        !explicitDefaultAgent(context.location?.directory)
+      ) {
+        editor.default("orchestrator");
       }
     });
 
