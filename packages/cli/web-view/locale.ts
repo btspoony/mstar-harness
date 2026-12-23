@@ -202,14 +202,13 @@ export function localizeDecision<T extends ViewPendingDecision>(
   locale: Locale,
 ): T {
   if (locale !== "zh" || decision.kind !== "approval" || decision.decisionKey !== "approve") return decision;
+  const approvalFile = decision.approvalFile;
+  if (approvalFile !== "goal-contract.md" && approvalFile !== "delivery-compass.md") return decision;
   const dict = dictionaries.zh;
-  let title: string | undefined;
-  if (decision.title === "Approve Goal Contract") title = dict.approvalGoalContractTitle;
-  else if (decision.title === "Approve Delivery Compass") title = dict.approvalDeliveryCompassTitle;
-  if (title === undefined) return decision;
-  const match = /^Approve (goal-contract\.md|delivery-compass\.md) at (.+)\.$/.exec(decision.prompt);
-  const prompt = match
-    ? dict.approvalPrompt.replace("{file}", match[1]!).replace("{revision}", match[2]!)
-    : decision.prompt;
+  const title =
+    approvalFile === "goal-contract.md" ? dict.approvalGoalContractTitle : dict.approvalDeliveryCompassTitle;
+  const prompt = dict.approvalPrompt
+    .replace("{file}", approvalFile)
+    .replace("{revision}", decision.targetRevision);
   return { ...decision, title, prompt };
 }

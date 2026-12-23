@@ -511,7 +511,7 @@ describe("buildPacketIndex", () => {
 });
 
 describe("renderViewMarkdown", () => {
-  test("renders offline GFM, a collapsible frontmatter card, heading TOC, and language-tagged code blocks", () => {
+  test("renders offline GFM, returns frontmatter data without injecting a card, heading TOC, and language-tagged code blocks", () => {
     const harnessDir = makeHarness();
     const roots = resolveViewRoots(harnessDir);
     const document = renderViewMarkdown({
@@ -539,8 +539,9 @@ const gap = 12;
     });
 
     expect(document.frontmatter).toEqual({ revision: "r2", status: "ready-for-review" });
-    expect(document.html).toContain("<details");
-    expect(document.html).toContain("ready-for-review");
+    expect(document.html).not.toContain("<details");
+    expect(document.html).not.toContain("frontmatter");
+    expect(document.html).not.toContain("ready-for-review");
 
     const layout = document.toc.find((entry) => entry.id === "layout-architecture");
     expect(layout?.text).toBe("Layout Architecture");
@@ -680,16 +681,40 @@ describe("extractPendingDecisions", () => {
     expect(choice?.options.find((option) => option.id === "B")?.recommended).toBe(false);
   });
 
-  test("extracts iteration choices and open steering memos verbatim while ignoring resolved memos", () => {
+  test("returns no decisions for iteration packets and never reads their owner-decisions.md", () => {
+    const harnessDir = makeHarness();
+    seedHarness(harnessDir);
+    const iteration = packetFor(resolveViewRoots(harnessDir), "iterations");
+    const outside = join(dirname(harnessDir), "outside-iteration-decisions.md");
+    writeFileSync(outside, "## Owner decision\n", "utf8");
+    symlinkSync(outside, join(iteration.bundleDir, "owner-decisions.md"));
+
+    expect(extractDecisions(iteration)).toEqual([]);
+    expect(extractPendingDecisions(iteration)).toEqual([]);
+  });
+
+  test("keeps standalone dated notes browse-only without reading a shared owner-decisions.md", () => {
+    const harnessDir = makeHarness();
+    seedHarness(harnessDir);
+    writeFixture(harnessDir, "notes/2026-12-23/standalone-note.md", "# Standalone Note\n");
+    const roots = resolveViewRoots(harnessDir);
+    const standalone = buildPacketIndex(roots).find(
+      (packet) => packet.root === "notes" && packet.relPath === "2026-12-23/standalone-note.md",
+    );
+    expect(standalone?.standalone).toBe(true);
+    if (!standalone) throw new Error("expected standalone note packet");
+    const outside = join(dirname(harnessDir), "outside-standalone-decisions.md");
+    writeFileSync(outside, "## Owner decision\n", "utf8");
+    symlinkSync(outside, join(standalone.bundleDir, "owner-decisions.md"));
+
+    expect(extractDecisions(standalone)).toEqual([]);
+    expect(extractPendingDecisions(standalone)).toEqual([]);
+  });
+
+  test("extracts open steering memos verbatim while ignoring resolved memos", () => {
     const harnessDir = makeHarness();
     seedHarness(harnessDir);
     const roots = resolveViewRoots(harnessDir);
-
-    const lock = extractPendingDecisions(packetFor(roots, "iterations")).find(
-      (decision) => decision.decisionKey === "lock-direction",
-    );
-    expect(lock?.kind).toBe("choice");
-    expect(lock?.options.map((option) => option.id)).toEqual(["lock"]);
 
     const steering = extractPendingDecisions(packetFor(roots, "evidence")).filter(
       (decision) => decision.kind === "steering",
@@ -744,11 +769,32 @@ decisions:
     const roots = resolveViewRoots(harnessDir);
     const pending = extractPendingDecisions(packetFor(roots, "notes"));
     const approval = pending.find((decision) => decision.kind === "approval");
+    expect(approval?.approvalFile).toBe("goal-contract.md");
     expect(approval?.options.map((option) => option.id)).toEqual(["approve", "request-changes"]);
     expect(approval?.options.find((option) => option.id === "approve")?.recommended).toBe(true);
     const choice = pending.find((decision) => decision.decisionKey === "timeout-ux");
     expect(choice?.prompt).toBe("Select how checkout behaves after a payment provider timeout.");
     expect(choice?.options.map((option) => option.label)).toEqual(["Inline retry banner", "Modal dialog with countdown"]);
+  });
+
+  test("tags delivery-compass approvals with structured approvalFile metadata", () => {
+    const harnessDir = makeHarness();
+    writeFixture(
+      harnessDir,
+      "notes/2026-12-23/compass/delivery-compass.md",
+      `---
+iteration_id: iter-20261220-billing
+decisions: []
+---
+# Delivery Compass
+`,
+    );
+    const packet = packetFor(resolveViewRoots(harnessDir), "notes");
+    const approvals = extractDecisions(packet).filter((decision) => decision.kind === "approval");
+    expect(approvals.length).toBe(1);
+    expect(approvals[0]?.decisionKey).toBe("approve");
+    expect(approvals[0]?.approvalFile).toBe("delivery-compass.md");
+    expect(approvals[0]?.targetRevision).toBe("r1");
   });
 
   test("extractDecisions keeps decided approvals while extractPendingDecisions filters them", () => {

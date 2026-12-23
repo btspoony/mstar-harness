@@ -105,6 +105,7 @@ export type ViewPendingDecision = {
   decisionKey: string;
   targetRevision: string;
   kind: "choice" | "approval" | "steering" | "lock";
+  approvalFile?: "goal-contract.md" | "delivery-compass.md";
   title: string;
   prompt: string;
   options: ViewDecisionOption[];

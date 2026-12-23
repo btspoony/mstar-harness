@@ -28,33 +28,44 @@ describe("R3: session locale override", () => {
     expect(resolveSessionLocale("zh", memoryStorage(), "en-GB")).toBe("zh");
   });
 
-  test("localizes the system approval title and prompt under zh while preserving authored decisions", () => {
+  test("localizes system approvals from structured approvalFile and targetRevision while preserving authored decisions", () => {
+    const options = [
+      { id: "approve", label: "Approve", recommended: true },
+      { id: "request-changes", label: "Request changes", recommended: false },
+    ];
     const approval = {
       bundleId: "notes:demo",
       decisionKey: "approve",
       targetRevision: "r1+p2",
       kind: "approval" as const,
+      approvalFile: "goal-contract.md" as const,
       title: "Approve Goal Contract",
       prompt: "Approve goal-contract.md at r1+p2.",
-      options: [
-        { id: "approve", label: "Approve", recommended: true },
-        { id: "request-changes", label: "Request changes", recommended: false },
-      ],
+      options,
     };
     const zh = localizeDecision(approval, "zh");
     expect(zh.title).toBe("批准目标契约");
     expect(zh.prompt).toBe("批准 goal-contract.md（r1+p2）。");
     expect(localizeDecision(approval, "en")).toEqual(approval);
 
-    const compass = { ...approval, title: "Approve Delivery Compass", prompt: "Approve delivery-compass.md at r2." };
+    const compass = {
+      ...approval,
+      targetRevision: "r2",
+      approvalFile: "delivery-compass.md" as const,
+      title: "Approve Goal Contract",
+      prompt: "English chrome text must not drive zh localization.",
+    };
     expect(localizeDecision(compass, "zh").title).toBe("批准交付指南");
     expect(localizeDecision(compass, "zh").prompt).toBe("批准 delivery-compass.md（r2）。");
 
     const authored = {
-      ...approval,
-      decisionKey: "custom-approval",
-      title: "Approve the pricing matrix",
-      prompt: "Keep this authored prompt verbatim.",
+      bundleId: "notes:demo",
+      decisionKey: "approve",
+      targetRevision: "r3",
+      kind: "approval" as const,
+      title: "Approve Goal Contract",
+      prompt: "Approve goal-contract.md at r3.",
+      options,
     };
     expect(localizeDecision(authored, "zh")).toEqual(authored);
   });

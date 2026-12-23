@@ -130,6 +130,7 @@ function activeDecisions(packet: ViewPacket): OwnerDecisionRecord[] {
 
 /** Extract authored choices, revision approval, and open steering memos for a packet, decided or not. */
 export function extractDecisions(packet: ViewPacket): ViewPendingDecision[] {
+  if (packet.root === "iterations" || packet.standalone === true) return [];
   const targetRevision = targetRevisionFor(packet);
   const decisions: ViewPendingDecision[] = [];
 
@@ -158,14 +159,16 @@ export function extractDecisions(packet: ViewPacket): ViewPendingDecision[] {
     const confirmed =
       asString(fm.confirmation_status) === "owner-confirmed" || asString(fm.status) === "locked";
     if (!confirmed) {
-      const title = contractFile.relPath === "goal-contract.md" ? "Approve Goal Contract" : "Approve Delivery Compass";
+      const approvalFile = contractFile.relPath === "goal-contract.md" ? "goal-contract.md" : "delivery-compass.md";
+      const title = approvalFile === "goal-contract.md" ? "Approve Goal Contract" : "Approve Delivery Compass";
       decisions.push({
         bundleId: packet.bundleId,
         decisionKey: "approve",
         targetRevision,
         kind: "approval",
+        approvalFile,
         title,
-        prompt: `Approve ${contractFile.relPath} at ${targetRevision}.`,
+        prompt: `Approve ${approvalFile} at ${targetRevision}.`,
         options: [
           { id: "approve", label: "Approve", recommended: true },
           { id: "request-changes", label: "Request changes", recommended: false },
@@ -207,6 +210,7 @@ export function extractDecisions(packet: ViewPacket): ViewPendingDecision[] {
 
 /** Extract authored choices, revision approval, and open steering memos that remain undecided. */
 export function extractPendingDecisions(packet: ViewPacket): ViewPendingDecision[] {
+  if (packet.root === "iterations" || packet.standalone === true) return [];
   const decided = activeDecisions(packet);
   return extractDecisions(packet).filter(
     (decision) =>
