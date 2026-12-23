@@ -83,7 +83,7 @@ When resume is unavailable, PM may dispatch **one** implementer for **2–3** ti
 - Implementer completes tasks **in order** in one session
 - PM still runs **per-task** `review-package` + the selected task review after each task (or after batch if PM documents per-task SHAs in Assignment)
 
-Max **3** tasks per micro-batch without user override. See `project-manager.md` batch sizing.
+Max **3** tasks per micro-batch without user override. See `skills/pm/references/operating-contract.md` § PM Task Board Contract.
 
 ## Host mapping
 

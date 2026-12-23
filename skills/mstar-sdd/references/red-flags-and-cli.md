@@ -9,7 +9,7 @@
 - Skip a selected task review, accept a missing verdict, or accept the L2 verdict from the message alone / write L2 output to the implementer's `task-N-report.md`
 - Mark a task complete or release dependents while a selected L2 review's scope is uncovered
 - Re-dispatch tasks listed complete in the ledger
-- PM thread implements outside the bounded-lead rule (`mstar-roles/references/project-manager.md` § PM Execution Boundary)
+- PM thread implements outside the bounded-lead rule (`skills/pm/SKILL.md` § PM Execution Boundary)
 - Sticky **resume** for task reviewers; resume implementer without `host_agent_id` in `implementer-session.json`
 
 ## CLI

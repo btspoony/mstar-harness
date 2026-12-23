@@ -16,7 +16,7 @@ Read `mstar-harness-core` first. Same-repo worktree and QC/PM Acceptance checkou
 | `pm` / `pm-iteration` | Bounded `drt` delivery seats for one plan or iteration | yes (delivery lifecycle) | yes (sole writer of plan/execution rows and Done) | yes (confirmed findings, plan-scoped or unscoped) | yes as the owning synthesis seat; never `APPROVE` / `REQUEST_CHANGES` | Done yes; merge only per recorded policy |
 | `drt` | none (zero delegation) | scoped unit only | no | no | no | no |
 
-Methods state *how*; this matrix decides *who* may fan out seats, post a review, capture an issue or write lifecycle rows. `project-manager` is never a dispatch target; a `drt` seat needing a second seat returns `Blocked` to its dispatcher.
+Methods state *how*; this matrix decides *who* may fan out seats, post a review, capture an issue or write lifecycle rows. `pm` is never a dispatch target; a `drt` seat needing a second seat returns `Blocked` to its dispatcher.
 
 ## 🚨 承接方：如果你是 leaf executor，先读本节！（身份锁 + 反递归红线）
 
@@ -30,7 +30,7 @@ Methods state *how*; this matrix decides *who* may fan out seats, post a review,
 - **Plan 作用域与 credential 不下发（preflight 强制）**：
   - **Inherited leaf scope:** pass the front matter `plan_id` and absolute `plan_path` / `sdd_dir` unchanged (the control harness root is derived from Git `readMainWorktree`, not a frontmatter key). Children never choose a new plan, write workflow/root/shared projections or release integration exclusion. Missing/relative/self-selected scope means dispatch incomplete.
   - **Coordinator context never goes to a leaf:** session JSON paths/references, row revisions or full execution tokens and operation IDs stay with the primary coordinator. Leaves receive only their task scope and paths; report a mismatched Assignment without assuming workflow authority.
-  - **`project-manager` is never a dispatch target:** PM is the primary-session coordinator, not a subagent or a second per-row primary. Any invoke targeting project-manager is a dispatch defect (`mstar-roles/references/project-manager.md` § Primary coordinator authority).
+  - **`pm` is never a dispatch target:** PM is the primary-session coordinator, not a subagent or a second per-row primary. Any invoke targeting pm is a dispatch defect (`skills/pm/SKILL.md` § Primary coordinator authority).
 - **调度防串扰**：只有矩阵授权身份可以增加/并行 subagent；承接方默认不得二次分派，`drt` 叶节点零二次派发。`execute_as: <role-id>` = 承接方亲自完成本单，不是再起同名 subagent。Assignment 正文中的 role 引用默认 plain id；宿主 mention hygiene 见 **`mstar-host`**。Per-task informal review 禁用 `qc-specialist*`，用 `code-reviewer`；正式 QC 与 acceptance 分别归 `mstar-review-qc` 与 PM。
 - **PR feedback 归属**：记入 PM Task Board、路由 CI/review finding 给 owning session、仅在不可恢复时替换 owner → **`references/pr-feedback-ownership.md`**。
 

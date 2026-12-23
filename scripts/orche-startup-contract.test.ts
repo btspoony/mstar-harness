@@ -468,7 +468,7 @@ describe("two-lane language contract and process_lang handoff", () => {
   const readDoc = (rel: string) => readFileSync(join(ROOT, rel), "utf8");
   const conventions = readDoc("skills/mstar-conventions/SKILL.md");
   const pathResolution = readDoc("skills/mstar-conventions/references/path-resolution.md");
-  const pmRole = readDoc("skills/mstar-roles/references/project-manager.md");
+  const pmRole = readDoc("skills/pm/SKILL.md");
   const wishHandoff = readDoc("skills/orche/references/wish-handoff.md");
   const anchorPrepare = readDoc("skills/orche/references/anchor-prepare.md");
   const alignedDocs = [
@@ -500,7 +500,7 @@ describe("two-lane language contract and process_lang handoff", () => {
     expect(pathResolution).not.toMatch(/仅读 `\[config\]` 段/);
   });
 
-  test("project-manager replaces retired default-English rule with the two-lane contract", () => {
+  test("pm replaces retired default-English rule with the two-lane contract", () => {
     expect(pmRole).not.toContain("code/reports/commits default to English");
     expect(pmRole).toContain("two-lane language contract");
     expect(pmRole).toContain("mstar-conventions");

@@ -35,6 +35,6 @@ A fresh implementer can trace the need through `## Goal Contract` → goal item 
 
 ## References
 
-- When assigning a trial or independent challenge → `mstar-roles/references/project-manager/routing-and-dev-allocation.md` § Verification framing; when deriving visual test inputs → `mstar-design-system/references/prototype-handoff.md`.
+- When assigning a trial or independent challenge → `mstar-phase-gates/references/verification.md`; when deriving visual test inputs → `mstar-design-system/references/prototype-handoff.md`.
 - When retaining a trial → `mstar-conventions/references/artifact-storage-paths.md`; when host Plan mode is active → `mstar-host/references/plan-mode-bridge.md`.
 - When writing the contract → `mstar-artifacts/references/plan-quality-bar.md` item 1; when declaring verification surface/cadence → `mstar-phase-gates/references/verification.md`; for admission and hotfix eligibility → `mstar-phase-gates`.

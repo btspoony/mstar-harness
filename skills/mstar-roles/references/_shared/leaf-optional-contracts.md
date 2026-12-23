@@ -6,7 +6,7 @@ This reference is part of the shared leaf-executor boundary. Load the matching s
 
 - Follow `{HARNESS_DIR}` / `{PLAN_DIR}` conventions from `mstar-conventions`.
 - Update assigned task checkboxes and plan notes for your scope.
-- Do not mark full plan `Done` (only the primary `project-manager` per `mstar-harness-core`).
+- Do not mark full plan `Done` (only the primary `pm` per `mstar-harness-core`).
 
 ## Audit mode
 

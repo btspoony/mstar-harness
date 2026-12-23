@@ -2,7 +2,7 @@
 
 ## 角色职责
 
-- `@project-manager`: 负责门禁判定并记录于 `Status Update` / 正文；拥有 L4 PM Acceptance（`mstar-roles/references/project-manager/acceptance.md`）；独立 QC 不变。
+- `@pm`: 负责门禁判定并记录于 `Status Update` / 正文；拥有 L4 PM Acceptance（`skills/pm/references/acceptance.md`）；独立 QC 不变。
 - 开发角色（`@frontend-dev` / `@fullstack-dev` / `@fullstack-dev-2`）: Execute 放行后实现；发现新约束先回报并请求回写 plan。
 
 ## 迭代级活动

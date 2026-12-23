@@ -43,14 +43,14 @@
  * Policy prose stays unpinned on purpose — a semantic rephrase must not fail
  * a structural gate. Each rule's real enforcement surface:
  * - Done ownership → `mstar-harness-core` status machine + PM Acceptance
- *   (`mstar-roles/references/project-manager/acceptance.md`); no engine verb.
+ *   (`skills/pm/references/acceptance.md`); no engine verb.
  * - none never waives gates → the role references themselves (identity +
  *   `_shared/leaf-executor-core.md` boundary); hub § Load Order decides, and
  *   an unknown preset must return Needs Context.
  * - Enforcement honesty → the `code-reviewer` seat (`mstar-audit` reading of
  *   claims vs. real checks); this suite only reports that the seat exists.
- * - PM required reading → `mstar-roles/references/project-manager.md`
- *   (preset-exempt, never gated by `Skill presets:`).
+ * - PM entry → `skills/pm/SKILL.md` (Layer 0 identity plus referenced
+ *   procedures; never a leaf role reference).
  * - Phase transitions → `evaluatePhaseGate` (engine) and the close-state probe
  *   suites (`packages/engine/src/domains/workflow/execution-store.test.ts`,
  *   `packages/commands/test/iteration-commands.test.ts`,
@@ -305,11 +305,11 @@ function engineOf(c: EvalCase): "absent" | "advisory" | "blocking" | "unspecifie
 
 const ROUTES = ["pm", "dev", "qc", "audit", "close"] as const;
 const ROUTE_ROLE_REF: Record<(typeof ROUTES)[number], string> = {
-  pm: "references/project-manager.md",
+  pm: "skills/pm/SKILL.md",
   dev: "references/fullstack-dev-shared.md",
   qc: "references/qc-specialist-shared.md",
   audit: "references/code-reviewer.md",
-  close: "references/project-manager.md",
+  close: "skills/pm/SKILL.md",
 };
 /** Role-owned files that must be reachable under none (per route class).
  * Reachability is the assertion; the prose naming each file in the role

@@ -15,7 +15,7 @@ Show actual, comparable before/after observations proving this change works, not
 - Performance: a before/after table from the same machine, dataset and command, stating the conditions.
 - Documentation or agent instructions: before/after counts from scoped static checks; these do not prove runtime compliance.
 
-Check selection belongs to the seat that produces the evidence; this interface specifies what readers see. Real-browser/E2E work beyond the plan's owner-confirmed `verification_surface: visual` capture task still needs separate authorization under `mstar-roles/references/project-manager/acceptance.md` § Narrow acceptance-execution exception. Disclose unavailable evidence under Untested rather than inventing results or expanding verification authority.
+Check selection belongs to the seat that produces the evidence; this interface specifies what readers see. Real-browser/E2E work beyond the plan's owner-confirmed `verification_surface: visual` capture task still needs separate authorization under `skills/pm/references/acceptance.md` § Narrow acceptance-execution exception. Disclose unavailable evidence under Untested rather than inventing results or expanding verification authority.
 
 ## Visual evidence
 

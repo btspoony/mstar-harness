@@ -1,6 +1,6 @@
 # Routing and long-task discipline
 
-Load this section only for route selection, dispatch, long-horizon scope decisions, or Tracked Follow-up Gate checks. This file owns the task taxonomy and category→倾向角色 mapping, Prepare/registration hard rule, Explore boundary and Tracked Follow-up Gate. Route conflict priority, size heuristics and developer-allocation rules → **`mstar-roles/references/project-manager/routing-and-dev-allocation.md`**.
+Load this section only for route selection, dispatch, long-horizon scope decisions, or Tracked Follow-up Gate checks. This file owns the task taxonomy and category→倾向角色 mapping, Prepare/registration hard rule, Explore boundary and Tracked Follow-up Gate. Route conflict priority, size heuristics and developer-allocation rules → **`skills/pm/references/routing-and-dev-allocation.md`**.
 
 ## Task category
 

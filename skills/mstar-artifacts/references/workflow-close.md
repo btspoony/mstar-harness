@@ -1,6 +1,6 @@
 # Workflow Close Out after a verified merge
 
-> Responsibility: close a registered workflow once its route's completion prerequisite is satisfied — a verified delivery merge for a PR route, or QC and PM Acceptance under the registered completion policy for a report-only workflow — writing the terminal state, unregistering, reconciling projections, then handing off cleanup explicitly. Callers: iteration route (`mstar-iteration` SKILL.md「Phase route map」Workflow Close Out) and standalone routes in `mstar-roles/references/project-manager/plan-management.md`. **Read `mstar-harness-core` first.** Lifecycle and merge-proof semantics → `mstar-artifacts/references/plan-workflow-lifecycle-contract.md` §3–§4g; for a merge route `mergeable` ≠ merged — the engine cannot probe remote PR state, so the caller verifies the merge before invoking close (the close verb is not a merge verifier).
+> Responsibility: close a registered workflow once its route's completion prerequisite is satisfied — a verified delivery merge for a PR route, or QC and PM Acceptance under the registered completion policy for a report-only workflow — writing the terminal state, unregistering, reconciling projections, then handing off cleanup explicitly. Callers: iteration route (`mstar-iteration` SKILL.md「Phase route map」Workflow Close Out) and standalone routes in `mstar-artifacts/references/plan-management.md`. **Read `mstar-harness-core` first.** Lifecycle and merge-proof semantics → `mstar-artifacts/references/plan-workflow-lifecycle-contract.md` §3–§4g; for a merge route `mergeable` ≠ merged — the engine cannot probe remote PR state, so the caller verifies the merge before invoking close (the close verb is not a merge verifier).
 
 | Route | Entry fact |
 |---|---|
@@ -75,6 +75,6 @@ Close is complete when the ACTIVE `mstar workflow close` applied/replay receipt 
 
 ## References
 
-- When routing the close or judging a phase-transition boundary: route / transition-gate SSOT → `mstar-iteration` SKILL.md「Phase route map」+「Phase transition gates」; standalone routes → `mstar-roles/references/project-manager/plan-management.md`
+- When routing the close or judging a phase-transition boundary: route / transition-gate SSOT → `mstar-iteration` SKILL.md「Phase route map」+「Phase transition gates」; standalone routes → `mstar-artifacts/references/plan-management.md`
 - Open when writing a close receipt, judging terminal `completed` + `ended_at`, or needing lease semantics and `unregisterWorkflow`: `mstar-artifacts/references/status-and-residuals.md`
 - Cleanup ownership / guard contract body (two timing lanes) → `mstar-branch-worktree`「Worktree / branch cleanup」
