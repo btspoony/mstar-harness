@@ -34,6 +34,17 @@ export function filterPackets<P extends FilterablePacket>(
   });
 }
 
+export function packetFilterForTarget<P extends FilterablePacket>(
+  packets: readonly P[],
+  filter: PacketFilter,
+  targetBundleId: string | null | undefined,
+): PacketFilter {
+  if (!targetBundleId) return filter;
+  return filterPackets(packets, filter).some((packet) => packet.bundleId === targetBundleId)
+    ? filter
+    : { root: "all", pendingOnly: false, search: "" };
+}
+
 export const SIDEBAR_PAGE_SIZE = 20;
 
 export type PacketDecisionSignal = "pending" | "decided" | "none";

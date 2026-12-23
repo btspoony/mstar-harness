@@ -31,6 +31,7 @@ import {
   loadPins,
   nextPendingDecision,
   packetDecisionSignal,
+  packetFilterForTarget,
   packetFileLabels,
   parsePacketsResponse,
   bootFailureRefusal,
@@ -712,8 +713,17 @@ function setPacketFilter(patch: Partial<PacketFilter>): void {
 }
 
 function expandSidebarForBundle(bundleId: string | null | undefined): void {
+  const livePackets = state.packets.map((p) => ({ ...p, pendingCount: pendingCountFor(p.bundleId) }));
+  const nextFilter = packetFilterForTarget(
+    livePackets,
+    { root: state.root, pendingOnly: state.pendingOnly, search: state.search },
+    bundleId,
+  );
+  state.root = nextFilter.root;
+  state.pendingOnly = nextFilter.pendingOnly;
+  state.search = nextFilter.search;
   state.sidebarVisibleCount = visibleCountIncludingTarget(
-    filteredSidebarPackets(),
+    filterPackets(livePackets, nextFilter),
     state.sidebarVisibleCount,
     bundleId,
   );

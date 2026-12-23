@@ -31,6 +31,7 @@ import {
   loadPins,
   nextPendingDecision,
   packetDecisionSignal,
+  packetFilterForTarget,
   packetFileLabels,
   parsePacketsResponse,
   protoFrameWidth,
@@ -223,6 +224,23 @@ describe("state.ts packet filtering and next-pending navigation", () => {
       filterPackets(packets, { root: "notes", pendingOnly: true, search: "billing" }),
     ).toEqual([]);
     expect(filterPackets(packets, { root: "all", pendingOnly: false, search: "   " })).toEqual(packets);
+  });
+
+  test("keeps an in-filter target and resets root, search, or pending-only exclusions", () => {
+    const matching = { root: "notes" as const, pendingOnly: false, search: "" };
+    expect(packetFilterForTarget(packets, matching, "checkout")).toBe(matching);
+    expect(packetFilterForTarget(packets, matching, undefined)).toBe(matching);
+
+    const reset = { root: "all" as const, pendingOnly: false, search: "" };
+    expect(
+      packetFilterForTarget(packets, { root: "notes", pendingOnly: false, search: "" }, "verify-checkout"),
+    ).toEqual(reset);
+    expect(
+      packetFilterForTarget(packets, { root: "all", pendingOnly: false, search: "billing" }, "verify-checkout"),
+    ).toEqual(reset);
+    expect(
+      packetFilterForTarget(packets, { root: "all", pendingOnly: true, search: "" }, "billing"),
+    ).toEqual(reset);
   });
 
   test("next-pending cycles through pending items and returns null when none remain", () => {
