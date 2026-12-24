@@ -3,15 +3,16 @@
  *
  * URL knowledge only: the fixed route table, the detail-path decode and the
  * route-level id refusal. Query validation and execution live in the engine's
- * `dashboard-view` layer, which every transport shares (contract §6), so this
- * module re-exports it rather than restating a single rule.
+ * `dashboard-view` layer, which every transport shares, so this module
+ * re-exports it rather than restating a single rule.
+ *
+ * see packages/engine/src/application/dashboard-view.ts
  */
 import { refuse, requireSafeId } from "@mstar-harness/engine/application";
 import type { DashboardView } from "@mstar-harness/engine/application";
 
 export { MAX_DASHBOARD_SEARCH_LENGTH, dashboardFailure, dashboardFilters, readDashboardView } from "@mstar-harness/engine/application";
 
-/** The fixed list routes; `/api/<resource>/<id>` selects the detail view. */
 const DASHBOARD_API_VIEWS = {
   "/api/issues": "issues",
   "/api/issue-flow": "issue-flow",
@@ -19,7 +20,6 @@ const DASHBOARD_API_VIEWS = {
   "/api/overview": "overview",
 } as const;
 
-/** Detail resource → contract §6 view. */
 const DASHBOARD_DETAIL_VIEWS: Record<string, DashboardView> = {
   issues: "issue-detail",
 };
