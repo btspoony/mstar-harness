@@ -13,7 +13,6 @@ import {
 import { registerMcpCommands, type ResolveContext } from "./register.js";
 import type { McpSeat } from "./stdio.js";
 
-/** The named leaf-seat refusal: actual cause plus the supported recovery. */
 function leafSeatRefusal(command: string): CommandEnvelope<never> {
   return refusalEnvelope({
     command,
@@ -91,6 +90,7 @@ export function createMcpServer(
   // The caller-identity opt-in is a launch fact of the wrapped resolver: the
   // wrapper must publish the same truth or registration would decide selector
   // publication from a missing property and silently trust every caller.
+  // see packages/cli/test/mcp-identity.test.ts
   Object.defineProperty(createRequestContext, "callerIdentity", {
     get: () => resolveContext.callerIdentity === true,
     enumerable: true,
