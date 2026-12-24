@@ -3,7 +3,7 @@ import type {
   ViewEvidenceSummary,
   ViewPendingDecision,
 } from "../../engine/src/domains/view/types";
-import { isDecisionDecided, selectActiveReceipt } from "./decisions";
+import { isDecisionDecided, isReceiptStale, selectActiveReceipt } from "./decisions";
 
 export type QuickNotesDecisionInput = ViewPendingDecision & { id: string };
 export type QuickNotesReceiptInput = {
@@ -48,7 +48,14 @@ export type QuickNotesRecordedItem = {
   timestamp: string;
 };
 export type QuickNotesBlocker =
-  | { kind: "steering"; id: string; title: string; prompt: string; targetRevision: string }
+  | {
+      kind: "steering";
+      id: string;
+      title: string;
+      prompt: string;
+      targetRevision: string;
+      stale?: { from: string; to: string };
+    }
   | { kind: "evidence"; verdict: string; baseStatus?: string; baseReason?: string };
 export type QuickNotesNextAction = {
   id: string;
@@ -95,11 +102,16 @@ export function buildQuickNotes(input: QuickNotesInput): QuickNotesModel {
   const nextActions: QuickNotesNextAction[] = [];
 
   for (const d of decisions) {
+    const activeReceipt = selectActiveReceipt(receipts, d.id);
     const receipt = selectActiveReceipt(receipts, d.id, d.targetRevision);
     const decided = isDecisionDecided(d.id, receipt, d, {
       apiMode: input.apiMode,
       serverPending: input.serverPending,
     });
+    const stale =
+      activeReceipt && isReceiptStale(activeReceipt, d, input.apiMode)
+        ? { from: activeReceipt.targetRevision, to: d.targetRevision }
+        : undefined;
 
     if (d.kind === "steering") {
       blockers.push({
@@ -108,6 +120,7 @@ export function buildQuickNotes(input: QuickNotesInput): QuickNotesModel {
         title: d.title,
         prompt: d.prompt,
         targetRevision: d.targetRevision,
+        ...(stale ? { stale } : {}),
       });
     }
 
@@ -125,11 +138,6 @@ export function buildQuickNotes(input: QuickNotesInput): QuickNotesModel {
       targetRevision: d.targetRevision,
     });
 
-    const activeReceipt = selectActiveReceipt(receipts, d.id);
-    const stale =
-      activeReceipt && activeReceipt.targetRevision !== d.targetRevision
-        ? { from: activeReceipt.targetRevision, to: d.targetRevision }
-        : undefined;
     pending.push({
       id: d.id,
       kind: d.kind,

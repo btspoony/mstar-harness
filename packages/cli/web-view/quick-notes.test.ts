@@ -167,6 +167,51 @@ describe("buildQuickNotes", () => {
     ]);
   });
 
+  test("stale steering blocker: undecided steering with older active receipt carries stale on blocker and pending", () => {
+    const steering = makeDecision("steer-stale", { kind: "steering", targetRevision: "r1+p2" });
+    const oldReceipt = makeReceipt("steer-stale", { targetRevision: "r1+p1", action: "owner-waive" });
+    const model = buildQuickNotes(
+      makeInput({
+        decisions: [steering],
+        receipts: [oldReceipt],
+        apiMode: true,
+        serverPending: new Set(["steer-stale"]),
+      }),
+    );
+
+    const blocker = model.blockers[0];
+    expect(blocker).toMatchObject({
+      kind: "steering",
+      id: "steer-stale",
+      stale: { from: "r1+p1", to: "r1+p2" },
+    });
+    expect(model.pending[0]?.stale).toEqual({ from: "r1+p1", to: "r1+p2" });
+  });
+
+  test("stale predicate parity: non-monotonic revisions follow isDecisionStale in non-API mode and strict inequality in API mode", () => {
+    const steering = makeDecision("steer-nonmono", { kind: "steering", targetRevision: "r1" });
+    const receipt = makeReceipt("steer-nonmono", { targetRevision: "r2", action: "owner-waive" });
+
+    const fixtureModel = buildQuickNotes(
+      makeInput({ decisions: [steering], receipts: [receipt], apiMode: false }),
+    );
+    expect(fixtureModel.blockers[0]?.kind).toBe("steering");
+    expect(fixtureModel.blockers[0] && "stale" in fixtureModel.blockers[0]).toBe(false);
+
+    const apiModel = buildQuickNotes(
+      makeInput({
+        decisions: [steering],
+        receipts: [receipt],
+        apiMode: true,
+        serverPending: new Set(["steer-nonmono"]),
+      }),
+    );
+    expect(apiModel.blockers[0]).toMatchObject({
+      kind: "steering",
+      stale: { from: "r2", to: "r1" },
+    });
+  });
+
   test("orphan receipt: active receipt without a matching decision card appears in recorded as kind receipt", () => {
     const orphanActive = makeReceipt("gone-decision", {
       id: "rcpt-orphan",

@@ -1593,6 +1593,7 @@ describe("app.ts Quick Notes main view", () => {
   type QuickNotesRuntime = {
     state: { locale: Locale; mainView: "quick" | "full" } & Record<string, unknown>;
     renderQuickNotesHtml: (packet: ClientPacket) => string;
+    renderDecisionCard: (decision: ViewPendingDecision & { id: string }) => string;
     renderMainTabBar: () => string;
     renderMainContentHtml: (packet: ClientPacket) => string;
     renderMainHeaderActions: (packet: ClientPacket, file: ClientViewFile | undefined) => string;
@@ -1942,6 +1943,61 @@ describe("app.ts Quick Notes main view", () => {
       expect(enHtml).toContain("Steering Memo SM-9");
       expect(enHtml).toContain(authored.title);
     });
+  });
+
+  test("steering stale parity: Quick Notes blocker and decision card agree on banner and non-monotonic revisions", () => {
+    const rt = getRuntime();
+    const packet = samplePacket();
+    const steering = choiceDecision({
+      id: "notes:2026-12-25/qn-demo::steer-stale",
+      decisionKey: "steer-stale",
+      kind: "steering",
+      targetRevision: "r1+p2",
+      title: "Steering memo stale check",
+    });
+    const makeActiveReceipt = (targetRevision: string): TestReceipt => ({
+      id: "OD-steer-1",
+      recordId: "rec-steer-1",
+      decisionId: steering.id,
+      bundleId: steering.bundleId,
+      targetRevision,
+      action: "owner-waive",
+      note: "",
+      timestamp: "2026-12-25T09:00:00.000Z",
+      status: "active",
+    });
+
+    withState(
+      rt,
+      {
+        ...baseState(packet, [steering], [makeActiveReceipt("r1+p1")]),
+        serverPending: new Set([steering.id]),
+      },
+      () => {
+        const blockersHtml = blockersSection(rt.renderQuickNotesHtml(packet));
+        const cardHtml = rt.renderDecisionCard(steering);
+        for (const html of [blockersHtml, cardHtml]) {
+          expect(html).toContain('class="d-stale-banner"');
+          expect(html).toContain("Target revision advanced (r1+p1 → r1+p2); please confirm again");
+        }
+      },
+    );
+
+    const nonMono = { ...steering, targetRevision: "r1" };
+    withState(
+      rt,
+      {
+        ...baseState(packet, [nonMono], [makeActiveReceipt("r2")]),
+        apiMode: false,
+        editing: new Set([nonMono.id]),
+      },
+      () => {
+        const blockersHtml = blockersSection(rt.renderQuickNotesHtml(packet));
+        const cardHtml = rt.renderDecisionCard(nonMono);
+        expect(blockersHtml).not.toContain('class="d-stale-banner"');
+        expect(cardHtml).not.toContain('class="d-stale-banner"');
+      },
+    );
   });
 
   function transitionBaseState(

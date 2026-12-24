@@ -30,6 +30,16 @@ export function isDecisionStale(approvedTargetRevision: string, currentTargetRev
   return false;
 }
 
+export function isReceiptStale(
+  receipt: { targetRevision: string },
+  decision: { targetRevision: string },
+  apiMode: boolean,
+): boolean {
+  return apiMode
+    ? receipt.targetRevision !== decision.targetRevision
+    : isDecisionStale(receipt.targetRevision, decision.targetRevision);
+}
+
 export function selectActiveReceipt<T extends { decisionId: string; targetRevision: string; status: string }>(
   receipts: readonly T[],
   decisionId: string,

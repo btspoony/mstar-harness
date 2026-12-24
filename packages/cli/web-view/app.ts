@@ -69,7 +69,7 @@ import {
   createSelfWriteWindow,
   decisionListsFromResponse,
   isDecisionDecided,
-  isDecisionStale,
+  isReceiptStale,
   priorActiveRecordId,
   selectActiveReceipt,
   shouldSuppressSseEvent,
@@ -1047,7 +1047,7 @@ function renderDecisionCard(decision: DecisionItem): string {
   const latestReceipt = selectActiveReceipt(state.receipts, d.id);
   const receipt = selectActiveReceipt(state.receipts, d.id, d.targetRevision);
   const staleLine =
-    latestReceipt && (state.apiMode ? latestReceipt.targetRevision !== d.targetRevision : isDecisionStale(latestReceipt.targetRevision, d.targetRevision))
+    latestReceipt && isReceiptStale(latestReceipt, d, state.apiMode)
       ? `<div class="d-stale-banner" role="status">${esc(xt("staleNotice").replace("{from}", latestReceipt.targetRevision).replace("{to}", d.targetRevision))}</div>`
       : "";
 
@@ -1580,7 +1580,10 @@ function renderQuickNotesHtml(packet: PacketItem): string {
           if (item.kind === "steering") {
             const source = decisionsById.get(item.id);
             const localized = source ? localizeDecision(source, state.locale) : undefined;
-            return `<li class="qn-item qn-item-blocker"><div class="qn-item-head"><span class="pill pill-warning pill-mono">${esc(systemDecisionLabels(state.locale, "steering").kindLabel)}</span><span class="qn-item-title">${esc(localized?.title ?? item.title)}</span><span class="pill pill-accent pill-mono">${esc(item.targetRevision)}</span></div><p class="qn-prompt">${esc(localized?.prompt ?? item.prompt)}</p><div class="qn-item-foot">${jumpButton(item.id)}</div></li>`;
+            const staleHtml = item.stale
+              ? `<div class="d-stale-banner" role="status">${esc(xt("staleNotice").replace("{from}", item.stale.from).replace("{to}", item.stale.to))}</div>`
+              : "";
+            return `<li class="qn-item qn-item-blocker"><div class="qn-item-head"><span class="pill pill-warning pill-mono">${esc(systemDecisionLabels(state.locale, "steering").kindLabel)}</span><span class="qn-item-title">${esc(localized?.title ?? item.title)}</span><span class="pill pill-accent pill-mono">${esc(item.targetRevision)}</span></div><p class="qn-prompt">${esc(localized?.prompt ?? item.prompt)}</p>${staleHtml}<div class="qn-item-foot">${jumpButton(item.id)}</div></li>`;
           }
           return `<li class="qn-item"><div class="qn-item-head"><span class="pill ${evidenceVerdictClass(item.verdict)} pill-mono">${esc(formatEvidenceEnum("verdict", item.verdict, state.locale))}</span>${item.baseStatus ? `<span class="pill ${baseStatusPillClass(item.baseStatus)} pill-mono">${esc(formatEvidenceEnum("baseStatus", item.baseStatus, state.locale))}</span>` : ""}</div>${item.baseReason ? `<div class="qn-prompt">${esc(dict.baseReasonLabel)}: ${esc(item.baseReason)}</div>` : ""}</li>`;
         })
