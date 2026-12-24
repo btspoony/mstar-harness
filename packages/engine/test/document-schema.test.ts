@@ -385,7 +385,7 @@ describe("documentSchema — the field table", () => {
     expect(schema.kind).toBe("plan");
     expect(schema.optional.map((f) => f.name)).toContain("title");
     const status = schema.required.find((f) => f.name === "status");
-    expect(status?.enum).toEqual(["Todo", "InProgress", "InReview", "Done", "Blocked"]);
+    expect(status?.enum).toEqual(["Todo", "InProgress", "InReview", "Blocked", "Done"]);
     const surface = schema.required.find((f) => f.name === "verification_surface");
     expect(surface?.enum).toEqual(["visual", "behavioral", "none"]);
     const cadence = schema.required.find((f) => f.name === "verification_cadence");

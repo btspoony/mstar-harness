@@ -4,6 +4,7 @@ import {
   evaluateHostWriteGate,
   eventTargetPaths,
   assignmentFrontmatterEntries,
+  normalizeAssignmentRole,
   parseAssignmentFieldsFromFrontmatter,
   readAssignmentSource,
   resolveRepoEnforcement,
@@ -19,7 +20,7 @@ import {
 } from "@mstar-harness/engine/kernel";
 import { resolveExecutionReadRoute } from "@mstar-harness/engine/application";
 import type { ValidationResult } from "@mstar-harness/engine/kernel";
-import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 
 const STATUS_SKILL_POINTER = "skill: mstar-artifacts/references/status-and-residuals.md";
 const DISPATCH_SKILL_POINTER = "skill: mstar-dispatch-gates";
@@ -147,24 +148,33 @@ async function gateStatusWrite(
   return undefined;
 }
 
+function subagentCallerOf(ctx: ExtensionContext | undefined): { caller: string; callerRequired: true } | undefined {
+  if (ctx?.agent?.kind !== "sub") return undefined;
+  const normalized = normalizeAssignmentRole(ctx.agent.name);
+  // Definitionless subagents (such as `/tan` clones) report `"sub"`; pass an
+  // empty caller so `antiRecursionPrecheck` fails closed with `empty-binding`.
+  // see skills/mstar-dispatch-gates/SKILL.md
+  const caller = normalized === "sub" ? "" : normalized;
+  return { caller, callerRequired: true };
+}
+
 /**
  * Validate one dispatch entry via the engine's single shared composition
  * `dispatch.composeDispatchGate` (the same composition every host gate uses,
  * incl. the `$MSTAR_WORKING_BRANCH` env fallback):
- * field validation with `writable: false` for read-only roles,
- * and the default-branch gate for writable roles. NO anti-recursion leg on
- * omp (issue #156): `entry.agent` is the spawn TARGET, and omp's
- * `tool_call` event carries no caller identity (ToolCallEvent =
- * { toolName, toolCallId, input }), so the precheck cannot run soundly —
- * target == `Execute as` is the documented C5 pattern, not recursion. The
- * NEVER red line stays prompt-level on this host. Returns the entry's
- * violations and its OWN header enforcement flag (an example
- * `**Enforcement**: hard` line in the task body never hardens).
+ * target-role parity (`entry.agent` vs normalized `execute_as`, terminal
+ * `dispatch.target-role-mismatch`), field validation with `writable: false`
+ * for read-only roles, anti-recursion when `ctx.agent.kind === "sub"`
+ * (`caller` + `callerRequired: true`), and the default-branch gate for
+ * writable roles. Returns the entry's violations and its OWN header
+ * enforcement flag (an example `**Enforcement**: hard` line in the task body
+ * never hardens).
  * see docs/knowledge/architecture-patterns/assignment-file-carrier.md
  */
 function validateDispatchEntry(
   entry: DispatchEntry,
   harnessDir: string | null,
+  ctx?: ExtensionContext,
 ): { violations: ValidationResult[]; hard: boolean } {
 // compass D14 — resolve the Assignment source ONCE through the engine
 // resolver (inline front-matter passthrough or the `Assignment file:
@@ -201,15 +211,35 @@ function validateDispatchEntry(
   // parse (the composition also owns the D16 refusal).
   // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
   const entries = assignmentFrontmatterEntries(text);
+  const fields = parseAssignmentFieldsFromFrontmatter(entries);
+  const declaredRole = normalizeAssignmentRole(fields.executeAs ?? "");
+  const targetRole = normalizeAssignmentRole(entry.agent);
+  if (declaredRole !== "" && targetRole !== declaredRole) {
+    return {
+      violations: [{
+        ok: false,
+        severity: "critical",
+        code: "dispatch.target-role-mismatch",
+        message: `task agent "${entry.agent}" does not match Assignment execute_as "${fields.executeAs}"`,
+        fix: `align execute_as with agent "${entry.agent}", or fix agent to "${declaredRole}"; no subagent was spawned`,
+        terminal: true,
+      }],
+      hard: true,
+    };
+  }
 // Read-only roles (scout/explore) skip the branch-form/default-branch gates; see skills/mstar-dispatch-gates/SKILL.md.
-  const writable = isReadOnlyAssignmentRole(parseAssignmentFieldsFromFrontmatter(entries).executeAs ?? "") ? false : undefined;
+  const writable = isReadOnlyAssignmentRole(fields.executeAs ?? "") ? false : undefined;
+  const subagentCaller = subagentCallerOf(ctx);
+  const cwd = typeof ctx?.cwd === "string" && ctx.cwd !== "" ? ctx.cwd : undefined;
   const composed = composeDispatchGate(text, {
+    ...(subagentCaller ?? {}),
     writable,
+    cwd,
     entries,
     fileCarrier: carrier !== undefined,
     // Source-relative `worktree_path` resolves from the pointed file's own
-    // directory (CLI parity); Git discovery stays on the checkout (`cwd`
-    // unset), so an out-of-repo assignment home never changes the inspected
+    // directory (CLI parity); Git discovery stays on the session checkout
+    // (`cwd`), so an out-of-repo assignment home never changes the inspected
     // repository.
     // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
     assignmentDir: carrier === undefined ? undefined : dirname(carrier),
@@ -237,15 +267,17 @@ function validateDispatchEntry(
  */
 async function gateTaskDispatch(
   eventInput: unknown,
+  ctx: ExtensionContext | undefined,
   logSoft: (line: string) => void,
 ): Promise<{ block: true; reason: string } | undefined> {
-  const harnessDir = resolveHarnessDir();
+  const cwd = typeof ctx?.cwd === "string" && ctx.cwd !== "" ? ctx.cwd : undefined;
+  const harnessDir = resolveHarnessDir(cwd);
   const repoHard = harnessDir !== null && resolveRepoEnforcement(harnessDir).hard;
   // Allocated on the first blocked entry: the clean path allocates nothing.
   // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
   let blocked: string[] | undefined;
   for (const entry of taskDispatchEntries(eventInput)) {
-    const { violations, hard } = validateDispatchEntry(entry, harnessDir);
+    const { violations, hard } = validateDispatchEntry(entry, harnessDir, ctx);
     if (violations.length === 0) continue;
     const label = entry.name !== "" ? `"${entry.name}"` : entry.agent !== "" ? `agent "${entry.agent}"` : "(unnamed)";
     if (!hard && !repoHard) {
@@ -297,7 +329,7 @@ export default function mstarGates(pi: ExtensionAPI): void {
       }
     }
   };
-  pi.on("tool_call", async (event) => {
+  pi.on("tool_call", async (event, ctx) => {
     const toolName = event?.toolName ?? "";
     if (toolName === "write" || toolName === "edit") {
       return runGate("status-write", () =>
@@ -306,7 +338,7 @@ export default function mstarGates(pi: ExtensionAPI): void {
     }
     if (toolName === "task") {
       return runGate("task-dispatch", () =>
-        gateTaskDispatch(event?.input, (line) => logSafely("warn", line)),
+        gateTaskDispatch(event?.input, ctx, (line) => logSafely("warn", line)),
       );
     }
     return undefined;

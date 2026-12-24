@@ -37,6 +37,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  PR_MERGE_POLICIES,
   evaluatePhaseGate,
   evaluatePostMergeCloseFromExecutionAuthority,
   parseCompassFrontmatterText,
@@ -144,6 +145,18 @@ describe("validateCompassFrontmatter — compass schema (mstar-iteration §1.3 +
     const target = validateCompassFrontmatter(compass({ target_branch: undefined }));
     expect(target.ok).toBe(false);
     expect(target.violations.some((v) => v.message.includes("target_branch"))).toBe(true);
+  });
+
+  test("pr_merge_policy is optional and must match PR_MERGE_POLICIES when provided", () => {
+    expect(validateCompassFrontmatter(compass({ pr_merge_policy: undefined })).ok).toBe(true);
+    for (const policy of PR_MERGE_POLICIES) {
+      expect(validateCompassFrontmatter(compass({ pr_merge_policy: policy })).ok).toBe(true);
+    }
+    for (const bad of ["auto", "reviewed", "", 123]) {
+      const result = validateCompassFrontmatter(compass({ pr_merge_policy: bad }));
+      expect(result.ok).toBe(false);
+      expect(result.violations.some((v) => v.message.includes("pr_merge_policy"))).toBe(true);
+    }
   });
 
   test("plans is an optional array of non-empty strings", () => {

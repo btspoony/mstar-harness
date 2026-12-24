@@ -567,3 +567,127 @@ No branch form here.
   });
 });
 
+describe("omp Gate-2 — target-role parity, subagent anti-recursion, and ctx.cwd", () => {
+  let root = "";
+  let harness = "";
+  let previousCwd = "";
+  beforeAll(() => {
+    const base = mkdtempSync(join(tmpdir(), "omp-gate2-parity-"));
+    root = join(base, "repo");
+    mkdirSync(root, { recursive: true });
+    harness = join(root, ".mstar");
+    mkdirSync(join(harness, "assignments"), { recursive: true });
+    writeFileSync(join(harness, "status.json"), VALID_STATUS);
+    writeCompass(harness, "soft");
+    gitInit(root);
+    previousCwd = process.cwd();
+    process.chdir(root);
+  });
+  afterAll(() => {
+    process.chdir(previousCwd);
+    rmSync(join(root, ".."), { recursive: true, force: true });
+  });
+
+  function gate2(): { handler: (event: unknown, ctx?: unknown) => Promise<unknown>; warnings: string[] } {
+    const warnings: string[] = [];
+    let handler: ((event: unknown, ctx?: unknown) => Promise<unknown>) | undefined;
+    mstarGates({
+      on: (_event: string, fn: (event: unknown, ctx?: unknown) => Promise<unknown>) => {
+        handler = fn;
+      },
+      logger: { warn: (m: string) => warnings.push(m), error: () => undefined },
+    } as never);
+    if (handler === undefined) throw new Error("handler was not registered");
+    return { handler, warnings };
+  }
+
+  test("refuses normalized target-role mismatch even under soft enforcement", async () => {
+    const gate = gate2();
+    const mismatch = (await gate.handler({
+      toolName: "task",
+      input: { name: "impl", agent: "@QC-Specialist", task: VALID_WRITABLE },
+    })) as { block: boolean; reason: string } | undefined;
+    expect(mismatch?.block).toBe(true);
+    expect(mismatch?.reason).toContain("dispatch.target-role-mismatch");
+    expect(mismatch?.reason).toContain("@QC-Specialist");
+    expect(mismatch?.reason).toContain("fullstack-dev");
+  });
+
+  test("admits matching normalized target role and execute_as", async () => {
+    const gate = gate2();
+    expect(
+      await gate.handler({
+        toolName: "task",
+        input: { name: "impl", agent: "@fullstack-dev", task: VALID_WRITABLE },
+      }),
+    ).toBeUndefined();
+
+    const annotatedRole = VALID_WRITABLE.replace(
+      "execute_as: fullstack-dev",
+      "execute_as: @Fullstack-Dev (track T2)",
+    );
+    expect(
+      await gate.handler({
+        toolName: "task",
+        input: { name: "impl", agent: "fullstack-dev", task: annotatedRole },
+      }),
+    ).toBeUndefined();
+  });
+
+  test("refuses subagent self-recursion and definitionless subagent clones via ctx.agent", async () => {
+    const hardWritable = VALID_WRITABLE.replace("---\n", "---\nenforcement: hard\n");
+    const gate = gate2();
+
+    const selfRecurse = (await gate.handler(
+      {
+        toolName: "task",
+        input: { name: "impl", agent: "fullstack-dev", task: hardWritable },
+      },
+      {
+        cwd: root,
+        agent: { kind: "sub", id: "0-fullstack-dev", name: "fullstack-dev", depth: 1, parentId: "Main" },
+      },
+    )) as { block: boolean; reason: string } | undefined;
+    expect(selfRecurse?.block).toBe(true);
+    expect(selfRecurse?.reason).toContain("dispatch.anti-recursion.zero-delegation");
+
+    const cloneRecurse = (await gate.handler(
+      {
+        toolName: "task",
+        input: { name: "impl", agent: "fullstack-dev", task: hardWritable },
+      },
+      {
+        cwd: root,
+        agent: { kind: "sub", id: "0-clone", name: "sub", depth: 0, parentId: "Main" },
+      },
+    )) as { block: boolean; reason: string } | undefined;
+    expect(cloneRecurse?.block).toBe(true);
+    expect(cloneRecurse?.reason).toContain("dispatch.anti-recursion.empty-binding");
+  });
+
+  test("forwards ctx.cwd to resolveHarnessDir instead of relying on process.cwd()", async () => {
+    const bare = mkdtempSync(join(tmpdir(), "omp-gate2-bare-"));
+    const file = join(harness, "assignments", "cwd-pointer.md");
+    writeFileSync(file, VALID_WRITABLE);
+    process.chdir(bare);
+    try {
+      const gate = gate2();
+      expect(
+        await gate.handler(
+          {
+            toolName: "task",
+            input: { name: "impl", agent: "fullstack-dev", task: `Assignment file: ${file}` },
+          },
+          {
+            cwd: root,
+            agent: { kind: "main", id: "Main", name: "main", depth: 0 },
+          },
+        ),
+      ).toBeUndefined();
+    } finally {
+      process.chdir(root);
+      rmSync(bare, { recursive: true, force: true });
+    }
+  });
+});
+

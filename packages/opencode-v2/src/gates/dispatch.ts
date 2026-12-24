@@ -3,7 +3,7 @@ import { Effect } from "effect";
 import type { ToolHooks } from "@opencode/plugin/effect/tool";
 import { dirname } from "node:path";
 
-import { applyEnforcement, resolveHarnessDir } from "@mstar-harness/engine/kernel";
+import { applyEnforcement, LAYER0_IDENTITIES, resolveHarnessDir } from "@mstar-harness/engine/kernel";
 import {
  assignmentFrontmatterEntries,
  composeDispatchGate,
@@ -68,6 +68,29 @@ function malformedPrompt(): Tool.Error {
  "input.prompt must be a string containing the Assignment text. Align the OpenCode 2.5.1 subagent schema and retry; no subagent was spawned.",
  );
 }
+/**
+ * Layer 0 identity declared through `MSTAR_SESSION_IDENTITY` for a generic
+ * native root session (`build` or empty `event.agent`). Matches the dsh root
+ * seam: only `LAYER0_IDENTITIES` values are accepted; blank or unknown values
+ * are ignored, and any role-specific `event.agent` wins over the env var so a
+ * child session never inherits a parent's identity.
+ * see packages/dsh/src/gates/dispatch-core.ts
+ */
+function envSessionIdentity(): string | undefined {
+ const raw = process.env.MSTAR_SESSION_IDENTITY;
+ if (typeof raw !== "string") return undefined;
+ const identity = raw.trim();
+ return (LAYER0_IDENTITIES as readonly string[]).includes(identity) ? identity : undefined;
+}
+
+function dispatchCallerOf(eventAgent: unknown): string {
+ const raw = typeof eventAgent === "string" ? eventAgent.trim() : "";
+ if (raw === "" || raw.toLowerCase() === "build") {
+ return envSessionIdentity() ?? raw;
+ }
+ return raw;
+}
+
 function dispatchEffect(event: DispatchBeforeEvent, api: DispatchGateApi, logger: StatusLogger): Effect.Effect<void, Tool.Error> {
  const input = record(event.input);
  if (input === null || typeof input.prompt !== "string") return Effect.fail(malformedPrompt());
@@ -128,7 +151,7 @@ function dispatchEffect(event: DispatchBeforeEvent, api: DispatchGateApi, logger
  ));
  }
  const writable = api.isReadOnlyAssignmentRole(fields.executeAs ?? "") ? false : undefined;
- const caller = typeof event.agent === "string" ? event.agent : "";
+ const caller = dispatchCallerOf(event.agent);
  const composed = api.composeDispatchGate(text, {
  caller,
  callerRequired: true,

@@ -4,6 +4,7 @@ import {
   ISSUE_PROVENANCE_KINDS,
   ISSUE_RELATIONS,
   ISSUE_SEVERITIES,
+  MILESTONE_STATUSES,
 } from "../../kernel/contracts.js";
 import { z } from "zod";
 import {
@@ -236,7 +237,7 @@ const milestoneDocument = z.object({
   milestoneId: z.string(),
   name: z.string(),
   effortSessions: z.number().int().min(1).nullable().describe("null or an integer of at least 1 (a count of standard sessions)"),
-  status: z.enum(["planned", "active", "delivered", "dropped"]),
+  status: z.enum(MILESTONE_STATUSES),
   ordinal: z.number().int().nonnegative(),
   revision: z.number().int().positive(),
   createdAt: rfc3339,
