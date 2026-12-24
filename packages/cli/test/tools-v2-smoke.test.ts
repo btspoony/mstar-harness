@@ -398,7 +398,7 @@ describe("omp hook Gate 2 — task dispatch (issue #156: caller-scoped anti-recu
     expect(warnings).toEqual([]);
   });
 
-  test("omitted agent under header hard → NOT blocked (no empty-binding pincer)", async () => {
+  test("omitted agent under declared execute_as → blocked with dispatch.target-role-mismatch (role-drop guard)", async () => {
     const warnings: string[] = [];
     const handler = registerHandler(warnings);
     const res = await withRepoCwd(repo!.root, () =>
@@ -407,7 +407,8 @@ describe("omp hook Gate 2 — task dispatch (issue #156: caller-scoped anti-recu
         input: { tasks: [{ name: "ReviewEdit", task: VALID_HARD_ASSIGNMENT }] },
       }),
     );
-    expect(res).toBeUndefined();
+    expect(res).toMatchObject({ block: true });
+    expect(res?.reason).toContain("dispatch.target-role-mismatch");
     expect(warnings).toEqual([]);
   });
 

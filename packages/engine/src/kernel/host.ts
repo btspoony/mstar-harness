@@ -104,8 +104,9 @@ export function resolveSkillRoot(host: HostId, paths: SkillRootPaths): string {
     case "qoder":
     case "stepcode":
     case "zcode":
-    case "claude":
       return `./skills/${skill}${suffix}`;
+    case "claude":
+      return `$CLAUDE_PLUGIN_ROOT/skills/${skill}${suffix}`;
     case "dsh":
       return `$DSH_BUNDLED_SKILL_DIR/${skill}${suffix}`;
     case "pi":

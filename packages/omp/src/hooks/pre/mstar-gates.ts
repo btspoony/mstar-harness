@@ -214,8 +214,8 @@ function validateDispatchEntry(
   const fields = parseAssignmentFieldsFromFrontmatter(entries);
   const declaredRole = normalizeAssignmentRole(fields.executeAs ?? "");
   const targetRole = normalizeAssignmentRole(entry.agent);
-  // see docs/knowledge/architecture-patterns/assignment-file-carrier.md - omp tasks[].agent is optional; validate parity only when supplied.
-  if (declaredRole !== "" && targetRole !== "" && targetRole !== declaredRole) {
+  // see skills/mstar-host/references/hosts/omp.md - omitting tasks[].agent silently drops role binding to generic task, so missing agent refuses as dispatch.target-role-mismatch.
+  if (declaredRole !== "" && targetRole !== declaredRole) {
     return {
       violations: [{
         ok: false,

@@ -55,7 +55,7 @@ describe("local (peer-owned) family navigation", () => {
     const result = await executeLocalCommand("host.skill-root", { host: "claude", skill: "drt" }, context());
     expect(result.status).toBe("ok");
     if (result.status !== "ok") return;
-    expect((result.data as { root: string }).root).toContain("drt");
+    expect((result.data as { root: string }).root).toBe("$CLAUDE_PLUGIN_ROOT/skills/drt");
   });
 });
 
