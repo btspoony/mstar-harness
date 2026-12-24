@@ -47,16 +47,8 @@ const PLUGIN_TOP_LEVEL_FIELDS: Record<string, true> = {
   extensions: true,
 };
 
-/** §5.5: lowercase alphanumerics, hyphens, periods; no `--` or `..`; alnum start/end; 1-64 chars. */
 const PLUGIN_NAME_PATTERN = /^(?!.*(?:--|\.\.))[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/;
 
-/**
- * §7.2.1 stdio path containment: cwd/command values must begin with a
- * recognized prefix (`./`, `${PLUGIN_ROOT}/`, `${PLUGIN_DATA}/` — or the bare
- * `${PLUGIN_ROOT}` / `${PLUGIN_DATA}` variable forms for cwd) and the
- * remainder must resolve to a path inside the plugin root. Returns the
- * remainder after the matched prefix, or null when no prefix matches.
- */
 function stripMcpPathPrefix(raw: string): string | null {
   if (raw.startsWith("./")) return raw.slice(2);
   if (raw.startsWith("${PLUGIN_ROOT}/")) return raw.slice("${PLUGIN_ROOT}/".length);
@@ -65,20 +57,15 @@ function stripMcpPathPrefix(raw: string): string | null {
   return null;
 }
 
-/**
- * True when a prefix-stripped relative path escapes the plugin root after
- * POSIX normalization (leading `..` or an absolute remainder). Pure textual
- * check — no filesystem access.
- */
 function escapesPluginRoot(remainder: string): boolean {
   const normalized = path.posix.normalize(remainder);
   return normalized.startsWith("..") || path.posix.isAbsolute(normalized);
 }
 
-/** Agent Skills name rules: lowercase alphanumerics + hyphens, no `--`, no leading/trailing hyphen. */
 const SKILL_NAME_PATTERN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
 
-/** RFC 7230 token: valid HTTP header field name. */
+/** RFC 7230 token: valid HTTP header field name.
+ * see https://www.rfc-editor.org/rfc/rfc7230#section-3.2.6 */
 const HTTP_HEADER_NAME_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 
 const MCP_SERVER_TYPES: Record<string, true> = {
@@ -114,13 +101,10 @@ function parseScalar(raw: string): string {
 
 /** The doctor's own fence rule: CRLF is accepted, but a closing fence at EOF
  * without its newline, or an empty block, is not a fence. The shared engine
- * reader accepts both, so it cannot decide whether a skill has frontmatter. */
+ * reader accepts both, so it cannot decide whether a skill has frontmatter.
+ * see packages/commands/test/local.test.ts */
 const FRONTMATTER_FENCE = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/;
 
-/**
- * Minimal YAML frontmatter extractor for SKILL.md files. Returns the parsed
- * key/value map (string scalars only) or null when no `---` block is present.
- */
 function parseFrontmatter(filePath: string): Record<string, string> | null {
   const content = fs.readFileSync(filePath, "utf8");
   const match = content.match(FRONTMATTER_FENCE);
@@ -143,7 +127,6 @@ function isValidMcpUrl(raw: string): boolean {
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
   if (!parsed.hostname) return false;
-  // §7.2.1: no user information, no fragment.
   if (parsed.username || parsed.password || parsed.hash) return false;
   const host = parsed.hostname;
   const isLoopback =
@@ -151,7 +134,6 @@ function isValidMcpUrl(raw: string): boolean {
     host === "::1" ||
     host === "[::1]" ||
     /^127\.\d+\.\d+\.\d+$/.test(host);
-  // Non-loopback endpoints MUST use HTTPS.
   if (!isLoopback && parsed.protocol !== "https:") return false;
   return true;
 }
@@ -163,8 +145,6 @@ function validateManifest(manifest: unknown, errors: string[], warnings: string[
   }
   const doc = manifest as Record<string, unknown>;
 
-  // §5.2: unknown top-level fields are reported and ignored; loading continues
-  // when the manifest otherwise satisfies this section.
   for (const key of Object.keys(doc)) {
     if (!Object.hasOwn(PLUGIN_TOP_LEVEL_FIELDS, key)) {
       warnings.push(
@@ -173,7 +153,6 @@ function validateManifest(manifest: unknown, errors: string[], warnings: string[
     }
   }
 
-  // §5.3: required $schema + name.
   const schema = doc["$schema"];
   if (typeof schema !== "string") {
     errors.push(`plugin.json: "$schema" is required and must be the string ${PLUGIN_SCHEMA_URL}`);
@@ -198,7 +177,6 @@ function validateManifest(manifest: unknown, errors: string[], warnings: string[
     }
   }
 
-  // §5.4: metadata field types.
   for (const field of ["version", "description", "homepage", "repository", "license"] as const) {
     const value = doc[field];
     if (value === undefined) continue;
@@ -238,6 +216,7 @@ function validateManifest(manifest: unknown, errors: string[], warnings: string[
   // report-and-ignore, not fatal. The validator implements no client
   // namespaces, so all extensions content is unimplemented-namespace content:
   // report it, ignore it, and never validate its values.
+  // see https://agent-plugins.org/specification
   if (doc.extensions !== undefined) {
     if (!isPlainObject(doc.extensions)) {
       warnings.push('plugin.json: "extensions" is not an object \u2014 ignored');
@@ -332,7 +311,6 @@ function validateMcpServer(name: string, entry: unknown, errors: string[]) {
     return;
   }
 
-  // streamable-http / sse
   for (const key of Object.keys(server)) {
     if (!Object.hasOwn(REMOTE_FIELDS, key)) {
       errors.push(
@@ -377,7 +355,7 @@ function validateMcpServer(name: string, entry: unknown, errors: string[]) {
 
 function validateMcp(root: string, manifestSchema: unknown, errors: string[]) {
   const mcpPath = `${root}${path.sep}mcp.json`;
-  if (!fs.existsSync(mcpPath)) return; // §6.2: absent fixed location is not an error.
+  if (!fs.existsSync(mcpPath)) return; // see https://agent-plugins.org/specification §6.2: absent fixed location is not an error.
   let parsed: unknown;
   try {
     parsed = readJson(mcpPath);
@@ -391,7 +369,6 @@ function validateMcp(root: string, manifestSchema: unknown, errors: string[]) {
   }
   const doc = parsed as Record<string, unknown>;
 
-  // §7.2.1: closed top level — exactly $schema + mcpServers.
   for (const key of Object.keys(doc)) {
     if (key !== "$schema" && key !== "mcpServers") {
       errors.push(`mcp.json: unknown top-level field "${key}" (only "$schema" and "mcpServers" allowed)`);
@@ -404,7 +381,6 @@ function validateMcp(root: string, manifestSchema: unknown, errors: string[]) {
   } else if (schema !== MCP_SCHEMA_URL) {
     errors.push(`mcp.json: unsupported "$schema" ${JSON.stringify(schema)} (expected ${MCP_SCHEMA_URL})`);
   } else {
-    // §10.1: mcp.json $schema version MUST match plugin.json's version.
     const manifestVersion =
       typeof manifestSchema === "string"
         ? manifestSchema.match(/^https:\/\/agent-plugins\.org\/schemas\/([^/]+)\/plugin\.schema\.json$/)?.[1]
@@ -430,7 +406,7 @@ function validateMcp(root: string, manifestSchema: unknown, errors: string[]) {
 function validateSkills(root: string, errors: string[], warnings: string[]) {
   const skillsPath = `${root}${path.sep}skills`;
   try {
-    if (!fs.existsSync(skillsPath)) return; // §6.2: absent fixed location is not an error.
+    if (!fs.existsSync(skillsPath)) return; // see https://agent-plugins.org/specification §6.2: absent fixed location is not an error.
     if (!fs.statSync(skillsPath).isDirectory()) {
       errors.push("skills: skills/ is not a directory (component type invalid)");
       return;
@@ -440,10 +416,12 @@ function validateSkills(root: string, errors: string[], warnings: string[]) {
     for (const entry of entries) {
       // §7.1: only immediate child directories can be skills. A symlink to a
       // directory counts when its target stays inside the plugin root.
+      // see packages/cli/test/agent-plugins.test.ts
       if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
       const skillDir = entry.name;
       // §4.1: package paths must resolve within the plugin root; a symlinked
       // skill that resolves outside the root is skipped with a warning.
+      // see packages/cli/test/agent-plugins.test.ts
       let realSkillPath: string;
       try {
         realSkillPath = realpathSync(`${skillsPath}${path.sep}${skillDir}`);
@@ -457,6 +435,7 @@ function validateSkills(root: string, errors: string[], warnings: string[]) {
       // the real root itself or stay underneath it. realpathSync yields a
       // trailing separator only at a filesystem root ("/", "C:\"), where the
       // appended-separator prefix would miss the root's own children.
+      // see packages/cli/test/agent-plugins.test.ts
       const insideRoot =
         realSkillPath === realRoot ||
         realSkillPath.startsWith(realRoot + path.sep) ||
@@ -477,6 +456,7 @@ function validateSkills(root: string, errors: string[], warnings: string[]) {
       // The skill dir passed containment, but SKILL.md itself may be a symlink
       // whose target escapes the plugin root; resolve the final file and apply
       // the same containment before reading it.
+      // see packages/cli/test/agent-plugins.test.ts
       let realSkillMdPath: string;
       try {
         realSkillMdPath = realpathSync(skillMdPath);
@@ -497,7 +477,6 @@ function validateSkills(root: string, errors: string[], warnings: string[]) {
       }
       const frontmatter = parseFrontmatter(realSkillMdPath);
       if (!frontmatter) {
-        // §7.1: missing frontmatter means the skill does not conform; report and skip it.
         warnings.push(
           `skills: ${skillDir}/SKILL.md is missing YAML frontmatter (name and description are required; skill skipped)`,
         );
@@ -526,7 +505,6 @@ function validateSkills(root: string, errors: string[], warnings: string[]) {
           `frontmatter "description" must be at most 1024 characters (got ${description.length})`,
         );
       }
-      // §7.1: a non-conforming skill is skipped; the remaining skills still load.
       for (const problem of problems) {
         warnings.push(`skills: ${skillDir}/SKILL.md ${problem} (skill skipped)`);
       }
@@ -534,6 +512,7 @@ function validateSkills(root: string, errors: string[], warnings: string[]) {
   } catch (error) {
     // Filesystem/permission failures keep the structured `skills:` prefix
     // instead of escaping to the generic command-level catch.
+    // see packages/commands/test/local.test.ts
     errors.push(`skills: ${(error as Error).message}`);
   }
 }
@@ -562,6 +541,7 @@ export function validateAgentPlugin(root: string): AgentPluginValidation {
   validateManifest(manifest, errors, warnings);
   // Keep checking components even after manifest errors: aggregated diagnostics
   // help authors fix every issue in one run. `ok` stays false on any error.
+  // see packages/commands/test/local.test.ts
   const manifestSchema = isPlainObject(manifest) ? (manifest as Record<string, unknown>)["$schema"] : undefined;
   validateMcp(root, manifestSchema, errors);
   validateSkills(root, errors, warnings);
