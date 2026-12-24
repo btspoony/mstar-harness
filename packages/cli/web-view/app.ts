@@ -69,13 +69,14 @@ import {
   createSelfWriteWindow,
   decisionListsFromResponse,
   isDecisionDecided,
-  isDecisionStale,
+  isReceiptStale,
   priorActiveRecordId,
   selectActiveReceipt,
   shouldSuppressSseEvent,
   supersedeDecision,
   systemDecisionLabels,
 } from "./decisions";
+import { buildQuickNotes } from "./quick-notes";
 
 type PacketItem = ClientPacket;
 type DecisionItem = ViewPendingDecision & { id: string; rationale?: string };
@@ -399,6 +400,7 @@ type ViewState = {
   refusal: ViewRefusal | null;
   activePacketId: string;
   activeFileRel: string;
+  mainView: "quick" | "full";
   root: RootFilter;
   pendingOnly: boolean;
   search: string;
@@ -451,6 +453,7 @@ const state: ViewState = {
   refusal: null,
   activePacketId: "",
   activeFileRel: "",
+  mainView: "quick",
   root: "all",
   pendingOnly: false,
   search: "",
@@ -1011,6 +1014,13 @@ function renderEvidenceBar(evidence: ViewEvidenceSummary): string {
   </div>`;
 }
 
+function decisionKindLabel(kind: DecisionItem["kind"]): string {
+  if (kind === "approval") return systemDecisionLabels(state.locale, "approval").kindLabel;
+  if (kind === "steering") return systemDecisionLabels(state.locale, "steering").kindLabel;
+  if (kind === "lock") return systemDecisionLabels(state.locale, "lock").kindLabel;
+  return xt("choiceKindLabel");
+}
+
 function renderDecisionCard(decision: DecisionItem): string {
   const dict = t();
   const d = localizeDecision(decision, state.locale);
@@ -1022,14 +1032,7 @@ function renderDecisionCard(decision: DecisionItem): string {
   const statusBadge = formOpen
     ? `<span class="pill pill-warning pill-mono">${esc(dict.pendingOwner)}</span>`
     : `<span class="pill pill-success pill-mono">${esc(dict.decided)} ✓</span>`;
-  const kindLabel =
-    d.kind === "approval"
-      ? systemDecisionLabels(state.locale, "approval").kindLabel
-      : d.kind === "steering"
-        ? systemDecisionLabels(state.locale, "steering").kindLabel
-        : d.kind === "lock"
-          ? systemDecisionLabels(state.locale, "lock").kindLabel
-          : xt("choiceKindLabel");
+  const kindLabel = decisionKindLabel(d.kind);
 
   const head = `<div class="d-head"><div>
     <div class="d-title"><span class="pill pill-neutral pill-mono">${esc(kindLabel)}</span><span>${esc(d.title)}</span><span class="pill pill-accent pill-mono">${esc(d.targetRevision)}</span>${statusBadge}</div>
@@ -1044,7 +1047,7 @@ function renderDecisionCard(decision: DecisionItem): string {
   const latestReceipt = selectActiveReceipt(state.receipts, d.id);
   const receipt = selectActiveReceipt(state.receipts, d.id, d.targetRevision);
   const staleLine =
-    latestReceipt && (state.apiMode ? latestReceipt.targetRevision !== d.targetRevision : isDecisionStale(latestReceipt.targetRevision, d.targetRevision))
+    latestReceipt && isReceiptStale(latestReceipt, d, state.apiMode)
       ? `<div class="d-stale-banner" role="status">${esc(xt("staleNotice").replace("{from}", latestReceipt.targetRevision).replace("{to}", d.targetRevision))}</div>`
       : "";
 
@@ -1474,7 +1477,7 @@ function renderRefusalHtml(r: ViewRefusal): string {
 function renderMainHeaderActions(packet: PacketItem, file: ClientViewFile | undefined): string {
   const dict = t();
   const copyLabel = state.copyLinkActive ? dict.linkCopied : dict.copyLink;
-  const copyBtn = `<button type="button" class="btn btn-sm${state.copyLinkActive ? " is-copied" : ""}" id="copy-deeplink-btn" data-copy-deeplink="1" data-deeplink-url="${esc(buildDeeplinkUrl(packet, file?.relPath))}">${esc(copyLabel)}</button>`;
+  const copyBtn = `<button type="button" class="btn btn-sm${state.copyLinkActive ? " is-copied" : ""}" id="copy-deeplink-btn" data-copy-deeplink="1" data-deeplink-url="${esc(buildDeeplinkUrl(packet, state.mainView === "full" ? file?.relPath : null))}">${esc(copyLabel)}</button>`;
   const pinBtn = file ? `<button type="button" class="btn btn-sm" data-pin-open="${esc(file.relPath)}">${esc(dict.addPin)}</button>` : "";
   return `${copyBtn}${pinBtn}`;
 }
@@ -1501,6 +1504,111 @@ function renderMain(): void {
     main.innerHTML = `<div class="empty-state">${esc(dict.noPackets)}</div>`;
     return;
   }
+  const file = activeFile(packet);
+  const labels = packetFileLabels(packet.relPath, packet.files);
+  main.innerHTML = `<div class="pane-header">
+    <div class="breadcrumb"><span class="mono">${esc(packet.root)}/</span><span>${esc(packet.title)}</span><span>/</span><span class="crumb-current">${esc(file ? (labels.get(file.relPath) ?? fileBasename(file.relPath)) : "")}</span></div>
+    <div class="pane-actions">${renderMainHeaderActions(packet, file)}</div>
+  </div>${renderMainContentHtml(packet)}`;
+
+  if (state.mainView === "full" && file && file.kind === "markdown" && !state.loadingDoc && !state.loadError) {
+    const doc = state.docs.get(docKeyFor(packet, file.relPath));
+    if (doc) {
+      const article = main.querySelector(".md-main .doc-body");
+      for (const h2 of article?.querySelectorAll("h2") ?? []) {
+        if (!h2.id) continue;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "pin-heading-btn";
+        btn.dataset.pinOpen = `${file.relPath}#${h2.id}`;
+        btn.textContent = dict.addPin;
+        h2.appendChild(btn);
+      }
+    }
+  }
+}
+
+function renderMainTabBar(): string {
+  const dict = t();
+  return `<div class="tabs-bar main-tabs-bar" role="tablist"><button type="button" class="tab-btn" role="tab" aria-selected="${state.mainView === "quick"}" data-main-tab="quick">${esc(dict.quickNotesTab)}</button><button type="button" class="tab-btn" role="tab" aria-selected="${state.mainView === "full"}" data-main-tab="full">${esc(dict.fullNotesTab)}</button></div>`;
+}
+
+function renderQuickNotesHtml(packet: PacketItem): string {
+  const dict = t();
+  const model = buildQuickNotes({
+    bundleId: packet.bundleId,
+    evidence: packet.evidence,
+    decisions: state.decisions.filter((d) => d.bundleId === packet.bundleId),
+    receipts: state.receipts,
+    apiMode: state.apiMode,
+    serverPending: state.serverPending,
+  });
+  const decisionsById = new Map(state.decisions.map((d) => [d.id, d]));
+  const jumpButton = (id: string) =>
+    `<button type="button" class="btn btn-sm qn-jump" data-focus-decision="${esc(id)}" title="${esc(dict.quickNotesJump)}" aria-label="${esc(dict.quickNotesJump)}">${esc(dict.quickNotesJump)}</button>`;
+
+  const pendingHtml = model.pending.length
+    ? model.pending
+        .map((item) => {
+          const source = decisionsById.get(item.id);
+          const localized = source ? localizeDecision(source, state.locale) : undefined;
+          const stale = item.stale;
+          const staleHtml = stale
+            ? `<div class="d-stale-banner" role="status">${esc(xt("staleNotice").replace("{from}", stale.from).replace("{to}", stale.to))}</div>`
+            : "";
+          return `<li class="qn-item"><div class="qn-item-head"><span class="pill pill-neutral pill-mono">${esc(decisionKindLabel(item.kind))}</span><span class="qn-item-title">${esc(localized?.title ?? item.title)}</span><span class="pill pill-accent pill-mono">${esc(item.targetRevision)}</span></div><p class="qn-prompt">${esc(localized?.prompt ?? item.prompt)}</p>${staleHtml}<div class="qn-item-foot">${jumpButton(item.id)}</div></li>`;
+        })
+        .join("")
+    : `<li class="qn-empty">${esc(dict.quickNotesNoPending)}</li>`;
+
+  const recordedHtml = model.recorded.length
+    ? model.recorded
+        .map((item) => {
+          const source = item.kind === "receipt" ? undefined : decisionsById.get(item.id);
+          const title = source ? localizeDecision(source, state.locale).title : item.title;
+          const chosen = item.selectedOption
+            ? decisionsById.get(item.id)?.options.find((option) => option.id === item.selectedOption)?.label ?? item.selectedOption
+            : "";
+          return `<li class="qn-item"><div class="qn-item-head"><span class="qn-item-title">${esc(title)}</span><span class="pill pill-success pill-mono">${esc(actionDisplayLabel(item.action))}</span></div>${chosen ? `<div class="qn-option">${esc(chosen)}</div>` : ""}${item.note ? `<div class="d-rationale">${esc(item.note)}</div>` : ""}<div class="d-receipt"><span>${esc(item.receiptId)}</span><span>·</span><span>${esc(item.receiptTargetRevision)}</span><span>·</span><span>${esc(item.timestamp)}</span></div></li>`;
+        })
+        .join("")
+    : `<li class="qn-empty">${esc(dict.quickNotesNoRecorded)}</li>`;
+
+  const blockersHtml = model.blockers.length
+    ? model.blockers
+        .map((item) => {
+          if (item.kind === "steering") {
+            const source = decisionsById.get(item.id);
+            const localized = source ? localizeDecision(source, state.locale) : undefined;
+            const staleHtml = item.stale
+              ? `<div class="d-stale-banner" role="status">${esc(xt("staleNotice").replace("{from}", item.stale.from).replace("{to}", item.stale.to))}</div>`
+              : "";
+            return `<li class="qn-item qn-item-blocker"><div class="qn-item-head"><span class="pill pill-warning pill-mono">${esc(systemDecisionLabels(state.locale, "steering").kindLabel)}</span><span class="qn-item-title">${esc(localized?.title ?? item.title)}</span><span class="pill pill-accent pill-mono">${esc(item.targetRevision)}</span></div><p class="qn-prompt">${esc(localized?.prompt ?? item.prompt)}</p>${staleHtml}<div class="qn-item-foot">${jumpButton(item.id)}</div></li>`;
+          }
+          return `<li class="qn-item"><div class="qn-item-head"><span class="pill ${evidenceVerdictClass(item.verdict)} pill-mono">${esc(formatEvidenceEnum("verdict", item.verdict, state.locale))}</span>${item.baseStatus ? `<span class="pill ${baseStatusPillClass(item.baseStatus)} pill-mono">${esc(formatEvidenceEnum("baseStatus", item.baseStatus, state.locale))}</span>` : ""}</div>${item.baseReason ? `<div class="qn-prompt">${esc(dict.baseReasonLabel)}: ${esc(item.baseReason)}</div>` : ""}</li>`;
+        })
+        .join("")
+    : `<li class="qn-empty">${esc(dict.quickNotesNoBlockers)}</li>`;
+
+  const nextActionsHtml = model.nextActions.length
+    ? `<ul class="qn-list">${model.nextActions
+        .map((item) => {
+          const source = decisionsById.get(item.id);
+          const title = source ? localizeDecision(source, state.locale).title : item.title;
+          return `<li><button type="button" class="qn-next-btn" data-focus-decision="${esc(item.id)}" title="${esc(title)}"><span class="qn-next-title">${esc(title)}</span><span class="pill pill-accent pill-mono">${esc(item.targetRevision)}</span></button></li>`;
+        })
+        .join("")}</ul>`
+    : `<div class="qn-empty">${esc(dict.quickNotesNoNextActions)}</div><div><button type="button" class="btn btn-sm btn-primary" data-main-tab="full">${esc(dict.quickNotesViewFull)}</button></div>`;
+
+  return `<section class="quick-notes" data-quick-notes="1">
+    <div class="qn-section" data-quick-notes-section="decisions"><div class="qn-section-head"><h3>${esc(dict.quickNotesDecisions)}</h3></div><div class="qn-subsection"><div class="qn-subhead">${esc(dict.quickNotesPending)}<span class="pill pill-warning pill-mono">${model.pending.length}</span></div><ul class="qn-list">${pendingHtml}</ul></div><div class="qn-subsection"><div class="qn-subhead">${esc(dict.quickNotesRecorded)}<span class="pill pill-neutral pill-mono">${model.recorded.length}</span></div><ul class="qn-list">${recordedHtml}</ul></div></div>
+    <div class="qn-section" data-quick-notes-section="blockers"><div class="qn-section-head"><h3>${esc(dict.quickNotesBlockers)}</h3><span class="pill pill-neutral pill-mono">${model.blockers.length}</span></div><ul class="qn-list">${blockersHtml}</ul></div>
+    <div class="qn-section" data-quick-notes-section="next-actions"><div class="qn-section-head"><h3>${esc(dict.quickNotesNextActions)}</h3><span class="pill pill-neutral pill-mono">${model.nextActions.length}</span></div>${nextActionsHtml}</div>
+  </section>`;
+}
+
+function renderMainContentHtml(packet: PacketItem): string {
+  const dict = t();
   const file = activeFile(packet);
   const groups = groupPacketFiles(packet.relPath, packet.files);
   const labels = packetFileLabels(packet.relPath, packet.files);
@@ -1531,27 +1639,12 @@ function renderMain(): void {
 
   const evidenceSection = renderEvidenceSection(packet);
   const pinComposerTarget = pinTargetBelongsToFile(state.pinDraftTarget, file?.relPath) ? state.pinDraftTarget ?? "" : "";
-  main.innerHTML = `<div class="pane-header">
-    <div class="breadcrumb"><span class="mono">${esc(packet.root)}/</span><span>${esc(packet.title)}</span><span>/</span><span class="crumb-current">${esc(file ? (labels.get(file.relPath) ?? fileBasename(file.relPath)) : "")}</span></div>
-    <div class="pane-actions">${renderMainHeaderActions(packet, file)}</div>
-  </div>
-  <div class="pane-scroll" id="pane-scroll">${renderPinComposer(pinComposerTarget)}${renderDeck(packet)}${packet.evidence ? renderEvidenceBar(packet.evidence) : ""}${evidenceSection}${fileTabs}${bodyHtml}</div>`;
-
-  if (file && file.kind === "markdown" && !state.loadingDoc && !state.loadError) {
-    const doc = state.docs.get(docKeyFor(packet, file.relPath));
-    if (doc) {
-      const article = main.querySelector(".md-main .doc-body");
-      for (const h2 of article?.querySelectorAll("h2") ?? []) {
-        if (!h2.id) continue;
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "pin-heading-btn";
-        btn.dataset.pinOpen = `${file.relPath}#${h2.id}`;
-        btn.textContent = dict.addPin;
-        h2.appendChild(btn);
-      }
-    }
-  }
+  const content =
+    state.mainView === "quick"
+      ? renderQuickNotesHtml(packet)
+      : `${renderPinComposer(pinComposerTarget)}${renderDeck(packet)}${packet.evidence ? renderEvidenceBar(packet.evidence) : ""}${evidenceSection}${fileTabs}${bodyHtml}`;
+  return `${renderMainTabBar()}
+  <div class="pane-scroll" id="pane-scroll">${content}</div>`;
 }
 
 function buildDecisionsMarkdown(): string {
@@ -1635,6 +1728,7 @@ function jumpNextPending(): void {
     state.activeFileRel = md?.relPath ?? "";
     if (md) void loadDoc(packet, md);
   }
+  state.mainView = "full";
   state.focusedDecisionId = target.id;
   if (!inFocusedMode()) expandSidebarForBundle(packet?.bundleId);
   renderAll();
@@ -1667,6 +1761,7 @@ function selectPacket(bundleId: string): void {
   state.activePacketId = packet.bundleId;
   const nextFile = current ?? packet.files[0];
   state.activeFileRel = nextFile?.relPath ?? "";
+  state.mainView = "quick";
   state.activeRevision = nextFile?.kind === "prototype" ? (nextFile.revision ?? null) : null;
   state.pinDraftTarget = null;
   state.navOpen = false;
@@ -1686,6 +1781,7 @@ async function selectFile(bundleId: string, relPath: string): Promise<void> {
   state.activePacketId = packet.bundleId;
   const file = packet.files.find((f) => f.relPath === relPath);
   state.activeFileRel = relPath;
+  state.mainView = "full";
   state.activeRevision = file?.kind === "prototype" ? (file.revision ?? null) : null;
   state.pinDraftTarget = null;
   state.navOpen = false;
@@ -2087,7 +2183,7 @@ async function copyDeeplink(): Promise<void> {
   const packet = activePacket();
   if (!packet) return;
   const file = activeFile(packet);
-  const url = buildDeeplinkUrl(packet, file?.relPath);
+  const url = buildDeeplinkUrl(packet, state.mainView === "full" ? file?.relPath : null);
   const dict = t();
   let ok = false;
   try {
@@ -2319,9 +2415,16 @@ function bindEvents(): void {
       return;
     }
     const focusDecisionBtn = closest("[data-focus-decision]");
+    const mainTabBtn = closest("[data-main-tab]");
+    if (mainTabBtn) {
+      state.mainView = mainTabBtn.dataset.mainTab === "full" ? "full" : "quick";
+      renderAll();
+      return;
+    }
     if (focusDecisionBtn) {
       const id = focusDecisionBtn.dataset.focusDecision!;
       state.navOpen = false;
+      state.mainView = "full";
       state.focusedDecisionId = id;
       renderAll();
       setFocusDecision(id);
@@ -2346,6 +2449,7 @@ function bindEvents(): void {
     const openPinBtn = closest("[data-pin-open]");
     if (openPinBtn) {
       state.pinDraftTarget = state.pinDraftTarget === openPinBtn.dataset.pinOpen ? null : openPinBtn.dataset.pinOpen!;
+      state.mainView = "full";
       renderMain();
       document.getElementById("pin-text-input")?.focus();
       return;
@@ -2674,10 +2778,9 @@ function applyInitialTargetResolution(parsedLoc: ParsedDeeplinkLocation): void {
 
   state.activePacketId = targetPacket.bundleId;
   const scopeFile = state.scope.mode === "target" ? state.scope.file : undefined;
-  const matchedFile =
-    matchPacketFile(targetPacket, parsedLoc.file) ??
-    matchPacketFile(targetPacket, scopeFile) ??
-    targetPacket.files[0];
+  const explicitFile =
+    matchPacketFile(targetPacket, parsedLoc.file) ?? matchPacketFile(targetPacket, scopeFile);
+  const matchedFile = explicitFile ?? targetPacket.files[0];
   state.activeFileRel = matchedFile?.relPath ?? "";
   state.activeRevision = matchedFile?.kind === "prototype" ? (matchedFile.revision ?? null) : null;
 
@@ -2692,6 +2795,7 @@ function applyInitialTargetResolution(parsedLoc: ParsedDeeplinkLocation): void {
       state.lastSpotlightId = matchedDecision.id;
     }
   }
+  state.mainView = explicitFile || state.focusedDecisionId !== null ? "full" : "quick";
 }
 
 async function boot(): Promise<void> {
@@ -2765,8 +2869,15 @@ if (typeof document === "undefined") {
       renderEvidenceSection,
       renderCurrentPacketRailHtml,
       renderDecisionCard,
+      renderQuickNotesHtml,
+      renderMainTabBar,
+      renderMainContentHtml,
       renderMainHeaderActions,
       renderRefusalHtml,
+      bindEvents,
+      selectPacket,
+      selectFile,
+      jumpNextPending,
       buildDeeplinkUrl,
       syncFocusedLocation,
       applyInitialTargetResolution,

@@ -1,31 +1,40 @@
 # orche communication report
 
-Open this page for `report` details when observed states, the retry rule, or report fields need stating. Everything here is report shape, never authority: `orche` sends, observes and reports; it never plans, implements, executes merges, or marks work Done (PR merge sign-off is opt-in Owner-delegated only → `references/wish-handoff.md`).
+Report shape only, never authority: `orche` sends, observes, reports; it never plans, implements, merges, or marks work Done (PR merge sign-off is opt-in Owner-delegated -> `references/wish-handoff.md`).
 
 ## States
 
-`sent`, `delivered`, `answered` and `blocked` are logical distinctions, not a host interface. A host may expose any subset, and no message id, event id or field is mandatory.
+`sent`, `delivered`, `answered`, `blocked` are logical distinctions, not a host interface; a host may expose any subset; no id or field is mandatory.
 
 | State | Evidence that establishes it |
 |---|---|
-| `sent` | The host confirmed acceptance of the send. |
-| `delivered` | The target session received the message. |
+| `sent` | Host confirmed send acceptance. |
+| `delivered` | Target session received it. |
 | `answered` | A substantive response exists. |
-| `blocked` | An observed obstruction: unavailable, awaiting approval, unaddressable. |
+| `blocked` | Observed obstruction: unavailable, awaiting approval, unaddressable. |
 
-Report each state only when its own evidence exists, independently of whether an earlier state is observable; never infer one from another. Missing acceptance alone is unconfirmed, not `blocked`. A wait is its own operation and never substitutes for reading a record that is already present.
+Report a state only with its own evidence; never infer one from another. Missing acceptance is unconfirmed, not `blocked`. A wait never replaces reading an existing record.
 
 ## Retry rule
 
-A timeout is not a failure. Inspect the channel state, or ask for the target's last received message, before any retry. Never blind-resend to force a response.
+A timeout is not a failure. Inspect channel state or ask for the target's last received message before retrying; never blind-resend.
 
 ## Report fields
 
-- Host and channel shape; how discovery and addressing resolved.
-- Target address and its provenance: roster entry, recorded alias, or user-supplied.
-- The request exactly as sent, and the answer or its absence.
-- Each observed state with the basis the host exposed; a state the host does not show is reported unconfirmed.
-- Open questions and anything still outstanding.
-- Memory written, if any, with the address it records.
+- Host and channel shape; discovery and addressing.
+- Target address and provenance: roster, alias, or user-supplied.
+- Request as sent, and the answer or its absence.
+- Each state with its host basis; unshown states are unconfirmed.
+- Open questions and anything outstanding.
+- Memory written, if any, and its address.
+
+## Quick Notes patrol summary
+
+Every patrol or phase report opens with a one-page summary that never replaces records.
+
+- **Decisions:** decided items and pending owner decisions (owner, due date/trigger).
+- **Blockers:** obstructions and unresolved Steering Memos (trigger source, recovery).
+- **Next actions:** ordered steps with the responsible seat.
+- **Evidence pointers:** paths or links to full records, observations, packets, PRs.
 
 For an Owner-facing plain-language catch-up digest with decision-ready action items, use the bundled `ketchup` skill.
