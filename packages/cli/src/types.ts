@@ -7,9 +7,7 @@ export type InitOptions = {
   scope?: Scope;
   output?: string;
   dryRun?: boolean;
-  /** Skip installing the dsh-llm-fallbacks plugin row (dsh target only). */
   noFallbacks?: boolean;
-  /** Skip installing the matching-version @mstar-harness/cli globally after init. */
   noGlobalCli?: boolean;
   orcheModel?: string;
   strategicModels?: string;
@@ -33,7 +31,8 @@ export type ProbeCommandRunner = (
 export type MutateConfigForInitOptions = {
   pluginVersion?: string;
   dryRun?: boolean;
-  /** Test seam overriding executable-PATH lookup; absent in production. */
+  /** Test seam overriding executable-PATH lookup; absent in production.
+   *  see packages/cli/test/command-adapter.test.ts */
   presenceRunner?: ProbeCommandRunner;
 };
 
@@ -46,7 +45,8 @@ export type ModelSelections = {
 };
 
 /** What an install-mode run left behind. `pluginVersion` is the version that is
- *  actually installed or linked afterwards, not the one that was requested. */
+ *  actually installed or linked afterwards, not the one that was requested.
+ *  see packages/cli/test/dsh-adapter.test.ts */
 type InstallInitResult = {
   location: string;
   notes: string[];
@@ -57,17 +57,20 @@ type InstallInitResult = {
 export type InstallInitFlags = {
   noFallbacks?: boolean;
   /** Version the host install must pin, resolved by the CLI before any
-   *  host mutation (published latest when newer, else the running version). */
+   *  host mutation (published latest when newer, else the running version).
+   *  see packages/cli/src/global-cli.test.ts */
   pluginVersion?: string;
 };
 
 export type AgentAdapter = {
   /** Whether this target installs a host plugin at the chosen version. Targets
    *  that only register a marketplace or write config must not be reported as
-   *  having installed one. */
+   *  having installed one.
+   *  see packages/cli/test/agy-adapter.test.ts */
   installsPlugin?: boolean;
   /** The scope this target installs into when the caller passes none. Defaults
-   *  to `project`; a target whose host has only one installation says so here. */
+   *  to `project`; a target whose host has only one installation says so here.
+   *  see packages/cli/test/omp-adapter.test.ts */
   defaultScope?: Scope;
   target: Target;
   mode: "config" | "install";
