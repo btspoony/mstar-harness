@@ -60,17 +60,13 @@ export type SeedsLogSink = (level: SeedsLogLevel, message: string) => void
  * (structural typing anchors the contract against the installed `.d.ts`).
  */
 export interface SeedsServiceView {
-  /** (a) Declare the companion's FULL current seed set (replacement semantics). */
   declareSeeds(seeds: readonly SeedDeclarationView[]): Promise<SeedDeclareOutcomeView>
-  /** (b) Sync readback — effective taxonomy with seed annotations. */
   getEffectiveRoles(): EffectiveRolesReadbackView
 }
 
 /** Options for {@link declareMstarSeeds}. */
 export interface DeclareMstarSeedsOptions {
-  /** The `harness-agents/` mirror root; absent → no mstar personas (preserved-only batch). */
   agentsDir: string | undefined
-  /** The module log sink (entry binds `ctx.logger(SEEDS_LOGGER)`). */
   log: SeedsLogSink
 }
 
@@ -88,24 +84,18 @@ export interface PreservedSeedView {
 
 /** Structured result of one {@link declareMstarSeeds} call — this module's own view. */
 export interface SeedOutcomeView {
-  /** The full declaration batch handed to `declareSeeds` (mstar personas + preserved ids). */
   declared: SeedDeclarationView[]
-  /** Locally skipped ids (interpolation gate / no usable default) — never declared. */
   skipped: SeedSkipView[]
-  /** The seeded non-mstar ids preserved from the readback into the batch. */
   preserved: PreservedSeedView[]
-  /** The upstream `SeedDeclareOutcome` — passed through verbatim. */
   outcome: SeedDeclareOutcomeView
 }
 
-/** The empty upstream outcome used for contained-failure views (readback threw). */
 const EMPTY_OUTCOME: SeedDeclareOutcomeView = { applied: [], skipped: [], conflicts: [] }
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-/** The mandatory-load guide line the brief fixes (one line, host-neutral, role-id templated). Identity-first roles: topic skills are PM-activated presets, not defaults. */
 function mstarLoadLine(roleId: string): string {
   return `Load mstar-roles (references/${roleId}.md) first — identity comes before skills; load topic skills only when the Assignment activates them via its Skill presets field.`
 }
@@ -126,8 +116,6 @@ export async function declareMstarSeeds(
   options: DeclareMstarSeedsOptions,
 ): Promise<SeedOutcomeView> {
   const { agentsDir, log } = options
-  // 1. Readback — probe semantics: a throwing readback degrades to skip +
-  //    one warn (never throws out of the decision point).
   let readback: EffectiveRolesReadbackView
   try {
     readback = service.getEffectiveRoles()
@@ -135,13 +123,8 @@ export async function declareMstarSeeds(
     log('warn', `fallbacks seed readback failed — mstar seeds not declared: ${errorMessage(error)}`)
     return { declared: [], skipped: [], preserved: [], outcome: EMPTY_OUTCOME }
   }
-  // 2. The mstar role-id set is mirror-derived (never hardcoded); an absent
-  //    or shell-less mirror contributes no mstar personas.
   const mstarIds = agentsDir === undefined ? [] : subagentRoleIds(agentsDir)
   const mstarSet = new Set(mstarIds)
-  // 3. Merge-preserve: currently-seeded non-mstar ids keep their seeded
-  //    annotations through the replacement declare. `seedPersona` (not the
-  //    row persona) — an operator override stays flagged `personaOverridden`.
   const preservedCandidates: PreservedSeedView[] = []
   for (const row of readback.roles) {
     if (!row.seeded) continue
@@ -153,8 +136,6 @@ export async function declareMstarSeeds(
     }
     preservedCandidates.push({ id, persona: row.seedPersona })
   }
-  // 4. Mstar personas — the persona channel's existing lookup; extraction-time
-  //    hazard warns are forwarded to the module log (aligned semantics).
   const declared: SeedDeclarationView[] = []
   const skipped: SeedSkipView[] = []
   const forwardWarn: PersonaWarnSink = (message) => log('warn', message)
@@ -171,8 +152,6 @@ export async function declareMstarSeeds(
     }
     declared.push({ id: roleId, persona: `${persona.text}\n\n${mstarLoadLine(roleId)}` })
   }
-  // 5. Preserved personas pass the SAME interpolation gate — the readback is
-  //    unfiltered external data, so this is the gate's live path.
   const preserved: PreservedSeedView[] = []
   for (const entry of preservedCandidates) {
     if (PERSONA_INTERPOLATION_HAZARD.test(entry.persona)) {
@@ -183,14 +162,6 @@ export async function declareMstarSeeds(
     declared.push({ id: entry.id, persona: entry.persona })
     preserved.push(entry)
   }
-  // 6. Declare (replacement semantics upstream). A rejection propagates —
-  //    the entry wiring's terminal `.catch` absorbs it (never out of apply).
-  //    Empty-batch guard (empty): upstream declare is
-  //    REPLACEMENT semantics — its no-delta check compares against the
-  //    PREVIOUS batch, so an empty batch differs and COMMITS an empty
-  //    registry, stripping any annotations a concurrent declarer (the preset
-  //    child) committed in the readback→commit window. With nothing to
-  //    declare, skip the upstream call entirely: the registry is untouched.
   if (declared.length === 0) {
     log('debug', 'no mstar or preserved seeds to declare — empty batch skipped (registry untouched)')
     return { declared, skipped, preserved, outcome: EMPTY_OUTCOME }

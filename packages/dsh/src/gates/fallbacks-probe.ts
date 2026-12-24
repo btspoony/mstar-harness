@@ -1,6 +1,5 @@
 /**
- * Capability probes for the OPTIONAL `dsh-llm-fallbacks` plugin (plan
- *   Task 1 — probe foundation).
+ * Capability probes for the OPTIONAL `dsh-llm-fallbacks` plugin.
  *
  * The fallbacks plugin is an optional SEPARATE install (two-command
  * contract) and a dev-time-only dependency of this package: src carries
@@ -23,6 +22,7 @@
  *   loader-entries fallback: the loader entry is present, enabled, and has a
  *   live fiber. Point-in-time read (no cache) — loader mounts entries
  *   concurrently (plugin-inventory philosophy).
+ * see packages/dsh/tests/fallbacks-probe.spec.ts
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { FallbacksServiceView } from './fallbacks-structural.ts'
@@ -41,19 +41,12 @@ export interface LoaderEntryView {
   options: {
     name: string
     group?: boolean | null
-    /**
-     * Deployment row config (`EntryOptions.config` — "Config passed to the
-     * plugin", the same value the plugin's `apply()` receives; architect-
-     * verified field 2026-08-15). ABSENT when the user never configured the
-     * row — the adoption advisory treats that as an unreadable config.
-     */
     config?: unknown
   }
   disabled: boolean
   fiber: unknown
 }
 
-/** Minimal structural view of the cordis `loader` service (`ctx.loader.entries()`). */
 interface LoaderView {
   entries(): Iterable<LoaderEntryView>
 }
@@ -65,6 +58,7 @@ export function fallbacksService(ctx: Context): FallbacksServiceView | undefined
   // the return is then a compile-time real → view assignability gate under
   // `typecheck:tests`. Without it (published build) the untyped string
   // overload returns `any`.
+  // see packages/dsh/tests/fallbacks-structural-typegate.spec.ts
   return ctx.get('llm-fallbacks')
 }
 
@@ -77,8 +71,6 @@ export function fallbacksService(ctx: Context): FallbacksServiceView | undefined
  * caller gates on `fallbacksMounted` first.
  */
 export function fallbacksEntry(ctx: Context): LoaderEntryView | undefined {
-  // `ctx.get('loader')` is the untyped string overload — narrowed onto the
-  // consumed structural surface (no loader-plugin dependency).
   const loader = ctx.get('loader') as LoaderView | undefined
   if (loader === undefined) return undefined
   for (const entry of loader.entries()) {

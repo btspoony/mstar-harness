@@ -29,6 +29,7 @@
  *
  * Module boundary: no barrel — consumers import this module by explicit
  * relative path; the entry does not re-export it.
+ * see packages/dsh/tests/fallbacks-structural-typegate.spec.ts
  */
 
 /** Mirror of upstream `SeedSkipReason` (dist/seeds.d.ts) — per-id skip reason, never coercion. */
@@ -43,7 +44,6 @@ export interface SeedDeclarationView {
 /** Mirror of upstream `SeedConflict` (dist/seeds.d.ts) — loud, non-destructive. */
 export interface SeedConflictView {
   id: string
-  /** Existing row persona differs from the seed default — operator override retained, never overwritten. */
   kind: 'persona-source'
 }
 
@@ -59,17 +59,11 @@ export interface SeedDeclareOutcomeView {
 
 /** Mirror of upstream `EffectiveRole` (dist/seeds.d.ts) — readback entry with seed annotations. */
 export interface EffectiveRoleView {
-  /** The config row id (raw declared form). */
   id: string
-  /** Effective row persona. */
   persona: string
-  /** Passthrough — never touched by seeds (upstream v2 named-chain POINTER). */
   chain?: string
-  /** Id is in the live declaration set (trimmed row-id match). */
   seeded: boolean
-  /** `seeded` && row persona !== current seed default. */
   personaOverridden: boolean
-  /** Present iff seeded. */
   seedPersona?: string
 }
 
@@ -85,22 +79,15 @@ export interface EffectiveRolesReadbackView {
  * probe spec's `SERVICE_SURFACE` map asserts their presence and shape at
  * runtime. Upstream 0.6.8 adds `getAgentRole` — unconsumed, so not mirrored;
  * 0.8.0 removes `resolveRole` (role rules are retired), so the mirror dropped it.
+ * see packages/dsh/tests/fallbacks-probe.spec.ts
  */
 export interface FallbacksServiceView {
-  /** Matches the plugin `name`. */
   name: 'llm-fallbacks'
-  /** Package.json version string (module-load snapshot). */
   version: string
-  /** Presence-typed (unconsumed): chain resolution. */
   resolveChain: (...args: never[]) => unknown
-  /** Presence-typed (unconsumed): config validation. */
   validateFallbacksConfig: (...args: never[]) => unknown
-  /** Legacy config-key detector (consumed by the adoption advisory). */
   detectLegacyKeys(source: Record<string, unknown>): string[]
-  /** (a) Declare the companion's FULL current seed set (replacement semantics). */
   declareSeeds(seeds: readonly SeedDeclarationView[]): Promise<SeedDeclareOutcomeView>
-  /** (b) Sync readback — effective taxonomy with seed annotations. */
   getEffectiveRoles(): EffectiveRolesReadbackView
-  /** Presence-typed (unconsumed): revert one id to the current seed default. */
   revertSeededPersona: (...args: never[]) => unknown
 }
