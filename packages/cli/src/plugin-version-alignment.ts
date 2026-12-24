@@ -28,6 +28,7 @@ import { resolveProjectRoot } from "./utils";
  * survives as a fallback candidate when no scoped entry exists. Comparison
  * is lexical (`path.resolve`), which is sufficient for an informational
  * note; the wrong-scope entries are dropped, never mis-selected.
+ * see packages/cli/test/plugin-version-alignment.test.ts
  */
 function ompEntriesInScope(
   plugins: Array<Record<string, unknown>>,

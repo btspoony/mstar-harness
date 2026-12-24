@@ -167,6 +167,7 @@ export function mapParserError(error: unknown, argv: readonly string[], definiti
 /**
  * Resolve fields from canonical option keys. Argv positions are reported only
  * for tokens not consumed as known option values, including repeated forms.
+ * see packages/cli/test/command-adapter.test.ts
  */
 function parserDiagnostic(error: CommanderError, argv: readonly string[], definitions: readonly CommandDefinition[]): Record<string, unknown> {
   const command = commandIdFromArgv(argv, definitions);
@@ -185,10 +186,12 @@ function parserDiagnostic(error: CommanderError, argv: readonly string[], defini
   const excess = error.code === "commander.excessArguments";
   // One scan answers both questions, so a variadic option or a `--` separator
   // cannot yield two different offending indices.
+  // see packages/cli/test/command-adapter.test.ts
   const scan = definition === undefined ? undefined : scanArgv(argv, definition);
   // The surplus positional, a mandatory option left without a value, or the
   // rejected token commander quoted — all read off the one scan. A missing
   // value names its option even when a surplus positional precedes it.
+  // see packages/cli/test/command-adapter.test.ts
   const rejectedIndex = scan === undefined || definition === undefined
     ? undefined
     : excess
@@ -227,11 +230,12 @@ function parserField(
 }
 
 type ArgvScan = {
-  /** Token indices beyond the command path that no known option consumed, in argv order. */
   positionals: readonly number[];
-  /** First `<` option whose value the argv ends without, even when a surplus positional also exists. */
+  /** First `<` option whose value the argv ends without, even when a surplus positional also exists.
+   * see packages/cli/test/command-adapter.test.ts */
   danglingOptionIndex: number | undefined;
-  /** First index the syntax does not explain: the surplus positional, else a `<` option left without a value. */
+  /** First index the syntax does not explain: the surplus positional, else a `<` option left without a value.
+   * see packages/cli/test/command-adapter.test.ts */
   rejectedIndex: number | undefined;
   // see packages/cli/src/command-adapter.ts (mapParserError) - the options the parser did not recognize, in argv order, with their real spelling and position; a merged refusal reports every one of them, not only the first commander names.
   foreign: readonly Readonly<{ name: string; index: number; token: string }>[];
@@ -245,6 +249,7 @@ type ArgvScan = {
  * every further non-flag value for a variadic `<` option. `--` ends option
  * parsing, so every later token is a positional. Both parser diagnostics query
  * this scan, so a variadic option or a separator cannot yield two indices.
+ * see packages/cli/test/command-adapter.test.ts
  */
 function scanArgv(
   argv: readonly string[],
@@ -359,6 +364,7 @@ function optionKey(flags: string): string {
 function optionJsonSchema(definition: CommandDefinition, key: string): Record<string, unknown> {
   // The SAME union traversal the folded family index and the payload-field list
   // use: one input schema, one reading of its alternatives (schema-branches.ts).
+  // see packages/cli/src/schema-branches.ts
   const schemas: Record<string, unknown>[] = [];
   for (const branch of unionBranchSchemas(definition.input.toJSONSchema())) {
     const properties = branch.properties;
@@ -409,6 +415,7 @@ export function renderCommandContract(
   // caller cannot run the CLI, so on the MCP route the line was pure payload
   // cost. Field, requirement, alternative and payload lines stay: they are the
   // contract a caller actually needs.
+  // see packages/cli/test/command-adapter.test.ts
   const sessionSelector = definition.cli.options.find((option) => option.context === "sessionId")?.key;
   const requiredInputs = route === "mcp" && sessionSelector !== undefined
     ? descriptor.required.filter((field) => field !== sessionSelector)
@@ -464,6 +471,7 @@ export function renderCommandContract(
   // on both routes). Kind-keyed contracts (e.g. `persist.write`, whose keys are
   // `kind` values) exist only to publish per-kind domain schemas — they stay
   // neutrally labeled and make no input-field or transport claim.
+  // see packages/cli/test/command-adapter.test.ts
   const inputProperties = new Set<string>();
   for (const branch of unionBranchSchemas(descriptor.input)) {
     const properties = branch.properties;
@@ -496,6 +504,7 @@ export function renderCommandContract(
   }
   // CLI route only: MCP callers get the contract per call and the folded
   // description budget is already accounted for.
+  // see packages/cli/test/command-adapter.test.ts
   if (route === "cli") {
     const skill = owningSkillFor(definition.id);
     if (skill !== undefined) lines.push(`Skill: ${skill}`);
@@ -514,6 +523,7 @@ function decodeCliOptions(definition: CommandDefinition, input: Record<string, u
       // itself JSON: an explicit array still decodes to its members, and an
       // object (or malformed JSON) becomes a non-string element so the
       // declared schema refuses it exactly as the single-value form does.
+      // see packages/cli/test/command-adapter.test.ts
       const flattened: unknown[] = [];
       for (const entry of value) {
         if (typeof entry === "string" && /^[[{]/.test(entry.trimStart())) {
@@ -526,7 +536,9 @@ function decodeCliOptions(definition: CommandDefinition, input: Record<string, u
             flattened.push(parsed);
             continue;
           } catch {
-            flattened.push(undefined); // indexed schema refusal, never a literal path
+            // Indexed schema refusal, never a literal path.
+            // see packages/cli/test/command-adapter.test.ts
+            flattened.push(undefined);
             continue;
           }
         }
@@ -547,12 +559,14 @@ function decodeCliOptions(definition: CommandDefinition, input: Record<string, u
           // field's document value stays verbatim — decodePayloadInputs parses
           // and validates it against the declared schema, and pre-wrapping a
           // wrong-typed document would fabricate a one-element member.
+          // see packages/cli/test/command-adapter.test.ts
           if (parsed !== null && typeof parsed === "object" && !(option.key in (definition.payloads ?? {}))) {
             decoded[option.key] = [parsed];
           }
           continue;
         } catch {
           // Keep malformed JSON-looking input intact so the command decoder rejects it.
+          // see packages/cli/test/command-adapter.test.ts
           continue;
         }
       }
@@ -562,6 +576,7 @@ function decodeCliOptions(definition: CommandDefinition, input: Record<string, u
       // fragment can name an unintended eligible worktree. Only an explicit
       // JSON array introduces multiple entries. Plain list options keep the
       // comma-list convenience.
+      // see packages/cli/test/worktree-cleanup.test.ts
       if (option.key in (definition.payloads ?? {})) {
         decoded[option.key] = [value];
         continue;
@@ -595,6 +610,7 @@ export function decodePayloadInputs(
     // is parsed here. Shape and requirement failures belong to shared admission
     // (the same grouped path MCP reaches), so a malformed JSON document is the
     // adapter's own fact and everything else is reported there.
+    // see packages/cli/test/command-adapter.test.ts
     if (typeof value !== "string") continue;
     try {
       decoded[field] = JSON.parse(value) as unknown;
@@ -634,6 +650,7 @@ function collectInput(definition: CommandDefinition, args: readonly unknown[]): 
  * `serializeExecutionValue`, so a value that is not one valid §3.1 tuple is a
  * broken launch: it is refused before any command runs, never repaired, guessed
  * or silently downgraded to the ambient host identity.
+ * see packages/cli/src/command-adapter.test.ts
  */
 class CliIdentityError extends Error {
   constructor(readonly code: string, message: string) {
@@ -648,6 +665,7 @@ class CliIdentityError extends Error {
  * engine's own `validateExecutionIdentity` below still owns every semantic rule
  * (non-empty ids, the safe-session-id guard), so no second identity framework is
  * created.
+ * see packages/cli/src/command-adapter.test.ts
  */
 function isMintedTuple(value: unknown): value is ExecutionIdentity {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
@@ -664,6 +682,7 @@ function isMintedTuple(value: unknown): value is ExecutionIdentity {
  * second shape. The declared scope is validated as the tuple it is; the
  * identity is attribution, so this proves the tuple is well formed, not that
  * the caller owns anything.
+ * see packages/cli/src/command-adapter.test.ts
  */
 function parseMintedExecutionIdentity(serialized: string): ExecutionIdentity {
   let value: unknown;
@@ -720,6 +739,7 @@ export function resolveCliSessionIdentity(
   // families build (never on a leaf-permitted write such as a workflow note), is
   // fail-closed only — it can only trigger the engine's `coordination.leaf-seat`
   // refusal — and an empty/other value is not a leaf claim, so it never throws.
+  // see packages/cli/src/leaf-seat-refusal.test.ts
   const leafSeat =
     process.env.DSH_MSTAR_LEAF_SEAT === "1" || process.env.MSTAR_LEAF_SEAT === "1" ? { leafSeat: true as const } : {};
   if (typeof sessionId === "string") return { sessionId, sessionIdSource: "flag", ...leafSeat };
@@ -774,7 +794,8 @@ export async function mintedIdentityScopeProblem(
   return `the launched identity addresses ${describeMintedScope(identity)}; this invocation addresses ${describeMintedScope(addressed)}`;
 }
 
-/** The scope one invocation addresses, derived exactly as its family would. */
+/** The scope one invocation addresses, derived exactly as its family would.
+ * see packages/cli/src/command-adapter.test.ts */
 async function addressedMintedScope(
   input: Record<string, unknown>,
   commandId: string,
@@ -782,6 +803,7 @@ async function addressedMintedScope(
 ): Promise<{ workflowId: string; role?: "coordinator" } | undefined> {
   // A canonical session reference is itself an ACTIVE transport and carries the
   // whole addressed scope.
+  // see packages/cli/src/command-adapter.test.ts
   for (const key of ["sessionRef", "resumeRef"]) {
     const wire = input[key];
     if (typeof wire !== "string" || wire === "") continue;
@@ -791,6 +813,7 @@ async function addressedMintedScope(
     } catch {
       // A malformed reference is the family's own typed refusal; the scope gate
       // never pre-empts it or guesses a scope from a broken one.
+      // see packages/cli/src/command-adapter.test.ts
       return undefined;
     }
   }
@@ -811,10 +834,10 @@ async function addressedMintedScope(
   if (workflowId === undefined) return undefined;
   // Every plan/workflow ACTIVE route addresses the workflow's coordinator seat:
   // the removed scoped-PM seat had no other seat to state.
+  // see packages/cli/src/command-adapter.test.ts
   return { workflowId, role: "coordinator" };
 }
 
-/** The declared tuple in the one wording both refusal sides share. */
 function describeMintedScope(scope: { workflowId: string; role?: "coordinator" }): string {
   return scope.role === undefined ? `workflow ${scope.workflowId}` : `workflow ${scope.workflowId} as coordinator`;
 }
@@ -864,10 +887,12 @@ function configureLeaf(command: Command, definition: CommandDefinition): void {
  * The idle bound on one non-interactive stdin read: a piped stream that
  * delivers nothing has nothing to read, and waiting forever would leave the
  * listeners attached with no observable end.
+ * see packages/cli/src/command-adapter.test.ts
  */
 const STDIN_IDLE_TIMEOUT_MS = 30_000;
 
-/** The readable surface a stdin payload read needs; `isTTY` selects the mode. */
+/** The readable surface a stdin payload read needs; `isTTY` selects the mode.
+ * see packages/cli/src/command-adapter.test.ts */
 type StdinSource = NodeJS.ReadableStream & { isTTY?: boolean };
 
 /**
@@ -894,6 +919,7 @@ export function readStdinPayload(stream: StdinSource = process.stdin, idleTimeou
     // reject, but an unhandled `error` event would still tear the process down:
     // one no-op handler owns every late error (the same idiom the child-stdin
     // write uses for its expected EPIPE race).
+    // see packages/cli/src/command-adapter.test.ts
     stream.on("error", ignoreLateStreamError);
     clearTimeout(timer);
     stream.pause();
@@ -913,6 +939,7 @@ export function readStdinPayload(stream: StdinSource = process.stdin, idleTimeou
     chunks.push(Buffer.from(chunk));
     // A chunk proves a live producer: the bound covers silence, never a stream
     // that is still delivering.
+    // see packages/cli/src/command-adapter.test.ts
     arm();
   };
   const onEnd = () => {
@@ -1004,6 +1031,7 @@ export function registerCliCommands(
   definitions: readonly CommandDefinition[],
   // `signal` and `effects` are per-invocation (see the action below): a caller
   // that supplied them would only be overwritten.
+  // see packages/cli/src/command-adapter.test.ts
   baseContext: Omit<InvocationContext, "signal" | "effects">,
 ): void {
   program.exitOverride();
@@ -1058,6 +1086,7 @@ export function registerCliCommands(
         // its caller context: a command with no session selector never reads
         // `context.sessionId`, and a malformed ambient minted value must not
         // break an unrelated read.
+        // see packages/cli/src/command-adapter.test.ts
         let sessionIdentity: Pick<InvocationContext, "sessionId" | "sessionIdSource" | "executionIdentity"> = {};
         if (sessionOption !== undefined) {
           try {
@@ -1109,6 +1138,7 @@ export function registerCliCommands(
         if (definition.effects.includes("service") && envelope.status === "ok") {
           // The service runs until it is stopped: the signal that stopped it — not
           // the start receipt — is the process's own exit status (128+n).
+          // see packages/cli/test/view-service-signal.test.ts
           process.exitCode = 128 + (constants.signals[await waitForStop()] ?? 0);
         }
       } catch (error) {

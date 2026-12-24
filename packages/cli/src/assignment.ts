@@ -18,7 +18,8 @@ function pickRandom(roleIds: readonly string[], selectedModels: string[]) {
 }
 
 /** Excluded from `others` by group membership, not by what this call wrote: a
- *  caller supplying one group must not have the rest filled at random. */
+ *  caller supplying one group must not have the rest filled at random.
+ *  see packages/cli/test/init-model-overrides.test.ts */
 const GROUPED_ROLES = new Set<string>([
   ORCHESTRATOR_OVERLAY_KEY,
   ...ROLE_GROUPS.strategic,

@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 
 // A platform opener that never emits `spawn` or `error` would pend the caller
 // forever, so the wait for its start is bounded.
+// see packages/cli/test/mcp-effects.test.ts
 const OPENER_TIMEOUT_MS = 5_000;
 
 export function openBrowserBounded(url: string, signal?: AbortSignal): Promise<void> {
