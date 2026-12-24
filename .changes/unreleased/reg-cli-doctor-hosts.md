@@ -1,6 +1,6 @@
 ---
 category: Fixed
-packages: root, @mstar-harness/commands, @mstar-harness/cli, @mstar-harness/ui
+packages: root, commands, cli
 ---
 
 - Cut retired V1 `@mstar-harness/opencode` references over to `@mstar-harness/opencode-v2` in plugin version alignment and corpus lookup; cleaned up dead `opencodeAdapter.getDoctorWarnings`, passed `CANONICAL_ROLE_IDS` to `diagnoseOpencodeV2Host`, added retired `agents["project-manager"]` and `agents.drt` diagnostics (with `/skill:drt` guidance), and wired shared `validateProjectCommandSkillLinks` (single source exported via `@mstar-harness/commands/lazy`) into both `codex` and `agy` project-scope doctor checks.

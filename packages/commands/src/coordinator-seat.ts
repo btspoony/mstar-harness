@@ -98,10 +98,16 @@ export function actionOf(commandId: string): string {
   return dot === -1 ? commandId : commandId.slice(dot + 1);
 }
 
-export function isSeatDefinition(definition: CommandDefinition): boolean {
+/** True when `commandId` (optionally with authored CLI `family`) requires a coordinator seat, without loading the command catalogue. */
+export function isCoordinatorSeatCommandId(commandId: string, family?: string): boolean {
   // The workflow family is coordinator-only as a whole; `workflow status` is its
   // ONE declared leaf-readable action. see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md
-  if (definition.id === "workflow.status") return false;
-  const family = familyOf(definition);
-  return SEAT_FAMILIES.includes(family) || (SEAT_ACTIONS[family] ?? []).includes(actionOf(definition.id));
+  if (commandId === "workflow.status") return false;
+  const dot = commandId.indexOf(".");
+  const resolvedFamily = family ?? (dot === -1 ? commandId : commandId.slice(0, dot));
+  return SEAT_FAMILIES.includes(resolvedFamily) || (SEAT_ACTIONS[resolvedFamily] ?? []).includes(actionOf(commandId));
+}
+
+export function isSeatDefinition(definition: CommandDefinition): boolean {
+  return isCoordinatorSeatCommandId(definition.id, familyOf(definition));
 }

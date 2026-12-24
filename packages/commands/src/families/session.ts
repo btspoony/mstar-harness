@@ -49,7 +49,9 @@ function engineRefusal(id: string, error: unknown, harness?: string): CommandEnv
     details: details ?? {},
     recovery: gate + fallbackRecovery,
     ...(recoverTarget === undefined ? {} : {
-      next: [[...recoverArgv(recoverTarget.workflowId, recoverTarget.holder),
+      next: [["mstar", "workflow", "resume", "--workflow", recoverTarget.workflowId, "--recover",
+        "--prior-session", recoverTarget.holder, "--reason", "<text>", "--operation", "<id>",
+        "--attestation", "<absolute-attestation.json>",
         ...(harness === undefined ? [] : ["--harness", harness])]],
     }),
   });

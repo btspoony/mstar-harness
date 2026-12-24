@@ -187,29 +187,6 @@ export function ensureSymlink(target: string, linkPath: string, dryRun: boolean)
   return `Linked ${linkPath} -> ${target}`;
 }
 
-function validateSymlink(target: string, linkPath: string) {
-  const errors: string[] = [];
-  if (!pathOrSymlinkExists(linkPath)) {
-    errors.push(`Missing symlink: ${linkPath}`);
-    return errors;
-  }
-  const stat = fs.lstatSync(linkPath);
-  if (!stat.isSymbolicLink()) {
-    errors.push(`Path exists but is not a symlink: ${linkPath}`);
-    return errors;
-  }
-  if (!fs.existsSync(target)) {
-    errors.push(`Symlink target is missing: ${target}`);
-    return errors;
-  }
-  const actual = fs.realpathSync(linkPath);
-  const expected = fs.realpathSync(target);
-  if (actual !== expected) {
-    errors.push(`Symlink ${linkPath} points to ${actual}, expected ${expected}`);
-  }
-  return errors;
-}
-
 function projectCommandSourcePath(skillName: string) {
   return path.join(HARNESS_REPO_PATH, "commands", `${skillName}.md`);
 }

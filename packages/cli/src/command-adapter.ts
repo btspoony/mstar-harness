@@ -1,6 +1,6 @@
 import { constants } from "node:os";
 import { Command, CommanderError } from "commander";
-import { refusalEnvelope, safeReceivedValue, admitCommandInput, owningSkillFor, payloadComposedSchema, commandFamiliesFor, commandFamilyLoaders, loadAllCommandDefinitions, type RefusalDiagnostic } from "@mstar-harness/commands/lazy";
+import { refusalEnvelope, safeReceivedValue, admitCommandInput, isCoordinatorSeatCommandId, owningSkillFor, payloadComposedSchema, commandFamiliesFor, commandFamilyLoaders, loadAllCommandDefinitions, type RefusalDiagnostic } from "@mstar-harness/commands/lazy";
 import {
   getCommandSchemas,
   spawnProcess,
@@ -797,11 +797,9 @@ async function addressedMintedScope(
   // ACTIVE consumption includes sparse own-binding workflow operations. These
   // commands derive their session/token from the selected coordinator seat;
   // missing --expect must not bypass the minted identity's scope check.
-  // see packages/commands/src/coordinator-seat-index.ts (isCoordinatorSeatCommand)
-  const candidateSparse = commandId !== "plan.run" && commandId !== "iteration.run" && commandId !== "workflow.resume";
-  const sparseCoordinatorRoute = candidateSparse
-    ? (await import("@mstar-harness/commands")).isCoordinatorSeatCommand(commandId)
-    : false;
+  // see packages/commands/src/coordinator-seat.ts (isCoordinatorSeatCommandId) — avoid loading the full command catalogue on the CLI verify path.
+  const sparseCoordinatorRoute = commandId !== "plan.run" && commandId !== "iteration.run" && commandId !== "workflow.resume" &&
+    isCoordinatorSeatCommandId(commandId);
   // `workflow resume` is the coordinator bind on its command id alone; its published
   // shape is `--workflow`, so the scope gate reads that selector directly.
   // see packages/commands/src/families/execution-entries.ts (the resume bind arm)

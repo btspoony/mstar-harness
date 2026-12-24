@@ -14,7 +14,7 @@ export * from "./envelope.js";
 export * from "./input-diagnostics.js";
 export * from "./owning-skills.js";
 export * from "./admission.js";
-export { actionOf, foldedFamilyToolName, isSeatDefinition } from "./coordinator-seat.js";
+export { actionOf, foldedFamilyToolName, isCoordinatorSeatCommandId, isSeatDefinition } from "./coordinator-seat.js";
 export * from "./cli-only.js";
 export * from "./host-health.js";
 export * from "./host-health/opencode-v2.js";

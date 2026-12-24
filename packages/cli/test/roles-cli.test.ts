@@ -730,7 +730,7 @@ describe("mstar roles direct — thin direct startup closure", () => {
   test("an OpenCode project install resolves its harness-skills mirror", () => {
     withTempDir("mstar-direct-opencode-", (dir) => {
       const project = join(dir, "project");
-      installSkills(join(project, "node_modules", "@mstar-harness", "opencode", "harness-skills"));
+      installSkills(join(project, "node_modules", "@mstar-harness", "opencode-v2", "harness-skills"));
       const result = runCli(["roles", "direct", "--role", "code-reviewer", "--host", "opencode"], {
         cwd: project,
         env: { HOME: join(dir, "home") },
