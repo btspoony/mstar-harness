@@ -29,7 +29,7 @@ Direct sub-kinds: **`read-only`** (no tracked writes or state rows, returns repo
 ### Boot chain
 
 - Lead (`pm`, `pm-iteration`): entry → `mstar-harness-core` → this reference → the owning skill (`skills/pm/SKILL.md` / `skills/pm-iteration/SKILL.md`) and `skills/pm/references/*` on demand; `pm-iteration` keeps `mstar-iteration` / active host refs on demand.
-- Middle-lead (`mgr`): entry → `mstar-dispatch-gates` + workload refs on demand (no `mstar-harness-core` cold load).
+- Middle-lead (`mgr`): cold start loads only `skills/mgr/SKILL.md`; `mstar-dispatch-gates` + workload refs on demand (no `mstar-harness-core` cold load).
 - Orchestration (`orche`): unified Layer 0 thin-entry closure — cold start loads only `skills/orche/SKILL.md`; on-demand `references/*`, `mstar-dispatch-gates`, `mstar-collaboration`, `mstar-prepare`, and `mstar-delivery` only for PR sign-off verification (no standalone task-pack pseudo-zero-dependency; no core/roles/host cold load; escalate lifecycle/auth/role/host needs to the owning lead `pm`/`mgr`/Owner).
 - Direct (`drt`): unchanged dynamic leaf closure; explicit shell/Assignment binding or request shape selects the View; startup loads neither core, this ref, roles nor host.
 

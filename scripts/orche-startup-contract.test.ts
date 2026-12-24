@@ -99,11 +99,12 @@ describe("Layer 0 thin-entry contract", () => {
     expect(orcheCard).toMatch(/`mstar-delivery` only for PR sign-off verification/);
   });
 
-  test("mgr cold start loads dispatch gates and workload refs on demand, not delivery core", () => {
+  test("mgr cold start loads only its entry card; dispatch gates and workload refs on demand", () => {
     expect(statSync(join(ROOT, "skills/mgr/SKILL.md")).size).toBeLessThanOrEqual(4351);
     expect(mgrCard).not.toContain("mstar-harness-core");
-    expect(mgrCard).toMatch(/- Boot: entry \u2192 `mstar-dispatch-gates` \(native subagents per `mstar-host`\)/);
-    expect(mgrCard).toMatch(/## Load Order[\s\S]*Load on demand:/);
+    expect(mgrCard).toMatch(/- Boot: cold start loads only `skills\/mgr\/SKILL\.md`/);
+    expect(mgrCard).not.toMatch(/- Boot:[^\n]*mstar-dispatch-gates/);
+    expect(mgrCard).toMatch(/## Load Order[\s\S]*Load on demand:[^\n]*`mstar-dispatch-gates`/);
   });
 });
 
