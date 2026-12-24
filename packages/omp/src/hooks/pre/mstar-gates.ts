@@ -15,7 +15,10 @@ import {
   type HostWriteGateLog,
 } from "@mstar-harness/engine/workflow";
 import {
+  ROOT_CALLER_ALIASES,
   isReadOnlyAssignmentRole,
+  parseDispatchIdentity,
+  resolveDispatchCaller,
   resolveHarnessDir,
 } from "@mstar-harness/engine/kernel";
 import { resolveExecutionReadRoute } from "@mstar-harness/engine/application";
@@ -150,14 +153,29 @@ async function gateStatusWrite(
   return undefined;
 }
 
-function subagentCallerOf(ctx: ExtensionContext | undefined): { caller: string; callerRequired: true } | undefined {
-  if (ctx?.agent?.kind !== "sub") return undefined;
-  const normalized = normalizeAssignmentRole(ctx.agent.name);
-  // Definitionless subagents (such as `/tan` clones) report `"sub"`; pass an
-  // empty caller so `antiRecursionPrecheck` fails closed with `empty-binding`.
-  // see skills/mstar-dispatch-gates/SKILL.md
-  const caller = normalized === "sub" ? "" : normalized;
-  return { caller, callerRequired: true };
+const ROOT_ONLY_SUBAGENT_IDENTITIES: ReadonlySet<string> = new Set(["pm", "orche", "pm+orche"]);
+
+function callerOf(ctx: ExtensionContext | undefined): { caller: string; callerRequired: true; envIdentity: string | undefined } {
+  const envIdentity = process.env.MSTAR_SESSION_IDENTITY;
+  if (ctx?.agent?.kind === "sub") {
+    const rawName = typeof ctx.agent.name === "string" ? ctx.agent.name : "";
+    const normalized = parseDispatchIdentity(rawName) ?? normalizeAssignmentRole(rawName);
+    // see skills/mstar-dispatch-gates/SKILL.md — subagents never inherit env identity, and blank, clone (`"sub"`), root-alias, or root-only delegating names fail closed with `empty-binding`.
+    const blockedSubagentCaller =
+      normalized === "" ||
+      normalized === "sub" ||
+      Object.hasOwn(ROOT_CALLER_ALIASES, normalized) ||
+      ROOT_ONLY_SUBAGENT_IDENTITIES.has(normalized);
+    return { caller: blockedSubagentCaller ? "" : normalized, callerRequired: true, envIdentity: undefined };
+  }
+  if (ctx?.agent?.kind === "main") {
+    const rawMain = typeof ctx.agent.name === "string" && ctx.agent.name.trim() !== "" ? ctx.agent.name.trim() : "main";
+    const resolved = resolveDispatchCaller(rawMain, envIdentity);
+    const caller = resolved.known ? resolved.identity : rawMain;
+    return { caller, callerRequired: true, envIdentity };
+  }
+  // see skills/mstar-dispatch-gates/SKILL.md — absent or unrecognized agent context fails closed with `empty-binding` instead of synthesizing `"main"`.
+  return { caller: "", callerRequired: true, envIdentity: undefined };
 }
 
 /**
@@ -234,12 +252,15 @@ function validateDispatchEntry(
       hard: true,
     };
   }
-// Read-only roles (scout/explore) skip the branch-form/default-branch gates; see skills/mstar-dispatch-gates/SKILL.md.
+// Read-only roles (`verifier`) skip the branch-form/default-branch gates; see skills/mstar-dispatch-gates/SKILL.md.
   const writable = isReadOnlyAssignmentRole(fields.executeAs ?? "") ? false : undefined;
-  const subagentCaller = subagentCallerOf(ctx);
+  const { caller, callerRequired, envIdentity } = callerOf(ctx);
   const cwd = typeof ctx?.cwd === "string" && ctx.cwd !== "" ? ctx.cwd : undefined;
   const composed = composeDispatchGate(text, {
-    ...(subagentCaller ?? {}),
+    caller,
+    target: entry.agent,
+    callerRequired,
+    envIdentity,
     writable,
     cwd,
     entries,

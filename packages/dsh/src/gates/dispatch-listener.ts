@@ -13,7 +13,7 @@
  * see docs/knowledge/architecture-patterns/dsh-delegation-channel-contract.md
  */
 import { type Context } from '@deepseek-ai/cordis'
-import { applyEnforcement } from '@mstar-harness/engine/kernel'
+import { applyEnforcement, resolveDispatchCaller } from '@mstar-harness/engine/kernel'
 import {
   assignmentFrontmatterParse,
   parseAssignmentFieldsFromFrontmatter,
@@ -31,7 +31,7 @@ import {
   isTeamDispatchTool,
 } from './dispatch.ts'
 import { isAssignmentShaped, resolveDispatchHard } from './dispatch-assignment.ts'
-import { hasTerminalRefusal } from './dispatch-core.ts'
+import { dispatchCallerOf, hasTerminalRefusal } from './dispatch-core.ts'
 import { gateWorkflow } from './dispatch-workflow-branch.ts'
 import { handOffResolvedCarrier } from './role-persona.ts'
 
@@ -65,6 +65,7 @@ async function gateAssignmentText(
   exec: ToolExecution,
   prompt: string,
   hintReadOf: () => SessionHintRead,
+  enforceCallerOnPlainPrompt = false,
 ): Promise<PreToolDecision | undefined> {
   const toolName = exec.name
   // Shape guard on the raw carrier text: an inline document is read whole
@@ -73,8 +74,19 @@ async function gateAssignmentText(
   // the source resolution verdict — success OR refusal — is always gated.
   // The D16 legacy body-label shape is assignment-shaped too: the document
   // must reach the gate's legacy-format refusal, never pass silently.
+  // On subagent and Agent Teams dispatch tools, empty-binding, leaf/`drt`, and
+  // unknown callers never bypass on a plain non-Assignment prompt — they flow
+  // into the engine composition instead of returning early (only known
+  // delegating callers pass silently).
   // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
-  if (!isAssignmentShaped(prompt) && !/^[ \t]*Assignment file:[ \t]*\S/m.test(prompt)) return undefined
+  if (!isAssignmentShaped(prompt) && !/^[ \t]*Assignment file:[ \t]*\S/m.test(prompt)) {
+    if (!enforceCallerOnPlainPrompt) return undefined
+    const caller = dispatchCallerOf(config, exec.agent).trim()
+    if (caller !== '') {
+      const resolved = resolveDispatchCaller(caller, process.env.MSTAR_SESSION_IDENTITY)
+      if (resolved.known && !resolved.isLeaf) return undefined
+    }
+  }
   // the ONE source resolution, BEFORE enforcement and the
   // advisory role are derived: an `Assignment file: <abs>` pointer resolves
   // to the document it names, so `enforcement: hard` inside that document
@@ -114,7 +126,7 @@ async function gateAssignmentText(
   // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
   const terminal = hasTerminalRefusal(verdict.violations)
   if (terminal || verdict.hardBlocked) {
-    const cause = terminal ? 'a terminal assignment-source refusal' : 'Enforcement: hard'
+    const cause = terminal ? 'a terminal dispatch-gate refusal' : 'Enforcement: hard'
     ctx.logger(DISPATCH_LOGGER).error(
       `subagent dispatch (${toolName}) vetoed (${cause}):\n${verdict.violations.map(formatViolation).join('\n')}`,
     )
@@ -141,8 +153,10 @@ async function gateAssignmentText(
  * tools and route its text through the SAME core as `subagent`
  * ({@link gateAssignmentText}). A tool outside the fixed map, a missing or
  * non-string carrier (`team_task_update` status-only updates), or
- * non-Assignment text is a pure pass-through (undefined) — ordinary team
- * coordination text is never a false positive.
+ * non-Assignment text from a known delegating caller is a pure pass-through
+ * (undefined) — ordinary team coordination text is never a false positive.
+ * Empty-binding, leaf/`drt`, and unknown callers flow into the engine
+ * composition (`enforceCallerOnPlainPrompt = true`).
  *
  * The caller invokes this ONLY for a name {@link isTeamDispatchTool} owns, and
  * treats its result — `undefined` included — as TERMINAL for that name, so a
@@ -162,7 +176,7 @@ async function gateTeamDispatch(
   const carrier = TEAM_DISPATCH_TOOLS[exec.name]
   const text = asRecord(exec.arguments)?.[carrier]
   if (typeof text !== 'string') return undefined
-  return gateAssignmentText(ctx, harnessDir, config, adapter, exec, text, hintReadOf)
+  return gateAssignmentText(ctx, harnessDir, config, adapter, exec, text, hintReadOf, true)
 }
 
 /**
@@ -219,7 +233,7 @@ async function gateDispatch(
   const args = asRecord(exec.arguments)
   const prompt = typeof args?.prompt === 'string' ? args.prompt : undefined
   if (prompt === undefined) return undefined
-  return gateAssignmentText(ctx, harnessDir, config, adapter, exec, prompt, hintReadOf)
+  return gateAssignmentText(ctx, harnessDir, config, adapter, exec, prompt, hintReadOf, true)
 }
 
 

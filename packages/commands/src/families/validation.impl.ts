@@ -3,7 +3,7 @@ import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "n
 import path from "node:path";
 import { homedir } from "node:os";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
-import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir, resolveSpecsDir, DocumentFrontmatterError, extractFrontmatterAndBody, parseSimpleFrontmatter, parseDocumentFrontmatter, parseDocumentFrontmatterEntries, validateIntegrationMergeLease, isReadOnlyAssignmentRole, LEAD_IDENTITIES, readMainWorktree, resolveHarnessDir, validateDocumentFrontmatter, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
+import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir, resolveSpecsDir, DocumentFrontmatterError, extractFrontmatterAndBody, parseSimpleFrontmatter, parseDocumentFrontmatter, parseDocumentFrontmatterEntries, validateIntegrationMergeLease, isReadOnlyAssignmentRole, resolveDispatchCaller, readMainWorktree, resolveHarnessDir, validateDocumentFrontmatter, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import type { GateResult } from "@mstar-harness/engine/kernel";
 import { assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, classifySkillLint, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, lintShippedTaskPacks, registeredPackSkills, lintSpecsDoc, lintSpecsTree, lintStrategySections, planEvidenceBaselines, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityAsset, validateCapabilityDeclarations, validateRoleMapping, validateSchemaFields, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
 import type { AdrLintFailure, MarkdownLinkDiagnostic, LintProfile, PlanEvidenceBaselines } from "@mstar-harness/engine/lint";
@@ -1211,10 +1211,19 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           fields.delegationReason !== undefined ||
           fields.delegationIsolated !== undefined ||
           fields.delegationUnit !== undefined;
+        const envIdentity = process.env.MSTAR_SESSION_IDENTITY;
+        const resolvedCaller =
+          envIdentity !== undefined && envIdentity.trim() !== ""
+            ? resolveDispatchCaller(envIdentity, envIdentity)
+            : undefined;
+        const callerHoldsOrche =
+          resolvedCaller?.known === true && (resolvedCaller.identity === "orche" || resolvedCaller.identity === "pm+orche");
         const validated = validateAssignmentFields(text, {
           writable: readOnly && !(declaredDelegation && declaresWriteIntent(fields)) ? false : undefined,
           reviewSelection: true,
           unit: path.basename(source.path ?? file),
+          caller: envIdentity,
+          envIdentity,
         });
         violations.push(...validated.violations.filter(
           // why: the legacy refusal supersedes the schema's absent-fence row
@@ -1254,7 +1263,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         const derivedDefaults = {
           delegation: fields.delegation !== undefined && fields.delegation.trim() !== ""
             ? fields.delegation
-            : (LEAD_IDENTITIES as readonly string[]).includes(normalizeAssignmentRole(fields.executeAs ?? ""))
+            : normalizeAssignmentRole(fields.executeAs ?? "") === "mgr" && callerHoldsOrche
               ? "allowed"
               : "forbidden",
           acceptance_gate: "pm-acceptance",

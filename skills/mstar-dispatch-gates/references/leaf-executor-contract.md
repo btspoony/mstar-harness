@@ -2,24 +2,29 @@
 
 ## 🚨 承接方：如果你是 leaf executor，先读本节！（身份锁 + 反递归红线）
 
-- **`delegation: forbidden`（或未写）→ 你是 leaf executor**：`execute_as` 是身份锁，不是编排许可，工作由你在本会话内亲自完成（Read / Write / Edit / Shell / Grep / Glob）。
-- **Layer 0 下叶执行者零二次派发**：即使 Assignment 带 `delegation: allowed (...)`，leaf executor（含 `drt`、`code-reviewer`、`ops-engineer` 等）也不得派发或调用 `Task` / subagent；工具可用 ≠ 授权；需要第二席位时写 `## Blocked` 回报派发方。
-- 收到 Assignment 先读其顶部 **`**You are a leaf executor. You MUST NOT:**`** 块（IDENTITY + CAPABILITY BOUNDARY + prohibitions，见 **`mstar-dispatch-gates/references/dispatch-and-assignment.md`**）；命中任一条 → 停止并亲自完成或 `## Blocked`。
-- **Direct invocation**（`code-reviewer` / `ops-engineer` 无派发 Assignment 时）：调用方请求即 Assignment，`execute_as` 为该角色，`Delegation: forbidden`；本节「回报派发方」改为回报调用方 → **`mstar-roles/references/_shared/leaf-executor-core.md`** § Direct invocation。
-- 完整红线清单（doc-level 并行拆分 ≠ N 个 subagent、Handoff / 路由措辞 ≠ invoke、同角色 / 兄弟角色、零二次分派）→ **`mstar-roles/references/_shared/leaf-executor-core.md`** § Shared anti-recursion NEVER + § Non-Recursive Dispatch Rule (shared shape)。
+- **`delegation: forbidden`（或未写）→ 你是 leaf executor**：`execute_as` 是身份锁，非编排许可，须亲自完成（Read/Write/Edit/Shell/Grep/Glob）。
+- **Layer 0 下叶执行者零二次派发**：即使带 `delegation: allowed (...)`，leaf（`drt`、`code-reviewer`、`ops-engineer` 等）也不得派发 `Task`/subagent；工具可用 ≠ 授权；需第二席位写 `## Blocked` 回报 dispatcher。
+- 先读 Assignment 顶部 **`**You are a leaf executor. You MUST NOT:**`** 块（`dispatch-and-assignment.md`）；命中任一条 → 停止或 `## Blocked`。
+- **Direct invocation**（无 Assignment）：调用方请求即 Assignment（`Delegation: forbidden`），回报调用方 → **`mstar-roles/references/_shared/leaf-executor-core.md`** § Direct invocation。
+- 完整红线清单 → **`mstar-roles/references/_shared/leaf-executor-core.md`** § Shared anti-recursion NEVER + § Non-Recursive Dispatch Rule (shared shape)。
 
 ## Leaf 可执行命令契约（leaf 无 coordinator 席位）
 
-一个没有 coordinator 席位的 leaf 能跑的命令集 = `getCommandDefinitions()` 全集 **减去** `packages/commands/src/coordinator-seat.ts` 的 `isSeatDefinition(def)` 为真的命令。席位集只有一处定义，CLI `--seat leaf` 连接与镜像它的宿主 `tools/pre-execute` 守卫都从它派生，因此不要在文档或代码里另抄一份拒绝名单；新增一条 coordinator 动作时先改那一处。
-
-席位集按族（`family → action`）覆盖：`workflow` 整族（除 `workflow.status`）、`workflow.note`、`plan.run` / `plan.done`、`session.run`、`iteration.run`、`worktree.register`。因此 leaf 在这些族里只剩：`workflow.status`；`plan.prepare` / `plan.progress` / `plan.issue-add` / `plan.issue-close` / `plan.status`；`iteration.status` / `iteration.next` / `iteration.push-check` / `iteration.planboard`；`worktree.verify` / `worktree.qc-alignment` / `worktree.cleanup`。其余族（`issue`、`milestone`、`store`、`sdd`、`audit`、`review`、`status`、`persist`、`issue-sync`、`roles`、`host`、`schema`、`lint`、`doctor` 等）不是席位族，leaf 全程可达。
-
-**一个刻意的 CLI/MCP 分歧：** `workflow.note` 在 CLI 上对 leaf 放行（`packages/commands/src/identity-supplies.ts` 的 `withLeafSeat` 故意不给它盖章，否则会拒绝一个 leaf 本就允许的写入），但在 MCP `--seat leaf` 连接与宿主 `tools/pre-execute` 守卫上被拒绝（它属于席位动作表）。这是已经定下的形态，不是待修的缺口；不要为了"对齐"而改任一守卫。改动前先读 `coordinator-seat.ts` 的模块注释与 `identity-supplies.ts` 的 `withLeafSeat` 文档。
-
-契约由 `packages/commands/src/coordinator-seat.test.ts` 的 corpus 断言钉住：席位族集合由 `getCommandDefinitions().filter(isSeatDefinition)` 现算，逐族重新求 `!isSeatDefinition(def)` 必须等于该测试里的 `LEAF_ACTIONS_BY_FAMILY`（键集也是现算的，所以新增一个席位族会直接失败），另有一条断言列出全部仍可声明 `--session-id` 的 leaf 命令，所以新增的 coordinator 动词无论落进席位族还是非席位族，都不能悄悄进入 leaf 可达集。
+leaf 命令集 = `getCommandDefinitions()` 减去 `packages/commands/src/coordinator-seat.ts` 的 `isSeatDefinition(def)`。席位集单点定义，CLI `--seat leaf` 与宿主 `tools/pre-execute` 均从它派生，勿另抄拒绝名单。
+席位集覆盖：`workflow` 全族（除 `workflow.status`）、`workflow.note`、`plan.run`/`plan.done`、`session.run`、`iteration.run`、`worktree.register`。leaf 余下：`workflow.status`；`plan.prepare`/`progress`/`issue-add`/`issue-close`/`status`；`iteration.status`/`next`/`push-check`/`planboard`；`worktree.verify`/`qc-alignment`/`cleanup`；非席位族（`issue`、`milestone`、`store`、`sdd`、`audit`、`review`、`status`、`persist`、`issue-sync`、`roles`、`host`、`schema`、`lint`、`doctor` 等）全程可达。
+**CLI/MCP 分歧（刻意）：** `workflow.note` 在 CLI 上放行（`identity-supplies.ts` `withLeafSeat` 不盖章），在 MCP `--seat leaf` 与宿主 `tools/pre-execute` 上拒绝。改动前先读 `coordinator-seat.ts` 与 `withLeafSeat`。
+契约由 `packages/commands/src/coordinator-seat.test.ts` 现算断言钉住（`LEAF_ACTIONS_BY_FAMILY` 与可声明 `--session-id` 的 leaf 命令集）。
 
 ## Direct owner boundary
 
-A `direct` leaf entry (`read-only`/`writable`/`verification`) completes its unit under `mstar-harness-core/references/entry-contract.md` and dispatches no second seat. It adopts the View only when `## Entry` names it; otherwise it refuses and reports the mismatch. `orche` (`orchestration`) launches sessions over the channel per its matrix row (a lead, co-launched `pm`+`mgr`, parallel `pm` tracks, pre-handoff `prototyper` Anchor Bundle in `{NOTES_DIR}` via `orche/references/anchor-prepare.md`, or read-only fan-out of ≤3 `drt` seats); never nested-orchestrates.
+A `direct` leaf entry (`read-only`/`writable`/`verification`) runs its unit under `mstar-harness-core/references/entry-contract.md` with zero delegation. It adopts the View only when `## Entry` names it. `orche` launches sessions per its matrix row (lead, `pm`+`mgr`, parallel `pm`, `prototyper` in `{NOTES_DIR}`, or ≤3 read-only `drt`); never nested-orchestrates.
 
-> **Engine 执行范围（caller-scoped，#156）**：engine `antiRecursionPrecheck` 比较的是**派发方自身角色**（caller）与新 Assignment 的 `execute_as`（target）。能否在 engine 层做这个判定取决于宿主是否向 engine 提供派发方身份（dispatcher binding）：**提供方**在 hard enforcement 下真正硬执行（含 caller 空绑定 fail-closed）；**不提供方**的角色绑定字段携带的是**派发目标**——目标 == `execute_as` 正是 C5 合规派发模式——这些宿主上红线保持 prompt 级约束（本节），engine 不做判定。当前宿主属于哪一类、字段名与 fail-closed 细节 → 当前宿主的 **`mstar-host` reference**（角色绑定字段 / engine 判定范围两行）。
+## Refusal codes & identity declaration
+
+- `dispatch.anti-recursion.zero-delegation` / `empty-binding`: terminal in all modes (before shape check) — `zero-delegation` for `drt` + 12 leaf roles; `empty-binding` for empty/child/unresolvable caller.
+- `dispatch.anti-recursion.self-type`: terminal when caller == `execute_as`.
+- `dispatch.caller.unknown`: non-terminal (`hard` blocks, `soft` warns with recovery).
+- `dispatch.target.mgr-unauthorized`: terminal; exit: declare `pm+orche` (no separate `orche`) or launch `mgr` from `orche`.
+- `dispatch.target.invalid`: terminal; pick closest canonical leaf role (`verifier` for read-only).
+- Identity: `MSTAR_SESSION_IDENTITY=<orche|mgr|pm|drt|pm+orche>` or host `Config.dispatchBinding` (`pm+orche` is dispatch-only, NOT wire actor; root defaults to `pm`).
+> **Engine 执行范围（caller-scoped，#156）**：`antiRecursionPrecheck` / `DISPATCH_MATRIX` 比较 caller 与 target `execute_as`；支持 caller 身份的宿主均执行共享矩阵与反递归（leaf/`drt`/empty-binding child 全模式于 shape 前终局拒绝）。宿主字段细节 → **`mstar-host` reference**。

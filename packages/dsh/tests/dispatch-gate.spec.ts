@@ -132,9 +132,9 @@ working_branch: create feature/y
 Do the thing.
 `
 
-/** Read-only orientation role — no branch form is legitimate. */
-const SCOUT_NO_BRANCH = `---
-execute_as: scout
+/** see packages/engine/src/kernel/contracts.ts - read-only verification role needs no branch form. */
+const VERIFIER_NO_BRANCH = `---
+execute_as: verifier
 delegation: n/a
 task_category: deep
 ---
@@ -241,7 +241,7 @@ The task body quotes an example header line:
 
 /** A read-only header with BODY-QUOTED Working branch / Execute as examples — must not fire false denies.*/
 const BODY_QUOTED_FIELDS = `---
-execute_as: scout
+execute_as: verifier
 delegation: n/a
 task_category: deep
 task_budget: XS — one orientation round
@@ -356,24 +356,22 @@ function writeLiveDispatchBinding(app: BootResult, role: string): void {
 /* ---------------------------------- warn (default) mode ---------------------------------- */
 
 describe('dispatch gate — warn (default) mode', () => {
-  it('explicitly blank dispatchBinding → allow, advisory with dispatch.anti-recursion.empty-binding (fails closed)', async () => {
+  it('explicitly blank dispatchBinding → terminal deny with dispatch.anti-recursion.empty-binding (fails closed)', async () => {
     const app = booted = await bootApp({ dispatchBinding: '' })
     const advisories = captureAdvisories(app.ctx)
 
     const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(VALID_WRITABLE), defaultAllow)
 
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(1)
-    const anti = advisories[0]!.result.violations.find((v) => v.code === 'dispatch.anti-recursion.empty-binding')
-    expect(anti).toBeDefined()
-    expect(anti!.severity).toBe('critical')
+    expect(decision.kind).toBe('deny')
+    expect(decision.kind === 'deny' && decision.reason).toContain('[critical] dispatch.anti-recursion.empty-binding')
+    expect(advisories).toHaveLength(0)
   })
 
   it('missing Execute as → advisory with assignment.field.execute-as, dispatch allowed', async () => {
     const app = booted = await bootApp()
     const advisories = captureAdvisories(app.ctx)
 
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(MISSING_EXECUTE_AS), defaultAllow)
+    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(MISSING_EXECUTE_AS, rootAgent), defaultAllow)
 
     expect(decision).toEqual({ kind: 'allow' })
     expect(advisories).toHaveLength(1)
@@ -387,7 +385,7 @@ describe('dispatch gate — warn (default) mode', () => {
     const app = booted = await bootApp()
     const advisories = captureAdvisories(app.ctx)
 
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(MISSING_BRANCH), defaultAllow)
+    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(MISSING_BRANCH, rootAgent), defaultAllow)
 
     expect(decision).toEqual({ kind: 'allow' })
     expect(violationCodes(advisories[0])).toContain('assignment.field.branch-missing')
@@ -397,7 +395,7 @@ describe('dispatch gate — warn (default) mode', () => {
     const app = booted = await bootApp()
     const advisories = captureAdvisories(app.ctx)
 
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(MULTIPLE_BRANCH_FORMS), defaultAllow)
+    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(MULTIPLE_BRANCH_FORMS, rootAgent), defaultAllow)
 
     expect(decision).toEqual({ kind: 'allow' })
     expect(violationCodes(advisories[0])).toContain('assignment.field.branch-multiple')
@@ -407,76 +405,70 @@ describe('dispatch gate — warn (default) mode', () => {
     const app = booted = await bootApp()
     const advisories = captureAdvisories(app.ctx)
 
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(CREATE_WITHOUT_BASE), defaultAllow)
+    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(CREATE_WITHOUT_BASE, rootAgent), defaultAllow)
 
     expect(decision).toEqual({ kind: 'allow' })
     expect(violationCodes(advisories[0])).toContain('assignment.field.branch-missing-base')
   })
 
-  it('read-only role (scout) without branch form → allow, advisory with dispatch.anti-recursion.empty-binding (no read-only carve-out)', async () => {
+  it('read-only role (verifier) without branch form → terminal deny with dispatch.anti-recursion.empty-binding (no read-only carve-out)', async () => {
     const app = booted = await bootApp({ dispatchBinding: '' })
     const advisories = captureAdvisories(app.ctx)
 
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(SCOUT_NO_BRANCH), defaultAllow)
+    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(VERIFIER_NO_BRANCH), defaultAllow)
 
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(1)
-    expect(violationCodes(advisories[0])).toContain('dispatch.anti-recursion.empty-binding')
+    expect(decision.kind).toBe('deny')
+    expect(decision.kind === 'deny' && decision.reason).toContain('dispatch.anti-recursion.empty-binding')
     // Read-only roles still skip the branch gates — no branch-missing.
-    expect(violationCodes(advisories[0])).not.toContain('assignment.field.branch-missing')
+    expect(decision.kind === 'deny' && decision.reason).not.toContain('assignment.field.branch-missing')
+    expect(advisories).toHaveLength(0)
   })
 
   it('Working branch on main without exception → advisory with dispatch.default-branch.protected', async () => {
     const app = booted = await bootApp()
     const advisories = captureAdvisories(app.ctx)
 
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(WORKING_BRANCH_MAIN), defaultAllow)
+    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(WORKING_BRANCH_MAIN, rootAgent), defaultAllow)
 
     expect(decision).toEqual({ kind: 'allow' })
     expect(violationCodes(advisories[0])).toContain('dispatch.default-branch.protected')
   })
 
-  it('well-formed Branch policy direct on main → allow, advisory with dispatch.anti-recursion.empty-binding (exception honored)', async () => {
+  it('well-formed Branch policy direct on main → terminal deny with dispatch.anti-recursion.empty-binding (exception honored)', async () => {
     const app = booted = await bootApp({ dispatchBinding: '' })
     const advisories = captureAdvisories(app.ctx)
 
     const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(DIRECT_ON_MAIN), defaultAllow)
 
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(1)
+    expect(decision.kind).toBe('deny')
     // The direct-on exception is honored — no default-branch violation.
-    expect(violationCodes(advisories[0])).not.toContain('dispatch.default-branch.protected')
-    expect(violationCodes(advisories[0])).toContain('dispatch.anti-recursion.empty-binding')
+    expect(decision.kind === 'deny' && decision.reason).not.toContain('dispatch.default-branch.protected')
+    expect(decision.kind === 'deny' && decision.reason).toContain('dispatch.anti-recursion.empty-binding')
+    expect(advisories).toHaveLength(0)
   })
 
-  it('anti-recursion: leaf role dispatcher refuses Assignment with critical zero-delegation advisory', async () => {
+  it('anti-recursion: leaf role dispatcher refuses Assignment terminally with critical zero-delegation even in soft mode', async () => {
     const app = booted = await bootApp({ dispatchBinding: 'fullstack-dev' })
     const advisories = captureAdvisories(app.ctx)
 
     const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(SELF_RECURSION, rootAgent), defaultAllow)
 
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(1)
-    const anti = advisories[0]!.result.violations.find((v) => v.code === 'dispatch.anti-recursion.zero-delegation')
-    expect(anti).toBeDefined()
-    expect(anti!.severity).toBe('critical')
+    expect(decision.kind).toBe('deny')
+    expect(decision.kind === 'deny' && decision.reason).toContain('[critical] dispatch.anti-recursion.zero-delegation')
+    expect(advisories).toHaveLength(0)
   })
 
-  it('explicitly blank binding → dispatch.anti-recursion.empty-binding fires, self-type does not (fail closed)', async () => {
+  it('explicitly blank binding → terminal dispatch.anti-recursion.empty-binding fires, self-type does not (fail closed)', async () => {
     const app = booted = await bootApp({ dispatchBinding: '' })
     const advisories = captureAdvisories(app.ctx)
 
-    // MISSING_BRANCH carries Execute as: fullstack-dev (a self-typed role when a
-    // binding were configured) — with a blank binding the empty-binding
-    // violation fires alongside the field gate; self-type cannot fire (no
-    // caller role to compare against).
     const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(MISSING_BRANCH), defaultAllow)
 
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(1)
-    expect(violationCodes(advisories[0])).toContain('assignment.field.branch-missing')
-    expect(violationCodes(advisories[0])).toContain('dispatch.anti-recursion.empty-binding')
-    expect(violationCodes(advisories[0])).not.toContain('dispatch.anti-recursion.self-type')
+    expect(decision.kind).toBe('deny')
+    expect(decision.kind === 'deny' && decision.reason).toContain('assignment.field.branch-missing')
+    expect(decision.kind === 'deny' && decision.reason).toContain('dispatch.anti-recursion.empty-binding')
+    expect(decision.kind === 'deny' && decision.reason).not.toContain('dispatch.anti-recursion.self-type')
+    expect(advisories).toHaveLength(0)
   })
 
   it('warn mode delegates to the remaining chain (a later decider owns the allow decision)', async () => {
@@ -488,7 +480,7 @@ describe('dispatch gate — warn (default) mode', () => {
       return Promise.resolve<PreToolDecision>({ kind: 'ask', reason: 'human in the loop' })
     })
 
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(MISSING_BRANCH), defaultAllow)
+    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(MISSING_BRANCH, rootAgent), defaultAllow)
 
     expect(secondRan).toBe(true)
     expect(decision).toEqual({ kind: 'ask', reason: 'human in the loop' })
@@ -656,7 +648,7 @@ describe('dispatch gate — hard mode (Config enforcement: hard)', () => {
     const app = booted = await bootApp()
     const advisories = captureAdvisories(app.ctx)
 
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(HARD_BODY_FLAG), defaultAllow)
+    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(HARD_BODY_FLAG, rootAgent), defaultAllow)
 
     expect(decision).toEqual({ kind: 'allow' })
     expect(advisories).toHaveLength(1)
@@ -668,7 +660,7 @@ describe('dispatch gate — hard mode (Config enforcement: hard)', () => {
     const app = booted = await bootApp({ enforcement: 'soft' })
     const advisories = captureAdvisories(app.ctx)
 
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(HARD_HEADER_FLAG), defaultAllow)
+    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(HARD_HEADER_FLAG, rootAgent), defaultAllow)
 
     expect(decision).toEqual({ kind: 'allow' })
     expect(advisories).toHaveLength(1)
@@ -998,21 +990,21 @@ describe('the anti-recursion caller is DERIVED from the calling session, never i
 /* ---------------------------------- hostile inputs ---------------------------------- */
 
 describe('dispatch gate — hostile inputs', () => {
-  it('garbage (non-Assignment) prompt → silent allow (shape guard, no false positives)', async () => {
+  it('garbage (non-Assignment) prompt → silent allow for root caller (shape guard, no false positives)', async () => {
     const app = booted = await bootApp({ enforcement: 'hard' })
     const advisories = captureAdvisories(app.ctx)
 
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(GARBAGE_PROMPT), defaultAllow)
+    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(GARBAGE_PROMPT, rootAgent), defaultAllow)
 
     expect(decision).toEqual({ kind: 'allow' })
     expect(advisories).toHaveLength(0)
   })
 
-  it('empty prompt → silent allow', async () => {
+  it('empty prompt → silent allow for root caller', async () => {
     const app = booted = await bootApp({ enforcement: 'hard' })
     const advisories = captureAdvisories(app.ctx)
 
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(''), defaultAllow)
+    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec('', rootAgent), defaultAllow)
 
     expect(decision).toEqual({ kind: 'allow' })
     expect(advisories).toHaveLength(0)
@@ -1046,7 +1038,7 @@ describe('dispatch gate — header-region scoping ', () => {
     const app = booted = await bootApp()
     const advisories = captureAdvisories(app.ctx)
 
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(BODY_QUOTED_BRANCH_POLICY), defaultAllow)
+    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(BODY_QUOTED_BRANCH_POLICY, rootAgent), defaultAllow)
 
     expect(decision).toEqual({ kind: 'allow' })
     expect(advisories).toHaveLength(1)
@@ -1083,7 +1075,7 @@ describe('dispatch gate — header-region scoping ', () => {
 
 describe('dispatch gate — parity with the opencode validated field set', () => {
   it('missing all core fields → exactly the opencode field-set codes', async () => {
-    const app = booted = await bootApp({ dispatchBinding: 'fullstack-dev' })
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
     const advisories = captureAdvisories(app.ctx)
 
     await app.ctx.waterfall('tools/pre-execute', subagentExec(MISSING_ALL_CORE, rootAgent), defaultAllow)
@@ -1110,7 +1102,7 @@ describe('dispatch gate — parity with the opencode validated field set', () =>
       const app = booted = await bootApp()
       const advisories = captureAdvisories(app.ctx)
 
-      await app.ctx.waterfall('tools/pre-execute', subagentExec(MISSING_BRANCH), defaultAllow)
+      await app.ctx.waterfall('tools/pre-execute', subagentExec(MISSING_BRANCH, rootAgent), defaultAllow)
 
       expect(violationCodes(advisories[0])).toContain('dispatch.default-branch.protected')
     } finally {
@@ -1122,7 +1114,7 @@ describe('dispatch gate — parity with the opencode validated field set', () =>
     const app = booted = await bootApp()
     const advisories = captureAdvisories(app.ctx)
 
-    await app.ctx.waterfall('tools/pre-execute', subagentExec(TWO_TRACKS_SECOND_MAIN), defaultAllow)
+    await app.ctx.waterfall('tools/pre-execute', subagentExec(TWO_TRACKS_SECOND_MAIN, rootAgent), defaultAllow)
 
     // The gate reads every declared track, not just the one the folded branch
     // form keeps — otherwise a second track on `main` ships unprotected.
@@ -1152,17 +1144,15 @@ task_category: deep
 Survey the codebase, report only.
 `
 
-  it('explore read-only role without branch form → allow, advisory with dispatch.anti-recursion.empty-binding (no read-only carve-out)', async () => {
+  it('explore read-only role without branch form → terminal deny with empty-binding', async () => {
     const app = booted = await bootApp({ dispatchBinding: '' })
     const advisories = captureAdvisories(app.ctx)
 
     const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(EXPLORE_NO_BRANCH), defaultAllow)
 
-    expect(decision).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(1)
-    expect(violationCodes(advisories[0])).toContain('dispatch.anti-recursion.empty-binding')
-    // Read-only roles still skip the branch + lease gates.
-    expect(violationCodes(advisories[0])).not.toContain('assignment.field.branch-missing')
+    expect(decision.kind).toBe('deny')
+    expect(decision.kind === 'deny' && decision.reason).toContain('dispatch.anti-recursion.empty-binding')
+    expect(advisories).toHaveLength(0)
   })
 
   it('explore under Enforcement: hard → deny with dispatch.anti-recursion.empty-binding (read-only assignments carry no other vetoable violations)', async () => {
@@ -1668,25 +1658,25 @@ describe('dispatch gate — D14/D16 assignment source (pointer parity and legacy
   }
 
   it('a pointer under an accepted assignment home produces the SAME decision as the inline form', async () => {
-    const app = booted = await bootApp({ dispatchBinding: '' })
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
     const inlineAdvisories = captureAdvisories(app.ctx)
 
-    await app.ctx.waterfall('tools/pre-execute', subagentExec(VALID_WRITABLE), defaultAllow)
+    await app.ctx.waterfall('tools/pre-execute', subagentExec(MISSING_BRANCH, rootAgent), defaultAllow)
     expect(inlineAdvisories).toHaveLength(1)
     const inlineCodes = violationCodes(inlineAdvisories[0]).sort()
 
     await app.dispose()
     booted = undefined
 
-    const app2 = booted = await bootApp({ dispatchBinding: '' })
+    const app2 = booted = await bootApp({ dispatchBinding: 'pm' })
     const pointerAdvisories = captureAdvisories(app2.ctx)
-    const pointer = pointerInHome(app2.harnessDir, VALID_WRITABLE)
+    const pointer = pointerInHome(app2.harnessDir, MISSING_BRANCH)
 
-    await app2.ctx.waterfall('tools/pre-execute', subagentExec(pointer), defaultAllow)
+    await app2.ctx.waterfall('tools/pre-execute', subagentExec(pointer, rootAgent), defaultAllow)
 
     expect(pointerAdvisories).toHaveLength(1)
     expect(violationCodes(pointerAdvisories[0]).sort()).toEqual(inlineCodes)
-    expect(violationCodes(pointerAdvisories[0])).toContain('dispatch.anti-recursion.empty-binding')
+    expect(violationCodes(pointerAdvisories[0])).toContain('assignment.field.branch-missing')
   })
 
   it('an out-of-home pointer is a terminal refusal — denied in the default mode, no advisory', async () => {
@@ -1736,11 +1726,11 @@ describe('dispatch gate — D14/D16 assignment source (pointer parity and legacy
   })
 
   it('a readable pointer to a non-Assignment file is ONE invalid Assignment, not a silent pass', async () => {
-    const app = booted = await bootApp({ dispatchBinding: '' })
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
     const advisories = captureAdvisories(app.ctx)
     const pointer = pointerInHome(app.harnessDir, 'ordinary notes, not an assignment document\n')
 
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(pointer), defaultAllow)
+    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(pointer, rootAgent), defaultAllow)
 
     // soft mode: the shape refusal is an ordinary violation
     // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
@@ -1841,13 +1831,13 @@ describe('dispatch gate — pointer/inline hard-enforcement parity', () => {
   })
 
   it('the warn-mode advisory of a pointer violation names the document\'s own Execute as, not the pointer text', async () => {
-    const app = booted = await bootApp({ dispatchBinding: '' })
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
     const advisories = captureAdvisories(app.ctx)
     // The document carries execute_as: fullstack-dev; the pointer line carries none.
     // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
     const pointer = hardPointerInHome(app.harnessDir, MISSING_BRANCH)
 
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(pointer), defaultAllow)
+    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(pointer, rootAgent), defaultAllow)
 
     expect(decision).toEqual({ kind: 'allow' })
     expect(advisories).toHaveLength(1)
@@ -1908,7 +1898,7 @@ Two parallel writable tracks.
 
     const decision = await app.ctx.waterfall(
       'tools/pre-execute',
-      subagentExec(parallelTracksDoc(tracks.get('feature/track-a')!, 'feature/track-a', tracks.get('feature/track-b')!, 'feature/not-track-b', true)),
+      subagentExec(parallelTracksDoc(tracks.get('feature/track-a')!, 'feature/track-a', tracks.get('feature/track-b')!, 'feature/not-track-b', true), rootAgent),
       defaultAllow,
     )
 
@@ -1931,7 +1921,7 @@ Two parallel writable tracks.
     // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
     const decision = await app.ctx.waterfall(
       'tools/pre-execute',
-      subagentExec(parallelTracksDoc(tracks.get('feature/block-a')!, 'feature/block-a', tracks.get('feature/block-b')!, 'feature/not-block-b', false)),
+      subagentExec(parallelTracksDoc(tracks.get('feature/block-a')!, 'feature/block-a', tracks.get('feature/block-b')!, 'feature/not-block-b', false), rootAgent),
       defaultAllow,
     )
 
@@ -1946,7 +1936,7 @@ Two parallel writable tracks.
 
     const decision = await app.ctx.waterfall(
       'tools/pre-execute',
-      subagentExec(parallelTracksDoc(tracks.get('feature/ok-a')!, 'feature/ok-a', tracks.get('feature/ok-b')!, 'feature/ok-b', true)),
+      subagentExec(parallelTracksDoc(tracks.get('feature/ok-a')!, 'feature/ok-a', tracks.get('feature/ok-b')!, 'feature/ok-b', true), rootAgent),
       defaultAllow,
     )
 
@@ -1982,7 +1972,7 @@ Two parallel writable tracks.
   }, 60_000)
 
   it('a pointed control-write assignment resolves worktree_path from the POINTED file, while Git discovery stays on the checkout', async () => {
-    const app = booted = await bootApp({ dispatchBinding: '' })
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
     const assignmentsDir = join(app.harnessDir, 'assignments')
     mkdirSync(assignmentsDir, { recursive: true })
     const branch = execFileSync('git', ['-C', app.root, 'branch', '--show-current'], { encoding: 'utf8' }).trim()
@@ -2014,7 +2004,7 @@ Update control state.
       // exactly as a session in that repo does.
       // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
       process.chdir(app.root)
-      const viaPointer = await app.ctx.waterfall('tools/pre-execute', subagentExec(`Assignment file: ${pointed}`), defaultAllow)
+      const viaPointer = await app.ctx.waterfall('tools/pre-execute', subagentExec(`Assignment file: ${pointed}`, rootAgent), defaultAllow)
       expect(viaPointer).toEqual({ kind: 'allow' })
       expect(violationCodes(advisories[advisories.length - 1])).not.toContain('dispatch.control-write.worktree-not-control')
       advisories.length = 0
@@ -2022,7 +2012,7 @@ Update control state.
       // Negative control: the SAME document inline has no pointed directory,
       // so the relative path resolves against the checkout and misses it.
       // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
-      await app.ctx.waterfall('tools/pre-execute', subagentExec(doc), defaultAllow)
+      await app.ctx.waterfall('tools/pre-execute', subagentExec(doc, rootAgent), defaultAllow)
       expect(violationCodes(advisories[advisories.length - 1])).toContain('dispatch.control-write.worktree-not-control')
     } finally {
       process.chdir(priorCwd)
@@ -2030,7 +2020,7 @@ Update control state.
   }, 60_000)
 
   it('a pointed control write anchors Git discovery on the SESSION checkout, not the process cwd', async () => {
-    const app = booted = await bootApp({ dispatchBinding: '' })
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
     const assignmentsDir = join(app.harnessDir, 'assignments')
     mkdirSync(assignmentsDir, { recursive: true })
     const branch = execFileSync('git', ['-C', app.root, 'branch', '--show-current'], { encoding: 'utf8' }).trim()
@@ -2057,10 +2047,11 @@ Update control state.
 
     // The process runs in the suite's clean control fixture repo — a DIFFERENT
     // checkout. An exec-less dispatch (no session) still anchors there, so the
-    // pointed worktree is not that control root.
+    // pointed worktree is not that control root (and refuses empty-binding terminally).
     // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
-    await app.ctx.waterfall('tools/pre-execute', subagentExec(pointer), defaultAllow)
-    expect(violationCodes(advisories[advisories.length - 1])).toContain('dispatch.control-write.worktree-not-control')
+    const agentlessDecision = await app.ctx.waterfall('tools/pre-execute', subagentExec(pointer), defaultAllow)
+    expect(agentlessDecision.kind).toBe('deny')
+    expect(agentlessDecision.kind === 'deny' && agentlessDecision.reason).toContain('dispatch.control-write.worktree-not-control')
 
     // A session in app.root inspects ITS OWN checkout instead: the same
     // document is clean against the control root it names, while the process
@@ -2107,7 +2098,7 @@ working_branch: feature/dupe-a
 Two parallel writable tracks.
 `
 
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(prompt), defaultAllow)
+    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(prompt, rootAgent), defaultAllow)
 
     expect(decision).toEqual({ kind: 'allow' })
     expect(violationCodes(advisories[0])).toContain('document.frontmatter.invalid')
@@ -2144,7 +2135,7 @@ working_branch: [feature/unterm-a, feature/unterm-b]
 Two parallel writable tracks.
 `
 
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(prompt), defaultAllow)
+    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(prompt, rootAgent), defaultAllow)
 
     expect(decision).toEqual({ kind: 'allow' })
     expect(violationCodes(advisories[0])).toContain('document.frontmatter.absent')
@@ -2174,7 +2165,7 @@ working_branch: feature/dsh-package-core
 task_budget: S — one focused implementer round
 `
 
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(prompt), defaultAllow)
+    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(prompt, rootAgent), defaultAllow)
 
     expect(decision).toEqual({ kind: 'allow' })
     expect(violationCodes(advisories[0])).toContain('document.frontmatter.absent')
@@ -2183,9 +2174,126 @@ task_budget: S — one focused implementer round
     // The guard is the UNDECLARED document only: the same fields under a
     // closed fence record their one row.
     // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md
-    await app.ctx.waterfall('tools/pre-execute', subagentExec(VALID_WRITABLE), defaultAllow)
+    await app.ctx.waterfall('tools/pre-execute', subagentExec(VALID_WRITABLE, rootAgent), defaultAllow)
     const dispatches = flowEvents(app).filter((event) => event.kind === 'dispatch')
     expect(dispatches).toHaveLength(1)
     expect(dispatches[0]).toMatchObject({ role: 'fullstack-dev', taskCategory: 'logic' })
   }, 60_000)
+})
+
+describe('dispatch gate — dispatch-matrix three-host parity', () => {
+  const makeAssignment = (executeAs: string, extra = '', withBranch = true): string => [
+    '---',
+    `execute_as: ${executeAs}`,
+    'delegation: forbidden',
+    'task_category: logic',
+    ...(withBranch ? ['working_branch: feature/dsh-matrix-test'] : []),
+    'task_budget: S — one focused round',
+    ...(extra ? [extra] : []),
+    '---',
+    '',
+    '## Assignment',
+    '',
+    'Execute the task.',
+  ].join('\n')
+
+  it('admits allowed DISPATCH_MATRIX pairs including root default (pm) and pm+orche', async () => {
+    const cases: Array<[string | undefined, string]> = [
+      ['orche', makeAssignment('mgr')],
+      ['pm+orche', makeAssignment('mgr')],
+      ['PM + Orche', makeAssignment('mgr')],
+      ['pm', makeAssignment('verifier', '', false)],
+      ['pm', makeAssignment('fullstack-dev')],
+      ['mgr', makeAssignment('verifier', '', false)],
+      [undefined, makeAssignment('fullstack-dev')],
+    ]
+    for (const [binding, prompt] of cases) {
+      const app = booted = await bootApp(binding === undefined ? {} : { dispatchBinding: binding })
+      const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(prompt, rootAgent), defaultAllow)
+      expect(decision, `binding=${binding ?? '<default>'}`).toEqual({ kind: 'allow' })
+      await app.dispose()
+      booted = undefined
+    }
+  })
+
+  it('normalizes pm+orche from MSTAR_SESSION_IDENTITY and accepts it on root sessions', async () => {
+    const prev = process.env.MSTAR_SESSION_IDENTITY
+    process.env.MSTAR_SESSION_IDENTITY = 'pm + orche'
+    try {
+      expect(dispatchCallerOf({}, rootAgent)).toBe('pm+orche')
+      expect(dispatchCallerOf({ dispatchBinding: 'PM + Orche' }, rootAgent)).toBe('pm+orche')
+      expect(dispatchCallerOf({}, childAgent)).toBe('')
+      const app = booted = await bootApp({ enforcement: 'soft' })
+      const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(makeAssignment('mgr'), rootAgent), defaultAllow)
+      expect(decision).toEqual({ kind: 'allow' })
+    } finally {
+      if (prev === undefined) delete process.env.MSTAR_SESSION_IDENTITY
+      else process.env.MSTAR_SESSION_IDENTITY = prev
+    }
+  })
+
+  it('terminally refuses leaf, drt, and empty callers on plain non-Assignment prompts in both soft and hard modes', async () => {
+    const cases: Array<[string | undefined, unknown, string]> = [
+      ['fullstack-dev', rootAgent, 'dispatch.anti-recursion.zero-delegation'],
+      ['verifier', rootAgent, 'dispatch.anti-recursion.zero-delegation'],
+      ['drt', rootAgent, 'dispatch.anti-recursion.zero-delegation'],
+      [undefined, childAgent, 'dispatch.anti-recursion.empty-binding'],
+    ]
+    for (const mode of ['soft', 'hard'] as const) {
+      for (const [binding, agent, expectedCode] of cases) {
+        const app = booted = await bootApp({ enforcement: mode, ...(binding === undefined ? {} : { dispatchBinding: binding }) })
+        const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec('just search src/', agent), defaultAllow)
+        expect(decision.kind, `${mode}:${binding ?? 'child'}`).toBe('deny')
+        expect(decision.kind === 'deny' && decision.reason).toContain(expectedCode)
+        await app.dispose()
+        booted = undefined
+      }
+    }
+  })
+
+  it('terminally refuses disallowed targets and unauthorized pm -> mgr in both soft and hard modes', async () => {
+    const cases: Array<[string, string]> = [
+      ['orche', 'pm'],
+      ['pm', 'orche'],
+      ['pm', 'pm-iteration'],
+      ['pm', 'drt'],
+      ['pm', 'explore'],
+      ['pm', 'scout'],
+      ['pm', 'unknown'],
+    ]
+    for (const mode of ['soft', 'hard'] as const) {
+      const app = booted = await bootApp({ enforcement: mode, dispatchBinding: 'pm' })
+      for (const [caller, target] of cases) {
+        writeLiveDispatchBinding(app, caller)
+        const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(makeAssignment(target), rootAgent), defaultAllow)
+        expect(decision.kind, `${mode}:${caller}->${target}`).toBe('deny')
+        expect(decision.kind === 'deny' && decision.reason).toContain('dispatch.target.invalid')
+      }
+      writeLiveDispatchBinding(app, 'pm')
+      const pmToMgr = await app.ctx.waterfall('tools/pre-execute', subagentExec(makeAssignment('mgr'), rootAgent), defaultAllow)
+      expect(pmToMgr.kind).toBe('deny')
+      expect(pmToMgr.kind === 'deny' && pmToMgr.reason).toContain('dispatch.target.mgr-unauthorized')
+      expect(pmToMgr.kind === 'deny' && pmToMgr.reason).toContain('pm+orche')
+      expect(pmToMgr.kind === 'deny' && pmToMgr.reason).toContain('orche')
+      await app.dispose()
+      booted = undefined
+    }
+  }, 30_000)
+
+  it('unknown caller warns non-terminally in soft mode and blocks in hard mode', async () => {
+    const soft = booted = await bootApp({ enforcement: 'soft', dispatchBinding: 'rogue-caller' })
+    const advisories = captureAdvisories(soft.ctx)
+    const softDecision = await soft.ctx.waterfall('tools/pre-execute', subagentExec(makeAssignment('fullstack-dev'), rootAgent), defaultAllow)
+    expect(softDecision).toEqual({ kind: 'allow' })
+    expect(violationCodes(advisories[0])).toContain('dispatch.caller.unknown')
+    expect(advisories[0]!.result.violations.find((v) => v.code === 'dispatch.caller.unknown')?.fix).toBeTruthy()
+    await soft.dispose()
+    booted = undefined
+
+    const hard = booted = await bootApp({ enforcement: 'hard', dispatchBinding: 'rogue-caller' })
+    const hardDecision = await hard.ctx.waterfall('tools/pre-execute', subagentExec(makeAssignment('fullstack-dev'), rootAgent), defaultAllow)
+    expect(hardDecision.kind).toBe('deny')
+    expect(hardDecision.kind === 'deny' && hardDecision.reason).toContain('dispatch.caller.unknown')
+    expect(hardDecision.kind === 'deny' && hardDecision.reason).toContain('fix:')
+  })
 })

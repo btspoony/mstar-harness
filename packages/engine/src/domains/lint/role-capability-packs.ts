@@ -33,7 +33,7 @@ import {
   COORDINATOR_SEAT,
   DEV_TRACK_PARAMS,
   LAYER0_IDENTITIES,
-  LEAD_IDENTITIES,
+  DELEGATING_IDENTITIES,
   QC_REVIEWER_PARAMS,
   ROLE_MAPPING,
   SHARED_FAMILIES,
@@ -939,7 +939,7 @@ export function resolveAssignmentPreset(
   const token = skillPresets?.trim().toLowerCase() ?? "";
   if (token === "none") return { ok: true, preset: "none" };
   if (token === "standard" || token === "") {
-    const lead = (LEAD_IDENTITIES as readonly string[]).includes(roleId);
+    const lead = (DELEGATING_IDENTITIES as readonly string[]).includes(roleId);
     return { ok: true, preset: lead ? "standard" : "direct" };
   }
   return refuse(

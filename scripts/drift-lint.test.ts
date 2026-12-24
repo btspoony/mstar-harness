@@ -45,6 +45,7 @@ import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
 import { AUDIT_CATEGORIES } from "../packages/engine/src/domains/review-qc/index.ts";
 import { VERIFICATION_CADENCES, VERIFICATION_VERDICTS } from "../packages/engine/src/domains/workflow/verification.ts";
+import { CANONICAL_ROLE_IDS, DISPATCH_MATRIX } from "../packages/engine/src/kernel/contracts.ts";
 import { checkAdrTree, summarizeAdrCheck } from "./adr-check.ts";
 import {
   AUDIT_CATEGORY_DOC,
@@ -101,6 +102,8 @@ import {
   parseDeclaredOrcheCarriers,
   checkOrcheCarrierParity,
   checkProposedAdrCodeCitations,
+  DISPATCH_MATRIX_DOC,
+  checkDispatchMatrixParity,
   checkUserFacingDocReferences,
   runParagraphAnchoringGuard,
 } from "./drift-lint.ts";
@@ -4037,6 +4040,249 @@ describe("runParagraphAnchoringGuard — Guard 11 reuses Guard 8 sourceText map"
       expect(runParagraphAnchoringGuard(dir, [skillRel]).violations).toEqual([
         { file: skillRel, startLine: 3, endLine: 4 },
       ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("Guard 21 dispatch-matrix-parity", () => {
+  const REPO_ROOT = join(import.meta.dir, "..");
+  const leafCount = CANONICAL_ROLE_IDS.length;
+  const canonicalRoleSet = new Set(CANONICAL_ROLE_IDS);
+  const expectedIdentities = Object.keys(DISPATCH_MATRIX).filter((id) => !canonicalRoleSet.has(id));
+
+  function writeMatrixDoc(dir: string, rows: string[]): void {
+    const abs = join(dir, DISPATCH_MATRIX_DOC);
+    mkdirSync(join(abs, ".."), { recursive: true });
+    const content = [
+      "## Layer 0 identity × permission matrix",
+      "",
+      "| Identity | May launch / dispatch | Product feature branch |",
+      "|---|---|---|",
+      ...rows,
+      "",
+    ].join("\n");
+    writeFileSync(abs, content, "utf8");
+  }
+
+  function validRows(overrides?: Partial<Record<string, string | null>>): string[] {
+    const defaults: Record<string, string> = {
+      orche: `| \`orche\` | \`${leafCount} canonical leaf roles\` + \`mgr\` (parallel \`pm\`) | no |`,
+      "pm+orche": `| \`pm+orche\` *(dispatch caller only; wire actor remains \`pm\\|mgr\\|orche\`)* | \`${leafCount} canonical leaf roles\` + \`mgr\` | yes |`,
+      pm: `| \`pm\` / \`pm-iteration\` | \`${leafCount} canonical leaf roles\` (NOT \`mgr\` unless declared \`pm+orche\`) | yes |`,
+      mgr: `| \`mgr\` | \`${leafCount} canonical leaf roles\` (NOT \`mgr\`) | no |`,
+      drt: "| `drt` | none (zero delegation) | scoped unit only |",
+    };
+    const rows: string[] = [];
+    for (const id of expectedIdentities) {
+      if (overrides && Object.hasOwn(overrides, id)) {
+        const replacement = overrides[id];
+        if (replacement !== null && replacement !== undefined) rows.push(replacement);
+        continue;
+      }
+      if (defaults[id]) rows.push(defaults[id]);
+    }
+    return rows;
+  }
+
+  test("passes against shipped skills/mstar-dispatch-gates/SKILL.md and DISPATCH_MATRIX", () => {
+    const result = checkDispatchMatrixParity(REPO_ROOT);
+    expect(result.identitiesChecked).toBe(expectedIdentities.length);
+    expect(result.leafRoleCount).toBe(leafCount);
+    expect(result.failures).toEqual([]);
+  });
+
+  test("fails when pm row falsely claims + mgr or mentions mgr without negating it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-dispatch-matrix-"));
+    try {
+      writeMatrixDoc(
+        dir,
+        validRows({ pm: `| \`pm\` / \`pm-iteration\` | \`${leafCount} canonical leaf roles\` + \`mgr\` | yes |` }),
+      );
+      const granted = checkDispatchMatrixParity(dir);
+      expect(granted.failures.length).toBeGreaterThan(0);
+      expect(granted.failures.join("\n")).toContain('row "pm"');
+      expect(granted.failures.join("\n")).toContain('claims "+ mgr"');
+
+      writeMatrixDoc(
+        dir,
+        validRows({ pm: `| \`pm\` / \`pm-iteration\` | \`${leafCount} canonical leaf roles\` (also \`mgr\`) | yes |` }),
+      );
+      const unnegated = checkDispatchMatrixParity(dir);
+      expect(unnegated.failures.length).toBeGreaterThan(0);
+      expect(unnegated.failures.join("\n")).toContain('row "pm"');
+      expect(unnegated.failures.join("\n")).toContain('without negating it');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("fails when orchestr row omits mgr or negates mgr", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-dispatch-matrix-"));
+    try {
+      const omitRow = "| `orche` | `" + leafCount + " canonical leaf roles` | no |";
+      writeMatrixDoc(dir, validRows({ orche: omitRow }));
+      const omitted = checkDispatchMatrixParity(dir);
+      expect(omitted.failures.length).toBeGreaterThan(0);
+      expect(omitted.failures.join("\n")).toContain('row "orche"');
+      expect(omitted.failures.join("\n")).toContain('must allow "+ `mgr`"');
+
+      const negateRow = "| `orche` | `" + leafCount + " canonical leaf roles` (NOT `mgr`) | no |";
+      writeMatrixDoc(dir, validRows({ orche: negateRow }));
+      const negated = checkDispatchMatrixParity(dir);
+      expect(negated.failures.length).toBeGreaterThan(0);
+      expect(negated.failures.join("\n")).toContain('row "orche"');
+      expect(negated.failures.join("\n")).toContain('must allow "+ `mgr`"');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("fails when orche row puts + mgr only inside parenthetical notes", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-dispatch-matrix-"));
+    try {
+      writeMatrixDoc(
+        dir,
+        validRows({
+          orche: `| \`orche\` | \`${leafCount} canonical leaf roles\` (e.g., + \`mgr\`, parallel \`pm\`) | no |`,
+        }),
+      );
+      const result = checkDispatchMatrixParity(dir);
+      expect(result.failures.length).toBeGreaterThan(0);
+      expect(result.failures.join("\n")).toContain('row "orche"');
+      expect(result.failures.join("\n")).toContain('must allow "+ `mgr`"');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("fails when drt row claims leaf roles instead of none", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-dispatch-matrix-"));
+    try {
+      writeMatrixDoc(
+        dir,
+        validRows({ drt: `| \`drt\` | \`${leafCount} canonical leaf roles\` | scoped unit only |` }),
+      );
+      const result = checkDispatchMatrixParity(dir);
+      expect(result.failures.length).toBeGreaterThan(0);
+      expect(result.failures.join("\n")).toContain('row "drt"');
+      expect(result.failures.join("\n")).toContain('must declare "none"');
+      expect(result.failures.join("\n")).toContain("claims canonical leaf roles");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("fails when pm+orche row is missing", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-dispatch-matrix-"));
+    try {
+      writeMatrixDoc(dir, validRows({ "pm+orche": null }));
+      const result = checkDispatchMatrixParity(dir);
+      expect(result.failures.length).toBeGreaterThan(0);
+      expect(result.failures.join("\n")).toContain('missing row for DISPATCH_MATRIX identity "pm+orche"');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("fails when canonical leaf role count disagrees with CANONICAL_ROLE_IDS.length", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-dispatch-matrix-"));
+    const wrongCount = leafCount + 1;
+    try {
+      writeMatrixDoc(
+        dir,
+        validRows({ mgr: `| \`mgr\` | \`${wrongCount} canonical leaf roles\` (NOT \`mgr\`) | no |` }),
+      );
+      const result = checkDispatchMatrixParity(dir);
+      expect(result.failures.length).toBeGreaterThan(0);
+      expect(result.failures.join("\n")).toContain(`declares "${wrongCount} canonical leaf roles"`);
+      expect(result.failures.join("\n")).toContain(`CANONICAL_ROLE_IDS has ${leafCount} entries`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("fails when matrix table documents an unexpected identity row", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-dispatch-matrix-"));
+    try {
+      writeMatrixDoc(dir, [...validRows(), "| `shadow-lead` | none | no |"]);
+      const result = checkDispatchMatrixParity(dir);
+      expect(result.failures.length).toBeGreaterThan(0);
+      expect(result.failures.join("\n")).toContain('unexpected row for identity "shadow-lead"');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("fails when a row claims an explicit non-mgr non-canonical + target outside parenthetical notes", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-dispatch-matrix-"));
+    try {
+      writeMatrixDoc(
+        dir,
+        validRows({ orche: `| \`orche\` | \`${leafCount} canonical leaf roles\` + \`mgr\` + \`orche\` (parallel \`pm\`) | no |` }),
+      );
+      const extraOrche = checkDispatchMatrixParity(dir);
+      expect(extraOrche.failures.length).toBeGreaterThan(0);
+      expect(extraOrche.failures.join("\n")).toContain('row "orche"');
+      expect(extraOrche.failures.join("\n")).toContain('claims "+ orche"');
+
+      writeMatrixDoc(
+        dir,
+        validRows({ drt: "| `drt` | none + `pm-iteration` (zero delegation) | scoped unit only |" }),
+      );
+      const drtExtra = checkDispatchMatrixParity(dir);
+      expect(drtExtra.failures.length).toBeGreaterThan(0);
+      expect(drtExtra.failures.join("\n")).toContain('row "drt"');
+      expect(drtExtra.failures.join("\n")).toContain('claims "+ pm-iteration"');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("recognizes 'no mgr' and 'excluding mgr' as negations of mgr", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-dispatch-matrix-"));
+    try {
+      writeMatrixDoc(
+        dir,
+        validRows({
+          pm: `| \`pm\` / \`pm-iteration\` | \`${leafCount} canonical leaf roles\` (no \`mgr\`) | yes |`,
+          mgr: `| \`mgr\` | \`${leafCount} canonical leaf roles\` (excluding \`mgr\`) | no |`,
+        }),
+      );
+      const ok = checkDispatchMatrixParity(dir);
+      expect(ok.failures).toEqual([]);
+
+      writeMatrixDoc(
+        dir,
+        validRows({ orche: `| \`orche\` | \`${leafCount} canonical leaf roles\` + \`mgr\` (no \`mgr\`) | no |` }),
+      );
+      const negatedNo = checkDispatchMatrixParity(dir);
+      expect(negatedNo.failures.join("\n")).toContain('must allow "+ `mgr`"');
+
+      writeMatrixDoc(
+        dir,
+        validRows({ orche: `| \`orche\` | \`${leafCount} canonical leaf roles\` + \`mgr\` (excluding \`mgr\`) | no |` }),
+      );
+      const negatedExcluding = checkDispatchMatrixParity(dir);
+      expect(negatedExcluding.failures.join("\n")).toContain('must allow "+ `mgr`"');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("fails when a row claims canonical leaf roles after DISPATCH_MATRIX narrows below all canonical roles", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-dispatch-matrix-"));
+    try {
+      writeMatrixDoc(dir, validRows());
+      const narrowedMatrix: Record<string, readonly string[]> = {
+        ...DISPATCH_MATRIX,
+        pm: CANONICAL_ROLE_IDS.slice(1),
+      };
+      const result = checkDispatchMatrixParity(dir, { matrix: narrowedMatrix });
+      expect(result.failures.length).toBeGreaterThan(0);
+      expect(result.failures.join("\n")).toContain('row "pm"');
+      expect(result.failures.join("\n")).toContain(`only ${leafCount - 1} of ${leafCount}`);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

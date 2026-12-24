@@ -420,12 +420,11 @@ Task budget (implement / ops rounds): S — one implementer round
     });
   });
 
-  // --- read-only roles : scout/explore skip both branch
-  // gates, so the preflight passes read-only Assignments without branch forms
+  // see packages/engine/src/kernel/contracts.ts - verifier skips both branch gates, so preflight passes read-only Assignments without branch forms.
 
-  test("scout assignment without working_branch → exit 0 (read-only skips the branch gates)", () => {
-    const scout = `---
-execute_as: scout
+  test("verifier assignment without working_branch → exit 0 (read-only skips the branch gates)", () => {
+    const verifier = `---
+execute_as: verifier
 delegation: forbidden
 task_category: deep
 task_budget: XS — one orientation round
@@ -433,7 +432,7 @@ task_budget: XS — one orientation round
 
 ## Assignment
 `;
-    withAssignment(scout, (file) => {
+    withAssignment(verifier, (file) => {
       const result = runCli(["roles", "dispatch", file]);
       expect(result.exitCode).toBe(0);
       expectEnvelope(result, "ok", "roles.dispatch.ok");
@@ -441,9 +440,9 @@ task_budget: XS — one orientation round
     });
   });
 
-  test("scout assignment without working_branch + --branch main → exit 0 (no gate on read-only work)", () => {
-    const scout = `---
-execute_as: scout
+  test("verifier assignment without working_branch + --branch main → exit 0 (no gate on read-only work)", () => {
+    const verifier = `---
+execute_as: verifier
 delegation: forbidden
 task_category: deep
 task_budget: XS — one orientation round
@@ -451,15 +450,15 @@ task_budget: XS — one orientation round
 
 ## Assignment
 `;
-    withAssignment(scout, (file) => {
+    withAssignment(verifier, (file) => {
       const result = runCli(["roles", "dispatch", file, "--branch", "main"]);
       expect(result.exitCode).toBe(0);
     });
   });
 
-  test("read-only role match is case-insensitive (execute_as: Scout)", () => {
-    const scout = `---
-execute_as: Scout
+  test("read-only role match is case-insensitive (execute_as: Verifier)", () => {
+    const verifier = `---
+execute_as: Verifier
 delegation: forbidden
 task_category: deep
 task_budget: XS — one orientation round
@@ -467,7 +466,7 @@ task_budget: XS — one orientation round
 
 ## Assignment
 `;
-    withAssignment(scout, (file) => {
+    withAssignment(verifier, (file) => {
       const result = runCli(["roles", "dispatch", file]);
       expect(result.exitCode).toBe(0);
     });
@@ -548,7 +547,7 @@ describe("mstar dispatch validate — control writes", () => {
       const product = run({ write_domain: "work" });
       expect(product.exitCode).toBe(1);
       expect(violationCodes(product)).toContain("dispatch.default-branch.protected");
-      const readOnly = run({ execute_as: "scout", worktree_path: linked });
+      const readOnly = run({ execute_as: "verifier", worktree_path: linked });
       expect(readOnly.exitCode).toBe(0);
     });
   });

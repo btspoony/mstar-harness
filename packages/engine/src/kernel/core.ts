@@ -92,15 +92,18 @@ export type GateResult = {
 
 /**
  * Apply hard-enforcement semantics to a gate result:
- * `hardBlocked` is `true` exactly when `hard` is requested AND the gate has
- * violations. `ok` and `violations` are preserved — enforcement is an
- * overlay on the verdict, never a re-validation. When `hard` is false
- * (flag absent/unset) the result is warn-only (`hardBlocked: false`), so
- * rollback is simply unsetting the flag. Returns a NEW result; the input
- * gate is not mutated.
+ * `hardBlocked` is `true` when `hard` is requested AND the gate has
+ * violations, OR when any violation carries `terminal: true` (a terminal
+ * refusal is a veto independent of `opts.hard`). `ok` and `violations` are
+ * preserved — enforcement is an overlay on the verdict, never a re-validation.
+ * Returns a NEW result; the input gate is not mutated.
+ * see packages/engine/src/kernel/core.ts `ValidationResult.terminal`
  */
 export function applyEnforcement(gate: GateResult, opts: { hard: boolean }): GateResult {
-  return { ...gate, hardBlocked: opts.hard && gate.violations.length > 0 };
+  return {
+    ...gate,
+    hardBlocked: (opts.hard && gate.violations.length > 0) || gate.violations.some((v) => v.terminal === true),
+  };
 }
 
 /**

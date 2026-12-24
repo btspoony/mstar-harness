@@ -1020,10 +1020,28 @@ describe("roles dispatch — delegation decision and review selection (D12/D13)"
       ok: true,
       violations: [],
       derivedDefaults: {
-        delegation: "allowed",
+        delegation: "forbidden",
         who_runs_this_turn: "pm",
       },
     });
+    const prevIdentity = process.env.MSTAR_SESSION_IDENTITY;
+    process.env.MSTAR_SESSION_IDENTITY = "orche";
+    try {
+      const mgr = await validate({ execute_as: "mgr", delegation: undefined });
+      expect(mgr.status).toBe("ok");
+      if (mgr.status !== "ok") return;
+      expect(mgr.data).toMatchObject({
+        ok: true,
+        violations: [],
+        derivedDefaults: {
+          delegation: "allowed",
+          who_runs_this_turn: "mgr",
+        },
+      });
+    } finally {
+      if (prevIdentity === undefined) delete process.env.MSTAR_SESSION_IDENTITY;
+      else process.env.MSTAR_SESSION_IDENTITY = prevIdentity;
+    }
   });
 
   test("minimal-intent Assignment without delegation passes roles.direct --assignment", async () => {

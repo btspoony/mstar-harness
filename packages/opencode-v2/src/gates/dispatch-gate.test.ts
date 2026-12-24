@@ -213,22 +213,30 @@ describe("OpenCode V2 subagent dispatch gate", () => {
     expect(harness.bodyCalls()).toBe(0);
   });
 
-  test("hard mode refuses an orchestrator self-dispatch", async () => {
+  test("hard mode refuses an orchestrator self-dispatch and invalid orchestrator target", async () => {
     const harness = await fixture();
-    const prompt = withEnforcement(validAssignment("orchestrator"), "hard");
-    await expect(harness.invoke(makeEvent("orchestrator", "orchestrator", prompt))).rejects.toMatchObject({
+    const selfPrompt = withEnforcement(validAssignment("orche"), "hard");
+    await expect(harness.invoke(makeEvent("orchestrator", "orche", selfPrompt))).rejects.toMatchObject({
       _tag: "Tool.Error",
       message: expect.stringContaining("dispatch.anti-recursion.self-type"),
     });
     expect(harness.bodyCalls()).toBe(0);
+
+    const aliasTarget = withEnforcement(validAssignment("orchestrator"), "hard");
+    await expect(harness.invoke(makeEvent("orchestrator", "orchestrator", aliasTarget))).rejects.toMatchObject({
+      _tag: "Tool.Error",
+      message: expect.stringContaining("dispatch.target.invalid"),
+    });
+    expect(harness.bodyCalls()).toBe(0);
   });
 
-  test("empty caller warns and proceeds, but hard mode refuses even when target matches Execute as", async () => {
-    const logs: string[] = [];
-    const warn = await fixture((_level, message) => logs.push(message));
-    await warn.invoke(makeEvent("", "fullstack-dev", validAssignment()));
-    expect(warn.bodyCalls()).toBe(1);
-    expect(logs.join("\n")).toContain("dispatch.anti-recursion.empty-binding");
+  test("empty caller is terminally refused in both soft and hard modes", async () => {
+    const warn = await fixture();
+    await expect(warn.invoke(makeEvent("", "fullstack-dev", validAssignment()))).rejects.toMatchObject({
+      _tag: "Tool.Error",
+      message: expect.stringContaining("dispatch.anti-recursion.empty-binding"),
+    });
+    expect(warn.bodyCalls()).toBe(0);
 
     const hard = await fixture();
     const prompt = withEnforcement(validAssignment(), "hard");
@@ -237,6 +245,21 @@ describe("OpenCode V2 subagent dispatch gate", () => {
       message: expect.stringContaining("dispatch.anti-recursion.empty-binding"),
     });
     expect(hard.bodyCalls()).toBe(0);
+
+    const prev = process.env.MSTAR_SESSION_IDENTITY;
+    try {
+      for (const identity of ["pm+orche", "orche", "pm", "mgr"]) {
+        process.env.MSTAR_SESSION_IDENTITY = identity;
+        await expect(warn.invoke(makeEvent("", "fullstack-dev", validAssignment()))).rejects.toMatchObject({
+          _tag: "Tool.Error",
+          message: expect.stringContaining("dispatch.anti-recursion.empty-binding"),
+        });
+      }
+    } finally {
+      if (prev === undefined) delete process.env.MSTAR_SESSION_IDENTITY;
+      else process.env.MSTAR_SESSION_IDENTITY = prev;
+    }
+    expect(warn.bodyCalls()).toBe(0);
   });
 
   test("missing prompt refuses as typed schema drift instead of skipping validation", async () => {
@@ -265,6 +288,152 @@ const LEGACY_BODY_LABEL = `## Assignment
 
 Do the thing, evidence-first.
 `;
+
+describe("OpenCode V2 dispatch-matrix parity", () => {
+  const readOnlyAssignment = (executeAs = "verifier", enforcement = ""): string => [
+    "---",
+    `execute_as: ${executeAs}`,
+    "delegation: forbidden",
+    "task_category: verification",
+    "task_budget: one verifier round",
+    enforcement,
+    "---",
+    "",
+    "## Assignment",
+    "",
+    "Verify the change.",
+  ].filter(Boolean).join("\n");
+
+  const withEnv = async (value: string | undefined, fn: () => Promise<void>) => {
+    const prev = process.env.MSTAR_SESSION_IDENTITY;
+    if (value === undefined) delete process.env.MSTAR_SESSION_IDENTITY;
+    else process.env.MSTAR_SESSION_IDENTITY = value;
+    try {
+      await fn();
+    } finally {
+      if (prev === undefined) delete process.env.MSTAR_SESSION_IDENTITY;
+      else process.env.MSTAR_SESSION_IDENTITY = prev;
+    }
+  };
+
+  test("admits allowed DISPATCH_MATRIX pairs including build default and pm+orche", async () => {
+    const cases: Array<[string, string, string, string | undefined]> = [
+      ["orche", "mgr", validAssignment("mgr"), undefined],
+      ["pm+orche", "mgr", validAssignment("mgr"), undefined],
+      ["pm", "verifier", readOnlyAssignment("verifier"), undefined],
+      ["pm", "fullstack-dev", validAssignment("fullstack-dev"), undefined],
+      ["mgr", "verifier", readOnlyAssignment("verifier"), undefined],
+      ["build", "fullstack-dev", validAssignment("fullstack-dev"), undefined],
+      ["build", "mgr", validAssignment("mgr"), "pm+orche"],
+    ];
+    for (const [caller, target, prompt, env] of cases) {
+      await withEnv(env, async () => {
+        const harness = await fixture();
+        await harness.invoke(makeEvent(caller, target, prompt));
+        expect(harness.bodyCalls()).toBe(1);
+      });
+    }
+  });
+
+  test("terminally refuses leaf, drt, and empty callers on plain non-Assignment prompts in soft and hard modes", async () => {
+    const cases: Array<[string, string, string | undefined]> = [
+      ["fullstack-dev", "dispatch.anti-recursion.zero-delegation", undefined],
+      ["verifier", "dispatch.anti-recursion.zero-delegation", undefined],
+      ["drt", "dispatch.anti-recursion.zero-delegation", undefined],
+      ["build", "dispatch.anti-recursion.zero-delegation", "drt"],
+      ["", "dispatch.anti-recursion.empty-binding", undefined],
+    ];
+    for (const [caller, expectedCode, env] of cases) {
+      await withEnv(env, async () => {
+        const soft = await fixture();
+        await expect(soft.invoke(makeEvent(caller, "verifier", "just search src/"))).rejects.toMatchObject({
+          _tag: "Tool.Error",
+          message: expect.stringContaining(expectedCode),
+        });
+        expect(soft.bodyCalls()).toBe(0);
+
+        writeFileSync(join(controlRoot, ".mstarc"), "[config]\nenforcement=hard\n");
+        try {
+          const hard = await fixture();
+          await expect(hard.invoke(makeEvent(caller, "verifier", "just search src/"))).rejects.toMatchObject({
+            _tag: "Tool.Error",
+            message: expect.stringContaining(expectedCode),
+          });
+          expect(hard.bodyCalls()).toBe(0);
+        } finally {
+          writeFileSync(join(controlRoot, ".mstarc"), "[config]\n");
+        }
+      });
+    }
+  });
+
+  test("terminally refuses disallowed targets and unauthorized pm -> mgr in both soft and hard modes", async () => {
+    const cases: Array<[string, string]> = [
+      ["orche", "pm"],
+      ["pm", "orche"],
+      ["pm", "pm-iteration"],
+      ["pm", "drt"],
+      ["pm", "explore"],
+      ["pm", "scout"],
+      ["pm", "unknown"],
+    ];
+    for (const enforcement of ["", "enforcement: hard"]) {
+      for (const [caller, target] of cases) {
+        const harness = await fixture();
+        await expect(harness.invoke(makeEvent(caller, target, validAssignment(target, enforcement)))).rejects.toMatchObject({
+          _tag: "Tool.Error",
+          message: expect.stringContaining("dispatch.target.invalid"),
+        });
+        expect(harness.bodyCalls()).toBe(0);
+      }
+      const pmToMgr = await fixture();
+      await expect(pmToMgr.invoke(makeEvent("pm", "mgr", validAssignment("mgr", enforcement)))).rejects.toMatchObject({
+        _tag: "Tool.Error",
+        message: expect.stringMatching(/dispatch\.target\.mgr-unauthorized[\s\S]*pm\+orche[\s\S]*orche/),
+      });
+      expect(pmToMgr.bodyCalls()).toBe(0);
+    }
+  });
+
+  test("unknown caller warns non-terminally in soft mode and blocks in hard mode", async () => {
+    const logs: string[] = [];
+    const soft = await fixture((_level, message) => logs.push(message));
+    await soft.invoke(makeEvent("rogue-caller", "fullstack-dev", validAssignment()));
+    expect(soft.bodyCalls()).toBe(1);
+    expect(logs.join("\n")).toContain("dispatch.caller.unknown");
+    expect(logs.join("\n")).toContain("fix:");
+
+    const hard = await fixture();
+    await expect(hard.invoke(makeEvent("rogue-caller", "fullstack-dev", withEnforcement(validAssignment(), "hard")))).rejects.toMatchObject({
+      _tag: "Tool.Error",
+      message: expect.stringMatching(/dispatch\.caller\.unknown[\s\S]*Recovery:/),
+    });
+    expect(hard.bodyCalls()).toBe(0);
+  });
+
+  test("pm -> mgr plain prompt is terminally refused even in soft mode", async () => {
+    const soft = await fixture();
+    await expect(soft.invoke(makeEvent("pm", "mgr", "just search src/"))).rejects.toMatchObject({
+      _tag: "Tool.Error",
+      message: expect.stringContaining("dispatch.target.mgr-unauthorized"),
+    });
+    expect(soft.bodyCalls()).toBe(0);
+  });
+
+  test("unknown caller on plain prompt is refused under repo-level hard enforcement", async () => {
+    writeFileSync(join(controlRoot, ".mstarc"), "[config]\nenforcement=hard\n");
+    try {
+      const hard = await fixture();
+      await expect(hard.invoke(makeEvent("unknown-agent", "fullstack-dev", "just search src/"))).rejects.toMatchObject({
+        _tag: "Tool.Error",
+        message: expect.stringContaining("dispatch.caller.unknown"),
+      });
+      expect(hard.bodyCalls()).toBe(0);
+    } finally {
+      writeFileSync(join(controlRoot, ".mstarc"), "[config]\n");
+    }
+  });
+});
 
 describe("D14/D16 assignment source (pointer parity and legacy refusal)", () => {
   test("a pointer under an accepted assignment home produces the SAME decision as the inline form", async () => {

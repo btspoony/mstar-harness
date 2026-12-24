@@ -334,13 +334,24 @@ afterAll(() => {
 });
 
 describe("omp hook Gate 2 — task dispatch (issue #156: caller-scoped anti-recursion)", () => {
+  const mainCtx = { agent: { kind: "main", id: "Main", name: "main", depth: 0 } };
+  let prevSessionIdentity: string | undefined;
 
+  beforeAll(() => {
+    prevSessionIdentity = process.env.MSTAR_SESSION_IDENTITY;
+    delete process.env.MSTAR_SESSION_IDENTITY;
+  });
+
+  afterAll(() => {
+    if (prevSessionIdentity === undefined) delete process.env.MSTAR_SESSION_IDENTITY;
+    else process.env.MSTAR_SESSION_IDENTITY = prevSessionIdentity;
+  });
 
   /** Register the hook's tool_call handler with a warnings collector. */
-  const registerHandler = (warnings: string[]): ((event: unknown) => Promise<unknown>) => {
-    let handler: ((event: unknown) => Promise<unknown>) | undefined;
+  const registerHandler = (warnings: string[]): ((event: unknown, ctx?: unknown) => Promise<unknown>) => {
+    let handler: ((event: unknown, ctx?: unknown) => Promise<unknown>) | undefined;
     mstarGates({
-      on: (_event: string, fn: (event: unknown) => Promise<unknown>) => {
+      on: (_event: string, fn: (event: unknown, ctx?: unknown) => Promise<unknown>) => {
         handler = fn;
       },
       logger: { warn: (m: string) => warnings.push(m), error: () => undefined },
@@ -392,7 +403,7 @@ describe("omp hook Gate 2 — task dispatch (issue #156: caller-scoped anti-recu
       handler({
         toolName: "task",
         input: { tasks: [{ name: "ReviewEdit", agent: "architect", task: VALID_HARD_ASSIGNMENT }] },
-      }),
+      }, mainCtx),
     );
     expect(res).toBeUndefined();
     expect(warnings).toEqual([]);
@@ -405,7 +416,7 @@ describe("omp hook Gate 2 — task dispatch (issue #156: caller-scoped anti-recu
       handler({
         toolName: "task",
         input: { tasks: [{ name: "ReviewEdit", task: VALID_HARD_ASSIGNMENT }] },
-      }),
+      }, mainCtx),
     );
     expect(res).toMatchObject({ block: true });
     expect(res?.reason).toContain("dispatch.target-role-mismatch");
@@ -418,7 +429,7 @@ describe("omp hook Gate 2 — task dispatch (issue #156: caller-scoped anti-recu
     const res = await handler({
       toolName: "task",
       input: { tasks: [{ name: "Bad", agent: "architect", task: MISSING_DELEGATION_HARD }] },
-    });
+    }, mainCtx);
     const blocked = res as { block: boolean; reason: string } | undefined;
     expect(blocked?.block).toBe(true);
     expect(blocked?.reason).toContain("assignment.field.delegation");
@@ -432,7 +443,7 @@ describe("omp hook Gate 2 — task dispatch (issue #156: caller-scoped anti-recu
       handler({
         toolName: "task",
         input: { tasks: [{ name: "Soft", agent: "architect", task: MISSING_DELEGATION_SOFT }] },
-      }),
+      }, mainCtx),
     );
     expect(res).toBeUndefined();
     expect(warnings.some((w) => w.includes("assignment.field.delegation"))).toBe(true);
@@ -445,7 +456,7 @@ describe("omp hook Gate 2 — task dispatch (issue #156: caller-scoped anti-recu
       handler({
         toolName: "task",
         input: { tasks: [{ name: "RepoHard", agent: "architect", task: MISSING_DELEGATION_SOFT }] },
-      }),
+      }, mainCtx),
     );
     const blocked = res as { block: boolean; reason: string } | undefined;
     expect(blocked?.block).toBe(true);
@@ -459,7 +470,7 @@ describe("omp hook Gate 2 — task dispatch (issue #156: caller-scoped anti-recu
       handler({
         toolName: "task",
         input: { tasks: [{ name: "RepoHardOk", agent: "architect", task: VALID_SOFT_ASSIGNMENT }] },
-      }),
+      }, mainCtx),
     );
     expect(res).toBeUndefined();
     expect(warnings).toEqual([]);

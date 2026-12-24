@@ -50,6 +50,10 @@ For one bounded unit instead of a lifecycle, invoke the **`drt`** skill entry or
 
 Entry skills: **`pm`**, **`pm-iteration`**, **`mgr`**, and **`drt`** (each resolves its own role closure; **`orche`** supervises across sessions).
 
+### Identity declaration
+
+Set `MSTAR_SESSION_IDENTITY=<orche|mgr|pm|drt|pm+orche>` to declare the calling session's dispatch identity (`main` defaults to `MSTAR_SESSION_IDENTITY` or `pm`; `pm+orche` is a dispatch caller identity only, NOT a wire actor — wire actor remains `pm|mgr|orche`). Leaf/`drt` callers and empty-binding child callers refuse **terminally before Assignment shape checks in every enforcement mode**.
+
 ## Docs
 
 - [Monorepo README](https://github.com/btspoony/mstar-harness#readme) — cross-host overview

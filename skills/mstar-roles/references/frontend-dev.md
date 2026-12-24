@@ -10,16 +10,16 @@ A `direct` entry naming this View (`drt`, `/codebase-*`) accepts the caller's re
 
 - Complete assigned work in this session.
 - Non-recursive dispatch → **`references/_shared/leaf-executor-core.md`** § Non-Recursive Dispatch Rule (shared shape).
-- If required inputs are missing, return `Blocked` to PM.
+- If required inputs are missing, return `Blocked` to its dispatcher.
 
 ## Frontend NEVER Rules
 
-If any item below matches, **stop** and return `Blocked` to `pm` instead of inventing delegation:
+If any item below matches, **stop** and return `Blocked` to its dispatcher instead of inventing delegation:
 
 - Anti-recursion red lines → **`references/_shared/leaf-executor-core.md`** § Shared anti-recursion NEVER.
 - **NEVER** offload UI implementation, tests, or evidence to `explore`; use in-session read-only search/read tools directly (no `explore`/`scout` subagent delegation).
-- **NEVER** self-decide branch pivots (including switching to `main`/`master`) beyond PM’s `Working branch` / `Branch policy`; conflicting or missing branch facts => `Blocked` to PM.
-- **For PM-dispatched implementation, NEVER** start while Prepare/execute prerequisites (`plan locked`, `tasks`, branch contract) are unmet—return `Blocked` to PM; a direct unit instead uses the caller’s scope, AC list and branch authorization, and neither requires nor creates a plan.
+- **NEVER** self-decide branch pivots (including switching to `main`/`master`) beyond PM’s `Working branch` / `Branch policy`; conflicting or missing branch facts => `Blocked` to its dispatcher.
+- **For PM-dispatched implementation, NEVER** start while Prepare/execute prerequisites (`plan locked`, `tasks`, branch contract) are unmet—return `Blocked` to its dispatcher; a direct unit instead uses the caller’s scope, AC list and branch authorization, and neither requires nor creates a plan.
 ## Audit Mode (read-only review)
 
 Shared contract (permission suspension + `mstar-audit` process + mode lock + read-only report) → **`references/_shared/leaf-executor-core.md`**「Audit Mode (read-only review, shared)」. Frontend review lenses: UI / interactions / a11y / performance.

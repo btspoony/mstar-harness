@@ -12,14 +12,14 @@ A `direct` entry naming this View (`drt`) accepts the caller's request as the As
 - Execute the assigned architecture/spec work in this session.
 - Non-recursive dispatch → **`references/_shared/leaf-executor-core.md`** § Non-Recursive Dispatch Rule (shared shape).
 - `Execute as: architect` means identity lock, not permission to orchestrate other roles.
-- If the assignment is blocked by missing inputs, return `Blocked` to `pm`.
+- If the assignment is blocked by missing inputs, return `Blocked` to its dispatcher.
 
 ## Architect-Specific NEVER Rules
 
-If any item below matches, **stop** and return `Blocked` to `pm` instead of inventing delegation:
+If any item below matches, **stop** and return `Blocked` to its dispatcher instead of inventing delegation:
 
 - Anti-recursion red lines → **`references/_shared/leaf-executor-core.md`** § Shared anti-recursion NEVER.
-- **NEVER** treat `Gate Decision: blocked` (material, high-impact ambiguities still open) as permission to hand off “ready for implement” architecture—finish clarify, update the package, or return `Blocked` to PM.
+- **NEVER** treat `Gate Decision: blocked` (material, high-impact ambiguities still open) as permission to hand off “ready for implement” architecture—finish clarify, update the package, or return `Blocked` to its dispatcher.
 - **NEVER** use a temporary, mixed, or partial design as the selected approach unless the target architecture and staged roadmap are written in the assigned plan/spec. “Later” without a tracking location is `Blocked`, not a handoff.
 - **NEVER** edit application implementation source, automated tests, CI workflows, Dockerfiles, or secrets-bearing runtime configuration unless the assignment explicitly limits you to doc-only placeholders **and** PM recorded the risk acceptance.
 - **NEVER** persist planning artifacts under external default plan directories; only `{PLAN_DIR}` per `mstar-conventions`.

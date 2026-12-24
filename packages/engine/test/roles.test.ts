@@ -47,7 +47,7 @@ import {
   CANONICAL_ROLE_IDS,
   COORDINATOR_SEAT,
   LAYER0_IDENTITIES,
-  LEAD_IDENTITIES,
+  DELEGATING_IDENTITIES,
 } from "../src/domains/lint/role-inventory.js";
 import { registeredPackSkills } from "../src/domains/lint/task-packs.js";
 import type { GateResult } from "../src/kernel/core.js";
@@ -136,7 +136,7 @@ test("ROLE_MAPPING is the 12-leaf inventory matching agents/*.md with Layer 0 id
   expect(ROLE_MAPPING.map((row) => row.agentId)).not.toContain("project-manager");
   expect(CANONICAL_ROLE_IDS).toEqual(ROLE_MAPPING.map((row) => row.agentId));
   expect(LAYER0_IDENTITIES).toEqual(["orche", "mgr", "pm", "drt"]);
-  expect(LEAD_IDENTITIES).toEqual(["orche", "mgr", "pm"]);
+  expect(DELEGATING_IDENTITIES).toEqual(["orche", "mgr", "pm"]);
   expect(COORDINATOR_SEAT).toBe("pm");
 });
 

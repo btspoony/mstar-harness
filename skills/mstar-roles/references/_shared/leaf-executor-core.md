@@ -56,7 +56,7 @@ Load `references/_shared/leaf-optional-contracts.md` § Plan and documentation o
 Applies across all leaf executors (role-specific sibling lists stay in each role file):
 
 - Complete assigned work in this single seat; `Execute as: {role_id}` is an identity lock, not orchestration permission.
-- Leave dispatching siblings, `scout`, `explore`, or helper subagents to the dispatcher; when parallel seats or missing inputs are needed, return `Blocked` to PM (or the direct caller — § Direct invocation).
+- Leave dispatching siblings, `scout`, `explore`, or helper subagents to the dispatcher; when parallel seats or missing inputs are needed, return `Blocked` to its dispatcher (or the direct caller — § Direct invocation).
 
 ## Direct invocation
 
@@ -68,7 +68,7 @@ Every View named by a `direct` entry (`drt`, `/amazing-*`, `/codebase-*` → `ms
 
 ## Shared anti-recursion NEVER
 
-If any case below arises, stop and return `Blocked` to `pm` (or the direct caller — § Direct invocation) instead of delegating:
+If any case below arises, stop and return `Blocked` to its dispatcher (or the direct caller — § Direct invocation) instead of delegating:
 
 - Document-level parallelism ("split into N plans", "Plan 002–010", "Phase X ∥ Phase Y", "N parallel tracks") is a deliverable plan, not permission to invoke subagents; scheduling belongs to the dispatcher.
 - Handoff lines, role names inside Completion Report templates, routing tables, and suggested owners are narrative, not invoke commands.

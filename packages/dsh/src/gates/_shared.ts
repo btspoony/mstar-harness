@@ -81,12 +81,12 @@ export interface Config {
    *
    * Absent is NOT a default: the caller is derived from the CALLING session —
    * a root session (`session.header.parentSession === undefined`) reads an
-   * explicit `MSTAR_SESSION_IDENTITY` Layer 0 seat (`orche` / `mgr` / `pm` /
-   * `drt`) when present, else the coordinator seat
-   * (`ROOT_SESSION_DISPATCH_BINDING` = `pm`), while a direct child session
-   * composed by the host from the authorized `mgr` preset reads as
-   * `MGR_CHILD_DISPATCH_BINDING`. Every other child session — or a session the
-   * gate cannot read — stays EMPTY and fails closed with
+   * explicit `MSTAR_SESSION_IDENTITY` dispatch identity (`orche` / `pm+orche` /
+   * `mgr` / `pm` / `drt`; `pm+orche` is dispatch-only, not a wire actor) when
+   * present, else the coordinator seat (`ROOT_SESSION_DISPATCH_BINDING` = `pm`),
+   * while a direct child session composed by the host from the authorized `mgr`
+   * preset reads as `MGR_CHILD_DISPATCH_BINDING`. Every other child session —
+   * or a session the gate cannot read — stays EMPTY and fails closed with
    * `dispatch.anti-recursion.empty-binding`. An explicitly blank value
    * (`''`) on a root session also fails closed. This field itself is read
    * only for a root caller, so setting it changes nothing for a child session.
@@ -280,7 +280,9 @@ export function liveConfigValue<T>(value: T | LiveConfigRef | undefined): T | un
 
 /**
  * The anti-recursion caller of a ROOT session when neither an explicit
- * `Config.dispatchBinding` nor `MSTAR_SESSION_IDENTITY` names a Layer 0 seat.
+ * `Config.dispatchBinding` nor `MSTAR_SESSION_IDENTITY` names a dispatch
+ * identity (`orche` / `pm+orche` / `mgr` / `pm` / `drt`; `pm+orche` is
+ * dispatch-only, not a wire actor).
  * A root session in this harness coordinates the harness, so the fallback is
  * the Layer 0 coordinator seat (`pm`) — an identity read, never a guess, and
  * never the retired lead role. `Config.dispatchBinding` itself is
@@ -313,8 +315,9 @@ export const Config: z<Config> = z.object({
   // A ROOT-session identity only: a child session (or an unreadable one) never
   // inherits it and always fails closed with empty-binding, so no configuration
   // can lift the leaf-dispatch red line. Within a root session, an absent value
-  // reads `MSTAR_SESSION_IDENTITY` when it names a Layer 0 seat, else the
-  // coordinator (`ROOT_SESSION_DISPATCH_BINDING` = `pm` — no schema default
+  // reads `MSTAR_SESSION_IDENTITY` when it names a dispatch identity
+  // (`orche`/`pm+orche`/`mgr`/`pm`/`drt`; `pm+orche` is dispatch-only), else
+  // the coordinator (`ROOT_SESSION_DISPATCH_BINDING` = `pm` — no schema default
   // would fabricate it for a leaf), and an explicitly blank value stays blank
   // and fails closed.
   // see packages/dsh/src/gates/dispatch-core.ts

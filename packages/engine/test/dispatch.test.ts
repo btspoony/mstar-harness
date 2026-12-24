@@ -51,6 +51,9 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  DISPATCH_CALLER_IDENTITIES,
+  DISPATCH_MATRIX,
+  ROOT_CALLER_ALIASES,
   antiRecursionPrecheck,
   assertDefaultBranchProtected,
   assertDualIdentity,
@@ -59,19 +62,23 @@ import {
   composeDispatchGate,
   executionModeToN,
   isReadOnlyAssignmentRole,
+  normalizeAssignmentRole,
   parseAssignmentBranchForms,
   parseAssignmentFields,
   parseAssignmentFieldsFromFrontmatter,
   parseBranchPolicyDirectOnBranch,
+  parseDispatchIdentity,
   parseEnforcementFlag,
   parseEnforcementFlagFromFrontmatter,
   legacyAssignmentShape,
   assignmentFrontmatterParse,
   legacyFormatViolation,
+  resolveDispatchCaller,
   validateAssignmentFields,
   validateControlWriteAssignment,
   readAssignmentSource,
 } from "../src/domains/workflow/dispatch.js";
+import { CANONICAL_ROLE_IDS, QC_SEAT_IDS, REVIEW_SEAT_ROLES } from "../src/kernel/contracts.js";
 import { validateDocumentFrontmatter } from "../src/kernel/document-schema.js";
 import { parseDocumentFrontmatterEntries, DocumentFrontmatterError } from "../src/kernel/document-frontmatter.js";
 import { resolveAssignmentDir } from "../src/kernel/path.js";
@@ -1135,8 +1142,89 @@ describe("assertDualIdentity — dual identity gate", () => {
   });
 });
 
-describe("antiRecursionPrecheck — all-leaf zero delegation and lead self-type red line", () => {
-  test("canonical leaf role calling self, peer, explore, or scout → critical dispatch.anti-recursion.zero-delegation", () => {
+describe("DISPATCH_MATRIX, ROOT_CALLER_ALIASES, parseDispatchIdentity, resolveDispatchCaller", () => {
+  test("REVIEW_SEAT_ROLES derives from QC_SEAT_IDS plus code-reviewer", () => {
+    expect(REVIEW_SEAT_ROLES).toEqual([...QC_SEAT_IDS, "code-reviewer"]);
+  });
+
+  test("DISPATCH_MATRIX covers all caller identities and canonical leaf roles (frozen)", () => {
+    expect(Object.isFrozen(DISPATCH_MATRIX)).toBe(true);
+    expect(Object.isFrozen(ROOT_CALLER_ALIASES)).toBe(true);
+    expect(DISPATCH_CALLER_IDENTITIES).toEqual(["orche", "pm+orche", "mgr", "pm", "drt"]);
+    expect(DISPATCH_MATRIX.orche).toEqual([...CANONICAL_ROLE_IDS, "mgr"]);
+    expect(DISPATCH_MATRIX["pm+orche"]).toEqual([...CANONICAL_ROLE_IDS, "mgr"]);
+    expect(DISPATCH_MATRIX.pm).toEqual([...CANONICAL_ROLE_IDS]);
+    expect(DISPATCH_MATRIX.mgr).toEqual([...CANONICAL_ROLE_IDS]);
+    expect(DISPATCH_MATRIX.drt).toEqual([]);
+    for (const roleId of CANONICAL_ROLE_IDS) {
+      expect(DISPATCH_MATRIX[roleId]).toEqual([]);
+      expect(Object.isFrozen(DISPATCH_MATRIX[roleId])).toBe(true);
+    }
+  });
+
+  test("parseDispatchIdentity normalizes case, whitespace, and + spacing", () => {
+    expect(parseDispatchIdentity("orche")).toBe("orche");
+    expect(parseDispatchIdentity("  ORCHE  ")).toBe("orche");
+    expect(parseDispatchIdentity(" PM + ORCHE ")).toBe("pm+orche");
+    expect(parseDispatchIdentity("@pm+orche")).toBe("pm+orche");
+    expect(parseDispatchIdentity("@ pm + orche")).toBe("pm+orche");
+    expect(normalizeAssignmentRole("@ fullstack-dev")).toBe("fullstack-dev");
+    expect(normalizeAssignmentRole("@@  PM (lead)")).toBe("pm");
+    expect(parseDispatchIdentity("mgr")).toBe("mgr");
+    expect(parseDispatchIdentity("PM")).toBe("pm");
+    expect(parseDispatchIdentity(" Drt ")).toBe("drt");
+    expect(parseDispatchIdentity(" PM + ORCH ")).toBeUndefined();
+    expect(parseDispatchIdentity("unknown")).toBeUndefined();
+    expect(parseDispatchIdentity("")).toBeUndefined();
+    expect(parseDispatchIdentity("   ")).toBeUndefined();
+    expect(parseDispatchIdentity(undefined)).toBeUndefined();
+  });
+
+  test("resolveDispatchCaller handles direct identities, root aliases, leaf roles, and unknown callers", () => {
+    expect(resolveDispatchCaller("   ")).toEqual({ known: false, identity: "" });
+    expect(resolveDispatchCaller("orchestrator")).toEqual({
+      known: true,
+      identity: "orche",
+      allowedTargets: [...CANONICAL_ROLE_IDS, "mgr"],
+      isLeaf: false,
+    });
+    expect(resolveDispatchCaller("build")).toEqual({
+      known: true,
+      identity: "pm",
+      allowedTargets: [...CANONICAL_ROLE_IDS],
+      isLeaf: false,
+    });
+    expect(resolveDispatchCaller("build", "pm+orche")).toEqual({
+      known: true,
+      identity: "pm+orche",
+      allowedTargets: [...CANONICAL_ROLE_IDS, "mgr"],
+      isLeaf: false,
+    });
+    expect(resolveDispatchCaller("main", "invalid")).toEqual({
+      known: true,
+      identity: "pm",
+      allowedTargets: [...CANONICAL_ROLE_IDS],
+      isLeaf: false,
+    });
+    expect(resolveDispatchCaller("plan", "drt")).toEqual({
+      known: true,
+      identity: "drt",
+      allowedTargets: [],
+      isLeaf: true,
+    });
+    expect(resolveDispatchCaller("qc-specialist (architecture lens)")).toEqual({
+      known: true,
+      identity: "qc-specialist",
+      allowedTargets: [],
+      isLeaf: true,
+    });
+    expect(resolveDispatchCaller("unknown-agent")).toEqual({ known: false, identity: "unknown-agent" });
+    expect(resolveDispatchCaller("toString")).toEqual({ known: false, identity: "tostring" });
+  });
+});
+
+describe("antiRecursionPrecheck — dispatch matrix and anti-recursion red line", () => {
+  test("canonical leaf role or drt calling self, peer, explore, scout, or empty target → terminal critical dispatch.anti-recursion.zero-delegation", () => {
     for (const [caller, target] of [
       ["fullstack-dev", "fullstack-dev"],
       ["qc-specialist", "qc-specialist"],
@@ -1150,48 +1238,85 @@ describe("antiRecursionPrecheck — all-leaf zero delegation and lead self-type 
       ["@@drt", "explore"],
       ["@drt", "fullstack-dev"],
       ["drt", "explore"],
+      ["fullstack-dev", ""],
+      ["drt", "   "],
     ] as const) {
       const r = antiRecursionPrecheck(caller, target);
       expect(r.ok, `${caller} -> ${target}`).toBe(false);
       expect(r.violations).toHaveLength(1);
       expect(r.violations[0]!.code).toBe("dispatch.anti-recursion.zero-delegation");
       expect(r.violations[0]!.severity).toBe("critical");
-      expect(r.violations[0]!.fix).toContain("pm");
+      expect(r.violations[0]!.terminal).toBe(true);
+      expect(r.violations[0]!.fix).toContain("dispatcher");
     }
   });
 
-  test("lead identities may dispatch leaf targets and read-only helpers, while self-dispatch fails", () => {
-    for (const lead of ["orche", "mgr", "pm"] as const) {
-      expect(antiRecursionPrecheck(lead, "fullstack-dev").ok).toBe(true);
-      expect(antiRecursionPrecheck(lead, "explore").ok).toBe(true);
-      expect(antiRecursionPrecheck(lead, "scout").ok).toBe(true);
+  test("delegating identities allow matrix targets and refuse self, non-canonical, and unauthorized mgr dispatch", () => {
+    expect(antiRecursionPrecheck("orche", "mgr").ok).toBe(true);
+    expect(antiRecursionPrecheck("pm+orche", "mgr").ok).toBe(true);
+    expect(antiRecursionPrecheck("orchestrator", "mgr").ok).toBe(true);
+    expect(antiRecursionPrecheck("build", "mgr", { envIdentity: "pm+orche" }).ok).toBe(true);
+    expect(antiRecursionPrecheck("build", "fullstack-dev", { envIdentity: undefined }).ok).toBe(true);
+    expect(antiRecursionPrecheck("main", "fullstack-dev", { envIdentity: undefined }).ok).toBe(true);
+
+    for (const lead of ["orche", "pm+orche", "mgr", "pm"] as const) {
+      expect(antiRecursionPrecheck(lead, "fullstack-dev", { envIdentity: undefined }).ok).toBe(true);
+      expect(antiRecursionPrecheck(lead, "").ok).toBe(true);
       const self = antiRecursionPrecheck(lead, `@${lead.toUpperCase()}`);
       expect(self.ok).toBe(false);
       expect(self.violations).toHaveLength(1);
       expect(self.violations[0]!.code).toBe("dispatch.anti-recursion.self-type");
+      expect(self.violations[0]!.message).toContain("callers must not re-invoke their own identity");
+      expect(self.violations[0]!.message).not.toContain("leaf executors");
       expect(self.violations[0]!.severity).toBe("critical");
+      expect(self.violations[0]!.terminal).toBe(true);
+      expect(self.violations[0]!.fix).toContain("dispatcher");
+
+      for (const badTarget of ["explore", "scout", "pm-iteration", "drt", "unknown-role"]) {
+        const refused = antiRecursionPrecheck(lead, badTarget);
+        expect(refused.ok, `${lead} -> ${badTarget}`).toBe(false);
+        expect(refused.violations[0]!.code).toBe("dispatch.target.invalid");
+        expect(refused.violations[0]!.severity).toBe("critical");
+        expect(refused.violations[0]!.terminal).toBe(true);
+      }
     }
+
+    const pmToMgr = antiRecursionPrecheck("pm", "mgr");
+    expect(pmToMgr.ok).toBe(false);
+    expect(pmToMgr.violations[0]!.code).toBe("dispatch.target.mgr-unauthorized");
+    expect(pmToMgr.violations[0]!.severity).toBe("critical");
+    expect(pmToMgr.violations[0]!.terminal).toBe(true);
+    expect(pmToMgr.violations[0]!.fix).toContain("pm+orche");
+    expect(pmToMgr.violations[0]!.fix).toContain("orche session");
+
+    const orchestratorToPm = antiRecursionPrecheck("orche", "pm");
+    expect(orchestratorToPm.ok).toBe(false);
+    expect(orchestratorToPm.violations[0]!.code).toBe("dispatch.target.invalid");
+    expect(orchestratorToPm.violations[0]!.terminal).toBe(true);
   });
 
-  test("non-leaf non-matching role binding → ok", () => {
+  test("unknown caller → non-terminal high dispatch.caller.unknown with recovery", () => {
     const r = antiRecursionPrecheck("reviewer", "fullstack-dev");
-    expect(r.ok).toBe(true);
-    expect(r.violations).toEqual([]);
+    expect(r.ok).toBe(false);
+    expect(r.violations).toHaveLength(1);
+    expect(r.violations[0]!.code).toBe("dispatch.caller.unknown");
+    expect(r.violations[0]!.severity).toBe("high");
+    expect(r.violations[0]!.terminal).toBeUndefined();
+    expect(r.violations[0]!.fix).toContain("MSTAR_SESSION_IDENTITY");
+    expect(r.violations[0]!.fix).toContain("dispatchBinding");
   });
 
-  test("empty binding → critical dispatch.anti-recursion.empty-binding (fail closed)", () => {
+  test("empty binding → terminal critical dispatch.anti-recursion.empty-binding (fail closed)", () => {
     for (const empty of ["", "   "]) {
       const r = antiRecursionPrecheck(empty, "fullstack-dev");
       expect(r.ok).toBe(false);
       expect(r.violations).toHaveLength(1);
       expect(r.violations[0]!.code).toBe("dispatch.anti-recursion.empty-binding");
       expect(r.violations[0]!.severity).toBe("critical");
+      expect(r.violations[0]!.terminal).toBe(true);
+      expect(r.violations[0]!.fix).toContain("MSTAR_SESSION_IDENTITY");
+      expect(r.violations[0]!.fix).toContain("dispatchBinding");
     }
-  });
-
-  test("set binding + empty execute_as → ok (field presence is validateAssignmentFields' job)", () => {
-    expect(antiRecursionPrecheck("fullstack-dev", "").ok).toBe(true);
-    expect(antiRecursionPrecheck("fullstack-dev", "   ").ok).toBe(true);
   });
 });
 
@@ -1199,60 +1324,50 @@ describe("Layer 0 identity delegation and anti-recursion matrix", () => {
   const cwd = gateFixture({ prefix: "dispatch-l0-matrix-", harness: true });
   afterAll(() => rmSync(cwd, { recursive: true, force: true }));
 
-  test("lead identities may grant delegation while drt and leaf roles cannot", () => {
-    for (const identity of ["orche", "mgr", "pm"]) {
-      const r = validateAssignmentFields(assignment({ execute_as: identity, delegation: "allowed" }));
+  test("only execute_as: mgr with an orche-holding caller may grant delegation", () => {
+    for (const caller of ["orche", "pm+orche", "orchestrator"]) {
+      const r = validateAssignmentFields(assignment({ execute_as: "mgr", delegation: "allowed" }), { caller });
       expect(r.violations.some((v) => v.code === "assignment.field.delegation")).toBe(false);
     }
-    for (const role of ["drt", "fullstack-dev", "code-reviewer"]) {
-      const r = validateAssignmentFields(assignment({ execute_as: role, delegation: "allowed" }));
-      expect(r.violations.some((v) => v.code === "assignment.field.delegation")).toBe(true);
-    }
-  });
+    const buildWithOrche = validateAssignmentFields(assignment({ execute_as: "mgr", delegation: "allowed" }), {
+      caller: "build",
+      envIdentity: "pm+orche",
+    });
+    expect(buildWithOrche.violations.some((v) => v.code === "assignment.field.delegation")).toBe(false);
 
-  test("four Layer 0 identities × root and child sessions follow the anti-recursion matrix", () => {
-    const identities = ["orche", "mgr", "pm", "drt"];
-    const leaves = ["fullstack-dev", "code-reviewer"];
-    for (const caller of identities) {
-      const self = antiRecursionPrecheck(caller, caller);
-      expect(self.ok).toBe(false);
-      expect(antiRecursionPrecheck(`  ${caller.toUpperCase()}  `, caller).ok).toBe(false);
-      const child = antiRecursionPrecheck("   ", caller);
-      expect(child.ok).toBe(false);
-      expect(child.violations[0]?.code).toBe("dispatch.anti-recursion.empty-binding");
-      expect(antiRecursionPrecheck(caller, "").ok).toBe(true);
-      if (caller === "drt") {
-        for (const target of [...leaves, ...identities]) {
-          const refused = antiRecursionPrecheck(caller, target);
-          expect(refused.ok).toBe(false);
-          expect(refused.violations).toHaveLength(1);
-          expect(refused.violations[0]?.code).toBe("dispatch.anti-recursion.zero-delegation");
-          expect(refused.violations[0]?.severity).toBe("critical");
-          expect(refused.violations[0]?.fix).toContain("pm");
-        }
-        expect(antiRecursionPrecheck("  DRT  ", "fullstack-dev").violations[0]?.code).toBe(
-          "dispatch.anti-recursion.zero-delegation",
-        );
-      } else {
-        expect(self.violations[0]?.code).toBe("dispatch.anti-recursion.self-type");
-        expect(self.violations[0]?.fix).toContain("pm");
-        for (const leaf of leaves) expect(antiRecursionPrecheck(caller, leaf).ok).toBe(true);
-        for (const target of identities.filter((id) => id !== caller)) {
-          expect(antiRecursionPrecheck(caller, target).ok).toBe(true);
-        }
+    for (const [caller, target] of [
+      [undefined, "mgr"],
+      ["pm", "mgr"],
+      ["mgr", "mgr"],
+      ["orche", "pm"],
+      ["orche", "orche"],
+      ["pm", "pm"],
+      ["orche", "drt"],
+      ["orche", "fullstack-dev"],
+      ["orche", "code-reviewer"],
+    ] as const) {
+      const r = validateAssignmentFields(assignment({ execute_as: target, delegation: "allowed" }), { caller });
+      const violation = r.violations.find((v) => v.code === "assignment.field.delegation");
+      expect(violation, `${String(caller)} -> ${target}`).toBeDefined();
+      if (target === "mgr") {
+        expect(violation!.fix).toContain("MSTAR_SESSION_IDENTITY=orche");
+        expect(violation!.fix).toContain("MSTAR_SESSION_IDENTITY=pm+orche");
+        expect(violation!.fix).not.toContain("leaf roles");
       }
     }
   });
 
-  test("the gate refuses root self-dispatch, root drt zero delegation and child empty bindings while legal dispatch passes", () => {
+  test("composeDispatchGate enforces terminal rules even in soft mode and handles plain prompts from leaf/empty callers", () => {
     const base = { task_budget: "S \u2014 one round closing the matrix check" };
-    for (const identity of ["orche", "mgr", "pm"]) {
+
+    for (const identity of ["orche", "pm+orche", "mgr", "pm"]) {
       const self = composeDispatchGate(assignment({ ...base, execute_as: identity }), {
         caller: identity,
         callerRequired: true,
         cwd,
       });
       expect(self.ok).toBe(false);
+      expect(self.hardBlocked).toBe(true);
       expect(self.violations.some((v) => v.code === "dispatch.anti-recursion.self-type")).toBe(true);
 
       const legal = composeDispatchGate(assignment({ ...base, execute_as: "fullstack-dev" }), {
@@ -1262,22 +1377,97 @@ describe("Layer 0 identity delegation and anti-recursion matrix", () => {
       });
       expect(legal.ok).toBe(true);
     }
-    for (const target of ["drt", "fullstack-dev", "pm", "mgr"]) {
-      const refused = composeDispatchGate(assignment({ ...base, execute_as: target }), {
-        caller: "drt",
-        callerRequired: true,
-        cwd,
-      });
-      expect(refused.ok).toBe(false);
-      expect(refused.violations.some((v) => v.code === "dispatch.anti-recursion.zero-delegation")).toBe(true);
-    }
-    const childEmpty = composeDispatchGate(assignment({ ...base, execute_as: "fullstack-dev" }), {
+
+    const mgrAllowed = composeDispatchGate(assignment({ ...base, execute_as: "mgr", delegation: "allowed" }), {
+      caller: "pm+orche",
+      callerRequired: true,
+      cwd,
+    });
+    expect(mgrAllowed.ok).toBe(true);
+
+    const pmToMgr = composeDispatchGate(assignment({ ...base, execute_as: "mgr" }), {
+      caller: "pm",
+      callerRequired: true,
+      cwd,
+    });
+    expect(pmToMgr.ok).toBe(false);
+    expect(pmToMgr.hardBlocked).toBe(true);
+    expect(pmToMgr.violations.some((v) => v.code === "dispatch.target.mgr-unauthorized")).toBe(true);
+
+    const plainLeaf = composeDispatchGate("Just a plain non-Assignment prompt.", {
+      caller: "fullstack-dev",
+      cwd,
+    });
+    expect(plainLeaf.ok).toBe(false);
+    expect(plainLeaf.hardBlocked).toBe(true);
+    expect(plainLeaf.shaped).toBe(false);
+    expect(plainLeaf.violations[0]?.code).toBe("dispatch.anti-recursion.zero-delegation");
+
+    const plainDrt = composeDispatchGate("Just a plain non-Assignment prompt.", {
+      caller: "drt",
+      cwd,
+    });
+    expect(plainDrt.ok).toBe(false);
+    expect(plainDrt.hardBlocked).toBe(true);
+    expect(plainDrt.shaped).toBe(false);
+    expect(plainDrt.violations[0]?.code).toBe("dispatch.anti-recursion.zero-delegation");
+
+    const plainEmpty = composeDispatchGate("Just a plain non-Assignment prompt.", {
       caller: "",
       callerRequired: true,
       cwd,
     });
-    expect(childEmpty.ok).toBe(false);
-    expect(childEmpty.violations.some((v) => v.code === "dispatch.anti-recursion.empty-binding")).toBe(true);
+    expect(plainEmpty.ok).toBe(false);
+    expect(plainEmpty.hardBlocked).toBe(true);
+    expect(plainEmpty.shaped).toBe(false);
+    expect(plainEmpty.violations[0]?.code).toBe("dispatch.anti-recursion.empty-binding");
+
+    const unknownSoft = composeDispatchGate(assignment({ ...base, execute_as: "fullstack-dev", enforcement: "soft" }), {
+      caller: "mystery-agent",
+      cwd,
+    });
+    expect(unknownSoft.ok).toBe(false);
+    expect(unknownSoft.hardBlocked).toBe(false);
+    expect(unknownSoft.violations.some((v) => v.code === "dispatch.caller.unknown")).toBe(true);
+
+    const unknownHard = composeDispatchGate(assignment({ ...base, execute_as: "fullstack-dev", enforcement: "hard" }), {
+      caller: "mystery-agent",
+      cwd,
+    });
+    expect(unknownHard.ok).toBe(false);
+    expect(unknownHard.hardBlocked).toBe(true);
+    expect(unknownHard.violations.some((v) => v.code === "dispatch.caller.unknown")).toBe(true);
+
+    const plainPmToMgr = composeDispatchGate("Just a plain non-Assignment prompt.", {
+      caller: "pm",
+      target: "mgr",
+      cwd,
+    });
+    expect(plainPmToMgr.ok).toBe(false);
+    expect(plainPmToMgr.hardBlocked).toBe(true);
+    expect(plainPmToMgr.shaped).toBe(false);
+    expect(plainPmToMgr.violations.some((v) => v.code === "dispatch.target.mgr-unauthorized" && v.terminal === true)).toBe(true);
+
+    const plainUnknown = composeDispatchGate("Just a plain non-Assignment prompt.", {
+      caller: "unknown-agent",
+      cwd,
+    });
+    expect(plainUnknown.ok).toBe(false);
+    expect(plainUnknown.hardBlocked).toBe(false);
+    expect(plainUnknown.shaped).toBe(false);
+    expect(plainUnknown.violations.some((v) => v.code === "dispatch.caller.unknown" && v.terminal !== true)).toBe(true);
+
+    const missingExecuteAsPmToMgr = composeDispatchGate(
+      assignment({ ...base, execute_as: undefined, enforcement: "soft" }),
+      {
+        caller: "pm",
+        target: "mgr",
+        cwd,
+      },
+    );
+    expect(missingExecuteAsPmToMgr.ok).toBe(false);
+    expect(missingExecuteAsPmToMgr.hardBlocked).toBe(true);
+    expect(missingExecuteAsPmToMgr.violations.some((v) => v.code === "dispatch.target.mgr-unauthorized" && v.terminal === true)).toBe(true);
   });
 });
 describe("parseAssignmentBranchForms — engine single branch-form grammar", () => {
@@ -1427,11 +1617,12 @@ describe("isReadOnlyAssignmentRole", () => {
     expect(isReadOnlyAssignmentRole("prototyper")).toBe(false);
   });
 
-  test("scout and explore are read-only (case-insensitive)", () => {
-    expect(isReadOnlyAssignmentRole("scout")).toBe(true);
-    expect(isReadOnlyAssignmentRole("explore")).toBe(true);
-    expect(isReadOnlyAssignmentRole("  Scout ")).toBe(true);
-    expect(isReadOnlyAssignmentRole("EXPLORE")).toBe(true);
+  test("scout and explore are not read-only; verifier is read-only", () => {
+    expect(isReadOnlyAssignmentRole("scout")).toBe(false);
+    expect(isReadOnlyAssignmentRole("explore")).toBe(false);
+    expect(isReadOnlyAssignmentRole("  Scout ")).toBe(false);
+    expect(isReadOnlyAssignmentRole("EXPLORE")).toBe(false);
+    expect(isReadOnlyAssignmentRole("  @Verifier (goal check) ")).toBe(true);
   });
 
   test("writable roles and empty values are not read-only", () => {
