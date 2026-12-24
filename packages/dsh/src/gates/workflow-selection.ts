@@ -21,9 +21,6 @@ import type {
 import type { WorkflowSelectionView } from '../types.ts'
 import { asRecord } from './_shared.ts'
 import type { WorkflowLedgerTarget } from './workflow-ledger.ts'
-// The bind adoption receipt names the session's SELECTED harness root: the
-// binding guard and the exclusion floor read through it too (the same root
-// `resolveExecutionLedgerTarget` appends through), never the workspace root.
 import { executionBindingRootOf } from './execution-binding-roots.ts'
 import { readWorkflowSessionBinding, updateWorkflowSessionBinding } from '../engine-status-store.ts'
 
@@ -48,20 +45,17 @@ export interface SessionHint {
   planId?: string
 }
 
-/** One `engine`-validated `workflows[]` registry row (the only fields the resolver uses). */
 interface ActiveEntry {
   readonly id: string
   readonly dir: string
 }
 
-/** Strip trailing separators (except the root itself) from an absolute path. */
 function stripTrailingSeparators(path: string): string {
   let out = path
   while (out.length > 1 && out.endsWith(sep)) out = out.slice(0, -1)
   return out
 }
 
-/** Normalized absolute lexical form (`.` / `..` / trailing separators collapsed). */
 function lexical(path: string): string {
   return stripTrailingSeparators(normalize(path))
 }
@@ -71,6 +65,7 @@ function lexical(path: string): string {
  * else its normalized absolute lexical form (`path`), or `error` for a
  * realpath failure that is not a plain absence (ELOOP, EACCES, …) — such a
  * pair is nonmatching, never guessed.
+ * see docs/knowledge/architecture-patterns/dsh-workflow-multi-active-selection.md
  */
 type CanonicalPath =
   | { readonly kind: 'ok'; readonly path: string }
@@ -100,6 +95,7 @@ function canonicalPath(path: string): CanonicalPath {
  * `/repo` contains `/repo/.worktrees/a/src` but not `/repo-other`. No
  * filesystem walk, process-cwd fallback, case folding or prefix
  * arbitration.
+ * see docs/knowledge/architecture-patterns/dsh-workflow-multi-active-selection.md
  */
 function within(root: string, cwd: string): boolean {
   if (root === '' || cwd === '' || !isAbsolute(root) || !isAbsolute(cwd)) return false
@@ -115,7 +111,6 @@ function within(root: string, cwd: string): boolean {
   return rel !== '' && !isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`)
 }
 
-/** The structurally valid row scopes of one snapshot (unrecorded rows are no evidence). */
 function validRowScopes(snapshot: Record<string, unknown>): Array<{ worktreePath: string; workingBranch: string }> {
   if (!Array.isArray(snapshot.plans)) return []
   const scopes: Array<{ worktreePath: string; workingBranch: string }> = []
@@ -130,7 +125,6 @@ function validRowScopes(snapshot: Record<string, unknown>): Array<{ worktreePath
   return scopes
 }
 
-/** The first (only) entry of a single-match map. */
 function soleEntry(matches: Map<string, ActiveEntry>): ActiveEntry | undefined {
   return matches.size === 1 ? matches.values().next().value : undefined
 }
@@ -147,29 +141,17 @@ function automaticBinding(source: ActiveSetSource, hint: SessionHint): ActiveWor
     if (cwd !== undefined && scopes.some((scope) => within(scope.worktreePath, cwd))) {
       scopeMatches.set(entry.id, entry)
     }
-    // Rung 2 is collected independently: a row-scope match never removes the
-    // entry from the cwd candidate set.
     const deliveryWorktree = snapshot.delivery_worktree_path
     if (cwd !== undefined && typeof deliveryWorktree === 'string' && within(deliveryWorktree, cwd)) {
       cwdMatches.set(entry.id, entry)
     }
   }
-  // Several matches at a rung are ambiguous — never arbitrated by array
-  // order or the longest prefix; the next rung decides.
   const byScope = soleEntry(scopeMatches)
   if (byScope !== undefined) return { kind: 'active', workflowId: byScope.id, dir: byScope.dir }
   const byCwd = soleEntry(cwdMatches)
   return byCwd === undefined ? undefined : { kind: 'active', workflowId: byCwd.id, dir: byCwd.dir }
 }
 
-/**
- * Rung 1.5 (operation-identified binding): the plan row the CURRENT operation
- * names. A plan row belongs to exactly one lifecycle, so naming it is sufficient
- * evidence even when several lifecycles are active and the cwd matches more than
- * one — the normal case once parallel worktrees share one control root, where
- * cwd alone can never discriminate. Several matches fall through to the next
- * rung; nothing is arbitrated by array order.
- */
 function planBinding(source: ActiveSetSource, hint: SessionHint): ActiveWorkflowSelection | undefined {
   const planId = hint.planId === '' ? undefined : hint.planId
   if (planId === undefined) return undefined
@@ -207,10 +189,6 @@ function activeEntriesOf(registry: readonly unknown[]): { entries: ActiveEntry[]
   const entries: ActiveEntry[] = []
   const seen = new Set<string>()
   for (const raw of registry) {
-    // Engine contract for one `workflows[]` row: `id`/`type`/`started_at`,
-    // and a harness-relative `dir` with no absolute path or `..` segment
-    // (so a snapshot read can never be pointed outside the harness). Every
-    // entry is validated before N or the candidates are exposed.
     const gate = validateWorkflowEntry(raw)
     if (!gate.ok) {
       return {
@@ -243,9 +221,6 @@ function selectActiveWorkflow(source: ActiveSetSource, hint?: SessionHint): Acti
   if (hint !== undefined) {
     const automatic = automaticBinding(source, hint)
     if (automatic !== undefined) return automatic
-    // The session's EXPLICIT pick outranks an inferred one: a pick that names a
-    // lifecycle without the requested plan row is a contradiction the caller
-    // must see (its own not-found path), never a silent switch of lifecycle.
     const selected = hint.selectedWorkflowId
     if (selected !== undefined && selected !== '') {
       const picked = source.entries.find((entry) => entry.id === selected)
@@ -317,10 +292,6 @@ export function refusalOf(error: unknown): { code: string; message: string } {
   return { code: code === '' ? 'store.authority-unreadable' : code, message }
 }
 
-/** One DB plan view as the plan-row shape the binding rule and the gate
- * readers consume (`id`/`status`/`metadata`). The DB stores the row's
- * worktree/branch scope in its metadata, so the adapter consumes it there —
- * the normalization §5 asks for. */
 function planRowOf(view: ExecutionPlanView): Record<string, unknown> {
   return { ...(view.plan as Record<string, unknown>) }
 }
@@ -367,9 +338,6 @@ export async function readExecutionWorkflowSource(
   } catch (error) {
     return { kind: 'unavailable', ...refusalOf(error) }
   }
-  // The no-selection arm answers with the whole state and the root token
-  // (§5): the registry membership the active set is built from is the root's
-  // own content.
   const state = read.data as ExecutionState
   if (!Array.isArray(state.root?.workflows) || !Array.isArray(state.workflows)) {
     return {
@@ -453,6 +421,7 @@ export function clearExecutionBinding(
  * @param root - the resolved `{WORKFLOW_DIR}`.
  * @param workflowId - the selected lifecycle id (the dir's basename).
  * @returns the canonical absolute dir, or `null` when it is not a real dir.
+ * see docs/knowledge/architecture-patterns/dsh-agent-flow-ledger.md
  */
 function ledgerTargetDir(root: string, workflowId: string): string | null {
   const dir = join(root, workflowId)
@@ -488,8 +457,6 @@ function ledgerTargetDir(root: string, workflowId: string): string | null {
  */
 export async function resolveExecutionLedgerTarget(sessionId: string, cwd: string): Promise<WorkflowLedgerTarget | null> {
   if (sessionId === '' || cwd === '') return null
-  // The selected root first (the bind adoption receipt); the workspace
-  // harness only backs a session that never selected an explicit root.
   const receiptRoot = executionBindingRootOf(sessionId, cwd)
   const harnessDir = receiptRoot ?? resolveHarnessDir(cwd, { workspaceRoot: cwd })
   if (harnessDir === null) return null

@@ -90,7 +90,6 @@ export const WORKFLOW_NAME_UNKNOWN_CODE = 'workflow.name.unknown'
  */
 export const WORKFLOW_LEASE_UNCOVERED_CODE = 'workflow.lease.uncovered'
 
-/** ASCII control characters (C0 + DEL) — stripped from workflow names (the log-forging surface(. */
 const WORKFLOW_NAME_CONTROL_CHARS = /[\u0000-\u001F\u007F]/g
 
 /**
@@ -157,36 +156,20 @@ export type WorkflowAskCacheDecision = 'allow' | 'deny'
  */
 export class WorkflowAskCache {
   private readonly decisions = new Map<string, WorkflowAskCacheDecision>()
-  /** Names that received an `ask` verdict in this apply (W-1 — the observation promotes ONLY asked names to allow). */
   private readonly asked = new Set<string>()
   // simplify: both collections are uncapped (growth is apply-scoped and only via ask verdicts / resolved decisions — an unresolved first-seen re-asks without inserting), upgrade: add a cap or TTL if long-lived sessions with high distinct-name ask volume ever show up in profiling.
-  /** The resolved decision for `name`, or undefined when never resolved. */
   get(name: string): WorkflowAskCacheDecision | undefined {
     return this.decisions.get(name)
   }
 
-  /**
-   * Record the approval-flow outcome for `name` (the ask's ANSWER — the
-   * answerer integration's seam; see the module doc). Subsequent same-name
-   * calls under `ask` reuse the cached decision without re-asking. The key
-   * is normalized internally, so a raw spelling records under the key the gate
-   * reads.
-   */
   record(name: string, decision: WorkflowAskCacheDecision): void {
     this.decisions.set(normalizeWorkflowName(name), decision)
   }
 
-  /**
-   * Mark `name` as having received an `ask` verdict in this apply (W-1).
-   * Called by the policy on EVERY ask decision, BEFORE the verdict is
-   * returned — the run-start observation promotes only marked names to
-   * `allow`. The key is normalized internally.
-   */
   markAsked(name: string): void {
     this.asked.add(normalizeWorkflowName(name))
   }
 
-  /** Whether `name` received an `ask` verdict in this apply (the observation's promote gate). Normalizes internally. */
   wasAsked(name: string): boolean {
     return this.asked.has(normalizeWorkflowName(name))
   }
@@ -225,15 +208,7 @@ export type WorkflowPolicyVerdict =
  */
 export function workflowPolicy(config: Config, cache: WorkflowAskCache, input: WorkflowGateInput): WorkflowPolicyVerdict {
   const mode = config.workflowGate ?? 'warn'
-  // The gate short-circuits `off` before the policy — kept for a total
-  // policy (a caller that skips the short-circuit still cannot block).
   if (mode === 'off') return { decision: 'allow' }
-  // P-b row-scope attribution — FIRST, a workspace-level red line that
-  // applies to workflow AND ralph (no `meta.name` needed): the calling
-  // workspace has an `InProgress` plan without a recorded row scope.
-  // It preempts the name-based policies — an orphan plan means NO writable
-  // fan-out should start children until the plan is recovered, regardless of
-  // allowlist identity (same red line as the Assignment-keyed lease gate).
   if (input.uncoveredPlanId !== undefined) {
     if (mode === 'hard') {
       return {
@@ -242,10 +217,6 @@ export function workflowPolicy(config: Config, cache: WorkflowAskCache, input: W
         reason: `workflow gate (${input.tool}) vetoed: plan "${input.uncoveredPlanId}" is InProgress without a recorded row scope (workflowGate: hard — record it through \`mstar plan prepare --worktree-path <abs> --working-branch <name>\` before writable fan-out)`,
       }
     }
-    // warn / ask: allowed with an advisory verdict + one warn. The ask
-    // channel is for first-seen NAMES (P-c), never a substitute for the
-    // workspace red line — an uncovered workspace stays advisory-only unless
-    // the deployment opts into hard.
     return {
       decision: 'warn',
       code: WORKFLOW_LEASE_UNCOVERED_CODE,
@@ -253,12 +224,9 @@ export function workflowPolicy(config: Config, cache: WorkflowAskCache, input: W
     }
   }
   if (input.metaName === undefined) {
-    // Ralph has no allowlist identity — P-a/P-c never apply (documented);
-    // P-b ran above (no uncovered plan → allow).
     return { decision: 'allow' }
   }
   const name = input.metaName
-  // P-a: allowlisted names pass under every mode.
   if (!workflowNameUnknown(config, name)) return { decision: 'allow' }
   switch (mode) {
     case 'warn':
@@ -283,14 +251,6 @@ export function workflowPolicy(config: Config, cache: WorkflowAskCache, input: W
           reason: `workflow gate (${input.tool}) vetoed: workflow name "${name}" was denied earlier in this session (workflowGate: ask — cached decision)`,
         }
       }
-      // First-seen (or an unanswered ask — no resolution recorded yet):
-      // route through dsh's approval waterfall (fail-closed upstream).
-      // Mark the name asked BEFORE the ask verdict is
-      // returned — the run-start observation promotes ONLY asked names to
-      // `allow`, so a run that happens without an ask (P-b advisory under
-      // ask mode, warn/off-mode runs) never pre-authorizes the name. A
-      // denied/unanswered ask leaves the mark harmless: no run → no
-      // observation → the next call re-asks (fail-closed preserved).
       cache.markAsked(name)
       return {
         decision: 'ask',
