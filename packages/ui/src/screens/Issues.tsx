@@ -37,13 +37,11 @@ import {
 } from "../view-model/issues.ts";
 import type { IssueFlowSeries } from "../view-model/overview.ts";
 
-/** The filter panel's accessible name; the head carries the id. */
 const FILTERS_HEAD_ID = "ms-issues-filters";
 
 /** Every visible string this screen needs. */
 export type IssuesCopy = {
   pageTitle: string;
-  /** The table's accessible caption. */
   tableCaption: string;
   columns: {
     id: string;
@@ -61,23 +59,19 @@ export type IssuesCopy = {
     search: string;
     clear: string;
   };
-  /** The option list for one filter; `""` is the "any" option, labelled here. */
   anyOption: string;
-  /** The filter panel's head (`Filters`). */
   filtersHeading: string;
   /**
    * The result line in the screen head (see packages/ui/design-system/prototype.html): the SELECTED disposition, so `resolved`
    * is not described as `open`.
    */
   scope: (disposition: string) => string;
-  /** The read's own ordering, stated so a reader knows what "first" means. */
+  /** The read's own ordering, stated so a reader knows what "first" means.
+   * see packages/ui/src/screens/issues-screens.test.tsx */
   order: string;
-  /** The result line: `26 issues`. */
   resultSummary: (total: number) => string;
   pager: { previous: string; next: string; range: (from: number, to: number, total: number) => string };
-  /** The rows the current filter matched nothing for. */
   filteredEmpty: { labelWord: string; heading: string; body: string; hint: string };
-  /** The store holds no issue at all. */
   storeEmpty: { labelWord: string; heading: string; body: string; hint: string };
   absent: { labelWord: string; heading: string; body: string; pointer: string };
   unavailable: { labelWord: string; heading: string; body: string };
@@ -87,40 +81,35 @@ export type IssuesProps = {
   model: IssueListModel;
   query: IssueQuery;
   copy: IssuesCopy;
-  /** The value vocabularies the filter offers, in display order. */
   options: { disposition: readonly string[]; kind: readonly string[]; severity: readonly string[] };
-  /** Report a whole query change; the caller owns the address bar. */
+  /** Report a whole query change; the caller owns the address bar.
+   * see packages/ui/README.md */
   onQueryChange: (query: IssueQuery) => void;
-  /** Open one issue; the caller owns routing. */
+  /** Open one issue; the caller owns routing.
+   * see packages/ui/README.md */
   onOpen?: (id: string) => void;
   /**
    * The issue-flow series the prototype draws above the table. Optional because the
    * series is a separate read: a host without it renders the table alone, and the panel
    * simply is not there — never an empty frame.
+   * see packages/ui/design-system/prototype.html
    */
   trend?: IssueFlowSeries;
-  /** The trend panel's strings; required only when `trend` is present. */
   trendCopy?: IssuesTrendCopy;
 };
 
 /** The strings the issues screen's trend panel needs. */
 export type IssuesTrendCopy = {
   heading: string;
-  /** `first - last` of the series, for the panel head. */
   range: (first: string, last: string) => string;
-  /** The accessible name of the figure. */
   chartTitle: (first: string, last: string) => string;
   captured: string;
   retired: string;
-  /** `N dated, M recorded` — the two totals the legend states. */
   legend: (dated: number, recorded: number) => string;
-  /** The disclosure summary for the same numbers as a table. */
   tableSummary: string;
-  /** The table's own column labels (the prototype's `mini-table`). */
   table: IssueFlowTableCopy;
 };
 
-/** The filter fields, in the order the bar shows them. */
 function filterFields(copy: IssuesCopy, options: IssuesProps["options"], filters: IssueFilters) {
   const build = (key: "disposition" | "kind" | "severity", values: readonly string[]) => ({
     key,
@@ -176,7 +165,8 @@ export function Issues(props: IssuesProps) {
     },
   ];
 
-  /** The second line of a collapsed row: the facts the hidden columns carried. */
+  /** The second line of a collapsed row: the facts the hidden columns carried.
+   * see packages/ui/src/components/DataTable.tsx */
   const meta = (row: IssueRow) =>
     [row.kind, row.severity, row.disposition, row.milestoneId, row.lastActivity]
       .filter((part): part is string => part !== null && part !== "")
@@ -191,7 +181,7 @@ export function Issues(props: IssuesProps) {
       <div className={"screen-head"}>
         <h1>{copy.pageTitle}</h1>
         {/* The prototype's screen meta: the count, its scope, and the ordering
-            the read applies (`prototype.html`, the issues screen's `.screen-meta`). The count lives here
+            the read applies (see packages/ui/design-system/prototype.html, the issues screen's `.screen-meta`). The count lives here
             AND in the filter row, so neither is the only place it appears. */}
         <div className={"screen-meta"} data-ms-summary="">
           <span className={"t-num"} data-ms-count={model.total}>
@@ -205,8 +195,6 @@ export function Issues(props: IssuesProps) {
         </div>
       </div>
 
-      {/* The prototype puts the flow trend above the table. It renders only when the
-          host supplies the series: a panel with an empty figure would be a frame. */}
       {props.trend === undefined || props.trendCopy === undefined ? null : (
         <Panel labelledBy="ms-issues-trend">
           <PanelHead
@@ -215,7 +203,7 @@ export function Issues(props: IssuesProps) {
             meta={props.trendCopy.range(props.trend.firstDate, props.trend.lastDate)}
           />
           {/* No PanelBody: the prototype's trend panel is `.panel-head` + `.chart-wrap`
-              (the disclosure with the table follows both). */}
+              (the disclosure with the table follows both). see packages/ui/design-system/prototype.html */}
           <>
             <div className="chart-wrap" data-ms-flow="">
               <IssueFlowChart
@@ -223,7 +211,7 @@ export function Issues(props: IssuesProps) {
                 label={props.trendCopy.chartTitle(props.trend.firstDate, props.trend.lastDate)}
               />
               {/* The disclosure lives inside `.chart-wrap`, where the prototype has it:
-                  `section.panel > div.chart-wrap > details.disc`. */}
+                  `section.panel > div.chart-wrap > details.disc`. see packages/ui/design-system/prototype.html */}
               <Collapsible summary={props.trendCopy.tableSummary}>
                 <IssueFlowTable series={props.trend} copy={props.trendCopy.table} />
               </Collapsible>
@@ -312,7 +300,7 @@ export function Issues(props: IssuesProps) {
       </Panel>
 
       {/* The family is exported so the dictionary pass can bind the two empties
-          to different keys instead of flattening them into one. */}
+          to different keys instead of flattening them into one. see packages/ui/src/screens/issues-screens.test.tsx */}
       <span className={"visually-hidden"} data-ms-empty-family={family.family} />
     </article>
   );
