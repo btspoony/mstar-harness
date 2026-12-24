@@ -8,7 +8,7 @@ When a host delivers a command without its body (or omits command discovery), lo
 
 ## Detection order rationale
 
-Order matters (`stepcode` → `qoder` → `devin` → `agy` → `cursor` → `opencode` → `omp` → `subagent` + `goal` collision → `dsh` → explicit `claude` identity → `kimi` → `zcode` → `codex`) because explicit host identity and the Devin/Antigravity signals precede generic namespaces, the `subagent` + `goal` collision must stay ambiguous unless `team_task_create` proves dsh, and Task-shaped tokens otherwise split cleanly (`subagent_type` vs `task_subagent` vs `agent`/`tasks[]` vs `subagent`).
+Order matters (`stepcode` → `qoder` → explicit `claude` identity → `devin` → `agy` → `cursor` → `opencode` → `omp` → `subagent` + `goal` collision → `dsh` → `kimi` → `zcode` → `codex`) because explicit host identity and the Devin/Antigravity signals precede generic namespaces, the `subagent` + `goal` collision must stay ambiguous unless `team_task_create` proves dsh, and Task-shaped tokens otherwise split cleanly (`subagent_type` vs `task_subagent` vs `agent`/`tasks[]` vs `subagent`).
 
 ## Five Runtime Capability Protocol slots
 
