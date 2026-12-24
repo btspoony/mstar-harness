@@ -2433,7 +2433,48 @@ describe('dispatch gate — agent_preset target validation', () => {
     expect(decision).toEqual({ kind: 'allow' })
   })
 
-  it('a conflicting agent_preset on an active workflow denies BEFORE recording an ok dispatch row', async () => {
+  it('rolePresets shared non-mgr preset resolves to ALL bound roles', async () => {
+    const app = booted = await bootApp({
+      dispatchBinding: 'pm',
+      rolePresets: { 'fullstack-dev': 'shared', 'writing-specialist': 'shared' },
+    })
+    const matchingAssignment = await app.ctx.waterfall(
+      'tools/pre-execute',
+      dispatchExec('subagent', VALID_WRITABLE, { agent_preset: 'shared' }, rootAgent),
+      defaultAllow,
+    )
+    expect(matchingAssignment).toEqual({ kind: 'allow' })
+
+    const mismatchedAssignment = await app.ctx.waterfall(
+      'tools/pre-execute',
+      dispatchExec('subagent', VERIFIER_NO_BRANCH, { agent_preset: 'shared' }, rootAgent),
+      defaultAllow,
+    )
+    expect(mismatchedAssignment.kind).toBe('deny')
+    expect(mismatchedAssignment.kind === 'deny' && mismatchedAssignment.reason).toContain('dispatch.target-role-mismatch')
+
+    const plainDecision = await app.ctx.waterfall(
+      'tools/pre-execute',
+      dispatchExec('subagent', 'just search src/', { agent_preset: 'shared' }, rootAgent),
+      defaultAllow,
+    )
+    expect(plainDecision).toEqual({ kind: 'allow' })
+  })
+
+  it('reserved and retired harness role names are refused as agent_preset targets', async () => {
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
+    for (const preset of ['explore', 'pm-iteration']) {
+      const decision = await app.ctx.waterfall(
+        'tools/pre-execute',
+        dispatchExec('subagent', 'just search src/', { agent_preset: preset }, rootAgent),
+        defaultAllow,
+      )
+      expect(decision.kind, preset).toBe('deny')
+      expect(decision.kind === 'deny' && decision.reason, preset).toContain('dispatch.target.invalid')
+    }
+  })
+
+  it('a conflicting agent_preset on an active workflow denies and records ONE denied dispatch row', async () => {
     const app = booted = await bootApp({ seedV2: true, dispatchBinding: 'pm' })
     const decision = await app.ctx.waterfall(
       'tools/pre-execute',
@@ -2443,7 +2484,9 @@ describe('dispatch gate — agent_preset target validation', () => {
     expect(decision.kind).toBe('deny')
     expect(decision.kind === 'deny' && decision.reason).toContain('dispatch.target-role-mismatch')
     const events = readAgentFlow(join(app.harnessDir, 'workflows', 'wf-1'), 'wf-1')?.events ?? []
-    expect(events.filter((event) => event.kind === 'dispatch')).toHaveLength(0)
+    const dispatches = events.filter((event) => event.kind === 'dispatch')
+    expect(dispatches).toHaveLength(1)
+    expect(dispatches[0]!.verdict).toBe('denied')
     expect(events.filter((event) => event.kind === 'settle' || event.kind === 'subagent-link')).toHaveLength(0)
   }, 60_000)
 })
