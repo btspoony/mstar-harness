@@ -1,5 +1,5 @@
 /**
- * see packages/cli/web/milestones-data.ts - The host's half of the repository Milestones destination: the milestone read, the C1 write channel, and
+ * see packages/cli/web/milestones-data.ts - The host's half of the repository Milestones destination: the milestone read, the write channel, and
  * the copy composition the shared screen needs. The milestone body reads the
  * milestone view, which needs no execution store, so a fresh clone or remote-only
  * checkout still renders repository milestones.
@@ -28,7 +28,7 @@ export const MILESTONES_PATH = "/api/milestones";
 export const MILESTONE_WRITE_PATH = "/api/milestones";
 
 /**
- * The C1 retry policy, host-local: one id — and the whole request it was minted
+ * The retry policy, host-local: one id — and the whole request it was minted
  * for — per LOGICAL write, retained across a transport-ambiguous failure so the
  * retry replays the engine's recorded receipt instead of writing twice. A
  * terminal answer (success or a refusal the store itself made) settles it.
@@ -185,6 +185,8 @@ export async function writeMilestone(
  *  - an ambiguous transport failure (`transport-error`) is not a verdict: nothing
  *    re-reads and the draft stays, so a retry replays the engine's receipt;
  *  - an assignment moves an ISSUE as well, so the issue list/picker re-read too.
+ *
+ * see packages/cli/web/milestones-data.test.ts
  */
 type MilestoneWriteFollowUp = {
   readonly reloadOverview: boolean;

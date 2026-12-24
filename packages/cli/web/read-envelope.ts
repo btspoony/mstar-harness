@@ -42,10 +42,8 @@ export function refusalMessage(body: unknown, status: number): string {
 export const UNREACHABLE =
   "The dashboard could not reach its local server. Check that the dashboard is running, then reload.";
 
-/** A list view's payload: rows in a page window, plus the store's unpaged count. */
 type ListPayload = { items: unknown[]; total: number };
 
-/** One settled list read, or `mixed`: the store moved while its pages were read. */
 type ListRead<T> =
   | { status: "ready"; envelope: ReadEnvelope<T> }
   | { status: "error"; message: string }
@@ -135,7 +133,6 @@ function partialRefusal(envelope: ReadEnvelope<unknown>): string | null {
     : null;
 }
 
-/** One pass over the pages; `mixed` means the caller should start again. */
 async function readAllListPagesOnce<T extends ListPayload>(
   fetchImpl: typeof fetch,
   path: (offset: number) => string,
@@ -171,6 +168,7 @@ async function readAllListPagesOnce<T extends ListPayload>(
       total = page.total;
       // A short (or empty) page is the end even when `total` disagrees; a page's offset
       // advances by what the server actually returned.
+      // see packages/cli/web/read-envelope.test.ts
       if (page.items.length === 0 || rows.length >= total) break;
       offset += page.items.length;
     }
