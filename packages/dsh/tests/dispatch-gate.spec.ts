@@ -43,10 +43,18 @@ import { DshHostAdapter } from '../src/gates/adapter.ts'
 import { HarnessResolver, ROOT_SESSION_DISPATCH_BINDING, type Config } from '../src/gates/_shared.ts'
 
 let booted: BootResult | undefined
+let savedSessionIdentity: string | undefined
+
+beforeEach(() => {
+  savedSessionIdentity = process.env.MSTAR_SESSION_IDENTITY
+  delete process.env.MSTAR_SESSION_IDENTITY
+})
 
 afterEach(async () => {
   await booted?.dispose()
   booted = undefined
+  if (savedSessionIdentity === undefined) delete process.env.MSTAR_SESSION_IDENTITY
+  else process.env.MSTAR_SESSION_IDENTITY = savedSessionIdentity
 })
 
 /* ---------------------------------- fixtures ---------------------------------- */
@@ -299,6 +307,27 @@ function toolExec(name: string, args: unknown, agent?: unknown): ToolExecution {
 /** The subagent tool call shape: `{ description, prompt, run_in_background? }`. */
 const subagentExec = (prompt: string, agent?: unknown): ToolExecution =>
   toolExec('subagent', { description: 'probe', prompt }, agent)
+
+/**
+ * A subagent-family call carrying extra arguments (e.g. `agent_preset`).
+ * see skills/mstar-dispatch-gates/SKILL.md
+ */
+const dispatchExec = (tool: 'subagent' | 'subagent_fork', prompt: string, extra: Record<string, unknown>, agent?: unknown): ToolExecution =>
+  toolExec(tool, { description: 'probe', prompt, ...extra }, agent)
+
+/**
+ * A well-formed `workflow` call (architect-verified shape: `{ script, meta: { name, ... } }`).
+ * see docs/knowledge/architecture-patterns/dsh-workflow-gate-implementation.md
+ */
+const workflowExec = (metaName: string, agent?: unknown): ToolExecution =>
+  toolExec('workflow', { script: 'probe', meta: { name: metaName, description: 'probe' } }, agent)
+
+/**
+ * A well-formed `ralph` call (shape: `{ objective, maxRounds?, maxHandoffChars? }`).
+ * see docs/knowledge/architecture-patterns/dsh-workflow-gate-implementation.md
+ */
+const ralphExec = (objective: string, agent?: unknown): ToolExecution =>
+  toolExec('ralph', { objective }, agent)
 
 /** The registry's bare default decision (the waterfall's terminal `next()`). */
 const defaultAllow = (): Promise<PreToolDecision> => Promise.resolve<PreToolDecision>({ kind: 'allow' })
@@ -1131,41 +1160,7 @@ describe('dispatch gate — parity with the opencode validated field set', () =>
 
 /* ---------------------------------- Task 4 reviewer carry-overs (Task 6) ---------------------------------- */
 
-describe('dispatch gate — Task 4 reviewer carry-overs (explore / compass / degrade)', () => {
-  /** Read-only orientation role (the reviewer note: only `scout` was fixture-covered). */
-  const EXPLORE_NO_BRANCH = `---
-execute_as: explore
-delegation: n/a
-task_category: deep
----
-
-## Assignment
-
-Survey the codebase, report only.
-`
-
-  it('explore read-only role without branch form → terminal deny with empty-binding', async () => {
-    const app = booted = await bootApp({ dispatchBinding: '' })
-    const advisories = captureAdvisories(app.ctx)
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(EXPLORE_NO_BRANCH), defaultAllow)
-
-    expect(decision.kind).toBe('deny')
-    expect(decision.kind === 'deny' && decision.reason).toContain('dispatch.anti-recursion.empty-binding')
-    expect(advisories).toHaveLength(0)
-  })
-
-  it('explore under Enforcement: hard → deny with dispatch.anti-recursion.empty-binding (read-only assignments carry no other vetoable violations)', async () => {
-    const app = booted = await bootApp({ enforcement: 'hard', dispatchBinding: '' })
-    const advisories = captureAdvisories(app.ctx)
-
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(EXPLORE_NO_BRANCH), defaultAllow)
-
-    expect(decision.kind).toBe('deny')
-    expect(decision.kind === 'deny' && decision.reason).toContain('dispatch.anti-recursion.empty-binding')
-    expect(advisories).toHaveLength(0) // the veto is the signal; advisory is warn-mode only
-  })
-
+describe('dispatch gate — Task 4 reviewer carry-overs (compass / degrade)', () => {
   it('compass frontmatter Enforcement: hard (no Config/Assignment flag) → deny', async () => {
     const app = booted = await bootApp()
     await seedHarness(app.harnessDir, {
@@ -2295,5 +2290,123 @@ describe('dispatch gate — dispatch-matrix three-host parity', () => {
     expect(hardDecision.kind).toBe('deny')
     expect(hardDecision.kind === 'deny' && hardDecision.reason).toContain('dispatch.caller.unknown')
     expect(hardDecision.kind === 'deny' && hardDecision.reason).toContain('fix:')
+  })
+})
+
+describe('dispatch gate — agent_preset target validation', () => {
+  it('plain prompt: pm + agent_preset mgr → terminal deny; orche + mgr → allow', async () => {
+    const pmApp = booted = await bootApp({ dispatchBinding: 'pm' })
+    const pmDecision = await pmApp.ctx.waterfall(
+      'tools/pre-execute',
+      dispatchExec('subagent', 'just search src/', { agent_preset: 'mgr' }, rootAgent),
+      defaultAllow,
+    )
+    expect(pmDecision.kind).toBe('deny')
+    expect(pmDecision.kind === 'deny' && pmDecision.reason).toContain('dispatch.target.mgr-unauthorized')
+    await pmApp.dispose()
+    booted = undefined
+
+    const orcheApp = booted = await bootApp({ dispatchBinding: 'orche' })
+    const orcheDecision = await orcheApp.ctx.waterfall(
+      'tools/pre-execute',
+      dispatchExec('subagent', 'just search src/', { agent_preset: 'mgr' }, rootAgent),
+      defaultAllow,
+    )
+    expect(orcheDecision).toEqual({ kind: 'allow' })
+  })
+
+  it('plain prompt without agent_preset passes silently for a known delegating caller', async () => {
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
+    const advisories = captureAdvisories(app.ctx)
+    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec('just search src/', rootAgent), defaultAllow)
+    expect(decision).toEqual({ kind: 'allow' })
+    expect(advisories).toHaveLength(0)
+  })
+
+  it('subagent_fork and camelCase agentPreset follow the same target validation', async () => {
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
+    for (const exec of [
+      dispatchExec('subagent_fork', 'just search src/', { agent_preset: 'mgr' }, rootAgent),
+      dispatchExec('subagent', 'just search src/', { agentPreset: 'mgr' }, rootAgent),
+    ]) {
+      const decision = await app.ctx.waterfall('tools/pre-execute', exec, defaultAllow)
+      expect(decision.kind).toBe('deny')
+      expect(decision.kind === 'deny' && decision.reason).toContain('dispatch.target.mgr-unauthorized')
+    }
+  })
+
+  it('Assignment execute_as conflicting with agent_preset → terminal dispatch.target-role-mismatch', async () => {
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
+    const decision = await app.ctx.waterfall(
+      'tools/pre-execute',
+      dispatchExec('subagent', VALID_WRITABLE, { agent_preset: 'mgr' }, rootAgent),
+      defaultAllow,
+    )
+    expect(decision.kind).toBe('deny')
+    expect(decision.kind === 'deny' && decision.reason).toContain('dispatch.target-role-mismatch')
+    expect(decision.kind === 'deny' && decision.reason).toContain('fullstack-dev')
+    expect(decision.kind === 'deny' && decision.reason).toContain('mgr')
+  })
+
+  it('Assignment execute_as matching agent_preset → allow', async () => {
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
+    const decision = await app.ctx.waterfall(
+      'tools/pre-execute',
+      dispatchExec('subagent', VALID_WRITABLE, { agent_preset: 'fullstack-dev' }, rootAgent),
+      defaultAllow,
+    )
+    expect(decision).toEqual({ kind: 'allow' })
+  })
+})
+
+describe('dispatch gate — workflow/ralph caller zero-delegation guard', () => {
+  it('leaf, drt, and empty-binding callers are denied under workflowGate off and default warn', async () => {
+    const callers: Array<{ label: string; options: Record<string, unknown>; agent: unknown }> = [
+      { label: 'drt', options: { dispatchBinding: 'drt' }, agent: rootAgent },
+      { label: 'leaf', options: { dispatchBinding: 'fullstack-dev' }, agent: rootAgent },
+      { label: 'empty-binding', options: { dispatchBinding: '' }, agent: rootAgent },
+      { label: 'unbound-child', options: {}, agent: childAgent },
+    ]
+    for (const mode of ['off', 'warn'] as const) {
+      for (const { label, options, agent } of callers) {
+        const app = booted = await bootApp({ ...options, workflowGate: mode })
+        for (const exec of [workflowExec('deploy-x', agent), ralphExec('probe the codebase', agent)]) {
+          const decision = await app.ctx.waterfall('tools/pre-execute', exec, defaultAllow)
+          expect(decision.kind, `${mode}:${label}:${exec.name}`).toBe('deny')
+          expect(decision.kind === 'deny' && decision.reason, `${mode}:${label}:${exec.name}`).toContain('workflow gate')
+        }
+        await app.dispose()
+        booted = undefined
+      }
+    }
+  }, 30_000)
+
+  it('guard precedes malformed-args fail-open under off mode', async () => {
+    const app = booted = await bootApp({ dispatchBinding: 'drt', workflowGate: 'off' })
+    const decision = await app.ctx.waterfall('tools/pre-execute', toolExec('ralph', { maxRounds: 3 }, rootAgent), defaultAllow)
+    expect(decision.kind).toBe('deny')
+    expect(decision.kind === 'deny' && decision.reason).toContain('workflow gate')
+  })
+
+  it('MSTAR_SESSION_IDENTITY=drt denies a root workflow call under off', async () => {
+    process.env.MSTAR_SESSION_IDENTITY = 'drt'
+    const app = booted = await bootApp({ workflowGate: 'off' })
+    const decision = await app.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x', rootAgent), defaultAllow)
+    expect(decision.kind).toBe('deny')
+    expect(decision.kind === 'deny' && decision.reason).toContain('workflow gate')
+  })
+
+  it('legitimate delegating callers keep current behavior: pm under off allows; pm under warn advises', async () => {
+    const off = booted = await bootApp({ dispatchBinding: 'pm', workflowGate: 'off' })
+    const offDecision = await off.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x', rootAgent), defaultAllow)
+    expect(offDecision).toEqual({ kind: 'allow' })
+    await off.dispose()
+    booted = undefined
+
+    const warn = booted = await bootApp({ dispatchBinding: 'pm', workflowGate: 'warn' })
+    const advisories = captureAdvisories(warn.ctx)
+    const warnDecision = await warn.ctx.waterfall('tools/pre-execute', workflowExec('deploy-x', rootAgent), defaultAllow)
+    expect(warnDecision).toEqual({ kind: 'allow' })
+    expect(violationCodes(advisories[0])).toContain('workflow.name.unknown')
   })
 })

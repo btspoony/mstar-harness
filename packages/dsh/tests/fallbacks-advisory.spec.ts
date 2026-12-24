@@ -447,9 +447,7 @@ describe('fallbacks adoption advisory — mounted, warn-only, bounded', () => {
     }
   })
 
-  it('wiring — apply binds the advisory and runs ONE pass at the first subagent/start decision point', async () => {
-    const mirror = packagedAgentsDir()
-    if (mirror === undefined) return // bundle-assets not run — the live mirror is a precondition
+  it.skipIf(packagedAgentsDir() === undefined)('wiring — apply binds the advisory and runs ONE pass at the first subagent/start decision point', async () => {
     booted = await bootApp()
     // The loader mounts entries concurrently — at apply the row list is
     // empty, so the apply-time attempt sees unmounted and the latch stays
@@ -474,9 +472,7 @@ describe('fallbacks adoption advisory — mounted, warn-only, bounded', () => {
     }
   })
 
-  it('wiring — a burst of decision points runs ONE pass (passInFlight guard; no re-entrant duplicate pass)', async () => {
-    const mirror = packagedAgentsDir()
-    if (mirror === undefined) return // bundle-assets not run — the live mirror is a precondition
+  it.skipIf(packagedAgentsDir() === undefined)('wiring — a burst of decision points runs ONE pass (passInFlight guard; no re-entrant duplicate pass)', async () => {
     booted = await bootApp()
     ;(booted.ctx.get('loader') as unknown as FakeLoaderRegistry).entriesList = [liveEntry(rowConfig([]))]
     const { captured, restore } = captureLogs()
@@ -495,9 +491,7 @@ describe('fallbacks adoption advisory — mounted, warn-only, bounded', () => {
     }
   })
 
-  it('wiring — the advisory latch re-arms when the llm-fallbacks service disappears (HMR re-convergence)', async () => {
-    const mirror = packagedAgentsDir()
-    if (mirror === undefined) return // bundle-assets not run — the live mirror is a precondition
+  it.skipIf(packagedAgentsDir() === undefined)('wiring — the advisory latch re-arms when the llm-fallbacks service disappears (HMR re-convergence)', async () => {
     booted = await bootApp()
     ;(booted.ctx.get('loader') as unknown as FakeLoaderRegistry).entriesList = [liveEntry(rowConfig([]))]
     const { captured, restore } = captureLogs()
@@ -530,9 +524,7 @@ describe('fallbacks adoption advisory — mounted, warn-only, bounded', () => {
     }
   })
 
-  it('wiring — a stale in-flight pass never re-arms the latch after teardown (epoch guard; PR #97 finding 1)', async () => {
-    const mirror = packagedAgentsDir()
-    if (mirror === undefined) return // bundle-assets not run — the live mirror is a precondition
+  it.skipIf(packagedAgentsDir() === undefined)('wiring — a stale in-flight pass never re-arms the latch after teardown (epoch guard; PR #97 finding 1)', async () => {
     booted = await bootApp()
     ;(booted.ctx.get('loader') as unknown as FakeLoaderRegistry).entriesList = [liveEntry(rowConfig([]))]
     const { captured, restore } = captureLogs()
