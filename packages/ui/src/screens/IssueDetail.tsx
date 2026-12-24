@@ -24,10 +24,8 @@ import type { ReadProjection } from "@mstar-harness/engine/application";
 
 /** Every visible string this screen needs. */
 export type IssueDetailCopy = {
-  /** The trail back to the list. */
   breadcrumb: { label: string; current: string };
   identityHeading: string;
-  /** The meta line's final segment: `Revision 4`. */
   revisionLabel: string;
   fields: {
     id: string;
@@ -42,19 +40,17 @@ export type IssueDetailCopy = {
     noMilestone: string;
     noOwner: string;
   };
-  /** `Seen 2 times` — the count, never the rows. */
+  /** `Seen 2 times` — the count, never the rows. see packages/ui/design-system/prototype.html */
   occurrenceCount: (count: number) => string;
   impactHeading: string;
   acceptanceHeading: string;
   closureNoteHeading: string;
-  /** The `Source` panel's heading and its five row labels. */
   sourceHeading: string;
   sourceKindLabel: string;
   sourceIdentityLabel: string;
   sourceLocationLabel: string;
   sourceRootCauseLabel: string;
   sourceAcceptanceLabel: string;
-  /** The `Occurrences` panel's heading and its three row labels. */
   occurrencesHeading: string;
   occurrenceObservedAt: string;
   occurrenceLocation: string;
@@ -102,6 +98,7 @@ export function IssueDetail(props: IssueDetailProps) {
   const { copy } = props;
   // A record read has a different `null` meaning from a list, and the resolver
   // owns that decision (IA §5); the screen only chooses copy for the arm.
+  // see packages/ui/src/view-model/state.ts
   const record = resolveRecord(props.read, {
     phase: props.phase,
     unavailableReason: "this issue could not be read",
@@ -109,9 +106,8 @@ export function IssueDetail(props: IssueDetailProps) {
 
   return (
     <article className={"screen"} data-ms-screen="issue-detail">
-      {/* The prototype's crumb is `Issues / <id>` (`prototype.html:1355`): the section as a
-          link back, the record itself as mono text. This rendered only the link, so the
-          reader lost which record the page was about. */}
+      {/* The prototype's crumb is `Issues / <id>` (see packages/ui/design-system/prototype.html): the section as a
+          link back, the record itself as mono text. */}
       <nav className={"breadcrumb"} aria-label={copy.breadcrumb.label}>
         {props.onBack === undefined ? (
           <span>{copy.breadcrumb.current}</span>
@@ -189,7 +185,7 @@ export function IssueDetail(props: IssueDetailProps) {
           </FieldGroup>
 
           {/* The prototype's `Source` panel: where this issue came from. It sits before the
-              two prose blocks, as the prototype's left column has it. */}
+              two prose blocks, as the prototype's left column has it. see packages/ui/design-system/prototype.html */}
           {record.value.source === null ? null : (
             <section className={"sec"} data-ms-issue-source="" aria-labelledby="ms-issue-source">
               <h2 id="ms-issue-source">{copy.sourceHeading}</h2>
@@ -282,7 +278,7 @@ export function IssueDetail(props: IssueDetailProps) {
             </div>
             <div className="detail-col">
 
-          {/* The prototype's `Disposition history`: only recorded transitions appear. */}
+          {/* The prototype's `Disposition history`: only recorded transitions appear. see packages/ui/design-system/prototype.html */}
           {record.value.transitions.length === 0 ? null : (
             <section className={"sec"} data-ms-issue-history="" aria-labelledby="ms-issue-history">
               <h2 id="ms-issue-history">{copy.historyHeading}</h2>
@@ -312,7 +308,6 @@ export function IssueDetail(props: IssueDetailProps) {
             </section>
           )}
 
-          {/* The prototype's `Provenance` table. */}
           {record.value.provenance.length === 0 ? null : (
             <section className={"sec"} data-ms-issue-provenance="" aria-labelledby="ms-issue-provenance">
               <h2 id="ms-issue-provenance">{copy.provenanceHeading}</h2>
@@ -341,7 +336,6 @@ export function IssueDetail(props: IssueDetailProps) {
             </section>
           )}
 
-          {/* The prototype's `Relations` table. */}
           {record.value.relations.length === 0 ? null : (
             <section className={"sec"} data-ms-issue-relations="" aria-labelledby="ms-issue-relations">
               <h2 id="ms-issue-relations">{copy.relationsHeading}</h2>
@@ -366,7 +360,6 @@ export function IssueDetail(props: IssueDetailProps) {
             </section>
           )}
 
-          {/* The prototype's `Identity keys`: the tracker identity, when the store has one. */}
           {record.value.identityKey === null && record.value.provider === null ? null : (
             <section className={"sec"} aria-labelledby="ms-issue-identity-keys">
               <h2 id="ms-issue-identity-keys">{copy.identityKeysHeading}</h2>
@@ -389,7 +382,6 @@ export function IssueDetail(props: IssueDetailProps) {
           </div>
         </div>
 
-          {/* The closure note is a closed issue's fact; an open one has none. */}
           {record.value.closureNote === null ? null : (
             <Collapsible summary={copy.closureNoteHeading} defaultOpen>
               <p className={"prose"} data-ms-closure-note="">
