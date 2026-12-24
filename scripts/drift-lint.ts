@@ -172,6 +172,13 @@
  * identity and matches its `May launch / dispatch` cell semantically (zero
  * delegation for `drt`, canonical leaf role count matching
  * `CANONICAL_ROLE_IDS.length`, and `mgr` grant/exclusion parity).
+ * 22. terminology consistency (`checkTerminologyConsistency`):
+ * scans active `skills/**` (`*.md`, skipping generated mirrors and symlinks)
+ * plus active docs (`CONCEPTS.md`, `README.md`, `README_CN.md`, `INSTALL.md`,
+ * `rules/**` `*.md`/`*.mdc`, `docs/runtime-reference.md`, `docs/specs/**`
+ * `*.md`) against `RETIRED_TERMINOLOGY_RULES`. Historical records
+ * (`CHANGELOG*`, `.changes/`, `docs/adr/`, historical migration docs) are
+ * excluded, and `CONCEPTS.md`'s `### Retired terms` section is exempt.
  *
  * The forward callout citation check also validates the **binary prefix**
  * of every backticked CLI
@@ -192,7 +199,7 @@
  * Exit 0 = no drift; exit 1 = drift found (one line per violation).
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync, type Dirent } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync, type Dirent } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { getCommandDefinitions } from "../packages/commands/src/definitions.ts";
 import { MAINTENANCE_TOOL_PROFILE, RUNTIME_TOOL_PROFILE } from "../packages/commands/src/tool-profiles.ts";
@@ -3677,6 +3684,133 @@ export function checkDispatchMatrixParity(
   return { identitiesChecked, leafRoleCount: expectedLeafCount, failures };
 }
 
+export type RetiredTerminologyRule = {
+  id: string;
+  pattern: RegExp;
+  replacement: string;
+};
+
+/** Glossary citations (`retired "Layer 2 issues"`) are excluded from `layer-2-issue`. */
+export const RETIRED_TERMINOLOGY_RULES: readonly RetiredTerminologyRule[] = [
+  {
+    id: "middle-layer",
+    pattern: /\bmiddle-layer\b/i,
+    replacement: "non-delivery orchestration lead (or mgr)",
+  },
+  {
+    id: "layer-2-issue",
+    pattern: /(?<!retired\s")(?<!retired\s`)\bLayer\s+2\s+(?:plan-scoped\s+)?issues?\b/i,
+    replacement: "plan-scoped issues",
+  },
+  {
+    id: "pm-iteration-identity",
+    pattern: /\bpm-iteration\s+identity\b/i,
+    replacement: "pm identity via the pm-iteration entry",
+  },
+  {
+    id: "blocked-to-lead",
+    pattern: /\bBlocked\b[^\n.]{0,35}(?:to\s+(?:the\s+)?(?:owning\s+)?(?:`?pm`?|PM|`?mgr`?\s*\/\s*`?pm`?)|回报\s*`?pm`?)/i,
+    replacement: "Blocked to the dispatcher",
+  },
+  {
+    id: "closure-lead",
+    pattern: /\bClosure:\s*`?lead`?\b/i,
+    replacement: "Closure: layer0",
+  },
+];
+
+export type TerminologyConsistencyResult = {
+  filesScanned: number;
+  failures: string[];
+};
+
+const TERMINOLOGY_SINGLE_DOCS = [
+  "CONCEPTS.md",
+  "README.md",
+  "README_CN.md",
+  "INSTALL.md",
+  "docs/runtime-reference.md",
+] as const;
+
+function isExcludedTerminologyPath(relPath: string): boolean {
+  if (excludedMarkdown(relPath)) return true;
+  const base = relPath.split("/").pop() ?? "";
+  if (/^CHANGELOG/i.test(base)) return true;
+  if (relPath.startsWith(".changes/")) return true;
+  if (relPath.startsWith("docs/adr/")) return true;
+  if (/^docs\/migration-[^/]*\.md$/i.test(relPath)) return true;
+  return false;
+}
+
+function collectTerminologyFiles(repoRoot: string): string[] {
+  const collected = new Set<string>();
+  const walkDir = (relDir: string, exts: readonly string[]): void => {
+    const absDir = join(repoRoot, relDir);
+    if (!existsSync(absDir)) return;
+    for (const entry of readdirSync(absDir, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      if (!exts.some((ext) => entry.name.endsWith(ext))) continue;
+      const rel = relative(repoRoot, join(entry.parentPath, entry.name)).replaceAll("\\", "/");
+      if (!isExcludedTerminologyPath(rel)) collected.add(rel);
+    }
+  };
+
+  walkDir("skills", [".md"]);
+  walkDir("rules", [".md", ".mdc"]);
+  walkDir("docs/specs", [".md"]);
+  for (const rel of TERMINOLOGY_SINGLE_DOCS) {
+    if (isExcludedTerminologyPath(rel)) continue;
+    try {
+      if (lstatSync(join(repoRoot, rel)).isFile()) collected.add(rel);
+    } catch {
+      continue;
+    }
+  }
+  return [...collected].sort();
+}
+
+/**
+ * Guard 22 — active skills and docs must use canonical identity/entry terms
+ * defined in `CONCEPTS.md` instead of retired labels.
+ */
+export function checkTerminologyConsistency(
+  repoRoot: string,
+  options?: { rules?: readonly RetiredTerminologyRule[] },
+): TerminologyConsistencyResult {
+  const rules = options?.rules ?? RETIRED_TERMINOLOGY_RULES;
+  const files = collectTerminologyFiles(repoRoot);
+  const failures: string[] = [];
+
+  for (const rel of files) {
+    const lines = readFileSync(join(repoRoot, rel), "utf8").split(/\r\n|\r|\n/);
+    let inRetiredTermsSection = false;
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i]!;
+      if (rel === "CONCEPTS.md") {
+        const trimmed = line.trim();
+        if (/^###\s+Retired terms\s*$/i.test(trimmed)) {
+          inRetiredTermsSection = true;
+          continue;
+        }
+        if (inRetiredTermsSection && /^#{1,3}\s+/.test(trimmed)) {
+          inRetiredTermsSection = false;
+        }
+        if (inRetiredTermsSection) continue;
+      }
+      for (const rule of rules) {
+        const match = rule.pattern.exec(line);
+        if (match) {
+          failures.push(
+            `Guard 22 terminology: ${rel}:${i + 1} [${rule.id}] "${match[0]}" - use ${rule.replacement} (see CONCEPTS.md)`,
+          );
+        }
+      }
+    }
+  }
+
+  return { filesScanned: files.length, failures };
+}
+
 function reportOversizedTests(): void {
   for (const { file, lines } of findOversizedTestFiles(root)) {
     console.warn(`advisory: oversized test file ${file} (${lines} lines; threshold 2000)`);
@@ -4255,6 +4389,10 @@ if (import.meta.main) {
   const dispatchMatrix = checkDispatchMatrixParity(root);
   for (const row of dispatchMatrix.failures) fail(row);
 
+  /* see scripts/drift-lint.ts § 22 — terminology consistency */
+  const terminology = checkTerminologyConsistency(root);
+  for (const row of terminology.failures) fail(row);
+
 /* ------------------------------------------------------------------ */
 /* Guard 14: gate-surface self-approval (allowlists + budget manifest) */
 /* ------------------------------------------------------------------ */
@@ -4354,6 +4492,12 @@ if (import.meta.main) {
       ? "OK"
       : `FAIL (${dispatchMatrix.failures.length} violation${dispatchMatrix.failures.length === 1 ? "" : "s"})`
   }`;
+
+  const terminologySummary = `Guard 22 terminology ${terminology.filesScanned} files scanned, ${
+    terminology.failures.length === 0
+      ? "OK"
+      : `FAIL (${terminology.failures.length} violation${terminology.failures.length === 1 ? "" : "s"})`
+  }`;
   reportOversizedTests();
   reportRuleDuplication(ruleDuplication);
   reportParagraphAnchoring(paragraphAnchoring);
@@ -4361,12 +4505,12 @@ if (import.meta.main) {
     console.error(`drift-lint: ${failures.length} violation(s) found\n`);
     for (const f of failures) console.error(`  ✗ ${f}`);
     console.error(
-      `\nchecked ${calloutsChecked} Engine-check callouts (${cliCitationsChecked} CLI citations prefix-checked against ${binNames.length} declared bins; ${useCliScan.filesScanned} use-cli skill files with ${useCliScan.cliCitationsChecked} full-text citations) against ${unionExports.size} engine exports and ${cliCommands.size} CLI commands; ${categoryTokensChecked} audit category tokens; README bilingual pairing ${bilingualStatus}; ${ephemeralFilesScanned} skill files (${ephemeralCitationsFound} ephemeral citations); ${rolesSummary}; ${fiveQuestion.checked} runtime mstar-* skills pass five-question lint (${fiveQuestion.failures.length} violations); provenance scan ${provenance.filesScanned} repo text files (${provenance.citationsFound} provenance citations); ${markdownLinksSummary}; ${skillBudgetsSummary}; ${ruleDuplicationSummary}; ${paragraphAnchoringSummary}; ${adrSummary}; ${skillIndexSummary}; ${referenceSummary}; ${retiredStageSummary}; ${verifyVerdictsSummary}; ${orcheCarriersSummary}; ${proposedAdrSummary}; ${userFacingDocsSummary}; ${dispatchMatrixSummary}; ${gateSurfaceSummary}`,
+      `\nchecked ${calloutsChecked} Engine-check callouts (${cliCitationsChecked} CLI citations prefix-checked against ${binNames.length} declared bins; ${useCliScan.filesScanned} use-cli skill files with ${useCliScan.cliCitationsChecked} full-text citations) against ${unionExports.size} engine exports and ${cliCommands.size} CLI commands; ${categoryTokensChecked} audit category tokens; README bilingual pairing ${bilingualStatus}; ${ephemeralFilesScanned} skill files (${ephemeralCitationsFound} ephemeral citations); ${rolesSummary}; ${fiveQuestion.checked} runtime mstar-* skills pass five-question lint (${fiveQuestion.failures.length} violations); provenance scan ${provenance.filesScanned} repo text files (${provenance.citationsFound} provenance citations); ${markdownLinksSummary}; ${skillBudgetsSummary}; ${ruleDuplicationSummary}; ${paragraphAnchoringSummary}; ${adrSummary}; ${skillIndexSummary}; ${referenceSummary}; ${retiredStageSummary}; ${verifyVerdictsSummary}; ${orcheCarriersSummary}; ${proposedAdrSummary}; ${userFacingDocsSummary}; ${dispatchMatrixSummary}; ${terminologySummary}; ${gateSurfaceSummary}`,
     );
     process.exit(1);
   }
 
   console.log(
-    `drift-lint: OK — ${calloutsChecked} Engine-check callouts reference real exports (${unionExports.size}) and CLI commands (${cliCommands.size}); ${cliCitationsChecked} CLI citations prefix-checked against ${binNames.length} declared bins (${useCliScan.filesScanned} use-cli skill files, ${useCliScan.cliCitationsChecked} full-text citations); engine spec citations resolve; ${categoryTokensChecked} audit category tokens match AUDIT_CATEGORIES; README bilingual pairing ${bilingualStatus}; ${ephemeralFilesScanned} skill files clean of ephemeral citations; ${rolesSummary}; ${fiveQuestion.checked} runtime mstar-* skills pass five-question lint (${fiveQuestion.failures.length} violations); provenance scan ${provenance.filesScanned} repo text files (${provenance.citationsFound} provenance citations); ${markdownLinksSummary}; ${skillBudgetsSummary}; ${ruleDuplicationSummary}; ${paragraphAnchoringSummary}; ${adrSummary}; ${skillIndexSummary}; ${referenceSummary}; ${retiredStageSummary}; ${verifyVerdictsSummary}; ${orcheCarriersSummary}; ${proposedAdrSummary}; ${userFacingDocsSummary}; ${dispatchMatrixSummary}; ${gateSurfaceSummary}`,
+    `drift-lint: OK — ${calloutsChecked} Engine-check callouts reference real exports (${unionExports.size}) and CLI commands (${cliCommands.size}); ${cliCitationsChecked} CLI citations prefix-checked against ${binNames.length} declared bins (${useCliScan.filesScanned} use-cli skill files, ${useCliScan.cliCitationsChecked} full-text citations); engine spec citations resolve; ${categoryTokensChecked} audit category tokens match AUDIT_CATEGORIES; README bilingual pairing ${bilingualStatus}; ${ephemeralFilesScanned} skill files clean of ephemeral citations; ${rolesSummary}; ${fiveQuestion.checked} runtime mstar-* skills pass five-question lint (${fiveQuestion.failures.length} violations); provenance scan ${provenance.filesScanned} repo text files (${provenance.citationsFound} provenance citations); ${markdownLinksSummary}; ${skillBudgetsSummary}; ${ruleDuplicationSummary}; ${paragraphAnchoringSummary}; ${adrSummary}; ${skillIndexSummary}; ${referenceSummary}; ${retiredStageSummary}; ${verifyVerdictsSummary}; ${orcheCarriersSummary}; ${proposedAdrSummary}; ${userFacingDocsSummary}; ${dispatchMatrixSummary}; ${terminologySummary}; ${gateSurfaceSummary}`,
   );
 }
