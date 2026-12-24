@@ -28,7 +28,7 @@
  * requirement) — its `missing` cell there pins the on-disk edit path.
  * see docs/knowledge/architecture-patterns/assignment-file-carrier.md
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -188,6 +188,16 @@ function buildRetiredDeclared(base: string): Tree {
 // --- the parity run ---
 
 const trees: Tree[] = [];
+
+let savedSessionIdentity: string | undefined;
+beforeEach(() => {
+  savedSessionIdentity = process.env.MSTAR_SESSION_IDENTITY;
+  delete process.env.MSTAR_SESSION_IDENTITY;
+});
+afterEach(() => {
+  if (savedSessionIdentity === undefined) delete process.env.MSTAR_SESSION_IDENTITY;
+  else process.env.MSTAR_SESSION_IDENTITY = savedSessionIdentity;
+});
 
 beforeAll(() => {
   const base = mkdtempSync(join(tmpdir(), "gate-parity-"));

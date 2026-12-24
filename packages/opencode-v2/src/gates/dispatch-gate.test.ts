@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -29,6 +29,16 @@ beforeAll(() => {
 afterAll(() => {
   process.chdir(previousCwd);
   rmSync(controlRoot, { recursive: true, force: true });
+});
+
+let savedSessionIdentity: string | undefined;
+beforeEach(() => {
+  savedSessionIdentity = process.env.MSTAR_SESSION_IDENTITY;
+  delete process.env.MSTAR_SESSION_IDENTITY;
+});
+afterEach(() => {
+  if (savedSessionIdentity === undefined) delete process.env.MSTAR_SESSION_IDENTITY;
+  else process.env.MSTAR_SESSION_IDENTITY = savedSessionIdentity;
 });
 
 type ExecuteBeforeEvent = ToolHooks["execute.before"];

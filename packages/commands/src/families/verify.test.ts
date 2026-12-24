@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -7,8 +7,23 @@ import { foldedFamilyToolName } from "../coordinator-seat.js";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
 
 const tempDirs: string[] = [];
+let savedProcessLang: string | undefined;
+let savedHome: string | undefined;
+
+beforeEach(() => {
+  savedProcessLang = process.env.MSTAR_PROCESS_LANG;
+  savedHome = process.env.HOME;
+  delete process.env.MSTAR_PROCESS_LANG;
+  const home = realpathSync(mkdtempSync(path.join(os.tmpdir(), "mstar-verify-home-")));
+  tempDirs.push(home);
+  process.env.HOME = home;
+});
 
 afterEach(() => {
+  if (savedProcessLang === undefined) delete process.env.MSTAR_PROCESS_LANG;
+  else process.env.MSTAR_PROCESS_LANG = savedProcessLang;
+  if (savedHome === undefined) delete process.env.HOME;
+  else process.env.HOME = savedHome;
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
