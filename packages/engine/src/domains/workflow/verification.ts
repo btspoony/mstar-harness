@@ -3192,8 +3192,11 @@ export function inspectVerification(input: InspectVerificationInput): InspectVer
     }
   }
   if (openMemos.length > 0) {
+    const memoId = openMemos[0]!;
     warnings.push(`Open Steering Memo(s): ${openMemos.join(", ")}.`);
-    next.push([
+    const memo = manifest?.memos.find((m) => m.memo_id === memoId);
+    const hasRecovery = manifest !== null && memo !== undefined && findLatestPostFailureRecovery(manifest, memo) !== null;
+    const resolveMemoCmd = [
       "mstar",
       "verify",
       "resolve-memo",
@@ -3201,10 +3204,18 @@ export function inspectVerification(input: InspectVerificationInput): InspectVer
       input.workflowId,
       ...planArgs,
       "--memo",
-      openMemos[0]!,
+      memoId,
       "--disposition",
       "fixed-and-reverified",
-    ]);
+    ];
+    if (hasRecovery) {
+      next.push(resolveMemoCmd);
+    } else {
+      warnings.push(
+        `Open Steering Memo ${memoId} has no post-failure on-track recovery attempt; pass --reason "<reason>" or record one with mstar verify record --cp <cp> --verdict on-track before resolving.`,
+      );
+      next.push([...resolveMemoCmd, "--reason", "<reason>"]);
+    }
   }
   if (gate !== null && gate.applicable && gate.missing_checkpoints.length > 0) {
     warnings.push(`Unrecorded or incomplete checkpoint(s): ${gate.missing_checkpoints.join(", ")}.`);
