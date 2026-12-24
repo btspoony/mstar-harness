@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { validateProjectCommandSkillLinks } from "@mstar-harness/commands";
 import { ensureSymlink } from "../src/adapters/shared-install";
 
 const adapterUrl = new URL("../src/adapters/shared-install.ts", import.meta.url).href;
@@ -133,18 +134,19 @@ describe("legacy command skill links", () => {
       const customRoot = mkdtempSync(join(tmpdir(), "mstar-legacy-custom-"));
       try {
         seedHarnessCommands(home);
+        const harnessRepoPath = join(home, ".mstar", "harness");
         const link = legacyLink(root, name);
-        const stale = join(home, ".mstar", "harness", "commands", `${name}.md`);
+        const stale = join(harnessRepoPath, "commands", `${name}.md`);
         symlinkSync(stale, link);
-        const staleErrors = runInstallerStep(root, home, "return m.validateProjectCommandSkillLinks();");
+        const staleErrors = validateProjectCommandSkillLinks(root, harnessRepoPath);
         expect(staleErrors.some((error) => error.includes(link) && error.includes("mstar-harness init"))).toBe(true);
 
         rmSync(link);
-        const baselineErrors = runInstallerStep(root, home, "return m.validateProjectCommandSkillLinks();");
+        const baselineErrors = validateProjectCommandSkillLinks(root, harnessRepoPath);
         const custom = join(customRoot, "onboarding.md");
         writeFileSync(custom, "custom");
         symlinkSync(custom, link);
-        const preservedErrors = runInstallerStep(root, home, "return m.validateProjectCommandSkillLinks();");
+        const preservedErrors = validateProjectCommandSkillLinks(root, harnessRepoPath);
         expect(preservedErrors).toHaveLength(baselineErrors.length);
         expect(preservedErrors.some((error) => error.includes(link))).toBe(false);
         expect(readlinkSync(link)).toBe(custom);

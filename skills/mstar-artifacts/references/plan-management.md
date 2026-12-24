@@ -20,11 +20,10 @@ If legacy plan directories already exist, reuse them; avoid dual-structure dupli
 
 ## Git Tracking Policy
 
-Default-tracked vs default-gitignored sets and canonical snippet → **`mstar-conventions`** SKILL.md「Git 跟踪策略」 (summary in Initialization Checklist step 3).
+Default-tracked vs default-gitignored sets → **`mstar-conventions`** SKILL.md「Git 跟踪策略」 (summary in Initialization Checklist step 3).
 
-- Under **ACTIVE** execution authority, registry, workflow/plan rows, sessions, leases and frozen inputs live in `{HARNESS_DIR}/store.db` (read via `mstar status validate` / `mstar plan status`, resolving `controlHarnessDir` with `mstar harness paths` first; mutate via public `mstar` verbs).
-- Retired file-era inputs are refused (`execution.consumer-not-ready` / `execution.direct-write-refused`; `docs/migration-6.0.md`). Keep authored main plan markdown current without default `git add`/`git commit`. Open findings are store issues; promote durable decisions into tracked knowledge/specs/`.agents/AGENTS.md`.
-- If a project explicitly opts into tracking process artifacts, record that policy in `.agents/AGENTS.md` and ensure team alignment.
+- Resolve `controlHarnessDir` with `mstar harness paths` first; read store state via `mstar status validate` / `mstar plan status` and mutate via public `mstar` verbs (no default `git add`/`git commit` for authored main plans; promote durable decisions into tracked knowledge/specs/`.agents/AGENTS.md`).
+- Retired file-era inputs are refused (`execution.consumer-not-ready` / `execution.direct-write-refused`; `docs/migration-6.0.md`). If a project explicitly opts into tracking process artifacts, record that policy in `.agents/AGENTS.md`.
 
 ## PM Operations
 
@@ -57,8 +56,7 @@ Delivery kind is declared here, never inferred: `development` requires `--branch
 - Advance the plan's layer ref over tracked knowledge/CONCEPTS changes only when the capture changed tracked files; reasoned `skipped` with no tracked change needs no commit. No per-row PR or workflow delivery evidence; the next row starts only after this step finishes.
 - **Standalone development (after Done), four steps:** (1) compound disposition in the checkout carrying the delivery branch, before the PR head is finalized; (2) publish the PR, drive it to merge-ready, then authorize and verify the merge through `mstar-delivery/references/pr-delivery.md` with its standalone authorization source (project merge requirements + owner approval naming PR and head; absent → STOP, never invent a compass).
 - (3) close through `mstar-artifacts/references/workflow-close.md`「Terminal write」→「Unregister」→「Projection reconciliation」→「Cleanup handoff」, whose delivery-evidence consult proves the merge by the local Git association rule; (4) optionally discard terminal rows with `mstar workflow cleanup --workflow <id> --reason <text>`, which re-reads promotion evidence instead of re-proving the merge; stage semantics and failure behavior → `references/plan-workflow-lifecycle-contract.md` §3–§4.
-- **Standalone report-only (after Done):** the tail is the close itself — `mstar workflow close --workflow <id> [--session-ref <wire>] [--operation <id>] [--reason <text>]` writes `completed` on every-Done rows plus QC/PM Acceptance and the registered policy, then unregisters the root entry.
-- `mstar workflow status --workflow <id> --close-check` is diagnostic/recovery only. Terminal execution rows may then be discarded via `mstar workflow cleanup --workflow <id> --reason <text>`; no compound, PR or merge stage exists for this kind.
+- **Standalone report-only (after Done):** the tail is `mstar workflow close --workflow <id>` (writes `completed` + unregisters; no compound, PR or merge), followed optionally by `mstar workflow cleanup --workflow <id> --reason <text>`. Diagnostic/recovery probe → `mstar workflow status --workflow <id> --close-check`.
 - **Standalone development PR body:** follow `mstar-delivery/references/pr-description.md`, including `## Visual evidence` and the `verification_surface: visual` publication gate in `mstar-delivery/references/pr-delivery.md` § Publish the PR.
 - Reconcile a `verification_surface: visual` plan's accepted local capture to the publishable head before PR creation, publish it on the PR after it exists (scenario summary and key screenshots in body, long material in linked comments), read back every link before merge-ready, and discard local artifacts last.
 - When the first publication head differs from the acceptance head, record why each capture still applies without rewriting its recorded head or recapture affected scenarios before creation.
@@ -68,8 +66,7 @@ Delivery kind is declared here, never inferred: `development` requires `--branch
 
 ## Plan / Status NEVER
 
-- **NEVER** let store-backed workflow/plan rows and authored main plan markdown drift within the same coordination round — reconcile through public engine verbs and plan edits, or mark `Blocked`; never patch ACTIVE root/snapshot files.
-- Keep `report-to-status` synced after each Completion Report (Yellow advisory per `mstar-phase-gates/SKILL.md`; lag emits warnings rather than hard-blocking the next dispatch).
+- **NEVER** let store-backed workflow/plan rows and authored main plan markdown drift within the same coordination round — reconcile through public engine verbs and plan edits, or mark `Blocked`; never patch ACTIVE root/snapshot files. Keep `report-to-status` synced per PM Operations above.
 
 ## Stage Transitions
 

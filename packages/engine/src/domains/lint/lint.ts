@@ -56,6 +56,7 @@ import {
   type JsonObject,
 } from "../../kernel/document-frontmatter.js";
 import type { PlanEvidenceBaselines } from "../../kernel/plan-quality.js";
+import { PLAN_VERIFICATION_CADENCES } from "../../kernel/document-schema.js";
 import { cellText, compassTable, hasSectionName, type CompassTable } from "../../kernel/markdown-table.js";
 
 function violation(severity: Severity, code: string, message: string, fix?: string): ValidationResult {
@@ -1127,7 +1128,7 @@ function scenarioEvidenceViolations(activeText: string, baselines?: PlanEvidence
     const surface = baselines.verificationSurface ?? "";
     const cadence = baselines.verificationCadence ?? "";
     const knownSurface = surface === "" || surface === "visual" || surface === "behavioral" || surface === "none";
-    const knownCadence = cadence === "" || cadence === "final" || cadence === "sync-checkpoint" || cadence === "async-sidecar" || cadence === "external-e2e";
+    const knownCadence = cadence === "" || (PLAN_VERIFICATION_CADENCES as readonly string[]).includes(cadence);
     // see docs/adr/implemented/process/2026-12-17-four-layer-skill-os.md - a skip needs BOTH axes known valid; one
     // misspelled axis may not borrow exemption from the other.
     if (knownSurface && knownCadence) {

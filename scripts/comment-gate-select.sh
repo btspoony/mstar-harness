@@ -7,7 +7,7 @@
 # stays one record. usage: comment-gate-select.sh <base-ref>.
 set -euo pipefail
 base="${1:?usage: comment-gate-select.sh <base-ref>}"
-git diff --name-only -z --diff-filter=ACMR "$base" -- packages scripts \
+git diff --name-only -z --diff-filter=ACMR "$base" -- packages scripts hooks/src \
   | while IFS= read -r -d '' path; do
       case "$path" in
         *.ts|*.tsx|*.mts|*.cts|*.js|*.jsx|*.mjs|*.cjs|*.py|*.go|*.rs|*.sh|*.bash|*.zsh|*.rb|*.java|*.kt|*.swift) printf '%s\0' "$path" ;;

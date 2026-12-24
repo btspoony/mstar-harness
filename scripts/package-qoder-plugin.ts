@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
+import { HOST_IDS } from "../packages/engine/src/kernel/host.ts";
 import { HOOK_ENTRIES } from "./build-zcode-hooks.ts";
 import { RELEASE_VERSION_RE } from "./release-surfaces.ts";
 
@@ -19,6 +20,30 @@ const explicitFiles = [
   "LICENSE",
 ];
 export const hookFiles: readonly string[] = HOOK_ENTRIES.map((entry) => basename(entry.outfile));
+// see packages/engine/src/kernel/host.ts — derive foreign-host guards from HOST_IDS so newly registered hosts are rejected automatically while qoder stays allowed in its own package.
+const foreignHostIds = HOST_IDS.filter((id) => id !== "qoder");
+const caseSensitiveHostPatterns: Partial<Record<(typeof HOST_IDS)[number], string>> = {
+  claude: "Claude|claude",
+  cursor: "Cursor",
+};
+const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+export const FOREIGN_HOST_REFERENCE_RE = new RegExp(
+  `(?:mstar-host\\/)?references\\/(?:hosts\\/)?(?:${foreignHostIds.map(escapeRegExp).join("|")})(?:[-\\w]*)?\\.md`,
+  "i",
+);
+const caseInsensitiveHostPatterns = [
+  ...foreignHostIds.filter((id) => !(id in caseSensitiveHostPatterns)),
+  "antigravity",
+].map(escapeRegExp);
+const caseSensitivePatterns = foreignHostIds.flatMap((id) => {
+  const pattern = caseSensitiveHostPatterns[id];
+  return pattern ? [pattern] : [];
+});
+export const FOREIGN_HOST_NAME_RE = new RegExp(`\\b(?:${caseInsensitiveHostPatterns.join("|")})\\b`, "i");
+// see scripts/package-qoder-plugin.test.ts — case-sensitive on Claude/claude and Cursor so uppercase CLAUDE.md/AGENTS/CLAUDE filenames and lowercase "database cursor" prose stay permitted.
+export const FOREIGN_HOST_SENSITIVE_RE = new RegExp(
+  `\\b(?:${caseSensitivePatterns.join("|")})\\b|(?:~\\/|\\/)\\.(?:claude|cursor)\\/`,
+);
 
 function replaceRequired(source: string, pattern: RegExp, replacement: string): string {
   if (!pattern.test(source)) throw new Error("The shared mstar-host skill no longer matches the Qoder package projection; update scripts/package-qoder-plugin.ts.");
@@ -207,11 +232,9 @@ export function qoderSkillDocument(file: string, source: string, nodeFloor?: str
     result = result.replace(/# omp agent \/ Cursor subagent_type \/ OpenCode subagent → mstar-host C5/g, "# Qoder Agent subagent_type → mstar-host");
     result = result.replace(/# omp\/Cursor name/g, "# task label");
   }
-  const foreignReference = /(?:mstar-host\/)?references\/(?:hosts\/)?(?:agy|claude|codex|cursor|devin|dsh|kimi|omp|opencode|stepcode|zcode)(?:[-\w]*)?\.md/i.exec(result);
+  const foreignReference = FOREIGN_HOST_REFERENCE_RE.exec(result);
   if (foreignReference) throw new Error(`Qoder package has an unavailable host reference in ${file}: ${foreignReference[0]}. Update its package projection and retry.`);
-  // see scripts/package-qoder-plugin.test.ts — case-sensitive on Claude/claude and Cursor so uppercase CLAUDE.md/AGENTS/CLAUDE filenames and lowercase "database cursor" prose stay permitted.
-  const otherHost = /\b(?:agy|opencode|dsh|codex|zcode|kimi|devin|omp|antigravity|stepcode)\b/i.exec(result)
-    ?? /\b(?:Claude|claude|Cursor)\b|(?:~\/|\/)\.(?:claude|cursor)\//.exec(result);
+  const otherHost = FOREIGN_HOST_NAME_RE.exec(result) ?? FOREIGN_HOST_SENSITIVE_RE.exec(result);
   if (otherHost) throw new Error(`Qoder package contains another host in ${file}: ${otherHost[0]}. Update its package projection and retry.`);
   return result;
 }
