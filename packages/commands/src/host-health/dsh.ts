@@ -17,9 +17,7 @@ export const DSH_PROFILES_DIR = "profiles";
 export const DSH_INSTALL_HINT =
   "Install the DeepSeek Harness CLI (@deepseek-ai/dsh), e.g. `pnpm add -g @deepseek-ai/dsh` or `npm install -g @deepseek-ai/dsh`, then re-run init.";
 
-/** The plugin spec's own package name (row order: mstar first, fallbacks second). */
 const DSH_FALLBACKS_PACKAGE = "@mstar-harness/dsh";
-/** Resolved pin, memoised for the process (`undefined` = not resolved yet). */
 let fallbacksPinCache: string | null | undefined;
 
 /**
@@ -64,7 +62,6 @@ export function dshFallbacksSpec(): string {
 /** Spec → loader-row name: strip a trailing `@<version>` (none in mstar's spec; fallbacks carries the pin). */
 export function dshLoaderName(spec: string): string {
   const at = spec.lastIndexOf("@");
-  // Scoped names (`@scope/pkg`) carry an `@` at index 0 — only strip a TRAILING `@version`.
   return at > 0 ? spec.slice(0, at) : spec;
 }
 
@@ -78,7 +75,6 @@ const FALLBACKS_VERSION_SHAPE_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za
 /** One loader entry from a `--dump-config` dump. */
 export type DshLoaderEntry = { name: string; enabled: boolean };
 
-/** Literal disable markers that make a loader row statically disabled. */
 const DISABLED_MARKERS = /\b(?:disabled: true|enabled: false)\b/;
 
 export type DshCommandRunner = (args: string[]) => string;
@@ -158,13 +154,13 @@ export function parseDshLoaderEntries(dump: string): DshLoaderEntry[] | null {
           // Inline marker on the name line (drift shape): strip a trailing
           // `, disabled: true` / ` disabled: true` suffix before quote
           // removal so the row still matches its spec.
+          // see packages/cli/test/dsh-adapter.test.ts
           name = name.replace(/\s*,?\s*(?:disabled: true|enabled: false)\s*$/, "");
         }
         current.name = name.replace(/^['"]|['"]$/g, "");
       } else if (/^  disabled: true$/.test(line) || /^  enabled: false$/.test(line)) {
         current.enabled = false;
       } else if (line.trim() !== "" && !line.startsWith("  ")) {
-        // Top-level line outside the entry block: close the current entry.
         entries.push(current);
         current = null;
       }

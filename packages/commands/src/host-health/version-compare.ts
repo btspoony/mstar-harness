@@ -1,4 +1,3 @@
-/** Minimal semver 2.0.0 comparator for stable `X.Y.Z` with optional prerelease (without build metadata). */
 function splitVersion(v: string): [string, string | undefined] {
   const dash = v.indexOf("-");
   if (dash === -1) return [v, undefined];
