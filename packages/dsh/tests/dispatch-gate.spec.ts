@@ -2357,6 +2357,66 @@ describe('dispatch gate — agent_preset target validation', () => {
     )
     expect(decision).toEqual({ kind: 'allow' })
   })
+
+  it('rolePresets resolves a deployed preset id back to its role: Assignment match and plain prompt allow', async () => {
+    const app = booted = await bootApp({ dispatchBinding: 'pm', rolePresets: { 'fullstack-dev': 'mstar-execute' } })
+    const assignmentDecision = await app.ctx.waterfall(
+      'tools/pre-execute',
+      dispatchExec('subagent', VALID_WRITABLE, { agent_preset: 'mstar-execute' }, rootAgent),
+      defaultAllow,
+    )
+    expect(assignmentDecision).toEqual({ kind: 'allow' })
+
+    const plainDecision = await app.ctx.waterfall(
+      'tools/pre-execute',
+      dispatchExec('subagent', 'just search src/', { agent_preset: 'mstar-execute' }, rootAgent),
+      defaultAllow,
+    )
+    expect(plainDecision).toEqual({ kind: 'allow' })
+  })
+
+  it('rolePresets mgr preset: plain prompt pm → mgr-unauthorized; Assignment mismatch → role-mismatch', async () => {
+    const app = booted = await bootApp({ dispatchBinding: 'pm', rolePresets: { mgr: 'mstar-mgr' } })
+    const plainDecision = await app.ctx.waterfall(
+      'tools/pre-execute',
+      dispatchExec('subagent', 'just search src/', { agent_preset: 'mstar-mgr' }, rootAgent),
+      defaultAllow,
+    )
+    expect(plainDecision.kind).toBe('deny')
+    expect(plainDecision.kind === 'deny' && plainDecision.reason).toContain('dispatch.target.mgr-unauthorized')
+
+    const assignmentDecision = await app.ctx.waterfall(
+      'tools/pre-execute',
+      dispatchExec('subagent', VALID_WRITABLE, { agent_preset: 'mstar-mgr' }, rootAgent),
+      defaultAllow,
+    )
+    expect(assignmentDecision.kind).toBe('deny')
+    expect(assignmentDecision.kind === 'deny' && assignmentDecision.reason).toContain('dispatch.target-role-mismatch')
+  })
+
+  it('unmapped custom preset id is not treated as a role target', async () => {
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
+    const decision = await app.ctx.waterfall(
+      'tools/pre-execute',
+      dispatchExec('subagent', 'just search src/', { agent_preset: 'custom-preset' }, rootAgent),
+      defaultAllow,
+    )
+    expect(decision).toEqual({ kind: 'allow' })
+  })
+
+  it('a conflicting agent_preset on an active workflow denies BEFORE recording an ok dispatch row', async () => {
+    const app = booted = await bootApp({ seedV2: true, dispatchBinding: 'pm' })
+    const decision = await app.ctx.waterfall(
+      'tools/pre-execute',
+      dispatchExec('subagent', VALID_WRITABLE, { agent_preset: 'mgr' }, rootAgent),
+      defaultAllow,
+    )
+    expect(decision.kind).toBe('deny')
+    expect(decision.kind === 'deny' && decision.reason).toContain('dispatch.target-role-mismatch')
+    const events = readAgentFlow(join(app.harnessDir, 'workflows', 'wf-1'), 'wf-1')?.events ?? []
+    expect(events.filter((event) => event.kind === 'dispatch')).toHaveLength(0)
+    expect(events.filter((event) => event.kind === 'settle' || event.kind === 'subagent-link')).toHaveLength(0)
+  }, 60_000)
 })
 
 describe('dispatch gate — workflow/ralph caller zero-delegation guard', () => {

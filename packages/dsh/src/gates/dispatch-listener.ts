@@ -13,7 +13,13 @@
  * see docs/knowledge/architecture-patterns/dsh-delegation-channel-contract.md
  */
 import { type Context } from '@deepseek-ai/cordis'
-import { applyEnforcement, normalizeAssignmentRole, resolveDispatchCaller } from '@mstar-harness/engine/kernel'
+import {
+  applyEnforcement,
+  CANONICAL_ROLE_IDS,
+  DISPATCH_CALLER_IDENTITIES,
+  normalizeAssignmentRole,
+  resolveDispatchCaller,
+} from '@mstar-harness/engine/kernel'
 import {
   assignmentFrontmatterParse,
   composeDispatchGate,
@@ -46,6 +52,29 @@ function agentPresetTargetOf(exec: ToolExecution): string | undefined {
   if (typeof raw !== 'string') return undefined
   const trimmed = raw.trim()
   return trimmed === '' ? undefined : trimmed
+}
+
+/**
+ * Resolve the raw `agent_preset` value to the role target it names. A
+ * deployed preset id maps back through `config.rolePresets`; a canonical role
+ * id or dispatch caller identity is itself a target; any other custom preset
+ * id names no role, so the target/matrix check is skipped rather than
+ * refusing a valid custom-preset launch.
+ * see skills/mstar-dispatch-gates/SKILL.md
+ */
+function resolveAgentPresetTarget(config: Config, exec: ToolExecution): string | undefined {
+  const raw = agentPresetTargetOf(exec)
+  if (raw === undefined) return undefined
+  const rolePresets = config.rolePresets
+  if (rolePresets !== undefined) {
+    for (const [role, preset] of Object.entries(rolePresets)) {
+      if (typeof preset === 'string' && preset.trim() === raw) return role
+    }
+  }
+  const normalized = normalizeAssignmentRole(raw)
+  if (CANONICAL_ROLE_IDS.includes(normalized)) return raw
+  if (DISPATCH_CALLER_IDENTITIES.some((identity) => identity === normalized)) return raw
+  return undefined
 }
 
 function roleMismatchViolation(executeAs: string, target: string): ValidationResult {
@@ -92,7 +121,7 @@ async function gateAssignmentText(
   enforceCallerOnPlainPrompt = false,
 ): Promise<PreToolDecision | undefined> {
   const toolName = exec.name
-  const target = agentPresetTargetOf(exec)
+  const target = resolveAgentPresetTarget(config, exec)
   // Shape guard on the raw carrier text: an inline document is read whole
   // (the front matter scanners fence-scope themselves); a pointer line
   // (`Assignment file: <abs>`) is shaped by its own prefix so
@@ -149,12 +178,11 @@ async function gateAssignmentText(
   // the compass.
   // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
   const hard = resolveDispatchHard(harnessDir, config, text, entries)
-  const result = await adapter.dispatchGate(text, exec, hard, hintReadOf(), source, entries, parse.parseError)
-  const violations = [...result.violations]
+  const targetViolations: ValidationResult[] = []
   if (target !== undefined) {
     const executeAs = assignmentShaped ? (parseAssignmentFieldsFromFrontmatter(entries).executeAs ?? '').trim() : ''
     if (executeAs !== '' && normalizeAssignmentRole(executeAs) !== normalizeAssignmentRole(target)) {
-      violations.push(roleMismatchViolation(executeAs, target))
+      targetViolations.push(roleMismatchViolation(executeAs, target))
     } else if (executeAs === '') {
       // The adapter's composition does not receive the spawn target; validate
       // it through the same engine composition and merge the violations once.
@@ -165,9 +193,24 @@ async function gateAssignmentText(
         callerRequired: true,
         target,
       })
-      const seen = new Set(violations.map((violation) => violation.code))
-      violations.push(...targetGate.violations.filter((violation) => !seen.has(violation.code)))
+      targetViolations.push(...targetGate.violations)
     }
+  }
+  // see skills/mstar-dispatch-gates/SKILL.md — decide a terminal spawn-target
+  // refusal BEFORE the adapter records a dispatch row.
+  if (hasTerminalRefusal(targetViolations)) {
+    const verdict: GateResult = { ok: false, violations: targetViolations }
+    const cause = 'a terminal dispatch-gate refusal'
+    ctx.logger(DISPATCH_LOGGER).error(
+      `subagent dispatch (${toolName}) vetoed (${cause}):\n${verdict.violations.map(formatViolation).join('\n')}`,
+    )
+    return { kind: 'deny', reason: denyReason(toolName, verdict, cause) }
+  }
+  const result = await adapter.dispatchGate(text, exec, hard, hintReadOf(), source, entries, parse.parseError)
+  const violations = [...result.violations]
+  if (targetViolations.length > 0) {
+    const seen = new Set(violations.map((violation) => violation.code))
+    violations.push(...targetViolations.filter((violation) => !seen.has(violation.code)))
   }
   const verdict = applyEnforcement({ ...result, ok: violations.length === 0, violations }, { hard })
   // A terminal source refusal is a VETO, decided BEFORE enforcement, the
