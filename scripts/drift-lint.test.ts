@@ -4316,6 +4316,7 @@ describe("Guard 22 terminology consistency", () => {
           "File a Layer 2 issue for follow-up.",
           "Track Layer 2 plan-scoped issues here.",
           "Use the pm-iteration identity for loops.",
+          "Entry selects the `pm-iteration` identity.",
         ].join("\n"),
       );
       writeDoc(dir, "README.md", "Return Blocked to pm when stuck.");
@@ -4325,11 +4326,12 @@ describe("Guard 22 terminology consistency", () => {
 
       const result = checkTerminologyConsistency(dir);
       const joined = result.failures.join("\n");
-      expect(result.failures.length).toBe(8);
+      expect(result.failures.length).toBe(9);
       expect(joined).toContain("skills/sample/SKILL.md:1 [middle-layer]");
       expect(joined).toContain("skills/sample/SKILL.md:2 [layer-2-issue]");
       expect(joined).toContain("skills/sample/SKILL.md:3 [layer-2-issue]");
       expect(joined).toContain("skills/sample/SKILL.md:4 [pm-iteration-identity]");
+      expect(joined).toContain("skills/sample/SKILL.md:5 [pm-iteration-identity]");
       expect(joined).toContain("README.md:1 [blocked-to-lead]");
       expect(joined).toContain("docs/runtime-reference.md:1 [blocked-to-lead]");
       expect(joined).toContain("docs/specs/sample.md:1 [blocked-to-lead]");
@@ -4401,6 +4403,8 @@ describe("Guard 22 terminology consistency", () => {
           "Use pm identity via the pm-iteration entry.",
           "Return Blocked to the dispatcher when stuck.",
           "Return Blocked to the dispatcher (never to pm).",
+          "Never return Blocked → pm.",
+          "Do not return Blocked -> mgr.",
           "Blocked tasks escalate to pm-iteration when multi-plan.",
           "Closure: layer0",
         ].join("\n"),

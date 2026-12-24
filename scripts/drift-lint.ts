@@ -3688,7 +3688,17 @@ export type RetiredTerminologyRule = {
   id: string;
   pattern: RegExp;
   replacement: string;
+  exclude?: (line: string, match: RegExpExecArray) => boolean;
 };
+
+function isNegatedBlockedToLead(line: string, match: RegExpExecArray): boolean {
+  const before = line.slice(Math.max(0, match.index - 32), match.index);
+  if (/\b(?:never|not|don't|do\s+not)(?:\s+[a-z']+){0,2}\s*$/i.test(before)) return true;
+  if (/(?:不得|禁止|不要|勿)\s*$/.test(before)) return true;
+  return /\b(?:never|not|hardcoded|don't|do\s+not)\s+(?:to|→|->)\s*(?:the\s+)?(?:owning\s+)?`?(?:pm|mgr)`?(?![a-zA-Z0-9_-])/i.test(
+    match[0],
+  );
+}
 
 /** Glossary citations (`retired "Layer 2 issues"`) are excluded from `layer-2-issue`. */
 export const RETIRED_TERMINOLOGY_RULES: readonly RetiredTerminologyRule[] = [
@@ -3704,14 +3714,15 @@ export const RETIRED_TERMINOLOGY_RULES: readonly RetiredTerminologyRule[] = [
   },
   {
     id: "pm-iteration-identity",
-    pattern: /\bpm-iteration\s+identity\b/i,
+    pattern: /`?\bpm-iteration\b`?\s+identity\b/i,
     replacement: "pm identity via the pm-iteration entry",
   },
   {
     id: "blocked-to-lead",
     pattern:
-      /\bBlocked\b[^\n.]{0,35}(?:(?<!\bnever\s)(?<!\bnot\s)(?<!\bhardcoded\s)\bto\s+(?:the\s+)?(?:owning\s+)?(?:`?(?:pm|mgr)`?\s*\/\s*`?(?:pm|mgr)`?|`?(?:pm|mgr)`?)(?![a-zA-Z0-9_-])|(?:→|->)\s*`?(?:pm|mgr)`?(?![a-zA-Z0-9_-])|(?:回报|返回)\s*`?(?:pm|mgr)`?(?![a-zA-Z0-9_-]))/i,
+      /\bBlocked\b[^\n.]{0,35}(?:\bto\s+(?:the\s+)?(?:owning\s+)?(?:`?(?:pm|mgr)`?\s*\/\s*`?(?:pm|mgr)`?|`?(?:pm|mgr)`?)(?![a-zA-Z0-9_-])|(?:→|->)\s*`?(?:pm|mgr)`?(?![a-zA-Z0-9_-])|(?:回报|返回)\s*`?(?:pm|mgr)`?(?![a-zA-Z0-9_-]))/i,
     replacement: "Blocked to the dispatcher",
+    exclude: isNegatedBlockedToLead,
   },
   {
     id: "closure-lead",
@@ -3800,7 +3811,7 @@ export function checkTerminologyConsistency(
       }
       for (const rule of rules) {
         const match = rule.pattern.exec(line);
-        if (match) {
+        if (match && !rule.exclude?.(line, match)) {
           failures.push(
             `Guard 22 terminology: ${rel}:${i + 1} [${rule.id}] "${match[0]}" - use ${rule.replacement} (see CONCEPTS.md § Identity and entry vocabulary)`,
           );
