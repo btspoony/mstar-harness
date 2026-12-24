@@ -5,8 +5,9 @@ dictionary, mounted by two hosts.
 
 The standalone dashboard (`mstar dashboard`) and the DeepSeek Harness panel render the **same
 components** — the destinations, the screens, the status treatments and the copy are shared, not
-reimplemented per host. The plan's Technical decisions §1 explains why this ships as TypeScript
-source with declarations only rather than a JS bundle.
+reimplemented per host. This ships as TypeScript source with declarations only rather than a JS
+bundle: a JS build would be a second artifact to keep in step with the source both hosts already
+bundle, and a copied CSS file could drift from the tokens beside it.
 
 ## What this package refuses to know
 
@@ -88,7 +89,7 @@ at very different widths.
 
 ## The adapter contract
 
-Every obligation this iteration recorded. A host adapter that skips one produces a page that looks
+Every obligation the adapter contract carries. A host adapter that skips one produces a page that looks
 right and is wrong.
 
 1. **Height-based shortening is yours to trigger.** `Overview` takes `compact?: boolean`. IA §3.1's

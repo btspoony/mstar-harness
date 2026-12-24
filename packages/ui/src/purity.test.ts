@@ -9,11 +9,13 @@
  *  - a host SDK (`@deepseek-ai/*`) — the shared layer must not depend on one host;
  *  - a *value* import from `@mstar-harness/engine` — the engine pulls SQLite, and a
  *    single non-type import would drag it into both bundles. Type-only engine
- *    imports are the coupling the plan allows, and they erase at build time.
+ *    imports are the only coupling the contract allows, and they erase at build
+ *    time.
  *
  * The assertion runs `Bun.build` over the real entry point with `target: "browser"`,
  * so it fails for the same reason a host build would fail — not because a regex
  * disliked a line.
+ * see packages/ui/README.md
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";

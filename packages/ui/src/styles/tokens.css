@@ -6,14 +6,15 @@
  * `[data-ms-theme="dark"]` holds the dark ones under the SAME names, so no
  * component ever asks which theme it is in.
  *
- * The scheme is an ATTRIBUTE, never a media query (plan Technical decisions
- * §4): the host sets `data-ms-theme="dark"` on the product wrapper from its own
- * resolved colour scheme. No `--ms-*` value aliases a host token such as
- * `--dsw-*`, so both hosts consume this file unchanged.
+ * The scheme is an ATTRIBUTE, never a media query: the host sets
+ * `data-ms-theme="dark"` on the product wrapper from its own resolved colour
+ * scheme. No `--ms-*` value aliases a host token such as `--dsw-*`, so both
+ * hosts consume this file unchanged.
  *
  * Shape of this file: typography → spacing → shape → colour roles → dark.
  * One declaration per line: the token contract test parses them line-wise
- * (`src/styles/tokens.test.ts`).
+ * (`packages/ui/src/styles/tokens.test.ts`).
+ * see packages/ui/README.md
  */
 
 :root {

@@ -1,5 +1,5 @@
 /**
- * The single truncation affordance (compass D24).
+ * The single truncation affordance.
  *
  * A cell that clips its value must still be readable, and hover is not enough:
  * a keyboard user never sees a `title`. So the affordance is three things at
@@ -11,9 +11,9 @@
  *     appears from `attr(data-ms-full)` — the same string, kept in one place;
  *  3. `title` exists for hover, as a convenience and not as the only path.
  *
- * Both hosts use this one component; a second truncation affordance is a defect
- * (plan Technical decisions §2). It is applied only where a cell truncates by an
- * explicit max-inline-size or line clamp — not to text that happens to be short.
+ * Both hosts use this one component; a second truncation affordance is a defect.
+ * It is applied only where a cell truncates by an explicit max-inline-size or
+ * line clamp — not to text that happens to be short.
  */
 
 export type TruncatedTextProps = {

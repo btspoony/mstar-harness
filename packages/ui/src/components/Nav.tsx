@@ -1,7 +1,7 @@
 /**
  * The five destinations, in one horizontal row.
  *
- * The dashboard's navigation is the product's navigation (compass D22), so this
+ * The dashboard's navigation is the product's navigation, so this
  * is the only destination component and both hosts mount it. It owns no routing:
  * `onSelect` hands the id back and the host adapter decides what that means.
  *

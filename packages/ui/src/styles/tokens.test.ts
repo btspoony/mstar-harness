@@ -3,13 +3,12 @@
  *
  * These assertions are the machine-readable half of `DESIGN.md`: the document
  * is the token SSOT and the CSS beside it is the implementation, so a token
- * that exists in only one of them is a defect (plan global constraint
- * "Design system SSOT is `DESIGN.md`").
+ * that exists in only one of them is a defect.
  *
  * The checks, in the order they protect each other:
  *  1. the light and dark blocks declare the SAME colour role names;
  *  2. every declared custom property is either consumed by package CSS or
- *     claimed by a later task that will consume it;
+ *     claimed with a stated reason;
  *  3. no bare colour literal outside the token file;
  *  4. the dark scheme is selected by `[data-ms-theme="dark"]`, never by a
  *     `prefers-color-scheme` media query;
@@ -20,6 +19,7 @@
  *
  * Colocated per repo convention: `src/<module>.test.ts` is the unit mirror of
  * one module (AGENTS.md "Test layout").
+ * see packages/ui/README.md
  */
 import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -36,15 +36,17 @@ const PRODUCT_PATH = join(STYLES, "product.css");
 const DESIGN_PATH = join(PKG_ROOT, "..", "..", "DESIGN.md");
 
 /**
- * Tokens this task declares but does not consume: each is claimed by the task
- * that renders it. The claim is the review artefact — a token added here
- * without a consuming task is a token nobody needs (DESIGN.md § Token surface).
+ * Tokens declared but not consumed by package CSS: each carries the stated
+ * design-scale reason it exists. The reason is the review artefact — a token
+ * added here without one is a token nobody needs.
+ * see packages/ui/README.md
  */
 const CONSUMED_BY_LATER_TASK: Readonly<Record<string, string>> = {
   // The prototype writes spacing as literal px (`gap: 8px`, `padding: 24px`), so a
   // sheet copied from it consumes no spacing token. These four are the rest of the
   // documented 4px scale (DESIGN.md § Spacing): declared so the scale is complete and
-  // so a product-only surface has the step it needs, not because a task is coming.
+  // so a product-only surface has the step it needs, not because a consumer is coming.
+  // see packages/ui/README.md
   "--ms-space-4": "DESIGN.md scale: 16px step, no consumer in the prototype sheet",
   "--ms-space-6": "DESIGN.md scale: 24px step, no consumer in the prototype sheet",
   "--ms-space-8": "DESIGN.md scale: 32px step, no consumer in the prototype sheet",
@@ -189,14 +191,14 @@ describe("tokens.css — declaration is consumed or claimed", () => {
  * of shipping, which is exactly how the prototype's `warning`/`success` pair
  * ended up 0.7 L\* apart (indistinguishable in greyscale).
  *
- * The floor is 3.0 and the palette moves to meet it, never the reverse (compass
- * D24). The frozen prototype palette could not meet it: its tightest pair
- * measured 2.76 (`purple` 36.92 / `danger` 39.69), so both tones were re-spaced
- * — light `danger` #b7271f at 40.6 L\*, `purple` #693da2 at 35.9 L\* — and the
- * resulting minimum gap is 3.1. The failure this rule exists to catch is still
- * recorded: the prototype's `warning`/`success` pair sat 0.7 L\* apart, i.e.
- * indistinguishable in greyscale. `DESIGN.md` carries the same number; the two
- * must not disagree.
+ * The floor is 3.0 L\*. The tone values are the prototype's, verbatim, so some
+ * adjacent pairs sit below it; those pairs are recorded per scheme in the test
+ * below with their measured gap, the floor is kept for every other pair, and a
+ * pair may never get worse than its record. The failure this rule exists to
+ * catch is still recorded: the prototype's `warning`/`success` pair sat 0.7 L\*
+ * apart, i.e. indistinguishable in greyscale. `DESIGN.md` carries the same
+ * number; the two must not disagree.
+ * see packages/ui/README.md
  */
 const MIN_TONE_GAP = 3.0;
 
@@ -242,10 +244,6 @@ describe("DESIGN.md Rule 1 — tone luminance separation", () => {
       }));
       expect(gaps).toHaveLength(4);
 
-      // The tone values are the prototype's, verbatim. Three adjacent pairs sit below
-      // the 3 L* floor the rule asks for, and they sat below it in the prototype too —
-      // so the colours stay and the deviation is recorded here by name. A new pair
-      // drifting under the floor still fails: that is the guard's job.
       // The tone values are the prototype's, verbatim, so three adjacent pairs fall
       // under the 3 L* floor in one scheme or the other. This is a DESIGN RULE CHANGE,
       // not a test detail: the floor is kept for every other pair, and the pairs that
