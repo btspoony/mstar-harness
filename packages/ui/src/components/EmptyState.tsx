@@ -17,6 +17,7 @@
  * member that degrades. This component renders it only when the whole subject is
  * unavailable and needs the label word and the heading with it; a member-level
  * failure uses `Notice`.
+ * see packages/ui/design-system/prototype.html
  */
 import type { ReactNode } from "react";
 
@@ -31,22 +32,22 @@ export type EmptyStateProps = {
    * passes the localized word. see packages/ui/README.md
    */
   labelWord: string;
-  /** The panel heading stays even when the body is absent (IA §5 structure). */
+  /** The panel heading stays even when the body is absent (IA §5 structure). see packages/ui/src/components/primitives.test.tsx */
   heading: string;
-  /** The one explanatory line for this arm. */
   body: string;
-  /** The read's own reason — `unavailable` only. */
+  /** The read's own reason — `unavailable` only. see packages/ui/src/components/primitives.test.tsx */
   reason?: string;
   /**
    * Which subject the answer is undetermined FOR — `not-applicable` only. It is
    * not the read's failure (`reason`) and not a pointer to another screen: it is
    * the fact the read could not scope, stated so the reader knows what is
    * missing rather than only that something is.
+   * see packages/ui/src/components/primitives.test.tsx
    */
   detail?: string;
-  /** Where the concept DOES exist — `absent` only. */
+  /** Where the concept DOES exist — `absent` only. see packages/ui/src/components/primitives.test.tsx */
   pointer?: ReactNode;
-  /** The operation that would create a record — `empty` only. */
+  /** The operation that would create a record — `empty` only. see packages/ui/src/components/primitives.test.tsx */
   hint?: ReactNode;
 };
 

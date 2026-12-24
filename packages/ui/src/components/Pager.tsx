@@ -11,12 +11,11 @@ export type PagerProps = {
   total: number;
   offset: number;
   pageSize: number;
-  /** Called with the next offset; the caller owns the URL. */
+  /** Called with the next offset; the caller owns the URL. see packages/ui/src/components/primitives.test.tsx */
   onOffsetChange: (offset: number) => void;
   /** Localized labels. see packages/ui/README.md */
   previousLabel: string;
   nextLabel: string;
-  /** Localized `X–Y of N` builder. */
   rangeLabel: (from: number, to: number, total: number) => string;
 };
 

@@ -7,6 +7,7 @@
  * the shape: fields wrap instead of shrinking, an applied filter is a chip the
  * reader can remove one at a time, and "clear" is disabled while nothing is
  * applied so it never lies about being useful.
+ * see packages/ui/README.md
  */
 import type { ReactNode } from "react";
 
@@ -14,9 +15,7 @@ import type { ReactNode } from "react";
 export type FilterOption = { value: string; label: string };
 
 export type FilterField = {
-  /** The filter's own key in the caller's filter object. */
   key: string;
-  /** Localized field label. */
   label: string;
   value: string;
   options: readonly FilterOption[];
@@ -24,20 +23,17 @@ export type FilterField = {
 
 export type AppliedFilter = {
   key: string;
-  /** The chip's own text: `severity: high`. */
   text: string;
 };
 
 export type FilterBarProps = {
   fields: readonly FilterField[];
   onFieldChange: (key: string, value: string) => void;
-  /** The free-text search box, when the screen has one. */
   search?: { value: string; placeholder: string; onChange: (value: string) => void };
   applied: readonly AppliedFilter[];
   onClearFilter: (key: string) => void;
   onClearAll: () => void;
   clearLabel: string;
-  /** Result count line, e.g. `26 results`. */
   resultSummary: ReactNode;
 };
 
@@ -66,8 +62,9 @@ export function FilterBar(props: FilterBarProps) {
           // A `label`, as the prototype has it: clicking the magnifier's row focuses the
           // field, which a `span` cannot do. The input keeps its own aria-label so the
           // accessible name does not depend on the placeholder.
+          // see packages/ui/design-system/prototype.html
           <label className="search">
-            {/* The prototype puts a magnifier inside the field; `.search` styles it. */}
+            {/* The prototype puts a magnifier inside the field; `.search` styles it. see packages/ui/design-system/prototype.html */}
             <svg
               width="12"
               height="12"

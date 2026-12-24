@@ -22,13 +22,13 @@
  * put the third primary column at zero width — the `● runningplan…` the owner
  * reported. Declared widths plus one flexible column is the same answer in both
  * bands and needs no per-screen positional rule.
+ * see packages/ui/design-system/prototype.html
  */
 import { Fragment } from "react";
 import type { CSSProperties, ReactNode } from "react";
 
 
 export type DataTableColumn<T> = {
-  /** Stable key, used for the column hook and the React key. */
   key: string;
   /** Localized by the caller. see packages/ui/README.md */
   header: string;
@@ -37,15 +37,17 @@ export type DataTableColumn<T> = {
    * Below the container floor this column yields. In `list` mode its fact must
    * reappear in `meta`; in `detail` mode it is simply dropped, because a detail
    * page has no second line to move it to and the reader can widen the pane.
+   * see packages/ui/src/components/primitives.test.tsx
    */
   secondary?: boolean;
   /**
    * A class for the body cell, when the prototype gives this column its own styling —
    * the issue list's id column is `.t-id` (mono, 12px, secondary tone), which is not the
    * same thing as a `mono t-12` span inside a default cell.
+   * see packages/ui/design-system/prototype.html
    */
   cellClass?: string;
-  /** The same, for the header cell: the prototype right-aligns numeric headers too. */
+  /** The same, for the header cell: the prototype right-aligns numeric headers too. see packages/ui/design-system/prototype.html */
   headerClass?: string;
   /**
    * A column the wide presentation carries and the pane's width does not. Below
@@ -53,14 +55,15 @@ export type DataTableColumn<T> = {
    * the prototype's sidebar shows seven columns, not eight, at this width. Only use
    * it for a fact the record's own screen also carries (an issue's milestone is on
    * the issue), never for the only place a fact appears.
+   * see packages/ui/design-system/prototype.html
    */
   wide?: boolean;
-  /** Right-aligns the cell: counts, fractions, timestamps. */
   align?: "start" | "end";
   /**
    * The column's width in px, for every band. Leave it off exactly one column —
    * the flexible one (a title) — which then takes the remaining space. Below the
    * scroll floor the table scrolls instead of squeezing this column to an ellipsis.
+   * see packages/ui/design-system/prototype.html
    */
   width?: number | string;
 };
@@ -78,9 +81,7 @@ export type DataTableColumn<T> = {
 export type DataTableVariant = "list" | "detail";
 
 export type DataTableProps<T> = {
-  /** Localized table caption, also the accessible name. */
   caption: string;
-  /** Defaults to `list`. */
   variant?: DataTableVariant;
   columns: readonly DataTableColumn<T>[];
   rows: readonly T[];
@@ -89,11 +90,11 @@ export type DataTableProps<T> = {
    * The second line of a collapsed row: the facts the hidden columns carried.
    * `list` mode only; required in spirit whenever a column is `secondary` there,
    * and ignored in `detail` mode by contract.
+   * see packages/ui/src/components/primitives.test.tsx
    */
   meta?: (row: T) => ReactNode;
-  /** Called on click/Enter/Space on a row; the caller owns navigation. */
+  /** Called on click/Enter/Space on a row; the caller owns navigation. see packages/ui/src/components/primitives.test.tsx */
   onRowActivate?: (row: T) => void;
-  /** Rendered instead of a body when there are no rows (an absence arm). */
   emptyBody?: ReactNode;
 };
 
@@ -107,6 +108,7 @@ export type DataTableProps<T> = {
  * of the 720px pane and the iterations card holds 663px, not 678px. Its declared set
  * is 568px, so a 96px floor is 664 — one pixel past the cliff, and the card would
  * scroll sideways at exactly the width the owner approved.
+ * see packages/ui/src/components/primitives.test.tsx
  */
 const FLEXIBLE_FLOOR = 88;
 
@@ -116,6 +118,7 @@ export function DataTable<T>(props: DataTableProps<T>) {
   // The collapse hides exactly the `secondary` columns, so the second line's span is
   // the primary count — not the column count, which would re-open the hidden columns
   // in `table-layout: fixed` and squeeze the title.
+  // see packages/ui/src/components/primitives.test.tsx
   const primaryCount = props.columns.filter((column) => column.secondary !== true && column.wide !== true).length;
   // The floor is the declared widths plus the flexible column's measure. It is a
   // custom property, not `min-inline-size`, because the collapsed band below the
@@ -123,6 +126,7 @@ export function DataTable<T>(props: DataTableProps<T>) {
   // Wide-only columns are not part of the floor: below 900px they are not in the
   // table at all, and counting them would make the floor force a scrollbar at a
   // width where the pane's own seven columns fit.
+  // see packages/ui/src/components/primitives.test.tsx
   const declared = props.columns.reduce(
     (sum, column) => {
       if (column.wide === true) return sum;
@@ -137,7 +141,8 @@ export function DataTable<T>(props: DataTableProps<T>) {
   const floor = declared === 0 ? 0 : declared + FLEXIBLE_FLOOR;
   return (
     /* The scroller: the table keeps its floor and the card body scrolls, so no
-       column becomes unreachable when the pane is narrower than the floor. */
+       column becomes unreachable when the pane is narrower than the floor.
+       see packages/ui/design-system/prototype.html */
     <div className="table-wrap" data-ms-table-scroller="">
     <table
       className="table"
@@ -146,7 +151,8 @@ export function DataTable<T>(props: DataTableProps<T>) {
       /* The prototype's collapse is positional: the table declares how many columns
          survive a narrow container and `[data-narrow-cols]` hides `:nth-child(n+3)` on
          both the header and the body. Without this attribute nothing collapses and the
-         narrow pane shows every column squeezed. */
+         narrow pane shows every column squeezed.
+         see packages/ui/design-system/prototype.html */
       data-narrow-cols={primaryCount}
       style={floor === 0 ? undefined : ({ "--ms-table-floor": `${floor}px` } as CSSProperties)}
     >

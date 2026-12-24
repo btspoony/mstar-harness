@@ -4,6 +4,7 @@
  * A definition-list pair, not a card: the detail pages group facts with
  * hairlines and a label column, and the value is the only thing a reader reads.
  * The value slot accepts any node (a `StatusDot`, a `TruncatedText`, plain text).
+ * see packages/ui/design-system/prototype.html
  */
 import type { ReactNode } from "react";
 
@@ -12,7 +13,6 @@ export type FieldProps = {
   /** Localized field label. see packages/ui/README.md */
   label: string;
   children: ReactNode;
-  /** Monospace value — ids, paths, timestamps, enum values. */
   mono?: boolean;
 };
 

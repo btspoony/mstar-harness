@@ -12,7 +12,7 @@
 export type ProgressBarProps = {
   done: number;
   total: number;
-  /** `success` once the fraction is complete; `accent` while it is moving. */
+  /** `success` once the fraction is complete; `accent` while it is moving. see packages/ui/design-system/prototype.html */
   tone?: "accent" | "success";
   label?: string;
 };
@@ -30,7 +30,7 @@ export function ProgressBar(props: ProgressBarProps) {
   return (
     <span
       // The prototype paints the completed bar through this class, not the tone attribute
-      // (`prototype.html`: `.bar.is-done > i`); the module that carried the attribute's
+      // (see packages/ui/design-system/prototype.html: `.bar.is-done > i`); the module that carried the attribute's
       // own success rule was deleted, so a complete bar otherwise stayed accent-coloured.
       className={complete ? "bar is-done" : "bar"}
       role="progressbar"

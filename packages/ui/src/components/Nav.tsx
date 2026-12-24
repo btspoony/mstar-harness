@@ -10,18 +10,16 @@
  */
 
 export type NavItem = {
-  /** Stable destination id; the caller maps it to its own route. */
+  /** Stable destination id; the caller maps it to its own route. see packages/ui/src/components/primitives.test.tsx */
   id: string;
-  /** Localized label. */
   label: string;
 };
 
 export type NavProps = {
   items: readonly NavItem[];
-  /** The active destination id, or `null` when none is (a detail view). */
+  /** The active destination id, or `null` when none is (a detail view). see packages/ui/src/components/primitives.test.tsx */
   activeId: string | null;
   onSelect: (id: string) => void;
-  /** Accessible name for the navigation landmark. */
   label: string;
 };
 

@@ -17,9 +17,7 @@
  */
 
 export type TruncatedTextProps = {
-  /** The whole value. Rendered as content, as `data-ms-full`, and as `title`. */
   text: string;
-  /** Rendered as a block, for a cell whose whole content truncates. */
   block?: boolean;
 };
 

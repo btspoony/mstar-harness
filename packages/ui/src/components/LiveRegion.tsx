@@ -7,7 +7,7 @@
  */
 
 export type LiveRegionProps = {
-  /** The sentence to announce. Empty string clears the region. */
+  /** The sentence to announce. Empty string clears the region. see packages/ui/src/components/primitives.test.tsx */
   message: string;
 };
 

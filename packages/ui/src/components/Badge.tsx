@@ -13,7 +13,7 @@ import type { Tone } from "../view-model/status.ts";
 
 export type BadgeProps = {
   children: ReactNode;
-  /** Only `danger` and `warning` are used today: a badge never celebrates. */
+  /** Only `danger` and `warning` are used today: a badge never celebrates. see packages/ui/design-system/prototype.html */
   tone?: Extract<Tone, "danger" | "warning" | "neutral">;
 };
 

@@ -12,19 +12,13 @@ import type { ReactNode } from "react";
 
 
 export type RowProps = {
-  /** The dot or glyph that leads the row (usually a `StatusDot`'s dot). */
   leading?: ReactNode;
-  /** The row's own identity: an id, a title, a name. */
   primary: ReactNode;
-  /** Secondary facts, on the same line where they fit. */
   meta?: ReactNode;
-  /** Right-aligned value: a fraction, a date, a count. */
   trailing?: ReactNode;
-  /** Called on click/Enter/Space; the caller owns navigation. */
+  /** Called on click/Enter/Space; the caller owns navigation. see packages/ui/README.md */
   onActivate?: () => void;
-  /** Extra height for a two-line row. */
   tall?: boolean;
-  /** An extra class the caller's own composition needs (the milestone board's row rule). */
   rowClass?: string;
 };
 
