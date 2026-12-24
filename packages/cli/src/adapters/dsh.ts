@@ -45,7 +45,7 @@ const DSH_ALLOW_VERSION_RE = /dsh\s+plugin\s+--profile\s+\S+\s+allow-version\s+[
  * command carries it, the refusal sentence is the fallback shape.
  * see packages/cli/test/dsh-adapter.test.ts */
 const DSH_VERSION_FLAG_RE = /--dsh-version\s+([^\s"'`,]+)/;
-const DSH_INCOMPATIBLE_PHRASE_RE = /incompatible with dsh\s+([^\s:,.]*)/i;
+const DSH_INCOMPATIBLE_PHRASE_RE = /incompatible with dsh\s+([^\s:,.]+)/i;
 
 function addTimeoutMs(): number {
   const raw = process.env[DSH_ADD_TIMEOUT_ENV];
