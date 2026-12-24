@@ -52,7 +52,8 @@ function taskDispatchEntries(input: unknown): DispatchEntry[] {
 }
 
 /** Stable code + message of a thrown refusal (engine `StoreError` /
- * `StoreReadError` carry `code`; anything else is reported as itself). */
+ * `StoreReadError` carry `code`; anything else is reported as itself).
+ * see docs/specs/architecture/store-authority.md */
 function refusalOf(error: unknown): { code: string; message: string } {
   const message = error instanceof Error ? error.message : String(error);
   const code =
@@ -108,6 +109,7 @@ function editPayloadOf(input: Record<string, unknown>): HostWriteGateEdit | unde
  * Refuse writes to ACTIVE-owned authority paths unconditionally, resolve
  * execution-document targets through the ACTIVE DB route, then apply the
  * shared content validator only to eligible coordination documents.
+ * see docs/knowledge/architecture-patterns/host-gate-post-state-validation.md
  */
 async function gateStatusWrite(
   eventInput: unknown,
@@ -166,7 +168,7 @@ function validateDispatchEntry(
   entry: DispatchEntry,
   harnessDir: string | null,
 ): { violations: ValidationResult[]; hard: boolean } {
-// compass D14 — resolve the Assignment source ONCE through the engine
+// resolve the Assignment source ONCE through the engine
 // resolver (inline front-matter passthrough or the `Assignment file:
 // <abs>` pointer, containment-checked against the control harness root;
 // a null root refuses the pointer — containment is never skipped). A
@@ -192,7 +194,7 @@ function validateDispatchEntry(
     };
   }
   const text = source.text;
-  // File provenance (compass D14): a resolved `Assignment file:` pointer
+  // File provenance: a resolved `Assignment file:` pointer
   // commits to the Assignment contract, so its bytes validate as one even
   // without a recognized core key. Inline prompts keep the silent path.
   // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
