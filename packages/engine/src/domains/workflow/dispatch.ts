@@ -1408,7 +1408,13 @@ export type ComposeDispatchGateOptions = {
  */
   callerRequired?: boolean;
   /** see skills/mstar-dispatch-gates/SKILL.md
- * `false` for read-only roles (scout/explore) — skips the branch-form and
+ * Spawn target passed by hosts alongside the prompt (e.g., `input.agent` /
+ * `entry.agent`). Checked against `DISPATCH_MATRIX` on unshaped prompts and
+ * on Assignments that omit `execute_as`.
+ */
+  target?: string;
+  /** see skills/mstar-dispatch-gates/SKILL.md
+ * `false` for read-only role (`verifier`) — skips the branch-form and
  * default-branch gates. Default: `true` (writable).
  */
   writable?: boolean;
@@ -1492,8 +1498,10 @@ export type ComposeDispatchGateResult = GateResult & {
  * `callerRequired` is true) and known leaf callers (`drt` or canonical leaf
  * roles) refuse terminally even on non-Assignment prompts before the shape
  * guard exits. Unknown callers emit non-terminal `dispatch.caller.unknown`
- * (blocked in `hard`, warned in `soft`). Known delegating callers validate
- * `execute_as` against `allowedTargets`.
+ * (blocked in `hard`, warned in `soft`) even on non-Assignment prompts.
+ * Known delegating callers validate `execute_as` (falling back to
+ * `opts.target` when absent or on non-Assignment prompts) against
+ * `allowedTargets`.
  * 4. Default-branch gate for writable text: the branch comes from the
  * Assignment's own branch forms (create-form name / Working branch /
  * Branch policy branch), else `$MSTAR_WORKING_BRANCH`; a well-formed
@@ -1540,6 +1548,22 @@ export function composeDispatchGate(text: string, opts: ComposeDispatchGateOptio
           const gate = antiRecursionPrecheck(caller, "", { envIdentity });
           return { ...gate, hardBlocked: true, shaped: false, enforcement: { hard: false, source: "none" } };
         }
+        const target = opts.target ?? "";
+        if (!resolved.known) {
+          const gate = antiRecursionPrecheck(caller, target, { envIdentity });
+          return { ...gate, hardBlocked: false, shaped: false, enforcement: { hard: false, source: "none" } };
+        }
+        if (target.trim() !== "") {
+          const targetGate = antiRecursionPrecheck(caller, target, { envIdentity });
+          if (!targetGate.ok) {
+            return {
+              ...targetGate,
+              hardBlocked: targetGate.violations.some((v) => v.terminal === true),
+              shaped: false,
+              enforcement: { hard: false, source: "none" },
+            };
+          }
+        }
       }
       return silent;
     }
@@ -1583,7 +1607,8 @@ export function composeDispatchGate(text: string, opts: ComposeDispatchGateOptio
  // `DISPATCH_MATRIX` when supplied, or fails closed when `callerRequired` is
  // true and `caller` is empty.
     if (callerTrimmed !== "" || opts.callerRequired === true) {
-      violations.push(...antiRecursionPrecheck(caller, fields.executeAs ?? "", { envIdentity }).violations);
+      const targetRole = (fields.executeAs ?? "").trim() !== "" ? fields.executeAs! : (opts.target ?? "");
+      violations.push(...antiRecursionPrecheck(caller, targetRole, { envIdentity }).violations);
     }
 
  // see skills/mstar-dispatch-gates/SKILL.md - (4) Default-branch gate for writable text — branch from the

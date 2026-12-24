@@ -410,6 +410,29 @@ describe("OpenCode V2 dispatch-matrix parity", () => {
     });
     expect(hard.bodyCalls()).toBe(0);
   });
+
+  test("pm -> mgr plain prompt is terminally refused even in soft mode", async () => {
+    const soft = await fixture();
+    await expect(soft.invoke(makeEvent("pm", "mgr", "just search src/"))).rejects.toMatchObject({
+      _tag: "Tool.Error",
+      message: expect.stringContaining("dispatch.target.mgr-unauthorized"),
+    });
+    expect(soft.bodyCalls()).toBe(0);
+  });
+
+  test("unknown caller on plain prompt is refused under repo-level hard enforcement", async () => {
+    writeFileSync(join(controlRoot, ".mstarc"), "[config]\nenforcement=hard\n");
+    try {
+      const hard = await fixture();
+      await expect(hard.invoke(makeEvent("unknown-agent", "fullstack-dev", "just search src/"))).rejects.toMatchObject({
+        _tag: "Tool.Error",
+        message: expect.stringContaining("dispatch.caller.unknown"),
+      });
+      expect(hard.bodyCalls()).toBe(0);
+    } finally {
+      writeFileSync(join(controlRoot, ".mstarc"), "[config]\n");
+    }
+  });
 });
 
 describe("D14/D16 assignment source (pointer parity and legacy refusal)", () => {

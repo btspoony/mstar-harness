@@ -4139,6 +4139,24 @@ describe("Guard 21 dispatch-matrix-parity", () => {
     }
   });
 
+  test("fails when orche row puts + mgr only inside parenthetical notes", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-dispatch-matrix-"));
+    try {
+      writeMatrixDoc(
+        dir,
+        validRows({
+          orche: `| \`orche\` | \`${leafCount} canonical leaf roles\` (e.g., + \`mgr\`, parallel \`pm\`) | no |`,
+        }),
+      );
+      const result = checkDispatchMatrixParity(dir);
+      expect(result.failures.length).toBeGreaterThan(0);
+      expect(result.failures.join("\n")).toContain('row "orche"');
+      expect(result.failures.join("\n")).toContain('must allow "+ `mgr`"');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("fails when drt row claims leaf roles instead of none", () => {
     const dir = mkdtempSync(join(tmpdir(), "drift-dispatch-matrix-"));
     try {

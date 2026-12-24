@@ -93,6 +93,8 @@ function toolExec(name: string, args: unknown, agent?: unknown): ToolExecution {
 /** ROOT calling session (no `header.parentSession`) — the only session whose configured `dispatchBinding` is read. */
 const rootAgent = { session: { header: {} } }
 
+const childAgent = { session: { header: { parentSession: 'root-session' } } }
+
 /** The `subagent` call shape: `{ description, prompt }`. */
 const subagentExec = (prompt: string): ToolExecution => toolExec('subagent', { description: 'probe', prompt })
 
@@ -112,7 +114,8 @@ const teamTaskUpdateClaimExec = (): ToolExecution =>
   toolExec('team_task_update', { task_id: 'T-1', expected_revision: 2, action: 'claim' })
 
 /** `send_message` args (`target`, `message`). */
-const sendMessageExec = (message: string): ToolExecution => toolExec('send_message', { target: 'lead', message })
+const sendMessageExec = (message: string, agent?: unknown): ToolExecution =>
+  toolExec('send_message', { target: 'lead', message }, agent)
 
 /** The registry's bare default decision (the waterfall's terminal `next()`). */
 const defaultAllow = (): Promise<PreToolDecision> => Promise.resolve<PreToolDecision>({ kind: 'allow' })
@@ -208,11 +211,51 @@ describe('team dispatch gate — task board (description carrier)', () => {
 
     const decision = await app.ctx.waterfall(
       'tools/pre-execute',
-      teamTaskCreateExec('Review the delegation-channel diff and report findings with file:line evidence.'),
+      teamTaskCreateExec('Review the delegation-channel diff and report findings with file:line evidence.', rootAgent),
       defaultAllow,
     )
 
     expect(decision).toEqual({ kind: 'allow' })
+    expect(advisories).toHaveLength(0)
+  })
+
+  it('plain non-Assignment descriptions enforce caller identity on team carriers in both soft and hard modes', async () => {
+    for (const mode of ['soft', 'hard'] as const) {
+      for (const binding of ['fullstack-dev', 'drt'] as const) {
+        const app = booted = await bootApp({ enforcement: mode, dispatchBinding: binding })
+        const decision = await app.ctx.waterfall(
+          'tools/pre-execute',
+          teamTaskCreateExec('Plain task description without Assignment front matter.', rootAgent),
+          defaultAllow,
+        )
+        expect(decision.kind, `${mode}:${binding}`).toBe('deny')
+        expect(decision.kind === 'deny' && decision.reason).toContain('dispatch.anti-recursion.zero-delegation')
+        expect(decision.kind === 'deny' && decision.reason).toContain('(team_task_create)')
+        await app.dispose()
+        booted = undefined
+      }
+
+      const childApp = booted = await bootApp({ enforcement: mode })
+      const childDecision = await childApp.ctx.waterfall(
+        'tools/pre-execute',
+        teamTaskUpdateEditExec('Plain edit description from an empty-binding child.', childAgent),
+        defaultAllow,
+      )
+      expect(childDecision.kind, `${mode}:child`).toBe('deny')
+      expect(childDecision.kind === 'deny' && childDecision.reason).toContain('dispatch.anti-recursion.empty-binding')
+      expect(childDecision.kind === 'deny' && childDecision.reason).toContain('(team_task_update)')
+      await childApp.dispose()
+      booted = undefined
+    }
+
+    const pmApp = booted = await bootApp({ enforcement: 'hard', dispatchBinding: 'pm' })
+    const advisories = captureAdvisories(pmApp.ctx)
+    const pmDecision = await pmApp.ctx.waterfall(
+      'tools/pre-execute',
+      teamTaskCreateExec('Plain coordination task description from pm.', rootAgent),
+      defaultAllow,
+    )
+    expect(pmDecision).toEqual({ kind: 'allow' })
     expect(advisories).toHaveLength(0)
   })
 })
@@ -287,7 +330,7 @@ describe('team dispatch gate — send_message (message carrier)', () => {
     const app = booted = await bootApp({ enforcement: 'hard' })
     const advisories = captureAdvisories(app.ctx)
 
-    const decision = await app.ctx.waterfall('tools/pre-execute', sendMessageExec(COORDINATION_MESSAGE), defaultAllow)
+    const decision = await app.ctx.waterfall('tools/pre-execute', sendMessageExec(COORDINATION_MESSAGE, rootAgent), defaultAllow)
 
     expect(decision).toEqual({ kind: 'allow' })
     expect(advisories).toHaveLength(0)
@@ -385,7 +428,7 @@ describe('team dispatch gate — non-string and empty carriers produce no decisi
     const app = booted = await bootApp({ enforcement: 'hard' })
     const advisories = captureAdvisories(app.ctx)
 
-    const decision = await app.ctx.waterfall('tools/pre-execute', sendMessageExec(''), defaultAllow)
+    const decision = await app.ctx.waterfall('tools/pre-execute', sendMessageExec('', rootAgent), defaultAllow)
 
     expect(decision).toEqual({ kind: 'allow' })
     expect(advisories).toHaveLength(0)

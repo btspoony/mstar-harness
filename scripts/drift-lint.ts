@@ -3608,7 +3608,7 @@ export function checkDispatchMatrixParity(
         );
       }
     }
-    const cellGrantsMgr = grantsMgrRe.test(cell);
+    const cellGrantsMgr = grantsMgrRe.test(cellWithoutParens);
     const cellNegatesMgr = negatesMgrRe.test(cell);
     const cellMentionsMgr = mentionsMgrRe.test(cell);
 

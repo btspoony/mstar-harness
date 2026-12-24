@@ -258,6 +258,7 @@ function validateDispatchEntry(
   const cwd = typeof ctx?.cwd === "string" && ctx.cwd !== "" ? ctx.cwd : undefined;
   const composed = composeDispatchGate(text, {
     caller,
+    target: entry.agent,
     callerRequired,
     envIdentity,
     writable,

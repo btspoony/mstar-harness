@@ -1437,6 +1437,37 @@ describe("Layer 0 identity delegation and anti-recursion matrix", () => {
     expect(unknownHard.ok).toBe(false);
     expect(unknownHard.hardBlocked).toBe(true);
     expect(unknownHard.violations.some((v) => v.code === "dispatch.caller.unknown")).toBe(true);
+
+    const plainPmToMgr = composeDispatchGate("Just a plain non-Assignment prompt.", {
+      caller: "pm",
+      target: "mgr",
+      cwd,
+    });
+    expect(plainPmToMgr.ok).toBe(false);
+    expect(plainPmToMgr.hardBlocked).toBe(true);
+    expect(plainPmToMgr.shaped).toBe(false);
+    expect(plainPmToMgr.violations.some((v) => v.code === "dispatch.target.mgr-unauthorized" && v.terminal === true)).toBe(true);
+
+    const plainUnknown = composeDispatchGate("Just a plain non-Assignment prompt.", {
+      caller: "unknown-agent",
+      cwd,
+    });
+    expect(plainUnknown.ok).toBe(false);
+    expect(plainUnknown.hardBlocked).toBe(false);
+    expect(plainUnknown.shaped).toBe(false);
+    expect(plainUnknown.violations.some((v) => v.code === "dispatch.caller.unknown" && v.terminal !== true)).toBe(true);
+
+    const missingExecuteAsPmToMgr = composeDispatchGate(
+      assignment({ ...base, execute_as: undefined, enforcement: "soft" }),
+      {
+        caller: "pm",
+        target: "mgr",
+        cwd,
+      },
+    );
+    expect(missingExecuteAsPmToMgr.ok).toBe(false);
+    expect(missingExecuteAsPmToMgr.hardBlocked).toBe(true);
+    expect(missingExecuteAsPmToMgr.violations.some((v) => v.code === "dispatch.target.mgr-unauthorized" && v.terminal === true)).toBe(true);
   });
 });
 describe("parseAssignmentBranchForms — engine single branch-form grammar", () => {

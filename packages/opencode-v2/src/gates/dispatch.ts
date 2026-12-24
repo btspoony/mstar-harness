@@ -145,6 +145,7 @@ function dispatchEffect(event: DispatchBeforeEvent, api: DispatchGateApi, logger
  const caller = dispatchCallerOf(event.agent, api, envIdentity);
  const composed = api.composeDispatchGate(text, {
  caller,
+ target: input.agent,
  envIdentity,
  callerRequired: true,
  writable,

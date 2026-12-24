@@ -74,16 +74,17 @@ async function gateAssignmentText(
   // the source resolution verdict — success OR refusal — is always gated.
   // The D16 legacy body-label shape is assignment-shaped too: the document
   // must reach the gate's legacy-format refusal, never pass silently.
-  // On subagent dispatch tools, empty-binding and leaf/`drt` callers never
-  // bypass on a plain non-Assignment prompt — they flow into the engine
-  // composition and refuse terminally in every enforcement mode.
+  // On subagent and Agent Teams dispatch tools, empty-binding, leaf/`drt`, and
+  // unknown callers never bypass on a plain non-Assignment prompt — they flow
+  // into the engine composition instead of returning early (only known
+  // delegating callers pass silently).
   // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
   if (!isAssignmentShaped(prompt) && !/^[ \t]*Assignment file:[ \t]*\S/m.test(prompt)) {
     if (!enforceCallerOnPlainPrompt) return undefined
     const caller = dispatchCallerOf(config, exec.agent).trim()
     if (caller !== '') {
       const resolved = resolveDispatchCaller(caller, process.env.MSTAR_SESSION_IDENTITY)
-      if (!resolved.known || !resolved.isLeaf) return undefined
+      if (resolved.known && !resolved.isLeaf) return undefined
     }
   }
   // the ONE source resolution, BEFORE enforcement and the
@@ -152,8 +153,10 @@ async function gateAssignmentText(
  * tools and route its text through the SAME core as `subagent`
  * ({@link gateAssignmentText}). A tool outside the fixed map, a missing or
  * non-string carrier (`team_task_update` status-only updates), or
- * non-Assignment text is a pure pass-through (undefined) — ordinary team
- * coordination text is never a false positive.
+ * non-Assignment text from a known delegating caller is a pure pass-through
+ * (undefined) — ordinary team coordination text is never a false positive.
+ * Empty-binding, leaf/`drt`, and unknown callers flow into the engine
+ * composition (`enforceCallerOnPlainPrompt = true`).
  *
  * The caller invokes this ONLY for a name {@link isTeamDispatchTool} owns, and
  * treats its result — `undefined` included — as TERMINAL for that name, so a
@@ -173,7 +176,7 @@ async function gateTeamDispatch(
   const carrier = TEAM_DISPATCH_TOOLS[exec.name]
   const text = asRecord(exec.arguments)?.[carrier]
   if (typeof text !== 'string') return undefined
-  return gateAssignmentText(ctx, harnessDir, config, adapter, exec, text, hintReadOf)
+  return gateAssignmentText(ctx, harnessDir, config, adapter, exec, text, hintReadOf, true)
 }
 
 /**
