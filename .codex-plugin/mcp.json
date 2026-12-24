@@ -4,7 +4,7 @@
     "morning-star": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "@mstar-harness/cli@6.2.0", "mcp"]
+      "args": ["-y", "@mstar-harness/cli@6.3.0", "mcp"]
     }
   }
 }
