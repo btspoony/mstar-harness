@@ -36,9 +36,26 @@ function asString(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-function prototypeRevisionRank(revision: string): number | null {
-  const match = /^p(\d+)$/i.exec(revision);
-  return match ? Number(match[1]) : null;
+function prototypeRevisionToken(value: string): { token: string; rank: number } | null {
+  const match = /(?:^|[-_.\s])p(\d+)$/i.exec(value);
+  if (!match) return null;
+  const rank = Number(match[1]);
+  return { token: `p${rank}`, rank };
+}
+
+function prototypeRevisionRank(revision: string | undefined): number | null {
+  if (revision === undefined) return null;
+  return prototypeRevisionToken(revision)?.rank ?? null;
+}
+
+function highestPrototypeRevision(packet: ViewPacket): { token: string; rank: number } | null {
+  let highest: { token: string; rank: number } | null = null;
+  for (const file of packet.files) {
+    if (file.kind !== "prototype" || file.revision === undefined) continue;
+    const parsed = prototypeRevisionToken(file.revision);
+    if (parsed !== null && (highest === null || parsed.rank > highest.rank)) highest = parsed;
+  }
+  return highest;
 }
 
 function decisionsPath(bundleDir: string): string {
@@ -88,28 +105,14 @@ function revisionOf(packet: ViewPacket): { contract: string; prototype: string }
   const contractFile = packet.files.find((file) => file.relPath === "goal-contract.md" || file.relPath === "delivery-compass.md");
   const contractFm = contractFile ? readFrontmatterFile(join(packet.bundleDir, contractFile.relPath)) : {};
   const contract = asString(contractFm.revision) ?? "r1";
-  const prototypes = packet.files.filter(
-    (file) => file.kind === "prototype" && file.revision !== undefined && /^p\d+$/i.test(file.revision),
-  );
-  let inferred: string | undefined;
-  let inferredRank: number | null = null;
-  for (const file of prototypes) {
-    const revision = file.revision!;
-    const rank = prototypeRevisionRank(revision);
-    if (rank === null) continue;
-    if (inferredRank === null || rank > inferredRank) {
-      inferred = revision;
-      inferredRank = rank;
-    }
-  }
+  const inferred = highestPrototypeRevision(packet);
   const declared = asString(contractFm.prototype_revision);
   let prototype: string;
   if (declared === undefined) {
-    prototype = inferred ?? "";
+    prototype = inferred?.token ?? "";
   } else {
     const declaredRank = prototypeRevisionRank(declared);
-    prototype =
-      declaredRank !== null && inferredRank !== null && inferredRank > declaredRank ? inferred! : declared;
+    prototype = inferred !== null && declaredRank !== null && inferred.rank > declaredRank ? inferred.token : declared;
   }
   return { contract, prototype };
 }
@@ -156,8 +159,16 @@ export function extractDecisions(packet: ViewPacket): ViewPendingDecision[] {
         options: authoredLock ? [] : optionsOf(item.options),
       });
     }
+    const declared = asString(fm.prototype_revision);
+    const declaredRank = prototypeRevisionRank(declared);
+    const inferredRank = highestPrototypeRevision(packet)?.rank ?? null;
+    const staleConfirmation =
+      declared === undefined
+        ? inferredRank !== null
+        : declaredRank !== null && inferredRank !== null && inferredRank > declaredRank;
     const confirmed =
-      asString(fm.confirmation_status) === "owner-confirmed" || asString(fm.status) === "locked";
+      (asString(fm.confirmation_status) === "owner-confirmed" && !staleConfirmation) ||
+      asString(fm.status) === "locked";
     if (!confirmed) {
       const approvalFile = contractFile.relPath === "goal-contract.md" ? "goal-contract.md" : "delivery-compass.md";
       const title = approvalFile === "goal-contract.md" ? "Approve Goal Contract" : "Approve Delivery Compass";

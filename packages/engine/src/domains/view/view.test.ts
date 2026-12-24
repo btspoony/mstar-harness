@@ -1102,6 +1102,206 @@ prototype_revision: p2
     expect(reopenedByContract).toBeDefined();
     expect(reopenedByContract?.targetRevision).not.toBe(reopenedByPrototype.targetRevision);
   });
+
+  test("infers prefixed prototype revisions and reopens approval when a newer prefixed file arrives", () => {
+    const harnessDir = makeHarness();
+    const contract = `---
+revision: r1
+confirmation_status: pending-owner-confirmation
+---
+# Prefixed Prototype Contract
+`;
+    writeFixture(harnessDir, "notes/2026-12-23/prefixed/goal-contract.md", contract);
+    writeFixture(
+      harnessDir,
+      "notes/2026-12-23/prefixed/prototypes/provider-model-picker-p1.html",
+      "<!doctype html><html><body>p1</body></html>\n",
+    );
+    const roots = resolveViewRoots(harnessDir);
+    let packet = packetFor(roots, "notes");
+    let approval = extractPendingDecisions(packet).find((decision) => decision.kind === "approval");
+    expect(approval?.targetRevision).toBe("r1+p1");
+    if (!approval) throw new Error("expected approval");
+    appendOwnerDecision(packet.bundleDir, {
+      bundleId: packet.bundleId,
+      decisionKey: approval.decisionKey,
+      targetRevision: approval.targetRevision,
+      action: "approve",
+    });
+    expect(extractPendingDecisions(packet).some((decision) => decision.kind === "approval")).toBe(false);
+
+    writeFixture(
+      harnessDir,
+      "notes/2026-12-23/prefixed/prototypes/provider-model-picker-p2.html",
+      "<!doctype html><html><body>p2</body></html>\n",
+    );
+    packet = packetFor(roots, "notes");
+    approval = extractPendingDecisions(packet).find((decision) => decision.kind === "approval");
+    expect(approval?.targetRevision).toBe("r1+p2");
+  });
+
+  test("adopts a newer prefixed prototype over a stale declared prototype revision", () => {
+    const harnessDir = makeHarness();
+    const contract = `---
+revision: r1
+confirmation_status: pending-owner-confirmation
+prototype_revision: p1
+---
+# Stale Declared Contract
+`;
+    writeFixture(harnessDir, "notes/2026-12-23/stale-declared/goal-contract.md", contract);
+    writeFixture(
+      harnessDir,
+      "notes/2026-12-23/stale-declared/prototypes/provider-model-picker-p2.html",
+      "<!doctype html><html><body>p2</body></html>\n",
+    );
+    const roots = resolveViewRoots(harnessDir);
+    const packet = packetFor(roots, "notes");
+    const approval = extractPendingDecisions(packet).find((decision) => decision.kind === "approval");
+    expect(approval?.targetRevision).toBe("r1+p2");
+  });
+
+  test("reopens approval after an r1 request-changes receipt when a prefixed p2 prototype arrives", () => {
+    const harnessDir = makeHarness();
+    const contract = `---
+revision: r1
+confirmation_status: pending-owner-confirmation
+---
+# Request Changes Contract
+`;
+    writeFixture(harnessDir, "notes/2026-12-23/request-changes/goal-contract.md", contract);
+    const roots = resolveViewRoots(harnessDir);
+    let packet = packetFor(roots, "notes");
+    appendOwnerDecision(packet.bundleDir, {
+      bundleId: packet.bundleId,
+      decisionKey: "approve",
+      targetRevision: "r1",
+      action: "request-changes",
+    });
+    expect(extractPendingDecisions(packet).some((decision) => decision.kind === "approval")).toBe(false);
+
+    writeFixture(
+      harnessDir,
+      "notes/2026-12-23/request-changes/prototypes/provider-model-picker-p2.html",
+      "<!doctype html><html><body>p2</body></html>\n",
+    );
+    packet = packetFor(roots, "notes");
+    const approval = extractPendingDecisions(packet).find((decision) => decision.kind === "approval");
+    expect(approval?.targetRevision).toBe("r1+p2");
+  });
+
+  test("reopens approval for a stale owner-confirmed contract when a newer prefixed prototype arrives", () => {
+    const harnessDir = makeHarness();
+    const contract = `---
+revision: r1
+confirmation_status: owner-confirmed
+prototype_revision: p1
+---
+# Stale Confirmation Contract
+`;
+    writeFixture(harnessDir, "notes/2026-12-23/stale-confirmed/goal-contract.md", contract);
+    writeFixture(
+      harnessDir,
+      "notes/2026-12-23/stale-confirmed/prototypes/provider-model-picker-p1.html",
+      "<!doctype html><html><body>p1</body></html>\n",
+    );
+    const roots = resolveViewRoots(harnessDir);
+    let packet = packetFor(roots, "notes");
+    expect(extractDecisions(packet).some((decision) => decision.kind === "approval")).toBe(false);
+
+    writeFixture(
+      harnessDir,
+      "notes/2026-12-23/stale-confirmed/prototypes/provider-model-picker-p2.html",
+      "<!doctype html><html><body>p2</body></html>\n",
+    );
+    packet = packetFor(roots, "notes");
+    const approval = extractPendingDecisions(packet).find((decision) => decision.kind === "approval");
+    expect(approval?.targetRevision).toBe("r1+p2");
+  });
+
+  test("reopens owner-confirmed approval when no prototype revision is declared and a prefixed prototype arrives", () => {
+    const harnessDir = makeHarness();
+    const contract = `---
+revision: r1
+confirmation_status: owner-confirmed
+---
+# Undeclared Prototype Contract
+`;
+    writeFixture(harnessDir, "notes/2026-12-23/undeclared-confirmed/goal-contract.md", contract);
+    writeFixture(
+      harnessDir,
+      "notes/2026-12-23/undeclared-confirmed/prototypes/provider-model-picker-p2.html",
+      "<!doctype html><html><body>p2</body></html>\n",
+    );
+    const roots = resolveViewRoots(harnessDir);
+    const packet = packetFor(roots, "notes");
+    const approval = extractPendingDecisions(packet).find((decision) => decision.kind === "approval");
+    expect(approval?.targetRevision).toBe("r1+p2");
+  });
+
+  test("keeps an explicit unranked declared prototype revision over a prefixed prototype", () => {
+    const harnessDir = makeHarness();
+    const contract = `---
+revision: r1
+confirmation_status: owner-confirmed
+prototype_revision: proto-2
+decisions:
+  - key: layout
+    title: Layout
+    prompt: Pick a layout.
+    options:
+      - id: A
+        label: Compact
+        recommended: true
+---
+# Unranked Declared Contract
+`;
+    writeFixture(harnessDir, "notes/2026-12-23/unranked-declared/goal-contract.md", contract);
+    writeFixture(
+      harnessDir,
+      "notes/2026-12-23/unranked-declared/prototypes/provider-model-picker-p3.html",
+      "<!doctype html><html><body>p3</body></html>\n",
+    );
+    const roots = resolveViewRoots(harnessDir);
+    const packet = packetFor(roots, "notes");
+    const decisions = extractDecisions(packet);
+    expect(decisions.some((decision) => decision.kind === "approval")).toBe(false);
+    expect(decisions[0]?.targetRevision).toBe("r1+proto-2");
+  });
+
+  test("does not infer prototype revisions from non-boundary filenames", () => {
+    const harnessDir = makeHarness();
+    const contract = `---
+revision: r1
+confirmation_status: pending-owner-confirmation
+---
+# Non-boundary Contract
+`;
+    writeFixture(harnessDir, "notes/2026-12-23/non-boundary/goal-contract.md", contract);
+    for (const name of ["app2.html", "setup1.html", "pricing-matrix.html"]) {
+      writeFixture(
+        harnessDir,
+        `notes/2026-12-23/non-boundary/prototypes/${name}`,
+        "<!doctype html><html></html>\n",
+      );
+    }
+    const roots = resolveViewRoots(harnessDir);
+    let packet = packetFor(roots, "notes");
+    let approval = extractPendingDecisions(packet).find((decision) => decision.kind === "approval");
+    expect(approval?.targetRevision).toBe("r1");
+
+    const declared = `---
+revision: r1
+confirmation_status: pending-owner-confirmation
+prototype_revision: p2
+---
+# Non-boundary Contract
+`;
+    writeFixture(harnessDir, "notes/2026-12-23/non-boundary/goal-contract.md", declared);
+    packet = packetFor(roots, "notes");
+    approval = extractPendingDecisions(packet).find((decision) => decision.kind === "approval");
+    expect(approval?.targetRevision).toBe("r1+p2");
+  });
 });
 
 describe("owner-decisions append-only store", () => {
