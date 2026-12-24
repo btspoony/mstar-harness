@@ -68,6 +68,7 @@ class RecoveryInputError extends Error {
  * The exit code an effect rejection already admitted for the child it could not
  * produce (a missing executable is the shell's own 127), or `undefined` for a
  * launcher-side failure that carries no child outcome.
+ * see packages/commands/test/session-workflow.test.ts
  */
 function admittedChildExit(error: unknown): number | undefined {
   if (error === null || typeof error !== "object" || !("exitCode" in error)) return undefined;
@@ -83,10 +84,9 @@ function requiredFact(path: string): RefusalDiagnostic {
   };
 }
 
-/** The recovered cardinality facts, in the shared admission vocabulary. */
 const RECOVER_ALTERNATIVE_EXPECTED = "exactly one of priorSession | unowned=true";
 
-/** The parser's reported position, kept only when the runtime actually gives one. */
+/** The parser's reported position, kept only when the runtime actually gives one. see packages/commands/test/session-workflow.test.ts */
 function parserLocation(message: string): string | undefined {
   const position = message.match(/\bposition\s+(\d+)\b/i)?.[1];
   if (position !== undefined) return `position ${position}`;
@@ -110,6 +110,7 @@ function parserLocation(message: string): string | undefined {
  * (`','`, `'}'`, `')'`) and is preserved. Node's trailing document excerpt and
  * any other double-quoted echo are removed too. The reported position/location
  * is published separately and kept only when this runtime supplies it.
+ * see packages/commands/test/session-workflow.test.ts
  */
 function attestationParserCause(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
@@ -120,15 +121,16 @@ function attestationParserCause(error: unknown): string {
     .replace(/^SyntaxError:\s*/i, "")
     // Node's document excerpt tail: greedy, because the excerpt itself contains
     // quotes and a truncated trailing ellipsis.
+    // see packages/commands/test/session-workflow.test.ts
     .replace(/,?\s*"[\s\S]*"\s*\.{0,3}\s*is not valid JSON\s*$/i, "")
     .replace(/,?\s*\.{0,3}\s*is not valid JSON\s*$/i, "")
     // By role: the operand an "Unexpected …" / "Unrecognized …" clause names is
     // the submitted source token — Node's `Unexpected token 'F'`, Bun's
     // `Unexpected identifier "<token>"` and Bun's `Unrecognized token '@'` — so
-    // it goes whatever its quote style, while the category words that classify
+    // it goes whatever the quote style, while the category words that classify
     // the failure survive.
+    // see packages/commands/test/session-workflow.test.ts
     .replace(/((?:Unexpected|Unrecognized|Unrecognised)\s+(?:token|identifier|number|string|character|end of input)\s+)(?:'[^']*'|"[^"]*")/gi, "$1")
-    // Any remaining double-quoted span is a runtime echo of an operand too.
     .replace(/\s*"[^"]*"/g, "")
     .replace(/\s+in JSON at position \d+(?:\s*\(line \d+ column \d+\))?/gi, "")
     .replace(/\s+at position \d+(?:\s*\(line \d+ column \d+\))?/gi, "")
@@ -141,6 +143,7 @@ function attestationParserCause(error: unknown): string {
   // parser fact at all — never a mask over grammar that was already preserved
   // above, which is why any runtime message with real content yields a
   // non-empty cause here.
+  // see packages/commands/test/session-workflow.test.ts
   const fact = scrubbed !== "" ? scrubbed : "syntax error";
   return location === undefined ? fact : `${fact} (${location})`;
 }
@@ -171,6 +174,7 @@ function resolveRecoverInputs(
   // list and the replacement identity would otherwise be the same session,
   // and the two engine rules (stop evidence vs a current replacement) are
   // contradictory for that input.
+  // see packages/engine/src/application/execution-workflow.ts
   const diagnostics: RefusalDiagnostic[] = [
     ...(priorSession !== undefined && priorSession === sessionId
       ? [{
@@ -213,6 +217,7 @@ function resolveRecoverInputs(
  * code and message; a malformed one names the parser failure. The engine still
  * owns the document's SHAPE, so a readable but invalid attestation remains the
  * engine's own typed refusal.
+ * see packages/commands/test/session-workflow.test.ts
  */
 function readAttestationDocument(pathValue: string): ActivationAttestation {
   if (!isAbsolute(pathValue)) {
@@ -234,7 +239,7 @@ function readAttestationDocument(pathValue: string): ActivationAttestation {
   }
 }
 
-/** The states a launch can observe instead of the workflow's live coordinator. */
+/** The states a launch can observe instead of the workflow's live coordinator. see packages/commands/test/session-workflow.test.ts */
 type BindingState =
   | "no-store"
   | "unregistered"
@@ -358,6 +363,7 @@ export function getSessionCommandDefinitions(): readonly CommandDefinition[] {
         // The inherited launch identity declares the one workflow it may address:
         // a child launched for another lifecycle never becomes this one's
         // coordinator just because it holds a live session id.
+        // see packages/commands/test/session-workflow.test.ts
         const declaredWorkflow = context.executionIdentity?.workflowId;
         if (declaredWorkflow !== undefined && declaredWorkflow !== workflow) {
           return withNavigation(refusalEnvelope({
@@ -378,6 +384,7 @@ export function getSessionCommandDefinitions(): readonly CommandDefinition[] {
               // An adopted close leaves ACTIVE membership exactly like a local
               // close; both collections publish the recorded terminal status,
               // and only a genuinely absent id is unregistered.
+              // see packages/commands/test/session-workflow.test.ts
               const terminal = graph.terminalUnregistered?.find((entry) => entry.id === workflow)
                 ?? graph.terminalAdoptions?.find((entry) => entry.id === workflow);
               observed = terminal === undefined ? "unregistered" : terminal.status;
@@ -389,6 +396,7 @@ export function getSessionCommandDefinitions(): readonly CommandDefinition[] {
               // The read publishes active session rows without an epoch filter,
               // so a row left at an earlier authority generation is visible but
               // authorizes nothing: only the current epoch's binding launches.
+              // see docs/specs/architecture/store-authority.md
               observed = "stale-epoch";
               observedHolder = held.coordinator.sessionId;
             } else if (held.coordinator.sessionId !== claimedId) {
@@ -422,6 +430,7 @@ export function getSessionCommandDefinitions(): readonly CommandDefinition[] {
         // The verified binding is the whole launch fact: the child receives the
         // identity the store already holds, and this route writes no session row,
         // lease or minted substitute.
+        // see packages/commands/test/session-workflow.test.ts
         const identity = withLeafSeat(
           {
             source: context.host === undefined ? "local" : "host",
@@ -450,6 +459,7 @@ export function getSessionCommandDefinitions(): readonly CommandDefinition[] {
           // why: The child derives the fixed root from the main worktree, so run it
           // there when this session already resolved one; the retired env pin
           // no longer carries a root.
+          // see packages/commands/test/session-workflow.test.ts
           const child = await context.effects.spawn({ argv, cwd: root === null ? context.cwd : dirname(root), env, signal: context.signal });
           const childCode = child.signal === null
             ? child.exitCode ?? 0
@@ -470,6 +480,7 @@ export function getSessionCommandDefinitions(): readonly CommandDefinition[] {
           // admission assigned (a missing executable is 127): the launcher
           // reports that admitted outcome in the child-exit envelope instead of
           // flattening it to the launcher's generic refusal code.
+          // see packages/commands/test/session-workflow.test.ts
           const admitted = admittedChildExit(error);
           if (admitted === undefined) {
             if (engineErrorFacts(error).code === undefined) return unexpectedThrowFailure("session.run", error, context);
@@ -537,6 +548,7 @@ export async function executeSessionRecover(raw: unknown, context: InvocationCon
           const identity = withLeafSeat({ source: context.host === undefined ? "local" : "host", sessionId, workflowId: workflow, role: "coordinator" } satisfies ExecutionIdentity, context);
           // The file document is the explicit override; when omitted the
           // engine generates the recovery document inside its own transaction.
+          // see packages/engine/src/application/execution-workflow.ts
           const parsedAttestation = attestationPath === undefined ? undefined : readAttestationDocument(attestationPath);
           const contextForCaller = executionContextFor({ harnessDir: root }, identity);
           const receipt = await recoverExecutionCoordinator(contextForCaller, {
@@ -553,6 +565,7 @@ export async function executeSessionRecover(raw: unknown, context: InvocationCon
             // a computed exit code the caller's union cannot narrow: a relative
             // path stays the usage form (exit 2), and an unreadable or
             // malformed document stays the refused form (exit 1).
+            // see docs/specs/architecture/refusal-recovery.md
             return error.status === "usage"
               ? refusalEnvelope({ command: "workflow.resume", status: "usage", code: error.code, exitCode: 2, message: error.message, recovery: "Correct the rejected workflow or attestation input, then rerun mstar workflow resume --workflow <workflow-id>." })
               : refusalEnvelope({ command: "workflow.resume", status: "refused", code: error.code, exitCode: 1, message: error.message, recovery: "Run mstar status validate, then correct the rejected workflow or attestation input before retrying." });
