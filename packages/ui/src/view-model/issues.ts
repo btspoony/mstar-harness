@@ -78,9 +78,6 @@ export function parseIssueQuery(search: string): IssueQuery {
   const filters: IssueFilters = { ...DEFAULT_ISSUE_FILTERS };
   for (const field of ["disposition", "kind", "severity"] as const) {
     const value = params.get(field);
-    // An empty value is the "Any" option: it clears the filter rather than being an
-    // unknown literal. Without this, choosing Any re-parsed as the default `open` and
-    // silently filtered the list to open issues.
     if (value === "") filters[field] = "";
     else if (value !== null && ACCEPTED[field].includes(value)) filters[field] = value;
   }
@@ -119,8 +116,6 @@ export function activeIssueFilters(filters: IssueFilters): Array<{ field: keyof 
   for (const field of ["kind", "severity", "q"] as const) {
     if (filters[field] !== "") active.push({ field, value: filters[field] });
   }
-  // The default disposition is "open", so it is not a narrowing chip; any other
-  // disposition is.
   if (filters.disposition !== DEFAULT_ISSUE_FILTERS.disposition) {
     active.push({ field: "disposition", value: filters.disposition });
   }
@@ -142,9 +137,7 @@ export type IssueRow = {
   severityEmphasised: boolean;
   disposition: string;
   dispositionTone: Tone;
-  /** The milestone this issue is assigned to, or `null` when it has none. */
   milestoneId: string | null;
-  /** The stored activity timestamp, or the `Date unknown` copy. */
   lastActivity: string;
 };
 
@@ -170,9 +163,7 @@ export type IssueListModel = {
   total: number;
   offset: number;
   pageSize: number;
-  /** 1-based page number, for the pager. */
   page: number;
-  /** Whether a next/previous page exists. */
   hasNext: boolean;
   hasPrevious: boolean;
 };
@@ -233,17 +224,13 @@ export type IssueDetailModel = {
   closedAt: string | null;
   impact: string | null;
   acceptance: string | null;
-  /** Present only when the issue is closed and the store recorded a note. */
   closureNote: string | null;
-  /** The prototype's `Identity keys` panel: the tracker identity, when the store has one. */
   identityKey: string | null;
-  /** The issue row's own revision — the prototype's meta line ends with it. */
   revision: number;
   provider: string | null;
-  /** The prototype's `Occurrences`: one block per recorded event, newest last. */
+  /** The prototype's `Occurrences`: one block per recorded event, newest last. see packages/ui/design-system/prototype.html */
   occurrences: ReadonlyArray<{
     id: number;
-    /** The occurrence's own key, which the prototype prints first in the head row. */
     occurrenceKey: string;
     sourceKind: string;
     sourceIdentity: string;
@@ -252,7 +239,6 @@ export type IssueDetailModel = {
     recordedAt: string;
     evidence: readonly string[];
   }>;
-  /** The prototype's `Disposition history` table: every recorded transition. */
   transitions: ReadonlyArray<{
     from: string | null;
     to: string;
@@ -260,7 +246,6 @@ export type IssueDetailModel = {
     actor: string | null;
     recordedAt: string;
   }>;
-  /** The prototype's `Provenance` table: how this record was imported. */
   provenance: ReadonlyArray<{
     kind: string;
     target: string;
@@ -268,9 +253,7 @@ export type IssueDetailModel = {
     origin: string;
     importedAt: string | null;
   }>;
-  /** The prototype's `Relations` table: what this issue is joined to. */
   relations: ReadonlyArray<{ relation: string; issue: string; title: string | null }>;
-  /** The prototype's `Source` panel: the latest occurrence's own account of itself. */
   source: {
     kind: string;
     identity: string;
@@ -280,7 +263,6 @@ export type IssueDetailModel = {
   } | null;
 };
 
-/** What a relation means from the receiving side (`blocks` → `blocked-by`). */
 const REVERSED_ISSUE_RELATION: Record<string, string> = {
   related: "related",
   blocks: "blocked-by",
@@ -323,8 +305,8 @@ export function issueDetailModel(detail: IssueDetail): IssueDetailModel {
     // The DTO declares this required, but the projection is the source and a record that
     // predates transitions has none: the detail screen threw `detail.transitions.map` on
     // such a record rather than rendering an empty history.
+    // see docs/specs/architecture/store-authority.md
     transitions: (detail.transitions ?? []).map((row) => ({
-      // The prototype prints `—` for the first transition, which has no `from`.
       from: row.fromDisposition ?? null,
       to: row.toDisposition,
       reason: longText(row.reason),
@@ -342,10 +324,10 @@ export function issueDetailModel(detail: IssueDetail): IssueDetailModel {
       // An incoming join means the other issue points at this one, so the stored word
       // describes the wrong direction: a `duplicate-of` row on the original says its
       // duplicate is a duplicate of it.
+      // see packages/ui/design-system/prototype.html
       const incoming = relation.fromIssue !== detail.id;
       return {
         relation: incoming ? (REVERSED_ISSUE_RELATION[relation.relation] ?? relation.relation) : relation.relation,
-        // The row names the other end of the join, not this issue.
         issue: incoming ? relation.fromIssue : (relation.toIssue ?? relation.toRef ?? ""),
         title: relation.title ?? null,
       };
@@ -353,6 +335,7 @@ export function issueDetailModel(detail: IssueDetail): IssueDetailModel {
     // The prototype's Source panel states the NEWEST occurrence's provenance. Both reads
     // return occurrences in ascending id, so this took `[0]` — the oldest — and kept
     // showing the first source after later occurrences were recorded.
+    // see packages/ui/design-system/prototype.html
     source:
       (detail.occurrences ?? []).length === 0
         ? null
