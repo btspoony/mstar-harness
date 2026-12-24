@@ -1219,6 +1219,56 @@ prototype_revision: p1
     expect(approval?.targetRevision).toBe("r1+p2");
   });
 
+  test("reopens owner-confirmed approval when no prototype revision is declared and a prefixed prototype arrives", () => {
+    const harnessDir = makeHarness();
+    const contract = `---
+revision: r1
+confirmation_status: owner-confirmed
+---
+# Undeclared Prototype Contract
+`;
+    writeFixture(harnessDir, "notes/2026-12-23/undeclared-confirmed/goal-contract.md", contract);
+    writeFixture(
+      harnessDir,
+      "notes/2026-12-23/undeclared-confirmed/prototypes/provider-model-picker-p2.html",
+      "<!doctype html><html><body>p2</body></html>\n",
+    );
+    const roots = resolveViewRoots(harnessDir);
+    const packet = packetFor(roots, "notes");
+    const approval = extractPendingDecisions(packet).find((decision) => decision.kind === "approval");
+    expect(approval?.targetRevision).toBe("r1+p2");
+  });
+
+  test("keeps an explicit unranked declared prototype revision over a prefixed prototype", () => {
+    const harnessDir = makeHarness();
+    const contract = `---
+revision: r1
+confirmation_status: owner-confirmed
+prototype_revision: proto-2
+decisions:
+  - key: layout
+    title: Layout
+    prompt: Pick a layout.
+    options:
+      - id: A
+        label: Compact
+        recommended: true
+---
+# Unranked Declared Contract
+`;
+    writeFixture(harnessDir, "notes/2026-12-23/unranked-declared/goal-contract.md", contract);
+    writeFixture(
+      harnessDir,
+      "notes/2026-12-23/unranked-declared/prototypes/provider-model-picker-p3.html",
+      "<!doctype html><html><body>p3</body></html>\n",
+    );
+    const roots = resolveViewRoots(harnessDir);
+    const packet = packetFor(roots, "notes");
+    const decisions = extractDecisions(packet);
+    expect(decisions.some((decision) => decision.kind === "approval")).toBe(false);
+    expect(decisions[0]?.targetRevision).toBe("r1+proto-2");
+  });
+
   test("does not infer prototype revisions from non-boundary filenames", () => {
     const harnessDir = makeHarness();
     const contract = `---

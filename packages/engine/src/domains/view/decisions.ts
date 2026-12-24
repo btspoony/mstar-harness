@@ -112,8 +112,7 @@ function revisionOf(packet: ViewPacket): { contract: string; prototype: string }
     prototype = inferred?.token ?? "";
   } else {
     const declaredRank = prototypeRevisionRank(declared);
-    prototype =
-      inferred !== null && (declaredRank === null || inferred.rank > declaredRank) ? inferred.token : declared;
+    prototype = inferred !== null && declaredRank !== null && inferred.rank > declaredRank ? inferred.token : declared;
   }
   return { contract, prototype };
 }
@@ -160,9 +159,13 @@ export function extractDecisions(packet: ViewPacket): ViewPendingDecision[] {
         options: authoredLock ? [] : optionsOf(item.options),
       });
     }
-    const declaredRank = prototypeRevisionRank(asString(fm.prototype_revision));
+    const declared = asString(fm.prototype_revision);
+    const declaredRank = prototypeRevisionRank(declared);
     const inferredRank = highestPrototypeRevision(packet)?.rank ?? null;
-    const staleConfirmation = declaredRank !== null && inferredRank !== null && inferredRank > declaredRank;
+    const staleConfirmation =
+      declared === undefined
+        ? inferredRank !== null
+        : declaredRank !== null && inferredRank !== null && inferredRank > declaredRank;
     const confirmed =
       (asString(fm.confirmation_status) === "owner-confirmed" && !staleConfirmation) ||
       asString(fm.status) === "locked";
