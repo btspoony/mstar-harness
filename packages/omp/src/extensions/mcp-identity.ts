@@ -94,8 +94,6 @@ export function mcpIdentityInjection(
   declaresSessionId: boolean,
 ): ToolCallEventResult | undefined {
   if (!event.toolName.startsWith(MSTAR_TOOL_PREFIX)) return undefined;
-  // The concrete event union carries per-tool input types; the keyed rules
-  // read it as the plain record it is at runtime.
   const input: unknown = event.input;
   if (!isInputRecord(input)) return undefined;
   if (!declaresSessionId) return undefined;
