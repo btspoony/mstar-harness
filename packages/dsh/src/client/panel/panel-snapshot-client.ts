@@ -3,12 +3,10 @@
  * shared `/api` typert gateway.
  *
  * - `readDigest(...)` — the session digest (`enforcement`, `knowledge`,
- *   `selection`, plus the delivery fallback member). It replaces the retired
- *   5-second poll: the panel reads it when it mounts and after an explicit
- *   action, and nothing here schedules anything.
- * - `readView(...)` — one engine `DashboardView` (plan dsh-panel-unification
- *   Task 4a). A screen reads its own view; the dashboard and this host see the
- *   same DTOs.
+ *   `selection`, plus the delivery fallback member). The panel reads it when it
+ *   mounts and after an explicit action, and nothing here schedules anything.
+ * - `readView(...)` — one engine `DashboardView`. A screen reads its own view;
+ *   the dashboard and this host see the same DTOs.
  *
  * NO STATE, NO TIMER, NO SUBSCRIPTION: this class is an RPC face, not a store.
  * Keeping the reads app-local means two screens reading different views cannot
@@ -17,8 +15,7 @@
  * Every failure mode is an explicit kind (`no-harness`, `unavailable` with a
  * reason); nothing here throws, and an unreadable answer is never a half-parsed
  * payload.
- *
- * @module @mstar-harness/dsh/client/panel/panel-snapshot-client
+ * see packages/dsh/tests/panel-dashboard-view.spec.ts
  */
 
 import type { ConnectionRpcResult } from '@deepseek-ai/dsh-client-connection/client'
@@ -43,7 +40,6 @@ export type MilestoneWriteResult =
   | { readonly ok: true; readonly receipt: unknown }
   | { readonly ok: false; readonly code: string; readonly message: string }
 
-/** Validate one write answer into the closed union; a malformed answer refuses. */
 function parseMilestoneWriteResult(value: unknown): MilestoneWriteResult {
   const row = value as { ok?: unknown; receipt?: unknown; code?: unknown; message?: unknown } | null | undefined
   if (row === null || typeof row !== 'object') return { ok: false, code: 'internal-error', message: 'malformed-answer' }
@@ -67,7 +63,7 @@ export interface MstarPanelSnapshotConnection {
   }
 }
 
-/** The digest read's target: what the host needs to resolve the `{HARNESS_DIR}`. */
+/** The digest read's target: what the host needs to resolve the `{HARNESS_DIR}`. see packages/dsh/tests/panel-snapshot-read.spec.ts */
 interface PanelSnapshotTarget {
   readonly sessionId: string
   readonly cwd: string
@@ -81,7 +77,6 @@ interface PanelSnapshotTarget {
  */
 export const PANEL_READ_DEADLINE_MS = 5_000
 
-/** Guarded string (missing/illegal → null). */
 function str(value: unknown): string | null {
   return typeof value === 'string' && value !== '' ? value : null
 }
@@ -110,6 +105,7 @@ export function parsePanelSnapshotRead(value: unknown): PanelSnapshotRead {
   }
   // No harness root resolved: its OWN kind, so the client renders the dedicated
   // card rather than leaking a wire reason token into the UI.
+  // see packages/dsh/tests/panel-state-rendering.spec.ts
   if (row.kind === 'no-harness') return { kind: 'no-harness' }
   if (row.kind === 'unavailable') return { kind: 'unavailable', reason: str(row.reason) ?? 'malformed-answer' }
   return { kind: 'unavailable', reason: 'malformed-answer' }
@@ -144,9 +140,9 @@ export class MstarPanelSnapshotClient {
   constructor(private readonly connection: MstarPanelSnapshotConnection | undefined) {}
 
   /**
-   * Read the session digest once.
-   * @param target - the asserted session/workspace (ids are server-resolved).
+   * Read the session digest once (ids are server-resolved).
    * @returns the digest, `no-harness`, or an explicit reason.
+   * see packages/dsh/tests/panel-snapshot-read.spec.ts
    */
   async readDigest(target: PanelSnapshotTarget): Promise<PanelSnapshotRead> {
     if (this.connection === undefined) return { kind: 'unavailable', reason: 'no-connection' }
@@ -177,8 +173,7 @@ export class MstarPanelSnapshotClient {
    * ONE request per call and NOTHING else: no state write, no subscription, no
    * visibility gate, and NO TIMER of any kind. Every failure mode is an explicit
    * kind, never a throw.
-   * @param input - the session/workspace assertion plus the view identity.
-   * @returns the engine envelope, `no-harness`, or an explicit reason.
+   * see packages/dsh/tests/panel-dashboard-view.spec.ts
    */
   async readView(input: {
     sessionId: string
@@ -207,10 +202,11 @@ export class MstarPanelSnapshotClient {
   }
 
   /**
-   * ONE milestone write (plan Task 4, contract C1): the same one-shot RPC face
-   * as the reads, with the same per-request deadline and the same closed
-   * answer union. The UI generates a fresh `operationId` per attempt and
-   * issues one write at a time, so nothing queues here.
+   * ONE milestone write (contract C1): the same one-shot RPC face as the reads,
+   * with the same per-request deadline and the same closed answer union. The UI
+   * generates a fresh `operationId` per attempt and issues one write at a time,
+   * so nothing queues here.
+   * see packages/dsh/tests/panel-milestone-write.spec.ts
    */
   private async milestoneWrite(endpoint: string, args: Record<string, unknown>): Promise<MilestoneWriteResult> {
     if (this.connection === undefined) return { ok: false, code: 'transport-error', message: 'no-connection' }
@@ -224,6 +220,7 @@ export class MstarPanelSnapshotClient {
         // Only the transport's own `gateway/*` family decides the write is
         // final; any other envelope code stays `transport-error` so the retry
         // channel (panel-shell) keeps the id and replays the receipt.
+        // see packages/dsh/tests/panel-milestone-write.spec.ts
         const code = str(error?.code)
         const finalCode = code !== null && code.startsWith('gateway/') ? code : 'transport-error'
         // shortcut: only the literal `transport-error` is ambiguous to the
@@ -248,7 +245,6 @@ export class MstarPanelSnapshotClient {
     }
   }
 
-  /** Create one milestone (engine `addMilestone`). */
   milestoneAdd(args: {
     sessionId: string
     cwd: string
@@ -258,7 +254,6 @@ export class MstarPanelSnapshotClient {
     return this.milestoneWrite(MILESTONE_ADD_ENDPOINT, args as Record<string, unknown>)
   }
 
-  /** Edit one milestone (engine `updateMilestone`). */
   milestoneUpdate(args: {
     sessionId: string
     cwd: string
@@ -269,7 +264,6 @@ export class MstarPanelSnapshotClient {
     return this.milestoneWrite(MILESTONE_UPDATE_ENDPOINT, args as Record<string, unknown>)
   }
 
-  /** Remove one EMPTY milestone (engine `removeMilestone`; the refusal is the engine's). */
   milestoneRemove(args: {
     sessionId: string
     cwd: string
@@ -279,7 +273,6 @@ export class MstarPanelSnapshotClient {
     return this.milestoneWrite(MILESTONE_REMOVE_ENDPOINT, args as Record<string, unknown>)
   }
 
-  /** Assign — or, with `milestoneId: null`, unassign — one issue (engine `assignIssueMilestone`). */
   milestoneAssign(args: {
     sessionId: string
     cwd: string

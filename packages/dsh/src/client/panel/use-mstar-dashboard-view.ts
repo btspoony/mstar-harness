@@ -1,13 +1,11 @@
 /**
- * The panel's per-view read hook (plan dsh-panel-unification Task 4a): ONE read
- * per view identity, plus an explicit `reload()`.
+ * The panel's per-view read hook: ONE read per view identity, plus an explicit
+ * `reload()`.
  *
  * NO interval, NO visibility gate, NO shared store: the answer belongs to the
  * component that asked, so two screens reading different views cannot overwrite
- * each other, and the read is scheduled exactly once per identity (see
- * `once-reader.ts` for why this is render-safe).
- *
- * @module @mstar-harness/dsh/client/panel/use-mstar-dashboard-view
+ * each other, and the read is scheduled exactly once per identity.
+ * see packages/dsh/tests/panel-dashboard-view.spec.ts
  */
 
 import { useState } from 'react'
@@ -22,13 +20,9 @@ export type MstarDashboardViewState =
   | DashboardViewRead
 
 interface MstarDashboardViewSeats {
-  /** The plugin-bound client (absent in a composition without a transport). */
   readonly client: MstarPanelSnapshotClient | undefined
-  /** The wire session identity, or null when none resolved yet. */
   readonly sessionId: string | null
-  /** The session's workspace directory (the host cross-checks it). */
   readonly cwd: string | null
-  /** The engine view to read; null asks for nothing (an unbound session). */
   readonly view: string | null
   readonly params?: Record<string, string | undefined>
   readonly id?: string
@@ -51,6 +45,7 @@ export function useMstarDashboardView(seats: MstarDashboardViewSeats): {
     : `${sessionId}\u0000${cwd}\u0000${view}\u0000${id ?? ''}\u0000${paramsKey}`
   const [reader] = useState(() => cachedReader<DashboardViewRead>(client, key, () => new OnceReader<DashboardViewRead>()))
   // Rebuilt every render from THIS render's props (view/id/params included).
+  // see packages/dsh/tests/panel-dashboard-view.spec.ts
   return useOnceReader(reader, key, client, (face) => face.readView({
     sessionId: sessionId ?? '',
     cwd: cwd ?? '',

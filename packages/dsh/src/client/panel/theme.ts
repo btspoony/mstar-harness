@@ -1,19 +1,14 @@
 /**
- * The host's COLOUR SCHEME, resolved for the product (plan dsh-panel-unification
- * Task 5, compass constraint 4).
+ * The host's colour scheme, resolved for the product.
  *
  * The unified product keeps its own `--ms-*` values in both schemes; only the
- * scheme is inherited. Aliasing `--ms-*` onto the host's palette would make the
- * panel look like the host instead of the product — and the host has no alias at
- * all for the roles the design needs (the purple terminal-lifecycle accent, the
- * five status tones). So this module answers ONE question: is the host light or
- * dark? The product's `[data-ms-theme="dark"]` token block does the rest.
- *
- * `ctx.theme.getTheme()` publishes an immutable `ThemeSnapshot` whose
- * `active.colorScheme` is the resolved scheme (the host switches
- * `body[data-ds-dark-theme]` from that same field, never from the theme id).
- *
- * @module @mstar-harness/dsh/client/panel/theme
+ * scheme is inherited. The host has no aliases for the roles the design needs
+ * (the purple terminal-lifecycle accent, the five status tones), so aliasing
+ * `--ms-*` onto the host's palette would make the panel look like the host
+ * instead of the product. `ctx.theme.getTheme()` publishes the resolved scheme
+ * on `active.colorScheme` (never the theme id), and the product's
+ * `[data-ms-theme="dark"]` token block does the rest.
+ * see packages/dsh/tests/theme-locale.spec.ts
  */
 
 /** The two schemes the shared token set declares. */
@@ -28,7 +23,7 @@ export type HostThemeFace = {
   subscribe(listener: () => void): () => void
 }
 
-/** The structural face of the host's theme service (no host value import). */
+/** The structural face of the host's theme service (no host value import; see packages/dsh/tests/build-client-bundle.spec.ts). */
 type HostThemeService = {
   getTheme(): { readonly active?: { readonly colorScheme?: unknown } }
 }

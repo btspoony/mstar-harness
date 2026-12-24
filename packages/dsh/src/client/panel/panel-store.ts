@@ -3,7 +3,6 @@ import { defineStore } from '@deepseek-ai/dsh-client-store'
 /** The three collaboration destinations, in nav order. */
 export type PanelDestination = 'overview' | 'issues' | 'milestones'
 
-/** Legal destinations, in nav order. */
 const DESTINATIONS: readonly PanelDestination[] = ['overview', 'issues', 'milestones']
 
 /**

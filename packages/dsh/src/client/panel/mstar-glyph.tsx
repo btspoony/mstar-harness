@@ -1,12 +1,11 @@
 /**
- * The panel's own inline glyph (plan sidebar §L1.3): the icon the guide
- * capsule draws before its title, and the chip title seat draws before the
- * captured tab title. Deliberately NOT imported from
+ * The panel's own inline glyph: the icon the guide capsule and the chip title
+ * seat draw before their title. Deliberately NOT imported from
  * `@deepseek-ai/dsh-client-ui-primitives` — dynamic client plugins may not
  * import runtime values from other client plugins (types only), and the
  * client bundle's purity gate rejects `@deepseek-ai/*` value imports — so the
- * glyph is our own `<svg>` on `currentColor`, `IconProps`-shaped like the
- * shipped `CompassGlyph`/`CubeGlyph`.
+ * glyph is our own `<svg>` on `currentColor`.
+ * see packages/dsh/tests/build-client-bundle.spec.ts
  */
 
 import type { IconProps } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -30,7 +29,6 @@ export function MstarGlyph({ size = 16, className }: IconProps) {
       viewBox='0 0 512 512'
       aria-hidden='true'
     >
-      {/* Brand star path from assets/logo.svg (verbatim), colored via currentColor. */}
       <path fill='currentColor' d='M256 72l36 140 140 36-140 36-36 156-36-156-140-36 140-36 36-140z' />
     </svg>
   )

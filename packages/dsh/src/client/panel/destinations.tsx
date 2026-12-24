@@ -28,7 +28,7 @@ import type { MstarDashboardViewState } from './use-mstar-dashboard-view.ts'
 import { overviewPayload, refusalState } from './read-envelope.ts'
 import css from './panel.module.css'
 
-/** A destination whose read has no answer yet (or failed) says so, never blank. */
+/** A destination whose read has no answer yet (or failed) says so, never blank. see packages/dsh/tests/panel-state-rendering.spec.ts */
 function ReadState({ state, copy }: { state: MstarDashboardViewState; copy: Copy }): React.ReactElement | null {
   if (state.kind === 'ok') return null
   if (state.kind === 'no-harness') return <Notice reason={copy.state.absent.body} />
@@ -71,7 +71,6 @@ export function issuesTrendCopy(copy: Copy) {
   }
 }
 
-/** `Issues`' copy object (the screen's own absence families). */
 function issuesCopy(copy: Copy) {
   return {
     ...copy.issues,
@@ -84,20 +83,18 @@ function issuesCopy(copy: Copy) {
   }
 }
 
-/** The vocabularies the issue filter offers (the engine's closed sets, via the shared UI export). */
 const ISSUE_OPTIONS = {
   disposition: DISPOSITIONS,
   kind: ISSUE_KINDS,
   severity: SEVERITIES,
 }
 
-/** One destination's props: its read state, the locale and its interactive seat. */
 type DestinationProps = {
   readonly state: MstarDashboardViewState
   readonly locale: Locale
   readonly query?: IssueQuery
   readonly onQueryChange?: (query: IssueQuery) => void
-  /** Open one record from the list (the shell owns the open record). */
+  /** Open one record from the list (the shell owns the open record). see packages/dsh/tests/panel-navigation.spec.ts */
   readonly onOpen?: (id: string) => void
   readonly trend?: IssueFlowSeries | null
 }
@@ -140,7 +137,6 @@ export function IssuesDestination({ state, locale, query, onQueryChange, onOpen,
   )
 }
 
-/** The Milestones destination's props: its read plus the write channel and assign picker. */
 type MilestonesDestinationProps = DestinationProps & {
   readonly writes?: MilestoneWriteSurface
   readonly assignableIssues?: AssignableIssuesRead
@@ -185,8 +181,6 @@ export function MilestonesDestination({
     </div>
   )
 }
-
-/* ------------------------------- detail routes ------------------------------- */
 
 /** The single detail view a destination can open. */
 export type DetailView = 'issue-detail'

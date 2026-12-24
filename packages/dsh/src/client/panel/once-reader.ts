@@ -2,20 +2,17 @@
  * One-shot read state, render-safe and timer-free.
  *
  * WHY a tiny external store instead of `useState` + `useEffect`: a read effect
- * never runs under server rendering (`renderToStaticMarkup`), so a seat mounted
- * in a test stayed in its "waiting" arm forever and the transport states were
- * untestable. This reader starts the read on first use (a microtask, never
- * during render), notifies subscribers when the answer lands, and does nothing
- * else: no interval, no visibility gate, no re-read unless the identity changes
- * or `reload()` is called.
- *
- * @module @mstar-harness/dsh/client/panel/once-reader
+ * never runs under server rendering (`renderToStaticMarkup`). This reader starts
+ * the read on first use (a microtask, never during render), notifies
+ * subscribers when the answer lands, and does nothing else: no interval, no
+ * visibility gate, no re-read unless the identity changes or `reload()` is
+ * called.
+ * see packages/dsh/tests/panel-dashboard-view.spec.ts
  */
 
 import { useCallback, useState, useSyncExternalStore } from 'react'
 import type { MstarPanelSnapshotClient } from './panel-snapshot-client.ts'
 
-/** The three states of one requested read, plus the closed answer kinds. */
 type OnceState<T extends { kind: string }> =
   | { readonly kind: 'waiting' }
   | { readonly kind: 'loading' }
@@ -32,13 +29,12 @@ export class OnceReader<T extends { kind: string }> {
    * props (`cwd`, `view`, `id`), never with the props of the render that
    * created it — the first render often has none (`waiting`), and a captured
    * closure would fire `readView({ cwd: '', view: '' })` forever.
+   * see packages/dsh/tests/panel-dashboard-view.spec.ts
    */
   private read: ((client: MstarPanelSnapshotClient) => Promise<T>) | null = null
 
-  /** Current snapshot (stable reference until an answer lands). */
   readonly getSnapshot = (): OnceState<T> => this.state
 
-  /** Subscribe to answers; stable identity for `useSyncExternalStore`. */
   readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
     return () => { this.listeners.delete(listener) }
@@ -51,6 +47,7 @@ export class OnceReader<T extends { kind: string }> {
    * arm (no listener exists yet) and schedules the request as a microtask.
    * @param key - the identity string; a new key is a new read.
    * @param client - the transport face, or undefined when none is injected.
+   * see packages/dsh/tests/panel-dashboard-view.spec.ts
    */
   begin(
     key: string | null,
@@ -61,6 +58,7 @@ export class OnceReader<T extends { kind: string }> {
     // the identity may be unchanged while the props behind the read are not
     // (a re-render with a resolved `cwd`), and a stale closure is exactly the
     // defect this ordering prevents.
+    // see packages/dsh/tests/panel-dashboard-view.spec.ts
     this.read = read
     if (key === null || client === undefined) {
       if (this.state.kind !== 'waiting') this.write({ kind: 'waiting' })
@@ -76,12 +74,12 @@ export class OnceReader<T extends { kind: string }> {
       if (read === null) return
       void read(client).then((answer) => {
         // A superseded answer (the identity moved) never lands.
+        // see packages/dsh/tests/panel-dashboard-view.spec.ts
         if (this.key === requested) this.write(answer)
       })
     })
   }
 
-  /** Read the current identity again (an explicit retry, a pick). */
   reload(): void {
     this.key = null
   }
@@ -97,6 +95,7 @@ export class OnceReader<T extends { kind: string }> {
  * a later remount of the same seat reuse one answer instead of re-reading, which
  * is also what lets a server-rendered tree observe a settled read. A new client
  * (a reloaded plugin, a test) starts from an empty cache.
+ * see packages/dsh/tests/panel-state-rendering.spec.ts
  */
 const READERS = new WeakMap<object, Map<string, OnceReader<{ kind: string }>>>()
 
@@ -144,7 +143,8 @@ export function useOnceReader<T extends { kind: string }>(
     setNonce((value) => value + 1)
   }, [reader])
   // The call belongs in the render path: it must also run under SSR, and it is
-  // idempotent per identity (see `begin`).
+  // idempotent per identity.
+  // see packages/dsh/tests/panel-dashboard-view.spec.ts
   reader.begin(nonce === 0 ? key : `${key ?? ''}#${nonce}`, client, read)
   const state = useSyncExternalStore(reader.subscribe, reader.getSnapshot, reader.getSnapshot)
   return { state, reload }
