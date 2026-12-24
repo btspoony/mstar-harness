@@ -20,7 +20,7 @@ export const tracksSchema = z.array(
 
 // see packages/engine/src/domains/workflow/delivery-check.ts deliveryTreeCheck - these bounds mirror its admitted options.
 const DELIVERY_CHECK_MAX_TIMEOUT_MS = 2_147_483_647;
-// Zod `.regex(/^[^\u0000]*$/u)` emits a non-RE2 pattern in JSON Schema that breaks Go/RE2 MCP hosts (such as `agy`);
+// see packages/commands/src/worktree-payload.test.ts - Zod `.regex(/^[^\u0000]*$/u)` emits a non-RE2 pattern in JSON Schema that breaks Go/RE2 MCP hosts (such as `agy`);
 // `.refine` keeps the runtime NUL-byte rejection without emitting a `pattern` keyword.
 const nulFreeString = (member: string, description: string) =>
   z.string({ error: () => `deliveryCheck.${member} must be a string without a NUL byte` })
