@@ -91,6 +91,7 @@ export type FoldMember = Readonly<{
    * payload-composed transport view) keeps the family contract a field index —
    * one action's nested payload shape is `mstar_schema` detail, and repeating
    * it in every family schema is the duplication this fold removes.
+   * see packages/cli/test/mcp-fold.test.ts
    */
   input: Readonly<Record<string, unknown>>;
   /**
@@ -98,6 +99,7 @@ export type FoldMember = Readonly<{
    * connection, present only when the member declares one and the connection
    * identity is not locked. It is a transport field, not a member input field,
    * so it is injected here exactly as the per-command route did.
+   * see packages/cli/test/mcp-identity.test.ts
    */
   selector?: Readonly<{ key: string }>;
 }>;
@@ -110,10 +112,10 @@ export type FoldMember = Readonly<{
  * selected action does not declare), and the transport reads it to refuse a
  * supplied selector instead of letting the action's schema strip it silently,
  * and to name the actions that do accept it in the recovery.
+ * see packages/cli/test/mcp-fold.test.ts
  */
 type FamilySelector = Readonly<{
   key: string;
-  /** The actions that declare this selector, in declaration order. */
   actions: readonly string[];
 }>;
 
@@ -129,6 +131,7 @@ export type FoldedFamilyTool = Readonly<{
    * key listed here is published on the family tool (properties AND the
    * `x-mstar-selectors` index); a key whose action list does not contain the
    * selected action must be refused before admission.
+   * see packages/cli/test/mcp-fold.test.ts
    */
   selectors: readonly FamilySelector[];
   /**
@@ -142,6 +145,7 @@ export type FoldedFamilyTool = Readonly<{
    * schema (strip mode), so a key the member does not declare disappears
    * without a diagnostic, and a stripped filter reads exactly like an applied
    * one.
+   * see packages/cli/test/mcp-fold.test.ts
    */
   acceptedFields: ReadonlyMap<string, readonly string[]>;
   /** The published JSON schema: the merged member fields, plus `action` for a multi-member family; see docs/specs/architecture/object-first-command-surface.md. */
@@ -171,6 +175,7 @@ export function publishedTriple(tool: FoldedFamilyTool): PublishedToolTriple {
  * shared with the rendered contract (`schema-branches.ts`), so the family index
  * and the CLI/payload contract can never disagree about which keywords publish
  * fields.
+ * see packages/cli/test/mcp-fold.test.ts
  */
 function publishedFields(input: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> {
   return Object.fromEntries(inputFields(input));
@@ -193,6 +198,7 @@ function requiredFields(input: Readonly<Record<string, unknown>>): readonly stri
  * field); a single-branch union is not a selector. The requirement is published
  * in the compact per-action line, not as a family-level `anyOf`: `anyOf` would
  * say "at least one", which admits the two-selector call admission refuses.
+ * see packages/cli/test/mcp-fold.test.ts
  */
 function selectorAlternatives(input: Readonly<Record<string, unknown>>): readonly string[] {
   if (requiredFields(input).length > 0) return [];
@@ -214,6 +220,7 @@ function selectorAlternatives(input: Readonly<Record<string, unknown>>): readonl
  * publishable: the first declaration is the union's shape, a stricter sibling
  * refuses a value at admission naming that field, and no enumerated value is
  * advertised that the sibling rejects.
+ * see packages/cli/test/mcp-fold.test.ts
  */
 function conflictingDeclarations(first: Readonly<Record<string, unknown>>, other: Readonly<Record<string, unknown>>): boolean {
   const same = (key: string) => JSON.stringify(first[key]) === JSON.stringify(other[key]);
@@ -233,9 +240,6 @@ function familyDescription(
   members.forEach((member, index) => {
     const required = requiredFields(member.input);
     const alternatives = selectorAlternatives(member.input);
-    // A payload contract is member detail, not a field requirement: naming it
-    // here keeps the per-action line honest without repeating the nested shape
-    // in every family schema. `mstar_schema` is the discovery path.
     const payload = Object.keys(member.definition.payloads ?? {}).length === 0 ? "" : "; payload via mstar_schema";
     const requirement = alternatives.length > 0
       ? `exactly one of ${alternatives.join(", ")}`
@@ -244,9 +248,6 @@ function familyDescription(
     const groupNote = group === undefined ? "" : `; ${group.when}`;
     lines.push(single ? `Input: ${requirement}${payload}${groupNote}` : `- ${actions[index]}: ${requirement}${payload}${groupNote}`);
   });
-  // A field the family cannot publish without contradicting one of its actions
-  // is named here instead: the caller still learns it exists, and the per-action
-  // contract stays the `mstar_schema` call the next line points at.
   if (perAction.length > 0) lines.push(`Varies by action: ${perAction.join(", ")} (mstar_schema).`);
   // The pointer names the id SHAPE, not only one example: the detail command
   // takes `<family>.<action>`, and a reader who needs another action must be
@@ -255,6 +256,7 @@ function familyDescription(
   // The example is the member's OWN id, never a rebuilt `<family>.<action>`,
   // so a family name that is not its id prefix cannot advertise an id that does
   // not exist.
+  // see packages/cli/test/mcp-fold.test.ts
   const example = members[0]!.definition.id;
   lines.push(single
     ? `Fields: mstar_schema {"command":"${example}"}.`
@@ -322,13 +324,8 @@ export function foldFamilyTools(members: readonly FoldMember[]): readonly Folded
     }
     for (const [index, member] of group.entries()) {
       const fields = publishedFields(member.input);
-      // The member's OWN field set, recorded before the union merge below: the
-      // transport refuses a supplied key outside it instead of letting the
-      // selected action's schema strip the value silently.
       acceptedFields.set(actions[index]!, Object.keys(fields));
       for (const [key, property] of Object.entries(fields)) {
-        // The family selector owns the name: a member field that shadowed it
-        // would be published away silently, so publication refuses instead.
         if (key === "action") {
           throw new Error(`${family}: ${member.definition.id} declares an "action" input, which the family selector owns`);
         }
@@ -343,6 +340,7 @@ export function foldFamilyTools(members: readonly FoldMember[]): readonly Folded
       // requirement help, instead of competing with the member fields. The
       // accepting actions are recorded because the family schema cannot say
       // per action what the transport must refuse.
+      // see packages/cli/test/mcp-fold.test.ts
       const selector = member.selector;
       if (selector === undefined) continue;
       const accepting = selectors.get(selector.key) ?? [];
@@ -358,13 +356,7 @@ export function foldFamilyTools(members: readonly FoldMember[]): readonly Folded
         });
       }
     }
-    // A field the family cannot publish for every action is withheld from the
-    // union schema rather than published with one action's declaration: the
-    // description names it and `mstar_schema` carries the per-action shape.
     for (const key of perAction) delete properties[key];
-    // Derived once: the transport refuses a supplied selector by this map, and
-    // the published index states the same per-action fact to a host that fills
-    // the selector before the call.
     const familySelectors = [...selectors].map(([key, accepting]) => ({ key, actions: accepting }));
     const required = single ? requiredFields(group[0]!.input) : ["action"];
     tools.push({
@@ -387,11 +379,6 @@ export function foldFamilyTools(members: readonly FoldMember[]): readonly Folded
   return tools;
 }
 
-/**
- * The real definition a folded call selects: the member publishing `action`.
- * `undefined` is an unknown action, which the caller must refuse with the
- * family's action list.
- */
 function definitionForAction(family: FoldedFamilyTool, action: string): CommandDefinition | undefined {
   return family.definitions.find((definition) => actionOf(definition.id) === action);
 }
