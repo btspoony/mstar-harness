@@ -1596,6 +1596,11 @@ describe("app.ts Quick Notes main view", () => {
     renderMainTabBar: () => string;
     renderMainContentHtml: (packet: ClientPacket) => string;
     applyInitialTargetResolution: (loc: ParsedLoc) => void;
+    bindEvents: () => void;
+    selectPacket: (bundleId: string) => void;
+    selectFile: (bundleId: string, relPath: string) => Promise<void>;
+    jumpNextPending: () => void;
+    refreshFromServer: () => Promise<void>;
   };
 
   function getRuntime(): QuickNotesRuntime {
@@ -1857,5 +1862,308 @@ describe("app.ts Quick Notes main view", () => {
       expect(dictionaries.en[key]?.trim().length).toBeGreaterThan(0);
     }
     expect(Object.keys(dictionaries.zh).sort()).toEqual(Object.keys(dictionaries.en).sort());
+  });
+
+  test("6. zh recorded items localize engine approval/steering titles, keep authored titles verbatim, and keep orphan receipt action (F-002)", () => {
+    const rt = getRuntime();
+    const packet = samplePacket();
+    const engineApproval = choiceDecision({
+      id: "notes:2026-12-25/qn-demo::approve",
+      decisionKey: "approve",
+      kind: "approval",
+      approvalFile: "goal-contract.md",
+      title: "Approve goal-contract.md at r1+p2.",
+      targetRevision: "r1+p2",
+    });
+    const engineSteering = choiceDecision({
+      id: "notes:2026-12-25/qn-demo::steering:SM-9",
+      decisionKey: "steering:SM-9",
+      kind: "steering",
+      title: "Steering Memo SM-9",
+      targetRevision: "p2",
+    });
+    const authored = choiceDecision({
+      id: "notes:2026-12-25/qn-demo::recorded-choice",
+      decisionKey: "recorded-choice",
+      title: "Authored recorded title / 作者原文",
+    });
+    const decisions = [engineApproval, engineSteering, authored];
+    const orphanAction = "custom-orphan-decision";
+    const receipts: TestReceipt[] = [
+      ...decisions.map((d, i) => ({
+        id: `OD-00${i + 1}`,
+        recordId: `rec-${i + 1}`,
+        decisionId: d.id,
+        bundleId: d.bundleId,
+        targetRevision: d.targetRevision,
+        action: "approve",
+        note: "",
+        timestamp: "2026-12-25T10:00:00.000Z",
+        status: "active" as const,
+      })),
+      {
+        id: "OD-099",
+        recordId: "rec-orphan",
+        decisionId: "notes:2026-12-25/qn-demo::removed-decision",
+        bundleId: packet.bundleId,
+        targetRevision: "r1",
+        action: orphanAction,
+        note: "",
+        timestamp: "2026-12-25T11:00:00.000Z",
+        status: "active",
+      },
+    ];
+
+    withState(rt, { ...baseState(packet, decisions, receipts), locale: "zh" }, () => {
+      const zhHtml = rt.renderQuickNotesHtml(packet);
+      expect(zhHtml).toContain(dictionaries.zh.approvalGoalContractTitle);
+      expect(zhHtml).toContain(`${dictionaries.zh.steeringMemoPrefix} SM-9`);
+      expect(zhHtml).not.toContain("Approve goal-contract.md at r1+p2.");
+      expect(zhHtml).not.toContain(">Steering Memo SM-9<");
+      expect(zhHtml).toContain(authored.title);
+      expect(zhHtml).toContain(`<span class="qn-item-title">${orphanAction}</span>`);
+    });
+    withState(rt, { ...baseState(packet, decisions, receipts), locale: "en" }, () => {
+      const enHtml = rt.renderQuickNotesHtml(packet);
+      expect(enHtml).toContain("Approve goal-contract.md at r1+p2.");
+      expect(enHtml).toContain("Steering Memo SM-9");
+      expect(enHtml).toContain(authored.title);
+    });
+  });
+
+  function transitionBaseState(
+    packets: ClientPacket[],
+    activePacket: ClientPacket,
+    decisions: TestDecision[],
+  ): Record<string, unknown> {
+    return {
+      ...baseState(activePacket, decisions, []),
+      packets,
+      pins: [],
+      theme: "light",
+      device: "desktop",
+      navOpen: false,
+      drawerOpen: false,
+      drawerTab: "decisions",
+      search: "",
+      root: "all",
+      pendingOnly: false,
+      sidebarVisibleCount: 50,
+      processGroupsOpen: new Set<string>(),
+      lastSpotlightId: null,
+      records: [],
+      sseConnected: false,
+      autoRefresh: false,
+      sseDirty: false,
+    };
+  }
+
+  async function withDomEvents(
+    rt: QuickNotesRuntime,
+    run: (
+      dispatch: (type: string, event: Record<string, unknown>) => void,
+      mainHtml: () => string,
+    ) => Promise<void>,
+  ): Promise<void> {
+    const originalDocument = (globalThis as { document?: unknown }).document;
+    const originalWindow = (globalThis as { window?: unknown }).window;
+    const originalRaf = globalThis.requestAnimationFrame;
+    const listeners = new Map<string, Array<(event: Record<string, unknown>) => void>>();
+    const addListener = (type: string, fn: (event: Record<string, unknown>) => void) => {
+      const list = listeners.get(type) ?? [];
+      list.push(fn);
+      listeners.set(type, list);
+    };
+    const makeStubEl = () => ({
+      id: "",
+      innerHTML: "",
+      textContent: "",
+      value: "",
+      className: "",
+      type: "",
+      placeholder: "",
+      disabled: false,
+      scrollTop: 0,
+      hidden: false,
+      style: {} as Record<string, string>,
+      dataset: {} as Record<string, string>,
+      classList: { add: () => undefined, remove: () => undefined, toggle: () => undefined, contains: () => false },
+      setAttribute: () => undefined,
+      getAttribute: () => null,
+      addEventListener: () => undefined,
+      insertAdjacentElement: () => undefined,
+      appendChild: () => undefined,
+      scrollIntoView: () => undefined,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      closest: () => null,
+    });
+    type StubEl = { id: string; innerHTML: string } & Record<string, unknown>;
+    const elements = new Map<string, StubEl>();
+    const documentStub = {
+      title: "",
+      documentElement: { dataset: {} as Record<string, string>, lang: "", classList: { toggle: () => undefined }, setAttribute: () => undefined },
+      getElementById: (id: string) => {
+        let el = elements.get(id);
+        if (!el) {
+          el = makeStubEl();
+          el.id = id;
+          elements.set(id, el);
+        }
+        return el;
+      },
+      createElement: () => makeStubEl(),
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener: addListener,
+    };
+    (globalThis as { document?: unknown }).document = documentStub;
+    (globalThis as { window?: unknown }).window = { addEventListener: () => undefined };
+    globalThis.requestAnimationFrame = ((cb: (time: number) => void) => {
+      cb(0);
+      return 0;
+    }) as typeof requestAnimationFrame;
+    try {
+      rt.bindEvents();
+      const dispatch = (type: string, event: Record<string, unknown>) => {
+        for (const fn of listeners.get(type) ?? []) fn(event);
+      };
+      const mainHtml = () => documentStub.getElementById("main-content").innerHTML;
+      await run(dispatch, mainHtml);
+      const { promise, resolve } = Promise.withResolvers<void>();
+      setImmediate(resolve);
+      await promise;
+    } finally {
+      if (originalDocument === undefined) delete (globalThis as { document?: unknown }).document;
+      else (globalThis as { document?: unknown }).document = originalDocument;
+      if (originalWindow === undefined) delete (globalThis as { window?: unknown }).window;
+      else (globalThis as { window?: unknown }).window = originalWindow;
+      globalThis.requestAnimationFrame = originalRaf;
+    }
+  }
+
+  function fakeButton(options: { id?: string; dataset?: Record<string, string> }): unknown {
+    const dataset = options.dataset ?? {};
+    const id = options.id ?? "";
+    const el = {
+      id,
+      dataset,
+      tagName: "BUTTON",
+      getAttribute: () => null,
+      closest(selector: string): unknown {
+        if (selector.startsWith("#")) return selector.slice(1) === id ? el : null;
+        const match = /^\[data-([a-z-]+)\]$/.exec(selector);
+        if (!match) return null;
+        const key = match[1]!.replace(/-([a-z])/g, (_m, ch: string) => ch.toUpperCase());
+        return dataset[key] !== undefined ? el : null;
+      },
+    };
+    return el;
+  }
+
+  test("7. Next pending click and n shortcut from Quick Notes land in Full notes with the focused decision card (F-001, F-003)", async () => {
+    const rt = getRuntime();
+    const packet = samplePacket();
+    const first = choiceDecision({ title: "First pending choice" });
+    const second = choiceDecision({
+      id: "notes:2026-12-25/qn-demo::cta",
+      decisionKey: "cta",
+      title: "Second pending choice",
+    });
+    const decisions = [first, second];
+
+    await withStateAsync(rt, transitionBaseState([packet], packet, decisions), async () => {
+      await withDomEvents(rt, async (dispatch, mainHtml) => {
+        const click = (target: unknown) => dispatch("click", { target, preventDefault: () => undefined });
+
+        click(fakeButton({ id: "next-pending-btn" }));
+        expect(rt.state.mainView).toBe("full");
+        expect(rt.state.focusedDecisionId).toBe(first.id);
+        expect(mainHtml()).toContain(`id="dcard-${first.id}"`);
+        expect(mainHtml()).toContain("is-focused");
+        expect(mainHtml()).not.toContain('data-quick-notes="1"');
+
+        rt.state.mainView = "quick";
+        rt.state.focusedDecisionId = null;
+        rt.state.lastSpotlightId = first.id;
+        dispatch("keydown", {
+          key: "n",
+          target: { tagName: "BODY" },
+          metaKey: false,
+          ctrlKey: false,
+          altKey: false,
+          preventDefault: () => undefined,
+        });
+        expect(rt.state.mainView).toBe("full");
+        expect(rt.state.focusedDecisionId).toBe(second.id);
+        expect(mainHtml()).toContain(`id="dcard-${second.id}"`);
+        expect(rt.renderMainTabBar()).toContain('role="tab" aria-selected="true" data-main-tab="full"');
+
+        rt.state.mainView = "quick";
+        rt.state.focusedDecisionId = null;
+        click(fakeButton({ dataset: { focusDecision: second.id } }));
+        expect(rt.state.mainView).toBe("full");
+        expect(rt.state.focusedDecisionId).toBe(second.id);
+        expect(mainHtml()).toContain(`id="dcard-${second.id}"`);
+      });
+    });
+  });
+
+  async function withStateAsync(
+    rt: QuickNotesRuntime,
+    patch: Record<string, unknown>,
+    run: () => Promise<void>,
+  ): Promise<void> {
+    const saved = new Map<string, unknown>();
+    for (const key of Object.keys(patch)) saved.set(key, rt.state[key]);
+    Object.assign(rt.state, patch);
+    try {
+      await run();
+    } finally {
+      for (const [key, value] of saved) rt.state[key] = value;
+    }
+  }
+
+  test("8. mainView transitions via click dispatch: tab switch, file select, packet switch reset, and refresh preservation (F-003)", async () => {
+    const rt = getRuntime();
+    const packetA = samplePacket();
+    const packetB: ClientPacket = {
+      ...samplePacket(),
+      bundleId: "notes:2026-12-25/qn-other",
+      relPath: "2026-12-25/qn-other",
+      title: "Other Packet",
+      files: [{ relPath: "2026-12-25/qn-other/goal-contract.md", kind: "markdown" }],
+    };
+    const pending = choiceDecision();
+
+    await withStateAsync(rt, transitionBaseState([packetA, packetB], packetA, [pending]), async () => {
+      await withDomEvents(rt, async (dispatch) => {
+        const click = (target: unknown) => dispatch("click", { target, preventDefault: () => undefined });
+        expect(rt.state.mainView).toBe("quick");
+
+        click(fakeButton({ dataset: { mainTab: "full" } }));
+        expect(rt.state.mainView).toBe("full");
+        click(fakeButton({ dataset: { mainTab: "quick" } }));
+        expect(rt.state.mainView).toBe("quick");
+
+        const secondFile = packetA.files[1]!;
+        click(fakeButton({ dataset: { selectFile: `${packetA.bundleId}|${secondFile.relPath}` } }));
+        expect(rt.state.mainView).toBe("full");
+        expect(rt.state.activeFileRel).toBe(secondFile.relPath);
+
+        rt.state.mainView = "full";
+        click(fakeButton({ dataset: { selectPkt: packetB.bundleId } }));
+        expect(rt.state.mainView).toBe("quick");
+        expect(rt.state.activePacketId).toBe(packetB.bundleId);
+
+        await rt.refreshFromServer();
+        expect(rt.state.mainView).toBe("quick");
+
+        click(fakeButton({ dataset: { mainTab: "full" } }));
+        expect(rt.state.mainView).toBe("full");
+        await rt.refreshFromServer();
+        expect(rt.state.mainView).toBe("full");
+      });
+    });
   });
 });

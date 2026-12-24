@@ -1564,10 +1564,12 @@ function renderQuickNotesHtml(packet: PacketItem): string {
   const recordedHtml = model.recorded.length
     ? model.recorded
         .map((item) => {
+          const source = item.kind === "receipt" ? undefined : decisionsById.get(item.id);
+          const title = source ? localizeDecision(source, state.locale).title : item.title;
           const chosen = item.selectedOption
             ? decisionsById.get(item.id)?.options.find((option) => option.id === item.selectedOption)?.label ?? item.selectedOption
             : "";
-          return `<li class="qn-item"><div class="qn-item-head"><span class="qn-item-title">${esc(item.title)}</span><span class="pill pill-success pill-mono">${esc(actionDisplayLabel(item.action))}</span></div>${chosen ? `<div class="qn-option">${esc(chosen)}</div>` : ""}${item.note ? `<div class="d-rationale">${esc(item.note)}</div>` : ""}<div class="d-receipt"><span>${esc(item.receiptId)}</span><span>·</span><span>${esc(item.receiptTargetRevision)}</span><span>·</span><span>${esc(item.timestamp)}</span></div></li>`;
+          return `<li class="qn-item"><div class="qn-item-head"><span class="qn-item-title">${esc(title)}</span><span class="pill pill-success pill-mono">${esc(actionDisplayLabel(item.action))}</span></div>${chosen ? `<div class="qn-option">${esc(chosen)}</div>` : ""}${item.note ? `<div class="d-rationale">${esc(item.note)}</div>` : ""}<div class="d-receipt"><span>${esc(item.receiptId)}</span><span>·</span><span>${esc(item.receiptTargetRevision)}</span><span>·</span><span>${esc(item.timestamp)}</span></div></li>`;
         })
         .join("")
     : `<li class="qn-empty">${esc(dict.quickNotesNoRecorded)}</li>`;
@@ -1723,6 +1725,7 @@ function jumpNextPending(): void {
     state.activeFileRel = md?.relPath ?? "";
     if (md) void loadDoc(packet, md);
   }
+  state.mainView = "full";
   state.focusedDecisionId = target.id;
   if (!inFocusedMode()) expandSidebarForBundle(packet?.bundleId);
   renderAll();
@@ -2867,6 +2870,10 @@ if (typeof document === "undefined") {
       renderMainContentHtml,
       renderMainHeaderActions,
       renderRefusalHtml,
+      bindEvents,
+      selectPacket,
+      selectFile,
+      jumpNextPending,
       buildDeeplinkUrl,
       syncFocusedLocation,
       applyInitialTargetResolution,
