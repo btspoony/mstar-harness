@@ -294,7 +294,7 @@ describe("R3: server injects requested locale mode", () => {
   test("emits data-ms-lang for en, zh, and auto sessions", async () => {
     const harnessDir = makeHarness();
     for (const mode of ["en", "zh", "auto"] as const) {
-      const view = await startView({ harnessDir, port: 0, bind: "127.0.0.1", lang: mode });
+      const view = await startView({ harnessDir, port: 0, bind: "127.0.0.1", lang: mode, userHome: harnessDir });
       running.push(view);
       const parsed = new URL(view.url);
       const exchange = await request(view.port, {
@@ -1110,5 +1110,116 @@ describe("R20: per-prototype-directory sandbox capabilities", () => {
     expect(p1.body).toContain("prototype-p1");
     expect(p2.status).toBe(200);
     expect(p2.body).toContain("prototype-p2");
+  });
+});
+
+describe("R21: prefixed prototype revision reopen and supersede", () => {
+  test("infers prefixed prototype revisions, reopens approval after request-changes, and supersedes the prior receipt", async () => {
+    const harnessDir = makeHarness({ prototypes: false });
+    writeFile(
+      harnessDir,
+      "notes/2026-12-23/demo/goal-contract.md",
+      `---
+revision: r1
+---
+# Goal Contract
+Body stays unchanged.
+`,
+    );
+    writeFile(
+      harnessDir,
+      "notes/2026-12-23/demo/prototypes/provider-model-picker-p1.html",
+      "<!doctype html><html><body><h1>Prototype p1</h1></body></html>\n",
+    );
+    const session = await openSession(harnessDir);
+    const host = `127.0.0.1:${session.port}`;
+
+    const firstRes = await request(session.port, {
+      path: "/api/decisions",
+      headers: { host, cookie: session.cookie },
+    });
+    expect(firstRes.status).toBe(200);
+    const firstPending = field(JSON.parse(firstRes.body), "decisions");
+    if (!Array.isArray(firstPending)) throw new Error("expected decisions");
+    expect(
+      firstPending.some(
+        (decision) =>
+          field(decision, "decisionKey") === "approve" && field(decision, "targetRevision") === "r1+p1",
+      ),
+    ).toBe(true);
+
+    const changes = await postDecision(session, {
+      bundleId: "notes:2026-12-23/demo",
+      decisionKey: "approve",
+      targetRevision: "r1+p1",
+      action: "request-changes",
+    });
+    expect(changes.status).toBe(200);
+    const changesReceipt = field(JSON.parse(changes.body), "receipt");
+    expect(field(changesReceipt, "action")).toBe("request-changes");
+    const priorId = field(changesReceipt, "decisionId");
+    if (typeof priorId !== "string") throw new Error("expected prior decision id");
+
+    writeFile(
+      harnessDir,
+      "notes/2026-12-23/demo/prototypes/provider-model-picker-p2.html",
+      "<!doctype html><html><body><h1>Prototype p2</h1></body></html>\n",
+    );
+    const reopenRes = await request(session.port, {
+      path: "/api/decisions",
+      headers: { host, cookie: session.cookie },
+    });
+    expect(reopenRes.status).toBe(200);
+    const reopenedPending = field(JSON.parse(reopenRes.body), "decisions");
+    if (!Array.isArray(reopenedPending)) throw new Error("expected decisions");
+    expect(
+      reopenedPending.some(
+        (decision) =>
+          field(decision, "decisionKey") === "approve" && field(decision, "targetRevision") === "r1+p2",
+      ),
+    ).toBe(true);
+
+    const approved = await postDecision(session, {
+      bundleId: "notes:2026-12-23/demo",
+      decisionKey: "approve",
+      targetRevision: "r1+p2",
+      action: "approve",
+      supersedesDecisionId: priorId,
+    });
+    expect(approved.status).toBe(200);
+    const approvedBody = JSON.parse(approved.body);
+    const approvedReceipt = field(approvedBody, "receipt");
+    expect(field(approvedReceipt, "targetRevision")).toBe("r1+p2");
+    expect(field(approvedReceipt, "supersedes")).toBe(priorId);
+    const records = field(approvedBody, "records");
+    if (!Array.isArray(records)) throw new Error("expected records");
+    expect(records.map((record) => field(record, "action"))).toEqual(["request-changes", "approve"]);
+    expect(records.map((record) => field(record, "targetRevision"))).toEqual(["r1+p1", "r1+p2"]);
+
+    const afterRes = await request(session.port, {
+      path: "/api/decisions",
+      headers: { host, cookie: session.cookie },
+    });
+    expect(afterRes.status).toBe(200);
+    const afterBody = JSON.parse(afterRes.body);
+    const afterPending = field(afterBody, "decisions");
+    const afterAll = field(afterBody, "allDecisions");
+    if (!Array.isArray(afterPending) || !Array.isArray(afterAll)) throw new Error("expected decisions and allDecisions");
+    expect(afterPending.some((decision) => field(decision, "decisionKey") === "approve")).toBe(false);
+    expect(
+      afterAll.some(
+        (decision) =>
+          field(decision, "decisionKey") === "approve" && field(decision, "targetRevision") === "r1+p2",
+      ),
+    ).toBe(true);
+
+    const durable = readFileSync(join(harnessDir, "notes/2026-12-23/demo/owner-decisions.md"), "utf8");
+    expect(durable).toContain(`decision_id: ${JSON.stringify(priorId)}`);
+    expect(durable).toContain(`decision_id: ${JSON.stringify(field(approvedReceipt, "decisionId"))}`);
+    expect(durable).toContain('target_revision: "r1+p1"');
+    expect(durable).toContain('target_revision: "r1+p2"');
+    expect(durable).toContain('action: "request-changes"');
+    expect(durable).toContain('action: "approve"');
+    expect(durable).toContain(`supersedes: ${JSON.stringify(priorId)}`);
   });
 });
