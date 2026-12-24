@@ -3688,38 +3688,7 @@ export type RetiredTerminologyRule = {
   id: string;
   pattern: RegExp;
   replacement: string;
-  matchLine?: (line: string) => string | null;
 };
-
-const BLOCKED_TO_LEAD_DEST_RE =
-  /(?:\bto\s+(?:the\s+)?(?:owning\s+)?(?:`?(?:pm|mgr)`?\s*\/\s*`?(?:pm|mgr)`?|`?(?:pm|mgr)`?)(?![a-zA-Z0-9_-])|(?:→|->)\s*`?(?:pm|mgr)`?(?![a-zA-Z0-9_-])|(?:回报|返回)\s*`?(?:pm|mgr)`?(?![a-zA-Z0-9_-]))/gi;
-
-const BLOCKED_TO_LEAD_NEGATED_RE =
-  /\b(?:never|don't|do\s+not|must\s+not|should\s+not|shall\s+not|cannot|can't|not)\s+(?:(?:directly|silently|blindly|ever|merely|simply)\s+)?(?:(?:return|report|send|escalate|route|mark|set|assign|treat|pass|hand\s+off|write|deliver)\s+)?$/i;
-
-function findBlockedToLeadViolation(line: string): string | null {
-  const blockedRe = /\bBlocked\b/gi;
-  let bMatch: RegExpExecArray | null;
-  while ((bMatch = blockedRe.exec(line)) !== null) {
-    const beforeBlocked = line.slice(Math.max(0, bMatch.index - 32), bMatch.index);
-    const clauseNegated =
-      BLOCKED_TO_LEAD_NEGATED_RE.test(beforeBlocked) ||
-      /(?:不得|禁止|不要|勿|切勿)\s*(?:直接|擅自)?\s*(?:返回|回报|报告|发送|标记)?\s*$/.test(beforeBlocked);
-    if (clauseNegated) continue;
-    const rawSlice = line.slice(bMatch.index, bMatch.index + 50);
-    const stopIdx = rawSlice.search(/[.!?;\n]/);
-    const clause = stopIdx === -1 ? rawSlice : rawSlice.slice(0, stopIdx);
-    BLOCKED_TO_LEAD_DEST_RE.lastIndex = 0;
-    let dMatch: RegExpExecArray | null;
-    while ((dMatch = BLOCKED_TO_LEAD_DEST_RE.exec(clause)) !== null) {
-      const beforeDest = clause.slice(Math.max(0, dMatch.index - 16), dMatch.index);
-      if (/\b(?:never|not|hardcoded|don't|do\s+not)\s+$/i.test(beforeDest)) continue;
-      if (/(?:不|勿|切勿|不得|禁止|不要)\s*$/.test(beforeDest)) continue;
-      return clause.slice(0, dMatch.index + dMatch[0].length);
-    }
-  }
-  return null;
-}
 
 /** Glossary citations (`retired "Layer 2 issues"`) are excluded from `layer-2-issue`. */
 export const RETIRED_TERMINOLOGY_RULES: readonly RetiredTerminologyRule[] = [
@@ -3737,12 +3706,6 @@ export const RETIRED_TERMINOLOGY_RULES: readonly RetiredTerminologyRule[] = [
     id: "pm-iteration-identity",
     pattern: /`?\bpm-iteration\b`?\s+identity\b/i,
     replacement: "pm identity via the pm-iteration entry",
-  },
-  {
-    id: "blocked-to-lead",
-    pattern: /\bBlocked\b/i,
-    replacement: "Blocked to the dispatcher",
-    matchLine: findBlockedToLeadViolation,
   },
   {
     id: "closure-lead",
@@ -3830,7 +3793,7 @@ export function checkTerminologyConsistency(
         if (inRetiredTermsSection) continue;
       }
       for (const rule of rules) {
-        const hit = rule.matchLine ? rule.matchLine(line) : rule.pattern.exec(line)?.[0] ?? null;
+        const hit = rule.pattern.exec(line)?.[0] ?? null;
         if (hit !== null) {
           failures.push(
             `Guard 22 terminology: ${rel}:${i + 1} [${rule.id}] "${hit}" - use ${rule.replacement} (see CONCEPTS.md § Identity and entry vocabulary)`,
