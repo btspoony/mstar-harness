@@ -37,6 +37,7 @@
  * binds it as an ordinary parameter — an id equal to an `Object.prototype`
  * member is a value, never a lookup of an inherited member.
  *
+ * see packages/dsh/tests/engine-status-store.spec.ts
  * @module @mstar-harness/dsh/engine-status-store
  */
 
@@ -61,21 +62,11 @@ export type EngineStatusSnapshotWrite =
  * stamp its own transaction time.
  */
 export interface EngineStatusSnapshotWriteInput {
-  /** The session whose catalog row this payload is (`session.header.id`). */
   readonly sessionId: string
-  /** The session workspace the payload was resolved for (`session.header.cwd`). */
   readonly cwd: string
-  /** The agent turn the row was emitted for. */
   readonly turn: number
-  /** The exact payload object handed to the step messages. */
   readonly payload: object
-  /** The selected authority generation of the emission's selection, when bound. */
   readonly selectedGeneration?: DshSelectedGeneration
-  /**
-   * ISO time of the EMISSION this write records. A retried persist passes the
-   * original emission time so the stored row keeps naming when the model saw
-   * the payload; omitted means "stamp this write" (a direct store write).
-   */
   readonly emittedAt?: string
 }
 
@@ -85,15 +76,14 @@ export interface EngineStatusSnapshotWriteInput {
  * part of an emitted payload and is keyed by the durable `session.header.id`.
  */
 export interface WorkflowSessionBinding {
-  /** The authoritative session cwd the record was written for (exact-match anchor). */
   readonly cwd: string
-  /** The session's chosen ACTIVE workflow id; absent = no explicit pick yet. */
   readonly selectedWorkflowId?: string
   readonly executionBinding?: ExecutionBinding | null
   /**
    * Durable exclusion floor: ledger rows at or below this sequence were
    * intentionally skipped while the session was unbound and must never be
    * backfilled. An absent record means floor 0 (no exclusion history).
+   * see packages/dsh/tests/engine-status-store.spec.ts
    */
   readonly excludedBeforeSeq: number
 }
@@ -105,13 +95,9 @@ export type WorkflowSessionBindingRead =
 
 /** One binding read-modify-write request (a picker commit or a floor advance). */
 export interface WorkflowSessionBindingUpdate {
-  /** The chosen active workflow id; omitted preserves the stored preference. */
   readonly selectedWorkflowId?: string
-  /** Adopt or clear the current execution authority witness. */
   readonly executionBinding?: ExecutionBinding | null
-  /** The exclusion floor to merge (by max) into the stored record. */
   readonly excludedBeforeSeq: number
-  /** The selected authority generation of the picker's selection, when bound. */
   readonly selectedGeneration?: DshSelectedGeneration
 }
 
@@ -120,7 +106,6 @@ export type WorkflowSessionBindingWrite =
   | { readonly kind: 'written' }
   | { readonly kind: 'degraded'; readonly reason: string }
 
-/** Structural test for a plain JSON object (never an array, never null). */
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -131,6 +116,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * complete coordinator `ExecutionSessionRef` (store id, positive epoch,
  * workflow id, role, session id). Anything else is not a witness this build may
  * persist or serve — the caller refuses rather than carrying a partial record.
+ * see packages/dsh/tests/engine-status-store.spec.ts
  */
 function asExecutionBinding(value: unknown): ExecutionBinding | null | undefined {
   if (value === null) return null
@@ -278,5 +264,6 @@ export function updateWorkflowSessionBinding(
   if (written.kind === 'written') return { kind: 'written' }
   // The engine reports a cwd conflict as its own message; keep that one token
   // stable for the picker/floor callers that branch on it.
+  // see packages/dsh/tests/engine-status-store.spec.ts
   return { kind: 'degraded', reason: /cwd-mismatch/.test(written.reason) ? 'cwd-mismatch' : written.reason }
 }
