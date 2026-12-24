@@ -29,21 +29,23 @@ function logStep(message: string) {
 function hasExplicitModelFlags(options: InitOptions): boolean {
   // Presence is the option being supplied, not its truthiness: `--dev-models ""`
   // asked for an override and must not read as "no flag given".
+  // see packages/cli/test/init-model-overrides.test.ts
   return options.orcheModel !== undefined || options.strategicModels !== undefined || options.devModels !== undefined
     || options.qcModels !== undefined || options.otherModels !== undefined;
 }
 
-/** Model ids from one override flag; `undefined` means the flag was absent. */
 function modelFlagValues(raw: string | undefined, csv: boolean): string[] | undefined {
   if (raw === undefined) return undefined;
   if (!csv) return [raw.trim()].filter(Boolean);
   return parseCsv(raw) ?? [];
 }
 
-/** Advanced override only — never calls `opencode models` (avoids silent hangs). */
+/** Advanced override only — never calls `opencode models` (avoids silent hangs).
+ * see packages/cli/CHANGELOG.md */
 function resolveExplicitModelAssignments(options: InitOptions): Record<string, string> {
   // Each flag stands on its own: an absent group writes nothing, a present flag
   // that names no model is refused with the same sentence whatever its shape.
+  // see packages/cli/test/init-model-overrides.test.ts
   const allow = (label: string, values: string[] | undefined, max: number) => {
     if (values === undefined) return [] as string[];
     if (values.length === 0) throw new Error(`${label}: the supplied value names no model.`);
@@ -63,10 +65,12 @@ type AlignCliAndPluginInput = {
   packageVersion: string;
   dryRun: boolean;
   noGlobalCli: boolean;
-  /** Only an adapter that installed a plugin can be at a version. */
+  /** Only an adapter that installed a plugin can be at a version.
+   *  see packages/cli/src/global-cli.test.ts */
   installedPluginVersion?: string;
   /** Already-probed published latest: an install-mode run probes it before it
-   *  mutates the host and must not probe twice. Omitted here means "probe now". */
+   *  mutates the host and must not probe twice. Omitted here means "probe now".
+   *  see packages/cli/src/global-cli.test.ts */
   latest?: string | null;
 };
 
@@ -74,7 +78,8 @@ type AlignCliAndPluginResult = {
   latest: string | null;
   chosen: string;
   globalResult: EnsureGlobalCliResult;
-  /** The shared refusal sentence, when the run left the two apart. */
+  /** The shared refusal sentence, when the run left the two apart.
+   *  see packages/cli/src/global-cli.test.ts */
   failure: { message: string } | null;
 };
 
@@ -83,11 +88,13 @@ type AlignCliAndPluginResult = {
  * latest, install the matching global CLI, and name every way the plugin and
  * the CLI on PATH end apart. Each mode prints its own status lines and decides
  * when to throw; the refusal sentence has one owner here.
+ * see packages/cli/src/global-cli.test.ts
  */
 function alignCliAndPlugin(input: AlignCliAndPluginInput): AlignCliAndPluginResult {
   const { packageVersion, installedPluginVersion } = input;
   // --no-global-cli is a no-network opt-out: the probe exists only to inform the
   // global install, so it is skipped with it.
+  // see packages/cli/src/global-cli.test.ts
   const latest = input.latest !== undefined
     ? input.latest
     : input.dryRun || input.noGlobalCli ? null : detectPublishedLatest();
@@ -101,13 +108,16 @@ function alignCliAndPlugin(input: AlignCliAndPluginInput): AlignCliAndPluginResu
   // Skew is refused whether or not the global update succeeded: a linked
   // checkout can lag the version this run selected even when the CLI install
   // worked, and a checkout ahead of it is as far apart as one behind it.
+  // see packages/cli/src/global-cli.test.ts
   const pluginMismatched = installedPluginVersion !== undefined && installedPluginVersion !== chosen;
   // A failed update matters only when it was meant to move the CLI forward:
   // PATH then stays on the running version instead of the one this run promised.
+  // see packages/cli/src/global-cli.test.ts
   const globalFailed = globalResult.action === "failed" && chosen !== packageVersion;
   if (!pluginMismatched && !globalFailed) return { latest, chosen, globalResult, failure: null };
   // Each refusal states the cause that actually happened and the route that
   // repairs it; either can be sidestepped on the running version.
+  // see packages/cli/src/global-cli.test.ts
   const causes = [
     ...(pluginMismatched ? [`The host plugin is at ${installedPluginVersion}, while this run targets ${chosen}.`] : []),
     ...(globalFailed ? [`The global install of ${globalResult.spec} failed, so the CLI on PATH stays at ${packageVersion}.`] : []),
@@ -141,8 +151,7 @@ async function runInit(options: InitOptions) {
     // Resolve the version decision BEFORE mutating the host: the plugin the host
     // installs and the global CLI must end on the same version, and the operator
     // must see the pairing this run leaves behind.
-    // --no-global-cli is a no-network opt-out: the probe exists only to inform
-    // the global install, so it is skipped with it.
+    // see packages/cli/src/global-cli.test.ts
     const latest = options.dryRun || options.noGlobalCli ? null : detectPublishedLatest();
     const chosenCli = chooseCliVersion(packageVersion, latest);
     const installResult = await adapter.runInstallInit?.(scope, !!options.dryRun, {
@@ -165,6 +174,7 @@ async function runInit(options: InitOptions) {
       // marketplace or write config and leave the plugin install to the operator.
       // An adapter that could not establish the installed version says so: the
       // version this run *chose* is not evidence of what is on disk.
+      // see packages/cli/src/global-cli.test.ts
       ...(installResult.pluginVersion === undefined ? {} : { installedPluginVersion: installResult.pluginVersion }),
     });
     const skew = formatVersionSkewWarning(packageVersion, alignment.latest);
@@ -223,6 +233,7 @@ async function runInit(options: InitOptions) {
   for (const [roleId, modelId] of Object.entries(assignments)) console.log(`  - ${roleId}: ${modelId}`);
   // The config-only path mutates no host plugin, but a failed global update still
   // leaves the newer CLI un-installed: the shared tail reports it as a failure.
+  // see packages/cli/src/global-cli.test.ts
   const alignment = alignCliAndPlugin({
     packageVersion,
     dryRun: !!options.dryRun,
@@ -265,12 +276,14 @@ program
 // Relative path arguments of the dev commands resolve against the project
 // root (audit-002 F-S2), which a caller may pin with MSTAR_CLI_PROJECT_ROOT;
 // otherwise the invocation directory stays the base.
+// see packages/cli/test/project-root-cli.test.ts
 const invocationCwd = process.env.MSTAR_CLI_PROJECT_ROOT === undefined || process.env.MSTAR_CLI_PROJECT_ROOT === ""
   ? process.cwd()
   : path.resolve(process.env.MSTAR_CLI_PROJECT_ROOT);
 
-// why: the fixed root ignores retired declarations; no command is blocked by
-// an old `.mstarc` key.
+// The fixed root ignores retired declarations; no command is blocked by an old
+// `.mstarc` key.
+// see packages/engine/src/kernel/path.ts (resolveProcessHarnessDir)
 const controlRoot = resolveProcessHarnessDir(invocationCwd);
 
 // see packages/cli/src/command-adapter.ts (cliDefinitionsFor): only the invoked
