@@ -15,16 +15,16 @@
  * shared attribute is why every PAINTING rule must qualify itself with `.dot` (or the
  * dot's own `data-ms-dot` in the plain-CSS sheet) — a bare `[data-ms-tone="…"]`
  * matches the wrapper too and fills the whole label instead of the 6px box.
+ * see packages/ui/src/components/primitives.test.tsx
  */
 import type { Tone } from "../view-model/status.ts";
 
 export type StatusDotProps = {
-  /** The literal enum value. Required, and rendered verbatim. */
+  /** The literal enum value. Required, and rendered verbatim. see packages/ui/src/components/primitives.test.tsx */
   label: string;
   tone: Tone;
-  /** `critical` and `high` carry the emphasis weight; everything else does not. */
+  /** `critical` and `high` carry the emphasis weight; everything else does not. see packages/ui/src/components/primitives.test.tsx */
   emphasis?: boolean;
-  /** Monospace variant, for rows whose status sits in an aligned column. */
   mono?: boolean;
 };
 

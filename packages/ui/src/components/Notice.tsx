@@ -5,12 +5,13 @@
  * panel keeps its place and its neighbours, and this line carries the read's own
  * message verbatim. It is distinct from `EmptyState` on purpose — a failed read
  * is not an absence, and the two must never share a component.
+ * see packages/ui/src/components/primitives.test.tsx
  */
 import type { ReactNode } from "react";
 
 
 export type NoticeProps = {
-  /** The reason, verbatim from the store or the transport. */
+  /** The reason, verbatim from the store or the transport. see packages/ui/src/components/primitives.test.tsx */
   reason: string;
   /** A caller-supplied lead (for example "Could not read the milestone board"). see packages/ui/design-system/prototype.html */
   lead?: string;

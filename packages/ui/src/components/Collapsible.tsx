@@ -14,10 +14,8 @@
 import type { ReactNode } from "react";
 
 export type CollapsibleProps = {
-  /** Localized summary text. */
   summary: string;
   children: ReactNode;
-  /** Open on first paint (for a block the reader almost always wants). */
   defaultOpen?: boolean;
 };
 

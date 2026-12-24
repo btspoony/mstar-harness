@@ -17,32 +17,25 @@
  */
 import type { IssueFlowPoint } from "../view-model/overview.ts";
 
-/** The plot box: wide, short, and deliberately not to scale with the pixels. */
+/** The plot box: wide, short, and deliberately not to scale with the pixels. see packages/ui/src/components/IssueFlowChart.test.tsx */
 const VIEW_WIDTH = 100;
 const VIEW_HEIGHT = 40;
-/** Vertical breathing room so the lines are not clipped by the top gridline. */
+/** Vertical breathing room so the lines are not clipped by the top gridline. see packages/ui/src/components/IssueFlowChart.test.tsx */
 const PAD = 2;
 
 export type IssueFlowChartProps = {
   points: readonly IssueFlowPoint[];
-  /** The accessible name: the series and its date range. */
+  /** The accessible name: the series and its date range. see packages/ui/src/components/IssueFlowChart.test.tsx */
   label: string;
-  /**
-   * The prototype draws the same series at two fixed heights: `compact` (88px, the
-   * overview's card) and `full` (132px, the issues screen's own panel). The height is
-   * fixed on purpose — a chart that scaled with its container would grow a pixel for
-   * every pixel of pane width, which is what `height: auto` did to a 1350px panel.
-   * `prototype.html` is the source: `var height = compact ? 88 : 132;`.
-   */
 };
 
-/** A cumulative step path: hold each value, then rise to the next. */
 function stepPath(values: readonly number[], floor: number, ceiling: number): string {
   const n = values.length;
   const plotH = VIEW_HEIGHT - PAD * 2;
   // The prototype's plot spans the series' own floor..ceiling, not 0..max: three evenly
   // spaced grid lines labelled 800 / 850 / 900 are a magnified band, and drawing from zero
   // would flatten it to a nearly straight line.
+  // see packages/ui/src/components/IssueFlowChart.test.tsx
   const span = ceiling - floor === 0 ? 1 : ceiling - floor;
   const x = (index: number): number => (n <= 1 ? 0 : (index / (n - 1)) * VIEW_WIDTH);
   const y = (value: number): number => PAD + plotH - ((value - floor) / span) * plotH;
@@ -57,12 +50,14 @@ export function IssueFlowChart(props: IssueFlowChartProps) {
   const points = props.points;
   // A flat all-zero series still needs a scale: 1 keeps the baseline at the bottom
   // instead of dividing by zero.
+  // see packages/ui/src/components/IssueFlowChart.test.tsx
   const max = Math.max(
     1,
     ...points.map((point) => Math.max(point.captured, point.retired)),
   );
   // An empty series has no floor: `Math.min()` of nothing is `Infinity`, and a span of
   // `ceiling - Infinity` would be `-Infinity` inside every path coordinate.
+  // see packages/ui/src/components/IssueFlowChart.test.tsx
   const min =
     points.length === 0
       ? 0
@@ -72,7 +67,8 @@ export function IssueFlowChart(props: IssueFlowChartProps) {
   return (
     <div className="chart-frame" data-ms-chart-frame="">
       {/* The prototype prints the plot's top and baseline as text beside the drawing.
-          Inside this SVG they would stretch with it, so they are HTML siblings. */}
+          Inside this SVG they would stretch with it, so they are HTML siblings.
+          see packages/ui/design-system/prototype.html */}
       <span className="chart-y-axis" aria-hidden="true">
         <span>{max}</span>
         <span>{Math.round((max + min) / 2)}</span>
