@@ -8,7 +8,8 @@
  *
  *   1. Every `skills/<name>/SKILL.md` parses a frontmatter `name:` (it loads
  *      as a skill). Expected set is DERIVED from readdir in both directions
- *      (S-d): every `mstar-*` dir + `pm` must load — an unlisted new
+ *      (S-d): every `mstar-*` dir + the Layer 0 entry skills (`orche`,
+ *      `mgr`, `pm`, `pm-iteration`, `drt`) must load — an unlisted new
  *      mstar-* skill fails loudly instead of becoming "optional"; optional
  *      bundled skills (e.g. `grill-me`) are load-checked too but reported
  *      separately from the harness set.
@@ -48,10 +49,10 @@ const ENGINE_REF = /@mstar-harness\/(?:engine|cli)/;
  * under `skills/` is by definition a harness skill that must load — see
  * scripts/drift-lint.ts Guard 4 — so
  * adding a new mstar-* skill without a loadable SKILL.md fails loudly
- * instead of silently becoming "optional". `pm` is the only non-mstar-*
- * harness skill.
+ * instead of silently becoming "optional". These are the non-mstar-*
+ * Layer 0 entry skills.
  */
-const EXTRA_EXPECTED = ["pm"];
+const EXTRA_EXPECTED = ["orche", "mgr", "pm", "pm-iteration", "drt"];
 
 /** Fenced code block ranges: [[startLine, endLine], …] plus block text. */
 type Fence = { start: number; end: number; text: string };
@@ -97,8 +98,8 @@ const skillDirs = readdirSync(join(root, "skills"), { withFileTypes: true })
   .map((e) => e.name)
   .sort();
 
-/* 1. Every SKILL.md must load (frontmatter `name:`). The expected set is
- * derived from readdir in BOTH directions: every mstar-* dir (plus `pm`)
+/* see scripts/drift-lint.ts — 1. Every SKILL.md must load (frontmatter `name:`). The expected set is
+ * derived from readdir in BOTH directions: every mstar-* dir (plus EXTRA_EXPECTED)
  * must load — a new mstar-* skill that is not loadable fails instead of
  * being silently classified optional; and every expected entry must have
  * actually loaded. */
@@ -199,7 +200,7 @@ if (failures.length > 0) {
 }
 
 console.log(
-  `standalone-smoke: OK — ${harnessNames.length} harness skills load standalone (${mstarSkillCount} mstar-* + pm — ${harnessNames.join(", ")})` +
+  `standalone-smoke: OK — ${harnessNames.length} harness skills load standalone (${mstarSkillCount} mstar-* + ${EXTRA_EXPECTED.length} Layer 0 entries: ${EXTRA_EXPECTED.join(", ")} — ${harnessNames.join(", ")})` +
     (optionalNames.length > 0
       ? `; ${optionalNames.length} optional bundled skill${optionalNames.length === 1 ? "" : "s"} (${optionalNames.join(", ")})`
       : ""),

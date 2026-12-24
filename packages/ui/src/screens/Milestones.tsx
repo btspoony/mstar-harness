@@ -10,12 +10,10 @@
 import { useEffect, useState } from "react";
 import { EmptyState } from "../components/EmptyState.tsx";
 import { StatusDot } from "../components/StatusDot.tsx";
+import { MILESTONE_STATUS_VALUES } from "../issue-vocabulary.generated.ts";
 import type { Milestone, MilestonesModel } from "../view-model/milestones.ts";
 import type { Resolved } from "../view-model/state.ts";
 import { milestoneStatusTone } from "../view-model/status.ts";
-
-/** The closed status set the engine accepts for a milestone patch. */
-const MILESTONE_STATUSES = ["planned", "active", "delivered", "dropped"] as const;
 
 /** One open, unassigned issue the assign picker can offer. */
 export type AssignableIssue = { id: string; title: string; severity: string; revision: number };
@@ -491,7 +489,7 @@ function MilestoneActions(props: {
       <label>
         {copy.writes.statusLabel}
         <select value={draft.status} disabled={writes.busy} onChange={(event) => setDraft({ ...draft, status: event.target.value, touched: withTouched(draft.touched, "status") })}>
-          {MILESTONE_STATUSES.map((option) => (
+          {MILESTONE_STATUS_VALUES.map((option) => (
             <option key={option} value={option}>
               {option}
             </option>

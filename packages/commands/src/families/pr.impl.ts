@@ -487,7 +487,7 @@ async function mergeGate(input: Input, context: InvocationContext): Promise<Comm
       // registered adapter can only inspect its own forge's PR, so the
       // recovery must route an unsupported forge to the documented
       // project-tooling path instead of naming a GitHub adapter for a GitLab MR.
-      recovery: "If the provider id is a typo, rerun with a registered provider id: Run mstar pr merge-gate --pr <n>. A registered id may be selected only when it matches the target forge's provider. For a forge no registered adapter serves, enumerate the threads with the project's own tooling per skills/mstar-delivery/references/pr-delivery.md (same owner-approval and waiver rules); when no documented equivalent exists, STOP — never merge.",
+      recovery: "If the provider id is a typo, rerun with a registered provider id: Run mstar pr merge-gate --pr <n>. A registered id may be selected only when it matches the target forge's provider. For a forge no registered adapter serves, enumerate the threads with the project's own tooling per skills/mstar-delivery/references/pr-delivery.md (same owner-approval and waiver rules); when no documented equivalent exists, STOP \u2014 never merge.",
     });
   }
   // see docs/adr/implemented/architecture/2026-09-28-recovery-first-operations.md

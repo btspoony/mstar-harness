@@ -82,7 +82,7 @@ export function getOpencodeDoctorWarningsV2(
   });
   if (missingModels.length) {
     warnings.push(
-      `${missingModels.length} role(s) have no explicit agents.<role>.model — OpenCode default model will be used (recommended for fastest setup).`,
+      `${missingModels.length} role(s) have no explicit agents.<role>.model \u2014 OpenCode default model will be used (recommended for fastest setup).`,
     );
   }
   const retiredPm = agents["project-manager"];

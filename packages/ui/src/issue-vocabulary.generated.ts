@@ -15,3 +15,6 @@ export const ISSUE_KIND_VALUES = ["bug", "risk", "improvement", "request", "deci
 
 /** Every issue severity the store accepts, most severe first. */
 export const ISSUE_SEVERITY_VALUES = ["critical", "high", "medium", "low", "nit"] as const;
+
+/** Every milestone status the store accepts, in lifecycle order. */
+export const MILESTONE_STATUS_VALUES = ["planned", "active", "delivered", "dropped"] as const;

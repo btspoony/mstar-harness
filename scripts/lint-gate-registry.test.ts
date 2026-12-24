@@ -73,7 +73,7 @@ describe("the gate registry checker", () => {
     expect(finding.commandId).toBe("a.gate");
     expect(finding.field).toBe("recovery.registrationId");
     expect(finding.found).toBe("nobody.registered-this");
-    expect(finding.correction).toContain("20261214-refusal-recovery-matrix");
+    expect(finding.correction).toContain("packages/engine/src/kernel/refusal-recovery.ts");
     expect(finding.correction).toContain("invents no fallback");
     expect(describeFinding(finding)).toContain("a.gate");
   });

@@ -76,22 +76,6 @@ function codes(overrides: Partial<TaskPackInput> = {}): string[] {
   return lintTaskPacks(input(overrides)).violations.map((violation) => violation.code);
 }
 
-const COORD_PACK_CARD =
-  "---\nname: mstar-coord\n---\n# Coord\n\n## Entry\n\n" +
-  "- Mode: `orchestration`; View: none.\n" +
-  "- Authority: **Cross-session orchestration only.** Relays one bounded message.\n" +
-  "- Escalation: routes to `pm`.\n" +
-  "- Closure: `skill=mstar-coord; unconditional=SKILL.md; excluded=mstar-harness-core+mstar-roles+mstar-host; memory=relevant-only`\n\n" +
-  "## Workflow\n\n1. Send one message.\n";
-
-function withCoordPack(card = COORD_PACK_CARD): Partial<TaskPackInput> {
-  return {
-    inventory: `${INVENTORY}| \`mstar-coord\` skill | \`orchestration\` | \`none\` | \`pack\` |\n`,
-    skills: { "mstar-wish": CLEAN_CARD, "mstar-coord": card },
-    files: { ...input().files, "skills/mstar-coord/SKILL.md": card },
-  };
-}
-
 function skillWithFirst(name: string, first: string): string {
   return `---\nname: ${name}\n---\n\n## Load Order\n\nRead \`${first}\` first.\n`;
 }
@@ -103,7 +87,6 @@ describe("closure grammar", () => {
     expect(parsed.closure?.skill).toBe("mstar-wish");
     expect(parsed.closure?.unconditional).toBe("SKILL.md");
     expect(parsed.closure?.excluded).toEqual(["mstar-harness-core", "mstar-roles", "mstar-host"]);
-    expect(parsed.closure?.memory).toBe(false);
     expect(parsed.closure?.references).toEqual([{ path: "references/command-entries/amazing-wish.md", tokens: ["empty"] }]);
   });
 
@@ -287,30 +270,6 @@ describe("registration gates", () => {
     expect(codes({ inventory })).toContain("taskpack.inventory.untracked");
   });
 
-  test("a command-form coordination pack may use memory=relevant-only", () => {
-    const card =
-      "---\nname: orche\n---\n# Orche\n\n## Entry\n\n" +
-      "- Mode: `orchestration`; View: none.\n" +
-      "- Authority: **Cross-session orchestration only.** Relays one bounded message.\n" +
-      "- Escalation: routes to `pm`.\n\n" +
-      "## Workflow\n\n1. Send one message.\n";
-    const router =
-      "---\nname: orche-direct\n---\n# Orche Direct\n\n## Entry\n\n" +
-      "- Mode: `orchestration`; View: none.\n" +
-      "- Authority: **Cross-session orchestration only.** Relays one bounded message.\n" +
-      "- Escalation: routes to `pm`.\n" +
-      "- Closure: `skill=orche; unconditional=references/command-entries/orche-direct.md; excluded=mstar-harness-core+mstar-roles+mstar-host; memory=relevant-only`\n";
-    const inventory = `${INVENTORY}| \`/orche-direct\` | \`orchestration\` | \`none\` | \`pack\` |\n`;
-    const base = input();
-    const result = lintTaskPacks({
-      inventory,
-      commands: { ...base.commands, "commands/orche-direct.md": router },
-      skills: base.skills,
-      files: { ...base.files, "skills/orche/references/command-entries/orche-direct.md": card },
-    });
-    expect(result.violations.map((violation) => violation.code)).toEqual([]);
-  });
-
   // see docs/specs/architecture/task-pack-loading.md
   test("a direct row carrying the retired drt value is untracked", () => {
     const retired = `${INVENTORY}| \`/codebase-comment-cleanup\` | \`direct · writable\` | \`fullstack-dev\` | \`drt\` |\n`;
@@ -358,13 +317,12 @@ describe("closure segments", () => {
     }
   });
 
-  test("memory= on a non-coordination pack is refused, on the coordination pack it passes", () => {
+  test("retired memory=relevant-only segment is rejected as malformed", () => {
     const card = CLEAN_CARD.replace("; references/command-entries/amazing-wish.md=empty", "; memory=relevant-only; references/command-entries/amazing-wish.md=empty");
     const router = CLEAN_ROUTER.replace("; references/command-entries/amazing-wish.md=empty", "; memory=relevant-only; references/command-entries/amazing-wish.md=empty");
     expect(codes({ commands: { "commands/amazing-wish.md": router }, files: { ...input().files, "skills/mstar-wish/SKILL.md": card } })).toContain(
-      "taskpack.closure.memory-mode",
+      "taskpack.closure.malformed",
     );
-    expect(codes(withCoordPack())).toEqual([]);
   });
 
   test("a reference token outside [a-z0-9-] fails closed and drops the reference", () => {

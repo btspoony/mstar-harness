@@ -44,7 +44,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
 import { AUDIT_CATEGORIES } from "../packages/engine/src/domains/review-qc/index.ts";
-import { VERIFICATION_VERDICTS } from "../packages/engine/src/domains/workflow/verification.ts";
+import { VERIFICATION_CADENCES, VERIFICATION_VERDICTS } from "../packages/engine/src/domains/workflow/verification.ts";
 import { checkAdrTree, summarizeAdrCheck } from "./adr-check.ts";
 import {
   AUDIT_CATEGORY_DOC,
@@ -52,6 +52,12 @@ import {
   buildCanonicalCommandInventory,
   buildEngineExportIndex,
   buildEngineExportNames,
+  ENGINE_SUBPATH_ENTRIES,
+  readEngineSubpathEntries,
+  findBrokenReverseSpecCitations,
+  LAYER_0_SKILLS,
+  TOOL_ADMISSION_MANIFEST,
+  readNativeHostToolNames,
   readEngineNamedImports,
   unknownEngineImports,
   checkBilingualContentParity,
@@ -88,6 +94,7 @@ import {
   readUseCliSkillMarkdown,
   findOversizedTestFiles,
   VERIFY_VERDICT_PARITY_FILES,
+  VERIFY_CADENCE_PARITY_FILES,
   checkVerifyVerdictsParity,
   ORCH_CARRIERS_DOC,
   ORCH_CHANNEL_READMES,
@@ -450,6 +457,44 @@ describe("engine named imports are validated against the entry they select", () 
       expect(names.has("requireSafeId")).toBe(true);
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("ENGINE_SUBPATH_ENTRIES is derived from packages/engine/package.json#exports (including future exports)", () => {
+    const repoRoot = join(import.meta.dir, "..");
+    const pkg = JSON.parse(readFileSync(join(repoRoot, "packages/engine/package.json"), "utf8")) as {
+      exports: Record<string, string | { default?: string }>;
+    };
+    const expectedSubpaths = Object.entries(pkg.exports)
+      .filter(([key, value]) => {
+        if (!key.startsWith("./") || key === "./package.json") return false;
+        const target = typeof value === "string" ? value : value?.default;
+        return typeof target === "string" && target.startsWith("./dist/") && target.endsWith(".js");
+      })
+      .map(([key]) => key.slice(2))
+      .sort();
+    expect(Object.keys(ENGINE_SUBPATH_ENTRIES).sort()).toEqual(expectedSubpaths);
+    expect(Object.hasOwn(ENGINE_SUBPATH_ENTRIES, "view")).toBe(true);
+
+    const dir = mkdtempSync(join(tmpdir(), "drift-engine-exports-manifest-"));
+    try {
+      mkdirSync(join(dir, "packages/engine"), { recursive: true });
+      writeFileSync(
+        join(dir, "packages/engine/package.json"),
+        JSON.stringify({
+          exports: {
+            "./alpha": { default: "./dist/domains/alpha/index.js" },
+            "./package.json": "./package.json",
+          },
+        }),
+      );
+      expect(readEngineSubpathEntries(dir)).toEqual({
+        alpha: "packages/engine/src/domains/alpha/index.ts",
+      });
+      rmSync(join(dir, "packages/engine/package.json"));
+      expect(() => readEngineSubpathEntries(dir)).toThrow(/cannot read/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });
@@ -1386,6 +1431,49 @@ describe("checkRolesCorpus — Guard 4 roles/load-order corpus", () => {
     );
     expect(skillsChecked).toBe(0);
     expect(failures).toEqual([]);
+  });
+
+  test("Layer 0 thin entries are admitted to lintLoadOrder without false positives and catch unregistered pack claims", () => {
+    const root = mkdtempSync(join(tmpdir(), "drift-roles-layer0-"));
+    try {
+      const rolesDir = join(root, "mstar-roles");
+      mkdirSync(join(root, "mstar-harness-core", "references"), { recursive: true });
+      mkdirSync(rolesDir, { recursive: true });
+      writeFileSync(join(rolesDir, "SKILL.md"), readFileSync(join(ROLES_DIR, "SKILL.md"), "utf8"));
+      mkdirSync(join(rolesDir, "references"), { recursive: true });
+      for (const entry of readdirSync(join(ROLES_DIR, "references"), { withFileTypes: true })) {
+        if (entry.isFile()) {
+          writeFileSync(
+            join(rolesDir, "references", entry.name),
+            readFileSync(join(ROLES_DIR, "references", entry.name), "utf8"),
+          );
+        }
+      }
+      const cleanLayer0 = [...LAYER_0_SKILLS].map((name) => ({
+        rel: `skills/${name}/SKILL.md`,
+        text: `---\nname: ${name}\n---\n# ${name}\n\n## Load Order\n\nLoad own card first.\n`,
+      }));
+      const clean = checkRolesCorpus(cleanLayer0, rolesDir);
+      expect(clean.skillsChecked).toBe(LAYER_0_SKILLS.size);
+      expect(clean.loadOrderViolations).toBe(0);
+
+      const claimed = cleanLayer0.map((entry) =>
+        entry.rel === "skills/pm/SKILL.md"
+          ? {
+              ...entry,
+              text: "---\nname: pm\n---\n# pm\n\n## Load Order\n\n- Standalone task pack: `skill=pm`\n",
+            }
+          : entry,
+      );
+      const flagged = checkRolesCorpus(claimed, rolesDir);
+      expect(
+        flagged.failures.some(
+          (row) => row.includes("roles.loadorder.standalone.unregistered") && row.includes('"pm"'),
+        ),
+      ).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   test("unreadable SKILL.md becomes an explicit roles: read row, not a crash (guard-or-clear-error)", () => {
@@ -2414,6 +2502,53 @@ describe("checkReferenceCorpus — Guard 15 reference entry points", () => {
     ).toEqual([]);
   });
 
+  test("a bare cross-skill filename is caught, while same-skill filenames and generic report.md pass", () => {
+    const caught = failing({
+      "skills/mstar-alpha/SKILL.md":
+        "## References\n\n- `references/used.md` - open when reading alpha.\n\nSee `beta-only.md` for details.\n",
+      "skills/mstar-alpha/references/used.md": "# used\n",
+      "skills/mstar-beta/SKILL.md": "## References\n\n- `references/beta-only.md` - open when reading beta.\n",
+      "skills/mstar-beta/references/beta-only.md": "# beta only\n",
+    });
+    expect(caught.length).toBe(1);
+    expect(caught[0]).toContain("skills/mstar-alpha/SKILL.md:5");
+    expect(caught[0]).toContain('cross-skill reference "beta-only.md" omits its owner');
+    expect(caught[0]).toContain("mstar-beta/references/beta-only.md");
+
+    const sameSkillAllowed = failing({
+      "skills/mstar-alpha/SKILL.md":
+        "## References\n\n- `references/used.md` - open when reading alpha.\n- `references/sub/nested.md` - open when reading nested.\n\nBody mentions `used.md`, `nested.md`, and `SKILL.md`.\n",
+      "skills/mstar-alpha/references/used.md": "# used\n\nAlso mentions `nested.md` and `report.md`.\n",
+      "skills/mstar-alpha/references/sub/nested.md": "# nested\n",
+      "skills/orche/SKILL.md": "## References\n\n- `references/report.md` - open when reporting.\n",
+      "skills/orche/references/report.md": "# report\n",
+    });
+    expect(sameSkillAllowed).toEqual([]);
+
+    const ambiguousBare = failing({
+      "skills/mstar-alpha/SKILL.md":
+        "## References\n\n- `references/shared.md` - open when reading alpha.\n",
+      "skills/mstar-alpha/references/shared.md": "# alpha shared\n",
+      "skills/mstar-beta/SKILL.md":
+        "## References\n\n- `references/shared.md` - open when reading beta.\n",
+      "skills/mstar-beta/references/shared.md": "# beta shared\n",
+      "skills/mstar-gamma/SKILL.md":
+        "## References\n\n- `references/gamma.md` - open when reading gamma.\n\nSee `shared.md`.\n",
+      "skills/mstar-gamma/references/gamma.md": "# gamma\n",
+    });
+    expect(ambiguousBare.length).toBe(1);
+    expect(ambiguousBare[0]).toContain("matches more than one reference file");
+
+    const explicitReportRef = failing({
+      "skills/mstar-alpha/SKILL.md":
+        "## References\n\n- `references/report.md` - open when reporting.\n",
+      "skills/orche/SKILL.md": "## References\n\n- `references/report.md` - open when reporting.\n",
+      "skills/orche/references/report.md": "# report\n",
+    });
+    expect(explicitReportRef.length).toBe(1);
+    expect(explicitReportRef[0]).toContain('cross-skill reference "references/report.md" omits its owner');
+  });
+
   test("a bare same-skill citation is legal", () => {
     expect(
       failing({
@@ -3385,6 +3520,11 @@ describe("readRetiredStageCorpus — Guard 16 scope", () => {
     }
   });
 
+  test("RETIRED_STAGE_ROOTS includes agy/ and packages/opencode-v2/agents/", () => {
+    expect(RETIRED_STAGE_ROOTS).toContain("agy/");
+    expect(RETIRED_STAGE_ROOTS).toContain("packages/opencode-v2/agents/");
+  });
+
   test("an unreadable tracked file returns a named row, never a silent skip", () => {
     const dir = mkdtempSync(join(tmpdir(), "drift-retired-stage-read-"));
     try {
@@ -3401,11 +3541,36 @@ describe("readRetiredStageCorpus — Guard 16 scope", () => {
 describe("checkVerifyVerdictsParity — Guard 17 VERIFICATION_VERDICTS parity", () => {
   const REPO_ROOT = join(import.meta.dir, "..");
 
-  test("shipped verification skills list every VERIFICATION_VERDICTS token", () => {
+  test("shipped verification skills and web-view locale list every VERIFICATION_VERDICTS and VERIFICATION_CADENCES token", () => {
     const result = checkVerifyVerdictsParity(REPO_ROOT);
     expect(result.filesChecked).toBe(VERIFY_VERDICT_PARITY_FILES.length);
     expect(result.verdictsChecked).toBe(VERIFICATION_VERDICTS.length);
+    expect(result.cadencesChecked).toBe(VERIFICATION_CADENCES.length);
+    expect(VERIFY_VERDICT_PARITY_FILES).toContain("packages/cli/web-view/locale.ts");
+    expect(VERIFY_CADENCE_PARITY_FILES).toContain("packages/cli/web-view/locale.ts");
     expect(result.failures).toEqual([]);
+  });
+
+  test("missing cadence token fails with actionable recovery", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-verify-cadences-"));
+    try {
+      const rel = "packages/cli/web-view/locale.ts";
+      const omitted = VERIFICATION_CADENCES[VERIFICATION_CADENCES.length - 1];
+      const included = VERIFICATION_CADENCES.slice(0, -1);
+      mkdirSync(join(dir, rel, ".."), { recursive: true });
+      writeFileSync(
+        join(dir, rel),
+        `verdicts: ${VERIFICATION_VERDICTS.join(" ")}\ncadences: ${included.join(" ")}\n`,
+        "utf8",
+      );
+      const result = checkVerifyVerdictsParity(dir, { files: [rel], cadenceFiles: [rel] });
+      expect(result.cadencesChecked).toBe(VERIFICATION_CADENCES.length);
+      expect(result.failures.length).toBe(1);
+      expect(result.failures[0]).toContain("VERIFICATION_CADENCES");
+      expect(result.failures[0]).toContain(`"${omitted}"`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("missing file and missing verdict token each fail with actionable recovery", () => {
@@ -3541,11 +3706,72 @@ describe("checkUserFacingDocReferences — Guard 20 user-facing doc references",
       writeFileSync(join(dir, rel), "", "utf8");
     }
     mkdirSync(join(dir, "packages/sample"), { recursive: true });
+    mkdirSync(join(dir, "packages/dsh/bundle"), { recursive: true });
+    mkdirSync(join(dir, "packages/dsh/workflows"), { recursive: true });
+    mkdirSync(join(dir, "packages/dsh/docs"), { recursive: true });
+    mkdirSync(join(dir, "scripts"), { recursive: true });
+    writeFileSync(
+      join(dir, TOOL_ADMISSION_MANIFEST),
+      readFileSync(join(REPO_ROOT, TOOL_ADMISSION_MANIFEST), "utf8"),
+      "utf8",
+    );
     writeFileSync(join(dir, "INSTALL.md"), install, "utf8");
     writeFileSync(join(dir, "packages/sample/README.md"), packageReadme, "utf8");
+    writeFileSync(join(dir, "packages/dsh/bundle/README.md"), "", "utf8");
+    writeFileSync(join(dir, "packages/dsh/workflows/README.md"), "", "utf8");
+    writeFileSync(join(dir, "packages/dsh/docs/DETAIL.md"), "", "utf8");
     writeFileSync(join(dir, "docs/migration-5.0.md"), "`mstar report` `mstar_report` `store init --discard-legacy`\n", "utf8");
     writeFileSync(join(dir, "CHANGELOG.md"), "`mstar report` `mstar_report` `store init --discard-legacy`\n", "utf8");
   };
+
+  test("native host tool admission manifest is dynamic and fails closed when missing or invalid", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-guard20-manifest-"));
+    try {
+      writeRepo(dir, "`mstar_custom_host`\n");
+      const missingBefore = checkUserFacingDocReferences(dir, inventory());
+      expect(missingBefore.failures.some((row) => row.includes("mstar_custom_host"))).toBe(true);
+
+      writeFileSync(
+        join(dir, TOOL_ADMISSION_MANIFEST),
+        JSON.stringify({ records: [{ id: "mstar_custom_host" }] }),
+        "utf8",
+      );
+      expect(checkUserFacingDocReferences(dir, inventory()).failures).toEqual([]);
+
+      writeFileSync(join(dir, TOOL_ADMISSION_MANIFEST), "{not-json", "utf8");
+      const corrupt = checkUserFacingDocReferences(dir, inventory());
+      expect(corrupt.failures.length).toBe(1);
+      expect(corrupt.failures[0]).toContain(TOOL_ADMISSION_MANIFEST);
+
+      rmSync(join(dir, TOOL_ADMISSION_MANIFEST));
+      expect(readNativeHostToolNames(dir).failures[0]).toContain(TOOL_ADMISSION_MANIFEST);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("dsh bundle, workflows, and DETAIL docs are included in Guard 20 scans", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-guard20-dsh-docs-"));
+    try {
+      writeRepo(dir, "");
+      writeFileSync(join(dir, "packages/dsh/bundle/README.md"), "`mstar report`\n", "utf8");
+      writeFileSync(join(dir, "packages/dsh/workflows/mstar-demo-flow.js"), "", "utf8");
+      writeFileSync(
+        join(dir, "packages/dsh/workflows/README.md"),
+        "Throws `mstar-demo-flow missing args`.\n`mstar-unknown-flow missing args`\n`mstar_report`\n",
+        "utf8",
+      );
+      writeFileSync(join(dir, "packages/dsh/docs/DETAIL.zh.md"), "`skill.lint`\n", "utf8");
+      const result = checkUserFacingDocReferences(dir, inventory());
+      expect(result.failures.some((row) => row.includes("packages/dsh/bundle/README.md:1"))).toBe(true);
+      expect(result.failures.some((row) => row.includes("packages/dsh/workflows/README.md:1"))).toBe(false);
+      expect(result.failures.some((row) => row.includes("packages/dsh/workflows/README.md:2"))).toBe(true);
+      expect(result.failures.some((row) => row.includes("packages/dsh/workflows/README.md:3"))).toBe(true);
+      expect(result.failures.some((row) => row.includes("packages/dsh/docs/DETAIL.zh.md:1"))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 
   test("retired CLI, MCP, dotted command ids, and flags fail with file and line", () => {
     const dir = mkdtempSync(join(tmpdir(), "drift-guard20-"));
@@ -3711,6 +3937,32 @@ describe("checkUserFacingDocReferences — Guard 20 user-facing doc references",
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("findBrokenReverseSpecCitations — Layer 0 and mstar-* skill paths", () => {
+  test("catches missing Layer 0 skill paths, SKILL.md tokens, and references/ citations without false positives", () => {
+    const header = [
+      "/** Spec:",
+      " * - skills/orche/SKILL.md",
+      " * - `pm-iteration` SKILL.md",
+      " * - mgr/references/missing.md",
+      " * - drt `references/missing-drt.md`",
+      " * - skills/pm/references/valid.md",
+      " * - npm SKILL.md",
+      " * - my-pm/references/ignored.md",
+      " */",
+    ].join("\n");
+    const existing = new Set(["skills/pm/references/valid.md"]);
+    const broken = findBrokenReverseSpecCitations(header, "packages/engine/src/example.ts", (p) =>
+      existing.has(p),
+    );
+    expect(broken).toEqual([
+      'packages/engine/src/example.ts: spec citation "skills/orche/SKILL.md" does not exist',
+      'packages/engine/src/example.ts: spec citation "skills/pm-iteration/SKILL.md" does not exist',
+      'packages/engine/src/example.ts: spec citation "skills/mgr/references/missing.md" does not exist',
+      'packages/engine/src/example.ts: spec citation "skills/drt/references/missing-drt.md" does not exist',
+    ]);
   });
 });
 

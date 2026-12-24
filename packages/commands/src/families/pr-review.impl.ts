@@ -127,7 +127,7 @@ function foldComments(body: string, dropped: ReviewPostPlan["inlineComments"]): 
     ...dropped.map((entry) => {
       const comment = withoutSuggestion(entry.body);
       const anchor = entry.start_line === undefined ? `${entry.path}:${entry.line}` : `${entry.path}:${entry.start_line}-${entry.line}`;
-      return `- \`${anchor}\` — ${comment === "" ? "(inline suggestion omitted: no line anchor in the summary)" : comment}`;
+      return `- \`${anchor}\` \u2014 ${comment === "" ? "(inline suggestion omitted: no line anchor in the summary)" : comment}`;
     }),
   ].join("\n");
 }
@@ -565,8 +565,8 @@ async function execute(verb: Verb, input: Input, context: InvocationContext, com
       if (publisher === undefined) {
         const registered = registeredReviewPublisherIds();
         const recovery = input.findings !== undefined
-          ? "If the provider id is a typo, rerun with a registered provider id (github): Run mstar pr review post --pr <n> --body-file <file> [--findings <file.json>] --provider <id>, keeping the original arguments and replacing only the provider id. A registered id may be selected only when it matches the target forge's provider. For a forge no registered adapter serves, post the review with the project's own tooling per skills/mstar-delivery/references/pr-delivery.md (posting adds no authorization step of its own); when no documented equivalent exists, STOP — never post by hand."
-          : "If the provider id is a typo, rerun with a registered provider id (github): Run mstar pr review post --pr <n> --body-file <file> --provider <id>, keeping the original arguments and replacing only the provider id. A registered id may be selected only when it matches the target forge's provider. For a forge no registered adapter serves, post the review with the project's own tooling per skills/mstar-delivery/references/pr-delivery.md (posting adds no authorization step of its own); when no documented equivalent exists, STOP — never post by hand.";
+          ? "If the provider id is a typo, rerun with a registered provider id (github): Run mstar pr review post --pr <n> --body-file <file> [--findings <file.json>] --provider <id>, keeping the original arguments and replacing only the provider id. A registered id may be selected only when it matches the target forge's provider. For a forge no registered adapter serves, post the review with the project's own tooling per skills/mstar-delivery/references/pr-delivery.md (posting adds no authorization step of its own); when no documented equivalent exists, STOP \u2014 never post by hand."
+          : "If the provider id is a typo, rerun with a registered provider id (github): Run mstar pr review post --pr <n> --body-file <file> --provider <id>, keeping the original arguments and replacing only the provider id. A registered id may be selected only when it matches the target forge's provider. For a forge no registered adapter serves, post the review with the project's own tooling per skills/mstar-delivery/references/pr-delivery.md (posting adds no authorization step of its own); when no documented equivalent exists, STOP \u2014 never post by hand.";
         return refusalEnvelope({
           command: id, status: "refused", code: `${id}.unsupported-provider`, exitCode: 1,
           message: `pr-review posting provider ${providerId} is not registered`,

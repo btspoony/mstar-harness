@@ -265,7 +265,7 @@ export const ROLE_CAPABILITY_DECLARATIONS: readonly CapabilityDeclaration[] = [
     ({ agentId }): CapabilityDeclaration => ({
       role_id: agentId,
       load_class: "escalation-only",
-      target: `role:${COORDINATOR_SEAT}`,
+      target: COORDINATOR_SEAT,
       delegation: "forbidden",
     }),
   ),

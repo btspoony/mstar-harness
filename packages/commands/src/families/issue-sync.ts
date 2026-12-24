@@ -582,7 +582,7 @@ async function runApply(id: string, input: Input, invocation: InvocationContext)
     throw refused(
       "sync.run-held",
       "these results are unattributed: pass \`--run <runId>\` with the id the \`pending\` report returned for them. A result " +
-        "from an earlier attempt is not attributable to any run — reconcile it with \`mstar issue-sync ingest " +
+        "from an earlier attempt is not attributable to any run \u2014 reconcile it with \`mstar issue-sync ingest " +
         "--records <file|->\`, or name the remote issue it is about with \`--adopt <localId>=<issueUrl|externalId>\`",
     );
   }

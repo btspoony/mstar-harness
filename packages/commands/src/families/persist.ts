@@ -32,7 +32,7 @@ const payloadSchemas = {
   json: { schema: z.unknown().describe(jsonKindContract) },
 } as const;
 /** One document option's help: which kind is typed, and why `json` is not. */
-const documentHelp = `Document for the addressed kind: review is the typed mstar.review/v1 envelope the engine validates; json is an opaque escape — ${jsonKindContract}`;
+const documentHelp = `Document for the addressed kind: review is the typed mstar.review/v1 envelope the engine validates; json is an opaque escape \u2014 ${jsonKindContract}`;
 function command<I, O>(definition: CommandDefinition<I, O>): CommandDefinition<I, O> {
   return definition;
 }

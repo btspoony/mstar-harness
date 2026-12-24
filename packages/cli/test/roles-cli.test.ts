@@ -278,7 +278,7 @@ describe("mstar roles direct — thin direct startup closure", () => {
     expect(targets).not.toContain("mstar-roles");
     expect(targets).not.toContain("mstar-host");
     expect(targets).not.toContain("mstar-dispatch-gates");
-    expect(data.escalations.map((row) => row.target)).toContain("role:pm");
+    expect(data.escalations.map((row) => row.target)).toContain("pm");
     expect(data.exit.mode).toBe("read-only");
   });
 

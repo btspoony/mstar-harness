@@ -284,7 +284,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "removes a worktree and its branch",
     protectedRisk: "an unmerged worktree removed, or a foreign-owned checkout deleted",
     recovery: { registrationId: "worktree.cleanup.refused" },
-    testSelector: "packages/commands/test/process.test.ts::cannot resolve the main worktree — refused, not internal",
+    testSelector: "packages/commands/test/process.test.ts::cannot resolve the main worktree \u2014 refused, not internal",
   },
   {
     id: "iteration.run",
@@ -338,7 +338,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "removes the recorded PR-review worktree and branch",
     protectedRisk: "a review worktree or branch removed without its saved report or against another recorded branch",
     recovery: { registrationId: "worktree.cleanup.refused" },
-    testSelector: "packages/commands/test/process.test.ts::cannot resolve the main worktree — refused, not internal",
+    testSelector: "packages/commands/test/process.test.ts::cannot resolve the main worktree \u2014 refused, not internal",
   },
   {
     id: "dashboard",

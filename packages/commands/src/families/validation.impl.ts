@@ -840,7 +840,7 @@ function lintDocLayer(
     return [{ file: target, violations: namedUntouched ? [] : violations }];
   }
   const root = adrRootOf(target);
-  if (root === null) throw new SddScriptError(`usage: lint <file> --type adr — ${target} is not under {ADR_DIR}/{bucket}/{class}/`, 2);
+  if (root === null) throw new SddScriptError(`usage: lint <file> --type adr \u2014 ${target} is not under {ADR_DIR}/{bucket}/{class}/`, 2);
   const rel = path.relative(root, target).split(path.sep).join("/");
   const [bucket, kind, ...rest] = rel.split("/");
   if (
@@ -849,7 +849,7 @@ function lintDocLayer(
     !(ADR_CLASSES as readonly string[]).includes(kind) ||
     rest.length !== 1 || !rest[0]!.endsWith(".md")
   ) {
-    throw new SddScriptError(`usage: lint <file> --type adr — ${target} is not a record at {ADR_DIR}/{bucket}/{class}/<record>.md`, 2);
+    throw new SddScriptError(`usage: lint <file> --type adr \u2014 ${target} is not a record at {ADR_DIR}/{bucket}/{class}/<record>.md`, 2);
   }
   const tree = lintAdrTree(root, {
     baseline: versionPins.baseline,
@@ -1163,9 +1163,9 @@ function lintOne(file: string, cwd: string, pointerCache: Map<string, boolean>, 
       violations.push(...knowledgeFrontmatterViolations(text, path.relative(cwd, file).split(path.sep).join("/") || path.basename(file)).filter((violation) => profile === "mstar" || violation.code === "compound.schema.missing-frontmatter"));
       break;
     case "provenance":
-      for (const citation of findProvenanceCitations(text)) violations.push({ ok: false, severity: "medium", code: `lint.provenance.${citation.kind}`, message: `provenance ${citation.kind} citation at line ${citation.line}: "${citation.match}" — tracked content must not disclose local plan/iteration ids or dated harness deep paths`, fix: `rewrite "${citation.match}" as a placeholder form (e.g. task-N-report, <plan-id>) or a synthetic example slug (any -example- segment)` });
+      for (const citation of findProvenanceCitations(text)) violations.push({ ok: false, severity: "medium", code: `lint.provenance.${citation.kind}`, message: `provenance ${citation.kind} citation at line ${citation.line}: "${citation.match}" \u2014 tracked content must not disclose local plan/iteration ids or dated harness deep paths`, fix: `rewrite "${citation.match}" as a placeholder form (e.g. task-N-report, <plan-id>) or a synthetic example slug (any -example- segment)` });
       break;
-    default: throw new SddScriptError(`usage: lint <target> — unsupported file type "${path.basename(file)}" (lintable: plan files, SKILL.md, STRATEGY.md, task-N-report.md, code files)`, 2);
+    default: throw new SddScriptError(`usage: lint <target> \u2014 unsupported file type "${path.basename(file)}" (lintable: plan files, SKILL.md, STRATEGY.md, task-N-report.md, code files)`, 2);
   }
   return { violations, markers };
 }
@@ -1308,7 +1308,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             input.controlClean === undefined ? undefined : "--control-clean",
           ].filter((option): option is string => option !== undefined);
           if (conflicting.length > 0) {
-            throw new SddScriptError(`usage: ${verbUsage} --delivery-check <json> — pass --delivery-check alone, not with ${conflicting.join(" / ")}; run the final-tree check and ${conflicting.join(" / ")} as separate invocations`, 2);
+            throw new SddScriptError(`usage: ${verbUsage} --delivery-check <json> \u2014 pass --delivery-check alone, not with ${conflicting.join(" / ")}; run the final-tree check and ${conflicting.join(" / ")} as separate invocations`, 2);
           }
           const delivery = input.deliveryCheck;
           const gate = await deliveryTreeCheck(
@@ -1336,7 +1336,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             input.mainBranch === undefined ? undefined : "--main-branch",
           ].filter((option): option is string => option !== undefined);
           if (conflicting.length > 0) {
-            throw new SddScriptError(`usage: ${verbUsage} --control-clean [--harness <path>] — pass --control-clean alone, not with ${conflicting.join(" / ")}; run the control-root check and ${conflicting.join(" / ")} as separate invocations`, 2);
+            throw new SddScriptError(`usage: ${verbUsage} --control-clean [--harness <path>] \u2014 pass --control-clean alone, not with ${conflicting.join(" / ")}; run the control-root check and ${conflicting.join(" / ")} as separate invocations`, 2);
           }
           // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — why: a relative anchor resolves against the invocation workspace, never
           // this process's own directory.
@@ -1631,7 +1631,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           const violations: Violation[] = [...lintFrontmatter(text).violations];
           const skillProfile = classifySkillLint(path.basename(isDir ? abs : path.dirname(skillFile)));
           if (skillProfile.mode !== null) violations.push(...lintFiveQuestion(stripFrontmatter(text), skillProfile.mode).violations);
-          violations.push(...findEphemeralCitations(text).map((citation) => ({ ok: false, severity: "medium" as const, code: `skill.ephemeral.${citation.kind}`, message: `ephemeral ${citation.kind} citation at line ${citation.line}: "${citation.match}" — task artifacts and SDD deeplinks survive nothing; durable skill text cites in-repo artifacts only (knowledge conventions §3)`, fix: `rewrite "${citation.match}" as a placeholder form (e.g. task-N-report, <plan-id>, {SDD_DIR}/task-N-report.md) or cite a stable in-repo artifact instead` })));
+          violations.push(...findEphemeralCitations(text).map((citation) => ({ ok: false, severity: "medium" as const, code: `skill.ephemeral.${citation.kind}`, message: `ephemeral ${citation.kind} citation at line ${citation.line}: "${citation.match}" \u2014 task artifacts and SDD deeplinks survive nothing; durable skill text cites in-repo artifacts only (knowledge conventions \u00A73)`, fix: `rewrite "${citation.match}" as a placeholder form (e.g. task-N-report, <plan-id>, {SDD_DIR}/task-N-report.md) or cite a stable in-repo artifact instead` })));
           const results = [{ file: skillFile, violations, markers: [] }];
           return violations.length > 0
             ? annotate(refusal(id, violations[0]!.code, "lint violations found", { results, exempt: skillProfile.mode === null }, "Resolve each reported lint violation, then rerun mstar lint <target> --type skill."), annotations, context.cwd)
@@ -1670,7 +1670,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           // report success over nothing or check unrelated auto-detected
           // files against the acceptance schema. Name the file instead.
           // see docs/knowledge/conventions/brief-acceptance-declarations.md
-          throw new SddScriptError(`usage: lint <report.md> --type acceptance — the acceptance type validates one PM acceptance report and does not walk a directory; name the report file`, 2);
+          throw new SddScriptError(`usage: lint <report.md> --type acceptance \u2014 the acceptance type validates one PM acceptance report and does not walk a directory; name the report file`, 2);
         }
         const planAbs = planArg === undefined ? undefined : absolute(context.cwd, planArg);
         if (planAbs !== undefined && (!existsSync(planAbs) || statSync(planAbs).isDirectory())) throw new ValidationInputError(`lint --plan target is not a plan file: ${planAbs}`);

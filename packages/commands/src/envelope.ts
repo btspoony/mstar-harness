@@ -100,7 +100,7 @@ const SUMMARY_LIMIT = 2400;
 const SUMMARY_ENTRIES = 20;
 
 function boundedFact(value: string): string {
-  return value.length > 100 ? `${value.slice(0, 99)}…` : value;
+  return value.length > 100 ? `${value.slice(0, 99)}\u2026` : value;
 }
 
 function diagnosticSummary(diagnostics: readonly RefusalDiagnostic[]) {

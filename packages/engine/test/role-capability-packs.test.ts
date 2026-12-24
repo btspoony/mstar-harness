@@ -97,6 +97,8 @@ function withFixture(dir: (paths: { rolesDir: string; skillsRoot: string }) => v
       join(skillsRoot, "fixture-skill", "SKILL.md"),
       "# Fixture skill\n\n## Evidence keep/delete rule\n\nBody.\n\n## Other chapter\n\nBody.\n",
     );
+    mkdirSync(join(skillsRoot, COORDINATOR_SEAT), { recursive: true });
+    writeFileSync(join(skillsRoot, COORDINATOR_SEAT, "SKILL.md"), "# Coordinator\n");
     dir({ rolesDir, skillsRoot });
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -152,7 +154,7 @@ function declaredFixture(): CapabilityDeclaration[] {
       delegation: "forbidden",
     },
     { role_id: "frontend-dev", load_class: "identity-owned", target: "references/other.md", delegation: "forbidden" },
-    { role_id: "code-reviewer", load_class: "escalation-only", target: `role:${COORDINATOR_SEAT}`, delegation: "forbidden" },
+    { role_id: "code-reviewer", load_class: "escalation-only", target: COORDINATOR_SEAT, delegation: "forbidden" },
   ];
 }
 
@@ -164,7 +166,7 @@ describe("canonical inventory and declarations", () => {
       const targets = selection.closure.map((row) => row.target);
       expect(targets).toContain(canonicalReference(roleId));
       expect(targets).toContain(SHARED_LEAF);
-      expect(selection.escalations.map((row) => row.target)).toContain(`role:${COORDINATOR_SEAT}`);
+      expect(selection.escalations.map((row) => row.target)).toContain(COORDINATOR_SEAT);
       const checked = validateClosure(roleId, selection.closure, {
         rolesDir: ROLES_DIR,
         skillsRoot: SKILLS_ROOT,
@@ -612,22 +614,26 @@ describe("declaration schema", () => {
     expect(refusalCodes(widening)).not.toContain("roles.capability.field.unknown");
   });
 
-  test("Layer 0 role targets are allowed only on escalation-only rows", () => {
-    const nonEscalation: CapabilityDeclaration[] = [
+  test("Layer 0 role:<id> targets are refused even on escalation-only rows while skill targets resolve", () => {
+    const refused: CapabilityDeclaration[] = [
       { ...base, target: `role:${COORDINATOR_SEAT}` },
       { role_id: "code-reviewer", load_class: "task-selected", target: `role:${COORDINATOR_SEAT}`, trigger: "cli" },
+      { ...base, load_class: "escalation-only", target: `role:${COORDINATOR_SEAT}` },
     ];
-    for (const declaration of nonEscalation) {
+    for (const declaration of refused) {
       expect(refusalCodes(validateCapabilityDeclarations([declaration]))).toContain("roles.capability.target.unknown");
     }
-    const refusedSelection = selectCapabilityClosure("code-reviewer", {}, "standard", [nonEscalation[1]!]);
+    const refusedSelection = selectCapabilityClosure("code-reviewer", {}, "standard", [refused[1]!]);
     expect(refusedSelection.ok).toBe(false);
     if (!refusedSelection.ok) expect(refusedSelection.refusal.code).toBe("roles.capability.target.unknown");
 
-    const escalation = validateCapabilityDeclarations([
-      { ...base, load_class: "escalation-only", target: `role:${COORDINATOR_SEAT}` },
-    ]);
-    expect(refusalCodes(escalation)).not.toContain("roles.capability.target.unknown");
+    withFixture(({ rolesDir, skillsRoot }) => {
+      const escalation = validateCapabilityDeclarations(
+        [{ ...base, load_class: "escalation-only", target: COORDINATOR_SEAT }],
+        { rolesDir, skillsRoot },
+      );
+      expect(refusalCodes(escalation)).toEqual([]);
+    });
   });
 
   test("unknown role ids, unknown load classes and missing targets fail closed", () => {
@@ -1015,7 +1021,7 @@ describe("selectCapabilityClosure", () => {
     const result = selectCapabilityClosure("code-reviewer", {}, "standard");
     if (!result.ok) throw new Error(result.refusal.message);
     expect(result.closure.every((row) => row.load_class !== "escalation-only")).toBe(true);
-    expect(result.escalations.map((row) => row.target)).toContain(`role:${COORDINATOR_SEAT}`);
+    expect(result.escalations.map((row) => row.target)).toContain(COORDINATOR_SEAT);
   });
 
   test("invalid declaration classes and authority fields block selection", () => {
@@ -1116,7 +1122,7 @@ describe("validateClosure", () => {
       const options = { rolesDir, skillsRoot, declarations: declaredFixture() };
       const escalated = validateClosure(
         "code-reviewer",
-        [identityEntry, { role_id: "code-reviewer", load_class: "escalation-only", target: `role:${COORDINATOR_SEAT}` }],
+        [identityEntry, { role_id: "code-reviewer", load_class: "escalation-only", target: COORDINATOR_SEAT }],
         options,
       );
       expect(refusalCodes(escalated)).toContain("roles.closure.escalation.loaded");
@@ -1360,7 +1366,7 @@ describe("runBoundedUnit", () => {
         {
           closure: [
             identityEntry,
-            { role_id: "code-reviewer", load_class: "escalation-only", target: `role:${COORDINATOR_SEAT}` },
+            { role_id: "code-reviewer", load_class: "escalation-only", target: COORDINATOR_SEAT },
           ],
           code: "roles.closure.escalation.loaded",
         },

@@ -6,10 +6,11 @@
  * of silently leaving a peer seat with different authority.
  * see skills/mstar-roles/references/qc-specialist-shared.md
  */
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
 import { parseDocument } from "yaml";
+import { CANONICAL_ROLE_IDS } from "../packages/engine/src/domains/lint/role-inventory.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const QC_SHELLS = ["agents/qc-specialist.md", "agents/qc-specialist-2.md"] as const;
@@ -43,7 +44,7 @@ function permissionOf(root: string, file: string): Record<string, unknown> {
 }
 
 describe("QC seat shell permission parity", () => {
-  test("the three QC shells declare one identical permission block", () => {
+  test("the two QC seat shells declare one identical permission block", () => {
     const [first, ...rest] = QC_SHELLS.map((file) => permissionOf(ROOT, file));
     for (const permission of rest) expect(permission).toEqual(first);
   });
@@ -65,5 +66,20 @@ describe("QC seat shell permission parity", () => {
     const superset = flattenPermission(permissionOf(ROOT, SUPERSET_SHELL));
     const missing = [...qc].filter(([path, value]) => !superset.has(path) || superset.get(path) !== value).map(([path]) => path);
     expect(missing).toEqual([]);
+  });
+});
+
+describe("canonical leaf shell delegation denial", () => {
+  test("every canonical leaf shell in agents/ denies nested task delegation", () => {
+    const expectedShells = CANONICAL_ROLE_IDS.map((roleId) => `agents/${roleId}.md`).sort();
+    const diskShells = readdirSync(join(ROOT, "agents"))
+      .filter((name) => name.endsWith(".md"))
+      .map((name) => `agents/${name}`)
+      .sort();
+    expect(diskShells).toEqual(expectedShells);
+    for (const file of expectedShells) {
+      const permission = permissionOf(ROOT, file);
+      expect(permission.task, file).toEqual({ "*": "deny" });
+    }
   });
 });

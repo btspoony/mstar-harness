@@ -222,7 +222,7 @@ import {
 } from "../packages/engine/src/domains/lint/index.ts";
 import type { ParagraphAnchoringResult } from "../packages/engine/src/domains/lint/index.ts";
 import { AUDIT_CATEGORIES } from "../packages/engine/src/domains/review-qc/index.ts";
-import { VERIFICATION_VERDICTS } from "../packages/engine/src/domains/workflow/verification.ts";
+import { VERIFICATION_CADENCES, VERIFICATION_VERDICTS } from "../packages/engine/src/domains/workflow/verification.ts";
 
 /** see packages/engine/src/domains/lint/markdown-links.ts `checkMarkdownLinks` — this
  * repository's own generated mirrors and assembled changelogs are not
@@ -822,11 +822,23 @@ export type RolesCorpusResult = {
   failures: string[];
 };
 
+/** Layer 0 thin entry skills admitted to lintLoadOrder so an unregistered
+ * standalone-pack declaration cannot bypass Guard 4.
+ * see packages/engine/src/domains/lint/roles.ts */
+export const LAYER_0_SKILLS: ReadonlySet<string> = new Set([
+  "orche",
+  "mgr",
+  "pm",
+  "pm-iteration",
+  "drt",
+]);
+
 /** Guard 4 — roles/load-order corpus smoke over the shipped `mstar-*`
- * corpus: every mstar-* SKILL.md text under `skills/` must declare
- * `mstar-harness-core` in a Load Order / First action section
- * (`lintLoadOrder`; core itself is exempt by design) and the mstar-roles
- * mapping / parameter tables must resolve against the on-disk
+ * corpus plus Layer 0 thin entries: every mstar-* SKILL.md text under
+ * `skills/` must declare `mstar-harness-core` in a Load Order / First action
+ * section (`lintLoadOrder`; core itself is exempt by design), Layer 0 thin
+ * entries are checked against unregistered standalone-pack claims, and the
+ * mstar-roles mapping / parameter tables must resolve against the on-disk
  * `references/*.md` layout (`validateRoleMapping` on `rolesDir`).
  * Load-bearing: deleting a Load Order heading or a mapped reference file
  * fails drift-lint (regression-pinned by scripts/drift-lint.test.ts). */
@@ -842,7 +854,7 @@ export function checkRolesCorpus(
     const m = rel.match(/^skills\/([\w-]+)\/SKILL\.md$/);
     if (!m) continue;
     const name = m[1]!;
-    if (!name.startsWith("mstar-") && !registeredPacks.has(name)) continue;
+    if (!name.startsWith("mstar-") && !registeredPacks.has(name) && !LAYER_0_SKILLS.has(name)) continue;
     skillTexts[name] = text;
   }
   const loadOrder = lintLoadOrder(skillTexts, registeredPacks);
@@ -1006,17 +1018,45 @@ function resolveEngineModule(fromFile: string, specifier: string): string {
   return `${base}.ts`;
 }
 
-/** The published engine subpath → the source entry that publishes it. */
-export const ENGINE_SUBPATH_ENTRIES: Readonly<Record<string, string>> = {
-  kernel: "packages/engine/src/kernel/index.ts",
-  workflow: "packages/engine/src/domains/workflow/index.ts",
-  issue: "packages/engine/src/domains/issue/index.ts",
-  collaboration: "packages/engine/src/domains/collaboration/index.ts",
-  "review-qc": "packages/engine/src/domains/review-qc/index.ts",
-  lint: "packages/engine/src/domains/lint/index.ts",
-  application: "packages/engine/src/application/index.ts",
-  "application/issue": "packages/engine/src/application/issue.ts",
-};
+/** Derive published engine subpath -> source entry directly from
+ * `packages/engine/package.json#exports` so new exports cannot lag a manual map;
+ * fails closed if the manifest is unreadable or malformed.
+ * see packages/engine/package.json */
+export function readEngineSubpathEntries(repoRoot: string): Readonly<Record<string, string>> {
+  const pkgPath = join(repoRoot, "packages/engine/package.json");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(pkgPath, "utf8"));
+  } catch (error) {
+    throw new Error(`drift-lint: cannot read ${pkgPath}: ${(error as Error).message}`);
+  }
+  const exportsField = (parsed as { exports?: unknown } | null)?.exports;
+  if (!exportsField || typeof exportsField !== "object" || Array.isArray(exportsField)) {
+    throw new Error(`drift-lint: ${pkgPath} is missing a valid "exports" object`);
+  }
+  const entries: Record<string, string> = {};
+  for (const [key, value] of Object.entries(exportsField as Record<string, unknown>)) {
+    if (!key.startsWith("./") || key === "./package.json") continue;
+    const target =
+      typeof value === "string"
+        ? value
+        : value && typeof value === "object" && !Array.isArray(value)
+          ? (value as { default?: unknown }).default
+          : undefined;
+    if (typeof target !== "string" || !target.startsWith("./dist/") || !target.endsWith(".js")) continue;
+    const subpath = key.slice(2);
+    entries[subpath] = `packages/engine/src/${target.slice("./dist/".length, -".js".length)}.ts`;
+  }
+  if (Object.keys(entries).length === 0) {
+    throw new Error(`drift-lint: ${pkgPath} "exports" resolved zero source entries`);
+  }
+  return entries;
+}
+
+/** The published engine subpath -> the source entry that publishes it. */
+export const ENGINE_SUBPATH_ENTRIES: Readonly<Record<string, string>> = readEngineSubpathEntries(
+  join(import.meta.dir, ".."),
+);
 
 /** The engine source subpath entries whose exports skills may cite. */
 export const ENGINE_MODULE_SOURCES = Object.values(ENGINE_SUBPATH_ENTRIES) as readonly string[];
@@ -1135,7 +1175,13 @@ export function validateCliCommandTokens(cliCommands: ReadonlySet<string>, token
 export function checkCliCitationsInText(
   rel: string,
   text: string,
-  opts: { cliCommands: Set<string>; binNames: string[]; lineBase?: number },
+  opts: {
+    cliCommands: Set<string>;
+    binNames: string[];
+    lineBase?: number;
+    /** see packages/dsh/workflows/README.md - non-CLI identifiers sharing the bin prefix. */
+    nonBinPrefixes?: ReadonlySet<string>;
+  },
 ): { cliCitationsChecked: number; failures: string[] } {
   const failures: string[] = [];
   let cliCitationsChecked = 0;
@@ -1148,7 +1194,7 @@ export function checkCliCitationsInText(
     const tokens = cm[2]!.trim().split(/[ \t]+/);
     if (!bins.has(bin)) {
       // Shorthand like `persist get` (no bin) and fence-tag artifacts are not CLI citations.
-      if (!bin.startsWith("mstar")) continue;
+      if (!bin.startsWith("mstar") || opts.nonBinPrefixes?.has(bin)) continue;
       const line = lineBase + lineNumberAt(text, cm.index ?? 0);
       failures.push(
         `${rel}:${line} citation binary "${bin}" is not a declared CLI bin (${opts.binNames.join(" | ")})`,
@@ -1738,6 +1784,9 @@ function referenceTokenOwner(token: string): string | null {
   return segments.length === 0 ? null : segments[segments.length - 1];
 }
 
+/** see skills/orche/references/report.md - generic bare artifact basenames (SKILL.md, report.md) are exempt from bare cross-skill matching; explicit references/report.md is still validated. */
+const BARE_REFERENCE_EXEMPT_BASENAMES = new Set(["SKILL.md", "report.md"]);
+
 /**
  * Guard 15 — the three properties over `skills/**` and the longest-suffix
  * resolution rule are stated once, in this file's header (item 15). This
@@ -1749,6 +1798,25 @@ export function checkReferenceCorpus(input: {
 }): ReferenceCorpusResult {
   const failures: string[] = [];
   const bySuffix = new Map<string, string[]>();
+  const byBasename = new Map<string, string[]>();
+  const ownBasenamesBySkill = new Map<string, Set<string>>();
+  const suffixOf = (file: string): string => {
+    const at = file.indexOf("/references/");
+    return at >= 0 ? file.slice(at + "/references/".length) : file;
+  };
+  const basenameOf = (file: string): string => {
+    const at = file.lastIndexOf("/");
+    return at >= 0 ? file.slice(at + 1) : file;
+  };
+  for (const { rel } of input.files) {
+    const owner = referenceOwner(rel);
+    let own = ownBasenamesBySkill.get(owner);
+    if (!own) {
+      own = new Set<string>();
+      ownBasenamesBySkill.set(owner, own);
+    }
+    own.add(basenameOf(rel));
+  }
   for (const file of input.referenceFiles) {
     const at = file.indexOf("/references/");
     if (at < 0) continue;
@@ -1756,6 +1824,10 @@ export function checkReferenceCorpus(input: {
     const hits = bySuffix.get(suffix) ?? [];
     hits.push(file);
     bySuffix.set(suffix, hits);
+    const base = basenameOf(file);
+    const baseHits = byBasename.get(base) ?? [];
+    baseHits.push(file);
+    byBasename.set(base, baseHits);
   }
 
   type Resolution = { file: string; suffix: string } | "ambiguous" | "unresolved";
@@ -1765,7 +1837,15 @@ export function checkReferenceCorpus(input: {
     const tail = hasReferences
       ? normalized.slice(normalized.lastIndexOf("references/") + "references/".length)
       : normalized;
-    if (!hasReferences && !tail.includes("/")) return null;
+    if (!hasReferences && !tail.includes("/")) {
+      // see scripts/drift-lint.ts (Guard 15) - bare <file>.md absent from the citing skill's tree but present in another skill's references/ omits its owner.
+      if (BARE_REFERENCE_EXEMPT_BASENAMES.has(token)) return null;
+      if (ownBasenamesBySkill.get(citing)?.has(token)) return null;
+      const hits = byBasename.get(token);
+      if (!hits || hits.length === 0) return null;
+      if (hits.length === 1) return { file: hits[0]!, suffix: suffixOf(hits[0]!) };
+      return "ambiguous";
+    }
     const segments = tail.split("/");
     for (let i = 0; i < segments.length; i++) {
       const suffix = segments.slice(i).join("/");
@@ -1931,6 +2011,8 @@ export const RETIRED_STAGE_ROOTS = [
   "commands/",
   "agents/",
   "codex/",
+  "agy/",
+  "packages/opencode-v2/agents/",
   "docs/",
   ".agents/skills/skills-routing-eval/",
   ".changes/unreleased/",
@@ -2541,11 +2623,17 @@ export const VERIFY_VERDICT_PARITY_FILES = [
   "skills/mstar-verification/references/evaluation/blind-review.md",
   "skills/pm/references/acceptance.md",
   "skills/orche/references/anchor-prepare.md",
+  "packages/cli/web-view/locale.ts",
+] as const;
+
+export const VERIFY_CADENCE_PARITY_FILES = [
+  "packages/cli/web-view/locale.ts",
 ] as const;
 
 export type VerifyVerdictsParityResult = {
   filesChecked: number;
   verdictsChecked: number;
+  cadencesChecked: number;
   failures: string[];
 };
 
@@ -2555,29 +2643,44 @@ function containsVerdictToken(text: string, token: string): boolean {
 }
 
 /**
- * Guard 17 — verify verdicts parity: every token in `VERIFICATION_VERDICTS`
- * must appear as a bounded token in each core verification skill file.
+ * Guard 17 — verify verdicts and cadences parity: every token in
+ * `VERIFICATION_VERDICTS` must appear as a bounded token in each core
+ * verification file (including web-view locale chrome), and every token in
+ * `VERIFICATION_CADENCES` must appear in `VERIFY_CADENCE_PARITY_FILES`.
  */
 export function checkVerifyVerdictsParity(
   repoRoot: string,
   options?: {
     files?: readonly string[];
     verdicts?: readonly string[];
+    cadenceFiles?: readonly string[];
+    cadences?: readonly string[];
   },
 ): VerifyVerdictsParityResult {
   const files = options?.files ?? VERIFY_VERDICT_PARITY_FILES;
   const verdicts = options?.verdicts ?? VERIFICATION_VERDICTS;
+  // see scripts/drift-lint.ts (Guard 17) - explicit `files` override without `cadenceFiles` checks verdict parity only.
+  const cadenceFiles = options?.cadenceFiles ?? (options?.files ? [] : VERIFY_CADENCE_PARITY_FILES);
+  const cadences = options?.cadences ?? VERIFICATION_CADENCES;
   const failures: string[] = [];
-  for (const rel of files) {
-    let text: string;
+  const textCache = new Map<string, string | null>();
+  const readParityFile = (rel: string, listName: string): string | null => {
+    if (textCache.has(rel)) return textCache.get(rel)!;
     try {
-      text = readFileSync(join(repoRoot, rel), "utf8");
+      const text = readFileSync(join(repoRoot, rel), "utf8");
+      textCache.set(rel, text);
+      return text;
     } catch (error) {
       failures.push(
-        `Guard 17 verify-verdicts-parity: ${rel} is missing or unreadable (${(error as Error).message}) - restore the file or update VERIFY_VERDICT_PARITY_FILES in scripts/drift-lint.ts`,
+        `Guard 17 verify-verdicts-parity: ${rel} is missing or unreadable (${(error as Error).message}) - restore the file or update ${listName} in scripts/drift-lint.ts`,
       );
-      continue;
+      textCache.set(rel, null);
+      return null;
     }
+  };
+  for (const rel of files) {
+    const text = readParityFile(rel, "VERIFY_VERDICT_PARITY_FILES");
+    if (text === null) continue;
     const missing = verdicts.filter((verdict) => !containsVerdictToken(text, verdict));
     if (missing.length > 0) {
       failures.push(
@@ -2587,7 +2690,24 @@ export function checkVerifyVerdictsParity(
       );
     }
   }
-  return { filesChecked: files.length, verdictsChecked: verdicts.length, failures };
+  for (const rel of cadenceFiles) {
+    const text = readParityFile(rel, "VERIFY_CADENCE_PARITY_FILES");
+    if (text === null) continue;
+    const missing = cadences.filter((cadence) => !containsVerdictToken(text, cadence));
+    if (missing.length > 0) {
+      failures.push(
+        `Guard 17 verify-verdicts-parity: ${rel} omits VERIFICATION_CADENCES token(s) ${missing
+          .map((cadence) => `"${cadence}"`)
+          .join(", ")} - add the missing cadence(s) to match packages/engine/src/domains/workflow/verification.ts`,
+      );
+    }
+  }
+  return {
+    filesChecked: files.length,
+    verdictsChecked: verdicts.length,
+    cadencesChecked: cadenceFiles.length > 0 ? cadences.length : 0,
+    failures,
+  };
 }
 
 export const ORCH_CARRIERS_DOC = "skills/orche/references/carriers.md";
@@ -3004,11 +3124,54 @@ const RETIRED_COMMAND_IDS: Readonly<Record<string, true>> = {
   "qc.validate-report": true,
   "plugin.validate": true,
 };
-const NATIVE_HOST_TOOL_NAMES: Readonly<Record<string, true>> = {
-  mstar_plan_bind: true,
-  mstar_execution_clear: true,
-  mstar_coordinator: true,
-};
+export const TOOL_ADMISSION_MANIFEST = "scripts/tool-admission.manifest.json";
+const USER_FACING_DSH_DOCS = [
+  "packages/dsh/bundle/README.md",
+  "packages/dsh/workflows/README.md",
+] as const;
+
+/** Derive admitted native host tool names from `scripts/tool-admission.manifest.json`.
+ * Fails closed when the manifest is missing, unreadable, or malformed.
+ * see scripts/tool-admission.manifest.json */
+export function readNativeHostToolNames(
+  repoRoot: string,
+): { names: Set<string>; failures: string[] } {
+  const manifestPath = join(repoRoot, TOOL_ADMISSION_MANIFEST);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(manifestPath, "utf8"));
+  } catch (error) {
+    return {
+      names: new Set(),
+      failures: [
+        `Guard 20 user-facing-doc-references: cannot read ${TOOL_ADMISSION_MANIFEST} (${(error as Error).message}) - restore the manifest to validate native host tools`,
+      ],
+    };
+  }
+  const records = (parsed as { records?: unknown } | null)?.records;
+  if (!Array.isArray(records)) {
+    return {
+      names: new Set(),
+      failures: [
+        `Guard 20 user-facing-doc-references: ${TOOL_ADMISSION_MANIFEST} is missing a "records" array`,
+      ],
+    };
+  }
+  const names = new Set<string>();
+  for (const record of records) {
+    const id = (record as { id?: unknown } | null)?.id;
+    if (typeof id !== "string" || id.trim() === "") {
+      return {
+        names: new Set(),
+        failures: [
+          `Guard 20 user-facing-doc-references: ${TOOL_ADMISSION_MANIFEST} contains a record without a non-empty string "id"`,
+        ],
+      };
+    }
+    names.add(id);
+  }
+  return { names, failures: [] };
+}
 
 export type UserFacingDocReferenceResult = {
   filesScanned: number;
@@ -3035,6 +3198,20 @@ function collectUserFacingDocFiles(repoRoot: string): { files: string[]; failure
     for (const name of USER_FACING_PACKAGE_DOCS) {
       const rel = `packages/${entry.name}/${name}`;
       if (existsSync(join(repoRoot, rel))) files.push(rel);
+    }
+  }
+  if (existsSync(join(repoRoot, "packages/dsh"))) {
+    for (const rel of USER_FACING_DSH_DOCS) {
+      if (existsSync(join(repoRoot, rel))) files.push(rel);
+      else failures.push(`Guard 20 user-facing-doc-references: missing ${rel}`);
+    }
+    const dshDocsDir = join(repoRoot, "packages/dsh/docs");
+    if (existsSync(dshDocsDir)) {
+      for (const entry of readdirSync(dshDocsDir, { withFileTypes: true })) {
+        if (entry.isFile() && /^DETAIL.*\.md$/.test(entry.name)) {
+          files.push(`packages/dsh/docs/${entry.name}`);
+        }
+      }
     }
   }
   return { files: files.sort(), failures };
@@ -3094,10 +3271,30 @@ export function checkUserFacingDocReferences(
   let mcpNamesChecked = 0;
   let commandIdsChecked = 0;
   const guardCliCommands = new Set([...opts.cliCommands, ...INSTALLER_CLI_COMMANDS]);
+  const nativeTools = readNativeHostToolNames(repoRoot);
+  if (nativeTools.failures.length > 0) {
+    return {
+      filesScanned: 0,
+      cliCitationsChecked: 0,
+      mcpNamesChecked: 0,
+      commandIdsChecked: 0,
+      failures: nativeTools.failures,
+    };
+  }
   const mcpToolNames = new Set(
     [...RUNTIME_TOOL_PROFILE, ...MAINTENANCE_TOOL_PROFILE]
       .map((id) => `mstar_${id.split(".")[0]!.replace(/-/g, "_")}`),
   );
+  // why: packages/dsh/workflows/README.md quotes thrown workflow error prefixes
+  // like `mstar-qc-dual missing args: ...`; derive those module names from disk.
+  const dshWorkflowsDir = join(repoRoot, "packages/dsh/workflows");
+  const dshWorkflowNames = existsSync(dshWorkflowsDir)
+    ? new Set(
+        readdirSync(dshWorkflowsDir, { withFileTypes: true })
+          .filter((entry) => entry.isFile() && entry.name.endsWith(".js"))
+          .map((entry) => entry.name.slice(0, -".js".length)),
+      )
+    : undefined;
   const collection = collectUserFacingDocFiles(repoRoot);
   failures.push(...collection.failures);
 
@@ -3128,6 +3325,7 @@ export function checkUserFacingDocReferences(
           cliCommands: guardCliCommands,
           binNames: opts.binNames,
           lineBase: index,
+          nonBinPrefixes: rel === "packages/dsh/workflows/README.md" ? dshWorkflowNames : undefined,
         });
         cliCitationsChecked += cited.cliCitationsChecked;
         failures.push(...cited.failures.map((row) => row.replace(" citation references ", " references ")));
@@ -3136,7 +3334,7 @@ export function checkUserFacingDocReferences(
       for (const match of normalized.matchAll(/`(?:mcp__mstar__)?(mstar_[a-z0-9_]+)(?:\s+[^`]*)?`/g)) {
         const name = match[1]!;
         mcpNamesChecked += 1;
-        if (!hasNegatedMention(normalized, match.index ?? 0) && !mcpToolNames.has(name) && !Object.hasOwn(NATIVE_HOST_TOOL_NAMES, name)) {
+        if (!hasNegatedMention(normalized, match.index ?? 0) && !mcpToolNames.has(name) && !nativeTools.names.has(name)) {
           failures.push(`${rel}:${index + 1} references unknown MCP tool "${name}"`);
         }
       }
@@ -3226,6 +3424,37 @@ function reportParagraphAnchoring(result: ParagraphAnchoringResult): void {
   }
 }
 
+
+/** see skills/mstar-harness-core/references/entry-inventory.md - Layer 0 entries (`pm-iteration` before `pm` for greedy match) plus `mstar-*`. */
+const SPEC_SKILL_NAME = "(?:orche|mgr|pm-iteration|pm|drt|mstar-[\\w-]+)";
+
+/** Validate engine header spec citations against existing skill files.
+ * Checks explicit `skills/<skill>/SKILL.md`, `<skill> SKILL[.md]`, and
+ * `<skill>/references/<file>` / `<skill> references/<file>` forms for both
+ * Layer 0 entries and `mstar-*` skills. */
+export function findBrokenReverseSpecCitations(
+  headerText: string,
+  rel: string,
+  pathExists: (path: string) => boolean,
+): string[] {
+  const broken: string[] = [];
+  const skillPathRe = new RegExp(`skills/(${SPEC_SKILL_NAME})/SKILL\\.md`, "g");
+  for (const sm of headerText.matchAll(skillPathRe)) {
+    const p = `skills/${sm[1]}/SKILL.md`;
+    if (!pathExists(p)) broken.push(`${rel}: spec citation "${p}" does not exist`);
+  }
+  const skillTokenRe = new RegExp(`(?<![\\w-])\`?(${SPEC_SKILL_NAME})\`?\\s+SKILL(?:\\.md)?`, "g");
+  for (const sm of headerText.matchAll(skillTokenRe)) {
+    const p = `skills/${sm[1]}/SKILL.md`;
+    if (!pathExists(p)) broken.push(`${rel}: spec citation "${p}" does not exist`);
+  }
+  const skillRefRe = new RegExp(`(?<![\\w-])\`?(${SPEC_SKILL_NAME})\`?\\s*(?:/|\\s+)\`?references/([\\w.-]+)`, "g");
+  for (const sm of headerText.matchAll(skillRefRe)) {
+    const p = `skills/${sm[1]}/references/${sm[2]}`;
+    if (!pathExists(p)) broken.push(`${rel}: spec citation "${p}" does not exist`);
+  }
+  return broken;
+}
 
 if (import.meta.main) {
  /* ------------------------------------------------------------------ */
@@ -3355,20 +3584,8 @@ if (import.meta.main) {
     const headerText = header.join("\n");
     if (!/Spec|spec/.test(headerText)) continue;
 
- // Explicit skill paths: skills/<skill>/SKILL.md
-    for (const sm of headerText.matchAll(/skills\/(mstar-[\w-]+)\/SKILL\.md/g)) {
-      const p = `skills/${sm[1]}/SKILL.md`;
-      if (!exists(p)) fail(`${rel}: spec citation "${p}" does not exist`);
-    }
- // "<skill> SKILL.md" / "<skill> SKILL" token forms
-    for (const sm of headerText.matchAll(/`?(mstar-[\w-]+)`?\s+SKILL(?:\.md)?/g)) {
-      const p = `skills/${sm[1]}/SKILL.md`;
-      if (!exists(p)) fail(`${rel}: spec citation "${p}" does not exist`);
-    }
- // "<skill>/references/<file>" and "<skill> `references/<file>`" forms
-    for (const sm of headerText.matchAll(/`?(mstar-[\w-]+)`?\s*(?:\/|\s+)`?references\/([\w.-]+)/g)) {
-      const p = `skills/${sm[1]}/references/${sm[2]}`;
-      if (!exists(p)) fail(`${rel}: spec citation "${p}" does not exist`);
+    for (const row of findBrokenReverseSpecCitations(headerText, rel, exists)) {
+      fail(row);
     }
  // Bare "references/<file>" citations (no skill token): must exist under
  // some skill.
@@ -3792,7 +4009,7 @@ if (import.meta.main) {
       : "skipped (git ls-files failed)"
   }`;
 
-  const verifyVerdictsSummary = `Guard 17 verify verdicts parity ${verifyVerdicts.filesChecked} files checked, ${verifyVerdicts.verdictsChecked} verdicts, ${
+  const verifyVerdictsSummary = `Guard 17 verify verdicts parity ${verifyVerdicts.filesChecked} files checked, ${verifyVerdicts.verdictsChecked} verdicts, ${verifyVerdicts.cadencesChecked} cadences, ${
     verifyVerdicts.failures.length === 0
       ? "OK"
       : `FAIL (${verifyVerdicts.failures.length} violation${verifyVerdicts.failures.length === 1 ? "" : "s"})`

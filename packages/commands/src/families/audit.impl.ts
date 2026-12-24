@@ -253,7 +253,7 @@ export async function executeAudit(verb: Verb, input: Input, context: Invocation
       const process = context.effects.spawn;
       if (process === undefined) throw new Error("secret scan process capability is unavailable");
       const listed = await process({ argv: ["git", "ls-files", "-z", "--", "."], cwd: root, env: {}, signal: context.signal });
-      if (listed.exitCode !== 0 || listed.signal !== null) throw new SddScriptError("not a git repository or git unavailable — refusing to report an empty scan as clean", 2);
+      if (listed.exitCode !== 0 || listed.signal !== null) throw new SddScriptError("not a git repository or git unavailable \u2014 refusing to report an empty scan as clean", 2);
       const files = listed.stdout.split("\0").filter(Boolean).map((file) => path.join(root, file));
       const result = scanSecrets(files);
       return result.unreadableFiles > 0 || result.findings.length > 0

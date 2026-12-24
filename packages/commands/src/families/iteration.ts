@@ -133,7 +133,7 @@ export function getIterationCommandDefinitions(): readonly CommandDefinition[] {
         },
       ]),
       description:
-        "Report whether the supplied CI and review-wave facts — and, with --pr, the PR's own mstar-inspector check-runs across its commits — permit a push for this iteration. Read-only: it writes nothing and does not push; without --pr it reads no execution state and no remote.",
+        "Report whether the supplied CI and review-wave facts \u2014 and, with --pr, the PR's own mstar-inspector check-runs across its commits \u2014 permit a push for this iteration. Read-only: it writes nothing and does not push; without --pr it reads no execution state and no remote.",
       execute: (input, context) =>
         import("./coordination-checks.impl.js").then((module) => module.executeCoordinationCheck("iteration.push-check", input, context)),
     },
