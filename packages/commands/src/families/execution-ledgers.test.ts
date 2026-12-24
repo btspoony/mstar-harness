@@ -203,12 +203,12 @@ describe("workflow note navigation", () => {
     for (const id of ids) assertWrapperOutcome(id);
   });
 
-  test("workflow.note refuses known leaf sessions with coordination.leaf-seat", async () => {
+  test("workflow.note leaves CLI leafSeat unstamped (deliberate CLI/MCP split)", async () => {
     const note = getCommandDefinitions().find((definition) => definition.id === "workflow.note");
     expect(note).toBeDefined();
     if (note === undefined) return;
     const result = await note.execute(
-      { workflow: "wf-leaf-note", id: "note-1", text: "blocked" },
+      { workflow: "wf-leaf-note", id: "note-1", text: "blocked", harness: "/tmp/mstar-missing-leaf-note-harness" },
       {
         cwd: process.cwd(),
         controlRoot: null,
@@ -225,11 +225,6 @@ describe("workflow note navigation", () => {
         },
       },
     );
-    expect(result).toMatchObject({
-      status: "refused",
-      code: "coordination.leaf-seat",
-      exitCode: 1,
-      details: { leaf_seat: true },
-    });
+    expect(result.code).not.toBe("coordination.leaf-seat");
   });
 });

@@ -1301,7 +1301,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
       output: commandEnvelopeSchema,
       effects: ["read"],
       requirements: (["cli", "mcp"] as const).map((route) => ({ name: "workflow", ownership: "caller" as const, route, required: true })),
-      description: "Read one workflow's lifecycle, plan rows, coordinator and retained-note coverage plus the lawful next steps. Read-only and leaf-readable (the one leaf-readable action in the workflow family; workflow note and other workflow writes are coordinator-only); it publishes no CAS token. With --close-check it reports the terminal-aware post-merge close verdict (iteration checks emit PHASE6_*; standalone plan close uses PLAN_DELIVERY_*).",
+      description: "Read one workflow's lifecycle, plan rows, coordinator and retained-note coverage plus the lawful next steps. Read-only and leaf-readable (unlike workflow writes other than workflow note); it publishes no CAS token. With --close-check it reports the terminal-aware post-merge close verdict (iteration checks emit PHASE6_*; standalone plan close uses PLAN_DELIVERY_*).",
       async execute(raw, context) {
         const id = "workflow.status";
         const parsed = workflowStatusInput.safeParse(raw);
