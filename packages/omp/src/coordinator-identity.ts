@@ -3,6 +3,7 @@
  * identity operations. Caller inputs name a workflow and operation only;
  * host session identity and canonical control-root facts are derived locally.
  * Engine refusals preserve their codes, messages and structured details.
+ * see skills/mstar-host/references/hosts/omp.md
  */
 import {
   assertSafeSessionId,
@@ -36,11 +37,10 @@ export const COORDINATOR_SHOW_RECOVERY_INPUT_KEYS = ["operation", "workflowId"] 
 
 /** Host facts the adapter derives itself — never the caller. */
 export type CoordinatorIdentityFacts = Readonly<{
-  /** Native id from `ctx.sessionManager.getSessionId()`; `""` when the host has none. */
+  /** Native id from `ctx.sessionManager.getSessionId()`; `""` when the host has none. see packages/omp/src/extensions/coordinator.ts */
   sessionId: string;
-  /** Host cwd: the engine re-derives residency and root identity from it. */
+  /** Host cwd: the engine re-derives residency and root identity from it. see skills/mstar-conventions/SKILL.md */
   cwd: string;
-  /** Canonical control harness root resolved from `cwd`, or `null`. */
   harnessRoot: string | null;
   leaf: boolean;
 }>;
@@ -106,6 +106,7 @@ const DEFAULT_AUTHORITY_DEPS: CoordinatorAuthorityDeps = {
       // supplied document and generates (then validates) an omitted one.
       // The cast is the declared transport: the validator at the receiving
       // site is the acceptance authority, never this forwarder.
+      // see docs/specs/architecture/store-authority.md
       attestation: input.attestation as ActivationAttestation | undefined,
     }),
   read: (input) => readExecutionAuthority({ harnessDir: input.harnessDir }, { workflowId: input.workflowId }),
@@ -154,6 +155,7 @@ function engineDetailsOf(error: unknown): Record<string, unknown> {
  * with generic text — the structured facts (a schema refusal's applied and
  * supported bounds, an ownership refusal's recorded holder and its recovery
  * problem) are the caller's evidence.
+ * see skills/mstar-host/references/hosts/omp.md
  */
 function refusalOf(error: unknown, facts: Record<string, unknown> = {}): CoordinatorIdentityOutcome {
   return refuse(codeOf(error), messageOf(error), {
@@ -216,23 +218,16 @@ export function coordinatorIdentityOf(sessionId: string, workflowId: string, lea
  * call per defect. Only field NAMES are reported: a rejected session id,
  * credential path or attestation body is never echoed, and producing this
  * verdict never probes an authority.
+ * see skills/mstar-host/references/hosts/omp.md
  */
 type CoordinatorShapeContract = Readonly<{
-  /** Diagnostics label of the addressed form, or `null` for a single-form call. */
   form: string | null;
-  /** Keys the form accepts; every other supplied key is `forbidden`. */
   keys: readonly string[];
-  /** Keys the call must carry; an absent one is `missing`. */
   required: readonly string[];
-  /** Required keys whose supplied value must be a non-empty string. */
   nonEmpty: readonly string[];
-  /** Optional keys whose SUPPLIED value (never an omitted one) must be a non-empty string. */
   optionalNonEmpty: readonly string[];
-  /** Supplied keys a richer contract of this form already judged unusable, by name. */
   invalid: readonly string[];
-  /** The operator's own authorization/proof document is absent or unusable. */
   unproven: boolean;
-  /** Why that document is required, for the `unauthorized` verdict. */
   unprovenVerdict: string;
 }>;
 
@@ -308,6 +303,7 @@ function classifyCoordinatorCall(
  * position inside a list — never by value. Every such value is forwarded to the
  * engine AND echoed by its audit, so the rule is applied here first; the
  * refusal is itself a public diagnostic and never repeats the rejected value.
+ * see docs/knowledge/architecture-patterns/host-neutral-mcp-authority.md
  */
 function unsafeSessionIdSubjects(
   candidates: readonly Readonly<{ subject: string; value: unknown }>[],
@@ -355,12 +351,6 @@ function classifyCoordinatorRecover(
   return { ok: true, form: "active", request: raw };
 }
 
-/**
- * The host-derived facts every coordinator operation needs before any authority
- * IO: a native session id, a non-leaf seat and a resolvable control root. The
- * caller's own shape is already settled by the classifiers above, so this gate
- * reports host facts only, in one shared order.
- */
 function coordinatorHostFacts(
   facts: CoordinatorIdentityFacts,
 ): { ok: true; harnessRoot: string } | { ok: false; outcome: CoordinatorIdentityOutcome } {
@@ -393,6 +383,7 @@ function coordinatorHostFacts(
  * replay nobody asked for. The minted id is labelled with the operation that
  * produced it, so an agent reading a replayed `operationId` sees which verb
  * committed it.
+ * see docs/knowledge/architecture-patterns/receipt-retention-semantics.md
  */
 function activeOperationId(request: Record<string, unknown>, operation: "bind" | "recover"): string {
   const supplied = request.operationId;
@@ -413,6 +404,7 @@ function activeOperationId(request: Record<string, unknown>, operation: "bind" |
  * stays out of the bind's request fingerprint and an identical retry is served
  * as the recorded replay. `recoverExecutionCoordinator` is the verb that
  * REQUIRES an explicit token, so only the recovery resolves one here.
+ * see docs/specs/architecture/store-authority.md
  */
 async function activeRecoveryExpected(
   authority: CoordinatorAuthorityDeps,
@@ -467,6 +459,7 @@ async function bindActiveCoordinator(
     // The DB session reference is an identity, not a credential: the text
     // names the already-public workflow/session ids and the store epoch, and
     // never a token or a path.
+    // see skills/mstar-host/references/hosts/omp.md
     const continuation = `Next step: read the plan row with \`mstar plan status --workflow ${workflowId} --plan <plan-id>\`; this receipt is the coordinator's binding, so no further bind is needed.`;
     return {
       ok: true,
@@ -599,6 +592,7 @@ export async function recoverCoordinatorIdentity(
  * authority when the operator omits `expected` (the recovery verb REQUIRES an
  * explicit token) and mints the operation id when omitted, and it never echoes
  * the attestation body, a token or a path back to the model.
+ * see docs/specs/architecture/store-authority.md
  */
 async function recoverActiveCoordinator(
   request: Record<string, unknown>,
@@ -658,6 +652,7 @@ const ENV_ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
  * The words of every simple command in one shell line, in order. Bounded by
  * design: quoting, escaping, comments and the command separators are handled;
  * substitutions, redirections and control flow are not interpreted.
+ * see skills/mstar-host/references/hosts/omp.md
  */
 function shellCommandWords(command: string): string[][] {
   const commands: string[][] = [];
@@ -679,8 +674,6 @@ function shellCommandWords(command: string): string[][] {
   while (index < command.length) {
     const char = command[index]!;
     if (char === "'" || char === '"') {
-      // A quoted span is one word's data: its closing quote is the next one of
-      // the same kind, and its content is never read as an argument word.
       const close = command.indexOf(char, index + 1);
       word += close === -1 ? command.slice(index + 1) : command.slice(index + 1, close);
       started = true;
@@ -694,8 +687,6 @@ function shellCommandWords(command: string): string[][] {
       continue;
     }
     if (char === "#" && !started) {
-      // A `#` at a word boundary starts a comment: the rest of the line holds
-      // no words at all.
       const eol = command.indexOf("\n", index);
       index = eol === -1 ? command.length : eol;
       continue;
