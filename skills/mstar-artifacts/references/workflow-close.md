@@ -25,18 +25,13 @@ mstar workflow close [--workflow <id>] [--session-ref <wire>] [--operation <id>]
 
 - Close rereads current authoritative state under its transaction, validates identity/shape, returns a valid terminal no-op, or requires all rows Done and no dangling workflow integration exclusion, then writes completed + `ended_at`. The terminal state and the DB root unregister commit in the same transaction, and a failed transition rolls back whole. Per-row execution leases are removed.
 - A dangling lease, a non-`Done` row, or a missing or mismatched identity refuses the call; no failed transition is committed.
-- **`type: plan` delivery-evidence consult:** a completed close runs `verifyDeliveryEvidence` (local Git proof); the read-only gate reads terminal facts without rerunning proof. Delivery-evidence advisory, soft-landing and refusal codes (seam S3) → `mstar-artifacts/references/plan-workflow-lifecycle-contract.md` §4g + §6. Record missing `delivery.compound` inline via `--compound-outcome <created|updated|skipped> [--compound-reason <text>]` (no temp JSON). Repair a plan only through `mstar workflow evidence` (never hand-edited state); unprovable closes use `--outcome stopped --reason <text>`; failed/stopped need no delivery evidence.
-- Delivery kind is declared once at registration by `mstar plan run` (no other channel; the retired file-era plan lift is gone); declaration rules → `mstar-artifacts/references/plan-workflow-lifecycle-contract.md` §1/§4a, command shape from help.
+- **`type: plan` delivery-evidence consult:** a completed close runs `verifyDeliveryEvidence` (local Git proof); the read-only gate reads terminal facts without rerunning proof. Seam S3 advisory, soft-landing and refusal codes → `references/plan-workflow-lifecycle-contract.md` §4g + §6. Record missing `delivery.compound` inline via `--compound-outcome <created|updated|skipped> [--compound-reason <text>]` (no temp JSON); repair a plan only through `mstar workflow evidence` (never hand-edited state). Unprovable closes use `--outcome stopped --reason <text>`; `failed`/`stopped` need no delivery evidence. Delivery kind declaration → `references/plan-workflow-lifecycle-contract.md` §1/§4a.
 - **Never** release a lease or forge Done to pass close — close never releases any lease, not even the caller's own. It only composes the legal bookkeeping implied by evidence the current authority records and takes no foreign ownership; releasing an exclusion belongs to direct complete in its verified attempt.
 - Close records its own timestamp and does not accept a caller-supplied clock reading; `--ended-at` is a usage refusal.
 
 ## Unregister
 
-The same command closes the lifecycle with terminal-then-unregister semantics: it unregisters from the DB root register (`execution_registry`).
-
-- **Fixed order:** a valid terminal state first, then unregister; executed by the DB transaction, never a hand-written file.
-- Close is **one transaction as a whole**: the terminal write and the DB root register unregister commit together, and either failure rolls back the whole — the workflow stays running + registered and is recoverable. A retry reruns close as a whole (no partial-close model, no unregister-only retry), and retrying a committed close is an idempotent replay that does not rewrite `ended_at`.
-- A fully closed retry changes no authoritative target (the DB row) and reports already-closed.
+The same transaction writes the terminal state first and unregisters the workflow from `execution_registry`: either failure rolls back whole (workflow stays running + registered and recoverable), so retry reruns close as a whole (no partial-close model, no unregister-only retry). A fully closed retry changes no DB row, preserves `ended_at`, and reports already-closed.
 
 ## Projection reconciliation
 
@@ -65,9 +60,7 @@ The close-state gate checks **local state only** (valid terminal shape + no dang
 
 ## Standalone plans and abandonment
 
-- The semantic authority for a standalone plan's delivery lifecycle (register → delivery tail or a registered report-only completion policy → proved merge where the route merges → terminal close → optional discard) is the frozen contract `mstar-artifacts/references/plan-workflow-lifecycle-contract.md`; this file fixes the close side only (same close command; the local gate verifies no remote merged evidence).
-- A `type: plan` standalone lifecycle closes with the **same** completed-close command — after its PR merges for a development plan, or under its registered completion policy with no merge for a report-only plan (no second verb, no `--outcome` / `--force`).
-- An abandoned lifecycle **must not** silently run completed close: an already terminal (`failed` / `stopped`) lifecycle keeps its state and the CLI reports the actual status; completed close belongs only to a satisfied route completion — a proved merge where the route merges, or the registered completion policy where it does not.
+A `type: plan` standalone lifecycle uses the same `mstar workflow close` command — after its PR merges (`development`), or under its registered completion policy (`verification/report-only`) — with no second verb, `--outcome` or `--force`. An already-terminal (`failed` / `stopped`) lifecycle keeps its state and must not run completed close (contract → `references/plan-workflow-lifecycle-contract.md` §1/§4g/§5).
 
 ## Evidence
 

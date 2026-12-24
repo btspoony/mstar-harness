@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { describe, expect, test } from "bun:test";
 import { parse } from "yaml";
+import { HOST_IDS } from "../packages/engine/src/kernel/host.ts";
 import { HOOK_ENTRIES } from "./build-zcode-hooks.ts";
-import { hookFiles, isQoderSharedFile, packageQoderHooks, packageQoderPlugin, pinQoderMcp, qoderCapabilityProtocol, qoderEnforcementMatrix, qoderHostSkill, qoderRunOriginDisclosure, qoderSkillDocument } from "./package-qoder-plugin.ts";
+import { FOREIGN_HOST_NAME_RE, FOREIGN_HOST_REFERENCE_RE, FOREIGN_HOST_SENSITIVE_RE, hookFiles, isQoderSharedFile, packageQoderHooks, packageQoderPlugin, pinQoderMcp, qoderCapabilityProtocol, qoderEnforcementMatrix, qoderHostSkill, qoderRunOriginDisclosure, qoderSkillDocument } from "./package-qoder-plugin.ts";
 
 const root = resolve(import.meta.dir, "..");
 
@@ -152,9 +153,9 @@ describe("Qoder release package", () => {
       expect(qoderChannel).toContain("`qoder`");
       for (const entry of entries.filter((name) => name.startsWith("skills/") && name.endsWith(".md"))) {
         const body = readFileSync(join(unpacked, entry), "utf8");
-        expect(body).not.toMatch(/(?:mstar-host\/)?references\/(?:hosts\/)?(?:agy|claude|codex|cursor|devin|dsh|kimi|omp|opencode|stepcode|zcode)(?:[-\w]*)?\.md/i);
-        expect(body).not.toMatch(/\b(?:agy|opencode|dsh|codex|zcode|kimi|devin|omp|antigravity|stepcode)\b/i);
-        expect(body).not.toMatch(/\b(?:Claude|claude|Cursor)\b|(?:~\/|\/)\.(?:claude|cursor)\//);
+        expect(body).not.toMatch(FOREIGN_HOST_REFERENCE_RE);
+        expect(body).not.toMatch(FOREIGN_HOST_NAME_RE);
+        expect(body).not.toMatch(FOREIGN_HOST_SENSITIVE_RE);
       }
       const hostInputs = execFileSync("git", ["ls-files", "-z", "--", "skills/mstar-host/references"], { cwd: root, encoding: "utf8" }).split("\0").filter(Boolean);
       for (const file of hostInputs.filter((file) => !isQoderSharedFile(file))) {
@@ -275,6 +276,19 @@ describe("Qoder release package", () => {
     expect(() => qoderSkillDocument("skills/example/SKILL.md", "Check ~/.claude/settings.json.")).toThrow(/other host/);
     expect(qoderSkillDocument("skills/example/SKILL.md", "Read AGENTS.md / CLAUDE.md.")).toContain("CLAUDE.md");
     expect(qoderSkillDocument("skills/example/SKILL.md", "A database cursor executes a query.")).toContain("cursor");
+    for (const id of HOST_IDS) {
+      const refLine = `Read mstar-host/references/hosts/${id}.md`;
+      const nameLine = `Use ${id === "cursor" ? "Cursor" : id} to dispatch.`;
+      if (id === "qoder") {
+        expect(qoderSkillDocument("skills/example/SKILL.md", refLine)).toContain(id);
+        expect(qoderSkillDocument("skills/example/SKILL.md", nameLine)).toContain(id);
+      } else {
+        expect(() => qoderSkillDocument("skills/example/SKILL.md", refLine)).toThrow(/unavailable host reference/);
+        expect(() => qoderSkillDocument("skills/example/SKILL.md", nameLine)).toThrow(/other host/);
+      }
+    }
+    expect(() => qoderSkillDocument("skills/example/SKILL.md", "Read mstar-host/references/hosts/opencode-v2.md")).toThrow(/unavailable host reference/);
+    expect(() => qoderSkillDocument("skills/example/SKILL.md", "Use antigravity to dispatch.")).toThrow(/other host/);
   });
 
   test("projects the direct-entry corpus clause to the Qoder corpus", () => {

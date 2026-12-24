@@ -6,7 +6,6 @@ import {
   HARNESS_MARKERS,
   LEGACY_PROJECT_COMMAND_NAMES,
   PROJECT_COMMAND_NAMES,
-  validateProjectCommandSkillLinks as validateProjectCommandSkillLinksFromHealth,
 } from "@mstar-harness/commands/lazy";
 export { PROJECT_COMMAND_NAMES };
 import { runCliCommand } from "../exec";
@@ -282,11 +281,4 @@ export function ensureProjectCommandSkillLinks(targetId: string, targetLabel: st
     `Installed ${targetLabel} project-scoped command skills under .agents/skills/ (${PROJECT_COMMAND_NAMES.join(", ")}) \u2014 symlinked to harness commands/*.md.`,
   );
   return notes;
-}
-
-/** Validate project `.agents/skills/<name>/SKILL.md` symlinks against harness `commands/*.md`.
- *  Delegates to the shared host-health validator so init and doctor stay on one SSOT.
- *  see packages/commands/src/host-health/project-command-links.ts */
-export function validateProjectCommandSkillLinks(): string[] {
-  return validateProjectCommandSkillLinksFromHealth(resolveProjectRoot(), HARNESS_REPO_PATH);
 }

@@ -240,7 +240,7 @@ export function parseFragment(file: string, text: string): Fragment {
 
 /**
  * Validate normalized fragment `packages:` tokens against the release-surface
- * enum (root | cli | opencode | engine | dsh — .changes/README.md). Returns
+ * enum (root | cli | opencode-v2 | engine | commands | dsh | omp — .changes/README.md). Returns
  * every error string (collect-all, not first-error); an empty list validates
  * clean (callers keep the existing ["root"] default). Exported for tests.
  */

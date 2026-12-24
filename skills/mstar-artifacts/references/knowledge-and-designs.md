@@ -24,11 +24,11 @@
 
 ## `{ITERATION_DIR}` 与 `{NOTES_DIR}`（本地 dated notes）
 
-- **`{ITERATION_DIR}/<iteration-id>/`**：`delivery-compass.md`（authored 迭代范围输入，非运行状态权威）、`guides/`、`specs/`、`prototypes/`、可选 package `README.md`。ACTIVE 运行状态在 store `execution_*` 行。**不放**已锁定的仓库级规范（→ `{SPECS_DIR}/`）、已提升的跨迭代经验（→ `{KNOWLEDGE_DIR}/`）、单 plan 原始 QC 报告（→ `{SDD_DIR}/review/`）。
-- **身份**：迭代 identity 是 ACTIVE workflow 行加其 compass（`delivery-compass.md` frontmatter `iteration_id`）；compass 位置、description 与 package 内文档由文件路径与 frontmatter 决定，`listDocuments` / `getDocument` 直接发现，无登记行。仓库是唯一 collaboration scope，不存在 project 行或项目层级。根 `README.md` 与 package `README.md` 保留为**散文**，不维护「一行 = 一次迭代」的登记行。
+- **`{ITERATION_DIR}/<iteration-id>/`**：`delivery-compass.md`（authored 迭代范围输入，非运行状态权威；ACTIVE 在 store `execution_*` 行）及上表子目录与可选 package `README.md`。
+- **身份**：迭代 identity 是 ACTIVE workflow 行加其 compass（frontmatter `iteration_id`），由 `listDocuments` / `getDocument` 直接发现，无登记行。仓库是唯一 collaboration scope；根与 package `README.md` 保留为**散文**，不维护迭代登记行。
 - **Compass 路径**：canonical `{ITERATION_DIR}/<iteration-id>/delivery-compass.md`；legacy flat `{ITERATION_DIR}/<iteration-id>-delivery-compass.md` 仅兼容读，**不要**新写。
-- **`{NOTES_DIR}/YYYY-MM-DD/<slug>.md`**：本地 dated notes（surveys、epic roadmaps、第三方 notes、session handoff）；默认 `{HARNESS_DIR}/notes/`，`.mstarc notes_dir` 声明时以其为准；完全文件系统化、gitignored、create-only、无 DB 表、无 frontmatter schema、无 engine gate。**不放**当前状态规格 / ADR、compound 经验、迭代草稿；研究**不**迁入三层语料，三层内容也**不**迁入此处。
-- **engine 边界**：engine 不读、不列、不校验 `{NOTES_DIR}`；无 `listProjectReferenceFiles` 或 `resolveProjectDir`，无 `residuals.json`/projects 目录自动发现。归属语义是本 reference 的契约，dated 目录与文件由写入者按需创建；`mstar harness paths --check` 只证明 `{NOTES_DIR}` 被 Git 忽略。
+- **`{NOTES_DIR}/YYYY-MM-DD/<slug>.md`**：默认 `{HARNESS_DIR}/notes/`（`.mstarc notes_dir` 覆盖）；边界见上表，不与三层语料互迁。
+- **engine 边界**：engine 不读、不列、不校验 `{NOTES_DIR}`；无 `listProjectReferenceFiles` / `resolveProjectDir` / `residuals.json` 或 projects 自动发现。dated 目录与文件由写入者按需创建；`mstar harness paths --check` 只证明 `{NOTES_DIR}` 被 Git 忽略。
 
 ## 与执行 plan 行及文档发现的链接
 

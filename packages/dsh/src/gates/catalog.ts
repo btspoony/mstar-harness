@@ -2,7 +2,7 @@
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { type Context } from '@deepseek-ai/cordis'
-import { listDocuments, resolveKnowledgeDir, resolveRepoRoot } from '@mstar-harness/engine/kernel'
+import { ISSUE_SEVERITIES, listDocuments, resolveKnowledgeDir, resolveRepoRoot } from '@mstar-harness/engine/kernel'
 import {
   evaluatePhaseGate,
   parseCompassFrontmatter,
@@ -39,15 +39,6 @@ const CATALOG_LOGGER = 'mstar/engine-status-catalog'
 
 /** Default catalog cache refresh interval (ms) — see Config `catalogTtlMs`. */
 export const DEFAULT_CATALOG_TTL_MS = 60_000
-
-/**
- * Issue severity rank, highest first (issue-store contract §2 `severity`), and
- * the display's bucket order for the open-issue rollup. The authority's own
- * order (`listIssues`: severity rank desc → last real activity desc → id asc)
- * decides the DETAIL rows; this list only orders the severity BUCKETS so the
- * digest reads critical→nit regardless of which bucket arrived first.
- */
-const ISSUE_SEVERITIES = ['critical', 'high', 'medium', 'low', 'nit'] as const
 
 /** The plugin's own manifest version (single-version invariant; own manifest first). */
 function pluginVersion(): string {

@@ -2,22 +2,15 @@
 
 > **Load order (same as other `mstar-*` skills):** Before changing SSOT / residual fields using this reference, Read **`mstar-harness-core`** (SKILL.md; same-repo branches and worktrees → **`mstar-branch-worktree`**). On conflict, **`mstar-harness-core` wins**; skill index in that SKILL.md.
 
-Execution authority is the ACTIVE DB domain in `{HARNESS_DIR}/store.db`. There is no file execution route. Root `status.json` and `{WORKFLOW_DIR}/<id>/snapshot.json` are **migration sources / retained history**, not authority.
+ACTIVE execution authority is `{HARNESS_DIR}/store.db` only (CAS transactions + receipts; no file execution route, no legacy import; see `references/plan-workflow-lifecycle-contract.md` and `docs/migration-6.0.md`). Root `status.json`, `{WORKFLOW_DIR}/<id>/snapshot.json` and legacy project registers are retained history only. To recover after losing a store, restore documents from Git and work items from collaboration, then run `mstar store init`.
 
-Execution state is active-only: recognized v1/v2 execution sources are never imported, and standalone migration staging is retired. Historical shapes are migration reference only (no execution route or live writer).
+- **ACTIVE root register** — `execution_registry` + `execution_meta.root_updated_at` (read via `mstar status validate`, no path; closed via `mstar workflow close`).
+- **ACTIVE workflow / plan state** — `execution_*` tables (read via `mstar plan status` / `mstar status validate`). Workflow-wide delivery merge exclusion is `execution_integration_leases`; per-row execution leases are removed.
+- **Persist surface** — `mstar persist` and engine `ArtifactKind` accept `review` and `json` only; `mstar harness init` does not write `status.json`.
 
-> **Authority:** ACTIVE execution state is the DB domain. Ordinary coordinator operations are store transactions with CAS receipts. Surviving `status.json` / snapshot files are migration sources / retained history, not live state. A harness with no ACTIVE store has no execution authority.
+Canonical definitions → **`mstar-artifacts` SKILL.md**; this reference covers **ACTIVE fields, severity, issue lifecycle and engine-check commands**. Chat-only findings cannot be inherited reliably; capture/closure authority → **`mstar-collaboration` § Issue capture**.
 
-- **ACTIVE root register** — `{HARNESS_DIR}/store.db` (`execution_registry` + `execution_meta.root_updated_at`), read through `mstar status validate` (no path). PM close caller: `mstar workflow close --workflow <id>` — one store transaction writes the terminal workflow state and unregisters the workflow (procedure → `mstar-artifacts/references/workflow-close.md`「Terminal write」+「Unregister」; route → lifecycle contract §4g).
-- **ACTIVE workflow / plan state** — store `execution_*` tables, read through `mstar plan status` / `mstar status validate`. Rows hold source metadata, configuration, progress and completion. Workflow-wide delivery merge exclusion is `execution_integration_leases`. Per-row execution leases are removed. `<id>` is the plan or iteration workflow id.
-- **Persist surface** — user-facing `mstar persist` and engine `ArtifactKind` accept `review` and `json` only. No internal status/snapshot writer remains. `mstar harness init` does not write `status.json`.
-- **Legacy project registers** — migration history only (`docs/migration-6.0.md`); open items live in repository-scoped collaboration issues (`mstar-collaboration`).
-
-**Migration sources:** root `status.json` and snapshots are retained history; the DB execution domain is SSOT and open items live in collaboration issues (`docs/migration-6.0.md`). Canonical definitions → **`mstar-artifacts` SKILL.md**; this reference covers **ACTIVE fields, severity, issue lifecycle and engine-check commands**.
-
-**Why this matters:** The issue store is the working copy's local risk/decision SSOT. Chat-only or ephemeral findings without a store update cannot be inherited reliably. PM captures confirmed items after review and closes only after evidence-backed PM Acceptance; capture and closure authority → **`mstar-collaboration` § Issue capture**.
-
-**Cross-clone handoff** (default git policy): tracked `.agents/AGENTS.md`, `{KNOWLEDGE_DIR}/**`, `{SPECS_DIR}/**`, and root `CONCEPTS.md` / `STRATEGY.md` when used. Residuals that must survive clone must be **promoted** (compound) or written into those tracked results — do not treat `status.json` / `workflows/` / `notes/` / `plans/` as the default clone handoff surface.
+**Cross-clone handoff** (default git policy): promote durable decisions/residuals into tracked `.agents/AGENTS.md`, `{KNOWLEDGE_DIR}/**`, `{SPECS_DIR}/**`, and root `CONCEPTS.md` / `STRATEGY.md` — never rely on `status.json` / `workflows/` / `notes/` / `plans/`.
 
 ## Issue capture and open items（capture duty pointer）
 
@@ -30,12 +23,11 @@ Execution state is active-only: recognized v1/v2 execution sources are never imp
 
 ## Workflow Close Out and delivery
 
-- **Completed close (Workflow Close Out)** runs `mstar workflow close --workflow <id> [--session-ref <wire>] [--operation <id>] [--reason <text>] [--harness <absolute-path>]`. It is one ACTIVE store transaction: terminal workflow state and root unregister together. It refuses a dangling delivery merge exclusion or a non-`Done` row (fail-loud, store unchanged). An already-terminal `failed` / `stopped` workflow keeps its actual status (close never fabricates `completed`). The caller does not supply a terminal timestamp or a session path.
-- Active callers with an unambiguous acquired coordinator identity may omit `--session-ref` and `--operation`; the current workflow token and a fresh operation id are resolved for that invocation. Any supplied reference remains a checked constraint, and the caller's own `coordinator` role is still required.
-- **Delivery-evidence consultation before the close (seam S3):** `development` consults delivery evidence before a `completed` close; advisory, soft-landing, and refusal codes (`delivery.compound-advisory`, `delivery.merge-unverified-locally`, `PHASE6_DELIVERY_MERGE_UNPROVEN`, `PLAN_DELIVERY_*`) and `failed`/`stopped` exemption → `references/plan-workflow-lifecycle-contract.md` §4g + §6. Record compound or optional `merge.commit` via `mstar workflow evidence --workflow <id> --file <absolute-json>`. PR identity derives from branch anchors. Evidence writes are idempotent, updatable, and refuse terminal lifecycles. Read-only `mstar workflow status --workflow <id> --close-check` checks post-close local facts only.
-- **Delivery kind is declared by live registration producers** (§1/§4a): `mstar plan run` declares it explicitly, never infer or default it. The shared rule pairs `development` with `--branch-work`/`--branch-target` and `verification/report-only` with `--completion-policy`. Execution state is never imported: a legacy execution fact has no import route and is re-declared through ordinary registration when its work is recovered.
-- **Discard after close:** once a `completed` close has proved the promotion its kind requires, delete the terminal execution rows with `mstar workflow cleanup --workflow <id> --reason <text>`; it re-reads the stored promotion facts and leaves Git documents and collaboration work items untouched. A `failed`/`stopped` lifecycle needs no promotion.
-- **Physical cleanup:** separate guarded worktree cleanup, after a verified row delivery merge or terminal merged delivery. Cleanup/close never clear merge exclusion to force eligibility; direct complete releases applicable exclusion in its verified transaction. Ownership comes from retained source metadata and actual merge evidence.
+Procedure → `references/workflow-close.md`; declaration, seam S3 and discard semantics → `references/plan-workflow-lifecycle-contract.md` §1/§4a/§4g/§4h/§6:
+
+- **Completed close** (`mstar workflow close --workflow <id>`): one store transaction writes terminal state and unregisters (omits `--session-ref`/`--operation` when caller identity is unambiguous; caller role `coordinator` still required; refuses dangling merge exclusion or non-`Done` row; preserves `failed`/`stopped`).
+- **Delivery evidence & seam S3**: record compound or optional `merge.commit` via `mstar workflow evidence --workflow <id> --file <absolute-json>` (idempotent, refuses terminal lifecycles). Advisory/soft-landing/refusal codes (`delivery.compound-advisory`, `delivery.merge-unverified-locally`, `PHASE6_DELIVERY_MERGE_UNPROVEN`, `PLAN_DELIVERY_*`) and `failed`/`stopped` exemption → lifecycle contract §4g + §6; post-close probe → `mstar workflow status --workflow <id> --close-check`.
+- **Declaration / discard / physical cleanup**: `mstar plan run` declares delivery kind explicitly (never inferred); `mstar workflow cleanup --workflow <id> --reason <text>` discards terminal rows (re-reads promotion facts only, never Git/docs/issues); physical worktree cleanup runs separately per `mstar-branch-worktree`.
 
 
 ## Fail-loud handoff contract
@@ -115,13 +107,11 @@ Plan-level policy for whether non-blocking QC/PM Acceptance findings may remain 
 
 ### Effective coordinator configuration
 
-Ordinary prepare records cleanup `zero-residual | allow-residual`. A new row without recorded cleanup defaults to `allow-residual`; on reprepare, omitted `findingsCleanup` preserves the recorded value and an explicit value revises it. No ceremonial prepare record is required. Leaf Assignments mirror the selected policy for review/evidence duties, not a sealed authority. The issue store remains the sole findings store.
+Ordinary prepare records cleanup `zero-residual | allow-residual` (new-row default `allow-residual`; reprepare preserves omitted `findingsCleanup` and revises explicit values). Leaf Assignments mirror the policy for evidence duties only.
 
-**New-row defaults (reprepare preserves recorded cleanup when omitted)**
-
-| Context | Default |
-| ------- | ------- |
-| Formal iteration Phase 2 | `allow-residual`; explicit coordinator/user policy may select zero-residual through ordinary prepare |
+| Context | New-row default |
+| ------- | --------------- |
+| Formal iteration Phase 2 | `allow-residual` (explicit opt-in to `zero-residual` via prepare) |
 | Standalone `pm`, hotfix, `Execution mode: inline` | `allow-residual` |
 
 ### `zero-residual` (clean-session)
@@ -151,23 +141,17 @@ Non-blocking open issues — `severity` below `critical` on the §3 axis — may
 
 ## Execution plan-row fields
 
-ACTIVE plan rows and registered inputs live in store `execution_*` tables; read through `mstar plan status` and mutate through public plan/workflow verbs.
-
-`id/title/file` 与规格/迭代 metadata 是 prepare 冻结的输入（`execution_inputs.input_pin_json` 的 `GitInputPin`：commit + repository-relative path + sha256），不是可编辑的登记面；文档编辑不静默刷新在途执行。知识关联用 frontmatter 来源引用与正文指针；`plans[].metadata.knowledge_refs` 仅为迁移源只读字段，不再写入 snapshot。SDD review bundle 与 durable gate summary 仍是文件产物（→ `references/plan-files-and-reports.md`）。
+`id/title/file` and spec/iteration metadata are prepare-frozen inputs (`execution_inputs.input_pin_json` `GitInputPin`: commit + repository-relative path + sha256); `plans[].metadata.knowledge_refs` is migration-history read-only. Review bundle and durable summaries remain file artifacts (`references/plan-files-and-reports.md`).
 
 ### Source scope and concurrent-write exclusion
 
-Row `metadata.worktree_path` and `metadata.working_branch` record the source checkout/branch. Ordinary prepare supplies missing facts or revises a mistaken configuration; dispatch and direct completion validate the actual checkout. No per-plan identity or holder qualification is required.
-
-Any retained execution exclusion is engine-managed bookkeeping inside ordinary coordinator actions, not a manual claim/release/transfer API. Completion releases applicable exclusion in its own transaction and retains source metadata/track Assignments for guarded cleanup. CAS, atomic transactions and operation receipts remain authoritative; age, labels and TTL never grant takeover.
+Row `metadata.worktree_path` / `metadata.working_branch` record the source checkout/branch (updated via ordinary prepare, validated on dispatch/completion). Any retained execution exclusion is engine-managed bookkeeping released in completion's transaction; age, labels and TTL never grant takeover.
 
 ---
 
 ## Iteration concurrent-write safety (Phase 2)
 
-ACTIVE DB serializes domain writes with engine transactions, CAS and operation receipts. Feature checkouts never bootstrap another process store. Root `status.json` and workflow snapshots are not a second writer.
-
-Actual writable tasks require L1/L2 isolation and recorded source facts, while delivery merges remain serial in the recorded delivery checkout. Read-only validators check facts, never replace coordinator operations. Runtime procedure → `mstar-iteration/references/phase-2-worktree-lease.md`; source/cleanup ownership → `mstar-branch-worktree`.
+Feature checkouts never bootstrap another process store. Writable tasks require L1/L2 isolation and recorded source facts; delivery merges remain serial in the delivery checkout. Procedure → `mstar-iteration/references/phase-2-worktree-lease.md`; source/cleanup ownership → `mstar-branch-worktree`.
 
 
 ### Delivery merge exclusion (ACTIVE `execution_integration_leases`)
@@ -213,9 +197,7 @@ ACTIVE actions acquire caller identity independently and revalidate identity/roo
 | Row | `coordination.progress` | `{status, summary, evidence_paths[], track_branches?}`; source/track ownership and plan-area evidence checks remain |
 | Row | `coordination.completion` | Source branch/SHA/worktree, review base/head, hashed QC/PM Acceptance evidence, optional verified delivery result, completed_by/completed_at |
 
-Source facts live in `metadata.working_branch` / `metadata.worktree_path`, not a prepared Assignment. Acceptance uses `pm-acceptance`; cleanup defaults to `allow-residual` only for a new row without a recorded value. Ordinary reprepare preserves recorded cleanup when `findingsCleanup` is omitted and revises it when explicit, without resetting progress/status or locking prose; valid metadata/defaults need no ceremony. Legacy active `mandatory` configuration recovers through ordinary prepare (which records `pm-acceptance`), preserving prior records; procedure → `skills/pm/references/acceptance.md`.
-
-Session references, tokens and operation IDs never travel to leaf implementers/reviewers. Public recovery output includes workflow/public session ids, receipt/replay and token/version facts; never credential material.
+Source facts live in `metadata.working_branch` / `metadata.worktree_path`. Acceptance uses `pm-acceptance` (legacy active `mandatory` recovery → `skills/pm/references/acceptance.md`); cleanup defaults follow § Findings cleanup modes above. Session references, tokens and operation IDs never travel to leaves; recovery output never exposes credential material.
 
 ### Operations and evidence
 
@@ -229,23 +211,17 @@ Session references, tokens and operation IDs never travel to leaf implementers/r
 
 Completion takes `qc {decision,reports,consolidated}`, `acceptance {gate,decision,report}`, optional `source_sha`, `review_base`, `review_head`, and optional delivery group `--delivery-base-sha` / `--delivery-result-sha` / `--delivery-layer-ref` (`delivery {base_sha,result_sha,layer_ref}` in a document); a stored completion written before the rename carries the same evidence under `qa`, accepted on read only. Source and review head are derived from the recorded checkout when omitted; supplied values are checked. Evidence paths are absolute existing files, recorded with informational digests. Exact replay never reruns Git or rewrites completed_at. No ownership-transfer state exists.
 
-Route selection, per-route completion proofs (`iteration`, `standalone development`, `standalone report-only`) and outer delivery obligations → `references/plan-workflow-lifecycle-contract.md` §3–§4. Source facts that cannot be safely derived are supplied by prepare. Refusals name missing facts/current operation; real Git conflicts require resolving/aborting Git, never raw state repair. Lost output after a successful merge means retry complete with the actual SHAs, not another merge.
-
-Register files are migration history and have no live replacement writer; issue store is findings SSOT. Read-only validators remain checks. Workflow/root/lifecycle writes remain coordinator workflow operations, not row mutations.
-
+Route selection, per-route completion proofs and outer delivery obligations → `references/plan-workflow-lifecycle-contract.md` §3–§4. Refusals name missing facts/current operation; resolve real Git conflicts in Git, never raw state. Lost output after a successful merge → retry complete with the actual SHAs, not another merge.
 
 ### Prepare configuration and coordinator recovery
 
-Prepare configuration revisions use `mstar plan prepare` on the ACTIVE route. Delivery checkout and execution policy use `mstar worktree register` and `mstar workflow config`. Coordinator recovery uses `mstar workflow resume --recover`. There is no file-envelope writer and no snapshot writer.
+Use `mstar plan prepare` (configuration), `mstar worktree register` (delivery checkout), `mstar workflow config` (execution policy), and `mstar workflow resume --recover` (coordinator recovery).
 
 ---
 
 ## General constraints
 
-- ACTIVE plan 行可含 optional **`metadata`**（prepare 冻结输入）。迁移源 snapshot 的 `plans[]` 不是第二份可编辑登记面。
-- root register 仅登记 active（`running` | `paused`）；ACTIVE close 在同一 store 事务里写终态并 unregister。
-- Plan ids align with `execution_plans`, linked issues and the `{SDD_DIR}` plan-id segment.
-- No file update/delete duty exists for historical register keys.
+- Root register holds active workflows only (`running` | `paused`); plan IDs align with `execution_plans`, linked issues and the `{SDD_DIR}` plan-id segment.
 
 ---
 
@@ -270,9 +246,10 @@ Live items use authorized issue verbs only.
 ### Query open and closed (examples)
 
 ```bash
-# Engine-check (read-only): store open items, ACTIVE authority and cleanup gate
+# Engine-check (read-only): store open items, ACTIVE authority, plan row and cleanup gate
 mstar issue list                              # open issues in the collaboration lane
 mstar status validate                         # ACTIVE authority (read-only; no path option)
+mstar plan status <plan-id>                   # ACTIVE plan row; scope/options from help
 mstar issue tech-debt                        # open-issue rollup
 mstar plan findings-cleanup <plan-id>       # mode gate over the plan's linked open issues
 ```
@@ -321,18 +298,3 @@ Before merge/PR, **`@pm`** (or delegate) should verify: plan status and gates on
 - An issue was opened/closed but the review surfaces still show the old state.
 - Finding only in notes or chat, not captured as an issue.
 - Major milestone with no `notes.jsonl` entry when team uses the workflow ledger.
-
-## Common queries
-
-```bash
-# Engine-check (recommended): read the ACTIVE authority / the store rollup
-mstar status validate                                     # ACTIVE authority (read-only)
-mstar plan status <plan-id>                                 # ACTIVE plan row; scope/options from help
-mstar issue tech-debt                                    # open-issue rollup
-```
-
-## Migration sources
-
-Execution state is active-only: recognized v1/v2 execution sources are never imported, and standalone migration staging is retired. Recover documents from Git and work items from collaboration, then `mstar store init`.
-
-Historical execution/register file shapes, field history and retired validators are reference only (no execution route or live writer).

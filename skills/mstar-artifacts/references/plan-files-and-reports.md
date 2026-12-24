@@ -65,7 +65,7 @@ Raw bundle files may disappear after the working context is gone. Before Done, P
   - compact per-goal/AC provenance (goal item → AC → task → evidence record) with declared evidence type, result, applicable revisions and coverage/gaps; disputed outcomes kept against their original revisions; independent-review coverage recorded with its reason — unresolved as `missing`, `truncated`, `abstained` without a human rating or `cross-family-unavailable` (a reviewer limit reported as `cross-family: unavailable`), covered as `human-rated`, with a reference to that rating, where a human rating exists on the same evidence; exact report pointer (`pm-acceptance.md` → `{SDD_DIR}/review/pm-acceptance.md`)
   - evidence reused versus newly executed bounded checks, with provenance preserved and the accepted decision unchanged by reuse; what each coverage state means, what it leaves unsupported and how it recovers stay owned by `skills/pm/references/acceptance.md` § Coverage and stopping
   - related issue dispositions and verification evidence
-- repository collaboration linked issues: open-item machine SSOT (`mstar issue list` / `mstar issue show`); legacy `projects/<id>/residuals.json` registers are migration history only (no reader or writer in the current 6.0 build; use the prior release line bridge in `docs/migration-6.0.md`).
+- repository collaboration linked issues: open-item machine SSOT (`mstar issue list` / `mstar issue show`; legacy registers → `docs/migration-6.0.md`).
 
 The durable summary is not a paste of raw reports. It is a small gate record sufficient for handoff after `{SDD_DIR}` is unavailable. The `Compound disposition` line is the one post-`Done` append: it records the authored outcome on a development plan without amending the engine completion payload.
 
@@ -114,4 +114,4 @@ Plan front matter 与执行行必须保持一致；不一致时以 store plan �
 
 完成标记只写 plan front matter 的 `status`（`Todo` / `InProgress` / `InReview` / `Done` / `Blocked`；无 `done_at` 字段）；不重命名文件，`DONE__<name>.md` / `<name>.done.md` 不是标记方式。
 
-执行状态经 `mstar plan done` 等公共 plan 动词写入 store；完成交付尾段后由 `mstar workflow close` 收口 root register。不要手写 root `status.json` 或 workflow snapshot；它们是 migration sources / retained history，不是执行权威。主 plan 标记不是执行状态权威。
+执行状态经 `mstar plan done` 写入 store；交付尾段完成后由 `mstar workflow close` 收口（不手写 `status.json`/snapshot；主 plan 标记不是执行状态权威）。

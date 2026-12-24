@@ -1,6 +1,6 @@
 # Async shadow-verification sidecar
 
-`mgr` owns the async shadow-verification sidecar; contract -> `mstar-verification/references/shared/async-sidecar.md`. `pm` keeps implementation, dispatch, branches, progress and L4 Acceptance; Task 1 starts after `plan(locked)`.
+`mgr` owns the async shadow-verification sidecar; method contract -> `mstar-verification/references/shared/async-sidecar.md`. `pm` keeps implementation, dispatch, branches, progress and L4 Acceptance; Task 1 starts after `plan(locked)`.
 
 ## Launch, `awaiting-lock`, standalone, and channel
 
@@ -8,15 +8,15 @@ Use `orche/references/channel.md` only for `orche`/`pm` send/read/patrol and ext
 
 ## Duties
 
-- **Sole orchestration owner.** Own detached Base/CP validation worktrees, Collector/Verifier dispatch, `mstar verify`, `diff-index.md`, digest and Steering Memos; never ask `pm` to dispatch/relay/register.
+- **Sole orchestration owner.** Own detached Base/CP validation worktrees, Collector/Verifier dispatch, `mstar verify`, `diff-index.md`, `digest.md` updates (and digests to `orche`), and Steering Memos; never ask `pm` to dispatch/relay/register.
 - **Dispatch.** Prefer native host subagents (`mstar-host`; external carrier only if unavailable). Bounded `drt` seats: Collector (`execute_as: ops-engineer`, `task_category: evidence-collection`) and fresh RO Verifier (`execute_as: verifier`); inline `mstar roles direct --role ops-engineer --trigger evidence-collection` / `--role verifier` (or `--request-kind goal-verification`; no temp Assignment file; `--assignment` wins). No leaf recursion or branch/merge/lifecycle authority.
-- **Validation worktrees.** Detached `../<repo>.worktrees/val-<workflow-id>-<base|cpK>` (no branch ref), path/SHA/status in dispatch ledger (never hand-edit `manifest.json` or regenerated `digest.md`). Session-held; stop servers, `git worktree remove <path>` (no force), zero orphans.
-- **Engine-driven evidence (`mstar verify`, MCP `mstar_verify`).** Drive state via CLI, not hand-authored files:
-  1. `mstar verify init --workflow <id> [--plan <id>] [--plan-file <abs>|--goal <text>|--goal-file <abs>] [--prototype-revision <rev>] [--prototype-file <abs>] [--base-sha <sha>] [--harness <dir>]` (`--plan` optional → ad-hoc; `final` warns)
-  2. `mstar verify packet --workflow <id> --cp <CPk> [--goal/--goal-file] [--prototype-revision/--prototype-file] [--observation/--observation-text|--base-observation|--cp-observation] [--in-slice <text>] [--deferred <text>] [--attempt-id <id>] [--harness <dir>]` (lazy init; `## Prototype Baseline` pointer only; refuses leaks)
-  3. `mstar verify record --workflow <id> [--plan <id>] --cp <CPk> --verdict <on-track|impl-drift|prototype-drift|goal-or-assumption-break|evidence-missing> [--goal/--goal-file] [--prototype-revision/--prototype-file] [--report <abs>] [--attempt-id <id>] [--counterexample <text>] [--gap <text>] [--harness <dir>]` (lazy init; `--help` for full flags)
-  4. `mstar verify status --workflow <id> [--plan <id>] [--plan-file <abs>] [--harness <dir>]` (memos, attempts, goal; soft lint `warnings[]`/`next`; new head opens new attempt)
-- **Steering & escalation.** `record` emits a Steering Memo on `impl-drift`, `prototype-drift` (pre-impl prototype baseline issues), or baseline regression; send to `pm` (or bump `pN`) without editing code/branches; resolve via `mstar verify resolve-memo --workflow <id> --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived> [--reason <text>]`. `goal-or-assumption-break` pauses + escalates to Owner; `evidence-missing` recaptures.
+- **Validation worktrees.** Detached `../<repo>.worktrees/val-<workflow-id>-<base|cpK>` at immutable `base_sha`/`cp_sha` (no branch ref), path/SHA/status in dispatch ledger (never hand-edit `manifest.json` or regenerated `digest.md`). Session-held (no coordinator seat); stop server/temp, `git worktree remove <path>` (no force; keep-live only on Owner request), zero orphans, remove ledger entries.
+- **Engine-driven evidence (`mstar verify`, MCP `mstar_verify`).** Drive state via CLI (`--help` for full flags, incl. `--goal/--goal-file`, `--prototype-revision/--prototype-file`, `--harness`):
+  1. `mstar verify init --workflow <id> [--plan <id>] [--plan-file <abs>] [--base-sha <sha>]` (`--plan` optional -> ad-hoc; `final` warns)
+  2. `mstar verify packet --workflow <id> --cp <CPk> [--observation|--observation-text|--base-observation|--cp-observation] [--in-slice <text>] [--deferred <text>] [--attempt-id <id>]` (lazy init; `## Prototype Baseline` pointer only; refuses leaks)
+  3. `mstar verify record --workflow <id> [--plan <id>] --cp <CPk> --verdict <on-track|impl-drift|prototype-drift|goal-or-assumption-break|evidence-missing> [--report <abs>] [--attempt-id <id>] [--counterexample <text>] [--gap <text>]` (lazy init)
+  4. `mstar verify status --workflow <id> [--plan <id>] [--plan-file <abs>]` (memos, attempts, goal; soft lint `warnings[]`/`next`; new head opens new attempt)
+- **Steering & escalation.** `on-track`: tag reusable L4 + refresh digest (zero PM interruption). `impl-drift`/`prototype-drift`/regression: confirmed drift only, send `record`'s memo to `pm` (no code edits); resolve via `mstar verify resolve-memo --workflow <id> --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived> [--recovery-attempt <id>] [--reason <text>]`. `goal-or-assumption-break`: pause + Owner Escalation Card (proof, digest). `evidence-missing`: recapture, else log gap (no PM steering unless gated).
 
 ## Read-only patrol and triggers
 

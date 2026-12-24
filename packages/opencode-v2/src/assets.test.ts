@@ -53,7 +53,7 @@ tools:
 permission:
   task:
     "*": deny
-    explore: allow
+    verifier: allow
 ---
 
 Read-only body.
@@ -95,7 +95,7 @@ describe("frontmatter parsing", () => {
     };
     const task = asRecord(asRecord(parsed.permission).task);
     expect(task["*"]).toBe("deny");
-    expect(task.explore).toBe("allow");
+    expect(task.verifier).toBe("allow");
   });
 });
 
@@ -149,7 +149,7 @@ describe("agent projection (frontmatter -> V2 agent info)", () => {
     expect(projected.permissions).toEqual([
       { action: "write", resource: "*", effect: "allow" },
       { action: "subagent", resource: "*", effect: "deny" },
-      { action: "subagent", resource: "explore", effect: "allow" },
+      { action: "subagent", resource: "verifier", effect: "allow" },
     ]);
   });
 
