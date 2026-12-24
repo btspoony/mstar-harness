@@ -60,13 +60,6 @@ export const CAPABILITY_TRIGGER_FACTS: Readonly<Record<string, string>> = {
   "harness-text": "the round edits harness topic skills",
   "deep-lens": "QC deep-review lenses are requested",
   paths: "path symbols are needed for the assignment",
-  route: "PM route selection or first dispatch",
-  prepare: "PM prepares or materially revises a standalone or iteration development outcome, excluding compressed hotfixes",
-  dispatch: "PM first implement dispatch",
-  qc: "PM QC dispatch or findings work",
-  acceptance: "PM Acceptance",
-  parallel: "parallel implement or checkout alignment",
-  iteration: "iteration lifecycle work",
   "owner-choice": "the agent is about to ask the owner to choose an implementation direction, approve one of several scopes, or reopen a settled direction",
   "feedback-export": "the operator requests an export of one completed, failed or interrupted task's feedback",
 };

@@ -1,4 +1,9 @@
-import { classifyReviewOrAuditRound, isReadOnlyAssignmentRole, WORKFLOW_DELIVERY_KINDS } from "./contracts.js";
+import {
+  classifyReviewOrAuditRound,
+  isReadOnlyAssignmentRole,
+  PLAN_STATUSES,
+  WORKFLOW_DELIVERY_KINDS,
+} from "./contracts.js";
 import type { GateResult, ValidationResult } from "./core.js";
 import {
   DocumentFrontmatterError,
@@ -27,7 +32,7 @@ export type DocumentSchema = {
 };
 
 const VERIFICATION_SURFACES = ["visual", "behavioral", "none"] as const;
-const VERIFICATION_CADENCES = ["final", "sync-checkpoint", "async-sidecar", "external-e2e"] as const;
+export const PLAN_VERIFICATION_CADENCES = ["final", "sync-checkpoint", "async-sidecar", "external-e2e"] as const;
 
 /** see docs/adr/implemented/process/2026-12-17-four-layer-skill-os.md - A plan declaring visual or behavioral
  * surface owes the owner's confirmation; only a visual deliverable owes the confirmed prototype baseline. */
@@ -51,7 +56,7 @@ function planSchema(): DocumentSchema {
       { name: "main_worktree_branch" },
       { name: "delivery_kind", enum: WORKFLOW_DELIVERY_KINDS },
       { name: "verification_surface", enum: VERIFICATION_SURFACES },
-      { name: "verification_cadence", enum: VERIFICATION_CADENCES },
+      { name: "verification_cadence", enum: PLAN_VERIFICATION_CADENCES },
       {
         name: "verification_confirmation",
         enum: ["owner-confirmed"],
@@ -68,7 +73,7 @@ function planSchema(): DocumentSchema {
           isVisualPlan(values) ||
           (typeof values.prototype_revision === "string" && values.prototype_revision.trim() !== ""),
       },
-      { name: "status", enum: ["Todo", "InProgress", "InReview", "Done", "Blocked"] },
+      { name: "status", enum: PLAN_STATUSES },
       // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - the plan's
       // own contract revision, the revision the owner confirmed, and that confirmation.
       // see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A revision id is TEXT: an
@@ -469,7 +474,7 @@ export function validateDocumentFrontmatterExtraction(
       );
     } else if (
       surfaceValue === "none" &&
-      (VERIFICATION_CADENCES as readonly string[]).includes(cadenceValue) &&
+      (PLAN_VERIFICATION_CADENCES as readonly string[]).includes(cadenceValue) &&
       cadenceValue !== "final"
     ) {
       violations.push(

@@ -359,20 +359,16 @@ describe("lintFiveQuestion", () => {
     expect(result.ok).toBe(false);
     expect(result.violations.map((v) => v.code)).toContain("skill-authoring.five-question.load-order");
   });
-  test("standalone profile accepts no Load Order without weakening the other four questions", () => {
+  test("mstar-coding-behavior uses the standard runtime profile and requires Load Order", () => {
     const profile = classifySkillLint("mstar-coding-behavior");
-    expect(profile.mode).toBe("standalone");
-    expect(lintFiveQuestion(BODY_NO_LOAD_ORDER, profile.mode!).ok).toBe(true);
-    expect(lintFiveQuestion("", profile.mode!).violations.map((v) => v.code)).toEqual([
-      "skill-authoring.five-question.workflow",
-      "skill-authoring.five-question.decision-rules",
-      "skill-authoring.five-question.evidence",
-      "skill-authoring.five-question.references",
-    ]);
+    expect(profile).toEqual({ kind: "runtime", mode: "runtime" });
+    const result = lintFiveQuestion(BODY_NO_LOAD_ORDER, profile.mode!);
+    expect(result.ok).toBe(false);
+    expect(result.violations.map((v) => v.code)).toContain("skill-authoring.five-question.load-order");
   });
 
   test.each(["mstar-coding-behavior-extra", "mstar-other-topic", "third-party-tool"])(
-    "another identity does not gain the standalone heading exception: %s",
+    "another identity keeps Load Order required: %s",
     (name) => {
       const profile = classifySkillLint(name);
       const result = lintFiveQuestion(BODY_NO_LOAD_ORDER, profile.mode!);
@@ -581,8 +577,8 @@ describe("classifySkillLint", () => {
   test("exact mstar-skill-authoring → authoring (strict despite the mstar- prefix)", () => {
     expect(classifySkillLint("mstar-skill-authoring")).toEqual({ kind: "authoring", mode: "authoring" });
   });
-  test("exact coding behavior retains runtime checks with only the standalone load-heading exception", () => {
-    expect(classifySkillLint("mstar-coding-behavior")).toEqual({ kind: "runtime", mode: "standalone" });
+  test("exact coding behavior uses the standard runtime profile", () => {
+    expect(classifySkillLint("mstar-coding-behavior")).toEqual({ kind: "runtime", mode: "runtime" });
   });
 
 

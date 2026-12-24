@@ -22,7 +22,12 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, normalize, resolve } from "node:path";
 import type { GateResult, Severity, ValidationResult } from "../../kernel/core.js";
-import { isAuditTaskCategory, isEvidenceCollectionTaskCategory, isReadOnlyAssignmentRole } from "../../kernel/contracts.js";
+import {
+  QC_SEAT_IDS,
+  isAuditTaskCategory,
+  isEvidenceCollectionTaskCategory,
+  isReadOnlyAssignmentRole,
+} from "../../kernel/contracts.js";
 import {
   CANONICAL_ROLE_IDS,
   COORDINATOR_SEAT,
@@ -141,7 +146,7 @@ function layer0BindingRefusal(roleId: Layer0Identity, code = "roles.binding.laye
 const ROLE_REFERENCE: Record<string, string> = Object.fromEntries(
   ROLE_MAPPING.map((row) => [row.agentId, row.reference]),
 );
-const QC_SEAT_IDS = new Set(SHARED_FAMILIES.find((family) => family.family === "qc-specialist")?.memberIds ?? []);
+const QC_SEAT_ID_SET = new Set<string>(QC_SEAT_IDS);
 
 function violation(severity: Severity, code: string, message: string, fix: string): ValidationResult {
   return { ok: false, severity, code, message, fix };
@@ -211,8 +216,6 @@ export const DIRECT_STARTUP_EXCLUSIONS: Readonly<Record<string, true>> = {
  * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
 export const TRIGGER_IMPLICATIONS: Readonly<Record<string, readonly string[]>> = {
   "pr-review": ["review-audit"],
-  dispatch: ["route"],
-  prepare: ["phase-gate"],
   e2e: ["evidence-collection"],
 };
 
@@ -305,6 +308,10 @@ export function resolveDirectRequest(
   requestKinds: readonly string[] = [],
   explicitTriggers: readonly string[] = [],
 ): DirectRequestResolution {
+  // see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md — validate an explicit role binding before trigger tokens so Layer 0 identities always emit their entry-seat refusal.
+  const explicitResolved =
+    explicitBinding === undefined || explicitBinding === null ? undefined : resolveRoleBinding(explicitBinding);
+  if (explicitResolved !== undefined && !explicitResolved.ok) return explicitResolved;
   const acceptedKinds = Object.keys(DIRECT_REQUEST_KINDS);
   const triggers = new Set<string>(explicitTriggers);
   const kindRoles = new Set<string>();
@@ -330,8 +337,9 @@ export function resolveDirectRequest(
   }
 
   const binding =
-    explicitBinding === undefined || explicitBinding === null
-      ? kindRoles.size === 0
+    explicitResolved !== undefined
+      ? explicitResolved
+      : kindRoles.size === 0
         ? refuse(
             "roles.direct.binding.missing",
             "a direct request supplies neither an explicit role nor a request kind",
@@ -343,8 +351,7 @@ export function resolveDirectRequest(
               `the request kinds select several roles (${[...kindRoles].join(", ")})`,
               `pass --role <role-id> to bind one of: ${[...kindRoles].join(", ")}`,
             )
-          : resolveRoleBinding(undefined, { namedRoleIds: [...kindRoles] })
-      : resolveRoleBinding(explicitBinding);
+          : resolveRoleBinding(undefined, { namedRoleIds: [...kindRoles] });
   if (!binding.ok) return binding;
   return { ok: true, roleId: binding.roleId, source: binding.source, triggers: [...triggers] };
 }
@@ -1107,7 +1114,7 @@ export function resolveAssignmentDispatch(
   const planId = text(fields.planId);
   const reviewPackagePath = text(fields.reviewPackagePath);
   const reviewReportPath = text(fields.reviewReportPath);
-  const qcSeat = QC_SEAT_IDS.has(binding.roleId);
+  const qcSeat = QC_SEAT_ID_SET.has(binding.roleId);
 
   if (qcSeat && reviewReportPath !== undefined) {
     return refuse(
@@ -1204,7 +1211,7 @@ export function resolveAssignmentDispatch(
       return refuse(
         "roles.assignment.qcReport.role",
         `Assignment qc_report_path is supplied to "${binding.roleId}" which is not a QC seat`,
-        `bind one of: ${[...QC_SEAT_IDS].join(", ")}`,
+        `bind one of: ${QC_SEAT_IDS.join(", ")}`,
       );
     }
     if (executionMode === "inline") {
@@ -1261,7 +1268,7 @@ export function resolveAssignmentDispatch(
     return refuse(
       "roles.assignment.qcReport.role",
       `Assignment qc_report_path is supplied to "${binding.roleId}" which is not a QC seat`,
-      `bind one of: ${[...QC_SEAT_IDS].join(", ")}`,
+      `bind one of: ${QC_SEAT_IDS.join(", ")}`,
     );
   }
   if (reviewPackagePath !== undefined) {

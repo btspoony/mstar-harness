@@ -28,6 +28,8 @@
  */
 import { describe, expect, test } from "bun:test";
 import {
+  HOST_IDS,
+  TOOL_SIGNALS,
   detectHost,
   resolveSkillRoot,
   type DetectResult,
@@ -45,6 +47,8 @@ import type { GateResult, ValidationResult } from "../src/kernel/core.js";
 describe("detectHost", () => {
   test("single-signal matrix maps every tool shape to its host", () => {
     const matrix: Array<[ToolSignal, DetectResult]> = [
+      ["qoder", "qoder"],
+      ["claude", "claude"],
       ["stepcode", "stepcode"],
       ["cron_create", "stepcode"],
       ["create_goal", "stepcode"],
@@ -117,6 +121,13 @@ describe("detectHost", () => {
     expect(detectHost(["AgentSwarm", "TodoWrite"])).toBe("kimi");
   });
 
+  test("explicit claude identity wins while bare Agent/AskUserQuestion/EnterPlanMode keeps zcode", () => {
+    expect(detectHost(["claude", "Agent", "AskUserQuestion", "EnterPlanMode"])).toBe("claude");
+    expect(detectHost(["Agent", "AskUserQuestion", "EnterPlanMode"])).toBe("zcode");
+    expect(HOST_IDS).toContain("claude");
+    expect(TOOL_SIGNALS).toContain("claude");
+  });
+
   test("ordered evaluation: zcode (no AgentSwarm) beats codex signals", () => {
     expect(detectHost(["Agent", "plan_slash"])).toBe("zcode");
     expect(detectHost(["TodoWrite", "tool_search"])).toBe("zcode");
@@ -178,6 +189,9 @@ describe("resolveSkillRoot", () => {
     expect(resolveSkillRoot("stepcode", { skill: "mstar-host", rel: "references/hosts/stepcode.md" })).toBe(
       "./skills/mstar-host/references/hosts/stepcode.md",
     );
+    expect(resolveSkillRoot("claude", { skill: "mstar-host", rel: "references/hosts/claude.md" })).toBe(
+      "$CLAUDE_PLUGIN_ROOT/skills/mstar-host/references/hosts/claude.md",
+    );
   });
 
   test("devin resolves via the plugin mount ./skills/<name>/ root", () => {
@@ -211,8 +225,7 @@ describe("resolveSkillRoot", () => {
 
 describe("HostAdapter", () => {
   test("adapter host ids resolve skill assets or explicitly defer", () => {
-    const ids: HostId[] = ["opencode", "omp", "pi", "dsh", "cursor", "codex", "kimi", "zcode", "devin", "agy", "qoder", "stepcode"];
-    for (const host of ids) {
+    for (const host of HOST_IDS) {
       const adapter: HostAdapter = { host, log: () => {} };
       const skill = "sample-skill";
       const rel = "references/example.md";

@@ -71,11 +71,18 @@ export default function coordinatorExtension(pi: ExtensionAPI): void {
 
   const sessionIdOf = (ctx: ExtensionContext): string => ctx.sessionManager.getSessionId();
 
+  // Check `ctx.agent?.kind === "sub"` first (covers depth-0 sub-sessions),
+  // retaining `session_init` for task sessions where a runner omits `agent`.
+  // see skills/mstar-host/references/hosts/omp.md
+  const isLeafSession = (ctx: ExtensionContext): boolean =>
+    ctx.agent?.kind === "sub" ||
+    ctx.sessionManager.getEntries().some((entry) => entry.type === "session_init");
+
   const coordinatorFacts = (ctx: ExtensionContext): CoordinatorIdentityFacts => ({
     sessionId: sessionIdOf(ctx),
     cwd: ctx.cwd,
     harnessRoot: resolveControlRoot(ctx.cwd),
-    leaf: ctx.sessionManager.getEntries().some((entry) => entry.type === "session_init"),
+    leaf: isLeafSession(ctx),
   });
 
   const coordinatorAdmissionFields = {
@@ -150,7 +157,7 @@ export default function coordinatorExtension(pi: ExtensionAPI): void {
     const sessionId = sessionIdOf(ctx);
     const input: Record<string, unknown> = isPlainObject(event.input) ? event.input : {};
     if (typeof input.command !== "string") return undefined;
-    const leaf = ctx.sessionManager.getEntries().some((entry) => entry.type === "session_init");
+    const leaf = isLeafSession(ctx);
     let prefix = "";
     if (sessionId !== "" && !alreadyInjected(input.command, SESSION_ID_ENV)) {
       prefix += `export ${SESSION_ID_ENV}=${shellSingleQuote(sessionId)}; `;

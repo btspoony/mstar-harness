@@ -67,8 +67,10 @@ import {
 } from "./review-selection.js";
 import {
   BUDGET_LABELS,
+  CANONICAL_ROLE_IDS,
   COORDINATOR_SEAT,
   LEAD_IDENTITIES,
+  QC_SEAT_IDS,
   RETURN_SHAPE_LABELS,
   REVIEW_SEAT_ROLES,
   classifyReviewOrAuditRound,
@@ -80,6 +82,8 @@ import {
   type EnforcementFlag,
   type EnforcementSource,
 } from "../../kernel/contracts.js";
+
+const CANONICAL_ROLE_ID_SET = new Set(CANONICAL_ROLE_IDS);
 
 export {
   BUDGET_LABELS,
@@ -1247,12 +1251,11 @@ export function executionModeToN(executionMode: string, opts: ExecutionModeToNOp
  * see skills/mstar-roles/SKILL.md § "QC reviewer" 参数表
  */
 export function assertDualIdentity(reviewerRoles: readonly string[]): GateResult {
-  const dual = ["qc-specialist", "qc-specialist-2"] as const;
   const roles = reviewerRoles.map((r) => r.trim().toLowerCase()).filter((r) => r !== "");
   const valid =
-    roles.length === dual.length &&
-    new Set(roles).size === dual.length &&
-    roles.every((r) => (dual as readonly string[]).includes(r));
+    roles.length === QC_SEAT_IDS.length &&
+    new Set(roles).size === QC_SEAT_IDS.length &&
+    roles.every((r) => (QC_SEAT_IDS as readonly string[]).includes(r));
 
   if (valid) return { ok: true, violations: [] };
   const got = roles.length > 0 ? roles.join(", ") : "(none)";
@@ -1583,25 +1586,21 @@ export function composeDispatchGate(text: string, opts: ComposeDispatchGateOptio
 }
 
 /**
- * Anti-recursion precheck (NEVER red line, mstar-dispatch-gates § 承接方反递归
- * 红线): a leaf executor MUST NOT dispatch a Task/subagent whose target role
- * (the new Assignment's `Execute as`) equals its OWN role. `subagentType`
- * is therefore the DISPATCHING agent's own role binding (dsh
- * `Config.dispatchBinding`) — never the spawn-target field (omp `agent` /
- * opencode `subagent`), which equals `Execute as` on every compliant
- * dispatch (issue #156). Comparison is case-insensitive after trim. An
- * EMPTY binding fails closed (`dispatch.anti-recursion.empty-binding`,
- * critical): the host cannot report which agent is calling, so
- * anti-recursion cannot be proven — the dispatch must not proceed as if
- * the NEVER red line held. An empty `executeAs` with a set binding stays
- * ok (field presence is `validateAssignmentFields`' job, not this
- * precheck). A `drt` caller has ZERO delegation: any non-empty `executeAs`
- * is refused (`dispatch.anti-recursion.zero-delegation`, critical) — the
- * direct leaf seat completes in its own session or returns Blocked to `pm`.
+ * see skills/mstar-dispatch-gates/SKILL.md - Anti-recursion precheck (NEVER
+ * red line): `subagentType` is the dispatching agent's own role binding (dsh
+ * `Config.dispatchBinding`), never the spawn-target field (omp `agent` /
+ * opencode `subagent`), which equals `Execute as` on every compliant dispatch.
+ * Both roles are normalized via `normalizeAssignmentRole` (trim, strip leading
+ * `@`, lowercase, first whitespace token). An empty normalized binding fails
+ * closed (`dispatch.anti-recursion.empty-binding`, critical). A `drt` caller or
+ * any canonical leaf role in `CANONICAL_ROLE_IDS` has zero delegation: any
+ * non-empty `executeAs` is refused (`dispatch.anti-recursion.zero-delegation`,
+ * critical). Non-leaf callers (such as `orche`, `mgr`, `pm`) refuse self
+ * dispatch (`dispatch.anti-recursion.self-type`, critical).
  */
 export function antiRecursionPrecheck(subagentType: string, executeAs: string): GateResult {
-  const binding = subagentType.trim().toLowerCase();
-  const role = executeAs.trim().toLowerCase();
+  const binding = normalizeAssignmentRole(subagentType);
+  const role = normalizeAssignmentRole(executeAs);
 
   if (binding === "") {
     return {
@@ -1616,15 +1615,16 @@ export function antiRecursionPrecheck(subagentType: string, executeAs: string): 
       ],
     };
   }
-  if (binding === "drt" && role !== "") {
+  if ((binding === "drt" || CANONICAL_ROLE_ID_SET.has(binding)) && role !== "") {
+    const label = binding === "drt" ? "direct leaf seat" : "leaf role";
     return {
       ok: false,
       violations: [
         violation(
           "critical",
           "dispatch.anti-recursion.zero-delegation",
-          `dispatch refused: role binding "${subagentType}" is the direct leaf seat with zero delegation`,
-          `complete the work in this session, or return Blocked to ${COORDINATOR_SEAT}`,
+          `dispatch refused: role binding "${subagentType}" is a ${label} with zero delegation (cannot dispatch "${executeAs}")`,
+          `complete the work directly in this session using ordinary read-only search tools if needed, or return Blocked to ${COORDINATOR_SEAT}`,
         ),
       ],
     };

@@ -24,6 +24,7 @@ import {
   ISSUE_PROVENANCE_KINDS,
   ISSUE_RELATIONS,
   ISSUE_SEVERITIES,
+  LEAD_IDENTITIES,
   IssueAction,
   IssueActionSpec,
   IssueDetail,
@@ -1257,7 +1258,7 @@ export function assertTerminalDisposition(disposition: TerminalDisposition): voi
   }
 }
 
-const ISSUE_WRITE_SEATS = new Set([COORDINATOR_SEAT, "mgr", "orche"]);
+const ISSUE_WRITE_SEATS = new Set<string>(LEAD_IDENTITIES);
 const ISSUE_WRITE_SEAT_LIST = [...ISSUE_WRITE_SEATS].join(", ");
 
 /** Derive the audited actor for coordinator-authorized issue capture and closure. */

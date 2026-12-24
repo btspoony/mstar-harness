@@ -229,7 +229,7 @@ describe('full dsh app boot — fixture cordis.yml composition', () => {
 
 describe('dispatch gate — full session dispatch decisions', () => {
   it('valid writable Assignment → silent allow under hard', async () => {
-    const app = booted = await bootApp({ cordisYml: FIXTURE_CORDIS_YML, enforcement: 'hard', dispatchBinding: 'qc-specialist' })
+    const app = booted = await bootApp({ cordisYml: FIXTURE_CORDIS_YML, enforcement: 'hard', dispatchBinding: 'pm' })
     const advisories = captureDispatchAdvisories(app.ctx)
 
     const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(fixture('assignments/valid.md'), rootAgent), defaultAllow)
@@ -239,7 +239,7 @@ describe('dispatch gate — full session dispatch decisions', () => {
   })
 
   it('read-only orientation Assignment → silent allow (no branch form needed)', async () => {
-    const app = booted = await bootApp({ cordisYml: FIXTURE_CORDIS_YML, enforcement: 'hard', dispatchBinding: 'qc-specialist' })
+    const app = booted = await bootApp({ cordisYml: FIXTURE_CORDIS_YML, enforcement: 'hard', dispatchBinding: 'pm' })
     const advisories = captureDispatchAdvisories(app.ctx)
 
     const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(fixture('assignments/read-only.md'), rootAgent), defaultAllow)
@@ -264,7 +264,7 @@ describe('dispatch gate — full session dispatch decisions', () => {
   })
 
   it('SDD assignment with a matching recorded row scope → silent allow', async () => {
-    const app = booted = await bootApp({ cordisYml: FIXTURE_CORDIS_YML, enforcement: 'hard', dispatchBinding: 'qc-specialist' })
+    const app = booted = await bootApp({ cordisYml: FIXTURE_CORDIS_YML, enforcement: 'hard', dispatchBinding: 'pm' })
     const feature = await seedScopedRow(app)
     const advisories = captureDispatchAdvisories(app.ctx)
 
@@ -281,7 +281,7 @@ describe('dispatch gate — full session dispatch decisions', () => {
 
 describe('lease gate — SDD dispatch lease violation', () => {
   it('mismatched Worktree path → advisory lease.dispatch.worktree-mismatch, dispatch allowed (warn default)', async () => {
-    const app = booted = await bootApp({ cordisYml: FIXTURE_CORDIS_YML, dispatchBinding: 'qc-specialist' })
+    const app = booted = await bootApp({ cordisYml: FIXTURE_CORDIS_YML, dispatchBinding: 'pm' })
     await seedScopedRow(app)
     const advisories = captureDispatchAdvisories(app.ctx)
 
@@ -293,7 +293,7 @@ describe('lease gate — SDD dispatch lease violation', () => {
   })
 
   it('mismatched Worktree path under hard → deny with lease.dispatch.worktree-mismatch', async () => {
-    const app = booted = await bootApp({ cordisYml: FIXTURE_CORDIS_YML, enforcement: 'hard', dispatchBinding: 'qc-specialist' })
+    const app = booted = await bootApp({ cordisYml: FIXTURE_CORDIS_YML, enforcement: 'hard', dispatchBinding: 'pm' })
     await seedScopedRow(app)
 
     const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(sddAssignment(join(app.root, 'not-the-feature-checkout'))), defaultAllow)
@@ -506,7 +506,7 @@ describe('bundledSkillDir — launch-cwd resolution', () => {
 
 describe('agent-flow — real settle pairing (real call through the composed registry)', () => {
   it('a real subagent call through the composed registry records a dispatch AND the explicit unresolved continuation (never a tool-return settle)', async () => {
-    booted = await bootApp({ cordisYml: FIXTURE_CORDIS_YML, dispatchBinding: 'qc-specialist' })
+    booted = await bootApp({ cordisYml: FIXTURE_CORDIS_YML, dispatchBinding: 'pm' })
     // Seed an ACTIVE execution row before invoking the composed agent-flow writer.
     await seedActiveWorkflow(booted.harnessDir, 'wf-1', [], {}, 'seed-wf-1', booted.root, 'wf-1')
     // Dev-time reality: the real dsh-tools registry ships no delegation

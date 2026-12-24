@@ -396,7 +396,7 @@ describe('workflow gate — non-workflow tools unaffected', () => {
   })
 
   it('(c) valid subagent Assignment → clean pass, silent (no workflow advisory)', async () => {
-    const app = booted = await bootApp({ dispatchBinding: 'qc-specialist' })
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
     const advisories = captureAdvisories(app.ctx)
 
     // why: The control-root cleanliness gate reads the process main worktree:

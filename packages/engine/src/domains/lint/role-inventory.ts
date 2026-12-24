@@ -11,6 +11,7 @@ import {
   COORDINATOR_SEAT,
   LAYER0_IDENTITIES,
   LEAD_IDENTITIES,
+  QC_SEAT_IDS,
   ROLE_MAPPING,
   type Layer0Identity,
   type RoleMappingEntry,
@@ -23,6 +24,7 @@ export {
   COORDINATOR_SEAT,
   LAYER0_IDENTITIES,
   LEAD_IDENTITIES,
+  QC_SEAT_IDS,
   ROLE_MAPPING,
   type Layer0Identity,
   type RoleMappingEntry,
@@ -34,7 +36,7 @@ export type RoleFamily = { family: string; memberIds: readonly string[] };
 
 export const SHARED_FAMILIES: readonly RoleFamily[] = [
   { family: "fullstack-dev", memberIds: ["fullstack-dev", "fullstack-dev-2"] },
-  { family: "qc-specialist", memberIds: ["qc-specialist", "qc-specialist-2"] },
+  { family: "qc-specialist", memberIds: [...QC_SEAT_IDS] },
 ];
 
 /** Dev-track parameter row (mstar-roles § Parameter Table (SSOT) — dev

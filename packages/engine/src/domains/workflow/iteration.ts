@@ -17,6 +17,8 @@ import { validateStatusV2, type StatusV2Doc } from "./status.js";
 import { isTerminalSnapshot, validateWorkflowSnapshot, type WorkflowSnapshot } from "./workflow.js";
 
 const COMPASS_STATUSES = ["active", "locked", "completed"] as const;
+export const PR_MERGE_POLICIES = ["reviewed-auto", "reviewed-bot", "owner-gated"] as const;
+export type PrMergePolicy = (typeof PR_MERGE_POLICIES)[number];
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const PLAN_STATUS_DONE = "Done";
 
@@ -37,6 +39,7 @@ const PLAN_STATUS_DONE = "Done";
  */
 export type SnapshotDoc = {
   plans?: unknown;
+  pr_merge_policy?: unknown;
   [key: string]: unknown;
 };
 
@@ -53,6 +56,7 @@ export type CompassDoc = {
   iteration_base_branch?: unknown;
   target_branch?: unknown;
   plans?: unknown;
+  pr_merge_policy?: unknown;
   [key: string]: unknown;
 };
 
@@ -120,6 +124,7 @@ type CompassShape = {
   target_branch: string;
   plans?: string[];
   end_date?: string;
+  pr_merge_policy?: PrMergePolicy;
 };
 
 type CompassShapeIssue = {
@@ -208,6 +213,19 @@ function validateCompassShape(doc: Record<string, unknown>): CompassShapeResult 
     }
   }
 
+  const pr_merge_policy = doc.pr_merge_policy;
+  if (pr_merge_policy !== undefined) {
+    if (
+      typeof pr_merge_policy !== "string" ||
+      !(PR_MERGE_POLICIES as readonly string[]).includes(pr_merge_policy)
+    ) {
+      issues.push({
+        path: ["pr_merge_policy"],
+        message: `expected one of ${PR_MERGE_POLICIES.map((p) => `'${p}'`).join(" | ")}, received ${typeName(pr_merge_policy)}`,
+      });
+    }
+  }
+
   if (issues.length > 0) return { ok: false, issues };
   return {
     ok: true,
@@ -219,6 +237,7 @@ function validateCompassShape(doc: Record<string, unknown>): CompassShapeResult 
       target_branch: doc.target_branch as string,
       ...(plans !== undefined ? { plans: plans as string[] } : {}),
       ...(end_date !== undefined ? { end_date: end_date as string } : {}),
+      ...(pr_merge_policy !== undefined ? { pr_merge_policy: pr_merge_policy as PrMergePolicy } : {}),
     },
   };
 }

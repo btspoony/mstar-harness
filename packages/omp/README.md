@@ -2,7 +2,7 @@
 
 Morning Star harness plugin for [omp (Oh My Pi)](https://omp.sh).
 
-Install this package with `omp plugin install` — it bundles the engine **inline** (zero runtime `@mstar-harness/engine` dependency), plus `mstar-*` skills, role agents, the `pm` / `pm-iteration` entries, and the omp runtime gates (status-write and task-dispatch enforcement), so multi-role workflows (PM routing, SDD implement, QC dual-review, iteration lifecycle) work the same way as in the other host plugins.
+Install this package with `omp plugin install` — it bundles the engine **inline** (zero runtime `@mstar-harness/engine` dependency), plus `mstar-*` skills, role agents, the `pm` / `pm-iteration` / `mgr` / `drt` entries, and the omp runtime gates (status-write and task-dispatch enforcement), so multi-role workflows (PM routing, SDD implement, QC dual-review, iteration lifecycle) work the same way as in the other host plugins.
 
 ## Install
 
@@ -31,14 +31,14 @@ Maintainers / local checkouts: `omp plugin link /path/to/mstar-harness/packages/
 | `mcp.json` | Launch configuration for `npx -y @mstar-harness/cli@<version> mcp --trust-caller-session-id` (uses the same published version as this plugin). The flag is omp's explicit opt-in: the `mcp-identity` extension injects this host's own session id per call, which only an opted-in connection publishes, and it REPLACES any caller-supplied `sessionId` (the host is the only identity authority on that connection). Injection is per selected `action` — an action of a folded family that declares no session selector is left untouched. A host that does NOT inject identity should launch without it. |
 | `skills/` | `mstar-harness-core`, `mstar-iteration`, `mstar-sdd`, roles, phase/dispatch gates, …, plus the `pm`, `pm-iteration` and `drt` entry skills |
 | `commands/` | `/amazing-audit`, `/amazing-wish`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/amazing-help`, `/amazing-impact-check`, `/amazing-perf-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve` |
-| `agents/` | Subagent role shells (`fullstack-dev`, `qc-specialist`, …) — no PM shell; the `mode: primary` project-manager seat is OpenCode-only |
+| `agents/` | Subagent role shells (`fullstack-dev`, `qc-specialist`, …) — no `orche`/`mgr`/`pm`/`drt` shell; `pm`, `pm-iteration`, `mgr` and `drt` run as entry skills, and the `mode: primary` `orchestrator` seat is OpenCode-only |
 
 The engine and command runtime are bundled inline into the hook and extension bundles at build time. MCP is launched separately through the packaged `mcp.json` config with `npx -y @mstar-harness/cli@<version> mcp`, so the published CLI containing `mcp` and Node.js at the `packages/cli/package.json#engines` floor are required. The host package itself keeps its `@oh-my-pi/pi-coding-agent` imports external and resolves them against the running host, declared as an **optional peer** and developed against the host version pinned in `devDependencies` (the exact peer range and dev pin are in [`package.json`](package.json) — that manifest is the single source, this page stays a pointer).
 
 Requires omp's `@oh-my-pi/pi-coding-agent` (optional peer, `peerDependencies`) and an omp host whose runtime exposes the native `node:sqlite` module the store gate enforces (a Bun-hosted omp is not version-gated; the store's Node version floor applies to Node entrypoints). The peer is optional so the package installs on any host: the hooks, MCP bridge, skills and commands are self-contained and unaffected by host resolution. The CLI's own Node entrypoint is a separate contract, not an extra floor here.
 The engine and command/MCP runtime are bundled inline into the hook and extension bundles at build time. The coordinator, goal-verification, and mcp-identity extensions retain their host APIs as external imports resolved by omp. The goal-verification verifier hint reports configured candidate model-family status before core resolves the final model; it echoes the already-configured `event.patterns` unchanged so omp 19.6 surfaces the `note`, never selects a different model, returns `block`/`reason`, or overrides native verifier configuration, and emits no background messages.
 
-The `pm-iteration` skill resumes the coordinator's workflow; it takes intent, not command flags. Rows advance directly through revisable prepare, progress and complete, preserving isolated worktrees, SDD/QC/QA, CAS/receipts and actual serial integration. Standalone development retains its compound/PR/verified-merge/close tail; report-only follows its registered completion policy and closes from evidence without compound, Git or PR.
+The `pm-iteration` skill resumes the coordinator's workflow; it takes intent, not command flags. Rows advance directly through revisable prepare, progress and complete, preserving isolated worktrees, SDD/QC/PM Acceptance, CAS/receipts and actual serial integration. Standalone development retains its compound/PR/verified-merge/close tail; report-only follows its registered completion policy and closes from evidence without compound, Git or PR.
 
 ## Quick start
 
@@ -48,7 +48,7 @@ The `pm-iteration` skill resumes the coordinator's workflow; it takes intent, no
 
 For one bounded unit instead of a lifecycle, invoke the **`drt`** skill entry or an `/amazing-*` / `/codebase-*` command: direct work ends at a report or an AC evidence report, with no plan row, Done or delivery chain.
 
-Entry skill: **`mstar-harness-core`** (loaded before other `mstar-*` skills).
+Entry skills: **`pm`**, **`pm-iteration`**, **`mgr`**, and **`drt`** (each resolves its own role closure; **`orche`** supervises across sessions).
 
 ## Docs
 

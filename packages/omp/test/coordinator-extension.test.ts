@@ -5,7 +5,13 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { ExtensionActions, ExtensionContextActions, ExtensionMode, SessionEntry } from "@oh-my-pi/pi-coding-agent";
+import type {
+  ExtensionActions,
+  ExtensionAgentIdentity,
+  ExtensionContextActions,
+  ExtensionMode,
+  SessionEntry,
+} from "@oh-my-pi/pi-coding-agent";
 import {
   ExtensionRunner,
   RegisteredToolAdapter,
@@ -112,6 +118,7 @@ async function createHarness(options: {
   sessionDir: string;
   sessionManager?: SessionManager;
   mode?: HostMode;
+  agent?: ExtensionAgentIdentity;
   getContextUsage?: ExtensionContextActions["getContextUsage"];
 }): Promise<Harness> {
   const sessionManager = options.sessionManager ?? SessionManager.create(options.cwd, options.sessionDir);
@@ -130,6 +137,11 @@ async function createHarness(options: {
     options.cwd,
     sessionManager,
     {} as unknown as ModelRegistry,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    options.agent,
   );
 
   const unsupported = (name: string) => () => {
@@ -175,7 +187,7 @@ async function createHarness(options: {
 
   const coordinatorTool = extension.tools.get(COORDINATOR_TOOL_NAME);
   if (coordinatorTool === undefined) throw new Error("the host registered no coordinator-identity tool");
-  const coordinatorAdapter = new RegisteredToolAdapter(coordinatorTool, runner);
+  const coordinatorAdapter = new RegisteredToolAdapter(coordinatorTool, runner, options.agent);
 
   return {
     sessionManager,
@@ -1217,4 +1229,37 @@ describe("native coordinator tool on the ACTIVE route", () => {
     expect((await readExecutionAuthority({ harnessDir: repo.harness }, { workflowId })).token).toBe(headerAfterFirst.token);
     expect(executionOperationCount(repo)).toBe(operationsAfterFirst);
   }, 120_000);
+
+  test("prefers ctx.agent.kind === 'sub' as leaf even without a session_init entry", async () => {
+    const repo = buildControlRepo();
+    const cloneSession = newSession(repo.main);
+    expect(cloneSession.getEntries().some((entry) => entry.type === "session_init")).toBe(false);
+    const harness = await createHarness({
+      cwd: repo.main,
+      sessionDir: scratchDir("unused-"),
+      sessionManager: cloneSession,
+      agent: { kind: "sub", id: "0-clone", name: "sub", depth: 0, parentId: "Main" },
+    });
+    const sessionId = harness.sessionManager.getSessionId();
+    const revision = await harness.emitToolCall({
+      type: "tool_call",
+      toolCallId: "call-sub-clone-bash",
+      toolName: "bash",
+      input: { command: "echo ok" },
+    });
+    const revisedInput = isPlainFixtureRecord(revision) && isPlainFixtureRecord(revision.input)
+      ? revision.input
+      : undefined;
+    expect(revisedInput?.command).toBe(
+      `export MSTAR_HOST_SESSION_ID='${sessionId}'; export MSTAR_LEAF_SEAT=1; echo ok`,
+    );
+
+    const refusal = await harness.runCoordinatorTool({
+      operation: "bind",
+      workflowId: "sub-clone-refusal",
+      operationId: "sub-clone-op-1",
+    });
+    expect(refusal.isError).toBe(true);
+    expect(coordinatorCodeOf(refusal)).toBe("leaf-session");
+  }, 30_000);
 });

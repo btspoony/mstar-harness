@@ -15,9 +15,9 @@
  * for the QC reviewer table behind `RISK_LENS`.
  */
 import type { GateResult, ValidationResult } from "../../kernel/core.js";
+import { QC_SEAT_IDS } from "../../kernel/contracts.js";
 
-/** The two QC seat ids in ascending seat index: seat N is `QC_SEAT_IDS[N - 1]`. */
-export const QC_SEAT_IDS = ["qc-specialist", "qc-specialist-2"] as const;
+export { QC_SEAT_IDS };
 
 /** A control that no selection may remove; each keeps a named owner outside the review wave. */
 export type ProtectedControl = "security" | "permission" | "destructive-action" | "compliance" | "pm-acceptance";

@@ -1135,25 +1135,45 @@ describe("assertDualIdentity — dual identity gate", () => {
   });
 });
 
-describe("antiRecursionPrecheck — self-type NEVER red line", () => {
-  test("subagent_type == execute_as → critical dispatch.anti-recursion.self-type", () => {
-    const r = antiRecursionPrecheck("fullstack-dev", "fullstack-dev");
-    expect(r.ok).toBe(false);
-    expect(r.violations).toHaveLength(1);
-    expect(r.violations[0]!.code).toBe("dispatch.anti-recursion.self-type");
-    expect(r.violations[0]!.severity).toBe("critical");
+describe("antiRecursionPrecheck — all-leaf zero delegation and lead self-type red line", () => {
+  test("canonical leaf role calling self, peer, explore, or scout → critical dispatch.anti-recursion.zero-delegation", () => {
+    for (const [caller, target] of [
+      ["fullstack-dev", "fullstack-dev"],
+      ["qc-specialist", "qc-specialist"],
+      ["fullstack-dev", "code-reviewer"],
+      ["fullstack-dev", "explore"],
+      ["code-reviewer", "scout"],
+      ["  Fullstack-Dev ", "fullstack-dev"],
+      ["@fullstack-dev", "explore"],
+      ["qc-specialist (architecture lens)", "scout"],
+      ["qc-specialist(security)", "fullstack-dev"],
+      ["@@drt", "explore"],
+      ["@drt", "fullstack-dev"],
+      ["drt", "explore"],
+    ] as const) {
+      const r = antiRecursionPrecheck(caller, target);
+      expect(r.ok, `${caller} -> ${target}`).toBe(false);
+      expect(r.violations).toHaveLength(1);
+      expect(r.violations[0]!.code).toBe("dispatch.anti-recursion.zero-delegation");
+      expect(r.violations[0]!.severity).toBe("critical");
+      expect(r.violations[0]!.fix).toContain("pm");
+    }
   });
 
-  test("matching host role-binding fields (agent / subagent / subagent_type) are flagged", () => {
-    expect(antiRecursionPrecheck("qc-specialist", "qc-specialist").ok).toBe(false);
+  test("lead identities may dispatch leaf targets and read-only helpers, while self-dispatch fails", () => {
+    for (const lead of ["orche", "mgr", "pm"] as const) {
+      expect(antiRecursionPrecheck(lead, "fullstack-dev").ok).toBe(true);
+      expect(antiRecursionPrecheck(lead, "explore").ok).toBe(true);
+      expect(antiRecursionPrecheck(lead, "scout").ok).toBe(true);
+      const self = antiRecursionPrecheck(lead, `@${lead.toUpperCase()}`);
+      expect(self.ok).toBe(false);
+      expect(self.violations).toHaveLength(1);
+      expect(self.violations[0]!.code).toBe("dispatch.anti-recursion.self-type");
+      expect(self.violations[0]!.severity).toBe("critical");
+    }
   });
 
-  test("comparison is case-insensitive after trim", () => {
-    const r = antiRecursionPrecheck("  Fullstack-Dev ", "fullstack-dev");
-    expect(r.ok).toBe(false);
-  });
-
-  test("different role binding → ok", () => {
+  test("non-leaf non-matching role binding → ok", () => {
     const r = antiRecursionPrecheck("reviewer", "fullstack-dev");
     expect(r.ok).toBe(true);
     expect(r.violations).toEqual([]);
@@ -1919,10 +1939,10 @@ task_budget: S — one focused implementer round
     expect(result.violations.some((v) => v.code.startsWith("dispatch.anti-recursion."))).toBe(false);
   });
 
-  test("caller == execute_as → critical dispatch.anti-recursion.self-type", () => {
+  test("leaf caller with any non-empty execute_as → critical dispatch.anti-recursion.zero-delegation", () => {
     const result = composeDispatchGate(VALID_ASSIGNMENT, { caller: "fullstack-dev", cwd });
     expect(result.ok).toBe(false);
-    const anti = result.violations.find((v) => v.code === "dispatch.anti-recursion.self-type");
+    const anti = result.violations.find((v) => v.code === "dispatch.anti-recursion.zero-delegation");
     expect(anti?.severity).toBe("critical");
   });
 
@@ -2117,7 +2137,7 @@ Example: working_branch: feature/body-only
     expect(result.violations.some((v) => v.code === "dispatch.default-branch.protected")).toBe(true);
   });
 
-  test("body-quoted `execute_as` cannot mask a self-dispatch (front matter only)", () => {
+  test("body-quoted `execute_as` cannot mask a leaf dispatch (front matter only)", () => {
     const text = `---
 execute_as: fullstack-dev
 delegation: forbidden
@@ -2132,7 +2152,7 @@ working_branch: feature/foo
 Example Assignment front matter: execute_as: scout
 `;
     const result = composeDispatchGate(text, { caller: "fullstack-dev", cwd });
-    expect(result.violations.some((v) => v.code === "dispatch.anti-recursion.self-type")).toBe(true);
+    expect(result.violations.some((v) => v.code === "dispatch.anti-recursion.zero-delegation")).toBe(true);
   });
 });
 describe("readAssignmentSource — one Assignment source resolver (compass D14)", () => {

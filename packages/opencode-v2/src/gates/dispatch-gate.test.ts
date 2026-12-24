@@ -208,7 +208,7 @@ describe("OpenCode V2 subagent dispatch gate", () => {
     const prompt = withEnforcement(validAssignment(), "hard");
     await expect(harness.invoke(makeEvent("fullstack-dev", "fullstack-dev", prompt))).rejects.toMatchObject({
       _tag: "Tool.Error",
-      message: expect.stringMatching(/dispatch\.anti-recursion\.self-type[\s\S]*complete the work in this session/),
+      message: expect.stringMatching(/dispatch\.anti-recursion\.zero-delegation[\s\S]*complete the work directly in this session/),
     });
     expect(harness.bodyCalls()).toBe(0);
   });

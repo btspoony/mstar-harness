@@ -661,7 +661,8 @@ export function rowPlanId(row: unknown): string | undefined {
   return rowPlanIds(row)[0];
 }
 
-const PLAN_STATUSES = ["Todo", "InProgress", "InReview", "Blocked", "Done"] as const;
+export const PLAN_STATUSES = ["Todo", "InProgress", "InReview", "Blocked", "Done"] as const;
+export type PlanStatus = (typeof PLAN_STATUSES)[number];
 const RESIDUAL_DECISIONS = ["defer", "accept", "risk-accepted"] as const;
 
 /** Normalize a residual `severity` value (`null`/empty -> `medium`). */
@@ -850,6 +851,9 @@ export const ROLE_MAPPING: readonly RoleMappingEntry[] = [
  * the mapping so no consumer keeps a second role list. */
 export const CANONICAL_ROLE_IDS: readonly string[] = ROLE_MAPPING.map((row) => row.agentId);
 
+/** The two QC seat ids in ascending seat index: seat N is `QC_SEAT_IDS[N - 1]`. */
+export const QC_SEAT_IDS = ["qc-specialist", "qc-specialist-2"] as const;
+
 /** True when `rawCategory` names an audit category (tolerates suffix, rejects longer word). */
 export function isAuditTaskCategory(rawCategory: string): boolean {
   const category = rawCategory.replace(/^[*_`"'\s]+/, "").toLowerCase();
@@ -862,9 +866,9 @@ export function isEvidenceCollectionTaskCategory(rawCategory: string): boolean {
   return /^evidence-collection(?![A-Za-z0-9])/.test(category);
 }
 
-/** Normalize an `execute_as` role token (strip leading `@`, lowercase, first whitespace token). */
+/** Normalize an `execute_as` role token (strip leading `@`, lowercase, first token before whitespace or `(`). */
 export function normalizeAssignmentRole(rawRole: string): string {
-  return rawRole.trim().replace(/^@/, "").toLowerCase().split(/\s+/)[0] ?? "";
+  return rawRole.trim().replace(/^@+/, "").toLowerCase().split(/[\s(]+/)[0] ?? "";
 }
 
 /** Shared review/audit round classification used by dispatch and document-schema. */
@@ -2529,7 +2533,8 @@ export type RepositoryBindingReceipt = {
   storeRevision: number;
 };
 
-export type ProjectMilestoneStatus = "planned" | "active" | "delivered" | "dropped";
+export const MILESTONE_STATUSES = ["planned", "active", "delivered", "dropped"] as const;
+export type ProjectMilestoneStatus = (typeof MILESTONE_STATUSES)[number];
 
 export type RepositoryMilestoneDTO = {
   milestoneId: string;

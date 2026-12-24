@@ -41,7 +41,7 @@ import { PERSONA_INTERPOLATION_HAZARD } from './_shared.ts'
  * implemented locally (no import-shape assumptions). The role id flows from
  * the child's Assignment header (`Execute as`) into a filesystem path, so
  * it is constrained to this shape BEFORE any path join: no `..`, no path
- * separators, no absolute roots, bounded length. All 13 mirror stems comply.
+ * separators, no absolute roots, bounded length. All 12 mirror stems comply.
  */
 export const ROLE_ID_PATTERN = /^[a-z0-9-]{1,32}$/
 
@@ -71,7 +71,7 @@ interface DefaultCacheEntry {
 /**
  * Per-(shell path, mtime) cache. Keyed by the absolute shell path (which
  * embeds the mirror root — distinct mirrors never collide), re-extracted on
- * an mtime change (no staleness). Unbounded by design: the mirror holds 13
+ * an mtime change (no staleness). Unbounded by design: the mirror holds 12
  * shells, and each entry is one small string.
  * see packages/dsh/tests/agent-personas.spec.ts
  */

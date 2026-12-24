@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { resolveCollaborationLocation } from "../../kernel/collaboration-identity.js";
 import { withCollaborationWrite } from "../../kernel/collaboration-store.js";
 import {
+  MILESTONE_STATUSES,
   MilestoneError,
   StoreError,
   TERMINAL_DISPOSITIONS,
@@ -102,7 +103,7 @@ export function validMilestoneOrdinal(ordinal: unknown): ordinal is number {
 
 export const MILESTONE_TRANSITIONS: Record<ProjectMilestoneStatus, ProjectMilestoneStatus[]> = {
   planned: ["planned", "active", "dropped"],
-  active: ["active", "planned", "delivered", "dropped"],
+  active: [...MILESTONE_STATUSES],
   delivered: ["delivered", "active"],
   dropped: ["dropped", "active"],
 };
@@ -192,8 +193,9 @@ function mutate(
     if (!row) throw new MilestoneError("milestone.not-found", `Milestone ${milestoneId} does not exist.`);
     const update = patch as MilestonePatch;
     const nextStatus = update.status ?? row.status;
-    const statuses: ProjectMilestoneStatus[] = ["planned", "active", "delivered", "dropped"];
-    if (!statuses.includes(nextStatus)) failMilestone("milestone.invalid-input", "Milestone status is invalid.");
+    if (!(MILESTONE_STATUSES as readonly string[]).includes(nextStatus)) {
+      failMilestone("milestone.invalid-input", "Milestone status is invalid.");
+    }
     if (!MILESTONE_TRANSITIONS[row.status].includes(nextStatus)) {
       failMilestone("milestone.invalid-transition", `Cannot transition ${row.status} to ${nextStatus}.`);
     }

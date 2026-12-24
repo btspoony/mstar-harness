@@ -2,43 +2,61 @@ import type { AssignmentFields, IntegrationMergeLease } from "./contracts.js";
 import type { GateResult, ValidationResult } from "./core.js";
 
 /** All hosts the engine knows about. */
-export type HostId = "opencode" | "omp" | "pi" | "dsh" | "cursor" | "codex" | "kimi" | "zcode" | "devin" | "agy" | "qoder" | "stepcode";
+export const HOST_IDS = [
+  "opencode",
+  "omp",
+  "pi",
+  "dsh",
+  "cursor",
+  "codex",
+  "kimi",
+  "zcode",
+  "devin",
+  "agy",
+  "qoder",
+  "stepcode",
+  "claude",
+] as const;
+export type HostId = (typeof HOST_IDS)[number];
 
 /** Result of `detectHost`: a detectable host or `ambiguous`. */
 export type DetectResult = Exclude<HostId, "pi"> | "ambiguous";
 
 /** Tool-shape and explicit identity tokens accepted by `detectHost`. */
-export type ToolSignal =
-  | "qoder"
-  | "stepcode"
-  | "cron_create"
-  | "create_goal"
-  | "run_subagent"
-  | "read_subagent"
-  | "message_user"
-  | "devin_*"
-  | "invoke_subagent"
-  | "define_subagent"
-  | "manage_subagents"
-  | "ask_question"
-  | "update_steps"
-  | "subagent_type"
-  | "question"
-  | "task_subagent"
-  | "task_agent_batch"
-  | "ask"
-  | "hub"
-  | "subagent"
-  | "team_task_create"
-  | "Agent"
-  | "AgentSwarm"
-  | "AskUserQuestion"
-  | "EnterPlanMode"
-  | "TodoWrite"
-  | "plan_slash"
-  | "goal"
-  | "functions.*"
-  | "tool_search";
+export const TOOL_SIGNALS = [
+  "claude",
+  "qoder",
+  "stepcode",
+  "cron_create",
+  "create_goal",
+  "run_subagent",
+  "read_subagent",
+  "message_user",
+  "devin_*",
+  "invoke_subagent",
+  "define_subagent",
+  "manage_subagents",
+  "ask_question",
+  "update_steps",
+  "subagent_type",
+  "question",
+  "task_subagent",
+  "task_agent_batch",
+  "ask",
+  "hub",
+  "subagent",
+  "team_task_create",
+  "Agent",
+  "AgentSwarm",
+  "AskUserQuestion",
+  "EnterPlanMode",
+  "TodoWrite",
+  "plan_slash",
+  "goal",
+  "functions.*",
+  "tool_search",
+] as const;
+export type ToolSignal = (typeof TOOL_SIGNALS)[number];
 
 /**
  * Detect the active host from explicit session identity or tool shapes.
@@ -47,6 +65,7 @@ export function detectHost(signals: readonly ToolSignal[]): DetectResult {
   const s = new Set(signals);
   if (s.has("stepcode") || s.has("cron_create") || s.has("create_goal")) return "stepcode";
   if (s.has("qoder")) return "qoder";
+  if (s.has("claude")) return "claude";
   if (s.has("run_subagent") || s.has("read_subagent") || s.has("message_user") || s.has("devin_*")) return "devin";
   if (s.has("invoke_subagent") || s.has("define_subagent") || s.has("manage_subagents") || s.has("ask_question") || s.has("update_steps")) return "agy";
   if (s.has("subagent_type")) return "cursor";
@@ -86,6 +105,8 @@ export function resolveSkillRoot(host: HostId, paths: SkillRootPaths): string {
     case "stepcode":
     case "zcode":
       return `./skills/${skill}${suffix}`;
+    case "claude":
+      return `$CLAUDE_PLUGIN_ROOT/skills/${skill}${suffix}`;
     case "dsh":
       return `$DSH_BUNDLED_SKILL_DIR/${skill}${suffix}`;
     case "pi":
