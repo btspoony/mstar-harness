@@ -198,7 +198,7 @@ describe("buildQuickNotes", () => {
     expect(model.pending).toEqual([]);
   });
 
-  test("steering blocker: undecided steering decision blocks and enters nextActions but not pending", () => {
+  test("steering blocker: undecided steering decision enters pending, blockers, and nextActions", () => {
     const steering = makeDecision("steer-1", {
       kind: "steering",
       title: "Steering memo 2026-01-02",
@@ -211,7 +211,16 @@ describe("buildQuickNotes", () => {
       }),
     );
 
-    expect(model.pending).toEqual([]);
+    expect(model.pending).toEqual([
+      {
+        id: "steer-1",
+        kind: "steering",
+        title: "Steering memo 2026-01-02",
+        prompt: "Scope drifted from checkout contract",
+        targetRevision: "r1+p1",
+        options: steering.options,
+      },
+    ]);
     expect(model.blockers).toEqual([
       {
         kind: "steering",

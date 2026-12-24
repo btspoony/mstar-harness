@@ -1686,6 +1686,12 @@ describe("app.ts Quick Notes main view", () => {
     };
   }
 
+  function decisionsSection(html: string): string {
+    const start = html.indexOf('data-quick-notes-section="decisions"');
+    const end = html.indexOf('data-quick-notes-section="blockers"');
+    return html.slice(start, end);
+  }
+
   function blockersSection(html: string): string {
     const start = html.indexOf('data-quick-notes-section="blockers"');
     const end = html.indexOf('data-quick-notes-section="next-actions"');
@@ -1798,7 +1804,12 @@ describe("app.ts Quick Notes main view", () => {
       expect(blockers).toContain(`data-focus-decision="${steering.id}"`);
       expect(blockers).toContain(formatEvidenceEnum("verdict", "impl-drift", "en"));
       expect(blockers).toContain("Base capture drifted on sticky CTA");
-      expect(html).toContain(dictionaries.en.quickNotesNoPending);
+      expect(decisionsSection(html)).toContain(
+        `${dictionaries.en.quickNotesPending}<span class="pill pill-warning pill-mono">1</span>`,
+      );
+      expect(decisionsSection(html)).toContain("Steering Memo SM-1");
+      expect(decisionsSection(html)).toContain(`data-focus-decision="${steering.id}"`);
+      expect(html).not.toContain(dictionaries.en.quickNotesNoPending);
 
       packet.evidence = { ...packet.evidence, verdict: "on-track" };
       const onTrackBlockers = blockersSection(rt.renderQuickNotesHtml(packet));

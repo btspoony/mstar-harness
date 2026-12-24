@@ -123,7 +123,6 @@ export function buildQuickNotes(input: QuickNotesInput): QuickNotesModel {
         prompt: d.prompt,
         targetRevision: d.targetRevision,
       });
-      continue;
     }
 
     const activeReceipt = selectActiveReceipt(receipts, d.id);
