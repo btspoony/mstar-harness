@@ -1089,6 +1089,7 @@ describe("app.ts focused target mode, current-packet rail, and deeplink sync", (
     rt.state.adhocDoc = null;
     rt.state.serverPending = new Set();
     rt.state.apiMode = false;
+    rt.state.mainView = "quick";
   }
 
   test("renders Current-Packet Rail with pending chips and enforces escape-hatch rules for target and scope=locked", () => {
@@ -1216,6 +1217,7 @@ describe("app.ts focused target mode, current-packet rail, and deeplink sync", (
       expect(copiedUrl).not.toContain("token");
       expect(copiedUrl).not.toContain("scope=locked");
 
+      rt.state.mainView = "full";
       const actionsHtml = rt.renderMainHeaderActions(pkt, pkt.files[1]);
       expect(actionsHtml).toContain('id="copy-deeplink-btn"');
       expect(actionsHtml).toContain('data-deeplink-url="http://127.0.0.1:4173/p/notes/2026-12-23/alpha?file=prototypes%2Fp2.html"');
