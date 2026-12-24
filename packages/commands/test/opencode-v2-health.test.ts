@@ -206,6 +206,28 @@ describe("getOpencodeDoctorWarningsV2", () => {
     expect(warnings[0]).toContain("temperature");
     expect(warnings[0]).toContain("agents.orchestrator.model");
   });
+
+  test("warns on retired default_agent values and stays silent for orchestrator, build, or absent", () => {
+    const baseAgents = {
+      orchestrator: { model: "model-a" },
+      "fullstack-dev": { model: "model-b" },
+    };
+    for (const retired of ["project-manager", "drt", " project-manager "]) {
+      const warnings = getOpencodeDoctorWarningsV2(
+        { plugins: ["@mstar-harness/opencode-v2@latest"], agents: baseAgents, default_agent: retired },
+        ALL_ROLES,
+      );
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain(`default_agent "${retired.trim()}" is retired`);
+      expect(warnings[0]).toContain('"orchestrator"');
+      expect(warnings[0]).toContain('"build"');
+    }
+    for (const allowed of ["orchestrator", "build", undefined]) {
+      const config: Record<string, unknown> = { plugins: ["@mstar-harness/opencode-v2@latest"], agents: baseAgents };
+      if (allowed !== undefined) config.default_agent = allowed;
+      expect(getOpencodeDoctorWarningsV2(config, ALL_ROLES)).toEqual([]);
+    }
+  });
 });
 
 describe("diagnoseOpencodeV2Host", () => {

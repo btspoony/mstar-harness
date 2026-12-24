@@ -125,6 +125,17 @@ describe("init model override groups", () => {
       expect(result.exitCode).toBe(0);
       expect(output).toContain(ROLE_GROUPS.strategic.join("/"));
       expect(output).toContain(ROLE_GROUPS.qc.join("/"));
+      expect(output).not.toContain("--pm-model");
+    });
+  });
+
+  test("retired --pm-model refuses on presence (including empty string) and points to --orche-model", () => {
+    withTempRoot((root) => {
+      for (const value of ["foo", ""]) {
+        const result = runInit(root, ["--pm-model", value]);
+        expect(result.exitCode).toBe(1);
+        expect(result.output).toContain("--pm-model is retired; use --orche-model (writes agents.orchestrator.model)");
+      }
     });
   });
 });

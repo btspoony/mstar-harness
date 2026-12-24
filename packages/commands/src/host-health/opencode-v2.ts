@@ -121,6 +121,14 @@ export function getOpencodeDoctorWarningsV2(
       );
     }
   }
+  if (typeof config.default_agent === "string") {
+    const defaultAgent = config.default_agent.trim();
+    if (defaultAgent === "project-manager" || defaultAgent === "drt") {
+      warnings.push(
+        `default_agent "${defaultAgent}" is retired; set default_agent to "orchestrator" (or "build") in opencode.json.`,
+      );
+    }
+  }
   return warnings;
 }
 

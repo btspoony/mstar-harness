@@ -3221,6 +3221,9 @@ export function inspectVerification(input: InspectVerificationInput): InspectVer
         nextCp,
         "--verdict",
         "on-track",
+        ...(nextCp === "sidecar"
+          ? ["--base-observation", "<abs-path>", "--cp-observation", "<abs-path>"]
+          : []),
       ]);
     }
   }

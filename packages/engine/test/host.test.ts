@@ -190,7 +190,10 @@ describe("resolveSkillRoot", () => {
       "./skills/mstar-host/references/hosts/stepcode.md",
     );
     expect(resolveSkillRoot("claude", { skill: "mstar-host", rel: "references/hosts/claude.md" })).toBe(
-      "$CLAUDE_PLUGIN_ROOT/skills/mstar-host/references/hosts/claude.md",
+      "${CLAUDE_SKILL_DIR}/../mstar-host/references/hosts/claude.md",
+    );
+    expect(resolveSkillRoot("claude", { skill: "mstar-host" })).toBe(
+      "${CLAUDE_SKILL_DIR}/../mstar-host",
     );
   });
 

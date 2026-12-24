@@ -1,4 +1,4 @@
-import { afterEach, expect, mock, test } from "bun:test";
+import { afterAll, afterEach, expect, mock, test } from "bun:test";
 import { cpSync, existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { InvocationContext } from "../src/types.js";
@@ -32,7 +32,9 @@ function context(cwd: string): InvocationContext {
 }
 // see packages/commands/test/roles-corpus.test.ts "Codex keeps serving the installed corpus" — Bun caches os.homedir(), so the dynamic import and mock must be registered before the command graph loads.
 const osNamespace = await import("node:os");
-let fakeHome = osNamespace.homedir();
+const defaultFakeHome = mkdtempSync(path.join(osNamespace.tmpdir(), "roles-corpus-home-"));
+afterAll(() => { rmSync(defaultFakeHome, { recursive: true, force: true }); });
+let fakeHome = defaultFakeHome;
 mock.module("node:os", () => ({ ...osNamespace, homedir: () => fakeHome }));
 const { getCommandDefinitions } = await import("../src/index.js");
 
