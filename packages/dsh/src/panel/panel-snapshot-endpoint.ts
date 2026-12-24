@@ -78,7 +78,6 @@ export type DashboardViewRead =
   | { readonly kind: 'no-harness' }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
-/** A query-parameter record: strings only, exactly what the engine's view layer validates. */
 function queryParams(value: unknown): Record<string, string | undefined> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return {}
   const params: Record<string, string | undefined> = {}
@@ -97,7 +96,6 @@ export type MilestoneWriteResult =
   | { readonly ok: true; readonly receipt: MilestoneReceipt | IssueReceipt }
   | { readonly ok: false; readonly code: string; readonly message: string }
 
-/** The ONE constructor of a refusal answer (an engine MilestoneError/IssueError). */
 function refused(error: unknown): MilestoneWriteResult {
   const code = (error as { code?: unknown }).code
   if (typeof code === 'string' && code !== '') {
@@ -106,13 +104,12 @@ function refused(error: unknown): MilestoneWriteResult {
   return { ok: false, code: 'internal-error', message: (error as Error)?.message ?? 'internal-error' }
 }
 
-/** The contributing package identity (also the invocation id prefix). */
 const CONTRIBUTING_PACKAGE = '@mstar-harness/dsh'
-/** Logger label for the endpoint's own degradation lines. */
 const ENDPOINT_LOGGER = 'mstar-panel-snapshot-endpoint'
 /**
  * Logger label of the once-only leaf-signal degradation line. Its own label so
  * an operator reading host logs can grep the capability, not the endpoint.
+ * see packages/dsh/tests/panel-snapshot-endpoint.spec.ts
  */
 const LEAF_SIGNAL_LOGGER = 'mstar-leaf-signal'
 /**
@@ -124,30 +121,28 @@ export const PANEL_SNAPSHOT_SERVICE = 'mstarPanelSnapshot'
 
 /** Options the endpoint needs from the plugin's apply scope. */
 export interface PanelSnapshotEndpointOptions {
-  /** The per-workspace `{HARNESS_DIR}` resolver (the same one the gates use). */
   readonly resolver: Pick<HarnessResolver, 'forWorkspace'>
-  /** The boot-resolved config root when an explicit `harnessDir` is configured. */
   readonly bootHarnessDir: string | null
   /**
    * The apply-scoped catalog reader for the `retained` facts. Optional: a host
    * without the catalog wiring answers `retained: null` and the snapshot stays
    * `ok`, so the panel never loses its workspace body to a missing catalog.
+   * see packages/dsh/tests/panel-snapshot-endpoint.spec.ts
    */
   readonly readRetained?: PanelRetainedReader
   /**
    * Apply-scoped diagnostic sink for the once-only degradation line. Unset in
    * production, where the gateway writes through `ctx.logger`; a test (or a
    * host with its own log router) binds it per apply generation.
+   * see packages/dsh/tests/panel-snapshot-endpoint.spec.ts
    */
   readonly warnLeafSignal?: (message: string) => void
 }
 
-/** Structural view of the live sessions service (`get(id)` only). */
 interface SessionsView {
   get(id: string): unknown
 }
 
-/** Structural view of the session controller's persisted (cold) read. */
 interface SessionControllerView {
   inspect(sessionId: string, signal?: AbortSignal): Promise<unknown>
 }
@@ -167,7 +162,6 @@ export function leafSignalWarningOnce(): (state: LeafSignalState) => string | un
   }
 }
 
-/** The explicit unavailable answer (one constructor — one shape everywhere). */
 function unavailable(reason: string): PanelSnapshotRead {
   return { kind: 'unavailable', reason }
 }
@@ -181,6 +175,7 @@ function unavailable(reason: string): PanelSnapshotRead {
  * one the host was launched in, and a claim naming anything else is refused.
  * Treating `boot` as a special case let the digest accept a request the per-view
  * read refused, which is how a panel rendered and then failed every destination.
+ * see packages/dsh/tests/panel-snapshot-endpoint.spec.ts
  */
 function cwdAccepted(session: { readonly cwd: string; readonly source: 'live' | 'persisted' | 'boot' }, claimed: string): boolean {
   return claimed === session.cwd
@@ -197,14 +192,11 @@ export class MstarPanelSnapshotGateway extends TypertRemoteService {
   /**
    * The once-only warning gate. The `shellEnv` probe is NOT cached (a service
    * that loads later must flip the state), only the "already warned" fact is.
+   * see packages/dsh/tests/panel-snapshot-endpoint.spec.ts
    */
   private warnLeafSignal: ((message: string) => void) | undefined
   private nextLeafSignalWarning = leafSignalWarningOnce()
 
-  /**
-   * @param ctx - owning Cordis context.
-   * @param options - the apply-scoped resolver + boot root.
-   */
   constructor(ctx: Context, options: PanelSnapshotEndpointOptions) {
     super(ctx, PANEL_SNAPSHOT_SERVICE, { namespace: MSTAR_PANEL_SNAPSHOT_NAMESPACE })
     this.resolver = options.resolver
@@ -222,7 +214,7 @@ export class MstarPanelSnapshotGateway extends TypertRemoteService {
    * service is still absent. The registration entry point calls this on every
    * apply, rebinding the apply-scoped sink too, exactly like the plugin's other
    * logger sinks.
-   * @param options - the re-applying scope's sink (unset ⇒ `ctx.logger`).
+   * see packages/dsh/tests/panel-snapshot-endpoint.spec.ts
    */
   rearmLeafSignalWarning(options: Pick<PanelSnapshotEndpointOptions, 'warnLeafSignal'>): void {
     this.nextLeafSignalWarning = leafSignalWarningOnce()
@@ -238,6 +230,7 @@ export class MstarPanelSnapshotGateway extends TypertRemoteService {
     } catch (error) {
       // Never a transport error: an unexpected fault is a degraded answer the
       // panel already knows how to render.
+      // see packages/dsh/tests/panel-snapshot-endpoint.spec.ts
       this.ctx.logger(ENDPOINT_LOGGER).warn(
         `panelSnapshot failed for ${String(sessionId)} (answering unavailable): ${(error as Error)?.message ?? error}`,
       )
@@ -267,6 +260,7 @@ export class MstarPanelSnapshotGateway extends TypertRemoteService {
     } catch (error) {
       // A view the engine refuses (unknown name, unsafe id, a store fault) is a
       // degraded READ, never a transport error: the screen renders the reason.
+      // see packages/dsh/tests/panel-snapshot-endpoint.spec.ts
       this.ctx.logger(ENDPOINT_LOGGER).warn(
         `dashboardView(${String(view)}) failed for ${String(sessionId)} (answering unavailable): ${(error as Error)?.message ?? error}`,
       )
@@ -332,6 +326,7 @@ export class MstarPanelSnapshotGateway extends TypertRemoteService {
    * engine's authorization outcome (including `issue.scope-refused`) passes
    * through verbatim; a target that does not resolve never reaches the verb and
    * is answered as the adapter's own `store.not-active`, like every write here.
+   * see packages/dsh/tests/panel-milestone-write.spec.ts
    */
   async milestoneAssign(
     sessionId: string,
@@ -361,6 +356,7 @@ export class MstarPanelSnapshotGateway extends TypertRemoteService {
    * is the engine's: a milestone that still holds issues is refused
    * (`milestone.not-empty`) and that refusal passes through verbatim — the UI
    * offers the control regardless and surfaces the store's own words.
+   * see packages/dsh/tests/panel-milestone-write.spec.ts
    */
   async milestoneRemove(
     sessionId: string,
@@ -399,7 +395,7 @@ export class MstarPanelSnapshotGateway extends TypertRemoteService {
    * `ctx.inject` exists for exactly that) and no "will never arrive" event
    * exists. No other consumer reads this payload today (`engine-status` does
    * not), so the panel snapshot is the one disclosure surface.
-   * @returns the disclosure field for this read.
+   * see packages/dsh/tests/panel-snapshot-endpoint.spec.ts
    */
   private leafSignal(): LeafSignalState {
     const state = leafSignalStateOf(this.ctx.get('shellEnv') !== undefined)
@@ -414,6 +410,7 @@ export class MstarPanelSnapshotGateway extends TypertRemoteService {
    * The shared argument chain: shape → server-resolved session → store root →
    * cwd equality. Both invocations take it, so a second read path cannot drift
    * from the first one's trust rules.
+   * see packages/dsh/tests/panel-snapshot-endpoint.spec.ts
    */
   private async resolveTarget(
     sessionId: unknown,
@@ -441,12 +438,12 @@ export class MstarPanelSnapshotGateway extends TypertRemoteService {
    * `ctx.invocation` is set by the typert gateway for the duration of a Remote
    * call and absent otherwise (an in-process caller), so this reads the real
    * client timeout / socket close rather than a second timeout of our own.
+   * see packages/dsh/tests/panel-snapshot-endpoint.spec.ts
    */
   private carrierSignal(): AbortSignal | undefined {
     return (this.ctx as { invocation?: { signal?: AbortSignal } }).invocation?.signal
   }
 
-  /** The validation chain itself (contained by {@link panelSnapshot}). */
   private async serve(
     sessionId: unknown,
     cwd: unknown,
@@ -475,12 +472,6 @@ export class MstarPanelSnapshotGateway extends TypertRemoteService {
     })
   }
 
-  /**
-   * Resolve the authoritative cwd of one session through the shared resolver:
-   * the LIVE session first (`ctx.sessions.get(id)`), then the session
-   * controller's persisted `inspect(id)` fallback for a session that is not
-   * currently attached, then the host's launch workspace.
-   */
   private async resolveSessionCwd(sessionId: string): Promise<SessionCwdResolution> {
     const sessions = this.ctx.get('sessions') as SessionsView | undefined
     const controller = this.ctx.get('sessionController') as SessionControllerView | undefined
@@ -488,6 +479,7 @@ export class MstarPanelSnapshotGateway extends TypertRemoteService {
       liveSession: (id) => (typeof sessions?.get === 'function' ? sessions.get(id) : undefined),
       // `inspect` is optional on the host service: an absent one stays
       // undefined so the shared resolver answers its own explicit reason.
+      // see packages/dsh/tests/panel-snapshot-endpoint.spec.ts
       inspect: typeof controller?.inspect === 'function' ? (id) => controller.inspect(id) : undefined,
       bootCwd: () => process.cwd(),
     }, sessionId)
@@ -639,6 +631,7 @@ export function installPanelSnapshotEndpoint(ctx: Context, options: PanelSnapsho
     // The kept instance is from an EARLIER apply generation: re-arm its
     // once-gate (and rebind the generation's sink) before returning, or a
     // reload could never disclose the same absence again.
+    // see packages/dsh/tests/panel-snapshot-endpoint.spec.ts
     onKept: () => {
       const kept = ctx.get(PANEL_SNAPSHOT_SERVICE) as MstarPanelSnapshotGateway | undefined
       kept?.rearmLeafSignalWarning(options)

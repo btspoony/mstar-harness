@@ -3,11 +3,9 @@ import type { MstarHarnessState, WorkflowSelectionView } from '../types.ts'
 
 /** The session-scoped facts the dashboard has no DTO for. */
 export interface SessionDigest {
-  /** The harness flag, or null when the read failed (never a guessed `soft`). */
   readonly enforcement: EnforcementFlag | null
   /** Carried, never rendered — see packages/dsh/README.md. */
   readonly knowledge: MstarHarnessState['knowledge'] | null
-  /** This session's workflow binding, or null when nothing is bound. */
   readonly selection: WorkflowSelectionView | null
 }
 
@@ -24,11 +22,8 @@ export interface SessionDigest {
  * missing-service state is disclosed; the strip stays a limit, not a fix.
  */
 export interface LeafSignalState {
-  /** The `shellEnv` service is present, so a leaf's shell calls carry the marker. */
   readonly active: boolean
-  /** The absent service — the one condition disclosed here (absent only when `active`). */
   readonly reason?: string
-  /** The operator's route to restore the marker (absent only when `active`). */
   readonly recovery?: string
 }
 
@@ -67,6 +62,7 @@ export interface PanelSnapshot extends SessionDigest {
    * The leaf-signal disclosure (#619): whether this host can inject the marker
    * at all. Probed per read, never cached, so a host service that loads later
    * flips it without a restart.
+   * see packages/dsh/tests/panel-snapshot-endpoint.spec.ts
    */
   readonly leafSignal: LeafSignalState
 }

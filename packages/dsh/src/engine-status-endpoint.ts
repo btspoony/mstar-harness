@@ -37,6 +37,7 @@
  * automatic-binding compatibility, and a bounded session sequence. Every failure
  * returns the explicit unavailable state WITH a reason: never another session's
  * data, never a silently-close match, never a path built from unvalidated input.
+ * see packages/dsh/tests/engine-status-endpoint.spec.ts
  * @module @mstar-harness/dsh/engine-status-endpoint
  */
 
@@ -61,6 +62,7 @@ import {
 // admits one contribution per `<package>#<face>`, so a second `register` from
 // the same package is refused. Its descriptor names its own service and the
 // shared `mstar` namespace, so nothing here changes for the two above.
+// see packages/dsh/tests/engine-status-endpoint.spec.ts
 import {
   mstarDashboardViewInvocation,
   mstarMilestoneAddInvocation,
@@ -70,7 +72,6 @@ import {
   mstarPanelSnapshotInvocation,
 } from './panel/panel-snapshot-endpoint.ts'
 
-/** Logger label for the endpoint's own degradation lines. */
 const ENDPOINT_LOGGER = 'mstar-engine-status-endpoint'
 
 /**
@@ -94,25 +95,22 @@ export type MstarSelectWorkflowResult = MstarSelectWorkflowOk | MstarEngineStatu
 
 /** Options the endpoint needs from the plugin's apply scope. */
 export interface MstarEngineStatusEndpointOptions {
-  /** The per-workspace `{HARNESS_DIR}` resolver (the same one the gates use). */
   readonly resolver: HarnessResolver
-  /** The boot-resolved config root when an explicit `harnessDir` is configured. */
   readonly bootHarnessDir: string | null
   /**
    * A picker commit landed for `(harnessDir, sessionId)`: drop that session's
    * cached catalog payload + re-emission digest so the next pre-step rebuilds
    * from the acknowledged binding. Optional (a host without the catalog wiring
    * still serves the control method); a throwing hook is contained.
+   * see packages/dsh/tests/engine-status-endpoint.spec.ts
    */
   readonly invalidateSelection?: (harnessDir: string, sessionId: string) => void
 }
 
-/** Structural view of the live sessions service (`get(id)` only). */
 interface SessionsView {
   get(id: string): unknown
 }
 
-/** The explicit unavailable result (one constructor — one shape everywhere). */
 function unavailable(reason: string): MstarEngineStatusUnavailableResult {
   return { status: 'unavailable', reason }
 }
@@ -122,6 +120,7 @@ function unavailable(reason: string): MstarEngineStatusUnavailableResult {
  * length), or undefined when the structural fake/older runtime carries none.
  * A pick cannot be acknowledged without it: the exclusion floor is
  * `max(old, seq)`.
+ * see packages/dsh/tests/engine-status-endpoint.spec.ts
  */
 function liveSeqOf(value: unknown): number | undefined {
   const seq = (value as { seq?: unknown } | null | undefined)?.seq
@@ -138,10 +137,6 @@ export class MstarEngineStatusGateway extends TypertRemoteService {
   private readonly bootHarnessDir: string | null
   private readonly invalidateSelection: ((harnessDir: string, sessionId: string) => void) | undefined
 
-  /**
-   * @param ctx - owning Cordis context.
-   * @param options - the apply-scoped resolver + boot root (+ pick invalidation hook).
-   */
   constructor(ctx: Context, options: MstarEngineStatusEndpointOptions) {
     super(ctx, MSTAR_ENGINE_STATUS_NAMESPACE)
     this.resolver = options.resolver
@@ -159,10 +154,7 @@ export class MstarEngineStatusGateway extends TypertRemoteService {
    * binding. The exclusion floor commits as `max(stored, seq)`. An identical
    * already-stored active pick is acknowledged WITHOUT advancing the floor.
    * No client-supplied directory, holder or sequence is accepted.
-   * @param sessionId - the session whose selection is committed (client-asserted).
-   * @param cwd - the session workspace the client asserts (must match the live session).
-   * @param workflowId - the chosen ACTIVE lifecycle id.
-   * @returns the acknowledgement, or the explicit unavailable state with a reason.
+   * see packages/dsh/tests/engine-status-endpoint.spec.ts
    */
   async selectWorkflow(sessionId: string, cwd: string, workflowId: string): Promise<MstarSelectWorkflowResult> {
     try {
@@ -175,7 +167,6 @@ export class MstarEngineStatusGateway extends TypertRemoteService {
     }
   }
 
-  /** The picker commit chain itself (contained by {@link selectWorkflow}). */
   private async pick(sessionId: unknown, cwd: unknown, workflowId: unknown): Promise<MstarSelectWorkflowResult> {
     const sid = nonEmptyString(sessionId)
     if (sid === undefined) return unavailable('invalid-session-id')
@@ -187,6 +178,7 @@ export class MstarEngineStatusGateway extends TypertRemoteService {
 
     // (1) The target must be LIVE: a session that only exists in the persisted
     // controller cannot commit a pick until it is resumed.
+    // see packages/dsh/tests/engine-status-endpoint.spec.ts
     const sessions = this.ctx.get('sessions') as SessionsView | undefined
     const live = typeof sessions?.get === 'function' ? sessions.get(sid) : undefined
     const liveCwd = headerCwdOf(live)
@@ -201,6 +193,7 @@ export class MstarEngineStatusGateway extends TypertRemoteService {
     // (2) The requested id must be an ACTIVE id of the freshly resolved
     // registry (validated with the automatic rungs omitted, so the check is
     // about the registry itself rather than this session's evidence).
+    // see packages/dsh/tests/engine-status-endpoint.spec.ts
     const registry = await readExecutionWorkflowSource({ harnessDir })
     if (registry.kind === 'unavailable') return unavailable(`selection-unavailable:${registry.code}`)
     const selectedGeneration = registry.storeId === undefined || registry.epoch === undefined
@@ -215,6 +208,7 @@ export class MstarEngineStatusGateway extends TypertRemoteService {
     // (3) A higher-priority automatic binding wins: refusing the pick keeps
     // lease/cwd attribution authoritative instead of letting the panel
     // overrule it (the picker never appears for a bound session anyway).
+    // see packages/dsh/tests/engine-status-endpoint.spec.ts
     const structural: SessionHint = {
       cwd: liveCwd,
       sessionId: sid,
@@ -226,13 +220,13 @@ export class MstarEngineStatusGateway extends TypertRemoteService {
 
     // (4) Idempotent re-apply: the same stored active pick is acknowledged
     // without advancing the exclusion floor (no spurious exclusion window).
+    // see packages/dsh/tests/engine-status-endpoint.spec.ts
     const stored = readWorkflowSessionBinding(harnessDir, sid, liveCwd)
     if (stored.kind === 'unavailable') return unavailable(`store-${stored.reason}`)
     if (stored.binding?.selectedWorkflowId === wid) {
       return { status: 'selected', sessionId: sid, workflowId: wid }
     }
 
-    // (5) Commit the preference and the exclusion floor `max(stored, seq)`.
     const written = updateWorkflowSessionBinding(harnessDir, sid, liveCwd, {
       selectedWorkflowId: wid,
       excludedBeforeSeq: seq,
@@ -244,6 +238,7 @@ export class MstarEngineStatusGateway extends TypertRemoteService {
     } catch (error) {
       // The pick is durable already: a throwing invalidation hook degrades the
       // cache refresh only (the TTL still bounds it), never the acknowledgement.
+      // see packages/dsh/tests/engine-status-endpoint.spec.ts
       this.ctx.logger(ENDPOINT_LOGGER).warn(
         `selectWorkflow cache invalidation degraded for ${sid} (the durable pick stands): ${(error as Error)?.message ?? error}`,
       )
@@ -285,8 +280,6 @@ export function mstarEngineStatusContribution(): TypertContribution {
         ],
         result: { mode: 'src-json' },
       },
-      // The panel's store-backed read rides this contribution (one per package
-      // face) while serving from its OWN service — see the import note above.
       mstarPanelSnapshotInvocation(),
       // The per-view read: one invocation answers every engine dashboard view,
       // so a screen reads its own view instead of receiving a polled envelope
@@ -352,6 +345,7 @@ export function installEngineStatusEndpoint(
     } catch (error) {
       // Duplicate registration (a second fiber on the same host registry) is
       // expected and harmless; anything else is a real fault and propagates.
+      // see packages/dsh/tests/engine-status-endpoint.spec.ts
       if (!(error instanceof Error) || !error.message.includes('already registered')) throw error
       tctx.logger(ENDPOINT_LOGGER).debug('mstar engine-status endpoints registered concurrently — none on this fiber (multi-fiber dedupe)')
       return () => {}
