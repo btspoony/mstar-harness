@@ -311,17 +311,22 @@ async function runMoveTransition(
   >(context, (tx) => {
     const recorded = tx.db
       .prepare(
-        "select phase from execution_collaboration_intents where execution_store_id = ? and execution_epoch = ? and operation_id = ?",
+        "select phase, actor from execution_collaboration_intents where execution_store_id = ? and execution_epoch = ? and operation_id = ?",
       )
-      .get(tx.storeId, tx.epoch, operationId) as { phase?: unknown } | undefined;
+      .get(tx.storeId, tx.epoch, operationId) as { phase?: unknown; actor?: unknown } | undefined;
     if (recorded?.phase === "confirmed") return { done: true as const };
+    // see docs/adr/implemented/architecture/2026-12-24-layer0-identity-unification.md — a prepared pre-clean-cut reservation keeps its recorded actor so a pm recovery resumes it exactly.
+    const actor =
+      recorded?.actor === RETIRED_MOVE_ACTOR && request.actor === RETIRED_MOVE_RECOVERY_ACTOR
+        ? RETIRED_MOVE_ACTOR
+        : request.actor;
     const intent: CompositeIntent = {
       key: { executionStoreId: tx.storeId, executionEpoch: tx.epoch, operationId },
       kind: "issue-move",
       requestHash: digestOf(frozenPayload),
       target: { repoKey: source.repoKey, mode: source.mode, storeId: source.storeId, epoch: source.epoch },
       scope: { workflowId: null, planId: null },
-      actor: request.actor,
+      actor,
       expectedExecution: executionRootTokenOf(tx),
       frozenPayload,
     };

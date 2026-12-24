@@ -1,17 +1,24 @@
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { collaborationLocationOfRepoKey, resolveCollaborationLocation } from "../kernel/collaboration-identity.js";
-import { initializeCollaborationStore, readCollaborationStage, writeCollaborationStage } from "../kernel/collaboration-store.js";
+import {
+  initializeCollaborationStore,
+  readCollaborationAuthority,
+  readCollaborationStage,
+  writeCollaborationStage,
+} from "../kernel/collaboration-store.js";
 import { appendOccurrence, captureIssue, getIssue, moveIssue, type CaptureInput } from "./issue-use-cases.js";
 import { discardAcrossAuthorities, moveAcrossAuthorities, stageMove, discardMove } from "./cross-authority-move.js";
 import { ensureCollaborationAuthority } from "./store-activation.js";
 import { advanceIssueMove, readIssueMove } from "../kernel/contracts.js";
-import { initializeStore, type StoreContext, type StoreDb } from "../kernel/store-db.js";
+import { initializeStore, storeDbPath, type StoreContext, type StoreDb } from "../kernel/store-db.js";
+import { executionRootTokenOf, reserveCompositeIntent, runExecution } from "../kernel/uow.js";
 
 const root = mkdtempSync(join(tmpdir(), "issue-move-"));
 const context: StoreContext = { harnessDir: join(root, ".mstar") };
@@ -49,6 +56,42 @@ async function activeDestinationLane(name: string) {
   await initializeCollaborationStore(location);
   await writeCollaborationStage(location, ({ db: lane }) => lane.prepare("update collaboration_meta set authority_state = 'active' where id = 1").run());
   return { repoKey, location };
+}
+function moveIntentRow(operationId: string, phase: string): Record<string, unknown> | undefined {
+  const execution = new DatabaseSync(storeDbPath(context));
+  try {
+    return execution
+      .prepare("select phase, actor from execution_collaboration_intents where operation_id = ?")
+      .get(`${operationId}:move-${phase}`) as Record<string, unknown> | undefined;
+  } finally {
+    execution.close();
+  }
+}
+async function seedPreparedMoveIntent(
+  operationId: string,
+  phase: "verified" | "switched" | "published",
+  issueId: string,
+  destinationAuthority: string,
+  actor: string,
+): Promise<void> {
+  const source = await readCollaborationAuthority(context);
+  const frozenPayload = JSON.stringify({ move: operationId, phase, issue: issueId, destination: destinationAuthority });
+  await runExecution(context, (tx) => {
+    reserveCompositeIntent(
+      tx,
+      {
+        key: { executionStoreId: tx.storeId, executionEpoch: tx.epoch, operationId: `${operationId}:move-${phase}` },
+        kind: "issue-move",
+        requestHash: createHash("sha256").update(frozenPayload, "utf8").digest("hex"),
+        target: { repoKey: source.repoKey, mode: source.mode, storeId: source.storeId, epoch: source.epoch },
+        scope: { workflowId: null, planId: null },
+        actor,
+        expectedExecution: executionRootTokenOf(tx),
+        frozenPayload,
+      },
+      { revision: tx.execution.revision },
+    );
+  });
 }
 
 beforeAll(async () => {
@@ -229,4 +272,46 @@ describe("retired project-manager move recovery", () => {
     expect(refused?.message).toContain("--actor pm");
     expect(readIssueMove(db, "move-retired-fresh", "source")).toBeNull();
   });
+
+  test("resumes a prepared move-transition intent recorded under project-manager as pm", async () => {
+    for (const at of ["staged", "verified", "switched"] as const) {
+      const next = at === "staged" ? "verified" : at === "verified" ? "switched" : "published";
+      const issue = await captureIssue(context, capture(`occ-retired-prepared-${at}`), {
+        actor: "pm", operationId: `capture-retired-prepared-${at}`,
+      });
+      const destination = await activeDestinationLane(`retired-prepared-${at}`);
+      const operationId = `move-retired-prepared-${at}`;
+      const reason = "recorded before the actor clean cut";
+      const recorded = {
+        operationId, actor: "project-manager", sourceIssueId: issue.issueId,
+        destinationAuthority: destination.repoKey, reason,
+      };
+      await moveAcrossAuthorities(context, recorded, at);
+      expect(readIssueMove(db, operationId, "source")).toMatchObject({ phase: at, actor: "project-manager" });
+
+      await seedPreparedMoveIntent(operationId, next, issue.issueId, destination.repoKey, "project-manager");
+      expect(moveIntentRow(operationId, next)).toMatchObject({ phase: "prepared", actor: "project-manager" });
+
+      await expect(moveIssue(context, issue.issueId, { reason, toAuthority: destination.repoKey }, {
+        actor: "mgr", operationId, expectedRevision: issue.revision, expectedStoreRevision: revision(),
+      })).rejects.toMatchObject({ code: "store.operation-conflict", details: { differing_fields: ["actor"] } });
+      await expect(moveIssue(context, issue.issueId, { reason: `${reason} changed`, toAuthority: destination.repoKey }, {
+        actor: "pm", operationId, expectedRevision: issue.revision, expectedStoreRevision: revision(),
+      })).rejects.toMatchObject({ code: "store.operation-conflict", details: { differing_fields: ["reason"] } });
+      expect(moveIntentRow(operationId, next)).toMatchObject({ phase: "prepared", actor: "project-manager" });
+
+      const resumed = await moveIssue(context, issue.issueId, { reason, toAuthority: destination.repoKey }, {
+        actor: "pm", operationId, expectedRevision: issue.revision, expectedStoreRevision: revision(),
+      });
+      expect(resumed).toMatchObject({ phase: "published", resumedFrom: at });
+      expect(readIssueMove(db, operationId, "source")).toMatchObject({ phase: "published", actor: "project-manager" });
+      expect(moveIntentRow(operationId, next)).toMatchObject({ phase: "confirmed", actor: "project-manager" });
+      const admitted = await readCollaborationStage(destination.location, ({ db: lane }) => ({
+        row: readIssueMove(lane, operationId, "destination"),
+        issues: lane.prepare("select count(*) as n from issues").get(),
+      }));
+      expect(admitted.row).toMatchObject({ actor: "project-manager", destinationIssueId: "I-000001" });
+      expect(admitted.issues).toEqual({ n: 1 });
+    }
+  }, 120_000);
 });
