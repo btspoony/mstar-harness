@@ -98,8 +98,8 @@ export type SubjectResolveOptions<T> = ResolveOptions<T> & {
  *
  *   1. `loading` — a pending read has no subject state yet, so it borrows none.
    *   2. the member's own arm — when the read itself says `unavailable`, that
- *      answer wins; the subject test cannot override a statement the store
- *      already made.
+   *      answer wins; the subject test cannot override a statement the store
+   *      already made.
  *   3. the subject test — an un-resolved subject is `not-applicable` for a
  *      *successful* read, because "there is nothing here" and "this thing does
  *      not exist" are different facts.
