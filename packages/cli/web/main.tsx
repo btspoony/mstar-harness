@@ -115,7 +115,6 @@ function navigate(route: Route, query: string, mode: "push" | "replace"): void {
   }
   // `pushState`/`replaceState` do not fire `hashchange`; the listener below only
   // sees Back/Forward and hand-edited hashes.
-  // see packages/cli/web/main-render.test.ts
   window.dispatchEvent(new HashChangeEvent("hashchange"));
 }
 
