@@ -171,6 +171,41 @@ describe("getOpencodeDoctorWarningsV2", () => {
       ALL_ROLES,
     ).join("\n")).not.toContain("retired");
   });
+
+  test("warns on non-.model subkeys under agents.project-manager and on retired agents.drt with recovery guidance", () => {
+    const warnings = getOpencodeDoctorWarningsV2(
+      {
+        plugins: ["@mstar-harness/opencode-v2@latest"],
+        agents: {
+          "project-manager": { temperature: 0.2, prompt: "custom" },
+          drt: { model: "old-drt-model" },
+          orchestrator: { model: "model-a" },
+          "fullstack-dev": { model: "model-b" },
+        },
+      },
+      ALL_ROLES,
+    );
+    expect(warnings.some((warning) => warning.includes("agents.project-manager") && warning.includes("temperature") && warning.includes("agents.orchestrator"))).toBe(true);
+    expect(warnings.some((warning) => warning.includes("agents.drt") && warning.includes("skill entry") && warning.includes("/skill:drt"))).toBe(true);
+  });
+
+  test("warns on agents.project-manager with both model and extra subkeys", () => {
+    const warnings = getOpencodeDoctorWarningsV2(
+      {
+        plugins: ["@mstar-harness/opencode-v2@latest"],
+        agents: {
+          "project-manager": { model: "old-model", temperature: 0.1 },
+          orchestrator: { model: "model-a" },
+          "fullstack-dev": { model: "model-b" },
+        },
+      },
+      ALL_ROLES,
+    );
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("agents.project-manager.model");
+    expect(warnings[0]).toContain("temperature");
+    expect(warnings[0]).toContain("agents.orchestrator.model");
+  });
 });
 
 describe("diagnoseOpencodeV2Host", () => {

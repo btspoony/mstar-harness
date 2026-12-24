@@ -17,7 +17,8 @@ const inputSchema = z.object({
   path: z.string().optional(),
   harness: z.string().min(1).optional(),
 });
-const contracts: Record<Verb, { args: { key: string; required: boolean; variadic: boolean }[]; options: { key: string; flags: string; required: boolean; help?: string; defaultValue?: unknown; context?: "sessionId" }[]; effects: readonly CommandEffect[]; description: string }> = {
+type ContractVerb = "scaffold";
+const contracts: Record<ContractVerb, { args: { key: string; required: boolean; variadic: boolean }[]; options: { key: string; flags: string; required: boolean; help?: string; defaultValue?: unknown; context?: "sessionId" }[]; effects: readonly CommandEffect[]; description: string }> = {
   scaffold: { args: [{ key: "findings", required: true, variadic: false }], options: [
     { key: "level", flags: "--level <quick|standard|deep>", required: false, help: "Audit effort level; defaults to standard." },
     { key: "round", flags: "--round <n>", required: false, help: "Run round, an integer >= 1; omitted, one more than the highest round already recorded for the date and level." },
@@ -26,8 +27,6 @@ const contracts: Record<Verb, { args: { key: string; required: boolean; variadic
     { key: "sha", flags: "--sha <commit>", required: false, help: "Defaults to the current Git HEAD short SHA; uses unknown if Git cannot resolve it." },
     { key: "date", flags: "--date <YYYY-MM-DD>", required: false, help: "Defaults to the local calendar date." }, { key: "repo", flags: "--repo <name>", required: false },
   ], effects: ["read", "write"], description: "Scaffold the audit review report for one run under {REVIEW_DIR} from a JSON findings array or {findings:[...]}; each finding requires non-empty title and description plus valid priority, effort, risk and category. Confidence defaults to MED and evidence defaults to []." },
-  "secret-scan": { args: [{ key: "path", required: false, variadic: false }], options: [], effects: ["read", "validate", "process"], description: "Scan git-tracked files for credential findings without printing secret values; path defaults to the current directory." },
-  "supply-chain": { args: [{ key: "path", required: false, variadic: false }], options: [], effects: ["read", "validate"], description: "Run existing read-only supply-chain checks on a repository root; path defaults to the current directory." },
 };
 export function idFor(verb: Verb): string { return `audit.${verb}`; }
 
@@ -38,7 +37,7 @@ export function idFor(verb: Verb): string { return `audit.${verb}`; }
  * `./audit.impl.js` behind the asynchronous `execute` boundary.
  */
 export function makeAuditDefinition(
-  verb: Verb,
+  verb: ContractVerb,
   execute: (verb: Verb, input: Input, context: InvocationContext) => Promise<CommandEnvelope>,
   published?: { id: string; path: string[]; withHarness?: boolean },
 ): CommandDefinition<Input, unknown> {
@@ -53,19 +52,16 @@ export function makeAuditDefinition(
   const fields = [...contract.args.map(({ key }) => key), ...options.filter(({ context }) => context === undefined).map(({ key }) => key)];
   const input = inputSchema.pick(Object.fromEntries(fields.map((field) => [field, true])) as never);
   const routes = ["cli", "mcp"] as const;
-  const requirements = routes.flatMap((route) => {
-    if (verb === "scaffold") return [
-      { name: "findings", ownership: "caller" as const, route, required: true, constraint: "JSON array or object with findings array; each finding needs title, description, priority, effort, risk and category; confidence defaults to MED and evidence to []" },
-      { name: "date", ownership: "derivable" as const, route, required: false, constraint: "defaults to the local calendar date" },
-      { name: "level", ownership: "derivable" as const, route, required: false, ...(published?.withHarness === true ? { alternatives: { cardinality: "at-most-one" as const, members: [{ name: "dir" }, { name: "level" }] } } : {}), constraint: "one of quick | standard | deep; defaults to standard" },
-      { name: "round", ownership: "derivable" as const, route, required: false, ...(published?.withHarness === true ? { alternatives: { cardinality: "at-most-one" as const, members: [{ name: "dir" }, { name: "round" }] } } : {}), constraint: "integer >= 1; omitted, one more than the highest round already present for the date and level" },
-      { name: "reviewsDir", ownership: "derivable" as const, route, required: false, ...(published?.withHarness === true ? { alternatives: { cardinality: "at-most-one" as const, members: [{ name: "dir" }, { name: "reviewsDir" }] } } : {}), constraint: "defaults to {REVIEW_DIR} under the harness dir" },
-      { name: "dir", ownership: "derivable" as const, route, required: false, constraint: "whole run-dir override; the report action refuses --level, --round and --reviews-dir with it" },
-      { name: "sha", ownership: "derivable" as const, route, required: false, constraint: "defaults to current Git HEAD short SHA or unknown if unavailable" },
-      ...(published?.withHarness === true ? [{ name: "harness", ownership: "caller" as const, route, required: false, constraint: "absolute harness root; required by an unpinned MCP connection and defaults to the invocation workspace on the CLI" }] : []),
-    ];
-    return [{ name: "path", ownership: "derivable" as const, route, required: false, constraint: "defaults to current working directory" }];
-  });
+  const requirements = routes.flatMap((route) => [
+    { name: "findings", ownership: "caller" as const, route, required: true, constraint: "JSON array or object with findings array; each finding needs title, description, priority, effort, risk and category; confidence defaults to MED and evidence to []" },
+    { name: "date", ownership: "derivable" as const, route, required: false, constraint: "defaults to the local calendar date" },
+    { name: "level", ownership: "derivable" as const, route, required: false, ...(published?.withHarness === true ? { alternatives: { cardinality: "at-most-one" as const, members: [{ name: "dir" }, { name: "level" }] } } : {}), constraint: "one of quick | standard | deep; defaults to standard" },
+    { name: "round", ownership: "derivable" as const, route, required: false, ...(published?.withHarness === true ? { alternatives: { cardinality: "at-most-one" as const, members: [{ name: "dir" }, { name: "round" }] } } : {}), constraint: "integer >= 1; omitted, one more than the highest round already present for the date and level" },
+    { name: "reviewsDir", ownership: "derivable" as const, route, required: false, ...(published?.withHarness === true ? { alternatives: { cardinality: "at-most-one" as const, members: [{ name: "dir" }, { name: "reviewsDir" }] } } : {}), constraint: "defaults to {REVIEW_DIR} under the harness dir" },
+    { name: "dir", ownership: "derivable" as const, route, required: false, constraint: "whole run-dir override; the report action refuses --level, --round and --reviews-dir with it" },
+    { name: "sha", ownership: "derivable" as const, route, required: false, constraint: "defaults to current Git HEAD short SHA or unknown if unavailable" },
+    ...(published?.withHarness === true ? [{ name: "harness", ownership: "caller" as const, route, required: false, constraint: "absolute harness root; required by an unpinned MCP connection and defaults to the invocation workspace on the CLI" }] : []),
+  ]);
   return {
     id,
     cli: { path: published?.path ?? ["audit", verb], arguments: contract.args, options },

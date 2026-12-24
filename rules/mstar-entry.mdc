@@ -5,7 +5,7 @@ alwaysApply: true
 
 When this plugin is active, resolve the request's entry through the Morning Star entry contract (`mstar-harness-core/references/entry-contract.md`): load the matched entry first — `pm`, `pm-iteration`, `mgr`, `drt`, `orche`, or the standalone task pack — then follow its declared Boot chain.
 
-Lead entries (`pm`, `pm-iteration`) boot `mstar-harness-core` → `mstar-harness-core/references/entry-contract.md` → `mstar-roles` → the resolved role reference. Middle-lead (`mgr`) and direct entries load only what their Entry block declares; a direct entry or standalone pack loads neither core, roles nor host unless the request escalates to a lead.
+Lead entries (`pm`, `pm-iteration`) boot `mstar-harness-core` → `mstar-harness-core/references/entry-contract.md` → the owning skill (`skills/pm/SKILL.md` / `skills/pm-iteration/SKILL.md`), loading `references/*`, `mstar-roles`, and host refs on demand. Orchestration (`orche`), middle-lead (`mgr`), and direct entries (`drt` or standalone task packs) load only what their Entry block declares; none cold-loads core, roles, or host unless the request escalates to a lead.
 
 `mstar-harness-core` is the single source of truth for lifecycle gates, routing, host entry behavior, skill loading order, and execution invariants across all `mstar-*` skills. Resolve plugin assets from the loaded plugin skill root — not as a consumer-project path `skills/mstar-harness-core/…`.
 

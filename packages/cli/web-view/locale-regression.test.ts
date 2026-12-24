@@ -146,10 +146,9 @@ describe("R3: session locale override", () => {
   test("formats evidence metadata enums in zh with original enum values preserved and leaves en raw", () => {
     expect(formatEvidenceEnum("verdict", "on-track", "zh")).toBe("推进正常 (on-track)");
     expect(formatEvidenceEnum("verdict", "impl-drift", "zh")).toBe("实现漂移 (impl-drift)");
+    expect(formatEvidenceEnum("verdict", "prototype-drift", "zh")).toBe("原型漂移 (prototype-drift)");
     expect(formatEvidenceEnum("verdict", "evidence-missing", "zh")).toBe("证据缺失 (evidence-missing)");
     expect(formatEvidenceEnum("verdict", "goal-or-assumption-break", "zh")).toBe("目标或假设破坏 (goal-or-assumption-break)");
-    expect(formatEvidenceEnum("verdict", "passed", "zh")).toBe("通过 (passed)");
-    expect(formatEvidenceEnum("verdict", "failed", "zh")).toBe("失败 (failed)");
 
     expect(formatEvidenceEnum("baseStatus", "captured", "zh")).toBe("已采集 (captured)");
     expect(formatEvidenceEnum("baseStatus", "feature-absent", "zh")).toBe("新功能缺席 (feature-absent)");
@@ -161,6 +160,7 @@ describe("R3: session locale override", () => {
 
     expect(formatEvidenceEnum("verificationCadence", "sync-checkpoint", "zh")).toBe("同步检查点 (sync-checkpoint)");
     expect(formatEvidenceEnum("verificationCadence", "async-sidecar", "zh")).toBe("异步伴随 (async-sidecar)");
+    expect(formatEvidenceEnum("verificationCadence", "ad-hoc", "zh")).toBe("临时验证 (ad-hoc)");
     expect(formatEvidenceEnum("verificationCadence", "external-e2e", "zh")).toBe("外部端到端 (external-e2e)");
     expect(formatEvidenceEnum("verificationCadence", "final", "zh")).toBe("终验 (final)");
 

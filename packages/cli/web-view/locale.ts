@@ -249,10 +249,9 @@ const EVIDENCE_ENUM_ZH: Record<
   verdict: {
     "on-track": "推进正常",
     "impl-drift": "实现漂移",
+    "prototype-drift": "原型漂移",
     "evidence-missing": "证据缺失",
     "goal-or-assumption-break": "目标或假设破坏",
-    passed: "通过",
-    failed: "失败",
   },
   baseStatus: {
     captured: "已采集",
@@ -267,6 +266,7 @@ const EVIDENCE_ENUM_ZH: Record<
   verificationCadence: {
     "sync-checkpoint": "同步检查点",
     "async-sidecar": "异步伴随",
+    "ad-hoc": "临时验证",
     "external-e2e": "外部端到端",
     final: "终验",
   },

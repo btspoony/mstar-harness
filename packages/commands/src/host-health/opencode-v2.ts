@@ -85,12 +85,41 @@ export function getOpencodeDoctorWarningsV2(
       `${missingModels.length} role(s) have no explicit agents.<role>.model — OpenCode default model will be used (recommended for fastest setup).`,
     );
   }
-  const retired = agents["project-manager"];
-  const retiredModel = retired !== null && typeof retired === "object" && !Array.isArray(retired)
-    ? (retired as Record<string, unknown>).model
-    : undefined;
-  if (typeof retiredModel === "string" && retiredModel.trim() !== "") {
-    warnings.push("agents.project-manager.model is retired; rename it to agents.orchestrator.model (or remove it).");
+  const retiredPm = agents["project-manager"];
+  if (retiredPm !== undefined && retiredPm !== null) {
+    if (typeof retiredPm === "object" && !Array.isArray(retiredPm)) {
+      const record = retiredPm as Record<string, unknown>;
+      const hasModel = typeof record.model === "string" && record.model.trim() !== "";
+      const otherKeys = Object.keys(record).filter((key) => key !== "model" && record[key] !== undefined);
+      if (hasModel && otherKeys.length === 0) {
+        warnings.push("agents.project-manager.model is retired; rename it to agents.orchestrator.model (or remove it).");
+      } else if (hasModel) {
+        warnings.push(
+          `agents.project-manager is retired (found model and ${otherKeys.join(", ")}); rename agents.project-manager.model to agents.orchestrator.model and migrate or remove the remaining keys under agents.project-manager.`,
+        );
+      } else if (otherKeys.length > 0) {
+        warnings.push(
+          `agents.project-manager is retired (found ${otherKeys.join(", ")}); migrate these settings to agents.orchestrator or remove agents.project-manager.`,
+        );
+      }
+    } else {
+      warnings.push("agents.project-manager is retired; migrate it to agents.orchestrator or remove it.");
+    }
+  }
+  const retiredDrt = agents.drt;
+  if (retiredDrt !== undefined && retiredDrt !== null) {
+    const hasConfiguredValue = typeof retiredDrt !== "object" || Array.isArray(retiredDrt)
+      ? true
+      : Object.entries(retiredDrt as Record<string, unknown>).some(([key, value]) => {
+          if (value === undefined) return false;
+          if (key === "model" && typeof value === "string") return value.trim() !== "";
+          return true;
+        });
+    if (hasConfiguredValue) {
+      warnings.push(
+        "agents.drt is retired (drt is a skill entry, not a subagent role); remove agents.drt from opencode.json and invoke /skill:drt (or the drt skill) under the Build agent.",
+      );
+    }
   }
   return warnings;
 }

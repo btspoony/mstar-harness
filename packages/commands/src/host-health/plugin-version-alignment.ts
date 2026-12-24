@@ -48,7 +48,7 @@ export function detectOpencodePluginVersion(packagesRoot: string = path.join(os.
   let highest: string | null = null;
   for (const spec of specs) {
     if (!spec.isDirectory()) continue;
-    const pkgJson = path.join(packagesRoot, "@mstar-harness", spec.name, "node_modules", "@mstar-harness", "opencode", "package.json");
+    const pkgJson = path.join(packagesRoot, "@mstar-harness", spec.name, "node_modules", "@mstar-harness", "opencode-v2", "package.json");
     highest = highestVersion(highest, versionFromJsonFile(pkgJson));
   }
   return highest;
@@ -117,7 +117,7 @@ export function ompEntryVersion(entry: Record<string, unknown>): string | null {
 }
 
 const PLUGIN_UPDATE_HINTS: Record<HostTarget, string> = {
-  opencode: "update the Morning Star plugin (@mstar-harness/opencode) and restart OpenCode.",
+  opencode: "update the Morning Star plugin (@mstar-harness/opencode-v2) and restart OpenCode.",
   cursor: "update the Morning Star plugin checkout (git pull, or re-run mstar init --target cursor).",
   codex: "update the Morning Star plugin: codex plugin marketplace upgrade, then codex plugin add morning-star-harness@mstar-repo.",
   zcode: "update the Morning Star plugin in ZCode (Settings → Plugin Management → update from the mstar-local marketplace).",
@@ -127,7 +127,7 @@ const PLUGIN_UPDATE_HINTS: Record<HostTarget, string> = {
   agy: "update the Morning Star plugin: re-run mstar init --target agy (or `agy plugin install https://github.com/btspoony/mstar-harness`).",
 };
 const NOT_INSTALLED_NOTES: Record<HostTarget, string> = {
-  opencode: "No installed Morning Star plugin found under ~/.cache/opencode/packages/ (run mstar init --target opencode to add @mstar-harness/opencode).",
+  opencode: "No installed Morning Star plugin found under ~/.cache/opencode/packages/ (run mstar init --target opencode to add @mstar-harness/opencode-v2).",
   cursor: "No installed Morning Star plugin found under ~/.cursor/plugins/ (run mstar init --target cursor).",
   codex: "No installed Morning Star plugin found in `codex plugin list` (install: codex plugin add morning-star-harness@mstar-repo).",
   zcode: "No installed Morning Star plugin found under ~/.zcode/cli/plugins/cache/ (install from the mstar-local marketplace).",

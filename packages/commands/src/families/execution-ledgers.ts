@@ -46,6 +46,7 @@ import type { ExecutionIdentity } from "@mstar-harness/engine/kernel";
 import { ExecutionLedgerError, WORKFLOW_NOTES_LEDGER_READ_BYTES, appendWorkflowNote, decodeExecutionSessionRef, executionContextFor, normalizeWorkflowNotesCoverage, readOwnExecutionSession, workflowNotesLedgerPath } from "@mstar-harness/engine/workflow";
 import type { WorkflowNotesReadWindow } from "@mstar-harness/engine/workflow";
 import { commandEnvelopeSchema } from "../envelope.js";
+import { withLeafSeat } from "../identity-supplies.js";
 import { redactSessionIds } from "../session-redaction.js";
 import { refusalEnvelope } from "../envelope.js";
 import { decodeInputDiagnostics } from "../input-diagnostics.js";
@@ -234,6 +235,17 @@ export function getExecutionLedgerCommandDefinitions(): readonly CommandDefiniti
       ],
       description: "Append one note to the addressed workflow's retained notes ledger. Requires acquired coordinator identity; `--session-ref` is optional and omitted derives the active coordinator session from the acquired identity, while a supplied reference stays a checked constraint. The engine proves the bound session is current immediately before the fsynced append, so a stale, revoked or foreign session refuses and no byte is written. The ledger is a plain append log, so a repeated id is a new record, not a replay.",
       async execute(raw, context) {
+        if (context.leafSeat === true) {
+          return refusalEnvelope({
+            command: APPEND_ID,
+            status: "refused",
+            code: "coordination.leaf-seat",
+            exitCode: 1,
+            message: "known leaf sessions cannot hold a workflow coordinator seat: workflow note writes coordinator ledger state",
+            details: { leaf_seat: true },
+            recovery: "Run mstar workflow status --workflow <id> in the leaf, then retry mstar workflow note --workflow <id> --id <note-id> --text <text> in the non-leaf coordinating session.",
+          });
+        }
         if (context.sessionId === undefined || context.sessionId.trim() === "") {
           return usage(APPEND_ID, "appending a workflow note requires an acquired coordinator identity (CLI: pass --session-id or set MSTAR_HOST_SESSION_ID; MCP: sessionId on a --trust-caller-session-id connection, otherwise run this command from the session's shell).", "sessionId");
         }
@@ -247,12 +259,12 @@ export function getExecutionLedgerCommandDefinitions(): readonly CommandDefiniti
           if (supplied !== undefined && (supplied.workflowId !== input.workflow || supplied.role !== "coordinator")) {
             return usage(APPEND_ID, "sessionRef must address the selected workflow's coordinator seat", "sessionRef");
           }
-          const identity: ExecutionIdentity = {
+          const identity: ExecutionIdentity = withLeafSeat({
             source: context.host === undefined ? "local" : "host",
             sessionId: context.sessionId,
             workflowId: input.workflow,
             role: "coordinator",
-          };
+          }, context);
           const executionContext = executionContextFor({ harnessDir: root }, identity);
           const ref = supplied ?? (await readOwnExecutionSession(executionContext)).data;
           // Provenance is the BOUND session's own scope, never a caller-supplied

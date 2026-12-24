@@ -24,7 +24,7 @@ For standalone development use `mstar-prepare` within these steps. Keep the tria
 
 ## Build and Exit resume contract
 
-Host **Build** / `ExitPlanMode` / `/plan` resolve switches from planning to Agent execution without replaying `/pm` or loading role skills automatically. Before any product-code edit on resume:
+Host **Build** / `ExitPlanMode` / `/plan` resolve switches from planning to Agent execution without replaying the `pm` entry or loading role skills automatically. Before any product-code edit on resume:
 
 1. Reload `mstar-harness-core` → `mstar-host` → this bridge, and resume as `pm` for coordination and dispatch only.
 2. Read SSOT state via `mstar status validate` and `mstar plan status`, trusting them over host plan UI or chat summaries.

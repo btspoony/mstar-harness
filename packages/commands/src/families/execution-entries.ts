@@ -569,7 +569,7 @@ const EXECUTION_OPTION_HELP: Readonly<Record<string, string>> = {
   priorSession: "Previous coordinator session id being replaced during recovery.",
   unowned: "Allow resuming or recovering a workflow with no active owner binding.",
   attestation: "Absolute path to the recovery attestation JSON document.",
-  outcome: "Terminal close outcome (completed | failed | stopped).",
+  outcome: "Optional terminal close outcome for explicit failure or abandonment (failed | stopped); omit to record a completed close.",
   compoundOutcome: `Optional inline compound disposition for completed standalone development closes (${WORKFLOW_COMPOUND_OUTCOMES.join(" | ")}); avoids writing a temp JSON file.`,
   compoundReason: "Optional reason for --compound-outcome (required when --compound-outcome skipped).",
 };
@@ -1301,7 +1301,7 @@ export function getExecutionEntryCommandDefinitions(): readonly CommandDefinitio
       output: commandEnvelopeSchema,
       effects: ["read"],
       requirements: (["cli", "mcp"] as const).map((route) => ({ name: "workflow", ownership: "caller" as const, route, required: true })),
-      description: "Read one workflow's lifecycle, plan rows, coordinator and retained-note coverage plus the lawful next steps. Read-only and leaf-readable (unlike workflow writes other than workflow note); it publishes no CAS token. With --close-check it reports the terminal-aware post-merge close verdict (iteration checks emit PHASE6_*; standalone plan close uses PLAN_DELIVERY_*).",
+      description: "Read one workflow's lifecycle, plan rows, coordinator and retained-note coverage plus the lawful next steps. Read-only and leaf-readable (the one leaf-readable action in the workflow family; workflow note and other workflow writes are coordinator-only); it publishes no CAS token. With --close-check it reports the terminal-aware post-merge close verdict (iteration checks emit PHASE6_*; standalone plan close uses PLAN_DELIVERY_*).",
       async execute(raw, context) {
         const id = "workflow.status";
         const parsed = workflowStatusInput.safeParse(raw);

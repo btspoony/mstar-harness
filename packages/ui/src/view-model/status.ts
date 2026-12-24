@@ -10,7 +10,7 @@
  *  - a fact the read could not determine is never rendered as `0` — the gate
  *    step is `null`-able and the plan bucket keeps `Blocked` separate.
  */
-import { ISSUE_DISPOSITION_VALUES } from "../issue-vocabulary.generated.ts";
+import { ISSUE_DISPOSITION_VALUES, ISSUE_KIND_VALUES, ISSUE_SEVERITY_VALUES } from "../issue-vocabulary.generated.ts";
 
 /**
  * The status tones of `DESIGN.md` § Status treatments, plus `accent`.
@@ -25,8 +25,12 @@ export const TONES = ["danger", "warning", "success", "neutral", "purple", "acce
 /** One status tone. `StatusDot` takes this plus the literal enum label. */
 export type Tone = (typeof TONES)[number];
 
-/** Issue severity, most severe first — also the residual panel's row order. */
-export const SEVERITIES = ["critical", "high", "medium", "low", "nit"] as const;
+/**
+ * Issue severity, most severe first — also the residual panel's row order.
+ * Re-exported from the generated browser projection (`packages/ui/scripts/generate-issue-vocabulary.ts`)
+ * so the UI cannot drift from the engine contract while avoiding a runtime engine import.
+ */
+export const SEVERITIES = ISSUE_SEVERITY_VALUES;
 
 /**
  * Issue disposition vocabulary; everything but `open` is terminal.
@@ -38,8 +42,11 @@ export const SEVERITIES = ["critical", "high", "medium", "low", "nit"] as const;
  */
 export const DISPOSITIONS = ISSUE_DISPOSITION_VALUES;
 
-/** Issue kinds, in the order the filter offers them. */
-export const ISSUE_KINDS = ["bug", "risk", "improvement", "request", "decision", "review-obligation"] as const;
+/**
+ * Issue kinds, in the order the filter offers them.
+ * Re-exported from the generated browser projection (`packages/ui/scripts/generate-issue-vocabulary.ts`).
+ */
+export const ISSUE_KINDS = ISSUE_KIND_VALUES;
 
 /**
  * Severity → tone. `critical` and `high` are danger; the rest were neutral in the

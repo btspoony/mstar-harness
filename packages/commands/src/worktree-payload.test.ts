@@ -134,6 +134,13 @@ describe("worktree delivery check payload", () => {
     expect(published.required).toEqual(expect.arrayContaining(["repo", "head", "testCommand"]));
     expect(published.properties).not.toHaveProperty("base");
     expect(published.properties).not.toHaveProperty("maxCommits");
+    for (const field of ["repo", "head", "testCommand"] as const) {
+      expect(published.properties?.[field]).not.toHaveProperty("pattern");
+    }
+    const serialized = JSON.stringify(inputSchema);
+    expect(serialized).not.toContain("\\u0000");
+    expect(serialized).not.toContain("\u0000");
+    expect(descriptor.schema.safeParse({ ...deliveryCheckPayload, head: "HEAD\u0000" }).success).toBe(false);
     expect(published.properties?.timeoutMs).toMatchObject({ minimum: 1, maximum: 2_147_483_647 });
     expect(descriptor.schema.safeParse({ ...deliveryCheckPayload, timeoutMs: 1 }).success).toBe(true);
     expect(descriptor.schema.safeParse({ ...deliveryCheckPayload, timeoutMs: 0 }).success).toBe(false);

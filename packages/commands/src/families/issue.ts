@@ -4,7 +4,7 @@ import path from "node:path";
 import { appendOccurrence, assertIssueWriteSeat, batchIssues, captureIssue, closeIssue, discardAcrossAuthorities, getIssue, moveAcrossByDocument, moveDocumentOf, showIssue, linkIssue, listIssues, moveIssue, reopenIssue, triageIssue } from "@mstar-harness/engine/application/issue";
 import type { ExchangeReceipt } from "@mstar-harness/engine/application/issue";
 import { moveHandoffDocumentSchema } from "@mstar-harness/engine/kernel";
-import { ISSUE_ACTION_NAMES, ISSUE_ACTIONS, ISSUE_BATCH_JSON_SCHEMA, ISSUE_BATCH_LIMIT, ISSUE_BATCH_SCHEMA, issuePayloadSchema, parseIssuePayload, ISSUE_DISPOSITIONS, ISSUE_PAYLOAD_SCHEMAS, TERMINAL_DISPOSITIONS, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
+import { ISSUE_ACTION_NAMES, ISSUE_ACTIONS, ISSUE_BATCH_JSON_SCHEMA, ISSUE_BATCH_LIMIT, ISSUE_BATCH_SCHEMA, issuePayloadSchema, parseIssuePayload, ISSUE_DISPOSITIONS, ISSUE_KINDS, ISSUE_PAYLOAD_SCHEMAS, ISSUE_SEVERITIES, TERMINAL_DISPOSITIONS, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import type { CaptureInput, ClosureEvidence, IssueAction, IssueActionSpec, IssueFilter, IssueLink, IssueMove, IssuePayloadName, IssueReopen, IssueTriage, MutationContext, OccurrenceInput, StoreContext, TerminalDisposition } from "@mstar-harness/engine/kernel";
 import { z } from "zod";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
@@ -16,8 +16,8 @@ import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 const inputSchema = z.object({
   id: z.string().optional(),
   disposition: z.enum(ISSUE_DISPOSITIONS).optional(),
-  kind: z.enum(["bug", "risk", "improvement", "request", "decision", "review-obligation"]).optional(),
-  severity: z.enum(["critical", "high", "medium", "low", "nit"]).optional(),
+  kind: z.enum(ISSUE_KINDS).optional(),
+  severity: z.enum(ISSUE_SEVERITIES).optional(),
   query: z.string().optional(),
   limit: z.number().int().positive().max(200).optional(),
   offset: z.number().int().nonnegative().optional(),

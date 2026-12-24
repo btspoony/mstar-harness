@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { scaffoldHarness } from "@mstar-harness/engine/application";
-import { CollaborationIdentityError, CoordinationError, detectHost, emitGitignoreSnippet, GLOBAL_CONFIG_DIR, HarnessLayoutKeyRetiredError, hasHarnessRootDeclaration, HOST_IDS, LanguageConfigError, LOCAL_CONFIG_FILE, readMainWorktree, resolveAdrDir, resolveCollaborationLocation, resolveHarnessDir, resolveIterationDir, resolveKnowledgeDir, resolveLanguagePreferences, resolveNotesDir, resolvePlanDir, resolveProcessHarnessDir, resolveProjectRoot as projectRootFrom, resolveReviewDir, resolveScaffoldDirs, resolveSddDir, resolveSkillRoot, resolveSpecsDir, resolveTrackedResultDir, resolveWorkflowDir, TOOL_SIGNALS, validateLanguageConfigForWrite, writeProcessLanguageConfig } from "@mstar-harness/engine/kernel";
+import { CANONICAL_ROLE_IDS, CollaborationIdentityError, CoordinationError, detectHost, emitGitignoreSnippet, GLOBAL_CONFIG_DIR, HarnessLayoutKeyRetiredError, hasHarnessRootDeclaration, HOST_IDS, LanguageConfigError, LOCAL_CONFIG_FILE, readMainWorktree, resolveAdrDir, resolveCollaborationLocation, resolveHarnessDir, resolveIterationDir, resolveKnowledgeDir, resolveLanguagePreferences, resolveNotesDir, resolvePlanDir, resolveProcessHarnessDir, resolveProjectRoot as projectRootFrom, resolveReviewDir, resolveScaffoldDirs, resolveSddDir, resolveSkillRoot, resolveSpecsDir, resolveTrackedResultDir, resolveWorkflowDir, TOOL_SIGNALS, validateLanguageConfigForWrite, writeProcessLanguageConfig } from "@mstar-harness/engine/kernel";
 import type { CollaborationLocation, HostId, ProcessLanguage, StoreContext, ToolSignal } from "@mstar-harness/engine/kernel";
 import { checkPathOwnership, isResultPath, nearestExistingDir, pathOwnershipWarning, probeCheckoutRoot, probePathOwnership, setArtifactStore, createFsStore } from "@mstar-harness/engine/workflow";
 import type { PathOwnershipFinding, PathOwnershipTarget, PathOwnershipWarning } from "@mstar-harness/engine/workflow";
@@ -33,6 +33,7 @@ import {
   validateAgyAgentFiles,
   validateAgentPlugin,
   validateCodexAgentFiles,
+  validateProjectCommandSkillLinks,
 } from "../host-health.js";
 import type { DoctorScope, DoctorTarget } from "../host-health.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../types.js";
@@ -145,34 +146,6 @@ function runBin(bin: string): (args: string[]) => string {
   };
 }
 
-function agyProjectCommandLinkErrors(projectRoot: string): string[] {
-  const commandsDir = path.join(harnessRepoPath, "commands");
-  let sources: string[];
-  try {
-    sources = fs.readdirSync(commandsDir).filter((name) => name.endsWith(".md"));
-  } catch {
-    return [];
-  }
-  const errors: string[] = [];
-  for (const sourceName of sources) {
-    const skillName = sourceName.slice(0, -3);
-    const linkPath = path.join(projectRoot, ".agents", "skills", skillName, "SKILL.md");
-    const sourcePath = path.join(commandsDir, sourceName);
-    if (!fs.existsSync(linkPath)) {
-      errors.push(`Missing Antigravity project command skill: ${linkPath} (run \`mstar init --target agy --scope project\`).`);
-      continue;
-    }
-    try {
-      if (fs.realpathSync(linkPath) !== fs.realpathSync(sourcePath)) {
-        errors.push(`Antigravity project command skill ${linkPath} does not point at ${sourcePath} (run \`mstar init --target agy --scope project\`).`);
-      }
-    } catch (error) {
-      errors.push(`Could not read Antigravity project command skill ${linkPath}: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
-  return errors;
-}
-
 function localHarnessErrors(): string[] {
   if (!fs.existsSync(harnessRepoPath)) return [`Missing local harness repo: ${harnessRepoPath}`];
   const marker = HARNESS_MARKERS.map((entry) => path.join(harnessRepoPath, entry)).find((entry) => fs.existsSync(entry));
@@ -221,7 +194,7 @@ function doctorRecovery(target: DoctorTarget, scope: DoctorScope, hasAgentFindin
 }
 
 function diagnoseOpencodeTarget(root: string): { location: string; errors: string[]; notes: string[] } {
-  const result = diagnoseOpencodeV2Host(root, []);
+  const result = diagnoseOpencodeV2Host(root, CANONICAL_ROLE_IDS);
   return { location: result.location, errors: result.errors, notes: result.warnings };
 }
 
@@ -243,7 +216,15 @@ async function diagnose(target: (typeof doctorTargets)[number], scope: "global" 
   }
   if (target === "codex") {
     const result = diagnoseCodexHost(runBin("codex"), path.join(os.homedir(), ".agents", "plugins", "marketplace.json"));
-    return { location: result.location, errors: [...localHarnessErrors(), ...result.errors], notes: result.notes };
+    return {
+      location: result.location,
+      errors: [
+        ...localHarnessErrors(),
+        ...result.errors,
+        ...(scope === "project" ? validateProjectCommandSkillLinks(projectRoot, harnessRepoPath, "codex") : []),
+      ],
+      notes: result.notes,
+    };
   }
   if (target === "dsh") return diagnoseDshHost(runBin("dsh"));
   if (target === "agy") {
@@ -251,7 +232,11 @@ async function diagnose(target: (typeof doctorTargets)[number], scope: "global" 
     if (scope === "global") return { location: result.location, errors: result.errors, notes: result.notes };
     return {
       location: result.location,
-      errors: [...localHarnessErrors(), ...result.errors, ...agyProjectCommandLinkErrors(projectRoot)],
+      errors: [
+        ...localHarnessErrors(),
+        ...result.errors,
+        ...validateProjectCommandSkillLinks(projectRoot, harnessRepoPath, "agy"),
+      ],
       notes: result.notes,
     };
   }
@@ -503,7 +488,7 @@ async function resolveHarnessPaths(commandId: string, input: { path?: string }, 
   // back to local artifacts — misreporting the worktree's own directory
   // as the process root is the confusion this command exists to remove.
   if (unavailable !== undefined) {
-    return refusalEnvelope({ command: commandId, status: "refused", code: unavailable.code, exitCode: 1, message: `the checkout  cannot read its control root`, details: {
+    return refusalEnvelope({ command: commandId, status: "refused", code: unavailable.code, exitCode: 1, message: `the checkout cannot read its control root`, details: {
       startDir, harnessDir: null, specsDir: null, workflowDir: null, notesDir: null, reviewDir: null, ...control, local: { harnessDir },
     } , recovery: "From the main worktree: run mstar status validate; or run mstar harness paths and use its controlHarnessDir."});
   }
@@ -621,7 +606,7 @@ async function checkHarnessPaths(commandId: string, input: { path?: string }, co
   }
   const { harnessDir, controlRoot, controlHarnessDir, linkedWorktree, control, unavailable } = controlFacts(startDir);
   if (unavailable !== undefined) {
-    return refusalEnvelope({ command: commandId, status: "refused", code: unavailable.code, exitCode: 1, message: `the checkout  cannot read its control root`, details: {
+    return refusalEnvelope({ command: commandId, status: "refused", code: unavailable.code, exitCode: 1, message: `the checkout cannot read its control root`, details: {
       startDir, ...control, checked: [],
     } , recovery: "From the main worktree: run mstar status validate; or run mstar harness paths and use its controlHarnessDir."});
   }

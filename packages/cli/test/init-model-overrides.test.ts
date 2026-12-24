@@ -101,4 +101,30 @@ describe("init model override groups", () => {
       expect(devLines).toEqual(["  - fullstack-dev: a", "  - fullstack-dev-2: b", "  - frontend-dev: a"]);
     });
   });
+
+  test("strategic-models and qc-models bounds match ROLE_GROUPS", () => {
+    withTempRoot((root) => {
+      const strategicOk = runInit(root, ["--strategic-models", "s1,s2,s3,s4"]);
+      expect(strategicOk.exitCode).toBe(0);
+      const strategicRefused = runInit(root, ["--strategic-models", "s1,s2,s3,s4,s5"]);
+      expect(strategicRefused.exitCode).toBe(1);
+      expect(strategicRefused.output).toContain(`strategic-models: pick at most ${ROLE_GROUPS.strategic.length} model(s).`);
+
+      const qcOk = runInit(root, ["--qc-models", "q1,q2"]);
+      expect(qcOk.exitCode).toBe(0);
+      const qcRefused = runInit(root, ["--qc-models", "q1,q2,q3"]);
+      expect(qcRefused.exitCode).toBe(1);
+      expect(qcRefused.output).toContain(`qc-models: pick at most ${ROLE_GROUPS.qc.length} model(s).`);
+    });
+  });
+
+  test("init --help lists ROLE_GROUPS.strategic and ROLE_GROUPS.qc members", () => {
+    withTempRoot((root) => {
+      const result = Bun.spawnSync([process.execPath, CLI_DIST, "init", "--help"], { cwd: root, stdout: "pipe", stderr: "pipe" });
+      const output = `${result.stdout.toString()}\n${result.stderr.toString()}`;
+      expect(result.exitCode).toBe(0);
+      expect(output).toContain(ROLE_GROUPS.strategic.join("/"));
+      expect(output).toContain(ROLE_GROUPS.qc.join("/"));
+    });
+  });
 });

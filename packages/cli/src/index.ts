@@ -6,6 +6,7 @@ import path from "node:path";
 import pc from "picocolors";
 import { getAdapter } from "./adapters";
 import { buildModelAssignments } from "./assignment";
+import { ROLE_GROUPS } from "./constants";
 import { cliDefinitionsFor, mapParserError, registerCliCommands } from "./command-adapter";
 import {
   chooseCliVersion,
@@ -51,9 +52,9 @@ function resolveExplicitModelAssignments(options: InitOptions): Record<string, s
   };
   return buildModelAssignments({
     orche: allow("orche-model", modelFlagValues(options.orcheModel, false), 1),
-    strategic: allow("strategic-models", modelFlagValues(options.strategicModels, true), 3),
-    dev: allow("dev-models", modelFlagValues(options.devModels, true), 3),
-    qc: allow("qc-models", modelFlagValues(options.qcModels, true), 3),
+    strategic: allow("strategic-models", modelFlagValues(options.strategicModels, true), ROLE_GROUPS.strategic.length),
+    dev: allow("dev-models", modelFlagValues(options.devModels, true), ROLE_GROUPS.dev.length),
+    qc: allow("qc-models", modelFlagValues(options.qcModels, true), ROLE_GROUPS.qc.length),
     others: allow("other-models", modelFlagValues(options.otherModels, true), 3),
   });
 }
@@ -248,9 +249,9 @@ program
   .option("--no-fallbacks", "Skip installing the dsh-llm-fallbacks plugin (dsh target only)")
   .option("--no-global-cli", "Skip installing the matching-version @mstar-harness/cli globally after init")
   .option("--orche-model <model>", "Optional: model for orchestrator (advanced override)")
-  .option("--strategic-models <a,b,c>", "Optional: models for architect/prompt-engineer")
-  .option("--dev-models <a,b,c>", "Optional: models for fullstack-dev/fullstack-dev-2/frontend-dev")
-  .option("--qc-models <a,b,c>", "Optional: models for qc seats")
+  .option("--strategic-models <a,b,c,d>", `Optional: models for ${ROLE_GROUPS.strategic.join("/")}`)
+  .option("--dev-models <a,b,c>", `Optional: models for ${ROLE_GROUPS.dev.join("/")}`)
+  .option("--qc-models <a,b>", `Optional: models for ${ROLE_GROUPS.qc.join("/")}`)
   .option("--other-models <a,b,c>", "Optional: models for remaining roles")
   .action(async (options: InitOptions & { fallbacks?: boolean; globalCli?: boolean }) => {
     await runInit({ ...options, noFallbacks: options.fallbacks === false, noGlobalCli: options.globalCli === false });

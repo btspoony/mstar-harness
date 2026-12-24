@@ -171,7 +171,7 @@ export function packetFileLabels(
 }
 
 export function evidenceVerdictClass(verdict: string | undefined): string {
-  if (verdict === "on-track" || verdict === "passed") return "pill-success";
+  if (verdict === "on-track") return "pill-success";
   if (verdict === "goal-or-assumption-break") return "pill-danger";
   return "pill-warning";
 }

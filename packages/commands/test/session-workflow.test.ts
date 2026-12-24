@@ -560,6 +560,8 @@ describe("session.run bound identity", () => {
     const refused = await launchBound(stale.harness, RUN_CLAIMED);
     expect(refused).toMatchObject({ status: "refused", code: "session.run-unbound", details: { state: "stale-epoch" } });
     expect(recoveryOf(refused)).toContain("mstar workflow resume");
+    expect(recoveryOf(refused)).toContain("--recover");
+    expect(recoveryOf(refused)).not.toContain("${workflow}");
 
     // A coordinator bound at the current epoch launches normally.
     const current = await runFixture("current-epoch", { bind: RUN_CLAIMED, advanceEpoch: "before-bind" });

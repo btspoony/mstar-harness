@@ -1289,24 +1289,6 @@ describe("opencode adapter — V2-only config write set", () => {
     expect(updated.plugins).toContain(`@mstar-harness/opencode-v2@${readHarnessVersion()}`);
   });
 
-  test("doctor warnings follow the V2 plural agents surface", () => {
-    const warnings = opencodeAdapter.getDoctorWarnings!({ plugins: ["@mstar-harness/opencode-v2@latest"], agents: {} });
-    expect(warnings.join("\n")).toContain("agents.<role>.model");
-    expect(warnings.join("\n")).not.toContain("agent.<role>.model");
-    expect(warnings.join("\n")).not.toContain("retired");
-  });
-
-  test("doctor warns that agents.project-manager.model is retired with rename recovery", () => {
-    const warnings = opencodeAdapter.getDoctorWarnings!({
-      plugins: ["@mstar-harness/opencode-v2@latest"],
-      agents: { "project-manager": { model: "old-model" } },
-    });
-    const text = warnings.join("\n");
-    expect(text).toContain("retired");
-    expect(text).toContain("agents.project-manager.model");
-    expect(text).toContain("agents.orchestrator.model");
-  });
-
   test("plural plugins drops legacy V1 harness slots on upgrade while keeping unrelated entries", async () => {
     const updated = await mutate({
       plugins: [
@@ -1567,11 +1549,25 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
     writeFileSync(join(harness, ".antigravity-plugin", "plugin.json"), JSON.stringify({ name: "morning-star-harness" }), "utf8");
     cpSync(join(harnessRepoRoot, "codex", "agents"), join(harness, "codex", "agents"), { recursive: true });
     cpSync(join(harnessRepoRoot, "agy", "agents"), join(harness, "agy", "agents"), { recursive: true });
+    cpSync(join(harnessRepoRoot, "commands"), join(harness, "commands"), { recursive: true });
     return harness;
   }
 
+  function seedProjectCommandLinks(harness: string, projectRoot: string): void {
+    const commandsDir = join(harness, "commands");
+    for (const file of readdirSync(commandsDir)) {
+      if (!file.endsWith(".md")) continue;
+      const skillName = file.slice(0, -3);
+      const skillDir = join(projectRoot, ".agents", "skills", skillName);
+      mkdirSync(skillDir, { recursive: true });
+      const linkPath = join(skillDir, "SKILL.md");
+      if (existsSync(linkPath)) unlinkSync(linkPath);
+      symlinkSync(join(commandsDir, file), linkPath);
+    }
+  }
+
   function setupHealthyCodexFixture(home: string, projectRoot: string, scope: "project" | "global" = "project"): string {
-    seedLocalHarness(home);
+    const harness = seedLocalHarness(home);
     mkdirSync(join(home, ".codex"), { recursive: true });
     writeFileSync(
       join(home, ".codex", "config.toml"),
@@ -1581,6 +1577,7 @@ describe("opencode init CLI wiring (real entry, stubbed/absent opencode on PATH)
     const agentsDir = scope === "global" ? join(home, ".codex", "agents") : join(projectRoot, ".codex", "agents");
     mkdirSync(agentsDir, { recursive: true });
     cpSync(join(harnessRepoRoot, "codex", "agents"), agentsDir, { recursive: true });
+    if (scope === "project") seedProjectCommandLinks(harness, projectRoot);
     const binDir = mkdtempSync(join(tmpdir(), "codex-fake-"));
     tempRoots.push(binDir);
     const script = join(binDir, "codex");
@@ -1604,7 +1601,7 @@ exit 1
   }
 
   function setupHealthyAgyFixture(home: string, projectRoot: string, scope: "project" | "global" = "project"): string {
-    seedLocalHarness(home);
+    const harness = seedLocalHarness(home);
     const pluginRoot = join(home, ".gemini", "config", "plugins", "morning-star-harness");
     mkdirSync(join(pluginRoot, "skills"), { recursive: true });
     mkdirSync(join(pluginRoot, "agents"), { recursive: true });
@@ -1620,6 +1617,7 @@ exit 1
       : join(projectRoot, ".agents", "agents");
     mkdirSync(agentsDir, { recursive: true });
     cpSync(join(harnessRepoRoot, "agy", "agents"), agentsDir, { recursive: true });
+    if (scope === "project") seedProjectCommandLinks(harness, projectRoot);
     const binDir = mkdtempSync(join(tmpdir(), "agy-fake-"));
     tempRoots.push(binDir);
     const script = join(binDir, "agy");

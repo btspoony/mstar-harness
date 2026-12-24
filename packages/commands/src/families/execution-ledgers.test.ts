@@ -203,4 +203,33 @@ describe("workflow note navigation", () => {
     for (const id of ids) assertWrapperOutcome(id);
   });
 
+  test("workflow.note refuses known leaf sessions with coordination.leaf-seat", async () => {
+    const note = getCommandDefinitions().find((definition) => definition.id === "workflow.note");
+    expect(note).toBeDefined();
+    if (note === undefined) return;
+    const result = await note.execute(
+      { workflow: "wf-leaf-note", id: "note-1", text: "blocked" },
+      {
+        cwd: process.cwd(),
+        controlRoot: null,
+        sessionId: "leaf-session-1",
+        leafSeat: true,
+        versions: { engine: null, cli: null, plugin: null, host: null, platform: null },
+        signal: new AbortController().signal,
+        effects: {
+          readInput: async () => "",
+          spawn: async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" }),
+          startDashboard: async () => { throw new Error("unused"); },
+          startView: async () => { throw new Error("unused"); },
+          openBrowser: async () => {},
+        },
+      },
+    );
+    expect(result).toMatchObject({
+      status: "refused",
+      code: "coordination.leaf-seat",
+      exitCode: 1,
+      details: { leaf_seat: true },
+    });
+  });
 });

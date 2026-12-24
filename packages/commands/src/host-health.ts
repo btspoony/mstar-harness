@@ -6,6 +6,7 @@ export * from "./host-health/agent-plugins.js";
 export * from "./host-health/agy.js";
 export * from "./host-health/codex.js";
 export * from "./host-health/doctor-targets.js";
+export * from "./host-health/project-command-links.js";
 export * from "./host-health/retired-agents.js";
 export * from "./host-health/cursor.js";
 export * from "./host-health/kimi.js";
