@@ -48,6 +48,7 @@ const PLUGIN_DESCRIPTION =
 const PLUGIN_CATEGORY = "Productivity";
 // Keep in sync with the repo-shipped marketplace manifests (`.claude-plugin/marketplace.json`,
 // root `marketplace.json`) — ZCode replaces the bootstrap snapshot with the repo manifest on refresh.
+// see packages/cli/test/zcode-marketplace.test.ts
 const PLUGIN_DISPLAY_NAME = "Morning Star Harness";
 const PLUGIN_ICON_URL = "https://raw.githubusercontent.com/btspoony/mstar-harness/main/assets/icon.png";
 const GITHUB_REF = "main";
@@ -119,7 +120,6 @@ function knownMarketplaceEntry(existing?: Record<string, unknown>): KnownMarketp
   };
 }
 
-/** Normalize + upsert the mstar-local entry in known_marketplaces.json. */
 function upsertKnownMarketplace(raw: Record<string, unknown>) {
   const next = ensureObject(raw);
   if (typeof next.version !== "number") next.version = 1;
@@ -161,6 +161,7 @@ function runInit(scope: Scope, dryRun: boolean) {
   if (scope === "project") {
     // Project scope keeps a local real checkout for doctor/agent-file smoke checks.
     // The registered marketplace still points at the github repo (durable across machines).
+    // see packages/cli/test/zcode-init-ignore.test.ts
     const checkoutPath = path.join(projectRoot, ZCODE_PLUGIN_CHECKOUT_PROJECT);
     notes.push(...ensureGitCheckout(REPO_URL, checkoutPath, dryRun));
     notes.push(
@@ -168,7 +169,6 @@ function runInit(scope: Scope, dryRun: boolean) {
     );
   }
 
-  // Prepare both values before the transactional write pair.
   const knownRaw = readJson(KNOWN_MARKETPLACES_PATH);
   const knownNext = upsertKnownMarketplace(knownRaw);
   if (!dryRun) {
