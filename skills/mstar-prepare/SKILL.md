@@ -1,6 +1,6 @@
 ---
 name: mstar-prepare
-description: "Layer 3 outcome framing: upstream Anchor Bundles for orchestrators (orche/mgr/pm/pm-iteration) and downstream PM plan-lock binding. Excludes direct units, report-only work, compressed hotfixes, and unchanged resumes."
+description: "Layer 3 outcome framing: upstream Anchor Bundles for coordinating leads (orche/mgr/pm via pm or pm-iteration) and downstream PM plan-lock binding. Excludes direct units, report-only work, compressed hotfixes, and unchanged resumes."
 ---
 
 # Prepare a development outcome

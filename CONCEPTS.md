@@ -51,6 +51,61 @@ The purpose declaration a registered workflow carries at registration (`developm
 ### Task budget (implement / ops rounds)
 The implementer-side capacity contract field on a canonical Assignment — the front matter key `task_budget`: **one implementer round** within which the declared Files list and verification gates close, citing the existing Effort band — never a wall-clock target or numeric-minutes table. Presence is enforced fail-level by the dispatch validator for the implement/ops complement (`assignment.field.task-budget-missing`, severity `high`); review/audit rounds keep their separate `budget` / `return_shape` keys, and orientation roles are not exempt. A multi-session estimate is not an exemption — the plan declares a split point — and budget pressure never shortens assigned scoped verification. Related: Review seat layers.
 
+## Identity and entry vocabulary
+
+Single glossary for Morning Star execution identities, entries, roles, and layer labels. Runtime permission enforcement belongs in `mstar-dispatch-gates`; entry loading belongs in `mstar-harness-core`.
+
+### Execution identity (`identity`)
+One caller identity declared in `DISPATCH_CALLER_IDENTITIES` (`orche`, `pm+orche`, `mgr`, `pm`, `drt`). Distinct from a **runtime entry** (the skill or command a user invokes, such as `pm-iteration` selecting the `pm` identity) and from a **wire actor** (the persisted actor enum `pm | mgr | orche` used on wire and store records).
+
+### Leaf role
+One of the canonical subagent role IDs listed in `CANONICAL_ROLE_IDS` (for example `architect`, `fullstack-dev`, `code-reviewer`, `qc-specialist`, `verifier`, `writing-specialist`). Leaf roles execute assigned bounded work and never dispatch subagents.
+
+### Seat
+One dispatched instance of a leaf role or review lens (for example, a single `qc-specialist` review seat or an L1 implementer seat). One leaf role can fill more than one seat across waves or parallel tracks.
+
+### Coordinator
+The `pm` session bound to an active workflow. The wire and store value `role: "coordinator"` is retained as-is and is not renamed.
+
+### Delegating identity
+A member of `DELEGATING_IDENTITIES` (`orche`, `mgr`, `pm`) — the execution identities permitted to delegate work to other sessions or leaf roles. `DELEGATING_IDENTITIES` is the clean-cut rename replacing the retired `LEAD_IDENTITIES` constant.
+
+### Layer 0 / 2 / 3
+The architecture uses three numbered layers — there is **no Layer 1**:
+- **Layer 0** — runtime execution identities and thin entry skills (`orche`, `mgr`, `pm`, `pm-iteration`, `drt`).
+- **Layer 2** — delivery and external forge/PR layer skills (such as `mstar-delivery`).
+- **Layer 3** — lifecycle-independent pure domain methods (such as `mstar-prepare`, `mstar-conventions`, `mstar-collaboration`, `mstar-man`, `mstar-blast-radius`, `mstar-perf`, `mstar-use-cli`).
+
+### `drt`
+The retained Layer 0 label for the leaf runtime and direct single-seat unit entry. `drt` carries zero delegation authority and never dispatches another role or seat.
+
+### `pm-iteration`
+A delivery entry skill that selects the `pm` execution identity for multi-plan iterations (Phase 1 direction lock or autonomous execution through Workflow Close Out). It is **not** a separate execution identity.
+
+### `pm+orche`
+A composite caller identity declared only in environments without a separate `orche` orchestrator session, explicitly authorizing `pm` to spawn `mgr`. It is a **caller identity only** — not a wire actor (wire actors remain `pm | mgr | orche`).
+
+### `orchestrator`
+The OpenCode primary overlay alias (`packages/opencode-v2/agents/orchestrator.md`, `mode: primary`) that loads the `orche` skill. It is not a canonical role in `ALL_ROLES` and exists only as an OpenCode entry overlay.
+
+### `Blocked` return target
+When a leaf role or dispatched unit stops as `Blocked`, it always returns to its **`dispatcher`** — never hardcoded to `pm` or `mgr`.
+
+### Plan-scoped issues
+Issues bound to a specific plan inside the repository-scoped collaboration lane. This phrase replaces the retired "Layer 2 issues" label.
+
+### Retired terms
+
+| Retired term | Canonical replacement |
+| --- | --- |
+| `LEAD_IDENTITIES` | `DELEGATING_IDENTITIES` (`orche`, `mgr`, `pm`) |
+| `Layer 2 issues` | `plan-scoped issues` |
+| `middle-layer lead` / `middle-layer` (for `mgr`) | non-delivery orchestration lead (persistent multi-`drt` non-delivery lead; note `middle-lead` remains the `## Entry` machine `Mode` enum token) |
+| `Closure: lead` (entry inventory) | `Closure: layer0` |
+| `pm-iteration` as a separate identity | `pm-iteration` entry selecting the `pm` identity |
+| hardcoded `Blocked` → `pm` / `mgr` | `Blocked` → `dispatcher` |
+| `orchestrator` in `ALL_ROLES` | OpenCode primary overlay alias loading `orche` |
+
 ## Governance store
 
 ### Staged store

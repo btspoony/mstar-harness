@@ -1,4 +1,4 @@
-import { ALL_ROLES, ROLE_GROUPS } from "./constants";
+import { ALL_ROLES, ORCHESTRATOR_OVERLAY_KEY, ROLE_GROUPS } from "./constants";
 import type { ModelSelections } from "./types";
 
 function pickByOrder(roleIds: readonly string[], selectedModels: string[]) {
@@ -20,7 +20,7 @@ function pickRandom(roleIds: readonly string[], selectedModels: string[]) {
 /** Excluded from `others` by group membership, not by what this call wrote: a
  *  caller supplying one group must not have the rest filled at random. */
 const GROUPED_ROLES = new Set<string>([
-  "orchestrator",
+  ORCHESTRATOR_OVERLAY_KEY,
   ...ROLE_GROUPS.strategic,
   ...ROLE_GROUPS.dev,
   ...ROLE_GROUPS.qc,
@@ -28,7 +28,7 @@ const GROUPED_ROLES = new Set<string>([
 
 export function buildModelAssignments(selections: ModelSelections) {
   const assignments: Record<string, string> = {};
-  if (selections.orche.length > 0) assignments["orchestrator"] = selections.orche[0];
+  if (selections.orche.length > 0) assignments[ORCHESTRATOR_OVERLAY_KEY] = selections.orche[0];
   const groups = [
     [ROLE_GROUPS.strategic, selections.strategic],
     [ROLE_GROUPS.dev, selections.dev],

@@ -127,7 +127,7 @@ Custom agent TOMLs must be regular files: Codex can discover a symlinked role bu
 
 #### Codex: project vs global scope
 
-| Scope | Direct command skills (installed by `init`); the `pm` and `pm-iteration` lead skills ship with the plugin at both scopes |
+| Scope | Direct command skills (installed by `init`); the `pm` identity entry skills (`pm`, `pm-iteration`) ship with the plugin at both scopes |
 |-------|-------------------------------------------------------------------------------|
 | **Project** | Installed as project-local skills under `.agents/skills/<name>/SKILL.md` (symlinked from harness `commands/`; left untracked — `init` writes no ignore entry) |
 | **Global** | **Not** installed (avoids polluting other projects); `init` prints a warning — re-run with `--scope project` to enable |
@@ -636,6 +636,21 @@ npx @mstar-harness/cli host plugin --root ~/.mstar/harness
 3. **One bounded unit instead of a lifecycle** (see [README — Direct entries](README.md#direct-entries)) — the `drt` skill entry, or an `/amazing-*` / `/codebase-*` command. Direct work finishes at a report or an AC evidence report: no plan row, no Done, no delivery chain. The entry contract — its mode and Boot order — is `mstar-harness-core` → `references/entry-contract.md`; argument forms are in [`docs/commands.md`](docs/commands.md).
 
 4. **Project knowledge** — bootstrap or refresh via the `mstar-knowledge` skill (`references/project-knowledge-bootstrap.md`), not a separate install step.
+
+### Default entries and session identity
+
+Per-host default entries and session-identity declarations are governed by `mstar-dispatch-gates` (SSOT):
+
+| Host | Default entry | How to declare session identity |
+| --- | --- | --- |
+| OpenCode | `orche` (primary overlay `orchestrator`) | `MSTAR_SESSION_IDENTITY` (or invoke the entry skill) |
+| Kimi Code | `orche` (`sessionStart.skill`) | `MSTAR_SESSION_IDENTITY` (or invoke `/skill:<entry>`) |
+| `dsh` | `pm` (root session default when unset) | `Config.dispatchBinding` (or `MSTAR_SESSION_IDENTITY`) |
+| All other supported hosts | None (no auto-loaded default entry) | `MSTAR_SESSION_IDENTITY` (or invoke the entry skill explicitly) |
+
+- **Environment declaration:** set `MSTAR_SESSION_IDENTITY` to `orche`, `mgr`, `pm`, `drt`, or `pm+orche` when launching a session. On `dsh`, an explicit `Config.dispatchBinding` takes precedence on root sessions (explicit `''` fails closed; authorized direct `mgr` child sessions always resolve to `mgr`).
+- **Composite caller identity (`pm+orche`):** in environments without a separate `orche` orchestrator session, explicitly declare `MSTAR_SESSION_IDENTITY=pm+orche` (or `dsh` `Config.dispatchBinding: "pm+orche"`) to authorize `pm` to spawn `mgr`. `pm+orche` is a **caller identity only** — wire actors remain `pm | mgr | orche`.
+- **Single source of truth:** see `skills/mstar-dispatch-gates/SKILL.md` for the full identity permission matrix, anti-recursion rules, and `dispatch.target.mgr-unauthorized` recovery.
 
 ## Plugin newer than CLI
 

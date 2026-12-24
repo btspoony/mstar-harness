@@ -3,9 +3,9 @@ description: Ensure Morning Star entries follow the entry contract and load what
 alwaysApply: true
 ---
 
-When this plugin is active, resolve the request's entry through the Morning Star entry contract (`mstar-harness-core/references/entry-contract.md`): load the matched entry first — `pm`, `pm-iteration`, `mgr`, `drt`, `orche`, or the standalone task pack — then follow its declared Boot chain.
+When this plugin is active, resolve the request's entry through the Morning Star entry contract (`mstar-harness-core/references/entry-contract.md`): load the matched entry first — `pm`, `pm-iteration`, `mgr`, `drt`, `orche`, or the standalone task pack — then follow its declared Boot chain. When falling back from an ambiguous request, multi-session or cross-session goals enter `orche`, while single-plan or hotfix delivery enters `pm` (iteration scope uses the `pm-iteration` entry selecting the `pm` identity).
 
-Lead entries (`pm`, `pm-iteration`) boot `mstar-harness-core` → `mstar-harness-core/references/entry-contract.md` → the owning skill (`skills/pm/SKILL.md` / `skills/pm-iteration/SKILL.md`), loading `references/*`, `mstar-roles`, and host refs on demand. Orchestration (`orche`), middle-lead (`mgr`), and direct entries (`drt` or standalone task packs) load only what their Entry block declares; none cold-loads core, roles, or host unless the request escalates to a lead.
+Delivery entries (`pm`, and `pm-iteration` selecting the `pm` identity) boot `mstar-harness-core` → `mstar-harness-core/references/entry-contract.md` → the owning skill (`skills/pm/SKILL.md` / `skills/pm-iteration/SKILL.md`), loading `references/*`, `mstar-roles`, and host refs on demand. Orchestration (`orche`), non-delivery orchestration lead (`mgr`), and direct entries (`drt` or standalone task packs) load only what their Entry block declares; none cold-loads core, roles, or host unless the request escalates to a delivery entry.
 
 `mstar-harness-core` is the single source of truth for lifecycle gates, routing, host entry behavior, skill loading order, and execution invariants across all `mstar-*` skills. Resolve plugin assets from the loaded plugin skill root — not as a consumer-project path `skills/mstar-harness-core/…`.
 

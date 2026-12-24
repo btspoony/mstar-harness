@@ -1,9 +1,9 @@
 ---
 name: mgr
-description: "Use when launching an `orche` `handoff` middle-layer lead (optionally following a `wish` report) or persistent multi-`drt` non-delivery orchestration — async shadow verification, multi-seat codebase/PR audits, multi-scenario E2E or cross-repo research; delegates via subagents; does not implement/edit directly in-thread. Never edits product branches, writes development execution rows, or approves merges/Done."
+description: "Use when launching an `orche` `handoff` non-delivery orchestration lead (optionally following a `wish` report) or persistent multi-`drt` work — async shadow verification, multi-seat codebase/PR audits, multi-scenario E2E or cross-repo research; delegates via subagents; does not implement/edit directly in-thread. Never edits product branches, writes development execution rows, or approves merges/Done."
 ---
 
-# Mgr (middle-layer lead)
+# Mgr (non-delivery orchestration lead)
 
 ## Entry
 

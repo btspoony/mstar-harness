@@ -24,9 +24,9 @@ English / [中文](README_CN.md)
 
 </div>
 
-Morning Star 6.0 is a deterministic multi-agent delivery harness for 12 AI coding tools (`dsh`, `omp`, `OpenCode`, `Cursor`, `Kimi Code`, `StepCode`, `Devin`, `ZCode`, `Codex`, `Qoder`, `Antigravity CLI (agy)`, and `Claude Code`). Turn one Wish into parallel `pm` / `mgr` / `drt` tracks and specialized subagents delivering layered PRs across worktrees and repositories.
+Morning Star 6.0 is a deterministic multi-agent delivery harness for supported AI coding tools (`dsh`, `omp`, `OpenCode`, `Cursor`, `Kimi Code`, `StepCode`, `Devin`, `ZCode`, `Codex`, `Qoder`, `Antigravity CLI (agy)`, and `Claude Code`). Turn one Wish into parallel `pm` / `mgr` / `drt` tracks and specialized subagents delivering layered PRs across worktrees and repositories.
 
-![Morning Star 6.0 architecture: one Wish flows through orchestrator, parallel pm, mgr, and drt tracks, specialized subagents, and deterministic gates into layered PRs across 12 AI coding tools](assets/hero.svg)
+![Morning Star 6.0 architecture: one Wish flows through orchestrator, parallel pm, mgr, and drt tracks, specialized subagents, and deterministic gates into layered PRs across supported AI coding tools](assets/hero.svg)
 
 ## Goal + Checkpoints + Verification
 
@@ -59,11 +59,11 @@ Legend: ✅ built-in/native · 🔧 setup/CLI/external `orche` channel (table be
 
 | Channel | Kind | Detect / Address | Supported Hosts | Notes |
 | --- | :---: | --- | --- | --- |
-| **Tern (`tern`)** | 🔧 Terminal mux | `TERM_PROGRAM=tern` / `$TERN_PANE` | All 12 (CLI) | `tern split` / `tern new` returns block id; `send paste` + `send keys enter`, `capture` / `wait` / `process`, `close` only the created block |
-| **tmux (`tmux`)** | 🔧 Terminal mux | `$TMUX` / `$TMUX_PANE` | All 12 (CLI) | `$TMUX` first, else Tern; `split-window` / `new-window -P -F '#{pane_id}'`, literal `send-keys -l` + `Enter`, `capture-pane`, `kill-pane` (split-window) or derive `window_id` via `display-message -p -t <id> '#{window_id}'` then `kill-window` (new-window), only the created one |
-| **Herdr (`herdr` / `herdr-core`)** | 🔧 Terminal mux | `HERDR_ENV=1` / `$HC_TERMINAL_ID` | All 12 (CLI) | Pane / background jobs (`hc run --bg`), `read` / `wait` / `get` |
-| **Rex (`rex`)** | 🔧 Terminal mux | `$REX_BLOCK` / `rex whoami --json` | All 12 (CLI) | Split panes, `block.event` paste / `rex send`, OSC 7501 status |
-| **Orca (`orca`)** | 🔧 Runtime | `$ORCA_TERMINAL_HANDLE` / `TERM_PROGRAM=Orca` | All 12 (`agent launch` / CLI fallback) | Dual-plane: chat + terminal, mail-first (`orchestration send`), optional `worker-start` |
+| **Tern (`tern`)** | 🔧 Terminal mux | `TERM_PROGRAM=tern` / `$TERN_PANE` | All supported (CLI) | `tern split` / `tern new` returns block id; `send paste` + `send keys enter`, `capture` / `wait` / `process`, `close` only the created block |
+| **tmux (`tmux`)** | 🔧 Terminal mux | `$TMUX` / `$TMUX_PANE` | All supported (CLI) | `$TMUX` first, else Tern; `split-window` / `new-window -P -F '#{pane_id}'`, literal `send-keys -l` + `Enter`, `capture-pane`, `kill-pane` (split-window) or derive `window_id` via `display-message -p -t <id> '#{window_id}'` then `kill-window` (new-window), only the created one |
+| **Herdr (`herdr` / `herdr-core`)** | 🔧 Terminal mux | `HERDR_ENV=1` / `$HC_TERMINAL_ID` | All supported (CLI) | Pane / background jobs (`hc run --bg`), `read` / `wait` / `get` |
+| **Rex (`rex`)** | 🔧 Terminal mux | `$REX_BLOCK` / `rex whoami --json` | All supported (CLI) | Split panes, `block.event` paste / `rex send`, OSC 7501 status |
+| **Orca (`orca`)** | 🔧 Runtime | `$ORCA_TERMINAL_HANDLE` / `TERM_PROGRAM=Orca` | All supported (`agent launch` / CLI fallback) | Dual-plane: chat + terminal, mail-first (`orchestration send`), optional `worker-start` |
 
 Quick install per host (full options in [`INSTALL.md`](INSTALL.md)):
 
@@ -109,7 +109,7 @@ Quick install per host (full options in [`INSTALL.md`](INSTALL.md)):
 | --- | --- | --- |
 | `orche` | `orche` skill | Faces the Owner: produces Wish Reports, launches and patrols parallel `pm` / `mgr` / `drt` tracks, aggregates progress and evidence, steers on confirmed drift, relays bounded messages, and issues opt-in Owner-delegated PR merge sign-off over passed deterministic gates. |
 | `mgr` | `mgr` skill | Persistent multi-`drt` orchestration for independent verification, async shadow checks, multi-seat codebase/PR audits, multi-scenario E2E, and cross-repo research. |
-| `pm` / `pm-iteration` | `pm` or `pm-iteration` skill | Software delivery lifecycle: Prepare, Goal Contract, worktrees, structured execution dispatch, QC, PM Acceptance, layered PR delivery, Workflow Close Out, plan execution rows, and Done. |
+| `pm` (entries: `pm`, `pm-iteration`) | `pm` or `pm-iteration` skill | Software delivery lifecycle: Prepare, Goal Contract, worktrees, structured execution dispatch, QC, PM Acceptance, layered PR delivery, Workflow Close Out, plan execution rows, and Done. |
 | `drt` | `drt` skill | Single-seat execution of one bounded unit, completing at a report, `AC \| Evidence \| Result` table, or authorized verification report. |
 
 ### Delivery lead entries
@@ -117,7 +117,7 @@ Quick install per host (full options in [`INSTALL.md`](INSTALL.md)):
 | Entry | When |
 | --- | --- |
 | `pm` skill | One request or hotfix — clarify gaps, lock a plan, implement on a feature branch, and drive independent QC, PM Acceptance, and Done. Iteration-sized scope hands off to `pm-iteration`. |
-| `pm-iteration` skill | A full iteration — lock direction in Phase 1 (or run autonomously with explicit opt-in or scale `S`/`M`/`L`/`XL`), ship layered PRs, and finish through iteration-close and Workflow Close Out. |
+| `pm-iteration` skill | Selects the `pm` identity for a full iteration — lock direction in Phase 1 (or run autonomously with explicit opt-in or scale `S`/`M`/`L`/`XL`), ship layered PRs, and finish through iteration-close and Workflow Close Out. |
 
 ### Direct entries
 
@@ -229,7 +229,7 @@ jobs:
 ## Documentation
 
 - [`docs/runtime-reference.md`](docs/runtime-reference.md) — components, storage layout, roles, skills, CLI, and MCP reference.
-- [`INSTALL.md`](INSTALL.md) — installation and verification across all 12 hosts, plus `harness report` usage.
+- [`INSTALL.md`](INSTALL.md) — installation and verification across supported hosts, plus `harness report` usage.
 - [`docs/commands.md`](docs/commands.md) — direct commands (`amazing-*`, `codebase-*`) and skill entries (`orche`, `mgr`, `pm`, `pm-iteration`, `drt`).
 - [`docs/reusable-lint-workflow.md`](docs/reusable-lint-workflow.md) — complete caller workflow, input table, check commands, and troubleshooting.
 - [`CONCEPTS.md`](CONCEPTS.md) — shared harness vocabulary across skills and documentation.

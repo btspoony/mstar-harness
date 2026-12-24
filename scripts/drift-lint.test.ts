@@ -104,6 +104,7 @@ import {
   checkProposedAdrCodeCitations,
   DISPATCH_MATRIX_DOC,
   checkDispatchMatrixParity,
+  checkTerminologyConsistency,
   checkUserFacingDocReferences,
   runParagraphAnchoringGuard,
 } from "./drift-lint.ts";
@@ -4283,6 +4284,150 @@ describe("Guard 21 dispatch-matrix-parity", () => {
       expect(result.failures.length).toBeGreaterThan(0);
       expect(result.failures.join("\n")).toContain('row "pm"');
       expect(result.failures.join("\n")).toContain(`only ${leafCount - 1} of ${leafCount}`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("Guard 22 terminology consistency", () => {
+  const REPO_ROOT = join(import.meta.dir, "..");
+
+  function writeDoc(dir: string, relPath: string, content: string): void {
+    const abs = join(dir, relPath);
+    mkdirSync(join(abs, ".."), { recursive: true });
+    writeFileSync(abs, content, "utf8");
+  }
+
+  test("passes against shipped repository files", () => {
+    const result = checkTerminologyConsistency(REPO_ROOT);
+    expect(result.filesScanned).toBeGreaterThan(0);
+    expect(result.failures).toEqual([]);
+  });
+
+  test("flags retired terminology across skills and active docs", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-terminology-"));
+    try {
+      writeDoc(
+        dir,
+        "skills/sample/SKILL.md",
+        [
+          "The middle-layer lead coordinates work.",
+          "File a Layer 2 issue for follow-up.",
+          "Track Layer 2 plan-scoped issues here.",
+          "Use the pm-iteration identity for loops.",
+          "Entry selects the `pm-iteration` identity.",
+        ].join("\n"),
+      );
+      writeDoc(dir, "README.md", "Return Blocked to pm when stuck.");
+      writeDoc(dir, "docs/runtime-reference.md", "Escalate Blocked to the owning mgr / pm on conflict.");
+      writeDoc(
+        dir,
+        "docs/specs/sample.md",
+        [
+          "Blocked -> mgr or Blocked 时回报 mgr",
+          "Return Blocked not to mgr but to pm.",
+          "Return Blocked to pm, never to mgr.",
+          "If not done return Blocked to pm.",
+        ].join("\n"),
+      );
+      writeDoc(dir, "rules/mstar-entry.mdc", "Closure: lead");
+
+      const result = checkTerminologyConsistency(dir);
+      const joined = result.failures.join("\n");
+      expect(result.failures.length).toBe(12);
+      expect(joined).toContain("skills/sample/SKILL.md:1 [middle-layer]");
+      expect(joined).toContain("skills/sample/SKILL.md:2 [layer-2-issue]");
+      expect(joined).toContain("skills/sample/SKILL.md:3 [layer-2-issue]");
+      expect(joined).toContain("skills/sample/SKILL.md:4 [pm-iteration-identity]");
+      expect(joined).toContain("skills/sample/SKILL.md:5 [pm-iteration-identity]");
+      expect(joined).toContain("README.md:1 [blocked-to-lead]");
+      expect(joined).toContain("docs/runtime-reference.md:1 [blocked-to-lead]");
+      expect(joined).toContain("docs/specs/sample.md:1 [blocked-to-lead]");
+      expect(joined).toContain("docs/specs/sample.md:2 [blocked-to-lead]");
+      expect(joined).toContain("docs/specs/sample.md:3 [blocked-to-lead]");
+      expect(joined).toContain("docs/specs/sample.md:4 [blocked-to-lead]");
+      expect(joined).toContain("rules/mstar-entry.mdc:1 [closure-lead]");
+      expect(joined).toContain("(see CONCEPTS.md § Identity and entry vocabulary)");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("exempts CONCEPTS.md Retired terms section while checking other sections", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-terminology-"));
+    try {
+      writeDoc(
+        dir,
+        "CONCEPTS.md",
+        [
+          "# CONCEPTS.md",
+          "",
+          "## Identity",
+          'This phrase replaces the retired "Layer 2 issues" label.',
+          "",
+          "### Retired terms",
+          "| Retired | Canonical |",
+          "| --- | --- |",
+          "| middle-layer lead | non-delivery orchestration lead |",
+          "| Layer 2 issues | plan-scoped issues |",
+          "| Closure: lead | Closure: layer0 |",
+          "",
+          "## Other section",
+          "Do not write middle-layer lead here.",
+        ].join("\n"),
+      );
+
+      const result = checkTerminologyConsistency(dir);
+      expect(result.failures.length).toBe(1);
+      expect(result.failures[0]).toContain("CONCEPTS.md:14 [middle-layer]");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("ignores excluded historical paths", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-terminology-"));
+    try {
+      const legacy = "middle-layer lead tracks Layer 2 issues and Closure: lead; Blocked to pm.";
+      writeDoc(dir, "CHANGELOG.md", legacy);
+      writeDoc(dir, ".changes/unreleased/x.md", legacy);
+      writeDoc(dir, "docs/adr/x.md", legacy);
+      writeDoc(dir, "docs/migration-6.0.md", legacy);
+
+      const result = checkTerminologyConsistency(dir);
+      expect(result.filesScanned).toBe(0);
+      expect(result.failures).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("passes on canonical replacements", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-terminology-"));
+    try {
+      writeDoc(
+        dir,
+        "skills/sample/SKILL.md",
+        [
+          "The non-delivery orchestration lead coordinates work.",
+          "File plan-scoped issues for follow-up.",
+          "Use pm identity via the pm-iteration entry.",
+          "Return Blocked to the dispatcher when stuck.",
+          "Return Blocked to the dispatcher (never to pm).",
+          "Never return Blocked → pm.",
+          "Do not return Blocked -> mgr.",
+          "A leaf MUST NOT return Blocked to pm.",
+          "Never report Blocked to pm.",
+          "Never directly return Blocked to pm.",
+          "Blocked tasks escalate to pm-iteration when multi-plan.",
+          "Closure: layer0",
+        ].join("\n"),
+      );
+
+      const result = checkTerminologyConsistency(dir);
+      expect(result.filesScanned).toBe(1);
+      expect(result.failures).toEqual([]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

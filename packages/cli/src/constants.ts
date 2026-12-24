@@ -1,6 +1,8 @@
 import { CANONICAL_ROLE_IDS } from "@mstar-harness/engine/kernel";
 
-export const ALL_ROLES = ["orchestrator", ...CANONICAL_ROLE_IDS] as const;
+export const ORCHESTRATOR_OVERLAY_KEY = "orchestrator" as const;
+
+export const ALL_ROLES = [...CANONICAL_ROLE_IDS] as const;
 
 export const ROLE_GROUPS = {
   strategic: ["architect", "prompt-engineer", "prototyper", "verifier"],

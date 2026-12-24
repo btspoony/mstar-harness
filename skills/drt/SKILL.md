@@ -12,7 +12,7 @@ description: "Direct leaf entry: one View completes one bounded unit and ends wi
 - Boot: entry → `skills/drt/SKILL.md`; cold start never loads `mstar-harness-core`, `mstar-roles`, `mstar-host`, `mstar-dispatch-gates`, `mstar-phase-gates`; zero delegation
 - Authority: read-only report / scoped tracked writes / authorized environment checks
 - Exit: read-only report (dispatched review/QC writes its report path), `AC | Evidence | Result` table, or verification evidence report; no Done, plan row or plan QC ownership
-- Escalation: `pm` for a plan/hotfix; `pm-iteration` for iteration work
+- Escalation: `pm` for a plan/hotfix; `pm-iteration` for iteration work; `mgr` for persistent multi-`drt` non-delivery orchestration
 
 ## Direct protocol
 1. Resolve one role: explicit binding wins, else infer from request shape. An unknown, malformed or ambiguous identity stops and names the canonical role list as recovery.

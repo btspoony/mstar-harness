@@ -40,7 +40,7 @@ Follow `## Entry` Boot; contract semantics → `mstar-harness-core/references/en
 Iteration id, mode, direction, branch policy, `pr_merge_policy`, plan list, role selection, Phase 1 lock/resume/delivery evidence, layer PRs, whole-chain proof, and Workflow Close Out evidence.
 
 ## Evidence
-Entry selects the `pm-iteration` identity and executes its gates; loading this skill is not completion. Correct result = traceable Phase 1 lock, plan rows, independent QC, PM Acceptance, whole-chain proof, and Workflow Close Out. On conflict, `mstar-harness-core` wins.
+Entry selects the `pm` identity via the iteration entry and executes its gates; loading this skill is not completion. Correct result = traceable Phase 1 lock, plan rows, independent QC, PM Acceptance, whole-chain proof, and Workflow Close Out. On conflict, `mstar-harness-core` wins.
 
 ## References
 

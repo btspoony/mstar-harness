@@ -25,9 +25,9 @@ Harness Workflow Engine · Agent Plugin
 
 </div>
 
-Morning Star 6.0 是一款面向 12 款 AI 编程工具的确定性多代理交付框架，覆盖 `dsh`、`omp`、`OpenCode`、`Cursor`、`Kimi Code`、`StepCode`、`Devin`、`ZCode`、`Codex`、`Qoder`、`Antigravity CLI (agy)` 与 `Claude Code`。一次愿望即可驱动并行的 `pm` / `mgr` / `drt` 轨道与专职子代理，跨 worktree 与多仓库交付分层 PR。
+Morning Star 6.0 是一款面向已支持 AI 编程工具的确定性多代理交付框架，覆盖 `dsh`、`omp`、`OpenCode`、`Cursor`、`Kimi Code`、`StepCode`、`Devin`、`ZCode`、`Codex`、`Qoder`、`Antigravity CLI (agy)` 与 `Claude Code`。一次愿望即可驱动并行的 `pm` / `mgr` / `drt` 轨道与专职子代理，跨 worktree 与多仓库交付分层 PR。
 
-![Morning Star 6.0 架构：一次愿望经由总控、并行的 pm / mgr / drt 轨道、专职子代理与确定性门禁，在 12 款 AI 编程工具上交付分层 PR](assets/hero.zh.svg)
+![Morning Star 6.0 架构：一次愿望经由总控、并行的 pm / mgr / drt 轨道、专职子代理与确定性门禁，在已支持 AI 编程工具上交付分层 PR](assets/hero.zh.svg)
 
 ## 核心理念：Goal + Checkpoints + Verification
 
@@ -60,11 +60,11 @@ Morning Star 6.0 是一款面向 12 款 AI 编程工具的确定性多代理交�
 
 | 渠道 | 类型 | 检测 / 寻址 | 适用宿主 | 说明 |
 | --- | :---: | --- | --- | --- |
-| **Tern（`tern`）** | 🔧 终端复用 | `TERM_PROGRAM=tern` / `$TERN_PANE` | 全部 12 款（CLI） | `tern split` / `tern new` 返回 block id；`send paste` + `send keys enter`、`capture` / `wait` / `process`，仅 `close` 创建的 block |
-| **tmux（`tmux`）** | 🔧 终端复用 | `$TMUX` / `$TMUX_PANE` | 全部 12 款（CLI） | `$TMUX` 优先，否则使用 Tern；`split-window` / `new-window -P -F '#{pane_id}'`、字面量 `send-keys -l` + `Enter`、`capture-pane`，仅对新建对象执行 `kill-pane`（split-window），或通过 `display-message -p -t <id> '#{window_id}'` 取得 `window_id` 后执行 `kill-window`（new-window） |
-| **Herdr（`herdr` / `herdr-core`）** | 🔧 终端复用 | `HERDR_ENV=1` / `$HC_TERMINAL_ID` | 全部 12 款（CLI） | 分屏 / 后台任务（`hc run --bg`）、`read` / `wait` / `get` |
-| **Rex（`rex`）** | 🔧 终端复用 | `$REX_BLOCK` / `rex whoami --json` | 全部 12 款（CLI） | 分屏、`block.event` paste / `rex send`、OSC 7501 状态 |
-| **Orca（`orca`）** | 🔧 运行时 | `$ORCA_TERMINAL_HANDLE` / `TERM_PROGRAM=Orca` | 全部 12 款（`agent launch` / CLI 回退） | 双平面：聊天 + 终端、邮件优先（`orchestration send`）、可选 `worker-start` |
+| **Tern（`tern`）** | 🔧 终端复用 | `TERM_PROGRAM=tern` / `$TERN_PANE` | 全部已支持宿主（CLI） | `tern split` / `tern new` 返回 block id；`send paste` + `send keys enter`、`capture` / `wait` / `process`，仅 `close` 创建的 block |
+| **tmux（`tmux`）** | 🔧 终端复用 | `$TMUX` / `$TMUX_PANE` | 全部已支持宿主（CLI） | `$TMUX` 优先，否则使用 Tern；`split-window` / `new-window -P -F '#{pane_id}'`、字面量 `send-keys -l` + `Enter`、`capture-pane`，仅对新建对象执行 `kill-pane`（split-window），或通过 `display-message -p -t <id> '#{window_id}'` 取得 `window_id` 后执行 `kill-window`（new-window） |
+| **Herdr（`herdr` / `herdr-core`）** | 🔧 终端复用 | `HERDR_ENV=1` / `$HC_TERMINAL_ID` | 全部已支持宿主（CLI） | 分屏 / 后台任务（`hc run --bg`）、`read` / `wait` / `get` |
+| **Rex（`rex`）** | 🔧 终端复用 | `$REX_BLOCK` / `rex whoami --json` | 全部已支持宿主（CLI） | 分屏、`block.event` paste / `rex send`、OSC 7501 状态 |
+| **Orca（`orca`）** | 🔧 运行时 | `$ORCA_TERMINAL_HANDLE` / `TERM_PROGRAM=Orca` | 全部已支持宿主（`agent launch` / CLI 回退） | 双平面：聊天 + 终端、邮件优先（`orchestration send`）、可选 `worker-start` |
 
 各宿主快速安装（完整参数见 [`INSTALL.md`](INSTALL.md)）：
 
@@ -110,7 +110,7 @@ Morning Star 6.0 是一款面向 12 款 AI 编程工具的确定性多代理交�
 | --- | --- | --- |
 | `orche` | `orche` skill | 面向 Owner：产出 Wish Report，拉起并巡检并行的 `pm` / `mgr` / `drt` 轨道，汇总进度与证据，针对已确认偏移进行纠偏，中继有界消息，并在确定性门禁全部通过且获得显式 Owner 委托时签发 PR 合并放行。 |
 | `mgr` | `mgr` skill | 面向独立验证的持久多 `drt` 编排：异步 shadow 验证、多席位 codebase/PR 审计、多场景 E2E 与跨仓调研。 |
-| `pm` / `pm-iteration` | `pm` 或 `pm-iteration` skill | 软件交付生命周期：Prepare、Goal Contract、worktree 隔离、结构化执行派发、QC、PM Acceptance、分层 PR 交付、Workflow Close Out，并唯一负责计划执行行与 Done 签核。 |
+| `pm`（入口：`pm`、`pm-iteration`） | `pm` 或 `pm-iteration` skill | 软件交付生命周期：Prepare、Goal Contract、worktree 隔离、结构化执行派发、QC、PM Acceptance、分层 PR 交付、Workflow Close Out，并唯一负责计划执行行与 Done 签核。 |
 | `drt` | `drt` skill | 单席位执行单个有界单元，止于报告、`AC \| Evidence \| Result` 表或已授权的验证报告。 |
 
 ### 交付 lead 入口
@@ -118,7 +118,7 @@ Morning Star 6.0 是一款面向 12 款 AI 编程工具的确定性多代理交�
 | 入口 | 何时 |
 | --- | --- |
 | `pm` skill | 单个需求或热修复 — 澄清缺口、锁定计划、在功能分支实现，并推进独立 QC、PM Acceptance 与 Done。迭代规模范围交由 `pm-iteration` 承接。 |
-| `pm-iteration` skill | 完整迭代 — 在 Phase 1 锁定方向（或通过显式开启及 `S`/`M`/`L`/`XL` 规模全自动运行），交付分层 PR，并完成 iteration-close 与 Workflow Close Out。 |
+| `pm-iteration` skill | 为完整迭代选择 `pm` 身份 — 在 Phase 1 锁定方向（或通过显式开启及 `S`/`M`/`L`/`XL` 规模全自动运行），交付分层 PR，并完成 iteration-close 与 Workflow Close Out。 |
 
 ### 直达入口
 
@@ -230,7 +230,7 @@ jobs:
 ## 文档
 
 - [`docs/runtime-reference.md`](docs/runtime-reference.md) — 组件、存储布局、角色与技能、CLI 及 MCP 参考。
-- [`INSTALL.md`](INSTALL.md) — 全部 12 款宿主的安装与校验说明，以及 `harness report` 用法。
+- [`INSTALL.md`](INSTALL.md) — 已支持宿主的安装与校验说明，以及 `harness report` 用法。
 - [`docs/commands.md`](docs/commands.md) — 直接命令（`amazing-*`、`codebase-*`）与 skill 入口（`orche`、`mgr`、`pm`、`pm-iteration`、`drt`）。
 - [`docs/reusable-lint-workflow.md`](docs/reusable-lint-workflow.md) — 完整调用工作流、输入参考、检查命令与故障排查。
 - [`CONCEPTS.md`](CONCEPTS.md) — 跨 skills 与文档共享的 harness 术语表。
