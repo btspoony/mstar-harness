@@ -2,29 +2,29 @@
 
 ## Design the observation
 
-1. Start with the goal item and criterion. Name the actor, initial state, operation, expected observable change, forbidden side effects and the smallest plausible wrong result.
-2. Reuse a decisive existing check when it reaches that state. Add a boundary, invalid input, retry, cancellation or reordered operation only when it distinguishes the wrong result.
-3. Select the evidence kind before choosing a helper: a still for a display or form, a short video for a meaningful flow, a state/durable readback for behavior, or terminal output for a TUI/CLI.
-4. Bind the scenario to the authorized environment, build, revisions, data and tool. For a frontend final task, use the plan's named scenario and accepted head; for independent E2E, use the request's named target and scenarios.
+1. Start from goal/criterion: actor/initial state/operation/expected observable change/forbidden side effects/smallest plausible wrong result.
+2. Reuse decisive state-reaching check; add boundary/invalid input/retry/cancellation/reordering only to distinguish wrong result.
+3. Select evidence kind before helper: still: display/form; short video: meaningful flow; state/durable readback: behavior; terminal output: TUI/CLI.
+4. Bind scenario to authorized environment/build/revisions/data/tool. Frontend finals: plan's named scenario/accepted head; independent E2E: request's named target/scenarios.
 
 ## Probe without widening scope
 
-Prefer the project's reusable driver when it can produce the declared kind within the authorized target. Probe the chosen helper's real capability and permissions on a disposable target first. A CLI-driven helper is checked by version, `--help` and one throwaway capture; a GUI-only helper is checked by app version and a short manual launch/record check.
-
-Do not install a helper, open an account, attach to an unnamed session or change the target as a fallback. A sandbox may isolate an authorized run; it may not silently replace the named environment.
+Prefer project reusable driver for declared kind on authorized target; check capability/permissions on disposable target first (CLI version/`--help`/one throwaway capture; GUI app version/short manual launch/record check). Never install helpers/open accounts/attach to unnamed sessions/change targets as fallback. A sandbox may isolate authorized runs, not silently replace named environment.
 
 ## Drive and read back
 
-1. Observe and retain the before state, or state why it is unavailable.
-2. Drive only the named steps. Record the reached state, not merely the attempted action.
-3. Read the result from the surface and, where the claim concerns persistence or transfer, from an independent durable state or receiving application.
-4. Preserve failures, dialogs and partial results. After an interrupting dialog, check whether the action landed before retrying.
-5. Record expected and observed results separately, then apply the owning report's outcome vocabulary.
+Observe and retain the before state or explain unavailability; drive only named steps; record reached state, not attempts. Read surface; persistence/transfer: independent durable state/receiving app. Preserve failures/dialogs/partial results; after a dialog interrupts, check if action landed before retrying. Record expected/observed results separately; apply the owning report's outcome vocabulary.
+
+## Read in layers
+
+Read selected helper/source guide for exposed capabilities/selectors, not engine APIs/mandatory selectors; same file handle = same evidence artifact/source session.
+
+Pass 1 (locate): read `text`/`transcript`/`low` resolution/narrow page ranges/table `visible_cells`/time windows first. Pass 2 (confirm): escalate contested/failed/to-be-judged pages/frames/cells only to `high` resolution/exact range on same file handle. Slicing narrows window/layer only; keep declared evidence kind (a still never substitutes for a flow video), original provenance/revision binding; no engine media transcoding.
 
 ## Keep the evidence kind
 
-Repair a failed capture or report the exact missing capability and bounded recovery. A screenshot is not a flow video; a successful click is not a saved change; a test double is not an installed product. A helper unavailable for one sanctioned fallback leads to repair or `blocked`, never a weaker artifact presented as equivalent.
+Repair failed captures or report exact missing capability/bounded recovery. Screenshot: not flow video; successful click: not saved change; test double: not installed product. Helper unavailable for sanctioned fallback: repair/`blocked`, never weaker artifact as equivalent.
 
 ## Finish
 
-Return the shared observation fields in the owning report, including what the evidence proves and leaves unverified. Do not assign a product score or acceptance verdict.
+Return shared observation fields in owning report: proven/unverified scope; no product score/acceptance verdict.
