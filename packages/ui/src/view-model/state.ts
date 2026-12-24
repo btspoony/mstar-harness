@@ -42,24 +42,11 @@ export type NullMeaning = "absent" | "empty";
 
 /** How to resolve one member. */
 export type ResolveOptions<T> = {
-  /** The transport's read phase. `loading` wins over everything. */
   readonly phase?: ReadPhase;
-  /** What a successful read carrying no value means for this subject. */
   readonly whenNull: NullMeaning;
-  /**
-   * Optional emptiness test for a non-null value: a list is `empty` when it has
-   * no rows even though the read succeeded. Omit for a value that cannot be
-   * empty (a single record).
-   */
   readonly isEmpty?: (value: T) => boolean;
   /** Whether the payload lives in the execution projection. Default `false`: the store-backed views (issues, milestones) answer successful envelopes with `generation: null`, and vetoing those made a working read render as `unavailable` everywhere. The views whose rows come *from* the projection set this, and keep the veto. see docs/specs/architecture/store-authority.md */
   readonly requiresProjection?: boolean;
-  /**
-   * Which arm an empty collection earns. Defaults to `empty`; a caller whose
-   * domain distinguishes "nothing matched" from "this store attributes nothing
-   * here" passes `absent` — the decision stays in the resolver, the judgement
-   * stays in the caller.
-   */
   readonly whenEmpty?: NullMeaning;
 };
 
@@ -79,7 +66,6 @@ export function resolveMember<T>(member: OverviewMember<T>, options: ResolveOpti
       return { kind: "unavailable", reason: member.reason };
     case "read": {
       const value = member.data;
-      // `read` with a null payload: the authority answered and holds nothing.
       if (value === null) return { kind: options.whenNull };
       if (options.isEmpty !== undefined && options.isEmpty(value)) return { kind: options.whenEmpty ?? "empty" };
       return { kind: "populated", value };
@@ -96,7 +82,6 @@ export type SubjectResolveOptions<T> = ResolveOptions<T> & {
    * see packages/ui/design-system/prototype.html
    */
   readonly subjectResolves: boolean;
-  /** The subject-level reason, used when it does not resolve. */
   readonly unresolvedReason: string;
 };
 
@@ -150,6 +135,7 @@ export function resolveRead<T>(
   // A host mapping that omits the projection or the payload must reach the
   // promised `unavailable` arm, not throw inside a renderer. The types say these
   // are present; a transport boundary is exactly where that stops being true.
+  // see packages/ui/src/view-model/state.test.ts
   if (read?.projection === undefined) {
     return { kind: "unavailable", reason: "the read envelope carries no projection" };
   }
@@ -171,21 +157,8 @@ export function resolveRead<T>(
 
 /** How to resolve a single-record read. */
 export type RecordResolveOptions = {
-  /** The transport's read phase. */
   readonly phase?: ReadPhase;
-  /**
-   * The reason to state when the read failed. It is used for the `unavailable`
-   * arm only — never for a `null` payload, which is `absent`.
-   */
   readonly unavailableReason: string;
-  /**
-   * Whether the payload lives in the execution projection.
-   *
-   * Default `false`: most reads are store-backed and answer successful envelopes with
-   * `generation: null`. Only the views whose rows come *from* the projection
-   * (workflows, iterations and their details) set this, and for them a missing
-   * generation still means `unavailable`.
-   */
   readonly requiresProjection?: boolean;
 };
 
@@ -208,8 +181,6 @@ export function resolveRecord<T>(
   options: RecordResolveOptions,
 ): Resolved<T> {
   if ((options.phase ?? "loaded") === "loading") return { kind: "loading" };
-  // Same boundary guard as `resolveRead`: a malformed envelope is a failure, and
-  // a failure is the `unavailable` arm — not a thrown renderer.
   if (read?.projection === undefined) {
     return { kind: "unavailable", reason: options.unavailableReason };
   }
@@ -219,6 +190,7 @@ export function resolveRecord<T>(
   // A host mapping that omits the payload is a failure to state, not an absence:
   // `undefined` is not `null`, and treating it as a value would hand a record
   // screen `populated(undefined)`, which throws on first property access.
+  // see packages/ui/src/view-model/state.test.ts
   if (read.data === undefined) return { kind: "unavailable", reason: options.unavailableReason };
   if (read.data === null) return { kind: "absent" };
   return { kind: "populated", value: read.data };

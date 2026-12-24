@@ -10,7 +10,6 @@ export const OVERVIEW_MILESTONE_LIMIT = 3;
 export type ResidualRow = {
   severity: string;
   tone: Tone;
-  /** Always a number: `0` means the read succeeded and there are none. */
   count: number;
   emphasised: boolean;
 };
@@ -18,7 +17,6 @@ export type ResidualRow = {
 /** The residual panel: five rows and their reconciling total. */
 export type ResidualModel = {
   rows: readonly ResidualRow[];
-  /** The total the rows sum to — never a second read. */
   total: number;
 };
 
@@ -38,11 +36,9 @@ export function residualModel(bySeverity: ResidualCounts): ResidualModel {
 
 /** One dated bucket of the flow series, as the chart and the table read it. */
 export type IssueFlowPoint = {
-  /** UTC calendar day, `YYYY-MM-DD`. */
   readonly date: string;
   readonly captured: number;
   readonly retired: number;
-  /** The cumulative open difference at this bucket. */
   readonly open: number;
   readonly origin: string;
 };
@@ -51,17 +47,10 @@ export type IssueFlowPoint = {
 export type IssueFlowSeries = {
   readonly points: readonly IssueFlowPoint[];
   readonly firstDate: string;
-  /**
-   * The axis's middle label, or `null` when the series is too short to have a distinct
-   * one: with two buckets the prototype's own `floor((n - 1) / 2)` picks the first
-   * again, and an axis reading first, first, last states one date twice.
-   */
   readonly middleDate: string | null;
   readonly lastDate: string;
-  /** What the dated history closes at, beside the store's recorded open count. */
   readonly datedOpen: number;
   readonly recordedOpen: number;
-  /** Captures and closures with no usable stored date: counted, never placed. */
   readonly undatedEvents: number;
 };
 
@@ -89,7 +78,6 @@ export function flowModel(flow: IssueFlow): IssueFlowSeries | null {
   return {
     points,
     firstDate: first.date,
-    // Below three buckets the middle index is the first one again; the axis drops it.
     middleDate: points.length < 3 || middle === undefined ? null : middle.date,
     lastDate: last.date,
     datedOpen: last.open,
@@ -103,12 +91,12 @@ export type MilestoneRow = {
   milestoneId: string;
   name: string;
   status: string | null;
-  /** The status dot's tone: the prototype draws the milestone's state as a dot alone. */
   statusTone: Tone;
   effortSessions: number | null;
   /**
    * `retired of total` — the prototype's numerator is `total - open`, which counts every
    * retired issue (resolved and otherwise), not only the resolved ones.
+   * see packages/ui/design-system/prototype.html
    */
   progress: { retired: number; total: number } | null;
   openIssues: number;
@@ -117,10 +105,6 @@ export type MilestoneRow = {
 export type OverviewModel = {
   residuals: Resolved<ResidualModel>;
   milestones: Resolved<readonly MilestoneRow[]>;
-  /**
-   * The dated history. `empty` when the store has fewer than two dated buckets: a
-   * one-point line is a dot pretending to be a trend, so the shared empty arm says so.
-   */
   issueFlow: Resolved<IssueFlowSeries>;
   checkedAt: string;
 };
@@ -176,9 +160,9 @@ export function overviewModel(
 
   // No `isEmpty` here: "fewer than two buckets" is `flowModel`'s guard, and a second
   // copy of the rule in this call would be the one that drifts.
+  // see packages/ui/src/view-model/screens.test.ts
   const issueFlow = resolveMember(read.issueFlow, { phase, whenNull: "empty" });
 
-  // The member read succeeded; the mapper decides whether there is a series to draw.
   const flowSeries = issueFlow.kind === "populated" ? flowModel(issueFlow.value) : null;
 
   return {

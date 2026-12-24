@@ -1,15 +1,3 @@
-/**
- * The status vocabulary every screen shares: enum orders, tone assignment, plan
- * bucketing and the five gate steps.
- *
- * Two rules from `DESIGN.md` are implemented here rather than in components, so
- * no component can invent its own mapping:
- *
- *  - the tone is a **secondary cue**; the label is the signal (so every helper
- *    returns a tone *and* keeps the literal enum value as its input, untouched);
- *  - a fact the read could not determine is never rendered as `0` — the gate
- *    step is `null`-able and the plan bucket keeps `Blocked` separate.
- */
 import { ISSUE_DISPOSITION_VALUES, ISSUE_KIND_VALUES, ISSUE_SEVERITY_VALUES } from "../issue-vocabulary.generated.ts";
 
 /**

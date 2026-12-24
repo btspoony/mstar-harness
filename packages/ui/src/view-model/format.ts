@@ -1,12 +1,11 @@
 /**
  * Formatting that has to be identical in both hosts.
  *
- * Pure string work: no DOM, no clock, no locale lookup. The honesty rules that
- * matter survive from the dashboard's `web/format.ts` — a stored timestamp is
+ * Pure string work: no DOM, no clock, no locale lookup. A stored timestamp is
  * never re-derived from the clock, and an absent one says so instead of borrowing
  * the read time.
- * The parts D30 removed (migration provenance, evidence JSON, external-link
- * validation) are deliberately **not** carried over: nothing renders them.
+ *
+ * see packages/ui/src/view-model/format.test.ts
  */
 /** The copy for a value the record does not carry. */
 export const UNKNOWN_DATE = "Date unknown";
@@ -34,14 +33,6 @@ export function formatDate(value: string | null | undefined): string {
   return `${year}-${month}-${day} ${hour}:${minute}`;
 }
 
-/**
- * The short form a list cell shows (`prototype.html:1230`): `10-25 13:58`.
- *
- * The prototype's table cells print month-day and the time, not the year and not
- * an ISO string. A date with no time part keeps just the month-day, and a value
- * that is not a timestamp falls back to `formatDate` so a non-date value still
- * reads as itself rather than as `NaN`.
- */
 /**
  * The clock time alone, `13:56:02` — what the prototype's identity line prints for when the
  * projection was built and when the page was read. Its own line shows a bare time, not an
