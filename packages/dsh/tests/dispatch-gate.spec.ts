@@ -2486,7 +2486,8 @@ describe('dispatch gate — agent_preset target validation', () => {
     const events = readAgentFlow(join(app.harnessDir, 'workflows', 'wf-1'), 'wf-1')?.events ?? []
     const dispatches = events.filter((event) => event.kind === 'dispatch')
     expect(dispatches).toHaveLength(1)
-    expect(dispatches[0]!.verdict).toBe('denied')
+    const first = dispatches[0]
+    expect(first !== undefined && 'verdict' in first ? first.verdict : undefined).toBe('denied')
     expect(events.filter((event) => event.kind === 'settle' || event.kind === 'subagent-link')).toHaveLength(0)
   }, 60_000)
 })
