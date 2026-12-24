@@ -20,7 +20,6 @@ type ShellChrome = {
   skipLink: string;
   footer: string;
   storeRevision: (generation: number) => string;
-  /** The footer's leading open-issue count. */
   openIssueCount: (n: number) => string;
 };
 
@@ -59,6 +58,7 @@ export function skipToMain(
 ): void {
   // Cancelled unconditionally: letting the hash through would route, and a router
   // that lands on Overview is worse than an affordance that does nothing.
+  // see packages/cli/web/shell-chrome.test.ts
   event.preventDefault();
   main()?.focus();
 }
@@ -67,6 +67,8 @@ export function skipToMain(
  * The route a navigation entry addresses. Written out rather than cast: the nav
  * union and the route union are two vocabularies, and a cast (`id as …`) is how
  * they drifted — the `overview` entry was typed as a list destination.
+ *
+ * see packages/cli/web/shell-chrome.test.ts
  */
 const NAV_ROUTE: Record<NavDestination, Route> = {
   overview: { name: "overview" },

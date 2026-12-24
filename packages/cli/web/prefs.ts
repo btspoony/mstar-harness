@@ -6,6 +6,8 @@
  * hand edit left there. An unreadable value is therefore treated exactly like no
  * value, because a dashboard that refuses to boot over one malformed key is a worse
  * failure than one that picks the sane default.
+ *
+ * see packages/cli/web/prefs.test.ts
  */
 import { LOCALES, type Locale } from "@mstar-harness/ui";
 
@@ -13,7 +15,6 @@ import { LOCALES, type Locale } from "@mstar-harness/ui";
 export const THEME_KEY = "mstar.dashboard.theme";
 export const LOCALE_KEY = "mstar.dashboard.locale";
 
-/** The colour schemes the shared package's token block defines. */
 const THEMES = ["light", "dark"] as const;
 export type Theme = (typeof THEMES)[number];
 
@@ -24,7 +25,6 @@ export type Store = {
   removeItem(key: string): void;
 };
 
-/** Reads a key, treating a throwing storage as an empty one. */
 function read(store: Store, key: string): string | null {
   try {
     return store.getItem(key);
@@ -39,6 +39,7 @@ function write(store: Store, key: string, value: string): void {
   } catch {
     // A full or blocked storage must not stop the switch from working for this
     // session; the choice simply is not remembered.
+    // see packages/cli/web/prefs.test.ts
   }
 }
 
@@ -121,12 +122,10 @@ export function browserStore(): { store: Store; persisted: boolean } {
   }
 }
 
-/** The browser's language preference, or empty outside a browser. */
 function defaultLanguages(): string {
   return typeof navigator === "undefined" ? "" : navigator.languages?.join(",") ?? navigator.language ?? "";
 }
 
-/** The OS colour-scheme preference, or light outside a browser. */
 function defaultPrefersDark(query: string): boolean {
   return typeof window === "undefined" || typeof window.matchMedia !== "function"
     ? false
