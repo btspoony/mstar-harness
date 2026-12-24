@@ -198,7 +198,7 @@ describe('fork gate — subagent_fork under Enforcement: hard', () => {
   })
 
   it('(b) valid Assignment → allow, silent, fork dispatch ledger-recorded with verdict ok', async () => {
-    const app = booted = await bootApp({ enforcement: 'hard', seedV2: true, dispatchBinding: 'qc-specialist' })
+    const app = booted = await bootApp({ enforcement: 'hard', seedV2: true, dispatchBinding: 'pm' })
     let advisories = 0
     app.ctx.on('mstar/dispatch-gate', () => { advisories += 1 })
 
@@ -261,7 +261,7 @@ Do the thing.
 
 describe('fork settle — ledger records fork dispatch + settle (dispatchTools-driven pairing)', () => {
   it('(c1) a REAL fork dispatch through the composed registry pairs through tools/post-execute + the jobs event stream', async () => {
-    const app = booted = await bootApp({ jobsService: 'fake', seedV2: true, dispatchBinding: 'qc-specialist' })
+    const app = booted = await bootApp({ jobsService: 'fake', seedV2: true, dispatchBinding: 'pm' })
     // The fork tool — the same canonical background shape as the upstream
     // dsh-tool-subagent (the seam-probe fixture), so the post-execute branch
     // stores `jobId → dispatchRef` and the settled jobs event settles it.

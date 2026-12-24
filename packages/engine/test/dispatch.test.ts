@@ -1146,6 +1146,8 @@ describe("antiRecursionPrecheck — all-leaf zero delegation and lead self-type 
       ["  Fullstack-Dev ", "fullstack-dev"],
       ["@fullstack-dev", "explore"],
       ["qc-specialist (architecture lens)", "scout"],
+      ["qc-specialist(security)", "fullstack-dev"],
+      ["@@drt", "explore"],
       ["@drt", "fullstack-dev"],
       ["drt", "explore"],
     ] as const) {

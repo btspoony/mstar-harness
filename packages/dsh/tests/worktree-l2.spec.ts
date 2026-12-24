@@ -437,7 +437,7 @@ describe('dispatch gate — worktree L2 parallel tracks (warn default)', () => {
   it('valid distinct absolute tracks on their branches → silent pass', async () => {
     const root = tmpRoot('dsh-wt-l2-valid-')
     const wts = worktreeFixture(root, ['feature/track-a', 'feature/track-b'])
-    const app = booted = await bootApp({ dispatchBinding: 'qc-specialist' })
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
     const advisories = captureAdvisories(app.ctx)
     const prompt = trackAssignment([
       ...yamlList('worktree_path', [wts.get('feature/track-a')!, wts.get('feature/track-b')!]),
@@ -457,7 +457,7 @@ describe('dispatch gate — worktree L2 parallel tracks (warn default)', () => {
     // branch in two linked worktrees; the multi-dir topology uses clones).
     const clone = join(root, 'clone-shared')
     git(['clone', '-q', '-b', 'feature/shared', join(root, 'repo'), clone], root)
-    const app = booted = await bootApp({ dispatchBinding: 'qc-specialist' })
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
     const advisories = captureAdvisories(app.ctx)
     // One `Working branch` line applies to every track (mstar-branch-worktree
     // 同分支多目录例外) — no count-mismatch, both checkouts probe on the branch.
@@ -492,7 +492,7 @@ describe('dispatch gate — worktree L2 parallel tracks (warn default)', () => {
   it('a one-entry worktree_path list is the serial norm → L2 does not run (valid track passes)', async () => {
     const root = tmpRoot('dsh-wt-l2-single-')
     const wts = worktreeFixture(root, ['feature/single-a'])
-    const app = booted = await bootApp({ dispatchBinding: 'qc-specialist' })
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
     const advisories = captureAdvisories(app.ctx)
     const prompt = trackAssignment([
       ...yamlList('worktree_path', [wts.get('feature/single-a')!]),
@@ -519,7 +519,7 @@ describe('dispatch gate — worktree L2 parallel tracks (warn default)', () => {
   })
 
   it('scalar worktree_path / working_branch (serial norm) → L2 does not run, relative path untouched', async () => {
-    const app = booted = await bootApp({ dispatchBinding: 'qc-specialist' })
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
     const advisories = captureAdvisories(app.ctx)
     const prompt = trackAssignment([
       'worktree_path: wt/relative-serial',
@@ -543,7 +543,7 @@ describe('dispatch gate — worktree L2 hard mode', () => {
       const alias = join(aliasKind === 'subdirectory' ? worktree : root, 'alias')
       if (aliasKind === 'symlink') symlinkSync(worktree, alias)
       else mkdirSync(alias)
-      const app = booted = await bootApp({ enforcement: 'hard', dispatchBinding: 'qc-specialist' })
+      const app = booted = await bootApp({ enforcement: 'hard', dispatchBinding: 'pm' })
       let dispatched = false
       app.ctx.on('tools/pre-execute', () => {
         dispatched = true
@@ -563,7 +563,7 @@ describe('dispatch gate — worktree L2 hard mode', () => {
   it('distinct writable tracks dispatch under hard enforcement', async () => {
     const root = tmpRoot('dsh-wt-l2-hard-valid-')
     const wts = worktreeFixture(root, ['feature/track-a', 'feature/track-b'])
-    const app = booted = await bootApp({ enforcement: 'hard', dispatchBinding: 'qc-specialist' })
+    const app = booted = await bootApp({ enforcement: 'hard', dispatchBinding: 'pm' })
     let dispatched = false
     app.ctx.on('tools/pre-execute', () => {
       dispatched = true
@@ -668,7 +668,7 @@ Do the thing, evidence-first.
   it('row metadata worktree_path equals the delivery checkout → advisory worktree.l1.feature-equals-delivery (critical)', async () => {
     const root = tmpRoot('dsh-wt-l1-eq-')
     const { delivery } = seedL1Topology(root)
-    const app = booted = await bootApp({ root, dispatchBinding: 'qc-specialist' }) // boot INSIDE the git repo — the harness dir is the main-discovery anchor
+    const app = booted = await bootApp({ root, dispatchBinding: 'pm' }) // see skills/mstar-conventions/SKILL.md - boot inside the git repo so main-discovery resolves the harness dir
     const advisories = captureAdvisories(app.ctx)
     await seedL1Snapshot(app.harnessDir, iterationSnapshot(delivery), planWithScope(delivery, 'feature/a'))
 
@@ -685,7 +685,7 @@ Do the thing, evidence-first.
   it('row worktree equals delivery under hard → deny with the critical code', async () => {
     const root = tmpRoot('dsh-wt-l1-hard-')
     const { delivery } = seedL1Topology(root)
-    const app = booted = await bootApp({ root, enforcement: 'hard', dispatchBinding: 'qc-specialist' })
+    const app = booted = await bootApp({ root, enforcement: 'hard', dispatchBinding: 'pm' })
     await seedL1Snapshot(app.harnessDir, iterationSnapshot(delivery), planWithScope(delivery, 'feature/a'))
 
     const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(l1Assignment(delivery)), defaultAllow)
@@ -697,7 +697,7 @@ Do the thing, evidence-first.
   it('standalone plan without delivery fields → main-vs-feature L1 only; valid topology stays silent', async () => {
     const root = tmpRoot('dsh-wt-l1-standalone-')
     const { feature } = seedL1Topology(root)
-    const app = booted = await bootApp({ root, dispatchBinding: 'qc-specialist' })
+    const app = booted = await bootApp({ root, dispatchBinding: 'pm' })
     const advisories = captureAdvisories(app.ctx)
     await seedL1Snapshot(app.harnessDir, { branch: { base: 'main' } }, planWithScope(feature, 'feature/a'))
 
@@ -714,7 +714,7 @@ Do the thing, evidence-first.
     // `metadata.working_branch` record — L1 must refuse (never re-point the
     // expectation at the observed branch).
     git(['checkout', '-q', '-b', 'feature/retired'], root)
-    const app = booted = await bootApp({ root, dispatchBinding: 'qc-specialist' })
+    const app = booted = await bootApp({ root, dispatchBinding: 'pm' })
     const advisories = captureAdvisories(app.ctx)
     await seedL1Snapshot(
       app.harnessDir,
@@ -737,7 +737,7 @@ Do the thing, evidence-first.
     // row only — the governing snapshot records no claim on it. Dropping
     // sibling lifecycles from the ownership collection hides this collision.
     git(['checkout', '-q', '-b', 'feature/sibling'], root)
-    const app = booted = await bootApp({ root, dispatchBinding: 'qc-specialist' })
+    const app = booted = await bootApp({ root, dispatchBinding: 'pm' })
     const advisories = captureAdvisories(app.ctx)
     await seedL1Snapshot(app.harnessDir, { branch: { base: 'main' } }, planWithScope(join(root, 'wt-a'), 'feature/a'))
     await seedActiveWorkflow(
@@ -794,7 +794,7 @@ describe('dispatch gate — worktree hostile inputs + front-matter scoping', () 
   it('track lines quoted in the task body declare nothing (front matter is the only field contract)', async () => {
     const root = tmpRoot('dsh-wt-l2-body-')
     const wts = worktreeFixture(root, ['feature/a', 'feature/b'])
-    const app = booted = await bootApp({ dispatchBinding: 'qc-specialist' })
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
     const advisories = captureAdvisories(app.ctx)
     // Two valid front-matter tracks + a relative track quoted in the task
     // body — the quoted lines are prose; if they were read, the relative
@@ -821,7 +821,7 @@ working_branch: feature/c
     const root = tmpRoot('dsh-wt-l2-empty-')
     const a = join(root, 'wt-a')
     mkdirSync(a, { recursive: true })
-    const app = booted = await bootApp({ dispatchBinding: 'qc-specialist' })
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
     const advisories = captureAdvisories(app.ctx)
     const prompt = trackAssignment([
       'worktree_path:',

@@ -116,4 +116,21 @@ describe("OpenCode V2 dispatch MSTAR_SESSION_IDENTITY precedence", () => {
     expect(error).toBeInstanceOf(Tool.Error);
     expect((error as Tool.Error).message).toContain("dispatch.anti-recursion.zero-delegation");
   });
+
+  test("uppercase MSTAR_SESSION_IDENTITY=DRT is lowercased and refuses zero-delegation", async () => {
+    process.env.MSTAR_SESSION_IDENTITY = "DRT";
+    await expect(
+      Effect.runPromise(dispatchBefore(makeEvent("Build", "fullstack-dev", hardAssignment("fullstack-dev")))),
+    ).rejects.toMatchObject({
+      _tag: "Tool.Error",
+      message: expect.stringContaining("dispatch.anti-recursion.zero-delegation"),
+    });
+  });
+
+  test("target role comparison normalizes input.agent and execute_as symmetrically", async () => {
+    process.env.MSTAR_SESSION_IDENTITY = "pm";
+    await expect(
+      Effect.runPromise(dispatchBefore(makeEvent("Build", " @Fullstack-Dev ", hardAssignment("fullstack-dev (track T2)")))),
+    ).resolves.toBeUndefined();
+  });
 });

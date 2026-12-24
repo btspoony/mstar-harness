@@ -298,7 +298,7 @@ describe('team dispatch gate — send_message (message carrier)', () => {
 
 describe('team dispatch gate — the subagent/subagent_fork verdicts are unchanged by the team branch', () => {
   it('a valid Assignment still passes under hard with a configured binding', async () => {
-    const app = booted = await bootApp({ enforcement: 'hard', dispatchBinding: 'qc-specialist' })
+    const app = booted = await bootApp({ enforcement: 'hard', dispatchBinding: 'pm' })
     const advisories = captureAdvisories(app.ctx)
 
     const decision = await app.ctx.waterfall(

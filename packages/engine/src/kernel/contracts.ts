@@ -866,9 +866,9 @@ export function isEvidenceCollectionTaskCategory(rawCategory: string): boolean {
   return /^evidence-collection(?![A-Za-z0-9])/.test(category);
 }
 
-/** Normalize an `execute_as` role token (strip leading `@`, lowercase, first whitespace token). */
+/** Normalize an `execute_as` role token (strip leading `@`, lowercase, first token before whitespace or `(`). */
 export function normalizeAssignmentRole(rawRole: string): string {
-  return rawRole.trim().replace(/^@/, "").toLowerCase().split(/\s+/)[0] ?? "";
+  return rawRole.trim().replace(/^@+/, "").toLowerCase().split(/[\s(]+/)[0] ?? "";
 }
 
 /** Shared review/audit round classification used by dispatch and document-schema. */

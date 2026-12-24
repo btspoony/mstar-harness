@@ -449,7 +449,7 @@ describe('dispatch gate — warn (default) mode', () => {
     expect(violationCodes(advisories[0])).toContain('dispatch.anti-recursion.empty-binding')
   })
 
-  it('anti-recursion: Assignment Execute as == configured dispatcher role → critical advisory', async () => {
+  it('anti-recursion: leaf role dispatcher refuses Assignment with critical zero-delegation advisory', async () => {
     const app = booted = await bootApp({ dispatchBinding: 'fullstack-dev' })
     const advisories = captureAdvisories(app.ctx)
 
@@ -457,7 +457,7 @@ describe('dispatch gate — warn (default) mode', () => {
 
     expect(decision).toEqual({ kind: 'allow' })
     expect(advisories).toHaveLength(1)
-    const anti = advisories[0]!.result.violations.find((v) => v.code === 'dispatch.anti-recursion.self-type')
+    const anti = advisories[0]!.result.violations.find((v) => v.code === 'dispatch.anti-recursion.zero-delegation')
     expect(anti).toBeDefined()
     expect(anti!.severity).toBe('critical')
   })
@@ -516,18 +516,18 @@ describe('dispatch gate — hard mode (Config enforcement: hard)', () => {
     expect(advisories).toHaveLength(0) // the veto is the signal; advisory is warn-mode only
   })
 
-  it('anti-recursion self-type under hard → deny with the critical code', async () => {
+  it('anti-recursion zero-delegation under hard → deny with the critical code', async () => {
     const app = booted = await bootApp({ enforcement: 'hard', dispatchBinding: 'fullstack-dev' })
 
     const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(SELF_RECURSION, rootAgent), defaultAllow)
 
     expect(decision.kind).toBe('deny')
-    expect(decision.kind === 'deny' && decision.reason).toContain('dispatch.anti-recursion.self-type')
+    expect(decision.kind === 'deny' && decision.reason).toContain('dispatch.anti-recursion.zero-delegation')
     expect(decision.kind === 'deny' && decision.reason).toContain('[critical]')
   })
 
   it('valid Assignment under hard → allow (no violations → no veto)', async () => {
-    const app = booted = await bootApp({ enforcement: 'hard', dispatchBinding: 'qc-specialist' })
+    const app = booted = await bootApp({ enforcement: 'hard', dispatchBinding: 'pm' })
     const advisories = captureAdvisories(app.ctx)
 
     const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(VALID_WRITABLE, rootAgent), defaultAllow)
@@ -630,8 +630,8 @@ describe('dispatch gate — hard mode (Config enforcement: hard)', () => {
   })
 
   it('a live dispatchBinding save is observed by the NEXT dispatch (plugin settings form path)', async () => {
-    const app = booted = await bootApp({ enforcement: 'hard', dispatchBinding: 'qc-specialist' })
-    // VALID_WRITABLE carries Execute as: fullstack-dev — not the bound role.
+    const app = booted = await bootApp({ enforcement: 'hard', dispatchBinding: 'pm' })
+    // see skills/mstar-dispatch-gates/SKILL.md - VALID_WRITABLE carries Execute as: fullstack-dev, legal for the coordinator seat.
     expect(await app.ctx.waterfall('tools/pre-execute', subagentExec(VALID_WRITABLE, rootAgent), defaultAllow)).toEqual({ kind: 'allow' })
 
     // The dsh plugin settings form saves through the live volatile field — no
@@ -640,7 +640,7 @@ describe('dispatch gate — hard mode (Config enforcement: hard)', () => {
     const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(VALID_WRITABLE, rootAgent), defaultAllow)
 
     expect(decision.kind).toBe('deny')
-    expect(decision.kind === 'deny' && decision.reason).toContain('dispatch.anti-recursion.self-type')
+    expect(decision.kind === 'deny' && decision.reason).toContain('dispatch.anti-recursion.zero-delegation')
   })
 
   it("the Assignment's OWN **Enforcement**: hard header flag hardens without Config (opencode parity)", async () => {
@@ -1060,7 +1060,7 @@ describe('dispatch gate — header-region scoping ', () => {
   })
 
   it('body-quoted Working branch / Execute as examples do not fire false hard-mode denies (fail-closed fix)', async () => {
-    const app = booted = await bootApp({ enforcement: 'hard', dispatchBinding: 'fullstack-dev' })
+    const app = booted = await bootApp({ enforcement: 'hard', dispatchBinding: 'pm' })
     const advisories = captureAdvisories(app.ctx)
 
     // The HEADER is a valid read-only scout assignment — no branch form
@@ -1325,7 +1325,7 @@ describe('dispatch gate — D4 session-bound row-scope attribution (explicit sel
   }
 
   it('the session pick selects WHICH snapshot is re-verified — an id that does not hold the plan row reports plan-not-found', async () => {
-    const app = booted = await bootApp({ dispatchBinding: 'qc-specialist' })
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
     const feature = await seedTwoActives(app)
     expect(updateWorkflowSessionBinding(app.harnessDir, 'sess-x', app.root, { excludedBeforeSeq: 0, selectedWorkflowId: 'wf-b' }).kind).toBe('written')
     const advisories = captureAdvisories(app.ctx)
@@ -1346,7 +1346,7 @@ describe('dispatch gate — D4 session-bound row-scope attribution (explicit sel
   })
 
   it('the bound row scope is still re-verified — an explicit pick never bypasses the scope mismatch', async () => {
-    const app = booted = await bootApp({ dispatchBinding: 'qc-specialist' })
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
     await seedTwoActives(app)
     expect(updateWorkflowSessionBinding(app.harnessDir, 'sess-x', app.root, { excludedBeforeSeq: 0, selectedWorkflowId: 'wf-a' }).kind).toBe('written')
     const advisories = captureAdvisories(app.ctx)
@@ -1366,7 +1366,7 @@ describe('dispatch gate — D4 session-bound row-scope attribution (explicit sel
   })
 
   it('the plan row the Assignment names identifies its lifecycle — no session pick needed while several are active', async () => {
-    const app = booted = await bootApp({ dispatchBinding: 'qc-specialist' })
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
     const feature = await seedTwoActives(app)
     // Deliberately NO durable pick and no session scope: several lifecycles are
     // active and the session cwd matches neither, so before the
@@ -1389,7 +1389,7 @@ describe('dispatch gate — D4 session-bound row-scope attribution (explicit sel
   })
 
   it('an Assignment dispatching into the row’s OWN recorded scope verifies clean (the positive control)', async () => {
-    const app = booted = await bootApp({ dispatchBinding: 'qc-specialist' })
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
     const feature = await seedTwoActives(app)
     expect(updateWorkflowSessionBinding(app.harnessDir, 'sess-x', app.root, { excludedBeforeSeq: 0, selectedWorkflowId: 'wf-a' }).kind).toBe('written')
     const advisories = captureAdvisories(app.ctx)
@@ -1414,7 +1414,7 @@ describe('dispatch gate — D4 session-bound row-scope attribution (explicit sel
     // host-adapter.spec.ts over `dispatchGate`'s single-resolution input.
     // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
     it('a pointer dispatch of a CLEAN document through the waterfall records exactly one consistent ledger row', async () => {
-      const app = booted = await bootApp({ dispatchBinding: 'qc-specialist' })
+      const app = booted = await bootApp({ dispatchBinding: 'pm' })
       const feature = await seedTwoActives(app)
       expect(updateWorkflowSessionBinding(app.harnessDir, 'sess-x', app.root, { excludedBeforeSeq: 0, selectedWorkflowId: 'wf-a' }).kind).toBe('written')
       const advisories = captureAdvisories(app.ctx)

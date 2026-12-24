@@ -8,6 +8,7 @@ import {
  assignmentFrontmatterEntries,
  composeDispatchGate,
  isReadOnlyAssignmentRole,
+ normalizeAssignmentRole,
  parseAssignmentFieldsFromFrontmatter,
  readAssignmentSource,
  resolveRepoEnforcement,
@@ -28,6 +29,7 @@ export const DEFAULT_DISPATCH_GATE_API = {
  assignmentFrontmatterEntries,
  composeDispatchGate,
  isReadOnlyAssignmentRole,
+ normalizeAssignmentRole,
  parseAssignmentFieldsFromFrontmatter,
  readAssignmentSource,
  resolveHarnessDir,
@@ -79,7 +81,7 @@ function malformedPrompt(): Tool.Error {
 function envSessionIdentity(): string | undefined {
  const raw = process.env.MSTAR_SESSION_IDENTITY;
  if (typeof raw !== "string") return undefined;
- const identity = raw.trim();
+ const identity = raw.trim().toLowerCase();
  return (LAYER0_IDENTITIES as readonly string[]).includes(identity) ? identity : undefined;
 }
 
@@ -137,14 +139,9 @@ function dispatchEffect(event: DispatchBeforeEvent, api: DispatchGateApi, logger
  // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
  const entries = api.assignmentFrontmatterEntries(text);
  const fields = api.parseAssignmentFieldsFromFrontmatter(entries);
- // Normalize both sides the way the engine does (strip a leading @,
- // lowercase, take the first whitespace token) so `@QC-Specialist` or
- // `qc-specialist-2 (security lens)` in the prompt still matches the
- // canonical target role.
- const declaredRole = fields.executeAs === undefined
- ? ""
- : fields.executeAs.trim().replace(/^@/, "").toLowerCase().split(/\s+/)[0] ?? "";
- if (declaredRole !== "" && input.agent.toLowerCase() !== declaredRole) {
+ // see packages/engine/src/kernel/contracts.ts - normalize both sides with the engine helper so qualifiers, casing, and leading @ stay symmetric between input.agent and execute_as.
+ const declaredRole = fields.executeAs === undefined ? "" : api.normalizeAssignmentRole(fields.executeAs);
+ if (declaredRole !== "" && api.normalizeAssignmentRole(input.agent) !== declaredRole) {
  return Effect.fail(toolError(
  "dispatch.target-role-mismatch",
  `input.agent target "${input.agent}" does not match Assignment Execute as "${fields.executeAs}". Align the prompt's declared Execute as role with input.agent, or correct input.agent to the intended target; no subagent was spawned.`,
