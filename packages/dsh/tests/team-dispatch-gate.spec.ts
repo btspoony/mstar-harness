@@ -100,12 +100,12 @@ const subagentExec = (prompt: string): ToolExecution => toolExec('subagent', { d
 const forkExec = (prompt: string): ToolExecution => toolExec('subagent_fork', { description: 'probe', prompt })
 
 /** `team_task_create` args (`subject`, `description`, optional lists). */
-const teamTaskCreateExec = (description: string): ToolExecution =>
-  toolExec('team_task_create', { subject: 'Review the change', description })
+const teamTaskCreateExec = (description: string, agent?: unknown): ToolExecution =>
+  toolExec('team_task_create', { subject: 'Review the change', description }, agent)
 
 /** `team_task_update` edit args (the `description` replacement carrier). */
-const teamTaskUpdateEditExec = (description: string): ToolExecution =>
-  toolExec('team_task_update', { task_id: 'T-1', expected_revision: 2, action: 'edit', description })
+const teamTaskUpdateEditExec = (description: string, agent?: unknown): ToolExecution =>
+  toolExec('team_task_update', { task_id: 'T-1', expected_revision: 2, action: 'edit', description }, agent)
 
 /** `team_task_update` status-only args — no `description` carrier at all. */
 const teamTaskUpdateClaimExec = (): ToolExecution =>
@@ -172,7 +172,7 @@ describe('team dispatch gate — task board (description carrier)', () => {
     const app = booted = await bootApp()
     const advisories = captureAdvisories(app.ctx)
 
-    const decision = await app.ctx.waterfall('tools/pre-execute', teamTaskCreateExec(MISSING_EXECUTE_AS), defaultAllow)
+    const decision = await app.ctx.waterfall('tools/pre-execute', teamTaskCreateExec(MISSING_EXECUTE_AS, rootAgent), defaultAllow)
 
     expect(decision).toEqual({ kind: 'allow' })
     expect(advisories).toHaveLength(1)
@@ -184,7 +184,7 @@ describe('team dispatch gate — task board (description carrier)', () => {
     const app = booted = await bootApp()
     const advisories = captureAdvisories(app.ctx)
 
-    const decision = await app.ctx.waterfall('tools/pre-execute', teamTaskUpdateEditExec(MISSING_EXECUTE_AS), defaultAllow)
+    const decision = await app.ctx.waterfall('tools/pre-execute', teamTaskUpdateEditExec(MISSING_EXECUTE_AS, rootAgent), defaultAllow)
 
     expect(decision).toEqual({ kind: 'allow' })
     expect(advisories).toHaveLength(1)
@@ -357,7 +357,7 @@ describe('team dispatch gate — the team branch is TERMINAL for the names it ow
     const app = booted = await bootApp({ dispatchTools: ['subagent', 'team_task_create'] })
     const advisories = captureAdvisories(app.ctx)
 
-    const decision = await app.ctx.waterfall('tools/pre-execute', teamTaskCreateExec(MISSING_EXECUTE_AS), defaultAllow)
+    const decision = await app.ctx.waterfall('tools/pre-execute', teamTaskCreateExec(MISSING_EXECUTE_AS, rootAgent), defaultAllow)
 
     expect(decision).toEqual({ kind: 'allow' })
     expect(advisories).toHaveLength(1)

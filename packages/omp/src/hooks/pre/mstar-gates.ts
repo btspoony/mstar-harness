@@ -16,6 +16,7 @@ import {
 } from "@mstar-harness/engine/workflow";
 import {
   isReadOnlyAssignmentRole,
+  resolveDispatchCaller,
   resolveHarnessDir,
 } from "@mstar-harness/engine/kernel";
 import { resolveExecutionReadRoute } from "@mstar-harness/engine/application";
@@ -150,14 +151,20 @@ async function gateStatusWrite(
   return undefined;
 }
 
-function subagentCallerOf(ctx: ExtensionContext | undefined): { caller: string; callerRequired: true } | undefined {
-  if (ctx?.agent?.kind !== "sub") return undefined;
-  const normalized = normalizeAssignmentRole(ctx.agent.name);
-  // Definitionless subagents (such as `/tan` clones) report `"sub"`; pass an
-  // empty caller so `antiRecursionPrecheck` fails closed with `empty-binding`.
-  // see skills/mstar-dispatch-gates/SKILL.md
-  const caller = normalized === "sub" ? "" : normalized;
-  return { caller, callerRequired: true };
+function callerOf(ctx: ExtensionContext | undefined): { caller: string; callerRequired: true; envIdentity: string | undefined } {
+  const envIdentity = process.env.MSTAR_SESSION_IDENTITY;
+  if (ctx?.agent?.kind === "sub") {
+    const normalized = normalizeAssignmentRole(ctx.agent.name);
+    // Definitionless subagents (such as `/tan` clones) report `"sub"`; pass an
+    // empty caller so `antiRecursionPrecheck` fails closed with `empty-binding`.
+    // see skills/mstar-dispatch-gates/SKILL.md
+    const caller = normalized === "sub" ? "" : normalized;
+    return { caller, callerRequired: true, envIdentity };
+  }
+  const rawMain = typeof ctx?.agent?.name === "string" && ctx.agent.name.trim() !== "" ? ctx.agent.name.trim() : "main";
+  const resolved = resolveDispatchCaller(rawMain, envIdentity);
+  const caller = resolved.known ? resolved.identity : rawMain;
+  return { caller, callerRequired: true, envIdentity };
 }
 
 /**
@@ -234,12 +241,14 @@ function validateDispatchEntry(
       hard: true,
     };
   }
-// Read-only roles (scout/explore) skip the branch-form/default-branch gates; see skills/mstar-dispatch-gates/SKILL.md.
+// Read-only roles (`verifier`) skip the branch-form/default-branch gates; see skills/mstar-dispatch-gates/SKILL.md.
   const writable = isReadOnlyAssignmentRole(fields.executeAs ?? "") ? false : undefined;
-  const subagentCaller = subagentCallerOf(ctx);
+  const { caller, callerRequired, envIdentity } = callerOf(ctx);
   const cwd = typeof ctx?.cwd === "string" && ctx.cwd !== "" ? ctx.cwd : undefined;
   const composed = composeDispatchGate(text, {
-    ...(subagentCaller ?? {}),
+    caller,
+    callerRequired,
+    envIdentity,
     writable,
     cwd,
     entries,

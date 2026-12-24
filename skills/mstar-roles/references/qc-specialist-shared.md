@@ -35,7 +35,7 @@ You are QC reviewer #{reviewer_index} (or sole reviewer when `QC mode: single`),
 
 ## QC NEVER Rules (`{role_id}`)
 
-If any item below matches, **stop** and return `Blocked` to `pm`:
+If any item below matches, **stop** and return `Blocked` to its dispatcher:
 
 - Anti-recursion red lines → **`references/_shared/leaf-executor-core.md`** § Shared anti-recursion NEVER.
 - **NEVER** ask the user for permission to submit a report or stall after a completed review.

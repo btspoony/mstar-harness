@@ -126,9 +126,9 @@ main_worktree_branch: main
 Do the thing.
 `
 
-/** Read-only orientation role — the row-scope gate must not block read-only dispatch. */
-const SCOUT_ASSIGNMENT = `---
-execute_as: scout
+/** see packages/engine/src/kernel/contracts.ts - row-scope gate must not block read-only verifier dispatch. */
+const VERIFIER_ASSIGNMENT = `---
+execute_as: verifier
 delegation: forbidden
 task_category: deep
 task_budget: S — read-only orientation
@@ -370,22 +370,23 @@ describe('dispatch gate — row-scope matrix (sdd / InProgress)', () => {
   })
 
   it('alternate create-form and direct-on branch spellings are compared with the row branch', async () => {
-    // Explicit blank binding: each dispatch then carries exactly one advisory
-    // (empty-binding), so the ABSENCE of branch-mismatch stays observable.
+    // see skills/mstar-dispatch-gates/SKILL.md - explicit blank binding refuses terminally with empty-binding while keeping branch-mismatch absence observable.
     const app = booted = await bootApp({ dispatchBinding: '' })
     await seedRowDoc(app.harnessDir, IN_PROGRESS_WITH_SCOPE)
-    const advisories = captureAdvisories(app.ctx)
     const createForm = SDD_ASSIGNMENT.replace(`working_branch: ${BRANCH}`, `working_branch: create ${BRANCH} from main`)
     const directOn = SDD_ASSIGNMENT.replace(
       `working_branch: ${BRANCH}`,
       `branch_policy: direct on ${BRANCH} — approved`,
     )
 
-    await app.ctx.waterfall('tools/pre-execute', subagentExec(createForm), defaultAllow)
-    await app.ctx.waterfall('tools/pre-execute', subagentExec(directOn), defaultAllow)
+    const createDecision = await app.ctx.waterfall('tools/pre-execute', subagentExec(createForm), defaultAllow)
+    const directDecision = await app.ctx.waterfall('tools/pre-execute', subagentExec(directOn), defaultAllow)
 
-    expect(advisories).toHaveLength(2)
-    expect(advisories.every((advisory) => !violationCodes(advisory).includes('lease.dispatch.branch-mismatch'))).toBe(true)
+    for (const decision of [createDecision, directDecision]) {
+      expect(decision.kind).toBe('deny')
+      expect(decision.kind === 'deny' && decision.reason).toContain('dispatch.anti-recursion.empty-binding')
+      expect(decision.kind === 'deny' && decision.reason).not.toContain('lease.dispatch.branch-mismatch')
+    }
   })
 
 
@@ -433,15 +434,17 @@ describe('dispatch gate — row-scope matrix (sdd / InProgress)', () => {
     expect(violationCodes(advisories[0])).toContain('lease.dispatch.unverifiable')
   })
 
-  it('read-only role (scout) → the gate is skipped even for sdd + an InProgress row', async () => {
+  it('read-only role (verifier) → the lease gate is skipped even for sdd + an InProgress row', async () => {
     const app = booted = await bootApp({ dispatchBinding: 'pm' })
     await seedRowDoc(app.harnessDir, IN_PROGRESS_NO_SCOPE)
     const advisories = captureAdvisories(app.ctx)
 
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(SCOUT_ASSIGNMENT), defaultAllow)
+    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(VERIFIER_ASSIGNMENT), defaultAllow)
 
     expect(decision).toEqual({ kind: 'allow' })
-    expect(advisories).toHaveLength(0)
+    // see packages/engine/src/domains/workflow/dispatch.ts - execution_mode: sdd raises assignment.field.verifier-execution while lease gate stays skipped for verifier.
+    const leaseCodes = advisories.flatMap(violationCodes).filter((code) => code.startsWith('lease.dispatch.'))
+    expect(leaseCodes).toEqual([])
   })
 
   it('sdd Assignment without a resolvable plan id → no check, silent pass', async () => {

@@ -11,27 +11,27 @@ Read `mstar-harness-core` first on `lead`/`standard` loads; `orche`/`mgr` thin e
 
 | Identity | May launch / dispatch | Product feature branch | Store plan / execution row | Issue capture | PR COMMENT review | Done / merge |
 |---|---|---|---|---|---|---|
-| `orche` | Lead (`pm`/`mgr`), `pm`+`mgr` sidecar, parallel `pm`s (`orche/references/dispatch.md`), one `drt` over channel, `<=3` read-only `drt`, or bounded `drt` `prototyper` in gitignored `{NOTES_DIR}/YYYY-MM-DD/<slug>/prototypes/` (`orche/references/anchor-prepare.md`) | no | no | yes (repo-scoped only: owner instruction/confirmed steering/portfolio triage) | no | Done no; merge execution no; PR Merge Sign-Off denied by default — only with recorded opt-in Owner delegation for exact PR + head SHA and all merge gates passing (`orche/references/wish-handoff.md`) |
-| `mgr` | Bounded `drt` seats for non-delivery work (sidecar Collector/Verifier, multi-screen prototype + blind `verifier` pre-check in `{NOTES_DIR}`, audit/PR, E2E, research) | no | no | yes (confirmed findings) | yes as the owning synthesis seat; never `APPROVE` / `REQUEST_CHANGES` | no |
-| `pm` / `pm-iteration` | Bounded `drt` delivery seats for one plan or iteration | yes (delivery lifecycle) | yes (sole writer of plan/execution rows and Done) | yes (confirmed findings, plan-scoped or unscoped) | yes as the owning synthesis seat; never `APPROVE` / `REQUEST_CHANGES` | Done yes; merge only per recorded policy |
+| `orche` | `12 canonical leaf roles` + `mgr` (parallel `pm`, `pm`+`mgr` sidecar, `<=3` read-only `drt`, bounded `drt` `prototyper` in `{NOTES_DIR}` — `orche/references/dispatch.md`, `orche/references/anchor-prepare.md`) | no | no | yes (repo-scoped only) | no | Done no; merge exec no; Sign-Off denied by default (opt-in Owner delegation only, `orche/references/wish-handoff.md`) |
+| `pm+orche` *(dispatch caller only; NOT a wire actor — wire actor remains `pm\|mgr\|orche`)* | `12 canonical leaf roles` + `mgr` (when no separate `orche` session exists) | yes (delivery lifecycle) | yes (sole writer of plan/execution rows and Done) | yes (confirmed findings) | yes as owning synthesis seat; never `APPROVE`/`REQUEST_CHANGES` | Done yes; merge per recorded policy |
+| `pm` / `pm-iteration` | `12 canonical leaf roles` (NOT `mgr` unless declared `pm+orche`) | yes (delivery lifecycle) | yes (sole writer of plan/execution rows and Done) | yes (confirmed findings) | yes as owning synthesis seat; never `APPROVE`/`REQUEST_CHANGES` | Done yes; merge per recorded policy |
+| `mgr` | `12 canonical leaf roles` (NOT `mgr`) | no | no | yes (confirmed findings) | yes as owning synthesis seat; never `APPROVE`/`REQUEST_CHANGES` | no |
 | `drt` | none (zero delegation) | scoped unit only | no | no | no | no |
 
-Methods state *how*; this matrix decides *who* may fan out seats, review, capture issues or write lifecycle rows. `pm` is never a dispatch target; a `drt` needing a second seat returns `Blocked` to its dispatcher.
+Methods state *how*; this matrix decides *who* may fan out. `execute_as` must be one of the 12 canonical leaf roles; sole exception is `mgr`, allowed only when caller is `orche` or `pm+orche`. `pm` is never a dispatch target; a `drt` needing a second seat returns `Blocked` to its dispatcher.
 
 ## 🚨 承接方：如果你是 leaf executor，先读本节！（身份锁 + 反递归红线）
 
-身份锁与零二次派发是硬门禁；完整红线、Direct invocation 与 leaf 契约 → **`references/leaf-executor-contract.md`** 与 **`mstar-roles/references/_shared/leaf-executor-core.md`** § Shared anti-recursion NEVER。
-
-> **Engine 执行范围（caller-scoped，#156）**：caller / target 判定与宿主 dispatcher binding 细节 → **`references/leaf-executor-contract.md`**。
+身份锁与零二次派发为跨模式终局门禁；红线与 leaf 契约 → **`references/leaf-executor-contract.md`**、`mstar-roles/references/_shared/leaf-executor-core.md`。
+> **Engine 执行范围（caller-scoped，#156）**：`dsh`、`opencode-v2`、`omp` 均执行共享 `DISPATCH_MATRIX` 与 caller-scoped 反递归；细节 → **`references/leaf-executor-contract.md`**。
 
 ## Decision Rules（派发硬门禁）
 
-- **Leaf identity lock（承接方）**：`delegation` 缺省即 leaf（引擎派生 `forbidden`；已退役键拒为 `document.frontmatter.unknown`）；`execute_as` 锁身份、零二次派发，需第二席位写 `## Blocked`。细则 → **`references/leaf-executor-contract.md`**、`mstar-roles/references/_shared/leaf-executor-core.md`。
+- **Leaf identity lock / terminal anti-recursion（承接方）**：`delegation` 缺省即 leaf（`forbidden`）；`execute_as` 锁身份、零二次派发。Leaf caller（`drt` 与 12 个 leaf 角色）与 empty-binding child caller 在**所有** enforcement 模式（含 `soft`）下均为**终局拒绝**，且先于 Assignment shape 校验；unknown caller 按 enforcement 分级（`hard` 阻断，`soft` 告警附恢复）。需第二席位写 `## Blocked` 回报 dispatcher → **`references/leaf-executor-contract.md`**、`mstar-roles/references/_shared/leaf-executor-core.md`。
 - **Plan 作用域与 credential 不下发（preflight 强制）**：
-  - **Inherited leaf scope:** pass the front matter `plan_id` and absolute `plan_path` / `sdd_dir` unchanged (the control harness root is derived from Git `readMainWorktree`, not a frontmatter key). Children never choose a new plan, write workflow/root/shared projections or release integration exclusion. Missing/relative/self-selected scope means dispatch incomplete.
-  - **Coordinator context never goes to a leaf:** session JSON paths/references, row revisions or full execution tokens and operation IDs stay with the primary coordinator. Leaves receive only their task scope and paths; report a mismatched Assignment without assuming workflow authority.
-  - **`pm` is never a dispatch target:** PM is the primary-session coordinator, not a subagent or a second per-row primary. Any invoke targeting pm is a dispatch defect (`skills/pm/SKILL.md` § Primary coordinator authority).
-- **调度防串扰**：只有矩阵授权身份可以增加/并行 subagent；承接方默认不得二次分派，`drt` 叶节点零二次派发。`execute_as: <role-id>` = 承接方亲自完成本单，不是再起同名 subagent。Assignment 正文中的 role 引用默认 plain id；宿主 mention hygiene 见 **`mstar-host`**。Per-task informal review 禁用 `qc-specialist*`，用 `code-reviewer`；正式 QC/acceptance 归 `mstar-review-qc`/PM。
+  - **Inherited leaf scope:** pass frontmatter `plan_id` and absolute `plan_path` / `sdd_dir` unchanged (control root comes from Git `readMainWorktree`). Children never choose a plan, write workflow/root projections or release integration exclusion. Missing/relative/self-selected scope is dispatch-incomplete.
+  - **Coordinator context never goes to a leaf:** session JSON paths/refs, row revisions, full tokens and operation IDs stay with the coordinator. Leaves receive only task scope and paths.
+  - **`pm` is never a dispatch target:** PM is the primary-session coordinator, never a subagent. Any invoke targeting `pm` is a dispatch defect (`skills/pm/SKILL.md` § Primary coordinator authority).
+- **调度防串扰**：仅矩阵授权身份可派发 subagent；承接方不得二次分派，`drt` 零二次派发。`execute_as: <role-id>` 意为亲自完成本单。Role 引用默认 plain id；mention hygiene 见 **`mstar-host`**。Per-task informal review 禁用 `qc-specialist*`，用 `code-reviewer`。
 - **PR feedback 归属**：记入 PM Task Board、路由 CI/review finding 给 owning session、仅在不可恢复时替换 owner → **`references/pr-feedback-ownership.md`**。
 
 ## 并发分派完整性门禁（PM 强制 · Evidence）

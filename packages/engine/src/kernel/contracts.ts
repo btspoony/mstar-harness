@@ -804,12 +804,11 @@ export type AssignmentBranchForms = {
   malformedDirectOn?: string;
 };
 
+/** The two QC seat ids in ascending seat index: seat N is `QC_SEAT_IDS[N - 1]`. */
+export const QC_SEAT_IDS = ["qc-specialist", "qc-specialist-2"] as const;
+
 /** Review seats whose dispatch must declare the round-bounding fields. */
-export const REVIEW_SEAT_ROLES: readonly string[] = [
-  "qc-specialist",
-  "qc-specialist-2",
-  "code-reviewer",
-];
+export const REVIEW_SEAT_ROLES: readonly string[] = [...QC_SEAT_IDS, "code-reviewer"];
 
 /** Body-label spellings of `Budget (review / QC seats)` / `Budget`. */
 export const BUDGET_LABELS: readonly string[] = ["Budget (review / QC seats)", "Budget"];
@@ -823,7 +822,7 @@ export const LAYER0_IDENTITIES = ["orche", "mgr", "pm", "drt"] as const;
 export type Layer0Identity = (typeof LAYER0_IDENTITIES)[number];
 
 /** Layer 0 identities that hold issue-write and delegation authority. */
-export const LEAD_IDENTITIES = ["orche", "mgr", "pm"] as const;
+export const DELEGATING_IDENTITIES = ["orche", "mgr", "pm"] as const;
 
 /** The coordinator seat that owns lifecycle, Done and delivery coordination. */
 export const COORDINATOR_SEAT = "pm" as const;
@@ -851,8 +850,50 @@ export const ROLE_MAPPING: readonly RoleMappingEntry[] = [
  * the mapping so no consumer keeps a second role list. */
 export const CANONICAL_ROLE_IDS: readonly string[] = ROLE_MAPPING.map((row) => row.agentId);
 
-/** The two QC seat ids in ascending seat index: seat N is `QC_SEAT_IDS[N - 1]`. */
-export const QC_SEAT_IDS = ["qc-specialist", "qc-specialist-2"] as const;
+/** Valid dispatch caller identities. `pm+orche` is a dispatch caller identity only, not a wire actor. */
+export const DISPATCH_CALLER_IDENTITIES = ["orche", "pm+orche", "mgr", "pm", "drt"] as const;
+export type DispatchCallerIdentity = (typeof DISPATCH_CALLER_IDENTITIES)[number];
+
+const DISPATCH_CALLER_IDENTITY_SET: ReadonlySet<string> = new Set(DISPATCH_CALLER_IDENTITIES);
+
+/** Executable dispatch matrix SSOT: maps each caller identity to its allowed target roles. */
+export const DISPATCH_MATRIX: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  orche: Object.freeze([...CANONICAL_ROLE_IDS, "mgr"]),
+  "pm+orche": Object.freeze([...CANONICAL_ROLE_IDS, "mgr"]),
+  pm: Object.freeze([...CANONICAL_ROLE_IDS]),
+  mgr: Object.freeze([...CANONICAL_ROLE_IDS]),
+  drt: Object.freeze([]),
+  ...Object.fromEntries(CANONICAL_ROLE_IDS.map((roleId) => [roleId, Object.freeze([] as string[])])),
+});
+
+/** Host root agent aliases mapped to a dispatch identity or `env-or-pm` fallback. */
+export const ROOT_CALLER_ALIASES: Readonly<Record<string, "orche" | "env-or-pm">> = Object.freeze({
+  orchestrator: "orche",
+  build: "env-or-pm",
+  plan: "env-or-pm",
+  main: "env-or-pm",
+});
+
+/**
+ * Parse a dispatch caller identity string, normalizing case and whitespace
+ * (including spaces around `+`). Returns `undefined` for blank or unknown values.
+ */
+export function parseDispatchIdentity(raw: string | undefined): DispatchCallerIdentity | undefined {
+  if (typeof raw !== "string") return undefined;
+  const normalized = raw
+    .trim()
+    .replace(/^@+/, "")
+    .toLowerCase()
+    .replace(/\s*\+\s*/g, "+");
+  if (normalized === "") return undefined;
+  return DISPATCH_CALLER_IDENTITY_SET.has(normalized)
+    ? (normalized as DispatchCallerIdentity)
+    : undefined;
+}
+
+export type ResolvedDispatchCaller =
+  | { known: true; identity: string; allowedTargets: readonly string[]; isLeaf: boolean }
+  | { known: false; identity: string };
 
 /** True when `rawCategory` names an audit category (tolerates suffix, rejects longer word). */
 export function isAuditTaskCategory(rawCategory: string): boolean {
@@ -869,6 +910,39 @@ export function isEvidenceCollectionTaskCategory(rawCategory: string): boolean {
 /** Normalize an `execute_as` role token (strip leading `@`, lowercase, first token before whitespace or `(`). */
 export function normalizeAssignmentRole(rawRole: string): string {
   return rawRole.trim().replace(/^@+/, "").toLowerCase().split(/[\s(]+/)[0] ?? "";
+}
+
+/**
+ * Resolve a raw caller binding through `parseDispatchIdentity`,
+ * `ROOT_CALLER_ALIASES`, and `DISPATCH_MATRIX`.
+ */
+export function resolveDispatchCaller(rawCaller: string, envIdentity?: string): ResolvedDispatchCaller {
+  const trimmed = rawCaller.trim();
+  if (trimmed === "") return { known: false, identity: "" };
+
+  const parsed = parseDispatchIdentity(trimmed);
+  if (parsed !== undefined) {
+    const allowedTargets = DISPATCH_MATRIX[parsed]!;
+    return { known: true, identity: parsed, allowedTargets, isLeaf: allowedTargets.length === 0 };
+  }
+
+  const token = normalizeAssignmentRole(trimmed);
+  const alias = Object.hasOwn(ROOT_CALLER_ALIASES, token) ? ROOT_CALLER_ALIASES[token] : undefined;
+  if (alias !== undefined) {
+    const identity =
+      alias === "orche"
+        ? "orche"
+        : (parseDispatchIdentity(envIdentity) ?? COORDINATOR_SEAT);
+    const allowedTargets = DISPATCH_MATRIX[identity]!;
+    return { known: true, identity, allowedTargets, isLeaf: allowedTargets.length === 0 };
+  }
+
+  if (Object.hasOwn(DISPATCH_MATRIX, token)) {
+    const allowedTargets = DISPATCH_MATRIX[token]!;
+    return { known: true, identity: token, allowedTargets, isLeaf: allowedTargets.length === 0 };
+  }
+
+  return { known: false, identity: token };
 }
 
 /** Shared review/audit round classification used by dispatch and document-schema. */
@@ -890,8 +964,7 @@ export function classifyReviewOrAuditRound(rawRole: string, rawCategory: string)
 }
 
 export function isReadOnlyAssignmentRole(roleId: string): boolean {
-  const role = roleId.trim().toLowerCase();
-  return role === "scout" || role === "explore" || role === "verifier";
+  return normalizeAssignmentRole(roleId) === "verifier";
 }
 
 /** Where the `enforcement` flag was declared. */

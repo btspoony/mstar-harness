@@ -15,7 +15,7 @@ Supported; shared contract → **`references/_shared/leaf-executor-core.md`** §
 
 ## Ops NEVER Rules
 
-If any item below matches, **stop** and return `Blocked` to `pm` (or the direct caller) instead of inventing delegation:
+If any item below matches, **stop** and return `Blocked` to its dispatcher (or the direct caller) instead of inventing delegation:
 
 - Anti-recursion red lines → **`references/_shared/leaf-executor-core.md`** § Shared anti-recursion NEVER.
 - **NEVER** delegate deploy/config changes, verification runs, or evidence capture to `explore`.

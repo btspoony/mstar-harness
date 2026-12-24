@@ -164,6 +164,14 @@
  * retirements; CLI and MCP names use the live inventories. Historical migration
  * docs, the `INSTALL.md` 5-series retired-command table, archived/rejected ADRs
  * and changelogs are structurally excluded.
+ * 21. docs parity — dispatch matrix parity (`checkDispatchMatrixParity`):
+ * imports `DISPATCH_MATRIX` and `CANONICAL_ROLE_IDS` directly from
+ * `packages/engine/src/kernel/contracts.ts` and verifies the
+ * `## Layer 0 identity × permission matrix` table in
+ * `skills/mstar-dispatch-gates/SKILL.md` declares every non-leaf matrix
+ * identity and matches its `May launch / dispatch` cell semantically (zero
+ * delegation for `drt`, canonical leaf role count matching
+ * `CANONICAL_ROLE_IDS.length`, and `mgr` grant/exclusion parity).
  *
  * The forward callout citation check also validates the **binary prefix**
  * of every backticked CLI
@@ -223,6 +231,7 @@ import {
 import type { ParagraphAnchoringResult } from "../packages/engine/src/domains/lint/index.ts";
 import { AUDIT_CATEGORIES } from "../packages/engine/src/domains/review-qc/index.ts";
 import { VERIFICATION_CADENCES, VERIFICATION_VERDICTS } from "../packages/engine/src/domains/workflow/verification.ts";
+import { CANONICAL_ROLE_IDS, DISPATCH_MATRIX } from "../packages/engine/src/kernel/contracts.ts";
 
 /** see packages/engine/src/domains/lint/markdown-links.ts `checkMarkdownLinks` — this
  * repository's own generated mirrors and assembled changelogs are not
@@ -3365,6 +3374,275 @@ export function checkUserFacingDocReferences(
   };
 }
 
+export const DISPATCH_MATRIX_DOC = "skills/mstar-dispatch-gates/SKILL.md";
+
+export type DispatchMatrixParityResult = {
+  identitiesChecked: number;
+  leafRoleCount: number;
+  failures: string[];
+};
+
+function splitMarkdownTableRow(line: string): string[] {
+  const cells: string[] = [];
+  let current = "";
+  let escaped = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i]!;
+    if (escaped) {
+      current += ch;
+      escaped = false;
+      continue;
+    }
+    if (ch === "\\") {
+      escaped = true;
+      current += ch;
+      continue;
+    }
+    if (ch === "|") {
+      cells.push(current.trim());
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+  cells.push(current.trim());
+  if (cells.length > 0 && cells[0] === "") cells.shift();
+  if (cells.length > 0 && cells[cells.length - 1] === "") cells.pop();
+  return cells;
+}
+
+function normalizeDispatchMatrixIdentity(cell: string): string {
+  const leadingBacktick = cell.match(/^\s*`([^`]+)`/);
+  const raw = leadingBacktick
+    ? leadingBacktick[1]!
+    : cell
+        .replace(/\*?\([^)]*\)\*?/g, "")
+        .replace(/（[^）]*）/g, "")
+        .split("/")[0] ?? "";
+  return raw.replace(/[`*]/g, "").trim().toLowerCase().replace(/\s*\+\s*/g, "+");
+}
+
+function extractDispatchMatrixTable(
+  markdown: string,
+): { found: boolean; header: string[]; rows: Array<{ line: number; cells: string[] }> } {
+  const lines = markdown.split(/\r?\n/);
+  const headingRe = /^##\s+Layer\s+0\s+identity\s*×\s*permission\s+matrix\b/i;
+  let fence: { char: string; len: number } | null = null;
+  let headingIdx = -1;
+  for (let i = 0; i < lines.length; i += 1) {
+    const nextFence = updateSimpleFence(lines[i]!, fence);
+    if (nextFence !== fence) {
+      fence = nextFence;
+      continue;
+    }
+    if (fence !== null) continue;
+    if (headingRe.test(lines[i]!.trim())) {
+      headingIdx = i;
+      break;
+    }
+  }
+  if (headingIdx === -1) return { found: false, header: [], rows: [] };
+
+  const tableLines: Array<{ line: number; text: string }> = [];
+  for (let i = headingIdx + 1; i < lines.length; i += 1) {
+    const nextFence = updateSimpleFence(lines[i]!, fence);
+    if (nextFence !== fence) {
+      fence = nextFence;
+      if (tableLines.length > 0) break;
+      continue;
+    }
+    if (fence !== null) continue;
+    const trimmed = lines[i]!.trim();
+    if (trimmed === "") {
+      if (tableLines.length > 0) break;
+      continue;
+    }
+    if (/^#{1,6}\s+/.test(trimmed)) break;
+    if (!trimmed.startsWith("|")) {
+      if (tableLines.length > 0) break;
+      continue;
+    }
+    tableLines.push({ line: i + 1, text: trimmed });
+  }
+  if (tableLines.length < 2) return { found: true, header: [], rows: [] };
+  const hasSeparator = /^\|[\s:-]+\|/.test(tableLines[1]!.text);
+  const header = splitMarkdownTableRow(tableLines[0]!.text);
+  const dataLines = hasSeparator ? tableLines.slice(2) : tableLines.slice(1);
+  return {
+    found: true,
+    header,
+    rows: dataLines.map((row) => ({ line: row.line, cells: splitMarkdownTableRow(row.text) })),
+  };
+}
+
+/**
+ * Guard 21 — dispatch matrix parity between `DISPATCH_MATRIX` /
+ * `CANONICAL_ROLE_IDS` in `packages/engine/src/kernel/contracts.ts` and the
+ * `## Layer 0 identity × permission matrix` table in
+ * `skills/mstar-dispatch-gates/SKILL.md`.
+ */
+export function checkDispatchMatrixParity(
+  repoRoot: string,
+  options?: {
+    docPath?: string;
+    matrix?: Readonly<Record<string, readonly string[]>>;
+    canonicalRoleIds?: readonly string[];
+  },
+): DispatchMatrixParityResult {
+  const docPath = options?.docPath ?? DISPATCH_MATRIX_DOC;
+  const matrix = options?.matrix ?? DISPATCH_MATRIX;
+  const canonicalRoleIds = options?.canonicalRoleIds ?? CANONICAL_ROLE_IDS;
+  const canonicalRoleSet = new Set(canonicalRoleIds);
+  const expectedIdentities = Object.keys(matrix).filter((id) => !canonicalRoleSet.has(id));
+  const expectedLeafCount = canonicalRoleIds.length;
+  const recovery = `align ${docPath} with DISPATCH_MATRIX and CANONICAL_ROLE_IDS in packages/engine/src/kernel/contracts.ts`;
+
+  let text: string;
+  try {
+    text = readFileSync(join(repoRoot, docPath), "utf8");
+  } catch (error) {
+    return {
+      identitiesChecked: 0,
+      leafRoleCount: expectedLeafCount,
+      failures: [
+        `Guard 21 dispatch-matrix-parity: ${docPath} is missing or unreadable (${(error as Error).message}) - restore ${docPath} so matrix parity can be checked`,
+      ],
+    };
+  }
+
+  const table = extractDispatchMatrixTable(text);
+  if (!table.found) {
+    return {
+      identitiesChecked: 0,
+      leafRoleCount: expectedLeafCount,
+      failures: [
+        `Guard 21 dispatch-matrix-parity: ${docPath} is missing the \`## Layer 0 identity × permission matrix\` heading - ${recovery}`,
+      ],
+    };
+  }
+  if (table.header.length === 0 || table.rows.length === 0) {
+    return {
+      identitiesChecked: 0,
+      leafRoleCount: expectedLeafCount,
+      failures: [
+        `Guard 21 dispatch-matrix-parity: ${docPath} has a missing or empty Layer 0 matrix table - ${recovery}`,
+      ],
+    };
+  }
+
+  const identityCol = table.header.findIndex((h) => h.toLowerCase() === "identity");
+  const dispatchCol = table.header.findIndex((h) => h.toLowerCase() === "may launch / dispatch");
+  const failures: string[] = [];
+  if (identityCol === -1) {
+    failures.push(
+      `Guard 21 dispatch-matrix-parity: ${docPath} matrix table is missing the "Identity" column - ${recovery}`,
+    );
+  }
+  if (dispatchCol === -1) {
+    failures.push(
+      `Guard 21 dispatch-matrix-parity: ${docPath} matrix table is missing the "May launch / dispatch" column - ${recovery}`,
+    );
+  }
+  if (failures.length > 0) {
+    return { identitiesChecked: 0, leafRoleCount: expectedLeafCount, failures };
+  }
+
+  const rowsByIdentity = new Map<string, { line: number; dispatchCell: string }>();
+  for (const row of table.rows) {
+    const id = normalizeDispatchMatrixIdentity(row.cells[identityCol] ?? "");
+    if (id === "") continue;
+    const prev = rowsByIdentity.get(id);
+    if (prev !== undefined) {
+      failures.push(
+        `Guard 21 dispatch-matrix-parity: ${docPath}:${row.line} duplicates row for identity "${id}" (already on line ${prev.line}) - keep one row per identity and ${recovery}`,
+      );
+      continue;
+    }
+    rowsByIdentity.set(id, { line: row.line, dispatchCell: row.cells[dispatchCol] ?? "" });
+  }
+
+  const grantsMgrRe = /\+\s*`?mgr`?(?![A-Za-z0-9_-])/i;
+  const negatesMgrRe = /\bnot\s+`?mgr`?(?![A-Za-z0-9_-])/i;
+  const mentionsMgrRe = /(?<![A-Za-z0-9_-])`?mgr`?(?![A-Za-z0-9_-])/i;
+  const canonicalRolesRe = /\b(\d+)\s+canonical\s+leaf\s+roles?\b/gi;
+  const anyCanonicalRolesRe = /\bcanonical\s+leaf\s+roles?\b/i;
+
+  let identitiesChecked = 0;
+  for (const identity of expectedIdentities) {
+    const row = rowsByIdentity.get(identity);
+    if (!row) {
+      failures.push(
+        `Guard 21 dispatch-matrix-parity: ${docPath} is missing row for DISPATCH_MATRIX identity "${identity}" - ${recovery}`,
+      );
+      continue;
+    }
+    identitiesChecked += 1;
+    const allowedTargets = matrix[identity] ?? [];
+    const cell = row.dispatchCell;
+    const cellGrantsMgr = grantsMgrRe.test(cell);
+    const cellNegatesMgr = negatesMgrRe.test(cell);
+    const cellMentionsMgr = mentionsMgrRe.test(cell);
+
+    if (allowedTargets.length === 0) {
+      if (!/\bnone\b/i.test(cell)) {
+        failures.push(
+          `Guard 21 dispatch-matrix-parity: ${docPath}:${row.line} row "${identity}" must declare "none" (DISPATCH_MATRIX allows 0 targets) - ${recovery}`,
+        );
+      }
+      if (anyCanonicalRolesRe.test(cell)) {
+        failures.push(
+          `Guard 21 dispatch-matrix-parity: ${docPath}:${row.line} row "${identity}" claims canonical leaf roles, but DISPATCH_MATRIX allows 0 targets - ${recovery}`,
+        );
+      }
+      if (cellGrantsMgr) {
+        failures.push(
+          `Guard 21 dispatch-matrix-parity: ${docPath}:${row.line} row "${identity}" claims "+ mgr", but DISPATCH_MATRIX allows 0 targets - ${recovery}`,
+        );
+      }
+      continue;
+    }
+
+    const allowsAllCanonical =
+      expectedLeafCount > 0 && canonicalRoleIds.every((roleId) => allowedTargets.includes(roleId));
+    if (allowsAllCanonical) {
+      const countMatches = [...cell.matchAll(canonicalRolesRe)];
+      if (countMatches.length === 0) {
+        failures.push(
+          `Guard 21 dispatch-matrix-parity: ${docPath}:${row.line} row "${identity}" must declare "${expectedLeafCount} canonical leaf roles" to match DISPATCH_MATRIX - ${recovery}`,
+        );
+      } else {
+        for (const match of countMatches) {
+          const declaredCount = Number(match[1]);
+          if (declaredCount !== expectedLeafCount) {
+            failures.push(
+              `Guard 21 dispatch-matrix-parity: ${docPath}:${row.line} row "${identity}" declares "${match[0]}", but CANONICAL_ROLE_IDS has ${expectedLeafCount} entries - ${recovery}`,
+            );
+          }
+        }
+      }
+    }
+
+    const allowsMgr = allowedTargets.includes("mgr");
+    if (allowsMgr) {
+      if (!cellGrantsMgr || cellNegatesMgr) {
+        failures.push(
+          `Guard 21 dispatch-matrix-parity: ${docPath}:${row.line} row "${identity}" must allow "+ \`mgr\`" without negating it to match DISPATCH_MATRIX - ${recovery}`,
+        );
+      }
+    } else if (cellGrantsMgr) {
+      failures.push(
+        `Guard 21 dispatch-matrix-parity: ${docPath}:${row.line} row "${identity}" claims "+ mgr", but DISPATCH_MATRIX does not allow "mgr" - ${recovery}`,
+      );
+    } else if (cellMentionsMgr && !cellNegatesMgr) {
+      failures.push(
+        `Guard 21 dispatch-matrix-parity: ${docPath}:${row.line} row "${identity}" mentions "mgr" without negating it, but DISPATCH_MATRIX does not allow "mgr" - ${recovery}`,
+      );
+    }
+  }
+
+  return { identitiesChecked, leafRoleCount: expectedLeafCount, failures };
+}
+
 function reportOversizedTests(): void {
   for (const { file, lines } of findOversizedTestFiles(root)) {
     console.warn(`advisory: oversized test file ${file} (${lines} lines; threshold 2000)`);
@@ -3939,6 +4217,10 @@ if (import.meta.main) {
   const userFacingDocs = checkUserFacingDocReferences(root, { cliCommands, binNames });
   for (const row of userFacingDocs.failures) fail(row);
 
+  /* see scripts/drift-lint.ts § 21 — dispatch matrix parity */
+  const dispatchMatrix = checkDispatchMatrixParity(root);
+  for (const row of dispatchMatrix.failures) fail(row);
+
 /* ------------------------------------------------------------------ */
 /* Guard 14: gate-surface self-approval (allowlists + budget manifest) */
 /* ------------------------------------------------------------------ */
@@ -4032,6 +4314,12 @@ if (import.meta.main) {
       ? "OK"
       : `FAIL (${userFacingDocs.failures.length} violation${userFacingDocs.failures.length === 1 ? "" : "s"})`
   }`;
+
+  const dispatchMatrixSummary = `Guard 21 dispatch matrix parity ${dispatchMatrix.identitiesChecked} identities, ${dispatchMatrix.leafRoleCount} leaf roles, ${
+    dispatchMatrix.failures.length === 0
+      ? "OK"
+      : `FAIL (${dispatchMatrix.failures.length} violation${dispatchMatrix.failures.length === 1 ? "" : "s"})`
+  }`;
   reportOversizedTests();
   reportRuleDuplication(ruleDuplication);
   reportParagraphAnchoring(paragraphAnchoring);
@@ -4039,12 +4327,12 @@ if (import.meta.main) {
     console.error(`drift-lint: ${failures.length} violation(s) found\n`);
     for (const f of failures) console.error(`  ✗ ${f}`);
     console.error(
-      `\nchecked ${calloutsChecked} Engine-check callouts (${cliCitationsChecked} CLI citations prefix-checked against ${binNames.length} declared bins; ${useCliScan.filesScanned} use-cli skill files with ${useCliScan.cliCitationsChecked} full-text citations) against ${unionExports.size} engine exports and ${cliCommands.size} CLI commands; ${categoryTokensChecked} audit category tokens; README bilingual pairing ${bilingualStatus}; ${ephemeralFilesScanned} skill files (${ephemeralCitationsFound} ephemeral citations); ${rolesSummary}; ${fiveQuestion.checked} runtime mstar-* skills pass five-question lint (${fiveQuestion.failures.length} violations); provenance scan ${provenance.filesScanned} repo text files (${provenance.citationsFound} provenance citations); ${markdownLinksSummary}; ${skillBudgetsSummary}; ${ruleDuplicationSummary}; ${paragraphAnchoringSummary}; ${adrSummary}; ${skillIndexSummary}; ${referenceSummary}; ${retiredStageSummary}; ${verifyVerdictsSummary}; ${orcheCarriersSummary}; ${proposedAdrSummary}; ${userFacingDocsSummary}; ${gateSurfaceSummary}`,
+      `\nchecked ${calloutsChecked} Engine-check callouts (${cliCitationsChecked} CLI citations prefix-checked against ${binNames.length} declared bins; ${useCliScan.filesScanned} use-cli skill files with ${useCliScan.cliCitationsChecked} full-text citations) against ${unionExports.size} engine exports and ${cliCommands.size} CLI commands; ${categoryTokensChecked} audit category tokens; README bilingual pairing ${bilingualStatus}; ${ephemeralFilesScanned} skill files (${ephemeralCitationsFound} ephemeral citations); ${rolesSummary}; ${fiveQuestion.checked} runtime mstar-* skills pass five-question lint (${fiveQuestion.failures.length} violations); provenance scan ${provenance.filesScanned} repo text files (${provenance.citationsFound} provenance citations); ${markdownLinksSummary}; ${skillBudgetsSummary}; ${ruleDuplicationSummary}; ${paragraphAnchoringSummary}; ${adrSummary}; ${skillIndexSummary}; ${referenceSummary}; ${retiredStageSummary}; ${verifyVerdictsSummary}; ${orcheCarriersSummary}; ${proposedAdrSummary}; ${userFacingDocsSummary}; ${dispatchMatrixSummary}; ${gateSurfaceSummary}`,
     );
     process.exit(1);
   }
 
   console.log(
-    `drift-lint: OK — ${calloutsChecked} Engine-check callouts reference real exports (${unionExports.size}) and CLI commands (${cliCommands.size}); ${cliCitationsChecked} CLI citations prefix-checked against ${binNames.length} declared bins (${useCliScan.filesScanned} use-cli skill files, ${useCliScan.cliCitationsChecked} full-text citations); engine spec citations resolve; ${categoryTokensChecked} audit category tokens match AUDIT_CATEGORIES; README bilingual pairing ${bilingualStatus}; ${ephemeralFilesScanned} skill files clean of ephemeral citations; ${rolesSummary}; ${fiveQuestion.checked} runtime mstar-* skills pass five-question lint (${fiveQuestion.failures.length} violations); provenance scan ${provenance.filesScanned} repo text files (${provenance.citationsFound} provenance citations); ${markdownLinksSummary}; ${skillBudgetsSummary}; ${ruleDuplicationSummary}; ${paragraphAnchoringSummary}; ${adrSummary}; ${skillIndexSummary}; ${referenceSummary}; ${retiredStageSummary}; ${verifyVerdictsSummary}; ${orcheCarriersSummary}; ${proposedAdrSummary}; ${userFacingDocsSummary}; ${gateSurfaceSummary}`,
+    `drift-lint: OK — ${calloutsChecked} Engine-check callouts reference real exports (${unionExports.size}) and CLI commands (${cliCommands.size}); ${cliCitationsChecked} CLI citations prefix-checked against ${binNames.length} declared bins (${useCliScan.filesScanned} use-cli skill files, ${useCliScan.cliCitationsChecked} full-text citations); engine spec citations resolve; ${categoryTokensChecked} audit category tokens match AUDIT_CATEGORIES; README bilingual pairing ${bilingualStatus}; ${ephemeralFilesScanned} skill files clean of ephemeral citations; ${rolesSummary}; ${fiveQuestion.checked} runtime mstar-* skills pass five-question lint (${fiveQuestion.failures.length} violations); provenance scan ${provenance.filesScanned} repo text files (${provenance.citationsFound} provenance citations); ${markdownLinksSummary}; ${skillBudgetsSummary}; ${ruleDuplicationSummary}; ${paragraphAnchoringSummary}; ${adrSummary}; ${skillIndexSummary}; ${referenceSummary}; ${retiredStageSummary}; ${verifyVerdictsSummary}; ${orcheCarriersSummary}; ${proposedAdrSummary}; ${userFacingDocsSummary}; ${dispatchMatrixSummary}; ${gateSurfaceSummary}`,
   );
 }

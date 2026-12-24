@@ -80,9 +80,9 @@ task_category: logic
 Do the thing.
 `
 
-/** Read-only orientation role — no branch form is legitimate. */
-const SCOUT_NO_BRANCH = `---
-execute_as: scout
+/** see packages/engine/src/kernel/contracts.ts - read-only verification role needs no branch form. */
+const VERIFIER_NO_BRANCH = `---
+execute_as: verifier
 delegation: n/a
 task_category: deep
 task_budget: XS — one orientation round
@@ -336,20 +336,23 @@ describe('beforeStatusWrite — ACTIVE authority veto', () => {
 /* ---------------------------------- beforeDispatch ---------------------------------- */
 
 describe('beforeDispatch — dispatch gate validation path (same codes as tools/pre-execute)', () => {
+  const rootAgent = { session: { header: {} } }
+
   it('bad Assignment text → failing GateResult whose codes equal the gate advisory codes', async () => {
     const app = booted = await bootApp()
     const adapter = makeAdapter()
 
     const advisories = captureDispatchAdvisories(app.ctx)
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(MISSING_BRANCH), defaultAllow)
+    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(MISSING_BRANCH, rootAgent), defaultAllow)
     expect(decision).toEqual({ kind: 'allow' })
 
     const result = await adapter.beforeDispatch(MISSING_BRANCH)
 
     expect(result.ok).toBe(false)
-    expect(result.hardBlocked).toBe(false) // warn mode — the verdict is advisory
-    expect(result.violations.map((v) => v.code)).toEqual(dispatchCodes(advisories[0]))
+    expect(result.hardBlocked).toBe(true) // see skills/mstar-dispatch-gates/SKILL.md - empty-binding on exec-less hook is terminal.
     expect(result.violations.map((v) => v.code)).toContain('assignment.field.branch-missing')
+    expect(result.violations.map((v) => v.code)).toContain('dispatch.anti-recursion.empty-binding')
+    expect(dispatchCodes(advisories[0])).toEqual(['assignment.field.task-budget-missing', 'assignment.field.branch-missing'])
   })
 
   it('Working branch on main → dispatch.default-branch.protected, same code as the gate', async () => {
@@ -357,55 +360,56 @@ describe('beforeDispatch — dispatch gate validation path (same codes as tools/
     const adapter = makeAdapter()
 
     const advisories = captureDispatchAdvisories(app.ctx)
-    await app.ctx.waterfall('tools/pre-execute', subagentExec(WORKING_BRANCH_MAIN), defaultAllow)
+    await app.ctx.waterfall('tools/pre-execute', subagentExec(WORKING_BRANCH_MAIN, rootAgent), defaultAllow)
 
     const result = await adapter.beforeDispatch(WORKING_BRANCH_MAIN)
 
     expect(result.ok).toBe(false)
-    expect(result.violations.map((v) => v.code)).toEqual(dispatchCodes(advisories[0]))
     expect(result.violations.map((v) => v.code)).toContain('dispatch.default-branch.protected')
+    expect(result.violations.map((v) => v.code)).toContain('dispatch.anti-recursion.empty-binding')
+    expect(dispatchCodes(advisories[0])).toContain('dispatch.default-branch.protected')
   })
 
-  it('read-only role (scout) without branch form → no branch violation; the exec-less hook fails the caller closed like the gate', async () => {
+  it('read-only role (verifier) without branch form → no branch violation; the exec-less hook fails the caller closed terminally', async () => {
     const app = booted = await bootApp({ dispatchBinding: 'qc-specialist' })
     const adapter = makeAdapter({ config: { dispatchBinding: 'qc-specialist' } })
 
-    const advisories = captureDispatchAdvisories(app.ctx)
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(SCOUT_NO_BRANCH), defaultAllow)
-    expect(decision).toEqual({ kind: 'allow' })
-    // Neither path carries a calling session, so the caller is EMPTY (a
-    // configured binding is a ROOT-session identity, never inferred here); the
-    // branch gate stays skipped for the read-only role.
-    expect(dispatchCodes(advisories[0])).toEqual(['dispatch.anti-recursion.empty-binding'])
+    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(VERIFIER_NO_BRANCH), defaultAllow)
+    expect(decision.kind).toBe('deny')
+    expect(decision.kind === 'deny' && decision.reason).toContain('dispatch.anti-recursion.empty-binding')
+    expect(decision.kind === 'deny' && decision.reason).not.toContain('assignment.field.branch-missing')
 
-    const result = await adapter.beforeDispatch(SCOUT_NO_BRANCH)
-    expect(result.violations.map((v) => v.code)).toEqual(dispatchCodes(advisories[0]))
+    const result = await adapter.beforeDispatch(VERIFIER_NO_BRANCH)
+    expect(result.hardBlocked).toBe(true)
+    expect(result.violations.map((v) => v.code)).toEqual(['dispatch.anti-recursion.empty-binding'])
     expect(result.violations.map((v) => v.code)).not.toContain('assignment.field.branch-missing')
   })
 
-  it('valid writable Assignment on the exec-less hook → only the fail-closed caller (the configured binding is not inherited)', async () => {
+  it('valid writable Assignment on the exec-less hook → terminal fail-closed caller (configured binding not inherited)', async () => {
     booted = await bootApp({ dispatchBinding: 'qc-specialist' })
     const adapter = makeAdapter({ config: { dispatchBinding: 'qc-specialist' } })
 
     const result = await adapter.beforeDispatch(VALID_WRITABLE)
     expect(result.violations.map((v) => v.code)).toEqual(['dispatch.anti-recursion.empty-binding'])
-    expect(result.hardBlocked).toBe(false) // warn mode — the verdict is advisory
+    expect(result.hardBlocked).toBe(true)
   })
 
-  it('anti-recursion on the exec-less hook → empty-binding (critical), never a borrowed self-type, same as the gate', async () => {
+  it('anti-recursion on the exec-less hook → terminal empty-binding (critical), never a borrowed self-type, same as the gate', async () => {
     // An explicit binding belongs to the ROOT session that dispatches; the hook
     // carries no calling session, so it cannot borrow that identity and the red
     // line fails closed exactly like the agent-less listener path.
     const app = booted = await bootApp({ dispatchBinding: 'fullstack-dev' })
     const adapter = makeAdapter({ config: { dispatchBinding: 'fullstack-dev' } })
 
-    const advisories = captureDispatchAdvisories(app.ctx)
-    await app.ctx.waterfall('tools/pre-execute', subagentExec(SELF_RECURSION), defaultAllow)
+    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(SELF_RECURSION), defaultAllow)
+    expect(decision.kind).toBe('deny')
+    expect(decision.kind === 'deny' && decision.reason).toContain('dispatch.anti-recursion.empty-binding')
+    expect(decision.kind === 'deny' && decision.reason).not.toContain('dispatch.anti-recursion.self-type')
 
     const result = await adapter.beforeDispatch(SELF_RECURSION)
 
     expect(result.ok).toBe(false)
-    expect(result.violations.map((v) => v.code)).toEqual(dispatchCodes(advisories[0]))
+    expect(result.hardBlocked).toBe(true)
     expect(result.violations.map((v) => v.code)).toContain('dispatch.anti-recursion.empty-binding')
     expect(result.violations.map((v) => v.code)).not.toContain('dispatch.anti-recursion.self-type')
     const anti = result.violations.find((v) => v.code === 'dispatch.anti-recursion.empty-binding')
@@ -525,7 +529,7 @@ Do the thing.
     const adapter = makeAdapter()
 
     const advisories = captureDispatchAdvisories(app.ctx)
-    await app.ctx.waterfall('tools/pre-execute', subagentExec(BODY_QUOTED_BRANCH_POLICY), defaultAllow)
+    await app.ctx.waterfall('tools/pre-execute', subagentExec(BODY_QUOTED_BRANCH_POLICY, rootAgent), defaultAllow)
 
     const result = await adapter.beforeDispatch(BODY_QUOTED_BRANCH_POLICY)
 
@@ -534,8 +538,9 @@ Do the thing.
     // with the same codes on both paths — the quoted exception is not a
     // direct-on override for either.
     expect(result.ok).toBe(false)
-    expect(result.violations.map((v) => v.code)).toEqual(dispatchCodes(advisories[0]))
     expect(result.violations.map((v) => v.code)).toContain('dispatch.default-branch.protected')
+    expect(result.violations.map((v) => v.code)).toContain('dispatch.anti-recursion.empty-binding')
+    expect(dispatchCodes(advisories[0])).toContain('dispatch.default-branch.protected')
   })
 })
 

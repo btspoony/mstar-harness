@@ -1,51 +1,18 @@
 /**
- * The dsh-side coordinator-seat derivation — derived from the same
- * `getCommandDefinitions` corpus as `packages/commands/src/coordinator-seat.ts`
- * and pinned to it by `tests/leaf-seat.spec.ts`.
+ * The dsh-side coordinator-seat index built from `getCommandDefinitions` and
+ * the shared `isSeatDefinition` / `actionOf` rule in
+ * `packages/commands/src/coordinator-seat.ts`.
  * see packages/commands/src/coordinator-seat.ts
- *
- * The rule (identical on both sides): a command is a coordinator-seat command
- * when it establishes or replaces a seat (`workflow.resume`, `plan.run`, `plan.done`,
- * `session.run`) or writes workflow-scope delivery,
- * lifecycle, adoption or coordinator-ledger state — every action of the
- * `workflow` family (except the declared leaf-readable `workflow.status`),
- * plus `iteration.run` and `worktree.register`. Naming the whole family is
- * deliberate: a workflow action added later is refused for a leaf the moment
- * it publishes, instead of waiting for someone to remember this file.
  *
  * The host guard sees only the published MCP tool name (`mstar_<family>`, the
  * fold `packages/cli/src/mcp/fold.ts` publishes with) plus the call's `action`,
  * so both are folded back to a command id here.
  */
-import { getCommandDefinitions, type CommandDefinition } from '@mstar-harness/commands'
-
-const SEAT_FAMILIES: readonly string[] = ['workflow']
-
-/** Family → the coordinator-seat actions of an otherwise leaf-reachable family. */
-const SEAT_ACTIONS: Readonly<Record<string, readonly string[]>> = {
-  plan: ['run', 'done'],
-  session: ['run'],
-  iteration: ['run'],
-  worktree: ['register'],
-}
+import { actionOf, getCommandDefinitions, isSeatDefinition, type CommandDefinition } from '@mstar-harness/commands'
 
 /** The family a definition publishes under — its authored CLI path segment. */
 function familyOf(definition: CommandDefinition): string {
   return definition.cli.path[0] ?? definition.id.split('.')[0]!
-}
-
-/** see packages/commands/src/coordinator-seat.ts — the action a command id publishes inside its family (`workflow.config` → `config`). */
-function actionOf(commandId: string): string {
-  const dot = commandId.indexOf('.')
-  return dot === -1 ? commandId : commandId.slice(dot + 1)
-}
-
-function isSeatDefinition(definition: CommandDefinition): boolean {
-  // The workflow family is coordinator-only except its one declared leaf read;
-  // the commands rule carries the same exception. see packages/commands/src/coordinator-seat.ts
-  if (definition.id === 'workflow.status') return false
-  const family = familyOf(definition)
-  return SEAT_FAMILIES.includes(family) || (SEAT_ACTIONS[family] ?? []).includes(actionOf(definition.id))
 }
 
 type SeatIndex = ReadonlyMap<string, ReadonlyMap<string, string>>

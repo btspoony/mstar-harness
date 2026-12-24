@@ -853,7 +853,7 @@ describe("validateDocumentFrontmatter — exactly one branch form for writable a
   });
 
   test("read-only role without any branch form passes", () => {
-    const fm = "execute_as: explore\ndelegation: forbidden\ntask_category: logic\ntask_budget: XS";
+    const fm = "execute_as: verifier\ndelegation: forbidden\ntask_category: logic\ntask_budget: XS";
     const gate = validateDocumentFrontmatter("assignment", doc(fm), "assignment");
     expect(gate.ok).toBe(true);
   });

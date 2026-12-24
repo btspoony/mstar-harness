@@ -12,7 +12,7 @@
  * No barrel: importers name this module by explicit relative path.
  */
 import { dirname } from 'node:path'
-import { isReadOnlyAssignmentRole, LAYER0_IDENTITIES } from '@mstar-harness/engine/kernel'
+import { isReadOnlyAssignmentRole, parseDispatchIdentity } from '@mstar-harness/engine/kernel'
 import {
   assignmentFrontmatterEntries,
   composeDispatchGate,
@@ -95,18 +95,15 @@ function isAuthorizedMgrChild(config: Config, agent: unknown): boolean {
 }
 
 /**
- * The Layer 0 seat a host declares for a ROOT session through the
- * `MSTAR_SESSION_IDENTITY` environment seam. Only the four Layer 0 identities
- * are accepted; a blank or unknown value is ignored so the caller falls
- * through to the coordinator-seat default instead of trusting an unrecognized
- * label.
+ * The dispatch identity a host declares for a ROOT session through the
+ * `MSTAR_SESSION_IDENTITY` environment seam (`orche` / `pm+orche` / `mgr` /
+ * `pm` / `drt`; case and whitespace normalized). `pm+orche` is dispatch-only,
+ * not a wire actor. Blank or unknown values return undefined so the caller falls
+ * through to `ROOT_SESSION_DISPATCH_BINDING` (`pm`).
  * see packages/engine/src/kernel/contracts.ts
  */
 function rootSessionIdentity(): string | undefined {
-  const raw = process.env.MSTAR_SESSION_IDENTITY
-  if (typeof raw !== 'string') return undefined
-  const identity = raw.trim().toLowerCase()
-  return (LAYER0_IDENTITIES as readonly string[]).includes(identity) ? identity : undefined
+  return parseDispatchIdentity(process.env.MSTAR_SESSION_IDENTITY)
 }
 
 /**
@@ -114,7 +111,7 @@ function rootSessionIdentity(): string | undefined {
  * session, never invented:
  *
  * 1. an unresolvable session (no `session.header`) → EMPTY, failing closed
- *    with `dispatch.anti-recursion.empty-binding`;
+ *    terminally with `dispatch.anti-recursion.empty-binding` in every mode;
  * 2. an authorized direct `mgr` child session (host-stamped `agentPreset`
  *    matching `config.rolePresets.mgr`, or `'mgr'` when unconfigured, at
  *    direct child depth) → `MGR_CHILD_DISPATCH_BINDING` (`'mgr'`), ignoring
@@ -122,18 +119,22 @@ function rootSessionIdentity(): string | undefined {
  *    cannot recursively dispatch `mgr` (`dispatch.anti-recursion.self-type`);
  * 3. every other CHILD session (`drt` leaf, arbitrary child, grandchild,
  *    non-subagent origin) → EMPTY, whatever `dispatchBinding` says;
- * 4. a ROOT session → an explicit `dispatchBinding` wins verbatim (blank
- *    fails closed), else the root session identity from
- *    `MSTAR_SESSION_IDENTITY` when it names a Layer 0 identity (`orche` /
- *    `mgr` / `pm` / `drt`; blank or unknown falls through), else
- *    `ROOT_SESSION_DISPATCH_BINDING` (`pm`).
+ * 4. a ROOT session → an explicit `dispatchBinding` wins (normalized via
+ *    `parseDispatchIdentity` when recognized; blank stays blank and fails
+ *    closed; unknown stays verbatim so `antiRecursionPrecheck` emits
+ *    `dispatch.caller.unknown`), else `MSTAR_SESSION_IDENTITY` when it names a
+ *    dispatch identity (`orche` / `pm+orche` / `mgr` / `pm` / `drt`; `pm+orche`
+ *    is dispatch-only, not a wire actor), else `ROOT_SESSION_DISPATCH_BINDING`
+ *    (`pm`). Unauthorized `pm` → `mgr` is refused terminally with both recovery
+ *    exits (`pm+orche` or `orche`); leaf/`drt`/empty-binding callers are
+ *    refused terminally in all enforcement modes.
  */
 export function dispatchCallerOf(config: Config, agent: unknown): string {
   const lineage = callingSessionOf(agent)
   if (lineage === 'unresolvable') return ''
   if (lineage === 'child') return isAuthorizedMgrChild(config, agent) ? MGR_CHILD_DISPATCH_BINDING : ''
   const explicit = liveConfigValue(config.dispatchBinding)
-  if (explicit !== undefined) return explicit
+  if (explicit !== undefined) return parseDispatchIdentity(explicit) ?? explicit
   return rootSessionIdentity() ?? ROOT_SESSION_DISPATCH_BINDING
 }
 
@@ -221,7 +222,7 @@ export async function dispatchGateCore(
     ...worktreeL2Violations(entries),
     ...await worktreeL1Violations(harnessDir, entries, decision?.planId ?? planIdOfEntries(entries), hint, activeSource),
   ]
-  // Read-only roles (scout/explore) skip the branch-form gate entirely;
+  // Read-only roles (`verifier`) skip the branch-form gate entirely;
   // the role is the parsed front matter field of the document.
   // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md
   const writable = isReadOnlyAssignmentRole(parseAssignmentFieldsFromFrontmatter(entries).executeAs ?? '') ? false : undefined
@@ -241,6 +242,7 @@ export async function dispatchGateCore(
   violations.push(
     ...composeDispatchGate(text, {
       caller: dispatchCallerOf(config, callerAgent),
+      envIdentity: process.env.MSTAR_SESSION_IDENTITY,
       callerRequired: true,
       writable,
       entries,

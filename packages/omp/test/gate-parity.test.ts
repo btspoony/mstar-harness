@@ -691,3 +691,178 @@ describe("omp Gate-2 — target-role parity, subagent anti-recursion, and ctx.cw
   });
 });
 
+describe("omp Gate-2 — dispatch-matrix parity", () => {
+  let root = "";
+  let harness = "";
+  let previousCwd = "";
+  beforeAll(() => {
+    const base = mkdtempSync(join(tmpdir(), "omp-gate2-matrix-"));
+    root = join(base, "repo");
+    mkdirSync(root, { recursive: true });
+    harness = join(root, ".mstar");
+    mkdirSync(join(harness, "assignments"), { recursive: true });
+    writeFileSync(join(harness, "status.json"), VALID_STATUS);
+    writeCompass(harness, "soft");
+    gitInit(root);
+    previousCwd = process.cwd();
+    process.chdir(root);
+  });
+  afterAll(() => {
+    process.chdir(previousCwd);
+    rmSync(join(root, ".."), { recursive: true, force: true });
+  });
+
+  const makeAssignment = (executeAs: string, extra = "", withBranch = true): string => [
+    "---",
+    `execute_as: ${executeAs}`,
+    "delegation: forbidden",
+    "task_category: logic",
+    ...(withBranch ? ["working_branch: feature/omp-matrix-test"] : []),
+    "task_budget: S — one focused round",
+    ...(extra ? [extra] : []),
+    "---",
+    "",
+    "## Assignment",
+    "",
+    "Execute the task.",
+  ].join("\n");
+
+  const withEnv = async (value: string | undefined, fn: () => Promise<void>) => {
+    const prev = process.env.MSTAR_SESSION_IDENTITY;
+    if (value === undefined) delete process.env.MSTAR_SESSION_IDENTITY;
+    else process.env.MSTAR_SESSION_IDENTITY = value;
+    try {
+      await fn();
+    } finally {
+      if (prev === undefined) delete process.env.MSTAR_SESSION_IDENTITY;
+      else process.env.MSTAR_SESSION_IDENTITY = prev;
+    }
+  };
+
+  function gate2(): { handler: (event: unknown, ctx?: unknown) => Promise<unknown>; warnings: string[] } {
+    const warnings: string[] = [];
+    let handler: ((event: unknown, ctx?: unknown) => Promise<unknown>) | undefined;
+    mstarGates({
+      on: (_event: string, fn: (event: unknown, ctx?: unknown) => Promise<unknown>) => {
+        handler = fn;
+      },
+      logger: { warn: (m: string) => warnings.push(m), error: () => undefined },
+    } as never);
+    if (handler === undefined) throw new Error("handler was not registered");
+    return { handler, warnings };
+  }
+
+  test("admits allowed DISPATCH_MATRIX pairs including main default and pm+orche", async () => {
+    const cases: Array<[string, string | undefined, string, string]> = [
+      ["orche", undefined, "mgr", makeAssignment("mgr")],
+      ["pm+orche", undefined, "mgr", makeAssignment("mgr")],
+      ["pm", undefined, "verifier", makeAssignment("verifier", "", false)],
+      ["pm", undefined, "fullstack-dev", makeAssignment("fullstack-dev")],
+      ["mgr", undefined, "verifier", makeAssignment("verifier", "", false)],
+      ["main", undefined, "fullstack-dev", makeAssignment("fullstack-dev")],
+      ["main", "pm+orche", "mgr", makeAssignment("mgr")],
+    ];
+    for (const [agentName, env, target, task] of cases) {
+      await withEnv(env, async () => {
+        const gate = gate2();
+        const result = await gate.handler(
+          { toolName: "task", input: { name: "t", agent: target, task } },
+          { cwd: root, agent: { kind: "main", id: "Main", name: agentName, depth: 0 } },
+        );
+        expect(result).toBeUndefined();
+      });
+    }
+  });
+
+  test("terminally refuses leaf, drt, and empty callers on plain non-Assignment prompts in soft and hard modes", async () => {
+    const cases: Array<[{ kind: "main" | "sub"; name: string }, string | undefined, string]> = [
+      [{ kind: "sub", name: "fullstack-dev" }, undefined, "dispatch.anti-recursion.zero-delegation"],
+      [{ kind: "sub", name: "verifier" }, undefined, "dispatch.anti-recursion.zero-delegation"],
+      [{ kind: "main", name: "drt" }, undefined, "dispatch.anti-recursion.zero-delegation"],
+      [{ kind: "main", name: "main" }, "drt", "dispatch.anti-recursion.zero-delegation"],
+      [{ kind: "sub", name: "sub" }, undefined, "dispatch.anti-recursion.empty-binding"],
+    ];
+    for (const [agent, env, expectedCode] of cases) {
+      await withEnv(env, async () => {
+        for (const mode of ["soft", "hard"] as const) {
+          writeCompass(harness, mode);
+          try {
+            const gate = gate2();
+            const result = (await gate.handler(
+              { toolName: "task", input: { name: "t", agent: "verifier", task: "just search src/" } },
+              { cwd: root, agent: { ...agent, id: "a", depth: agent.kind === "sub" ? 1 : 0 } },
+            )) as { block: boolean; reason: string } | undefined;
+            expect(result?.block).toBe(true);
+            expect(result?.reason).toContain(expectedCode);
+          } finally {
+            writeCompass(harness, "soft");
+          }
+        }
+      });
+    }
+  });
+
+  test("terminally refuses disallowed targets and unauthorized pm -> mgr in both soft and hard modes", async () => {
+    const cases: Array<[string, string]> = [
+      ["orche", "pm"],
+      ["pm", "orche"],
+      ["pm", "pm-iteration"],
+      ["pm", "drt"],
+      ["pm", "explore"],
+      ["pm", "scout"],
+      ["pm", "unknown"],
+    ];
+    for (const mode of ["soft", "hard"] as const) {
+      writeCompass(harness, mode);
+      try {
+        for (const [caller, target] of cases) {
+          const gate = gate2();
+          const result = (await gate.handler(
+            { toolName: "task", input: { name: "t", agent: target, task: makeAssignment(target) } },
+            { cwd: root, agent: { kind: "main", id: "Main", name: caller, depth: 0 } },
+          )) as { block: boolean; reason: string } | undefined;
+          expect(result?.block).toBe(true);
+          expect(result?.reason).toContain("dispatch.target.invalid");
+        }
+        const gate = gate2();
+        const pmToMgr = (await gate.handler(
+          { toolName: "task", input: { name: "t", agent: "mgr", task: makeAssignment("mgr") } },
+          { cwd: root, agent: { kind: "main", id: "Main", name: "pm", depth: 0 } },
+        )) as { block: boolean; reason: string } | undefined;
+        expect(pmToMgr?.block).toBe(true);
+        expect(pmToMgr?.reason).toContain("dispatch.target.mgr-unauthorized");
+        expect(pmToMgr?.reason).toContain("pm+orche");
+        expect(pmToMgr?.reason).toContain("orche");
+      } finally {
+        writeCompass(harness, "soft");
+      }
+    }
+  });
+
+  test("unknown caller warns non-terminally in soft mode and blocks in hard mode", async () => {
+    const soft = gate2();
+    expect(
+      await soft.handler(
+        { toolName: "task", input: { name: "t", agent: "fullstack-dev", task: makeAssignment("fullstack-dev") } },
+        { cwd: root, agent: { kind: "main", id: "Main", name: "rogue-caller", depth: 0 } },
+      ),
+    ).toBeUndefined();
+    expect(soft.warnings.join("\n")).toContain("dispatch.caller.unknown");
+    expect(soft.warnings.join("\n")).toContain("fix:");
+
+    writeCompass(harness, "hard");
+    try {
+      const hard = gate2();
+      const blocked = (await hard.handler(
+        { toolName: "task", input: { name: "t", agent: "fullstack-dev", task: makeAssignment("fullstack-dev") } },
+        { cwd: root, agent: { kind: "main", id: "Main", name: "rogue-caller", depth: 0 } },
+      )) as { block: boolean; reason: string } | undefined;
+      expect(blocked?.block).toBe(true);
+      expect(blocked?.reason).toContain("dispatch.caller.unknown");
+      expect(blocked?.reason).toContain("fix:");
+    } finally {
+      writeCompass(harness, "soft");
+    }
+  });
+});
+

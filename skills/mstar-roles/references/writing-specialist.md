@@ -13,7 +13,7 @@ A `direct` entry naming this View (`drt`) accepts the caller's request as the As
 
 ## Writing NEVER Rules
 
-If any item below matches, **stop** and return `Blocked` to `pm` instead of inventing delegation:
+If any item below matches, **stop** and return `Blocked` to its dispatcher instead of inventing delegation:
 
 - Anti-recursion red lines → **`references/_shared/leaf-executor-core.md`** § Shared anti-recursion NEVER.
 - **NEVER** outsource drafting or editing of the assigned deliverable to `explore`.

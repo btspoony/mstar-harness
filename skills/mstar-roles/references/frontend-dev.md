@@ -14,7 +14,7 @@ A `direct` entry naming this View (`drt`, `/codebase-*`) accepts the caller's re
 
 ## Frontend NEVER Rules
 
-If any item below matches, **stop** and return `Blocked` to `pm` instead of inventing delegation:
+If any item below matches, **stop** and return `Blocked` to its dispatcher instead of inventing delegation:
 
 - Anti-recursion red lines → **`references/_shared/leaf-executor-core.md`** § Shared anti-recursion NEVER.
 - **NEVER** offload UI implementation, tests, or evidence to `explore`; use in-session read-only search/read tools directly (no `explore`/`scout` subagent delegation).

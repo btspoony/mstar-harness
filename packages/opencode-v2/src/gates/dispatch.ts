@@ -3,7 +3,7 @@ import { Effect } from "effect";
 import type { ToolHooks } from "@opencode/plugin/effect/tool";
 import { dirname } from "node:path";
 
-import { applyEnforcement, LAYER0_IDENTITIES, resolveHarnessDir } from "@mstar-harness/engine/kernel";
+import { applyEnforcement, parseDispatchIdentity, resolveDispatchCaller, resolveHarnessDir } from "@mstar-harness/engine/kernel";
 import {
  assignmentFrontmatterEntries,
  composeDispatchGate,
@@ -31,7 +31,9 @@ export const DEFAULT_DISPATCH_GATE_API = {
  isReadOnlyAssignmentRole,
  normalizeAssignmentRole,
  parseAssignmentFieldsFromFrontmatter,
+ parseDispatchIdentity,
  readAssignmentSource,
+ resolveDispatchCaller,
  resolveHarnessDir,
  resolveRepoEnforcement,
 };
@@ -71,26 +73,16 @@ function malformedPrompt(): Tool.Error {
  );
 }
 /**
- * Layer 0 identity declared through `MSTAR_SESSION_IDENTITY` for a generic
- * native root session (`build` or empty `event.agent`). Matches the dsh root
- * seam: only `LAYER0_IDENTITIES` values are accepted; blank or unknown values
- * are ignored, and any role-specific `event.agent` wins over the env var so a
- * child session never inherits a parent's identity.
- * see packages/dsh/src/gates/dispatch-core.ts
+ * Resolve `event.agent` through the engine dispatch-caller rules (`ROOT_CALLER_ALIASES`
+ * and `parseDispatchIdentity` over `MSTAR_SESSION_IDENTITY`). An empty `event.agent`
+ * stays empty so an unreported caller fails closed instead of inheriting env state.
+ * see packages/engine/src/kernel/contracts.ts
  */
-function envSessionIdentity(): string | undefined {
- const raw = process.env.MSTAR_SESSION_IDENTITY;
- if (typeof raw !== "string") return undefined;
- const identity = raw.trim().toLowerCase();
- return (LAYER0_IDENTITIES as readonly string[]).includes(identity) ? identity : undefined;
-}
-
-function dispatchCallerOf(eventAgent: unknown): string {
+function dispatchCallerOf(eventAgent: unknown, api: DispatchGateApi, envIdentity: string | undefined): string {
  const raw = typeof eventAgent === "string" ? eventAgent.trim() : "";
- if (raw === "" || raw.toLowerCase() === "build") {
- return envSessionIdentity() ?? raw;
- }
- return raw;
+ if (raw === "") return "";
+ const resolved = api.resolveDispatchCaller(raw, envIdentity);
+ return resolved.known ? resolved.identity : raw;
 }
 
 function dispatchEffect(event: DispatchBeforeEvent, api: DispatchGateApi, logger: StatusLogger): Effect.Effect<void, Tool.Error> {
@@ -148,9 +140,11 @@ function dispatchEffect(event: DispatchBeforeEvent, api: DispatchGateApi, logger
  ));
  }
  const writable = api.isReadOnlyAssignmentRole(fields.executeAs ?? "") ? false : undefined;
- const caller = dispatchCallerOf(event.agent);
+ const envIdentity = process.env.MSTAR_SESSION_IDENTITY;
+ const caller = dispatchCallerOf(event.agent, api, envIdentity);
  const composed = api.composeDispatchGate(text, {
  caller,
+ envIdentity,
  callerRequired: true,
  writable,
  entries,

@@ -37,12 +37,9 @@
  * + `mstar-review-qc` SKILL.md § "席位预算与截断（PM）" + the PM Assignment
  * template in dispatch-and-assignment.md (both labels required on review / QC
  * rounds, `N/A` otherwise).
- * - Anti-recursion NEVER red line (dispatching agent's OWN role == the
- * dispatch's `Execute as`): `mstar-dispatch-gates` SKILL.md § "承接方反递归红线
- * （NEVER / DO NOT；leaf executor 必读）". The precheck compares the CALLER
- * identity against the target role; hosts that can only observe the spawn
- * TARGET (omp `agent` / opencode `subagent` / cursor `subagent_type` carry
- * the target, never the caller) cannot run it — see
+ * - Anti-recursion NEVER red line (dispatching agent's OWN role vs the
+ * dispatch's `Execute as` against `DISPATCH_MATRIX`): `mstar-dispatch-gates`
+ * SKILL.md § "承接方反递归红线（NEVER / DO NOT；leaf executor 必读）". See
  * {@link ComposeDispatchGateOptions.caller}.
  * - Hard-gate enforcement (`Enforcement: hard` flag — per Assignment/compass,
  * never global; rollback = unset flag): roadmap §8.5 C4 + decision D2.
@@ -68,35 +65,47 @@ import {
 import {
   BUDGET_LABELS,
   CANONICAL_ROLE_IDS,
-  COORDINATOR_SEAT,
-  LEAD_IDENTITIES,
+  DELEGATING_IDENTITIES,
+  DISPATCH_CALLER_IDENTITIES,
+  DISPATCH_MATRIX,
   QC_SEAT_IDS,
   RETURN_SHAPE_LABELS,
   REVIEW_SEAT_ROLES,
+  ROOT_CALLER_ALIASES,
   classifyReviewOrAuditRound,
   isAuditTaskCategory,
   isReadOnlyAssignmentRole,
   normalizeAssignmentRole,
+  parseDispatchIdentity,
   parseEnforcementFlagFromFrontmatter,
+  resolveDispatchCaller,
   type AssignmentFields,
+  type DispatchCallerIdentity,
   type EnforcementFlag,
   type EnforcementSource,
+  type ResolvedDispatchCaller,
 } from "../../kernel/contracts.js";
-
-const CANONICAL_ROLE_ID_SET = new Set(CANONICAL_ROLE_IDS);
 
 export {
   BUDGET_LABELS,
+  DELEGATING_IDENTITIES,
+  DISPATCH_CALLER_IDENTITIES,
+  DISPATCH_MATRIX,
   RETURN_SHAPE_LABELS,
   REVIEW_SEAT_ROLES,
+  ROOT_CALLER_ALIASES,
   classifyReviewOrAuditRound,
   isAuditTaskCategory,
   isReadOnlyAssignmentRole,
   normalizeAssignmentRole,
+  parseDispatchIdentity,
   parseEnforcementFlagFromFrontmatter,
+  resolveDispatchCaller,
   type AssignmentFields,
+  type DispatchCallerIdentity,
   type EnforcementFlag,
   type EnforcementSource,
+  type ResolvedDispatchCaller,
 };
 
 /** see skills/mstar-dispatch-gates/SKILL.md
@@ -111,10 +120,21 @@ const BRANCH_FORMS_HINT =
 // see packages/engine/src/kernel/contracts.ts — AssignmentFields re-exported above
 export type ValidateAssignmentFieldsOptions = {
   /** see skills/mstar-dispatch-gates/SKILL.md
+   * Optional dispatching caller identity for delegation-grant validation.
+   * Only `execute_as: mgr` launched by a caller holding `orche` (`orche` or
+   * `pm+orche`) may grant delegation.
+   */
+  caller?: string;
+  /** see skills/mstar-dispatch-gates/SKILL.md
+   * Optional override for `MSTAR_SESSION_IDENTITY` when resolving root aliases
+   * (`build` / `plan` / `main`).
+   */
+  envIdentity?: string;
+  /** see skills/mstar-dispatch-gates/SKILL.md
  * Whether the assignment produces repo diffs (default `true`). The
  * branch-form exactly-one gate applies to writable assignments only —
- * read-only assignments (explore/scout orientation) legitimately omit
- * branch fields per mstar-branch-worktree ("每个可写 Assignment…").
+ * read-only assignments (`verifier`) legitimately omit branch fields per
+ * mstar-branch-worktree.
  */
   writable?: boolean;
   /**
@@ -772,7 +792,13 @@ export function validateAssignmentFields(assignmentText: string, opts: ValidateA
     requireField(violations, fields[key], label, code);
   }
   const normalizedRole = normalizeAssignmentRole(fields.executeAs ?? "");
-  const delegationAuthorized = (LEAD_IDENTITIES as readonly string[]).includes(normalizedRole);
+  const resolvedCaller =
+    opts.caller !== undefined && opts.caller.trim() !== ""
+      ? resolveDispatchCaller(opts.caller, "envIdentity" in opts ? opts.envIdentity : process.env.MSTAR_SESSION_IDENTITY)
+      : undefined;
+  const callerHoldsOrche =
+    resolvedCaller?.known === true && (resolvedCaller.identity === "orche" || resolvedCaller.identity === "pm+orche");
+  const delegationAuthorized = normalizedRole === "mgr" && callerHoldsOrche;
   const delegationEntry = entries?.get("delegation");
   if (delegationEntry !== undefined && (fields.delegation === undefined || delegationEntry.kind === "block-scalar")) {
     violations.push(
@@ -1360,22 +1386,21 @@ export function legacyFormatViolation(): ValidationResult {
  */
 export type ComposeDispatchGateOptions = {
   /** see skills/mstar-dispatch-gates/SKILL.md
- * Dispatching agent's OWN harness role (dsh `Config.dispatchBinding`).
- * When non-empty, the anti-recursion precheck compares it against the
- * Assignment's `Execute as` — equality is self-recursion
- * (`dispatch.anti-recursion.self-type`, critical). Leave unset on hosts
- * whose tool-call event cannot report the dispatching agent's identity
- * (omp/opencode/cursor): the precheck is skipped there and the NEVER red
- * line stays prompt-level (mstar-dispatch-gates).
+ * Dispatching agent's own caller identity (e.g. `MSTAR_SESSION_IDENTITY`, a
+ * role-bound agent name, or dsh `Config.dispatchBinding`). Resolved through
+ * `resolveDispatchCaller` against `DISPATCH_MATRIX`.
  */
   caller?: string;
   /** see skills/mstar-dispatch-gates/SKILL.md
- * True on hosts whose contract declares the caller binding mandatory
- * (dsh): an empty/missing `caller` then fails closed with
- * `dispatch.anti-recursion.empty-binding` (critical) — the host could
- * have declared the binding, so an absent one proves nothing and the
- * dispatch must not proceed as if the NEVER red line held. Default
- * `false`: the precheck is skipped entirely when `caller` is empty.
+   * Optional override for `MSTAR_SESSION_IDENTITY` when resolving root aliases
+   * (`build` / `plan` / `main`). Defaults to `process.env.MSTAR_SESSION_IDENTITY`.
+   */
+  envIdentity?: string;
+  /** see skills/mstar-dispatch-gates/SKILL.md
+ * True on hosts whose contract declares the caller binding mandatory:
+ * an empty/missing `caller` then fails closed with terminal
+ * `dispatch.anti-recursion.empty-binding` (critical) even on non-Assignment
+ * prompts. Default `false`.
  */
   callerRequired?: boolean;
   /** see skills/mstar-dispatch-gates/SKILL.md
@@ -1458,14 +1483,13 @@ export type ComposeDispatchGateResult = GateResult & {
  * Text without Assignment front matter passes silently (`shaped: false`).
  * 2. `validateAssignmentFields` with `writable: false` when `opts.writable
  * === false` (read-only roles), else the writable default.
- * 3. Anti-recursion precheck — CALLER semantics (issue #156): runs only
- * when the host supplies its own role binding (`caller`), or fails
- * closed on an empty one when the host contract requires it
- * (`callerRequired`, dsh). A caller equal to `Execute as` is the
- * `dispatch.anti-recursion.self-type` critical; a required-but-empty
- * caller is `dispatch.anti-recursion.empty-binding`. Target-only hosts
- * (omp/opencode/cursor) skip the leg — their binding field carries the
- * spawn TARGET, which equals `Execute as` on every compliant dispatch.
+ * 3. Anti-recursion / dispatch-matrix precheck — resolves `caller` against
+ * `DISPATCH_MATRIX` (via `resolveDispatchCaller`). Empty-binding (when
+ * `callerRequired` is true) and known leaf callers (`drt` or canonical leaf
+ * roles) refuse terminally even on non-Assignment prompts before the shape
+ * guard exits. Unknown callers emit non-terminal `dispatch.caller.unknown`
+ * (blocked in `hard`, warned in `soft`). Known delegating callers validate
+ * `execute_as` against `allowedTargets`.
  * 4. Default-branch gate for writable text: the branch comes from the
  * Assignment's own branch forms (create-form name / Working branch /
  * Branch policy branch), else `$MSTAR_WORKING_BRANCH`; a well-formed
@@ -1485,6 +1509,9 @@ export function composeDispatchGate(text: string, opts: ComposeDispatchGateOptio
     enforcement: { hard: false, source: "none" },
   };
   try {
+    const caller = opts.caller ?? "";
+    const callerTrimmed = caller.trim();
+    const envIdentity = "envIdentity" in opts ? opts.envIdentity : process.env.MSTAR_SESSION_IDENTITY;
     const fileCarrier = opts.fileCarrier === true;
     // D16 — the retired body-label grammar is refused HERE, once, for every
     // host: the document declares no front matter, so the refusal is
@@ -1498,7 +1525,20 @@ export function composeDispatchGate(text: string, opts: ComposeDispatchGateOptio
     // an ordinary prompt.
     // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
     const shaped = legacy || isAssignmentShaped(text);
-    if (!shaped && !fileCarrier) return silent;
+    if (!shaped && !fileCarrier) {
+      if (opts.callerRequired === true && callerTrimmed === "") {
+        const gate = antiRecursionPrecheck("", "", { envIdentity });
+        return { ...gate, hardBlocked: true, shaped: false, enforcement: { hard: false, source: "none" } };
+      }
+      if (callerTrimmed !== "") {
+        const resolved = resolveDispatchCaller(callerTrimmed, envIdentity);
+        if (resolved.known && resolved.isLeaf) {
+          const gate = antiRecursionPrecheck(caller, "", { envIdentity });
+          return { ...gate, hardBlocked: true, shaped: false, enforcement: { hard: false, source: "none" } };
+        }
+      }
+      return silent;
+    }
 
     const violations: ValidationResult[] = legacy ? [legacyFormatViolation()] : [];
     const writable = opts.writable !== false;
@@ -1523,20 +1563,23 @@ export function composeDispatchGate(text: string, opts: ComposeDispatchGateOptio
     // Assignment even when no core key is recognized.
  // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
     violations.push(
-      ...validateAssignmentFields(text, { writable, fileCarrier, entries, parseError: opts.parseError }).violations.filter(
+      ...validateAssignmentFields(text, {
+        writable,
+        fileCarrier,
+        entries,
+        parseError: opts.parseError,
+        caller: opts.caller,
+        envIdentity,
+      }).violations.filter(
         (schemaViolation) => !(legacy && schemaViolation.code === "document.frontmatter.absent"),
       ),
     );
 
- // see skills/mstar-dispatch-gates/SKILL.md - (3) Anti-recursion NEVER red line — CALLER identity vs the dispatch's
- // `Execute as` (issue #156: the spawn-target binding omp/opencode/cursor
- // carry can never run this check soundly — target == `Execute as` is the
- // documented compliant pattern, so those hosts skip the leg). Runs when
- // the host supplies its own role (`caller`), or fails closed when the
- // host contract makes that binding mandatory (`callerRequired`, dsh).
-    const caller = opts.caller ?? "";
-    if (caller.trim() !== "" || opts.callerRequired === true) {
-      violations.push(...antiRecursionPrecheck(caller, fields.executeAs ?? "").violations);
+ // see skills/mstar-dispatch-gates/SKILL.md - (3) Anti-recursion / dispatch-matrix precheck — resolves `caller` via
+ // `DISPATCH_MATRIX` when supplied, or fails closed when `callerRequired` is
+ // true and `caller` is empty.
+    if (callerTrimmed !== "" || opts.callerRequired === true) {
+      violations.push(...antiRecursionPrecheck(caller, fields.executeAs ?? "", { envIdentity }).violations);
     }
 
  // see skills/mstar-dispatch-gates/SKILL.md - (4) Default-branch gate for writable text — branch from the
@@ -1579,69 +1622,145 @@ export function composeDispatchGate(text: string, opts: ComposeDispatchGateOptio
  // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
     const enforcement = parseEnforcementFlagFromFrontmatter(entries);
     const gate: GateResult = { ok: violations.length === 0, violations };
-    return { ...applyEnforcement(gate, { hard: enforcement.hard }), shaped, enforcement };
+    const enforced = applyEnforcement(gate, { hard: enforcement.hard });
+    const hasTerminal = violations.some((v) => v.terminal === true);
+    return {
+      ...enforced,
+      hardBlocked: enforced.hardBlocked === true || hasTerminal,
+      shaped,
+      enforcement,
+    };
   } catch {
     return silent;
   }
 }
 
 /**
- * see skills/mstar-dispatch-gates/SKILL.md - Anti-recursion precheck (NEVER
- * red line): `subagentType` is the dispatching agent's own role binding (dsh
- * `Config.dispatchBinding`), never the spawn-target field (omp `agent` /
- * opencode `subagent`), which equals `Execute as` on every compliant dispatch.
- * Both roles are normalized via `normalizeAssignmentRole` (trim, strip leading
- * `@`, lowercase, first whitespace token). An empty normalized binding fails
- * closed (`dispatch.anti-recursion.empty-binding`, critical). A `drt` caller or
- * any canonical leaf role in `CANONICAL_ROLE_IDS` has zero delegation: any
- * non-empty `executeAs` is refused (`dispatch.anti-recursion.zero-delegation`,
- * critical). Non-leaf callers (such as `orche`, `mgr`, `pm`) refuse self
- * dispatch (`dispatch.anti-recursion.self-type`, critical).
+ * see skills/mstar-dispatch-gates/SKILL.md - Anti-recursion and dispatch-matrix
+ * precheck: resolves `subagentType` via `resolveDispatchCaller` against
+ * `DISPATCH_MATRIX`.
+ * - Empty binding: terminal critical `dispatch.anti-recursion.empty-binding`.
+ * - Unknown caller: non-terminal high `dispatch.caller.unknown`.
+ * - Known leaf (`drt` or canonical leaf role): terminal critical
+ *   `dispatch.anti-recursion.zero-delegation`, even when `executeAs` is empty.
+ * - Self-dispatch (`resolved.identity === role`): terminal critical
+ *   `dispatch.anti-recursion.self-type`.
+ * - Unauthorized `mgr` dispatch: terminal critical `dispatch.target.mgr-unauthorized`.
+ * - Any other disallowed target: terminal critical `dispatch.target.invalid`.
  */
-export function antiRecursionPrecheck(subagentType: string, executeAs: string): GateResult {
-  const binding = normalizeAssignmentRole(subagentType);
-  const role = normalizeAssignmentRole(executeAs);
+export function antiRecursionPrecheck(
+  subagentType: string,
+  executeAs: string,
+  opts?: { envIdentity?: string },
+): GateResult {
+  const rawCaller = subagentType.trim();
+  const envIdentity = opts && "envIdentity" in opts ? opts.envIdentity : process.env.MSTAR_SESSION_IDENTITY;
 
-  if (binding === "") {
+  if (rawCaller === "") {
+    return {
+      ok: false,
+      violations: [
+        {
+          ...violation(
+            "critical",
+            "dispatch.anti-recursion.empty-binding",
+            "empty caller role binding \u2014 the host cannot report which agent is calling, so anti-recursion cannot be proven (a dispatch could silently recurse)",
+            "declare the dispatching agent's own role identity (set MSTAR_SESSION_IDENTITY=<orche|mgr|pm|drt|pm+orche>, invoke via a role-bound agent, or set dsh Config dispatchBinding) before dispatching",
+          ),
+          terminal: true,
+        },
+      ],
+    };
+  }
+
+  const resolved = resolveDispatchCaller(rawCaller, envIdentity);
+  if (!resolved.known) {
     return {
       ok: false,
       violations: [
         violation(
-          "critical",
-          "dispatch.anti-recursion.empty-binding",
-          `empty caller role binding \u2014 the host cannot report which agent is calling, so anti-recursion cannot be proven (a dispatch could silently recurse)`,
-          "declare the dispatching agent's own role binding (dsh Config `dispatchBinding`) before dispatching",
+          "high",
+          "dispatch.caller.unknown",
+          `unknown dispatch caller identity "${subagentType}" \u2014 cannot authorize dispatch target against DISPATCH_MATRIX`,
+          "declare a valid caller identity in DISPATCH_MATRIX (set MSTAR_SESSION_IDENTITY=<orche|mgr|pm|drt|pm+orche>, invoke via a role-bound agent, or set dsh Config dispatchBinding) before dispatching",
         ),
       ],
     };
   }
-  if ((binding === "drt" || CANONICAL_ROLE_ID_SET.has(binding)) && role !== "") {
-    const label = binding === "drt" ? "direct leaf seat" : "leaf role";
+
+  if (resolved.isLeaf) {
+    const label = resolved.identity === "drt" ? "direct leaf seat" : "leaf role";
     return {
       ok: false,
       violations: [
-        violation(
-          "critical",
-          "dispatch.anti-recursion.zero-delegation",
-          `dispatch refused: role binding "${subagentType}" is a ${label} with zero delegation (cannot dispatch "${executeAs}")`,
-          `complete the work directly in this session using ordinary read-only search tools if needed, or return Blocked to ${COORDINATOR_SEAT}`,
-        ),
+        {
+          ...violation(
+            "critical",
+            "dispatch.anti-recursion.zero-delegation",
+            `dispatch refused: role binding "${subagentType}" is a ${label} with zero delegation${executeAs.trim() !== "" ? ` (cannot dispatch "${executeAs}")` : ""}`,
+            "complete the work directly in this session using ordinary read-only search tools if needed, or return Blocked to dispatcher",
+          ),
+          terminal: true,
+        },
       ],
     };
   }
-  if (binding === role) {
+
+  const role = normalizeAssignmentRole(executeAs);
+  if (role === "") {
+    return { ok: true, violations: [] };
+  }
+
+  if (resolved.identity === role) {
     return {
       ok: false,
       violations: [
-        violation(
-          "critical",
-          "dispatch.anti-recursion.self-type",
-          `recursive dispatch refused: role binding "${subagentType}" equals Execute as "${executeAs}" (leaf executors must not re-invoke their own role)`,
-          `complete the work in this session, or return Blocked to ${COORDINATOR_SEAT}`,
-        ),
+        {
+          ...violation(
+            "critical",
+            "dispatch.anti-recursion.self-type",
+            `recursive dispatch refused: role binding "${subagentType}" equals Execute as "${executeAs}" (leaf executors must not re-invoke their own role)`,
+            "complete the work in this session, or return Blocked to dispatcher",
+          ),
+          terminal: true,
+        },
       ],
     };
   }
+
+  if (!resolved.allowedTargets.includes(role)) {
+    if (role === "mgr") {
+      return {
+        ok: false,
+        violations: [
+          {
+            ...violation(
+              "critical",
+              "dispatch.target.mgr-unauthorized",
+              `dispatch refused: caller "${resolved.identity}" cannot dispatch "mgr" (only "orche" or "pm+orche" may launch "mgr")`,
+              'in an environment without an orche session, explicitly declare pm+orche (MSTAR_SESSION_IDENTITY=pm+orche or dsh Config dispatchBinding: "pm+orche"); otherwise launch mgr from an orche session',
+            ),
+            terminal: true,
+          },
+        ],
+      };
+    }
+    return {
+      ok: false,
+      violations: [
+        {
+          ...violation(
+            "critical",
+            "dispatch.target.invalid",
+            `dispatch refused: execute_as "${executeAs}" is not an allowed dispatch target for caller "${resolved.identity}"`,
+            `select the closest canonical leaf role (${CANONICAL_ROLE_IDS.join(", ")}); use verifier for read-only verification or exploration tasks`,
+          ),
+          terminal: true,
+        },
+      ],
+    };
+  }
+
   return { ok: true, violations: [] };
 }
 /**

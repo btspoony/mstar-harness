@@ -1,14 +1,12 @@
 /**
- * The dsh leaf seat derives its coordinator-seat set from the command
- * definitions (`src/gates/coordinator-seat.ts`), NOT from a new export of
- * `@mstar-harness/commands`: an installed dsh resolves that package from the
- * PUBLISHED peer, whose surface predates the seat module, so a named import of
- * a symbol it lacks fails at ESM instantiation before `apply` runs.
+ * The dsh leaf seat builds its coordinator-seat index from the shared
+ * `@mstar-harness/commands` derivation (`isSeatDefinition`, `actionOf`) and
+ * `getCommandDefinitions`. `packages/dsh/scripts/build-host.ts` inlines
+ * `@mstar-harness/commands` into the shipped bundle, so the packed artifact
+ * carries no runtime peer dependency on it.
  *
- * This suite is the pin between the two consumers of one rule: the commands
- * derivation (`packages/commands/src/coordinator-seat.ts`, the CLI server's
- * `--seat leaf` filter) and the dsh mirror. A seat change made on either side
- * fails here, and the module-graph arm keeps the peer surface honest.
+ * This suite pins the dsh index against the commands rule and keeps the
+ * higher-level seat wrappers out of the peer imports.
  */
 import { describe, expect, test } from 'bun:test'
 import { readFileSync, readdirSync } from 'node:fs'
@@ -68,8 +66,13 @@ describe('the dsh coordinator-seat derivation mirrors the commands rule', () => 
     expect(offenders).toEqual([])
   })
 
-  test('the local derivation reads the definitions and nothing else from the peer', () => {
-    expect(peerImports(join(SRC, 'gates', 'coordinator-seat.ts')).sort()).toEqual(['CommandDefinition', 'getCommandDefinitions'])
+  test('the local index reads the definitions and shared seat rule from commands', () => {
+    expect(peerImports(join(SRC, 'gates', 'coordinator-seat.ts')).sort()).toEqual([
+      'CommandDefinition',
+      'actionOf',
+      'getCommandDefinitions',
+      'isSeatDefinition',
+    ])
   })
 })
 
