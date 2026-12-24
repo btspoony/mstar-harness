@@ -136,12 +136,21 @@ function toolExec(name: string, args: unknown, agent?: unknown): ToolExecution {
   } as unknown as ToolExecution
 }
 
+/**
+ * The dispatching coordinator: a ROOT session. The dispatch gate derives the
+ * anti-recursion caller from `session.header`, so an agent stub without one
+ * reads as unreadable and legitimately fails closed.
+ * see skills/mstar-dispatch-gates/SKILL.md
+ */
+const rootAgent = { session: { header: {} } }
+
 /** A well-formed `workflow` call (architect-verified shape: `{ script, meta: { name, ... }, args? }`). */
-const workflowExec = (metaName: string): ToolExecution =>
-  toolExec('workflow', { script: 'probe', meta: { name: metaName, description: 'probe' } })
+const workflowExec = (metaName: string, agent: unknown = rootAgent): ToolExecution =>
+  toolExec('workflow', { script: 'probe', meta: { name: metaName, description: 'probe' } }, agent)
 
 /** A well-formed `ralph` call (shape: `{ objective, maxRounds?, maxHandoffChars? }`). */
-const ralphExec = (objective: string): ToolExecution => toolExec('ralph', { objective })
+const ralphExec = (objective: string, agent: unknown = rootAgent): ToolExecution =>
+  toolExec('ralph', { objective }, agent)
 
 /** An agent whose session cwd is a workspace root (P-b attribution input). */
 const agentIn = (cwd: string): unknown => ({ session: { header: { cwd } } })
@@ -165,13 +174,6 @@ const boundAgentIn = (cwd: string, sessionId: string): unknown =>
 /** A `workflow` call attributed to a session-bound agent. */
 const workflowExecBound = (metaName: string, cwd: string, sessionId: string): ToolExecution =>
   toolExec('workflow', { script: 'probe', meta: { name: metaName, description: 'probe' } }, boundAgentIn(cwd, sessionId))
-
-/**
- * The dispatching coordinator: a ROOT session. The dispatch gate derives the
- * anti-recursion caller from `session.header`, so an agent stub without one
- * reads as unreadable and legitimately fails closed.
- */
-const rootAgent = { session: { header: {} } }
 
 /** The subagent tool call shape: `{ description, prompt, run_in_background? }`. */
 const subagentExec = (prompt: string): ToolExecution =>
@@ -349,7 +351,7 @@ describe('workflow gate — warn mode', () => {
     const warns = captureDispatchWarns(app.ctx)
     const warnSnapshot = warns.length
 
-    const decision = await app.ctx.waterfall('tools/pre-execute', toolExec('workflow', { script: 'probe' }), defaultAllow)
+    const decision = await app.ctx.waterfall('tools/pre-execute', toolExec('workflow', { script: 'probe' }, rootAgent), defaultAllow)
 
     expect(decision).toEqual({ kind: 'allow' })
     expect(advisories).toHaveLength(0)
@@ -530,7 +532,7 @@ describe('workflow gate — hard mode (P-a allowlist)', () => {
     const valid = await app.ctx.waterfall('tools/pre-execute', ralphExec('probe the codebase'), defaultAllow)
     expect(valid).toEqual({ kind: 'allow' })
 
-    const malformed = await app.ctx.waterfall('tools/pre-execute', toolExec('ralph', { maxRounds: 3 }), defaultAllow)
+    const malformed = await app.ctx.waterfall('tools/pre-execute', toolExec('ralph', { maxRounds: 3 }, rootAgent), defaultAllow)
     expect(malformed).toEqual({ kind: 'allow' })
     expect(advisories).toHaveLength(0)
     expect(warns.length - warnSnapshot).toBe(1)
@@ -1058,7 +1060,7 @@ describe('workflow gate — Task 4 ledger integration (verdict rows + P-c observ
   it('(11) malformed args → pass-through + NO verdict row (fail-open has no policy verdict)', async () => {
     const app = booted = await bootApp({ seedV2: true })
 
-    const decision = await app.ctx.waterfall('tools/pre-execute', toolExec('workflow', { script: 'probe' }), defaultAllow)
+    const decision = await app.ctx.waterfall('tools/pre-execute', toolExec('workflow', { script: 'probe' }, rootAgent), defaultAllow)
 
     expect(decision).toEqual({ kind: 'allow' })
     expect(ledgerEvents(app)).toHaveLength(0)
@@ -1280,4 +1282,26 @@ describe('workflow gate — Task 4 ledger integration (verdict rows + P-c observ
       verdict: 'ok',
     })
   })
+})
+
+describe('workflow gate — zero-delegation caller guard', () => {
+  it('empty-binding, leaf, and drt callers are denied for workflow and ralph in every mode', async () => {
+    const callers: Array<[string, string]> = [
+      ['drt', 'drt'],
+      ['leaf', 'fullstack-dev'],
+      ['empty-binding', ''],
+    ]
+    for (const mode of ['off', 'warn', 'ask', 'hard'] as const) {
+      for (const [label, binding] of callers) {
+        const app = booted = await bootApp({ workflowGate: mode, dispatchBinding: binding })
+        for (const exec of [workflowExec('deploy-x'), ralphExec('probe the codebase')]) {
+          const decision = await app.ctx.waterfall('tools/pre-execute', exec, defaultAllow)
+          expect(decision.kind, `${mode}:${label}:${exec.name}`).toBe('deny')
+          expect(decision.kind === 'deny' && decision.reason, `${mode}:${label}:${exec.name}`).toContain('workflow gate')
+        }
+        await app.dispose()
+        booted = undefined
+      }
+    }
+  }, 30_000)
 })

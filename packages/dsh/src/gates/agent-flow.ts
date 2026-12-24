@@ -694,6 +694,7 @@ function agentOfExec(exec: unknown): string | undefined {
 
 function verdictOf(violations: readonly unknown[], hard: boolean): DispatchVerdict {
   if (violations.length === 0) return 'ok'
+  if (violations.some((violation) => asRecord(violation)?.terminal === true)) return 'denied'
   return hard ? 'denied' : 'advisory'
 }
 

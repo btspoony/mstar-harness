@@ -3407,4 +3407,95 @@ describe("verification runtime", () => {
     });
     expect(readFileSync(defaultAuto.digest_path, "utf8")).toContain("# Verification Digest: wf-default-auto");
   });
+
+  test("inspectVerification omits --reason when a post-failure on-track recovery exists for the open memo", () => {
+    const harness = makeTempDir("open-memo-recovery");
+    const planPath = writeText(join(harness, "plans", "p-sync.md"), syncPlanMarkdown());
+    initVerification({ harnessRoot: harness, workflowId: "wf-open-recovery", planId: "p-sync", planFilePath: planPath });
+    const drift = recordVerification({
+      harnessRoot: harness,
+      workflowId: "wf-open-recovery",
+      planId: "p-sync",
+      cp: "CP1",
+      cpSha: "sha-drift",
+      verdict: "impl-drift",
+      counterexample: "regression",
+    });
+    recordVerification({
+      harnessRoot: harness,
+      workflowId: "wf-open-recovery",
+      planId: "p-sync",
+      cp: "CP1",
+      cpSha: "sha-fix",
+      verdict: "on-track",
+    });
+
+    const inspected = inspectVerification({ harnessRoot: harness, workflowId: "wf-open-recovery", planId: "p-sync" });
+    expect(inspected.open_memos).toEqual([drift.memo!.memo_id]);
+    const resolveCmd = inspected.next.find((cmd) => cmd.includes("resolve-memo"));
+    expect(resolveCmd).toBeDefined();
+    expect(resolveCmd).not.toContain("--reason");
+    expect(resolveCmd![resolveCmd!.indexOf("--disposition") + 1]).toBe("fixed-and-reverified");
+  });
+
+  test("inspectVerification adds an executable --reason hint when an open memo has no post-failure recovery", () => {
+    const harness = makeTempDir("open-memo-no-recovery");
+    const planPath = writeText(join(harness, "plans", "p-sync.md"), syncPlanMarkdown());
+    initVerification({ harnessRoot: harness, workflowId: "wf-open-norec", planId: "p-sync", planFilePath: planPath });
+    const drift = recordVerification({
+      harnessRoot: harness,
+      workflowId: "wf-open-norec",
+      planId: "p-sync",
+      cp: "CP1",
+      cpSha: "sha-drift",
+      verdict: "impl-drift",
+      counterexample: "regression",
+    });
+
+    const inspected = inspectVerification({ harnessRoot: harness, workflowId: "wf-open-norec", planId: "p-sync" });
+    const resolveCmd = inspected.next.find((cmd) => cmd.includes("resolve-memo"));
+    expect(resolveCmd).toBeDefined();
+    const reasonIndex = resolveCmd!.indexOf("--reason");
+    expect(reasonIndex).toBeGreaterThan(-1);
+    expect(resolveCmd![reasonIndex + 1]!.trim().length).toBeGreaterThan(0);
+
+    const substituted = [...resolveCmd!];
+    substituted[reasonIndex + 1] = "Fixed and verified in follow-up";
+    const resolved = resolveSteeringMemo({
+      harnessRoot: harness,
+      workflowId: substituted[substituted.indexOf("--workflow") + 1]!,
+      planId: substituted[substituted.indexOf("--plan") + 1]!,
+      memoId: substituted[substituted.indexOf("--memo") + 1]!,
+      disposition: "fixed-and-reverified",
+      reason: substituted[reasonIndex + 1]!,
+    });
+    expect(resolved.memo.status).toBe("resolved");
+    expect(resolved.memo.memo_id).toBe(drift.memo!.memo_id);
+    expect(resolved.memo.recovery_note).toBe("Fixed and verified in follow-up");
+    expect(inspectVerification({ harnessRoot: harness, workflowId: "wf-open-norec", planId: "p-sync" }).open_memos).toEqual([]);
+
+    const diskHarness = makeTempDir("open-memo-disk");
+    const memoPath = join(diskHarness, "evidence", "wf-disk-open", "steering", "memo-001.md");
+    writeText(memoPath, "---\nmemo_id: memo-001\nstatus: open\n---\n\n# Hand memo\n");
+    const diskInspected = inspectVerification({ harnessRoot: diskHarness, workflowId: "wf-disk-open" });
+    expect(diskInspected.manifest).toBeNull();
+    expect(diskInspected.open_memos).toEqual(["memo-001"]);
+    const diskCmd = diskInspected.next.find((cmd) => cmd.includes("resolve-memo"));
+    expect(diskCmd).toBeDefined();
+    const diskReasonIndex = diskCmd!.indexOf("--reason");
+    expect(diskReasonIndex).toBeGreaterThan(-1);
+    expect(diskCmd![diskReasonIndex + 1]!.trim().length).toBeGreaterThan(0);
+
+    const diskSubstituted = [...diskCmd!];
+    diskSubstituted[diskReasonIndex + 1] = "Fixed and verified in follow-up";
+    const diskResolved = resolveSteeringMemo({
+      harnessRoot: diskHarness,
+      workflowId: diskSubstituted[diskSubstituted.indexOf("--workflow") + 1]!,
+      memoId: diskSubstituted[diskSubstituted.indexOf("--memo") + 1]!,
+      disposition: "fixed-and-reverified",
+      reason: diskSubstituted[diskReasonIndex + 1]!,
+    });
+    expect(diskResolved.memo.status).toBe("resolved");
+    expect(readFileSync(memoPath, "utf8")).toContain("status: resolved");
+  });
 });

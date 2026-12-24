@@ -19,6 +19,10 @@ export function detectDoctorTargets(options: {
   scope?: DoctorScope;
 }): DetectedDoctorTarget[] {
   const home = options.home ?? os.homedir();
+  const envDir = (name: string): string | undefined => {
+    const value = process.env[name]?.trim();
+    return value ? value : undefined;
+  };
   const projectCandidates: Array<{ target: DoctorTarget; markers: string[] }> = [
     { target: "opencode", markers: [path.join(options.projectRoot, "opencode.json")] },
     { target: "cursor", markers: [path.join(options.projectRoot, ".cursor-plugin"), path.join(options.projectRoot, ".cursor")] },
@@ -38,9 +42,9 @@ export function detectDoctorTargets(options: {
       ],
     },
     { target: "omp", markers: [path.join(home, ".omp")] },
-    { target: "dsh", markers: [path.join(home, ".dsh")] },
+    { target: "dsh", markers: [envDir("DSH_HOME") ?? path.join(home, ".dsh")] },
     { target: "zcode", markers: [path.join(home, ".zcode")] },
-    { target: "kimi", markers: [path.join(home, ".kimi")] },
+    { target: "kimi", markers: [envDir("KIMI_CODE_HOME") ?? path.join(home, ".kimi-code")] },
   ];
   const exists = (markers: string[]) => markers.some((candidate) => fs.existsSync(candidate));
   if (options.scope === "project") {

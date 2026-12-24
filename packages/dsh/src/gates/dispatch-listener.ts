@@ -13,15 +13,22 @@
  * see docs/knowledge/architecture-patterns/dsh-delegation-channel-contract.md
  */
 import { type Context } from '@deepseek-ai/cordis'
-import { applyEnforcement, resolveDispatchCaller } from '@mstar-harness/engine/kernel'
+import {
+  applyEnforcement,
+  CANONICAL_ROLE_IDS,
+  DISPATCH_CALLER_IDENTITIES,
+  normalizeAssignmentRole,
+  resolveDispatchCaller,
+} from '@mstar-harness/engine/kernel'
 import {
   assignmentFrontmatterParse,
+  composeDispatchGate,
   parseAssignmentFieldsFromFrontmatter,
   readAssignmentSource,
 } from '@mstar-harness/engine/workflow'
-import type { GateResult } from '@mstar-harness/engine/kernel'
+import type { GateResult, ValidationResult } from '@mstar-harness/engine/kernel'
 import type { PreToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
-import { asRecord, formatViolation } from './_shared.ts'
+import { asRecord, formatViolation, MGR_CHILD_DISPATCH_BINDING } from './_shared.ts'
 import type { Config, HarnessResolver, SessionHintRead } from './_shared.ts'
 import type { DshHostAdapter } from './adapter.ts'
 import {
@@ -34,6 +41,73 @@ import { isAssignmentShaped, resolveDispatchHard } from './dispatch-assignment.t
 import { dispatchCallerOf, hasTerminalRefusal } from './dispatch-core.ts'
 import { gateWorkflow } from './dispatch-workflow-branch.ts'
 import { handOffResolvedCarrier } from './role-persona.ts'
+
+/**
+ * The spawn target carried by `subagent` / `subagent_fork` (`agent_preset` or `agentPreset`).
+ * see skills/mstar-dispatch-gates/SKILL.md
+ */
+function agentPresetTargetOf(exec: ToolExecution): string | undefined {
+  const args = asRecord(exec.arguments)
+  const raw = typeof args?.agent_preset === 'string' ? args.agent_preset : args?.agentPreset
+  if (typeof raw !== 'string') return undefined
+  const trimmed = raw.trim()
+  return trimmed === '' ? undefined : trimmed
+}
+
+// see skills/mstar-dispatch-gates/SKILL.md - reserved/retired harness role names still name a role target, not an unmapped custom preset.
+const RESERVED_AGENT_PRESET_ROLES: Readonly<Record<string, true>> = {
+  explore: true,
+  scout: true,
+  general: true,
+  'pm-iteration': true,
+  'project-manager': true,
+}
+
+/**
+ * Resolve the raw `agent_preset` value to the role targets it names. A
+ * deployed preset id maps back through `config.rolePresets` (a shared preset
+ * maps to EVERY bound role); a canonical role id, dispatch caller identity or
+ * reserved/retired harness role name is itself a target; any other custom
+ * preset id names no role, so the target/matrix check is skipped rather than
+ * refusing a valid custom-preset launch.
+ * see skills/mstar-dispatch-gates/SKILL.md
+ */
+function resolveAgentPresetTargets(config: Config, exec: ToolExecution): string[] | undefined {
+  const raw = agentPresetTargetOf(exec)
+  if (raw === undefined) return undefined
+  const rolePresets = config.rolePresets
+  const normalized = normalizeAssignmentRole(raw)
+  // see packages/dsh/src/gates/dispatch-core.ts (isAuthorizedMgrChild) — mgr wins over key order.
+  const mgrPreset = rolePresets?.[MGR_CHILD_DISPATCH_BINDING]?.trim()
+  if (
+    normalized === MGR_CHILD_DISPATCH_BINDING
+    || (typeof mgrPreset === 'string' && mgrPreset !== '' && mgrPreset === raw)
+  ) {
+    return [MGR_CHILD_DISPATCH_BINDING]
+  }
+  if (rolePresets !== undefined) {
+    const roles: string[] = []
+    for (const [role, preset] of Object.entries(rolePresets)) {
+      if (typeof preset === 'string' && preset.trim() === raw) roles.push(role)
+    }
+    if (roles.length > 0) return roles
+  }
+  if (CANONICAL_ROLE_IDS.includes(normalized)) return [raw]
+  if (DISPATCH_CALLER_IDENTITIES.some((identity) => identity === normalized)) return [raw]
+  if (Object.hasOwn(RESERVED_AGENT_PRESET_ROLES, normalized)) return [raw]
+  return undefined
+}
+
+function roleMismatchViolation(executeAs: string, roles: readonly string[]): ValidationResult {
+  return {
+    ok: false,
+    severity: 'critical',
+    code: 'dispatch.target-role-mismatch',
+    message: `agent_preset resolves to role(s) "${roles.join(', ')}", which do not match the Assignment execute_as "${executeAs}" — the dispatched child would run under a different role than the Assignment declares`,
+    fix: `set agent_preset to "${executeAs}" to match execute_as, or remove agent_preset so the Assignment's execute_as selects the role; then re-run the dispatch`,
+    terminal: true,
+  }
+}
 
 function denyReason(tool: string, verdict: GateResult, cause: string): string {
   return [
@@ -68,6 +142,7 @@ async function gateAssignmentText(
   enforceCallerOnPlainPrompt = false,
 ): Promise<PreToolDecision | undefined> {
   const toolName = exec.name
+  const target = resolveAgentPresetTargets(config, exec)
   // Shape guard on the raw carrier text: an inline document is read whole
   // (the front matter scanners fence-scope themselves); a pointer line
   // (`Assignment file: <abs>`) is shaped by its own prefix so
@@ -79,12 +154,19 @@ async function gateAssignmentText(
   // into the engine composition instead of returning early (only known
   // delegating callers pass silently).
   // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
-  if (!isAssignmentShaped(prompt) && !/^[ \t]*Assignment file:[ \t]*\S/m.test(prompt)) {
+  const assignmentShaped = isAssignmentShaped(prompt) || /^[ \t]*Assignment file:[ \t]*\S/m.test(prompt)
+  if (!assignmentShaped) {
     if (!enforceCallerOnPlainPrompt) return undefined
-    const caller = dispatchCallerOf(config, exec.agent).trim()
-    if (caller !== '') {
-      const resolved = resolveDispatchCaller(caller, process.env.MSTAR_SESSION_IDENTITY)
-      if (resolved.known && !resolved.isLeaf) return undefined
+    // A spawn target (`agent_preset`) must be validated even for a known
+    // delegating caller: the plain-prompt early pass skips the engine's
+    // target authorization otherwise.
+    // see skills/mstar-dispatch-gates/SKILL.md
+    if (target === undefined) {
+      const caller = dispatchCallerOf(config, exec.agent).trim()
+      if (caller !== '') {
+        const resolved = resolveDispatchCaller(caller, process.env.MSTAR_SESSION_IDENTITY)
+        if (resolved.known && !resolved.isLeaf) return undefined
+      }
     }
   }
   // the ONE source resolution, BEFORE enforcement and the
@@ -117,8 +199,43 @@ async function gateAssignmentText(
   // the compass.
   // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
   const hard = resolveDispatchHard(harnessDir, config, text, entries)
-  const result = await adapter.dispatchGate(text, exec, hard, hintReadOf(), source, entries, parse.parseError)
-  const verdict = applyEnforcement(result, { hard })
+  const targetViolations: ValidationResult[] = []
+  if (target !== undefined) {
+    const executeAs = assignmentShaped ? (parseAssignmentFieldsFromFrontmatter(entries).executeAs ?? '').trim() : ''
+    const executeAsRole = normalizeAssignmentRole(executeAs)
+    if (executeAs !== '' && !target.some((role) => normalizeAssignmentRole(role) === executeAsRole)) {
+      targetViolations.push(roleMismatchViolation(executeAs, target))
+    } else if (executeAs === '') {
+      // The adapter's composition does not receive the spawn target; validate
+      // every bound role through the same engine composition and merge once.
+      // see skills/mstar-dispatch-gates/SKILL.md
+      const caller = dispatchCallerOf(config, exec.agent)
+      const envIdentity = process.env.MSTAR_SESSION_IDENTITY
+      const seenCodes = new Set<string>()
+      for (const role of target) {
+        const targetGate = composeDispatchGate('', {
+          caller,
+          envIdentity,
+          callerRequired: true,
+          target: role,
+        })
+        for (const violation of targetGate.violations) {
+          if (seenCodes.has(violation.code)) continue
+          seenCodes.add(violation.code)
+          targetViolations.push(violation)
+        }
+      }
+    }
+  }
+  // see skills/mstar-dispatch-gates/SKILL.md — spawn-target violations ride into
+  // the adapter's gate so a terminal refusal still records a denied dispatch row.
+  const result = await adapter.dispatchGate(text, exec, hard, hintReadOf(), source, entries, parse.parseError, targetViolations)
+  const violations = [...result.violations]
+  if (targetViolations.length > 0) {
+    const seen = new Set(violations.map((violation) => violation.code))
+    violations.push(...targetViolations.filter((violation) => !seen.has(violation.code)))
+  }
+  const verdict = applyEnforcement({ ...result, ok: violations.length === 0, violations }, { hard })
   // A terminal source refusal is a VETO, decided BEFORE enforcement, the
   // advisory role and the preset channel: the resolver proved there is no
   // document to dispatch on, so no `hard`/`soft` setting may soften it

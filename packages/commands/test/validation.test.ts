@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -794,9 +794,27 @@ describe("roles dispatch — delegation decision and review selection (D12/D13)"
     writeFileSync(file, text);
     return { cwd, file };
   }
+  let savedIdentity: string | undefined;
+  beforeEach(() => {
+    savedIdentity = process.env.MSTAR_SESSION_IDENTITY;
+    delete process.env.MSTAR_SESSION_IDENTITY;
+  });
+  afterEach(() => {
+    if (savedIdentity === undefined) delete process.env.MSTAR_SESSION_IDENTITY;
+    else process.env.MSTAR_SESSION_IDENTITY = savedIdentity;
+  });
   async function validate(overrides: Record<string, FixtureValue> = {}) {
     const { cwd, file } = writeAssignment(assignmentText(overrides));
     return definition("roles.dispatch").execute({ assignmentFile: file }, context(cwd));
+  }
+  async function validateAs(identity: string | undefined, overrides: Record<string, FixtureValue> = {}) {
+    if (identity === undefined) delete process.env.MSTAR_SESSION_IDENTITY;
+    else process.env.MSTAR_SESSION_IDENTITY = identity;
+    try {
+      return await validate(overrides);
+    } finally {
+      delete process.env.MSTAR_SESSION_IDENTITY;
+    }
   }
 
   test("F1-1 blank delegation_reason is refused with delegation.reason.missing", async () => {
@@ -1001,7 +1019,7 @@ describe("roles dispatch — delegation decision and review selection (D12/D13)"
     });
   });
 
-  test("minimal-intent Assignment without delegation defaults to allowed for Layer 0 seats (pm) and forbidden for leaf roles", async () => {
+  test("minimal-intent Assignment without delegation defaults to allowed for orchestrator-launched mgr and forbidden for leaf roles", async () => {
     const leaf = await validate({ execute_as: "fullstack-dev", delegation: undefined });
     expect(leaf.status).toBe("ok");
     if (leaf.status !== "ok") return;
@@ -1013,35 +1031,20 @@ describe("roles dispatch — delegation decision and review selection (D12/D13)"
         who_runs_this_turn: "fullstack-dev",
       },
     });
-    const pm = await validate({ execute_as: "pm", delegation: undefined });
-    expect(pm.status).toBe("ok");
-    if (pm.status !== "ok") return;
-    expect(pm.data).toMatchObject({
+    const mgr = await validateAs("orche", { execute_as: "mgr", delegation: undefined });
+    expect(mgr.status).toBe("ok");
+    if (mgr.status !== "ok") return;
+    expect(mgr.data).toMatchObject({
       ok: true,
       violations: [],
       derivedDefaults: {
-        delegation: "forbidden",
-        who_runs_this_turn: "pm",
+        delegation: "allowed",
+        who_runs_this_turn: "mgr",
       },
     });
-    const prevIdentity = process.env.MSTAR_SESSION_IDENTITY;
-    process.env.MSTAR_SESSION_IDENTITY = "orche";
-    try {
-      const mgr = await validate({ execute_as: "mgr", delegation: undefined });
-      expect(mgr.status).toBe("ok");
-      if (mgr.status !== "ok") return;
-      expect(mgr.data).toMatchObject({
-        ok: true,
-        violations: [],
-        derivedDefaults: {
-          delegation: "allowed",
-          who_runs_this_turn: "mgr",
-        },
-      });
-    } finally {
-      if (prevIdentity === undefined) delete process.env.MSTAR_SESSION_IDENTITY;
-      else process.env.MSTAR_SESSION_IDENTITY = prevIdentity;
-    }
+    const unauthorized = await validateAs("pm", { execute_as: "mgr", delegation: undefined });
+    expect(unauthorized).toMatchObject({ status: "refused", code: "dispatch.target.mgr-unauthorized" });
+    expect(violationsOf(unauthorized).map(({ code }) => code)).toContain("dispatch.target.mgr-unauthorized");
   });
 
   test("minimal-intent Assignment without delegation passes roles.direct --assignment", async () => {
@@ -1077,5 +1080,49 @@ describe("roles dispatch — delegation decision and review selection (D12/D13)"
     expect(messages.some((message) => message.includes("who_runs_this_turn"))).toBe(true);
     expect(messages.some((message) => message.includes("acceptance_gate"))).toBe(true);
     expect(messages.some((message) => message.includes("phase_gate_checklist"))).toBe(true);
+  });
+
+  test("retired or unknown execute_as targets are refused with dispatch.target.invalid", async () => {
+    for (const executeAs of ["explore", "scout", "general", "pm", "orche", "drt", "project-manager", "unknown-role"]) {
+      const result = await validateAs("mgr", { execute_as: executeAs });
+      expect(result).toMatchObject({ status: "refused", code: "dispatch.target.invalid" });
+      expect(violationsOf(result).map(({ code }) => code)).toContain("dispatch.target.invalid");
+    }
+  });
+
+  test("leaf and drt callers are refused with terminal dispatch.anti-recursion.zero-delegation", async () => {
+    for (const identity of ["drt", "fullstack-dev", "verifier"]) {
+      const result = await validateAs(identity, { execute_as: "fullstack-dev" });
+      expect(result).toMatchObject({ status: "refused", code: "dispatch.anti-recursion.zero-delegation" });
+      const violation = violationsOf(result).find(({ code }) => code === "dispatch.anti-recursion.zero-delegation") as { terminal?: boolean } | undefined;
+      expect(violation?.terminal).toBe(true);
+    }
+  });
+
+  test("mgr dispatching mgr is refused with dispatch.anti-recursion.self-type", async () => {
+    const result = await validateAs("mgr", { execute_as: "mgr" });
+    expect(result).toMatchObject({ status: "refused", code: "dispatch.anti-recursion.self-type" });
+    expect(violationsOf(result).map(({ code }) => code)).toContain("dispatch.anti-recursion.self-type");
+  });
+
+  test("unset MSTAR_SESSION_IDENTITY applies pm caller semantics: leaf targets pass, mgr is unauthorized", async () => {
+    const leaf = await validate({ execute_as: "fullstack-dev" });
+    expect(leaf.status).toBe("ok");
+    const mgr = await validate({ execute_as: "mgr" });
+    expect(mgr).toMatchObject({ status: "refused", code: "dispatch.target.mgr-unauthorized" });
+    expect(violationsOf(mgr).map(({ code }) => code)).toContain("dispatch.target.mgr-unauthorized");
+  });
+
+  test("unknown MSTAR_SESSION_IDENTITY surfaces dispatch.caller.unknown", async () => {
+    const result = await validateAs("mystery-seat", { execute_as: "fullstack-dev" });
+    expect(result).toMatchObject({ status: "refused", code: "dispatch.caller.unknown" });
+    expect(violationsOf(result).map(({ code }) => code)).toContain("dispatch.caller.unknown");
+  });
+
+  test("orche caller may dispatch mgr", async () => {
+    const result = await validateAs("orche", { execute_as: "mgr" });
+    expect(result.status).toBe("ok");
+    if (result.status !== "ok") return;
+    expect(result.data).toMatchObject({ ok: true, violations: [] });
   });
 });

@@ -279,9 +279,12 @@ export class DshHostAdapter extends Service implements HostAdapter {
    * schema layer reports the line-numbered cause WITHOUT re-parsing the
    * rejected block. Omitted with a caller-supplied `null` → the schema layer
    * re-parses, as a host that kept no diagnostic always has.
+   * @param extraViolations - caller-side violations merged into the verdict
+   * BEFORE the ledger record, so a terminal spawn-target refusal still writes
+   * its denied dispatch row.
    * see docs/knowledge/architecture-patterns/assignment-file-carrier.md
    */
-  async dispatchGate(prompt: string, exec?: ToolExecution, hard?: boolean, hintRead?: SessionHintRead, preResolved?: AssignmentSourceResult, preEntries?: Map<string, FrontmatterEntry> | null, preParseError?: DocumentFrontmatterError | null): Promise<GateResult> {
+  async dispatchGate(prompt: string, exec?: ToolExecution, hard?: boolean, hintRead?: SessionHintRead, preResolved?: AssignmentSourceResult, preEntries?: Map<string, FrontmatterEntry> | null, preParseError?: DocumentFrontmatterError | null, extraViolations: readonly ValidationResult[] = []): Promise<GateResult> {
     const harnessDir = this.resolver.forAgent(exec?.agent)
     const session = hintRead ?? this.sessionHintFor(exec?.agent)
     const hint = session.hint
@@ -321,6 +324,7 @@ export class DshHostAdapter extends Service implements HostAdapter {
       ? await readExecutionWorkflowSource({ harnessDir }, selectionHint)
       : undefined
     const { violations, writable } = await dispatchGateCore(this.config, harnessDir, text, assignmentSource, exec?.agent, hint, activeSource, { entries, planId, parseError: parse.parseError })
+    violations.push(...extraViolations)
     if (exec !== undefined) {
       violations.push(...await leaseGateViolations(harnessDir, writable, assignmentSource, { entries, planId }, selectionHint, activeSource))
     }

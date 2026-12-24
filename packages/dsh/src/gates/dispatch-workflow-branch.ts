@@ -13,6 +13,7 @@
  */
 import { type Context } from '@deepseek-ai/cordis'
 import type { PreToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
+import { resolveDispatchCaller } from '@mstar-harness/engine/kernel'
 import { join } from 'node:path'
 import { activeRowsOf, readExecutionWorkflowSource } from './workflow-selection.ts'
 import type { ExecutionWorkflowSourceRead, SessionHint } from './workflow-selection.ts'
@@ -23,6 +24,7 @@ import type { WorkflowVerdict } from './agent-flow.ts'
 import { workflowPolicy } from './workflow-policy.ts'
 import { DEFAULT_WORKFLOW_TOOLS, DISPATCH_LOGGER } from './dispatch.ts'
 import { workflowGateInputOf } from './dispatch-workflow.ts'
+import { dispatchCallerOf } from './dispatch-core.ts'
 
 async function writableFanOutUncovered(
   harnessDir: string | null,
@@ -124,6 +126,22 @@ export async function gateWorkflow(
 ): Promise<PreToolDecision | undefined> {
   const toolName = exec.name
   if (!(DEFAULT_WORKFLOW_TOOLS as readonly string[]).includes(toolName)) return undefined
+  // Zero-delegation guard: leaf roles, `drt`, and unbound/unresolvable callers
+  // may not launch a workflow or ralph run in ANY mode (including `off` and
+  // before malformed-args fail-open).
+  // see skills/mstar-dispatch-gates/SKILL.md
+  const caller = dispatchCallerOf(config, exec.agent).trim()
+  const resolved = resolveDispatchCaller(caller, process.env.MSTAR_SESSION_IDENTITY)
+  if (caller === '' || !resolved.known || resolved.isLeaf) {
+    const cause = caller === ''
+      ? 'empty caller role binding — the host cannot report which agent is calling, so zero-delegation cannot be proven'
+      : !resolved.known
+        ? `unknown dispatch caller identity "${caller}" — cannot authorize a workflow or ralph fan-out`
+        : `caller "${resolved.identity}" is a leaf role with zero delegation`
+    const reason = `workflow gate (${toolName}) refused: ${cause}. Complete the work directly in this session, or return Blocked to your dispatcher; launch workflow/ralph only from a delegating session (set MSTAR_SESSION_IDENTITY=<orche|mgr|pm|pm+orche> or dsh Config dispatchBinding in a root session).`
+    ctx.logger(DISPATCH_LOGGER).error(reason)
+    return { kind: 'deny', reason }
+  }
   const mode = config.workflowGate ?? 'warn'
   if (mode === 'off') return undefined
   const input = workflowGateInputOf(exec)
