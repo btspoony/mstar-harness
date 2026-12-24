@@ -5,7 +5,7 @@ import type {
   ViewEvidenceSummary,
   ViewPendingDecision,
 } from "../../engine/src/domains/view/types";
-import { localizeDecision, type Locale } from "./locale";
+import { dictionaries, formatEvidenceEnum, localizeDecision, type Locale } from "./locale";
 import {
   applyDecisionRefresh,
   buildSandboxUrl,
@@ -1567,5 +1567,295 @@ describe("app.ts focused target mode, current-packet rail, and deeplink sync", (
       else (globalThis as { navigator?: unknown }).navigator = originalNavigator;
       resetFocused(rt);
     }
+  });
+});
+
+describe("app.ts Quick Notes main view", () => {
+  type TestDecision = ViewPendingDecision & { id: string };
+  type TestReceipt = {
+    id: string;
+    recordId: string;
+    decisionId: string;
+    bundleId: string;
+    targetRevision: string;
+    action: string;
+    selectedOption?: string;
+    note: string;
+    timestamp: string;
+    status: "active" | "superseded";
+  };
+  type ParsedLoc = {
+    route: { root: "notes" | "iterations" | "evidence"; relPath: string } | null;
+    file: string | null;
+    decision: string | null;
+    scopeLocked: boolean;
+  };
+  type QuickNotesRuntime = {
+    state: { locale: Locale; mainView: "quick" | "full" } & Record<string, unknown>;
+    renderQuickNotesHtml: (packet: ClientPacket) => string;
+    renderMainTabBar: () => string;
+    renderMainContentHtml: (packet: ClientPacket) => string;
+    applyInitialTargetResolution: (loc: ParsedLoc) => void;
+  };
+
+  function getRuntime(): QuickNotesRuntime {
+    const runtime = (globalThis as { __mstarViewTest?: QuickNotesRuntime }).__mstarViewTest;
+    if (!runtime) throw new Error("app runtime not exposed for non-browser tests");
+    return runtime;
+  }
+
+  function samplePacket(): ClientPacket {
+    return {
+      root: "notes",
+      bundleId: "notes:2026-12-25/qn-demo",
+      title: "Quick Notes Demo",
+      relPath: "2026-12-25/qn-demo",
+      pendingCount: 1,
+      files: [
+        { relPath: "2026-12-25/qn-demo/goal-contract.md", kind: "markdown" },
+        { relPath: "2026-12-25/qn-demo/notes.md", kind: "markdown" },
+      ],
+    };
+  }
+
+  function choiceDecision(overrides: Partial<TestDecision> = {}): TestDecision {
+    return {
+      id: "notes:2026-12-25/qn-demo::layout",
+      bundleId: "notes:2026-12-25/qn-demo",
+      decisionKey: "layout",
+      targetRevision: "r1+p2",
+      kind: "choice",
+      title: "确认结算页吸底按钮方案？",
+      prompt: "移动端 390px 吸底按钮遮挡优惠码输入框（原文不翻译）。",
+      options: [{ id: "opt-a", label: "保留两段式结算（推荐）", recommended: true }],
+      ...overrides,
+    };
+  }
+
+  function withState(rt: QuickNotesRuntime, patch: Record<string, unknown>, run: () => void): void {
+    const saved = new Map<string, unknown>();
+    for (const key of Object.keys(patch)) saved.set(key, rt.state[key]);
+    Object.assign(rt.state, patch);
+    try {
+      run();
+    } finally {
+      for (const [key, value] of saved) rt.state[key] = value;
+    }
+  }
+
+  function baseState(packet: ClientPacket, decisions: TestDecision[] = [], receipts: TestReceipt[] = []) {
+    const mdRel = packet.files[0]!.relPath;
+    return {
+      locale: "en" as Locale,
+      mainView: "quick" as const,
+      packets: [packet],
+      activePacketId: packet.bundleId,
+      activeFileRel: mdRel,
+      decisions,
+      receipts,
+      apiMode: false,
+      serverPending: new Set<string>(),
+      docs: new Map([
+        [`${packet.root}:${mdRel}`, { html: "<h1>Goal Contract 原文</h1><p>Full markdown body stays intact.</p>", links: [] }],
+      ]),
+      loadingDoc: false,
+      loadError: null,
+      editing: new Set<string>(),
+      selectedOption: new Map<string, string>(),
+      draftNote: new Map<string, string>(),
+      focusedDecisionId: null,
+      readOnly: false,
+      submitting: new Set<string>(),
+      pinDraftTarget: null,
+      evidAttempts: new Map<string, string>(),
+      evidMode: "sbs",
+      evidLeftSlot: null,
+      activeCheckpoint: null,
+      evidScenario: null,
+      splitView: false,
+      scope: { mode: "all" },
+      route: null,
+      scopeLocked: false,
+      refusal: null,
+      adhocDoc: null,
+    };
+  }
+
+  function blockersSection(html: string): string {
+    const start = html.indexOf('data-quick-notes-section="blockers"');
+    const end = html.indexOf('data-quick-notes-section="next-actions"');
+    return html.slice(start, end);
+  }
+
+  test("1. defaults to Quick Notes tab with three sections and verbatim pending decision title and revision", () => {
+    const rt = getRuntime();
+    const packet = samplePacket();
+    const pending = choiceDecision();
+    withState(rt, baseState(packet, [pending]), () => {
+      rt.applyInitialTargetResolution({ route: null, file: null, decision: null, scopeLocked: false });
+      expect(rt.state.mainView).toBe("quick");
+
+      const html = rt.renderMainContentHtml(packet);
+      expect(html).toContain('data-quick-notes="1"');
+      expect(html).toContain('data-quick-notes-section="decisions"');
+      expect(html).toContain('data-quick-notes-section="blockers"');
+      expect(html).toContain('data-quick-notes-section="next-actions"');
+      expect(html).toContain(dictionaries.en.quickNotesDecisions);
+      expect(html).toContain(dictionaries.en.quickNotesBlockers);
+      expect(html).toContain(dictionaries.en.quickNotesNextActions);
+      expect(html).toContain(pending.title);
+      expect(html).toContain(pending.targetRevision);
+      expect(html).toContain(`data-focus-decision="${pending.id}"`);
+      expect(html).not.toContain('class="decision-deck"');
+      expect(html.split('id="pane-scroll"').length - 1).toBe(1);
+
+      const tabBar = rt.renderMainTabBar();
+      expect(tabBar).toContain('role="tablist"');
+      expect(tabBar).toContain('role="tab" aria-selected="true" data-main-tab="quick"');
+      expect(tabBar).toContain('role="tab" aria-selected="false" data-main-tab="full"');
+    });
+  });
+
+  test("2. Full notes tab retains decision deck, evidence, file tabs, and Markdown body while hiding Quick Notes", () => {
+    const rt = getRuntime();
+    const packet: ClientPacket = {
+      ...samplePacket(),
+      evidence: { verdict: "on-track", baseStatus: "feature-absent", baseSha: "4e8a91c" },
+    };
+    const pending = choiceDecision();
+    withState(rt, { ...baseState(packet, [pending]), mainView: "full" }, () => {
+      const html = rt.renderMainContentHtml(packet);
+      expect(html).not.toContain('data-quick-notes="1"');
+      expect(html).toContain('class="decision-deck"');
+      expect(html).toContain(pending.title);
+      expect(html).toContain("evid-meta-bar");
+      expect(html).toContain("evid-panel");
+      expect(html).toContain("tabs-bar");
+      expect(html).toContain(`data-select-file="${packet.bundleId}|2026-12-25/qn-demo/notes.md"`);
+      expect(html).toContain("Full markdown body stays intact.");
+      expect(rt.renderMainTabBar()).toContain('role="tab" aria-selected="true" data-main-tab="full"');
+      expect(html.split('id="pane-scroll"').length - 1).toBe(1);
+    });
+
+    withState(rt, baseState(packet, [pending]), () => {
+      rt.applyInitialTargetResolution({
+        route: { root: "notes", relPath: packet.relPath },
+        file: "notes.md",
+        decision: null,
+        scopeLocked: false,
+      });
+      expect(rt.state.mainView).toBe("full");
+      rt.applyInitialTargetResolution({
+        route: { root: "notes", relPath: packet.relPath },
+        file: null,
+        decision: null,
+        scopeLocked: false,
+      });
+      expect(rt.state.mainView).toBe("quick");
+    });
+  });
+
+  test("3. empty Quick Notes renders all four empty states and a button to open Full notes", () => {
+    const rt = getRuntime();
+    const packet = samplePacket();
+    withState(rt, baseState(packet), () => {
+      const html = rt.renderQuickNotesHtml(packet);
+      const dict = dictionaries.en;
+      expect(html).toContain(dict.quickNotesNoPending);
+      expect(html).toContain(dict.quickNotesNoRecorded);
+      expect(html).toContain(dict.quickNotesNoBlockers);
+      expect(html).toContain(dict.quickNotesNoNextActions);
+      expect(html).toContain(`data-main-tab="full"`);
+      expect(html).toContain(dict.quickNotesViewFull);
+    });
+  });
+
+  test("4. Blockers list open steering memos and non-on-track evidence verdicts, not on-track verdicts", () => {
+    const rt = getRuntime();
+    const steering = choiceDecision({
+      id: "notes:2026-12-25/qn-demo::steering:SM-1",
+      decisionKey: "steering:SM-1",
+      kind: "steering",
+      title: "Steering Memo SM-1",
+      prompt: "吸底 CTA 仍遮挡 12px，需 Owner 裁决。",
+      targetRevision: "p2",
+    });
+    const packet: ClientPacket = {
+      ...samplePacket(),
+      evidence: { verdict: "impl-drift", baseStatus: "captured", baseReason: "Base capture drifted on sticky CTA" },
+    };
+    withState(rt, baseState(packet, [steering]), () => {
+      const html = rt.renderQuickNotesHtml(packet);
+      const blockers = blockersSection(html);
+      expect(blockers).toContain("Steering Memo SM-1");
+      expect(blockers).toContain(steering.prompt);
+      expect(blockers).toContain("p2");
+      expect(blockers).toContain(`data-focus-decision="${steering.id}"`);
+      expect(blockers).toContain(formatEvidenceEnum("verdict", "impl-drift", "en"));
+      expect(blockers).toContain("Base capture drifted on sticky CTA");
+      expect(html).toContain(dictionaries.en.quickNotesNoPending);
+
+      packet.evidence = { ...packet.evidence, verdict: "on-track" };
+      const onTrackBlockers = blockersSection(rt.renderQuickNotesHtml(packet));
+      expect(onTrackBlockers).not.toContain("Base capture drifted on sticky CTA");
+      expect(onTrackBlockers).not.toContain("impl-drift");
+      expect(onTrackBlockers).toContain(steering.prompt);
+    });
+  });
+
+  test("5. zh and en render authored text verbatim, localize engine approval chrome, and keep paired locale keys", () => {
+    const rt = getRuntime();
+    const packet = samplePacket();
+    const authored = choiceDecision({
+      title: "确认「吸底 CTA」方案？ / Verbatim title",
+      prompt: "保留中英文混排原文：do not translate this line.",
+    });
+    const engineApproval = choiceDecision({
+      id: "notes:2026-12-25/qn-demo::approve",
+      decisionKey: "approve",
+      kind: "approval",
+      approvalFile: "goal-contract.md",
+      title: "Approve goal-contract.md at r1+p2.",
+      prompt: "Approve goal-contract.md at r1+p2.",
+    });
+    withState(rt, baseState(packet, [authored, engineApproval]), () => {
+      withState(rt, { locale: "zh" }, () => {
+        const zhHtml = rt.renderQuickNotesHtml(packet);
+        expect(zhHtml).toContain(authored.title);
+        expect(zhHtml).toContain(authored.prompt);
+        expect(zhHtml).toContain("批准目标契约");
+        expect(zhHtml).toContain(dictionaries.zh.quickNotesDecisions);
+        expect(zhHtml).toContain(dictionaries.zh.quickNotesBlockers);
+        expect(zhHtml).toContain(dictionaries.zh.quickNotesNextActions);
+      });
+      withState(rt, { locale: "en" }, () => {
+        const enHtml = rt.renderQuickNotesHtml(packet);
+        expect(enHtml).toContain(authored.title);
+        expect(enHtml).toContain(authored.prompt);
+        expect(enHtml).toContain("Approve goal-contract.md at r1+p2.");
+        expect(enHtml).not.toContain("批准目标契约");
+      });
+    });
+
+    const newKeys = [
+      "quickNotesTab",
+      "fullNotesTab",
+      "quickNotesDecisions",
+      "quickNotesPending",
+      "quickNotesRecorded",
+      "quickNotesBlockers",
+      "quickNotesNextActions",
+      "quickNotesNoPending",
+      "quickNotesNoRecorded",
+      "quickNotesNoBlockers",
+      "quickNotesNoNextActions",
+      "quickNotesViewFull",
+      "quickNotesJump",
+    ];
+    for (const key of newKeys) {
+      expect(dictionaries.zh[key]?.trim().length).toBeGreaterThan(0);
+      expect(dictionaries.en[key]?.trim().length).toBeGreaterThan(0);
+    }
+    expect(Object.keys(dictionaries.zh).sort()).toEqual(Object.keys(dictionaries.en).sort());
   });
 });
