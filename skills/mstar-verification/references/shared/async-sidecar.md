@@ -4,9 +4,9 @@ Authoritative contract for the async shadow-worktree verification sidecar. State
 
 ## Roles and authority
 
-This file is the Layer 3 sidecar method; Layer 0/2 seat and dispatch authority belong to their owners (`skills/pm/SKILL.md`, `skills/mgr/references/async-shadow-verification.md`, `mstar-dispatch-gates/SKILL.md`).
+This file is the Layer 3 sidecar method; Layer 0/2 seat and dispatch authority belong to their owners (`mstar-dispatch-gates/SKILL.md`, `skills/mgr/references/async-shadow-verification.md`).
 
-- **Primary PM.** Coordinates feature work and L4 Acceptance; does not run shadow orchestration (owner → `skills/pm/SKILL.md`).
+- **Primary PM.** Coordinates feature work and L4 Acceptance; does not run shadow orchestration (authority → `mstar-dispatch-gates/SKILL.md` Layer 0 matrix + `mgr/references/async-shadow-verification.md`).
 - **`mgr` (middle-layer lead).** Orchestrates detached validation worktrees, dispatches Collector and fresh read-only Verifier as native host subagents (`mstar-host`; `orche/references/channel.md` fallback), four-input packet, evidence root/manifest/digest, `orche/references/channel.md` for Steering Memos to PM (confirmed drift only), and digests to `orche`. Authority/limits and patrol → `mgr/references/async-shadow-verification.md` + `mstar-dispatch-gates/SKILL.md` (`mgr` row).
 - **Collector.** A `drt` seat (`execute_as: ops-engineer`, `task_category: evidence-collection`) using product-read-only `mstar-verification` § Execution: runs `bootstrap` and `probe` in a supplied detached validation checkout, writes sanitized observations under `.mstar/evidence/<workflow-id>/`, and exits. A leaf Collector never calls coordinator-seat verbs or edits product branches.
 - **Verifier.** A fresh read-only `drt` seat (`execute_as: verifier`) on the clean four-input packet only; it never receives source, diffs, identities or plan/implementer/PM narrative.
