@@ -4,7 +4,7 @@
  * target running the tree check, a file target running one document's check,
  * and the refusal envelope a violating fixture earns.
  */
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,6 +13,18 @@ import type { CommandEffects, CommandEnvelope, InvocationContext } from "../type
 import { getCommandDefinitions } from "../definitions.js";
 import { getCommandSchemas } from "./schema.js";
 import { assertFamilyInventory, assertWrapperOutcome } from "./navigation-family.test-support.js";
+
+let savedSessionIdentity: string | undefined;
+
+beforeEach(() => {
+  savedSessionIdentity = process.env.MSTAR_SESSION_IDENTITY;
+  delete process.env.MSTAR_SESSION_IDENTITY;
+});
+
+afterEach(() => {
+  if (savedSessionIdentity === undefined) delete process.env.MSTAR_SESSION_IDENTITY;
+  else process.env.MSTAR_SESSION_IDENTITY = savedSessionIdentity;
+});
 
 function invocation(cwd: string): InvocationContext {
   return {
@@ -2274,6 +2286,25 @@ describe("roles dispatch delegation authorization", () => {
   ];
   const MGR_DEFAULT = MGR_ALLOWED.filter((line) => line !== "delegation: allowed");
   const PM_DEFAULT = MGR_DEFAULT.map((line) => line === "execute_as: mgr" ? "execute_as: pm" : line);
+  const LEAF_DEFAULT = [
+    "---",
+    "execute_as: fullstack-dev",
+    "task_category: logic",
+    "task_budget: S - one implementer round",
+    "working_branch: feature/foo",
+    "---",
+    "",
+    "## Assignment",
+    "",
+  ];
+  const violationCodes = (result: CommandEnvelope): string[] => {
+    const violations = result.status === "refused" ? result.details?.violations : undefined;
+    if (!Array.isArray(violations)) return [];
+    return violations.flatMap((violation) =>
+      typeof violation === "object" && violation !== null && "code" in violation && typeof violation.code === "string"
+        ? [violation.code]
+        : []);
+  };
 
   test("mgr with delegation: allowed requires an orche or pm+orche session identity", async () => {
     await withTree({}, async (dir) => {
@@ -2303,12 +2334,20 @@ describe("roles dispatch delegation authorization", () => {
       expect((pmOrcheMgr.status === "ok" ? pmOrcheMgr.data : undefined)).toMatchObject({ derivedDefaults: { delegation: "allowed" } });
 
       const unsetMgr = await runDispatch(dir, MGR_DEFAULT, undefined);
-      expect(unsetMgr.status).toBe("ok");
-      expect((unsetMgr.status === "ok" ? unsetMgr.data : undefined)).toMatchObject({ derivedDefaults: { delegation: "forbidden" } });
+      expect(unsetMgr).toMatchObject({ status: "refused", code: "dispatch.target.mgr-unauthorized" });
+      expect(violationCodes(unsetMgr)).toContain("dispatch.target.mgr-unauthorized");
 
       const orchePm = await runDispatch(dir, PM_DEFAULT, "orche");
-      expect(orchePm.status).toBe("ok");
-      expect((orchePm.status === "ok" ? orchePm.data : undefined)).toMatchObject({ derivedDefaults: { delegation: "forbidden" } });
+      expect(orchePm).toMatchObject({ status: "refused", code: "dispatch.target.invalid" });
+      expect(violationCodes(orchePm)).toContain("dispatch.target.invalid");
+
+      const orcheLeaf = await runDispatch(dir, LEAF_DEFAULT, "orche");
+      expect(orcheLeaf.status).toBe("ok");
+      expect((orcheLeaf.status === "ok" ? orcheLeaf.data : undefined)).toMatchObject({ derivedDefaults: { delegation: "forbidden" } });
+
+      const unsetLeaf = await runDispatch(dir, LEAF_DEFAULT, undefined);
+      expect(unsetLeaf.status).toBe("ok");
+      expect((unsetLeaf.status === "ok" ? unsetLeaf.data : undefined)).toMatchObject({ derivedDefaults: { delegation: "forbidden" } });
     });
   });
 });
