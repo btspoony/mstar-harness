@@ -8,8 +8,7 @@
  *
  * A read that cannot start (no client, no session, no workspace directory) is
  * `waiting`: nothing was asked, so nothing failed.
- *
- * @module @mstar-harness/dsh/client/panel/use-mstar-session-digest
+ * see packages/dsh/tests/panel-dashboard-view.spec.ts
  */
 
 import { useState } from 'react'
@@ -17,18 +16,14 @@ import type { PanelSnapshotRead } from '../../panel/panel-snapshot.ts'
 import type { MstarPanelSnapshotClient } from './panel-snapshot-client.ts'
 import { OnceReader, cachedReader, useOnceReader } from './once-reader.ts'
 
-/** The digest's state: a read phase plus the read's own answer kinds. */
 type MstarSessionDigestState =
   | { readonly kind: 'waiting' }
   | { readonly kind: 'loading' }
   | PanelSnapshotRead
 
 interface MstarSessionDigestSeats {
-  /** The plugin-bound client (absent in a composition without a transport). */
   readonly client: MstarPanelSnapshotClient | undefined
-  /** The wire session identity, or null when none resolved yet. */
   readonly sessionId: string | null
-  /** The session's workspace directory (the host cross-checks it). */
   readonly cwd: string | null
 }
 
@@ -48,6 +43,7 @@ export function useMstarSessionDigest(seats: MstarSessionDigestSeats): {
   // The read closure is rebuilt every render from THIS render's props, so a
   // reader first created while the session/cwd were still empty cannot keep
   // reading with them.
+  // see packages/dsh/tests/panel-dashboard-view.spec.ts
   const { state, reload } = useOnceReader(reader, key, client, (face) =>
     face.readDigest({ sessionId: sessionId ?? '', cwd: cwd ?? '' }))
   return { state, reload }

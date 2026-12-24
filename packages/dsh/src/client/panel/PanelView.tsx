@@ -15,17 +15,11 @@ export interface MstarPanelBodyProps
   extends PropsRuntime<'sidebar.right.pane.tab'>,
     PropsStore<ReturnType<typeof createPanelStore>>,
     PropsLocale<'mstar-panel'> {
-  /** Namespace-bound translate seat (`locale: 'mstar-panel'`). */
   t: TranslateNS<'mstar-panel'>
-  /** Current session identity — the session standard kit's own prop. */
   sessionId?: SessionId
-  /** Host session-list selector hook (the global standard seat). */
   useSessions?: UseSessions
-  /** The store-backed snapshot client, bound by the plugin entry. Absent only in a composition that injects no transport. */
   panelSnapshot?: MstarPanelSnapshotClient
-  /** The host's locale runtime, so the product's copy follows the host language. */
   localeFace?: HostLocaleFace
-  /** The host's colour scheme, so the product flips its own token block. */
   themeFace?: HostThemeFace
 }
 

@@ -1,16 +1,14 @@
 /**
- * The panel's right-Sidebar tab-type definition (plan sidebar §L1.2) — stage
- * one of the two-stage seat registration: what the panel IS in the tab
- * system. Stage two (the keyed `sidebar.right.pane.tab` body and
- * `sidebar.right.pane.tab.title` chip under the same `id`) lives in the
- * plugin entry (`src/client/index.ts`).
+ * The panel's right-sidebar tab-type definition — stage one of the two-stage
+ * seat registration: what the panel IS in the tab system. Stage two (the keyed
+ * `sidebar.right.pane.tab` body and `sidebar.right.pane.tab.title` chip under
+ * the same `id`) lives in the plugin entry (`src/client/index.ts`).
  *
- * A page type: `patterns`/`canOpen` omitted (it recognizes no resource
- * address — it is opened by `kind`), `priority` omitted (defaults to the
- * `extension` band, the right band for a type from outside the product), and
- * exactly one guide entry so the start page carries the MStar capsule. The
- * `title` thunk is re-read on every use, so the guide capsule follows the
+ * A page type: no `patterns`/`canOpen` (it is opened by `kind`, not a resource
+ * address), default `priority` (`extension` band), and exactly one guide entry
+ * so the start page carries the MStar capsule. The `title` thunk follows the
  * current locale; the chip's copy is captured at open time by the host.
+ * see packages/dsh/tests/panel-registration.spec.ts
  */
 
 import type { SidebarRightTabDefinition } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'

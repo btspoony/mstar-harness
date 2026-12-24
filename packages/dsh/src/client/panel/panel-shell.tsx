@@ -71,16 +71,14 @@ export function navItems(copy: Copy): Array<{ id: string; label: string }> {
 export function PanelShell(props: {
   destination: PanelDestination
   locale: Locale
-  /** The host's resolved colour scheme (only the scheme is inherited). */
+  /** The host's resolved colour scheme (only the scheme is inherited). see packages/dsh/tests/theme-locale.spec.ts */
   scheme?: ColorScheme
-  /** Accessible name for the nav landmark (the panel's own name). */
   navLabel: string
   onSelect: (destination: string) => void
   body?: MstarDashboardViewState
   issueQuery?: IssueQuery
   onIssueQueryChange?: (query: IssueQuery) => void
   issueTrend?: IssueFlowSeries | null
-  /** The open detail route, or null for the destination's list. */
   detail?: { view: DetailView; id: string; state: MstarDashboardViewState } | null
   onBack?: () => void
   onOpen?: (view: DetailView, id: string) => void
@@ -207,7 +205,6 @@ const FAILURE_KEYS: Record<string, PanelKey> = {
   'malformed-answer': 'state.failure.malformed-answer',
 }
 
-/** The dictionary key that explains one reason code (unknown maps to the generic one). */
 function failureKey(reason: string): PanelKey {
   return FAILURE_KEYS[reason] ?? 'state.failure.unknown'
 }
@@ -232,6 +229,7 @@ const NO_SUBSCRIBE = (): (() => void) => () => {}
  *
  * Fail-closed: a refusal at any page ends the walk as `failed` with the store's
  * reason so the picker states the cause and offers retry instead of spinning.
+ * see packages/dsh/tests/panel-milestone-write.spec.ts
  */
 type AssignableWalk =
   | { readonly kind: 'walking'; readonly pages: readonly AssignableRow[] }
@@ -286,7 +284,6 @@ export function destinationReadView(destination: PanelDestination): string {
   return destination
 }
 
-/** The product locale, read from the host's own locale face (uSES-safe). */
 function useProductLocale(face: HostLocaleFace | undefined): Locale {
   const read = (): string => (face === undefined ? 'en' : face.getSnapshot().active)
   const active = React.useSyncExternalStore(
@@ -308,14 +305,12 @@ function useProductScheme(face: HostThemeFace | undefined): ColorScheme {
   )
 }
 
-/** The session's workspace directory (the host cross-checks it against the session). */
 function sessionCwd(useSessions: UseSessions | undefined, sessionId: SessionId | undefined): string | null {
   if (useSessions === undefined || sessionId === undefined) return null
   const cwd = useSessions((s) => s.byId[sessionId]?.cwd ?? null)
   return typeof cwd === 'string' && cwd !== '' ? cwd : null
 }
 
-/** True when a milestone write refusal means the observed store revision moved. */
 function isRevisionConflictCode(code: string): boolean {
   return code === 'milestone.revision-conflict'
 }
@@ -506,7 +501,6 @@ function useMilestoneWrites(seats: {
   return { ...channel, busy: state.busy, refusal: state.refusal, keepDraft: state.keepDraft }
 }
 
-/** One seat's props: visibility, destination, transport faces, and host bridges. */
 type PanelSeatProps = {
   visible: boolean
   destination: PanelDestination
