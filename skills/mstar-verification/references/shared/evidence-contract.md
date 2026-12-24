@@ -1,6 +1,6 @@
 # Evidence contract
 
-Map fields into the owning report; add no report/evidence file.
+Use this mapping with the owning report; it introduces no new report or evidence file.
 
 ## Producer observation
 
@@ -11,29 +11,29 @@ Retain these facts for each scenario in the SDD or E2E report's existing fields:
 - Input data, before state or why unavailable, driven steps and reached state.
 - Expected and observed results, outcome, stable artifact references, coverage and exclusions.
 
-Count **owed**/**reached**/**compared** states separately; keep failures and blocked attempts. Exclude secrets, credentials and personal data at capture; if redaction hides the decisive fact, report the gap, not the secret.
+Count **owed**/**reached**/**compared** states separately; keep failures/blocked attempts. Exclude secrets/credentials/personal data at capture; if redaction hides decisive fact, report gap, not secret.
 
-Reuse evidence only with its original input identity, provenance and a reason it still applies. A changed build, input, revision or runtime invalidates the affected observation: recapture or re-judge that scope, never relabel an old artifact.
+Reuse evidence only with its original input identity, provenance and a reason it still applies. Changed build/input/revision/runtime invalidates affected observation: recapture or re-judge that scope, never relabel old artifact.
 
 ## Existing report mappings
 
-- **SDD visual evidence** keeps independent `Contract result` and `Prototype result`, each `match | mismatch | missing`. `mstar-sdd` owns scenario syntax/validators; `mstar-phase-gates` owns capture obligations.
-- **E2E evidence** keeps one scenario outcome of `passed | failed | not-run | blocked`, with actual build/environment identity, actions and artifact links. Authorization and report remain owned by `mstar-e2e`.
-- A unit/component/integration check keeps its exact command, selector and observed result, without a scenario block or visual claim.
+- **SDD visual evidence** keeps `Contract result`/`Prototype result` independent, each `match | mismatch | missing`; `mstar-sdd` owns scenario syntax/validators, `mstar-phase-gates` capture obligations.
+- **E2E evidence** keeps one scenario outcome of `passed | failed | not-run | blocked`, with actual build/environment identity, actions/artifact links; `mstar-e2e` owns authorization/report.
+- A unit/component/integration check keeps exact command/selector/observed result, without scenario block or visual claim.
 
 Neither full SDD nor E2E reports are blind packets.
 
 ## Cell-level citations
 
-Every factual/numeric cell in summary, claim-row or diff-index tables carries a verifiable pointer (`path:line@sha`, `URL` or artifact ID) or explicit `unknown`/`missing`; never publish unsourced numbers or silently zero-fill/backfill gaps—name them. Producer/verifier tables alike.
+Hand-authored summary/claim-row/diff-index cells (factual/numeric) need verifiable pointer (`path:line@sha`, `URL` or artifact ID) or explicit `unknown`/`missing`; publish no unsourced numbers, never silently zero-fill/backfill gaps—name them. Engine-generated `diff-index.md`: row-level links/generated metadata suffice; no per-cell pointers/hand-editing. Producer/verifier duty.
 
 ## Blind packet
 
-`mstar-roles/references/verifier-methods.md` § Blind packet owns the three inputs, exclusions, eligibility record and missingness table; PM Acceptance and the verifier load it. This contract supplies the producer observation mapping.
+`mstar-roles/references/verifier-methods.md` § Blind packet owns three inputs/exclusions/eligibility record/missingness table; PM Acceptance and verifier load it. This contract supplies producer observation mapping.
 
 ## Verification checkpoints
 
-Reasoning default (adjust on risk) for 1-2-task UI, key-contract or cross-module pivot plans (`verification_cadence: sync-checkpoint` + `## Verification Checkpoints`; single-session/no-channel `async-sidecar` fallback); `final` fits docs, small fixes or unit-only work. Evidence lives under `{HARNESS_DIR}/evidence/<workflow-id>/{base,cp-<k>}/<attempt>/` (`captures/<scenario-id>.png`), never `{SDD_DIR}/`, via `mstar verify init`/`status` (non-seat; MCP `mstar_verify`). `plan prepare` / `plan done` gates → `mstar-phase-gates/references/verification.md` + `mstar-phase-gates`.
+Reasoning default (adjust on risk): 1-2-task UI/key-contract/cross-module pivot plans (`verification_cadence: sync-checkpoint` + `## Verification Checkpoints`; single-session/no-channel `async-sidecar` fallback); `final` fits docs, small fixes or unit-only work. Evidence lives under `{HARNESS_DIR}/evidence/<workflow-id>/{base,cp-<k>}/<attempt>/` (`captures/<scenario-id>.png`), never `{SDD_DIR}/`, via `mstar verify init`/`status` (non-seat; MCP `mstar_verify`). `plan prepare` / `plan done` gates → `mstar-phase-gates/references/verification.md` + `mstar-phase-gates`.
 
 Each Verification Checkpoint declares:
 - Slice boundary: the tasks or plan that must land first (`delivery.head_ref` for an inter-plan checkpoint).
@@ -45,7 +45,7 @@ Each Verification Checkpoint declares:
 
 Capture Base before Task 1 (or via detached worktree) into `base/<attempt>/`; if absent at Base, pass `--base-status feature-absent --base-reason "<proof>"` (`visual` refuses `verify.base-missing` otherwise).
 
-On slice integration or landing on `delivery.head_ref`, the producer captures into `cp-<k>/<attempt>/`. The blind packet supplies Goal Contract revision, prototype slice/`N/A`, probe observation, and In-slice/Deferred claims (no self-assessment, source, diff, symlinks or `{SDD_DIR}/` paths; `--report`/`--cp-sha` optional in-conversation), and paired Base+CP observations yield `diff-index.md` in both cadences (`mstar-roles/references/verifier-methods.md` § Blind packet). Coordinator `mstar verify` orchestration → `mstar-phase-gates/references/verification.md` + `mstar-dispatch-gates/SKILL.md` (commands → `skills/mgr/references/async-shadow-verification.md`). Deferred exclusions are not drift; missing observations are `evidence-missing`.
+On slice integration/landing on `delivery.head_ref`, producer captures into `cp-<k>/<attempt>/`. The blind packet supplies Goal Contract revision, prototype slice/`N/A`, probe observation, and In-slice/Deferred claims (no self-assessment, source, diff, symlinks or `{SDD_DIR}/` paths; `--report`/`--cp-sha` optional in-conversation), and paired Base+CP observations yield `diff-index.md` in both cadences (`mstar-roles/references/verifier-methods.md` § Blind packet). Coordinator `mstar verify` orchestration → `mstar-phase-gates/references/verification.md` + `mstar-dispatch-gates/SKILL.md` (commands → `skills/mgr/references/async-shadow-verification.md`). Deferred exclusions are not drift; missing observations are `evidence-missing`.
 
 Each checkpoint resolves to one state and recovery:
 - `on-track`: auto proceed with zero human interruption; tag the verified observation reusable L4 evidence for its CP scope, invalidated only when a later commit touches that scope.
@@ -57,4 +57,4 @@ Unrelated ready work stays parallel. Inter-plan checkpoints evaluate cumulative 
 
 ## Async shadow sidecar
 
-Async shadow-worktree sidecar → `mstar-verification/references/shared/async-sidecar.md`: `mgr` orchestrates, keeps paired sanitized Base vs CP-k observations and `diff-index.md` in `{HARNESS_DIR}/evidence/<workflow-id>/`, and dispatches a fresh read-only verifier with the four-input packet. It is `sync-checkpoint`'s async counterpart (pulsing at high-risk plan pivots) and shares § Producer observation and § Blind packet (`mstar-roles/references/verifier-methods.md` § Blind packet).
+Async shadow-worktree sidecar → `mstar-verification/references/shared/async-sidecar.md`: `mgr` orchestrates, keeps paired sanitized Base vs CP-k observations/`diff-index.md` in `{HARNESS_DIR}/evidence/<workflow-id>/`, and dispatches fresh read-only verifier with four-input packet. It is `sync-checkpoint`'s async counterpart (pulsing at high-risk plan pivots), sharing § Producer observation/§ Blind packet (`mstar-roles/references/verifier-methods.md` § Blind packet).

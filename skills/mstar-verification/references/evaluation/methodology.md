@@ -8,11 +8,11 @@ Compare the promise with the Goal Contract/revision when present. Flag omissions
 
 ## Judge the evidence
 
-Per locked criterion, identify declared expectation and evidence type. Inspect supplied inputs, oracle, assertions, coverage and provenance. Ask if a plausible wrong implementation — constant success, wrong recipient, partial write, stale screen — would pass. Truncation, skipped cases and missing provenance are uncovered claims.
+Per locked criterion, identify declared expectation/evidence type. Inspect supplied inputs, oracle, assertions, coverage and provenance. Ask if a plausible wrong implementation — constant success, wrong recipient, partial write, stale screen — would pass. Truncation, skipped cases and missing provenance are uncovered claims.
 
 For deterministic behavior, express precondition, operation, observable postcondition and forbidden side effects; partition valid/boundary/invalid inputs. For stateful behavior, list reachable states/transitions, invariant and any progress obligation with assumptions. Try the shortest breaking sequence, including relevant retry/cancellation/reordering. For transformations, use an independent example/invariant relation; never derive the oracle from the implementation under judgment.
 
-One trace illustrates a case; bounded state exploration covers only declared states/schedules/depth. Claim proof only for supplied specification, assumptions and checked proof entailing the goal; name gaps to the running product. Use layered reading for large/media evidence (`execution/methodology.md` § Read in layers; reading only, no collection/execution) and per-cell pointers (`shared/evidence-contract.md` § Cell-level citations); unpointed cells: uncovered.
+One trace illustrates a case; bounded state exploration covers only declared states/schedules/depth. Claim proof only for supplied specification, assumptions and checked proof entailing the goal; name gaps to the running product. Use layered reading for large/media evidence (`execution/methodology.md` § Read in layers; reading only, no collection/execution) and per-cell pointers (`shared/evidence-contract.md` § Cell-level citations); unpointed authored cells: uncovered.
 
 ## Keep comparisons independent
 
