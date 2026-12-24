@@ -249,12 +249,17 @@ program
   .option("--no-fallbacks", "Skip installing the dsh-llm-fallbacks plugin (dsh target only)")
   .option("--no-global-cli", "Skip installing the matching-version @mstar-harness/cli globally after init")
   .option("--orche-model <model>", "Optional: model for orchestrator (advanced override)")
+  .addOption(new Option("--pm-model <model>", "Retired: use --orche-model").hideHelp())
   .option("--strategic-models <a,b,c,d>", `Optional: models for ${ROLE_GROUPS.strategic.join("/")}`)
   .option("--dev-models <a,b,c>", `Optional: models for ${ROLE_GROUPS.dev.join("/")}`)
   .option("--qc-models <a,b>", `Optional: models for ${ROLE_GROUPS.qc.join("/")}`)
   .option("--other-models <a,b,c>", "Optional: models for remaining roles")
-  .action(async (options: InitOptions & { fallbacks?: boolean; globalCli?: boolean }) => {
-    await runInit({ ...options, noFallbacks: options.fallbacks === false, noGlobalCli: options.globalCli === false });
+  .action(async (options: InitOptions & { fallbacks?: boolean; globalCli?: boolean; pmModel?: string }) => {
+    const { pmModel, ...rest } = options;
+    if (pmModel !== undefined) {
+      throw new Error("--pm-model is retired; use --orche-model (writes agents.orchestrator.model)");
+    }
+    await runInit({ ...rest, noFallbacks: rest.fallbacks === false, noGlobalCli: rest.globalCli === false });
   });
 
 // Relative path arguments of the dev commands resolve against the project

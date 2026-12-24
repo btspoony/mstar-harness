@@ -48,7 +48,7 @@ An explicit `default_agent` is always respected. To recover the bundled default 
 
 One `init` pass writes:
 
-- **`plugins`** — the canonical `@mstar-harness/opencode-v2@<version>` entry, appended after owned-slot dedupe. Owned slots are the V2 npm entries (string and `{package}` object forms), legacy V1 npm entries, and the legacy `morning-star@git+…` entries; every other entry keeps its position and shape.
+- **`plugins`** — the canonical `@mstar-harness/opencode-v2@<version>` entry, appended after owned-slot dedupe. Owned slots are the V2 npm entries (string and `{package}` object forms); every other entry keeps its position and shape.
 - **`agents.<role>.model`** — only for model overrides you supplied (`--orche-model`, `--dev-models`, …): the plural `agents` key, other keys preserved; `--orche-model` writes `agents.orchestrator.model`.
 - **`mcp.servers["morning-star"]`** — the installer adds or refreshes the managed command `["npx","-y","@mstar-harness/cli@<version>","mcp"]` to match the selected release. It preserves custom launchers, unrelated servers and other `mcp` keys.
 - **`$schema`** — preserved when present, never invented: the pinned schema tag publishes no V2 `$schema` id, so the installer writes none.

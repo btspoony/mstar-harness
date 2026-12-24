@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,7 +23,19 @@ function makeTempDir(label: string): string {
   return dir;
 }
 
+let savedProcessLang: string | undefined;
+
+beforeEach(() => {
+  savedProcessLang = process.env.MSTAR_PROCESS_LANG;
+  process.env.MSTAR_PROCESS_LANG = "en";
+});
+
 afterEach(() => {
+  if (savedProcessLang === undefined) {
+    delete process.env.MSTAR_PROCESS_LANG;
+  } else {
+    process.env.MSTAR_PROCESS_LANG = savedProcessLang;
+  }
   while (TEMP_DIRS.length > 0) {
     const dir = TEMP_DIRS.pop()!;
     rmSync(dir, { recursive: true, force: true });
@@ -804,6 +816,73 @@ describe("verification runtime", () => {
     });
     expect(gate.applicable).toBe(true);
     expect(gate.ok).toBe(true);
+  });
+
+  test("async-sidecar inspect next[] argv includes paired observation flags that clear missing_checkpoints", () => {
+    const harness = makeTempDir("async-next");
+    const planPath = writeText(join(harness, "plans", "p-async.md"), asyncPlanMarkdown());
+    initVerification({ harnessRoot: harness, workflowId: "wf-async-next", planId: "p-async", planFilePath: planPath });
+
+    const before = inspectVerification({
+      harnessRoot: harness,
+      workflowId: "wf-async-next",
+      planId: "p-async",
+      planFilePath: planPath,
+    });
+    expect(before.gate?.applicable).toBe(true);
+    expect(before.gate?.ok).toBe(false);
+    expect(before.gate?.missing_checkpoints).toEqual(["sidecar"]);
+
+    const recordArgv = before.next.find((argv) => argv[0] === "mstar" && argv[1] === "verify" && argv[2] === "record");
+    expect(recordArgv).toBeDefined();
+    expect(recordArgv).toEqual([
+      "mstar",
+      "verify",
+      "record",
+      "--workflow",
+      "wf-async-next",
+      "--plan",
+      "p-async",
+      "--cp",
+      "sidecar",
+      "--verdict",
+      "on-track",
+      "--base-observation",
+      "<abs-path>",
+      "--cp-observation",
+      "<abs-path>",
+    ]);
+
+    const baseObs = writeText(join(harness, "obs", "base.txt"), "exit=0\n");
+    const cpObs = writeText(join(harness, "obs", "cp.txt"), "exit=0\n");
+    const flagValue = (argv: string[], flag: string): string | undefined => {
+      const idx = argv.indexOf(flag);
+      return idx >= 0 ? argv[idx + 1] : undefined;
+    };
+    const filled = [...recordArgv!];
+    const baseIdx = filled.indexOf("--base-observation");
+    const cpIdx = filled.indexOf("--cp-observation");
+    filled[baseIdx + 1] = baseObs;
+    filled[cpIdx + 1] = cpObs;
+
+    recordVerification({
+      harnessRoot: harness,
+      workflowId: flagValue(filled, "--workflow")!,
+      planId: flagValue(filled, "--plan"),
+      cp: flagValue(filled, "--cp")!,
+      verdict: flagValue(filled, "--verdict") as "on-track",
+      baseObservationPath: flagValue(filled, "--base-observation"),
+      cpObservationPath: flagValue(filled, "--cp-observation"),
+    });
+
+    const after = inspectVerification({
+      harnessRoot: harness,
+      workflowId: "wf-async-next",
+      planId: "p-async",
+      planFilePath: planPath,
+    });
+    expect(after.gate?.missing_checkpoints).toEqual([]);
+    expect(after.gate?.ok).toBe(true);
   });
 
   test("rejects symlinks to hard leaks while warning on symlinks into /review/ (C-1)", () => {

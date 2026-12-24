@@ -42,10 +42,10 @@ function resolveOpencodeConfigPath(scope: Scope, outputPath?: string) {
 }
 
 /**
- * Owned-slot dedupe for the plural `plugins` array: every harness slot (V2
- * npm string/object forms, legacy V1 npm string/object forms, legacy git
- * entries) is removed and the single canonical V2 entry appended. Unrelated
- * entries keep their positions and shapes byte-faithfully (objects by reference).
+ * Owned-slot dedupe for the plural `plugins` array: every owned V2 harness
+ * slot (string or `{package}` object form) is removed and the single canonical
+ * V2 entry appended. Unrelated entries keep their positions and shapes
+ * byte-faithfully (objects by reference).
  * see packages/opencode-v2/README.md
  */
 function updateV2PluginList(config: Record<string, unknown>, version: string) {
@@ -53,32 +53,12 @@ function updateV2PluginList(config: Record<string, unknown>, version: string) {
  const existing = Array.isArray(next.plugins) ? next.plugins : [];
  const result: unknown[] = [];
  for (const item of existing) {
- if (isOwnedOpencodeSlot(item)) continue;
+ if (isMstarHarnessOpencodeV2Slot(item)) continue;
  result.push(item);
  }
  result.push(`@mstar-harness/opencode-v2@${version}`);
  next.plugins = result;
  return next;
-}
-
-/** Legacy V1 harness slots (npm and historical git forms) still stripped on upgrade.
- * see packages/opencode-v2/README.md */
-function isLegacyV1OwnedSlot(raw: string): boolean {
- const plugin = raw.trim();
- if (plugin === "@mstar-harness/opencode" || plugin.startsWith("@mstar-harness/opencode@")) return true;
- const match = /^morning-star@git\+(.+)$/i.exec(plugin);
- if (!match) return false;
- const spec = match[1].split("#")[0].trim();
- return /^(?:https?:\/\/github\.com\/btspoony\/mstar-harness(?:\.git)?(?:\/.*)?|ssh:\/\/git@github\.com\/btspoony\/mstar-harness(?:\.git)?(?:\/.*)?|git@github\.com:btspoony\/mstar-harness(?:\.git)?)$/i.test(spec);
-}
-
-function isOwnedOpencodeSlot(item: unknown): boolean {
- if (isMstarHarnessOpencodeV2Slot(item)) return true;
- if (typeof item === "string") return isLegacyV1OwnedSlot(item);
- if (item !== null && typeof item === "object" && !Array.isArray(item) && "package" in item) {
- return typeof item.package === "string" && isLegacyV1OwnedSlot(item.package);
- }
- return false;
 }
 
 function applyV2Assignments(config: Record<string, unknown>, assignments: Record<string, string>) {

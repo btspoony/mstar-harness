@@ -1201,7 +1201,7 @@ describe("opencode adapter — V2-only config write set", () => {
   test("validateConfig follows the V2 surface", () => {
     expect(opencodeAdapter.validateConfig!({ plugins: ["@mstar-harness/opencode-v2@latest"] })).toEqual([]);
     expect(opencodeAdapter.validateConfig!({}).length).toBeGreaterThan(0);
-    expect(opencodeAdapter.validateConfig!({ $schema: "https://opencode.ai/config.json", plugin: ["@mstar-harness/opencode@latest"] }).length).toBeGreaterThan(0);
+    expect(opencodeAdapter.validateConfig!({ $schema: "https://opencode.ai/config.json", plugin: ["some-legacy-plugin@latest"] }).length).toBeGreaterThan(0);
   });
 
   test("upgrades an unversioned server to the selected plugin release", async () => {
@@ -1279,7 +1279,7 @@ describe("opencode adapter — V2-only config write set", () => {
   test("legacy singular keys and unrelated plugin values are preserved untouched", async () => {
     const existing = {
       $schema: "https://opencode.ai/config.json",
-      plugin: ["unrelated-v1", "@mstar-harness/opencode@0.8.0"],
+      plugin: ["unrelated-v1", "other-v1-plugin@0.8.0"],
       agent: { pm: { model: "keep-me" } },
       mcp: { servers: { "morning-star": { type: "local", command: ["npx", "@mstar-harness/cli", "mcp"] } } },
     };
@@ -1289,18 +1289,20 @@ describe("opencode adapter — V2-only config write set", () => {
     expect(updated.plugins).toContain(`@mstar-harness/opencode-v2@${readHarnessVersion()}`);
   });
 
-  test("plural plugins drops legacy V1 harness slots on upgrade while keeping unrelated entries", async () => {
+  test("plural plugins preserves non-V2 entries untouched alongside the canonical V2 slot", async () => {
+    const objectEntry = { package: "other-plugin@0.9.0", options: { enabled: true } };
     const updated = await mutate({
       plugins: [
         "keep-before",
-        "morning-star@git+https://github.com/btspoony/mstar-harness.git#abc",
-        "@mstar-harness/opencode@0.8.0",
-        { package: "@mstar-harness/opencode@0.9.0" },
+        "some-legacy-plugin@0.8.0",
+        objectEntry,
         "keep-after",
       ],
     }, {}, { dryRun: false });
     expect(updated.plugins).toEqual([
       "keep-before",
+      "some-legacy-plugin@0.8.0",
+      objectEntry,
       "keep-after",
       `@mstar-harness/opencode-v2@${readHarnessVersion()}`,
     ]);
