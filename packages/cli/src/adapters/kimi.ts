@@ -6,6 +6,7 @@ import { ensureHostPresent } from "./host-presence";
  * Kimi manages the plugin through its TUI. The CLI is nevertheless a required
  * host-presence precondition for real installs; the TUI route follows once the
  * CLI is installed.
+ * see docs/knowledge/tooling-decisions/opencode-v2-host-presence-and-generation.md
  */
 
 const KIMI_INSTALL_HINT = "Install via Kimi TUI: /plugins install";

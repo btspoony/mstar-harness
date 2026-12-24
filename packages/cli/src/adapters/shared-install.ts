@@ -289,7 +289,6 @@ function inspectLegacyCommandSkillLink(skillName: string): LegacyCommandSkillLin
   return { linkPath, target, managed: pointsIntoHarnessRepo(target) };
 }
 
-/** Drop the managed skill links the old install left behind for retired commands. */
 function retireLegacyProjectCommandSkillLinks(dryRun: boolean): string[] {
   const notes: string[] = [];
   for (const skillName of LEGACY_PROJECT_COMMAND_NAMES) {

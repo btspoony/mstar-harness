@@ -29,8 +29,6 @@ function resolveOpencodeConfigPath(scope: Scope, outputPath?: string) {
  if (outputPath && outputPath.trim()) {
  const raw = outputPath.trim();
  if (path.isAbsolute(raw)) return raw;
- // A relative --output must name a path inside the project root: parent-dir
- // segments are refused outright, so the appended result cannot escape.
  if (raw.split(/[\\/]/).includes("..")) {
  throw new Error(`--output must not contain ".." segments: ${raw}`);
  }
@@ -44,8 +42,6 @@ function resolveOpencodeConfigPath(scope: Scope, outputPath?: string) {
  const root = resolveProjectRoot();
  return root.endsWith(path.sep) ? `${root}opencode.json` : `${root}${path.sep}opencode.json`;
 }
-
-// --- V2 write set (plural `plugins` / `agents` keys; $schema preserve-don't-invent) ---
 
 /**
  * Owned-slot dedupe for the plural `plugins` array: every harness slot (V2
@@ -87,7 +83,6 @@ function isOwnedOpencodeSlot(item: unknown): boolean {
  return false;
 }
 
-/** Plural `agents.<role>.model` assignments, only when caller-supplied. */
 function applyV2Assignments(config: Record<string, unknown>, assignments: Record<string, string>) {
  if (!Object.keys(assignments).length) return config;
  const next = ensureObject(config);

@@ -29,6 +29,7 @@ function checkParent(target: string) {
 
 // Installer backups are exactly `${target}.${uuid}.bak`; the uuid carries no
 // ordering, so retention keeps the newest few by mtime.
+// see packages/cli/test/codex-agent-files.test.ts
 const BACKUP_SUFFIX = ".bak";
 const BACKUP_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_RETAINED_BACKUPS = 3;
@@ -37,7 +38,8 @@ const MAX_RETAINED_BACKUPS = 3;
  *  few plus the one just written. A sibling that merely shares the prefix or the
  *  suffix — a user-named `.bak`, a symlink — is never a candidate.
  *  Best-effort: every backup is one refresh away from being pruned again, so a
- *  prune failure must never fail an install that already succeeded. */
+ *  prune failure must never fail an install that already succeeded.
+ *  see packages/cli/test/codex-agent-files.test.ts */
 function pruneBackups(target: string, keep: string): void {
   try {
     const dir = path.dirname(target);
@@ -54,7 +56,6 @@ function pruneBackups(target: string, keep: string): void {
       .slice(MAX_RETAINED_BACKUPS - 1);
     for (const entry of stale) fs.rmSync(entry.full, { force: true });
   } catch {
-    // Stale backups are disposable; never fail the install for one.
   }
 }
 
@@ -71,6 +72,7 @@ export function ensureCodexAgentFile(source: string, target: string, dryRun: boo
     throw new Error(`Agent path must be a regular file: ${target}`);
   }
   // A dry-run may describe a checkout that has not been cloned yet.
+  // see packages/cli/test/codex-agent-files.test.ts
   if (dryRun && !fs.existsSync(source)) return [`Would copy agent ${source} to regular file ${target}`];
   const bytes = fs.readFileSync(source);
   let previous: Buffer | undefined;
@@ -92,6 +94,7 @@ export function ensureCodexAgentFile(source: string, target: string, dryRun: boo
     pruneBackups(target, backup);
   }
   // Rename replaces the directory entry itself, never writes through a legacy link.
+  // see packages/cli/test/codex-agent-files.test.ts
   const temporary = `${target}.${randomUUID()}.tmp`;
   try {
     fs.writeFileSync(temporary, bytes, { flag: "wx", mode: 0o644 });
@@ -116,6 +119,7 @@ function retireShell(shell: RetiredShell, target: string, dryRun: boolean): stri
   try {
     fs.closeSync(fs.openSync(backup, "wx", 0o600));
     // Rename captures the actual directory entry even if it changed after inspection.
+    // see packages/cli/test/codex-agent-files.test.ts
     fs.renameSync(target, backup);
   } catch (error) {
     throw new Error(`Could not retire ${shell.label} ${target}; inspect any reserved backup at ${backup}, check the directory and permissions, then re-run init: ${error instanceof Error ? error.message : String(error)}`);

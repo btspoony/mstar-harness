@@ -8,7 +8,6 @@ import type { AgentAdapter, InstallInitFlags, Scope } from "../types";
 import { readHarnessVersion, resolveProjectRoot } from "../utils";
 import { ensureHostPresent } from "./host-presence";
 
-/** Plugin package name as omp's plugin manager knows it. */
 const OMP_PLUGIN_NAME = "@mstar-harness/omp";
 
 /**
@@ -16,11 +15,13 @@ const OMP_PLUGIN_NAME = "@mstar-harness/omp";
  * user home, or the relocated data root when `XDG_DATA_HOME` is set. A root omp
  * reports for its own entry is preferred at the call site; this is the fallback
  * for the case where omp lists nothing yet.
+ * see packages/cli/test/omp-adapter.test.ts
  */
 function ompEntryRoots(scope: Scope, projectRoot: string): string[] {
   const roots: string[] = [];
   // omp's own answer beats a guess, but it must come from the same scope the
   // verbs use: a project run must not act on a root derived from a user listing.
+  // see packages/cli/test/omp-adapter.test.ts
   const listed = installedPluginEntry(probeInstalledPlugins(OMP_LIST_TIMEOUT_MS, scope).entries);
   const listedPath = listed !== undefined && typeof listed.path === "string" ? listed.path : null;
   if (listedPath !== null) {
@@ -31,7 +32,6 @@ function ompEntryRoots(scope: Scope, projectRoot: string): string[] {
   return [...new Set(roots)];
 }
 
-/** The managed root an entry path sits in (`<root>/node_modules/<pkg>`), or null. */
 function ompRootOfEntryPath(entryPath: string): string | null {
   const suffix = path.join("node_modules", OMP_PLUGIN_NAME);
   const normalized = path.normalize(entryPath);
@@ -62,18 +62,15 @@ function declaredByPluginManager(root: string): boolean {
   }
 }
 
-/** The scope flag as text, for the recoveries that quote a command. */
 function scopeFlagText(scope: Scope): string {
   const args = scopeArgs(scope);
   return args.length === 0 ? "" : ` ${args.join(" ")}`;
 }
 
-/** The scope flag every `omp plugin` verb gets, so one run addresses one install. */
 function scopeArgs(scope: Scope): string[] {
   return scope === "project" ? ["--scope", "project"] : [];
 }
 
-/** A refusal that names the step, the observed cause, and a supported recovery. */
 function ompRefusal(step: string, detail: string, recovery: string): Error {
   return new Error(`${step}: ${detail}\nRecovery: ${recovery}`);
 }
@@ -84,6 +81,7 @@ export function clearOmpEntry(root: string, notes: string[], spec: string, scope
   const entry = path.join(root, "node_modules", OMP_PLUGIN_NAME);
   try {
     // lstat: a dangling symlink occupies the entry too, and `existsSync` would miss it.
+    // see packages/cli/test/omp-adapter.test.ts
     fs.lstatSync(entry);
   } catch {
     return;
@@ -92,6 +90,7 @@ export function clearOmpEntry(root: string, notes: string[], spec: string, scope
     // Every verb that mutates or reads the plugin manager carries the selected
     // scope; where omp ignores the flag, the verification path comparison is what
     // decides, and a mismatch is a refusal rather than a silent wrong-install.
+    // see packages/cli/test/omp-adapter.test.ts
     runCliCommand(["omp", "plugin", "uninstall", OMP_PLUGIN_NAME, ...scopeArgs(scope)], { dryRun: false });
     notes.push(`Replaced the existing ${OMP_PLUGIN_NAME} install in ${root} through omp.`);
     return;
@@ -133,8 +132,6 @@ export function verifyOmpInstall(
   }
   const installed = ompEntryVersion(entry);
   if (installed === null) {
-    // A published install was asked for a specific version; a listing that does
-    // not report one cannot confirm it, so this is not success.
     throw ompRefusal(
       `omp lists ${OMP_PLUGIN_NAME} but reports no version, so ${expectedVersion} could not be confirmed`,
       "the listing carries no version for the entry it accepted",
@@ -177,6 +174,7 @@ export function listInstalledPlugins(timeoutMs: number = OMP_LIST_TIMEOUT_MS): A
  * The same probe, keeping its failure distinct from an empty listing: a doctor
  * note may read a failed probe as "not installed", but install verification must
  * not report a successful install as a registration failure.
+ * see packages/cli/test/omp-adapter.test.ts
  */
 function probeInstalledPlugins(
   timeoutMs: number = OMP_LIST_TIMEOUT_MS,
@@ -198,6 +196,7 @@ function probeInstalledPlugins(
  * The entry for the package this CLI installs, matched by exact identity before
  * path: a legacy row (a different package whose name merely mentions
  * morning-star) must not stand in for the package just installed.
+ * see packages/cli/test/omp-adapter.test.ts
  */
 function installedPluginEntry(entries: Array<Record<string, unknown>>): Record<string, unknown> | undefined {
   const nameOf = (entry: Record<string, unknown>): string | null => {
@@ -254,7 +253,6 @@ async function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFla
 export const ompAdapter: AgentAdapter = {
  target: "omp",
  mode: "install",
- // omp installs a real plugin, and into the one scope its host has.
  installsPlugin: true,
  defaultScope: "global",
  runInstallInit: (scope, dryRun, initFlags) => runInit(scope, dryRun, initFlags),
