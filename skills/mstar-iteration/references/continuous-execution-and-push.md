@@ -16,4 +16,4 @@
 - **allow-residual（默认）**：open finding 先 `mstar plan issue-add` 捕获并披露；unresolved `critical` 阻断 Approve；`zero-residual` 为显式 opt-in（可修当轮清干净，仅真 blocker-defer + tracked follow-up）— `mstar-artifacts`。
 - 共享 PM invariants / preflight / STOP → **`references/command-shared-invariants.md`**。
 - **CP / Steering Memo**：按 `mstar verify status` / `resolve-memo` 处置，不阻断无关 ready 工作（`plan done` 对未记录 CP 仅发 `recovery.warnings` `code: "verification.incomplete"`，仅未处置 Steering Memo 硬拒绝 `coordination.steering-unresolved`）。
-- **Push cadence（HARD）**：禁止在该 PR 的 CI/review 波次（含 `mstar-inspector*`）未结束时 `git push` → `pr-delivery.md`「Push cadence」。
+- **Push cadence（HARD）**：禁止在该 PR 的 CI/review 波次（含 `mstar-inspector*`）未结束时 `git push` → `mstar-delivery/references/pr-delivery.md`「Push cadence」。

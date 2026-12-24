@@ -33,7 +33,7 @@ Read `mstar-harness-core` first. Load only the current phase topic: paths → `m
 |------|------------------------------------------------------|
 | **→ Phase 2** | §2.0 五道闸全过；不把 lifecycle 分支切到主 checkout |
 | **→ Phase 3** | 全部 plan `Done` 且 pending publication 对账 |
-| **close → delivery chain** | close-delta layer（§3.5 + `status: completed` + `end_date`）按 `pr-delivery.md` 交付 |
+| **close → delivery chain** | close-delta layer（§3.5 + `status: completed` + `end_date`）按 `mstar-delivery/references/pr-delivery.md` 交付 |
 | **→ Workflow Close Out** | 整链证明已记录（squash 无法本地验时软着陆 `delivery.merge-unverified-locally`） |
 | **→ 迭代交付完成** | Workflow Close Out 完成（`completed` + `ended_at`、注销、投影一致） |
 | **start → delivery worktree** | §1.2.5 prototype checkpoint + §1.6 Review & Edit + `pr_merge_policy` + `status: locked` |

@@ -59,7 +59,6 @@ permission:
     "mstar-harness status validate *": allow
   task:
     "*": deny
-    explore: allow
 ---
 
 Use the drt skill and act as qc-specialist.

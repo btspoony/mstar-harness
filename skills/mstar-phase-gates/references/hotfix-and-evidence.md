@@ -2,7 +2,7 @@
 
 ## Hotfix 例外
 
-**热修通道（hotfix lane）**：既有分支上的几行修复走既有压缩路径 —— 先做一次最小的 workflow/plan 注册，再落修复与 PR；预 PR 的完整仪式（任务分解、plan QC）不欠。owner 确认的 `verification_surface: visual` + `verification_cadence: final` 前端修复**不进入**此压缩路径（立即开 draft 仅属压缩路径）：standalone 修复按普通 standalone 发布顺序执行（accepted source head 取证 → 验收 → `Done` → compound → publisher head reconciliation → 自己的 target PR，创建后在其上发布证据并读回校验）；iteration 修复**不另开 target PR**，并入该迭代 layer ref 随层交付，本地取证须在该 layer 发布前就绪，证据发布与读回校验须在其进入 merge-ready 前完成。gets / skips / owed 与证据要求 → **`references/playbook-vs-hotfix.md`** § Hotfix 例外（full）；模式契约 → **`references/verification.md`** § Phase 1 / Hotfix。
+**热修通道（hotfix lane）**：既有分支上的几行修复走既有压缩路径 —— 先做一次最小的 workflow/plan 注册，再落修复与 PR；预 PR 的完整仪式（任务分解、plan QC）不欠。owner 确认的 `verification_surface: visual` + `verification_cadence: final` 前端修复不进入压缩路径或提前开 draft；唯一契约 → **`references/verification.md`**「Phase 1 — local capture」(**Hotfix**)。gets / skips / owed 与证据要求 → **`references/playbook-vs-hotfix.md`** § Hotfix 例外（full）。
 
 ## 最小证据要求
 

@@ -39,6 +39,6 @@ Write `Door: one-way | two-way` and one `Blast radius` line naming the affected 
 
 ## Iteration-only additions
 
-Include the `pr_merge_policy` required by `mstar-delivery/references/pr-delivery.md`「Publish the PR」item 5; its definition stays there. For a layer PR also state the stack position: iteration id, layer order, predecessor PR and accountable plan (`mstar-iteration/references/pr-stack.md`「Opening」). Standalone PRs do not invent a compass or iteration policy.
+Include the `pr_merge_policy` required by `mstar-delivery/references/pr-delivery.md`「Publish the PR」item 4; its definition stays there. For a layer PR also state the stack position: iteration id, layer order, predecessor PR and accountable plan (`mstar-iteration/references/pr-stack.md`「Opening」). Standalone PRs do not invent a compass or iteration policy.
 
 Follow the project's title convention when one is declared.

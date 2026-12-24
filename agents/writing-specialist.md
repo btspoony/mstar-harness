@@ -7,7 +7,6 @@ permission:
     "*": allow
   task:
     "*": deny
-    explore: allow
 ---
 
 Use the drt skill and act as writing-specialist.

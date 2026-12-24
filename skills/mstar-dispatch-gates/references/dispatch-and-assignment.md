@@ -1,10 +1,10 @@
-# Project Manager Dispatch & Assignment Reference
+# Dispatch & Assignment Reference
 
 Use this reference for detailed dispatch mechanics and Assignment authoring. The concise gate summary remains in `skills/pm/SKILL.md`.
 
 ## Core Dispatch Invariants
 
-- Only `pm` dispatches subagents.
+- Only authorized Layer 0 identities (`orche`, `mgr`, `pm`) dispatch subagents (`mstar-dispatch-gates` § Layer 0 identity × permission matrix).
 - Each independent Assignment needs one matching host invoke: counting, dispatch-turn ordering, batch-readiness and the paste-only failure → **`mstar-host`** § `1. Delegation & Role Binding`.
 - **Same-repo writable parallel tracks**: tool concurrency and worktree isolation are **separate gates**. Before implement invokes, complete **`mstar-branch-worktree`** → **`mstar-branch-worktree/references/parallel-writable-pre-dispatch.md`**.
 - **Scope and stopping are explicit**: apply `mstar-harness-core` § 定向执行与验证边界. Give each leaf one result, owned paths/symbols, relevant inputs, named checks/selectors, and an evidence-based stopping condition. Reuse unaffected evidence; do not inject a suite merely because the repo exposes it. Independent ready assignments run concurrently after their dependency/isolation checks.
@@ -25,7 +25,7 @@ For assignees (non-PM), the shared anti-recursion NEVER list and the non-recursi
 
 ### NEVER quick list (all assignees)
 
-- **NEVER** delegate the main deliverable of this assignment to `explore` (read-only orientation only, per `mstar-harness-core`).
+- **NEVER** delegate any work or orientation to `explore` or any other subagent — leaf roles use ordinary in-session read-only search tools and never dispatch any subagent.
 - **NEVER** claim `Done` / pass in **Completion Report** without the commands, logs, or artifacts explicitly required by the assignment's `## Evidence Required` section (see `mstar-harness-core` evidence gates).
 - **NEVER** treat a `PM` / `pm-iteration` phrase inside your own brief as a promotion: no leaf becomes the PM, drives an iteration, or selects a plan — plan scope is inherited and read-only, so report the mismatch and continue inside the assigned task.
 

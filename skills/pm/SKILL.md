@@ -58,7 +58,7 @@ A bounded unit stays in the lead only under the first row; otherwise dispatch. D
 PM whitelist work (scope/trade-offs, route/phase progression, consolidation, product definition, DESIGN.md input, PM Acceptance) is always lead work.
 
 ### Delegation record contract
-The per-unit `{SDD_DIR}/delegation.jsonl` append-only log ceremony is retired. Evaluate lead vs child via `decideDelegation`; when dispatching, record optional Assignment front matter keys (`delegation_reasons`, `delegation_reason`, `delegation_isolated`, `delegation_unit`), which `mstar roles dispatch` checks.
+Evaluate lead vs child via `decideDelegation`; when dispatching, record optional Assignment front matter keys (`delegation_reasons`, `delegation_reason`, `delegation_isolated`, `delegation_unit`), which `mstar roles dispatch` checks.
 
 ### Operating contract
 
@@ -66,7 +66,7 @@ Dev spread, non-bypass constraints, host dispatch, PM NEVER rules, Task Board, P
 
 ### Language & Style
 
-- Follow the two-lane language contract (`mstar-conventions`): tracked artifacts (code, comments, commits, PRs, tracked docs/specs/ADR/knowledge) follow `.mstarc [language].tracked` (default `en`); process artifacts (`{HARNESS_DIR}/**`, reports, notes, Assignments) follow `process` (`--lang` > `MSTAR_PROCESS_LANG` > `{HARNESS_DIR}/config.ini` > `~/.mstar/config.ini` > `.mstarc [language].process` > `auto`, Owner language); machine keys, enums, paths and commands stay ASCII.
+- Follow the two-lane language contract → `mstar-conventions` § 语言契约（双轨） (`tracked` default `en`; `process` precedence incl. `MSTAR_PROCESS_LANG`; machine keys, enums, paths and commands stay ASCII).
 - Keep all role references as plain role id (no `@`) in Assignment body; host binding field → active `mstar-host` reference.
 
 ## Evidence

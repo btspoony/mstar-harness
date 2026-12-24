@@ -20,8 +20,8 @@ PM 在 Assignment 写 **`Task category`**（主类 + 可选 `secondary`）：
 
 ## Explore boundary
 
-- 已分派角色的 Assignment：**禁止**用 `@explore` 代替实现/测试/审查/文档交付。
-- 允许短窄只读辅助；`glob`/`grep`/`read` 够用时不必 `@explore`。
+- 已分派角色的 Assignment：**禁止**用 `@explore` 代替实现/测试/审查/文档交付，承接方不得派发任何子代理。
+- 只读摸底用会话内 `glob`/`grep`/`read` 等普通只读搜索工具（无子代理豁免）。
 - PM 分派前摸底：**推荐**；分派后承接方**勿**转包。
 
 ## Long-task discipline

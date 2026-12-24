@@ -77,7 +77,7 @@ Dual override 的 initial wave 需要两个角色 ID 分别为 `qc-specialist`�
 
 ## Workflow
 
-Plan 全部 task 完成后 → PM 按 `mstar review seats` 定座次（`--pr-bot` 时 `risks: []` 为 0 席；无 PR bot 默认单席；具名 risk 追加 lens；dual 为显式 override）→ 若有选中席位，同一条消息发满所选席位（含 branch review-package 与 `{SDD_DIR}/review/qcN.md`）→ 席位按 `report-template.md` 落盘 verdict → PM 汇总当前波次 consolidated 决策（`{SDD_DIR}/review/`；未提及 = 未审查；汇总层零注入）→ `Request Changes` 走 targeted re-review（原位更新 `## Revalidation`）→ findings 按 `Findings cleanup` 捕获 / 按 §4 关闭 → durable summary 回写主 plan。
+Plan 全部 task 完成后 → PM 按 `mstar review seats` 定座次（规则见 § 分派时机）→ 若有选中席位，同一条消息发满所选席位（含 branch review-package 与 `{SDD_DIR}/review/qcN.md`）→ 席位按 `mstar-roles/references/qc-specialist/report-template.md` 落盘 verdict → PM 汇总当前波次 consolidated 决策（`{SDD_DIR}/review/`；未提及 = 未审查；汇总层零注入）→ `Request Changes` 走 targeted re-review（原位更新 `## Revalidation`）→ findings 按 `Findings cleanup` 捕获 / 按 §4 关闭 → durable summary 回写主 plan。
 
 ## References
 

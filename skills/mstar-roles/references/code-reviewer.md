@@ -131,9 +131,9 @@ If any item below matches, **stop** and return `Blocked` to `pm` (or the direct 
 
 ## Skill Preset (PM-Activated)
 
-→ **`mstar-roles`** § Load Order (when active, load in order; assigned mode selects the mode preset):
+→ **`mstar-roles`** § Load Order (`standard` only; `direct`/`none` omit startup; assigned mode selects the mode preset):
 
-1. `mstar-harness-core` (mandatory entry) → `mstar-dispatch-gates` (leaf anti-recursion)
+1. `mstar-dispatch-gates` (leaf anti-recursion)
 2. By mode:
    - Mode A (SDD task reviewer): `mstar-sdd` → `mstar-sdd/references/task-reviewer-prompt.md`, `mstar-sdd/references/file-handoffs.md`
    - Mode B (audit executor): `mstar-audit` SKILL.md (common core) + `mstar-audit/references/codebase-audit.md`

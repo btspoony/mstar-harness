@@ -25,7 +25,7 @@ The explicit autonomous opt-in replaces the interactive direction dialogue. Inte
 1. Execute `mstar-iteration/references/phase-1-prepare.md` §1.1–§1.6 with `Direction lock mode: autonomous` (ranking, branch + `pr_merge_policy` policy resolution, prototype disposition → `mstar-iteration/references/autonomous-direction-lock.md`). Retain a prototype with format rationale and autonomous disposition; never fabricate user approval. Do not read `skills/grill-me/SKILL.md`.
 2. Host Plan-mode permissions still apply. Print the §1.6 checklist, clear pre-delivery items before the §2.3 checklist, and mark delivery once the detached checkout is recorded. The `phase-1-autonomous-start` milestone in Morning Star's own progress tracking closes once the compass is locked and the delivery worktree is recorded (do not invoke host Todo tools).
 3. With no credible candidate and no `direction`, STOP and escalate; never invent a direction or default branch policy.
-4. Continue through the resume/drive route exactly. Continuous execution and STOP rules → `mstar-iteration` §2.6 + `command-shared-invariants.md`.
+4. Continue via resume/drive. Execution & STOP → `mstar-iteration` §2.6 + `mstar-iteration/references/command-shared-invariants.md`.
 
 ## Interactive Phase 1
 

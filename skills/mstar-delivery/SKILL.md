@@ -13,7 +13,7 @@ Read `mstar-harness-core` first for lifecycle and authorization authority. Read 
 
 ## Workflow
 
-1. Resolve the route and authorization source (`references/pr-delivery.md` § Authorization source); missing policy or approval is STOP.
+1. Resolve the route and authorization source (`references/pr-delivery.md`, **Authorization source**); missing policy or approval is STOP.
 2. Publish the PR on the registered head and base (`references/pr-delivery.md` § Publish the PR) with the body written from `references/pr-description.md`.
 3. Observe CI and review/bot waves, batch local fixes, push once when idle, then repeat the merge-ready loop.
 4. Drive the merge-ready checklist, merge authorization, unresolved conversation gate, and head reconciliation in order; hand off post-merge close to `mstar-artifacts/references/workflow-close.md`.

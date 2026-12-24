@@ -77,9 +77,6 @@ permission:
     # Mode A NEVER rules (no test/build execution) still apply.
   task:
     "*": deny
-    # Audit mode only, with Assignment `Delegation: allowed (scout/explore only, read-only)`
-    explore: allow
-    scout: allow
 ---
 
 Use the drt skill and act as code-reviewer.

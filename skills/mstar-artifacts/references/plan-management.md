@@ -4,11 +4,7 @@ Use for `{HARNESS_DIR}` / `{PLAN_DIR}` initialization, status syncing and plan l
 
 ## Directory Discovery
 
-Follow `mstar-conventions` for canonical discovery: the harness root is fixed at `<git main worktree root>/.mstar`; `.mstarc` declares only the corpus and sub-directory layout.
-
-- `harness_dir`, `MSTAR_HARNESS_DIR`, `.agents/`, `.plans/` and `plans/` never select a root: the first two are parsed or read and ignored, the rest are never probed.
-- A legacy-only checkout resolves no harness root; `mstar harness init` creates one (an existing collaboration lane advances only its own schema via `mstar store upgrade --operator <name>`).
-- `{PLAN_DIR}` defaults to `.mstar/plans/`.
+Canonical discovery rules (root location, ignored legacy env/keys, `.mstarc` layout, legacy checkouts, `{PLAN_DIR}` default) → **`mstar-conventions`**; run `mstar harness init` when no harness root resolves.
 
 ## Initialization Checklist
 
@@ -24,9 +20,7 @@ If legacy plan directories already exist, reuse them; avoid dual-structure dupli
 
 ## Git Tracking Policy
 
-**Principle:** process stays local; results are shared with the team. The default-tracked and default-gitignored sets and canonical snippet live in `mstar-conventions` SKILL.md「Git 跟踪策略」.
-
-In the bootstrap layout the harness dir is one fully ignored `.mstar/` declared by tracked `.mstarc`; tracked results are `.agents/AGENTS.md`, `.agents/knowledge/**`, `.agents/specs/**` and `.agents/adr/**` (the layout declaration is the source of truth, so a re-pointed corpus stays tracked at its declared path).
+Default-tracked vs default-gitignored sets and canonical snippet → **`mstar-conventions`** SKILL.md「Git 跟踪策略」 (summary in Initialization Checklist step 3).
 
 - Under **ACTIVE** execution authority, registry, workflow/plan rows, sessions, leases and frozen inputs live in `{HARNESS_DIR}/store.db` (read via `mstar status validate` / `mstar plan status`, resolving `controlHarnessDir` with `mstar harness paths` first; mutate via public `mstar` verbs).
 - Retired file-era inputs are refused (`execution.consumer-not-ready` / `execution.direct-write-refused`; `docs/migration-6.0.md`). Keep authored main plan markdown current without default `git add`/`git commit`. Open findings are store issues; promote durable decisions into tracked knowledge/specs/`.agents/AGENTS.md`.
@@ -54,10 +48,7 @@ Delivery kind is declared here, never inferred: `development` requires `--branch
 ### Row Completion Routes
 
 - **Direct row operations:** the primary coordinator selects workflow/plan for `show`, revisable `prepare`, `progress`, `issue-add`, `issue-close` and `complete`. Defaults are `pm-acceptance` / `allow-residual`; valid source facts/defaults need no ceremonial prepare. Active legacy `mandatory` rows use ordinary prepare (which records `pm-acceptance`) then completion retry, preserving state and historical evidence → `skills/pm/references/acceptance.md`. Leaves receive task instructions, not engine authority.
-- After independent QC and PM Acceptance, direct `complete` records evidence and writes `Done` transactionally with the `acceptance: {gate: "pm-acceptance", decision: "pass", report: "<real report>"}` carrier (a stored completion written before the rename carries `qa` and reads through the single read-side acknowledgement).
-  - **Iteration/non-standalone:** the coordinator performs the real serial merge in the recorded delivery checkout, then supplies its actual `base_sha`, `result_sha` and `layer_ref` to complete. The engine verifies the layer ref resolving to the result, source/review ancestry, two-parent merge ancestry and the detached delivery checkout at the recorded line, then releases applicable write/merge exclusion. No child PR is created. Route semantics → `references/plan-workflow-lifecycle-contract.md` §3–§4.
-  - **Standalone development:** complete verifies the source commit, registered `branch.work` and clean source checkout without the iteration delivery group. The workflow remains running for its own compound/PR/merge/close tail.
-  - **Standalone report-only:** complete with QC/PM Acceptance under the registered completion policy, a registration-time declaration with no payload to record. No Git merge or source proof is invented, and delivery-group inputs refuse. The workflow remains running until terminal close.
+- After independent QC and PM Acceptance, direct `complete` records evidence and writes `Done` transactionally with the `acceptance: {gate: "pm-acceptance", decision: "pass", report: "<real report>"}` carrier (field/payload details → `references/status-and-residuals.md` § Operations and evidence). Route selection and per-route proof/delivery obligations (`iteration`, `standalone development`, `standalone report-only`) → `references/plan-workflow-lifecycle-contract.md` §3–§4.
 - **Recovery:** retry the same ordinary operation and retain its applied/partial/replay receipt. An exact completion replay performs no Git again and changes no completion timestamp. Missing source facts use prepare; stopped coordinator recovery uses `mstar workflow resume --recover`, never a per-row identity.
 
 ## Delivery Tails
@@ -85,7 +76,7 @@ Delivery kind is declared here, never inferred: `development` requires `--branch
 - Non-hotfix path: `specify -> clarify -> plan -> tasks -> implement -> InReview -> Done`.
 - Standalone development plans: row `Done` is not workflow completion — the delivery tail runs to proved merge + terminal close.
 - Standalone report-only plans: row `Done` is not completion — `workflow close` plus close-out projection finish it; no PR or merge exists.
-- Iterations: at terminal close, a readable checkout + target ref with non-matching proof soft-lands with `recovery.warnings[]` `delivery.merge-unverified-locally`; missing/unreadable checkout or unresolved target stays hard `PHASE6_DELIVERY_MERGE_UNPROVEN` (use `--outcome stopped` for genuinely unlanded stacks).
+- Iterations: terminal-close delivery-evidence consult, soft-landing and refusal codes (seam S3) → `references/plan-workflow-lifecycle-contract.md` §4g + §6 (use `--outcome stopped` for genuinely unlanded stacks).
 - Hotfix path may be compressed but needs a post-fix clarify/RCA follow-up note. One minimal workflow/plan registration precedes the first edit; the fix commits and its draft PR open immediately after that commit without the pre-PR full ceremony.
 - Base is mode-specific: a standalone hotfix opens from the registered branch onto the recorded target branch; an iteration hotfix is carried by the iteration's layer ref (`mstar-iteration/references/pr-stack.md`) with no separate PR against target.
 - Draft opening is not entry into PR delivery or merge authorization; promotion plus every merge gate stays in force.

@@ -37,7 +37,7 @@ If any item below matches, **stop** and return `Blocked` to `pm` instead of inve
 When creating a new skill, making a major skill rewrite, changing frontmatter `description`, or changing behavior-shaping skill text:
 
 1. MUST read `mstar-skill-authoring` before editing.
-2. MUST follow the repository **`skill-creator`** requirement when the change is a new skill or major rewrite (`AGENTS.md` → Skills and host consistency).
+2. MUST follow `mstar-skill-authoring` structure, trigger-contract, and standalone rules when the change is a new skill or major rewrite.
 3. MUST include validation evidence for behavior-shaping changes, or explicitly state why only manual/search validation is practical.
 
 ## Prompt Change Minimal Checklist
@@ -50,9 +50,9 @@ When creating a new skill, making a major skill rewrite, changing frontmatter `d
 
 ## Skill Preset (PM-Activated)
 
-→ **`mstar-roles`** § Load Order (when active, load in order):
+→ **`mstar-roles`** § Load Order (`standard` only; `direct`/`none` omit startup):
 
-1. `mstar-harness-core` → `mstar-dispatch-gates`
+1. `mstar-dispatch-gates`
 2. Harness-text editing trigger (activation implies): read the topic skills you touch — at minimum `mstar-phase-gates`, `mstar-conventions`, `mstar-artifacts`, `mstar-branch-worktree`, `mstar-review-qc`, plus host adapters — but not the implementer-discipline skills this seat does not load (`mstar-coding-behavior`); the exception is that skill's own text when it is the seat's edit target, read as an edit target under the guard above, never loaded as a discipline preset; this keeps prompts aligned with SSOT without re-duplicating rules
 3. New skill / major skill rewrite / trigger-description change (activation implies): MUST read `mstar-skill-authoring` before editing
 4. Typically: `mstar-conventions` (path symbols in examples); `mstar-use-cli` (round runs or interprets CLI commands — the roles / skill lints this role invokes, reading a validator's exit code)

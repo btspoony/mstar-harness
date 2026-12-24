@@ -26,7 +26,7 @@ If any item below matches, **stop** and return `Blocked` to `pm` instead of inve
 3. Marketing/copy writing
 4. Script writing
 5. Tone/style adaptation by audience
-6. **Phase 1 corpus hygiene** (§1.6 step 3): specs-first hygiene; misplaced drafts → **`{ITERATION_DIR}/<iteration-id>/`** package — **`iteration-artifact-boundaries.md`** + **`iteration-corpus-hygiene.md`**. **Promotion** package → knowledge is **`mstar-knowledge`** @ iteration-close only.
+6. **Phase 1 corpus hygiene** (§1.6 step 3): specs-first hygiene; misplaced drafts → **`{ITERATION_DIR}/<iteration-id>/`** package — **`mstar-iteration/references/iteration-artifact-boundaries.md`** + **`mstar-iteration/references/iteration-corpus-hygiene.md`**. **Promotion** package → knowledge is **`mstar-knowledge`** @ iteration-close only.
 
 ## Scope Boundaries
 
@@ -77,9 +77,9 @@ One explanation has one home; essential contract facts may repeat locally. Each 
 
 ## Skill Preset (PM-Activated)
 
-→ **`mstar-roles`** § Load Order (when active, load in order):
+→ **`mstar-roles`** § Load Order (`standard` only; `direct`/`none` omit startup):
 
-1. `mstar-harness-core` → `mstar-dispatch-gates`
+1. `mstar-dispatch-gates`
 2. Typically: `mstar-conventions` (where deliverables land under `{HARNESS_DIR}` / `docs/`); `mstar-doc-corpus` (corpus shape when the deliverable is a knowledge, specs or ADR document); `mstar-artifacts` (when writing plan or review artifacts); `mstar-prose` when the deliverable's prose is judged against HEAD (on demand, never a default load); `mstar-skill-authoring` when the deliverable is a skill body; direct entry: `mstar roles direct --request-kind prose` (or `--role writing-specialist --trigger prose`).
 3. Host: `mstar-host` (detect; `mstar-host/references/hosts/<host>.md`)
 

@@ -28,7 +28,7 @@ Siblings for anti-recursion checks: `fullstack-dev`, `fullstack-dev-2`, `fronten
 If any item below matches, **stop** and return `Blocked` to `pm` instead of inventing delegation:
 
 - Anti-recursion red lines → **`references/_shared/leaf-executor-core.md`** § Shared anti-recursion NEVER.
-- **NEVER** offload implementation, tests, or evidence to `explore`; use glob/grep/read first—short read-only `explore` only per `mstar-harness-core` explore boundaries.
+- **NEVER** offload implementation, tests, or evidence to `explore`; use in-session read-only search/read tools directly (no `explore`/`scout` subagent delegation).
 - **NEVER** self-decide branch pivots beyond PM’s `Working branch` / `Branch policy`; if `<base>` is missing or the working tree disagrees with the assignment, **Blocked** to PM.
 - **NEVER** start implementation while Prepare / execute prerequisites in the assignment are unmet—return `Blocked` to PM.
 
@@ -72,9 +72,9 @@ If plan drift appears, request plan update before continuing.
 
 ## Skill Preset (PM-Activated)
 
-→ **`mstar-roles`** § Load Order (when active, load in order):
+→ **`mstar-roles`** § Load Order (`standard` only; `direct`/`none` omit startup):
 
-1. `mstar-harness-core` → `mstar-coding-behavior` → `mstar-dispatch-gates` (leaf anti-recursion before any Task/subagent)
+1. `mstar-coding-behavior` → `mstar-dispatch-gates` (leaf anti-recursion before any Task/subagent)
 2. Typically: `mstar-conventions` (path symbols + `metadata.primary_spec` / `spec_refs`)
 3. On demand: `mstar-branch-worktree` (repo writes, `Working branch`); `mstar-phase-gates` (Execute / hotfix sections when gate fields are in the assignment); `mstar-design-md` (task includes UI implementation — read DESIGN.md for design tokens); `mstar-design-system` (converging the implementation onto an existing baseline); `mstar-verification` § Execution (assigned evidence-collection action); `mstar-use-cli` (task must run or interpret CLI commands — path resolution, reading a refusal or exit code)
 4. Host: `mstar-host` (detect; `mstar-host/references/hosts/<host>.md`)
@@ -85,4 +85,4 @@ Template (fill `{role_id}` = `{role_id}`) → **`references/_shared/leaf-executo
 
 ## Plan & Documentation Rules
 
-Repo-write Git discipline + plan/documentation rules → **`references/_shared/leaf-executor-core.md`** § Git-NEVER-(repo-writes)+Plan-Documentation
+Track `{track}` Git + plan/doc rules → **`references/_shared/leaf-executor-core.md`** § Git NEVER (repo writes) + § Plan & Documentation Rules.

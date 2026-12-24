@@ -6,7 +6,7 @@
 |-------|-----|------|-------|--------|
 | **L1** Implementer | dev subagent | Per task | Write code + affected unit evidence; non-executable docs/policy may use `scoped-check` | `task-N-brief.md` |
 | **L2** Task reviewer | `code-reviewer` (default; generic fallback when the host agent list lacks it) — PM-dispatched subagent (SDD) | When the round selects a task review (declared handoff or protected risk); `taskReview: none` otherwise, with no L2 report | Spec + quality for one task (diff-first; no full suite) | brief, report, task-level diff |
-| **L3** Plan QC (cross-review) | `mstar review seats` — 0 seats on `risks: []` with `--pr-bot`, else `qc-specialist` default, lens seat(s) on risk, `--dual` override | After all tasks on branch | Code-review seat: diff, logic, security, concurrency & contract lenses on the assigned change and directly affected interfaces; not the test-execution path | Branch `review-package` MERGE_BASE..HEAD |
+| **L3** Plan QC (cross-review) | `mstar review seats` (rules → `mstar-review-qc` § 分派时机) | After all tasks on branch | Code-review seat: diff, logic, security, concurrency & contract lenses on the assigned change and directly affected interfaces; not the test-execution path | Branch `review-package` MERGE_BASE..HEAD |
 | **L4** PM Acceptance | Primary `pm` only | After QC gate | Per-AC evidence/result/applicability, issue disposition and sign-off; only named short bounded checks under the PM exception | Review bundle + plan + L1 evidence + collaboration issue store |
 
 Acceptance procedure, report and narrow execution exception → `skills/pm/references/acceptance.md`. Specialists supply evidence, not another acceptance authority.
@@ -24,7 +24,7 @@ Acceptance procedure, report and narrow execution exception → `skills/pm/refer
 
 **Why:** a dual override runs 2 seats on one `Review cwd`. Build/test/lint toolchains contend for caches and locks, so QC stays diff review rather than execution.
 
-**SDD rule:** Three defenses: `mstar verify` (goal fit); L2 `code-reviewer` opt-in (`taskReview: "none"` unless `--handoffs` / protected control); L3 `mstar review seats`: `--pr-bot` + `risks: []` → `seats: []`, `--pr-bot` + risks → mapped lens seat(s) only (no default `qc-specialist`); no bot → `qc-specialist` (+ `qc-specialist-2` on Seat-2 risks incl. `concurrency`); `--dual "<owner>: <reason>"` → both.
+**SDD rule:** Three defenses: `mstar verify` (goal fit); L2 `code-reviewer` opt-in (`taskReview: "none"` unless `--handoffs` / protected control); L3 `mstar review seats` (seat-selection rules → **`mstar-review-qc`** § 分派时机).
 
 **Non-SDD (`Execution mode: inline`):** hotfix / single-stream — plan QC may be single-seat (`qc.md`) or skipped per PM routing.
 
@@ -42,7 +42,7 @@ Theoretical constructibility alone never promotes a candidate to Critical/Warnin
 
 ## Plan QC seats
 
-Every non-empty `Execution mode: sdd` round writes its selected seats' reports (seat N → `qcN.md` in wave 1) plus PM's consolidated report under `{SDD_DIR}/review/` (naming → `mstar-artifacts/references/plan-files-and-reports.md` § Review bundle). `--pr-bot` with `risks: []` selects 0 local seats; without one, default is `qc1.md`, risks add lens seats, and `qc1`–`qc2` is an explicit dual override. Inline/hotfix keep `qc.md` and `qc-consolidated.md`. Seat dispatch, report paths, identity gate, and consolidated gate → **`mstar-review-qc`**.
+Every non-empty `Execution mode: sdd` round writes its selected seats' reports (seat N → `qcN.md` in wave 1) plus PM's consolidated report under `{SDD_DIR}/review/` (naming → `mstar-artifacts/references/plan-files-and-reports.md` § Review bundle). Seat selection (single owner), dispatch, report paths, identity gate, and consolidated gate → **`mstar-review-qc`** § 分派时机; inline/hotfix keep `qc.md` and `qc-consolidated.md`.
 
 ## Fix waves
 
