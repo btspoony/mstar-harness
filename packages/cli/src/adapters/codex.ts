@@ -20,30 +20,8 @@ import {
 } from "./shared-install";
 
 /**
- * Codex install flow (repo-marketplace, probed 2026-08-31 on codex-cli 0.144.1):
- *
- * The harness repo ships its own marketplace catalog at
- * `.agents/plugins/marketplace.json` (repo root = marketplace root; the plugin
- * root is the repo root, so the single entry points at `source.path: "./"`).
- * Codex does NOT implicitly discover repo marketplaces from the CWD — the
- * marketplace must be registered once via `codex plugin marketplace add`.
- * Git-sourced marketplaces are cloned by codex into its own snapshot cache
- * (`marketplace upgrade` refreshes), so users no longer need a personal
- * `~/.agents/plugins/marketplace.json` or a CLI-maintained checkout for the
- * marketplace itself.
- *
- * - init: probe for the codex CLI, then `codex plugin marketplace add
- *   <owner/repo> --ref main` (idempotent — an already-added marketplace is a
- *   no-op). Custom-agent regular files still come from the shared local checkout at
- *   `~/.mstar/harness` (codex only discovers agents from `~/.codex/agents/`,
- *   not from plugin packages).
- * - doctor: validate the local checkout + agent copies, then
- *   check the marketplace is registered and the plugin resolvable via
- *   `codex plugin marketplace list --json` / `codex plugin list --json`.
- *   The repo-bundled `.agents/plugins/marketplace.json` is a release asset of
- *   the harness repo itself; the CLI does not validate its entry shape.
- * - Legacy `~/.agents/plugins/marketplace.json` entries (pre-3.7 "personal"
- *   marketplace) surface as doctor notes, not errors.
+ * see docs/knowledge/tooling-decisions/codex-repo-marketplace.md - Codex
+ * repo-marketplace install flow.
  */
 
 const CODEX_BIN = "codex";
@@ -70,7 +48,8 @@ const GLOBAL_ITERATION_SKILLS_WARNING =
   `Codex project-scoped commands (${PROJECT_COMMAND_NAMES.join(" / ")}) are installed as project-local skills under .agents/skills/ only. Global install skips them to avoid polluting other code agents. Re-run with --scope project to enable.`;
 
 /** Run codex with args; dry-run never spawns a subprocess. env is spread so
- * the binary resolves from PATH (same contract as the dsh adapter). */
+ * the binary resolves from PATH (same contract as the dsh adapter).
+ * see packages/cli/src/global-cli.ts */
 function runCodex(args: string[], dryRun: boolean, timeoutMs: number): string {
   return runCliCommand([CODEX_BIN, ...args], { dryRun, timeoutMs, env: process.env });
 }
@@ -132,14 +111,13 @@ function runInit(scope: Scope, dryRun: boolean) {
 
   // The shared local checkout stays: codex agent .toml copies (and the Cursor
   // / omp adapters) materialize from it.
+  // see docs/knowledge/tooling-decisions/codex-repo-marketplace.md
   notes.push(...ensureLocalHarnessRepo(dryRun));
 
   const marketplaceArgs = ["plugin", "marketplace", "add", REPO_URL, "--ref", "main"];
   if (dryRun) {
     notes.push(`Would run: ${CODEX_BIN} ${marketplaceArgs.join(" ")}`);
   } else {
-    // Idempotent: re-adding an already-configured marketplace is a no-op
-    // (verified locally — output carries alreadyAdded=true, exit 0).
     try {
       const already = configuredMarketplaceNames(false).includes(MARKETPLACE_NAME);
       if (already) {

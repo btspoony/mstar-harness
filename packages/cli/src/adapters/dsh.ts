@@ -17,23 +17,7 @@ import { readHarnessVersion } from "../utils";
 import type { AgentAdapter, InstallInitFlags, Scope } from "../types";
 
 
-// --- dsh CLI surface (probe-pinned 2026-08-17 on dsh 0.1.0-rc.6) ---
-// - `--profile <name>` is required and must precede the subcommand:
-//   `dsh plugin --help` without it exits 1 with
-//   "required option '--profile <name>' not specified".
-// - `dsh plugin --profile <name> add <spec>` forwards <spec> to pnpm in the
-//   profile dir (writes package.json dependencies, materializes node_modules)
-//   and reconciles `dsh.profile.bundles` from the installed state: any
-//   dependency whose manifest declares `dsh.bundle` joins the layer stack
-//   (appended in dependency order).
-// - Duplicate `add` of an already-installed spec is a no-op: pnpm prints
-//   "Already up to date", exits 0, and the bundle list is unchanged.
-// - Enumeration surface: `dsh --profile <name> --dump-config` prints the
-//   composed loader tree and exits 0 without booting a live fiber; each
-//   installed bundle shows up as loader entries (`- id: <id>` then a
-//   `name: <spec>` line), disabled rows included.
-// - There is no `dsh plugin list` subcommand; enumeration goes through
-//   --dump-config (or the profile manifest under $DSH_HOME/profiles/<name>).
+// see docs/knowledge/tooling-decisions/dsh-cli-install-surface-orchestration.md
 // Read-only discovery, dump parsing, and doctor assembly live in
 // `@mstar-harness/commands` host-health. This adapter keeps the subprocess
 // boundary and the `plugin add` writes.
@@ -44,7 +28,8 @@ import type { AgentAdapter, InstallInitFlags, Scope } from "../types";
  * probe calls (`--version`, `--dump-config`) are bounded tighter. The add
  * timeout is overridable via `MSTAR_DSH_SUBPROCESS_TIMEOUT_MS` (mirrors the
  * engine's MSTAR_GIT_PROBE_TIMEOUT_MS convention; tests shrink it to
- * exercise the kill path). */
+ * exercise the kill path).
+ * see docs/knowledge/tooling-decisions/dsh-cli-install-surface-orchestration.md */
 const DSH_LOCAL_TIMEOUT_MS = 10_000;
 const DSH_ADD_TIMEOUT_MS = 300_000;
 const DSH_ADD_TIMEOUT_ENV = "MSTAR_DSH_SUBPROCESS_TIMEOUT_MS";
@@ -53,14 +38,15 @@ const DSH_ADD_TIMEOUT_ENV = "MSTAR_DSH_SUBPROCESS_TIMEOUT_MS";
  * for peer-range incompatibility (`dsh plugin --profile <p> allow-version
  * <spec> --dsh-version <runtime> --accept-risk`). Match that line instead of
  * building it: the recovery we quote must be the one this dsh build printed,
- * and flag/version literals here would go stale with dsh's own surface. */
+ * and flag/version literals here would go stale with dsh's own surface.
+ * see packages/cli/test/dsh-adapter.test.ts */
 const DSH_ALLOW_VERSION_RE = /dsh\s+plugin\s+--profile\s+\S+\s+allow-version\s+[^\n]*--accept-risk/;
 /** Runtime version echoed from dsh's text (never a literal here): its recovery
- * command carries it, the refusal sentence is the fallback shape. */
+ * command carries it, the refusal sentence is the fallback shape.
+ * see packages/cli/test/dsh-adapter.test.ts */
 const DSH_VERSION_FLAG_RE = /--dsh-version\s+([^\s"'`,]+)/;
-const DSH_INCOMPATIBLE_PHRASE_RE = /incompatible with dsh\s+([^\s:,.]+)/i;
+const DSH_INCOMPATIBLE_PHRASE_RE = /incompatible with dsh\s+([^\s:,.]*)/i;
 
-/** Add-path timeout: env override wins, else the conservative default. */
 function addTimeoutMs(): number {
   const raw = process.env[DSH_ADD_TIMEOUT_ENV];
   if (raw === undefined || raw.trim() === "") return DSH_ADD_TIMEOUT_MS;
@@ -72,7 +58,8 @@ function addTimeoutMs(): number {
  * `timeoutMs` bounds the child so a hung dsh/pnpm surfaces as an error
  * instead of blocking the CLI forever. `env: process.env` is required —
  * dsh is resolved from PATH (Bun does not inherit the ambient env into
- * execFileSync by default); dropping it breaks dsh discovery. */
+ * execFileSync by default); dropping it breaks dsh discovery.
+ * see packages/cli/src/global-cli.ts */
 function runDsh(args: string[], dryRun: boolean, timeoutMs: number): string {
   return runCliCommand([DSH_BIN, ...args], { dryRun, timeoutMs, env: process.env });
 }
@@ -80,7 +67,8 @@ function runDsh(args: string[], dryRun: boolean, timeoutMs: number): string {
 /** Install orchestration for the dsh target. `scope` is accepted for the
  * shared AgentAdapter contract but has no dsh surface: dsh profiles live
  * machine-globally under $DSH_HOME/profiles, so the flow is identical for
- * global and project scopes. */
+ * global and project scopes.
+ * see docs/knowledge/tooling-decisions/dsh-cli-install-surface-orchestration.md */
 function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFlags) {
   const notes: string[] = [];
   const profileDir = resolveDshProfileDir();
@@ -89,16 +77,17 @@ function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFlags) {
   // init can complete (deliberate divergence from omp's note-and-continue,
   // whose local repo clone/link side effects still make progress).
   //
-  // Dry-run is a pure preview contract (PM ruling on T1 review M1/M2): it
-  // never probes installed state, never fails on a missing bin, and always
-  // previews the full add list — the output is identical regardless of the
-  // machine's install state. (Task 3 documents this.)
+  // Dry-run is a pure preview: it never probes installed state, never fails
+  // on a missing bin, and always previews the full add list — the output is
+  // identical regardless of the machine's install state.
+  // see docs/knowledge/tooling-decisions/dsh-cli-install-surface-orchestration.md
   if (!dryRun && !isDshAvailable(() => runDsh(["--version"], false, DSH_LOCAL_TIMEOUT_MS))) {
     throw new Error(`${DSH_BIN} CLI not found on PATH. ${DSH_INSTALL_HINT}`);
   }
 
   // Probe installed state from the composed loader tree: same binary, same
   // home resolution as `add`, so the probe can never disagree with install.
+  // see docs/knowledge/tooling-decisions/dsh-cli-install-surface-orchestration.md
   const installed = new Set<string>();
   const disabledLoaderNames = new Set<string>();
   if (!dryRun) {
@@ -107,9 +96,6 @@ function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFlags) {
         runDsh([DSH_PROFILE_FLAG, DSH_PROFILE, DSH_DUMP_FLAG], dryRun, DSH_LOCAL_TIMEOUT_MS),
       );
       if (entries === null) {
-        // Format drift in the dump: degrade loudly instead of misreporting
-        // everything as uninstalled. Duplicate `add` is a pinned no-op
-        // (probe 2026-08-17), so the install stays idempotent.
         notes.push("Warning: could not parse installed plugins from dump (unexpected format); proceeding with add (idempotent).");
       } else {
         for (const entry of entries) {
@@ -118,8 +104,6 @@ function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFlags) {
         }
       }
     } catch (error) {
-      // Probe unavailable: degrade to unconditional adds. Duplicate `add` is
-      // a pinned no-op (probe 2026-08-17), so the install stays idempotent.
       const message = error instanceof Error ? error.message : String(error);
       notes.push(`Warning: could not probe installed plugins (${message}); proceeding with add (idempotent).`);
     }
@@ -127,10 +111,12 @@ function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFlags) {
 
   // The mstar row is pinned to the version this run selected: an unpinned add
   // follows dsh's own range, which is what can leave the plugin behind the CLI.
+  // see docs/knowledge/tooling-decisions/dsh-cli-install-surface-orchestration.md
   const selectedVersion = initFlags?.pluginVersion ?? readHarnessVersion();
   const mstarSpec = `@mstar-harness/dsh@${selectedVersion}`;
   /** The mstar row's version after this run, or undefined when the run could not
-   *  establish one (a skipped row whose manifest is unreadable). */
+   *  establish one (a skipped row whose manifest is unreadable).
+   *  see packages/cli/test/dsh-adapter.test.ts */
   let mstarInstalledVersion: string | undefined;
   const specs = [mstarSpec, dshFallbacksSpec()];
   for (const spec of specs) {
@@ -143,6 +129,7 @@ function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFlags) {
       const disabledRow = disabledLoaderNames.has(spec) || disabledLoaderNames.has(dshLoaderName(spec));
       // The enclosing condition already proved this spec's row is present, so
       // drift is the only reason to fall through to the versioned re-add.
+      // see packages/cli/test/dsh-adapter.test.ts
       const installedRow = readInstalledPluginVersion(profileDir, dshLoaderName(spec));
       const needsVersionAlign = !disabledRow &&
         (isFallbacks
@@ -151,6 +138,7 @@ function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFlags) {
       if (!needsVersionAlign) {
         // A skipped mstar row keeps whatever version it had: report that one, and
         // say so when it could not be read rather than claiming the selected one.
+        // see packages/cli/test/dsh-adapter.test.ts
         if (!isFallbacks) {
           mstarInstalledVersion = installedRow ?? undefined;
           if (installedRow === null) {
@@ -176,6 +164,7 @@ function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFlags) {
       // execFileSync folds only stderr into `message`; dsh prints its refusal
       // and the recovery command on either stream, so widen with whatever is
       // not already folded in (keeps dsh's own text verbatim, unduplicated).
+      // see packages/cli/test/dsh-adapter.test.ts
       const detail = [
         message,
         typeof streams?.stdout === "string" ? streams.stdout.trim() : "",
@@ -187,6 +176,7 @@ function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFlags) {
       // only it carries a recovery the operator can act on. Quote dsh's own
       // printed recovery and runtime version — flag and version literals are
       // never ours to invent, and without dsh's own line we name no recovery.
+      // see packages/cli/test/dsh-adapter.test.ts
       const allowance = DSH_ALLOW_VERSION_RE.exec(detail)?.[0];
       if (allowance) {
         const runtime = DSH_VERSION_FLAG_RE.exec(detail)?.[1] ?? DSH_INCOMPATIBLE_PHRASE_RE.exec(detail)?.[1];
@@ -199,6 +189,7 @@ function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFlags) {
       // dsh's own text arrived on stdout/stderr as often as in the folded
       // message; report the captured detail either way and keep only the
       // recovery line conditional.
+      // see packages/cli/test/dsh-adapter.test.ts
       throw new Error(
         `Failed to install ${spec} via ${DSH_BIN}: ${detail}\n` +
           `Recovery: run \`${DSH_BIN} plugin ${DSH_PROFILE_FLAG} ${DSH_PROFILE} add ${spec}\` and read its output, then check host health with \`mstar-harness doctor --target dsh\`.`,
