@@ -2394,6 +2394,35 @@ describe('dispatch gate — agent_preset target validation', () => {
     expect(assignmentDecision.kind === 'deny' && assignmentDecision.reason).toContain('dispatch.target-role-mismatch')
   })
 
+  it('rolePresets non-mgr key mapped to mgr preset id: pm + agent_preset mgr → mgr-unauthorized', async () => {
+    const app = booted = await bootApp({ dispatchBinding: 'pm', rolePresets: { 'fullstack-dev': 'mgr' } })
+    const decision = await app.ctx.waterfall(
+      'tools/pre-execute',
+      dispatchExec('subagent', 'just search src/', { agent_preset: 'mgr' }, rootAgent),
+      defaultAllow,
+    )
+    expect(decision.kind).toBe('deny')
+    expect(decision.kind === 'deny' && decision.reason).toContain('dispatch.target.mgr-unauthorized')
+  })
+
+  it('rolePresets shared preset id with mgr: pm + agent_preset shared → mgr-unauthorized regardless of key order', async () => {
+    for (const rolePresets of [
+      { 'fullstack-dev': 'shared', mgr: 'shared' },
+      { mgr: 'shared', 'fullstack-dev': 'shared' },
+    ]) {
+      const app = booted = await bootApp({ dispatchBinding: 'pm', rolePresets })
+      const decision = await app.ctx.waterfall(
+        'tools/pre-execute',
+        dispatchExec('subagent', 'just search src/', { agent_preset: 'shared' }, rootAgent),
+        defaultAllow,
+      )
+      expect(decision.kind).toBe('deny')
+      expect(decision.kind === 'deny' && decision.reason).toContain('dispatch.target.mgr-unauthorized')
+      await app.dispose()
+      booted = undefined
+    }
+  })
+
   it('unmapped custom preset id is not treated as a role target', async () => {
     const app = booted = await bootApp({ dispatchBinding: 'pm' })
     const decision = await app.ctx.waterfall(

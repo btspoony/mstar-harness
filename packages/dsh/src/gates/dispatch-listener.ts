@@ -28,7 +28,7 @@ import {
 } from '@mstar-harness/engine/workflow'
 import type { GateResult, ValidationResult } from '@mstar-harness/engine/kernel'
 import type { PreToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
-import { asRecord, formatViolation } from './_shared.ts'
+import { asRecord, formatViolation, MGR_CHILD_DISPATCH_BINDING } from './_shared.ts'
 import type { Config, HarnessResolver, SessionHintRead } from './_shared.ts'
 import type { DshHostAdapter } from './adapter.ts'
 import {
@@ -66,12 +66,20 @@ function resolveAgentPresetTarget(config: Config, exec: ToolExecution): string |
   const raw = agentPresetTargetOf(exec)
   if (raw === undefined) return undefined
   const rolePresets = config.rolePresets
+  const normalized = normalizeAssignmentRole(raw)
+  // see packages/dsh/src/gates/dispatch-core.ts (isAuthorizedMgrChild) — mgr wins over key order.
+  const mgrPreset = rolePresets?.[MGR_CHILD_DISPATCH_BINDING]?.trim()
+  if (
+    normalized === MGR_CHILD_DISPATCH_BINDING
+    || (typeof mgrPreset === 'string' && mgrPreset !== '' && mgrPreset === raw)
+  ) {
+    return MGR_CHILD_DISPATCH_BINDING
+  }
   if (rolePresets !== undefined) {
     for (const [role, preset] of Object.entries(rolePresets)) {
       if (typeof preset === 'string' && preset.trim() === raw) return role
     }
   }
-  const normalized = normalizeAssignmentRole(raw)
   if (CANONICAL_ROLE_IDS.includes(normalized)) return raw
   if (DISPATCH_CALLER_IDENTITIES.some((identity) => identity === normalized)) return raw
   return undefined
