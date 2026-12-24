@@ -3694,14 +3694,17 @@ export type RetiredTerminologyRule = {
 const BLOCKED_TO_LEAD_DEST_RE =
   /(?:\bto\s+(?:the\s+)?(?:owning\s+)?(?:`?(?:pm|mgr)`?\s*\/\s*`?(?:pm|mgr)`?|`?(?:pm|mgr)`?)(?![a-zA-Z0-9_-])|(?:→|->)\s*`?(?:pm|mgr)`?(?![a-zA-Z0-9_-])|(?:回报|返回)\s*`?(?:pm|mgr)`?(?![a-zA-Z0-9_-]))/gi;
 
+const BLOCKED_TO_LEAD_NEGATED_RE =
+  /\b(?:never|don't|do\s+not|must\s+not|should\s+not|shall\s+not|cannot|can't|not)\s+(?:(?:directly|silently|blindly|ever|merely|simply)\s+)?(?:(?:return|report|send|escalate|route|mark|set|assign|treat|pass|hand\s+off|write|deliver)\s+)?$/i;
+
 function findBlockedToLeadViolation(line: string): string | null {
   const blockedRe = /\bBlocked\b/gi;
   let bMatch: RegExpExecArray | null;
   while ((bMatch = blockedRe.exec(line)) !== null) {
-    const beforeBlocked = line.slice(Math.max(0, bMatch.index - 24), bMatch.index);
+    const beforeBlocked = line.slice(Math.max(0, bMatch.index - 32), bMatch.index);
     const clauseNegated =
-      /\b(?:never|don't|do\s+not)\s+(?:(?:return|send|escalate|route)\s+)?$/i.test(beforeBlocked) ||
-      /(?:不得|禁止|不要|勿)\s*(?:返回|回报)?\s*$/.test(beforeBlocked);
+      BLOCKED_TO_LEAD_NEGATED_RE.test(beforeBlocked) ||
+      /(?:不得|禁止|不要|勿|切勿)\s*(?:直接|擅自)?\s*(?:返回|回报|报告|发送|标记)?\s*$/.test(beforeBlocked);
     if (clauseNegated) continue;
     const rawSlice = line.slice(bMatch.index, bMatch.index + 50);
     const stopIdx = rawSlice.search(/[.!?;\n]/);
