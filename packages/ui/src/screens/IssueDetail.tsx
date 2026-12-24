@@ -40,7 +40,7 @@ export type IssueDetailCopy = {
     noMilestone: string;
     noOwner: string;
   };
-  /** `Seen 2 times` — the count, never the rows. see packages/ui/design-system/prototype.html */
+  /** `Seen 2 times` — the count, never the rows. see packages/ui/src/screens/issues-screens.test.tsx */
   occurrenceCount: (count: number) => string;
   impactHeading: string;
   acceptanceHeading: string;
