@@ -12,17 +12,17 @@ import { ensureHostPresent } from "./host-presence";
 const KIMI_INSTALL_HINT = "Install via Kimi TUI: /plugins install";
 
 function runInit(_scope: Scope, _dryRun: boolean): { location: string; notes: string[] } {
- return {
- location: kimiManagedRoot(),
- notes: [KIMI_INSTALL_HINT],
- };
+  return {
+    location: kimiManagedRoot(),
+    notes: [KIMI_INSTALL_HINT],
+  };
 }
 
 export const kimiAdapter: AgentAdapter = {
- target: "kimi",
- mode: "install",
- runInstallInit: async (scope, dryRun) => {
- if (!dryRun) await ensureHostPresent("kimi");
- return runInit(scope, dryRun);
- },
+  target: "kimi",
+  mode: "install",
+  runInstallInit: async (scope, dryRun) => {
+    if (!dryRun) await ensureHostPresent("kimi");
+    return runInit(scope, dryRun);
+  },
 };
