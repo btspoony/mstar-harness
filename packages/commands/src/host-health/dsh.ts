@@ -154,7 +154,7 @@ export function parseDshLoaderEntries(dump: string): DshLoaderEntry[] | null {
           // Inline marker on the name line (drift shape): strip a trailing
           // `, disabled: true` / ` disabled: true` suffix before quote
           // removal so the row still matches its spec.
-          // see packages/commands/test/local.test.ts
+          // see packages/cli/test/dsh-adapter.test.ts
           name = name.replace(/\s*,?\s*(?:disabled: true|enabled: false)\s*$/, "");
         }
         current.name = name.replace(/^['"]|['"]$/g, "");
