@@ -42,34 +42,25 @@ export type OverviewCopy = {
    * see packages/ui/design-system/prototype.html
    */
   screenSubtitle: (open: number, clock: string | null) => string;
-  /** `read 13:58:04` — when this read happened. */
   identityRead: (at: string) => string;
 
-  /** The trend card's title and the range its head states. */
   trendHeading: string;
   trendRange: (from: string, to: string) => string;
-  /** The figure's accessible name: the two series and the range. */
   trendChartTitle: (from: string, to: string) => string;
   trendCaptured: string;
   trendRetired: string;
-  /** `24 dated open · 26 recorded open` — the two counts, side by side. */
   trendLegend: (datedOpen: number, recordedOpen: number) => string;
-  /** The one-line reason the two counts differ. */
   trendGap: (datedOpen: number, undated: number) => string;
   residualsHeading: string;
-  /** The residuals panel's meta: a grouping descriptor, as the prototype's is. */
   residualsTotal: () => string;
   milestonesHeading: string;
   /** The panel foot's link to the repository Milestones destination. see packages/ui/design-system/prototype.html */
   openMilestones: string;
-  /** The short-container summary: `n milestones · m open`. */
   milestonesSummary: (milestones: number, open: number) => string;
   milestoneProgress: (done: number, total: number) => string;
   milestoneEffort: (sessions: number | null) => string;
-  /** The ` · 9 open` tail of the same trailing cell. */
   milestoneOpenCount: (open: number) => string;
   milestoneOpen: (open: number) => string;
-  /** The four absence arms' own words and copy families (IA §5). */
   absence: {
     "not-applicable": { labelWord: string; body: string };
     absent: { labelWord: string; body: string; pointer: string };
@@ -86,27 +77,26 @@ export type OverviewProps = {
   compact?: boolean;
   /**
    * Open the issue list filtered to one severity. The prototype's residual rows are
-   * links to exactly that (`prototype.html`, the `.res-row` links with `data-issue-sev`); without it they read as dead
+   * links to exactly that (see packages/ui/design-system/prototype.html, the `.res-row` links with `data-issue-sev`); without it they read as dead
    * text. Absent when the host has no issues destination.
    */
   onOpenIssues?: (severity: string) => void;
 };
 
-/** Render one absence arm from the arm the model already resolved. */
 function Absence(props: {
-  /** The arm the model resolved, which may still be `loading`. */
   arm: AbsenceArm | "loading";
   copy: OverviewCopy;
   heading: string;
-  /** The read's own message — `unavailable`. Never a re-worded copy string. */
+  /** The read's own message — `unavailable`. Never a re-worded copy string.
+   * see packages/ui/src/screens/landing.test.tsx */
   reason?: string;
-  /** The subject the read could not scope — `not-applicable`. */
   detail?: string;
 }) {
   const { arm, copy } = props;
   // A pending read has no subject state yet. Rendering an absence arm for it
   // would claim a state the transport has not reached — and crash, because the
   // subset type below has no `loading` key.
+  // see packages/ui/src/screens/landing.test.tsx
   if (arm === "loading") return null;
   return (
     <EmptyState
@@ -175,7 +165,7 @@ function TrendPanel(props: { series: IssueFlowSeries; copy: OverviewCopy }) {
         <div className="chart-note">
           <span>{series.firstDate}</span>
           {/* Two buckets have no distinct middle: labelling the first one twice would
-              read as a third date. */}
+              read as a third date. see packages/ui/src/screens/landing.test.tsx */}
           {series.middleDate === null ? null : <span>{series.middleDate}</span>}
           <span>{series.lastDate}</span>
         </div>
@@ -202,7 +192,7 @@ export function Overview(props: OverviewProps) {
   return (
     <article className="screen" data-ms-screen="overview">
       {/* The prototype heads every screen with `.screen-head`; a bare h1 falls back to
-          the document heading rule and loses the screen-head padding. */}
+          the document heading rule and loses the screen-head padding. see packages/ui/design-system/prototype.html */}
       <div className="screen-head">
         <h1>{copy.pageTitle}</h1>
         {/* The prototype (see packages/ui/design-system/prototype.html) states the read's scope under the title: how many issues are
@@ -214,6 +204,7 @@ export function Overview(props: OverviewProps) {
               model.issueFlow.value.recordedOpen,
               // The prototype's head ends with the read's own clock. `checkedAt` is that
               // fact: when this read happened, not when the page was painted.
+              // see packages/ui/design-system/prototype.html
               model.checkedAt === "" ? null : formatClock(model.checkedAt),
             )}
           </p>
@@ -247,7 +238,6 @@ export function Overview(props: OverviewProps) {
         </div>
 
         <div className="ov-col" data-ms-ov-column="">
-        {/* 3 — residuals, then 4 — milestones. Never dropped. */}
         <Panel labelledBy="ms-overview-residuals">
           <PanelHead
             id="ms-overview-residuals"
@@ -255,7 +245,7 @@ export function Overview(props: OverviewProps) {
             meta={model.residuals.kind === "populated" ? copy.residualsTotal() : undefined}
           />
           <PanelBody>
-          {/* The prototype's compact tally (`prototype.html`, the `.res-grid` rows): five severity
+          {/* The prototype's compact tally (see packages/ui/design-system/prototype.html, the `.res-grid` rows): five severity
               rows in a two-column grid — critical/high, medium/low, nit — severity on the
               left with its dot, count right-aligned. The row label is the literal enum:
               contract values stay English and untranslated so they can be copied into the
@@ -270,7 +260,7 @@ export function Overview(props: OverviewProps) {
                   data-ms-count={row.count}
                   // The prototype makes this row a link to the severity-filtered issue
                   // list. A `dl` may only hold `dt`/`dd`/`div`, so the click target is the
-                  // wrapper with a link role rather than an `<a>`.
+                  // wrapper with a link role rather than an `<a>`. see packages/ui/design-system/prototype.html
                   {...(props.onOpenIssues === undefined
                     ? {}
                     : {
