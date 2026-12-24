@@ -10,7 +10,6 @@ interface McpCommandOptions {
   trustCallerSessionId?: boolean;
 }
 
-/** A relative root is a usage refusal, never a cwd-relative guess. */
 function absolutePath(flag: string) {
   return (value: string): string => {
     if (!isAbsolute(value)) {
@@ -20,7 +19,6 @@ function absolutePath(flag: string) {
   };
 }
 
-/** The only seat a launcher can declare; an unknown seat would silently drop the restriction. */
 function seatValue(value: string): McpSeat {
   if (value !== "leaf") {
     throw new CommanderError(2, "commander.invalidArgument", `--seat must be "leaf"; got ${JSON.stringify(value)}`);

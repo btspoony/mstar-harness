@@ -31,8 +31,6 @@ export function validateCommandOutcome(
     : `mstar ${definition.id.replaceAll(".", " ")} --help`;
   const recovery = typeof details.recovery === "string" ? details.recovery : undefined;
   const next = outcome.next;
-  // The suffix layout belongs to `envelope.ts` alone: this surface only drops
-  // the body a previous refusal already carried, then re-publishes its own.
   const message = outcome.status === "refused"
     ? refusalMessageBody(outcome.message, helpRoute, recovery, next)
     : outcome.message;

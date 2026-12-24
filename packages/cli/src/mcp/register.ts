@@ -34,6 +34,7 @@ export type ResolveContext = {
    * caller identity, so the default connection publishes no session selector
    * and refuses one a caller supplies; the dsh native tools and the CLI are the
    * host-proven routes.
+   * see packages/cli/test/mcp-identity.test.ts
    */
   readonly callerIdentity?: boolean;
 };
@@ -48,10 +49,6 @@ export type ResolveContextCall = Readonly<{
   readonly harness?: string;
 }>;
 
-/**
- * The published input contract kept per definition: the admission schema and
- * the host-facing JSON projection registration folds.
- */
 type McpInputContract = Readonly<{
   readonly schema: z.ZodType;
   readonly jsonSchema: Readonly<Record<string, unknown>>;
@@ -93,6 +90,8 @@ type McpInputContract = Readonly<{
  * published the same way but enforced at admission (`unpinnedRootRefusal`) —
  * admission alone would answer the union's "invalid input" without naming the
  * field.
+ * see packages/cli/test/mcp-fold.test.ts
+ * see packages/cli/test/mcp-harness-root.test.ts
  */
 function mcpInputContract(
   definition: CommandDefinition,
@@ -134,10 +133,6 @@ function mcpInputContract(
     if (declared instanceof z.ZodOptional) requiredShape[field] = declared.unwrap();
   }
   let schema = Object.keys(requiredShape).length === 0 ? extended : extended.safeExtend(requiredShape);
-  // The session selector is the caller's per-call identity channel, and only a
-  // launcher that explicitly trusted caller identity publishes it. On the
-  // default shared connection the field does not exist, so a call that sends
-  // one is refused by name (`callerIdentityFacts`) instead of vanishing.
   if (selector !== undefined && options.publishSelector) {
     schema = schema.safeExtend({ [selector.key]: z.string().optional() });
     properties[selector.key] = { type: "string" };
@@ -171,7 +166,6 @@ export type McpConnectionBasis = Readonly<{
   readonly publishSelector: boolean;
 }>;
 
-/** One family member as registration hands it to the fold, plus the admission facts the call path reads. */
 type PublishedFoldMember = Readonly<{
   readonly member: FoldMember;
   readonly contract: McpInputContract;
@@ -238,6 +232,7 @@ function handlerInput(definition: CommandDefinition, input: unknown): unknown {
  * behaviour is unchanged by construction: the seam already replaced `harness`
  * with the pin and removed every other root selector, and the resolver prefers
  * the pin over any call root.
+ * see packages/cli/test/mcp-harness-root.test.ts
  */
 function callRootOf(rootInputs: readonly string[], input: unknown): string | undefined {
   if (input === null || typeof input !== "object") return undefined;
@@ -249,7 +244,6 @@ function callRootOf(rootInputs: readonly string[], input: unknown): string | und
   return undefined;
 }
 
-/** True when the call supplied a non-blank value for one root selector (a blank value is not a declaration). */
 function namedRoot(field: string, input: unknown): boolean {
   if (input === null || typeof input !== "object" || Array.isArray(input)) return false;
   const value = (input as Record<string, unknown>)[field];
@@ -268,6 +262,7 @@ function namedRoot(field: string, input: unknown): boolean {
  * `field` is the selector the command DECLARES (`rootInputs`), never an assumed
  * `harness`: a command whose root selector is spelled differently must be
  * refused — and recovered — by that name.
+ * see packages/cli/test/mcp-harness-root.test.ts
  */
 function unpinnedRootFacts(
   definition: CommandDefinition,
@@ -298,6 +293,7 @@ function unpinnedRootFacts(
  * Admission's own diagnostics join this one (`admission`): the missing selector
  * must not cost a second attempt to learn the fields the action also refused —
  * report-all is the contract on every route.
+ * see packages/cli/test/mcp-harness-root.test.ts
  */
 function unpinnedRootRefusal(
   definition: CommandDefinition,
@@ -355,7 +351,6 @@ function callerIdentityFacts(
   };
 }
 
-/** The declared session selectors the CALL supplied, for the untrusted-connection refusal. */
 function suppliedSelectors(family: FoldedFamilyTool, input: unknown): readonly string[] {
   if (input === null || typeof input !== "object" || Array.isArray(input)) return [];
   const record = input as Record<string, unknown>;
@@ -375,17 +370,13 @@ function suppliedSelectors(family: FoldedFamilyTool, input: unknown): readonly s
  * SELECTED command's identity, never the family tool's name. `callRoot` is the
  * root selector the call named (see `callRootOf`), resolved once at validation
  * so the handler never re-reads the handler value.
+ * see packages/cli/test/mcp-fold.test.ts
  */
 type FoldedAdmission = Extract<CommandAdmission, { success: true }> & Readonly<{
   definition: CommandDefinition;
   callRoot: string | undefined;
 }>;
 
-/**
- * Remove the family `action` selector before admission: it names the member,
- * it is not one of the member's fields, and a strict member schema would
- * refuse it as unknown. The caller's object is never mutated.
- */
 function strippedActionInput(input: unknown): unknown {
   if (input === null || typeof input !== "object" || Array.isArray(input)) return input;
   const { action: _action, ...rest } = input as Record<string, unknown>;
@@ -397,6 +388,7 @@ function strippedActionInput(input: unknown): unknown {
  * problem once: a rejected key and a refused selector stay in
  * `undeclaredInputRefusal`, and admission reports only the selected action's
  * declared fields. The caller's object is never mutated.
+ * see packages/cli/test/mcp-fold.test.ts
  */
 function withoutFields(input: unknown, fields: readonly string[]): unknown {
   if (fields.length === 0) return input;
@@ -457,7 +449,6 @@ function unknownActionRefusal(family: FoldedFamilyTool, action: unknown, rejecte
   });
 }
 
-/** A published selector the SELECTED action does not declare, with its accepting actions. */
 type RefusedSelector = Readonly<{ key: string; acceptingActions: readonly string[] }>;
 
 /**
@@ -478,6 +469,7 @@ type RefusedSelector = Readonly<{ key: string; acceptingActions: readonly string
  * the discovery fact the family schema cannot publish) and never echoes the
  * supplied value: a session id is a credential-shaped fact, and echoing it into
  * an error the caller may forward adds no recovery.
+ * see packages/cli/test/mcp-fold.test.ts
  */
 function undeclaredSelectors(
   family: FoldedFamilyTool,
@@ -492,15 +484,8 @@ function undeclaredSelectors(
     .map((selector) => ({ key: selector.key, acceptingActions: selector.actions }));
 }
 
-/**
- * How many accepted field names one refusal prints before truncating. The list
- * is the discovery fact the refusal exists to carry, but a family whose action
- * declares twenty fields would turn a one-line refusal into a page; past the
- * cap the recovery (`mstar_schema`) is the full answer.
- */
 const ACCEPTED_FIELD_LIST_CAP = 12;
 
-/** `a, b, ...` for a field list, truncated after {@link ACCEPTED_FIELD_LIST_CAP}. */
 function cappedFieldList(fields: readonly string[]): string {
   if (fields.length === 0) return "no fields";
   return fields.length <= ACCEPTED_FIELD_LIST_CAP
@@ -553,6 +538,7 @@ function undeclaredFields(family: FoldedFamilyTool, definition: CommandDefinitio
  * as a transport field instead of a typo. On the default connection no session
  * selector is published at all, so none is exempt: a supplied one reaches the
  * named caller-identity refusal before this set is consulted.
+ * see packages/cli/test/mcp-fold.test.ts
  */
 function transportFields(family: FoldedFamilyTool, callerIdentity: boolean): ReadonlySet<string> {
   const keys = new Set<string>(family.definitions.length > 1 ? ["action"] : []);
@@ -565,7 +551,6 @@ function transportFields(family: FoldedFamilyTool, callerIdentity: boolean): Rea
   return keys;
 }
 
-/** Every top-level field at least one action of the family accepts, in declaration order. */
 function familyAcceptedFields(family: FoldedFamilyTool): readonly string[] {
   const accepted = new Set<string>();
   for (const fields of family.acceptedFields.values()) for (const field of fields) accepted.add(field);
@@ -582,6 +567,7 @@ function familyAcceptedFields(family: FoldedFamilyTool): readonly string[] {
  * until an action that does not declare it is selected, and that
  * selected-action case belongs to `undeclaredFields` /
  * `undeclaredInputRefusal`.
+ * see packages/cli/test/mcp-fold.test.ts
  */
 function familyWideInvalidFields(family: FoldedFamilyTool, input: unknown, callerIdentity: boolean): readonly string[] {
   if (input === null || typeof input !== "object" || Array.isArray(input)) return [];
@@ -615,6 +601,7 @@ function familyWideInvalidFields(family: FoldedFamilyTool, input: unknown, calle
  * credential-shaped, so every echoed key goes through the shipped input
  * sanitizer (`sanitizeInputScalar`) in the message, the recovery, the
  * diagnostic path and `details` alike.
+ * see packages/cli/test/mcp-fold.test.ts
  */
 function undeclaredInputRefusal(
   family: FoldedFamilyTool,
@@ -804,6 +791,7 @@ export function registerMcpCommands(
     // issue carries the complete safe refusal, not a lossy generic Zod message.
     // Successful validation hands the admitted value to the executor: no
     // second input parse or descriptor conversion in the handler.
+    // see packages/cli/test/mcp-transport.test.ts
     const inputSchema: StandardSchemaWithJSON<unknown, FoldedAdmission> = {
       "~standard": {
         version: 1,
@@ -826,16 +814,13 @@ export function registerMcpCommands(
           // fact is NOT answered on its own: it joins the rejected fields and
           // the action's own admission diagnostics in one refusal, so a second
           // attempt is never needed to surface the rest.
+          // see packages/cli/test/mcp-identity.test.ts
           const unpublishedSelectors = callerIdentity ? [] : suppliedSelectors(family, input);
           // The identity keys leave the input before the field index reads it:
           // otherwise the same key is reported twice (as an identity claim and
           // as a typo) instead of once with its real cause.
+          // see packages/cli/test/mcp-identity.test.ts
           const declaredInput = withoutFields(input, unpublishedSelectors);
-          // Every input the selected action does not declare is collected
-          // first, so one refusal reports all of it: the refused selectors, the
-          // rejected top-level keys and the action's own admission diagnostics.
-          // Both groups leave the admitted input, so admission reports only the
-          // selected action's declared fields.
           const refusedSelectors = undeclaredSelectors(family, definition, declaredInput);
           const rejected = undeclaredFields(family, definition, declaredInput, callerIdentity);
           const entry = prepared.get(definition.id)!;
@@ -856,6 +841,7 @@ export function registerMcpCommands(
           // alternatives survive — and the handler would then re-discover a root
           // from the invocation workspace, the silent cwd probe this rule exists
           // to remove.
+          // see packages/cli/test/mcp-harness-root.test.ts
           const missingRoot = entry.contract.unpinnedRootGate.find((field) => !namedRoot(field, input));
           if (unpublishedSelectors.length > 0 || refusedSelectors.length > 0 || rejected.length > 0) {
             return { issues: [{ message: JSON.stringify(undeclaredInputRefusal(family, definition, refusedSelectors, rejected, admitted.success ? undefined : admitted, unpublishedSelectors, missingRoot)) }] };
@@ -875,6 +861,7 @@ export function registerMcpCommands(
     // still enforced — `validateCommandOutcome` validates each response against
     // the SELECTED definition's own output schema — and the envelope shape a
     // caller needs is in the response it gets back.
+    // see docs/specs/architecture/object-first-command-surface.md
     const published = publishedTriple(family);
     server.registerTool(published.toolName, {
       description: published.description,
@@ -884,10 +871,12 @@ export function registerMcpCommands(
       // selector and the per-call root selector; the handler value itself
       // never leaves the capability. The connection has no identity of its
       // own, so a session id here is exactly what the caller put on the wire.
+      // see packages/cli/test/mcp-transport.test.ts
       const { definition, callRoot } = admitted;
       // A harness that names an operation target is not this call's root: only
       // a declared root selector may select the connection root, and a pinned
       // connection's selectors were already replaced or removed at the seam.
+      // see packages/cli/test/mcp-harness-root.test.ts
       const resolved = await resolveContext(definition, admitted.sessionId, extra.mcpReq.signal, services, connectionEffects, { harness: callRoot });
       const sessionId = admitted.sessionId ?? resolved.sessionId;
       const requestContext: InvocationContext = Object.freeze({

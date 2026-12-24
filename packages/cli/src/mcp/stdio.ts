@@ -15,6 +15,7 @@ import type { ResolveContext, ResolveContextCall } from "./register.js";
  * has none: a null control root is their premise, not a misresolution, so the
  * resolver admits them without one (the bootstrap channel a fresh workspace
  * uses to establish its harness over MCP).
+ * see packages/cli/test/mcp-harness-root.test.ts
  */
 const NULL_ROOT_BOOTSTRAP_COMMANDS = new Set(["harness.init"]);
 
@@ -148,12 +149,6 @@ export interface McpStdioOptions {
    * see packages/cli/src/mcp/command.ts (launchDirectory)
    */
   workspace?: string;
-  /**
-   * The connection's seat. `leaf` refuses the coordinator-seat commands
-   * (`plan.bind`, `plan.complete`) before execution with the named cause and
-   * recovery; every other command stays reachable, so a leaf session keeps
-   * its writable subset instead of having no route at all.
-   */
   seat?: McpSeat;
   /**
    * Which command ids this connection publishes (`--profile`, default
@@ -169,6 +164,7 @@ export interface McpStdioOptions {
    * lets any caller address another session's coordinator row. Leave it unset
    * on a shared connection; the dsh native tools and the CLI are the
    * host-proven routes.
+   * see packages/cli/test/mcp-identity.test.ts
    */
   trustCallerSessionId?: boolean;
 }
@@ -180,6 +176,7 @@ export interface McpStdioOptions {
  * never did. A selector naming a linked worktree, a legacy directory or any
  * other path is refused instead of adopted, because the process root is one
  * Git-derived location.
+ * see packages/cli/test/mcp-harness-root.test.ts
  */
 function callRoot(selector: string, commandId: string): string {
   if (!isAbsolute(selector)) {
@@ -253,6 +250,7 @@ export function createContextResolver(options: McpStdioOptions = {}): ResolveCon
     // the command resolvers treat it as absent, so it must not become a root
     // candidate here either. It must be ABSOLUTE and equal to the fixed
     // control root; `callRoot` refuses everything else with the recovery.
+    // see packages/cli/test/mcp-harness-root.test.ts
     const callHarness = typeof call?.harness === "string" && call.harness.trim() !== "" ? callRoot(call.harness, definition.id) : undefined;
     let controlRoot: string | null;
     if (callHarness !== undefined) controlRoot = callHarness;
@@ -273,6 +271,7 @@ export function createContextResolver(options: McpStdioOptions = {}): ResolveCon
       // parent. Otherwise it is this server's own launch directory, which is the
       // HOST's checkout and says nothing about the caller's workspace, so a
       // command may neither default a path input from it nor answer about it.
+      // see packages/cli/test/mcp-harness-root.test.ts
       ...(options.workspace === undefined && controlRoot === null ? { launchDirectory: true as const } : {}),
       versions: reportSurfaceVersions,
       signal,
@@ -282,6 +281,7 @@ export function createContextResolver(options: McpStdioOptions = {}): ResolveCon
   // Registration reads this to decide whether the per-call `sessionId`
   // selector exists at all. A construction-time snapshot is right here: the
   // opt-in is a launch flag, not a mutable fact.
+  // see packages/cli/test/mcp-identity.test.ts
   Object.defineProperty(resolver, "callerIdentity", {
     value: options.trustCallerSessionId === true,
     enumerable: true,

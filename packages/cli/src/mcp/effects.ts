@@ -27,6 +27,7 @@ export type McpEffects = CommandEffects & {
    * `operation`. The value is the primitive string admission extracted for a
    * command that declares the `stdin` effect; no parsed handler value passes
    * through here.
+   * see packages/commands/src/admission.ts
    */
   withInput<T>(stdin: string | undefined, request: { cwd: string; signal: AbortSignal }, operation: () => Promise<T>): Promise<T>;
 };
@@ -152,8 +153,6 @@ function spawnBounded(request: ProcessRequest): Promise<ProcessResult> {
         stderr: Buffer.concat(stderr).toString("utf8"),
       });
     });
-    // A child that exits before draining stdin makes this write fail with EPIPE;
-    // that race is expected, so the stream error must not reach the process-level handler.
     child.stdin?.on("error", () => {});
     if (request.stdin !== undefined) child.stdin?.end(request.stdin);
   });
