@@ -1,6 +1,6 @@
 {
   "name": "@mstar-harness/omp",
-  "version": "6.3.0",
+  "version": "6.4.0",
   "description": "Morning Star harness omp (Oh My Pi) plugin \u2014 engine-backed runtime gates (status-write/task-dispatch) + mstar-* skills, commands, and agents for omp.",
   "license": "MIT",
   "repository": {

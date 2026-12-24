@@ -6,6 +6,63 @@
 
 ## [Unreleased]
 
+## [6.4.0] - 2026-12-24
+
+### Breaking
+
+- **`resolveSkillRoot("claude")` 返回路径变更：** `resolveSkillRoot("claude")` 现返回 `${CLAUDE_SKILL_DIR}/../<skill>`（由当前已加载 skill 的 base dir 推导的插件兄弟 skill 目录），`skills/mstar-host/references/hosts/claude.md` 已同步该路径。升级指引：基于 `${CLAUDE_SKILL_DIR}/../<skill>` 解析 Claude skill 文件，并将任何硬编码的 skill-root 预期更新为该插件兄弟目录布局。
+- **破坏性导出重命名（clean cut，无别名）：** `@mstar-harness/engine/kernel` 将 `LEAD_IDENTITIES` 重命名为 `DELEGATING_IDENTITIES`，不保留兼容别名。升级指引：将 `LEAD_IDENTITIES` 导入替换为 `DELEGATING_IDENTITIES`，并通过 `DISPATCH_MATRIX` 查询允许的派发目标。
+- **可执行 `DISPATCH_MATRIX` 与 `pm+orche` 派发 caller 身份：** 派发授权现由共享 `DISPATCH_MATRIX` 驱动（`orche` 与 `pm+orche` 可派发 12 个规范 leaf 角色 + `mgr`；`pm`/`pm-iteration` 与 `mgr` 仅可派发 12 个规范 leaf 角色；`drt` 零委派）。`pm+orche` 仅作派发 caller 身份（经 `MSTAR_SESSION_IDENTITY=pm+orche` 或 `dsh` `Config.dispatchBinding` 声明），**非** wire actor——wire actor 仍为 `pm|mgr|orche`。
+- **shape 校验前的终局反递归拒绝：** leaf caller（`drt` 与 12 个规范 leaf 角色）及 empty-binding 子会话在**所有** enforcement 模式（含 `soft`）下均于 Assignment shape 校验之前终局拒绝（`dispatch.anti-recursion.zero-delegation` / `dispatch.anti-recursion.empty-binding`）；unknown caller 按 enforcement 分级（`dispatch.caller.unknown`）；未授权的 `pm` -> `mgr` 派发以 `dispatch.target.mgr-unauthorized` 拒绝并给出两个恢复出口。
+- **跨宿主对齐与恢复文案：** `dsh`、`opencode-v2`、`omp` 现统一执行共享引擎矩阵与 caller-scoped 反递归；`dispatch.anti-recursion.empty-binding` 与 `dispatch.caller.unknown` 的恢复文案明确多宿主身份声明方式（设置 `MSTAR_SESSION_IDENTITY=<orche|mgr|pm|drt|pm+orche>`、通过角色绑定 agent 调用或设置 `dsh` `Config.dispatchBinding`）；角色 `Blocked` 规范改为回报所属 `dispatcher` 而非硬编码 `pm`。
+- **内部派生与漂移守卫：** `REVIEW_SEAT_ROLES` 改为从规范角色注册表派生，清理 `isReadOnlyAssignmentRole`，并新增 Guard 21 文档与 `DISPATCH_MATRIX` 的交叉检查。
+- **入口清单 `Closure` 标识更名（`packages/engine/src/domains/lint/task-packs.ts`）：** 非 pack 的 Layer 0 薄入口（`orche`、`mgr`、`pm`、`pm-iteration`）的 `Closure` 列值由 `lead` 改为 `layer0`；`lead` 不再是合法 `Closure` 值，会报 `taskpack.inventory.malformed`。升级指引：将 `entry-inventory.md` 中 Layer 0 行的 `Closure` 列由 `lead` 改为 `layer0`（这些行仍不声明 `Closure:` 行；`Mode` 列不变）。
+- **CLI `ALL_ROLES` 不再包含 `orchestrator` overlay（`packages/cli/src/constants.ts`）：** `ALL_ROLES` 现为 `[...CANONICAL_ROLE_IDS]`（仅 12 个规范叶角色），OpenCode primary overlay 键单独导出为 `ORCHESTRATOR_OVERLAY_KEY`（`"orchestrator"`）。升级指引：原先依赖 `ALL_ROLES` 包含 `"orchestrator"` 来读取 overlay 键的位置，改为导入 `ORCHESTRATOR_OVERLAY_KEY`（或显式写 `"orchestrator"` overlay 键）；仅将 `ALL_ROLES` 用于遍历叶角色。
+- **旧版 V1 OpenCode slot 彻底清理：** 从 OpenCode 适配器及其文档（`packages/opencode-v2/README.md`）移除了 `isLegacyV1OwnedSlot` 与旧版 V1 npm（`@mstar-harness/opencode`）/ `morning-star@git+…` slot 自动剥离逻辑，仅保留 V2 npm owned slots。升级指引：V1 用户需手动从 `opencode.json` 中删除旧的 `@mstar-harness/opencode` 或 `morning-star@git+…` 条目（或迁移到 V2 `@mstar-harness/opencode-v2` 插件条目），不要再依赖适配器自动清理。
+
+### Added
+
+- 新增**验证分层读取**：先通过文本、转录、低分辨率媒体、窄页范围、表格单元格或时间窗口定位，再仅对争议、失败或拟判定区域在同一证据句柄上升级复核。
+- 新增**逐单元格引用**：汇总、claim 与差异索引表中的每个事实或数值单元格都必须附可核验指针或显式 `unknown`/`missing`，禁止无源数字与静默补零。
+- **Quick Notes 首屏摘要：** `mstar view` 现默认打开 Quick Notes 标签页，一屏概览待决事项、阻塞项与下一步行动，并通过次级 Full notes 标签页保留完整记录视图。
+- **巡检报告模板：** `orche` 报告参考新增 Quick Notes 巡检摘要章节，要求每次巡检或阶段汇报包含决策、阻塞项、下一步行动与证据指针。
+
+### Changed
+
+- 在 `CONCEPTS.md` 新增**身份与入口术语表（Identity and entry vocabulary）**，明确 `identity`、`leaf role`、`seat`、`coordinator`、`delegating identity`（`DELEGATING_IDENTITIES`，替代已退役的 `LEAD_IDENTITIES`）、`Layer 0 / 2 / 3`（无 Layer 1）、`drt`、`pm-iteration`、`pm+orche`（仅作 caller identity，非 wire actor）、`orchestrator`（OpenCode primary overlay 别名）、`Blocked` 返回 `dispatcher` 以及 `plan-scoped issues`，并附退役术语对照表。
+- 统一文档、规范与规则中的**入口与术语表述**：明确 `pm-iteration` 是选择 `pm` 身份的入口（非独立身份），`mgr` 为非交付编排 lead（退役 `middle-layer` / `middle-layer lead`；`Mode: middle-lead` 仍是合法的 `## Entry` machine mode 枚举值），`Blocked` 返回目标统一为 `dispatcher`，计划关联 issue 统一为 `plan-scoped issues`。
+- 在 `INSTALL.md` 补充**各宿主默认入口与会话身份声明说明**（`OpenCode` 与 `Kimi Code` 默认 `orche`，`dsh` 根会话默认 `pm`，其余已支持宿主无自动加载；`MSTAR_SESSION_IDENTITY`、`dsh` `Config.dispatchBinding` 与非 `orche` 环境下的 `pm+orche` 复合 caller identity，以 `mstar-dispatch-gates` 为唯一权威），并在 `rules/mstar-entry.mdc` 明确 Cursor 回退路由（多会话/跨会话目标进入 `orche`，单计划/迭代交付进入 `pm` / `pm-iteration`）。
+- 移除 `README.md`、`README_CN.md`、`docs/runtime-reference.md` 与 `docs/migration-6.0.md` 中的**硬编码宿主、技能、命令与斜杠入口数量**，并配套 Guard 22 术语 lint 与只降不升的 skill 预算收紧。
+- **`roles dispatch` 接入派发矩阵：** `mstar roles dispatch` 现复用引擎 `DISPATCH_MATRIX` 与 `antiRecursionPrecheck`，拒绝退役或未知的 `execute_as` 目标（`dispatch.target.invalid`）、叶/`drt` caller（`dispatch.anti-recursion.zero-delegation`）、`mgr -> mgr`（`dispatch.anti-recursion.self-type`）以及未授权的 `pm -> mgr`（`dispatch.target.mgr-unauthorized`）；未设置 `MSTAR_SESSION_IDENTITY` 时保持普通 `pm` 预检语义。
+- **`dsh` `agent_preset` 目标校验：** `dsh` 的 `subagent` / `subagent_fork` 调用现按 caller 校验 `agent_preset` / `agentPreset` 派发目标，`pm` 以普通 prompt 指向 `mgr` 会被拒绝，Assignment 的 `execute_as` 与 `agent_preset` 不一致时报 `dispatch.target-role-mismatch`。
+- **`dsh` `workflow` / `ralph` caller 守卫：** `workflow` 与 `ralph` 在所有 `workflowGate` 模式（含 `off`）下、malformed args fail-open 之前拒绝叶角色、`drt` 及未绑定/不可解析 caller；合法 delegating caller 行为不变。
+- **验证 open memo 恢复提示：** 当 open Steering Memo 缺少失败后 `on-track` 恢复记录时，`inspectVerification()` 会在 `resolve-memo` 命令后追加可执行的 `--reason "<reason>"` 占位符，照抄不再触发 `verify.recovery-invalid`；已有恢复记录的 memo 命令保持不变。
+- **Doctor Kimi/DSH 目录探测：** `detectDoctorTargets()` 对 `kimi` 读取 `KIMI_CODE_HOME`（默认 `~/.kimi-code`），对 `dsh` 读取 `DSH_HOME`（默认 `~/.dsh`），环境变量未设置或为空时回落默认目录。
+- **移除闲置配置与死测试：** 删除未使用的 `packages/opencode-v2/tsconfig.json` 与 CI 不运行的 `packages/cli/test/render-gate.test.ts`。
+- **裁剪过期测试与测试环境隔离：** 裁剪退役的 `EXPLORE_NO_BRANCH` 用例，将 `fallbacks-advisory.spec.ts` 中的静默早退改为 `it.skipIf`，并在受影响测试文件顶层隔离 `MSTAR_SESSION_IDENTITY`、`MSTAR_PROCESS_LANG` 与 `HOME`，使测试在继承环境变量时仍可通过。
+- **更正 `6.3.0` task-pack 更新日志条目：** `docs/specs/architecture/task-pack-loading.md` 与 `packages/engine/src/domains/lint/task-packs.ts` 已删除 `memory=relevant-only`、`taskpack.closure.memory-mode` 与 `orchestration` 卡片约束，不再属于“待引擎移除”。
+- **SSOT 残留与死包装清理：** `packages/engine/src/domains/lint/lint.ts` 改为导入 `PLAN_VERIFICATION_CADENCES`；`packages/dsh/src/gates/catalog.ts` 改为导入 `@mstar-harness/engine/kernel` 的 `ISSUE_SEVERITIES`；`scripts/package-qoder-plugin.ts` 的禁用宿主正则改为派生自 `HOST_IDS`；删除 `packages/cli/src/adapters/shared-install.ts` 中的死包装 `validateProjectCommandSkillLinks()`，`packages/cli/test/shared-install.test.ts` 改为直调 `@mstar-harness/commands` 导出。
+- **CI 动态化与脚本卫生：** `scripts/comment-gate-select.sh` 纳入 `hooks/src` 并继续排除顶层生成产物 `hooks/*.mjs`（新增 `scripts/comment-gate-select.test.ts`）；`.github/workflows/ci.yml` 的 `Test hooks` 改为动态发现 `hooks/*.test.mjs` 且为空时非零失败；更新 `scripts/prepare-release.ts` 中陈旧的 `packages:` 枚举注释。
+- **技能分层与去重：** 将 `skills/mstar-verification/references/shared/{async-sidecar,evidence-contract}.md` 中的 `mgr`/PM 编排步骤迁至 `skills/mgr/references/async-shadow-verification.md` 并在原处保留指针；对 `skills/mstar-artifacts/` 执行有界去重（共 10 个文件、修改 7 个，由 `145,746` 降至 `135,923` 字节，减少 `9,823` 字节），完整保留规则、拒绝码与选项语义。
+- **夹具清理：** 将 `packages/ui/design-system/prototype.html` 中的退役 actor `project-manager` 改为 `pm`（`check:snapshot` 校验 `snapshot.json` 保持最新），并将 `packages/opencode-v2/src/assets.test.ts` 中的退役权限项 `explore: allow` 替换为规范叶角色 `verifier: allow`。
+
+### Fixed
+
+- **`async-sidecar` 检查点恢复命令：** 缺失 `sidecar` 检查点时推荐的 `next[]` 命令现携带 `--base-observation <abs-path> --cp-observation <abs-path>`，替换为实际路径后可直接通过门禁。
+- **`claude` 宿主识别：** `skills/mstar-host/SKILL.md` 与 `skills/mstar-host/references/hosts/claude.md` 的 `claude` 行与 `detectHost` 对齐（仅凭显式 `claude` identity）。
+- **退役 `--pm-model` 拒绝提示：** `init` 现注册隐藏的 `--pm-model <model>` 参数并以 exit `1` 在 stderr 输出错误提示，指引改用 `--orche-model`（写入 `agents.orchestrator.model`），且不在 `init --help` 中暴露。
+- **退役 `default_agent` doctor 告警：** `opencode-v2` doctor 现对 `default_agent` 为 `"project-manager"` 或 `"drt"` 输出告警，并建议改为 `"orchestrator"` 或 `"build"`。
+- **测试环境隔离：** 为 `verification.test.ts` 的英文断言用例隔离 `MSTAR_PROCESS_LANG=en`，并将 `roles-corpus.test.ts` 的 `fakeHome` 改为临时目录，确保在 `process=zh` 配置及已安装宿主环境下通过。
+- **`omp` 反递归文档同步：** 更新 `skills/mstar-host/SKILL.md` 与 `skills/mstar-host/references/capability-protocol.md`，明确 `omp` 同样基于 `ctx.agent` 中的 caller identity 执行 in-engine 反递归。
+- **带前缀原型版本：** `mstar view` 现可从带前缀的原型文件名（如 `provider-model-picker-p1.html`）推断原型版本，将更新的磁盘原型视为更新版本，并在新原型到达时重新打开已由 owner 确认的审批。
+- **过期审批重新审批：** 审批更新的原型版本时需显式指定被替代回执，并在保留历史决策记录的同时追加替代回执。
+- **侧栏原型短徽章：** Web 视图侧栏改为显示简短的原型版本徽章，不再显示完整版本文本。
+- **warning 回执配色：** 已决定的 `request-changes` 与 `request-revision` 回执使用 warning 配色，而非 success 配色。
+
+### 版本对齐
+
+- 提升全部发布面（monorepo 根、@mstar-harness/cli、@mstar-harness/engine、@mstar-harness/commands、@mstar-harness/ui、@mstar-harness/opencode-v2、@mstar-harness/dsh、@mstar-harness/omp、Cursor 插件、Codex 插件、Kimi 插件、Devin 插件、ZCode 插件、omp 插件、Claude 插件、Antigravity 插件、Qoder 插件、StepCode 插件、Agent Plugins 清单、Claude marketplace 清单、ZCode marketplace 清单、StepCode marketplace 清单）：**→ 6.4.0**。
+
 ## [6.3.0] - 2026-12-24
 
 ### Breaking
