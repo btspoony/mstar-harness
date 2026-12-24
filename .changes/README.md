@@ -21,7 +21,7 @@ assembles into `CHANGELOG.md` / `CHANGELOG_CN.md` / `packages/*/CHANGELOG.md` at
 ```markdown
 ---
 category: Changed        # optional; Breaking | Added | Changed | Fixed | Removed | Security. Default: Changed.
-packages: root           # optional; comma list of root | cli | opencode | opencode-v2 | engine | commands | dsh | omp. Default: root.
+packages: root           # optional; comma list of root | cli | opencode-v2 | engine | commands | dsh | omp. Default: root.
 ---
 
 - English bullet (markdown). Use **bold** lead-ins like the real changelogs.
@@ -37,7 +37,7 @@ packages: root           # optional; comma list of root | cli | opencode | openc
   An omitted category defaults to `Changed`; an unknown value fails the release and names the
   allowed list. `Breaking` renders first, so an incompatible change is visible before the rest.
 - **`packages`** routes bullets to changelog(s). `root` → root EN + root CN.
-  `cli`/`opencode`/`opencode-v2`/`engine`/`commands`/`dsh`/`omp` → that package's changelog (EN only).
+  `cli`/`opencode-v2`/`engine`/`commands`/`dsh`/`omp` → that package's changelog (EN only).
 - The body before `<!-- CN -->` is English; after it is Chinese. Chinese is written only to
   `CHANGELOG_CN.md` (root). If a `root` fragment omits the CN block, the English bullets are
   reused for the Chinese section.

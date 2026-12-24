@@ -40,7 +40,7 @@ The **`**You are a leaf executor. You MUST NOT:**`** section opens with a positi
 - **QC reviewers** (`qc-specialist*`): "start review before all QC reviewers are dispatched in parallel"; "treat other reviewers' names in routing text as invoke targets"; "run test/build/lint on shared Review cwd"; "fill missing runtime evidence by executing the suite".
 - **Multi-track implementers** (`fullstack-dev` + `frontend-dev` / `fullstack-dev-2`): "auto-dispatch to the other track mentioned in Dev routing"; "implement in repo root when Assignment names a different `worktree_path`".
 - **`fullstack-dev-2`**: "treat `fullstack-dev` in routing narrative as a handoff or invoke target".
-- **`explore`-assigned**: "implement or modify code".
+- **`verifier`**: "implement or modify code".
 - **All non-PM**: "dispatch parallel agents"; "spawn a subagent whose role field matches your own `execute_as` role id".
 - **Anti-patterns must be action-oriented** ("auto-dispatch to …", "treat … as invoke", "start … before …") — not abstract descriptions. Add bullets for parallel dispatch timing and downstream task boundaries when applicable.
 - **Anti-pattern — unbounded negative acceptance:** an Acceptance Criterion phrased as a repo-wide negative property ("prove no surviving claim of X anywhere") with no termination rule. Scope it to the assigned diff pack plus directly affected interfaces, or state the budget that bounds the search — the seat stops there and declares what it did not cover.
@@ -55,7 +55,7 @@ Path (b) excludes formal plan QC, PM Acceptance and independent-review requireme
 
 ### Minimal-intent front matter (typical dispatch: 6–8 keys)
 
-Omit `delegation` when defaulting: `mstar roles dispatch` derives `forbidden` for leaf roles and `allowed` for Layer 0 lead identities (`orche`/`mgr`/`pm`) (plus `acceptance_gate: pm-acceptance`, `findings_cleanup: allow-residual`, `who_runs_this_turn: <execute_as>`). Write narrative in Markdown body, never front matter.
+Omit `delegation` for defaults: `mstar roles dispatch` derives `allowed` only for `execute_as: mgr` with caller `orche` / `pm+orche`, and `forbidden` for the other 12 leaf roles; `orche` / `pm` are never legal `execute_as` values. Write narrative in Markdown body, never front matter.
 
 ```markdown
 ---
@@ -116,12 +116,12 @@ Authoritative schema: `packages/engine/src/kernel/document-schema.ts` (`ASSIGNME
 | | `budget`, `return_shape` | Required on review / audit rounds (`qc-specialist*`, `code-reviewer`, or `task_category` starting with `audit`). Presence-only; empty or `N/A` fails. Cap may only tighten `mstar-harness-core` § 定向执行与验证边界. |
 | | `working_branch`, `branch_policy` | Exactly one required for writable assignments (never both). `working_branch` accepts `<existing>`, `create <new> from <base>`, or a flat string list for parallel tracks; `branch_policy` is `direct on <branch> — <reason>`. |
 | | `control_write_paths` | List of concrete Git-ignored paths inside the control root (no globs). Required when `write_domain: control`. |
-| Derived default (1) | `delegation` | Optional non-blank scalar. When omitted, `mstar roles dispatch` derives `forbidden` for leaf roles and `allowed` for Layer 0 lead identities (`orche`/`mgr`/`pm`) (plus output-only `acceptance_gate: pm-acceptance`, `findings_cleanup: allow-residual`, `who_runs_this_turn: <execute_as>`). |
+| Derived default (1) | `delegation` | Optional non-blank scalar. Default from `mstar roles dispatch`: `allowed` only for `execute_as: mgr` with caller `orche` / `pm+orche`, `forbidden` for the other 12 leaf roles; `orche` / `pm` are never legal `execute_as` values. Output-only: `acceptance_gate: pm-acceptance`, `findings_cleanup: allow-residual`, `who_runs_this_turn: <execute_as>`. |
 | Active optional (21) | `delegation_reasons` (list), `delegation_reason`, `delegation_isolated`, `delegation_unit` | Checked delegation decision facts (`skills/pm/SKILL.md` § Delegation record contract). |
 | | `review_risks` (list), `review_handoffs` (list) | SDD review selection inputs (`none` scalar accepted); omitted `review_risks` on `sdd` refuses `review-selection.risks.missing`. |
 | | `execution_mode`, `sdd_dir`, `skill_presets`, `qc_mode` | `execution_mode` (`sdd` / `inline` / `N/A`), absolute `sdd_dir`, PM-activated `skill_presets` (`standard` / list / `none`), `qc_mode` override. |
 | | `review_package_path`, `review_report_path`, `qc_report_path` | Concrete read-only diff path, L2 task review path (`<abs SDD dir>/task-N-review.md`), and QC report path (`N/A` only without a plan row). |
-| | `review_range`, `diff_basis` | QC/QA alignment fields — byte-identical across every seat of one dual / QA set. |
+| | `review_range`, `diff_basis` | QC / PM Acceptance alignment fields — byte-identical across every seat of one dual / QA set. |
 | | `worktree_path`, `write_domain`, `main_worktree_branch`, `plan_path` | Checkout and L1 isolation fields (`write_domain`: `control` \| `work`; `worktree_path` required under L1 and `write_domain: control`). |
 | | `enforcement`, `plan_id` | Opt-in `enforcement: hard` (omit otherwise); `plan_id` binds the plan row for QC alignment and report-path gates. |
 

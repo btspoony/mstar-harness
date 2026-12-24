@@ -23,7 +23,7 @@ tags:
 
 The anti-recursion red line (`mstar-dispatch-gates` § 承接方反递归红线) forbids a leaf executor from re-invoking its own role. The engine enforces it via `composeDispatchGate` → `antiRecursionPrecheck(subagentType, executeAs)`, which compares the **host-reported calling role** against the Assignment's `Execute as`.
 
-Hosts report a binding through different fields, and the CURRENT contract distinguishes two kinds (issue #156): a **caller** binding names the DISPATCHING agent (`composeDispatchGate`'s `caller` + `callerRequired`), while a **spawn-target** field names the role being spawned (omp `args.subagent`, `input.agent`). dsh carries a caller binding (`Config.dispatchBinding`, `callerRequired: true`, derived by `dispatchCallerOf`), and OpenCode v2 carries the host-reported `event.agent` (`packages/opencode-v2/src/gates/dispatch.ts`, `callerRequired: true`); target-only hosts skip the leg because target == `Execute as` is the compliant pattern, so comparing it would self-flag every correct dispatch. Any binding can be **absent**. HEAD (before `684266a`) treated an empty binding as "no self-recursion" and, worse, `composeDispatchGate` had an `if (agent !== "")` skip so the precheck never ran on an empty/omitted binding. Result: a dispatch with no role binding silently passed the anti-recursion gate — fail **open**.
+Hosts report a binding through different fields, and the CURRENT contract distinguishes two kinds (issue #156): a **caller** binding names the DISPATCHING agent (`composeDispatchGate`'s `caller` + `callerRequired`), while a **spawn-target** field names the role being spawned (`args.subagent`, `entry.agent`, `input.agent`). dsh carries a caller binding (`Config.dispatchBinding`, `callerRequired: true`, derived by `dispatchCallerOf`), OpenCode v2 carries the host-reported `event.agent` (`packages/opencode-v2/src/gates/dispatch.ts`, `callerRequired: true`), and omp derives its caller from `ctx.agent` (`callerOf` in `packages/omp/src/hooks/pre/mstar-gates.ts`, `callerRequired: true`); only target-only hosts (e.g. Cursor) skip the leg because target == `execute_as` is the compliant pattern there, so comparing it would self-flag every correct dispatch. Any binding can be **absent**. HEAD (before `684266a`) treated an empty binding as "no self-recursion" and, worse, `composeDispatchGate` had an `if (agent !== "")` skip so the precheck never ran on an empty/omitted binding. Result: a dispatch with no role binding silently passed the anti-recursion gate — fail **open**.
 
 ## Guidance
 
@@ -31,7 +31,7 @@ Hosts report a binding through different fields, and the CURRENT contract distin
 
 Three coordinated rules:
 
-1. **The precheck is the single decision point.** `antiRecursionPrecheck(binding, executeAs)` trims and lowercases both sides: empty/whitespace binding → critical `dispatch.anti-recursion.empty-binding`; equal to `Execute as` → `dispatch.anti-recursion.self-type`; otherwise ok. Keep the flat `(subagentType: string, executeAs: string) => GateResult` shape — no object API.
+1. **The precheck is the single decision point.** `antiRecursionPrecheck(binding, executeAs, opts?)` resolves `binding` via `resolveDispatchCaller` against `DISPATCH_MATRIX`: empty/whitespace binding → terminal critical `dispatch.anti-recursion.empty-binding`; unknown caller → non-terminal high `dispatch.caller.unknown`; known leaf/`drt` caller → terminal critical `dispatch.anti-recursion.zero-delegation` (even with empty `execute_as`); equal to `execute_as` → terminal `dispatch.anti-recursion.self-type`; disallowed target → terminal `dispatch.target.mgr-unauthorized` / `dispatch.target.invalid`; otherwise ok. Keep the flat `(subagentType: string, executeAs: string, opts?: { envIdentity?: string }) => GateResult` shape.
 2. **The composer runs the precheck whenever a caller could exist, and fails closed when the host contract says it must.** `composeDispatchGate` gates the leg on `caller.trim() !== "" || opts.callerRequired === true`, so a *declared* caller binding that arrives empty is `empty-binding` rather than a clean pass. What must never come back is the old `if (agent !== "")` shape where an empty-but-declared binding silently skipped the leg.
 
 ```ts
@@ -46,10 +46,10 @@ const caller = opts.caller ?? "";
 if (caller.trim() !== "" || opts.callerRequired === true) {
   violations.push(...antiRecursionPrecheck(caller, parseAssignmentFields(text).executeAs ?? "").violations);
 }
-// callerRequired (dsh) + empty caller → critical dispatch.anti-recursion.empty-binding
+// callerRequired (dsh/omp/opencode-v2) + empty caller → terminal critical dispatch.anti-recursion.empty-binding
 ```
 
-3. **A target-only host is not a fail-open hole — it is a scoped absence of the leg.** omp/cursor report the spawn TARGET, which cannot soundly prove non-recursion; the red line there stays prompt-level. Do not "fix" this by feeding the target field into `caller`: that self-flags every compliant dispatch (issue #156).
+3. **omp enforces in-engine anti-recursion from `ctx.agent`; only target-only hosts lack the leg.** omp's blocking `task` gate (`packages/omp/src/hooks/pre/mstar-gates.ts`) resolves the caller from `ctx.agent` (`callerOf`): a `sub` agent uses its normalized name without inheriting `MSTAR_SESSION_IDENTITY` (blank, clone, root-alias or root-only names become `""`), a `main` agent resolves `ctx.agent.name` (default `"main"`) against `MSTAR_SESSION_IDENTITY` (`main` defaults to `MSTAR_SESSION_IDENTITY` or `pm`), and absent or unrecognized agent context yields `""`. On omp, dsh and OpenCode v2 the prompt-level NEVER red line is backed by this in-engine gate. Do not "fix" a target-only host (e.g. Cursor) by feeding its spawn-target field into `caller`: that self-flags every compliant dispatch (issue #156).
 
 A **set** binding + **empty `Execute as`** stays `ok` on the anti-recursion leg — missing Execute-as is a field-presence problem (`validateAssignmentFields`), not a host-introspection failure.
 
@@ -57,7 +57,7 @@ A **set** binding + **empty `Execute as`** stays `ok` on the anti-recursion leg 
 
 Fail-open on a safety gate is silent: operators see a clean pass while the documented NEVER red line is bypassed. The `if (agent !== "")` skip *looks* like a harmless optimization (avoid comparing an empty string) but is exactly the fail-open hole. Every host adapter that HAS a caller binding must propagate it into the *same* compose path so the engine — not the adapter — decides; a target-only adapter omits `caller` rather than inventing one.
 
-Consequence that is **intended, not a bug**: a dsh session the gate cannot classify as root reports an empty caller and emits `dispatch.anti-recursion.empty-binding` (advisory in warn mode, deny under hard) on every Assignment-shaped dispatch. That is the contract working — a leaf must not dispatch, and no configuration lifts it. A ROOT session without an explicit `dispatchBinding` is not left empty: `dispatchCallerOf` falls back to the coordinator identity (`ROOT_SESSION_DISPATCH_BINDING`), because a root session in this harness IS the coordinating agent.
+Consequence that is **intended, not a bug**: `dispatch.anti-recursion.empty-binding` is a **terminal** violation (`terminal: true`) that refuses **terminally before Assignment shape validation in every enforcement mode, including `soft` / warn-only**, on any dispatch prompt (unshaped prompts included when `callerRequired` is true). Known leaf/`drt` callers likewise refuse pre-shape with terminal `dispatch.anti-recursion.zero-delegation`, and other terminal matrix refusals (`dispatch.anti-recursion.self-type`, `dispatch.target.mgr-unauthorized`, `dispatch.target.invalid`) also block under `soft`. Only non-terminal violations such as `dispatch.caller.unknown` stay advisory under `soft` and deny under `hard`. On dsh, a session the gate cannot classify as root therefore refuses terminally on any dispatch prompt rather than merely warning — that is the contract working, and no enforcement mode lifts it. A ROOT session without an explicit `dispatchBinding` is not left empty: `dispatchCallerOf` reads `MSTAR_SESSION_IDENTITY` when it names a dispatch identity (`orche`/`mgr`/`pm`/`drt`/`pm+orche`), else falls back to the coordinator seat (`ROOT_SESSION_DISPATCH_BINDING`, `pm`), because a root session in this harness IS the coordinating agent.
 
 ## When to Apply
 
@@ -70,20 +70,27 @@ Consequence that is **intended, not a bug**: a dsh session the gate cannot class
 ### Engine (`packages/engine/src/domains/workflow/dispatch.ts`)
 
 ```ts
-export function antiRecursionPrecheck(subagentType: string, executeAs: string): GateResult {
-  const binding = subagentType.trim().toLowerCase();
-  const role = executeAs.trim().toLowerCase();
-  if (binding === "") {
-    return { ok: false, violations: [violation(
-      "critical",
-      "dispatch.anti-recursion.empty-binding",
-      `empty caller role binding \u2014 the host cannot report which agent is calling, so anti-recursion cannot be proven (a dispatch could silently recurse)`,
-      "declare the dispatching agent's own role binding (dsh Config `dispatchBinding`) before dispatching",
-    )] };
+export function antiRecursionPrecheck(
+  subagentType: string,
+  executeAs: string,
+  opts?: { envIdentity?: string },
+): GateResult {
+  const rawCaller = subagentType.trim();
+  if (rawCaller === "") {
+    return { ok: false, violations: [{
+      ...violation("critical", "dispatch.anti-recursion.empty-binding", /* ... */),
+      terminal: true, // blocks in every mode (hard AND soft), before shape validation
+    }] };
   }
-  if (binding === role) {
-    return { ok: false, violations: [violation("critical", "dispatch.anti-recursion.self-type", /* ... */)] };
+  const resolved = resolveDispatchCaller(rawCaller, opts && "envIdentity" in opts ? opts.envIdentity : process.env.MSTAR_SESSION_IDENTITY);
+  if (!resolved.known) {
+    return { ok: false, violations: [violation("high", "dispatch.caller.unknown", /* ... */)] }; // non-terminal: soft warns
   }
+  if (resolved.isLeaf) {
+    return { ok: false, violations: [{ ...violation("critical", "dispatch.anti-recursion.zero-delegation", /* ... */), terminal: true }] };
+  }
+  // resolved.identity === role → terminal dispatch.anti-recursion.self-type;
+  // target outside DISPATCH_MATRIX.allowedTargets → terminal dispatch.target.*; empty role → ok.
   return { ok: true, violations: [] };
 }
 ```
@@ -91,9 +98,10 @@ export function antiRecursionPrecheck(subagentType: string, executeAs: string): 
 ### dsh (`packages/dsh/src/gates/dispatch.ts`)
 
 ```ts
-// dispatchCallerOf: a CHILD (or unreadable) session → '' whatever the config says,
-// so the engine's empty-binding fails closed; a ROOT session → explicit
-// config.dispatchBinding, else the coordinator identity.
+// dispatchCallerOf: a CHILD (or unreadable) session → '' (or 'mgr' for an
+// authorized direct mgr child), whatever the config says; a ROOT session →
+// explicit config.dispatchBinding, else MSTAR_SESSION_IDENTITY when a dispatch
+// identity, else ROOT_SESSION_DISPATCH_BINDING ('pm').
 ...composeDispatchGate(header, { caller: dispatchCallerOf(config, callerAgent), callerRequired: true, writable }).violations
 ```
 

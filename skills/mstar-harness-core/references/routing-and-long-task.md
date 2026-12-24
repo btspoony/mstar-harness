@@ -9,8 +9,8 @@ PM 在 Assignment 写 **`Task category`**（主类 + 可选 `secondary`）：
 | Category | 倾向角色 |
 |----------|----------|
 | `visual` | `@frontend-dev`（复杂 IA 由 PM 先定信息架构） |
-| `deep` | `@explore` → dev / `@architect` |
-| `quick` | `@general` 或单 dev — **不豁免 Prepare** |
+| `deep` | `@verifier` → dev / `@architect` |
+| `quick` | `@fullstack-dev`（单 dev 席位）— **不豁免 Prepare** |
 | `logic` | `@architect` + dev |
 | `ops` | `@ops-engineer` |
 | `docs` | `@architect` / `@writing-specialist`（产品文档由 PM 直接撰写） |

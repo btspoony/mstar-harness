@@ -4319,34 +4319,16 @@ describe("Guard 22 terminology consistency", () => {
           "Entry selects the `pm-iteration` identity.",
         ].join("\n"),
       );
-      writeDoc(dir, "README.md", "Return Blocked to pm when stuck.");
-      writeDoc(dir, "docs/runtime-reference.md", "Escalate Blocked to the owning mgr / pm on conflict.");
-      writeDoc(
-        dir,
-        "docs/specs/sample.md",
-        [
-          "Blocked -> mgr or Blocked 时回报 mgr",
-          "Return Blocked not to mgr but to pm.",
-          "Return Blocked to pm, never to mgr.",
-          "If not done return Blocked to pm.",
-        ].join("\n"),
-      );
       writeDoc(dir, "rules/mstar-entry.mdc", "Closure: lead");
 
       const result = checkTerminologyConsistency(dir);
       const joined = result.failures.join("\n");
-      expect(result.failures.length).toBe(12);
+      expect(result.failures.length).toBe(6);
       expect(joined).toContain("skills/sample/SKILL.md:1 [middle-layer]");
       expect(joined).toContain("skills/sample/SKILL.md:2 [layer-2-issue]");
       expect(joined).toContain("skills/sample/SKILL.md:3 [layer-2-issue]");
       expect(joined).toContain("skills/sample/SKILL.md:4 [pm-iteration-identity]");
       expect(joined).toContain("skills/sample/SKILL.md:5 [pm-iteration-identity]");
-      expect(joined).toContain("README.md:1 [blocked-to-lead]");
-      expect(joined).toContain("docs/runtime-reference.md:1 [blocked-to-lead]");
-      expect(joined).toContain("docs/specs/sample.md:1 [blocked-to-lead]");
-      expect(joined).toContain("docs/specs/sample.md:2 [blocked-to-lead]");
-      expect(joined).toContain("docs/specs/sample.md:3 [blocked-to-lead]");
-      expect(joined).toContain("docs/specs/sample.md:4 [blocked-to-lead]");
       expect(joined).toContain("rules/mstar-entry.mdc:1 [closure-lead]");
       expect(joined).toContain("(see CONCEPTS.md § Identity and entry vocabulary)");
     } finally {
@@ -4413,14 +4395,6 @@ describe("Guard 22 terminology consistency", () => {
           "The non-delivery orchestration lead coordinates work.",
           "File plan-scoped issues for follow-up.",
           "Use pm identity via the pm-iteration entry.",
-          "Return Blocked to the dispatcher when stuck.",
-          "Return Blocked to the dispatcher (never to pm).",
-          "Never return Blocked → pm.",
-          "Do not return Blocked -> mgr.",
-          "A leaf MUST NOT return Blocked to pm.",
-          "Never report Blocked to pm.",
-          "Never directly return Blocked to pm.",
-          "Blocked tasks escalate to pm-iteration when multi-plan.",
           "Closure: layer0",
         ].join("\n"),
       );

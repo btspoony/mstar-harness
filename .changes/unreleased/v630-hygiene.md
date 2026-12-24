@@ -1,6 +1,6 @@
 ---
 category: Changed
-packages: root, engine, dsh, cli, opencode-v2
+packages: root
 ---
 
 - **Correction to the `6.3.0` task-pack changelog entry:** `docs/specs/architecture/task-pack-loading.md` and `packages/engine/src/domains/lint/task-packs.ts` already removed `memory=relevant-only`, `taskpack.closure.memory-mode`, and the `orchestration` card constraint; they are no longer pending engine removal.
@@ -8,7 +8,6 @@ packages: root, engine, dsh, cli, opencode-v2
 - **CI dynamicization & script hygiene:** `scripts/comment-gate-select.sh` now includes `hooks/src` while excluding top-level generated `hooks/*.mjs` (with unit tests in `scripts/comment-gate-select.test.ts`); `.github/workflows/ci.yml` `Test hooks` dynamically discovers `hooks/*.test.mjs` and fails non-zero when none are found; updated the stale package-token comment in `scripts/prepare-release.ts`.
 - **Skills layering & deduplication:** moved `mgr`/PM orchestration steps from `skills/mstar-verification/references/shared/{async-sidecar,evidence-contract}.md` into `skills/mgr/references/async-shadow-verification.md` with pointers left behind; deduplicated `skills/mstar-artifacts/` (`145,746` → `135,923` bytes across 10 total files / 7 modified, `-9,823` bytes) while keeping all rules, refusal codes, and flags intact.
 - **Fixture hygiene:** updated the retired `project-manager` actor fixture to `pm` in `packages/ui/design-system/prototype.html` (verified `snapshot.json` current with `check:snapshot`), and replaced retired `explore: allow` with canonical leaf role `verifier: allow` in `packages/opencode-v2/src/assets.test.ts`.
-- **Tracked follow-ups (unchanged here):** the static `packages/opencode/CHANGELOG.md` header link in the root changelog files (not script-generated) and the `render-gate` CI browser skip are tracked separately.
 
 <!-- CN -->
 - **更正 `6.3.0` task-pack 更新日志条目：** `docs/specs/architecture/task-pack-loading.md` 与 `packages/engine/src/domains/lint/task-packs.ts` 已删除 `memory=relevant-only`、`taskpack.closure.memory-mode` 与 `orchestration` 卡片约束，不再属于“待引擎移除”。
@@ -16,4 +15,3 @@ packages: root, engine, dsh, cli, opencode-v2
 - **CI 动态化与脚本卫生：** `scripts/comment-gate-select.sh` 纳入 `hooks/src` 并继续排除顶层生成产物 `hooks/*.mjs`（新增 `scripts/comment-gate-select.test.ts`）；`.github/workflows/ci.yml` 的 `Test hooks` 改为动态发现 `hooks/*.test.mjs` 且为空时非零失败；更新 `scripts/prepare-release.ts` 中陈旧的 `packages:` 枚举注释。
 - **技能分层与去重：** 将 `skills/mstar-verification/references/shared/{async-sidecar,evidence-contract}.md` 中的 `mgr`/PM 编排步骤迁至 `skills/mgr/references/async-shadow-verification.md` 并在原处保留指针；对 `skills/mstar-artifacts/` 执行有界去重（共 10 个文件、修改 7 个，由 `145,746` 降至 `135,923` 字节，减少 `9,823` 字节），完整保留规则、拒绝码与选项语义。
 - **夹具清理：** 将 `packages/ui/design-system/prototype.html` 中的退役 actor `project-manager` 改为 `pm`（`check:snapshot` 校验 `snapshot.json` 保持最新），并将 `packages/opencode-v2/src/assets.test.ts` 中的退役权限项 `explore: allow` 替换为规范叶角色 `verifier: allow`。
-- **另案跟踪事项（本变更未修改）：** 根更新日志头部非脚本生成的 `packages/opencode/CHANGELOG.md` 死链与 `render-gate` CI 浏览器跳过问题已另案登记跟踪。

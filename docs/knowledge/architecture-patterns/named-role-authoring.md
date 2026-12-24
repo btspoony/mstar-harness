@@ -79,7 +79,7 @@ A named role makes dispatch identity, boundaries, and load contracts a single-fi
 
 ## When to Apply
 
-- Adding any new role to `mstar-roles` (the mapping lives in engine `ROLE_MAPPING`: 13 entries today, one per agent shell under `agents/`, with `fullstack-dev*` and `qc-specialist*` sharing one reference file each; the count is deliberately not asserted).
+- Adding any new role to `mstar-roles` (the mapping lives in engine `ROLE_MAPPING`: 12 canonical leaf roles today, one per agent shell under `agents/`, with `fullstack-dev*` and `qc-specialist*` sharing one reference file each; the count is deliberately not asserted).
 - Reviewing an existing role shell (check exact-form allowlists, harness-root variants, bundle sync).
 - Wiring a role across hosts or routing a task category to a named executor.
 

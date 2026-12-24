@@ -93,7 +93,7 @@ The template carries all three levels' keys, with Level 2 and 3 commented out be
 5. If plan requires Level 2+ out of the gate, uncomment and fill those sections too
 6. Update the body prose to match the frontmatter values (target audience, aesthetic principles, rhythm rules)
 7. Run the completeness audit workflow below to confirm level
-8. Report to PM: path created, level achieved, what's needed for next level
+8. Report to the dispatcher: path created, level, next-level needs
 
 ### Workflow 2: Audit DESIGN.md completeness
 
@@ -123,7 +123,7 @@ Before writing styled UI code:
 3. Resolve component `{colors.X}`, `{typography.X}`, `{rounded.X}` references by tracing back to the corresponding frontmatter keys
 4. Extract tokens into implementation layer (CSS custom properties, Tailwind config, theme object, etc.)
 5. Follow DESIGN.md body Voice & Content rules for copy text
-6. If DESIGN.md is missing, has no frontmatter, or is incomplete, report to PM — do not guess tokens
+6. If DESIGN.md is missing, has no frontmatter, or is incomplete, report to the dispatcher — do not guess tokens
 
 ## Light/Dark dual-theme rules
 

@@ -4,7 +4,7 @@ Optional channel for running a PR review round in an independent `mgr` review se
 
 ## When the channel exists
 
-The channel exists only when an authorized `mgr` review session can be reused or the current session holds launch permission (`orche` / `mgr`) and the active host maps to a launcher target whose loaded carrier reports an addressable caller. Otherwise report the missing leg or missing launch permission and use the ordinary in-session review path; a `pm` session never invents a launch right. Load the carrier's own skill before any command; never mix carriers or aim at an unmapped target.
+The channel exists only when an authorized `mgr` review session can be reused or the current session holds launch permission (`orche` / `pm+orche`) and the host maps to a launcher target whose loaded carrier reports an addressable caller. Otherwise report the missing leg or missing launch permission and use the ordinary in-session review path; a `pm` session never invents a launch right. Load the carrier's own skill before any command; never mix carriers or aim at an unmapped target.
 
 ## Dispatch a review round
 
