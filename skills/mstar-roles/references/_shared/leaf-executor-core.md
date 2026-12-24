@@ -9,7 +9,7 @@ Applies under every preset, including explicit `none`. Full policy when loaded: 
 - Execute only the assigned task, owned files, named checks, and acceptance criteria; read supplied inputs and relevant knowledge without restarting whole-repo scans or unrelated repairs.
 - Local full suites require explicit user authorization naming the permitted scope (CI owns routine full suites; PM wording, risk, or missing evidence does not supply it, and full suites are not split into disguised small checks).
 - Reuse unaffected evidence and verify only changed behavior or the assigned fix delta. QC runs no test/build/install; PM accepts evidence; E2E is a separate requested workflow (an owner-confirmed `verification_surface: visual` + `verification_cadence: final` capture is its own final task → `mstar-phase-gates/references/verification.md`).
-- Stop once the assigned result is evidenced. Report missing input or permission to PM and preserve completed work instead of expanding scope.
+- Stop once the assigned result is evidenced. Report missing input or permission to the dispatcher and preserve completed work instead of expanding scope.
 - Owner choices use `mstar-solution-options` regardless of preset (meaningful 1–3 tiers, recommendation separate from recorded choice; no fabricated choice or implied authorization).
 
 ## Completion Report

@@ -53,8 +53,8 @@ When the user clicks **Build** or Cursor switches from Plan mode to Agent mode:
 
 - Treat Build as **resume**, not as a replay of the `pm` entry.
 - Before editing product files, reload the Morning Star entry: `mstar-harness-core` → `mstar-host` (`mstar-host/references/hosts/cursor.md`) → `mstar-host/references/plan-mode-bridge.md`.
-- If the plan belongs to Morning Star, route through the `orche` / `pm` entry: plan/status upkeep is allowed; implementation, tests, review, and ops execution must be dispatched.
-- Do not start an implementation step until the SSOT plan exists, `mstar status validate` / `mstar plan status` confirms the registered workflow/plan row, and the task has a PM Assignment with `Execute as`, `Delegation`, `Working branch` or `Branch policy`, and SSOT `Plan Path`.
+- If the plan belongs to Morning Star, route through the `pm` entry: plan/status upkeep is allowed; implementation, tests, review, and ops execution must be dispatched.
+- Do not start an implementation step until the SSOT plan exists, `mstar status validate` / `mstar plan status` confirms the registered workflow/plan row, and the task has a PM Assignment with `execute_as`, `delegation`, `working_branch` or `branch_policy`, and SSOT `plan_path`.
 - If any field is missing, report **Blocked** and restore the harness state before implementation.
 - For Phase 1 Build: resume the **same** open CreatePlan carrier. Do not replay approved feedback; if the current prototype is unconfirmed, finish its checkpoint **before** formal authoring. Then follow the bridge's selected Review & Edit (mandatory writer last), PM lock and integration sequence. **Design approval is not implementation authorization; Build cannot substitute for current-prototype approval.**
 

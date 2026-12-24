@@ -29,7 +29,7 @@ Large: >=3 modules or independent subsystem; Medium: 1–2 modules, new API/page
 | Fullstack (UI + backend) | `fullstack-dev` + `frontend-dev` |
 | Parallelizable multi-module backend/fullstack | `fullstack-dev` + `fullstack-dev-2` |
 | Prompt/rules/agents/skills changes | `prompt-engineer` |
-| No special expertise needed | `general` |
+| No special expertise needed | `fullstack-dev` |
 
 ## Dev Triangle Balance
 

@@ -29,7 +29,7 @@ PM selects branches → isolated source tasks (L1; L2 for same-plan parallel wri
 
 ## Evidence
 
-Correct result: reviewed changes converge on one `working_branch` HEAD with text-identical QC/PM Acceptance checkout fields, branch/worktree isolation verified before dispatch (L1/L2 `mstar worktree verify`; `--control-clean` before writable dispatch and compound/close commits), and merge-time cleanup proven per `references/worktree-cleanup.md`. Assignment `worktree_path` / `working_branch` must match actual checkout facts and row source metadata; unresolved mismatch returns to PM. On any engine `fail`, do not proceed — fix and re-run (contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts).
+Correct result: reviewed changes converge on one `working_branch` HEAD with text-identical QC/PM Acceptance checkout fields, branch/worktree isolation verified before dispatch (L1/L2 `mstar worktree verify`; `--control-clean` before writable dispatch and compound/close commits), and merge-time cleanup proven per `references/worktree-cleanup.md`. Assignment `worktree_path` / `working_branch` must match actual checkout facts and row source metadata; unresolved mismatch returns to the dispatcher. On any engine `fail`, do not proceed — fix and re-run (contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts).
 
 ## References
 

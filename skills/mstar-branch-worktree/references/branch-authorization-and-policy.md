@@ -26,7 +26,7 @@
 ### 角色职责
 
 - **Primary PM alone selects branches:** before dispatching any repo-writing product/architecture/dev/ops/prompt role, record `working_branch` (existing or `create <new> from <base>`) and preserve explicit user branch/base instructions (direct-call exception → § 唯一分支决策者).
-- **Repo-writing leaves:** verify the actual checkout/branch before the first edit or commit; report the used branch. Never invent a new branch or restart on `main` / `master`; unresolved Assignment mismatch returns to PM (direct path: to the caller).
+- **Repo-writing leaves:** verify the actual checkout/branch before the first edit or commit; report the used branch. Never invent a new branch or restart on `main` / `master`; unresolved Assignment mismatch returns to the dispatcher (direct path: to the caller).
 
 ## 分支协作契约（Branch Collaboration Contract）
 
@@ -78,11 +78,11 @@
 
 在首次写仓库或 `commit` 之前：
 
-1. 若 Assignment 含 `worktree_path`，先 `cd` 到该目录，并通过 `git rev-parse --show-toplevel` 校验当前检出根目录与该路径一致；不一致则停下并回报 PM，不得写入。分支校验必须在该目录内进行，避免在 primary checkout 上校验分支而误报冲突。
+1. 若 Assignment 含 `worktree_path`，先 `cd` 到该目录，并通过 `git rev-parse --show-toplevel` 校验当前检出根目录与该路径一致；不一致则停下并回报派发方，不得写入。分支校验必须在该目录内进行，避免在 primary checkout 上校验分支而误报冲突。
 2. 在上一步校验过的检出目录内校验当前分支与 Assignment 是否一致。
 3. 只能执行 PM 在 Assignment 中定义的分支策略。
 4. 禁止自行切回 `main`/`master` 再重开分支流程。
-5. 若 Assignment 含糊或与本地分支状态冲突，先停下并回报 PM。
+5. 若 Assignment 含糊或与本地分支状态冲突，先停下并回报派发方。
 6. 提交仅用已配置身份；身份缺失或失败则 **Blocked**，不得编造或用 `-c` 覆盖身份 → `mstar-roles/references/_shared/leaf-executor-core.md`「Git NEVER (repo writes)」。
 
 ### 回报要求
