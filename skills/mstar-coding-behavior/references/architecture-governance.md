@@ -50,7 +50,7 @@ Every candidate comes from the recon above, not from memory of the last round: g
 
 Reject a governance candidate whose only justification is one of these:
 
-- A speculative seam, as judged by `deep-module-vocabulary.md` § The four tests and § Label rule — an advisory candidate, never a blocking move.
+- A speculative seam, as judged by `mstar-roles/references/qc-specialist/deep-module-vocabulary.md` § The four tests and § Label rule — an advisory candidate, never a blocking move.
 - A directory or file move with no ownership, dependency-direction or responsibility change.
 - Merging semantically different concepts because they now look alike — form symmetry is not a property above.
 - Condensed code that trades readability for a smaller line count.

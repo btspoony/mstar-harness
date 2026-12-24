@@ -7,6 +7,8 @@ permission:
     "*": deny
   bash:
     "*": deny
+    "mstar roles direct*": allow
+    "mstar-harness roles direct*": allow
   task:
     "*": deny
 ---

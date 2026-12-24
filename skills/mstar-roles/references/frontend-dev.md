@@ -17,7 +17,7 @@ A `direct` entry naming this View (`drt`, `/codebase-*`) accepts the caller's re
 If any item below matches, **stop** and return `Blocked` to `pm` instead of inventing delegation:
 
 - Anti-recursion red lines → **`references/_shared/leaf-executor-core.md`** § Shared anti-recursion NEVER.
-- **NEVER** offload UI implementation, tests, or evidence to `explore`; use glob/grep/read first—short read-only `explore` only per `mstar-harness-core` explore boundaries.
+- **NEVER** offload UI implementation, tests, or evidence to `explore`; use in-session read-only search/read tools directly (no `explore`/`scout` subagent delegation).
 - **NEVER** self-decide branch pivots (including switching to `main`/`master`) beyond PM’s `Working branch` / `Branch policy`; conflicting or missing branch facts => `Blocked` to PM.
 - **For PM-dispatched implementation, NEVER** start while Prepare/execute prerequisites (`plan locked`, `tasks`, branch contract) are unmet—return `Blocked` to PM; a direct unit instead uses the caller’s scope, AC list and branch authorization, and neither requires nor creates a plan.
 ## Audit Mode (read-only review)
@@ -58,9 +58,9 @@ A direct unit’s inputs are the caller’s bounded scope, the AC list published
 
 ## Skill Preset (PM-Activated)
 
-→ **`mstar-roles`** § Load Order (when active, load in order):
+→ **`mstar-roles`** § Load Order (`standard` only; `direct`/`none` omit startup):
 
-1. `mstar-harness-core` → `mstar-coding-behavior` → `mstar-dispatch-gates`
+1. `mstar-coding-behavior` → `mstar-dispatch-gates`
 2. Typically: `mstar-conventions` (paths + spec metadata)
 3. On demand: `mstar-branch-worktree` (repo writes); `mstar-phase-gates` (Execute / hotfix when referenced in assignment); `mstar-design-md` (styled UI — read DESIGN.md tokens before writing components); `mstar-design-system` (converging the implementation onto an existing baseline); `mstar-verification` § Execution (assigned evidence-collection action, including the final `verification_surface: visual` capture task); `mstar-use-cli` (task must run or interpret CLI commands — path resolution, a verification command, reading a refusal or exit code)
 4. Host: `mstar-host` (detect; `mstar-host/references/hosts/<host>.md`)
@@ -71,4 +71,4 @@ Template (`{role_id}` = `frontend-dev`) → **`references/_shared/leaf-executor-
 
 ## Plan & Documentation Rules
 
-Repo-write Git discipline + plan/documentation rules → **`references/_shared/leaf-executor-core.md`** § Git-NEVER-(repo-writes)+Plan-Documentation
+UI repo writes + plan/doc rules → **`references/_shared/leaf-executor-core.md`** § Git NEVER (repo writes) + § Plan & Documentation Rules.

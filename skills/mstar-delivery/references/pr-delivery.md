@@ -10,7 +10,7 @@
 
 **Authorization source.** Iteration uses compass `pr_merge_policy` (`reviewed-auto`, `reviewed-bot`, or `owner-gated`), locked at Phase 1 and never defaulted (`mstar-iteration/references/phase-1-prepare.md` §1.2); missing → STOP and return to §1.2. Standalone requires project merge gates plus the owner's written approval — or recorded opt-in Owner-delegated `orche` PR Merge Sign-Off (`orche/references/wish-handoff.md`) — naming exact PR + head SHA; absent → STOP and ask without inventing a compass.
 
-**Route entry.** Iteration: publish review-ready layers during execution per `pr-stack.md`; Phase 3 exit checklist `[x]` and the pushed close commit are required for the final layer only. Standalone: compound disposition recorded and delivery branch finalized. A hotfix draft PR opened at minimal registration does not start PR delivery or authorize merge (`mstar-phase-gates/references/playbook-vs-hotfix.md` § Hotfix 例外（full）).
+**Route entry.** Iteration: publish review-ready layers during execution per `mstar-iteration/references/pr-stack.md`; Phase 3 exit checklist `[x]` and the pushed close commit are required for the final layer only. Standalone: compound disposition recorded and delivery branch finalized. A hotfix draft PR opened at minimal registration does not start PR delivery or authorize merge (`mstar-phase-gates/references/playbook-vs-hotfix.md` § Hotfix 例外（full）).
 
 ## Stacked PRs (iteration only)
 
@@ -21,7 +21,7 @@
 1. Print `## PR delivery`.
 2. Resolve base: iteration uses ACTIVE `branch.target` for the first open layer, else live predecessor layer ref; standalone uses the registered target. Unverifiable base/predecessor → STOP and ask the user.
    - **Visual-evidence gate** (before `gh pr create`): for plans with `verification_surface: visual` and `verification_cadence: final`, accepted captures must be complete and reconciled to this head (unchanged build inputs with kept capture head, before/after pair, or recorded unavailability reason, or recaptured on this head). Missing, failed, blocked, stale, or unexplained evidence → STOP (do not downgrade to `behavioral`).
-   - **Pre-PR local gate** (plan-driven PRs): selected SDD task review clean, independent plan QC done, and `mstar worktree verify --delivery-check <json>` (covering cross-package/example integration tests) passing before the first `gh pr create`. Iteration layers follow `pr-stack.md` § Sizing; standalone without a plan uses its own review bar.
+   - **Pre-PR local gate** (plan-driven PRs): selected SDD task review clean, independent plan QC done, and `mstar worktree verify --delivery-check <json>` (covering cross-package/example integration tests) passing before the first `gh pr create`. Iteration layers follow `mstar-iteration/references/pr-stack.md` § Sizing; standalone without a plan uses its own review bar.
 3. Create PR: iteration head = `iteration-stack/<workflow-id>/sNN` (including final close-delta layer); standalone = registered delivery branch → target.
 4. **Iteration:** PR body includes residual disclosure (open `R#`: id + severity + tracker + blocker-defer flag, or `N/A — none open` → `mstar-artifacts`「Findings cleanup modes」) and compass `pr_merge_policy` (`reviewed-auto` / `reviewed-bot` / `owner-gated`).
 5. Follow `mstar-delivery/references/pr-description.md`. After creation, publish every named scenario's evidence on the PR itself (`mstar-phase-gates/references/verification.md` § Phase 2): summary + key screenshots in `## Visual evidence`, long logs/videos in linked comments. Read body and comments back to confirm every link resolves on this head before merge-ready; delete local artifacts last. A surface-changing push invalidates affected rows until recaptured and re-verified. `behavioral`/`none` plans owe test/lint evidence only.
@@ -35,7 +35,7 @@ Where mounted, `hooks/git-guard.mjs` blocks default-branch commits, bare force p
 - **Iteration:** push stacked-layer fixes onto the PR's layer ref; do not open replacement branches or close to open `sX-v2` without explicit human owner approval (review findings, bot latency, `pr-held`, `neutral`, base shifts, or conflicts do not authorize replacement — use in-place recovery under `## Merge authorization`).
 - **Fix checkout (iteration):** edit and commit stacked-layer product fixes in a dedicated **fix feature worktree** cut from the PR's layer ref, never directly on the layer ref, delivery checkout, or primary checkout (`mstar-branch-worktree`). After review, the PR's **single pusher** fast-forwards or merges onto the layer ref and pushes under `## Push cadence`.
 - **Commit identity:** use already-configured Git identity only; empty or failing identity is **Blocked** (`mstar-roles/references/_shared/leaf-executor-core.md` § Git NEVER (repo writes)).
-- **Coordinator delivery line:** serial checkpoint merges run in the detached delivery checkout (`delivery_worktree_path`), publish through the plan's layer ref into `delivery.head_ref`, and propagate upward (`pr-stack.md` Propagation). It is not a fix site or layer PR head.
+- **Coordinator delivery line:** serial checkpoint merges run in the detached delivery checkout (`delivery_worktree_path`), publish through the plan's layer ref into `delivery.head_ref`, and propagate upward (`mstar-iteration/references/pr-stack.md` Propagation). It is not a fix site or layer PR head.
 - **Standalone development:** commit fixes on the registered delivery branch in its dedicated worktree and push under `## Push cadence` (fix sites → `mstar-pr-loop/SKILL.md`).
 - **CI workflows:** leave CI workflows untouched when fixing PR failures unless the user explicitly authorizes workflow edits.
 
@@ -79,7 +79,7 @@ Sequence: `observe → fix locally → wait idle → push batch → wait new wav
 
 #### Bot evidence (every attached bot)
 
-Applies to every attached bot across iteration and standalone routes. A **bot-score waiver** exists on the **iteration route only** (standalone has none). Identify bots by **check-run name** (plus publication marker when emitted), never by login (`<slug>[bot]` varies per installation). For `mstar-inspector`, the check name is `mstar-inspector review` and the comment marker prefix is `<!-- mstar-inspector:review:v1`:
+Applies to every attached bot (bot-score waiver: iteration only). Identify bots by **check-run name** (plus publication marker when emitted), never by login (`<slug>[bot]` varies per installation). For `mstar-inspector`, the check name is `mstar-inspector review` and the comment marker prefix is `<!-- mstar-inspector:review:v1`:
 
 ```bash
 mstar pr checks --pr <n> [--provider <id>] [--bot-check <name>] [--marker-prefix <text>] [--max-pages <n>]
@@ -125,7 +125,7 @@ Precondition: PR is open on the route's head branch (iteration: layer ref). Repe
 
 ## Merge-ready checklist
 
-Print `## Merge-ready checklist`. Items **1–5 `[x]` = merge-ready**; item **7** is the independent merge prerequisite; item **8** is a post-merge exit marker only (never required before merge, and not a `delivery-chain` close condition). Standalone also records a clean read-only close-state probe before declaring merge-ready (`workflow-close.md`, `plan-management.md`「Merge-ready precondition」). Passing this checklist is not delivery completion:
+Print `## Merge-ready checklist`. Items **1–5 `[x]` = merge-ready**; item **7** is the independent merge prerequisite; item **8** is post-merge only (`--close-check` is post-close diagnostic/recovery only — `mstar-artifacts/references/plan-management.md`, `mstar-artifacts/references/workflow-close.md`). Passing this checklist is not delivery completion:
 
 - [ ] PR mergeable (no blocking conflicts)
 - [ ] Required CI green on latest head; for `visual` + `final` plans, every visual row is reconciled and link-verified on this head (`mstar-phase-gates/references/verification.md`)
@@ -136,9 +136,9 @@ Print `## Merge-ready checklist`. Items **1–5 `[x]` = merge-ready**; item **7*
   - Standalone: each attached bot settled (plus posted `ship it` if user requested local `mstar-pr-loop`).
 - [ ] All review threads resolved (or named human-Owner written waiver); under `reviewed-bot`, every finding in the overall comment (incl. omitted set) is addressed or waived.
 - [ ] Review comment + resolve hygiene applied to all addressed feedback this round
-- [ ] **Iteration:** `delivery-chain` milestone records this layer merge-ready (`command-shared-invariants.md` § Progress tracking)
+- [ ] **Iteration:** `delivery-chain` milestone records this layer merge-ready (`mstar-iteration/references/command-shared-invariants.md` § Progress tracking)
 - [ ] **Merge authorization** satisfied per `## Merge authorization` and `## Unresolved conversation gate` passed
-- [ ] Post-merge exit marker: standalone enters `workflow-close.md`; iteration records layer merge evidence and enters Close Out only after whole-chain proof (`pr-stack.md`)
+- [ ] Post-merge exit marker: standalone → `mstar-artifacts/references/workflow-close.md`; iteration → layer merge evidence, then Close Out after whole-chain proof (`mstar-iteration/references/pr-stack.md`)
 
 ## Merge authorization
 
@@ -153,11 +153,11 @@ Print `## Merge-ready checklist`. Items **1–5 `[x]` = merge-ready**; item **7*
 | `owner-gated` | **Human owner** (operator/user, not `pm`/`pm-iteration`) explicit written merge approval — or recorded opt-in Owner-delegated `orche` PR Merge Sign-Off (default denied; never silent → `orche/references/wish-handoff.md`) — naming the **exact PR and current head SHA**. Deterministic gates (required CI, attached bot bar, conversation gate) still apply unless the human owner waives that finding/score in writing. |
 
 - **Bot-score waiver (iteration only):** names the exact bot score and exact head, replacing that threshold check only (never local `ship it`, non-failing check, blocking findings, or conversation gate). Standalone has no bot-score waiver — meeting the bar is mandatory; merge auth (explicit owner instruction or opt-in Owner-delegated `orche` PR Merge Sign-Off naming PR + head) cannot replace it.
-- **`reviewed-auto` unmet → STOP:** wait for fresh `ship it` and (when attached) passing bot verdict on current head; or re-enter Phase 1 §1.2 (`phase-1-prepare.md`) to re-record `pr_merge_policy` (`## Decisions` + PR body line). PM does not rewrite `pr_merge_policy` in place.
+- **`reviewed-auto` unmet → STOP:** wait for fresh `ship it` + passing bot verdict (if attached) on current head, or re-enter Phase 1 §1.2 (`mstar-iteration/references/phase-1-prepare.md`) to re-record `pr_merge_policy` (PM never rewrites it in place).
 - **`reviewed-bot` unmet → STOP:** wait for new head verdict or documented retrigger (no local loop substitute). For repeated `neutral`, follow `## Review paths and surfaces` exits (waiver naming surface + exact head is escalation only; Phase 1 re-record changes gate owner only and still requires a real verdict while the bot stays attached). Missing/disabled bot → re-enter Phase 1 §1.2 or attach/enable bot.
   - **In-place recovery (3-step):** (1) verify recent commits have zero `IN_PROGRESS`, wait for active runs, stop pushing; (2) recover the same PR via documented retrigger (`@mention` App from PR author or repo owner) or 1 batched substantive commit after active runs finish; (3) if still failing/stalled `>20 minutes`, STOP and escalate `Blocked` to owner/orchestrator — keep the same PR number (20 minutes is an operational rule, not an auto-timer).
 - **`owner-gated` unmet → STOP:** post PR link + merge-ready evidence and wait for human owner approval or recorded opt-in `orche` PR Merge Sign-Off naming exact PR + current head SHA, or re-enter Phase 1 §1.2 to re-record `pr_merge_policy`.
-- **`pr_merge_policy` missing (iteration) → STOP:** never infer a default; re-enter Phase 1 §1.2 (`phase-1-prepare.md`) and record `source` in `## Decisions`.
+- **`pr_merge_policy` missing (iteration) → STOP:** never infer a default; re-enter Phase 1 §1.2 (`mstar-iteration/references/phase-1-prepare.md`), recording `source` in `## Decisions`.
 
 ## Unresolved conversation gate
 
@@ -180,7 +180,7 @@ Read live PR head (`gh pr view <n> --json headRefOid`, or provider equivalent) a
 - `reviewed-bot` → bot check `head_sha` + bound conclusion (by check name, e.g. `mstar-inspector review`); marker-publishing bots also match comment `sha=` or an empty-increment inherited ancestor (`compare/<comment-sha>...<head>` → `files == 0`, `status` `identical|ahead`, recording both `reviewed` and `current`). Marker-less bots bind by check `head_sha` + conclusion only (no inheritance; head-only waiver is escalation only). Short `commit <sha7>` or line comments alone do not bind.
 - `owner-gated` → human owner written approval or recorded opt-in `orche` PR Merge Sign-Off naming exact PR + exact head SHA.
 
-- **Equal:** proceed to `pr-stack.md`「Landing」live base/head/candidate check (iteration) and the final thread-gate re-verification before merging.
+- **Equal:** proceed to `mstar-iteration/references/pr-stack.md`「Landing」live base/head/candidate check (iteration) and final thread-gate check before merge.
 - **Unequal:** authorization is invalidated (even doc-only, changelog, allowlist, or comment pushes). `reviewed-auto`/`owner-gated` take a fresh verdict on the new head or a **narrow delta ack** (same seat, recording `reviewed_head`, new head, delta file scope, and verdict upheld — allowed only when delta touches no code/tests/config/generated artifacts). `reviewed-bot` has no delta ack: wait for a new bot review or documented retrigger.
 
 ## Who performs the merge

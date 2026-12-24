@@ -1,12 +1,12 @@
-# Project Manager QC & Findings Reference
+# QC Orchestration & Findings Reference
 
 Use when dispatching QC, consolidating verdicts, or managing findings. SSOT (L1–L4): `mstar-review-qc/references/review-responsibility-boundaries.md`. Dispatch → **`mstar-dispatch-gates`**; leaf QC → **`mstar-roles/references/qc-specialist/`**; triage → **`mstar-review-qc`**; capture → **`mstar-collaboration`「Issue capture」**.
 
-**L3 reminder:** independent diff/lens review only, never test/build/lint execution in shared `Review cwd`; missing runtime proof goes to PM Acceptance / L1 (scope → **`mstar-review-qc`** § L3 是什么).
+**L3 reminder:** diff/lens review only, no test/build/lint runs in shared `Review cwd` → **`mstar-review-qc`** § L3 是什么.
 
 ## SDD path: plan QC over selected seats (L3)
 
-**When:** `Execution mode: sdd` (single plan or `mstar-iteration` Phase 2). Seat selection, `--pr-bot` zero-seat rule, Seat-2 risk scaling, dual override, L2 opt-in and the inline/hotfix exception → **`mstar-review-qc`** § 分派时机 + **`mstar-dispatch-gates`**; do not restate or widen them here.
+**When:** `Execution mode: sdd` (single plan or `mstar-iteration` Phase 2). Seat selection (single owner, incl. `--pr-bot`, Seat-2 risks, `--dual`, L2 opt-in, inline/hotfix) → **`mstar-review-qc`** § 分派时机 + **`mstar-dispatch-gates`**.
 
 Checklist when seats > 0:
 
@@ -23,7 +23,7 @@ Route, optional review-package helper, seat, report path (`{SDD_DIR}/review/qc.m
 
 ## QC / Findings NEVER (PM)
 
-- **NEVER** dispatch local plan QC without a branch `review-package` or explicit diff range (optional helper; unneeded when `--pr-bot` selects 0 seats).
+- **NEVER** dispatch local plan QC without a branch `review-package` or explicit diff range (optional when 0 seats are selected; § 分派时机).
 - **NEVER** dispatch fewer seats than `mstar review seats` selected, or skip a declared risk's lens seat.
 - **NEVER** dispatch only QC#2 on a dual override, or treat one of two reports arriving as sufficient (`Blocked`).
 - **NEVER** consolidate to `Approve` when any report's alignment fields differ from Assignment.
@@ -51,11 +51,10 @@ Route, optional review-package helper, seat, report path (`{SDD_DIR}/review/qc.m
 
 ## Findings (Mandatory)
 
-Mode semantics (`allow-residual` default vs `zero-residual` opt-in), capture SSOT (`mstar-collaboration`「Issue capture」), cleanup, disclosure surfaces, and Red/Yellow `plan done` consequences → **`mstar-review-qc`** § Findings 留档门禁 + **`mstar-artifacts`「Findings cleanup modes」**.
+Mode semantics, capture SSOT (`mstar-collaboration`「Issue capture」), severity enum, disclosure surfaces, and Red/Yellow `plan done` rules → **`mstar-review-qc`** § Findings 留档门禁 + **`mstar-artifacts/references/status-and-residuals.md`**.
 
-- Capture confirmed findings linked to this plan before leaving `InReview` (`mstar plan issue-add` / `mstar issue add`) with canonical `severity`; store issues are SSOT (`residuals.json` is retired migration history).
-- Main plan durable gate summary lists issue ids and decisions as an index; disclose open findings (id, severity, tracking, or `N/A — none open`) in consolidated decisions, Completion Reports, Status Updates, `## Review Gate Summary`, `## Quality Gate Summary`, and PR bodies (incl. blocker-defer flag).
-- Each issue carries `title`, `severity`, `source`, `scope`, and evidence. `Approve with residuals` requires zero unresolved blocking items (under `zero-residual`, only blocker-defers).
+- Capture confirmed findings linked to this plan before leaving `InReview` (`mstar plan issue-add` / `mstar issue add`; `residuals.json` is retired migration history), each carrying `title`, `severity`, `source`, `scope`, and evidence.
+- Main plan durable gate summary indexes issue ids and decisions; `Approve with residuals` requires zero unresolved blocking items (under `zero-residual`, only blocker-defers).
 
 ## Finding Closure
 

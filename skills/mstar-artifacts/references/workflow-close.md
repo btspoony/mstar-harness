@@ -6,7 +6,7 @@
 |---|---|
 | Standalone development | Its own PR is merged, and close consults the local Git association proof. |
 | Report-only | QC and PM Acceptance under the registered completion policy, with no PR and no merge. |
-| Iteration | Every delivery PR is merged and the accepted content is on `branch.target`; close runs local chain-top proof (squash or post-completion landing soft-lands with `recovery.warnings[]` `delivery.merge-unverified-locally` naming target branch and observed HEAD SHA; missing/unreadable checkout or unresolved target stays hard `PHASE6_DELIVERY_MERGE_UNPROVEN`) → lifecycle contract §4f/§4g. The primary coordinator owns per-PR evidence, content reconciliation, and `mstar-delivery/references/pr-delivery.md` gates (including owner self-merge thread dispositions). |
+| Iteration | Every delivery PR is merged and accepted content is on `branch.target`; close runs local chain-top proof and seam S3 consult → `references/plan-workflow-lifecycle-contract.md` §4f/§4g + §6. The primary coordinator owns per-PR evidence, content reconciliation, and `mstar-delivery/references/pr-delivery.md` gates (including owner self-merge thread dispositions). |
 
 ## Entry
 

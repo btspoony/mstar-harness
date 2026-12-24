@@ -2,13 +2,11 @@
 
 Extension of `references/qc-specialist-shared.md`. Read at QC session start when applying deep review per `reviewer-workflow.md`.
 
-> **关键约束**：mstar 派发模型下，QC reviewer 是 PM 派发的 **leaf executor**（`Delegation: forbidden`），**禁止**自行派发任何 subagent 或 persona（`mstar-dispatch-gates` § 承接方反递归 NEVER 红线）。
-> 本文件的设计选择：**透镜（lens）而非代理（subagent）**——QC reviewer **本人**在审查时额外覆盖的检查维度，每个透镜是一组结构化问题，审查者在本地逐一回答；因此不派发子 agent，不产生额外对话轮次，不违反反递归约束。
-> 透镜问题用 **diff / read / grep** 回答；**禁止**为回答透镜去跑 test/build/lint（与 `reviewer-workflow.md` 一致）。
+> **关键约束**：mstar 派发模型下，QC reviewer 是 PM 派发的 **leaf executor**（`Delegation: forbidden`），**禁止**自行派发任何 subagent 或 persona（`mstar-dispatch-gates` § 承接方反递归 NEVER 红线）。本文件的设计选择：**透镜（lens）而非代理（subagent）**——QC reviewer **本人**在审查时额外覆盖的检查维度，每个透镜是一组结构化问题，审查者在本地逐一回答；因此不派发子 agent，不产生额外对话轮次，不违反反递归约束。透镜问题用 **diff / read / grep** 回答；**禁止**为回答透镜去跑 test/build/lint（与 `reviewer-workflow.md` 一致）。
 
 ## Required path-triggered lens
 
-**Overdesign Judge Lens** is REQUIRED for qc-specialist seat 1 whenever seat 1 is selected (default, dual override, or inline single-seat) and the reviewed diff touches `packages/engine/src` or `packages/commands/src`, independently of the ≥2-signal deep-review threshold below. Read **mstar-roles** → [`references/qc-specialist/overdesign-judge.md`](overdesign-judge.md). Seat 2 loads it on demand when a refusal-quality/help-reachability `--json` candidate intersects its focus. The lens uses the repository default premise for engine/store and command diffs: local, stopped, disposable workspace state; the reviewing Assignment may explicitly override it. For foreign repositories or modules outside that default scope, a missing premise returns `cannot-judge: no operating-model premise supplied`; otherwise missing premise is not a blocker or approval gate. This role-owned lens is never preset-gated and does not expand the assigned review or targeted re-review scope.
+**Overdesign Judge Lens** is REQUIRED for qc-specialist seat 1 (default, dual override, or inline single-seat) when the diff touches engine/store/workflow or CLI/command modules (or paths designated by repository policy or Assignment), independently of the ≥2-signal threshold below. Read **mstar-roles** → [`references/qc-specialist/overdesign-judge.md`](overdesign-judge.md). Seat 2 loads it on demand when a refusal-quality/help-reachability `--json` candidate intersects its focus. Default premise for local engine/store and CLI/command diffs: local, stopped, disposable workspace state (overridable by Assignment). Outside that scope, missing premise returns `cannot-judge: no operating-model premise supplied` and is not a blocker or approval gate. Role-owned, never preset-gated, and does not expand the assigned review or targeted re-review scope.
 
 ## Deep review 触发规则（自动判定，无需人工指定）
 

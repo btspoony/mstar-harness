@@ -29,7 +29,7 @@ Use the role-owned `mstar-roles/references/verifier-methods.md` § Blind packet 
 
 ## Verification checkpoints
 
-Reasoning default (adjust on risk) for 1-2 task UI, key contract, or cross-module pivot plans (`verification_cadence: sync-checkpoint` + `## Verification Checkpoints`, also single-session/no-channel fallback for `async-sidecar`); `final` fits docs, small fixes, or unit-only work. `plan prepare` warns `verification.cadence-active` -> `mstar verify init`/`status` (non-seat; MCP `mstar_verify`). Evidence lives exclusively under `{HARNESS_DIR}/evidence/<workflow-id>/{base,cp-<k>}/<attempt>/` (captures: `captures/<scenario-id>.png`), never `{SDD_DIR}/`. `plan done` soft-lands unlogged CPs/missing `manifest.json` (`recovery.warnings` `verification.incomplete`), refusing only `coordination.steering-unresolved` (`mstar verify resolve-memo`). No new role, seat, or score (`mstar-phase-gates/references/verification.md`).
+Reasoning default (adjust on risk) for 1-2 task UI, key contract, or cross-module pivot plans (`verification_cadence: sync-checkpoint` + `## Verification Checkpoints`, also single-session/no-channel fallback for `async-sidecar`); `final` fits docs, small fixes, or unit-only work. Evidence lives under `{HARNESS_DIR}/evidence/<workflow-id>/{base,cp-<k>}/<attempt>/` (`captures/<scenario-id>.png`), never `{SDD_DIR}/`, via `mstar verify init`/`status` (non-seat; MCP `mstar_verify`). `plan prepare` / `plan done` gate semantics → `mstar-phase-gates/references/verification.md` + `mstar-phase-gates`.
 
 Each Verification Checkpoint declares:
 - Slice boundary: the tasks or plan that must land first (`delivery.head_ref` for an inter-plan checkpoint).
@@ -41,7 +41,7 @@ Each Verification Checkpoint declares:
 
 Capture Base before Task 1 (or via detached worktree) into `base/<attempt>/`; if absent at Base, pass `--base-status feature-absent --base-reason "<proof>"` (`visual` refuses `verify.base-missing` otherwise).
 
-When a slice integrates or lands on `delivery.head_ref`, the producer runs the probe into `cp-<k>/<attempt>/`. PM runs `mstar verify init`/`packet` (refuses leaks incl. symlinks and `{SDD_DIR}/` paths), sends fresh read-only `verifier` the blind packet (Goal Contract revision, prototype slice/`N/A`, probe observation, In-slice/Deferred claims — no self-assessment, source or diff), and records the verdict via `mstar verify record` (generates `diff-index.md` for paired Base+CP in both cadences; `--report`/`--cp-sha` optional in-conversation; `verifier-methods.md` § Blind packet). Deferred exclusions are not drift; missing observations are `evidence-missing`.
+When a slice integrates or lands on `delivery.head_ref`, the producer runs the probe into `cp-<k>/<attempt>/`. PM runs `mstar verify init`/`packet` (refuses leaks incl. symlinks and `{SDD_DIR}/` paths), sends fresh read-only `verifier` the blind packet (Goal Contract revision, prototype slice/`N/A`, probe observation, In-slice/Deferred claims — no self-assessment, source or diff), and records the verdict via `mstar verify record` (generates `diff-index.md` for paired Base+CP in both cadences; `--report`/`--cp-sha` optional in-conversation; `mstar-roles/references/verifier-methods.md` § Blind packet). Deferred exclusions are not drift; missing observations are `evidence-missing`.
 
 PM records one state and its recovery:
 - `on-track`: auto proceed with zero human interruption; tag the verified observation reusable L4 evidence for its CP scope, invalidated only when a later commit touches that scope.

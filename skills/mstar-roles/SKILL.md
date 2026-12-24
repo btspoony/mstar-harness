@@ -32,19 +32,19 @@ Single role-selection authority (Spec A2); entry/Boot resolution stays in **`mst
 
 ### Role → skill presets (PM-activated)
 
-Summary only — each role reference owns its named member list and triggers (selection rules → § Load Order). Role-owned files (e.g. `references/qc-specialist/`) always load.
+Summary only — each role reference owns its named member list and triggers (selection rules → § Load Order; machine-readable inventory → `references/capability-declarations.json`). Role-owned files (e.g. `references/qc-specialist/`) always load. Standard-preset startup targets (`mstar-harness-core`, `mstar-dispatch-gates`, `mstar-host`) apply to all 12 roles and are excluded under `direct`.
 
 | Role | Preset menu |
 | --- | --- |
-| `fullstack-dev*`, `frontend-dev` | `mstar-coding-behavior`, `mstar-dispatch-gates`, `mstar-branch-worktree`, `mstar-solution-options`, `mstar-conventions`, `mstar-design-md`, `mstar-design-system`, `mstar-verification`, `mstar-use-cli` |
-| `qc-specialist*` | `mstar-branch-worktree`, `mstar-artifacts`, `mstar-coding-behavior`, `mstar-design-md`, `mstar-design-system`, `mstar-use-cli` (role-owned: `references/qc-specialist/`) |
-| `architect` | `mstar-phase-gates`, `mstar-doc-corpus`, `mstar-artifacts`, `mstar-solution-options`, `mstar-design-md`, `mstar-knowledge`, `mstar-use-cli` |
+| `fullstack-dev*`, `frontend-dev` | `mstar-coding-behavior`, `mstar-conventions`, `mstar-branch-worktree`, `mstar-phase-gates`, `mstar-design-md`, `mstar-design-system`, `mstar-verification`, `mstar-solution-options`, `mstar-use-cli` |
+| `qc-specialist*` | `mstar-branch-worktree`, `mstar-artifacts`, `mstar-coding-behavior`, `mstar-conventions`, `mstar-design-md`, `mstar-design-system`, `mstar-use-cli` (role-owned: `references/qc-specialist/`) |
+| `architect` | `mstar-phase-gates`, `mstar-conventions`, `mstar-doc-corpus`, `mstar-artifacts`, `mstar-branch-worktree`, `mstar-design-md`, `mstar-solution-options`, `mstar-use-cli` |
 | `prototyper` | `mstar-design-system`, `mstar-design-md`, `mstar-branch-worktree`, `mstar-conventions`, `mstar-solution-options`, `mstar-use-cli` |
 | `verifier` | Role-owned `references/verifier-methods.md`; presets: `mstar-verification`, `mstar-design-md`, `mstar-use-cli` (read-only) |
-| `code-reviewer` | `mstar-sdd`, `mstar-audit`, `mstar-coding-behavior`, `mstar-conventions`, `mstar-use-cli` |
-| `ops-engineer` | `mstar-coding-behavior`, `mstar-branch-worktree`, `mstar-verification`, `mstar-e2e`, `mstar-solution-options`, `mstar-use-cli` |
+| `code-reviewer` | `mstar-sdd`, `mstar-audit`, `mstar-coding-behavior`, `mstar-conventions`, `mstar-prose`, `mstar-branch-worktree`, `mstar-use-cli` |
+| `ops-engineer` | `mstar-coding-behavior`, `mstar-conventions`, `mstar-branch-worktree`, `mstar-phase-gates`, `mstar-verification`, `mstar-e2e`, `mstar-solution-options`, `mstar-use-cli` |
 | `writing-specialist` | `mstar-prose` (on demand), `mstar-conventions`, `mstar-doc-corpus`, `mstar-artifacts`, `mstar-skill-authoring`, `mstar-use-cli` |
-| `prompt-engineer` | Touched topic skills (not `mstar-coding-behavior`), `mstar-use-cli` |
+| `prompt-engineer` | `mstar-phase-gates`, `mstar-conventions`, `mstar-artifacts`, `mstar-branch-worktree`, `mstar-review-qc`, `mstar-skill-authoring`, `mstar-use-cli` (not `mstar-coding-behavior`) |
 
 Layer 0 identities (`orche`/`mgr`/`pm`/`drt`) enter through their own skills (`orche`, `mgr`, `pm`/`pm-iteration`, `drt`) and `mstar-harness-core/references/entry-contract.md`; this hub maps only the 12 leaf roles.
 
@@ -61,7 +61,7 @@ Layer 0 identities (`orche`/`mgr`/`pm`/`drt`) enter through their own skills (`o
 
 ### QC reviewer (`qc-specialist*` family)
 
-Independent code review on the diff (not test execution → `mstar-review-qc/references/review-responsibility-boundaries.md`). `mstar review seats` selects seats (`--pr-bot`: 0 local seats when `risks: []`, 1–2 on declared risks; otherwise default `qc-specialist` → `{SDD_DIR}/review/qc1.md`; `--dual "<owner>: <reason>"` forces dual; `inline`/hotfix → single `qc.md`). Consolidated → `{SDD_DIR}/review/qc-consolidated.md` (`mstar-artifacts/references/plan-files-and-reports.md`).
+Independent code review on the diff (not test execution → `mstar-review-qc/references/review-responsibility-boundaries.md`). Seat selection (`mstar review seats`) and consolidated output → `mstar-review-qc`; report naming → `mstar-artifacts/references/plan-files-and-reports.md`.
 
 | role_id | reviewer_index | focus | report_suffix |
 | --- | --- | --- | --- |
@@ -84,5 +84,5 @@ Follow **§ Load Order**.
 
 ## References
 
-- Open `references/<role>.md` when resolving a Morning Star role; `references/qc-specialist/` when reviewing QC; `skills/pm/references/acceptance.md` when running PM Acceptance
+- Open `references/<role>.md` when resolving a Morning Star role; `references/qc-specialist/` when reviewing QC
 - Global index → `mstar-harness-core`; explicit independent E2E → `mstar-e2e`

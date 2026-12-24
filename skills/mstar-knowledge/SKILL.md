@@ -11,9 +11,9 @@ Lifecycle-independent (Layer 3 pure domain method). Load on demand from the call
 
 ## Purpose
 
-One artifact family (`{KNOWLEDGE_DIR}` + `<repo-root>/CONCEPTS.md`), one shape (`mstar-doc-corpus` → `knowledge-format.md`, `schema.yaml`, `knowledge-skeleton.md`; no duplicate field table or skeleton here), two workflows: **Capture** 记录已解决的问题供后续研究与实现复用；**Maintain** 让既有文档对抗代码漂移重新可信。
+One artifact family (`{KNOWLEDGE_DIR}` + `<repo-root>/CONCEPTS.md`), one shape (`mstar-doc-corpus/references/knowledge-format.md`, `mstar-doc-corpus/references/schema.yaml`, `mstar-doc-corpus/assets/knowledge-skeleton.md`), two workflows: **Capture** 记录已解决的问题供复用；**Maintain** 让既有文档对抗代码漂移重新可信。
 
-**Storage**: `{KNOWLEDGE_DIR}` defaults to `.agents/knowledge/`; a `.mstarc` `knowledge_dir` overrides it relative to the `.mstarc` (`mstar-doc-corpus` § Layout defaults). Docs live at `{KNOWLEDGE_DIR}/<category>/<slug>.md`; CONCEPTS.md at `<repo-root>/CONCEPTS.md`; discovery chain → `mstar-conventions`. 本 skill 产出工程经验而非当前系统状态；三层语料边界 → `mstar-doc-corpus` SKILL.md § The three layers.
+**Storage**: `{KNOWLEDGE_DIR}`（默认 `.agents/knowledge/`，可由 `.mstarc` `knowledge_dir` 覆盖）→ `<category>/<slug>.md`；`CONCEPTS.md` 在仓库根；发现链 → `mstar-conventions`。产出工程经验而非当前状态；边界 → `mstar-doc-corpus` § The three layers。
 
 ## Decision Rules
 
@@ -63,8 +63,8 @@ One artifact family (`{KNOWLEDGE_DIR}` + `<repo-root>/CONCEPTS.md`), one shape (
 | Capture 完整步骤（Q1–Q8、决策矩阵、Phase 1–7、engine check） | `references/capture-workflow.md` |
 | Capture 步骤细节（Q1–Q8 完整表、Phase 1–7、HEAD-resolvability 质量门与 mstar 泄漏分类） | `references/compound-workflow.md` |
 | Periodic 50-PR recurring-bug regression promotion proposal (read-only) | `references/regression-promotion-loop.md` |
-| 知识文档形状（唯一 SSOT：frontmatter、两轨骨架、`problem_type` → `<category>`） | **`mstar-doc-corpus`** → `knowledge-format.md`、`schema.yaml`、`knowledge-skeleton.md`、`category-mapping.md` |
+| 知识文档形状（SSOT） | `mstar-doc-corpus/references/knowledge-format.md`、`mstar-doc-corpus/references/schema.yaml`、`mstar-doc-corpus/assets/knowledge-skeleton.md`、`mstar-doc-corpus/references/category-mapping.md` |
 | CONCEPTS.md 准入规则 | `references/concepts-vocabulary.md` |
 | Maintain Phase 1–6 详细步骤 / 分类与决策价值标准 / 项目知识 bootstrap | `references/maintain-workflow.md` / `references/maintain-classification.md` / `references/project-knowledge-bootstrap.md` |
-| 路径发现链与其余路径符号（harness 运行时） | **`mstar-conventions`**（`path-resolution.md` / `artifact-storage-paths.md`） |
-| execution 行 / store 文档存储边界（harness 运行时） | **`mstar-artifacts`**（`plan-workflow-lifecycle-contract.md`） |
+| 路径发现链与路径符号 | `mstar-conventions/references/path-resolution.md` / `mstar-conventions/references/artifact-storage-paths.md` |
+| execution 行 / store 边界 | `mstar-artifacts/references/plan-workflow-lifecycle-contract.md` |

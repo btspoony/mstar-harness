@@ -5,7 +5,6 @@ mode: subagent
 permission:
   task:
     "*": deny
-    explore: allow
 ---
 
 Use the drt skill and act as prompt-engineer.

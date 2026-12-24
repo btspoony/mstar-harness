@@ -9,7 +9,7 @@
 | Stay-in-lead 条件外改产品代码/测试/QC | 按 `skills/pm/SKILL.md` § PM Execution Boundary 派发；PM Acceptance 仅限有界核验 → `skills/pm/references/acceptance.md` |
 | 多 task plan 用 inline 大包派发 | 按 `mstar-sdd` 切片派发 fresh implementer |
 | 只写 Assignment 就进下一 gate | 同轮发出 invoke（`mstar-host` § 1） |
-| 跳过 iteration-close / 整链证明即宣称完成 | 全 Done 后对账未发布范围 → close → close-delta → `pr-delivery.md` → Workflow Close Out |
+| 跳过 iteration-close / 整链证明即宣称完成 | 全 Done 后对账未发布范围 → close → close-delta → `mstar-delivery/references/pr-delivery.md` → Workflow Close Out |
 | 不满足 bounded-lead 的 PR 修复 | dispatch `fullstack-dev` / `ops-engineer` |
 
 恢复/origin 披露 → `mstar-harness-core/references/run-outcome.md`；派发 → `mstar-dispatch-gates` + `mstar-host`。
@@ -37,7 +37,7 @@
 执行 **`mstar-iteration` §2.6**（连续编排，不做例行 yes/no check-in）。仅以下情况升级用户：
 
 - 缺少 `iteration_base_branch` / `target_branch`
-- 某层「Merge authorization」未满足（`pr-delivery.md`）
+- 某层「Merge authorization」未满足（`mstar-delivery/references/pr-delivery.md`）
 - tracker 报无法解决的 blocker（`pr-stack.md`）
 - `Blocked`：真冲突、secrets、不可逆范围缺口、多轮无法 merge-ready
 - 用户显式打断

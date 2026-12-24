@@ -4,7 +4,7 @@
 
 Role-owned reference of **mstar-roles** → `references/qc-specialist/overdesign-judge.md`, discovered through `references/qc-specialist/deep-review-lenses.md`; never preset-gated.
 
-**REQUIRED:** qc-specialist seat 1 (architecture, contracts, and maintainability) reads this lens whenever seat 1 is selected (default, dual override, or inline single-seat) and the reviewed diff touches `packages/engine/src` (including engine/store/workflow) or `packages/commands/src`. This path trigger does not depend on the registry's ≥2 deep-review signals. Seat 2 reads it on demand when a mechanical-lint candidate from the refusal-quality or help-reachability `--json` report intersects its security/correctness/concurrency/reliability focus. Required loading does not expand the assigned diff or targeted re-review scope.
+**REQUIRED:** qc-specialist seat 1 (architecture, contracts, and maintainability) reads this lens whenever seat 1 is selected (default, dual override, or inline single-seat) and the reviewed diff touches engine/store/workflow or CLI/command modules (or paths designated by repository policy or Assignment). This trigger does not depend on the registry's ≥2 deep-review signals. Seat 2 reads it on demand when a refusal-quality or help-reachability `--json` candidate intersects its focus. Required loading does not expand the assigned diff or targeted re-review scope.
 
 The reviewing Assignment must explicitly state the module's **operating-model premise**, for example `local, stopped, disposable workspace update`. Do not infer it from filenames, a historical issue, or the presence of locks. Without that input, return exactly:
 
@@ -37,11 +37,11 @@ Preserve these rules rather than inventing stricter ones:
   > **Edits are revisable.** Any mutation can be corrected through ordinary public operations — no one-way doors, no states that require hidden or manual repair.
   > A capability that exists but is not discoverable does not exist.
 
-The prepare-seal owner correction takes precedence over repairing that prohibited gate: deletion of the byte-hash refusal, not a reseal escape. Historical counts and examples below are source evidence, not current-tree findings or numeric thresholds. Do not revive protocols deleted by the program closure.
+When a gate is prohibited (such as a byte-hash refusal on routine edits), delete the gate rather than adding a reseal or bypass escape. Worked examples below illustrate patterns, not current-tree findings or numeric thresholds.
 
-## Default operating-model premise (this repository)
+## Default operating-model premise
 
-Unless the reviewing Assignment explicitly overrides it, apply this lens to this repository's `packages/engine/src` (engine/store) and `packages/commands/src` (CLI) under the default premise: **local, stopped, disposable workspace state**. Operations update local files; do not assume concurrent writers, live services, or irreplaceable persisted process data without evidence. An Assignment may explicitly supply a different premise. For foreign repositories or reviewed modules outside that default scope, return `cannot-judge: no operating-model premise supplied` when the Assignment supplies no premise.
+Unless the reviewing Assignment explicitly overrides it, apply this lens to local engine/store and CLI/command modules under the default premise: **local, stopped, disposable workspace state**. Operations update local files; do not assume concurrent writers, live services, or irreplaceable persisted process data without evidence. An Assignment may explicitly supply a different premise. For other repositories or modules outside that default scope, return `cannot-judge: no operating-model premise supplied` when the Assignment supplies no premise.
 
 ## Judgment procedure
 
@@ -78,7 +78,7 @@ Suggest deletion of a contradictory predicate or a designed resolution consisten
 
 Trace who wrote the record and which operation is consuming it. Does discovery/import classify the system's own manifests, bindings, envelopes, or journals as foreign operator input and stop the whole operation on a defect? Cite producer and consumer anchors plus the actual classification. A record being stored locally alone does not prove that it is self-written or disposable.
 
-Historical analysis found ~65 misclassifications of this kind among ~550 refusal sites — a classification record, not a mandate to delete every throw. A separate whole-protocol review revisited ~440 of ~485 gates against the operating model. Do not conflate the two historical classifications.
+Not every throw is a misclassification — classify each refusal site against its actual producer, consumer, and operating model before recommending deletion or normalization.
 
 Suggest a designed normalization/repair for a known violation; for unknown/unresolvable self-written material, archive the exact bytes, record the exclusion durably, and complete. Do not apply this classification to foreign ownership, path escape, or required authority checks without evidence and the appropriate contract.
 

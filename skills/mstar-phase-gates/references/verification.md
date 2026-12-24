@@ -57,7 +57,7 @@ Task completion and PM Acceptance read these records and artifacts on the accept
 
 **Head handoff.** Publication is publisher-owned and sits outside this task. The publisher keeps each record's actual capture head, reconciles the capture with the publishable head (a post-`Done` compound commit, iteration delivery merge or further layer advance), and either records why it still applies (verified build inputs unchanged) or recaptures only the affected scenarios on the new head through this phase. A capture is never relabeled.
 
-**Hotfix.** Owner-confirmed `visual` + `final` work never enters the compressed hotfix lane or opens a draft ahead of the ordinary route. A standalone hotfix completes this phase on the accepted source head, then follows review/acceptance, `Done`, compound, the publisher's head handoff and its own PR delivery. An iteration-owned hotfix keeps layer delivery: no separate target PR; its evidence is published on the layer PR before merge-ready. Only the compressed route opens a draft immediately.
+**Hotfix.** Owner-confirmed `visual` + `final` work never enters the compressed hotfix lane or opens a draft ahead of the ordinary route. A standalone hotfix completes this phase on the accepted source head, then follows review/acceptance, `Done`, compound, the publisher's head handoff and its own target PR (publish + read-back). An iteration-owned hotfix keeps layer delivery (`mstar-iteration/references/pr-stack.md`, no separate target PR): local capture is ready before layer publish, and PR publication + read-back finish before merge-ready. Only the compressed route opens a draft immediately.
 
 ## Capture tooling
 

@@ -63,9 +63,9 @@ For verification-only assignments, use `mstar-e2e` → `mstar-e2e/references/rep
 
 ## Skill Preset (PM-Activated)
 
-→ **`mstar-roles`** § Load Order (when active, load in order):
+→ **`mstar-roles`** § Load Order (`standard` only; `direct`/`none` omit startup):
 
-1. `mstar-harness-core` → `mstar-coding-behavior` → `mstar-dispatch-gates` → `mstar-branch-worktree` (repo writes, production-touching branches)
+1. `mstar-coding-behavior` → `mstar-dispatch-gates` → `mstar-branch-worktree` (repo writes, production-touching branches)
 2. Typically: `mstar-conventions` (paths)
 3. On demand: `mstar-phase-gates` (hotfix compressed path when assignment says hotfix); `mstar-verification` § Execution (assigned collection action, including `mstar-e2e`); `mstar-use-cli` (round runs or interprets CLI commands — worktree/lease checks, reading a refusal code); `mstar-solution-options` when asking the owner to choose an implementation or configuration direction (task-selected, never startup)
 4. Host: `mstar-host` (detect; `mstar-host/references/hosts/<host>.md`)
@@ -76,4 +76,4 @@ Template (`{role_id}` = `ops-engineer`) → **`references/_shared/leaf-executor-
 
 ## Plan & Documentation Rules
 
-Repo-write Git discipline + plan/documentation rules → **`references/_shared/leaf-executor-core.md`** § Git-NEVER-(repo-writes)+Plan-Documentation
+Ops/deploy Git + plan/doc rules → **`references/_shared/leaf-executor-core.md`** § Git NEVER (repo writes) + § Plan & Documentation Rules.
