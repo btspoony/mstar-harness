@@ -15,6 +15,7 @@ export type { ProbeCommandRunner };
  *
  * Presence resolves the executable on PATH; it does not require `<binary>
  * --version` to succeed. An independent race also cuts off a hung lookup.
+ * see docs/knowledge/tooling-decisions/opencode-v2-host-presence-and-generation.md
  */
 
 /** Per-target host binary map; zcode is absent by design because it has no host CLI. */
@@ -35,6 +36,7 @@ export const HOST_PRESENCE_TIMEOUT_MS = OPENCODE_VERSION_TIMEOUT_MS;
  * Per-target recovery wording. codex and dsh read the hint their `host-health`
  * writer exports — the same text the doctor quotes — while a target with no
  * commands writer keeps its own literal here.
+ * see packages/cli/test/host-presence.test.ts
  */
 const HOST_PRESENCE_INSTALL_HINTS: Partial<Record<Target, string>> = {
  opencode: "Install the OpenCode CLI (https://opencode.ai), then re-run: npx @mstar-harness/cli init --target opencode --scope <global|project>",
@@ -105,4 +107,3 @@ export async function ensureHostPresent(target: Target, runner: ProbeCommandRunn
  }
  return binary;
 }
-
