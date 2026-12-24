@@ -334,9 +334,18 @@ afterAll(() => {
 });
 
 describe("omp hook Gate 2 — task dispatch (issue #156: caller-scoped anti-recursion)", () => {
-
-
   const mainCtx = { agent: { kind: "main", id: "Main", name: "main", depth: 0 } };
+  let prevSessionIdentity: string | undefined;
+
+  beforeAll(() => {
+    prevSessionIdentity = process.env.MSTAR_SESSION_IDENTITY;
+    delete process.env.MSTAR_SESSION_IDENTITY;
+  });
+
+  afterAll(() => {
+    if (prevSessionIdentity === undefined) delete process.env.MSTAR_SESSION_IDENTITY;
+    else process.env.MSTAR_SESSION_IDENTITY = prevSessionIdentity;
+  });
 
   /** Register the hook's tool_call handler with a warnings collector. */
   const registerHandler = (warnings: string[]): ((event: unknown, ctx?: unknown) => Promise<unknown>) => {

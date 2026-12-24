@@ -923,13 +923,15 @@ describe("omp Gate-2 — dispatch-matrix parity", () => {
   });
 
   test("main (pm) -> mgr plain prompt is terminally refused even in soft mode", async () => {
-    const soft = gate2();
-    const blocked = (await soft.handler(
-      { toolName: "task", input: { name: "t", agent: "mgr", task: "just search src/" } },
-      { cwd: root, agent: { kind: "main", id: "Main", name: "main", depth: 0 } },
-    )) as { block: boolean; reason: string } | undefined;
-    expect(blocked?.block).toBe(true);
-    expect(blocked?.reason).toContain("dispatch.target.mgr-unauthorized");
+    await withEnv(undefined, async () => {
+      const soft = gate2();
+      const blocked = (await soft.handler(
+        { toolName: "task", input: { name: "t", agent: "mgr", task: "just search src/" } },
+        { cwd: root, agent: { kind: "main", id: "Main", name: "main", depth: 0 } },
+      )) as { block: boolean; reason: string } | undefined;
+      expect(blocked?.block).toBe(true);
+      expect(blocked?.reason).toContain("dispatch.target.mgr-unauthorized");
+    });
   });
 
   test("unknown caller on plain prompt is refused under repo-level hard enforcement", async () => {
