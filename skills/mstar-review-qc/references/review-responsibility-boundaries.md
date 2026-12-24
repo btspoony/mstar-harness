@@ -7,9 +7,9 @@
 | **L1** Implementer | dev subagent | Per task | Write code + affected unit evidence; non-executable docs/policy may use `scoped-check` | `task-N-brief.md` |
 | **L2** Task reviewer | `code-reviewer` (default; generic fallback when the host agent list lacks it) — PM-dispatched subagent (SDD) | When the round selects a task review (declared handoff or protected risk); `taskReview: none` otherwise, with no L2 report | Spec + quality for one task (diff-first; no full suite) | brief, report, task-level diff |
 | **L3** Plan QC (cross-review) | `mstar review seats` — 0 seats on `risks: []` with `--pr-bot`, else `qc-specialist` default, lens seat(s) on risk, `--dual` override | After all tasks on branch | Code-review seat: diff, logic, security, concurrency & contract lenses on the assigned change and directly affected interfaces; not the test-execution path | Branch `review-package` MERGE_BASE..HEAD |
-| **L4** PM Acceptance | Primary `project-manager` only | After QC gate | Per-AC evidence/result/applicability, issue disposition and sign-off; only named short bounded checks under the PM exception | Review bundle + plan + L1 evidence + collaboration issue store |
+| **L4** PM Acceptance | Primary `pm` only | After QC gate | Per-AC evidence/result/applicability, issue disposition and sign-off; only named short bounded checks under the PM exception | Review bundle + plan + L1 evidence + collaboration issue store |
 
-Acceptance procedure, report and narrow execution exception → `mstar-roles/references/project-manager/acceptance.md`. Specialists supply evidence, not another acceptance authority.
+Acceptance procedure, report and narrow execution exception → `skills/pm/references/acceptance.md`. Specialists supply evidence, not another acceptance authority.
 
 ### L3 vs L4 vs L1 — who runs commands?
 

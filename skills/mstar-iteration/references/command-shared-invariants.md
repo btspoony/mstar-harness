@@ -6,7 +6,7 @@
 
 | 禁止（PM 线程） | 必须 |
 |-----------------|------|
-| Stay-in-lead 条件外改产品代码/测试/QC | 按 `mstar-roles/references/project-manager.md` § PM Execution Boundary 派发；PM Acceptance 仅限有界核验 → `acceptance.md` |
+| Stay-in-lead 条件外改产品代码/测试/QC | 按 `skills/pm/SKILL.md` § PM Execution Boundary 派发；PM Acceptance 仅限有界核验 → `skills/pm/references/acceptance.md` |
 | 多 task plan 用 inline 大包派发 | 按 `mstar-sdd` 切片派发 fresh implementer |
 | 只写 Assignment 就进下一 gate | 同轮发出 invoke（`mstar-host` § 1） |
 | 跳过 iteration-close / 整链证明即宣称完成 | 全 Done 后对账未发布范围 → close → close-delta → `pr-delivery.md` → Workflow Close Out |

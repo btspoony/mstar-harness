@@ -42,7 +42,7 @@ import {
   type TaskFacts,
 } from "../src/domains/lint/role-capability-packs.js";
 import type { GateResult } from "../src/kernel/core.js";
-import { LEAD_ROLE_ID, ROLE_MAPPING, SHARED_FAMILIES } from "../src/domains/lint/role-inventory.js";
+import { COORDINATOR_SEAT, LAYER0_IDENTITIES, ROLE_MAPPING, SHARED_FAMILIES } from "../src/domains/lint/role-inventory.js";
 
 /**
  * Locate the read-only skill corpus: `MSTAR_CONTROL_SKILLS` env override →
@@ -152,7 +152,7 @@ function declaredFixture(): CapabilityDeclaration[] {
       delegation: "forbidden",
     },
     { role_id: "frontend-dev", load_class: "identity-owned", target: "references/other.md", delegation: "forbidden" },
-    { role_id: "code-reviewer", load_class: "escalation-only", target: `role:${LEAD_ROLE_ID}`, delegation: "forbidden" },
+    { role_id: "code-reviewer", load_class: "escalation-only", target: `role:${COORDINATOR_SEAT}`, delegation: "forbidden" },
   ];
 }
 
@@ -163,10 +163,8 @@ describe("canonical inventory and declarations", () => {
       if (!selection.ok) throw new Error(`${roleId}: ${selection.refusal.message}`);
       const targets = selection.closure.map((row) => row.target);
       expect(targets).toContain(canonicalReference(roleId));
-      if (roleId !== LEAD_ROLE_ID) {
-        expect(targets).toContain(SHARED_LEAF);
-        expect(selection.escalations.map((row) => row.target)).toContain(`role:${LEAD_ROLE_ID}`);
-      }
+      expect(targets).toContain(SHARED_LEAF);
+      expect(selection.escalations.map((row) => row.target)).toContain(`role:${COORDINATOR_SEAT}`);
       const checked = validateClosure(roleId, selection.closure, {
         rolesDir: ROLES_DIR,
         skillsRoot: SKILLS_ROOT,
@@ -193,10 +191,15 @@ describe("canonical inventory and declarations", () => {
       directExclusions: string[];
       presetRules: unknown;
       roleOwnedPrefix: string;
+      coordinatorSeat: string;
+      layer0Identities: string[];
       triggerImplications: unknown;
       presetIndependent: unknown;
     };
     expect(asset.declarations).toEqual(ROLE_CAPABILITY_DECLARATIONS);
+    expect(asset.declarations.every((row) => row.role_id !== "project-manager")).toBe(true);
+    expect(asset.coordinatorSeat).toBe(COORDINATOR_SEAT);
+    expect(asset.layer0Identities).toEqual([...LAYER0_IDENTITIES]);
     expect(asset.triggers).toEqual(CAPABILITY_TRIGGER_FACTS);
     expect(asset.requestKinds).toEqual(DIRECT_REQUEST_KINDS);
     expect(asset.directExclusions).toEqual(Object.keys(DIRECT_STARTUP_EXCLUSIONS));
@@ -271,54 +274,6 @@ describe("canonical inventory and declarations", () => {
     expect(
       refusalCodes(validateClosure("code-reviewer", closure, { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT })),
     ).toEqual([]);
-  });
-
-  test("PM route selection already loads the dispatch preconditions chapter", () => {
-    const closure = selectedClosure("project-manager", ["route"]);
-    const targets = closure.map((row) => row.target);
-    expect(targets).toContain("mstar-dispatch-gates");
-    expect(closure).toContainEqual({
-      role_id: "project-manager",
-      load_class: "task-selected",
-      target: "references/project-manager/operating-contract.md",
-      chapter: "Dispatch preconditions",
-    });
-    expect(targets).not.toContain("references/project-manager/plan-management.md");
-    expect(targets).not.toContain("mstar-artifacts");
-    expect(targets).not.toContain("mstar-sdd");
-  });
-
-  test("preparing a standalone outcome loads verification framing without starting an iteration", () => {
-    const standalone = selectedClosure("project-manager", ["prepare"]);
-    const targets = standalone.map((row) => row.target);
-    expect(targets).toContain("mstar-phase-gates");
-    expect(targets).toContain("mstar-prepare");
-    expect(standalone.map((row) => row.chapter)).toContain("Verification framing");
-    expect(targets).not.toContain("mstar-iteration");
-    expect(selectedClosure("project-manager", ["iteration", "prepare"]).map((row) => row.target)).toContain("mstar-prepare");
-    for (const trigger of ["iteration", "phase-gate", "dispatch", "acceptance"]) {
-      expect(selectedClosure("project-manager", [trigger]).map((row) => row.target)).not.toContain("mstar-prepare");
-    }
-  });
-
-  test("PM first dispatch implies the route boundary and its dispatch contracts", () => {
-    const closure = selectedClosure("project-manager", ["dispatch"]);
-    const targets = closure.map((row) => row.target);
-    expect(targets).toContain("references/project-manager/plan-management.md");
-    expect(targets).toContain("mstar-artifacts");
-    expect(closure).toContainEqual({
-      role_id: "project-manager",
-      load_class: "task-selected",
-      target: "references/project-manager/operating-contract.md",
-      chapter: "Dispatch preconditions",
-    });
-    expect(closure).toContainEqual({
-      role_id: "project-manager",
-      load_class: "task-selected",
-      target: "references/project-manager/operating-contract.md",
-      chapter: "Host Dispatch Rule",
-    });
-    expect(targets).not.toContain("mstar-sdd");
   });
 
   test("dev capabilities follow their trigger facts and stay absent otherwise", () => {
@@ -481,7 +436,6 @@ describe("canonical inventory and declarations", () => {
 
   test.skipIf(CORPUS === null)("the advice contract is task-selected by the owner-choice action, never identity", () => {
     const proposing = [
-      "project-manager",
       "prototyper",
       "architect",
       "fullstack-dev",
@@ -528,12 +482,6 @@ describe("canonical inventory and declarations", () => {
     ).toEqual([]);
     expect(selectedClosure("fullstack-dev", ["feedback-export"], "none").map((row) => row.target)).not.toContain(
       "mstar-feedback",
-    );
-
-    const lead = selectedClosure("project-manager", ["feedback-export"], "standard");
-    expect(lead.map((row) => row.target)).toContain("mstar-feedback");
-    expect(refusalCodes(validateClosure("project-manager", lead, { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT }))).toEqual(
-      [],
     );
 
     const qcFamily = SHARED_FAMILIES.find((family) => family.family === "qc-specialist")?.memberIds ?? [];
@@ -662,6 +610,24 @@ describe("declaration schema", () => {
     const widening = validateCapabilityDeclarations([{ ...base, authority: "writable" } as unknown as CapabilityDeclaration]);
     expect(refusalCodes(widening)).toContain("roles.capability.authority.widen");
     expect(refusalCodes(widening)).not.toContain("roles.capability.field.unknown");
+  });
+
+  test("Layer 0 role targets are allowed only on escalation-only rows", () => {
+    const nonEscalation: CapabilityDeclaration[] = [
+      { ...base, target: `role:${COORDINATOR_SEAT}` },
+      { role_id: "code-reviewer", load_class: "task-selected", target: `role:${COORDINATOR_SEAT}`, trigger: "cli" },
+    ];
+    for (const declaration of nonEscalation) {
+      expect(refusalCodes(validateCapabilityDeclarations([declaration]))).toContain("roles.capability.target.unknown");
+    }
+    const refusedSelection = selectCapabilityClosure("code-reviewer", {}, "standard", [nonEscalation[1]!]);
+    expect(refusedSelection.ok).toBe(false);
+    if (!refusedSelection.ok) expect(refusedSelection.refusal.code).toBe("roles.capability.target.unknown");
+
+    const escalation = validateCapabilityDeclarations([
+      { ...base, load_class: "escalation-only", target: `role:${COORDINATOR_SEAT}` },
+    ]);
+    expect(refusalCodes(escalation)).not.toContain("roles.capability.target.unknown");
   });
 
   test("unknown role ids, unknown load classes and missing targets fail closed", () => {
@@ -1006,15 +972,6 @@ describe("selectCapabilityClosure", () => {
     expect(visualJudge.map((row) => row.target)).not.toContain("mstar-design-system");
     expect(visualJudge.some((row) => row.target === "mstar-verification" && row.chapter === "Execution")).toBe(false);
 
-    const blindPm = selectedClosure("project-manager", ["acceptance"], "standard");
-    expect(blindPm).toContainEqual({
-      role_id: "project-manager",
-      load_class: "task-selected",
-      target: "references/verifier-methods.md",
-      chapter: "Blind packet",
-    });
-    expect(refusalCodes(validateClosure("project-manager", blindPm, { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT }))).toEqual([]);
-
     const opsCollection = selectedClosure("ops-engineer", ["e2e"], "direct");
     expect(opsCollection.map((row) => row.target)).toContain("mstar-e2e");
     expect(opsCollection.some((row) => row.target === "mstar-verification" && row.chapter === "Execution")).toBe(true);
@@ -1058,7 +1015,7 @@ describe("selectCapabilityClosure", () => {
     const result = selectCapabilityClosure("code-reviewer", {}, "standard");
     if (!result.ok) throw new Error(result.refusal.message);
     expect(result.closure.every((row) => row.load_class !== "escalation-only")).toBe(true);
-    expect(result.escalations.map((row) => row.target)).toContain("role:project-manager");
+    expect(result.escalations.map((row) => row.target)).toContain(`role:${COORDINATOR_SEAT}`);
   });
 
   test("invalid declaration classes and authority fields block selection", () => {
@@ -1092,25 +1049,16 @@ describe("selectCapabilityClosure", () => {
     expect(taskOnly.refusal.code).toBe("roles.capability.identity.missing");
   });
 
-  test("the lead role's direct selection keeps its identity and validates as emitted", () => {
-    // see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md — the
-    // lead identity owns `mstar-harness-core`, a direct startup exclusion: the
-    // preset narrows task selection only, so the closure keeps every
-    // identity-owned row and survives `validateClosure` unchanged.
-    const selection = selectCapabilityClosure(LEAD_ROLE_ID, { triggers: ["route"] }, "direct");
-    if (!selection.ok) throw new Error(selection.refusal.message);
-    const identityTargets = selection.closure.filter((row) => row.load_class === "identity-owned").map((row) => row.target);
-    expect(identityTargets).toEqual([`references/${LEAD_ROLE_ID}.md`, "mstar-harness-core"]);
-    expect(selection.closure.map((row) => row.target)).not.toContain("mstar-dispatch-gates");
-    expect(
-      refusalCodes(validateClosure(LEAD_ROLE_ID, selection.closure, { rolesDir: ROLES_DIR, skillsRoot: SKILLS_ROOT })),
-    ).toEqual([]);
-
-    for (const preset of ["standard", "none"] as const) {
-      const lead = selectCapabilityClosure(LEAD_ROLE_ID, { triggers: ["route"] }, preset);
-      if (!lead.ok) throw new Error(`${preset}: ${lead.refusal.message}`);
-      expect(lead.closure.filter((row) => row.load_class === "identity-owned")).toEqual(selection.closure.filter((row) => row.load_class === "identity-owned"));
+  test("Layer 0 identities are refused as direct bindings with their owning entry recovery", () => {
+    for (const identity of LAYER0_IDENTITIES) {
+      const resolved = resolveDirectRequest(identity);
+      expect(resolved.ok).toBe(false);
+      if (resolved.ok) continue;
+      expect(resolved.refusal.code).toBe("roles.binding.layer0-identity");
+      expect(resolved.refusal.fix).toContain(identity);
     }
+    expect(resolveRoleBinding("pm").ok).toBe(false);
+    expect(resolveRoleBinding("drt").ok).toBe(false);
   });
 
   test("an unknown role refuses and names the canonical inventory", () => {
@@ -1168,7 +1116,7 @@ describe("validateClosure", () => {
       const options = { rolesDir, skillsRoot, declarations: declaredFixture() };
       const escalated = validateClosure(
         "code-reviewer",
-        [identityEntry, { role_id: "code-reviewer", load_class: "escalation-only", target: `role:${LEAD_ROLE_ID}` }],
+        [identityEntry, { role_id: "code-reviewer", load_class: "escalation-only", target: `role:${COORDINATOR_SEAT}` }],
         options,
       );
       expect(refusalCodes(escalated)).toContain("roles.closure.escalation.loaded");
@@ -1375,7 +1323,7 @@ describe("runBoundedUnit", () => {
         expect(result.ok).toBe(false);
         if (result.ok) return;
         expect(result.refusal.code).toBe("roles.direct.escalate");
-        expect(result.refusal.fix).toContain(LEAD_ROLE_ID);
+        expect(result.refusal.fix).toContain(COORDINATOR_SEAT);
       }
 
       const iteration = runBoundedUnit(
@@ -1412,7 +1360,7 @@ describe("runBoundedUnit", () => {
         {
           closure: [
             identityEntry,
-            { role_id: "code-reviewer", load_class: "escalation-only", target: `role:${LEAD_ROLE_ID}` },
+            { role_id: "code-reviewer", load_class: "escalation-only", target: `role:${COORDINATOR_SEAT}` },
           ],
           code: "roles.closure.escalation.loaded",
         },
@@ -1698,16 +1646,21 @@ describe("runBoundedUnit", () => {
     });
   });
 
-  test("the lead role and the standard preset are refused at the direct runner", () => {
+  test("Layer 0 identities and the standard preset are refused at the direct runner", () => {
     withFixture(({ rolesDir, skillsRoot }) => {
-      const lead = runBoundedUnit(
-        LEAD_ROLE_ID,
-        [{ role_id: LEAD_ROLE_ID, load_class: "identity-owned", target: `references/${LEAD_ROLE_ID}.md` }],
-        { mode: "read-only", taskFacts: {}, presetDecision: "direct" },
-        { rolesDir, skillsRoot },
-      );
-      expect(lead.ok).toBe(false);
-      if (!lead.ok) expect(lead.refusal.code).toBe("roles.direct.lead-role");
+      for (const identity of LAYER0_IDENTITIES) {
+        const lead = runBoundedUnit(
+          identity,
+          [],
+          { mode: "read-only", taskFacts: {}, presetDecision: "direct" },
+          { rolesDir, skillsRoot },
+        );
+        expect(lead.ok).toBe(false);
+        if (!lead.ok) {
+          expect(lead.refusal.code).toBe("roles.direct.layer0-identity");
+          expect(lead.refusal.fix).toContain(identity);
+        }
+      }
 
       const standard = runBoundedUnit(
         "code-reviewer",

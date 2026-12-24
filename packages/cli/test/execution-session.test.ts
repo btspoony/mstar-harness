@@ -2171,7 +2171,7 @@ describe("mstar milestone assign — no execution identity required", () => {
       sourceIdentity: "CLI issue", rootCauseKey: "CLI issue", acceptanceKey: "CLI issue", occurrenceKey: "CLI issue",
       sourceKind: "test", location: "execution-session.test.ts", observedBehavior: "CLI issue",
       evidence: ["isolated fixture"], discoveredAt: "2026-09-21T00:00:00.000Z",
-    }, { actor: "project-manager", operationId: "capture-milestone-cli" });
+    }, { actor: "pm", operationId: "capture-milestone-cli" });
     const cliIssueId = captured.issueId;
     const initialStoreRevision = (await readCollaborationAuthority(fixture.context)).revision;
 
@@ -2189,7 +2189,7 @@ describe("mstar milestone assign — no execution identity required", () => {
       "milestone", "assign", "--issue", cliIssueId,
       "--id", String(milestoneId), "--reason", "CLI seat smoke", "--expect-issue", "1",
       "--expect-store", String(dataOf(added).storeRevision), "--operation", "milestone-cli-assign",
-      "--actor", "project-manager", "--harness", fixture.harnessDir,
+      "--actor", "pm", "--harness", fixture.harnessDir,
     ];
     const assigned = runCli(assignArgs, fixture);
     expect(assigned.exitCode, assigned.stdout).toBe(0);

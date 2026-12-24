@@ -3,7 +3,7 @@ import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "n
 import path from "node:path";
 import { homedir } from "node:os";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
-import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir, resolveSpecsDir, DocumentFrontmatterError, extractFrontmatterAndBody, parseSimpleFrontmatter, parseDocumentFrontmatter, parseDocumentFrontmatterEntries, validateIntegrationMergeLease, isReadOnlyAssignmentRole, readMainWorktree, resolveHarnessDir, validateDocumentFrontmatter, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
+import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir, resolveSpecsDir, DocumentFrontmatterError, extractFrontmatterAndBody, parseSimpleFrontmatter, parseDocumentFrontmatter, parseDocumentFrontmatterEntries, validateIntegrationMergeLease, isReadOnlyAssignmentRole, LEAD_IDENTITIES, readMainWorktree, resolveHarnessDir, validateDocumentFrontmatter, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import type { GateResult } from "@mstar-harness/engine/kernel";
 import { assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, classifySkillLint, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, lintShippedTaskPacks, registeredPackSkills, lintSpecsDoc, lintSpecsTree, lintStrategySections, planEvidenceBaselines, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityAsset, validateCapabilityDeclarations, validateRoleMapping, validateSchemaFields, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
 import type { AdrLintFailure, MarkdownLinkDiagnostic, LintProfile, PlanEvidenceBaselines } from "@mstar-harness/engine/lint";
@@ -1254,7 +1254,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         const derivedDefaults = {
           delegation: fields.delegation !== undefined && fields.delegation.trim() !== ""
             ? fields.delegation
-            : normalizeAssignmentRole(fields.executeAs ?? "") === "project-manager"
+            : (LEAD_IDENTITIES as readonly string[]).includes(normalizeAssignmentRole(fields.executeAs ?? ""))
               ? "allowed"
               : "forbidden",
           acceptance_gate: "pm-acceptance",

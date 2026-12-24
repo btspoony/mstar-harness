@@ -213,7 +213,7 @@ ACTIVE actions acquire caller identity independently and revalidate identity/roo
 | Row | `coordination.progress` | `{status, summary, evidence_paths[], track_branches?}`; source/track ownership and plan-area evidence checks remain |
 | Row | `coordination.completion` | Source branch/SHA/worktree, review base/head, hashed QC/PM Acceptance evidence, optional verified delivery result, completed_by/completed_at |
 
-Source facts live in `metadata.working_branch` / `metadata.worktree_path`, not a prepared Assignment. Acceptance uses `pm-acceptance`; cleanup defaults to `allow-residual` only for a new row without a recorded value. Ordinary reprepare preserves recorded cleanup when `findingsCleanup` is omitted and revises it when explicit, without resetting progress/status or locking prose; valid metadata/defaults need no ceremony. Legacy active `mandatory` configuration recovers through ordinary prepare (which records `pm-acceptance`), preserving prior records; procedure → `mstar-roles/references/project-manager/acceptance.md`.
+Source facts live in `metadata.working_branch` / `metadata.worktree_path`, not a prepared Assignment. Acceptance uses `pm-acceptance`; cleanup defaults to `allow-residual` only for a new row without a recorded value. Ordinary reprepare preserves recorded cleanup when `findingsCleanup` is omitted and revises it when explicit, without resetting progress/status or locking prose; valid metadata/defaults need no ceremony. Legacy active `mandatory` configuration recovers through ordinary prepare (which records `pm-acceptance`), preserving prior records; procedure → `skills/pm/references/acceptance.md`.
 
 Session references, tokens and operation IDs never travel to leaf implementers/reviewers. Public recovery output includes workflow/public session ids, receipt/replay and token/version facts; never credential material.
 
@@ -262,8 +262,8 @@ Issues remain open until authorized disposition to `resolved`, `waived`, `supers
 | Action | Owner | When |
 | ------ | ----- | ---- |
 | Implement fix | `@fullstack-dev` / assignee | Completion Report cites the issue id + evidence |
-| Verify | Primary `project-manager` accepts relevant dev/ops/CI evidence; narrow direct-check exception only | A fixed issue closes only after its regression/disposition is evidenced |
-| Capture / close | Primary `project-manager` (PR-review main may capture per contract) | Capture confirmed outcomes; close after verified disposition; waivers retain PM + user/architect alignment. Use public issue verbs, never hand-edit state |
+| Verify | Primary `pm` accepts relevant dev/ops/CI evidence; narrow direct-check exception only | A fixed issue closes only after its regression/disposition is evidenced |
+| Capture / close | Primary `pm` (PR-review main may capture per contract) | Capture confirmed outcomes; close after verified disposition; waivers retain PM + user/architect alignment. Use public issue verbs, never hand-edit state |
 
 Do not claim an issue “fixed” in chat/plan only without the store update.
 
@@ -291,7 +291,7 @@ Plain append-only JSON-lines notes for merge closure, batch close and correction
 {"kind": "note", "ts": "2026-04-08", "text": "Short milestone"}
 ```
 
-- **`@project-manager`** maintains; do not rewrite past lines — add a correction as a new line.
+- **`@pm`** maintains; do not rewrite past lines — add a correction as a new line.
 - New notes append here only.
 - Repeated note IDs and repeated submissions append repeated records. A successful receipt returns `{id}` only; it promises neither deduplication nor accepted-operation replay.
 - Each append uses one complete, LF-framed `O_APPEND` write and fsync. Short writes report failure and leave the landed bytes untouched; they never truncate, repair or rewrite peers.
@@ -318,7 +318,7 @@ mstar issue tech-debt
 
 ## Pre-merge: plan state and the store should match reality
 
-Before merge/PR, **`@project-manager`** (or delegate) should verify: plan status and gates on the store's execution rows, the plan's linked open issues in the store (no accidental leftovers), vs review/CI.
+Before merge/PR, **`@pm`** (or delegate) should verify: plan status and gates on the store's execution rows, the plan's linked open issues in the store (no accidental leftovers), vs review/CI.
 
 **Common gaps:**
 

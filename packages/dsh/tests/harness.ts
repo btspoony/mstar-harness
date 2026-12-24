@@ -1330,7 +1330,7 @@ export async function seedOpenIssue(
   }
   const receipt = await captureIssue({ harnessDir }, input, {
     operationId: options.operationId,
-    actor: 'project-manager',
+    actor: 'pm',
   })
   if (options.planId !== undefined) {
     // The provenance row is seeded directly, exactly as the scoped writer

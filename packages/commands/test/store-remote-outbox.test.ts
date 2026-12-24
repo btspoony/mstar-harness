@@ -655,7 +655,7 @@ describe("remote outbox commands", () => {
     await fixture.observe(0);
 
     const cases: Array<[string, Record<string, unknown>]> = [
-      ["issue.add", { harness: fixture.harness, operationId: OPERATIONS.capture, actor: "project-manager", payload: capturePayload }],
+      ["issue.add", { harness: fixture.harness, operationId: OPERATIONS.capture, actor: "pm", payload: capturePayload }],
       ["milestone.add", { harness: fixture.harness, name: "Outbox milestone", ordinal: 1, expectStore: 1, operation: OPERATIONS.milestone }],
     ];
     for (const [id, input] of cases) {

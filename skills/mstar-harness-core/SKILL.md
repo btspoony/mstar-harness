@@ -37,7 +37,7 @@ Boot → `references/entry-contract.md`；细则 → **`references/execution-con
 
 ## 状态机
 
-`Todo` → `InProgress` → `InReview` → `Done` | `Blocked`。Done 仅归 primary `project-manager`（经 PM Acceptance，不含 leaf）。仅用可修订 prepare/progress/complete，默认 allow-residual。细节 → **`references/execution-contract.md` § Execution state**。
+`Todo` → `InProgress` → `InReview` → `Done` | `Blocked`。Done 仅归 primary `pm`（经 PM Acceptance，不含 leaf）。仅用可修订 prepare/progress/complete，默认 allow-residual。细节 → **`references/execution-contract.md` § Execution state**。
 
 ## Task category（路由摘要）
 

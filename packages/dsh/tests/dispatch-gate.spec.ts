@@ -17,7 +17,7 @@
  * identical violation codes by construction; the matrix asserts the concrete
  * codes per case (acceptance: parity with the opencode validated field set).
  */
-import { describe, expect, it, afterEach } from 'bun:test'
+import { describe, expect, it, afterEach, beforeEach } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -183,9 +183,9 @@ working_branch: feature/x
 Do the thing.
 `
 
-/** Self-recursion against the SHIPPED default binding (`project-manager`). */
-const SELF_DISPATCH_PROJECT_MANAGER = `---
-execute_as: project-manager
+/** Self-recursion fixture against the shipped default binding (`pm`); see docs/adr/implemented/architecture/2026-12-24-layer0-identity-unification.md. */
+const SELF_DISPATCH_COORDINATOR = `---
+execute_as: pm
 delegation: forbidden
 task_category: logic
 working_branch: feature/x
@@ -536,7 +536,7 @@ describe('dispatch gate — hard mode (Config enforcement: hard)', () => {
     expect(advisories).toHaveLength(0)
   })
 
-  it('an unset binding on a ROOT session reads as project-manager under hard → admit, no empty-binding', async () => {
+  it('an unset binding on a ROOT session reads as pm under hard → admit, no empty-binding', async () => {
     // No explicit binding: a root session IS the coordinator, so the red line
     // has a real role to compare against instead of failing closed.
     const app = booted = await bootApp({ enforcement: 'hard' })
@@ -551,11 +551,48 @@ describe('dispatch gate — hard mode (Config enforcement: hard)', () => {
   it('the root-session caller still refuses an Execute as matching it (self-type red line intact)', async () => {
     const app = booted = await bootApp({ enforcement: 'hard' })
 
-    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(SELF_DISPATCH_PROJECT_MANAGER, rootAgent), defaultAllow)
+    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(SELF_DISPATCH_COORDINATOR, rootAgent), defaultAllow)
 
     expect(decision.kind).toBe('deny')
     expect(decision.kind === 'deny' && decision.reason).toContain('dispatch.anti-recursion.self-type')
     expect(decision.kind === 'deny' && decision.reason).toContain('[critical]')
+  })
+
+  it('root drt has zero delegation: dispatching a leaf under hard → deny with [critical] dispatch.anti-recursion.zero-delegation', async () => {
+    const app = booted = await bootApp({ enforcement: 'hard', dispatchBinding: 'drt' })
+
+    const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(VALID_WRITABLE, rootAgent), defaultAllow)
+
+    expect(decision.kind).toBe('deny')
+    expect(decision.kind === 'deny' && decision.reason).toContain('[critical] dispatch.anti-recursion.zero-delegation')
+  })
+
+  it('root drt via MSTAR_SESSION_IDENTITY is refused the same zero-delegation verdict under hard', async () => {
+    const savedSessionIdentity = process.env.MSTAR_SESSION_IDENTITY
+    process.env.MSTAR_SESSION_IDENTITY = 'drt'
+    try {
+      const app = booted = await bootApp({ enforcement: 'hard' })
+
+      const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(VALID_WRITABLE, rootAgent), defaultAllow)
+
+      expect(decision.kind).toBe('deny')
+      expect(decision.kind === 'deny' && decision.reason).toContain('[critical] dispatch.anti-recursion.zero-delegation')
+    } finally {
+      if (savedSessionIdentity === undefined) delete process.env.MSTAR_SESSION_IDENTITY
+      else process.env.MSTAR_SESSION_IDENTITY = savedSessionIdentity
+    }
+  })
+
+  it('root orche/mgr/pm still admit a legal leaf dispatch under hard', async () => {
+    for (const seat of ['orche', 'mgr', 'pm'] as const) {
+      const app = booted = await bootApp({ enforcement: 'hard', dispatchBinding: seat })
+
+      const decision = await app.ctx.waterfall('tools/pre-execute', subagentExec(VALID_WRITABLE, rootAgent), defaultAllow)
+
+      expect(decision, seat).toEqual({ kind: 'allow' })
+      await booted?.dispose()
+      booted = undefined
+    }
   })
 
   it('explicitly blank dispatchBinding under hard → deny with dispatch.anti-recursion.empty-binding (fail closed)', async () => {
@@ -691,6 +728,16 @@ describe('boot enforcement diagnostic — Config soft suppresses a repo/compass 
 })
 
 describe('the anti-recursion caller is DERIVED from the calling session, never invented', () => {
+  let savedSessionIdentity: string | undefined
+  beforeEach(() => {
+    savedSessionIdentity = process.env.MSTAR_SESSION_IDENTITY
+    delete process.env.MSTAR_SESSION_IDENTITY
+  })
+  afterEach(() => {
+    if (savedSessionIdentity === undefined) delete process.env.MSTAR_SESSION_IDENTITY
+    else process.env.MSTAR_SESSION_IDENTITY = savedSessionIdentity
+  })
+
   it('dispatchCallerOf: a ROOT session reads the explicit binding verbatim (or the coordinator); a child/unreadable session is EMPTY', () => {
     expect(dispatchCallerOf({ dispatchBinding: 'fullstack-dev' }, rootAgent)).toBe('fullstack-dev')
     // An explicitly blank value on a ROOT session stays blank — never replaced
@@ -700,15 +747,49 @@ describe('the anti-recursion caller is DERIVED from the calling session, never i
     // A CHILD session never inherits the binding: the caller is empty, so the
     // engine's empty-binding fail-closed rule applies whatever is configured.
     expect(dispatchCallerOf({}, childAgent)).toBe('')
-    expect(dispatchCallerOf({ dispatchBinding: 'project-manager' }, childAgent)).toBe('')
+    expect(dispatchCallerOf({ dispatchBinding: 'pm' }, childAgent)).toBe('')
     expect(dispatchCallerOf({ dispatchBinding: 'fullstack-dev' }, childAgent)).toBe('')
     expect(dispatchCallerOf({ dispatchBinding: '' }, childAgent)).toBe('')
-    expect(dispatchCallerOf({ dispatchBinding: 'project-manager' }, undefined)).toBe('')
+    expect(dispatchCallerOf({ dispatchBinding: 'pm' }, undefined)).toBe('')
     expect(dispatchCallerOf({}, undefined)).toBe('')
   })
 
+  it('a ROOT session default reads the coordinator seat pm, never the retired project-manager role', () => {
+    expect(ROOT_SESSION_DISPATCH_BINDING).toBe('pm')
+    expect(dispatchCallerOf({}, rootAgent)).toBe('pm')
+  })
+
+  it('root orche/mgr/pm/drt sessions are identified from explicit dispatchBinding and MSTAR_SESSION_IDENTITY', () => {
+    for (const seat of ['orche', 'mgr', 'pm', 'drt'] as const) {
+      process.env.MSTAR_SESSION_IDENTITY = seat
+      try {
+        expect(dispatchCallerOf({}, rootAgent)).toBe(seat)
+        expect(dispatchCallerOf({ dispatchBinding: 'qc-specialist' }, rootAgent)).toBe('qc-specialist')
+        expect(dispatchCallerOf({}, childAgent)).toBe('')
+      } finally {
+        delete process.env.MSTAR_SESSION_IDENTITY
+      }
+      expect(dispatchCallerOf({ dispatchBinding: seat }, rootAgent)).toBe(seat)
+    }
+    process.env.MSTAR_SESSION_IDENTITY = '  orche  '
+    try {
+      expect(dispatchCallerOf({}, rootAgent)).toBe('orche')
+    } finally {
+      delete process.env.MSTAR_SESSION_IDENTITY
+    }
+    for (const ignored of ['', '   ', 'project-manager', 'fullstack-dev', 'unknown']) {
+      process.env.MSTAR_SESSION_IDENTITY = ignored
+      try {
+        expect(dispatchCallerOf({}, rootAgent)).toBe(ROOT_SESSION_DISPATCH_BINDING)
+        expect(dispatchCallerOf({}, rootAgent)).not.toBe('project-manager')
+      } finally {
+        delete process.env.MSTAR_SESSION_IDENTITY
+      }
+    }
+  })
+
   it('REGRESSION (reported bypass): a CHILD session with no explicit binding dispatching Execute as fullstack-dev is refused with dispatch.anti-recursion.empty-binding', async () => {
-    // Before this derivation the schema default fabricated `project-manager` for every
+    // Before this derivation the schema default fabricated `pm` for every
     // caller, so a leaf could dispatch a same-role child and pass the
     // anti-recursion precheck. A leaf must not dispatch: the caller is empty.
     // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
@@ -721,7 +802,7 @@ describe('the anti-recursion caller is DERIVED from the calling session, never i
     expect(decision.kind === 'deny' && decision.reason).not.toContain('dispatch.anti-recursion.self-type')
   })
 
-  it('REGRESSION (reported bypass, explicit binding): a CHILD session with dispatchBinding: project-manager dispatching Execute as fullstack-dev is refused with dispatch.anti-recursion.empty-binding', async () => {
+  it('REGRESSION (reported bypass, explicit binding): a CHILD session with dispatchBinding: pm dispatching Execute as fullstack-dev is refused with dispatch.anti-recursion.empty-binding', async () => {
     // The explicit binding is a ROOT-session identity: a child session never
     // inherits it, so the configured coordinator identity cannot be borrowed
     // to defeat the anti-recursion precheck from a leaf.
@@ -778,7 +859,7 @@ describe('the anti-recursion caller is DERIVED from the calling session, never i
       },
     }
     expect(dispatchCallerOf({ rolePresets: { mgr: 'mstar-mgr' } }, mgrChild)).toBe('mgr')
-    expect(dispatchCallerOf({ rolePresets: { mgr: 'mstar-mgr' }, dispatchBinding: 'project-manager' }, mgrChild)).toBe('mgr')
+    expect(dispatchCallerOf({ rolePresets: { mgr: 'mstar-mgr' }, dispatchBinding: 'pm' }, mgrChild)).toBe('mgr')
 
     const defaultMgrChild = {
       session: {
@@ -1812,7 +1893,7 @@ Two parallel writable tracks.
   }
 
   it('a flow-list parallel-track declaration enters the L2 isolation check (branch mismatch surfaces)', async () => {
-    const app = booted = await bootApp({ dispatchBinding: 'project-manager' })
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
     // bootApp's root is already a git repo with its initial commit — add the
     // two track worktrees to it (the L2 probe needs real checkouts on their branches).
     // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
@@ -1835,7 +1916,7 @@ Two parallel writable tracks.
   }, 60_000)
 
   it('a block-list parallel-track declaration enters the same L2 isolation check (branch mismatch surfaces)', async () => {
-    const app = booted = await bootApp({ dispatchBinding: 'project-manager' })
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
     const tracks = trackWorktrees(app.root, ['feature/block-a', 'feature/block-b'])
     const advisories = captureAdvisories(app.ctx)
 
@@ -1853,7 +1934,7 @@ Two parallel writable tracks.
   }, 60_000)
 
   it('a correctly paired two-track list raises no branch-field or track violation', async () => {
-    const app = booted = await bootApp({ dispatchBinding: 'project-manager' })
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
     const tracks = trackWorktrees(app.root, ['feature/ok-a', 'feature/ok-b'])
     const advisories = captureAdvisories(app.ctx)
 
@@ -1874,7 +1955,7 @@ Two parallel writable tracks.
   }, 60_000)
 
   it('a correctly paired two-track declaration under HARD enforcement is admitted with no veto', async () => {
-    const app = booted = await bootApp({ dispatchBinding: 'project-manager' })
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
     const tracks = trackWorktrees(app.root, ['feature/hard-a', 'feature/hard-b'])
     const advisories = captureAdvisories(app.ctx)
 
@@ -1998,7 +2079,7 @@ Update control state.
   })
 
   it('duplicate worktree_path keys refuse as document.frontmatter.invalid instead of entering isolation', async () => {
-    const app = booted = await bootApp({ dispatchBinding: 'project-manager' })
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
     const tracks = trackWorktrees(app.root, ['feature/dupe-a', 'feature/dupe-b'])
     const advisories = captureAdvisories(app.ctx)
     // The retired parallel grammar: repeated keys. The shared entries parser
@@ -2037,7 +2118,7 @@ Two parallel writable tracks.
   }, 60_000)
 
   it('an unterminated fence declares nothing at the worktree gate — schema refusal only, no track pairing', async () => {
-    const app = booted = await bootApp({ dispatchBinding: 'project-manager' })
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
     const tracks = trackWorktrees(app.root, ['feature/unterm-a', 'feature/unterm-b'])
     const advisories = captureAdvisories(app.ctx)
     // The opening fence never closes: every field line below is inert. Before

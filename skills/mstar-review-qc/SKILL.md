@@ -5,7 +5,7 @@ description: "QC orchestration: review-seat selection, seat identity gate, conso
 
 ## Load order（必读顺序）
 
-Read `mstar-harness-core` first on a `lead` startup or a `standard`-preset load; a `direct` unit takes Mode/Authority/Evidence from `drt` § Direct protocol. Checkout/dispatch → `mstar-branch-worktree` + `mstar-dispatch-gates`; layer boundaries → `references/review-responsibility-boundaries.md`; leaf QC → `mstar-roles/references/qc-specialist/`; L4 → `mstar-roles/references/project-manager/acceptance.md`.
+Read `mstar-harness-core` first on a `lead` startup or a `standard`-preset load; a `direct` unit takes Mode/Authority/Evidence from `drt` § Direct protocol. Checkout/dispatch → `mstar-branch-worktree` + `mstar-dispatch-gates`; layer boundaries → `references/review-responsibility-boundaries.md`; leaf QC → `mstar-roles/references/qc-specialist/`; L4 → `skills/pm/references/acceptance.md`.
 
 # Morning Star QC Orchestration（PM · 编排层）
 

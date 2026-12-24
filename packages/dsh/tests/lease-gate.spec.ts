@@ -223,7 +223,7 @@ const subagentExec = (prompt: string, agent?: unknown): ToolExecution =>
       .replaceAll(WORKTREE, join(booted!.root, 'feature-checkout'))
       .replaceAll('/srv/plans', join(booted!.harnessDir, 'plans'))
       .replaceAll('/srv/mstar/sdd', join(booted!.harnessDir, 'sdd')),
-  }, agent ?? { id: 'project-manager', session: { header: {} } })
+  }, agent ?? { id: 'pm', session: { header: {} } })
 
 /** The registry's bare default decision (the waterfall's terminal `next()`). */
 const defaultAllow = (): Promise<PreToolDecision> => Promise.resolve<PreToolDecision>({ kind: 'allow' })
@@ -262,7 +262,7 @@ describe('dispatch gate — the retired body-label grammar refuses at the lease 
 
 Do the thing.
 `
-    const app = booted = await bootApp({ dispatchBinding: 'project-manager' })
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
     await seedRowDoc(app.harnessDir, IN_PROGRESS_WITH_SCOPE)
     const advisories = captureAdvisories(app.ctx)
 
@@ -281,7 +281,7 @@ Do the thing.
 
 describe('dispatch gate — row-scope matrix (sdd / InProgress)', () => {
   it('SDD dispatch + InProgress plan + recorded scope (worktree/branch match) → allow, silent pass', async () => {
-    const app = booted = await bootApp({ dispatchBinding: 'project-manager' })
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
     await seedRowDoc(app.harnessDir, IN_PROGRESS_WITH_SCOPE)
     const advisories = captureAdvisories(app.ctx)
 
@@ -331,7 +331,7 @@ describe('dispatch gate — row-scope matrix (sdd / InProgress)', () => {
     // A one-item list is the same single declaration as the scalar spelling,
     // so it must not read as absent (which was a worktree-mismatch advisory).
     // see docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md
-    const app = booted = await bootApp({ dispatchBinding: 'project-manager' })
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
     await seedRowDoc(app.harnessDir, IN_PROGRESS_WITH_SCOPE)
     const advisories = captureAdvisories(app.ctx)
 
@@ -390,7 +390,7 @@ describe('dispatch gate — row-scope matrix (sdd / InProgress)', () => {
 
 
   it('plan id resolves from the SDD dir fallback (no Plan Path) → the check runs against it', async () => {
-    const app = booted = await bootApp({ dispatchBinding: 'project-manager' })
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
     await seedRowDoc(app.harnessDir, IN_PROGRESS_WITH_SCOPE)
     const advisories = captureAdvisories(app.ctx)
 
@@ -412,7 +412,7 @@ describe('dispatch gate — row-scope matrix (sdd / InProgress)', () => {
   })
 
   it('non-SDD assignment (inline) + plan not InProgress → no check, silent pass even with a scope recorded', async () => {
-    const app = booted = await bootApp({ dispatchBinding: 'project-manager' })
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
     await seedRowDoc(app.harnessDir, { ...TODO_NO_SCOPE, metadata: ROW_SCOPE })
     const advisories = captureAdvisories(app.ctx)
 
@@ -434,7 +434,7 @@ describe('dispatch gate — row-scope matrix (sdd / InProgress)', () => {
   })
 
   it('read-only role (scout) → the gate is skipped even for sdd + an InProgress row', async () => {
-    const app = booted = await bootApp({ dispatchBinding: 'project-manager' })
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
     await seedRowDoc(app.harnessDir, IN_PROGRESS_NO_SCOPE)
     const advisories = captureAdvisories(app.ctx)
 
@@ -445,7 +445,7 @@ describe('dispatch gate — row-scope matrix (sdd / InProgress)', () => {
   })
 
   it('sdd Assignment without a resolvable plan id → no check, silent pass', async () => {
-    const app = booted = await bootApp({ dispatchBinding: 'project-manager' })
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
     await seedRowDoc(app.harnessDir, IN_PROGRESS_NO_SCOPE)
     const advisories = captureAdvisories(app.ctx)
 
@@ -495,7 +495,7 @@ describe('dispatch gate — hostile inputs', () => {
 
 describe('dispatch gate — header scoping', () => {
   it('body-quoted Worktree path / Plan Path / Working branch do not leak into the comparisons', async () => {
-    const app = booted = await bootApp({ dispatchBinding: 'project-manager' })
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
     await seedRowDoc(app.harnessDir, IN_PROGRESS_WITH_SCOPE)
     const advisories = captureAdvisories(app.ctx)
 
@@ -522,7 +522,7 @@ Do the thing. Quoted example must not trigger the gate:
 
 describe('dispatch gate — lease isolation shapes', () => {
   it('an indented nested plan_path never reads as the root plan identity — the lease check does not fire', async () => {
-    const app = booted = await bootApp({ dispatchBinding: 'project-manager' })
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
     await seedRowDoc(app.harnessDir, IN_PROGRESS_WITH_SCOPE)
     const advisories = captureAdvisories(app.ctx)
     // A `plan_path` line indented under a parent key is a NESTED map entry,
@@ -544,7 +544,7 @@ describe('dispatch gate — lease isolation shapes', () => {
   })
 
   it('duplicate plan_path keys refuse as document.frontmatter.invalid instead of silently pairing the first', async () => {
-    const app = booted = await bootApp({ dispatchBinding: 'project-manager' })
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
     await seedRowDoc(app.harnessDir, IN_PROGRESS_WITH_SCOPE)
     const advisories = captureAdvisories(app.ctx)
     const duplicated = SDD_ASSIGNMENT.replace(
@@ -564,7 +564,7 @@ describe('dispatch gate — lease isolation shapes', () => {
   })
 
   it('an unterminated fence declares nothing at the lease gate — schema refusal only', async () => {
-    const app = booted = await bootApp({ dispatchBinding: 'project-manager' })
+    const app = booted = await bootApp({ dispatchBinding: 'pm' })
     await seedRowDoc(app.harnessDir, IN_PROGRESS_WITH_SCOPE)
     const advisories = captureAdvisories(app.ctx)
     // The opening fence never closes (the closing --- line is dropped): every

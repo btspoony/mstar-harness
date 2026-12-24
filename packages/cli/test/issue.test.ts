@@ -175,7 +175,7 @@ describe("mstar issue CLI bundle", () => {
     writeJson(captureFile, capturePayload());
     const added = runBundle("node", [
       "issue", "add", "--file", captureFile, "--operation-id", "reopen-seed",
-      "--actor", "project-manager", "--harness", harness,
+      "--actor", "pm", "--harness", harness,
     ], root);
     expect(added.exitCode).toBe(0);
     const created = jsonOf(added).data as { issueId: string; revision: number };
@@ -189,7 +189,7 @@ describe("mstar issue CLI bundle", () => {
     const closed = runBundle("node", [
       "issue", "close", "--id", created.issueId, "--disposition", "resolved", "--file", closeFile,
       "--expect", String(created.revision), "--operation-id", "reopen-close",
-      "--actor", "project-manager", "--harness", harness,
+      "--actor", "pm", "--harness", harness,
     ], root);
     expect(closed.exitCode).toBe(0);
     const closeReceipt = jsonOf(closed).data as { revision: number };
@@ -199,7 +199,7 @@ describe("mstar issue CLI bundle", () => {
     const args = [
       "issue", "reopen", "--id", created.issueId, "--file", reopenFile,
       "--expect", String(closeReceipt.revision), "--operation-id", "reopen-once",
-      "--actor", "project-manager", "--harness", harness,
+      "--actor", "pm", "--harness", harness,
     ];
     const reopened = runBundle("node", args, root);
     expect(reopened.exitCode).toBe(0);
@@ -212,7 +212,7 @@ describe("mstar issue CLI bundle", () => {
       "issue", "reopen", "--id", created.issueId,
       "--payload", JSON.stringify({ reason: "different request on reserved key" }),
       "--expect", String(closeReceipt.revision), "--operation-id", "reopen-once",
-      "--actor", "project-manager", "--harness", harness,
+      "--actor", "pm", "--harness", harness,
     ], root);
     expect(operationConflict.exitCode).toBe(1);
     expect(jsonOf(operationConflict)).toMatchObject({ status: "refused", code: "store.operation-conflict" });
@@ -223,7 +223,7 @@ describe("mstar issue CLI bundle", () => {
       "issue", "reopen", "--id", created.issueId,
       "--payload", JSON.stringify({ reason: "different command reserved the id" }),
       "--expect", String(closeReceipt.revision), "--operation-id", "reopen-close",
-      "--actor", "project-manager", "--harness", harness,
+      "--actor", "pm", "--harness", harness,
     ], root);
     expect(closeIdConflict.exitCode).toBe(1);
     expect(jsonOf(closeIdConflict)).toMatchObject({ status: "refused", code: "store.operation-conflict" });
@@ -252,7 +252,7 @@ describe("mstar issue CLI bundle", () => {
     const openRefusal = runBundle("node", [
       "issue", "reopen", "--id", created.issueId, "--payload", JSON.stringify({ reason: "duplicate attempt" }),
       "--expect", String(detail.revision), "--operation-id", "reopen-open",
-      "--actor", "project-manager", "--harness", harness,
+      "--actor", "pm", "--harness", harness,
     ], root);
     expect(openRefusal.exitCode).toBe(1);
     expect(jsonOf(openRefusal)).toMatchObject({ status: "refused", code: "issue.invalid-disposition" });
@@ -264,7 +264,7 @@ describe("mstar issue CLI bundle", () => {
     const stale = runBundle("node", [
       "issue", "reopen", "--id", created.issueId, "--payload", JSON.stringify({ reason: "stale attempt" }),
       "--expect", String(closeReceipt.revision), "--operation-id", "reopen-stale",
-      "--actor", "project-manager", "--harness", harness,
+      "--actor", "pm", "--harness", harness,
     ], root);
     expect(stale.exitCode).toBe(1);
     expect(jsonOf(stale)).toMatchObject({ status: "refused", code: "issue.revision-conflict" });
@@ -284,7 +284,7 @@ describe("mstar issue CLI bundle", () => {
     writeJson(captureFile, capturePayload({ occurrenceKey: "obsolete-run", rootCauseKey: "obsolete-cause" }));
     const added = runBundle("node", [
       "issue", "add", "--file", captureFile, "--operation-id", "obsolete-seed",
-      "--actor", "project-manager", "--harness", harness,
+      "--actor", "pm", "--harness", harness,
     ], root);
     expect(added.exitCode).toBe(0);
     const created = jsonOf(added).data as { issueId: string; revision: number };
@@ -296,7 +296,7 @@ describe("mstar issue CLI bundle", () => {
     const refused = runBundle("node", [
       "issue", "close", "--id", created.issueId, "--disposition", "obsolete", "--file", noEvidenceFile,
       "--expect", String(created.revision), "--operation-id", "obsolete-missing-evidence",
-      "--actor", "project-manager", "--harness", harness,
+      "--actor", "pm", "--harness", harness,
     ], root);
     expect(refused.exitCode).toBe(1);
     expect(jsonOf(refused)).toMatchObject({ status: "refused", code: "issue.invalid-disposition" });
@@ -312,7 +312,7 @@ describe("mstar issue CLI bundle", () => {
     const closed = runBundle("node", [
       "issue", "close", "--id", created.issueId, "--disposition", "obsolete", "--file", closeFile,
       "--expect", String(created.revision), "--operation-id", "obsolete-close",
-      "--actor", "project-manager", "--harness", harness,
+      "--actor", "pm", "--harness", harness,
     ], root);
     expect(closed.exitCode).toBe(0);
     const closeReceipt = jsonOf(closed).data as { revision: number };
@@ -342,7 +342,7 @@ describe("mstar issue CLI bundle", () => {
     const reopened = runBundle("node", [
       "issue", "reopen", "--id", created.issueId, "--file", reopenFile,
       "--expect", String(closeReceipt.revision), "--operation-id", "obsolete-reopen",
-      "--actor", "project-manager", "--harness", harness,
+      "--actor", "pm", "--harness", harness,
     ], root);
     expect(reopened.exitCode).toBe(0);
     const afterReopen = runBundle("node", ["issue", "show", "--id", created.issueId, "--harness", harness], root);
@@ -364,7 +364,7 @@ describe("mstar issue CLI bundle", () => {
     const firstFile = join(root, "issue.json");
     writeJson(firstFile, capturePayload());
     const created = runBundle("shebang", [
-      "issue", "add", "--file", firstFile, "--operation-id", "link-setup-1", "--actor", "project-manager", "--harness", harness,
+      "issue", "add", "--file", firstFile, "--operation-id", "link-setup-1", "--actor", "pm", "--harness", harness,
     ], root);
     expect(created.exitCode).toBe(0);
     expect((jsonOf(created).data as { issueId?: string }).issueId).toBe("I-000001");
@@ -372,7 +372,7 @@ describe("mstar issue CLI bundle", () => {
     const secondFile = join(root, "second-issue.json");
     writeJson(secondFile, capturePayload({ rootCauseKey: "second-finding", occurrenceKey: "run-2" }));
     const second = runBundle("shebang", [
-      "issue", "add", "--file", secondFile, "--operation-id", "link-setup-2", "--actor", "project-manager", "--harness", harness,
+      "issue", "add", "--file", secondFile, "--operation-id", "link-setup-2", "--actor", "pm", "--harness", harness,
     ], root);
     expect(second.exitCode).toBe(0);
     expect((jsonOf(second).data as { issueId?: string }).issueId).toBe("I-000002");
@@ -384,14 +384,14 @@ describe("mstar issue CLI bundle", () => {
     writeJson(file, { relation: "related", issueId: "I-000002" });
     const result = runBundle("shebang", [
       "issue", "link", "--id", "I-000001", "--file", file, "--expect", expectedRevision,
-      "--operation-id", "link-related", "--actor", "project-manager", "--harness", harness,
+      "--operation-id", "link-related", "--actor", "pm", "--harness", harness,
     ], root);
     expect(result.exitCode).toBe(0);
     expect(jsonOf(result).status).toBe("ok");
     expect(jsonOf(result).data).toMatchObject({ revision: Number(expectedRevision) + 1 });
     const stale = runBundle("shebang", [
       "issue", "link", "--id", "I-000001", "--file", file, "--expect", expectedRevision,
-      "--operation-id", "link-stale-revision", "--actor", "project-manager", "--harness", harness,
+      "--operation-id", "link-stale-revision", "--actor", "pm", "--harness", harness,
     ], root);
     expect(stale.exitCode).toBe(1);
     expect(jsonOf(stale)).toMatchObject({ status: "refused", code: "issue.revision-conflict" });
@@ -401,7 +401,7 @@ describe("mstar issue CLI bundle", () => {
     expect(staleRepair.exitCode, staleRepair.stdout).toBe(0);
     const replay = runBundle("shebang", [
       "issue", "link", "--id", "I-000001", "--file", file, "--expect", expectedRevision,
-      "--operation-id", "link-related", "--actor", "project-manager", "--harness", harness,
+      "--operation-id", "link-related", "--actor", "pm", "--harness", harness,
     ], root);
     expect(replay.exitCode).toBe(0);
     expect(jsonOf(replay).data).toEqual(jsonOf(result).data);
@@ -416,7 +416,7 @@ describe("mstar issue CLI bundle", () => {
     writeJson(file, { title: "only supplied field" });
     const result = runBundle(
       "shebang",
-      ["issue", "add", "--file", file, "--operation-id", "capture-incomplete", "--actor", "project-manager"],
+      ["issue", "add", "--file", file, "--operation-id", "capture-incomplete", "--actor", "pm"],
       root,
     );
     expect(result.exitCode).toBe(1);
@@ -446,7 +446,7 @@ describe("mstar issue CLI bundle", () => {
           "--operation-id",
           "cap-1",
           "--actor",
-          "project-manager",
+          "pm",
           "--harness",
           harness,
         ],
@@ -475,7 +475,7 @@ describe("mstar issue CLI bundle", () => {
       "--operation-id",
       "cap-1",
       "--actor",
-      "project-manager",
+      "pm",
       "--harness",
       harness,
     ], root);
@@ -500,7 +500,7 @@ describe("mstar issue CLI bundle", () => {
       "--operation-id",
       "occ-2",
       "--actor",
-      "project-manager",
+      "pm",
       "--harness",
       harness,
     ], root);
@@ -516,7 +516,7 @@ describe("mstar issue CLI bundle", () => {
     const file = join(root, "cap.json");
     writeJson(file, capturePayload());
     const add = runBundle("node", [
-      "issue", "add", "--file", file, "--operation-id", "cap-1", "--actor", "project-manager", "--harness", harness,
+      "issue", "add", "--file", file, "--operation-id", "cap-1", "--actor", "pm", "--harness", harness,
     ], root);
     expect(add.exitCode).toBe(0);
     const created = jsonOf(add).data as { issueId: string; revision: number };
@@ -531,7 +531,7 @@ describe("mstar issue CLI bundle", () => {
     const incomplete = runBundle("node", [
       "issue", "close", "--id", created.issueId, "--file", noAuthority,
       "--expect", String(created.revision), "--operation-id", "close-no-authority",
-      "--actor", "project-manager", "--harness", harness,
+      "--actor", "pm", "--harness", harness,
     ], root);
     expect(incomplete.exitCode).toBe(1);
     expect(jsonOf(incomplete).status).toBe("refused");
@@ -543,7 +543,7 @@ describe("mstar issue CLI bundle", () => {
     const ok = runBundle("node", [
       "issue", "close", "--id", created.issueId, "--file", evidence,
       "--expect", String(created.revision), "--operation-id", "close-actor-only",
-      "--actor", "project-manager", "--harness", harness,
+      "--actor", "pm", "--harness", harness,
     ], root);
     expect(ok.exitCode).toBe(0);
     expect(jsonOf(ok).status).toBe("ok");
@@ -560,7 +560,7 @@ describe("mstar issue CLI bundle", () => {
     for (const option of ["--session", "--execution"]) {
       const result = runBundle("node", [
         "issue", "add", "--file", file, "--operation-id", `unknown-${option.slice(2)}`,
-        "--actor", "project-manager", option, "unused", "--harness", harness,
+        "--actor", "pm", option, "unused", "--harness", harness,
       ], root);
       expect(result.exitCode).toBe(2);
       const usage = jsonOf(result);
@@ -575,7 +575,7 @@ describe("mstar issue CLI bundle", () => {
     writeJson(file, capturePayload());
     const add = runBundle("node", [
       "issue", "add", "--file", file, "--operation-id", "actor-seat-seed",
-      "--actor", "project-manager", "--harness", harness,
+      "--actor", "pm", "--harness", harness,
     ], root);
     expect(add.exitCode).toBe(0);
     const created = jsonOf(add).data as { issueId: string; revision: number };
@@ -621,7 +621,7 @@ describe("mstar issue CLI bundle", () => {
       "--operation-id",
       "cap-pm",
       "--actor",
-      "project-manager",
+      "pm",
       "--harness",
       harness,
     ], root);
@@ -646,7 +646,7 @@ describe("mstar issue CLI bundle", () => {
     const listed = runBundle("shebang", ["issue", "list", "--kind", "not-a-kind", "--harness", harness], root);
     expect(listed.exitCode).toBe(2);
     expect(jsonOf(listed).code).toBe("command.invalid-input");
-    const add = runBundle("node", ["issue", "add", "--harness", harness, "--actor", "project-manager", "--operation-id", "x"], root);
+    const add = runBundle("node", ["issue", "add", "--harness", harness, "--actor", "pm", "--operation-id", "x"], root);
     expect(add.exitCode).toBe(2);
     expect(jsonOf(add)).toMatchObject({
       status: "usage",
@@ -714,7 +714,7 @@ describe("mstar issue CLI bundle", () => {
       "--operation-id",
       "cap-1",
       "--actor",
-      "project-manager",
+      "pm",
       "--harness",
       harness,
     ], root);
@@ -734,7 +734,7 @@ describe("mstar issue CLI bundle", () => {
       "--operation-id",
       "triage-bad",
       "--actor",
-      "project-manager",
+      "pm",
       "--harness",
       harness,
     ], root);

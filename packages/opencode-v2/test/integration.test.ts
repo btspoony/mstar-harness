@@ -193,7 +193,7 @@ describe("built OpenCode V2 package integration", () => {
     const skill = fixture.skills["pm-iteration"];
     expect(skill).toBeDefined();
     if (!skill) return;
-    expect(skill.content).toContain("View: `project-manager`");
+    expect(skill.content).toContain("name: pm-iteration");
   });
 
   test("resolves and reads nested role references from the registered skill location", async () => {
@@ -302,7 +302,8 @@ describe("built OpenCode V2 package integration", () => {
       if (!pmSkill) return;
       const pmSource = readFileSync(pmSkill.path, "utf8");
       const pmDescription = pmSource.match(/^description:\s*"?(.+?)"?$/m)?.[1];
-      expect(pmDescription?.toLowerCase()).toContain("project-manager");
+      expect(pmSource).toContain("name: pm");
+      expect(pmDescription).toMatch(/\bpm\b/i);
     } finally {
       process.chdir(previousCwd);
       rmSync(root, { recursive: true, force: true });

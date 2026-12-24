@@ -155,8 +155,8 @@ describe("issue per-verb input contracts", () => {
       { id: "issue.show", input: { id: "I-000001", limit: 1 }, field: "limit" },
       { id: "issue.list", input: { discard: true }, field: "discard" },
       { id: "issue.list", input: { expect: 1 }, field: "expect" },
-      { id: "issue.add", input: { actor: "project-manager", payload: capture(), offset: 1 }, field: "offset" },
-      { id: "issue.add", input: { actor: "project-manager", payload: capture(), project: "proj-a" }, field: "project" },
+      { id: "issue.add", input: { actor: "pm", payload: capture(), offset: 1 }, field: "offset" },
+      { id: "issue.add", input: { actor: "pm", payload: capture(), project: "proj-a" }, field: "project" },
     ];
     for (const entry of cases) {
       const root = mkdtempSync(path.join(nodeOs.tmpdir(), "issue-contract-reject-"));
@@ -180,7 +180,7 @@ describe("issue per-verb input contracts", () => {
     const listed = await executeCommand("issue.list", base, context);
     expect(listed).toMatchObject({ status: "ok", code: "issue.list.ok" });
 
-    const added = await executeCommand("issue.add", { ...base, actor: "project-manager", payload: capture() }, context);
+    const added = await executeCommand("issue.add", { ...base, actor: "pm", payload: capture() }, context);
     expect(added.status).toBe("ok");
     if (added.status !== "ok") return;
     const addedData = added.data;
@@ -195,7 +195,7 @@ describe("issue per-verb input contracts", () => {
     expect(exported).toMatchObject({ status: "ok", data: { id: seed.issueId } });
 
     const triaged = await executeCommand("issue.triage", {
-      ...base, id: seed.issueId, actor: "project-manager", expect: seed.revision,
+      ...base, id: seed.issueId, actor: "pm", expect: seed.revision,
       payload: { reason: "reclassify", severity: "low" },
     }, context);
     expect(triaged).toMatchObject({ status: "ok", code: "issue.triage.ok" });
@@ -212,7 +212,7 @@ describe("issue per-verb input contracts", () => {
       || !("storeRevision" in pageData) || typeof pageData.storeRevision !== "number") throw new Error("issue.list returned no store revision");
     const storeRevision = pageData.storeRevision;
     const moved = await executeCommand("issue.move", {
-      ...base, id: seed.issueId, actor: "project-manager", expect: triageRevision, expectStore: storeRevision,
+      ...base, id: seed.issueId, actor: "pm", expect: triageRevision, expectStore: storeRevision,
       toAuthority: "github.com/acme/never-created-authority",
       payload: { reason: "cross-authority move" },
     }, context);
@@ -220,7 +220,7 @@ describe("issue per-verb input contracts", () => {
     expect(moved.code).not.toBe("command.invalid-input");
 
     const discard = await executeCommand("issue.move", {
-      ...base, id: seed.issueId, actor: "project-manager", expect: triageRevision + 1, discard: true,
+      ...base, id: seed.issueId, actor: "pm", expect: triageRevision + 1, discard: true,
       toAuthority: "github.com/acme/never-created-authority",
       payload: { reason: "abandon a staged move" },
     }, context);
@@ -233,7 +233,7 @@ describe("issue per-verb input contracts", () => {
     };
     const file = path.join(context.cwd, "batch.json");
     writeFileSync(file, JSON.stringify(manifest));
-    const batch = await executeCommand("issue.batch", { ...base, file, actor: "project-manager", operationId: "contract-batch" }, context);
+    const batch = await executeCommand("issue.batch", { ...base, file, actor: "pm", operationId: "contract-batch" }, context);
     expect(batch).toMatchObject({ status: "ok", code: "issue.batch.ok" });
     expect(existsSync(file)).toBe(true);
   }, 60_000);

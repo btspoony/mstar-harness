@@ -43,6 +43,12 @@ import {
   type QcReviewerParam,
   type RoleMappingEntry,
 } from "../src/domains/lint/roles.js";
+import {
+  CANONICAL_ROLE_IDS,
+  COORDINATOR_SEAT,
+  LAYER0_IDENTITIES,
+  LEAD_IDENTITIES,
+} from "../src/domains/lint/role-inventory.js";
 import { registeredPackSkills } from "../src/domains/lint/task-packs.js";
 import type { GateResult } from "../src/kernel/core.js";
 
@@ -118,6 +124,22 @@ test("ROLE_MAPPING mirrors mstar-roles SSOT: code-reviewer → references/code-r
   expect(ROLE_MAPPING.find((m) => m.agentId === "code-reviewer")?.reference).toBe("references/code-reviewer.md");
 });
 
+test("ROLE_MAPPING is the 12-leaf inventory matching agents/*.md with Layer 0 identities exported", () => {
+  const agentsDir = join(import.meta.dir, "..", "..", "..", "agents");
+  const agentIds = readdirSync(agentsDir)
+    .filter((entry) => entry.endsWith(".md"))
+    .map((entry) => entry.replace(/\.md$/, ""))
+    .sort();
+  expect(ROLE_MAPPING.map((row) => row.agentId).sort()).toEqual(agentIds);
+  expect(ROLE_MAPPING).toHaveLength(12);
+  expect(ROLE_MAPPING.map((row) => row.agentId)).toContain("code-reviewer");
+  expect(ROLE_MAPPING.map((row) => row.agentId)).not.toContain("project-manager");
+  expect(CANONICAL_ROLE_IDS).toEqual(ROLE_MAPPING.map((row) => row.agentId));
+  expect(LAYER0_IDENTITIES).toEqual(["orche", "mgr", "pm", "drt"]);
+  expect(LEAD_IDENTITIES).toEqual(["orche", "mgr", "pm"]);
+  expect(COORDINATOR_SEAT).toBe("pm");
+});
+
 // ---------------------------------------------------------------------------
 // validateRoleMapping
 // ---------------------------------------------------------------------------
@@ -128,6 +150,7 @@ describe("validateRoleMapping", () => {
     () => {
       const rolesDir = join(CORPUS as string, "mstar-roles");
       const result = validateRoleMapping(rolesDir);
+      // see docs/adr/implemented/architecture/2026-12-24-layer0-identity-unification.md
       expect(result.ok).toBe(true);
       expect(result.violations).toEqual([]);
     },
@@ -204,7 +227,7 @@ describe("validateRoleMapping", () => {
     const dir = tmpRoot("roles-partial-");
     try {
       mkdirSync(join(dir, "references"), { recursive: true });
-      for (const f of ["project-manager.md", "architect.md", "frontend-dev.md"]) {
+      for (const f of ["prototyper.md", "architect.md", "frontend-dev.md"]) {
         writeFileSync(join(dir, "references", f), "# fixture\n");
       }
       const result = validateRoleMapping(dir);
@@ -391,37 +414,41 @@ describe("validateRoleMapping", () => {
 
 describe("lintLoadOrder", () => {
   test.skipIf(CORPUS === null)(
-    "real corpus: topics retain core-first except Layer 3 pure domain methods and the roles hub bootstrap",
+    "real corpus: topics keep core-first; Layer 0 thin entries, Layer 3 methods and the roles hub bootstrap pass",
     () => {
       const corpus = CORPUS as string;
       const registered = registeredPackSkills(corpus);
+      const layer0 = ["orche", "mgr", "pm", "pm-iteration", "drt"];
       const record: Record<string, string> = {};
       for (const entry of readdirSync(corpus)) {
         const dir = join(corpus, entry);
         if (!statSync(dir).isDirectory()) continue;
-        if (!entry.startsWith("mstar-") && !registered.has(entry)) continue;
+        if (!entry.startsWith("mstar-") && !registered.has(entry) && !layer0.includes(entry)) continue;
         const skillMd = join(dir, "SKILL.md");
         if (existsSync(skillMd)) record[entry] = readFileSync(skillMd, "utf8");
       }
       expect(Object.keys(record).length).toBeGreaterThan(0);
-      expect(Object.keys(record)).toContain("orche");
+      for (const name of layer0) expect(Object.keys(record)).toContain(name);
       const result = lintLoadOrder(record, registered);
       expect(result.ok).toBe(true);
       expect(result.violations).toEqual([]);
     },
   );
 
-  test.skipIf(CORPUS === null)("corpus orche bounded-boot declaration is enforced", () => {
-    const orcheText = readFileSync(join(CORPUS as string, "orche", "SKILL.md"), "utf8");
-    for (const [label, mutated] of [
-      ["marker", orcheText.replace("Standalone task pack:", "Pack:")],
-      ["closure", orcheText.replace("skill=orche", "skill=orche-copy")],
-      ["excluded", orcheText.replace("excluded=mstar-harness-core+mstar-roles+mstar-host", "excluded=mstar-roles+mstar-host")],
-    ] as const) {
-      expect(mutated, label).not.toBe(orcheText);
-      const result = lintLoadOrder({ orche: mutated }, new Set(["orche"]));
-      expect(violationsOf(result), label).toContain("roles.loadorder.standalone.missing");
+  test.skipIf(CORPUS === null)("corpus Layer 0 thin entries pass lintLoadOrder without core-first or a pack closure", () => {
+    const corpus = CORPUS as string;
+    const record: Record<string, string> = {};
+    for (const name of ["orche", "mgr", "pm", "pm-iteration", "drt"]) {
+      record[name] = readFileSync(join(corpus, name, "SKILL.md"), "utf8");
     }
+    const result = lintLoadOrder(record, registeredPackSkills(corpus));
+    expect(result.ok).toBe(true);
+    expect(result.violations).toEqual([]);
+    const orche = record.orche ?? "";
+    const mgr = record.mgr ?? "";
+    expect(orche).not.toContain("Closure:");
+    expect(orche).not.toContain("mstar-harness-core");
+    expect(mgr).not.toContain("mstar-harness-core");
   });
 
   test("mstar-harness-core itself is exempt (no self-declaration)", () => {
@@ -723,27 +750,37 @@ describe("lintLoadOrder", () => {
     expect(violationsOf(result)).toEqual(["roles.loadorder.standalone.missing"]);
   });
 
-  const ORCH_PACK =
+  const NON_TOPIC_PACK =
     "## Load Order\n\n" +
     "- Standalone task pack: lifecycle or authorization needs are an escalation \u2014 stop and hand off to the lead entry.\n" +
-    "- Closure: `skill=orche; unconditional=SKILL.md; excluded=mstar-harness-core+mstar-roles+mstar-host`\n";
+    "- Closure: `skill=custom-pack; unconditional=SKILL.md; excluded=mstar-harness-core+mstar-roles+mstar-host`\n";
 
-  test("registered non-mstar pack orche receives the bounded-boot checks", () => {
-    expect(lintLoadOrder({ orche: ORCH_PACK }, new Set(["orche"]))).toEqual({ ok: true, violations: [] });
-    const missing = ORCH_PACK.replace("excluded=mstar-harness-core+mstar-roles+mstar-host", "excluded=mstar-roles+mstar-host");
-    expect(violationsOf(lintLoadOrder({ orche: missing }, new Set(["orche"])))).toContain("roles.loadorder.standalone.missing");
-    const contradiction = `${ORCH_PACK}- On escalation load \`mstar-harness-core\`.\n`;
-    expect(violationsOf(lintLoadOrder({ orche: contradiction }, new Set(["orche"])))).toEqual([
+  test("registered non-mstar direct pack receives the bounded-boot checks", () => {
+    expect(lintLoadOrder({ "custom-pack": NON_TOPIC_PACK }, new Set(["custom-pack"]))).toEqual({ ok: true, violations: [] });
+    const missing = NON_TOPIC_PACK.replace("excluded=mstar-harness-core+mstar-roles+mstar-host", "excluded=mstar-roles+mstar-host");
+    expect(violationsOf(lintLoadOrder({ "custom-pack": missing }, new Set(["custom-pack"])))).toContain(
+      "roles.loadorder.standalone.missing",
+    );
+    const contradiction = `${NON_TOPIC_PACK}- On escalation load \`mstar-harness-core\`.\n`;
+    expect(violationsOf(lintLoadOrder({ "custom-pack": contradiction }, new Set(["custom-pack"])))).toEqual([
       "roles.loadorder.standalone.contradiction",
     ]);
-    const unregistered = lintLoadOrder({ "orche-copy": ORCH_PACK.replaceAll("skill=orche", "skill=orche-copy") }, new Set(["orche"]));
+    const unregistered = lintLoadOrder(
+      { orche: NON_TOPIC_PACK.replaceAll("skill=custom-pack", "skill=orche") },
+      new Set(),
+    );
     expect(violationsOf(unregistered)).toEqual(["roles.loadorder.standalone.unregistered"]);
-    const bare = lintLoadOrder({ orche: "## Load Order\n\nNo pack declaration.\n" }, new Set(["orche"]));
+    const bare = lintLoadOrder({ "custom-pack": "## Load Order\n\nNo pack declaration.\n" }, new Set(["custom-pack"]));
     expect(violationsOf(bare)).toContain("roles.loadorder.standalone.missing");
   });
 
+  test("orche is a non-pack Layer 0 thin entry with no closure declaration", () => {
+    const result = lintLoadOrder({ orche: "## Load Order\n\nOn demand: `references/report.md`.\n" });
+    expect(result).toEqual({ ok: true, violations: [] });
+  });
+
   test("unrelated non-mstar skill without a pack declaration is not subject to topic rules", () => {
-    const result = lintLoadOrder({ "grill-me": "# Grill\n## Workflow\nDo the thing.\n" }, new Set(["orche"]));
+    const result = lintLoadOrder({ "grill-me": "# Grill\n## Workflow\nDo the thing.\n" }, new Set(["custom-pack"]));
     expect(result.ok).toBe(true);
     expect(result.violations).toEqual([]);
   });

@@ -89,11 +89,11 @@ async function seedIssue(context: StoreContext, title: string, severity: Capture
     sourceIdentity: title, rootCauseKey: title, acceptanceKey: title, occurrenceKey: title,
     sourceKind: "test", location: "dashboard-server.test.ts", observedBehavior: title,
     evidence: ["isolated fixture"], discoveredAt: RECORDED_AT,
-  }, { actor: "project-manager", operationId: `capture-${title}` });
+  }, { actor: "pm", operationId: `capture-${title}` });
   if (resolved) {
     await closeIssue(context, captured.issueId, "resolved", {
       reason: "Fixture acceptance met", references: ["fixture"], alignmentRef: "QA gate: Approve — fixture",
-    }, { actor: "project-manager", operationId: `close-${title}`, expectedRevision: captured.revision });
+    }, { actor: "pm", operationId: `close-${title}`, expectedRevision: captured.revision });
   }
 }
 

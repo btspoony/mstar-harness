@@ -241,15 +241,15 @@ describe("findingsCleanupGate \u2014 authoritative linked open issues (G2a)", ()
     await activeLane(context);
     const medium = await captureIssue(context, finding("occ-medium"), {
       operationId: "cap-medium",
-      actor: "project-manager",
+      actor: "pm",
     });
     const critical = await captureIssue(context, finding("occ-critical", { severity: "critical" }), {
       operationId: "cap-critical",
-      actor: "project-manager",
+      actor: "pm",
     });
     const unlinked = await captureIssue(context, finding("occ-unlinked"), {
       operationId: "cap-unlinked",
-      actor: "project-manager",
+      actor: "pm",
     });
     await linkPlanRow(context, medium.issueId, "plan-a");
     await linkPlanRow(context, critical.issueId, "plan-a");
@@ -278,25 +278,25 @@ describe("findingsCleanupGate \u2014 authoritative linked open issues (G2a)", ()
     await activeLane(context);
     const captured = await captureIssue(context, finding("unscoped-label"), {
       operationId: "cap-unscoped-label",
-      actor: "project-manager",
+      actor: "pm",
     });
     await linkIssue(context, captured.issueId, { kind: "plan", target: "plan-a" }, {
-      operationId: "unscoped-link", actor: "project-manager", expectedRevision: captured.revision,
+      operationId: "unscoped-link", actor: "pm", expectedRevision: captured.revision,
     });
     expect((await findingsCleanupGate(context, "plan-a", { mode: "zero-residual" })).ok).toBe(true);
 
     const scoped = await captureIssue(context, finding("scoped-link"), {
       operationId: "cap-scoped-link",
-      actor: "project-manager",
+      actor: "pm",
     });
     await linkIssueScoped(context, scoped.issueId, { kind: "plan", target: "plan-b" }, {
-      operationId: "scoped-link", actor: "project-manager", expectedRevision: scoped.revision,
+      operationId: "scoped-link", actor: "pm", expectedRevision: scoped.revision,
     });
     expect((await findingsCleanupGate(context, "plan-b", { mode: "zero-residual" })).violations).toHaveLength(1);
 
     const historical = await captureIssue(context, finding("historical-link"), {
       operationId: "cap-historical-link",
-      actor: "project-manager",
+      actor: "pm",
     });
     await linkPlanRow(context, historical.issueId, "plan-a");
     expect((await findingsCleanupGate(context, "plan-a", { mode: "zero-residual" })).violations).toHaveLength(1);
@@ -307,7 +307,7 @@ describe("findingsCleanupGate \u2014 authoritative linked open issues (G2a)", ()
     await activeLane(context);
     const captured = await captureIssue(context, finding("occ-closed"), {
       operationId: "cap-closed",
-      actor: "project-manager",
+      actor: "pm",
     });
     await linkPlanRow(context, captured.issueId, "plan-a");
     expect((await findingsCleanupGate(context, "plan-a", { mode: "zero-residual" })).ok).toBe(false);
@@ -352,7 +352,7 @@ describe("collaboration findings observation \u2014 complete scoped evidence", (
 
     const local = await captureIssue(context, finding("legacy-provenance", { severity: "critical" }), {
       operationId: "cap-legacy-provenance",
-      actor: "project-manager",
+      actor: "pm",
     });
     await linkPlanRow(context, local.issueId, "plan-a");
     const legacy = await observePlanFindings(context, "plan-a");
@@ -368,10 +368,10 @@ describe("collaboration findings observation \u2014 complete scoped evidence", (
 
     const critical = await captureIssue(context, finding("observe-critical", { severity: "critical" }), {
       operationId: "cap-observe-critical",
-      actor: "project-manager",
+      actor: "pm",
     });
     await linkIssueScoped(context, critical.issueId, { kind: "plan", target: "plan-a" }, {
-      operationId: "link-observe-critical", actor: "project-manager", expectedRevision: critical.revision,
+      operationId: "link-observe-critical", actor: "pm", expectedRevision: critical.revision,
     });
     expect((await findingsCleanupGate(context, "plan-a", { mode: "allow-residual" })).violations.map((violation) => violation.code))
       .toEqual(["findings.allow-residual-critical"]);
@@ -391,10 +391,10 @@ describe("collaboration findings observation \u2014 complete scoped evidence", (
 
     const issue = await captureIssue(context, finding("observe-later"), {
       operationId: "cap-observe-later",
-      actor: "project-manager",
+      actor: "pm",
     });
     await linkIssueScoped(context, issue.issueId, { kind: "plan", target: "plan-a" }, {
-      operationId: "link-observe-later", actor: "project-manager", expectedRevision: issue.revision,
+      operationId: "link-observe-later", actor: "pm", expectedRevision: issue.revision,
     });
     const second = await observePlanFindings(context, "plan-a");
     expect(second.revision).toBeGreaterThan(first.revision);
@@ -409,17 +409,17 @@ describe("collaboration gate evidence", () => {
     await activeLane(context);
     const medium = await captureIssue(context, finding("gate-evidence-medium"), {
       operationId: "cap-gate-evidence-medium",
-      actor: "project-manager",
+      actor: "pm",
     });
     const critical = await captureIssue(context, finding("gate-evidence-critical", { severity: "critical" }), {
       operationId: "cap-gate-evidence-critical",
-      actor: "project-manager",
+      actor: "pm",
     });
     await linkIssueScoped(context, medium.issueId, { kind: "plan", target: "plan-a" }, {
-      operationId: "link-gate-evidence-medium", actor: "project-manager", expectedRevision: medium.revision,
+      operationId: "link-gate-evidence-medium", actor: "pm", expectedRevision: medium.revision,
     });
     await linkIssueScoped(context, critical.issueId, { kind: "plan", target: "plan-a" }, {
-      operationId: "link-gate-evidence-critical", actor: "project-manager", expectedRevision: critical.revision,
+      operationId: "link-gate-evidence-critical", actor: "pm", expectedRevision: critical.revision,
     });
 
     const allow = await findingsCleanupGate(context, "plan-a", { mode: "allow-residual" });
@@ -451,10 +451,10 @@ describe("collaboration gate evidence", () => {
 
     const issue = await captureIssue(context, finding("gate-evidence-drift"), {
       operationId: "cap-gate-evidence-drift",
-      actor: "project-manager",
+      actor: "pm",
     });
     await linkIssueScoped(context, issue.issueId, { kind: "plan", target: "plan-a" }, {
-      operationId: "link-gate-evidence-drift", actor: "project-manager", expectedRevision: issue.revision,
+      operationId: "link-gate-evidence-drift", actor: "pm", expectedRevision: issue.revision,
     });
     await expect(assertPlanFindingsCurrent(context, observed)).rejects.toMatchObject({
       code: "collaboration.observation-stale",
@@ -470,7 +470,7 @@ describe("listIssues / getIssue \u2014 a staged lane is not queryable as read au
     await activeLane(context);
     const captured = await captureIssue(context, finding("occ-staged-read"), {
       operationId: "cap-staged-read",
-      actor: "project-manager",
+      actor: "pm",
     });
     await withCollaborationWrite(context, (handle) => {
       handle.db.prepare("update collaboration_meta set authority_state = 'staged' where id = 1").run();

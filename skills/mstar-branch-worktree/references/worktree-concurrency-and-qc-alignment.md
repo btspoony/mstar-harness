@@ -2,7 +2,7 @@
 
 **首要场景是开发阶段（L2；迭代多 plan 时另见上文 L1）**：多条可写流 **并发** 改 **同一仓库** 时，用 worktree 做 **写入侧目录隔离**。派发前清单 → **`references/parallel-writable-pre-dispatch.md`**。下列规则针对该类开发并发；**QC / PM Acceptance 阶段的检出约定**见下一小节。
 
-当 **`project-manager` 在同一调度轮次内并发启动多个** subagent（含宿主侧「并行 Task / 并行 subagent」），且 **≥2 个承接方**可能对 **同一 Git 仓库的同一工作区（同一 cwd 检出目录）**产生写文件或 `git commit` 级改动时：
+当 **`pm` 在同一调度轮次内并发启动多个** subagent（含宿主侧「并行 Task / 并行 subagent」），且 **≥2 个承接方**可能对 **同一 Git 仓库的同一工作区（同一 cwd 检出目录）**产生写文件或 `git commit` 级改动时：
 
 - **必须**为每条并发写流使用 **独立检出目录**：优先使用宿主原生 worktree/checkout 隔离能力；没有原生能力时使用 `git worktree`，并按本 skill 的目录、分支和 QC/PM Acceptance 对齐规则执行。
 - **必须**与既有分支门禁一致：每个可写承接方的 Assignment 仍须含 PM 已批准的 **`working_branch`** / **`branch_policy`**；在某一 worktree 内 **不得**擅自 `checkout` 到未授权分支或私自新建分支。
@@ -56,7 +56,7 @@ Before QC dispatch and PM Acceptance, record implementation-aligned `worktree_pa
 
 - Parallel QC runs no test/build/install/lint/typecheck in the shared checkout. L3 uses diff/log/show/Read/Grep; runtime evidence belongs to L1/ops and the narrow PM acceptance-check exception → `mstar-review-qc/references/review-responsibility-boundaries.md`.
 - QC **报告落盘**默认仅限 Assignment 指定的 `{SDD_DIR}/review/`；上述约定保证 `git diff`、`git log` 与所读文件与**待合并 feature** 一致。PM 另行提交主 plan gate summary / 经 `mstar plan issue-add` 捕获确认 findings 到 collaboration issue store；历史 project register 仅迁移历史（当前 6.0 构建无 reader）。
-- PM Acceptance verifies that same locked scope and checkout before any bounded direct check → `mstar-roles/references/project-manager/acceptance.md`. Report-only work without path dependencies states its actual verification environment.
+- PM Acceptance verifies that same locked scope and checkout before any bounded direct check → `skills/pm/references/acceptance.md`. Report-only work without path dependencies states its actual verification environment.
 - Any evidence-producing writable specialist track still obeys the existing worktree-isolation rules; PM acceptance never authors test code.
 
 派发前清单与常见反模式 → **`references/parallel-writable-pre-dispatch.md`**。

@@ -82,7 +82,7 @@ const MARKED_RECORD: ProviderIssueRecord = {
         eventId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
         fromDisposition: "resolved",
         toDisposition: "open",
-        actor: "project-manager",
+        actor: "pm",
         occurredAt: AT,
         recordedAt: AT,
         reason: "Reopened by review",

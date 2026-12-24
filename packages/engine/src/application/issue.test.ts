@@ -171,7 +171,7 @@ function baseInput(overrides: Partial<CaptureInput> = {}): CaptureInput {
   };
 }
 
-function mut(operationId: string, actor = "project-manager"): MutationContext {
+function mut(operationId: string, actor = "pm"): MutationContext {
   return { operationId, actor };
 }
 
@@ -194,7 +194,7 @@ describe("collaboration issues", () => {
       context,
       captured.issueId,
       { severity: "medium", reason: "reclassified" },
-      { operationId: "collab-triage", actor: "project-manager", expectedRevision: captured.revision },
+      { operationId: "collab-triage", actor: "pm", expectedRevision: captured.revision },
     );
     expect(triaged.storeRevision).toBe(2);
     expect(await collaborationRevision(context)).toBe(2);
@@ -204,7 +204,7 @@ describe("collaboration issues", () => {
       captured.issueId,
       "resolved",
       { reason: "accepted", references: ["qa/run.md"], alignmentRef: "QA gate: Approve" },
-      { operationId: "collab-close", actor: "project-manager", expectedRevision: triaged.revision },
+      { operationId: "collab-close", actor: "pm", expectedRevision: triaged.revision },
     );
     expect(await collaborationRevision(context)).toBe(3);
     expect(await readCollab(context, (db) => db.prepare("select count(*) as n from issues").get())).toEqual({ n: 1 });
@@ -240,7 +240,7 @@ describe("collaboration issues", () => {
         { milestoneId: milestone.milestoneId, reason: "wrong lane" },
         {
           operationId: "cas-move",
-          actor: "project-manager",
+          actor: "pm",
           expectedRevision: captured.revision,
           expectedStoreRevision: executionRevision,
         },
@@ -400,7 +400,7 @@ const input = {
   evidence: ["stack: TypeError"],
   discoveredAt: "2026-09-18T10:00:00.000Z",
 };
-const receipt = await captureIssue(context, input, { operationId, actor: "project-manager" });
+const receipt = await captureIssue(context, input, { operationId, actor: "pm" });
 process.stdout.write(JSON.stringify(receipt));
 `,
     );
@@ -448,7 +448,7 @@ const input = {
   evidence: [],
   discoveredAt: "2026-09-18T10:00:00.000Z",
 };
-const receipt = await captureIssue(context, input, { operationId, actor: "project-manager" });
+const receipt = await captureIssue(context, input, { operationId, actor: "pm" });
 process.stdout.write(JSON.stringify(receipt));
 `,
     );
@@ -896,7 +896,7 @@ async function liveAuthority(name: string): Promise<LiveAuthority> {
 }
 
 function pmMut(_authority: LiveAuthority, operationId: string, extra: Partial<MutationContext> = {}): MutationContext {
-  return { operationId, actor: "project-manager", ...extra };
+  return { operationId, actor: "pm", ...extra };
 }
 
 
@@ -1011,24 +1011,24 @@ describe("issue dispositions, revisions, and relations", () => {
     const resolvedIssue = await captureIssue(context, baseInput(), mut("actor-only-resolved"));
     const resolved = await closeIssue(context, resolvedIssue.issueId, "resolved", {
       reason: "acceptance verified", references: ["qa/run.md"], alignmentRef: "QA gate: Approve",
-    }, { operationId: "actor-only-close-resolved", actor: "project-manager", expectedRevision: resolvedIssue.revision });
+    }, { operationId: "actor-only-close-resolved", actor: "pm", expectedRevision: resolvedIssue.revision });
     expect((await getIssue(context, resolved.issueId)).disposition).toBe("resolved");
 
     const target = await captureIssue(context, baseInput({ occurrenceKey: "target", rootCauseKey: "target" }), mut("actor-only-target"));
     const issue = await captureIssue(context, baseInput({ occurrenceKey: "triage", rootCauseKey: "triage" }), mut("actor-only-triage-seed"));
     const triaged = await triageIssue(context, issue.issueId, { severity: "medium", reason: "reclassified" }, {
-      operationId: "actor-only-triage", actor: "project-manager", expectedRevision: issue.revision,
+      operationId: "actor-only-triage", actor: "pm", expectedRevision: issue.revision,
     });
     const linked = await Reflect.apply(linkIssueFromIndex, undefined, [
       context,
       issue.issueId,
       { kind: "plan", target: "unregistered-plan-label" },
-      { operationId: "actor-only-link", actor: "project-manager", expectedRevision: triaged.revision },
+      { operationId: "actor-only-link", actor: "pm", expectedRevision: triaged.revision },
       { origin: "scoped" },
     ]);
     const superseded = await closeIssue(context, issue.issueId, "superseded", {
       reason: "replaced", canonicalIssueId: target.issueId,
-    }, { operationId: "actor-only-supersede", actor: "project-manager", expectedRevision: linked.revision });
+    }, { operationId: "actor-only-supersede", actor: "pm", expectedRevision: linked.revision });
 
     expect(superseded.revision).toBe(issue.revision + 3);
     const detail = await getIssue(context, issue.issueId);
@@ -1040,7 +1040,7 @@ describe("issue dispositions, revisions, and relations", () => {
       origin: "unscoped",
     }));
     expect(detail.severity).toBe("medium");
-    expect(detail.transitions[0]?.actor).toBe("project-manager");
+    expect(detail.transitions[0]?.actor).toBe("pm");
   });
 
   test("non-PM actor still cannot write an issue", async () => {
@@ -1110,11 +1110,11 @@ describe("issue dispositions, revisions, and relations", () => {
       reason: closureReason,
       references: ["qa/reopen.md"],
       alignmentRef: "QA gate: Approve",
-    }, { operationId: "reopen-close", actor: "project-manager", expectedRevision: created.revision });
+    }, { operationId: "reopen-close", actor: "pm", expectedRevision: created.revision });
     const beforeReopen = await listIssues(context, {});
     const reason = "new evidence reopens investigation";
     const reopened = await reopenIssue(context, created.issueId, { reason }, {
-      operationId: "reopen-once", actor: "project-manager", expectedRevision: closed.revision,
+      operationId: "reopen-once", actor: "pm", expectedRevision: closed.revision,
     });
     expect(reopened.revision).toBe(closed.revision + 1);
     expect(reopened.storeRevision).toBe(beforeReopen.storeRevision + 1);
@@ -1130,21 +1130,21 @@ describe("issue dispositions, revisions, and relations", () => {
       toDisposition: "open",
       reason,
       evidence: { reason },
-      actor: "project-manager",
+      actor: "pm",
       issueRevision: reopened.revision,
     });
 
     expect(await reopenIssue(context, created.issueId, { reason }, {
-      operationId: "reopen-once", actor: "project-manager", expectedRevision: closed.revision,
+      operationId: "reopen-once", actor: "pm", expectedRevision: closed.revision,
     })).toEqual(reopened);
     await expect(reopenIssue(context, created.issueId, { reason: "again" }, {
-      operationId: "reopen-open-guard", actor: "project-manager", expectedRevision: reopened.revision,
+      operationId: "reopen-open-guard", actor: "pm", expectedRevision: reopened.revision,
     })).rejects.toMatchObject({
       code: "issue.invalid-disposition",
       message: "[issue.invalid-disposition] Only terminal\u2192open is accepted; open cannot transition to open",
     });
     await expect(reopenIssue(context, created.issueId, { reason }, {
-      operationId: "reopen-stale", actor: "project-manager", expectedRevision: closed.revision,
+      operationId: "reopen-stale", actor: "pm", expectedRevision: closed.revision,
     })).rejects.toMatchObject({ code: "issue.revision-conflict" });
     const again = await getIssue(context, created.issueId);
     expect({ ...again, collaboration: { ...again.collaboration, asOf: "same" } }).toEqual({
@@ -1222,7 +1222,7 @@ describe("issue dispositions, revisions, and relations", () => {
     let refusal: unknown;
     try {
       await closeIssue(context, created.issueId, "obsolete", { reason: "gone", references: [] }, {
-        operationId: "obsolete-no-refs", actor: "project-manager", expectedRevision: created.revision,
+        operationId: "obsolete-no-refs", actor: "pm", expectedRevision: created.revision,
       });
     } catch (error) {
       refusal = error;
@@ -1232,7 +1232,7 @@ describe("issue dispositions, revisions, and relations", () => {
     // A blank reference is no reference.
     await expect(
       closeIssue(context, created.issueId, "obsolete", { reason: "gone", references: ["   "] }, {
-        operationId: "obsolete-blank-ref", actor: "project-manager", expectedRevision: created.revision,
+        operationId: "obsolete-blank-ref", actor: "pm", expectedRevision: created.revision,
       }),
     ).rejects.toMatchObject({ code: "issue.invalid-disposition" });
     // A canonical issue is a different claim than "the subject is gone". Every
@@ -1245,7 +1245,7 @@ describe("issue dispositions, revisions, and relations", () => {
     ] as const) {
       await expect(
         closeIssue(context, created.issueId, "obsolete", { ...evidence, canonicalIssueId }, {
-          operationId, actor: "project-manager", expectedRevision: created.revision,
+          operationId, actor: "pm", expectedRevision: created.revision,
         }),
       ).rejects.toMatchObject({ code: "issue.invalid-disposition" });
     }
@@ -1257,7 +1257,7 @@ describe("issue dispositions, revisions, and relations", () => {
     expect(untouched.transitions).toEqual([]);
 
     const closed = await closeIssue(context, created.issueId, "obsolete", evidence, {
-      operationId: "obsolete-ok", actor: "project-manager", expectedRevision: created.revision,
+      operationId: "obsolete-ok", actor: "pm", expectedRevision: created.revision,
     });
     const detail = await getIssue(context, created.issueId);
     expect(detail.disposition).toBe("obsolete");
@@ -1276,7 +1276,7 @@ describe("issue dispositions, revisions, and relations", () => {
 
     // Reopen stays available, exactly like the other terminal states.
     const reopened = await reopenIssue(context, created.issueId, { reason: "the subject came back" }, {
-      operationId: "obsolete-reopen", actor: "project-manager", expectedRevision: closed.revision,
+      operationId: "obsolete-reopen", actor: "pm", expectedRevision: closed.revision,
     });
     expect((await getIssue(context, created.issueId)).disposition).toBe("open");
     expect(reopened.revision).toBe(closed.revision + 1);
@@ -1641,7 +1641,7 @@ describe("remote issue reads", () => {
         REMOTE_IDS.issueRef,
         "resolved",
         { reason: "native done", references: ["native-status"], alignmentRef: "fixture" },
-        { operationId: crypto.randomUUID(), actor: "project-manager" },
+        { operationId: crypto.randomUUID(), actor: "pm" },
       ),
     ).rejects.toMatchObject({ code: "issue.revision-conflict" });
     await expect(
@@ -1650,7 +1650,7 @@ describe("remote issue reads", () => {
         REMOTE_IDS.issueRef,
         "resolved",
         { reason: "native done", references: ["native-status"], alignmentRef: "fixture" },
-        { operationId: crypto.randomUUID(), actor: "project-manager", expectedRevision: 1 },
+        { operationId: crypto.randomUUID(), actor: "pm", expectedRevision: 1 },
       ),
     ).rejects.toMatchObject({ code: "remote.effect-pending" });
   });
@@ -1880,7 +1880,7 @@ describe("cross-authority relations", () => {
     await bareLane(hopOne, "p-dest");
     await moveAcrossAuthorities(context, {
       operationId: "move-out",
-      actor: "project-manager",
+      actor: "pm",
       sourceIssueId: moving.issueId,
       destinationAuthority: hopOne,
       reason: "to the other authority",
@@ -1911,7 +1911,7 @@ describe("cross-authority relations", () => {
     activate(boundContext);
     await moveAcrossAuthorities(boundContext, {
       operationId: "move-back",
-      actor: "project-manager",
+      actor: "pm",
       sourceIssueId: admittedId,
       destinationAuthority: resolveCollaborationLocation(context).repoKey,
       reason: "back to the first authority",

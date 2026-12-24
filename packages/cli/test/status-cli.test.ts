@@ -91,7 +91,7 @@ function seedIssueStore(dir: string, severity = "high"): string {
   const payloadPath = join(dir, "capture.json");
   writeFileSync(payloadPath, JSON.stringify(captureInputOf("occ-1", severity)), "utf8");
   const added = runCli([
-    "issue", "add", "--harness", dir, "--operation-id", "slice4-capture-1", "--actor", "project-manager",
+    "issue", "add", "--harness", dir, "--operation-id", "slice4-capture-1", "--actor", "pm",
     "--file", payloadPath,
   ]);
   expect(added.exitCode).toBe(0);

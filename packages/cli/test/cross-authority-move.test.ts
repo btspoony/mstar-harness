@@ -79,7 +79,7 @@ async function seededRecord(context: StoreContext, title: string): Promise<strin
       evidence: ["repro"],
       discoveredAt: "2026-11-24T00:00:00.000Z",
     },
-    { actor: "project-manager", operationId: `capture-${title}-1-${String(sequence)}` },
+    { actor: "pm", operationId: `capture-${title}-1-${String(sequence)}` },
   );
   await appendOccurrence(
     context,
@@ -93,7 +93,7 @@ async function seededRecord(context: StoreContext, title: string): Promise<strin
       evidence: [],
       discoveredAt: "2026-11-24T00:00:01.000Z",
     },
-    { actor: "project-manager", operationId: `capture-${title}-2-${String(sequence)}` },
+    { actor: "pm", operationId: `capture-${title}-2-${String(sequence)}` },
   );
   await withCollaborationWrite(context, ({ db }) => {
     db.prepare(
@@ -111,13 +111,13 @@ async function withTransitions(context: StoreContext, issueId: string, title: st
     issueId,
     "resolved",
     { reason: "fixed", references: ["qa/evidence.md"], alignmentRef: "QA gate: Approve" },
-    { actor: "project-manager", operationId: `close-${title}-${String(sequence)}`, expectedRevision: opening.revision },
+    { actor: "pm", operationId: `close-${title}-${String(sequence)}`, expectedRevision: opening.revision },
   );
   await reopenIssue(
     context,
     issueId,
     { reason: "regressed" },
-    { actor: "project-manager", operationId: `reopen-${title}-${String(sequence)}`, expectedRevision: closed.revision },
+    { actor: "pm", operationId: `reopen-${title}-${String(sequence)}`, expectedRevision: closed.revision },
   );
 }
 
@@ -168,7 +168,7 @@ async function refusalOf(action: Promise<unknown>): Promise<{ code?: string; det
 function stagedRequest(operationId: string, issueId: string, destination: StoreContext): MoveRequest {
   return {
     operationId,
-    actor: "project-manager",
+    actor: "pm",
     sourceIssueId: issueId,
     destinationAuthority: authorityOf(destination),
     reason: "belongs to the other authority",
@@ -198,7 +198,7 @@ describe("criterion 7 — cross-authority move", () => {
       source,
       moved,
       { relation: "blocks", issueId: staysBehind },
-      { actor: "project-manager", operationId: `link-${String(sequence)}`, expectedRevision: (await getIssue(source, moved)).revision },
+      { actor: "pm", operationId: `link-${String(sequence)}`, expectedRevision: (await getIssue(source, moved)).revision },
     );
     const sourceRef = await issueRefOf(source, moved);
     const countsBefore = await historyCounts(source, moved);
@@ -209,7 +209,7 @@ describe("criterion 7 — cross-authority move", () => {
       source,
       moved,
       { reason: "belongs to the other authority", toAuthority: authorityOf(destination) },
-      { actor: "project-manager", operationId, expectedStoreRevision: await storeRevision(source) },
+      { actor: "pm", operationId, expectedStoreRevision: await storeRevision(source) },
     );
     expect(receipt).toMatchObject({ phase: "published" });
     const landed = receipt.destinationIssueId;
@@ -239,7 +239,7 @@ describe("criterion 7 — cross-authority move", () => {
       source,
       staysBehind,
       { reason: "follows its relation", toAuthority: authorityOf(destination) },
-      { actor: "project-manager", operationId: secondId, expectedStoreRevision: await storeRevision(source) },
+      { actor: "pm", operationId: secondId, expectedStoreRevision: await storeRevision(source) },
     );
     const relatedLanded = second.destinationIssueId;
     if (typeof relatedLanded !== "string") throw new Error("the second move admitted no destination record");
@@ -262,7 +262,7 @@ describe("criterion 7 — cross-authority move", () => {
     expect(stillServed.occurrences).toHaveLength(2);
     const fenced = await refusalOf(
       appendOccurrence(source, issueId, blockedOccurrence("stops-while-staged", `occ-blocked-${String(sequence)}`), {
-        actor: "project-manager",
+        actor: "pm",
         operationId: `occ-blocked-${String(sequence)}`,
       }),
     );
@@ -280,7 +280,7 @@ describe("criterion 7 — cross-authority move", () => {
       destinationLane.close();
     }
     await appendOccurrence(source, issueId, blockedOccurrence("stops-while-staged", `occ-after-discard-${String(sequence)}`), {
-      actor: "project-manager",
+      actor: "pm",
       operationId: `occ-after-discard-${String(sequence)}`,
     });
     expect((await getIssue(source, issueId)).occurrences).toHaveLength(3);
@@ -290,7 +290,7 @@ describe("criterion 7 — cross-authority move", () => {
       source,
       issueId,
       { reason: request.reason, toAuthority: request.destinationAuthority },
-      { actor: "project-manager", operationId: resumedId, expectedStoreRevision: await storeRevision(source) },
+      { actor: "pm", operationId: resumedId, expectedStoreRevision: await storeRevision(source) },
     );
     expect(resumed).toMatchObject({ phase: "published" });
     const landed = resumed.destinationIssueId;
@@ -324,7 +324,7 @@ describe("criterion 7 — cross-authority move", () => {
     expect(rollup.data.recent.map((item) => item.id)).not.toContain(issueId);
     const fenced = await refusalOf(
       appendOccurrence(source, issueId, blockedOccurrence("stops_after_switch", `occ-after-switch-${String(sequence)}`), {
-        actor: "project-manager",
+        actor: "pm",
         operationId: `occ-after-switch-${String(sequence)}`,
       }),
     );
@@ -395,7 +395,7 @@ describe("criterion 7 — cross-authority move", () => {
       clearedLane.close();
     }
     await appendOccurrence(source, issueId, blockedOccurrence("fails_verification", `occ-after-refusal-${String(sequence)}`), {
-      actor: "project-manager",
+      actor: "pm",
       operationId: `occ-after-refusal-${String(sequence)}`,
     });
   }, 120_000);
@@ -417,7 +417,7 @@ describe("criterion 7 — cross-authority move", () => {
         source,
         pendingIssue,
         { reason: "belongs to the other authority", toAuthority: authorityOf(destination) },
-        { actor: "project-manager", operationId: pendingKey, expectedStoreRevision: await storeRevision(source) },
+        { actor: "pm", operationId: pendingKey, expectedStoreRevision: await storeRevision(source) },
       ),
     );
     expect(blocked.code).toBe("collaboration.cutover-not-quiescent");
@@ -438,7 +438,7 @@ describe("criterion 7 — cross-authority move", () => {
     await moveAcrossAuthorities(source, request, "switched");
     const fenced = await refusalOf(
       appendOccurrence(source, pendingIssue, blockedOccurrence("pending_mirror", `occ-after-switch-${String(sequence)}`), {
-        actor: "project-manager",
+        actor: "pm",
         operationId: `occ-after-switch-${String(sequence)}`,
       }),
     );
@@ -466,7 +466,7 @@ describe("criterion 7 — cross-authority move", () => {
       source,
       holder,
       { relation: "blocks", issueId: leaving },
-      { actor: "project-manager", operationId: `link-unresolved-${String(sequence)}`, expectedRevision: (await getIssue(source, holder)).revision },
+      { actor: "pm", operationId: `link-unresolved-${String(sequence)}`, expectedRevision: (await getIssue(source, holder)).revision },
     );
     const leavingRef = await issueRefOf(source, leaving);
     expect((await getIssue(source, holder)).relations).toEqual([
@@ -478,7 +478,7 @@ describe("criterion 7 — cross-authority move", () => {
       source,
       leaving,
       { reason: "belongs to the other authority", toAuthority: authorityOf(destination) },
-      { actor: "project-manager", operationId, expectedStoreRevision: await storeRevision(source) },
+      { actor: "pm", operationId, expectedStoreRevision: await storeRevision(source) },
     );
 
     const unresolved = { fromIssue: holder, relation: "blocks", toIssue: null, toRef: leavingRef, title: null };
@@ -498,7 +498,7 @@ describe("criterion 7 — cross-authority move", () => {
       issueRef: "mstar:issue:22222222-2222-4222-8222-222222222222",
       sourceAuthority: "github.com/org/source",
       destinationAuthority: "github.com/org/dest",
-      actor: "project-manager",
+      actor: "pm",
       reason: "move to GitHub remote authority",
       payloadJson: "{}",
       payloadDigest: "a".repeat(64),

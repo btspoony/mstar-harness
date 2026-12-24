@@ -12,9 +12,9 @@
  * see skills/mstar-harness-core/references/entry-inventory.md
  */
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import {
   CLOSURE_LIMITS,
   parseClosure,
@@ -32,8 +32,8 @@ const INVENTORY = [
   "",
   "| Entry | Mode | View | Closure |",
   "|-------|------|------|---------|",
-  "| `pm` skill | `lead` | `project-manager` | `lead` |",
-  "| `pm-iteration` skill | `lead` | `project-manager` | `lead` |",
+  "| `pm` skill | `lead` | `none` | `lead` |",
+  "| `pm-iteration` skill | `lead` | `none` | `lead` |",
   "| `/amazing-wish` (standalone pack) | `direct · read-only` | `none` | `pack` |",
   "",
 ].join("\n");
@@ -76,19 +76,19 @@ function codes(overrides: Partial<TaskPackInput> = {}): string[] {
   return lintTaskPacks(input(overrides)).violations.map((violation) => violation.code);
 }
 
-const ORCH_CARD =
-  "---\nname: orche\n---\n# Orche\n\n## Entry\n\n" +
+const COORD_PACK_CARD =
+  "---\nname: mstar-coord\n---\n# Coord\n\n## Entry\n\n" +
   "- Mode: `orchestration`; View: none.\n" +
   "- Authority: **Cross-session orchestration only.** Relays one bounded message.\n" +
   "- Escalation: routes to `pm`.\n" +
-  "- Closure: `skill=orche; unconditional=SKILL.md; excluded=mstar-harness-core+mstar-roles+mstar-host; memory=relevant-only`\n\n" +
+  "- Closure: `skill=mstar-coord; unconditional=SKILL.md; excluded=mstar-harness-core+mstar-roles+mstar-host; memory=relevant-only`\n\n" +
   "## Workflow\n\n1. Send one message.\n";
 
-function withOrche(card = ORCH_CARD): Partial<TaskPackInput> {
+function withCoordPack(card = COORD_PACK_CARD): Partial<TaskPackInput> {
   return {
-    inventory: `${INVENTORY}| \`orche\` skill (standalone pack) | \`orchestration\` | \`none\` | \`pack\` |\n`,
-    skills: { "mstar-wish": CLEAN_CARD, orche: card },
-    files: { ...input().files, "skills/orche/SKILL.md": card },
+    inventory: `${INVENTORY}| \`mstar-coord\` skill | \`orchestration\` | \`none\` | \`pack\` |\n`,
+    skills: { "mstar-wish": CLEAN_CARD, "mstar-coord": card },
+    files: { ...input().files, "skills/mstar-coord/SKILL.md": card },
   };
 }
 
@@ -127,18 +127,18 @@ describe("entry inventory", () => {
       "skill:pm-iteration=lead",
       "command:amazing-wish=pack",
     ]);
-    const extras = `${INVENTORY}| \`orche\` skill (standalone pack) | \`orchestration\` | \`none\` | \`pack\` |\n| \`drt\` skill | routed direct | bound View | \`tracked exception\` |\n`;
+    const extras = `${INVENTORY}| \`orche\` skill | \`orchestration\` | \`none\` | \`lead\` |\n| \`drt\` skill | routed direct | bound View | \`tracked exception\` |\n`;
     expect(parseEntryInventory(extras).rows.map((row) => `${row.form}:${row.name}=${row.closure}`)).toEqual([
       "skill:pm=lead",
       "skill:pm-iteration=lead",
       "command:amazing-wish=pack",
-      "skill:orche=pack",
+      "skill:orche=lead",
       "skill:drt=tracked exception",
     ]);
   });
 
   test("an unknown Closure value is malformed, a repeated entry is a duplicate", () => {
-    const unknown = INVENTORY.replace("| `project-manager` | `lead` |", "| `project-manager` | `sometimes` |");
+    const unknown = INVENTORY.replace("| `pm` skill | `lead` | `none` | `lead` |", "| `pm` skill | `lead` | `none` | `sometimes` |");
     const malformed = parseEntryInventory(unknown).violations.find((v) => v.code === "taskpack.inventory.malformed");
     expect(malformed?.message).toContain("expected lead, pack or tracked exception");
     expect(malformed?.message).not.toContain("or drt");
@@ -164,6 +164,30 @@ describe("registration gates", () => {
 
   test("the registered pack with a clean closure passes", () => {
     expect(lintTaskPacks(input())).toEqual({ ok: true, violations: [] });
+  });
+
+  test("orche is a non-pack Layer 0 lead entry requiring no Closure line", () => {
+    const inventory = `${INVENTORY}| \`orche\` skill | \`orchestration\` | \`none\` | \`lead\` |\n`;
+    const orche =
+      "---\nname: orche\n---\n# Orche\n\n## Entry\n\n- Mode: `orchestration`; View: `none`.\n\n" +
+      "## Load Order\n\nOn demand: `references/report.md`, `mstar-dispatch-gates`.\n";
+    const clean = input({
+      inventory,
+      skills: { "mstar-wish": CLEAN_CARD, orche },
+      files: { ...input().files, "skills/orche/SKILL.md": orche },
+    });
+    expect(lintTaskPacks(clean)).toEqual({ ok: true, violations: [] });
+    const stale = orche.replace(
+      "- Mode:",
+      "- Closure: `skill=orche; unconditional=SKILL.md; excluded=mstar-harness-core+mstar-roles+mstar-host`\n- Mode:",
+    );
+    expect(
+      codes({
+        inventory,
+        skills: { "mstar-wish": CLEAN_CARD, orche: stale },
+        files: { ...input().files, "skills/orche/SKILL.md": stale },
+      }),
+    ).toContain("taskpack.inventory.missing");
   });
 
   test("a Closure-bearing router without a pack row is missing", () => {
@@ -340,7 +364,7 @@ describe("closure segments", () => {
     expect(codes({ commands: { "commands/amazing-wish.md": router }, files: { ...input().files, "skills/mstar-wish/SKILL.md": card } })).toContain(
       "taskpack.closure.memory-mode",
     );
-    expect(codes(withOrche())).toEqual([]);
+    expect(codes(withCoordPack())).toEqual([]);
   });
 
   test("a reference token outside [a-z0-9-] fails closed and drops the reference", () => {
@@ -604,6 +628,14 @@ describe("shipped skill graph", () => {
     );
     expect(result.ok).toBe(false);
     expect(result.violations.map((violation) => violation.code)).toEqual(["graph.cycle"]);
+  });
+
+  test("Layer 0 thin-entry Load Order prose adds no unconditional graph edge over the shipped corpus", () => {
+    const shipped = resolve(import.meta.dir, "../../../skills");
+    if (!existsSync(shipped)) return;
+    const corpus = readShippedPackCorpus(shipped);
+    const result = lintShippedSkillGraph(corpus.skills, corpus.commands);
+    expect(result.violations).toEqual([]);
   });
 
   test("a Closure skill= command router contributes its router-to-skill edge", () => {

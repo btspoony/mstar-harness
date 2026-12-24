@@ -90,7 +90,8 @@ A topic skill body without a Load Order heading.
       const assetPath = join(rolesDir, "references", "capability-declarations.json");
       const original = JSON.parse(readFileSync(assetPath, "utf8")) as {
         declarations: Array<{ role_id: string; target: string; chapter?: string }>;
-        leadRoleId?: string;
+        coordinatorSeat?: string;
+        layer0Identities: string[];
       };
 
       const checklist = join(rolesDir, "references", "qc-specialist", "reviewer-checklist.md");
@@ -112,11 +113,19 @@ A topic skill body without a Load Order heading.
       expect(methodRows.some((row) => row.code === "roles.capability.chapter.missing")).toBe(true);
 
       writeFileSync(checklist, readFileSync(checklist, "utf8").replace("## High-risk operations (when", "## High-risk ops (when"));
-      writeFileSync(assetPath, JSON.stringify({ ...original, leadRoleId: undefined }));
+      const withoutCoordinator = { ...original };
+      delete withoutCoordinator.coordinatorSeat;
+      writeFileSync(assetPath, JSON.stringify(withoutCoordinator));
       const missingMetadata = runCli(["roles", "validate", "--roles-dir", rolesDir, "--skills-dir", skillsRoot]);
       expect(missingMetadata.exitCode).toBe(1);
       const metadataRows = (cliEnvelope(missingMetadata, "refused").details as { violations?: Array<{ code: string }> }).violations ?? [];
       expect(metadataRows.some((row) => row.code === "roles.capability.asset.stale")).toBe(true);
+
+      writeFileSync(assetPath, JSON.stringify({ ...original, layer0Identities: ["orche", "mgr", "drt"] }));
+      const staleLayer0 = runCli(["roles", "validate", "--roles-dir", rolesDir, "--skills-dir", skillsRoot]);
+      expect(staleLayer0.exitCode).toBe(1);
+      const layer0Rows = (cliEnvelope(staleLayer0, "refused").details as { violations?: Array<{ code: string }> }).violations ?? [];
+      expect(layer0Rows.some((row) => row.code === "roles.capability.asset.stale")).toBe(true);
     });
   });
 
@@ -269,7 +278,7 @@ describe("mstar roles direct — thin direct startup closure", () => {
     expect(targets).not.toContain("mstar-roles");
     expect(targets).not.toContain("mstar-host");
     expect(targets).not.toContain("mstar-dispatch-gates");
-    expect(data.escalations.map((row) => row.target)).toContain("role:project-manager");
+    expect(data.escalations.map((row) => row.target)).toContain("role:pm");
     expect(data.exit.mode).toBe("read-only");
   });
 
@@ -952,13 +961,13 @@ describe("mstar roles direct — thin direct startup closure", () => {
     expect(standardData.closure.map((row) => row.target)).toContain("mstar-coding-behavior");
   });
 
-  test("PM standard stays lead-only and conflicting preset flags refuse", () => {
+  test("a Layer 0 identity refuses direct binding and conflicting preset flags refuse", () => {
     const pm = runCli(
-      ["roles", "direct", "--role", "project-manager", "--skill-presets", "standard"],
+      ["roles", "direct", "--role", "pm", "--skill-presets", "standard"],
       { cwd: REPO_ROOT },
     );
     expect(pm.exitCode).toBe(1);
-    cliEnvelope(pm, "refused", "roles.direct.lead-role");
+    cliEnvelope(pm, "refused", "roles.binding.layer0-identity");
 
     const conflict = runCli(
       ["roles", "direct", "--role", "code-reviewer", "--skill-presets", "standard", "--preset", "none"],
@@ -1079,12 +1088,12 @@ describe("mstar roles direct — thin direct startup closure", () => {
     });
   });
 
-  test("the lead role and lifecycle intents refuse with the lead recovery", () => {
-    const lead = runCli(["roles", "direct", "--role", "project-manager", "--trigger", "route", ...roots], {
+  test("a Layer 0 identity and lifecycle intents refuse with the recovery", () => {
+    const lead = runCli(["roles", "direct", "--role", "pm", "--trigger", "route", ...roots], {
       cwd: REPO_ROOT,
     });
     expect(lead.exitCode).toBe(1);
-    expect(((cliEnvelope(lead, "refused", "roles.direct.lead-role").details as { fix?: string }).fix)).toContain("pm");
+    expect(((cliEnvelope(lead, "refused", "roles.binding.layer0-identity").details as { fix?: string }).fix)).toContain("pm");
 
     const lifecycle = runCli(
       ["roles", "direct", "--role", "architect", "--trigger", "phase-gate", "--intent", "plan", ...roots],
@@ -1092,7 +1101,7 @@ describe("mstar roles direct — thin direct startup closure", () => {
     );
     expect(lifecycle.exitCode).toBe(1);
     const envelope = cliEnvelope(lifecycle, "refused", "roles.direct.escalate");
-    expect(((envelope.details as { fix?: string }).fix)).toContain("project-manager");
+    expect(((envelope.details as { fix?: string }).fix)).toContain("pm");
   });
 
   test("an unknown request kind refuses with the accepted kind list", () => {

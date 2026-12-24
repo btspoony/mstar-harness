@@ -8,18 +8,15 @@ description: "Role prompt hub and single role-selection authority: identity-firs
 Single role-selection authority (Spec A2); entry/Boot resolution stays in **`mstar-harness-core/references/entry-contract.md`**. Standalone task packs run without this hub unless they need identity/preset resolution.
 
 1. Read this hub and resolve the mapping and parameter tables below.
-2. Read `references/<role>.md` — **identity-first** (mission, scope, NEVER rules before skill lists). Non-PM roles also load `references/_shared/leaf-executor-core.md` (**role-owned**).
-3. Apply Assignment **`Skill presets:`** — explicit `none` ⇒ identity + assignment + role-owned methods only; omitted on a substantive round ⇒ `standard` preset; named preset ⇒ listed members; omitted on a trivial route ⇒ identity only. **Role-owned** methods and evidence obligations always load; `none` grants no delegation and waives no gates. **Unknown preset** or missing identity ⇒ Needs Context / Blocked (never infer `project-manager`).
+2. Read `references/<role>.md` — **identity-first** (mission, scope, NEVER rules before skill lists). Leaf roles also load `references/_shared/leaf-executor-core.md` (**role-owned**).
+3. Apply Assignment **`Skill presets:`** — explicit `none` ⇒ identity + assignment + role-owned methods only; omitted on a substantive round ⇒ `standard` preset; named preset ⇒ listed members; omitted on a trivial route ⇒ identity only. **Role-owned** methods and evidence obligations always load; `none` grants no delegation and waives no gates. **Unknown preset** or missing identity ⇒ Needs Context / Blocked (never infer a lead identity).
 4. When `mstar-harness-core` is loaded, it stays the global lifecycle/authorization authority and wins on conflict.
 5. Resume: reuse loaded identity/contract only when source hashes match; read changed/phase-required material. Expand role parameters before executing.
-
-`project-manager` uses required reading (never preset-gated) → `references/project-manager.md`.
 
 ## Role Reference Mapping
 
 | Agent id | Reference file | Parameterized slots |
 | --- | --- | --- |
-| `project-manager` | `references/project-manager.md` | — |
 | `prototyper` | `references/prototyper.md` | — |
 | `verifier` | `references/verifier.md` | — |
 | `architect` | `references/architect.md` | — |
@@ -39,7 +36,6 @@ Summary only — each role reference owns its named member list and triggers (se
 
 | Role | Preset menu |
 | --- | --- |
-| `project-manager` | `mstar-dispatch-gates`, `mstar-phase-gates`, `mstar-conventions`, `mstar-prepare`, `mstar-solution-options`, `mstar-review-qc`, `mstar-branch-worktree`, `mstar-artifacts`, `mstar-skill-authoring`, `mstar-prose` (on demand), `mstar-iteration`, `mstar-pr-loop` (explicit / `reviewed-auto`), `mstar-knowledge`, `mstar-use-cli`; + `references/project-manager/acceptance.md`, `mstar-delivery`, `mstar-artifacts/references/workflow-close.md` |
 | `fullstack-dev*`, `frontend-dev` | `mstar-coding-behavior`, `mstar-dispatch-gates`, `mstar-branch-worktree`, `mstar-solution-options`, `mstar-conventions`, `mstar-design-md`, `mstar-design-system`, `mstar-verification`, `mstar-use-cli` |
 | `qc-specialist*` | `mstar-branch-worktree`, `mstar-artifacts`, `mstar-coding-behavior`, `mstar-design-md`, `mstar-design-system`, `mstar-use-cli` (role-owned: `references/qc-specialist/`) |
 | `architect` | `mstar-phase-gates`, `mstar-doc-corpus`, `mstar-artifacts`, `mstar-solution-options`, `mstar-design-md`, `mstar-knowledge`, `mstar-use-cli` |
@@ -49,6 +45,8 @@ Summary only — each role reference owns its named member list and triggers (se
 | `ops-engineer` | `mstar-coding-behavior`, `mstar-branch-worktree`, `mstar-verification`, `mstar-e2e`, `mstar-solution-options`, `mstar-use-cli` |
 | `writing-specialist` | `mstar-prose` (on demand), `mstar-conventions`, `mstar-doc-corpus`, `mstar-artifacts`, `mstar-skill-authoring`, `mstar-use-cli` |
 | `prompt-engineer` | Touched topic skills (not `mstar-coding-behavior`), `mstar-use-cli` |
+
+Layer 0 identities (`orche`/`mgr`/`pm`/`drt`) enter through their own skills (`orche`, `mgr`, `pm`/`pm-iteration`, `drt`) and `mstar-harness-core/references/entry-contract.md`; this hub maps only the 12 leaf roles.
 
 `mstar-feedback` activates on `feedback-export` for executing seats only (never read-only review/QC/verifier). Producers load `references/evidence-collection.md` only for `evidence-collection`. Prose rounds: `mstar roles direct --request-kind prose` (`writing-specialist`) or `--role code-reviewer --trigger prose`. Use skill names, not filesystem paths. Role `NEVER` bullets are hard gates alongside `mstar-harness-core`.
 
@@ -86,5 +84,5 @@ Follow **§ Load Order**.
 
 ## References
 
-- Open `references/<role>.md` when resolving a Morning Star role; `references/qc-specialist/` when reviewing QC; `references/project-manager/acceptance.md` when running PM Acceptance
+- Open `references/<role>.md` when resolving a Morning Star role; `references/qc-specialist/` when reviewing QC; `skills/pm/references/acceptance.md` when running PM Acceptance
 - Global index → `mstar-harness-core`; explicit independent E2E → `mstar-e2e`

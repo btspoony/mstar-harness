@@ -21,7 +21,7 @@ const elevated = (
 ): GateRecord => ({
   id,
   risk: "destructive-or-privileged",
-  owner: "project-manager",
+  owner: "pm",
   trigger: "publishes to a shared destination",
   protectedRisk: "an external effect the checkout cannot undo",
   recovery: { registrationId: "destination.refused" },

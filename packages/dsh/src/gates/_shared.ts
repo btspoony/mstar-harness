@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url'
 // without a remount AND without applying it.
 import z from '@deepseek-ai/schemastery'
 import type { Context, Logger } from '@deepseek-ai/cordis'
-import { applyEnforcement, resolveHarnessDir } from '@mstar-harness/engine/kernel'
+import { applyEnforcement, COORDINATOR_SEAT, resolveHarnessDir } from '@mstar-harness/engine/kernel'
 import { resolveRepoEnforcement } from '@mstar-harness/engine/workflow'
 import type { GateResult, ValidationResult } from '@mstar-harness/engine/kernel'
 import type { Config as SkillLocalConfig } from '@deepseek-ai/dsh-skill-filesystem'
@@ -80,8 +80,10 @@ export interface Config {
    * it without a remount.
    *
    * Absent is NOT a default: the caller is derived from the CALLING session —
-   * a root session (`session.header.parentSession === undefined`) reads as the
-   * coordinator (`ROOT_SESSION_DISPATCH_BINDING`), while a direct child session
+   * a root session (`session.header.parentSession === undefined`) reads an
+   * explicit `MSTAR_SESSION_IDENTITY` Layer 0 seat (`orche` / `mgr` / `pm` /
+   * `drt`) when present, else the coordinator seat
+   * (`ROOT_SESSION_DISPATCH_BINDING` = `pm`), while a direct child session
    * composed by the host from the authorized `mgr` preset reads as
    * `MGR_CHILD_DISPATCH_BINDING`. Every other child session — or a session the
    * gate cannot read — stays EMPTY and fails closed with
@@ -277,16 +279,17 @@ export function liveConfigValue<T>(value: T | LiveConfigRef | undefined): T | un
 }
 
 /**
- * The anti-recursion caller of a ROOT session (`Config.dispatchBinding`
- * fallback). A root session in this harness IS the coordinating agent, so an
- * unset `dispatchBinding` on a root session reads as `project-manager` — an
- * identity read, never a guess. `Config.dispatchBinding` itself is a
- * ROOT-session identity and is read only there; unauthorized child sessions
+ * The anti-recursion caller of a ROOT session when neither an explicit
+ * `Config.dispatchBinding` nor `MSTAR_SESSION_IDENTITY` names a Layer 0 seat.
+ * A root session in this harness coordinates the harness, so the fallback is
+ * the Layer 0 coordinator seat (`pm`) — an identity read, never a guess, and
+ * never the retired lead role. `Config.dispatchBinding` itself is
+ * a ROOT-session identity and is read only there; unauthorized child sessions
  * and unreadable sessions fail closed with
  * `dispatch.anti-recursion.empty-binding`. Derivation: `dispatchCallerOf` in
  * `dispatch-core.ts`.
  */
-export const ROOT_SESSION_DISPATCH_BINDING = 'project-manager'
+export const ROOT_SESSION_DISPATCH_BINDING = COORDINATOR_SEAT
 
 /**
  * The anti-recursion caller of an authorized direct `mgr` child session
@@ -310,9 +313,11 @@ export const Config: z<Config> = z.object({
   // A ROOT-session identity only: a child session (or an unreadable one) never
   // inherits it and always fails closed with empty-binding, so no configuration
   // can lift the leaf-dispatch red line. Within a root session, an absent value
-  // reads as the coordinator (`ROOT_SESSION_DISPATCH_BINDING` — no schema
-  // default would fabricate it for a leaf) and an explicitly blank value stays
-  // blank and fails closed. See `dispatchCallerOf`.
+  // reads `MSTAR_SESSION_IDENTITY` when it names a Layer 0 seat, else the
+  // coordinator (`ROOT_SESSION_DISPATCH_BINDING` = `pm` — no schema default
+  // would fabricate it for a leaf), and an explicitly blank value stays blank
+  // and fails closed.
+  // see packages/dsh/src/gates/dispatch-core.ts
   dispatchBinding: z.string().extra('volatile', true),
   skillRoots: z.array(z.string()).default(undefined as unknown as string[]),
   bundledSkillDir: z.string().default(undefined as unknown as string),

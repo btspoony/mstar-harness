@@ -86,7 +86,7 @@ function findRemoteMoveRefusal(manifest: unknown): IssueError | null {
   const recovery =
     "Cross-authority move is strictly single-item and is not accepted inside a remote issue batch. " +
     "Remove the move operation from this manifest and run `mstar issue move --id <id> --to-authority <repo-key> " +
-    "--expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor project-manager " +
+    "--expect <issue-revision> --expect-store <store-revision> --operation-id <id> --actor pm " +
     "--payload '{\"reason\":\"<text>\"}'` separately.";
   const error = new IssueError(
     "issue.scope-refused",

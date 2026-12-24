@@ -379,7 +379,7 @@ generated_at: 2026-01-02
       })) as { data?: { actions?: string[] } }).data?.actions;
       expect(actions ?? []).not.toContain("obsolete");
       const malformed = envelope(await client.callTool({
-        name: "mstar_issue", arguments: { payload: {}, operationId: "fixture-capture", actor: "project-manager" },
+        name: "mstar_issue", arguments: { payload: {}, operationId: "fixture-capture", actor: "pm" },
       }));
       expect(malformed).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
       expect(diagnostics(malformed)).toContainEqual(expect.objectContaining({ path: "payload.rootCauseKey", received: "undefined" }));

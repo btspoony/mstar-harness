@@ -24,7 +24,7 @@ Lifecycle-independent (Layer 3 pure domain method). Load on demand from the call
 | --- | --- | --- |
 | Layer 0 | `orche` | Cross-session supervision, launching/patrolling/relaying `pm`/`mgr`/`drt`, `wish`/`handoff` |
 | Layer 0 | `mgr` | Middle-layer non-delivery lead orchestrating multiple `drt` seats (shadow verification, adversarial proof-by-run, blind arena, TSV decision trail, multi-seat audits, cross-repo research) |
-| Layer 0 | `pm` | Single-plan or hotfix delivery lead via `project-manager` (plan → SDD → QC → PM Acceptance → PR) |
+| Layer 0 | `pm` | Single-plan or hotfix delivery lead via `pm` (plan → SDD → QC → PM Acceptance → PR) |
 | Layer 0 | `pm-iteration` | Multi-plan iteration lifecycle with direction lock, stacked layer PRs, iteration-close, and Workflow Close Out |
 | Layer 0 | `drt` | Direct single-seat leaf execution or verification with no plan row, Done, or delivery chain |
 | Direct | `/amazing-help`, `/amazing-impact-check`, `/amazing-perf-check`, `/amazing-wish`, `/amazing-audit`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check` | Scoped direct command entry for manual routing, blast-radius proof, perf vetting/forensics, wish analysis, codebase/PR/test audit, or explicitly authorized E2E |

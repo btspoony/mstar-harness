@@ -117,7 +117,7 @@ export const addIssue = async (f: Fixture, overrides: Record<string, unknown> = 
     sourceKind: "qc", location: "src/example.ts", observedBehavior: "fails", evidence: ["repro"], discoveredAt: "2026-09-26T10:00:00Z",
     ...overrides,
   };
-  const r = await run(f, "issue.add", { payload, operationId: op, actor: "project-manager" });
+  const r = await run(f, "issue.add", { payload, operationId: op, actor: "pm" });
   if (r.status !== "ok") throw new Error(`issue.add fixture failed: ${JSON.stringify(r)}`);
   const data = r.data as { issueId: string; revision: number; operationId: string };
   const page = await run(f, "issue.list", {});
@@ -295,12 +295,12 @@ PROBES["milestone.assign"] = {
     const m = await ok(run(f, "milestone.add", { name: "First", ordinal: 0, expectStore: 0, operation: "ms-add-1", harness: f.harness }));
     const { milestoneId } = m.data as { milestoneId: string };
     const issue = await addIssue(f);
-    return ok(run(f, "milestone.assign", { issue: issue.issueId, id: milestoneId, reason: "assign", expectIssue: issue.revision, expectStore: issue.storeRevision, operation: "ms-assign-1", actor: "project-manager", harness: f.harness }));
+    return ok(run(f, "milestone.assign", { issue: issue.issueId, id: milestoneId, reason: "assign", expectIssue: issue.revision, expectStore: issue.storeRevision, operation: "ms-assign-1", actor: "pm", harness: f.harness }));
   },
   refused: async (f) => {
     const m = await ok(run(f, "milestone.add", { name: "First", ordinal: 0, expectStore: 0, operation: "ms-add-1", harness: f.harness }));
     const { storeRevision } = m.data as { storeRevision: number };
-    return refused(run(f, "milestone.assign", { issue: "I-999999", clear: true, reason: "assign", expectIssue: 0, expectStore: storeRevision, operation: "ms-assign-2", actor: "project-manager", harness: f.harness }));
+    return refused(run(f, "milestone.assign", { issue: "I-999999", clear: true, reason: "assign", expectIssue: 0, expectStore: storeRevision, operation: "ms-assign-2", actor: "pm", harness: f.harness }));
   },
 };
 PROBES["iteration.planboard"] = {
@@ -345,7 +345,7 @@ const capturePayload = (overrides: Record<string, unknown> = {}) => ({
   sourceKind: "qc", location: "src/example.ts", observedBehavior: "fails", evidence: ["repro"], discoveredAt: "2026-09-26T10:00:00Z", ...overrides,
 });
 PROBES["issue.add"] = {
-  ok: (f) => ok(run(f, "issue.add", { payload: capturePayload(), operationId: "op-add", actor: "project-manager" })),
+  ok: (f) => ok(run(f, "issue.add", { payload: capturePayload(), operationId: "op-add", actor: "pm" })),
   refused: (f) => refused(run(f, "issue.add", { payload: capturePayload(), operationId: "op-refused", actor: "qc-specialist" })),
 };
 PROBES["issue.list"] = {
@@ -363,28 +363,28 @@ PROBES["issue.export"] = {
 PROBES["issue.occurrence"] = {
   ok: async (f) => {
     const i = await addIssue(f);
-    return ok(run(f, "issue.occurrence", { id: i.issueId, payload: { sourceIdentity: "review/1", rootCauseKey: "root-1", acceptanceKey: "accept-1", occurrenceKey: "occ-2", sourceKind: "qc", location: "src/example.ts", observedBehavior: "fails again", evidence: ["repro2"], discoveredAt: "2026-09-26T11:00:00Z" }, operationId: "op-occ", actor: "project-manager" }));
+    return ok(run(f, "issue.occurrence", { id: i.issueId, payload: { sourceIdentity: "review/1", rootCauseKey: "root-1", acceptanceKey: "accept-1", occurrenceKey: "occ-2", sourceKind: "qc", location: "src/example.ts", observedBehavior: "fails again", evidence: ["repro2"], discoveredAt: "2026-09-26T11:00:00Z" }, operationId: "op-occ", actor: "pm" }));
   },
   refused: async (f) => {
     const i = await addIssue(f);
-    return refused(run(f, "issue.occurrence", { id: i.issueId, payload: { sourceIdentity: "other/2", rootCauseKey: "other-root", acceptanceKey: "other-accept", occurrenceKey: "occ-3", sourceKind: "qc", location: "src/example.ts", observedBehavior: "fails", evidence: ["repro"], discoveredAt: "2026-09-26T11:00:00Z" }, operationId: "op-occ-r", actor: "project-manager" }));
+    return refused(run(f, "issue.occurrence", { id: i.issueId, payload: { sourceIdentity: "other/2", rootCauseKey: "other-root", acceptanceKey: "other-accept", occurrenceKey: "occ-3", sourceKind: "qc", location: "src/example.ts", observedBehavior: "fails", evidence: ["repro"], discoveredAt: "2026-09-26T11:00:00Z" }, operationId: "op-occ-r", actor: "pm" }));
   },
 };
 PROBES["issue.triage"] = {
-  ok: async (f) => { const i = await addIssue(f); return ok(run(f, "issue.triage", { id: i.issueId, payload: { reason: "triage", severity: "low" }, operationId: "op-triage", actor: "project-manager", expect: i.revision })); },
-  refused: async (f) => { const i = await addIssue(f); return refused(run(f, "issue.triage", { id: i.issueId, payload: { reason: "stale", severity: "low" }, operationId: "op-triage-r", actor: "project-manager", expect: i.revision - 1 })); },
+  ok: async (f) => { const i = await addIssue(f); return ok(run(f, "issue.triage", { id: i.issueId, payload: { reason: "triage", severity: "low" }, operationId: "op-triage", actor: "pm", expect: i.revision })); },
+  refused: async (f) => { const i = await addIssue(f); return refused(run(f, "issue.triage", { id: i.issueId, payload: { reason: "stale", severity: "low" }, operationId: "op-triage-r", actor: "pm", expect: i.revision - 1 })); },
 };
 PROBES["issue.close"] = {
-  ok: async (f) => { const i = await addIssue(f); return ok(run(f, "issue.close", { id: i.issueId, payload: { reason: "done", references: ["qa.md"], alignmentRef: "QA approved" }, operationId: "op-close", actor: "project-manager", expect: i.revision })); },
-  refused: async (f) => { const i = await addIssue(f); return refused(run(f, "issue.close", { id: i.issueId, payload: { reason: "done", references: ["qa.md"], alignmentRef: "QA approved" }, operationId: "op-close-r", actor: "project-manager", expect: i.revision - 1 })); },
+  ok: async (f) => { const i = await addIssue(f); return ok(run(f, "issue.close", { id: i.issueId, payload: { reason: "done", references: ["qa.md"], alignmentRef: "QA approved" }, operationId: "op-close", actor: "pm", expect: i.revision })); },
+  refused: async (f) => { const i = await addIssue(f); return refused(run(f, "issue.close", { id: i.issueId, payload: { reason: "done", references: ["qa.md"], alignmentRef: "QA approved" }, operationId: "op-close-r", actor: "pm", expect: i.revision - 1 })); },
 };
 PROBES["issue.reopen"] = {
   ok: async (f) => {
-    const i = await addIssue(f); const closed = await ok(run(f, "issue.close", { id: i.issueId, payload: { reason: "done", references: ["qa.md"], alignmentRef: "QA approved" }, operationId: "op-close", actor: "project-manager", expect: i.revision }));
+    const i = await addIssue(f); const closed = await ok(run(f, "issue.close", { id: i.issueId, payload: { reason: "done", references: ["qa.md"], alignmentRef: "QA approved" }, operationId: "op-close", actor: "pm", expect: i.revision }));
     const rev = (closed.data as { revision: number }).revision;
-    return ok(run(f, "issue.reopen", { id: i.issueId, payload: { reason: "reopen" }, operationId: "op-reopen", actor: "project-manager", expect: rev }));
+    return ok(run(f, "issue.reopen", { id: i.issueId, payload: { reason: "reopen" }, operationId: "op-reopen", actor: "pm", expect: rev }));
   },
-  refused: async (f) => { const i = await addIssue(f); return refused(run(f, "issue.reopen", { id: i.issueId, payload: { reason: "still open" }, operationId: "op-reopen-r", actor: "project-manager", expect: i.revision })); },
+  refused: async (f) => { const i = await addIssue(f); return refused(run(f, "issue.reopen", { id: i.issueId, payload: { reason: "still open" }, operationId: "op-reopen-r", actor: "pm", expect: i.revision })); },
 };
 async function newMoveDestination(f: Fixture): Promise<string> {
   const dir = join(f.scratch, "move-destination");
@@ -408,7 +408,7 @@ PROBES["issue.move"] = {
       toAuthority: destination,
       expect: i.revision,
       expectStore: i.storeRevision,
-      actor: "project-manager",
+      actor: "pm",
       operationId: "op-move",
       payload: { reason: "belongs elsewhere" },
     }));
@@ -420,7 +420,7 @@ PROBES["issue.move"] = {
       toAuthority: "github.com/fixture/missing-authority",
       expect: i.revision,
       expectStore: i.storeRevision,
-      actor: "project-manager",
+      actor: "pm",
       operationId: "op-move-r",
       payload: { reason: "missing destination" },
     }));
@@ -429,11 +429,11 @@ PROBES["issue.move"] = {
 const closureWith = async (f: Fixture, disposition: string, payloadOf: (canonical?: string) => Record<string, unknown>, target = false) => {
   const i = await addIssue(f);
   const canonical = target ? (await addIssue(f, { sourceIdentity: `canon-${Math.random()}`, rootCauseKey: `canon-root-${Math.random()}`, acceptanceKey: `canon-accept-${Math.random()}`, occurrenceKey: `canon-${Math.random()}` })).issueId : undefined;
-  return run(f, `issue.${disposition}`, { id: i.issueId, payload: payloadOf(canonical), operationId: `op-${disposition}`, actor: "project-manager", expect: i.revision });
+  return run(f, `issue.${disposition}`, { id: i.issueId, payload: payloadOf(canonical), operationId: `op-${disposition}`, actor: "pm", expect: i.revision });
 };
 PROBES["issue.waive"] = {
   ok: (f) => closureWith(f, "waive", () => ({ reason: "waived", scope: "release", alignmentRef: "QA approved" })).then((e) => ok(Promise.resolve(e))),
-  refused: async (f) => { const i = await addIssue(f); return refused(run(f, "issue.waive", { id: i.issueId, payload: { reason: "waived", scope: "release", alignmentRef: "QA" }, operationId: "op-waive-r", actor: "project-manager", expect: i.revision - 1 })); },
+  refused: async (f) => { const i = await addIssue(f); return refused(run(f, "issue.waive", { id: i.issueId, payload: { reason: "waived", scope: "release", alignmentRef: "QA" }, operationId: "op-waive-r", actor: "pm", expect: i.revision - 1 })); },
 };
 PROBES["issue.duplicate"] = {
   ok: (f) => ok(closureWith(f, "duplicate", (canonical) => ({ reason: "same", canonicalIssueId: canonical }), true)),
@@ -441,15 +441,15 @@ PROBES["issue.duplicate"] = {
 };
 PROBES["issue.supersede"] = {
   ok: (f) => ok(closureWith(f, "supersede", (canonical) => ({ reason: "superseded", canonicalIssueId: canonical }), true)),
-  refused: async (f) => { const i = await addIssue(f); return refused(run(f, "issue.supersede", { id: i.issueId, payload: { reason: "missing canonical" }, operationId: "op-supersede-r", actor: "project-manager", expect: i.revision })); },
+  refused: async (f) => { const i = await addIssue(f); return refused(run(f, "issue.supersede", { id: i.issueId, payload: { reason: "missing canonical" }, operationId: "op-supersede-r", actor: "pm", expect: i.revision })); },
 };
 PROBES["issue.link"] = {
-  ok: async (f) => { const a = await addIssue(f); const b = await addIssue(f, { sourceIdentity: `b-src-${Math.random()}`, rootCauseKey: `b-root-${Math.random()}`, acceptanceKey: `b-acc-${Math.random()}`, occurrenceKey: `b-${Math.random()}` }); return ok(run(f, "issue.link", { id: a.issueId, payload: { relation: "related", issueId: b.issueId }, operationId: "op-link", actor: "project-manager", expect: a.revision })); },
-  refused: async (f) => { const a = await addIssue(f); return refused(run(f, "issue.link", { id: a.issueId, payload: { relation: "related", issueId: "I-999999" }, operationId: "op-link-r", actor: "project-manager", expect: a.revision })); },
+  ok: async (f) => { const a = await addIssue(f); const b = await addIssue(f, { sourceIdentity: `b-src-${Math.random()}`, rootCauseKey: `b-root-${Math.random()}`, acceptanceKey: `b-acc-${Math.random()}`, occurrenceKey: `b-${Math.random()}` }); return ok(run(f, "issue.link", { id: a.issueId, payload: { relation: "related", issueId: b.issueId }, operationId: "op-link", actor: "pm", expect: a.revision })); },
+  refused: async (f) => { const a = await addIssue(f); return refused(run(f, "issue.link", { id: a.issueId, payload: { relation: "related", issueId: "I-999999" }, operationId: "op-link-r", actor: "pm", expect: a.revision })); },
 };
 PROBES["issue.batch"] = {
-  ok: async (f) => { const file = join(f.root, "batch.json"); writeFileSync(file, JSON.stringify({ version: 1, operations: [{ op: "add", capture: capturePayload({ occurrenceKey: "batch-1" }) }] })); return ok(run(f, "issue.batch", { file, actor: "project-manager", operationId: "op-batch" })); },
-  refused: (f) => refused(run(f, "issue.batch", { file: join(f.root, "missing-batch.json"), actor: "project-manager" })),
+  ok: async (f) => { const file = join(f.root, "batch.json"); writeFileSync(file, JSON.stringify({ version: 1, operations: [{ op: "add", capture: capturePayload({ occurrenceKey: "batch-1" }) }] })); return ok(run(f, "issue.batch", { file, actor: "pm", operationId: "op-batch" })); },
+  refused: (f) => refused(run(f, "issue.batch", { file: join(f.root, "missing-batch.json"), actor: "pm" })),
 };
 
 PROBES["session.origin"] = {

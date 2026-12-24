@@ -1,4 +1,5 @@
 /**
+ * see docs/knowledge/architecture-patterns/dsh-fallbacks-seeds-coexistence.md
  * Zero-config seed declaration for the OPTIONAL `dsh-llm-fallbacks` plugin
  * : when the `llm-fallbacks` service is
  * applied, this module declares every `mode: subagent` mstar role into the
@@ -15,7 +16,7 @@
  *    preset/companion ids of their seeded annotations (rows remain — R2).
  * 2. `subagentRoleIds()` × `personaFor()` resolve the mstar personas from
  *    the `harness-agents/` mirror (the persona channel's existing lookup surface;
- *    `mode: primary` shells like `project-manager` are excluded).
+ *    `mode: primary` shells are excluded).
  * 3. Interpolation gate (HARD): any persona carrying the dsh system-prompt
  *    STRICT `{{...}}` hazard is skipped + warned BEFORE `declareSeeds` —
  *    never declared, never throws (aligned with `agent-personas.ts`

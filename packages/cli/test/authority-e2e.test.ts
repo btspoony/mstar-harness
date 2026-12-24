@@ -264,7 +264,7 @@ test(
         discoveredAt: "2026-12-04T00:00:00.000Z",
       });
       expect(
-        cli(["issue", "add", "--file", join(root, "issue.json"), "--actor", "project-manager", "--operation-id", "authority-issue", "--harness", seedHarness]).exitCode,
+        cli(["issue", "add", "--file", join(root, "issue.json"), "--actor", "pm", "--operation-id", "authority-issue", "--harness", seedHarness]).exitCode,
       ).toBe(0);
 
       // The seeded records exist under their own names before any read becomes a

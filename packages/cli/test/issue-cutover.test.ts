@@ -400,7 +400,7 @@ describe("mstar issue actor-only mutations", () => {
 
   async function capture(fixture: Fixture, suffix: string): Promise<string> {
     const result = runCli([
-      "issue", "add", "--operation-id", `add-${suffix}`, "--actor", "project-manager",
+      "issue", "add", "--operation-id", `add-${suffix}`, "--actor", "pm",
       "--payload", JSON.stringify(issueEntryOf({
         sourceIdentity: `active-${suffix}`, rootCauseKey: `active-root-${suffix}`,
         acceptanceKey: `active-accept-${suffix}`, occurrenceKey: `active-occ-${suffix}`,
@@ -413,7 +413,7 @@ describe("mstar issue actor-only mutations", () => {
 
   function mutate(fixture: Fixture, verb: string, issueId: string, operationId: string, payload: Record<string, unknown>): RunResult {
     return runCli([
-      "issue", verb, "--operation-id", operationId, "--actor", "project-manager", "--expect", "1",
+      "issue", verb, "--operation-id", operationId, "--actor", "pm", "--expect", "1",
       "--id", issueId, "--payload", JSON.stringify(payload), "--harness", fixture.harness,
     ], fixture.root);
   }
@@ -742,7 +742,7 @@ describe("remote collaboration CLI", () => {
         "issue", "close",
         "--id", remoteIds.providerIssueId,
         "--operation-id", "88888888-8888-4888-8888-888888888888",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--expect", "1",
         "--payload", JSON.stringify({ reason: "native done", references: ["native-status"], alignmentRef: "fixture" }),
         "--harness", fixture.harness,

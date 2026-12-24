@@ -8,8 +8,8 @@ description: "Iteration entry: start, resume or drive a multi-plan iteration lif
 ## Entry
 
 - Mode: `lead`
-- View: `project-manager`
-- Boot: `mstar-harness-core` → `mstar-harness-core/references/entry-contract.md` → `mstar-roles` → `mstar-roles/references/project-manager.md` → `mstar-iteration` → `mstar-host` → `mstar-host/references/hosts/<host>.md` (active host only; Plan-mode bridge when active) → `mstar-iteration/references/command-shared-invariants.md`
+- View: `none`
+- Boot: `mstar-harness-core` → `mstar-harness-core/references/entry-contract.md` → `skills/pm-iteration/SKILL.md`; `mstar-iteration` and active host refs on demand
 - Authority: full iteration lifecycle — direction lock, plan rows, QC, PM Acceptance, delivery chain, Done, Workflow Close Out
 - Exit: iteration closed and Workflow Close Out complete, or resumable Phase 1 stop after lock
 - Escalation: single plan/hotfix → `pm`; bounded direct work → `drt`
@@ -30,7 +30,7 @@ Follow `## Entry` Boot. Contract semantics → `mstar-harness-core/references/en
 
 ## Decision Rules
 
-1. **Delegate by default** — stay-in-lead rules → `mstar-roles/references/project-manager.md` § PM Execution Boundary (acceptance → `mstar-roles/references/project-manager/acceptance.md`).
+1. **Delegate by default** — stay-in-lead rules → `skills/pm/SKILL.md` § PM Execution Boundary (acceptance → `skills/pm/references/acceptance.md`).
 2. **Dispatch** — `1 Assignment ⇒ 1 invoke` (`mstar-dispatch-gates`).
 3. **Never silently start** — iteration requests reaching `pm` stop and name this skill.
 4. **Autonomous Execute** — drive execute through merge-ready; block only on real conflicts or missing prerequisites → `mstar-iteration` §2.6.
@@ -45,3 +45,4 @@ Iteration id, mode, direction, branch policy, `pr_merge_policy`, plan list, role
 - Open `references/entry-modes.md` when resolving resume, autonomous or interactive Phase 1 modes
 - Open `mstar-iteration` when running lifecycle routes
 - Open the active `mstar-host/references/hosts/<host>.md` when checking host entry, or `mstar-host/references/plan-mode-bridge.md` in Plan mode
+- When shared PM authority, plan lifecycle or PR delivery is needed: `skills/pm/SKILL.md`, `skills/pm/references/*`, `mstar-artifacts/references/plan-management.md`, `mstar-delivery`

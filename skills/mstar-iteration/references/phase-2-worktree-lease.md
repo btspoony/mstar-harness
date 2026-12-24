@@ -107,10 +107,10 @@ PR tracker 结果按 `result-settled` 消费一次并派发所属 implementer（
 
 对本轮每个 active `plan_id`（默认可交错/并行）：
 
-1. **Configure/source facts**：`mstar worktree verify --workflow <id> --plan <plan-id>` 校验源 checkout/branch；安全缺漏由 auto-prepare 补齐，显式修订走 `mstar plan prepare`（默认 PM Acceptance / `allow-residual` → `mstar-roles/references/project-manager/acceptance.md`）。
+1. **Configure/source facts**：`mstar worktree verify --workflow <id> --plan <plan-id>` 校验源 checkout/branch；安全缺漏由 auto-prepare 补齐，显式修订走 `mstar plan prepare`（默认 PM Acceptance / `allow-residual` → `skills/pm/references/acceptance.md`）。
 2. **Start**：可写派发前经 `mstar plan progress` 或直接状态推进离开 `Todo`（`evidence_paths` optional，默认 `[]`；无强制中间调用）。
 3. **Implement → InReview**（默认 `execution_mode: sdd`，hotfix 可 `inline`）：载入 `mstar-sdd` 直接执行——fresh implementer + 任务切片/owned files（`mstar sdd workspace`/`task-brief`/`review-package` 与 `progress.md` 为可选助手）→ 选中时 fresh task reviewer → 修净后记录行状态并释放就绪后继。`capped`/`timed_out` 恢复 → `mstar-harness-core/references/run-outcome.md`。
-4. **QC → PM Acceptance**：保持 `InReview`；跑完选中 QC 席位（`{SDD_DIR}/review/` + `qc-consolidated.md` + 主 plan 摘要）与 PM Acceptance → `mstar-roles/references/project-manager/acceptance.md`。本地报告是 advisory：`plan done` 时提供则如实记录，缺失或 lint 不完美写 `recovery.warnings[]` 继续；open 未处置 Steering Memo 硬拒绝。
+4. **QC → PM Acceptance**：保持 `InReview`；跑完选中 QC 席位（`{SDD_DIR}/review/` + `qc-consolidated.md` + 主 plan 摘要）与 PM Acceptance → `skills/pm/references/acceptance.md`。本地报告是 advisory：`plan done` 时提供则如实记录，缺失或 lint 不完美写 `recovery.warnings[]` 继续；open 未处置 Steering Memo 硬拒绝。
 5. **Direct completion after real serial merge**：
    - 在 clean detached delivery checkout 执行一次 `git -C <delivery-worktree-path> merge --no-ff --no-edit <reviewed-source-sha>`（用已配置 git 身份；缺失报 Blocked），保留真实两父 `[base, source]` 合并（若更早 batch 已集成，须安排最终 batch 产生真实合并而非 no-op）。
    - 建 layer ref 前在最终结果树通过双门：`mstar worktree verify --delivery-check <json>` 与 build probe，并在 pending `PR stack` 行写 `Build: pass (<command>)`；随后创建/推进 `iteration-stack/<workflow-id>/sNN` 并调用 `mstar plan done`（附 `--delivery-base-sha/--delivery-result-sha/--delivery-layer-ref`）。
@@ -133,7 +133,7 @@ PR tracker 结果按 `result-settled` 消费一次并派发所属 implementer（
 派发纪律 → `mstar-dispatch-gates` · `mstar-sdd` · `mstar-host` § 1。
 
 - **SDD 默认**：独立 ready tasks 并行（各自 fresh implementer + 隔离 worktree）；sticky 可选（记录在 `{SDD_DIR}/implementer-session.json`，不作 Assignment front matter → `mstar-sdd/references/sticky-implementer-session.md`）；dispatch prompt 只给路径/任务切片；Assignment 含 `execution_mode: sdd`、绝对 `sdd_dir`/`worktree_path`/`working_branch`/`plan_path`；不把整份 plan 塞进单个 leaf 冒充 SDD；全部 task 后按需生成 `mstar sdd review-package MERGE_BASE HEAD` 交 plan QC。
-- **Lead 边界**：PM 产品编辑遵循 `mstar-roles/references/project-manager.md` § PM Execution Boundary；写出 Assignment 但 `Subagent invokes issued: 0` 为 dispatch incomplete，补发 invoke 而不由 PM 顶替；QC 席位按 `mstar review seats`（`mstar-review-qc`）；`Findings cleanup` 默认 `allow-residual`。
+- **Lead 边界**：PM 产品编辑遵循 `skills/pm/SKILL.md` § PM Execution Boundary；写出 Assignment 但 `Subagent invokes issued: 0` 为 dispatch incomplete，补发 invoke 而不由 PM 顶替；QC 席位按 `mstar review seats`（`mstar-review-qc`）；`Findings cleanup` 默认 `allow-residual`。
 
 ## Feature worktree (per plan)
 

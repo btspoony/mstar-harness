@@ -39,7 +39,7 @@ The narrower the wording, the more an agent can sincerely believe it is inside t
 
 - **Live calls inside the iteration.** A calibration run made real provider calls during Phase 2, consumed significant wall-clock time, and surfaced a chain of unrelated integration defects that then had to be triaged inside the iteration. Its result was unqualified and, correctly, not used as an acceptance condition.
 - **Assumption promoted to constraint.** An implementation choice (a container-based reviewer, requiring an account) was written into plans and the compass as if it were an external requirement. The source contract never asked for it. Credentials supplied by environment variables satisfied the actual requirement.
-- **An acceptance seat failing a plan for missing out-of-scope evidence.** With no explicit prohibition, a PM Acceptance check can legitimately block a development plan for lacking live-environment proof. `mstar-roles/references/project-manager/acceptance.md` § Narrow acceptance-execution exception and the QC scope contract must both state the prohibition.
+- **An acceptance seat failing a plan for missing out-of-scope evidence.** With no explicit prohibition, a PM Acceptance check can legitimately block a development plan for lacking live-environment proof. `skills/pm/references/acceptance.md` § Narrow acceptance-execution exception and the QC scope contract must both state the prohibition.
 
 ## How to apply it
 

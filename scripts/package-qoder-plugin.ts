@@ -139,9 +139,9 @@ export function qoderSkillDocument(file: string, source: string, nodeFloor?: str
   result = result.replace(/\(detect; `mstar-host\/references\/hosts\/<host>\.md`\)/g, "(detect; `mstar-host/references/hosts/qoder.md`)");
   if (file === "skills/mstar-harness-core/SKILL.md") {
     result = replaceRequired(result, /^\| `mstar-host` \| .*$/m, "| `mstar-host` | Qoder 宿主适配（`mstar-host/references/hosts/qoder.md` / `plan-mode-bridge.md`） |");
-  } else if (file === "skills/mstar-roles/references/project-manager.md") {
+  } else if (file === "skills/pm/SKILL.md") {
     result = replaceRequired(result, /^\| Host-hook anchor \|.*$/m, "| Host-hook anchor | Qoder declares no native host-hook action. |");
-  } else if (file === "skills/mstar-roles/references/project-manager/operating-contract.md") {
+  } else if (file === "skills/pm/references/operating-contract.md") {
     result = result.replace(" (dsh Agent Teams board protocol → **`mstar-host`** → `mstar-host/references/hosts/dsh.md`)", "");
   } else if (file === "skills/mstar-iteration/references/phase-1-prepare.md") {
     result = replaceRequired(result, /托管宿主 omp 用[^\n]*?；席位取得后/, "Qoder 使用 `mstar workflow resume --workflow <id>`（形状 → **`mstar-use-cli`** `mstar-use-cli/references/plan-and-workflow.md`）；席位取得后");

@@ -29,7 +29,7 @@ import {
   type PresetDecision,
   type SelectedCapability,
 } from "../src/domains/lint/role-capability-packs.js";
-import { LEAD_ROLE_ID, ROLE_MAPPING, SHARED_FAMILIES } from "../src/domains/lint/role-inventory.js";
+import { COORDINATOR_SEAT, LAYER0_IDENTITIES, ROLE_MAPPING, SHARED_FAMILIES } from "../src/domains/lint/role-inventory.js";
 import { extractFrontmatterAndBody, parseSimpleFrontmatter } from "../src/kernel/document-frontmatter.js";
 
 const ROOT = resolve(import.meta.dir, "../../..");
@@ -97,7 +97,8 @@ describe("skill-only capability asset", () => {
     triggerImplications: Record<string, string[]>;
     directExclusions: string[];
     presetIndependent: Array<{ target: string; trigger: string }>;
-    leadRoleId: string;
+    coordinatorSeat: string;
+    layer0Identities: string[];
     sharedFamilies: Array<{ family: string; memberIds: string[] }>;
     devTrackParams: Array<{ roleId: string; track: string }>;
     qcReviewerParams: Array<{ roleId: string; reviewerIndex: number; focus: string; reportSuffix: string }>;
@@ -109,7 +110,7 @@ describe("skill-only capability asset", () => {
   /** A model-only selector: every rule comes from the published asset.
    * see scripts/export-role-capabilities.ts */
   const select = (roleId: string, explicitTriggers: string[], preset: "direct" | "none"): SelectedCapability[] => {
-    if (roleId === asset.leadRoleId) throw new Error("lead identity is refused for direct work");
+    if (asset.layer0Identities.includes(roleId)) throw new Error("Layer 0 identity is refused for direct work");
     const rules = asset.presetRules[preset];
     const triggers = new Set(explicitTriggers);
     for (const token of [...triggers]) for (const implied of asset.triggerImplications[token] ?? []) triggers.add(implied);
@@ -144,7 +145,6 @@ describe("skill-only capability asset", () => {
 
   test("the shipped asset alone reproduces the engine closure under direct and none", () => {
     for (const { agentId } of ROLE_MAPPING) {
-      if (agentId === LEAD_ROLE_ID) continue;
       for (const triggers of [[], ["cli"], ["sdd", "repo-write"], ["high-risk"], ["ui"], ["owner-choice"]]) {
         for (const preset of ["direct", "none"] as const) {
           const expected = selectCapabilityClosure(agentId, { triggers }, preset);
@@ -156,8 +156,9 @@ describe("skill-only capability asset", () => {
     }
   });
 
-  test("the asset declares the lead preset boundary", () => {
-    expect(asset.leadRoleId).toBe(LEAD_ROLE_ID);
+  test("the asset declares the Layer 0 seats and lead preset boundary", () => {
+    expect(asset.coordinatorSeat).toBe(COORDINATOR_SEAT);
+    expect(asset.layer0Identities).toEqual([...LAYER0_IDENTITIES]);
     expect(asset.presetRules.standard.leadOnly).toBe(true);
     expect(asset.presetRules.direct.leadOnly).toBe(false);
     expect(asset.presetRules.none.leadOnly).toBe(false);
@@ -208,7 +209,8 @@ describe("Assignment preset mapping", () => {
     expect(standardLeaf).toEqual({ ok: true, preset: "direct" });
     const none = resolveAssignmentPreset("code-reviewer", "none");
     expect(none).toEqual({ ok: true, preset: "none" });
-    expect(resolveAssignmentPreset(LEAD_ROLE_ID, undefined)).toEqual({ ok: true, preset: "standard" });
+    expect(resolveAssignmentPreset(COORDINATOR_SEAT, undefined)).toEqual({ ok: true, preset: "standard" });
+    expect(resolveAssignmentPreset("drt", undefined)).toEqual({ ok: true, preset: "direct" });
     const unknown = resolveAssignmentPreset("code-reviewer", "everything");
     expect(unknown.ok).toBe(false);
     if (!unknown.ok) expect(unknown.refusal.code).toBe("roles.direct.preset.unknown");
@@ -235,10 +237,9 @@ describe("Assignment preset mapping", () => {
       expect(unit.ok).toBe(true);
     }
 
-    const pm = resolveAssignmentPreset(LEAD_ROLE_ID, "standard");
-    expect(pm.ok).toBe(true);
-    if (!pm.ok) return;
-    const refused = runBoundedUnit(LEAD_ROLE_ID, [], {
+    const pm = resolveAssignmentPreset(COORDINATOR_SEAT, "standard");
+    expect(pm).toEqual({ ok: true, preset: "standard" });
+    const refused = runBoundedUnit(COORDINATOR_SEAT, [], {
       mode: "read-only",
       taskFacts: {},
       presetDecision: pm.preset,
@@ -330,7 +331,7 @@ describe("role binding and request kinds", () => {
     }
   });
 
-  test("conflicting request kinds, unknown kinds and the lead role refuse", () => {
+  test("conflicting request kinds, unknown kinds and Layer 0 identities refuse", () => {
     const ambiguous = resolveDirectRequest(undefined, ["ui", "documentation"]);
     expect(ambiguous.ok).toBe(false);
     if (ambiguous.ok) return;
@@ -348,11 +349,14 @@ describe("role binding and request kinds", () => {
     if (unknownTrigger.ok) return;
     expect(unknownTrigger.refusal.code).toBe("roles.direct.trigger.unknown");
 
-    const lead = resolveDirectRequest(LEAD_ROLE_ID);
-    expect(lead.ok).toBe(false);
-    if (lead.ok) return;
-    expect(lead.refusal.code).toBe("roles.direct.lead-role");
-    expect(lead.refusal.fix).toContain("pm");
+    for (const identity of LAYER0_IDENTITIES) {
+      const lead = resolveDirectRequest(identity);
+      expect(lead.ok).toBe(false);
+      if (lead.ok) continue;
+      expect(lead.refusal.code).toBe("roles.binding.layer0-identity");
+      expect(lead.refusal.fix).toContain(identity);
+    }
+    expect(resolveDirectRequest(COORDINATOR_SEAT).ok).toBe(false);
 
     const missing = resolveDirectRequest(undefined, []);
     expect(missing.ok).toBe(false);
@@ -547,7 +551,7 @@ describe("structured Assignment dispatch", () => {
   test("unknown and contradictory fields refuse with named recoveries", () => {
     const cases = [
       [{}, "roles.assignment.execute.missing"],
-      [{ executeAs: LEAD_ROLE_ID, executionMode: "sdd" }, "roles.assignment.lead"],
+      [{ executeAs: COORDINATOR_SEAT, executionMode: "sdd" }, "roles.binding.layer0-identity"],
       [{ executeAs: "fullstack-dev", executionMode: "turbo" }, "roles.assignment.executionMode.unknown"],
       [{ executeAs: "fullstack-dev", qcMode: "everything" }, "roles.assignment.qcMode.unknown"],
       [{ executeAs: "fullstack-dev", qcReportPath: "/tmp/qc.md" }, "roles.assignment.qcReport.role"],
@@ -663,7 +667,6 @@ describe("direct preset boundary", () => {
   test("the direct preset excludes every lifecycle startup target", () => {
     const allTriggers = Object.keys(CAPABILITY_TRIGGER_FACTS);
     for (const { agentId } of ROLE_MAPPING) {
-      if (agentId === LEAD_ROLE_ID) continue;
       const rows = closure(agentId, allTriggers, "direct");
       for (const excluded of Object.keys(DIRECT_STARTUP_EXCLUSIONS)) {
         expect(rows.map((row) => row.target)).not.toContain(excluded);
@@ -685,45 +688,12 @@ describe("direct preset boundary", () => {
 describe("exact closures per role and task class", () => {
   const leaf = "references/_shared/leaf-executor-core.md";
   const sharedOptional = "references/_shared/leaf-optional-contracts.md";
-  const operatingContract = "references/project-manager/operating-contract.md";
   const qcWorkflow = "references/qc-specialist/reviewer-workflow.md";
   const qcChecklist = "references/qc-specialist/reviewer-checklist.md";
   const qcTemplate = "references/qc-specialist/report-template.md";
   const qcLens = "references/qc-specialist/deep-review-lenses.md";
 
   const cases: Array<{ role: string; triggers: string[]; preset?: PresetDecision; expected: ExpectedEntry[] }> = [
-    {
-      role: "project-manager",
-      triggers: ["route"],
-      preset: "standard",
-      expected: [
-        ["references/project-manager.md", "identity-owned"],
-        ["mstar-harness-core", "identity-owned"],
-        ["mstar-dispatch-gates"],
-        ["mstar-conventions"],
-        ["mstar-host"],
-        [operatingContract, "task-selected", "Host Dispatch Rule"],
-        [operatingContract, "task-selected", "PM Task Board Contract"],
-        [operatingContract, "task-selected", "Dispatch preconditions"],
-      ],
-    },
-    {
-      role: "project-manager",
-      triggers: ["dispatch"],
-      preset: "standard",
-      expected: [
-        ["references/project-manager.md", "identity-owned"],
-        ["mstar-harness-core", "identity-owned"],
-        ["mstar-dispatch-gates"],
-        ["mstar-conventions"],
-        ["mstar-host"],
-        ["mstar-artifacts"],
-        ["references/project-manager/plan-management.md"],
-        [operatingContract, "task-selected", "Host Dispatch Rule"],
-        [operatingContract, "task-selected", "PM Task Board Contract"],
-        [operatingContract, "task-selected", "Dispatch preconditions"],
-      ],
-    },
     {
       role: "architect",
       triggers: ["phase-gate", "ui"],
@@ -992,7 +962,7 @@ describe("authority, delegation and lifecycle boundary", () => {
       expect(result.ok).toBe(false);
       if (result.ok) continue;
       expect(result.refusal.code).toBe("roles.direct.escalate");
-      expect(result.refusal.fix).toContain(LEAD_ROLE_ID);
+      expect(result.refusal.fix).toContain(COORDINATOR_SEAT);
     }
 
     const iteration = runBoundedUnit(

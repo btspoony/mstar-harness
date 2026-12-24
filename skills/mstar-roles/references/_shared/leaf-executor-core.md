@@ -68,7 +68,7 @@ Every View named by a `direct` entry (`drt`, `/amazing-*`, `/codebase-*` → `ms
 
 ## Shared anti-recursion NEVER
 
-If any case below arises, stop and return `Blocked` to `project-manager` (or the direct caller — § Direct invocation) instead of delegating:
+If any case below arises, stop and return `Blocked` to `pm` (or the direct caller — § Direct invocation) instead of delegating:
 
 - Document-level parallelism ("split into N plans", "Plan 002–010", "Phase X ∥ Phase Y", "N parallel tracks") is a deliverable plan, not permission to invoke subagents; scheduling belongs to the dispatcher.
 - Handoff lines, role names inside Completion Report templates, routing tables, and suggested owners are narrative, not invoke commands.

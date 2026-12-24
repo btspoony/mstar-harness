@@ -9,7 +9,7 @@
  *
  * Run: bun test scripts/orche-startup-contract.test.ts
  */
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "bun:test";
@@ -74,6 +74,40 @@ describe("orche pack selection", () => {
   });
 });
 
+describe("Layer 0 thin-entry contract", () => {
+  const orcheCard = readFileSync(join(ROOT, CARD_REL), "utf8");
+  const mgrCard = readFileSync(join(ROOT, "skills/mgr/SKILL.md"), "utf8");
+
+  test("orche is a thin entry: no Closure line, no standalone marker, no delivery core cold load, bytes <= 3376", () => {
+    expect(statSync(join(ROOT, CARD_REL)).size).toBeLessThanOrEqual(3376);
+    expect(orcheCard).not.toContain("Closure:");
+    expect(orcheCard).not.toMatch(/standalone task pack/i);
+    expect(orcheCard).not.toContain("mstar-harness-core");
+    expect(orcheCard).not.toMatch(/\bskill=orche\b/);
+  });
+
+  test("orche Entry and Load Order declare the unified Layer 0 thin-entry closure", () => {
+    expect(orcheCard).toMatch(/## Entry[\s\S]*?- Mode: `orchestration`; View: `none`/);
+    expect(orcheCard).toMatch(/- Boot: cold start loads only `skills\/orche\/SKILL\.md`/);
+    expect(orcheCard).not.toMatch(/- Boot:[^\n]*mstar-harness-core/);
+    expect(orcheCard).toMatch(
+      /## Load Order[\s\S]*On demand: `references\/\{channel,carriers,report,wish-handoff,dispatch,anchor-prepare\}\.md`/,
+    );
+    expect(orcheCard).toMatch(/`mstar-dispatch-gates`/);
+    expect(orcheCard).toMatch(/`mstar-collaboration`/);
+    expect(orcheCard).toMatch(/`mstar-prepare`/);
+    expect(orcheCard).toMatch(/`mstar-delivery` only for PR sign-off verification/);
+  });
+
+  test("mgr cold start loads only its entry card; dispatch gates and workload refs on demand", () => {
+    expect(statSync(join(ROOT, "skills/mgr/SKILL.md")).size).toBeLessThanOrEqual(4351);
+    expect(mgrCard).not.toContain("mstar-harness-core");
+    expect(mgrCard).toMatch(/- Boot: cold start loads only `skills\/mgr\/SKILL\.md`/);
+    expect(mgrCard).not.toMatch(/- Boot:[^\n]*mstar-dispatch-gates/);
+    expect(mgrCard).toMatch(/## Load Order[\s\S]*Load on demand:[^\n]*`mstar-dispatch-gates`/);
+  });
+});
+
 // see skills/orche/references/anchor-prepare.md, skills/mstar-prepare/SKILL.md,
 // skills/mgr/SKILL.md, skills/mstar-dispatch-gates/SKILL.md
 describe("orche anchor-prepare and bounded prototyper contract", () => {
@@ -94,7 +128,7 @@ describe("orche anchor-prepare and bounded prototyper contract", () => {
   });
 
   test("anchor-prepare defines adaptive 3-stage flow, heuristic trigger, dual orchestration and revision loop", () => {
-    expect(orcheCard).toMatch(/references\/anchor-prepare\.md=anchor/);
+    expect(orcheCard).toContain("references/anchor-prepare.md");
     expect(orcheCard).toMatch(/wish -> \[anchor\/prototype\] -> handoff/);
     expect(anchorPrepare).toMatch(/wish -> \[anchor\/prototype\] -> handoff/);
     expect(anchorPrepare).toMatch(/prototyper/i);
@@ -468,7 +502,7 @@ describe("two-lane language contract and process_lang handoff", () => {
   const readDoc = (rel: string) => readFileSync(join(ROOT, rel), "utf8");
   const conventions = readDoc("skills/mstar-conventions/SKILL.md");
   const pathResolution = readDoc("skills/mstar-conventions/references/path-resolution.md");
-  const pmRole = readDoc("skills/mstar-roles/references/project-manager.md");
+  const pmRole = readDoc("skills/pm/SKILL.md");
   const wishHandoff = readDoc("skills/orche/references/wish-handoff.md");
   const anchorPrepare = readDoc("skills/orche/references/anchor-prepare.md");
   const alignedDocs = [
@@ -500,7 +534,7 @@ describe("two-lane language contract and process_lang handoff", () => {
     expect(pathResolution).not.toMatch(/仅读 `\[config\]` 段/);
   });
 
-  test("project-manager replaces retired default-English rule with the two-lane contract", () => {
+  test("pm replaces retired default-English rule with the two-lane contract", () => {
     expect(pmRole).not.toContain("code/reports/commits default to English");
     expect(pmRole).toContain("two-lane language contract");
     expect(pmRole).toContain("mstar-conventions");

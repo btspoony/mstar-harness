@@ -26,15 +26,15 @@ For standalone development use `mstar-prepare` within these steps. Keep the tria
 
 Host **Build** / `ExitPlanMode` / `/plan` resolve switches from planning to Agent execution without replaying `/pm` or loading role skills automatically. Before any product-code edit on resume:
 
-1. Reload `mstar-harness-core` → `mstar-host` → this bridge, and resume as `project-manager` for coordination and dispatch only.
+1. Reload `mstar-harness-core` → `mstar-host` → this bridge, and resume as `pm` for coordination and dispatch only.
 2. Read SSOT state via `mstar status validate` and `mstar plan status`, trusting them over host plan UI or chat summaries.
 3. Require a valid PM Assignment (`execute_as`, `delegation`, SSOT `plan_path`, and exactly one branch form — `working_branch` or `branch_policy` → `mstar-branch-worktree` § Assignment 要求（PM）; template → `mstar-dispatch-gates/references/dispatch-and-assignment.md`) for every writable task, or return `Blocked` until repaired.
 
-The parent Build session may maintain plans/status, route decisions, author Assignments, and dispatch subagents; direct execution follows `mstar-roles/references/project-manager.md` § `PM Execution Boundary` (bounded `facts-in-context` stay-in-lead units are allowed only when preserved controls hold, with a recorded `DelegationDecision`; narrow PM Acceptance checks → `mstar-roles/references/project-manager/acceptance.md`).
+The parent Build session may maintain plans/status, route decisions, author Assignments, and dispatch subagents; direct execution follows `skills/pm/SKILL.md` § `PM Execution Boundary` (bounded `facts-in-context` stay-in-lead units are allowed only when preserved controls hold, with a recorded `DelegationDecision`; narrow PM Acceptance checks → `skills/pm/references/acceptance.md`).
 
 ## Implement task completion gate
 
-Host plan approval is **not** Morning Star `Done` (primary-PM authority + PM Acceptance → `mstar-roles/references/project-manager/acceptance.md`). Before marking any implementation task complete in `{PLAN_DIR}` or `store.db`:
+Host plan approval is **not** Morning Star `Done` (primary-PM authority + PM Acceptance → `skills/pm/references/acceptance.md`). Before marking any implementation task complete in `{PLAN_DIR}` or `store.db`:
 
 1. **Commit:** `git add` + `git commit` on the authorized front matter `working_branch` for that task id using configured git identity (missing identity is `Blocked`; Git red lines → `mstar-roles/references/_shared/leaf-executor-core.md` § Git NEVER (repo writes) and `mstar-roles/references/fullstack-dev-shared.md`).
 2. **SSOT checkbox & store:** mark `- [x]` on the matching line in `{PLAN_DIR}/<plan-id>-<name>.md` and update state via the public `mstar plan` verb (`notes.jsonl` stays append-only).

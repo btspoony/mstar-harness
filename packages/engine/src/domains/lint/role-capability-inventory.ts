@@ -16,7 +16,7 @@
  *
  * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md
  */
-import { LEAD_ROLE_ID, ROLE_MAPPING } from "./role-inventory.js";
+import { COORDINATOR_SEAT, ROLE_MAPPING } from "./role-inventory.js";
 
 export type LoadClass = "identity-owned" | "task-selected" | "escalation-only";
 
@@ -89,7 +89,6 @@ const QC_OWNED = [
 /** Role-owned references that load with the identity under every preset.
  * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
 const ROLE_OWNED_IDENTITY: Record<string, readonly string[]> = {
-  "project-manager": ["mstar-harness-core"],
   "qc-specialist": [...QC_OWNED],
   "qc-specialist-2": [...QC_OWNED],
   verifier: ["references/verifier-methods.md"],
@@ -132,49 +131,6 @@ const QC_CAPABILITIES: readonly TaskCapability[] = [
  * optional topic skills drop; role-owned methods still require their trigger.
  * see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md */
 const TASK_CAPABILITIES: Record<string, readonly TaskCapability[]> = {
-  "project-manager": [
-    { target: "mstar-dispatch-gates", trigger: "route" },
-    { target: "mstar-conventions", trigger: "route" },
-    { target: "mstar-host", trigger: "route" },
-    { target: "references/project-manager/operating-contract.md", chapter: "Host Dispatch Rule", trigger: "route" },
-    { target: "references/project-manager/operating-contract.md", chapter: "PM Task Board Contract", trigger: "route" },
-    { target: "mstar-phase-gates", trigger: "phase-gate" },
-    { target: "mstar-prepare", trigger: "prepare" },
-    { target: "references/project-manager/routing-and-dev-allocation.md", chapter: "Verification framing", trigger: "prepare" },
-    { target: "references/project-manager/operating-contract.md", chapter: "Phase Gates", trigger: "phase-gate" },
-    {
-      target: "references/project-manager/operating-contract.md",
-      chapter: "Phase Routing Pre-Flight",
-      trigger: "phase-gate",
-    },
-    { target: "mstar-artifacts", trigger: "dispatch" },
-    { target: "references/project-manager/plan-management.md", trigger: "dispatch" },
-    { target: "references/project-manager/operating-contract.md", chapter: "Dispatch preconditions", trigger: "route" },
-    { target: "mstar-sdd", trigger: "sdd" },
-    { target: "mstar-review-qc", trigger: "qc" },
-    {
-      target: "references/project-manager/operating-contract.md",
-      chapter: "Non-Bypass Constraints",
-      trigger: "qc",
-    },
-    {
-      target: "references/project-manager/operating-contract.md",
-      chapter: "PM-Specific NEVER Rules",
-      trigger: "qc",
-    },
-    {
-      target: "references/project-manager/operating-contract.md",
-      chapter: "QC / Findings / Plan Lifecycle",
-      trigger: "qc",
-    },
-    { target: "references/project-manager/acceptance.md", trigger: "acceptance" },
-    { target: "references/verifier-methods.md", chapter: "Blind packet", trigger: "acceptance" },
-    { target: "mstar-branch-worktree", trigger: "parallel" },
-    { target: "mstar-iteration", trigger: "iteration" },
-    { target: "mstar-use-cli", trigger: "cli" },
-    { target: "mstar-solution-options", trigger: "owner-choice" },
-    { target: "mstar-feedback", trigger: "feedback-export" },
-  ],
   prototyper: [
     ...CORE_STANDARD,
     { target: "mstar-branch-worktree", trigger: "repo-write" },
@@ -270,7 +226,7 @@ export const ROLE_CAPABILITY_DECLARATIONS: readonly CapabilityDeclaration[] = [
       delegation: "forbidden",
     }),
   ),
-  ...ROLE_MAPPING.filter(({ agentId }) => agentId !== LEAD_ROLE_ID).map(
+  ...ROLE_MAPPING.map(
     ({ agentId }): CapabilityDeclaration => ({
       role_id: agentId,
       load_class: "identity-owned",
@@ -288,7 +244,7 @@ export const ROLE_CAPABILITY_DECLARATIONS: readonly CapabilityDeclaration[] = [
       }),
     ),
   ),
-  ...ROLE_MAPPING.filter(({ agentId }) => agentId !== LEAD_ROLE_ID).flatMap(({ agentId }) =>
+  ...ROLE_MAPPING.flatMap(({ agentId }) =>
     LEAF_OPTIONAL_CAPABILITIES.map(
       (row): CapabilityDeclaration => ({
         role_id: agentId,
@@ -312,11 +268,11 @@ export const ROLE_CAPABILITY_DECLARATIONS: readonly CapabilityDeclaration[] = [
       }),
     ),
   ),
-  ...ROLE_MAPPING.filter(({ agentId }) => agentId !== LEAD_ROLE_ID).map(
+  ...ROLE_MAPPING.map(
     ({ agentId }): CapabilityDeclaration => ({
       role_id: agentId,
       load_class: "escalation-only",
-      target: `role:${LEAD_ROLE_ID}`,
+      target: `role:${COORDINATOR_SEAT}`,
       delegation: "forbidden",
     }),
   ),

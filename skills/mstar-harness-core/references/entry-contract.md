@@ -7,7 +7,7 @@
 | Mode | Owner | Scope |
 |------|-------|-------|
 | `orchestration` | `orche` | Cross-session control: faces Owner, launches/patrols `pm`/`mgr`/`drt`, pre-handoff `prototyper` Anchor Bundle in `{NOTES_DIR}` (`orche/references/anchor-prepare.md`, zero tracked edits). No product branches, `store.db` plan rows, Done or merge execution (opt-in Owner-delegated PR Merge Sign-Off only). |
-| `lead` | `project-manager` via `pm` / `pm-iteration` | Delivery lifecycle: Prepare, feature branches, SDD dispatch, QC, PM Acceptance, PR delivery, Workflow Close Out, Done |
+| `lead` | `pm` via `pm` / `pm-iteration` | Delivery lifecycle: Prepare, feature branches, SDD dispatch, QC, PM Acceptance, PR delivery, Workflow Close Out, Done |
 | `middle-lead` | `mgr` | Persistent multi-`drt` non-delivery orchestration; no product edits, development rows, Done or merge |
 | `direct` | one seat | One bounded unit without an orchestrator (`read-only` / `writable` / `verification`) |
 
@@ -20,26 +20,26 @@ Direct sub-kinds: **`read-only`** (no tracked writes or state rows, returns repo
 | Field | Meaning |
 |-------|---------|
 | `Mode` | `orchestration` \| `lead` \| `middle-lead` \| `direct · read-only` \| `direct · writable` \| `direct · verification` |
-| `View` | role id; `none` for `mgr`, orchestration or role-less direct pack |
-| `Boot` | chain below or declared standalone boot |
+| `View` | role id; `none` for Layer 0 entries (`orche`, `mgr`, `pm`, `pm-iteration`) or role-less direct pack |
+| `Boot` | chain below (Layer 0 entries) or bounded direct-pack closure |
 | `Authority` | lifecycle / non-delivery orchestration / scoped writes / authorized checks / cross-session orchestration |
 | `Exit` | lifecycle completion, deliverable, or sub-kind artifact |
 | `Escalation` | owning lead when scope exceeds this unit |
 
 ### Boot chain
 
-- Lead (`pm`, `pm-iteration`): entry → `mstar-harness-core` → this reference → `mstar-roles` → `mstar-roles/references/project-manager.md`.
-- Middle-lead (`mgr`): entry → `mstar-harness-core` → this reference → `mstar-dispatch-gates` → workload ref (`orche/references/channel.md` for channel).
-- Direct: explicit shell/Assignment binding or request shape selects the View; startup loads neither core, this ref, roles nor host.
-- Orchestration (`orche`): standalone task pack closure only; loads no core, roles or host in-pack; escalates lifecycle/auth/role/host needs to the owning lead.
+- Lead (`pm`, `pm-iteration`): entry → `mstar-harness-core` → this reference → the owning skill (`skills/pm/SKILL.md` / `skills/pm-iteration/SKILL.md`) and `skills/pm/references/*` on demand; `pm-iteration` keeps `mstar-iteration` / active host refs on demand.
+- Middle-lead (`mgr`): cold start loads only `skills/mgr/SKILL.md`; `mstar-dispatch-gates` + workload refs on demand (no `mstar-harness-core` cold load).
+- Orchestration (`orche`): unified Layer 0 thin-entry closure — cold start loads only `skills/orche/SKILL.md`; on-demand `references/*`, `mstar-dispatch-gates`, `mstar-collaboration`, `mstar-prepare`, and `mstar-delivery` only for PR sign-off verification (no standalone task-pack pseudo-zero-dependency; no core/roles/host cold load; escalate lifecycle/auth/role/host needs to the owning lead `pm`/`mgr`/Owner).
+- Direct (`drt`): unchanged dynamic leaf closure; explicit shell/Assignment binding or request shape selects the View; startup loads neither core, this ref, roles nor host.
 
 ### Standalone task-pack boot
 
-Registry SSOT → **`references/entry-inventory.md` § Entry inventory** (`pack` owns closure; `tracked exception` names dynamic closure in its `SKILL.md`). Load the owning task card (`skill=<name>`, matching dir name for skill-form packs) plus Closure assets; no core/role/host reference. Escalate lifecycle, authorization, role or host needs to `pm`, `pm-iteration`, `mgr` or Owner.
+Registered `pack` rows (bounded direct packs; `orche`, `mgr`, `pm`, `pm-iteration` are non-pack Layer 0 entries): Registry SSOT → **`references/entry-inventory.md` § Entry inventory** (`pack` owns closure; `tracked exception` names dynamic closure in its `SKILL.md`). Load the owning task card (`skill=<name>`, matching dir name for skill-form packs) plus Closure assets; no core/role/host reference. Escalate lifecycle, authorization, role or host needs to `pm`, `pm-iteration`, `mgr` or Owner.
 
 ## Naming rule
 
-`amazing-*` direct read-only; `codebase-*` direct writable; `pm`, `pm-iteration`, `mgr`, `drt` skill entries (never slash commands); `orche` standalone orchestration pack; `iteration-*` and `orche-with-wish` retired without alias; `grill-me` bundled auxiliary skill.
+`amazing-*` direct read-only; `codebase-*` direct writable; `pm`, `pm-iteration`, `mgr`, `drt` Layer 0 skill entries (never slash commands); `orche` Layer 0 orchestration entry skill (not a standalone pack); `iteration-*` and `orche-with-wish` retired without alias; `grill-me` bundled auxiliary skill.
 
 ## Entry inventory
 

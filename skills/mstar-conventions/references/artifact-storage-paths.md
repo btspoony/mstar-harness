@@ -10,7 +10,7 @@
 | **知识文档** | `{KNOWLEDGE_DIR}/<category>/<slug>.md`（默认 `.agents/knowledge/`；`.mstarc` `knowledge_dir` 权威，未声明才走解析链，空目录视为不存在） | `mstar-knowledge`（Capture 写；Maintain 读写） |
 | **知识 README（散文）** | `.agents/knowledge/README.md`（或 `{KNOWLEDGE_DIR}` 下同名文件；可选导览散文；**不是**登记索引 — 见下） | `mstar-knowledge`（散文指向；**不再**维护索引行） |
 | **主 plan** | `.mstar/plans/<plan-id>-<name>.md`（gitignored；authored artifact，非执行状态权威） | PM / `mstar-artifacts` |
-| **Review bundle (QC / PM Acceptance raw reports)** | `{HARNESS_DIR}/sdd/<plan-id>/review/` (gitignored) | `mstar-sdd`, `mstar-review-qc`, primary `project-manager` |
+| **Review bundle (QC / PM Acceptance raw reports)** | `{HARNESS_DIR}/sdd/<plan-id>/review/` (gitignored) | `mstar-sdd`, `mstar-review-qc`, primary `pm` |
 | **Plan workspace** | `{SDD_DIR}/`（gitignored；仅限开发执行：briefs、task reports、可选单测日志、diffs、`progress.md`、`review/`；独立 plan 原型放 `prototypes/`，短示例可写主 plan；**禁放** Goal/Verification 截图、观测或盲审报告） | `mstar-sdd`, `mstar-prepare` |
 | **Verification evidence** | `{HARNESS_DIR}/evidence/<workflow-id>/`（plan 不同时 `<workflow-id>/<plan-id>/`；gitignored）：`{base,cp-<k>}/<attempt>/{observation.md,captures/<scenario-id>.png,report.md}`、`packets/`、`steering/`、`diff-index.md`、`digest.md`、`manifest.json` | `mstar-verification`, `mstar-roles` |
 | **status.json (legacy root)** | `{HARNESS_DIR}/status.json` (gitignored; read-only history; no live writer) | No live writer |

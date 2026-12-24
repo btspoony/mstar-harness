@@ -48,7 +48,6 @@ import {
 export {
   CANONICAL_ROLE_IDS,
   DEV_TRACK_PARAMS,
-  LEAD_ROLE_ID,
   QC_REVIEWER_PARAMS,
   ROLE_MAPPING,
   SHARED_FAMILIES,
@@ -383,12 +382,14 @@ const HUB_BOOTSTRAP_ASSERTIONS: ReadonlyArray<{ marker: string; why: string }> =
   { marker: "unknown preset", why: "unknown preset / missing identity => Needs Context / Blocked, never infer PM" },
 ];
 
-/** Bounded-boot contract of a registered standalone task pack. The exception
- * is keyed on the registered pack set `lintLoadOrder` receives from the entry
- * inventory, so a copy of the marker or shape on another topic still needs
- * core-first; a pack must also declare its own matching Closure target, the
- * excluded core and a verifiable stop-and-handoff, and naming an excluded
- * skill outside `excluded=` contradicts that handoff.
+/** Bounded-boot contract of a registered direct task pack (`pack` row in the
+ * entry inventory). The exception is keyed on the registered pack set
+ * `lintLoadOrder` receives from the entry inventory, so a copy of the marker
+ * or shape on another skill still needs core-first; a pack must also declare
+ * its own matching Closure target, the excluded core and a verifiable
+ * stop-and-handoff, and naming an excluded skill outside `excluded=`
+ * contradicts that handoff. Layer 0 thin entries (`orche`, `mgr`, `pm`,
+ * `pm-iteration`, `drt`) are never registered packs.
  *
  * see skills/mstar-harness-core/references/entry-contract.md § Standalone task-pack boot */
 const STANDALONE_PACK_MARKER = "standalone task pack";
@@ -436,8 +437,11 @@ export function extractLoadOrderSection(text: string): string | null {
  * single role-selection authority).
  *
  * Input: `skillTexts` maps skill name → full SKILL.md text. `mstar-harness-
- * core` itself and non-`mstar-*` skills are exempt unless registered as a
- * standalone task pack; topic Load-Order requirements apply only to `mstar-*`.
+ * core` itself and the non-`mstar-*` Layer 0 thin entries (`orche`, `mgr`,
+ * `pm`, `pm-iteration`, `drt`) are exempt from core-first: they cold-start only
+ * their own `SKILL.md` and load delivery core/roles/host on demand. A
+ * non-`mstar-*` skill claiming the standalone marker or a self-naming closure
+ * still requires a registered `pack` row.
  *
  * - Every `mstar-*` topic skill declares a Load Order / First action section.
  * - Layer 3 pure domain methods declare `Lifecycle-independent (Layer 3 pure
@@ -450,12 +454,12 @@ export function extractLoadOrderSection(text: string): string | null {
  * instead of core-first (`roles.loadorder.hub.bootstrap.missing` when
  * tokens are missing) and retains the conditional core conflict-authority
  * pointer (`roles.loadorder.core.missing`). Broad exemptions are rejected.
- * - A registered standalone task pack (`registeredPacks`, parsed from the
- * entry inventory) replaces core-first only with the explicit marker, a
- * closure naming itself, an `excluded=` core and a verifiable
- * stop-and-handoff; any other skill claiming that shape fails as
- * unregistered, and naming an excluded skill outside `excluded=` fails as a
- * contradiction.
+ * - A registered direct task pack (`registeredPacks`, the entry inventory's
+ *   `pack` skill set) replaces core-first only with the explicit marker, a
+ *   closure naming itself, an `excluded=` core and a verifiable
+ *   stop-and-handoff; any other skill claiming that shape (including a Layer 0
+ *   entry such as `orche`) fails as unregistered, and naming an excluded skill
+ *   outside `excluded=` fails as a contradiction.
  *
  * see skills/mstar-harness-core/references/entry-contract.md
  *
@@ -537,11 +541,11 @@ export function lintLoadOrder(skillTexts: Record<string, string>, registeredPack
       }
       continue;
     }
- // Bounded-boot exception: the registered standalone task pack only. It
- // needs the explicit marker, a matching self-naming `skill=<name>` closure, an
- // excluded core and a verifiable stop-and-handoff; naming an excluded
- // skill outside `excluded=` contradicts that handoff.
- // see skills/mstar-harness-core/references/entry-contract.md
+ // Bounded-boot exception: registered direct task packs only (entry-inventory
+// `pack` rows). It needs the explicit marker, a matching self-naming
+// `skill=<name>` closure, an excluded core and a verifiable stop-and-handoff;
+// naming an excluded skill outside `excluded=` contradicts that handoff.
+// see skills/mstar-harness-core/references/entry-contract.md
     const lowerSection = section.toLowerCase();
     const packShape =
       lowerSection.includes(STANDALONE_PACK_MARKER) ||
@@ -562,6 +566,7 @@ export function lintLoadOrder(skillTexts: Record<string, string>, registeredPack
       }
       continue;
     }
+    // Layer 0 thin entries are non-pack, never core-first; see docs/specs/architecture/task-pack-loading.md
     if (!isRegistered && !packShape) continue;
     if (!isRegistered) {
       violations.push(
@@ -569,7 +574,9 @@ export function lintLoadOrder(skillTexts: Record<string, string>, registeredPack
           "medium",
           "roles.loadorder.standalone.unregistered",
           `skill "${name}" declares the standalone task pack, but the entry inventory registers no such pack (mstar-harness-core load contract; entry contract \u00a7 Entry inventory)`,
-          `name mstar-harness-core first like every other topic; a new standalone pack is registered in the entry inventory and this lint together`,
+          isTopic
+            ? "name mstar-harness-core first like every other topic; a new standalone pack is registered in the entry inventory and this lint together"
+            : "remove the pack closure: non-mstar Layer 0 entries are non-pack thin entries; only registered direct packs declare one",
         ),
       );
       continue;

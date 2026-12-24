@@ -746,7 +746,7 @@ describe("remote cache v12 rewrite and refusal", () => {
             },
             target: null,
             expectedHeads: [],
-            origin: { verb: "captureIssue", request: { input: { projectId: "p-a", title: "Issue" }, actor: "project-manager" } },
+            origin: { verb: "captureIssue", request: { input: { projectId: "p-a", title: "Issue" }, actor: "pm" } },
           };
           const migrationRequest = {
             binding: {

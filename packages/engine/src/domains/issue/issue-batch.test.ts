@@ -85,7 +85,7 @@ function storedOperation(operationId: string): { request_hash: string; result_js
 
 async function seedIssue(occurrenceKey: string, keys = identity("batch")) {
   return captureIssue(context, capture(occurrenceKey, keys), {
-    actor: "project-manager",
+    actor: "pm",
     operationId: `seed-${occurrenceKey}`,
   });
 }
@@ -145,9 +145,9 @@ describe("local issue batch", () => {
       ],
     };
 
-    const receipt = await batchIssues(context, manifest, { operationId: "batch-eight", actor: "project-manager" });
+    const receipt = await batchIssues(context, manifest, { operationId: "batch-eight", actor: "pm" });
 
-    expect(receipt).toMatchObject({ operationId: "batch-eight", actor: "project-manager", replayed: false, storeRevision: entry + 1 });
+    expect(receipt).toMatchObject({ operationId: "batch-eight", actor: "pm", replayed: false, storeRevision: entry + 1 });
     expect(receipt.results.map((result) => [result.index, result.op, result.revision])).toEqual([
       [0, "add", 1],
       [1, "link", 2],
@@ -202,7 +202,7 @@ describe("local issue batch", () => {
       ],
     };
 
-    await expect(batchIssues(context, manifest, { operationId: "batch-rollback", actor: "project-manager" })).rejects.toMatchObject({
+    await expect(batchIssues(context, manifest, { operationId: "batch-rollback", actor: "pm" })).rejects.toMatchObject({
       code: "issue.not-found",
       details: { index: 1, op: "close", issueId: "I-999999" },
     });
@@ -234,7 +234,7 @@ describe("local issue batch", () => {
             { op: "triage", id: issue.issueId, triage: { reason: "frozen record" }, expect: 1 },
           ],
         },
-        { operationId: "batch-store-error", actor: "project-manager" },
+        { operationId: "batch-store-error", actor: "pm" },
       ).catch((error: unknown) => error as StoreError);
       expect(failure).toBeInstanceOf(StoreError);
       expect(failure).toMatchObject({
@@ -263,7 +263,7 @@ describe("local issue batch", () => {
       destinationIssueId: null,
       sourceAuthority: "github.com/acme/source",
       destinationAuthority: "github.com/acme/destination",
-      actor: "project-manager",
+      actor: "pm",
       reason: "fixture",
       phase: "staged",
       payloadJson: "{}",
@@ -283,7 +283,7 @@ describe("local issue batch", () => {
             { op: "triage", id: issue.issueId, triage: { reason: "frozen record" }, expect: 1 },
           ],
         },
-        { operationId: "batch-move-frozen", actor: "project-manager" },
+        { operationId: "batch-move-frozen", actor: "pm" },
       ).catch((error: unknown) => error)) as StoreError;
       expect(failure).toBeInstanceOf(StoreError);
       expect(failure).toMatchObject({
@@ -317,9 +317,9 @@ describe("local issue batch", () => {
       version: 1,
       operations: [{ op: "add", capture: capture("occ-replay", identity("replay")) }],
     };
-    const first = await batchIssues(context, manifest, { operationId: "batch-replay", actor: "project-manager" });
+    const first = await batchIssues(context, manifest, { operationId: "batch-replay", actor: "pm" });
     const settled = revision();
-    const replay = await batchIssues(context, manifest, { operationId: "batch-replay", actor: "project-manager" });
+    const replay = await batchIssues(context, manifest, { operationId: "batch-replay", actor: "pm" });
     expect(replay).toEqual({ ...first, replayed: true });
     expect(revision()).toBe(settled);
 
@@ -327,7 +327,7 @@ describe("local issue batch", () => {
       version: 1,
       operations: [{ op: "add", capture: capture("occ-replay", identity("replay-changed")) }],
     };
-    await expect(batchIssues(context, changed, { operationId: "batch-replay", actor: "project-manager" })).rejects.toMatchObject({
+    await expect(batchIssues(context, changed, { operationId: "batch-replay", actor: "pm" })).rejects.toMatchObject({
       code: "store.operation-conflict",
     });
     expect(revision()).toBe(settled);
@@ -340,7 +340,7 @@ describe("local issue batch", () => {
       batchIssues(
         context,
         { version: 1, expectStore: before - 1, operations: [{ op: "triage", id: issue.issueId, triage: { reason: "stale view" }, expect: 1 }] },
-        { operationId: "batch-stale-store", actor: "project-manager" },
+        { operationId: "batch-stale-store", actor: "pm" },
       ),
     ).rejects.toMatchObject({
       code: "store.revision-conflict",
@@ -356,7 +356,7 @@ describe("local issue batch", () => {
       batchIssues(
         context,
         { version: 1, operations: [{ op: "assign-milestone", id: issue.issueId, milestoneId, reason: "unpinned", expect: 1 }] },
-        { operationId: "batch-unpinned-store", actor: "project-manager" },
+        { operationId: "batch-unpinned-store", actor: "pm" },
       ),
     ).rejects.toMatchObject({
       code: "issue.invalid-payload",
@@ -374,7 +374,7 @@ describe("local issue batch", () => {
     const receipt = await batchIssues(
       context,
       { version: 1, operations: [{ op: "triage", id: portable, triage: { reason: "by portable reference" }, expect: 1 }] },
-      { operationId: "batch-portable-reference", actor: "project-manager" },
+      { operationId: "batch-portable-reference", actor: "pm" },
     );
     expect(receipt.results[0]).toMatchObject({ index: 0, op: "triage", issueId: issue.issueId, revision: 2 });
 
@@ -382,7 +382,7 @@ describe("local issue batch", () => {
       batchIssues(
         context,
         { version: 1, operations: [{ op: "link", id: "$1", link: { relation: "related", issueId: issue.issueId }, expect: 2 }] },
-        { operationId: "batch-forward-reference", actor: "project-manager" },
+        { operationId: "batch-forward-reference", actor: "pm" },
       ),
     ).rejects.toMatchObject({ code: "issue.not-found", details: { index: 0, reference: "$1" } });
   });
@@ -438,7 +438,7 @@ describe("local issue batch", () => {
           },
         ],
       },
-      { operationId: "batch-dispositions", actor: "project-manager" },
+      { operationId: "batch-dispositions", actor: "pm" },
     );
 
     expect(receipt.storeRevision).toBe(entry + 1);
@@ -469,7 +469,7 @@ describe("local issue batch", () => {
             { op: "close", id: issue.issueId, disposition: "obsolete", evidence: { reason: "subject removed", references: [] }, expect: 1 },
           ],
         },
-        { operationId: "batch-obsolete-no-evidence", actor: "project-manager" },
+        { operationId: "batch-obsolete-no-evidence", actor: "pm" },
       ),
     ).rejects.toMatchObject({ code: "issue.invalid-disposition" });
     const obsoleteRefusal = await batchIssues(
@@ -480,7 +480,7 @@ describe("local issue batch", () => {
           { op: "close", id: issue.issueId, disposition: "obsolete", evidence: { reason: "subject removed", references: [] }, expect: 1 },
         ],
       },
-      { operationId: "batch-obsolete-no-evidence-2", actor: "project-manager" },
+      { operationId: "batch-obsolete-no-evidence-2", actor: "pm" },
     ).catch((error: unknown) => error);
     expect(obsoleteRefusal).toBeInstanceOf(IssueError);
     expect((obsoleteRefusal as IssueError).details.errors).toContainEqual(
@@ -492,7 +492,7 @@ describe("local issue batch", () => {
       batchIssues(
         context,
         { version: 1, operations: [{ op: "delete", id: issue.issueId }] },
-        { operationId: "batch-delete-alias", actor: "project-manager" },
+        { operationId: "batch-delete-alias", actor: "pm" },
       ),
     ).rejects.toMatchObject({
       code: "issue.invalid-payload",
@@ -502,7 +502,7 @@ describe("local issue batch", () => {
       batchIssues(
         context,
         { version: 1, operations: [{ op: "move", id: issue.issueId, reason: "retired op" }] },
-        { operationId: "batch-move-retired", actor: "project-manager" },
+        { operationId: "batch-move-retired", actor: "pm" },
       ),
     ).rejects.toMatchObject({
       code: "issue.invalid-payload",
@@ -515,13 +515,13 @@ describe("local issue batch", () => {
   test("the manifest is bounded, versioned and its op vocabulary is closed", async () => {
     const operation = { op: "add", capture: capture("occ-bounds", identity("bounds")) };
     await expect(
-      batchIssues(context, { version: 1, operations: [] }, { operationId: "batch-empty", actor: "project-manager" }),
+      batchIssues(context, { version: 1, operations: [] }, { operationId: "batch-empty", actor: "pm" }),
     ).rejects.toMatchObject({
       code: "issue.invalid-payload",
       details: { errors: [expect.objectContaining({ index: null, op: null, path: "operations" })] },
     });
     await expect(
-      batchIssues(context, { version: 2, operations: [operation] }, { operationId: "batch-version", actor: "project-manager" }),
+      batchIssues(context, { version: 2, operations: [operation] }, { operationId: "batch-version", actor: "pm" }),
     ).rejects.toMatchObject({
       code: "issue.invalid-payload",
       details: { errors: [expect.objectContaining({ index: null, op: null, path: "version" })] },
@@ -530,7 +530,7 @@ describe("local issue batch", () => {
       batchIssues(
         context,
         { version: 1, operations: Array.from({ length: ISSUE_BATCH_LIMIT + 1 }, () => operation) },
-        { operationId: "batch-too-large", actor: "project-manager" },
+        { operationId: "batch-too-large", actor: "pm" },
       ),
     ).rejects.toMatchObject({
       code: "issue.invalid-payload",
@@ -557,7 +557,7 @@ describe("local issue batch", () => {
             },
           ],
         },
-        { operationId: "batch-stale-occurrence", actor: "project-manager" },
+        { operationId: "batch-stale-occurrence", actor: "pm" },
       ),
     ).rejects.toMatchObject({
       code: "issue.revision-conflict",
@@ -575,7 +575,7 @@ describe("local issue batch", () => {
           { op: "occurrence", id: issue.issueId, occurrence: occurrence("occ-guarded-recurrence", identity("guarded")), expect: 1 },
         ],
       },
-      { operationId: "batch-fresh-occurrence", actor: "project-manager" },
+      { operationId: "batch-fresh-occurrence", actor: "pm" },
     );
     expect(receipt.results[0]).toMatchObject({ index: 0, op: "occurrence", issueId: issue.issueId, revision: 2 });
     expect(occurrenceCount(issue.issueId)).toBe(2);
@@ -604,7 +604,7 @@ describe("local issue batch", () => {
         batchIssues(
           context,
           { version: 1, operations: [entry.operation] },
-          { operationId: `batch-payload-${index}`, actor: "project-manager" },
+          { operationId: `batch-payload-${index}`, actor: "pm" },
         ),
       ).rejects.toMatchObject({
         code: "issue.invalid-payload",
@@ -621,24 +621,24 @@ describe("local issue batch", () => {
       operations: [{ op: "add", capture: capture(occurrenceKey, identity(`pin-${occurrenceKey}`)) }],
     });
     const unpinned = manifest("occ-pin-added");
-    await batchIssues(context, unpinned, { operationId: "batch-pin-added", actor: "project-manager" });
+    await batchIssues(context, unpinned, { operationId: "batch-pin-added", actor: "pm" });
     const settled = revision();
     await expect(
-      batchIssues(context, { ...unpinned, expectStore: settled }, { operationId: "batch-pin-added", actor: "project-manager" }),
+      batchIssues(context, { ...unpinned, expectStore: settled }, { operationId: "batch-pin-added", actor: "pm" }),
     ).rejects.toMatchObject({ code: "store.operation-conflict" });
     await expect(
-      batchIssues(context, { ...unpinned, expectStore: settled - 1 }, { operationId: "batch-pin-added", actor: "project-manager" }),
+      batchIssues(context, { ...unpinned, expectStore: settled - 1 }, { operationId: "batch-pin-added", actor: "pm" }),
     ).rejects.toMatchObject({ code: "store.operation-conflict" });
     expect(revision()).toBe(settled);
 
     const pinned = { ...manifest("occ-pin-removed"), expectStore: revision() };
-    await batchIssues(context, pinned, { operationId: "batch-pin-removed", actor: "project-manager" });
+    await batchIssues(context, pinned, { operationId: "batch-pin-removed", actor: "pm" });
     const settledPinned = revision();
     await expect(
       batchIssues(
         context,
         { version: 1, operations: pinned.operations },
-        { operationId: "batch-pin-removed", actor: "project-manager" },
+        { operationId: "batch-pin-removed", actor: "pm" },
       ),
     ).rejects.toMatchObject({ code: "store.operation-conflict" });
     expect(revision()).toBe(settledPinned);
@@ -658,7 +658,7 @@ describe("local issue batch", () => {
             { op: "link", id: "$0", link: { relation: "related", issueId: second.issueId }, expect: 2 },
           ],
         },
-        { operationId: "batch-non-add-reference", actor: "project-manager" },
+        { operationId: "batch-non-add-reference", actor: "pm" },
       ),
     ).rejects.toMatchObject({
       code: "issue.scope-refused",
@@ -722,7 +722,7 @@ describe("V18b shared payload schema: malformed optional fields", () => {
 
     let failure: unknown;
     try {
-      await batchIssues(context, manifest, { operationId: "batch-v18b", actor: "project-manager" });
+      await batchIssues(context, manifest, { operationId: "batch-v18b", actor: "pm" });
     } catch (error) {
       failure = error;
     }
@@ -760,37 +760,37 @@ describe("V18b shared payload schema: malformed optional fields", () => {
         label: "capture owner",
         path: "owner",
         code: "issue.invalid-payload",
-        call: () => captureIssue(context, { ...capture("occ-v18-single-new", identity("v18-single-new")), owner: 42 } as unknown as CaptureInput, { actor: "project-manager", operationId: "v18-single-capture" }),
+        call: () => captureIssue(context, { ...capture("occ-v18-single-new", identity("v18-single-new")), owner: 42 } as unknown as CaptureInput, { actor: "pm", operationId: "v18-single-capture" }),
       },
       {
         label: "triage owner",
         path: "owner",
         code: "issue.invalid-payload",
-        call: () => triageIssue(context, issue.issueId, { reason: "reclass", owner: {} } as never, { actor: "project-manager", operationId: "v18-single-triage", expectedRevision: 1 }),
+        call: () => triageIssue(context, issue.issueId, { reason: "reclass", owner: {} } as never, { actor: "pm", operationId: "v18-single-triage", expectedRevision: 1 }),
       },
       {
         label: "close alignmentRef",
         path: "alignmentRef",
         code: "issue.invalid-payload",
-        call: () => closeIssue(context, issue.issueId, "resolved", { reason: "fixed", references: ["accepted"], alignmentRef: { ref: "x" } } as never, { actor: "project-manager", operationId: "v18-single-close", expectedRevision: 1 }),
+        call: () => closeIssue(context, issue.issueId, "resolved", { reason: "fixed", references: ["accepted"], alignmentRef: { ref: "x" } } as never, { actor: "pm", operationId: "v18-single-close", expectedRevision: 1 }),
       },
       {
         label: "close duplicate canonical",
         path: "canonicalIssueId",
         code: "issue.invalid-payload",
-        call: () => closeIssue(context, issue.issueId, "duplicate", { reason: "same", canonicalIssueId: 123 } as never, { actor: "project-manager", operationId: "v18-single-dup", expectedRevision: 1 }),
+        call: () => closeIssue(context, issue.issueId, "duplicate", { reason: "same", canonicalIssueId: 123 } as never, { actor: "pm", operationId: "v18-single-dup", expectedRevision: 1 }),
       },
       {
         label: "occurrence evidence",
         path: "evidence",
         code: "issue.invalid-payload",
-        call: () => appendOccurrence(context, issue.issueId, { ...occurrence("occ-v18-single-recurrence", identity("v18-single")), evidence: [1] } as never, { actor: "project-manager", operationId: "v18-single-occurrence" }),
+        call: () => appendOccurrence(context, issue.issueId, { ...occurrence("occ-v18-single-recurrence", identity("v18-single")), evidence: [1] } as never, { actor: "pm", operationId: "v18-single-occurrence" }),
       },
       {
         label: "occurrence discoveredAt",
         path: "discoveredAt",
         code: "issue.invalid-payload",
-        call: () => appendOccurrence(context, issue.issueId, { ...occurrence("occ-v18-single-time", identity("v18-single")), discoveredAt: 7 } as never, { actor: "project-manager", operationId: "v18-single-time" }),
+        call: () => appendOccurrence(context, issue.issueId, { ...occurrence("occ-v18-single-time", identity("v18-single")), discoveredAt: 7 } as never, { actor: "pm", operationId: "v18-single-time" }),
       },
     ];
 
@@ -848,7 +848,7 @@ describe("V18c shared payload schema: link forms, closure conditions, trimming",
         await batchIssues(
           context,
           { version: 1, operations: [{ op: "link", id: issue.issueId, link, expect: 1 }] },
-          { operationId: `batch-v18c-link-${index}`, actor: "project-manager" },
+          { operationId: `batch-v18c-link-${index}`, actor: "pm" },
         );
       } catch (error) {
         if (error instanceof IssueError) failure = error;
@@ -862,7 +862,7 @@ describe("V18c shared payload schema: link forms, closure conditions, trimming",
     const valid = await batchIssues(
       context,
       { version: 1, operations: [{ op: "link", id: issue.issueId, link: { relation: "blocks", issueId: target.issueId }, expect: 1 }] },
-      { operationId: "batch-v18c-link-valid", actor: "project-manager" },
+      { operationId: "batch-v18c-link-valid", actor: "pm" },
     );
     expect(valid.results[0]).toMatchObject({ op: "link", issueId: issue.issueId, revision: 2 });
   });
@@ -917,22 +917,22 @@ describe("V18c shared payload schema: link forms, closure conditions, trimming",
     const issue = await seedIssue("occ-v18c-trim", identity("v18c-trim"));
     const target = await seedIssue("occ-v18c-trim-target", identity("v18c-trim-target"));
     const padded = `  ${target.issueId}  `;
-    const first = await linkIssue(context, issue.issueId, { relation: "blocks", issueId: padded }, { actor: "project-manager", operationId: "v18c-trim-link", expectedRevision: 1 });
+    const first = await linkIssue(context, issue.issueId, { relation: "blocks", issueId: padded }, { actor: "pm", operationId: "v18c-trim-link", expectedRevision: 1 });
     expect(first).toMatchObject({ issueId: issue.issueId, revision: 2 });
     expect(db.prepare("select to_issue from relations where from_issue = ?").all(issue.issueId)).toEqual([{ to_issue: target.issueId }]);
-    const replay = await linkIssue(context, issue.issueId, { relation: "blocks", issueId: target.issueId }, { actor: "project-manager", operationId: "v18c-trim-link", expectedRevision: 1 });
+    const replay = await linkIssue(context, issue.issueId, { relation: "blocks", issueId: target.issueId }, { actor: "pm", operationId: "v18c-trim-link", expectedRevision: 1 });
     expect(replay).toEqual(first);
 
     const batchFirst = await batchIssues(
       context,
       { version: 1, operations: [{ op: "link", id: issue.issueId, link: { kind: "plan", target: "  plan-v18c  " }, expect: 2 }] },
-      { operationId: "v18c-trim-batch", actor: "project-manager" },
+      { operationId: "v18c-trim-batch", actor: "pm" },
     );
     expect(db.prepare("select target from provenance where issue_id = ? and kind = 'plan'").all(issue.issueId)).toEqual([{ target: "plan-v18c" }]);
     const batchReplay = await batchIssues(
       context,
       { version: 1, operations: [{ op: "link", id: issue.issueId, link: { kind: "plan", target: "plan-v18c" }, expect: 2 }] },
-      { operationId: "v18c-trim-batch", actor: "project-manager" },
+      { operationId: "v18c-trim-batch", actor: "pm" },
     );
     expect(batchReplay).toEqual({ ...batchFirst, replayed: true });
   });
@@ -940,7 +940,7 @@ describe("V18c shared payload schema: link forms, closure conditions, trimming",
   test("the manifest refuses an unknown op and additional properties", async () => {
     const issue = await seedIssue("occ-v18c-strict", identity("v18c-strict"));
     await expect(
-      batchIssues(context, { version: 1, operations: [{ op: "delete", id: issue.issueId }] }, { operationId: "v18c-unknown-op", actor: "project-manager" }),
+      batchIssues(context, { version: 1, operations: [{ op: "delete", id: issue.issueId }] }, { operationId: "v18c-unknown-op", actor: "pm" }),
     ).rejects.toMatchObject({
       code: "issue.invalid-payload",
       details: { errors: [expect.objectContaining({ index: 0, op: "delete", path: "operations[0].op", code: "issue.invalid-payload" })] },
@@ -954,7 +954,7 @@ describe("V18c shared payload schema: link forms, closure conditions, trimming",
             { op: "close", id: issue.issueId, disposition: "duplicate", evidence: { reason: "same", canonicalIssueId: "I-000002" }, expect: 1, extra: true },
           ],
         },
-        { operationId: "v18c-additional", actor: "project-manager" },
+        { operationId: "v18c-additional", actor: "pm" },
       ),
     ).rejects.toMatchObject({
       code: "issue.invalid-payload",
@@ -974,7 +974,7 @@ describe("V18c shared payload schema: link forms, closure conditions, trimming",
       ],
     };
     expect(ISSUE_BATCH_SCHEMA.safeParse(manifest).success).toBe(true);
-    const receipt = await batchIssues(context, manifest, { operationId: "v18c-valid", actor: "project-manager" });
+    const receipt = await batchIssues(context, manifest, { operationId: "v18c-valid", actor: "pm" });
     expect(receipt.results.map((result) => result.op)).toEqual(["add", "link", "close"]);
     expect((await getIssue(context, issue.issueId)).disposition).toBe("duplicate");
   });

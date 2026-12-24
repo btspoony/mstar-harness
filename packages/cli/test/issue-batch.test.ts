@@ -61,7 +61,7 @@ describe("mstar issue batch CLI", () => {
       )}\n`,
     );
 
-    const refused = runCli(["issue", "batch", "--file", manifest, "--actor", "project-manager", "--harness", harness], {
+    const refused = runCli(["issue", "batch", "--file", manifest, "--actor", "pm", "--harness", harness], {
       cwd: root,
       env: { MSTAR_CLI_ENTRY: undefined },
     });
@@ -80,7 +80,7 @@ describe("mstar issue batch CLI", () => {
     const manifest = join(root, "batch.json");
     writeFileSync(manifest, `${JSON.stringify({ version: 1, operations: [{ op: "delete", id: "I-000001" }] })}\n`);
 
-    const refused = runCli(["issue", "batch", "--file", manifest, "--actor", "project-manager", "--harness", harness], {
+    const refused = runCli(["issue", "batch", "--file", manifest, "--actor", "pm", "--harness", harness], {
       cwd: root,
       env: { MSTAR_CLI_ENTRY: undefined },
     });

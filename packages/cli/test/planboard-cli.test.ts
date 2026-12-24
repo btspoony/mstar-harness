@@ -55,7 +55,7 @@ function captureInput(rootCauseKey: string): CaptureInput {
 }
 
 function mutation(operationId: string): MutationContext {
-  return { operationId, actor: "project-manager" };
+  return { operationId, actor: "pm" };
 }
 
 function storeRevision(root: string | StoreContext): number {

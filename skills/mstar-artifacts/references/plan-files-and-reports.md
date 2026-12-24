@@ -35,7 +35,7 @@ QC/PM Acceptance 原始过程报告默认是 **ephemeral review bundle**，置�
 
 **Active wave 归属**：gate 只读**当前波次**的 consolidated 决策（每波一份，见上表）——上一波的 `qcN.md` 与 `qc-consolidated.md` 只作历史，不并入新决策；durable `QC inputs` 与该波次 consolidated 的 active-wave 声明指向同一份。
 
-PM Acceptance always lands its AC → evidence → result report; report procedure and template → `mstar-roles/references/project-manager/acceptance.md`. Report-only delivery does not waive landing.
+PM Acceptance always lands its AC → evidence → result report; report procedure and template → `skills/pm/references/acceptance.md`. Report-only delivery does not waive landing.
 
 ## SDD 运行时（不入 reports）
 
@@ -61,9 +61,9 @@ Raw bundle files may disappear after the working context is gone. Before Done, P
   - `Residual findings`: each open issue — id + short title + issue severity + store tracking location + owner/target + blocker-defer flag (`N/A — none open` when none)
   - `Compound disposition`: `created` | `updated` | reasoned `skipped` (`N/A — report-only`) — appended after `Done` by the per-plan compound step; it does not amend the engine completion payload
 - Main plan `## PM Acceptance Summary`:
-  - acceptance owner: primary project-manager; completion carrier `acceptance` (gate value `pm-acceptance`; the member name is the wire spelling, not a report filename)
+  - acceptance owner: primary pm; completion carrier `acceptance` (gate value `pm-acceptance`; the member name is the wire spelling, not a report filename)
   - compact per-goal/AC provenance (goal item → AC → task → evidence record) with declared evidence type, result, applicable revisions and coverage/gaps; disputed outcomes kept against their original revisions; independent-review coverage recorded with its reason — unresolved as `missing`, `truncated`, `abstained` without a human rating or `cross-family-unavailable` (a reviewer limit reported as `cross-family: unavailable`), covered as `human-rated`, with a reference to that rating, where a human rating exists on the same evidence; exact report pointer (`pm-acceptance.md` → `{SDD_DIR}/review/pm-acceptance.md`)
-  - evidence reused versus newly executed bounded checks, with provenance preserved and the accepted decision unchanged by reuse; what each coverage state means, what it leaves unsupported and how it recovers stay owned by `mstar-roles/references/project-manager/acceptance.md` § Coverage and stopping
+  - evidence reused versus newly executed bounded checks, with provenance preserved and the accepted decision unchanged by reuse; what each coverage state means, what it leaves unsupported and how it recovers stay owned by `skills/pm/references/acceptance.md` § Coverage and stopping
   - related issue dispositions and verification evidence
 - repository collaboration linked issues: open-item machine SSOT (`mstar issue list` / `mstar issue show`); legacy `projects/<id>/residuals.json` registers are migration history only (no reader or writer in the current 6.0 build; use the prior release line bridge in `docs/migration-6.0.md`).
 
@@ -105,8 +105,8 @@ Decision rationale that must outlive the plan is not a durable-summary body: it 
 - **Who updates:** implementation/ops/product/architecture/prompt owners update only their delivered task checkboxes when authorized; shared-control assignments return checkbox changes to PM instead of editing shared plans. Completion Reports retain the supporting evidence.
 - **范围**：**只勾选与当前任务直接对应、且已由本角色交付证据支撑的条目**；不得代为勾选他人负责或未完工项。若正文用分段、Owner 或角色标签区分任务，以 Assignment 与文内约定为准。
 - A task checkbox is not row closure. Only the primary PM signs off and writes plan `Done`; other status changes remain subject to Assignment and lifecycle authority.
-- **`qc-specialist*`**：**不得**修改主 plan（宿主仅允许 Assignment 指定的 review bundle `.md`）；审查结论落在 `{SDD_DIR}/review/` 内。若主 plan 需新增或勾选与审查相关的条目，由 `project-manager` 或 Assignment 明确授权的角色据报告回写。
-- **只读角色**：不直接改主 plan；将建议交给 `project-manager` 代为更新清单。
+- **`qc-specialist*`**：**不得**修改主 plan（宿主仅允许 Assignment 指定的 review bundle `.md`）；审查结论落在 `{SDD_DIR}/review/` 内。若主 plan 需新增或勾选与审查相关的条目，由 `pm` 或 Assignment 明确授权的角色据报告回写。
+- **只读角色**：不直接改主 plan；将建议交给 `pm` 代为更新清单。
 
 Plan front matter 与执行行必须保持一致；不一致时以 store plan 行状态为准，尽快纠正 front matter 或经公共动词追加 notes（`workflows/<id>/notes.jsonl`）。
 

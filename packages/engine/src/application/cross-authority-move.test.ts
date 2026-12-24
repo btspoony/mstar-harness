@@ -85,7 +85,7 @@ function sourceRow(
     sourceAuthority: "github.com/acme/move-fixture",
     destinationAuthority: "github.com/acme/elsewhere",
 
-    actor: "project-manager",
+    actor: "pm",
     reason: "fixture",
     phase,
     payloadJson: "{}",
@@ -499,7 +499,7 @@ async function seededRecord(context: StoreContext, db: StoreDb, tag = ""): Promi
       evidence: ["repro"],
       discoveredAt: "2026-11-21T00:00:00.000Z",
     },
-    { actor: "project-manager", operationId: `capture-${String(engineSequence)}${tag}` },
+    { actor: "pm", operationId: `capture-${String(engineSequence)}${tag}` },
   );
   await appendOccurrence(
     context,
@@ -515,7 +515,7 @@ async function seededRecord(context: StoreContext, db: StoreDb, tag = ""): Promi
       evidence: [],
       discoveredAt: "2026-11-21T00:00:01.000Z",
     },
-    { actor: "project-manager", operationId: `occurrence-${String(engineSequence)}${tag}` },
+    { actor: "pm", operationId: `occurrence-${String(engineSequence)}${tag}` },
   );
   db.prepare(
     "insert into issue_sync_state(binding_id, direction, local_id, item_state, revision, updated_at) " +
@@ -610,10 +610,10 @@ describe("cross-authority move phase engine", () => {
           evidence: [],
           discoveredAt: "2026-11-21T00:00:00.000Z",
         },
-        { actor: "project-manager", operationId: "capture-stay" },
+        { actor: "pm", operationId: "capture-stay" },
       );
       await linkIssue(context, issueId, { relation: "blocks", issueId: other.issueId }, {
-        actor: "project-manager",
+        actor: "pm",
         operationId: "link-for-move",
         expectedRevision: (db.prepare("select revision from issues where id = ?").get(issueId) as { revision: number }).revision,
       });
@@ -621,7 +621,7 @@ describe("cross-authority move phase engine", () => {
 
       const staged = await stageMove(context, {
         operationId: "move-stage",
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: issueId,
         destinationAuthority: destination.repoKey,
 
@@ -662,7 +662,7 @@ describe("cross-authority move phase engine", () => {
       const issueId = await seededRecord(context, db);
       const request = {
         operationId: "move-terminal-document",
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: issueId,
         destinationAuthority: destination.repoKey,
 
@@ -682,6 +682,47 @@ describe("cross-authority move phase engine", () => {
     }
   }, 60_000);
 
+  test("resumes and discards a two-checkout source recorded under project-manager with --actor pm", async () => {
+    const { context, db } = await sourceCheckout();
+    try {
+      const destination = await destinationLane();
+      const issueId = await seededRecord(context, db);
+      const request = {
+        operationId: "move-exchange-retired",
+        actor: "project-manager",
+        sourceIssueId: issueId,
+        destinationAuthority: destination.repoKey,
+        reason: "exchange before the actor clean cut",
+      };
+      const staged = await exchangeLocalToRemote(context, request, null);
+      expect(staged.phase).toBe("staged");
+      expect(staged.document).toMatchObject({ actor: "project-manager", phase: "request" });
+      if (staged.document === null) throw new Error("staged exchange emitted no request document");
+
+      const resumed = await exchangeLocalToRemote(context, { ...request, actor: "pm" }, null);
+      expect(resumed).toMatchObject({ phase: "staged", side: "source", document: { actor: "project-manager" } });
+      const peerRefusal = await exchangeLocalToRemote(context, { ...request, actor: "pm" }, staged.document).then(
+        () => null,
+        (error: unknown) => error as { code?: string; message?: string },
+      );
+      expect(peerRefusal?.code).toBe("collaboration.move-phase-invalid");
+      const refusedActor = await exchangeLocalToRemote(context, { ...request, actor: "mgr" }, null).then(
+        () => null,
+        (error: unknown) => error as { code?: string; details?: Record<string, unknown> },
+      );
+      expect(refusedActor?.code).toBe("store.operation-conflict");
+      expect(refusedActor?.details?.differing_fields).toEqual(["actor"]);
+
+      expect(await discardAcrossAuthorities(context, { ...request, actor: "pm" })).toMatchObject({
+        phase: "discarded",
+        resumedFrom: "staged",
+      });
+      expect(readIssueMove(db, request.operationId, "source")).toMatchObject({ phase: "discarded", actor: "project-manager" });
+    } finally {
+      db.close();
+    }
+  }, 60_000);
+
   test("a count or digest mismatch discards the move and leaves the source record untouched", async () => {
     const { context, db } = await sourceCheckout();
     try {
@@ -690,7 +731,7 @@ describe("cross-authority move phase engine", () => {
       const before = recordImage(db, issueId);
       const request = {
         operationId: "move-verify-counts",
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: issueId,
         destinationAuthority: destination.repoKey,
 
@@ -729,7 +770,7 @@ describe("cross-authority move phase engine", () => {
       const issueId = await seededRecord(context, db);
       const request = {
         operationId: "move-verify-digest",
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: issueId,
         destinationAuthority: destination.repoKey,
 
@@ -753,7 +794,7 @@ describe("cross-authority move phase engine", () => {
       const issueId = await seededRecord(context, db);
       const request = {
         operationId: "move-full",
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: issueId,
         destinationAuthority: destination.repoKey,
 
@@ -794,7 +835,7 @@ describe("cross-authority move phase engine", () => {
       const issueId = await seededRecord(context, db);
       const request = {
         operationId: "move-fence",
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: issueId,
         destinationAuthority: destination.repoKey,
 
@@ -815,7 +856,7 @@ describe("cross-authority move phase engine", () => {
           evidence: [],
           discoveredAt: "2026-11-21T00:00:02.000Z",
         },
-        { actor: "project-manager", operationId: "occurrence-during-move" },
+        { actor: "pm", operationId: "occurrence-during-move" },
       ).then(() => null, (error: unknown) => error as { code?: string; details?: Record<string, unknown> });
       expect(refused?.code).toBe("collaboration.operation-partial");
       expect(refused?.details?.cause).toBe("issue.move-in-progress");
@@ -842,7 +883,7 @@ describe("cross-authority move phase engine", () => {
       const issueId = await seededRecord(context, db);
       const request = {
         operationId: "move-once",
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: issueId,
         destinationAuthority: destination.repoKey,
 
@@ -868,18 +909,18 @@ describe("cross-authority move phase engine", () => {
       const firstId = await seededRecord(context, db);
       const secondId = await seededRecord(context, db, "-second");
       await linkIssue(context, firstId, { relation: "blocks", issueId: secondId }, {
-        actor: "project-manager",
+        actor: "pm",
         operationId: `link-out-${String(engineSequence)}`,
         expectedRevision: laneIssueRevision(db, firstId),
       });
       await linkIssue(context, secondId, { relation: "blocks", issueId: firstId }, {
-        actor: "project-manager",
+        actor: "pm",
         operationId: `link-back-${String(engineSequence)}`,
         expectedRevision: laneIssueRevision(db, secondId),
       });
       const first = {
         operationId: "move-linked-first",
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: firstId,
         destinationAuthority: destination.repoKey,
 
@@ -887,7 +928,7 @@ describe("cross-authority move phase engine", () => {
       };
       const second = {
         operationId: "move-linked-second",
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: secondId,
         destinationAuthority: destination.repoKey,
 
@@ -922,7 +963,7 @@ describe("cross-authority move phase engine", () => {
       const before = recordImage(db, issueId);
       const request = {
         operationId: "move-discard",
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: issueId,
         destinationAuthority: destination.repoKey,
 
@@ -953,7 +994,7 @@ describe("cross-authority move phase engine", () => {
       const issueId = await seededRecord(context, db);
       const request = {
         operationId: "move-discard-stale",
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: issueId,
         destinationAuthority: destination.repoKey,
 
@@ -987,7 +1028,7 @@ describe("cross-authority move phase engine", () => {
       const issueRef = readIssueMoveReference(db, issueId);
       const request = {
         operationId: "move-intent-state",
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: issueId,
         destinationAuthority: destination.repoKey,
 
@@ -1031,7 +1072,7 @@ describe("cross-authority move phase engine", () => {
         const issueId = await seededRecord(context, db);
         const request = {
           operationId: `move-resume-${stop}`,
-          actor: "project-manager",
+          actor: "pm",
           sourceIssueId: issueId,
           destinationAuthority: destination.repoKey,
 
@@ -1064,7 +1105,7 @@ describe("cross-authority move phase engine", () => {
       const issueId = await seededRecord(context, db);
       await stageMove(context, {
         operationId: "move-direct-update",
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: issueId,
         destinationAuthority: destination.repoKey,
 
@@ -1089,7 +1130,7 @@ describe("cross-authority move phase engine", () => {
       const before = recordImage(db, issueId);
       const request = {
         operationId: "move-unadmitted",
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: issueId,
         destinationAuthority: destination.repoKey,
 
@@ -1129,7 +1170,7 @@ describe("cross-authority move phase engine", () => {
         const observed = laneRevision(db);
         const request = {
           operationId: `move-base-${stop}`,
-          actor: "project-manager",
+          actor: "pm",
           sourceIssueId: issueId,
           destinationAuthority: destination.repoKey,
 
@@ -1154,7 +1195,7 @@ describe("cross-authority move phase engine", () => {
       const current = laneIssueRevision(db, issueId);
       const request = {
         operationId: "move-base-stale",
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: issueId,
         destinationAuthority: destination.repoKey,
 
@@ -1188,7 +1229,7 @@ describe("cross-authority move phase engine", () => {
       const before = recordImage(db, issueId);
       const refused = await moveAcrossAuthorities(context, {
         operationId: "move-store-stale",
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: issueId,
         destinationAuthority: destination.repoKey,
 
@@ -1213,7 +1254,7 @@ describe("cross-authority move phase engine", () => {
       const before = recordImage(db, issueId);
       const request = {
         operationId: "move-intent-pending",
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: issueId,
         destinationAuthority: destination.repoKey,
 
@@ -1248,7 +1289,7 @@ describe("cross-authority move phase engine", () => {
       const before = recordImage(db, issueId);
       await stageMove(context, {
         operationId: "move-bound",
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: issueId,
         destinationAuthority: destination.repoKey,
 
@@ -1256,7 +1297,7 @@ describe("cross-authority move phase engine", () => {
       });
       const refused = await moveAcrossAuthorities(context, {
         operationId: "move-bound",
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: issueId,
         destinationAuthority: elsewhere.repoKey,
 
@@ -1280,7 +1321,7 @@ describe("cross-authority move phase engine", () => {
       const issueId = await seededRecord(context, db);
       const request = {
         operationId: "move-terminal-bound",
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: issueId,
         destinationAuthority: destination.repoKey,
 
@@ -1313,7 +1354,7 @@ describe("cross-authority move phase engine", () => {
       });
       const refused = await moveAcrossAuthorities(context, {
         operationId: "move-collision",
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: issueId,
         destinationAuthority: destination.repoKey,
 
@@ -1337,7 +1378,7 @@ describe("cross-authority move phase engine", () => {
       const issueId = await seededRecord(context, db);
       const request = {
         operationId: "move-adopt",
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: issueId,
         destinationAuthority: destination.repoKey,
 
@@ -1368,7 +1409,7 @@ describe("cross-authority move phase engine", () => {
       const before = recordImage(db, issueId);
       const request = {
         operationId: "move-stranded",
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: issueId,
         destinationAuthority: destination.repoKey,
 
@@ -1396,7 +1437,7 @@ describe("cross-authority move phase engine", () => {
       const issueId = await seededRecord(context, db);
       const request = {
         operationId: "move-admitted-discard",
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: issueId,
         destinationAuthority: destination.repoKey,
 
@@ -1426,7 +1467,7 @@ describe("cross-authority move phase engine", () => {
       const before = recordImage(db, issueId);
       const request = {
         operationId: "move-discard-crash",
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: issueId,
         destinationAuthority: destination.repoKey,
 
@@ -1459,7 +1500,7 @@ describe("cross-authority move phase engine", () => {
       const carriedRef = readIssueMoveReference(db, issueId);
       const request = {
         operationId: "move-race-occupant",
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: issueId,
         destinationAuthority: destination.repoKey,
 
@@ -1508,7 +1549,7 @@ describe("cross-authority move phase engine", () => {
       const issueId = await seededRecord(context, db);
       const request = {
         operationId: "move-race-admit-wins",
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: issueId,
         destinationAuthority: destination.repoKey,
 
@@ -1552,7 +1593,7 @@ describe("cross-authority move phase engine", () => {
       const before = recordImage(db, issueId);
       const request = {
         operationId: "move-race-discard-wins",
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: issueId,
         destinationAuthority: destination.repoKey,
 
@@ -1595,7 +1636,7 @@ describe("cross-authority move phase engine", () => {
       const before = recordImage(db, issueId);
       const request = {
         operationId: "move-race-identity",
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: issueId,
         destinationAuthority: destination.repoKey,
 
@@ -1638,7 +1679,7 @@ describe("cross-authority move phase engine", () => {
       const before = recordImage(db, issueId);
       const request = {
         operationId: "move-claim-crash",
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: issueId,
         destinationAuthority: destination.repoKey,
 
@@ -1673,7 +1714,7 @@ describe("cross-authority move phase engine", () => {
       const observed = laneRevision(db);
       const request = {
         operationId: "move-freeze-atomic",
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: issueId,
         destinationAuthority: destination.repoKey,
 
@@ -1700,7 +1741,7 @@ describe("cross-authority move phase engine", () => {
   test("a discard follows the recorded route, and a move this lane never staged refuses by name", async () => {
     const requestFor = (operationId: string, issueId: string, destinationAuthority: string) => ({
       operationId,
-      actor: "project-manager",
+      actor: "pm",
       sourceIssueId: issueId,
       destinationAuthority,
 
@@ -1813,7 +1854,7 @@ describe("cross-authority move phase engine", () => {
       const destination = await destinationLane();
       const request = {
         operationId: "move-never-staged",
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: "I-009999",
         destinationAuthority: destination.repoKey,
 
@@ -1845,7 +1886,7 @@ describe("cross-authority move phase engine", () => {
       const issueId = await seededRecord(context, db, "-remote");
       const request = {
         operationId: `move-discard-remote-${String(engineSequence)}`,
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: issueId,
         destinationAuthority: destination.repoKey,
 
@@ -1872,7 +1913,7 @@ describe("cross-authority move phase engine", () => {
       const late = await seededRecord(context, db, "-late");
       const request = {
         operationId: "move-late-edge",
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: issueId,
         destinationAuthority: destination.repoKey,
 
@@ -1911,7 +1952,7 @@ describe("cross-authority move phase engine", () => {
       const issueId = await seededRecord(context, db);
       const original = {
         operationId: "move-two-writers",
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: issueId,
         destinationAuthority: first.repoKey,
 
@@ -1954,7 +1995,7 @@ describe("cross-authority move phase engine", () => {
       const issueId = await seededRecord(context, db);
       const request = {
         operationId: "move-reason-bound",
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: issueId,
         destinationAuthority: destination.repoKey,
 
@@ -1976,7 +2017,7 @@ describe("cross-authority move phase engine", () => {
       expect(readIssueMove(db, "move-reason-bound", "source")).toMatchObject({
         phase: "staged",
         reason: "the staged reason",
-        actor: "project-manager",
+        actor: "pm",
       });
       expect((await moveAcrossAuthorities(context, request)).phase).toBe("published");
 
@@ -1993,7 +2034,7 @@ describe("cross-authority move phase engine", () => {
       const operationId = "move-rec-o'v\"b\\x";
       const request = {
         operationId,
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: issueId,
         destinationAuthority: destination.repoKey,
 
@@ -2030,7 +2071,7 @@ describe("cross-authority move phase engine", () => {
         "--expect-store",
         String(storeRevision),
         "--actor",
-        "project-manager",
+        "pm",
         "--operation-id",
         operationId,
       ];
@@ -2047,7 +2088,7 @@ describe("cross-authority move phase engine", () => {
         "--expect",
         String(issueRevision),
         "--actor",
-        "project-manager",
+        "pm",
         "--operation-id",
         operationId,
         "--discard",
@@ -2068,7 +2109,7 @@ describe("cross-authority move phase engine", () => {
           evidence: [],
           discoveredAt: "2026-11-21T00:00:03.000Z",
         },
-        { actor: "project-manager", operationId: "occurrence-recovery" },
+        { actor: "pm", operationId: "occurrence-recovery" },
       ).then(() => null, (error: unknown) => error as { details?: Record<string, unknown> });
       const triggerCommand = String(frozen?.details?.recovery);
       const commands = triggerCommand.match(/`([^`]+)`/g)?.map((quoted) => quoted.slice(1, -1)) ?? [];
@@ -2097,7 +2138,7 @@ describe("cross-authority move phase engine", () => {
       const destination = "github.com/acme/other-checkout";
       const request = {
         operationId,
-        actor: "project-manager",
+        actor: "pm",
         sourceIssueId: issueId,
         destinationAuthority: destination,
 

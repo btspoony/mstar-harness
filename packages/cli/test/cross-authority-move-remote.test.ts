@@ -168,7 +168,7 @@ describe("cross-authority move through two checkouts", () => {
         "--payload", JSON.stringify({ reason: "leave the provider project" }),
         "--expect", "2",
         "--expect-store", "1",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--out", requestPath,
       ]);
@@ -199,7 +199,7 @@ describe("cross-authority move through two checkouts", () => {
         "--id", FIXTURE_REF,
         "--payload", JSON.stringify({ reason: "mid-move edit", severity: "low" }),
         "--expect", "2",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", "22222222-2222-4222-8222-222222222222",
       ]);
       expect(blocked.exitCode).toBe(1);
@@ -212,7 +212,7 @@ describe("cross-authority move through two checkouts", () => {
         "--to-authority", fixture.localRepoKey,
         "--payload", JSON.stringify({ reason: "leave the provider project" }),
         "--expect-store", "0",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--input", requestPath,
         "--out", stagedPath,
@@ -229,7 +229,7 @@ describe("cross-authority move through two checkouts", () => {
         "--payload", JSON.stringify({ reason: "leave the provider project" }),
         "--expect", "2",
         "--expect-store", "1",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--input", stagedPath,
       ]);
@@ -260,7 +260,7 @@ describe("cross-authority move through two checkouts", () => {
         "--payload", JSON.stringify({ reason: "leave the provider project" }),
         "--expect", "2",
         "--expect-store", "1",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--input", stagedPath,
         "--out", switchPath,
@@ -277,7 +277,7 @@ describe("cross-authority move through two checkouts", () => {
         "--to-authority", fixture.localRepoKey,
         "--payload", JSON.stringify({ reason: "leave the provider project" }),
         "--expect-store", "0",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--input", switchPath,
         "--out", admissionPath,
@@ -311,7 +311,7 @@ describe("cross-authority move through two checkouts", () => {
         "--payload", JSON.stringify({ reason: "leave the provider project" }),
         "--expect", "2",
         "--expect-store", "1",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--input", admissionPath,
       ]);
@@ -327,7 +327,7 @@ describe("cross-authority move through two checkouts", () => {
         "--payload", JSON.stringify({ reason: "leave the provider project" }),
         "--expect", "2",
         "--expect-store", "1",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--out", terminalPath,
       ]);
@@ -355,7 +355,7 @@ describe("cross-authority move through two checkouts", () => {
         "--payload", JSON.stringify({ reason: "leave the provider project" }),
         "--expect", "2",
         "--expect-store", "1",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
       ];
 
@@ -368,7 +368,7 @@ describe("cross-authority move through two checkouts", () => {
         "--to-authority", fixture.localRepoKey,
         "--payload", JSON.stringify({ reason: "leave the provider project" }),
         "--expect-store", "0",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--input", requestPath,
         "--out", stagedPath,
@@ -389,7 +389,7 @@ describe("cross-authority move through two checkouts", () => {
         "--to-authority", fixture.localRepoKey,
         "--payload", JSON.stringify({ reason: "leave the provider project" }),
         "--expect-store", "0",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--input", tampered,
       ]);
@@ -438,7 +438,7 @@ describe("cross-authority move through two checkouts", () => {
           evidence: ["controlled host fixture"],
           discoveredAt: AT,
         }),
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", "33333333-3333-4333-8333-333333333333",
       ]);
       expect(seeded.result.stderr).toBe("");
@@ -457,7 +457,7 @@ describe("cross-authority move through two checkouts", () => {
         "--payload", JSON.stringify({ reason: "cross to the provider" }),
         "--expect", "1",
         "--expect-store", storeRevision,
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--out", requestPath,
       ]);
@@ -485,7 +485,7 @@ describe("cross-authority move through two checkouts", () => {
         "--id", localId,
         "--payload", JSON.stringify({ reason: "mid-move edit", severity: "low" }),
         "--expect", "1",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", "44444444-4444-4444-8444-444444444444",
       ]);
       expect(blocked.exitCode).toBe(1);
@@ -499,7 +499,7 @@ describe("cross-authority move through two checkouts", () => {
         "--to-authority", remoteKey,
         "--payload", JSON.stringify({ reason: "cross to the provider" }),
         "--expect-store", "1",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--input", requestPath,
       ]);
@@ -533,7 +533,7 @@ describe("cross-authority move through two checkouts", () => {
         "--to-authority", remoteKey,
         "--payload", JSON.stringify({ reason: "cross to the provider" }),
         "--expect-store", "1",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--input", requestPath,
         "--out", admissionPath,
@@ -556,7 +556,7 @@ describe("cross-authority move through two checkouts", () => {
         "--payload", JSON.stringify({ reason: "cross to the provider" }),
         "--expect", "1",
         "--expect-store", storeRevision,
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--input", admissionPath,
       ]);
@@ -572,7 +572,7 @@ describe("cross-authority move through two checkouts", () => {
         "--payload", JSON.stringify({ reason: "cross to the provider" }),
         "--expect", "1",
         "--expect-store", storeRevision,
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--out", terminalPath,
       ]);
@@ -600,7 +600,7 @@ describe("cross-authority move through two checkouts", () => {
         "--payload", JSON.stringify({ reason: "leave the provider project" }),
         "--expect", "2",
         "--expect-store", "1",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
       ];
 
@@ -609,7 +609,7 @@ describe("cross-authority move through two checkouts", () => {
         "--id", FIXTURE_REF,
         "--payload", JSON.stringify({ reason: "reclassified before the move", severity: "low" }),
         "--expect", "2",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", "22222222-2222-4222-8222-222222222222",
       ]);
       expect(triage.exitCode).toBe(1);
@@ -644,7 +644,7 @@ describe("cross-authority move through two checkouts", () => {
         "--to-authority", fixture.localRepoKey,
         "--payload", JSON.stringify({ reason: "leave the provider project" }),
         "--expect-store", "0",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--input", requestPath,
       ]);
@@ -672,7 +672,7 @@ describe("cross-authority move through two checkouts", () => {
         "--payload", JSON.stringify({ reason: "should refuse" }),
         "--expect", "2",
         "--expect-store", "1",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
       ]);
       expect(refused.exitCode).toBe(1);
@@ -694,7 +694,7 @@ describe("cross-authority move through two checkouts", () => {
         "--payload", JSON.stringify({ reason: "leave the provider project" }),
         "--expect", "2",
         "--expect-store", "1",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
       ];
 
@@ -707,7 +707,7 @@ describe("cross-authority move through two checkouts", () => {
         "--to-authority", fixture.localRepoKey,
         "--payload", JSON.stringify({ reason: "leave the provider project" }),
         "--expect-store", "0",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--input", requestPath,
         "--out", stagedPath,
@@ -757,7 +757,7 @@ describe("cross-authority move through two checkouts", () => {
           evidence: ["controlled host fixture"],
           discoveredAt: AT,
         }),
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", "55555555-5555-4555-8555-555555555555",
       ]);
       expect(seeded.exitCode).toBe(0);
@@ -771,7 +771,7 @@ describe("cross-authority move through two checkouts", () => {
         "--payload", JSON.stringify({ reason: "cross to the provider" }),
         "--expect", "1",
         "--expect-store", storeRevision,
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
       ];
 
@@ -803,7 +803,7 @@ describe("cross-authority move through two checkouts", () => {
         "--payload", JSON.stringify({ reason: "leave the provider project" }),
         "--expect", "2",
         "--expect-store", "1",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--out", source.outPath("request"),
       ]);
@@ -816,7 +816,7 @@ describe("cross-authority move through two checkouts", () => {
         "--payload", JSON.stringify({ reason: "leave the provider project" }),
         "--expect", "2",
         "--expect-store", "1",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--out", source.outPath("second-request"),
       ]);
@@ -838,7 +838,7 @@ describe("cross-authority move through two checkouts", () => {
         issueRef: FIXTURE_REF,
         sourceAuthority: "github.com/other/authority",
         destinationAuthority: fixture.localRepoKey,
-        actor: "project-manager",
+        actor: "pm",
         reason: "a foreign document",
         payloadJson: "{}",
         payloadDigest: "0".repeat(64),
@@ -854,7 +854,7 @@ describe("cross-authority move through two checkouts", () => {
         "--to-authority", fixture.localRepoKey,
         "--payload", JSON.stringify({ reason: "carry my move" }),
         "--expect-store", "0",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--input", foreign,
       ]);
@@ -890,7 +890,7 @@ describe("cross-authority move through two checkouts", () => {
           evidence: ["controlled host fixture"],
           discoveredAt: AT,
         }),
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", "55555555-5555-4555-8555-555555555556",
       ]);
       expect(seeded.result.stderr).toBe("");
@@ -903,7 +903,7 @@ describe("cross-authority move through two checkouts", () => {
         "--payload", JSON.stringify({ reason: "cross to the provider" }),
         "--expect", "1",
         "--expect-store", storeRevision,
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
       ];
       const requestPath = source.outPath("request");
@@ -937,7 +937,7 @@ describe("cross-authority move through two checkouts", () => {
         "--id", FIXTURE_REF,
         "--to-authority", fixture.localRepoKey,
         "--payload", JSON.stringify({ reason: "leave the provider project" }),
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
       ];
       const staleRevision = source.runJson([
@@ -985,7 +985,7 @@ describe("cross-authority move through two checkouts", () => {
           evidence: [],
           discoveredAt: AT,
         }),
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", "66666666-6666-4666-8666-666666666662",
       ]);
       expect(seeded.result.stderr).toBe("");
@@ -1002,7 +1002,7 @@ describe("cross-authority move through two checkouts", () => {
         "--payload", JSON.stringify({ reason: "leave the provider project" }),
         "--expect", "2",
         "--expect-store", "1",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--out", requestPath,
       ]).data).toMatchObject({ phase: "staged" });
@@ -1014,7 +1014,7 @@ describe("cross-authority move through two checkouts", () => {
         "--to-authority", fixture.localRepoKey,
         "--payload", JSON.stringify({ reason: "leave the provider project" }),
         "--expect-store", destinationStoreRevision,
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--input", requestPath,
         "--out", stagedPath,
@@ -1050,7 +1050,7 @@ describe("cross-authority move through two checkouts", () => {
         "--payload", payload,
         "--expect", "2",
         "--expect-store", "1",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--out", requestPath,
       ]).data).toMatchObject({ phase: "staged" });
@@ -1062,7 +1062,7 @@ describe("cross-authority move through two checkouts", () => {
         "--payload", payload,
         "--expect", "2",
         "--expect-store", "0",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--input", requestPath,
         "--out", stagedPath,
@@ -1074,7 +1074,7 @@ describe("cross-authority move through two checkouts", () => {
         "--to-authority", fixture.localRepoKey,
         "--payload", payload,
         "--expect", "2",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--discard",
       ]);
@@ -1088,7 +1088,7 @@ describe("cross-authority move through two checkouts", () => {
         "--to-authority", fixture.localRepoKey,
         "--payload", payload,
         "--expect-store", "0",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--input", requestPath,
       ]);
@@ -1101,7 +1101,7 @@ describe("cross-authority move through two checkouts", () => {
         "--to-authority", fixture.localRepoKey,
         "--payload", payload,
         "--expect", "2",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--discard",
       ]);
@@ -1116,7 +1116,7 @@ describe("cross-authority move through two checkouts", () => {
         "--payload", payload,
         "--expect", "2",
         "--expect-store", "1",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--out", source.outPath("after-discard"),
       ]);
@@ -1140,7 +1140,7 @@ describe("cross-authority move through two checkouts", () => {
         "--payload", payload,
         "--expect", "2",
         "--expect-store", "1",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--out", requestPath,
       ]).data).toMatchObject({ phase: "staged" });
@@ -1152,7 +1152,7 @@ describe("cross-authority move through two checkouts", () => {
         "--to-authority", fixture.localRepoKey,
         "--payload", payload,
         "--expect", "2",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--discard",
         "--out", withOut,
@@ -1167,7 +1167,7 @@ describe("cross-authority move through two checkouts", () => {
         "--to-authority", fixture.localRepoKey,
         "--payload", payload,
         "--expect", "2",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--discard",
         "--input", requestPath,
@@ -1181,7 +1181,7 @@ describe("cross-authority move through two checkouts", () => {
         "--to-authority", fixture.localRepoKey,
         "--payload", payload,
         "--expect", "2",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--discard",
       ]);
@@ -1205,7 +1205,7 @@ describe("cross-authority move through two checkouts", () => {
         "--to-authority", fixture.localRepoKey,
         "--payload", payload,
         "--expect", "2",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
       ];
 
@@ -1220,7 +1220,7 @@ describe("cross-authority move through two checkouts", () => {
         "--to-authority", fixture.localRepoKey,
         "--payload", payload,
         "--expect-store", "0",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--input", requestPath,
         "--out", stagedPath,
@@ -1327,7 +1327,7 @@ describe("cross-authority move through two checkouts", () => {
         "--payload", payload,
         "--expect", "2",
         "--expect-store", "1",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--out", requestPath,
       ]);
@@ -1342,7 +1342,7 @@ describe("cross-authority move through two checkouts", () => {
         "--to-authority", fixture.localRepoKey,
         "--payload", payload,
         "--expect-store", "0",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--input", requestPath,
         "--out", stagedPath,
@@ -1380,7 +1380,7 @@ describe("cross-authority move through two checkouts", () => {
           evidence: ["controlled host fixture"],
           discoveredAt: AT,
         }),
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", "33333333-3333-4333-8333-333333333333",
       ]);
       expect(seeded.exitCode).toBe(0);
@@ -1396,7 +1396,7 @@ describe("cross-authority move through two checkouts", () => {
         "--payload", payload,
         "--expect", "1",
         "--expect-store", storeRevision,
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--out", requestPath,
       ]).data).toMatchObject({ phase: "staged" });
@@ -1411,7 +1411,7 @@ describe("cross-authority move through two checkouts", () => {
         "--to-authority", remoteKey,
         "--payload", payload,
         "--expect-store", "1",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--input", requestPath,
       ]);
@@ -1443,7 +1443,7 @@ describe("cross-authority move through two checkouts", () => {
         "--to-authority", fixture.localRepoKey,
         "--payload", payload,
         "--expect", "2",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
       ];
 
@@ -1456,7 +1456,7 @@ describe("cross-authority move through two checkouts", () => {
         "--to-authority", fixture.localRepoKey,
         "--payload", payload,
         "--expect-store", "0",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--input", requestPath,
         "--out", stagedPath,
@@ -1516,7 +1516,7 @@ describe("cross-authority move through two checkouts", () => {
         "--to-authority", fixture.localRepoKey,
         "--payload", payload,
         "--expect", "2",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
       ];
 
@@ -1529,7 +1529,7 @@ describe("cross-authority move through two checkouts", () => {
         "--to-authority", fixture.localRepoKey,
         "--payload", payload,
         "--expect-store", "0",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--input", requestPath,
         "--out", stagedPath,
@@ -1594,7 +1594,7 @@ describe("cross-authority move through two checkouts", () => {
         "--to-authority", fixture.localRepoKey,
         "--payload", payload,
         "--expect", "2",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
       ];
 
@@ -1607,7 +1607,7 @@ describe("cross-authority move through two checkouts", () => {
         "--to-authority", fixture.localRepoKey,
         "--payload", payload,
         "--expect-store", "0",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--input", requestPath,
         "--out", stagedPath,
@@ -1655,7 +1655,7 @@ describe("cross-authority move through two checkouts", () => {
         "--to-authority", fixture.localRepoKey,
         "--payload", payload,
         "--expect-store", "0",
-        "--actor", "project-manager",
+        "--actor", "pm",
         "--operation-id", MOVE_OPERATION,
         "--input", tampered,
       ]);

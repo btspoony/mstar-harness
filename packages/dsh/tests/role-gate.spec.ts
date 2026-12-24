@@ -778,7 +778,7 @@ describe('dispatch-role gate — repair + refusal through the start seam', () =>
   })
 
   it('(ab) a start that traversed pre-execution runs the document the gate decided on, not a second read', async () => {
-    const { app, provider, workspace } = await bootWithProvider({ dispatchBinding: 'project-manager' })
+    const { app, provider, workspace } = await bootWithProvider({ dispatchBinding: 'pm' })
     const assignmentsDir = join(app.harnessDir, 'assignments')
     mkdirSync(assignmentsDir, { recursive: true })
     const file = join(assignmentsDir, 'one-read.md')
@@ -804,7 +804,7 @@ describe('dispatch-role gate — repair + refusal through the start seam', () =>
   })
 
   it('(ac) overlapping admitted calls from one parent each consume their OWN resolved document', async () => {
-    const { app, provider, workspace } = await bootWithProvider({ dispatchBinding: 'project-manager' })
+    const { app, provider, workspace } = await bootWithProvider({ dispatchBinding: 'pm' })
     const assignmentsDir = join(app.harnessDir, 'assignments')
     mkdirSync(assignmentsDir, { recursive: true })
     const file = join(assignmentsDir, 'overlap.md')
@@ -835,7 +835,7 @@ describe('dispatch-role gate — repair + refusal through the start seam', () =>
   })
 
   it('(ad) an admitted call that starts nothing leaves no snapshot for a later start', async () => {
-    const { app, provider, workspace } = await bootWithProvider({ dispatchBinding: 'project-manager' })
+    const { app, provider, workspace } = await bootWithProvider({ dispatchBinding: 'pm' })
     const assignmentsDir = join(app.harnessDir, 'assignments')
     mkdirSync(assignmentsDir, { recursive: true })
     const file = join(assignmentsDir, 'orphan.md')
@@ -863,7 +863,7 @@ describe('dispatch-role gate — repair + refusal through the start seam', () =>
   })
 
   it('(ae) a preflight denial leaves no snapshot for a later call that reuses the caller id', async () => {
-    const { app, provider, workspace } = await bootWithProvider({ dispatchBinding: 'project-manager' })
+    const { app, provider, workspace } = await bootWithProvider({ dispatchBinding: 'pm' })
     const assignmentsDir = join(app.harnessDir, 'assignments')
     mkdirSync(assignmentsDir, { recursive: true })
     const file = join(assignmentsDir, 'denied.md')
