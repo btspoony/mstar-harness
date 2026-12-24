@@ -26,5 +26,5 @@ A `direct` leaf entry (`read-only`/`writable`/`verification`) runs its unit unde
 - `dispatch.caller.unknown`: non-terminal (`hard` blocks, `soft` warns with recovery).
 - `dispatch.target.mgr-unauthorized`: terminal; exit: declare `pm+orche` (no separate `orche`) or launch `mgr` from `orche`.
 - `dispatch.target.invalid`: terminal; pick closest canonical leaf role (`verifier` for read-only).
-- Identity: `MSTAR_SESSION_IDENTITY=<orche|mgr|pm|drt|pm+orche>` or `dsh` `Config.dispatchBinding` (`pm+orche` is dispatch-only, NOT wire actor; root defaults to `pm`).
-> **Engine 执行范围（caller-scoped，#156）**：`antiRecursionPrecheck` / `DISPATCH_MATRIX` 比较 caller 与 target `execute_as`；`dsh`、`opencode-v2`、`omp` 均执行共享矩阵与反递归（leaf/`drt`/empty-binding child 全模式于 shape 前终局拒绝）。宿主字段细节 → **`mstar-host` reference**。
+- Identity: `MSTAR_SESSION_IDENTITY=<orche|mgr|pm|drt|pm+orche>` or host `Config.dispatchBinding` (`pm+orche` is dispatch-only, NOT wire actor; root defaults to `pm`).
+> **Engine 执行范围（caller-scoped，#156）**：`antiRecursionPrecheck` / `DISPATCH_MATRIX` 比较 caller 与 target `execute_as`；支持 caller 身份的宿主均执行共享矩阵与反递归（leaf/`drt`/empty-binding child 全模式于 shape 前终局拒绝）。宿主字段细节 → **`mstar-host` reference**。

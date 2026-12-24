@@ -11,10 +11,10 @@ Read `mstar-harness-core` first on `lead`/`standard` loads; `orche`/`mgr` thin e
 
 | Identity | May launch / dispatch | Product feature branch | Store plan / execution row | Issue capture | PR COMMENT review | Done / merge |
 |---|---|---|---|---|---|---|
-| `orche` | `12 canonical leaf roles` + `mgr` (parallel `pm`, `pm`+`mgr` sidecar, `<=3` read-only `drt`, bounded `drt` `prototyper` in `{NOTES_DIR}` — `orche/references/dispatch.md`, `orche/references/anchor-prepare.md`) | no | no | yes (repo-scoped only) | no | Done no; merge exec no; Sign-Off denied by default (opt-in Owner delegation only, `orche/references/wish-handoff.md`) |
+| `orche` | `12 canonical leaf roles` + `mgr` (parallel `pm`, `pm`+`mgr` sidecar, `<=3` read-only `drt`, bounded `drt` `prototyper` in gitignored `{NOTES_DIR}/YYYY-MM-DD/<slug>/prototypes/` — `orche/references/dispatch.md`, `orche/references/anchor-prepare.md`) | no | no | yes (repo-scoped only: owner instruction/confirmed steering/portfolio triage) | no | Done no; merge execution no; Sign-Off denied by default (opt-in Owner delegation, exact PR + head SHA, all merge gates passing; `orche/references/wish-handoff.md`) |
 | `pm+orche` *(dispatch caller only; NOT a wire actor — wire actor remains `pm\|mgr\|orche`)* | `12 canonical leaf roles` + `mgr` (when no separate `orche` session exists) | yes (delivery lifecycle) | yes (sole writer of plan/execution rows and Done) | yes (confirmed findings) | yes as owning synthesis seat; never `APPROVE`/`REQUEST_CHANGES` | Done yes; merge per recorded policy |
 | `pm` / `pm-iteration` | `12 canonical leaf roles` (NOT `mgr` unless declared `pm+orche`) | yes (delivery lifecycle) | yes (sole writer of plan/execution rows and Done) | yes (confirmed findings) | yes as owning synthesis seat; never `APPROVE`/`REQUEST_CHANGES` | Done yes; merge per recorded policy |
-| `mgr` | `12 canonical leaf roles` (NOT `mgr`) | no | no | yes (confirmed findings) | yes as owning synthesis seat; never `APPROVE`/`REQUEST_CHANGES` | no |
+| `mgr` | `12 canonical leaf roles` (NOT `mgr`; multi-screen prototype + blind `verifier` pre-check) | no | no | yes (confirmed findings) | yes as owning synthesis seat; never `APPROVE`/`REQUEST_CHANGES` | no |
 | `drt` | none (zero delegation) | scoped unit only | no | no | no | no |
 
 Methods state *how*; this matrix decides *who* may fan out. `execute_as` must be one of the 12 canonical leaf roles; sole exception is `mgr`, allowed only when caller is `orche` or `pm+orche`. `pm` is never a dispatch target; a `drt` needing a second seat returns `Blocked` to its dispatcher.
@@ -22,7 +22,7 @@ Methods state *how*; this matrix decides *who* may fan out. `execute_as` must be
 ## 🚨 承接方：如果你是 leaf executor，先读本节！（身份锁 + 反递归红线）
 
 身份锁与零二次派发为跨模式终局门禁；红线与 leaf 契约 → **`references/leaf-executor-contract.md`**、`mstar-roles/references/_shared/leaf-executor-core.md`。
-> **Engine 执行范围（caller-scoped，#156）**：`dsh`、`opencode-v2`、`omp` 均执行共享 `DISPATCH_MATRIX` 与 caller-scoped 反递归；细节 → **`references/leaf-executor-contract.md`**。
+> **Engine 执行范围（caller-scoped，#156）**：支持 caller 身份的宿主均执行共享 `DISPATCH_MATRIX` 与 caller-scoped 反递归；细节 → **`references/leaf-executor-contract.md`**。
 
 ## Decision Rules（派发硬门禁）
 
@@ -68,8 +68,8 @@ Methods state *how*; this matrix decides *who* may fan out. `execute_as` must be
 
 ## References
 
-- Open **`references/leaf-executor-contract.md`** when acting as a leaf executor or issuing a dispatch where identity lock, leaf command reachability, direct owner boundary or caller-scoped engine scope matters.
-- Open **`references/parallel-and-qc-dispatch.md`** when a round declares parallel dispatch, selects QC seats, runs an SDD wave, or needs the L1/L2/delivery-check engine verification.
-- Open **`references/pr-feedback-ownership.md`** when recording a PR's owning implementer session, routing CI/review findings, or replacing an unrecoverable owner.
-- Open **`references/specialist-review-and-edit.md`** when dispatching a document-editing specialist, running Phase 1 Review & Edit, or checking dispatch anti-patterns.
-- Open **`mstar-roles/references/_shared/leaf-executor-core.md`** when self-checking anti-recursion red lines and direct-invocation behavior.
+- **`references/leaf-executor-contract.md`** — when checking leaf identity lock, command reachability, direct boundary, or caller-scoped scope.
+- **`references/parallel-and-qc-dispatch.md`** — when dispatching in parallel, picking QC seats, running SDD waves, or L1/L2/delivery-check.
+- **`references/pr-feedback-ownership.md`** — when tracking PR owners, routing CI/review findings, or replacing an owner.
+- **`references/specialist-review-and-edit.md`** — when dispatching doc-editing specialists, Phase 1 Review & Edit, or anti-patterns.
+- **`mstar-roles/references/_shared/leaf-executor-core.md`** — when self-checking anti-recursion red lines or direct invocation.

@@ -1,5 +1,5 @@
 ---
-execute_as: scout
+execute_as: verifier
 delegation: n/a
 task_category: deep
 task_budget: XS — one orientation round

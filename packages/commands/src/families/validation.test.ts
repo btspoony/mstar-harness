@@ -2237,6 +2237,82 @@ describe("roles dispatch run limits", () => {
   });
 });
 
+describe("roles dispatch delegation authorization", () => {
+  async function runDispatch(dir: string, lines: string[], sessionIdentity: string | undefined) {
+    const definition = getCommandDefinitions().find(({ id }) => id === "roles.dispatch");
+    if (definition === undefined) throw new Error("missing roles.dispatch definition");
+    const file = join(dir, "assignment.md");
+    writeFileSync(file, lines.join("\n"));
+    const previous = process.env.MSTAR_SESSION_IDENTITY;
+    if (sessionIdentity === undefined) {
+      delete process.env.MSTAR_SESSION_IDENTITY;
+    } else {
+      process.env.MSTAR_SESSION_IDENTITY = sessionIdentity;
+    }
+    try {
+      return await definition.execute(definition.input.parse({ assignmentFile: file }), invocation(dir));
+    } finally {
+      if (previous === undefined) {
+        delete process.env.MSTAR_SESSION_IDENTITY;
+      } else {
+        process.env.MSTAR_SESSION_IDENTITY = previous;
+      }
+    }
+  }
+
+  const MGR_ALLOWED = [
+    "---",
+    "execute_as: mgr",
+    "delegation: allowed",
+    "task_category: coordination",
+    "task_budget: S - single coordination round",
+    "working_branch: feature/foo",
+    "---",
+    "",
+    "## Assignment",
+    "",
+  ];
+  const MGR_DEFAULT = MGR_ALLOWED.filter((line) => line !== "delegation: allowed");
+  const PM_DEFAULT = MGR_DEFAULT.map((line) => line === "execute_as: mgr" ? "execute_as: pm" : line);
+
+  test("mgr with delegation: allowed requires an orche or pm+orche session identity", async () => {
+    await withTree({}, async (dir) => {
+      for (const caller of ["orche", "pm+orche", "@ pm + orche"]) {
+        const result = await runDispatch(dir, MGR_ALLOWED, caller);
+        expect(result.status, caller).toBe("ok");
+      }
+      const refused = await runDispatch(dir, MGR_ALLOWED, undefined);
+      expect(refused).toMatchObject({ status: "refused", code: "assignment.field.delegation" });
+      if (refused.status !== "refused") throw new Error("expected refused envelope");
+      const violations = (refused.details as { violations: { code: string; fix?: string }[] }).violations;
+      const delegationViolation = violations.find((v) => v.code === "assignment.field.delegation");
+      expect(delegationViolation?.fix).toContain("MSTAR_SESSION_IDENTITY=orche");
+      expect(delegationViolation?.fix).toContain("MSTAR_SESSION_IDENTITY=pm+orche");
+      expect(delegationViolation?.fix).not.toContain("leaf roles");
+    });
+  });
+
+  test("derivedDefaults.delegation matches validateAssignmentFields authorization", async () => {
+    await withTree({}, async (dir) => {
+      const orcheMgr = await runDispatch(dir, MGR_DEFAULT, "orche");
+      expect(orcheMgr.status).toBe("ok");
+      expect((orcheMgr.status === "ok" ? orcheMgr.data : undefined)).toMatchObject({ derivedDefaults: { delegation: "allowed" } });
+
+      const pmOrcheMgr = await runDispatch(dir, MGR_DEFAULT, "pm+orche");
+      expect(pmOrcheMgr.status).toBe("ok");
+      expect((pmOrcheMgr.status === "ok" ? pmOrcheMgr.data : undefined)).toMatchObject({ derivedDefaults: { delegation: "allowed" } });
+
+      const unsetMgr = await runDispatch(dir, MGR_DEFAULT, undefined);
+      expect(unsetMgr.status).toBe("ok");
+      expect((unsetMgr.status === "ok" ? unsetMgr.data : undefined)).toMatchObject({ derivedDefaults: { delegation: "forbidden" } });
+
+      const orchePm = await runDispatch(dir, PM_DEFAULT, "orche");
+      expect(orchePm.status).toBe("ok");
+      expect((orchePm.status === "ok" ? orchePm.data : undefined)).toMatchObject({ derivedDefaults: { delegation: "forbidden" } });
+    });
+  });
+});
+
 describe("validation family navigation", () => {
   test("every validation outcome has an explicit wrapped classification", () => {
     const ids = getCommandDefinitions()

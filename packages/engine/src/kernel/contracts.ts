@@ -882,7 +882,7 @@ export function parseDispatchIdentity(raw: string | undefined): DispatchCallerId
   if (typeof raw !== "string") return undefined;
   const normalized = raw
     .trim()
-    .replace(/^@+/, "")
+    .replace(/^@+\s*/, "")
     .toLowerCase()
     .replace(/\s*\+\s*/g, "+");
   if (normalized === "") return undefined;
@@ -909,7 +909,7 @@ export function isEvidenceCollectionTaskCategory(rawCategory: string): boolean {
 
 /** Normalize an `execute_as` role token (strip leading `@`, lowercase, first token before whitespace or `(`). */
 export function normalizeAssignmentRole(rawRole: string): string {
-  return rawRole.trim().replace(/^@+/, "").toLowerCase().split(/[\s(]+/)[0] ?? "";
+  return rawRole.trim().replace(/^@+\s*/, "").toLowerCase().split(/[\s(]+/)[0] ?? "";
 }
 
 /**

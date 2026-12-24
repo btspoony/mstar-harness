@@ -3561,8 +3561,27 @@ export function checkDispatchMatrixParity(
     rowsByIdentity.set(id, { line: row.line, dispatchCell: row.cells[dispatchCol] ?? "" });
   }
 
+  const expectedIdentitySet = new Set(expectedIdentities);
+  for (const [identity, row] of rowsByIdentity) {
+    if (!expectedIdentitySet.has(identity)) {
+      failures.push(
+        `Guard 21 dispatch-matrix-parity: ${docPath}:${row.line} documents unexpected row for identity "${identity}" not in DISPATCH_MATRIX - remove the row or ${recovery}`,
+      );
+    }
+  }
+
+  const stripParentheticalNotes = (value: string): string => {
+    let result = value;
+    let prev: string;
+    do {
+      prev = result;
+      result = result.replace(/\([^()]*\)/g, " ");
+    } while (result !== prev);
+    return result;
+  };
+  const explicitPlusGrantRe = /\+\s*`?([A-Za-z][A-Za-z0-9_-]*(?:\+[A-Za-z0-9_-]+)*)`?/g;
   const grantsMgrRe = /\+\s*`?mgr`?(?![A-Za-z0-9_-])/i;
-  const negatesMgrRe = /\bnot\s+`?mgr`?(?![A-Za-z0-9_-])/i;
+  const negatesMgrRe = /\b(?:not|no|excluding)\s+`?mgr`?(?![A-Za-z0-9_-])/i;
   const mentionsMgrRe = /(?<![A-Za-z0-9_-])`?mgr`?(?![A-Za-z0-9_-])/i;
   const canonicalRolesRe = /\b(\d+)\s+canonical\s+leaf\s+roles?\b/gi;
   const anyCanonicalRolesRe = /\bcanonical\s+leaf\s+roles?\b/i;
@@ -3579,6 +3598,16 @@ export function checkDispatchMatrixParity(
     identitiesChecked += 1;
     const allowedTargets = matrix[identity] ?? [];
     const cell = row.dispatchCell;
+    const cellWithoutParens = stripParentheticalNotes(cell);
+    for (const grantMatch of cellWithoutParens.matchAll(explicitPlusGrantRe)) {
+      const target = grantMatch[1] ?? "";
+      if (target === "" || target.toLowerCase() === "mgr") continue;
+      if (!canonicalRoleSet.has(target) && !allowedTargets.includes(target)) {
+        failures.push(
+          `Guard 21 dispatch-matrix-parity: ${docPath}:${row.line} row "${identity}" claims "+ ${target}", which is not a canonical leaf role or allowed target in DISPATCH_MATRIX - ${recovery}`,
+        );
+      }
+    }
     const cellGrantsMgr = grantsMgrRe.test(cell);
     const cellNegatesMgr = negatesMgrRe.test(cell);
     const cellMentionsMgr = mentionsMgrRe.test(cell);
@@ -3620,6 +3649,11 @@ export function checkDispatchMatrixParity(
           }
         }
       }
+    } else if (anyCanonicalRolesRe.test(cell)) {
+      const allowedLeafCount = canonicalRoleIds.filter((roleId) => allowedTargets.includes(roleId)).length;
+      failures.push(
+        `Guard 21 dispatch-matrix-parity: ${docPath}:${row.line} row "${identity}" claims canonical leaf roles, but DISPATCH_MATRIX allows only ${allowedLeafCount} of ${expectedLeafCount} canonical leaf roles - ${recovery}`,
+      );
     }
 
     const allowsMgr = allowedTargets.includes("mgr");

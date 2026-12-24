@@ -420,17 +420,19 @@ describe("omp Gate-2 — D14/D16 assignment source (pointer parity and legacy re
     rmSync(root, { recursive: true, force: true });
   });
 
-  function gate2(): { handler: (event: unknown) => Promise<unknown>; warnings: string[] } {
+  const mainCtx = { agent: { kind: "main", id: "Main", name: "main", depth: 0 } };
+
+  function gate2(): { handler: (event: unknown, ctx?: unknown) => Promise<unknown>; warnings: string[] } {
     const warnings: string[] = [];
-    let handler: ((event: unknown) => Promise<unknown>) | undefined;
+    let handler: ((event: unknown, ctx?: unknown) => Promise<unknown>) | undefined;
     mstarGates({
-      on: (_event: string, fn: (event: unknown) => Promise<unknown>) => {
+      on: (_event: string, fn: (event: unknown, ctx?: unknown) => Promise<unknown>) => {
         handler = fn;
       },
       logger: { warn: (m: string) => warnings.push(m), error: () => undefined },
     } as never);
     if (handler === undefined) throw new Error("handler was not registered");
-    return { handler, warnings };
+    return { handler: (event: unknown, ctx: unknown = mainCtx) => handler!(event, ctx), warnings };
   }
 
   function dispatchEvent(task: string): unknown {
@@ -615,11 +617,15 @@ describe("omp Gate-2 — target-role parity, subagent anti-recursion, and ctx.cw
 
   test("admits matching normalized target role and execute_as", async () => {
     const gate = gate2();
+    const mainCtx = { cwd: root, agent: { kind: "main", id: "Main", name: "main", depth: 0 } };
     expect(
-      await gate.handler({
-        toolName: "task",
-        input: { name: "impl", agent: "@fullstack-dev", task: VALID_WRITABLE },
-      }),
+      await gate.handler(
+        {
+          toolName: "task",
+          input: { name: "impl", agent: "@fullstack-dev", task: VALID_WRITABLE },
+        },
+        mainCtx,
+      ),
     ).toBeUndefined();
 
     const annotatedRole = VALID_WRITABLE.replace(
@@ -627,10 +633,13 @@ describe("omp Gate-2 — target-role parity, subagent anti-recursion, and ctx.cw
       "execute_as: @Fullstack-Dev (track T2)",
     );
     expect(
-      await gate.handler({
-        toolName: "task",
-        input: { name: "impl", agent: "fullstack-dev", task: annotatedRole },
-      }),
+      await gate.handler(
+        {
+          toolName: "task",
+          input: { name: "impl", agent: "fullstack-dev", task: annotatedRole },
+        },
+        mainCtx,
+      ),
     ).toBeUndefined();
   });
 
@@ -800,6 +809,54 @@ describe("omp Gate-2 — dispatch-matrix parity", () => {
         }
       });
     }
+  });
+
+  test("terminally refuses disallowed subagent identities and missing ctx with empty-binding even when MSTAR_SESSION_IDENTITY=pm+orche", async () => {
+    const blockedSubNames = [
+      "build",
+      "plan",
+      "main",
+      "orchestrator",
+      "pm",
+      "orche",
+      "pm+orche",
+      "pm + orche",
+      "sub",
+      "",
+      "   ",
+    ];
+    await withEnv("pm+orche", async () => {
+      for (const mode of ["soft", "hard"] as const) {
+        writeCompass(harness, mode);
+        try {
+          for (const name of blockedSubNames) {
+            const gate = gate2();
+            const result = (await gate.handler(
+              { toolName: "task", input: { name: "t", agent: "mgr", task: makeAssignment("mgr") } },
+              { cwd: root, agent: { kind: "sub", id: "sub-1", name, depth: 1, parentId: "Main" } },
+            )) as { block: boolean; reason: string } | undefined;
+            expect(result?.block).toBe(true);
+            expect(result?.reason).toContain("dispatch.anti-recursion.empty-binding");
+          }
+
+          for (const ctx of [
+            undefined,
+            { cwd: root },
+            { cwd: root, agent: { kind: "unknown", id: "x", name: "pm+orche", depth: 0 } },
+          ]) {
+            const gate = gate2();
+            const result = (await gate.handler(
+              { toolName: "task", input: { name: "t", agent: "mgr", task: makeAssignment("mgr") } },
+              ctx,
+            )) as { block: boolean; reason: string } | undefined;
+            expect(result?.block).toBe(true);
+            expect(result?.reason).toContain("dispatch.anti-recursion.empty-binding");
+          }
+        } finally {
+          writeCompass(harness, "soft");
+        }
+      }
+    });
   });
 
   test("terminally refuses disallowed targets and unauthorized pm -> mgr in both soft and hard modes", async () => {

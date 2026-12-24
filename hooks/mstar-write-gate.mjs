@@ -12,7 +12,7 @@ var __esm = (fn, res, err) => () => {
   return res;
 };
 
-// packages/engine/dist/chunks/index-adn2ntyg.js
+// packages/engine/dist/chunks/index-xssvqbrk.js
 import { existsSync, mkdirSync, readFileSync as readFileSync2, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve as resolve2 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,7 +27,10 @@ import { execFileSync as execFileSync22 } from "node:child_process";
 import { existsSync as existsSync3, mkdirSync as mkdirSync2, readdirSync, readFileSync as readFileSync4, realpathSync as realpathSync3, statSync as statSync2 } from "node:fs";
 import { basename as basename4, dirname as dirname5, isAbsolute as isAbsolute3, join as join5, relative as relative2, resolve as resolve5 } from "node:path";
 function applyEnforcement2(gate, opts) {
-  return { ...gate, hardBlocked: opts.hard && gate.violations.length > 0 };
+  return {
+    ...gate,
+    hardBlocked: opts.hard && gate.violations.length > 0 || gate.violations.some((v) => v.terminal === true)
+  };
 }
 function readJson2(filePath) {
   if (!existsSync(filePath))
@@ -4520,7 +4523,7 @@ var CoordinationError2, writeAuthorizations, PLAN_PROGRESS_STATUSES2, SHA256_HEX
 # Tracked results live under .agents/ and .mstarc declares the layout.
 .mstar/
 `, GITIGNORE_PROCESS_ENTRIES;
-var init_index_adn2ntyg = __esm(() => {
+var init_index_xssvqbrk = __esm(() => {
   CoordinationError2 = class CoordinationError2 extends Error {
     code;
     details;
@@ -7608,7 +7611,7 @@ end;
 `).filter((line) => line.startsWith(".mstar/") || line.startsWith("!.mstar/")).map((line) => line.trim());
 });
 
-// packages/engine/dist/chunks/index-1bfakb4g.js
+// packages/engine/dist/chunks/index-5ahwz2nd.js
 import { createRequire } from "node:module";
 import { createHash as createHash2, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -10386,8 +10389,8 @@ update remote_observations
       code = 'remote.reobserve-required', snapshot_json = null
   where snapshot_json is not null;
 `, COLLABORATION_CATALOG_FREE_SCHEMA, COLLABORATION_REPOSITORY_SCOPE_SCHEMA, COLLABORATION_GITHUB_PROVIDER_SCHEMA, COLLABORATION_MIGRATIONS2, COLLABORATION_REMOTE_TABLES, COLLABORATION_OUTBOX_TABLES, COLLABORATION_V7_TABLES, COLLABORATION_CATALOG_TABLES, COLLABORATION_V8_TABLES, COLLABORATION_V11_TABLES, COLLABORATION_DROPPED_TABLES, COLLABORATION_TABLES, COLLABORATION_V1_COLUMNS2, COLLABORATION_COLUMNS2, COLLABORATION_V2_COLUMNS, COLLABORATION_OUTBOX_COLUMNS, COLLABORATION_MOVE_COLUMNS, COLLABORATION_ROUTE_COLUMNS, COLLABORATION_V3_COLUMNS, COLLABORATION_V4_COLUMNS, COLLABORATION_V5_ROUTE_COLUMNS, COLLABORATION_V6_COLUMNS, COLLABORATION_V7_COLUMNS, COLLABORATION_V8_COLUMNS, COLLABORATION_V9_COLUMNS, COLLABORATION_V10_COLUMNS, COLLABORATION_V11_COLUMNS2, COLLABORATION_V12_COLUMNS2, COLLABORATION_CURRENT_COLUMNS2, COLLABORATION_KEY_LAYOUT_V2, COLLABORATION_KEY_LAYOUT_OUTBOX, COLLABORATION_KEY_LAYOUT, COLLABORATION_KEY_LAYOUT_MOVE, COLLABORATION_KEY_LAYOUT_ROUTE, COLLABORATION_KEY_LAYOUT_CURRENT, COLLABORATION_KEY_LAYOUT_PROJECTS, COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS, COLLABORATION_KEY_LAYOUT_CATALOG_HOME, COLLABORATION_KEY_LAYOUT_REPOSITORY_SCOPE, COLLABORATION_KEY_LAYOUT_V13, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH, COLLABORATION_MOVE_TABLES, COLLABORATION_V6_TABLES, COLLABORATION_V3_TABLES, COLLABORATION_V2_TABLES, COLLABORATION_V1_TABLES, PASS_THROUGH_STORE_CODES, TRANSACTION_CONTROL_KEYWORDS, CARRIED_BINDING_COLUMNS, CARRIED_INTENT_COLUMNS, SELECTOR_COMMIT, REMOTE_CACHE_RECOVERY_TABLES, RECOVERY_FORBIDDEN_FORM, RECOVERY_FORBIDDEN_REPLACE;
-var init_index_1bfakb4g = __esm(() => {
-  init_index_adn2ntyg();
+var init_index_5ahwz2nd = __esm(() => {
+  init_index_xssvqbrk();
   RUNTIME_GLOBAL = globalThis;
   SCHEMA_VERSION_TABLE_SQL2 = "create table schema_version(" + "version integer primary key," + "name text not null unique," + "checksum text not null," + "applied_at text not null)";
   MIGRATIONS2 = [
@@ -11806,7 +11809,7 @@ end;
   RECOVERY_FORBIDDEN_REPLACE = /(?:^|;)\s*replace\s+into\b/;
 });
 
-// packages/engine/dist/chunks/index-mr61mwhf.js
+// packages/engine/dist/chunks/index-9dpxsc85.js
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 function corruptExecution(detail) {
   return new StoreError2("store.corrupt", `${detail}; the execution authority cannot be verified`);
@@ -11919,9 +11922,9 @@ function createUnitOfWork2() {
   };
 }
 var ownedTransactions, unitOfWork2, STORED_COMPOSITE_KINDS;
-var init_index_mr61mwhf = __esm(() => {
-  init_index_adn2ntyg();
-  init_index_1bfakb4g();
+var init_index_9dpxsc85 = __esm(() => {
+  init_index_xssvqbrk();
+  init_index_5ahwz2nd();
   ownedTransactions = new AsyncLocalStorage2;
   unitOfWork2 = createUnitOfWork2();
   STORED_COMPOSITE_KINDS = new Set([
@@ -11931,10 +11934,10 @@ var init_index_mr61mwhf = __esm(() => {
   ]);
 });
 
-// packages/engine/dist/chunks/index-pj6rqmja.js
+// packages/engine/dist/chunks/index-z2j8a6zz.js
 var uuidId2, githubId2, remoteProviderRecordId2, githubOwner2, githubRepo2, sha256Digest2, issueRef2, moveHandoffDocumentSchema2;
-var init_index_pj6rqmja = __esm(() => {
-  init_index_adn2ntyg();
+var init_index_z2j8a6zz = __esm(() => {
+  init_index_xssvqbrk();
   uuidId2 = string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a lowercase UUID");
   githubId2 = string().regex(/^[1-9][0-9]{0,19}$/, "a canonical base-10 GitHub numeric id");
   remoteProviderRecordId2 = union([uuidId2, githubId2]);
@@ -11972,7 +11975,7 @@ var init_index_pj6rqmja = __esm(() => {
   }).strict();
 });
 
-// packages/engine/dist/chunks/index-cpvsc7am.js
+// packages/engine/dist/chunks/index-sh02fq2d.js
 function checkMatchesProviderId(provider, value, field, ctx, path) {
   const schema = provider === "github" ? githubId2 : uuidId2;
   if (!schema.safeParse(value).success) {
@@ -11984,11 +11987,11 @@ function checkMatchesProviderId(provider, value, field, ctx, path) {
   }
 }
 var ZodIssueCode, ZodFirstPartyTypeKind, gitObjectId, rfc3339, audiencePolicy, linearProviderScope, githubProviderScope, providerScope, providerIssueIdentity, scopeCapabilities, scopeOutcome, scopeCheck, mstarSubjectFields, occurrenceRecord, closureEvidence, importedRecordSpellings, importedRecord, transitionRecord, relationRecord, provenanceKinds, provenanceRecord, subjectHistory, issueSubject, portableSubject, remoteIssue, milestoneDocument, snapshotProjectDocument, remoteSnapshotSchema2, frozenEvent, remoteBindDocumentSchema2, remoteObserveDocumentSchema2, remoteAdoptionDocumentSchema2, confirmedOutcome, unconfirmedOutcome, observedConflictRecord, conflictOutcome, notSentOutcome, receiptEnvelopeFields, remoteReceiptDocumentSchema2, remoteReconcileDocumentSchema2, migrationIssueDocument, remoteMigrationManifestSchema2, remoteBatchReceiptDocumentSchema2, remoteResolutionDocumentSchema2, remoteForkObservationDocumentSchema2, IMPORTED_RECORD_FIELDS, IMPORTED_RECORD_KEYS, TERMINAL, INSTANT_SECONDS_END;
-var init_index_cpvsc7am = __esm(() => {
-  init_index_adn2ntyg();
-  init_index_pj6rqmja();
-  init_index_1bfakb4g();
-  init_index_mr61mwhf();
+var init_index_sh02fq2d = __esm(() => {
+  init_index_xssvqbrk();
+  init_index_z2j8a6zz();
+  init_index_5ahwz2nd();
+  init_index_9dpxsc85();
   ZodIssueCode = {
     invalid_type: "invalid_type",
     too_big: "too_big",
@@ -12335,11 +12338,11 @@ var init_index_cpvsc7am = __esm(() => {
   INSTANT_SECONDS_END = "YYYY-MM-DDTHH:MM:SS".length;
 });
 
-// packages/engine/dist/chunks/index-vvqqmy6c.js
+// packages/engine/dist/chunks/index-f7z53y73.js
 var DISPOSITIONS, ISSUE_KIND_MAP, ISSUE_SEVERITY_MAP, TERMINAL2, ISSUE_WRITE_SEATS, ISSUE_WRITE_SEAT_LIST, OTHER_RETIRED_DISPOSITION_SQL, MILESTONE_TRANSITIONS2;
-var init_index_vvqqmy6c = __esm(() => {
-  init_index_adn2ntyg();
-  init_index_1bfakb4g();
+var init_index_f7z53y73 = __esm(() => {
+  init_index_xssvqbrk();
+  init_index_5ahwz2nd();
   DISPOSITIONS = vocabularyMap2(ISSUE_DISPOSITIONS2);
   ISSUE_KIND_MAP = vocabularyMap2(ISSUE_KINDS2);
   ISSUE_SEVERITY_MAP = vocabularyMap2(ISSUE_SEVERITIES2);
@@ -12355,13 +12358,13 @@ var init_index_vvqqmy6c = __esm(() => {
   };
 });
 
-// packages/engine/dist/chunks/index-1tphywr8.js
-var init_index_1tphywr8 = __esm(() => {
-  init_index_adn2ntyg();
-  init_index_1bfakb4g();
-  init_index_mr61mwhf();
-  init_index_cpvsc7am();
-  init_index_vvqqmy6c();
+// packages/engine/dist/chunks/index-z0mt1d0r.js
+var init_index_z0mt1d0r = __esm(() => {
+  init_index_xssvqbrk();
+  init_index_5ahwz2nd();
+  init_index_9dpxsc85();
+  init_index_sh02fq2d();
+  init_index_f7z53y73();
 });
 
 // hooks/src/mstar-write-gate.ts
@@ -12422,17 +12425,17 @@ function displaySafe(text) {
 }
 
 // packages/engine/dist/domains/workflow/index.js
-init_index_adn2ntyg();
-init_index_1bfakb4g();
-init_index_mr61mwhf();
+init_index_xssvqbrk();
+init_index_5ahwz2nd();
+init_index_9dpxsc85();
 
-// packages/engine/dist/chunks/index-76xcn65g.js
-init_index_adn2ntyg();
-init_index_1bfakb4g();
-init_index_mr61mwhf();
+// packages/engine/dist/chunks/index-q0vsegzh.js
+init_index_xssvqbrk();
+init_index_5ahwz2nd();
+init_index_9dpxsc85();
 
-// packages/engine/dist/chunks/index-7xwb2t09.js
-init_index_adn2ntyg();
+// packages/engine/dist/chunks/index-ve6f8acb.js
+init_index_xssvqbrk();
 var GOAL_CONTRACT_PARTS = ["Goal", "Target users", "Expected behavior change", "Non-goals", "Success signals", "Assumptions"];
 var GOAL_CONTRACT_PART_LIST = GOAL_CONTRACT_PARTS.map((part) => `### ${part}`).join(", ");
 var TRACE_COLUMNS = ["ID", "Contract revision", "Goal items", "Evidence type", "Prototype revision", "Definition"];
@@ -12453,10 +12456,10 @@ var TRACE_SEPARATOR_REFUSAL = {
   }
 };
 
-// packages/engine/dist/chunks/index-wyxrybz9.js
-init_index_adn2ntyg();
+// packages/engine/dist/chunks/index-npcrdahp.js
+init_index_xssvqbrk();
 
-// packages/engine/dist/chunks/index-76xcn65g.js
+// packages/engine/dist/chunks/index-q0vsegzh.js
 import { existsSync as existsSync4, readFileSync as readFileSync6, readdirSync as readdirSync2, realpathSync as realpathSync4 } from "node:fs";
 import { dirname as dirname7, join as join7, resolve as resolve7, sep as sep3 } from "node:path";
 import { basename as basename6, isAbsolute as isAbsolute22, relative as relative4, resolve as resolve24, sep as sep32 } from "node:path";
@@ -13355,21 +13358,21 @@ var DROPPED_KEYS = ["bytes", "lines", "records", "historical", "unrecognized"];
 var DROPPED_KEY_ORDER = [...DROPPED_KEYS].sort();
 
 // packages/engine/dist/application/index.js
-init_index_adn2ntyg();
-init_index_1bfakb4g();
-init_index_mr61mwhf();
-init_index_cpvsc7am();
-init_index_pj6rqmja();
-init_index_vvqqmy6c();
-init_index_1tphywr8();
+init_index_xssvqbrk();
+init_index_5ahwz2nd();
+init_index_9dpxsc85();
+init_index_sh02fq2d();
+init_index_z2j8a6zz();
+init_index_f7z53y73();
+init_index_z0mt1d0r();
 
-// packages/engine/dist/chunks/index-ywvqevgk.js
-init_index_adn2ntyg();
+// packages/engine/dist/chunks/index-qrf9qy3d.js
+init_index_xssvqbrk();
 var MAX_DOCUMENT_BYTES2 = 1024 * 1024;
 var NO_PATHS = new Set;
 
-// packages/engine/dist/chunks/index-v44qx1tb.js
-init_index_adn2ntyg();
+// packages/engine/dist/chunks/index-2n35sw3c.js
+init_index_xssvqbrk();
 var RULES = [
   { category: "exact-pin", re: new RegExp(String.raw`["']?([@A-Za-z][\w./-]*)["']?\s*(?:=|:)\s*["'](v?\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.]+)?)["']`, "g"), name: (match) => match[1] },
   { category: "range", re: /["']?([@A-Za-z][\w./-]*)["']?\s*(?:=|:)\s*["'][\^~]=?\s?(v?\d+\.\d+(?:\.\d+)*)["']/g, name: (match) => match[1] },
@@ -13425,14 +13428,14 @@ var SCENARIO_RESULT_FIELDS = ["Contract result", "Prototype result"];
 var SCENARIO_FIELD_NAMES = [...SCENARIO_BASELINE_FIELDS, ...SCENARIO_RESULT_FIELDS, "Artifact"];
 var SCENARIO_FIELD_KEYS = new Map(SCENARIO_FIELD_NAMES.map((name) => [name.toLowerCase(), name]));
 
-// packages/engine/dist/chunks/index-v5ewqbg6.js
-init_index_adn2ntyg();
-init_index_1bfakb4g();
+// packages/engine/dist/chunks/index-7qkcyjdf.js
+init_index_xssvqbrk();
+init_index_5ahwz2nd();
 
-// packages/engine/dist/chunks/index-c6a7bvay.js
-init_index_adn2ntyg();
-init_index_1bfakb4g();
-init_index_cpvsc7am();
+// packages/engine/dist/chunks/index-ah7rwxva.js
+init_index_xssvqbrk();
+init_index_5ahwz2nd();
+init_index_sh02fq2d();
 
 // packages/engine/dist/application/index.js
 var COMPASS_READ_LIMIT_BYTES = 1 << 20;

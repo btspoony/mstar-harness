@@ -204,12 +204,18 @@ function toolExec(name: string, args: unknown): ToolExecution {
   } as unknown as ToolExecution
 }
 
+/** ROOT calling session (no `header.parentSession`) — see packages/dsh/tests/e2e-session.spec.ts. */
+const rootAgent = { session: { header: {} } }
+
 /** The Assignment-shaped dispatch call the `tools/pre-execute` gate sees. */
-function dispatchExec(): ToolExecution {
-  return toolExec('subagent', {
-    description: 'writable implement round',
-    prompt: ['---', 'execute_as: fullstack-dev', 'task_category: logic', 'execution_mode: sdd', '---', '', '## Assignment', '', 'Implement the thing.'].join('\n'),
-  })
+function dispatchExec(agent: unknown = rootAgent): ToolExecution {
+  return {
+    ...toolExec('subagent', {
+      description: 'writable implement round',
+      prompt: ['---', 'execute_as: fullstack-dev', 'task_category: logic', 'execution_mode: sdd', '---', '', '## Assignment', '', 'Implement the thing.'].join('\n'),
+    }),
+    agent: agent as ToolExecution['agent'],
+  } as ToolExecution
 }
 
 /** The writable SDD Assignment text that makes the gate target the lifecycle the

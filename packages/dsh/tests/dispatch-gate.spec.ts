@@ -1144,7 +1144,7 @@ task_category: deep
 Survey the codebase, report only.
 `
 
-  it('explore read-only role without branch form → terminal deny with empty-binding and target.invalid', async () => {
+  it('explore read-only role without branch form → terminal deny with empty-binding', async () => {
     const app = booted = await bootApp({ dispatchBinding: '' })
     const advisories = captureAdvisories(app.ctx)
 

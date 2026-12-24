@@ -813,12 +813,16 @@ export function validateAssignmentFields(assignmentText: string, opts: ValidateA
       !delegationAuthorized
       && (!LEAF_DELEGATION_OK_RE.test(fields.delegation.trim()) || hasUnnegatedLeafDelegationGrant(fields.delegation.trim()))
     ) {
+      const recovery =
+        normalizedRole === "mgr"
+          ? "launch mgr from an orche or pm+orche caller (set MSTAR_SESSION_IDENTITY=orche or MSTAR_SESSION_IDENTITY=pm+orche), or omit delegation (defaults to forbidden without an orche-holding caller)"
+          : DELEGATION_RECOVERY;
       violations.push(
         violation(
           "high",
           "assignment.field.delegation",
           `role "${normalizedRole || fields.executeAs || "unknown"}" cannot grant delegation (${JSON.stringify(fields.delegation)})`,
-          DELEGATION_RECOVERY,
+          recovery,
         ),
       );
     }
@@ -1719,7 +1723,7 @@ export function antiRecursionPrecheck(
           ...violation(
             "critical",
             "dispatch.anti-recursion.self-type",
-            `recursive dispatch refused: role binding "${subagentType}" equals Execute as "${executeAs}" (leaf executors must not re-invoke their own role)`,
+            `recursive dispatch refused: role binding "${subagentType}" equals Execute as "${executeAs}" (callers must not re-invoke their own identity)`,
             "complete the work in this session, or return Blocked to dispatcher",
           ),
           terminal: true,

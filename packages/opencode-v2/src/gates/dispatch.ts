@@ -3,7 +3,7 @@ import { Effect } from "effect";
 import type { ToolHooks } from "@opencode/plugin/effect/tool";
 import { dirname } from "node:path";
 
-import { applyEnforcement, parseDispatchIdentity, resolveDispatchCaller, resolveHarnessDir } from "@mstar-harness/engine/kernel";
+import { parseDispatchIdentity, resolveDispatchCaller, resolveHarnessDir } from "@mstar-harness/engine/kernel";
 import {
  assignmentFrontmatterEntries,
  composeDispatchGate,
@@ -25,7 +25,6 @@ import { defaultStatusLogger, type StatusLogger } from "../log";
 export type DispatchBeforeEvent = ToolHooks["execute.before"];
 /** The engine exports this gate calls; the bundled build inlines them. */
 export const DEFAULT_DISPATCH_GATE_API = {
- applyEnforcement,
  assignmentFrontmatterEntries,
  composeDispatchGate,
  isReadOnlyAssignmentRole,
@@ -74,13 +73,14 @@ function malformedPrompt(): Tool.Error {
 }
 /**
  * Resolve `event.agent` through the engine dispatch-caller rules (`ROOT_CALLER_ALIASES`
- * and `parseDispatchIdentity` over `MSTAR_SESSION_IDENTITY`). An empty `event.agent`
- * stays empty so an unreported caller fails closed instead of inheriting env state.
+ * and `parseDispatchIdentity` over `MSTAR_SESSION_IDENTITY`). When `event.agent` is
+ * empty, only a recognized `MSTAR_SESSION_IDENTITY` binds the caller; otherwise it
+ * stays empty so an unreported caller fails closed with `empty-binding`.
  * see packages/engine/src/kernel/contracts.ts
  */
 function dispatchCallerOf(eventAgent: unknown, api: DispatchGateApi, envIdentity: string | undefined): string {
  const raw = typeof eventAgent === "string" ? eventAgent.trim() : "";
- if (raw === "") return "";
+ if (raw === "") return api.parseDispatchIdentity(envIdentity) ?? "";
  const resolved = api.resolveDispatchCaller(raw, envIdentity);
  return resolved.known ? resolved.identity : raw;
 }

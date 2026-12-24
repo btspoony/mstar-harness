@@ -62,6 +62,7 @@ import {
   composeDispatchGate,
   executionModeToN,
   isReadOnlyAssignmentRole,
+  normalizeAssignmentRole,
   parseAssignmentBranchForms,
   parseAssignmentFields,
   parseAssignmentFieldsFromFrontmatter,
@@ -1166,6 +1167,9 @@ describe("DISPATCH_MATRIX, ROOT_CALLER_ALIASES, parseDispatchIdentity, resolveDi
     expect(parseDispatchIdentity("  ORCHE  ")).toBe("orche");
     expect(parseDispatchIdentity(" PM + ORCHE ")).toBe("pm+orche");
     expect(parseDispatchIdentity("@pm+orche")).toBe("pm+orche");
+    expect(parseDispatchIdentity("@ pm + orche")).toBe("pm+orche");
+    expect(normalizeAssignmentRole("@ fullstack-dev")).toBe("fullstack-dev");
+    expect(normalizeAssignmentRole("@@  PM (lead)")).toBe("pm");
     expect(parseDispatchIdentity("mgr")).toBe("mgr");
     expect(parseDispatchIdentity("PM")).toBe("pm");
     expect(parseDispatchIdentity(" Drt ")).toBe("drt");
@@ -1262,6 +1266,8 @@ describe("antiRecursionPrecheck — dispatch matrix and anti-recursion red line"
       expect(self.ok).toBe(false);
       expect(self.violations).toHaveLength(1);
       expect(self.violations[0]!.code).toBe("dispatch.anti-recursion.self-type");
+      expect(self.violations[0]!.message).toContain("callers must not re-invoke their own identity");
+      expect(self.violations[0]!.message).not.toContain("leaf executors");
       expect(self.violations[0]!.severity).toBe("critical");
       expect(self.violations[0]!.terminal).toBe(true);
       expect(self.violations[0]!.fix).toContain("dispatcher");
@@ -1341,7 +1347,13 @@ describe("Layer 0 identity delegation and anti-recursion matrix", () => {
       ["orche", "code-reviewer"],
     ] as const) {
       const r = validateAssignmentFields(assignment({ execute_as: target, delegation: "allowed" }), { caller });
-      expect(r.violations.some((v) => v.code === "assignment.field.delegation"), `${String(caller)} -> ${target}`).toBe(true);
+      const violation = r.violations.find((v) => v.code === "assignment.field.delegation");
+      expect(violation, `${String(caller)} -> ${target}`).toBeDefined();
+      if (target === "mgr") {
+        expect(violation!.fix).toContain("MSTAR_SESSION_IDENTITY=orche");
+        expect(violation!.fix).toContain("MSTAR_SESSION_IDENTITY=pm+orche");
+        expect(violation!.fix).not.toContain("leaf roles");
+      }
     }
   });
 
