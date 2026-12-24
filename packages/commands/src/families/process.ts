@@ -975,7 +975,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
   if (!input.workflow) throw new SddScriptError("usage: worktree cleanup --workflow <id>", 2);
   if (input.workflow === "." || input.workflow === ".." || input.workflow.includes("/") || input.workflow.includes("\\")) throw new SddScriptError(`invalid workflow id ${JSON.stringify(input.workflow)}`, 1);
   const main = readMainWorktree(invocation.cwd);
-  if (!main) throw cleanupRefused("cannot resolve the main worktree of the current repository — run inside the repo");
+  if (!main) throw cleanupRefused("cannot resolve the main worktree of the current repository \u2014 run inside the repo");
   const harness = resolveProcessHarnessDir(invocation.cwd, input.harness);
   if (!harness) throw cleanupRefused("harness directory not found");
   // Source selection: the ACTIVE execution authority answers with ONE
@@ -1666,7 +1666,7 @@ async function cleanupWorktrees(input: Input, invocation: InvocationContext, ret
     }
     const containing = (await gitProbe(invocation, ["for-each-ref", "--contains", entry.head, "--format=%(refname)"], main.root)).split(/\r?\n/).filter(Boolean);
     if (entry.head === "" || containing.length === 0) {
-      throw cleanupRefused(`cannot remove the detached checkout "${row.ref}": its HEAD ${entry.head || "(unreadable)"} is no longer reachable from any ref; retained — restore the line it carries and rerun mstar worktree cleanup.`);
+      throw cleanupRefused(`cannot remove the detached checkout "${row.ref}": its HEAD ${entry.head || "(unreadable)"} is no longer reachable from any ref; retained \u2014 restore the line it carries and rerun mstar worktree cleanup.`);
     }
     const liveHead = await gitProbe(invocation, ["rev-parse", "--verify", "HEAD^{commit}"], row.ref);
     if (liveHead !== entry.head) {

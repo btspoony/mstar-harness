@@ -4,7 +4,7 @@
   "resolution": {
     "skill": "<skillsRoot>/<target>/SKILL.md",
     "reference": "<rolesDir>/<target>",
-    "role": "<rolesDir>/<id>.md",
+    "role": "<rolesDir>/references/<id>.md",
     "chapter": "exact section heading or one trailing parenthesized qualifier; text after the qualifier is rejected"
   },
   "presets": {
@@ -431,17 +431,17 @@
     {"role_id":"prompt-engineer","load_class":"task-selected","target":"mstar-skill-authoring","trigger":"skill-authoring","delegation":"forbidden"},
     {"role_id":"prompt-engineer","load_class":"task-selected","target":"mstar-use-cli","trigger":"cli","delegation":"forbidden"},
     {"role_id":"prompt-engineer","load_class":"task-selected","target":"mstar-feedback","trigger":"feedback-export","delegation":"forbidden"},
-    {"role_id":"prototyper","load_class":"escalation-only","target":"role:pm","delegation":"forbidden"},
-    {"role_id":"verifier","load_class":"escalation-only","target":"role:pm","delegation":"forbidden"},
-    {"role_id":"architect","load_class":"escalation-only","target":"role:pm","delegation":"forbidden"},
-    {"role_id":"code-reviewer","load_class":"escalation-only","target":"role:pm","delegation":"forbidden"},
-    {"role_id":"fullstack-dev","load_class":"escalation-only","target":"role:pm","delegation":"forbidden"},
-    {"role_id":"fullstack-dev-2","load_class":"escalation-only","target":"role:pm","delegation":"forbidden"},
-    {"role_id":"frontend-dev","load_class":"escalation-only","target":"role:pm","delegation":"forbidden"},
-    {"role_id":"qc-specialist","load_class":"escalation-only","target":"role:pm","delegation":"forbidden"},
-    {"role_id":"qc-specialist-2","load_class":"escalation-only","target":"role:pm","delegation":"forbidden"},
-    {"role_id":"ops-engineer","load_class":"escalation-only","target":"role:pm","delegation":"forbidden"},
-    {"role_id":"writing-specialist","load_class":"escalation-only","target":"role:pm","delegation":"forbidden"},
-    {"role_id":"prompt-engineer","load_class":"escalation-only","target":"role:pm","delegation":"forbidden"}
+    {"role_id":"prototyper","load_class":"escalation-only","target":"pm","delegation":"forbidden"},
+    {"role_id":"verifier","load_class":"escalation-only","target":"pm","delegation":"forbidden"},
+    {"role_id":"architect","load_class":"escalation-only","target":"pm","delegation":"forbidden"},
+    {"role_id":"code-reviewer","load_class":"escalation-only","target":"pm","delegation":"forbidden"},
+    {"role_id":"fullstack-dev","load_class":"escalation-only","target":"pm","delegation":"forbidden"},
+    {"role_id":"fullstack-dev-2","load_class":"escalation-only","target":"pm","delegation":"forbidden"},
+    {"role_id":"frontend-dev","load_class":"escalation-only","target":"pm","delegation":"forbidden"},
+    {"role_id":"qc-specialist","load_class":"escalation-only","target":"pm","delegation":"forbidden"},
+    {"role_id":"qc-specialist-2","load_class":"escalation-only","target":"pm","delegation":"forbidden"},
+    {"role_id":"ops-engineer","load_class":"escalation-only","target":"pm","delegation":"forbidden"},
+    {"role_id":"writing-specialist","load_class":"escalation-only","target":"pm","delegation":"forbidden"},
+    {"role_id":"prompt-engineer","load_class":"escalation-only","target":"pm","delegation":"forbidden"}
   ]
 }

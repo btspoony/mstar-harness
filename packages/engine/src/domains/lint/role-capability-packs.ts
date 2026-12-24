@@ -117,10 +117,8 @@ const ROLE_TARGET_PREFIX = "role:";
 export const ROLE_OWNED_PREFIX = "references/";
 const ROLE_ID_SHAPE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const INVENTORY_FIX = `use one of: ${CANONICAL_ROLE_IDS.join(", ")}`;
-const ROLE_TARGET_FIX = `use one of: ${[...CANONICAL_ROLE_IDS, ...LAYER0_IDENTITIES].join(", ")}`;
 
 const ROLE_ID_SET = new Set(CANONICAL_ROLE_IDS);
-const ROLE_TARGET_SET = new Set<string>([...CANONICAL_ROLE_IDS, ...LAYER0_IDENTITIES]);
 const LAYER0_SET = new Set<string>(LAYER0_IDENTITIES);
 const LAYER0_ENTRY_RECOVERY: Record<Layer0Identity, string> = {
   orche: "use the orche entry for cross-session orchestration",
@@ -233,7 +231,7 @@ export const CAPABILITY_PRESET_DESCRIPTIONS = {
 export const CAPABILITY_ASSET_RESOLUTION = {
   skill: "<skillsRoot>/<target>/SKILL.md",
   reference: "<rolesDir>/<target>",
-  role: "<rolesDir>/<id>.md",
+  role: "<rolesDir>/references/<id>.md",
   chapter: "exact section heading or one trailing parenthesized qualifier; text after the qualifier is rejected",
 } as const;
 
@@ -612,16 +610,13 @@ function structuralViolations(declarations: readonly CapabilityDeclaration[]): V
     if (!row.target.startsWith(ROLE_TARGET_PREFIX)) continue;
     const roleTarget = row.target.slice(ROLE_TARGET_PREFIX.length);
     // see docs/adr/implemented/architecture/2026-12-09-direct-role-capability-packs.md
-    const allowedRoleTargets = row.load_class === "escalation-only" ? ROLE_TARGET_SET : ROLE_ID_SET;
-    if (!allowedRoleTargets.has(roleTarget)) {
+    if (!ROLE_ID_SET.has(roleTarget)) {
       violations.push(
         violation(
           "medium",
           "roles.capability.target.unknown",
-          row.load_class === "escalation-only"
-            ? `declaration for "${row.role_id}" loads role "${roleTarget}" which is neither a canonical leaf role nor a Layer 0 identity`
-            : `declaration for "${row.role_id}" loads role "${roleTarget}" which is not a canonical leaf role (Layer 0 identities are escalation-only handoff hints)`,
-          row.load_class === "escalation-only" ? ROLE_TARGET_FIX : INVENTORY_FIX,
+          `declaration for "${row.role_id}" loads role "${roleTarget}" which is not a canonical leaf role (Layer 0 identities are not role:<id> targets; use the skill id directly on escalation-only rows)`,
+          INVENTORY_FIX,
         ),
       );
     }

@@ -226,7 +226,7 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
       : "";
     return {
       argv,
-      prose: `${cause}${reopen}${reactivate}, then rerun ${retry}; if that activation is refused because an unfinished plan claims the checkout's current branch, ${restore} instead — a released claim clears once the live branch and tip match the record, without a lifecycle write`,
+      prose: `${cause}${reopen}${reactivate}, then rerun ${retry}; if that activation is refused because an unfinished plan claims the checkout's current branch, ${restore} instead \u2014 a released claim clears once the live branch and tip match the record, without a lifecycle write`,
     };
   },
   "worktree.verify-terminal": () => ({

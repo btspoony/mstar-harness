@@ -5,7 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mutateExecutionWorkflow, reopenExecutionWorkflow } from "@mstar-harness/engine/application";
 import { WORKFLOW_DELIVERY_KINDS, WORKFLOW_LIFECYCLE_STATUSES, WORKFLOW_OPERATION_CHECKOUT_STATES, canonicalTarget, extractFrontmatterAndBody, parseDocumentFrontmatterEntries, resolveIterationDir, resolvePlanDir, resolveProcessHarnessDir, redactSecrets } from "@mstar-harness/engine/kernel";
 import type { ActivationAttestation, ExecutionIdentity, ExecutionToken, WorkflowDeliveryEvidence, WorkflowExecutionOperation, WorkflowExecutionPolicy, WorkflowOperationCheckoutState } from "@mstar-harness/engine/kernel";
-import { PREPARE_PHASE, adoptTerminalWorkflow, assertPlanAdmission, createFsStore, decodeExecutionSessionRef, derivePlanRegistration, discardExecutionWorkflow, executionContextFor, holdsLiveCoordinatorSession, isMissingPlanDocumentError, parseCompassFrontmatterText, readExecutionAuthority, readExecutionState, readInactiveCoordinatorSessions, readOperationReceipt, lookupRegistrationRetry, readRegistrationIntent, registerShippedExecution, registrationReceiptData, repairTerminalDeliveryEvidence, setArtifactStore, stableJson, validateCompassFrontmatter } from "@mstar-harness/engine/workflow";
+import { PREPARE_PHASE, PR_MERGE_POLICIES, adoptTerminalWorkflow, assertPlanAdmission, createFsStore, decodeExecutionSessionRef, derivePlanRegistration, discardExecutionWorkflow, executionContextFor, holdsLiveCoordinatorSession, isMissingPlanDocumentError, parseCompassFrontmatterText, readExecutionAuthority, readExecutionState, readInactiveCoordinatorSessions, readOperationReceipt, lookupRegistrationRetry, readRegistrationIntent, registerShippedExecution, registrationReceiptData, repairTerminalDeliveryEvidence, setArtifactStore, stableJson, validateCompassFrontmatter } from "@mstar-harness/engine/workflow";
 import type { RegistrationWorkflow } from "@mstar-harness/engine/workflow";
 import { activationAttestationDocumentConstraints, activationAttestationDocumentSchema } from "../activation-attestation.js";
 import { unexpectedThrowFailure } from "./family-refusal.js";
@@ -444,9 +444,9 @@ function engineRecoveryText(
   adopt: boolean | undefined,
 ): string {
   const recovery = proofIncomplete
-    ? `Omit --attestation and the engine GENERATES the settlement document from the addressed holder rows itself, naming the listed ACTIVE coordinator session(s) in details.active_holder_sessions, and records it with the adoption — that is the supported default. Alternatively, add each listed session to the supplied document's stoppedSessions with state "stopped" or "reloaded" and retry. The refusal details include the full attestationContract schema and constraints; rows outside the addressed workflow are never settled.`
+    ? `Omit --attestation and the engine GENERATES the settlement document from the addressed holder rows itself, naming the listed ACTIVE coordinator session(s) in details.active_holder_sessions, and records it with the adoption \u2014 that is the supported default. Alternatively, add each listed session to the supplied document's stoppedSessions with state "stopped" or "reloaded" and retry. The refusal details include the full attestationContract schema and constraints; rows outside the addressed workflow are never settled.`
     : adoptionRefusal === "self-settlement"
-        ? "A supplied proof must never name the invoking session as stopped or reloaded. Omit --attestation and the engine generates the settlement document from the addressed holder rows itself — it relinquishes the invoking session's own ACTIVE row without a stop claim and attests any other ACTIVE holder(s); alternatively, remove the invoking session from the supplied document's stoppedSessions while covering any other ACTIVE holder(s) with stopped or reloaded evidence."
+        ? "A supplied proof must never name the invoking session as stopped or reloaded. Omit --attestation and the engine generates the settlement document from the addressed holder rows itself \u2014 it relinquishes the invoking session's own ACTIVE row without a stop claim and attests any other ACTIVE holder(s); alternatively, remove the invoking session from the supplied document's stoppedSessions while covering any other ACTIVE holder(s) with stopped or reloaded evidence."
         : code.startsWith("workflow.discard-")
           ? code === "workflow.discard-not-terminal"
             ? details?.registry_present === true && (details?.status === "completed" || details?.status === "failed" || details?.status === "stopped")
@@ -505,7 +505,7 @@ function engineRecoveryText(
                         : code.startsWith("execution.adoption")
                           ? "Preserve the header and resolve the stated cause; re-read `mstar status validate` before retrying."
                           : id === "worktree.register.checkout"
-                            ? `Record a LINKED checkout of this repository that no other owner holds — never the control checkout, this workflow's delivery checkout, a plan row's own checkout or another workflow's active claim. Create one with \`git worktree add --detach <fresh-path> <commit>\` and retry \`mstar worktree register --workflow ${workflow} --path <path> --purpose <purpose> --reason <text>${quotedControlRoot}\`; to free a path an existing record holds, release it with \`mstar worktree register --workflow ${workflow} --path <path> --purpose <purpose> --status released --reason <text>${quotedControlRoot}\` first.`
+                            ? `Record a LINKED checkout of this repository that no other owner holds \u2014 never the control checkout, this workflow's delivery checkout, a plan row's own checkout or another workflow's active claim. Create one with \`git worktree add --detach <fresh-path> <commit>\` and retry \`mstar worktree register --workflow ${workflow} --path <path> --purpose <purpose> --reason <text>${quotedControlRoot}\`; to free a path an existing record holds, release it with \`mstar worktree register --workflow ${workflow} --path <path> --purpose <purpose> --status released --reason <text>${quotedControlRoot}\` first.`
                             : undefined;
   return recovery ?? (code === "workflow.reopen-completed"
     ? "A completed lifecycle is never reopened and this route has no override: keep its recorded history and register a new lifecycle for further work (mstar plan run --plan-file <absolute-plan.md>)."
@@ -1225,8 +1225,6 @@ type IterationRunInput = {
   harness?: string;
 };
 
-const ITERATION_MERGE_POLICIES = ["reviewed-auto", "reviewed-bot", "owner-gated"] as const;
-
 /**
  * The three target states one compass spelling can be in; only a missing
  * state may answer a receipt.
@@ -1792,11 +1790,11 @@ export async function executeIterationRun(input: IterationRunInput, context: Inv
         recovery: "Pass --merge-policy or author pr_merge_policy into the compass frontmatter, then rerun mstar iteration run --compass <path>.",
       });
     }
-    if (!(ITERATION_MERGE_POLICIES as readonly string[]).includes(mergePolicy)) {
+    if (!(PR_MERGE_POLICIES as readonly string[]).includes(mergePolicy)) {
       return refusalEnvelope({
         command: id, status: "usage", code: "iteration.run.invalid-merge-policy", exitCode: 2,
-        message: `pr_merge_policy '${mergePolicy}' is not one of ${ITERATION_MERGE_POLICIES.join(" | ")}`,
-        details: { mergePolicy, allowed: ITERATION_MERGE_POLICIES },
+        message: `pr_merge_policy '${mergePolicy}' is not one of ${PR_MERGE_POLICIES.join(" | ")}`,
+        details: { mergePolicy, allowed: PR_MERGE_POLICIES },
         recovery: "Correct the policy value; rerun mstar iteration run --compass <path>.",
       });
     }

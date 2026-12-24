@@ -771,9 +771,15 @@ describe('the anti-recursion caller is DERIVED from the calling session, never i
       }
       expect(dispatchCallerOf({ dispatchBinding: seat }, rootAgent)).toBe(seat)
     }
-    process.env.MSTAR_SESSION_IDENTITY = '  orche  '
+    process.env.MSTAR_SESSION_IDENTITY = '  ORCHE  '
     try {
       expect(dispatchCallerOf({}, rootAgent)).toBe('orche')
+    } finally {
+      delete process.env.MSTAR_SESSION_IDENTITY
+    }
+    process.env.MSTAR_SESSION_IDENTITY = 'PM'
+    try {
+      expect(dispatchCallerOf({}, rootAgent)).toBe('pm')
     } finally {
       delete process.env.MSTAR_SESSION_IDENTITY
     }

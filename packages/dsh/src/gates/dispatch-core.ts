@@ -105,7 +105,7 @@ function isAuthorizedMgrChild(config: Config, agent: unknown): boolean {
 function rootSessionIdentity(): string | undefined {
   const raw = process.env.MSTAR_SESSION_IDENTITY
   if (typeof raw !== 'string') return undefined
-  const identity = raw.trim()
+  const identity = raw.trim().toLowerCase()
   return (LAYER0_IDENTITIES as readonly string[]).includes(identity) ? identity : undefined
 }
 

@@ -207,10 +207,11 @@ export function qoderSkillDocument(file: string, source: string, nodeFloor?: str
     result = result.replace(/# omp agent \/ Cursor subagent_type \/ OpenCode subagent → mstar-host C5/g, "# Qoder Agent subagent_type → mstar-host");
     result = result.replace(/# omp\/Cursor name/g, "# task label");
   }
-  const foreignReference = /(?:mstar-host\/)?references\/(?:hosts\/)?(?:agy|codex|cursor|devin|dsh|kimi|omp|opencode|stepcode|zcode)(?:[-\w]*)?\.md/i.exec(result);
+  const foreignReference = /(?:mstar-host\/)?references\/(?:hosts\/)?(?:agy|claude|codex|cursor|devin|dsh|kimi|omp|opencode|stepcode|zcode)(?:[-\w]*)?\.md/i.exec(result);
   if (foreignReference) throw new Error(`Qoder package has an unavailable host reference in ${file}: ${foreignReference[0]}. Update its package projection and retry.`);
+  // see scripts/package-qoder-plugin.test.ts — case-sensitive on Claude/claude and Cursor so uppercase CLAUDE.md/AGENTS/CLAUDE filenames and lowercase "database cursor" prose stay permitted.
   const otherHost = /\b(?:agy|opencode|dsh|codex|zcode|kimi|devin|omp|antigravity|stepcode)\b/i.exec(result)
-    ?? /\bCursor\b|(?:~\/|\/)\.cursor\//.exec(result);
+    ?? /\b(?:Claude|claude|Cursor)\b|(?:~\/|\/)\.(?:claude|cursor)\//.exec(result);
   if (otherHost) throw new Error(`Qoder package contains another host in ${file}: ${otherHost[0]}. Update its package projection and retry.`);
   return result;
 }

@@ -43,7 +43,7 @@ function engineRefusal(id: string, error: unknown, harness?: string): CommandEnv
   // see packages/engine/src/application/execution-workflow.ts (recoverExecutionCoordinator)
   const gate = recoverTarget === undefined
     ? ""
-    : "Precondition: the prior holder must already be stopped or reloaded, and the recovery must run under explicit operator authorization recorded in the --attestation document you supply — the engine validates that document and never generates the stop proof for you. ";
+    : "Precondition: the prior holder must already be stopped or reloaded, and the recovery must run under explicit operator authorization recorded in the --attestation document you supply \u2014 the engine validates that document and never generates the stop proof for you. ";
   return refusalEnvelope({
     command: id, status: "refused", code: code ?? `${id}.refused`, exitCode: 1, message,
     details: details ?? {},

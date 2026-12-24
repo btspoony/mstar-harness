@@ -10,19 +10,30 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import ts from "typescript5";
 import { getCommandDefinitions } from "../packages/commands/src/definitions";
+import { getStatusCommandDefinitions } from "../packages/commands/src/families/status";
+import { getPersistCommandDefinitions } from "../packages/commands/src/families/persist";
 import { getPlanCommandDefinitions } from "../packages/commands/src/families/plan";
 import { getExecutionEntryCommandDefinitions } from "../packages/commands/src/families/execution-entries";
+import { getSessionCommandDefinitions } from "../packages/commands/src/families/session";
 import { getExecutionLedgerCommandDefinitions } from "../packages/commands/src/families/execution-ledgers";
 import { getWorkflowCommandDefinitions } from "../packages/commands/src/families/workflow";
 import { getIterationCommandDefinitions } from "../packages/commands/src/families/iteration";
 import { getIssueCommandDefinitions } from "../packages/commands/src/families/issue";
 import { getMilestoneCommandDefinitions } from "../packages/commands/src/families/milestone";
+import { getIssueSyncCommandDefinitions } from "../packages/commands/src/families/issue-sync";
+import { getStoreCommandDefinitions } from "../packages/commands/src/families/store";
 import { getSddCommandDefinitions } from "../packages/commands/src/families/sdd";
 import { getVerifyCommandDefinitions } from "../packages/commands/src/families/verify";
+import { getAuditCommandDefinitions } from "../packages/commands/src/families/audit";
 import { getValidationCommandDefinitions } from "../packages/commands/src/families/validation";
 import { getReviewCommandDefinitions } from "../packages/commands/src/families/review";
 import { getPrCommandDefinitions } from "../packages/commands/src/families/pr";
 import { getProcessCommandDefinitions } from "../packages/commands/src/families/process";
+import { getLocalCommandDefinitions } from "../packages/commands/src/families/local";
+import { getDashboardCommandDefinitions } from "../packages/commands/src/families/dashboard";
+import { getViewCommandDefinitions } from "../packages/commands/src/families/view";
+import { getReportCommandDefinitions } from "../packages/commands/src/families/report";
+import { getSchemaCommandDefinitions } from "../packages/commands/src/families/schema";
 import { applyAllowlist, argvFailure, countViolations, exitCodeFor, formatStaleAllowlist, parseAllowlist, extractCliGrammar, findRefusalWrappers, objectAlternatives, recoveryFailure, ALTERNATIVE_LIMIT, DECLARED_INTERPOLATION_VALUES, DECLARED_SAFE_INTERPOLATIONS, type AllowlistEntry, type CliGrammar, type RefusalFinding, type RefusalWrapperDescriptor } from "./lint-refusal-quality";
 
 export type HelpReachabilityFinding = RefusalFinding;
@@ -45,19 +56,30 @@ let cachedCoreCommandSources: ReadonlyMap<string, string> | undefined;
 function coreCommandSources(): ReadonlyMap<string, string> {
   if (cachedCoreCommandSources !== undefined) return cachedCoreCommandSources;
   const sources: readonly [string, () => readonly { id: string }[]][] = [
+    ["packages/commands/src/families/status.ts", getStatusCommandDefinitions],
+    ["packages/commands/src/families/persist.ts", getPersistCommandDefinitions],
     ["packages/commands/src/families/plan.ts", getPlanCommandDefinitions],
     ["packages/commands/src/families/execution-entries.ts", getExecutionEntryCommandDefinitions],
-    ["packages/commands/src/families/execution-ledgers.ts", getExecutionLedgerCommandDefinitions],
-    ["packages/commands/src/families/workflow.ts", getWorkflowCommandDefinitions],
+    ["packages/commands/src/families/session.ts", getSessionCommandDefinitions],
     ["packages/commands/src/families/iteration.ts", getIterationCommandDefinitions],
+    ["packages/commands/src/families/workflow.ts", getWorkflowCommandDefinitions],
     ["packages/commands/src/families/issue.ts", getIssueCommandDefinitions],
     ["packages/commands/src/families/milestone.ts", getMilestoneCommandDefinitions],
+    ["packages/commands/src/families/issue-sync.ts", getIssueSyncCommandDefinitions],
+    ["packages/commands/src/families/store.ts", getStoreCommandDefinitions],
+    ["packages/commands/src/families/execution-ledgers.ts", getExecutionLedgerCommandDefinitions],
     ["packages/commands/src/families/sdd.ts", getSddCommandDefinitions],
     ["packages/commands/src/families/verify.ts", getVerifyCommandDefinitions],
+    ["packages/commands/src/families/audit.ts", getAuditCommandDefinitions],
     ["packages/commands/src/families/validation.ts", getValidationCommandDefinitions],
     ["packages/commands/src/families/review.ts", getReviewCommandDefinitions],
     ["packages/commands/src/families/pr.ts", getPrCommandDefinitions],
     ["packages/commands/src/families/process.ts", getProcessCommandDefinitions],
+    ["packages/commands/src/families/local.ts", getLocalCommandDefinitions],
+    ["packages/commands/src/families/dashboard.ts", getDashboardCommandDefinitions],
+    ["packages/commands/src/families/view.ts", getViewCommandDefinitions],
+    ["packages/commands/src/families/report.ts", getReportCommandDefinitions],
+    ["packages/commands/src/families/schema.ts", () => getSchemaCommandDefinitions([])],
   ];
   const map = new Map<string, string>();
   for (const [file, getter] of sources) {

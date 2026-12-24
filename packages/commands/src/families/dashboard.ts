@@ -155,7 +155,7 @@ export function getDashboardCommandDefinitions(): readonly CommandDefinition[] {
       path: ["dashboard"],
       arguments: [],
       options: [
-        { key: "port", flags: "--port <port>", required: false, defaultValue: 0, help: "Bind port 0 to request an available local port; values 0–65535 are accepted." },
+        { key: "port", flags: "--port <port>", required: false, defaultValue: 0, help: "Bind port 0 to request an available local port; values 0\u201365535 are accepted." },
         { key: "open", flags: "--open", required: false, defaultValue: false, help: "Open the local dashboard in a browser; defaults to false." },
         { key: "harness", flags: "--harness <path>", required: false },
       ],

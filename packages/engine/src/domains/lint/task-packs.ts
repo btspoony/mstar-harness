@@ -176,14 +176,13 @@ export type TaskPackClosure = {
   skill: string;
   unconditional: string;
   excluded: string[];
-  memory: boolean;
   references: ClosureReference[];
 };
 
 /**
  * Parse exactly one `Closure:` line: `skill=<name>` first, one
- * `unconditional=<path>`, the fixed `excluded=` set, an optional
- * `memory=relevant-only`, then `<relpath>=<token>[+<token>]` segments.
+ * `unconditional=<path>`, the fixed `excluded=` set, then
+ * `<relpath>=<token>[+<token>]` segments.
  */
 export function parseClosure(text: string, owner: string): { closure: TaskPackClosure | null; violations: ValidationResult[] } {
   const violations: ValidationResult[] = [];
@@ -215,7 +214,7 @@ export function parseClosure(text: string, owner: string): { closure: TaskPackCl
     fail("the first segment must be skill=<name>");
     return { closure: null, violations };
   }
-  const closure: TaskPackClosure = { skill: segments[0].slice("skill=".length), unconditional: "", excluded: [], memory: false, references: [] };
+  const closure: TaskPackClosure = { skill: segments[0].slice("skill=".length), unconditional: "", excluded: [], references: [] };
   const tokens = new Map<string, string>();
   for (const segment of segments.slice(1)) {
     const separator = segment.indexOf("=");
@@ -258,18 +257,6 @@ export function parseClosure(text: string, owner: string): { closure: TaskPackCl
       closure.excluded = names;
       continue;
     }
-    if (key === "memory") {
-      if (value !== "relevant-only") {
-        fail(`memory=${value} \u2014 the only declared memory mode is relevant-only`);
-        continue;
-      }
-      if (closure.memory) {
-        fail("duplicate memory= segment");
-        continue;
-      }
-      closure.memory = true;
-      continue;
-    }
     if (!value.split("+").every((token) => TOKEN_RE.test(token.trim()))) {
       fail(`"${key}" carries a token outside [a-z0-9-]`);
       continue;
@@ -305,7 +292,6 @@ function canonicalClosure(closure: TaskPackClosure): string {
     closure.skill,
     closure.unconditional,
     [...closure.excluded].sort().join("+"),
-    closure.memory ? "memory" : "",
     ...closure.references.map((reference) => `${reference.path}=${[...reference.tokens].sort().join("+")}`).sort(),
   ].join(";");
 }
@@ -321,14 +307,13 @@ function stripEscalationBullet(text: string): string {
 
 function cardMode(text: string): string | null {
   const line = /^\s*-\s*Mode:\s*(.+)$/m.exec(text)?.[1] ?? "";
-  const quoted = /`((?:orchestration|direct \u00b7 [a-z]+))`/.exec(line)?.[1];
+  const quoted = /`(direct \u00b7 [a-z]+)`/.exec(line)?.[1];
   if (quoted !== undefined) return quoted;
-  return ["orchestration", "direct \u00b7 read-only", "direct \u00b7 writable", "direct \u00b7 verification"].find((mode) => line.includes(mode)) ?? null;
+  return ["direct \u00b7 read-only", "direct \u00b7 writable", "direct \u00b7 verification"].find((mode) => line.includes(mode)) ?? null;
 }
 
 /** see docs/specs/architecture/task-pack-loading.md — the card carries its Mode's critical tokens before its procedure. */
 const MODE_CONSTRAINTS: Record<string, string[]> = {
-  orchestration: ["Cross-session orchestration only"],
   "direct \u00b7 read-only": ["read-only"],
   "direct \u00b7 writable": ["dry-run", "before the first edit"],
   "direct \u00b7 verification": ["authorized"],
@@ -363,9 +348,9 @@ type Pack = {
  *   registry and the shipped closure declarations agree; `lead` rows are
  *   non-pack Layer 0 entries requiring no Closure, and every direct row is a
  *   `pack` or a `tracked exception`;
- * - `taskpack.closure.malformed|excluded-set|memory-mode|cross-skill` \u2014 the
- *   grammar, the fixed excluded set, memory only for coordination, and every
- *   declared path inside its owning skill;
+ * - `taskpack.closure.malformed|excluded-set|cross-skill` \u2014 the
+ *   grammar, the fixed excluded set, and every declared path inside its owning
+ *   skill;
  * - `taskpack.card.constraint` \u2014 the card carries its Mode's critical tokens
  *   before its procedure and an escalation naming `pm` or `pm-iteration`;
  * - `taskpack.budget.router|card|reference|files|bytes` \u2014 UTF-8 byte and file
@@ -557,17 +542,6 @@ export function lintTaskPacks(input: TaskPackInput): GateResult {
         );
       }
     }
-    if (pack.closure.memory && cardMode(cardText) !== "orchestration") {
-      violations.push(
-        violation(
-          "medium",
-          "taskpack.closure.memory-mode",
-          `${label}: memory=relevant-only is allowed only for an orchestration pack`,
-          "drop memory= or register the pack as orchestration",
-        ),
-      );
-    }
-
     if (pack.router !== null) {
       const routerBytes = bytes(input.commands[pack.router] ?? "");
       if (routerBytes > CLOSURE_LIMITS.router) {
@@ -665,7 +639,7 @@ export function lintTaskPacks(input: TaskPackInput): GateResult {
           "medium",
           "taskpack.card.constraint",
           `${pack.card}: no declared Mode with a known constraint set`,
-          "declare Mode in the Entry block as orchestration | direct \u00b7 read-only | writable | verification",
+          "declare Mode in the Entry block as direct \u00b7 read-only | writable | verification",
         ),
       );
     } else {

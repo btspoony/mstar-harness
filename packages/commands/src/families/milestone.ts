@@ -3,7 +3,7 @@ import { engineErrorFacts } from "./family-refusal.js";
 import { refusalEnvelope } from "../envelope.js";
 import { withStoreRead, type ReadEnvelope } from "@mstar-harness/engine/application";
 import { addMilestone, assignIssueMilestone, queryMilestones, updateMilestone } from "@mstar-harness/engine/application/issue";
-import { classifyUnexpectedCommandError, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
+import { MILESTONE_STATUSES, classifyUnexpectedCommandError, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
 import type { MilestonePatch, MutationContext, StoreContext } from "@mstar-harness/engine/kernel";
 import { z } from "zod";
 import { commandEnvelopeSchema } from "../envelope.js";
@@ -17,7 +17,7 @@ import type { CommandDefinition, CommandEnvelope, InvocationContext } from "../t
  */
 export const MILESTONE_ISSUE_ROLLUP_LIMIT = 100;
 
-const schema = z.object({ id: z.string().optional(), name: z.string().optional(), ordinal: z.number().int().nonnegative().optional(), effortSessions: z.number().int().min(1).optional(), clearEffortSessions: z.boolean().optional(), status: z.enum(["planned", "active", "delivered", "dropped"]).optional(), issue: z.string().optional(), reason: z.string().optional(), expectIssue: z.number().int().nonnegative().optional(), expectStore: z.number().int().nonnegative().optional(), operation: z.string().optional(), actor: z.string().optional(), harness: z.string().optional(), clear: z.boolean().optional() });
+const schema = z.object({ id: z.string().optional(), name: z.string().optional(), ordinal: z.number().int().nonnegative().optional(), effortSessions: z.number().int().min(1).optional(), clearEffortSessions: z.boolean().optional(), status: z.enum(MILESTONE_STATUSES).optional(), issue: z.string().optional(), reason: z.string().optional(), expectIssue: z.number().int().nonnegative().optional(), expectStore: z.number().int().nonnegative().optional(), operation: z.string().optional(), actor: z.string().optional(), harness: z.string().optional(), clear: z.boolean().optional() });
 type Input = z.infer<typeof schema>;
 const verbs = ["add", "update", "assign", "list", "status"] as const;
 const flags: Record<keyof Input, string> = { id:"--id <id>",name:"--name <name>",ordinal:"--ordinal <n>",effortSessions:"--effort-sessions <n>",clearEffortSessions:"--clear-effort-sessions",status:"--status <status>",issue:"--issue <id>",reason:"--reason <text>",expectIssue:"--expect-issue <n>",expectStore:"--expect-store <n>",operation:"--operation <id>",actor:"--actor <role>",harness:"--harness <root>",clear:"--clear" };

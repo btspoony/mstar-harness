@@ -120,7 +120,7 @@ const PLUGIN_UPDATE_HINTS: Record<HostTarget, string> = {
   opencode: "update the Morning Star plugin (@mstar-harness/opencode-v2) and restart OpenCode.",
   cursor: "update the Morning Star plugin checkout (git pull, or re-run mstar init --target cursor).",
   codex: "update the Morning Star plugin: codex plugin marketplace upgrade, then codex plugin add morning-star-harness@mstar-repo.",
-  zcode: "update the Morning Star plugin in ZCode (Settings → Plugin Management → update from the mstar-local marketplace).",
+  zcode: "update the Morning Star plugin in ZCode (Settings \u2192 Plugin Management \u2192 update from the mstar-local marketplace).",
   omp: "update the Morning Star plugin: omp plugin install @mstar-harness/omp",
   dsh: "update the Morning Star plugin: re-run mstar init --target dsh (re-adds @mstar-harness/dsh in the web profile).",
   kimi: "update the Morning Star plugin via the Kimi TUI: /plugins install.",
@@ -143,7 +143,7 @@ export function formatPluginVersionDoctorNote(target: HostTarget, cliVersion: st
   if (diff === 0) return `Plugin/CLI versions aligned (${installed}).`;
   if (diff > 0) {
     const hint = target === "omp" ? `${PLUGIN_UPDATE_HINTS.omp}@${cliVersion}.` : PLUGIN_UPDATE_HINTS[target];
-    return `CLI ${cliVersion} is newer than installed plugin ${installed} — ${hint}`;
+    return `CLI ${cliVersion} is newer than installed plugin ${installed} \u2014 ${hint}`;
   }
-  return `Installed plugin ${installed} is newer than CLI ${cliVersion} — if published, update the global CLI: npm i -g @mstar-harness/cli@${installed}. For an unpublished checkout, use its local CLI build or reinstall both the plugin and CLI at the same published version (see INSTALL.md).`;
+  return `Installed plugin ${installed} is newer than CLI ${cliVersion} \u2014 if published, update the global CLI: npm i -g @mstar-harness/cli@${installed}. For an unpublished checkout, use its local CLI build or reinstall both the plugin and CLI at the same published version (see INSTALL.md).`;
 }

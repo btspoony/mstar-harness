@@ -1,7 +1,7 @@
 /**
  * ASCII literal lint — `bun run lint:ascii-literals`.
  *
- * Scans `packages/engine/src` + `packages/cli/src` + `hooks/src` TypeScript
+ * Scans `packages/engine/src` + `packages/commands/src` + `packages/cli/src` + `hooks/src` TypeScript
  * for non-ASCII
  * characters in CODE (comments are stripped first). The check exists because
  * bun 1.2.17 misdecodes raw multi-byte UTF-8 in regex/string literals when
@@ -24,14 +24,14 @@ import { join, resolve } from "node:path";
 import { commentMask } from "./ascii-literal-utils.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
-const SCAN_DIRS = ["packages/engine/src", "packages/cli/src", "hooks/src"];
+const SCAN_DIRS = ["packages/engine/src", "packages/commands/src", "packages/cli/src", "hooks/src"];
 
 function collectTsFiles(dir: string, out: string[]): void {
   for (const entry of readdirSync(dir)) {
     const full = join(dir, entry);
     const st = statSync(full);
     if (st.isDirectory()) collectTsFiles(full, out);
-    else if (entry.endsWith(".ts")) out.push(full);
+    else if (entry.endsWith(".ts") && !entry.endsWith(".test.ts")) out.push(full);
   }
 }
 

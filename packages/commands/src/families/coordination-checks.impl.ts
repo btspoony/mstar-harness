@@ -37,7 +37,7 @@ function errorCode(error: unknown, fallback: string): string {
 }
 function harnessDir(context: InvocationContext, override?: string): string {
   const resolved = resolveProcessHarnessDir(context.cwd, override);
-  if (!resolved) throw new Error(`harness dir not found from ${context.cwd} — run \`mstar harness paths\` and pass its \`controlHarnessDir\``);
+  if (!resolved) throw new Error(`harness dir not found from ${context.cwd} \u2014 run \`mstar harness paths\` and pass its \`controlHarnessDir\``);
   return resolved;
 }
 function assertWorkflowId(id: string): void {

@@ -45,9 +45,9 @@ const doctorTargets = DOCTOR_TARGETS;
 const hostSignals = TOOL_SIGNALS;
 const hostIds = HOST_IDS;
 const harnessRepoPath = path.join(os.homedir(), ".mstar", "harness");
-const agentsTemplate = `# AGENTS.md — .agents/ (harness layer)
+const agentsTemplate = `# AGENTS.md \u2014 .agents/ (harness layer)
 
-- Path symbols. The values below are the **bootstrap default** layout — the paths
+- Path symbols. The values below are the **bootstrap default** layout \u2014 the paths
   this scaffold creates when the repository declares nothing; a \`.mstarc\` declaration
   overrides them (resolve the live values with \`mstar harness paths\`):
   {HARNESS_DIR} = .mstar/; {PLAN_DIR} = .mstar/plans/; {SDD_DIR} = .mstar/sdd/<plan-id>/;
@@ -448,7 +448,7 @@ async function scaffoldHarnessAt(commandId: string, input: { path?: string }, co
         created.push(".gitignore (canonical harness snippet)");
       } else skipped.push(".gitignore (canonical harness snippet already present)");
     }
-  } else skipped.push(".gitignore (canonical harness snippet) — custom harness layout manages its own ignore rules");
+  } else skipped.push(".gitignore (canonical harness snippet) \u2014 custom harness layout manages its own ignore rules");
   const agentsPath = path.join(workspaceRoot, ".agents", "AGENTS.md");
   if (!fs.existsSync(agentsPath)) {
     fs.mkdirSync(path.dirname(agentsPath), { recursive: true });
@@ -1049,7 +1049,7 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
         const signals = input.signals.split(",").map((signal) => signal.trim()).filter((signal) => signal !== "");
         if (signals.length === 0) return refusalEnvelope({ command: "host.detect", status: "usage", code: "command.invalid-input", exitCode: 2, message: "usage: host detect --signals <comma-list>" });
         const unknown = signals.find((signal) => !hostSignals.includes(signal as (typeof hostSignals)[number]));
-        if (unknown !== undefined) return refusalEnvelope({ command: "host.detect", status: "usage", code: "command.invalid-input", exitCode: 2, message: `unknown signal ${JSON.stringify(unknown)} — accepted: ${hostSignals.join(", ")}` });
+        if (unknown !== undefined) return refusalEnvelope({ command: "host.detect", status: "usage", code: "command.invalid-input", exitCode: 2, message: `unknown signal ${JSON.stringify(unknown)} \u2014 accepted: ${hostSignals.join(", ")}` });
         return ok("host.detect", { host: detectHost(signals as ToolSignal[]) });
       },
     }),

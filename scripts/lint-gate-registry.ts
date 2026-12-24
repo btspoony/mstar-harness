@@ -42,8 +42,6 @@ export type GateFinding = Readonly<{
   correction: string;
 }>;
 
-const RECOVERY_PLAN = "20261214-refusal-recovery-matrix";
-
 /**
  * A recovery step whose repair is prose, or whose published argv the CLI would
  * reject. Keyed by the registration rather than a command: the defect belongs to
@@ -173,7 +171,7 @@ export function gateFindings(
       found: registrationId,
       correction:
         `${record.id}: the gate names recovery "${registrationId}", which the live refusal-recovery registry does not ` +
-        `register. Register that code in .mstar/plans/${RECOVERY_PLAN}.md's covered surface (its state policy and ` +
+        `register. Register that code in packages/engine/src/kernel/refusal-recovery.ts (its state policy and ` +
         `recovery intent) so the gate's repair text and matrix row exist, or point the gate at a code that is ` +
         `already registered. This checker invents no fallback.`,
     });
@@ -546,7 +544,7 @@ function main(): number {
   if (registryProblems.length > 0) {
     for (const problem of registryProblems) {
       console.error(`lint:gate-registry: refusal recovery registry ${problem}`);
-      console.error(`  fix:   correct that registration in .mstar/plans/${RECOVERY_PLAN}.md's registry; every elevated gate that names it depends on it.`);
+      console.error(`  fix:   correct that registration in packages/engine/src/kernel/refusal-recovery.ts; every elevated gate that names it depends on it.`);
     }
     console.error(`lint:gate-registry: ${registryProblems.length} problem(s) in the refusal recovery registry`);
     return 1;
