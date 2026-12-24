@@ -52,6 +52,7 @@ function authorityRecoveryHint(code: string): string {
  * The typed details a refusal carries (`error.details`: the field facts and the
  * `recovery` sidecar) are forwarded verbatim, so a command refusal is the same
  * contract as the engine's own — never reduced to its code and message.
+ * see docs/specs/architecture/refusal-recovery.md
  */
 function isDetailsRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -108,6 +109,7 @@ export function workflowCloseRecovery(code: string, details: Record<string, unkn
  * closed and unregistered: the fact the idempotent close hop reports. An id
  * this authority never held (a foreign or malformed scope) has no such header
  * and keeps the not-found refusal it earned.
+ * see packages/commands/src/families/status.test.ts
  */
 async function retainedClosedLifecycle(harnessDir: string, workflowId: string): Promise<{ status: string; revision: number } | undefined> {
   const read = await readExecutionAuthority({ harnessDir });
@@ -124,7 +126,7 @@ function executionHarness(context: InvocationContext, override?: string): string
   return resolveProcessHarnessDir(context.cwd, override);
 }
 
-/** The one recovery sentence every retired-file-input refusal carries. */
+/** The one recovery sentence every retired-file-input refusal carries. see packages/commands/src/families/status.test.ts */
 const ACTIVE_CLOSE_RECOVERY =
   "Close through the ACTIVE execution authority: bind the workflow's coordinator (mstar workflow resume --workflow <id>), " +
   "then run mstar workflow close --workflow <id> --reason <text>. A control root with no ACTIVE authority is created with mstar harness init then mstar store init (use the 5.x bridge in docs/migration-6.0.md to retire file-era inputs first).";
@@ -181,6 +183,7 @@ export function getStatusCommandDefinitions(): readonly CommandDefinition[] {
             // an ACTIVE workflow's coordinator session id is a live session id
             // inside the subtree, and a per-key allow-list is what let one
             // through three times before.
+            // see packages/commands/src/session-redaction.ts
             const redacted = redactSessionIds({
               // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md — Tokens are transport-internal: the authority register keeps its
               // workflow summaries and plan rows but never workflowToken or planTokens.
@@ -220,7 +223,7 @@ export function getStatusCommandDefinitions(): readonly CommandDefinition[] {
             }, "Correct the store or runtime problem named in the self-check recovery, then run mstar status validate.");
           }
         } catch (error) {
-          const { code, details } = engineErrorFacts(error);
+          const { code } = engineErrorFacts(error);
           const fallbackRecovery = "Correct the reported store or runtime condition, then run mstar status validate.";
           return refusalEnvelope({
             command: "status.validate",
@@ -228,7 +231,7 @@ export function getStatusCommandDefinitions(): readonly CommandDefinition[] {
             code: code ?? "status.validation-failed",
             exitCode: 1,
             message: messageOf(error),
-            details: details ?? {},
+            details: {},
             recovery: fallbackRecovery,
           });
         }
@@ -242,6 +245,7 @@ export function getStatusCommandDefinitions(): readonly CommandDefinition[] {
      * retired, so `closeFileWorkflow` and the file-route root/target resolution
      * are gone with it; a control root that holds no ACTIVE authority is refused
      * with the ACTIVE route's own recovery instead of falling back to files.
+     * see docs/specs/architecture/object-first-command-surface.md
      */
   ];
 }
@@ -267,6 +271,7 @@ export async function executeStatusWorkflowClose(input: unknown, context: Invoca
         // The file-close transport is retired, so a caller that supplies one of
         // its inputs is told the cause and the ACTIVE route rather than being
         // answered by a fallback that no longer exists.
+        // see docs/adr/implemented/architecture/2026-12-10-object-first-command-surface.md
         const retiredInput = parsed.data.endedAt === undefined
           ? (parsed.data.session === undefined ? undefined : "--session")
           : "--ended-at";
@@ -329,6 +334,7 @@ export async function executeStatusWorkflowClose(input: unknown, context: Invoca
           // authority never closed, or one whose recorded outcome is not the
           // requested `completed` (a closed lifecycle is never amended), keeps
           // the engine's own refusal.
+          // see packages/commands/src/families/status.test.ts
           if (code === "coordination.workflow-not-found") {
             const retained = await retainedClosedLifecycle(harnessDir, workflow).catch(() => undefined);
             if (retained !== undefined && retained.status === "completed") {
