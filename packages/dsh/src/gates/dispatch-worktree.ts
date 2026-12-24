@@ -86,7 +86,7 @@ export function worktreeL2Violations(entries: Map<string, FrontmatterEntry> | nu
   } else {
     violations.push(worktreeViolation(
       'worktree.l2.track-count-mismatch',
-      `parallel-track declaration pairs ${worktreePaths.length} Worktree path ent${worktreePaths.length === 1 ? 'y' : 'ies'} with ${workingBranches.length} Working branch entries — every track needs its own absolute Worktree path AND Working branch (or one shared branch for all tracks)`,
+      `parallel-track declaration pairs ${worktreePaths.length} Worktree path entr${worktreePaths.length === 1 ? 'y' : 'ies'} with ${workingBranches.length} Working branch entries — every track needs its own absolute Worktree path AND Working branch (or one shared branch for all tracks)`,
       'align the track counts in the Assignment header (one Worktree path + Working branch per track, or a single Working branch for all tracks)',
     ))
     const n = Math.min(worktreePaths.length, workingBranches.length)
