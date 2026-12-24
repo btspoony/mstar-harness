@@ -9,6 +9,7 @@
  * module owns everything after a workflow-tool name has been matched.
  *
  * No barrel: importers name this module by explicit relative path.
+ * see docs/knowledge/architecture-patterns/dsh-workflow-gate-implementation.md
  */
 import { type Context } from '@deepseek-ai/cordis'
 import type { PreToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
@@ -28,12 +29,13 @@ async function writableFanOutUncovered(
   hint?: SessionHint,
 ): Promise<{ uncoveredPlanId?: string; unreadable: boolean; workflowId?: string; workflowDir?: string; selectedGeneration?: { storeId: string; epoch: number } }> {
   if (harnessDir === null) return { unreadable: false }
-  // §5 the ONE route decision precedes every read (plan S4): while the
+  // the ONE route decision precedes every read: while the
   // execution authority is ACTIVE the root register and the workflow
   // snapshots are retired, so the plan rows come from the DB state and the
   // retired bytes are never consulted; a route that cannot be read degrades
   // exactly like an unreadable document (one warn, fail-open), never a
   // silent pass and never a file fallback.
+  // see docs/specs/architecture/store-authority.md
   let source: ExecutionWorkflowSourceRead
   try {
     source = await readExecutionWorkflowSource({ harnessDir }, hint)
@@ -61,7 +63,7 @@ async function writableFanOutUncovered(
 }
 
 /**
- * The workflow/ralph gate branch. *
+ * The workflow/ralph gate branch.
  * Name guard on the FIXED tool names ({@link DEFAULT_WORKFLOW_TOOLS}).
  * Non-workflow tools return undefined — the subagent branch owns them,
  * semantics unchanged.
@@ -70,16 +72,14 @@ async function writableFanOutUncovered(
  * verdict row (also precedes malformed-args handling — a malformed call
  * under `off` stays silent).
  *
- * Every other mode composes the `WorkflowGateInput` (dispatch-workflow.ts; plus the Task 3
- * P-b lease attribution: {@link writableFanOutUncovered} over the ACTIVE
- * workflow snapshot (`workflows/<id>/snapshot.json` — the v3 status.json
- * consumer; never the root v1 `plans[]`), resolved through the contained
- * resolver path)
+ * Every other mode composes the `WorkflowGateInput` (dispatch-workflow.ts; plus
+ * the P-b lease attribution: {@link writableFanOutUncovered} over the ACTIVE
+ * workflow snapshot, resolved through the contained resolver path)
  * and runs the policy ({@link workflowPolicy} — the SINGLE four-tier
  * decision point: P-b lease attribution + P-a name allowlist + P-c
  * first-seen ask). EVERY policy decision records ONE durable
  * `workflow-verdict` ledger row (verdict + metaName/objective +
- * mode, via the ledger plan's record path through
+ * mode, via the record path through
  * {@link DshHostAdapter.recordWorkflowVerdict}; the record is fully
  * contained and skipped when no harness dir resolved). The verdict maps to
  * the `tools/pre-execute` refusal vocabulary:
@@ -88,7 +88,7 @@ async function writableFanOutUncovered(
  *   pass under any mode) + an `ok` verdict row.
  * - `warn` (default) → allowed WITH an advisory verdict row — the
  *   `mstar/dispatch-gate` advisory (the existing dispatch record path) +
- *   one warn (now centralized in the policy) + an
+ *   one warn (centralized in the policy) + an
  *   `advisory` durable verdict row.
  * - `ask` → `{kind:'ask', reason}` returned WITHOUT `next()` (terminal —
  *   the registry services it through the approval waterfall; fail-closed
@@ -105,6 +105,7 @@ async function writableFanOutUncovered(
  * string `objective`) → pass-through + ONE warn (fail-open, documented —
  * never crash a compliant call; under `hard` too) and NO verdict row (no
  * policy verdict was produced). NEVER throws: every read is structural.
+ * see docs/knowledge/architecture-patterns/dsh-workflow-gate-implementation.md
  * @param hintReadOf - derives the carrying session's hint (once — the caller's
  *   memoized thunk) through the adapter, plus whether that session's durable
  *   binding could be read. P-b attributes the lease coverage of the BOUND
@@ -127,27 +128,30 @@ export async function gateWorkflow(
   if (mode === 'off') return undefined
   const input = workflowGateInputOf(exec)
   if (input === undefined) {
-    // Fail-open + ONE warn (plan Global Constraint — a malformed call must
-    // never crash a compliant run; the warn keeps the degraded control loud).
+    // Fail-open + ONE warn (a malformed call must never crash a compliant
+    // run; the warn keeps the degraded control loud).
+    // see docs/knowledge/architecture-patterns/dsh-workflow-gate-implementation.md
     ctx.logger(DISPATCH_LOGGER).warn(
       `workflow gate (${toolName}) (fail-open): malformed arguments — no ${toolName === 'ralph' ? 'objective' : 'meta'} to gate on; call allowed`,
     )
     return undefined
   }
-  // P-b lease attribution : the status read through the contained
+  // P-b lease attribution: the ACTIVE workflow read through the contained
   // resolver path — `harnessDir` was already resolved from the calling
   // agent's session workspace by `preExecuteListener`, and the hint scopes
   // the read to the lifecycle THIS session is bound to (an unbound session
   // has no rows to attribute: the one-warn degrade below).
+  // see docs/knowledge/architecture-patterns/dsh-workflow-multi-active-selection.md
   const pb = await writableFanOutUncovered(harnessDir, hintReadOf().hint)
   if (pb.unreadable) {
-    // Fail-open + ONE warn (Step 3 / Clarify — a broken store read must not
+    // Fail-open + ONE warn (a broken store read must not
     // brick fan-out): P-b is degraded for this call only; P-a/P-c (name-based,
     // no store dependency) still run below.
-    // why: the read that degraded is the ACTIVE execution store source, not the
+    // The read that degraded is the ACTIVE execution store source, not the
     // retired `status.json` document, and `writableFanOutUncovered` returns
     // `unreadable: false` whenever `harnessDir` is null — so this branch always
     // carries a real root and needs no null arm.
+    // see docs/knowledge/architecture-patterns/dsh-workflow-gate-implementation.md
     ctx.logger(DISPATCH_LOGGER).warn(
       `workflow gate (${toolName}) (fail-open): cannot read the ACTIVE execution store under ${harnessDir} — P-b lease attribution degraded; call allowed`,
     )
@@ -156,18 +160,20 @@ export async function gateWorkflow(
     ...input,
     ...(pb.uncoveredPlanId !== undefined ? { uncoveredPlanId: pb.uncoveredPlanId } : {}),
   })
-  // — ONE durable verdict row per gated call (the ledger plan's
+  // — ONE durable verdict row per gated call (the
   // record path, routed through the adapter so this module keeps no runtime
   // agent-flow edge; the record is fully contained — a failing ledger write
   // never reaches the gate). The fail-open paths above (malformed args /
-  // unreadable status) record nothing — no policy verdict was produced;
+  // unreadable store) record nothing — no policy verdict was produced;
   // `off` short-circuited above. `harnessDir === null` (no workspace) skips
   // the row — the same silent no-op as the dispatch record path.
+  // see docs/knowledge/architecture-patterns/dsh-workflow-gate-implementation.md
   const recordVerdict = (v: WorkflowVerdict, code?: string): void => {
     // An unreadable binding store pauses the durable row: attributing it to
     // whichever lifecycle resolves would write one session's verdict into
     // another session's ledger. The policy decision itself already happened
     // (the caller's allow/ask/deny is unaffected).
+    // see docs/knowledge/architecture-patterns/dsh-agent-flow-ledger.md
     if (harnessDir === null) return
     const hintRead = hintReadOf()
     if (hintRead.kind === 'unavailable') return
@@ -191,11 +197,12 @@ export async function gateWorkflow(
       recordVerdict('ok')
       return undefined
     case 'warn':
-      // Advisory + ONE warn (decision now centralized in
+      // Advisory + ONE warn (decision centralized in
       // the policy). The advisory reuses the existing dispatch record path
       // (the durable verdict row wiring). The violation code
       // comes from the verdict — the gate never guesses which policy fired
       // (P-a `workflow.name.unknown` vs P-b `workflow.lease.uncovered`).
+      // see docs/knowledge/architecture-patterns/dsh-workflow-gate-implementation.md
       ctx.logger(DISPATCH_LOGGER).warn(
         `workflow gate (${toolName}) (advisory): ${verdict.reason}`,
       )
@@ -220,6 +227,7 @@ export async function gateWorkflow(
       // waterfall (fail-closed upstream). Returned WITHOUT `next()` so no
       // downstream listener can swallow the ask. The ask itself is a gated
       // call → its verdict row carries `ask` (pending resolution).
+      // see docs/knowledge/architecture-patterns/dsh-workflow-gate-implementation.md
       recordVerdict('ask', verdict.code)
       return { kind: 'ask', reason: verdict.reason }
     case 'deny':

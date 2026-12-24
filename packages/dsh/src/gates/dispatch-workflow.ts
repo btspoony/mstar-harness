@@ -8,6 +8,7 @@
  * no status and makes no decision; the workflow branch owns those.
  *
  * No barrel: importers name this module by explicit relative path.
+ * see docs/knowledge/architecture-patterns/dsh-workflow-gate-implementation.md
  */
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import { asRecord } from './_shared.ts'
@@ -19,34 +20,32 @@ import { normalizeWorkflowName } from './workflow-policy.ts'
  * `meta` (workflow) / `objective` (ralph) + the in-flight call.
  */
 export interface WorkflowGateInput {
-  /** The matched tool name (`'workflow'` | `'ralph'` — the gate name-guards on `DEFAULT_WORKFLOW_TOOLS` (dispatch.ts) first). */
+  /** The matched tool name. see packages/dsh/src/gates/dispatch-workflow-branch.ts */
   tool: 'workflow' | 'ralph'
-  /** `meta.name` for workflow calls — the P-a allowlist input; absent for ralph (no meta). */
+  /** `meta.name` for workflow calls — the P-a allowlist input; absent for ralph (no meta). see docs/knowledge/architecture-patterns/dsh-workflow-gate-implementation.md */
   metaName?: string
-  /** `objective` for ralph calls (objective-based ledger logging, P-b); absent for workflow. */
+  /** `objective` for ralph calls (objective-based ledger logging, P-b); absent for workflow. see docs/knowledge/architecture-patterns/dsh-workflow-gate-implementation.md */
   objective?: string
-  /** The in-flight tool call — Task 3 P-b lease attribution reads the calling agent/session off it. */
+  /** The in-flight tool call — P-b lease attribution reads the calling agent/session off it. see docs/knowledge/architecture-patterns/dsh-workflow-gate-implementation.md */
   exec: ToolExecution
   /**
    * P-b lease attribution: the calling workspace's first
    * `InProgress` plan lacking a recorded row scope (computed by
    * `writableFanOutUncovered` in dispatch-workflow-branch.ts from the
-   * status.json read through the contained resolver path — `preExecuteListener` already resolved the
-   * harness dir from the calling agent's session workspace). Undefined → no
-   * uncovered plan (allow axis). Applies to workflow AND ralph (P-b needs no
-   * `meta.name`).
+   * ACTIVE execution workflow read through the contained resolver path —
+   * `preExecuteListener` already resolved the harness dir from the calling
+   * agent's session workspace). Undefined → no uncovered plan (allow axis).
+   * Applies to workflow AND ralph (P-b needs no `meta.name`).
+   * see docs/knowledge/architecture-patterns/dsh-workflow-gate-implementation.md
    */
   uncoveredPlanId?: string
 }
 
 /**
  * Compose the {@link WorkflowGateInput} from one workflow/ralph tool call's
- * arguments — structural reads, NEVER throws (plan
- *   Task 1; args shapes architect-verified:
- * workflow `{ script, meta: { name, description, whenToUse?, phases? },
- * args? }` (`tool-workflow/src/index.ts:152-161`); ralph
- * `{ objective, maxRounds?, maxHandoffChars? }`
- * (`tool-ralph/src/index.ts:76,416-419`)). Returns undefined for malformed
+ * arguments — structural reads, NEVER throws (workflow `{ script, meta:
+ * { name, description, whenToUse?, phases? }, args? }`; ralph `{ objective,
+ * maxRounds?, maxHandoffChars? }`). Returns undefined for malformed
  * args — workflow without a non-empty string `meta.name`, ralph without a
  * string `objective` — the fail-open + one-warn path.
  *
@@ -59,6 +58,7 @@ export interface WorkflowGateInput {
  * uncapped — the ledger ROW display field is capped separately). A name
  * that is ONLY control characters normalizes to '' → malformed (fail-open),
  * matching the ledger's read boundary.
+ * see docs/knowledge/architecture-patterns/dsh-workflow-gate-implementation.md
  */
 export function workflowGateInputOf(exec: ToolExecution): WorkflowGateInput | undefined {
   const args = asRecord(exec.arguments)
