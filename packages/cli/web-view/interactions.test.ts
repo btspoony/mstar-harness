@@ -1595,6 +1595,8 @@ describe("app.ts Quick Notes main view", () => {
     renderQuickNotesHtml: (packet: ClientPacket) => string;
     renderMainTabBar: () => string;
     renderMainContentHtml: (packet: ClientPacket) => string;
+    renderMainHeaderActions: (packet: ClientPacket, file: ClientViewFile | undefined) => string;
+    copyDeeplink: () => Promise<void>;
     applyInitialTargetResolution: (loc: ParsedLoc) => void;
     bindEvents: () => void;
     selectPacket: (bundleId: string) => void;
@@ -2005,6 +2007,7 @@ describe("app.ts Quick Notes main view", () => {
       insertAdjacentElement: () => undefined,
       appendChild: () => undefined,
       scrollIntoView: () => undefined,
+      focus: () => undefined,
       querySelector: () => null,
       querySelectorAll: () => [],
       closest: () => null,
@@ -2176,5 +2179,88 @@ describe("app.ts Quick Notes main view", () => {
         expect(rt.state.mainView).toBe("full");
       });
     });
+  });
+
+  test("9. clicking data-pin-open from Quick Notes switches to Full notes and renders the pin composer", async () => {
+    const rt = getRuntime();
+    const packet = samplePacket();
+    const relPath = packet.files[0]!.relPath;
+
+    await withStateAsync(rt, transitionBaseState([packet], packet, [choiceDecision()]), async () => {
+      await withDomEvents(rt, async (dispatch, mainHtml) => {
+        expect(rt.state.mainView).toBe("quick");
+
+        dispatch("click", {
+          target: fakeButton({ dataset: { pinOpen: relPath } }),
+          preventDefault: () => undefined,
+        });
+
+        expect(rt.state.mainView).toBe("full");
+        expect(rt.state.pinDraftTarget).toBe(relPath);
+        expect(mainHtml()).toContain('class="pin-composer"');
+        expect(mainHtml()).toContain('id="pin-text-input"');
+        expect(mainHtml()).not.toContain('data-quick-notes="1"');
+      });
+    });
+  });
+
+  test("10. header and copied deeplink omit file on Quick Notes and include it on Full notes", async () => {
+    const rt = getRuntime();
+    const packet = samplePacket();
+    const file = packet.files[0]!;
+    const originalWindow = (globalThis as { window?: unknown }).window;
+    const originalDocument = (globalThis as { document?: unknown }).document;
+    const originalNavigator = (globalThis as { navigator?: unknown }).navigator;
+    const originalSetTimeout = globalThis.setTimeout;
+    const copiedUrls: string[] = [];
+    const stubEl = () => ({
+      innerHTML: "",
+      textContent: "",
+      classList: { add: () => undefined, remove: () => undefined },
+    });
+    (globalThis as { window?: unknown }).window = {
+      location: {
+        origin: "http://127.0.0.1:4173",
+        protocol: "http:",
+        pathname: "/p/notes/2026-12-25/qn-demo",
+        search: "",
+        hash: "",
+      },
+    };
+    (globalThis as { navigator?: unknown }).navigator = {
+      clipboard: {
+        writeText: async (url: string) => {
+          copiedUrls.push(url);
+        },
+      },
+    };
+    (globalThis as { document?: unknown }).document = {
+      getElementById: () => stubEl(),
+    };
+    globalThis.setTimeout = (() => 0) as unknown as typeof setTimeout;
+
+    try {
+      await withStateAsync(rt, transitionBaseState([packet], packet, []), async () => {
+        const quickHeader = rt.renderMainHeaderActions(packet, file);
+        expect(quickHeader).toContain('data-deeplink-url="http://127.0.0.1:4173/p/notes/2026-12-25/qn-demo"');
+        expect(quickHeader).not.toContain("?file=");
+        await rt.copyDeeplink();
+        expect(copiedUrls).toEqual(["http://127.0.0.1:4173/p/notes/2026-12-25/qn-demo"]);
+
+        rt.state.mainView = "full";
+        const fullHeader = rt.renderMainHeaderActions(packet, file);
+        expect(fullHeader).toContain('data-deeplink-url="http://127.0.0.1:4173/p/notes/2026-12-25/qn-demo?file=goal-contract.md"');
+        await rt.copyDeeplink();
+        expect(copiedUrls[1]).toBe("http://127.0.0.1:4173/p/notes/2026-12-25/qn-demo?file=goal-contract.md");
+      });
+    } finally {
+      if (originalWindow === undefined) delete (globalThis as { window?: unknown }).window;
+      else (globalThis as { window?: unknown }).window = originalWindow;
+      if (originalDocument === undefined) delete (globalThis as { document?: unknown }).document;
+      else (globalThis as { document?: unknown }).document = originalDocument;
+      if (originalNavigator === undefined) delete (globalThis as { navigator?: unknown }).navigator;
+      else (globalThis as { navigator?: unknown }).navigator = originalNavigator;
+      globalThis.setTimeout = originalSetTimeout;
+    }
   });
 });

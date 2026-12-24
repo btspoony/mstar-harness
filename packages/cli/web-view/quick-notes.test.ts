@@ -235,6 +235,42 @@ describe("buildQuickNotes", () => {
     ]);
   });
 
+  test("steering blocker: decided steering with active receipt stays in blockers and recorded, not pending or nextActions", () => {
+    const steering = makeDecision("steer-decided", {
+      kind: "steering",
+      title: "Steering memo still open",
+      prompt: "Open memo file awaiting mstar verify resolve-memo",
+    });
+    const receipt = makeReceipt("steer-decided", {
+      action: "fix-reverify",
+    });
+    const model = buildQuickNotes(
+      makeInput({
+        decisions: [steering],
+        receipts: [receipt],
+      }),
+    );
+
+    expect(model.recorded).toHaveLength(1);
+    expect(model.recorded[0]).toMatchObject({
+      id: "steer-decided",
+      kind: "steering",
+      action: "fix-reverify",
+      receiptId: receipt.id,
+    });
+    expect(model.blockers).toEqual([
+      {
+        kind: "steering",
+        id: "steer-decided",
+        title: "Steering memo still open",
+        prompt: "Open memo file awaiting mstar verify resolve-memo",
+        targetRevision: "r1+p1",
+      },
+    ]);
+    expect(model.pending).toEqual([]);
+    expect(model.nextActions).toEqual([]);
+  });
+
   test("evidence blocker: non-on-track verdict adds blocker while on-track or missing verdict adds none", () => {
     const steering = makeDecision("steer-1", { kind: "steering", title: "Open steering" });
     const needsAttention = buildQuickNotes(

@@ -101,6 +101,16 @@ export function buildQuickNotes(input: QuickNotesInput): QuickNotesModel {
       serverPending: input.serverPending,
     });
 
+    if (d.kind === "steering") {
+      blockers.push({
+        kind: "steering",
+        id: d.id,
+        title: d.title,
+        prompt: d.prompt,
+        targetRevision: d.targetRevision,
+      });
+    }
+
     if (decided) {
       if (receipt) {
         recorded.push(toRecordedFromReceipt(d.id, d.kind, d.title, d.targetRevision, receipt));
@@ -114,16 +124,6 @@ export function buildQuickNotes(input: QuickNotesInput): QuickNotesModel {
       title: d.title,
       targetRevision: d.targetRevision,
     });
-
-    if (d.kind === "steering") {
-      blockers.push({
-        kind: "steering",
-        id: d.id,
-        title: d.title,
-        prompt: d.prompt,
-        targetRevision: d.targetRevision,
-      });
-    }
 
     const activeReceipt = selectActiveReceipt(receipts, d.id);
     const stale =

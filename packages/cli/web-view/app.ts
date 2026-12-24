@@ -1477,7 +1477,7 @@ function renderRefusalHtml(r: ViewRefusal): string {
 function renderMainHeaderActions(packet: PacketItem, file: ClientViewFile | undefined): string {
   const dict = t();
   const copyLabel = state.copyLinkActive ? dict.linkCopied : dict.copyLink;
-  const copyBtn = `<button type="button" class="btn btn-sm${state.copyLinkActive ? " is-copied" : ""}" id="copy-deeplink-btn" data-copy-deeplink="1" data-deeplink-url="${esc(buildDeeplinkUrl(packet, file?.relPath))}">${esc(copyLabel)}</button>`;
+  const copyBtn = `<button type="button" class="btn btn-sm${state.copyLinkActive ? " is-copied" : ""}" id="copy-deeplink-btn" data-copy-deeplink="1" data-deeplink-url="${esc(buildDeeplinkUrl(packet, state.mainView === "full" ? file?.relPath : null))}">${esc(copyLabel)}</button>`;
   const pinBtn = file ? `<button type="button" class="btn btn-sm" data-pin-open="${esc(file.relPath)}">${esc(dict.addPin)}</button>` : "";
   return `${copyBtn}${pinBtn}`;
 }
@@ -2180,7 +2180,7 @@ async function copyDeeplink(): Promise<void> {
   const packet = activePacket();
   if (!packet) return;
   const file = activeFile(packet);
-  const url = buildDeeplinkUrl(packet, file?.relPath);
+  const url = buildDeeplinkUrl(packet, state.mainView === "full" ? file?.relPath : null);
   const dict = t();
   let ok = false;
   try {
@@ -2446,6 +2446,7 @@ function bindEvents(): void {
     const openPinBtn = closest("[data-pin-open]");
     if (openPinBtn) {
       state.pinDraftTarget = state.pinDraftTarget === openPinBtn.dataset.pinOpen ? null : openPinBtn.dataset.pinOpen!;
+      state.mainView = "full";
       renderMain();
       document.getElementById("pin-text-input")?.focus();
       return;
