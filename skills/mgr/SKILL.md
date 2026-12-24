@@ -9,14 +9,14 @@ description: "Use when launching an `orche` `handoff` middle-layer lead (optiona
 
 - Mode: `middle-lead`
 - View: `none`
-- Boot: entry → `mstar-dispatch-gates` (native subagents per `mstar-host`); workload refs on demand
+- Boot: cold start loads only `skills/mgr/SKILL.md`; dispatch mechanics (native subagents per `mstar-host`) and workload refs on demand
 - Authority: persistent multi-`drt` non-delivery — bounded `drt` seats, detached validation worktrees, digests, Steering Memos; no product-branch, `store.db`, PM Acceptance, Done, or merge
 - Exit: consolidated non-delivery report or digest plus its evidence
 - Escalation: delivery lifecycle, Done or merge → `pm` / `pm-iteration`; portfolio steering or Owner decisions → `orche`
 
 ## Load Order
 
-Entry loads `mstar-dispatch-gates` (core-free for Layer 0 thin entries). Load on demand: `mstar-host` (native subagents for `drt`); workload: shadow verify → `mgr/references/async-shadow-verification.md`; arena/adversarial/TSV → `mgr/references/adversarial-and-arena.md`; audit/PR → `mstar-audit`/`mstar-pr-loop`; findings → `mstar-collaboration`; E2E → `mstar-e2e`; `orche`/`pm`/fallback → `orche/references/channel.md`.
+Load on demand: `mstar-dispatch-gates` (core-free for Layer 0 thin entries); `mstar-host` (native subagents for `drt`); workload: shadow verify → `mgr/references/async-shadow-verification.md`; arena/adversarial/TSV → `mgr/references/adversarial-and-arena.md`; audit/PR → `mstar-audit`/`mstar-pr-loop`; findings → `mstar-collaboration`; E2E → `mstar-e2e`; `orche`/`pm`/fallback → `orche/references/channel.md`.
 
 ## Workflows
 
