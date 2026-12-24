@@ -17,6 +17,7 @@
  * non-inline-safe `@deepseek-ai/*` value imports; this module has nothing to
  * inline but the two constants.
  *
+ * see packages/dsh/tests/engine-status-wire.spec.ts
  * @module @mstar-harness/dsh/engine-status-wire
  */
 

@@ -10,7 +10,10 @@ import type { LeafSignalState, PanelSnapshot, PanelSnapshotRead } from './panel-
  */
 export interface PanelRetainedRead {
   readonly payload: MstarEngineStatusPayload
-  /** Epoch millis the payload was built at (the retained members' OWN freshness). */
+  /**
+   * Epoch millis the payload was built at (the retained members' OWN freshness).
+   * see packages/dsh/tests/panel-snapshot-read.spec.ts
+   */
   readonly builtAt: number
 }
 
@@ -59,11 +62,8 @@ function enforcementOf(harnessDir: string): EnforcementFlag | null {
  */
 export async function readPanelSnapshot(input: {
   harnessDir: string | null
-  /** The validated session the catalog cache is keyed by (absent ⇒ no retained read). */
   sessionId?: string
-  /** The validated session workspace, the cache key's second half. */
   cwd?: string
-  /** The apply-scoped catalog reader; absent in a host without the catalog wiring. */
   retained?: PanelRetainedReader
   signal?: AbortSignal
   leafSignal: LeafSignalState
