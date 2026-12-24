@@ -12,16 +12,17 @@ import type { CommandEnvelope, InvocationContext } from "../types.js";
  *
  * The CLI never trips this: its `cwd` is the directory the caller ran from. The
  * fact is optional so only a transport that knows it publishes it.
+ * see docs/specs/architecture/object-first-command-surface.md
  */
 /** One input that would resolve against a launch-directory invocation. */
 export interface LaunchDirectoryField {
   readonly field: string;
-  /** What the field names, for the cause and the diagnostic. */
   readonly subject: string;
   readonly value: string | undefined;
   /**
    * The omission is derived from another NAMED input, so only a RELATIVE value
    * is refused (e.g. a sibling directory of a directory the caller named).
+   * see packages/commands/src/families/launch-workspace.test.ts
    */
   readonly optional?: boolean;
 }
@@ -30,6 +31,7 @@ export interface LaunchDirectoryField {
  * What a member refuses to take from the launch directory: the inputs that
  * name a directory (`fields`), or, for a command whose SUBJECT is the checkout
  * itself (`doctor`'s project scope, `pr-review.size` / `post`), that subject.
+ * see packages/commands/src/families/launch-workspace.test.ts
  */
 type LaunchDirectoryTarget =
   | { readonly fields: readonly LaunchDirectoryField[]; readonly subject?: undefined }
@@ -40,6 +42,7 @@ type LaunchDirectoryTarget =
  * directory the call runs in, so `cwd` is no longer the host's. The per-field
  * half of the recovery is the emitted diagnostic, so this literal stays one
  * statically provable statement.
+ * see packages/commands/src/families/launch-workspace.test.ts
  */
 const LAUNCH_DIRECTORY_RECOVERY = "Declare the connection's workspace with `mstar mcp --workspace <absolute path>`; the harness root itself is fixed at `<main worktree>/.mstar` and is named per call through `harness`.";
 
@@ -59,6 +62,7 @@ export function launchDirectoryRefusal(
   if (context.launchDirectory !== true) return undefined;
   // The subject form names the checkout a command answers ABOUT; the field form
   // names every input that would resolve against it.
+  // see packages/commands/src/families/launch-workspace.test.ts
   const subjectCauses = target.fields === undefined ? [cause(target.subject, undefined)] : undefined;
   const offending = target.fields === undefined ? [] : unnamed(target.fields);
   if (subjectCauses === undefined && offending.length === 0) return undefined;
@@ -113,6 +117,7 @@ function diagnostic(field: LaunchDirectoryField): {
       // Each diagnostic restates the class cause: a refusal with more than one
       // field replaces the envelope message with the bounded summary, so a
       // per-field line has to stay self-contained.
+      // see packages/commands/src/families/launch-workspace.test.ts
       message: `${field.field} is required, as an absolute path: the LAUNCH directory is never used as ${field.subject}`,
       expected: "absolute path",
       received: "undefined",
@@ -126,7 +131,7 @@ function diagnostic(field: LaunchDirectoryField): {
     };
 }
 
-/** Every field a launch-directory invocation must not resolve there. */
+/** Every field a launch-directory invocation must not resolve there. see packages/commands/src/families/launch-workspace.test.ts */
 function unnamed(fields: readonly LaunchDirectoryField[]): LaunchDirectoryField[] {
   return fields.filter((field) =>
     field.value === undefined ? field.optional !== true : !path.isAbsolute(field.value));
