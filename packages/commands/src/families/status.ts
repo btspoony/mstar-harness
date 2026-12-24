@@ -223,7 +223,7 @@ export function getStatusCommandDefinitions(): readonly CommandDefinition[] {
             }, "Correct the store or runtime problem named in the self-check recovery, then run mstar status validate.");
           }
         } catch (error) {
-          const { code } = engineErrorFacts(error);
+          const { code, details } = engineErrorFacts(error);
           const fallbackRecovery = "Correct the reported store or runtime condition, then run mstar status validate.";
           return refusalEnvelope({
             command: "status.validate",
@@ -231,7 +231,7 @@ export function getStatusCommandDefinitions(): readonly CommandDefinition[] {
             code: code ?? "status.validation-failed",
             exitCode: 1,
             message: messageOf(error),
-            details: {},
+            details: details ?? {},
             recovery: fallbackRecovery,
           });
         }
