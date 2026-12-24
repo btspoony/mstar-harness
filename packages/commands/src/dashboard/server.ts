@@ -1,7 +1,7 @@
 /**
  * Dashboard loopback server.
  *
- * The ONE HTTP boundary in front of the P6 read transport
+ * The ONE HTTP boundary in front of the read transport
  * `packages/commands/src/dashboard/store-read.ts`: fixed static routes serving the inlined
  * assets, the fixed `/api/...` route table mapped exactly to the
  * engine's `ReadEnvelope` DTOs, and the fixed boundary protections --
@@ -10,7 +10,7 @@
  * credential.
  *
  * Lifecycle: the store itself is opened per request by the engine read
- * boundary (contract §6); this server serializes requests so at most one read
+ * boundary; this server serializes requests so at most one read
  * transaction runs at a time, and `close()` stops new work and drains
  * in-flight work once, bounded.
  */
@@ -28,17 +28,16 @@ import type { IssueReceipt, MilestonePatch, MilestoneReceipt, StoreContext } fro
 import { SddScriptError } from "@mstar-harness/engine/workflow";
 import { dashboardCss, dashboardHtml, dashboardJs } from "./assets.generated.js";
 
-/** The exact CSP the plan fixes; identical on every response. */
+/** The exact CSP sent on every response. */
 export const DASHBOARD_CSP =
   "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'";
 
-/** Bounded drain for in-flight requests during close. */
 const CLOSE_DRAIN_MS = 5_000;
 
 /** `startDashboard` options. There is deliberately no host/bind option. */
 export type StartDashboardOptions = {
   harnessDir: string;
-  /** TCP port; default 0 = OS-selected. */
+  /** TCP port; default 0 = OS-selected. see packages/cli/test/dashboard-server.test.ts */
   port?: number;
 };
 
@@ -48,14 +47,12 @@ export type RunningDashboard = {
   close(): Promise<void>;
 };
 
-/** One structured API failure body: code + message, nothing else. */
 type ApiFailure = { error: { code: string; message: string } };
 
 function fail(code: string, message: string): ApiFailure {
   return { error: { code, message } };
 }
 
-/** HTTP status for a structured failure, from its stable code. */
 function statusForCode(code: string): number {
   if (code === "usage") return 400;
   if (code === "issue.not-found" || code === "not-found") return 404;
@@ -101,7 +98,7 @@ function sendStatic(
   res.end(requestHead ? undefined : payload);
 }
 
-/** Enough escaping for a quoted attribute: the value is a filesystem path. */
+/** Enough escaping for a quoted attribute: the value is a filesystem path. see packages/cli/test/dashboard-server.test.ts */
 function escapeHtmlAttribute(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 }
@@ -209,16 +206,16 @@ async function writeMilestoneRequest(
 export async function startDashboard(options: StartDashboardOptions): Promise<RunningDashboard> {
   const port = options.port ?? 0;
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
-    throw new Error(`--port must be an integer between 0 and 65535 \u2014 got ${JSON.stringify(String(port))}`);
+    throw new Error(`--port must be an integer between 0 and 65535 — got ${JSON.stringify(String(port))}`);
   }
   const context = { harnessDir: options.harnessDir };
   const token = randomUUID();
 
-  // Serialized request execution: at most one read transaction runs at a time
-  // (plan D2 "serialized request transactions"); new work after close is
-  // refused. simplify: FIFO chain — the store's own read transactions are the
-  // bottleneck, so per-route concurrency would not add throughput; upgrade:
-  // revisit when a dashboard latency profile shows workers waiting on the queue.
+  // Serialized request execution: at most one read transaction runs at a time;
+  // new work after close is refused. simplify: FIFO chain — the store's own
+  // read transactions are the bottleneck, so per-route concurrency would not
+  // add throughput; upgrade: revisit when a dashboard latency profile shows
+  // workers waiting on the queue.
   let closed = false;
   let tail: Promise<void> = Promise.resolve();
   const enqueue = <T>(work: () => Promise<T>): Promise<T> => {
@@ -251,7 +248,8 @@ export async function startDashboard(options: StartDashboardOptions): Promise<Ru
       }
       await enqueue(() => handleRequest(res, { requestHead, method, pathname, url, body }));
     })().catch(() => {
-      /* handled in handleRequest; a post-close race just ends the response */
+      // handled in handleRequest; a post-close race just ends the response.
+      // see packages/cli/test/dashboard-server.test.ts
       if (!res.headersSent) res.destroy();
     });
   });
@@ -267,13 +265,13 @@ export async function startDashboard(options: StartDashboardOptions): Promise<Ru
     const port = (server.address() as AddressInfo).port;
     const expectedHost = `127.0.0.1:${port}`;
     const cookieName = `mstar-dashboard-token-${port}`;
-    // DNS-rebinding guard: the Host header must be the actual loopback origin.
+    // see packages/cli/test/dashboard-server.test.ts - DNS-rebinding guard: the Host header must be the actual loopback origin.
     if (host !== expectedHost) {
       sendJson(res, 403, fail("forbidden", `Host header must be ${expectedHost}`), requestHead);
       return null;
     }
     const origin = req.headers.origin;
-    // No CORS ever: a cross-origin browser context is refused outright; an
+    // see packages/cli/test/dashboard-server.test.ts - No CORS ever: a cross-origin browser context is refused outright; an
     // absent Origin (direct navigation, curl) is the same-origin case.
     if (origin !== undefined && origin !== `http://${expectedHost}`) {
       sendJson(res, 403, fail("forbidden", `Origin ${JSON.stringify(origin)} is not the dashboard origin`), requestHead);
@@ -309,7 +307,7 @@ export async function startDashboard(options: StartDashboardOptions): Promise<Ru
   ): Promise<void> {
     const { requestHead, method, pathname, url, body } = admitted;
 
-    // Fixed static routes only: no filesystem serving, no traversal, no
+    // see packages/cli/test/dashboard-server.test.ts - Fixed static routes only: no filesystem serving, no traversal, no
     // arbitrary Markdown/HTML rendering.
     if (pathname === "/" || pathname === "/assets/app.js" || pathname === "/assets/app.css") {
       if (method !== "GET" && method !== "HEAD") {
@@ -326,6 +324,7 @@ export async function startDashboard(options: StartDashboardOptions): Promise<Ru
         // The marker is checked: a `replace` whose needle is absent returns the input
         // unchanged, so a shell that ever lost its `<html …>` prefix would ship a page
         // with no directory and no error — the same silent failure one layer up.
+        // see packages/cli/test/dashboard-server.test.ts
         const marker = "<html ";
         if (!dashboardHtml.includes(marker)) {
           sendJson(res, 500, fail("shell-marker-missing", `the dashboard shell carries no ${JSON.stringify(marker)} prefix`), requestHead);
@@ -342,7 +341,7 @@ export async function startDashboard(options: StartDashboardOptions): Promise<Ru
       return;
     }
 
-    // Route resolution (including the encoded-traversal id refusal) happens
+    // see packages/cli/test/dashboard-server.test.ts - Route resolution (including the encoded-traversal id refusal) happens
     // before any store access, and its usage throws become structured 400s.
     try {
       // see docs/specs/architecture/overview.md - /api/milestones carries both halves: POST is
@@ -361,7 +360,7 @@ export async function startDashboard(options: StartDashboardOptions): Promise<Ru
         sendJson(res, 404, fail("not-found", `no dashboard route matches ${JSON.stringify(pathname)}`), requestHead);
         return;
       }
-      // HEAD is accepted for static resources only; the API is GET-only and a
+      // see packages/cli/test/dashboard-server.test.ts - HEAD is accepted for static resources only; the API is GET-only and a
       // HEAD request must not reach the store read.
       if (requestHead || method !== "GET") {
         sendJson(res, 405, fail("method-not-allowed", "no dashboard read route accepts a write: only GET is accepted here (milestone writes go to POST /api/milestones)"), requestHead);
@@ -379,7 +378,7 @@ export async function startDashboard(options: StartDashboardOptions): Promise<Ru
       }
       sendJson(res, 200, envelope, requestHead);
     } catch (error) {
-      // Structured code/message only; never a stack or a local filesystem
+      // see packages/engine/src/application/dashboard-view.ts - Structured code/message only; never a stack or a local filesystem
       // path: store refusals embed the database location, so scrub it.
       const failure = dashboardFailure(error);
       const message = failure.message.split(options.harnessDir).join("{HARNESS_DIR}");
@@ -411,7 +410,7 @@ export async function startDashboard(options: StartDashboardOptions): Promise<Ru
               clearTimeout(timer);
               resolveClose();
             });
-            // An idle keep-alive socket (an open browser tab) must not hold the
+            // see packages/cli/test/dashboard-server.test.ts - An idle keep-alive socket (an open browser tab) must not hold the
             // drain: close those now and keep the timer as the backstop for
             // requests that are genuinely in flight.
             server.closeIdleConnections();
