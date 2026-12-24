@@ -18,6 +18,8 @@
  *
  * The address-bar query is the shared pair's, imported rather than re-derived; this
  * module only decides *which path* a query produces.
+ *
+ * see packages/cli/web/issues-data.test.ts
  */
 import type { IssueDetail, IssuePage } from "@mstar-harness/engine/kernel";
 import type { ReadEnvelope } from "@mstar-harness/engine/application";
@@ -92,7 +94,6 @@ export type IssueDetailOutcome =
   | { kind: "absent" }
   | { kind: "failed"; message: string };
 
-/** The error code a refusal carries, or `null`. */
 function refusalCode(body: unknown): string | null {
   if (body === null || typeof body !== "object") return null;
   const error = (body as { error?: { code?: unknown } }).error;

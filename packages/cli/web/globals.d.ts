@@ -10,9 +10,7 @@
  * `script-src 'self'`, so an inline assignment would be blocked silently.
  */
 declare global {
-  /** `@mstar-harness/cli`, from `package.json`. */
   const __MSTAR_PACKAGE__: string;
-  /** The same manifest's `version`. */
   const __MSTAR_VERSION__: string;
 }
 

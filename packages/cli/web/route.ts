@@ -13,7 +13,6 @@ export type Route =
   | { name: "milestones" }
   | { name: "issue"; id: string };
 
-/** The landing route: `#`, `#/` and anything unrecognised. */
 const OVERVIEW: Route = { name: "overview" };
 
 const DETAIL_PARENT = {
@@ -26,27 +25,14 @@ function isDetailSegment(value: string): value is DetailSegment {
   return value === "issue";
 }
 
-/**
- * Whether a route names a single record.
- *
- * The record routes are the only ones with a Back that steps out to the page that
- * linked them; every other route is a page a record can be opened from and return to.
- */
 function isDetailRoute(route: Route): boolean {
   return isDetailSegment(route.name);
 }
 
-/**
- * Split a hash into its path segments and its query string.
- *
- * A hash always starts with `#` (or is empty); anything else is not an address at
- * all, and the parser says so rather than treating a bare word as a route.
- */
 function isHash(value: string): boolean {
   return value === "" || value.startsWith("#");
 }
 
-/** Split a hash into its path segments and its query string, tolerating `#`/`#/`. */
 function splitHash(hash: string): { segments: string[]; query: string } {
   const withoutHash = hash.startsWith("#") ? hash.slice(1) : hash;
   const [rawPath = "", ...queryParts] = withoutHash.split("?");
@@ -55,7 +41,6 @@ function splitHash(hash: string): { segments: string[]; query: string } {
   return { segments, query };
 }
 
-/** Decode one path segment, or `null` when it is malformed. */
 function decodeSegment(segment: string): string | null {
   try {
     return decodeURIComponent(segment);

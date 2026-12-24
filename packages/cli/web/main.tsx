@@ -2,12 +2,9 @@
  * Dashboard browser entry — bundled by `packages/cli/scripts/build-web.ts` into an offline
  * string served from `/assets/app.js`.
  *
- * This file is the **bootstrapping** layer and nothing else: it mounts one React
- * root, applies the two host contracts the shared package cannot decide for itself
- * (the colour scheme and the size container), and renders the shared shell. Route
- * resolution and the destination screens arrive in later tasks of this plan; the
- * entry deliberately carries no view code, so porting a screen never touches
- * bootstrapping.
+ * This file is the browser entry: it mounts one React root, applies the two host
+ * contracts the shared package cannot decide for itself (the colour scheme and the
+ * size container), and renders the shared shell and destination screens.
  *
  * Two contracts are satisfied here rather than inside a component:
  *
@@ -196,6 +193,7 @@ function OverviewDestination(props: { factsKey: string; reportFacts: FooterRepor
   if (outcome.kind === "failed") {
     // A whole-read failure has nothing to render. One honest statement beats a page
     // whose every panel would be an absence arm for a read that never happened.
+    // see packages/cli/web/overview-data.test.ts
     return (
       <EmptyState
         arm="unavailable"
@@ -219,6 +217,7 @@ function OverviewDestination(props: { factsKey: string; reportFacts: FooterRepor
       onOpenIssues={(severity) => {
         // The residual row names a severity; the destination has to carry it, or the
         // link lands on the unfiltered list it was counted from.
+        // see packages/cli/web/main-render.test.ts
         navigate({ name: "issues" }, issueQueryString(severityIssueQuery(severity)), "push");
       }}
     />
@@ -260,13 +259,12 @@ function useIssues(query: IssueQuery, enabled = true, refreshToken = 0): IssuesO
   const [outcome, setOutcome] = useState<IssuesOutcome>({ kind: "loading" });
   const key = `${query.filters.disposition}|${query.filters.kind}|${query.filters.severity}|${query.filters.q}|${query.offset}`;
   useEffect(() => {
-    // A caller that already made this read passes its outcome in, and the hook then issues
-    // nothing: a second identical request is free to disagree with the first.
     if (!enabled) return;
     const controller = new AbortController();
     let current = true;
     // Starting the next read keeps the painted rows: setting `loading` here unmounted
     // the list's search box between keystrokes, so focus died after every character.
+    // see packages/cli/web/keep-previous.test.ts
     setOutcome(startRead);
     void readIssues(fetch, query, controller.signal).then((result) => {
       if (current) setOutcome((previous) => keepPreviousOnLoad(previous, issuesOutcome(result, query)));
@@ -288,8 +286,6 @@ function IssueListScreen(props: {
   onOpen?: (id: string) => void;
 }) {
   const query = props.query;
-  // The previous rows stay painted while the next read is in flight, so the search box
-  // is never unmounted between keystrokes.
   const outcome = useIssues(query);
   const copy = useCopy();
   const [trend, setTrend] = useState<IssueFlowSeries | null>(null);
@@ -369,20 +365,18 @@ function IssuesDestination(props: { address: Address }) {
     <IssueListScreen
       query={query}
       onQueryChange={(next) => {
-        // A filter change replaces: Back should step through destinations, not
-        // through every keystroke.
         navigate({ name: "issues" }, issueQueryString(next), "replace");
       }}
       onOpen={(id) => {
         // The filters travel with the reader: a detail that dropped them would send
         // them back to an unfiltered list.
+        // see packages/cli/web/shell-chrome.test.ts
         navigate({ name: "issue", id }, props.address.query, "push");
       }}
     />
   );
 }
 
-/** The query string for one query, through the shared pair's field order. */
 function issueQueryString(query: IssueQuery): string {
   return issuesPath(query).split("?")[1] ?? "";
 }
@@ -397,7 +391,6 @@ const ABSENT_ISSUE_PROJECTION: ReadProjection = {
   diagnostics: [],
 };
 
-/** One issue, behind its own read. */
 function IssueDetailDestination(props: { id: string }) {
   const copy = useCopy();
   const [outcome, setOutcome] = useState<IssueDetailOutcome>({ kind: "loading" });
@@ -560,11 +553,9 @@ function Destination(props: {
   }
 }
 
-/** The shell: skip link, header with the shared navigation, the main region, footer. */
 function Shell(props: {
   locale: Locale;
   theme: Theme;
-  /** Whether the two choices will survive this visit. */
   persisted: boolean;
   onThemeChange: (theme: Theme) => void;
   onLocaleChange: (locale: Locale) => void;
@@ -612,8 +603,6 @@ function Shell(props: {
   const onKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLElement>) => {
       if (event.key !== "Escape") return;
-      // Only a detail has somewhere to go; in a list's search box the reader wants
-      // the input cleared, not the page changed under them.
       const target = escapeTarget(address, openedFrom());
       if (target === null) return;
       event.preventDefault();
@@ -624,15 +613,13 @@ function Shell(props: {
 
   // A list destination is active when the route is that list or one of its
   // details; the landing destination highlights nothing.
+  // see packages/cli/web/shell-chrome.test.ts
   const activeId = navItemFor(address.route);
   const chrome = shellChrome(copy);
   const mainRef = useRef<HTMLElement | null>(null);
 
   return (
     <div className="app-shell" onKeyDown={onKeyDown}>
-      {/* The hash is the routing channel, so this must move focus rather than
-          navigate: `#main` would resolve to Overview, scroll to top and discard the
-          reader's filters. */}
       <a
         className="skip-link"
         href="#main"
@@ -641,8 +628,6 @@ function Shell(props: {
         {chrome.skipLink}
       </a>
       <header className={`app-header ${MS_PANE_HEAD_CLASS}`}>
-        {/* The prototype's brand block: a star, the name, and the version. `app-title`
-            was the whole of it here — no mark, no version. */}
         <div className="brand">
           <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
             <path
@@ -657,18 +642,11 @@ function Shell(props: {
           items={chrome.navItems}
           activeId={activeId}
           onSelect={(id) => {
-            // A destination change is a push: Back returns to where the reader was.
-            // `Nav` is shared with the dsh host and hands back a plain string; an id
-            // outside this host's table has no route here.
             if (isNavDestination(id)) navigate(navRoute(id), "", "push");
           }}
           label={copy.shell.nav.primary}
         />
         <div className="app-controls">
-          {/* The prototype's treatment (`design-v1.html:179-196`): a segmented
-              language group and a theme button carrying a shape per scheme — not
-              two native selects. Both are real buttons, so both are reachable by
-              keyboard and neither states its value by colour alone. */}
           <SegmentedControl
             label={copy.shell.language.label}
             value={props.locale}
@@ -687,7 +665,8 @@ function Shell(props: {
         </div>
       </header>
       {/* `tabIndex={-1}` makes the landmark a focus target; without it the skip
-          link's focus() call is a no-op and the affordance silently does nothing. */}
+          link's focus() call is a no-op and the affordance silently does nothing.
+          see packages/cli/web/shell-chrome.test.ts */}
       <main
         id="main"
         className="app-main"
@@ -698,7 +677,7 @@ function Shell(props: {
         <Destination address={address} factsKey={factsKey} reportFacts={reportFacts} />
       </main>
       <footer className="app-footer">
-        {/* see packages/ui/design-system/prototype.html:2401 — two segments: the count
+        {/* see packages/ui/design-system/prototype.html — two segments: the count
             and the revision left, the read-only note right. */}
         <span>
           {facts.openIssues === null ? null : `${chrome.openIssueCount(facts.openIssues)} · `}
@@ -719,11 +698,14 @@ function Shell(props: {
  * choice is remembered are the host's business, while the shared package owns how a
  * scheme *looks* (its `[data-ms-theme="dark"]` token block) and what a language
  * *says* (its dictionary).
+ *
+ * see packages/cli/web/prefs.test.ts
  */
 function Boot() {
   // Resolved once: a browser that blocks storage gets a session-only one, and that
   // fact is disclosed rather than hidden — a reader who believes their choice was
   // remembered and finds it gone next visit has been misled by silence.
+  // see packages/cli/web/prefs.test.ts
   const [{ store, persisted }] = useState(browserStore);
   const [theme, setTheme] = useState<Theme>(() => resolveTheme(store));
   const [locale, setLocale] = useState<Locale>(() => resolveLocale(store));
@@ -735,10 +717,12 @@ function Boot() {
     // Two places on purpose: `#app` is the product wrapper, and `:root` is where the
     // base sheet's `body` rules read the scheme. Setting only the wrapper left the page
     // canvas and inherited text light in a dark UI.
+    // see packages/ui/README.md
     document.getElementById("app")?.setAttribute(MS_THEME_ATTRIBUTE, theme);
     document.documentElement.setAttribute(MS_THEME_ATTRIBUTE, theme);
-    // `color-scheme` is what makes native controls (the two selects) and the initial
-    // canvas follow the theme; pinned to `light` they stayed light in a dark page.
+    // `color-scheme` is what makes native controls and the initial canvas follow the
+    // theme; pinned to `light` they stayed light in a dark page.
+    // see packages/cli/web/shell-chrome.test.ts
     document.documentElement.style.colorScheme = theme;
     storeTheme(store, theme);
   }, [store, theme]);
@@ -749,6 +733,7 @@ function Boot() {
     // declares a language: assistive technology reads `<html lang>` for pronunciation
     // and translation tools read it for what to offer, so leaving it at the shell's
     // initial value tells both of them the wrong thing after a switch.
+    // see packages/cli/web/shell.html
     document.documentElement.lang = locale;
   }, [store, locale]);
 
@@ -768,12 +753,13 @@ function Boot() {
 }
 
 /**
- * One choice among a few, as a segmented group: the prototype's `.seg`
- * (`design-v1.html:183-189`).
+ * One choice among a few, as a segmented group.
  *
  * The pressed button carries `aria-pressed`, so the choice is announced as state
  * and does not depend on the fill colour. The group is labelled from the
  * dictionary; each button's own text is its label, so nothing here is icon-only.
+ *
+ * see packages/cli/web/shell-a11y.test.ts
  */
 function SegmentedControl(props: {
   label: string;
@@ -798,12 +784,14 @@ function SegmentedControl(props: {
 }
 
 /**
- * The scheme switch, as the prototype's icon button (`design-v1.html:191-196`).
+ * The scheme switch, as an icon button.
  *
  * The two icons are different SHAPES (a sun and a moon), and both are hidden from
  * assistive technology: the accessible name is the dictionary's label, and the
  * pressed state is announced. So the control reads the same in forced colors and
  * to a screen reader, and the icon is never the only channel.
+ *
+ * see packages/cli/web/shell-a11y.test.ts
  */
 function ThemeButton(props: {
   label: string;
