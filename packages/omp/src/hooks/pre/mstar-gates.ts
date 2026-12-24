@@ -221,8 +221,12 @@ function validateDispatchEntry(
         ok: false,
         severity: "critical",
         code: "dispatch.target-role-mismatch",
-        message: `task agent "${entry.agent}" does not match Assignment execute_as "${fields.executeAs}"`,
-        fix: `align execute_as with agent "${entry.agent}", or fix agent to "${declaredRole}"; no subagent was spawned`,
+        message: targetRole === ""
+          ? `task entry omits agent; Assignment execute_as is "${fields.executeAs}"`
+          : `task agent "${entry.agent}" does not match Assignment execute_as "${fields.executeAs}"`,
+        fix: targetRole === ""
+          ? `set agent to "${declaredRole}"; no subagent was spawned`
+          : `align execute_as with agent "${entry.agent}", or fix agent to "${declaredRole}"; no subagent was spawned`,
         terminal: true,
       }],
       hard: true,
