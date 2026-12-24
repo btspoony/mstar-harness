@@ -547,6 +547,8 @@ describe("folded MCP command families", () => {
     expect(FAMILY_PURPOSE.session).not.toMatch(/\brecover\b|\bsession\.recover\b/i);
     expect(FAMILY_PURPOSE.workflow).not.toMatch(/\bregister\b|\bworkflow\.register\b/i);
     expect(FAMILY_PURPOSE.audit).toContain("validate");
+    expect(FAMILY_PURPOSE.harness).toContain("harness.config");
+    expect(FAMILY_PURPOSE.doctor).toContain("auto-detected");
     expect(FAMILY_PURPOSE.dashboard).not.toMatch(/read-only/i);
     expect(FAMILY_PURPOSE.dashboard).toContain("milestone write");
   });

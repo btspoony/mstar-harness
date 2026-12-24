@@ -16,7 +16,7 @@ Recommended:
 
 1. `npx @mstar-harness/cli init --target cursor --scope global`
 2. Restart Cursor or run `Developer: Reload Window`.
-3. Start a new chat and invoke a Morning Star workflow (for example, PM routing or a role-specific task).
+3. Start a new chat and invoke a Morning Star entry skill (`orche`, `pm`, `pm-iteration`, `mgr`, or `drt`) or one of the 11 direct commands under `commands/`.
 
 Manual install:
 

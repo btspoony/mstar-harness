@@ -246,7 +246,7 @@ async function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFla
     throw ompRefusal(`omp plugin install ${spec} failed`, String(error), `run \`omp plugin install ${spec}\` and inspect its output`);
   }
   verifyOmpInstall(notes, version);
-  notes.push("Verify with: omp plugin list", "Enter PM with /skill:pm");
+  notes.push("Verify with: omp plugin list", "Enter Layer 0 with /skill:orche, /skill:pm, /skill:pm-iteration, /skill:mgr, or /skill:drt");
   return { location, notes, pluginVersion: version };
 }
 

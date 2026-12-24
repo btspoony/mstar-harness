@@ -36,7 +36,7 @@ node node_modules/@mstar-harness/cli/dist/mstar-harness.js init
 
 `init` is target-aware and writes baseline config in one flow. `--scope` defaults to `project` when omitted, except for a target whose host has a single supported scope (omp installs host-wide, so an unscoped `init --target omp` uses `--scope global` and says so). It also resolves the published `@mstar-harness/cli` version before it touches the host: when that `latest` is **newer** than the CLI running it (a cached `npx` resolution can differ), it installs that `latest` globally and reports it; a version ahead of `latest` is left alone. `--no-global-cli` skips both the probe and that install.
 
-`init` never prompts, so `--yes` is optional: it only suppresses the `Scope not provided; defaulting to project` notice.
+`init` never prompts.
 
 `init` reads and writes no `.gitignore`: host-specific install paths (`.cursor/plugins/morning-star-harness`, `.codex/agents/*.toml`, `.agents/skills/<name>`, `.zcode/plugin-checkout`) stay untracked until you ignore them yourself. Add the entries you want by hand, or run `npx @mstar-harness/cli harness init` to create the harness tree and append the canonical `.mstar/` snippet.
 
@@ -45,14 +45,14 @@ The native command installs the plugin only and bypasses this CLI entirely — u
 ### OpenCode
 
 ```bash
-npx @mstar-harness/cli init --target opencode --yes
+npx @mstar-harness/cli init --target opencode
 npx @mstar-harness/cli doctor --target opencode
 ```
 
 Dry-run preview:
 
 ```bash
-npx @mstar-harness/cli init --target opencode --dry-run --yes
+npx @mstar-harness/cli init --target opencode --dry-run
 ```
 
 Without the CLI — add the published plugin package to `opencode.json` yourself:
@@ -175,13 +175,15 @@ The marketplace entry carries `icon` + `displayName`, so the plugin card shows t
 
 These are process hooks, so ZCode desktop sessions — which do not launch plugin process hooks — run none of the four gates; use a CLI session where they must apply.
 
+No `sessionStart.skill` is declared; enter via `/morning-star-harness:{orche,pm,pm-iteration,mgr}` or `/skill:drt`. Host adapter: **`mstar-host`** → `references/hosts/zcode.md`.
+
 ### Devin
 
 Native-only installation (no `init --target devin`):
 
 - Web: **Customize > Plugins**, add `btspoony/mstar-harness`.
 - CLI: `devin plugins install btspoony/mstar-harness`.
-- Enter PM with **`/morning-star-harness:pm`**; no automatic session-start entry is declared.
+- Enter via **`/morning-star-harness:{orche,pm,pm-iteration,mgr,drt}`** (for example, **`/morning-star-harness:pm`** for a single plan); no automatic session-start entry is declared.
 - CLI/Desktop loads shared role shells as `morning-star-harness:<role>` subagents. Cloud does not load plugin subagents: the PM dispatches role-bound board tickets to child sessions instead. Children run on separate VMs; only PM writes workflow/store state, and children return pushed refs/PRs and final reports.
 - No Devin hooks ship. Full dispatch, approval and isolation rules: **`mstar-host`** → `references/hosts/devin.md`.
 
@@ -205,7 +207,7 @@ Install the plugin in Kimi TUI (user-scoped — all projects):
 **Notes:**
 
 - Kimi plugins are **user-scoped** today (no project-level plugin install). Managed copy lives under `$KIMI_CODE_HOME/plugins/managed/`.
-- Plugin commands: the eight direct `commands/` entries — `/amazing-*` and `/codebase-*` for direct work. `pm`, `pm-iteration`, `mgr`, `drt` and `orche` are skill entries, not commands; the retired `/iteration-*` and `orche-with-wish` entries have no alias. Full set → [`docs/commands.md`](docs/commands.md).
+- Plugin commands: the 11 direct `commands/` entries — `/amazing-*` and `/codebase-*` for direct work. `pm`, `pm-iteration`, `mgr`, `drt` and `orche` are skill entries, not commands; the retired `/iteration-*` and `orche-with-wish` entries have no alias. Full set → [`docs/commands.md`](docs/commands.md).
 - New sessions auto-load **`orche`** via `sessionStart.skill`; use `/skill:orche`, `/skill:pm`, `/skill:pm-iteration`, `/skill:mgr`, or `/skill:drt` anytime.
 - Project `.agents/skills/` symlinks are **not** required — skills and commands come from the plugin.
 
@@ -220,7 +222,7 @@ StepCode uses its native plugin market; there is no `mstar-harness init --target
 
 Restart StepCode after installation, then run `/mcp` and verify the `morning-star` server. The MCP launch uses `npx @mstar-harness/cli mcp`, so the [Node.js floor prerequisite](#prerequisites) still applies.
 
-- Enter with `/skill:mstar-harness-core`, then `/skill:pm` or `/skill:drt`.
+- Enter with `/skill:orche`, `/skill:pm`, `/skill:pm-iteration`, `/skill:mgr`, or `/skill:drt` (do not cold-start with `/skill:mstar-harness-core`).
 - `step.plugin.json` declares `skills/`, `agents/`, `commands/`, and the MCP server; `.step-plugin/marketplace.json` points at the repository root.
 - StepCode plugin `entry` is record-only and the host has no file-style hooks. This package provides declarative resources and MCP, not a runtime hard-gate extension.
 - Host adapter: **`mstar-host`** → `references/hosts/stepcode.md`.
@@ -248,7 +250,7 @@ omp's plugin manager keeps **one user-wide plugin root**: `omp plugin link` and 
 **Notes:**
 
 - `omp plugin list` package name is root **`morning-star`**; display name remains **morning-star-harness**.
-- Enter PM with `/skill:pm`, or start an iteration with `/skill:pm-iteration`. Direct entries: `/amazing-audit`, `/amazing-wish`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve` (`amazing-*` makes no repository writes; `codebase-*` writes the repository). `drt` is a skill entry. Full set → [`docs/commands.md`](docs/commands.md).
+- Enter with `/skill:orche`, `/skill:pm`, `/skill:pm-iteration`, `/skill:mgr`, or `/skill:drt`. Direct entries: `/amazing-audit`, `/amazing-wish`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/amazing-help`, `/amazing-impact-check`, `/amazing-perf-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, `/codebase-skills-improve` (`amazing-*` makes no repository writes; `codebase-*` writes the repository). Full set → [`docs/commands.md`](docs/commands.md).
 - Host adapter: **`mstar-host`** → `references/hosts/omp.md` (`skill://mstar-host/references/hosts/omp.md`).
 
 ### dsh
@@ -281,7 +283,7 @@ The LLM-fallbacks row is optional and must carry the **pinned** version: an unpi
   - `--dry-run` previews the would-run commands without probing installed state or executing anything.
   - dsh profiles are machine-global; `--scope` is accepted by the shared interface but has no dsh surface.
   - `doctor --target dsh` reports each plugin row as `uninstalled` / `disabled` / `mounted` / `drifted` and exits non-zero when any row is uninstalled or disabled, or when the `dsh-llm-fallbacks` row is `drifted` (profile install ≠ the pinned version; the note names both versions and `init --target dsh` repairs it).
-  - Enter PM with the `pm` skill. Host adapter: **`mstar-host`** → `references/hosts/dsh.md` (`skill://mstar-host/references/hosts/dsh.md`).
+  - Enter via the `orche`, `pm`, `pm-iteration`, `mgr`, or `drt` skill. Host adapter: **`mstar-host`** → `references/hosts/dsh.md` (`skill://mstar-host/references/hosts/dsh.md`).
 
 ### Qoder
 
@@ -293,7 +295,7 @@ qoder plugins install /path/to/extracted-plugin
 # In the Qoder CLI session: /plugins reload
 ```
 
-The ZIP contains Qoder's manifest, hooks, MCP configuration, shared skills, commands, and agents, but not other hosts' plugin packages. Node at the declared `packages/cli/package.json#engines` floor and `npx` must be on PATH. Install the CLI matching the ZIP's version with `npm install -g @mstar-harness/cli@<version>` (replace `<version>` with the version without `v`); coordinated workflows use `mstar` on PATH. The ZIP's MCP launch uses the same version and may need network access to npm. Select `/morning-star-harness:pm` after installation; named roles are registered as `morning-star-harness:<role-id>`. Qoder uses native installation only: `mstar-harness init` and `doctor` have no Qoder target. Plugin discovery does not prove hook or MCP execution.
+The ZIP contains Qoder's manifest, hooks, MCP configuration, shared skills, commands, and agents, but not other hosts' plugin packages. Node at the declared `packages/cli/package.json#engines` floor and `npx` must be on PATH. Install the CLI matching the ZIP's version with `npm install -g @mstar-harness/cli@<version>` (replace `<version>` with the version without `v`); coordinated workflows use `mstar` on PATH. The ZIP's MCP launch uses the same version and may need network access to npm. Select `/morning-star-harness:{orche,pm,pm-iteration,mgr,drt}` after installation; named roles are registered as `morning-star-harness:<role-id>`. Qoder uses native installation only: `mstar-harness init` and `doctor` have no Qoder target. Plugin discovery does not prove hook or MCP execution.
 
 Maintainers can build the ZIP from a checkout with Bun, Git, and `zip` installed:
 
@@ -312,7 +314,7 @@ npx @mstar-harness/cli init --target agy --scope global
 npx @mstar-harness/cli doctor --target agy --scope global
 ```
 
-Project (additionally symlinks the 8 `commands/*.md` entrypoints under `.agents/skills/<name>/SKILL.md`, untracked until you ignore them yourself):
+Project (additionally symlinks the 11 `commands/*.md` entrypoints under `.agents/skills/<name>/SKILL.md`, untracked until you ignore them yourself):
 
 ```bash
 npx @mstar-harness/cli init --target agy --scope project
@@ -327,10 +329,10 @@ agy plugin install https://github.com/btspoony/mstar-harness
 
 **Notes:**
 
-- Antigravity native plugins load `.antigravity-plugin/plugin.json`, `skills/`, `agents/`, and `mcp_config.json` (not `commands/`), so `--scope project` links `commands/*.md` into `.agents/skills/` for `/amazing-audit`, `/amazing-wish`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, and `/codebase-skills-improve`; the lead entries are the `pm` and `pm-iteration` skills.
+- Antigravity native plugins load `.antigravity-plugin/plugin.json`, `skills/`, `agents/`, and `mcp_config.json` (not `commands/`), so `--scope project` links `commands/*.md` into `.agents/skills/` for `/amazing-audit`, `/amazing-wish`, `/amazing-pr-review`, `/amazing-test-audit`, `/amazing-e2e-check`, `/amazing-help`, `/amazing-impact-check`, `/amazing-perf-check`, `/codebase-comment-cleanup`, `/codebase-arch-governance`, and `/codebase-skills-improve`; the Layer 0 entries are the `orche`, `pm`, `pm-iteration`, `mgr`, and `drt` skills.
 - Bare `agy plugin install` mounts plugin `agents/*.md` without explicit `tools:` declarations (read-only fallback), so run `mstar-harness init --target agy --scope <global|project>` on first install and after plugin updates that add or update agent shells. `mstar-harness doctor --target agy --scope <global|project>` verifies the installed active agent shells.
 - No Antigravity lifecycle hooks (`hooks.json`) ship; skills, agents, MCP, and the CLI carry the workflow.
-- Enter PM with `/pm`. Host adapter: **`mstar-host`** → `references/hosts/agy.md`.
+- Enter via the `orche`, `pm`, `pm-iteration`, `mgr`, or `drt` skill (skill entries, not slash commands). Host adapter: **`mstar-host`** → `references/hosts/agy.md`.
 
 ### Claude Code
 
@@ -499,7 +501,7 @@ Install through [StepCode native installation](#stepcode). StepCode plugin sourc
 
 - Manifest: `step.plugin.json` (plugin root is repo root; path arrays for `./skills/`, `./agents/`, `./commands/`; inline MCP launch)
 - Marketplace: `.step-plugin/marketplace.json` (local source `.`)
-- Skills: `skills/` → `/skill:<name>`; PM entry `/skill:pm`
+- Skills: `skills/` → `/skill:<name>`; Layer 0 entries `/skill:orche`, `/skill:pm`, `/skill:pm-iteration`, `/skill:mgr`, `/skill:drt` (do not cold-start with `/skill:mstar-harness-core`)
 - Commands: `commands/`
 - Role shells: `agents/` (verify live subagent discovery before binding a role)
 - Host adapter: **`mstar-host`** → `references/hosts/stepcode.md`
@@ -509,7 +511,7 @@ Install through [StepCode native installation](#stepcode). StepCode plugin sourc
 Install through [Devin native installation](#devin). Devin plugin source in this repository:
 
 - Manifest: `.devin-plugin/plugin.json` (plugin root is repo root; skills `./skills/`, inline MCP launch)
-- Skills: `skills/` → `/morning-star-harness:<skill>`; PM entry `/morning-star-harness:pm`
+- Skills: `skills/` → `/morning-star-harness:<skill>`; Layer 0 entries `/morning-star-harness:{orche,pm,pm-iteration,mgr,drt}`
 - CLI/Desktop agents: shared `agents/*.md`; cloud uses separate child sessions
 - Host adapter: **`mstar-host`** → `references/hosts/devin.md`
 - No root `hooks.json` is shipped; `hooks/hooks.json` is not loaded by Devin.
@@ -587,7 +589,7 @@ Creating a project scope is refused before anything is touched (omp has one user
 
 - Plugin package name in `omp plugin list` is root **`morning-star`** (`package.json` name); display name remains **morning-star-harness**.
 - Skills/commands are discovered from the linked/installed package root (`skills/`, `commands/`).
-- Enter PM with `/skill:pm`; start or resume an iteration with `/skill:pm-iteration`. The direct entries are the eight filename-based `/amazing-*` and `/codebase-*` commands, and `drt` is a skill entry.
+- Enter via `/skill:orche`, `/skill:pm`, `/skill:pm-iteration`, `/skill:mgr`, or `/skill:drt`. The direct entries are the 11 filename-based `/amazing-*` and `/codebase-*` commands.
 - Host adapter: **`mstar-host`** → `references/hosts/omp.md` (`skill://mstar-host/references/hosts/omp.md`).
 
 omp plugin source in this repository:
@@ -614,14 +616,17 @@ npx @mstar-harness/cli host plugin --root ~/.mstar/harness
 ## Post-install
 
 1. **Enter orchestration**
-   - OpenCode: start with the `Orchestrator` role (`packages/opencode-v2/agents/orchestrator.md`, typically `agents.orchestrator.model` in `opencode.json`; OpenCode-only — other hosts use the `orche` / `pm` skills; `pm`, `pm-iteration`, `mgr`, `drt` use `Build` + `/skill:<name>`).
-   - Cursor / Codex: use `/orche` (or `/pm` for a single plan).
-   - Kimi: use `/skill:orche` (or `/skill:pm`).
-   - Devin: use `/morning-star-harness:orche` (or `:pm`).
-   - ZCode: use `/morning-star-harness:orche` (or `/skill:pm`; no session auto-load).
-   - Qoder: select `/morning-star-harness:orche` (or `:pm`).
-   - omp: use `/skill:orche` (or `/skill:pm`; no session auto-load).
-   - Antigravity CLI (`agy`): use `/orche` (or `/pm`).
+   - OpenCode: start with the `orchestrator` primary overlay (`packages/opencode-v2/agents/orchestrator.md`, `id: orchestrator`, `mode: primary`, loads `orche`; model override via `agents.orchestrator.model` in `opencode.json`). OpenCode-only — `pm`, `pm-iteration`, `mgr`, `drt` use `Build` + `/skill:<name>`.
+   - Cursor / Codex: invoke the `orche`, `pm`, `pm-iteration`, `mgr`, or `drt` skill (skill entries, not slash commands).
+   - Kimi: use `/skill:orche`, `/skill:pm`, `/skill:pm-iteration`, `/skill:mgr`, or `/skill:drt` (`orche` auto-loads on session start).
+   - StepCode: use `/skill:orche`, `/skill:pm`, `/skill:pm-iteration`, `/skill:mgr`, or `/skill:drt`.
+   - Devin: use `/morning-star-harness:{orche,pm,pm-iteration,mgr,drt}`.
+   - ZCode: use `/morning-star-harness:{orche,pm,pm-iteration,mgr}` or `/skill:drt` (no session auto-load).
+   - Qoder: select `/morning-star-harness:{orche,pm,pm-iteration,mgr,drt}`.
+   - omp: use `/skill:orche`, `/skill:pm`, `/skill:pm-iteration`, `/skill:mgr`, or `/skill:drt` (no session auto-load).
+   - dsh: invoke the `orche`, `pm`, `pm-iteration`, `mgr`, or `drt` skill.
+   - Antigravity CLI (`agy`): invoke the `orche`, `pm`, `pm-iteration`, `mgr`, or `drt` skill (skill entries, not slash commands).
+   - Claude Code: invoke the `orche`, `pm`, `pm-iteration`, `mgr`, or `drt` skill (plugin loading is unverified by mstar checks).
 
 2. **Run an iteration** (see [README — Lead entries](README.md#delivery-lead-entries)) with the `pm-iteration` skill (`/skill:pm-iteration` where skills are slash-invoked)
    - **Deep / first iteration (default):** interactive Phase 1 direction lock (grill-me) → continues through execute, close and the delivery chain to Workflow Close Out; stop after Phase 1 when you choose and resume later through the same entry.

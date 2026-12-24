@@ -24,7 +24,7 @@ function engineRefusal(id: string, error: unknown, harness?: string): CommandEnv
   const message = error instanceof Error ? error.message : String(error);
   const fallbackRecovery = id === "session.run"
     ? "Correct the reported executable or working directory, then rerun mstar session run --workflow <workflow-id> -- <argv>."
-    : "Correct the workflow or recovery inputs, then rerun mstar workflow resume --workflow <workflow-id> --prior-session <stopped-session> --reason <text> --operation <id> --session-id <new-session-id>.";
+    : "Correct the workflow or recovery inputs, then rerun mstar workflow resume --workflow <workflow-id> --recover --prior-session <stopped-session> --reason <text> --operation <id> --session-id <new-session-id>.";
   // A recovery refused because a DIFFERENT session holds the workflow continues at
   // that holder's own audited recovery; this call never reaches it.
   // see packages/engine/src/application/execution-workflow.ts (recoverExecutionCoordinator)
@@ -49,8 +49,8 @@ function engineRefusal(id: string, error: unknown, harness?: string): CommandEnv
     details: details ?? {},
     recovery: gate + fallbackRecovery,
     ...(recoverTarget === undefined ? {} : {
-      next: [["mstar", "workflow", "resume", "--workflow", recoverTarget.workflowId, "--prior-session", recoverTarget.holder,
-        "--reason", "<text>", "--operation", "<id>",
+      next: [["mstar", "workflow", "resume", "--workflow", recoverTarget.workflowId, "--recover",
+        "--prior-session", recoverTarget.holder, "--reason", "<text>", "--operation", "<id>",
         "--attestation", "<absolute-attestation.json>",
         ...(harness === undefined ? [] : ["--harness", harness])]],
     }),
@@ -281,10 +281,10 @@ function unboundRecovery(state: BindingState, workflow: string): string {
     return `Bind a coordinator first: run mstar workflow resume --workflow ${workflow} as the workflow's creator or through ownerless adoption, then retry mstar session run --workflow ${workflow} <argv>.`;
   }
   if (state === "stale-epoch") {
-    return `This workflow's coordinator row belongs to an earlier store epoch, so it no longer authorizes a launch. Under explicit operator authorization run the audited mstar workflow resume to rebind the coordinator at the current epoch, then launch under the recovered identity.`;
+    return `This workflow's coordinator row belongs to an earlier store epoch, so it no longer authorizes a launch. Under explicit operator authorization run mstar workflow resume --workflow ${workflow} --recover --prior-session <stopped-session> --reason <text> --operation <id> --attestation <absolute-attestation.json> to rebind the coordinator at the current epoch, then launch under the recovered identity.`;
   }
   if (state === "foreign-holder") {
-    return "A foreign or still-live coordinator holds this workflow. Under explicit operator authorization run the audited mstar workflow resume --workflow ${workflow} --prior-session <stopped-session> --reason <text> --operation <id> --session-id <new-session-id>, then launch under the recovered identity; workflow resume never replaces a live holder.";
+    return `A foreign or still-live coordinator holds this workflow. Under explicit operator authorization run mstar workflow resume --workflow ${workflow} --recover --prior-session <stopped-session> --reason <text> --operation <id> --attestation <absolute-attestation.json> --session-id <new-session-id>, then launch under the recovered identity; workflow resume never replaces a live holder.`;
   }
   if (state === "paused") {
     return `Resume the lifecycle first with mstar workflow resume --workflow ${workflow} --reason <text>, then retry mstar session run --workflow ${workflow} <argv>.`;

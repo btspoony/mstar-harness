@@ -14,7 +14,7 @@ export * from "./envelope.js";
 export * from "./input-diagnostics.js";
 export * from "./owning-skills.js";
 export * from "./admission.js";
-export { actionOf, foldedFamilyToolName, isSeatDefinition } from "./coordinator-seat.js";
+export { actionOf, foldedFamilyToolName, isCoordinatorSeatCommandId, isSeatDefinition } from "./coordinator-seat.js";
 export * from "./cli-only.js";
 export * from "./host-health.js";
 export * from "./host-health/opencode-v2.js";
@@ -95,7 +95,7 @@ export const commandFamilyTokens: Readonly<Record<CommandFamily, readonly string
   plan: ["plan"],
   session: ["session"],
   iteration: ["iteration"],
-  workflow: ["iteration", "workflow", "worktree"],
+  workflow: ["workflow", "worktree"],
   issue: ["issue"],
   milestone: ["milestone"],
   "issue-sync": ["issue-sync"],
@@ -103,11 +103,11 @@ export const commandFamilyTokens: Readonly<Record<CommandFamily, readonly string
   sdd: ["sdd"],
   verify: ["verify"],
   audit: ["audit"],
-  validation: ["compound", "design-md", "dispatch", "lint", "qc", "review", "roles", "skill", "worktree"],
+  validation: ["lint", "review", "roles", "worktree"],
   review: ["review"],
   pr: ["pr"],
   process: ["sdd", "worktree"],
-  local: ["doctor", "harness", "host", "plugin"],
+  local: ["doctor", "harness", "host"],
   dashboard: ["dashboard"],
   view: ["view"],
 };

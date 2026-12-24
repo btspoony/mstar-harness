@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { readFileSync, chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -17,6 +17,7 @@ import {
   detectCodexPluginVersion,
   detectCursorPluginVersionForScope,
   detectKimiPluginVersion,
+  detectOpencodePluginVersion,
   detectZcodePluginVersion,
   formatPluginVersionDoctorNote,
   globalInstallPath,
@@ -24,15 +25,18 @@ import {
   isDshAvailable,
   joinWithinRoot,
   kimiManagedRoot,
+  LEGACY_PROJECT_COMMAND_NAMES,
   legacyCodexMarketplaceNote,
   parseCodexInstalledEntries,
   parseCodexMarketplaceNames,
   parseDshLoaderEntries,
+  PROJECT_COMMAND_NAMES,
   projectInstallPath,
   readInstalledFallbacksVersion,
   resolveCliPath,
   resolveDshProfileDir,
   validateAgentPlugin,
+  validateProjectCommandSkillLinks,
 } from "../src/index.js";
 import { detectHost, resolveHarnessDir, resolveWorkflowDir } from "@mstar-harness/engine/kernel";
 import { getLocalCommandDefinitions } from "../src/index.js";
@@ -79,7 +83,7 @@ function writeOmpPluginTree(
   options: { identityExtension?: boolean; registerIdentityExtension?: boolean } = {},
 ): void {
   writeJson(root, "plugin.json", { name: "@mstar-harness/omp" });
-  for (const skill of ["mstar-host", "mstar-harness-core", "pm", "pm-iteration", "drt"]) writeText(root, `skills/${skill}/SKILL.md`, "synthetic skill");
+  for (const skill of ["mstar-host", "mstar-harness-core", "orche", "mgr", "pm", "pm-iteration", "drt", "mstar-delivery"]) writeText(root, `skills/${skill}/SKILL.md`, "synthetic skill");
   for (const command of ["amazing-audit", "codebase-comment-cleanup"]) writeText(root, `commands/${command}.md`, "synthetic command");
   writeText(root, "skills/mstar-host/references/hosts/omp.md", "synthetic host reference");
   if (options.identityExtension !== false) writeText(root, "extensions/mcp-identity.js", "synthetic identity extension");
@@ -948,6 +952,25 @@ describe("omp host health", () => {
       `omp MCP session identity injection is not registered in ${path.join(installedRoot, "package.json")}. Update @mstar-harness/omp so its mcp-identity extension supplies sessionId for ACTIVE workflow registration.`,
     );
   });
+
+  test("reports missing orchestrator, manager, and delivery skills in the installed omp plugin", () => {
+    const harnessRepo = fixture();
+    const installedRoot = path.join(harnessRepo, "installed-omp");
+    writeOmpPluginTree(installedRoot);
+    for (const skill of ["orche", "mgr", "mstar-delivery"]) {
+      rmSync(path.join(installedRoot, "skills", skill), { recursive: true, force: true });
+    }
+    const result = diagnoseOmpHost({
+      harnessRepoPath: harnessRepo,
+      scope: "global",
+      ompAvailable: true,
+      installedPlugins: [{ name: "@mstar-harness/omp", path: installedRoot, enabled: true }],
+      cliVersion: null,
+    });
+    for (const skill of ["orche", "mgr", "mstar-delivery"]) {
+      expect(result.errors).toContain(`Missing skill: ${path.join(installedRoot, "skills", skill, "SKILL.md")}`);
+    }
+  });
 });
 
 const DSH_DUMP_BOTH = [
@@ -1109,6 +1132,86 @@ describe("zcode host health", () => {
     const missing = diagnoseZcodeHost("global", { pluginsRoot, harnessRepoPath }).errors;
     expect(missing).toHaveLength(1);
     for (const marker of HARNESS_MARKERS) expect(missing[0]).toContain(marker);
+  });
+
+  test("reports --target zcode recovery when the project checkout path is a symlink", () => {
+    const root = fixture();
+    const pluginsRoot = path.join(root, "plugins");
+    const harnessRepoPath = path.join(root, "harness");
+    const projectRoot = path.join(root, "project");
+    const linkTarget = path.join(root, "elsewhere");
+    mkdirSync(linkTarget, { recursive: true });
+    mkdirSync(path.join(projectRoot, ".zcode"), { recursive: true });
+    symlinkSync(linkTarget, path.join(projectRoot, ".zcode", "plugin-checkout"));
+    mkdirSync(path.join(harnessRepoPath, ".zcode-plugin"), { recursive: true });
+    writeJson(harnessRepoPath, ".zcode-plugin/plugin.json", { name: "morning-star-harness" });
+    writeJson(pluginsRoot, "known_marketplaces.json", {
+      marketplaces: [{ id: "mstar-local", source: { source: "github", repo: "btspoony/mstar-harness" } }],
+    });
+    writeJson(pluginsRoot, "marketplaces/mstar-local/marketplace.json", {
+      name: "mstar-local",
+      plugins: [{ name: "morning-star-harness", source: { source: "github", repo: "btspoony/mstar-harness" } }],
+    });
+
+    const errors = diagnoseZcodeHost("project", { pluginsRoot, projectRoot, harnessRepoPath }).errors;
+    expect(errors.some((error) => error.includes("mstar init --target zcode") && !error.includes("--target cursor"))).toBe(true);
+  });
+});
+
+describe("opencode-v2 plugin version detection and project command skill links", () => {
+  test("detectOpencodePluginVersion reads @mstar-harness/opencode-v2 and ignores retired v1 package", () => {
+    const packagesRoot = fixture();
+    writeJson(
+      packagesRoot,
+      path.join("@mstar-harness", "opencode@latest", "node_modules", "@mstar-harness", "opencode", "package.json"),
+      { version: "9.9.9" },
+    );
+    expect(detectOpencodePluginVersion(packagesRoot)).toBeNull();
+
+    writeJson(
+      packagesRoot,
+      path.join("@mstar-harness", "opencode-v2@latest", "node_modules", "@mstar-harness", "opencode-v2", "package.json"),
+      { version: "6.1.0" },
+    );
+    expect(detectOpencodePluginVersion(packagesRoot)).toBe("6.1.0");
+    expect(formatPluginVersionDoctorNote("opencode", "6.2.0", "6.1.0")).toContain("@mstar-harness/opencode-v2");
+    expect(formatPluginVersionDoctorNote("opencode", "6.2.0", null)).toContain("@mstar-harness/opencode-v2");
+  });
+
+  test("validateProjectCommandSkillLinks accepts valid symlinks and rejects regular files, wrong targets, dangling links, and managed legacy links", () => {
+    const root = fixture();
+    const projectRoot = path.join(root, "project");
+    const harnessRepoPath = path.join(root, "harness");
+    for (const name of PROJECT_COMMAND_NAMES) {
+      const source = path.join(harnessRepoPath, "commands", `${name}.md`);
+      writeText(harnessRepoPath, `commands/${name}.md`, `# ${name}`);
+      const link = path.join(projectRoot, ".agents", "skills", name, "SKILL.md");
+      mkdirSync(path.dirname(link), { recursive: true });
+      symlinkSync(source, link);
+    }
+    const userLegacy = path.join(projectRoot, ".agents", "skills", LEGACY_PROJECT_COMMAND_NAMES[0], "SKILL.md");
+    writeText(projectRoot, `.agents/skills/${LEGACY_PROJECT_COMMAND_NAMES[0]}/SKILL.md`, "user-owned file");
+    expect(validateProjectCommandSkillLinks(projectRoot, harnessRepoPath, "codex")).toEqual([]);
+
+    const firstName = PROJECT_COMMAND_NAMES[0];
+    const firstLink = path.join(projectRoot, ".agents", "skills", firstName, "SKILL.md");
+    rmSync(firstLink);
+    writeText(projectRoot, `.agents/skills/${firstName}/SKILL.md`, "copied regular file");
+
+    const secondName = PROJECT_COMMAND_NAMES[1];
+    const secondLink = path.join(projectRoot, ".agents", "skills", secondName, "SKILL.md");
+    rmSync(secondLink);
+    symlinkSync(path.join(root, "missing-target.md"), secondLink);
+
+    const managedLegacy = path.join(projectRoot, ".agents", "skills", LEGACY_PROJECT_COMMAND_NAMES[1], "SKILL.md");
+    mkdirSync(path.dirname(managedLegacy), { recursive: true });
+    symlinkSync(path.join(harnessRepoPath, "commands", `${LEGACY_PROJECT_COMMAND_NAMES[1]}.md`), managedLegacy);
+
+    const errors = validateProjectCommandSkillLinks(projectRoot, harnessRepoPath, "codex");
+    expect(errors.some((error) => error.includes("must be a symlink") && error.includes(firstLink))).toBe(true);
+    expect(errors.some((error) => error.includes("Could not resolve project command skill symlink") && error.includes(secondLink))).toBe(true);
+    expect(errors.some((error) => error.includes("Stale legacy command skill link") && error.includes(managedLegacy) && error.includes("--target codex"))).toBe(true);
+    expect(errors.some((error) => error.includes(userLegacy))).toBe(false);
   });
 });
 describe("trusted root, author.declared ignore, and host capability", () => {

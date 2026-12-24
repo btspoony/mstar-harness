@@ -2,34 +2,19 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { HARNESS_MARKERS } from "@mstar-harness/commands/lazy";
+import {
+  HARNESS_MARKERS,
+  LEGACY_PROJECT_COMMAND_NAMES,
+  PROJECT_COMMAND_NAMES,
+  validateProjectCommandSkillLinks as validateProjectCommandSkillLinksFromHealth,
+} from "@mstar-harness/commands/lazy";
+export { PROJECT_COMMAND_NAMES };
 import { runCliCommand } from "../exec";
 import { resolveProjectRoot } from "../utils";
 
 export const REPO_URL = "https://github.com/btspoony/mstar-harness.git";
 export const PLUGIN_NAME = "morning-star-harness";
 export const HARNESS_REPO_PATH = path.join(os.homedir(), ".mstar", "harness");
-
-/** Command names the old install linked but the harness no longer ships: the
- *  entry contract's naming rule keeps `codebase-*` for writes and names the
- *  read-only audit `amazing-audit`; iteration-* moved to the `pm-iteration`
- *  skill entry.
- *  see skills/mstar-harness-core/references/entry-contract.md */
-const LEGACY_PROJECT_COMMAND_NAMES = ["codebase-audit", "iteration-start", "iteration-drive", "iteration-loop"] as const;
-
-export const PROJECT_COMMAND_NAMES = [
-  "amazing-audit",
-  "codebase-comment-cleanup",
-  "codebase-arch-governance",
-  "codebase-skills-improve",
-  "amazing-test-audit",
-  "amazing-pr-review",
-  "amazing-e2e-check",
-  "amazing-wish",
-  "amazing-help",
-  "amazing-impact-check",
-  "amazing-perf-check",
-] as const;
 
 function harnessMarkerPath() {
   for (const marker of HARNESS_MARKERS) {
@@ -202,29 +187,6 @@ export function ensureSymlink(target: string, linkPath: string, dryRun: boolean)
   return `Linked ${linkPath} -> ${target}`;
 }
 
-function validateSymlink(target: string, linkPath: string) {
-  const errors: string[] = [];
-  if (!pathOrSymlinkExists(linkPath)) {
-    errors.push(`Missing symlink: ${linkPath}`);
-    return errors;
-  }
-  const stat = fs.lstatSync(linkPath);
-  if (!stat.isSymbolicLink()) {
-    errors.push(`Path exists but is not a symlink: ${linkPath}`);
-    return errors;
-  }
-  if (!fs.existsSync(target)) {
-    errors.push(`Symlink target is missing: ${target}`);
-    return errors;
-  }
-  const actual = fs.realpathSync(linkPath);
-  const expected = fs.realpathSync(target);
-  if (actual !== expected) {
-    errors.push(`Symlink ${linkPath} points to ${actual}, expected ${expected}`);
-  }
-  return errors;
-}
-
 function projectCommandSourcePath(skillName: string) {
   return path.join(HARNESS_REPO_PATH, "commands", `${skillName}.md`);
 }
@@ -323,25 +285,8 @@ export function ensureProjectCommandSkillLinks(targetId: string, targetLabel: st
 }
 
 /** Validate project `.agents/skills/<name>/SKILL.md` symlinks against harness `commands/*.md`.
- *  A path this installer does not own is reported once by
- *  retireLegacyProjectCommandSkillLinks during init, never as a doctor error:
- *  doctor must not fail forever over a user's own file.
- *  see skills/mstar-harness-core/references/entry-contract.md */
+ *  Delegates to the shared host-health validator so init and doctor stay on one SSOT.
+ *  see packages/commands/src/host-health/project-command-links.ts */
 export function validateProjectCommandSkillLinks(): string[] {
-  const errors: string[] = [];
-  for (const skillName of PROJECT_COMMAND_NAMES) {
-    errors.push(...validateSymlink(projectCommandSourcePath(skillName), projectCommandSkillLinkPath(skillName)));
-  }
-  for (const skillName of LEGACY_PROJECT_COMMAND_NAMES) {
-    let link: LegacyCommandSkillLink | null;
-    try {
-      link = inspectLegacyCommandSkillLink(skillName);
-    } catch (error) {
-      errors.push(`Could not inspect legacy command skill link for ${skillName}: ${error instanceof Error ? error.message : String(error)}`);
-      continue;
-    }
-    if (!link || !link.managed || link.target === null) continue;
-    errors.push(`Stale legacy command skill link: ${link.linkPath} -> ${link.target}. Run: mstar-harness init at project scope to remove it.`);
-  }
-  return errors;
+  return validateProjectCommandSkillLinksFromHealth(resolveProjectRoot(), HARNESS_REPO_PATH);
 }

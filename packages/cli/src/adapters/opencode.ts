@@ -1,11 +1,9 @@
 import os from "node:os";
 import path from "node:path";
 import {
- getOpencodeDoctorWarningsV2,
  isMstarHarnessOpencodeV2Slot,
  validateOpencodeConfigV2,
 } from "@mstar-harness/commands/lazy";
-import { ALL_ROLES } from "../constants";
 import type { AgentAdapter, Scope } from "../types";
 import { ensureObject, readHarnessVersion, resolveProjectRoot } from "../utils";
 import { ensureHostPresent } from "./host-presence";
@@ -152,7 +150,6 @@ export const opencodeAdapter: AgentAdapter = {
  return applyV2Init(config, assignments, version);
  },
  validateConfig: (config) => validateOpencodeConfigV2(config),
- getDoctorWarnings: (config) => getOpencodeDoctorWarningsV2(config, ALL_ROLES),
  printPostSetupSummary: (config) => {
  const v2 = Array.isArray(config.plugins) ? config.plugins.find(isMstarHarnessOpencodeV2Slot) : undefined;
  if (v2 === undefined) {

@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bindArgv, recoverArgv, scopedArgv, scopedNext, statusRead, statusReadThen, terminalRepairStep } from "./navigation.js";
+import { getExecutionEntryCommandDefinitions } from "./execution-entries.js";
 import { workflowRefusedNext } from "./workflow.impl.js";
 
 const cwd = process.cwd();
@@ -228,5 +229,29 @@ describe("recoverArgv", () => {
       "--prior-session", "prior-session", "--reason", "<text>", "--operation", "<id>",
       "--attestation", "<absolute-attestation.json>",
     ]);
+  });
+
+  test("emits only options accepted by the workflow.resume parser", () => {
+    const resume = getExecutionEntryCommandDefinitions().find((definition) => definition.id === "workflow.resume");
+    expect(resume).toBeDefined();
+    if (resume === undefined) return;
+    const optionKeys = new Map(
+      resume.cli.options.map((option) => [option.flags.split(" ")[0]!, option.key]),
+    );
+    const argv = recoverArgv("wf-1", "prior-session");
+    expect(argv.slice(0, 3)).toEqual(["mstar", ...resume.cli.path]);
+    const parsedInput: Record<string, unknown> = {};
+    for (let i = 3; i < argv.length; i += 1) {
+      const token = argv[i]!;
+      const key = optionKeys.get(token);
+      expect(key, `workflow.resume missing option ${token}`).toBeDefined();
+      if (token === "--recover") {
+        parsedInput[key!] = true;
+      } else {
+        parsedInput[key!] = argv[i + 1];
+        i += 1;
+      }
+    }
+    expect(resume.input.safeParse(parsedInput).success).toBe(true);
   });
 });

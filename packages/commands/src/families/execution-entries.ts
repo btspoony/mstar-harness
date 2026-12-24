@@ -569,7 +569,7 @@ const EXECUTION_OPTION_HELP: Readonly<Record<string, string>> = {
   priorSession: "Previous coordinator session id being replaced during recovery.",
   unowned: "Allow resuming or recovering a workflow with no active owner binding.",
   attestation: "Absolute path to the recovery attestation JSON document.",
-  outcome: "Terminal close outcome (completed | failed | stopped).",
+  outcome: "Optional terminal close outcome for explicit failure or abandonment (failed | stopped); omit to record a completed close.",
   compoundOutcome: `Optional inline compound disposition for completed standalone development closes (${WORKFLOW_COMPOUND_OUTCOMES.join(" | ")}); avoids writing a temp JSON file.`,
   compoundReason: "Optional reason for --compound-outcome (required when --compound-outcome skipped).",
 };

@@ -172,6 +172,11 @@ test("CLI scope gate constrains a minted identity to the scope it declares", asy
   // minted for another workflow never re-targets it, and its own launches.
   expect(await mintedIdentityScopeProblem(identity, { workflow: identity.workflowId, role: "coordinator" }, "session.run")).toBeUndefined();
   expect(await mintedIdentityScopeProblem(identity, { workflow: "wf-elsewhere", role: "coordinator" }, "session.run")).toBeDefined();
+  // see packages/commands/src/coordinator-seat.ts (isCoordinatorSeatCommandId) - sparse coordinator-seat routes derive from the shared rule: a
+  // different workflow is refused, while read-only workflow.status stays open.
+  expect(await mintedIdentityScopeProblem(identity, { workflow: "wf-elsewhere" }, "workflow.delivery-snapshot")).toBeDefined();
+  expect(await mintedIdentityScopeProblem(identity, { workflow: identity.workflowId }, "workflow.delivery-snapshot")).toBeUndefined();
+  expect(await mintedIdentityScopeProblem(identity, { workflow: "wf-elsewhere" }, "workflow.status")).toBeUndefined();
   // A malformed reference stays the family's own typed refusal.
   expect(await mintedIdentityScopeProblem(identity, { sessionRef: "not-a-wire", operation: "op" }, "plan.progress")).toBeUndefined();
 });

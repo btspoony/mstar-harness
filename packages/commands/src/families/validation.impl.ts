@@ -312,7 +312,7 @@ function installedCorpusRoot(host: string, cwd: string, includeCheckout = true):
           ),
       );
     case "opencode":
-      return hostInstalledCorpus(corpusAt(path.join(cwd, "node_modules/@mstar-harness/opencode/harness-skills")));
+      return hostInstalledCorpus(corpusAt(path.join(cwd, "node_modules/@mstar-harness/opencode-v2/harness-skills")));
     case "dsh": {
       const bundled = process.env["DSH_BUNDLED_SKILL_DIR"];
       return hostInstalledCorpus(
@@ -1660,7 +1660,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             : annotate(ok(id, { results, completeness }), annotations, context.cwd);
         }
         // see packages/engine/src/domains/lint/compound.ts validateSchemaYaml — one document
-        // per `compound validate`; the corpus type walks the resolved tree.
+        // per `lint --type compound`; the corpus type walks the resolved tree.
         if (forced === "knowledge" && !isDir) {
           throw new SddScriptError(`usage: lint --type knowledge <dir> - the knowledge type walks a directory; lint --type compound <doc> checks one document`, 2);
         }

@@ -1,6 +1,6 @@
 import { constants } from "node:os";
 import { Command, CommanderError } from "commander";
-import { refusalEnvelope, safeReceivedValue, admitCommandInput, owningSkillFor, payloadComposedSchema, commandFamiliesFor, commandFamilyLoaders, loadAllCommandDefinitions, type RefusalDiagnostic } from "@mstar-harness/commands/lazy";
+import { refusalEnvelope, safeReceivedValue, admitCommandInput, isCoordinatorSeatCommandId, owningSkillFor, payloadComposedSchema, commandFamiliesFor, commandFamilyLoaders, loadAllCommandDefinitions, type RefusalDiagnostic } from "@mstar-harness/commands/lazy";
 import {
   getCommandSchemas,
   spawnProcess,
@@ -739,31 +739,6 @@ export function resolveCliSessionIdentity(
 }
 
 /**
- * The routes whose active-token caller seat is the workflow's coordinator,
- * independent of any session reference. Each family constructs exactly
- * `{workflowId, role: "coordinator"}` from the trusted caller, so a minted
- * identity addressing that workflow in any other seat is refused here.
- * Every other active route either carries its whole scope in a session reference
- * or states its seat in the bind selectors; this set is the command-aware fact
- * the sparse routes can consume instead of treating token-only calls as
- * workflow-only.
- */
-const COORDINATOR_SEAT_ROUTES: Record<string, true> = {
-  "workflow.resume": true,
-  "workflow.close": true,
-  "workflow.cleanup": true,
-  "workflow.evidence": true,
-  "workflow.config": true,
-  "workflow.delivery-snapshot": true,
-  "workflow.note": true,
-  "plan.run": true,
-  "plan.done": true,
-  "session.run": true,
-  "iteration.run": true,
-  "worktree.register": true,
-};
-
-/**
  * The scope-consistency check the adapter can make without restating a family's
  * role/plan grammar: a launcher-minted identity declares the workflow, role and
  * plan it addresses, and a command that consumes that identity may only address
@@ -822,8 +797,9 @@ async function addressedMintedScope(
   // ACTIVE consumption includes sparse own-binding workflow operations. These
   // commands derive their session/token from the selected coordinator seat;
   // missing --expect must not bypass the minted identity's scope check.
-  const sparseCoordinatorRoute = COORDINATOR_SEAT_ROUTES[commandId] === true &&
-    commandId !== "plan.run" && commandId !== "iteration.run" && commandId !== "workflow.resume";
+  // see packages/commands/src/coordinator-seat.ts (isCoordinatorSeatCommandId) — avoid loading the full command catalogue on the CLI verify path.
+  const sparseCoordinatorRoute = commandId !== "plan.run" && commandId !== "iteration.run" && commandId !== "workflow.resume" &&
+    isCoordinatorSeatCommandId(commandId);
   // `workflow resume` is the coordinator bind on its command id alone; its published
   // shape is `--workflow`, so the scope gate reads that selector directly.
   // see packages/commands/src/families/execution-entries.ts (the resume bind arm)

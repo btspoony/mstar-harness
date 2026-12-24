@@ -49,7 +49,7 @@ Conflict precedence → `mstar-harness-core` § 信息源优先级. Never edit h
 
 ## Workflow
 
-Read `mstar-harness-core` → detect host (`mstar host detect`) → follow `entry-contract.md` Boot → apply the 5 protocol slots (`references/capability-protocol.md`) → open active `references/hosts/<host>.md` (and `references/plan-mode-bridge.md` in Plan mode) → close with verified evidence.
+Read `mstar-harness-core` → detect host (`mstar host detect`) → follow `mstar-harness-core/references/entry-contract.md` Boot → apply the 5 protocol slots (`references/capability-protocol.md`) → open active `references/hosts/<host>.md` (and `references/plan-mode-bridge.md` in Plan mode) → close with verified evidence.
 
 ## Evidence
 

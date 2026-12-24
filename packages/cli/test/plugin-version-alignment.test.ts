@@ -158,10 +158,10 @@ describe("detectZcodePluginVersion", () => {
 // opencode discovery (package cache scan)
 // ---------------------------------------------------------------------------
 
-/** Materialize one cached spec dir: `<root>/@mstar-harness/<spec>/node_modules/@mstar-harness/opencode/package.json`. */
+/** see packages/commands/src/host-health/plugin-version-alignment.ts - materialize one cached spec dir under `@mstar-harness/<spec>/node_modules/@mstar-harness/opencode-v2/package.json`. */
 function makeOpencodeSpec(packagesRoot: string, spec: string, version: string | null): string {
-  const pkgJson = join(packagesRoot, "@mstar-harness", spec, "node_modules", "@mstar-harness", "opencode", "package.json");
-  if (version !== null) writeJsonAt(pkgJson, { name: "@mstar-harness/opencode", version });
+  const pkgJson = join(packagesRoot, "@mstar-harness", spec, "node_modules", "@mstar-harness", "opencode-v2", "package.json");
+  if (version !== null) writeJsonAt(pkgJson, { name: "@mstar-harness/opencode-v2", version });
   return pkgJson;
 }
 
@@ -530,7 +530,7 @@ describe("formatPluginVersionDoctorNote", () => {
 
   test("CLI newer: per-host plugin update hints (batch-2 hosts)", () => {
     expect(formatPluginVersionDoctorNote("opencode", NEW, BASE)).toBe(
-      `CLI ${NEW} is newer than installed plugin ${BASE} \u2014 update the Morning Star plugin (@mstar-harness/opencode) and restart OpenCode.`,
+      `CLI ${NEW} is newer than installed plugin ${BASE} \u2014 update the Morning Star plugin (@mstar-harness/opencode-v2) and restart OpenCode.`,
     );
     expect(formatPluginVersionDoctorNote("cursor", NEW, BASE)).toBe(
       `CLI ${NEW} is newer than installed plugin ${BASE} \u2014 update the Morning Star plugin checkout (git pull, or re-run mstar init --target cursor).`,
@@ -557,7 +557,7 @@ describe("formatPluginVersionDoctorNote", () => {
       "No installed Morning Star plugin found under ~/.zcode/cli/plugins/cache/ (install from the mstar-local marketplace).",
     );
     expect(formatPluginVersionDoctorNote("opencode", BASE, null)).toBe(
-      "No installed Morning Star plugin found under ~/.cache/opencode/packages/ (run mstar init --target opencode to add @mstar-harness/opencode).",
+      "No installed Morning Star plugin found under ~/.cache/opencode/packages/ (run mstar init --target opencode to add @mstar-harness/opencode-v2).",
     );
     expect(formatPluginVersionDoctorNote("cursor", BASE, null)).toBe(
       "No installed Morning Star plugin found under ~/.cursor/plugins/ (run mstar init --target cursor).",

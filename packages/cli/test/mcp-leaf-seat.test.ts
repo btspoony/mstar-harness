@@ -190,6 +190,8 @@ describe("MCP leaf seat", () => {
         // never a hidden escape.
         expect(String(envelope.details?.recovery)).toContain("non-leaf coordinating session");
         expect(String(envelope.details?.recovery)).toContain("plan.prepare / plan.progress");
+        expect(String(envelope.details?.recovery)).not.toContain("issue.add");
+        expect(String(envelope.details?.recovery)).not.toContain("issue.close");
       } finally {
         fixture.dispose();
       }

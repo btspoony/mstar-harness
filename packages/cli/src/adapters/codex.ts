@@ -6,6 +6,7 @@ import {
   detectCodexPluginVersion as detectCodexPluginVersionFromHealth,
   parseCodexMarketplaceNames,
 } from "@mstar-harness/commands/lazy";
+import { CANONICAL_ROLE_IDS } from "@mstar-harness/engine/kernel";
 import { ensureCodexAgentFile, retireCodexProductAgent, retireCodexQaAgent, retireCodexQc3Agent } from "./codex-agent-files";
 import type { AgentAdapter, Scope } from "../types";
 import { resolveProjectRoot } from "../utils";
@@ -29,20 +30,7 @@ const CODEX_LOCAL_TIMEOUT_MS = 10_000;
 const CODEX_MARKETPLACE_TIMEOUT_MS = 300_000;
 
 
-const CODEX_AGENT_NAMES = [
-  "prototyper",
-  "verifier",
-  "architect",
-  "fullstack-dev",
-  "fullstack-dev-2",
-  "frontend-dev",
-  "qc-specialist",
-  "qc-specialist-2",
-  "code-reviewer",
-  "ops-engineer",
-  "writing-specialist",
-  "prompt-engineer",
-];
+const CODEX_AGENT_NAMES = CANONICAL_ROLE_IDS;
 
 const GLOBAL_ITERATION_SKILLS_WARNING =
   `Codex project-scoped commands (${PROJECT_COMMAND_NAMES.join(" / ")}) are installed as project-local skills under .agents/skills/ only. Global install skips them to avoid polluting other code agents. Re-run with --scope project to enable.`;

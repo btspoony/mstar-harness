@@ -38,7 +38,7 @@ const { getCommandDefinitions } = await import("../src/index.js");
 
 const HOST_INSTALLS = [
   ["omp", path.join(".omp", "plugins", "node_modules", "@mstar-harness", "omp", "skills")],
-  ["opencode", path.join("node_modules", "@mstar-harness", "opencode", "harness-skills")],
+  ["opencode", path.join("node_modules", "@mstar-harness", "opencode-v2", "harness-skills")],
   ["dsh", path.join("node_modules", "@mstar-harness", "dsh", "harness-skills")],
 ] as const;
 const copySkills = (target: string): void => {

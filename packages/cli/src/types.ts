@@ -78,8 +78,6 @@ export type AgentAdapter = {
     opts?: MutateConfigForInitOptions,
   ) => Record<string, unknown> | Promise<Record<string, unknown>>;
   validateConfig?: (config: Record<string, unknown>, opts?: MutateConfigForInitOptions) => string[];
-  /** Non-fatal notices printed after doctor validation passes (e.g. migration hints). */
-  getDoctorWarnings?: (config: Record<string, unknown>) => string[];
   runInstallInit?: (
     scope: Scope,
     dryRun: boolean,

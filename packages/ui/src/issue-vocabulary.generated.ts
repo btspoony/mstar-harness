@@ -9,3 +9,9 @@ export const ISSUE_DISPOSITION_VALUES = ["open", "resolved", "waived", "duplicat
 
 /** The terminal subset; `obsolete` retires a removed subject, it does not resolve it. */
 export const TERMINAL_DISPOSITION_VALUES = ["resolved", "waived", "duplicate", "superseded", "obsolete"] as const;
+
+/** Every issue kind the store accepts, in filter order. */
+export const ISSUE_KIND_VALUES = ["bug", "risk", "improvement", "request", "decision", "review-obligation"] as const;
+
+/** Every issue severity the store accepts, most severe first. */
+export const ISSUE_SEVERITY_VALUES = ["critical", "high", "medium", "low", "nit"] as const;

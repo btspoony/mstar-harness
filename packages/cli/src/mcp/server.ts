@@ -25,7 +25,7 @@ function leafSeatRefusal(command: string): CommandEnvelope<never> {
       "launch a child under the caller's verified live coordinator binding, or write workflow delivery, lifecycle, adoption or ledger state",
     recovery:
       'This connection was launched with --seat leaf (the calling session header carries origin "subagent" or delegationDepth > 0). ' +
-      "Coordinator-seat operations belong to the non-leaf coordinating session: run the operation there, or continue with the commands this seat may use (issue.add / issue.close / plan.prepare / plan.progress and every read).",
+      "Coordinator-seat operations belong to the non-leaf coordinating session: run the operation there, or continue with the commands this seat may use (plan.prepare / plan.progress and every read).",
   });
 }
 

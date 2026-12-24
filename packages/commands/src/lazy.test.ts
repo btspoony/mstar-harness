@@ -64,6 +64,19 @@ describe("lazy family registry agrees with the canonical catalogue", () => {
     expect(commandFamiliesFor("frobnicate")).toEqual([]);
     expect(commandFamiliesFor("pr-review")).toEqual([]);
     expect(commandFamiliesFor("migrate")).toEqual([]);
+    for (const retired of ["compound", "design-md", "dispatch", "qc", "skill", "plugin"]) {
+      expect(commandFamiliesFor(retired)).toEqual([]);
+    }
+  });
+
+  test("every declared token resolves to at least one routed definition under that family", async () => {
+    for (const family of FAMILIES) {
+      const definitions = await commandFamilyLoaders[family]();
+      const roots = new Set(definitions.map((definition) => definition.cli.path[0] ?? ""));
+      for (const token of commandFamilyTokens[family]) {
+        expect(roots.has(token), `family ${family} declares token ${token} with no matching command definition`).toBe(true);
+      }
+    }
   });
 
   test("routed ids plus the schema family's own ids equal the canonical ids, both ways", async () => {

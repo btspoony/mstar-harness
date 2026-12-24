@@ -113,7 +113,7 @@ function validateGitCheckout(checkoutPath: string): string[] {
     return errors;
   }
   if (stat.isSymbolicLink()) {
-    errors.push(`Path must be a real directory, not a symlink: ${checkoutPath}. Run: mstar init --target cursor`);
+    errors.push(`Path must be a real directory, not a symlink: ${checkoutPath}. Run: mstar init --target zcode`);
     return errors;
   }
   if (!fs.existsSync(path.join(checkoutPath, ".git"))) errors.push(`Path is not a git checkout: ${checkoutPath}`);

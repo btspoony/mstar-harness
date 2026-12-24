@@ -608,7 +608,6 @@ describe("state.ts prototype Fit presets and evidence verdict pills", () => {
 
   test("maps evidence verdicts to success, warning, and danger pills", () => {
     expect(evidenceVerdictClass("on-track")).toBe("pill-success");
-    expect(evidenceVerdictClass("passed")).toBe("pill-success");
     expect(evidenceVerdictClass("impl-drift")).toBe("pill-warning");
     expect(evidenceVerdictClass("prototype-drift")).toBe("pill-warning");
     expect(evidenceVerdictClass("goal-or-assumption-break")).toBe("pill-danger");

@@ -73,6 +73,8 @@ describe("owning-skill table", () => {
     // `workflow.discard` has no override: the workflow family default owns it.
     // see packages/commands/src/owning-skills.ts
     expect(owningSkillFor("workflow.discard")).toBe("mstar-artifacts");
+    expect(owningSkillFor("pr")).toBe("mstar-delivery");
+    expect(owningSkillFor("worktree.cleanup")).toBe("mstar-branch-worktree");
   });
 
   test("retired verbs publish no owning skill", () => {
