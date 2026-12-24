@@ -245,6 +245,21 @@ describe("OpenCode V2 subagent dispatch gate", () => {
       message: expect.stringContaining("dispatch.anti-recursion.empty-binding"),
     });
     expect(hard.bodyCalls()).toBe(0);
+
+    const prev = process.env.MSTAR_SESSION_IDENTITY;
+    try {
+      for (const identity of ["pm+orche", "orche", "pm", "mgr"]) {
+        process.env.MSTAR_SESSION_IDENTITY = identity;
+        await expect(warn.invoke(makeEvent("", "fullstack-dev", validAssignment()))).rejects.toMatchObject({
+          _tag: "Tool.Error",
+          message: expect.stringContaining("dispatch.anti-recursion.empty-binding"),
+        });
+      }
+    } finally {
+      if (prev === undefined) delete process.env.MSTAR_SESSION_IDENTITY;
+      else process.env.MSTAR_SESSION_IDENTITY = prev;
+    }
+    expect(warn.bodyCalls()).toBe(0);
   });
 
   test("missing prompt refuses as typed schema drift instead of skipping validation", async () => {

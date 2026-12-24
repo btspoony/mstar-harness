@@ -74,13 +74,14 @@ function malformedPrompt(): Tool.Error {
 /**
  * Resolve `event.agent` through the engine dispatch-caller rules (`ROOT_CALLER_ALIASES`
  * and `parseDispatchIdentity` over `MSTAR_SESSION_IDENTITY`). When `event.agent` is
- * empty, only a recognized `MSTAR_SESSION_IDENTITY` binds the caller; otherwise it
- * stays empty so an unreported caller fails closed with `empty-binding`.
+ * empty, only the zero-delegation `drt` identity is read from env so an unreported
+ * caller never inherits delegating authority (`pm+orche`/`orche`/`pm`/`mgr`) and
+ * otherwise fails closed with `empty-binding`.
  * see packages/engine/src/kernel/contracts.ts
  */
 function dispatchCallerOf(eventAgent: unknown, api: DispatchGateApi, envIdentity: string | undefined): string {
  const raw = typeof eventAgent === "string" ? eventAgent.trim() : "";
- if (raw === "") return api.parseDispatchIdentity(envIdentity) ?? "";
+ if (raw === "") return api.parseDispatchIdentity(envIdentity) === "drt" ? "drt" : "";
  const resolved = api.resolveDispatchCaller(raw, envIdentity);
  return resolved.known ? resolved.identity : raw;
 }
