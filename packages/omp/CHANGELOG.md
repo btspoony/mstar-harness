@@ -6,6 +6,25 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [6.3.0] - 2026-12-24
+
+### Breaking
+
+- **OpenCode V2 default entry:** the plugin now ships a single primary overlay `orchestrator.md` (`id: orchestrator`, `name: Orchestrator`, `mode: primary`, loading the `orche` skill) and calls `editor.default("orchestrator")` unless `opencode.json` sets an explicit `default_agent`; the former `project-manager.md` and `drt.md` overlays are removed. `pm`, `pm-iteration`, `mgr`, and `drt` enter through native `Build` + `/skill:<name>`.
+- **CLI model override clean cut:** `--pm-model` is replaced by `--orche-model`, which writes `agents.orchestrator.model`; `ALL_ROLES` now includes `orchestrator` and `code-reviewer`, and `mstar doctor --target opencode` warns on the retired `agents.project-manager.model` key and directs you to rename it to `agents.orchestrator.model`. Upgrade by renaming the config key and updating scripts or docs that still pass `--pm-model`.
+- **Host entry alignment:** Kimi `sessionStart.skill` now auto-loads `orche`; the Codex, ZCode, and omp manifests remove the stale `QA verification` wording and point `defaultPrompt` at the orchestrator entry; the Cursor plan-mode rule, session-context hooks, and host docs for OpenCode, Kimi, StepCode, ZCode, Qoder, Devin, and omp align on `orche` / `mgr` / `pm` / `drt` entries.
+- **OpenCode V2 smoke coverage:** the smoke script and its tests now require `harness-agents/orchestrator.md` and the canonical `architect` nested reference instead of `project-manager` assets.
+
+### Changed
+
+- **Zero-delegation anti-recursion for all leaf roles:** `antiRecursionPrecheck` now normalizes both caller and `executeAs` via `normalizeAssignmentRole` and refuses any non-empty `executeAs` from `drt` or any canonical leaf role (`CANONICAL_ROLE_IDS`) with `dispatch.anti-recursion.zero-delegation` and direct-completion recovery guidance; `orche`/`mgr`/`pm` dispatch remains allowed.
+- **Host runtime gate parity (`omp` / `opencode-v2`):** `omp` `mstar-gates` now validates `dispatch.target-role-mismatch`, enforces anti-recursion via `ctx.agent`, and forwards `ctx.cwd` to `resolveHarnessDir`; `coordinator.ts` prefers `ctx.agent?.kind === "sub"`; `opencode-v2` `dispatch.ts` honors `MSTAR_SESSION_IDENTITY` on `Build`/empty callers with `LAYER0_IDENTITIES` precedence; `omp` and `dsh` docs/comments align with Layer 0 identities and 12 leaf shells.
+- **Engine SSOT exports and capability hygiene:** exported `HOST_IDS`/`TOOL_SIGNALS` (adding `"claude"`), `PR_MERGE_POLICIES` (validated in `validateCompassFrontmatter`), disambiguated `PLAN_VERIFICATION_CADENCES` from `VERIFICATION_CADENCES`, exported `PLAN_STATUSES`/`MILESTONE_STATUSES`/`QC_SEAT_IDS`, derived `ISSUE_WRITE_SEATS` from `LEAD_IDENTITIES`, removed 7 dead PM triggers and 2 `TRIGGER_IMPLICATIONS` (regenerating `capability-declarations.json`), removed dead `mstar-coding-behavior` standalone exemption, and synced `hooks/mstar-write-gate.mjs`.
+
+- Version alignment with harness **6.3.0**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.3.0**.
+
 ## [6.2.0] - 2026-12-23
 
 ### Changed
