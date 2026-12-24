@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { scaffoldHarness } from "@mstar-harness/engine/application";
-import { CollaborationIdentityError, CoordinationError, detectHost, emitGitignoreSnippet, GLOBAL_CONFIG_DIR, HarnessLayoutKeyRetiredError, hasHarnessRootDeclaration, LanguageConfigError, LOCAL_CONFIG_FILE, readMainWorktree, resolveAdrDir, resolveCollaborationLocation, resolveHarnessDir, resolveIterationDir, resolveKnowledgeDir, resolveLanguagePreferences, resolveNotesDir, resolvePlanDir, resolveProcessHarnessDir, resolveProjectRoot as projectRootFrom, resolveReviewDir, resolveScaffoldDirs, resolveSddDir, resolveSkillRoot, resolveSpecsDir, resolveTrackedResultDir, resolveWorkflowDir, validateLanguageConfigForWrite, writeProcessLanguageConfig } from "@mstar-harness/engine/kernel";
+import { CollaborationIdentityError, CoordinationError, detectHost, emitGitignoreSnippet, GLOBAL_CONFIG_DIR, HarnessLayoutKeyRetiredError, hasHarnessRootDeclaration, HOST_IDS, LanguageConfigError, LOCAL_CONFIG_FILE, readMainWorktree, resolveAdrDir, resolveCollaborationLocation, resolveHarnessDir, resolveIterationDir, resolveKnowledgeDir, resolveLanguagePreferences, resolveNotesDir, resolvePlanDir, resolveProcessHarnessDir, resolveProjectRoot as projectRootFrom, resolveReviewDir, resolveScaffoldDirs, resolveSddDir, resolveSkillRoot, resolveSpecsDir, resolveTrackedResultDir, resolveWorkflowDir, TOOL_SIGNALS, validateLanguageConfigForWrite, writeProcessLanguageConfig } from "@mstar-harness/engine/kernel";
 import type { CollaborationLocation, HostId, ProcessLanguage, StoreContext, ToolSignal } from "@mstar-harness/engine/kernel";
 import { checkPathOwnership, isResultPath, nearestExistingDir, pathOwnershipWarning, probeCheckoutRoot, probePathOwnership, setArtifactStore, createFsStore } from "@mstar-harness/engine/workflow";
 import type { PathOwnershipFinding, PathOwnershipTarget, PathOwnershipWarning } from "@mstar-harness/engine/workflow";
@@ -41,14 +41,8 @@ import { diagnoseOpencodeV2Host, OPENCODE_V2_NODE_FLOOR } from "../host-health/o
 import { compareSemver } from "../host-health/version-compare.js";
 
 const doctorTargets = DOCTOR_TARGETS;
-const hostSignals = [
-  "run_subagent", "read_subagent", "message_user", "devin_*",
-  "invoke_subagent", "define_subagent", "manage_subagents", "ask_question", "update_steps",
-  "subagent_type", "question", "task_subagent", "task_agent_batch", "ask", "hub", "subagent",
-  "team_task_create", "Agent", "AgentSwarm", "AskUserQuestion", "EnterPlanMode", "TodoWrite", "plan_slash", "goal",
-  "functions.*", "tool_search", "qoder", "stepcode", "cron_create", "create_goal",
-] as const;
-const hostIds = ["opencode", "omp", "pi", "dsh", "cursor", "codex", "kimi", "zcode", "devin", "agy", "qoder", "stepcode"] as const;
+const hostSignals = TOOL_SIGNALS;
+const hostIds = HOST_IDS;
 const harnessRepoPath = path.join(os.homedir(), ".mstar", "harness");
 const agentsTemplate = `# AGENTS.md — .agents/ (harness layer)
 

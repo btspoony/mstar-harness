@@ -214,7 +214,8 @@ function validateDispatchEntry(
   const fields = parseAssignmentFieldsFromFrontmatter(entries);
   const declaredRole = normalizeAssignmentRole(fields.executeAs ?? "");
   const targetRole = normalizeAssignmentRole(entry.agent);
-  if (declaredRole !== "" && targetRole !== declaredRole) {
+  // see docs/knowledge/architecture-patterns/assignment-file-carrier.md - omp tasks[].agent is optional; validate parity only when supplied.
+  if (declaredRole !== "" && targetRole !== "" && targetRole !== declaredRole) {
     return {
       violations: [{
         ok: false,

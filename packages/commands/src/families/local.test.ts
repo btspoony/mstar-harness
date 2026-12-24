@@ -43,6 +43,20 @@ describe("local (peer-owned) family navigation", () => {
     expect(result.status).toBe("ok");
     assertClassifiedEnvelope(result);
   });
+
+  test("host.detect accepts the claude signal from TOOL_SIGNALS", async () => {
+    const result = await executeLocalCommand("host.detect", { signals: "claude" }, context());
+    expect(result.status).toBe("ok");
+    if (result.status !== "ok") return;
+    expect(result.data).toMatchObject({ host: "claude" });
+  });
+
+  test("host.skill-root accepts the claude host from HOST_IDS", async () => {
+    const result = await executeLocalCommand("host.skill-root", { host: "claude", skill: "drt" }, context());
+    expect(result.status).toBe("ok");
+    if (result.status !== "ok") return;
+    expect((result.data as { root: string }).root).toContain("drt");
+  });
 });
 
 function tempRepo(prefix: string): string {
