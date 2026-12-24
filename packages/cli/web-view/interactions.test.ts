@@ -682,6 +682,121 @@ describe("decisions.ts staleness, superseding, and system label localization", (
   });
 });
 
+describe("app.ts decided receipt colors and stale target banner", () => {
+  type ReceiptCardRuntime = {
+    state: {
+      locale: Locale;
+      decisions: Array<ViewPendingDecision & { id: string }>;
+      receipts: Array<Record<string, unknown>>;
+      apiMode: boolean;
+      serverPending: Set<string>;
+      editing: Set<string>;
+    };
+    renderDecisionCard: (decision: ViewPendingDecision & { id: string }) => string;
+  };
+
+  function getReceiptRuntime(): ReceiptCardRuntime {
+    const runtime = (globalThis as { __mstarViewTest?: ReceiptCardRuntime }).__mstarViewTest;
+    if (!runtime) throw new Error("app runtime not exposed for non-browser tests");
+    return runtime;
+  }
+
+  function renderWithReceipt(
+    rt: ReceiptCardRuntime,
+    kind: ViewPendingDecision["kind"],
+    action: string,
+    targetRevision: string,
+    receiptTargetRevision = targetRevision,
+  ): string {
+    const decision: ViewPendingDecision & { id: string } = {
+      id: `notes:2026-12-23/demo::${action}`,
+      bundleId: "notes:2026-12-23/demo",
+      decisionKey: action,
+      targetRevision,
+      kind,
+      title: "Approval decision",
+      prompt: "Review target",
+      options: [],
+    };
+    rt.state.decisions = [decision];
+    rt.state.receipts = [
+      {
+        id: "OD-001",
+        recordId: "rec-1",
+        decisionId: decision.id,
+        bundleId: decision.bundleId,
+        targetRevision: receiptTargetRevision,
+        action,
+        note: "",
+        timestamp: "2026-12-25T00:00:00Z",
+        status: "active",
+      },
+    ];
+    return rt.renderDecisionCard(decision);
+  }
+
+  test("colors decided request-changes and request-revision receipts with warning and approve with success", () => {
+    const rt = getReceiptRuntime();
+    const prev = {
+      locale: rt.state.locale,
+      decisions: rt.state.decisions,
+      receipts: rt.state.receipts,
+      apiMode: rt.state.apiMode,
+      serverPending: rt.state.serverPending,
+      editing: rt.state.editing,
+    };
+    rt.state.locale = "en";
+    rt.state.apiMode = false;
+    rt.state.serverPending = new Set();
+    rt.state.editing = new Set();
+    try {
+      const changesHtml = renderWithReceipt(rt, "approval", "request-changes", "r1");
+      expect(changesHtml).toContain("color:var(--ms-warning);");
+      expect(changesHtml).not.toContain("color:var(--ms-success);");
+
+      const revisionHtml = renderWithReceipt(rt, "lock", "request-revision", "r1");
+      expect(revisionHtml).toContain("color:var(--ms-warning);");
+      expect(revisionHtml).not.toContain("color:var(--ms-success);");
+
+      const approveHtml = renderWithReceipt(rt, "approval", "approve", "r1");
+      expect(approveHtml).toContain("color:var(--ms-success);");
+      expect(approveHtml).not.toContain("color:var(--ms-warning);");
+    } finally {
+      rt.state.locale = prev.locale;
+      rt.state.decisions = prev.decisions;
+      rt.state.receipts = prev.receipts;
+      rt.state.apiMode = prev.apiMode;
+      rt.state.serverPending = prev.serverPending;
+      rt.state.editing = prev.editing;
+    }
+  });
+
+  test("renders stale banner when an r1 receipt meets an r1+p2 target revision", () => {
+    const rt = getReceiptRuntime();
+    const prev = {
+      decisions: rt.state.decisions,
+      receipts: rt.state.receipts,
+      apiMode: rt.state.apiMode,
+      serverPending: rt.state.serverPending,
+      editing: rt.state.editing,
+    };
+    rt.state.apiMode = false;
+    rt.state.serverPending = new Set();
+    rt.state.editing = new Set();
+    try {
+      const html = renderWithReceipt(rt, "approval", "approve", "r1+p2", "r1");
+      expect(html).toContain('class="d-stale-banner"');
+      expect(html).toContain("r1+p2");
+    } finally {
+      rt.state.decisions = prev.decisions;
+      rt.state.receipts = prev.receipts;
+      rt.state.apiMode = prev.apiMode;
+      rt.state.serverPending = prev.serverPending;
+      rt.state.editing = prev.editing;
+    }
+  });
+});
+
 describe("state.ts SSE packet refresh preservation", () => {
   type RefreshState = {
     activePacketId: string | null;

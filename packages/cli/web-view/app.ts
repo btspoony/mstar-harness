@@ -243,6 +243,14 @@ function fileBasename(relPath: string): string {
   return parts[parts.length - 1] || relPath;
 }
 
+function fileRevisionBadge(item: ClientViewFile): string | null {
+  if (!item.revision) return null;
+  const match = /(?:^|[-_.\s])p(\d+)$/i.exec(item.revision);
+  if (match) return `p${Number(match[1])}`;
+  const stem = fileBasename(item.relPath).replace(/\.[^.]+$/, "");
+  return item.revision === stem ? null : item.revision;
+}
+
 const CHECKOUT_DOC: ViewRenderedDocument = {
   frontmatter: { goal: "G2", revision: "r3", prototype: "p2" },
   toc: [
@@ -888,8 +896,10 @@ function renderCurrentPacketRailHtml(): string {
       : "";
   const groups = groupPacketFiles(pkt.relPath, pkt.files);
   const labels = packetFileLabels(pkt.relPath, pkt.files);
-  const renderFile = (item: ClientViewFile) =>
-    `<button type="button" class="packet-file-btn${item.relPath === state.activeFileRel ? " is-active" : ""}" title="${esc(item.relPath)}" data-select-file="${esc(pkt.bundleId)}|${esc(item.relPath)}"><span class="packet-file-label">${esc(labels.get(item.relPath) ?? fileBasename(item.relPath))}</span>${item.revision ? `<span class="mono">${esc(item.revision)}</span>` : ""}</button>`;
+  const renderFile = (item: ClientViewFile) => {
+    const revBadge = fileRevisionBadge(item);
+    return `<button type="button" class="packet-file-btn${item.relPath === state.activeFileRel ? " is-active" : ""}" title="${esc(item.relPath)}" data-select-file="${esc(pkt.bundleId)}|${esc(item.relPath)}"><span class="packet-file-label">${esc(labels.get(item.relPath) ?? fileBasename(item.relPath))}</span>${revBadge ? `<span class="mono">${esc(revBadge)}</span>` : ""}</button>`;
+  };
   const processOpen = isProcessGroupOpen(state.processGroupsOpen, pkt.bundleId, groups.process, state.activeFileRel);
   const filesHtml = `<div class="rail-section">
     <div class="rail-section-label">${esc(dict.filesInPacket)}</div>
@@ -958,8 +968,10 @@ function renderSidebar(): void {
       if (active) {
         const groups = groupPacketFiles(pkt.relPath, pkt.files);
         const labels = packetFileLabels(pkt.relPath, pkt.files);
-        const renderFile = (item: ClientViewFile) =>
-          `<button type="button" class="packet-file-btn${item.relPath === state.activeFileRel ? " is-active" : ""}" title="${esc(item.relPath)}" data-select-file="${esc(pkt.bundleId)}|${esc(item.relPath)}"><span class="packet-file-label">${esc(labels.get(item.relPath) ?? fileBasename(item.relPath))}</span>${item.revision ? `<span class="mono">${esc(item.revision)}</span>` : ""}</button>`;
+        const renderFile = (item: ClientViewFile) => {
+          const revBadge = fileRevisionBadge(item);
+          return `<button type="button" class="packet-file-btn${item.relPath === state.activeFileRel ? " is-active" : ""}" title="${esc(item.relPath)}" data-select-file="${esc(pkt.bundleId)}|${esc(item.relPath)}"><span class="packet-file-label">${esc(labels.get(item.relPath) ?? fileBasename(item.relPath))}</span>${revBadge ? `<span class="mono">${esc(revBadge)}</span>` : ""}</button>`;
+        };
         const processOpen = isProcessGroupOpen(state.processGroupsOpen, pkt.bundleId, groups.process, state.activeFileRel);
         files = `<div class="packet-files">${groups.primary.map(renderFile).join("")}${
           groups.process.length
@@ -1040,9 +1052,11 @@ function renderDecisionCard(decision: DecisionItem): string {
     ? d.options.find((option) => option.id === receipt.selectedOption)?.label ?? receipt.selectedOption
     : undefined;
   if (!formOpen) {
+    const receiptColor =
+      receipt?.action === "request-changes" || receipt?.action === "request-revision" ? "var(--ms-warning)" : "var(--ms-success)";
     return `<div class="${cls}" id="dcard-${esc(d.id)}">${head}${rationale}
       <div class="d-actions"><div>
-        <div style="font-weight:600;color:var(--ms-success);">${esc(actionDisplayLabel(receipt?.action ?? ""))}${chosenOption ? ` — ${esc(chosenOption)}` : ""}${receipt?.note ? `<div class="d-rationale">“${esc(receipt.note)}”</div>` : ""}</div>
+        <div style="font-weight:600;color:${receiptColor};">${esc(actionDisplayLabel(receipt?.action ?? ""))}${chosenOption ? ` — ${esc(chosenOption)}` : ""}${receipt?.note ? `<div class="d-rationale">“${esc(receipt.note)}”</div>` : ""}</div>
         <div class="d-receipt"><span>${esc(receipt?.id ?? "")}</span><span>·</span><span>${esc(receipt?.targetRevision ?? "")}</span><span>·</span><span>${esc(receipt?.timestamp ?? "")}</span></div>
       </div><button type="button" class="btn btn-sm" data-d-revise="${esc(d.id)}"${locked ? " disabled" : ""}>${esc(dict.revise)}</button></div>
       ${historyLine}</div>`;
@@ -2750,6 +2764,7 @@ if (typeof document === "undefined") {
       renderEvidenceBar,
       renderEvidenceSection,
       renderCurrentPacketRailHtml,
+      renderDecisionCard,
       renderMainHeaderActions,
       renderRefusalHtml,
       buildDeeplinkUrl,

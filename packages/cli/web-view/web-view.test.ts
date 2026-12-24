@@ -55,8 +55,12 @@ type ViewAppRuntime = {
     splitView: boolean;
     protoWidth: "fit" | 1440 | 768 | 390;
     docs: Map<string, ViewRenderedDocument>;
+    packets: ClientPacket[];
+    activePacketId: string;
+    activeFileRel: string;
   };
   renderPrototypeViewer: (packet: ClientPacket, file: ClientViewFile) => string;
+  renderCurrentPacketRailHtml: () => string;
   makeFixturePackets: () => ClientPacket[];
   makeFixtureDecisions: () => Array<{ id: string; bundleId: string }>;
   isProcessGroupOpen: (
@@ -593,6 +597,56 @@ describe("app.ts sidebar process-file group state", () => {
     expect(manualClose).not.toBe(manualOpen);
     expect(manualClose.has("verify-ui")).toBe(false);
     expect(manualClose.has("existing")).toBe(true);
+  });
+});
+
+describe("app.ts sidebar revision badges", () => {
+  test("renders short pN badge for prefixed prototype stems and omits duplicate stem badge in rail sidebar", () => {
+    const runtime = globalThis.__mstarViewTest;
+    if (!runtime) throw new Error("app runtime not exposed for non-browser tests");
+    const prevPackets = runtime.state.packets;
+    const prevActivePacketId = runtime.state.activePacketId;
+    const prevActiveFileRel = runtime.state.activeFileRel;
+    const packet: ClientPacket = {
+      root: "notes",
+      bundleId: "notes:2026-12-23/badges",
+      title: "Badges",
+      relPath: "2026-12-23/badges",
+      pendingCount: 0,
+      files: [
+        {
+          relPath: "2026-12-23/badges/prototypes/provider-model-picker-p2.html",
+          kind: "prototype",
+          revision: "provider-model-picker-p2",
+        },
+        { relPath: "2026-12-23/badges/digest.md", kind: "markdown", revision: "digest" },
+      ],
+    };
+    runtime.state.packets = [packet];
+    runtime.state.activePacketId = packet.bundleId;
+    runtime.state.activeFileRel = packet.files[0]!.relPath;
+    try {
+      const html = runtime.renderCurrentPacketRailHtml();
+      const buttonFor = (relPath: string): string => {
+        const marker = `data-select-file="${packet.bundleId}|${relPath}"`;
+        const idx = html.indexOf(marker);
+        expect(idx).toBeGreaterThan(-1);
+        const start = html.lastIndexOf("<button", idx);
+        return html.slice(start, html.indexOf("</button>", idx) + "</button>".length);
+      };
+      const protoButton = buttonFor(packet.files[0]!.relPath);
+      expect(protoButton).toContain('<span class="packet-file-label">provider-model-picker-p2.html</span>');
+      expect(protoButton).toContain('<span class="mono">p2</span>');
+      expect(protoButton).not.toContain('<span class="mono">provider-model-picker-p2</span>');
+
+      const digestButton = buttonFor("2026-12-23/badges/digest.md");
+      expect(digestButton).toContain('<span class="packet-file-label">digest.md</span>');
+      expect(digestButton).not.toContain('class="mono"');
+    } finally {
+      runtime.state.packets = prevPackets;
+      runtime.state.activePacketId = prevActivePacketId;
+      runtime.state.activeFileRel = prevActiveFileRel;
+    }
   });
 });
 
