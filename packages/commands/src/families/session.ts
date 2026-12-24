@@ -127,7 +127,7 @@ function attestationParserCause(error: unknown): string {
     // By role: the operand an "Unexpected …" / "Unrecognized …" clause names is
     // the submitted source token — Node's `Unexpected token 'F'`, Bun's
     // `Unexpected identifier "<token>"` and Bun's `Unrecognized token '@'` — so
-    // it goes whatever the quote style, while the category words that classify
+    // it goes whatever its quote style, while the category words that classify
     // the failure survive.
     // see packages/commands/test/session-workflow.test.ts
     .replace(/((?:Unexpected|Unrecognized|Unrecognised)\s+(?:token|identifier|number|string|character|end of input)\s+)(?:'[^']*'|"[^"]*")/gi, "$1")
