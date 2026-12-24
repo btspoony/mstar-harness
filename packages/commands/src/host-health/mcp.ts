@@ -24,8 +24,6 @@ function record(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-/** Bound for a version probe: a wedged PATH wrapper is force-killed at the
- * deadline (SIGTERM ignore-safe) instead of blocking the doctor run. */
 const NODE_PROBE_TIMEOUT_MS = 5_000;
 
 /** Probe the `node` executable on PATH — the runtime every host MCP config's
@@ -61,7 +59,8 @@ export function probePathNodeRuntime(timeoutMs = NODE_PROBE_TIMEOUT_MS): { versi
  * each config launches `npx`, which runs the Node-shebang bin with the `node`
  * executable on PATH — so the probe reads THAT executable, never a version
  * emulated by whatever process happens to run the doctor. An empty version
- * means the launch's `node` could not be verified (unverified, not aligned). */
+ * means the launch's `node` could not be verified (unverified, not aligned).
+ * see packages/commands/test/mcp-health.test.ts */
 function actualRuntime(): McpRuntime {
   const probe = probePathNodeRuntime();
   return probe.unverifiedCause === null
@@ -69,11 +68,6 @@ function actualRuntime(): McpRuntime {
     : { version: "", unverifiedCause: probe.unverifiedCause };
 }
 
-/**
- * Each host's MCP config file path (relative to the host's config root).
- * The doctor checks that the config exists and contains a valid mstar entry
- * referencing `npx @mstar-harness/cli mcp`.
- */
 const HOST_MCP_CONFIGS: Record<Exclude<HostTarget, "dsh">, { configFile: string; format: "mcpServers" | "mcp" | "toml" }> = {
   omp: { configFile: ".omp/mcp.json", format: "mcpServers" },
   opencode: { configFile: path.join(".config", "opencode", "opencode.json"), format: "mcp" },
@@ -94,7 +88,8 @@ function isCliSpec(value: unknown): boolean {
  * `command` array) and the argv that follows contains `@mstar-harness/cli`
  * then the `mcp` subcommand. An `npx` buried mid-argv (a different
  * executable's argument) does not launch the server and must not read as
- * aligned. */
+ * aligned.
+ * see packages/commands/test/mcp-health.test.ts */
 function isNpxMstarLaunch(entry: unknown, expectedVersion?: string | null): boolean {
   const e = record(entry);
   if (e === null) return false;
@@ -107,13 +102,7 @@ function isNpxMstarLaunch(entry: unknown, expectedVersion?: string | null): bool
   return cli !== -1 && (!expectedVersion || argv[cli] === `@mstar-harness/cli@${expectedVersion}`) && argv[cli + 1] === "mcp";
 }
 
-/** Structured check of the Codex TOML: the `[mcp_servers.mstar]` table
- * specifically (not any server) whose command/args launch
- * `npx @mstar-harness/cli mcp`. Basic TOML strings may be single- or
- * double-quoted. */
 function codexMstarServerPresent(content: string): boolean {
-  // A commented-out table (`# [mcp_servers.mstar] ...`) cannot launch
-  // anything: strip comment lines before scanning for the table body.
   const active = content.split("\n").filter((line) => !/^\s*#/.test(line)).join("\n");
   const table = /\[mcp_servers\.([A-Za-z0-9_-]+)\]([\s\S]*?)(?=\n\[|$)/g;
   for (const match of active.matchAll(table)) {
@@ -129,21 +118,17 @@ function codexMstarServerPresent(content: string): boolean {
   return false;
 }
 
-/** One basic TOML string value (`key = "..."` or `key = '...'`). */
 function tomlString(body: string, key: string): string | null {
   const match = new RegExp(`${key}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`).exec(body);
   return match === null ? null : match[1] ?? match[2] ?? null;
 }
 
-/** A basic TOML array-of-strings value (`key = ["a", 'b']`). */
 function tomlStringArray(body: string, key: string): string[] {
   const match = new RegExp(`${key}\\s*=\\s*\\[([^\\]]*)\\]`).exec(body);
   if (match === null) return [];
   return [...match[1]!.matchAll(/"([^"]*)"|'([^']*)'/g)].map((m) => m[1] ?? m[2] ?? "");
 }
 
-/** Drop each line's tail after the first `#` that sits outside a quoted
- * string, so inline comments cannot supply `command`/`args` values. */
 function stripTomlInlineComments(body: string): string {
   return body.split("\n").map((line) => {
     let inString = false;
@@ -160,7 +145,8 @@ function stripTomlInlineComments(body: string): string {
 /** Anchor package.json files the dsh loader resolves plugins from, in
  * `resolveBundleDir` order: the owning `@deepseek-ai/dsh` installation
  * (found by walking up from the real `dsh` executable — no layout
- * assumption), then the profile package itself. */
+ * assumption), then the profile package itself.
+ * see packages/commands/test/mcp-health.test.ts */
 function dshResolutionAnchors(profileDir: string): string[] {
   const anchors: string[] = [];
   const bin = dshBinRealPath();
@@ -172,8 +158,6 @@ function dshResolutionAnchors(profileDir: string): string[] {
   return anchors;
 }
 
-/** The nearest ancestor package.json whose `name` matches, walking up from
- * `startDir`. */
 function packageJsonNamed(startDir: string, name: string): string | null {
   let dir = startDir;
   for (;;) {
@@ -188,7 +172,6 @@ function packageJsonNamed(startDir: string, name: string): string | null {
   }
 }
 
-/** Real path of the first executable `dsh` on PATH. */
 function dshBinRealPath(): string | null {
   for (const prefix of (process.env.PATH ?? "").split(delimiter)) {
     if (prefix === "") continue;
@@ -211,7 +194,8 @@ function dshBinRealPath(): string | null {
  * A module-resolution probe is unusable here: Bun's resolver falls back to
  * its global install cache, which would report a bridge that no dsh profile
  * can actually load. pnpm/workspace layouts surface as symlinks, which
- * existsSync follows. */
+ * existsSync follows.
+ * see packages/commands/test/mcp-health.test.ts */
 function bridgePluginResolves(profileDir: string): boolean {
   const segments = ["@deepseek-ai", "dsh-mcp-client"];
   for (const anchor of dshResolutionAnchors(profileDir)) {
@@ -231,7 +215,8 @@ function bridgePluginResolves(profileDir: string): boolean {
  * bundle order, patch layering, `resolution.entries` interception and both
  * install anchors — surfaces the doctor cannot re-implement faithfully. A
  * mounted `@deepseek-ai/dsh-mcp-client` row in that dump is authoritative;
- * a `disabled: true` row or no row at all reads as unavailable. */
+ * a `disabled: true` row or no row at all reads as unavailable.
+ * see packages/commands/test/mcp-health.test.ts */
 function diagnoseDshMcp(profileDir: string, runtimeFloor: string, runtimeError: string | null): McpTargetHealth {
   const runtimePrefix: Pick<McpTargetHealth, "runtimeFloor"> = { runtimeFloor };
   const withError = (errors: string[]): readonly string[] => (runtimeError === null ? errors : [...errors, runtimeError]);
@@ -264,6 +249,7 @@ function diagnoseDshMcp(profileDir: string, runtimeFloor: string, runtimeError: 
   // (name, config, a `disabled: true` flag) belongs to that row's block. The
   // mstar row is the bridge entry under the `mstar` server name — another
   // DSH MCP server reusing the client package does not satisfy health.
+  // see packages/commands/test/mcp-health.test.ts
   const rowBlock = dump.split(/^(?=- )/m).find((block) => block.includes("@deepseek-ai/dsh-mcp-client") && /^\s+serverName:\s*mstar\s*$/m.test(block));
   if (rowBlock === undefined) {
     return {
@@ -291,6 +277,7 @@ function diagnoseDshMcp(profileDir: string, runtimeFloor: string, runtimeError: 
   // (upstream resolveBundleDir): the owning dsh installation first, then the
   // profile package; Node's ancestor walk inside each anchor covers the
   // parent layers.
+  // see packages/commands/test/mcp-health.test.ts
   if (!bridgePluginResolves(profileDir)) {
     return {
       target: "dsh",
@@ -331,9 +318,6 @@ export function diagnoseMcpTarget(
     ompPluginConfig?: string;
     expectedCliVersion?: string | null;
     requireNestedV2Shape?: boolean;
-    /** Exact, executable recovery commands for the other scope's config file.
-     * Direct callers that don't know the current scope get both concrete
-     * scope commands spelled out (the in-function defaults below). */
     otherScopeDoctorCommand?: string;
     otherScopeInitCommand?: string;
   } = {},
@@ -392,6 +376,7 @@ export function diagnoseMcpTarget(
     }
     // `JSON.parse("null")` succeeds but is not a config object — a bare null,
     // array or scalar must read as mismatch, never fall through to aligned.
+    // see packages/commands/test/mcp-health.test.ts
     if (!parseFailed && parsed === null) errors.push(`MCP config ${configDisplay} is not a JSON object.`);
     if (parsed !== null) {
       const mcpConfig = format === "mcp" ? record(parsed.mcp) : null;
@@ -408,6 +393,7 @@ export function diagnoseMcpTarget(
       // The pinned V2 schema allows only `timeout` and `servers` at the `mcp`
       // level: a config mixing nested rows with legacy flat rows is rejected
       // by OpenCode itself, so doctor must never report it aligned.
+      // see packages/cli/test/command-adapter.test.ts
       const mixedMcpShapes = target === "opencode"
         && hasNestedV2Shape
         && Object.keys(mcpConfig!).some((key) => key !== "timeout" && key !== "servers");
@@ -420,6 +406,7 @@ export function diagnoseMcpTarget(
       // decodes the server only from `mcp.servers`, so a legacy flat
       // `mcp.<server>` row can never be healthy under v2 even though the
       // V1-tolerant fallback would read it as aligned.
+      // see packages/commands/test/opencode-v2-health.test.ts
       const legacyFlatBlocked = options.requireNestedV2Shape === true
         && target === "opencode"
         && !hasNestedV2Shape;
