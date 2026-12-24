@@ -219,9 +219,7 @@ export function draftAfterWrite<T>(
  * pre-empted by a disabled control.
  */
 export type MilestoneWriteSurface = {
-  /** True while one write is in flight; every control is disabled. */
   busy: boolean;
-  /** The store's own refusal message, verbatim, or `null`. */
   refusal: string | null;
   /**
    * Whether the operator's typed draft survives the write that just settled. see packages/ui/design-system/prototype.html
@@ -233,9 +231,8 @@ export type MilestoneWriteSurface = {
   keepDraft?: boolean;
   create: (input: { name: string; effortSessions: number | null; ordinal: number }) => void;
   update: (milestoneId: string, patch: { name?: string; effortSessions?: number | null; status?: string }) => void;
-  /** `milestoneId: null` is the unassign. */
+  /** `milestoneId: null` is the unassign. see packages/ui/src/screens/milestones-screens.test.tsx */
   assign: (issueId: string, issueRevision: number, milestoneId: string | null) => void;
-  /** Remove one milestone; the engine refuses a non-empty one in place. */
   remove: (milestoneId: string) => void;
 };
 
@@ -531,7 +528,8 @@ function MilestoneBlock(props: {
         {/* The name truncates on the flex item itself. Wrapping it in an inline-block
             `.trunc` cost 2px of alignment against the sibling status and date, because an
             inline-block's baseline is its content's bottom edge and this line aligns on
-            baselines. A block-level flex child ellipses with no such trade-off. */}
+            baselines. A block-level flex child ellipses with no such trade-off.
+            see packages/ui/design-system/prototype.html */}
         <span className={"milestone-block-name"} title={milestone.name} tabIndex={0}>
           {milestone.name}
         </span>
@@ -539,7 +537,7 @@ function MilestoneBlock(props: {
         <span className={"detail-meta"} data-ms-effort={milestone.effortSessions ?? ""}>
           {milestone.effortSessions === null ? copy.unestimated : copy.effort(milestone.effortSessions)}
         </span>
-        {/* The prototype prints four tallies, each a number over its label. */}
+        {/* The prototype prints four tallies, each a number over its label. see packages/ui/design-system/prototype.html */}
         <span className={"milestone-block-counts"}>
           {[
             ["open", milestone.counts.open, copy.countLabels.open],
@@ -558,6 +556,7 @@ function MilestoneBlock(props: {
         // The prototype's assignment row: one compact id chip per issue, toned by its
         // disposition, and the rest folded into `+N <disposition>`. The title stays on
         // the issue's own screen — this row answers "which issues", not "what are they".
+        // see packages/ui/design-system/prototype.html
         <div className="assigned">
           {assignedChips(milestone.issues).shown.map((issue) => {
             const chip = (
@@ -677,6 +676,7 @@ function MilestoneCreateForm(props: { writes: MilestoneWriteSurface; nextOrdinal
  * counts every other disposition (`+5 retired`, `+2 resolved`); the fold is a summary of
  * settled work, never an overflow indicator. A milestone whose open set is long lists all
  * of it — the row wraps, which is what the prototype's own CSS does.
+ * see packages/ui/design-system/prototype.html
  */
 function assignedChips(issues: readonly { id: string; title: string; disposition: string; revision: number }[]): {
   shown: readonly { id: string; title: string; disposition: string; revision: number }[];
@@ -698,6 +698,7 @@ function assignedChips(issues: readonly { id: string; title: string; disposition
  * names come from the prototype's own CSS (`.tone-open`, `.tone-resolved`), so the class
  * is the disposition word itself when the sheet knows it. `Tone` has no `open`/`resolved`
  * members, which is why this returns a bare string the row interpolates.
+ * see packages/ui/design-system/prototype.html
  */
 function dispositionTone(disposition: string): string {
   return disposition === "resolved" || disposition === "open" ? disposition : "neutral";
@@ -806,7 +807,7 @@ function MilestoneWrites(props: { writes?: MilestoneWriteSurface; nextOrdinal: n
   return (
     <>
       {/* The store's own refusal, verbatim, until the next write or reload
-          replaces it (contract C1: the client rewords nothing). */}
+          replaces it. see packages/ui/src/screens/milestones-screens.test.tsx */}
       {writes.refusal === null ? null : (
         <p className="muted t-12" role="alert" data-ms-write-refusal="">
           {props.copy.writes.refusalLead} {writes.refusal}
@@ -894,6 +895,7 @@ function MilestonesArm(props: {
       );
     // A pending read has no subject state yet: rendering no arm is the honest
     // answer, because an arm would claim a state the transport has not reached.
+    // see packages/ui/src/screens/milestones-screens.test.tsx
     case "loading":
       return null;
   }
