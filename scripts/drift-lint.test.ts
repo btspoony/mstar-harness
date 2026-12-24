@@ -4320,19 +4320,21 @@ describe("Guard 22 terminology consistency", () => {
       );
       writeDoc(dir, "README.md", "Return Blocked to pm when stuck.");
       writeDoc(dir, "docs/runtime-reference.md", "Escalate Blocked to the owning mgr / pm on conflict.");
+      writeDoc(dir, "docs/specs/sample.md", "Blocked -> mgr or Blocked 时回报 mgr");
       writeDoc(dir, "rules/mstar-entry.mdc", "Closure: lead");
 
       const result = checkTerminologyConsistency(dir);
       const joined = result.failures.join("\n");
-      expect(result.failures.length).toBe(7);
+      expect(result.failures.length).toBe(8);
       expect(joined).toContain("skills/sample/SKILL.md:1 [middle-layer]");
       expect(joined).toContain("skills/sample/SKILL.md:2 [layer-2-issue]");
       expect(joined).toContain("skills/sample/SKILL.md:3 [layer-2-issue]");
       expect(joined).toContain("skills/sample/SKILL.md:4 [pm-iteration-identity]");
       expect(joined).toContain("README.md:1 [blocked-to-lead]");
       expect(joined).toContain("docs/runtime-reference.md:1 [blocked-to-lead]");
+      expect(joined).toContain("docs/specs/sample.md:1 [blocked-to-lead]");
       expect(joined).toContain("rules/mstar-entry.mdc:1 [closure-lead]");
-      expect(joined).toContain("(see CONCEPTS.md)");
+      expect(joined).toContain("(see CONCEPTS.md § Identity and entry vocabulary)");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -4398,6 +4400,8 @@ describe("Guard 22 terminology consistency", () => {
           "File plan-scoped issues for follow-up.",
           "Use pm identity via the pm-iteration entry.",
           "Return Blocked to the dispatcher when stuck.",
+          "Return Blocked to the dispatcher (never to pm).",
+          "Blocked tasks escalate to pm-iteration when multi-plan.",
           "Closure: layer0",
         ].join("\n"),
       );

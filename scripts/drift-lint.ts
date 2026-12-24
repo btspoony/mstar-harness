@@ -3699,7 +3699,7 @@ export const RETIRED_TERMINOLOGY_RULES: readonly RetiredTerminologyRule[] = [
   },
   {
     id: "layer-2-issue",
-    pattern: /(?<!retired\s")(?<!retired\s`)\bLayer\s+2\s+(?:plan-scoped\s+)?issues?\b/i,
+    pattern: /(?<!\bretired\s")(?<!\bretired\s`)\bLayer[\s-]+2\s+(?:plan-scoped\s+)?issues?\b/i,
     replacement: "plan-scoped issues",
   },
   {
@@ -3709,7 +3709,8 @@ export const RETIRED_TERMINOLOGY_RULES: readonly RetiredTerminologyRule[] = [
   },
   {
     id: "blocked-to-lead",
-    pattern: /\bBlocked\b[^\n.]{0,35}(?:to\s+(?:the\s+)?(?:owning\s+)?(?:`?pm`?|PM|`?mgr`?\s*\/\s*`?pm`?)|回报\s*`?pm`?)/i,
+    pattern:
+      /\bBlocked\b[^\n.]{0,35}(?:(?<!\bnever\s)(?<!\bnot\s)(?<!\bhardcoded\s)\bto\s+(?:the\s+)?(?:owning\s+)?(?:`?(?:pm|mgr)`?\s*\/\s*`?(?:pm|mgr)`?|`?(?:pm|mgr)`?)(?![a-zA-Z0-9_-])|(?:→|->)\s*`?(?:pm|mgr)`?(?![a-zA-Z0-9_-])|(?:回报|返回)\s*`?(?:pm|mgr)`?(?![a-zA-Z0-9_-]))/i,
     replacement: "Blocked to the dispatcher",
   },
   {
@@ -3801,7 +3802,7 @@ export function checkTerminologyConsistency(
         const match = rule.pattern.exec(line);
         if (match) {
           failures.push(
-            `Guard 22 terminology: ${rel}:${i + 1} [${rule.id}] "${match[0]}" - use ${rule.replacement} (see CONCEPTS.md)`,
+            `Guard 22 terminology: ${rel}:${i + 1} [${rule.id}] "${match[0]}" - use ${rule.replacement} (see CONCEPTS.md § Identity and entry vocabulary)`,
           );
         }
       }

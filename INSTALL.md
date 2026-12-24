@@ -649,7 +649,7 @@ Per-host default entries and session-identity declarations are governed by `msta
 | All other supported hosts | None (no auto-loaded default entry) | `MSTAR_SESSION_IDENTITY` (or invoke the entry skill explicitly) |
 
 - **Environment declaration:** set `MSTAR_SESSION_IDENTITY` to `orche`, `mgr`, `pm`, `drt`, or `pm+orche` when launching a session. On `dsh`, an explicit `Config.dispatchBinding` takes precedence on root sessions (explicit `''` fails closed; authorized direct `mgr` child sessions always resolve to `mgr`).
-- **Composite caller identity (`pm+orche`):** in environments without a separate `orche` orchestrator session, explicitly declare `MSTAR_SESSION_IDENTITY=pm+orche` (or `dsh` `Config.dispatchBinding: "pm+orche"`) to authorize `pm` to spawn `mgr`. `pm+orche` is a **caller identity only** — wire actors remain `pm | mgr | orchestr`.
+- **Composite caller identity (`pm+orche`):** in environments without a separate `orche` orchestrator session, explicitly declare `MSTAR_SESSION_IDENTITY=pm+orche` (or `dsh` `Config.dispatchBinding: "pm+orche"`) to authorize `pm` to spawn `mgr`. `pm+orche` is a **caller identity only** — wire actors remain `pm | mgr | orche`.
 - **Single source of truth:** see `skills/mstar-dispatch-gates/SKILL.md` for the full identity permission matrix, anti-recursion rules, and `dispatch.target.mgr-unauthorized` recovery.
 
 ## Plugin newer than CLI

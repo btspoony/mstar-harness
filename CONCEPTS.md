@@ -56,7 +56,7 @@ The implementer-side capacity contract field on a canonical Assignment — the f
 Single glossary for Morning Star execution identities, entries, roles, and layer labels. Runtime permission enforcement belongs in `mstar-dispatch-gates`; entry loading belongs in `mstar-harness-core`.
 
 ### Execution identity (`identity`)
-One caller identity declared in `DISPATCH_CALLER_IDENTITIES` (`orche`, `pm+orche`, `mgr`, `pm`, `drt`). Distinct from a **runtime entry** (the skill or command a user invokes, such as `pm-iteration` selecting the `pm` identity) and from a **wire actor** (the persisted actor enum `pm | mgr | orchestr` used on wire and store records).
+One caller identity declared in `DISPATCH_CALLER_IDENTITIES` (`orche`, `pm+orche`, `mgr`, `pm`, `drt`). Distinct from a **runtime entry** (the skill or command a user invokes, such as `pm-iteration` selecting the `pm` identity) and from a **wire actor** (the persisted actor enum `pm | mgr | orche` used on wire and store records).
 
 ### Leaf role
 One of the canonical subagent role IDs listed in `CANONICAL_ROLE_IDS` (for example `architect`, `fullstack-dev`, `code-reviewer`, `qc-specialist`, `verifier`, `writing-specialist`). Leaf roles execute assigned bounded work and never dispatch subagents.
@@ -83,7 +83,7 @@ The retained Layer 0 label for the leaf runtime and direct single-seat unit entr
 A delivery entry skill that selects the `pm` execution identity for multi-plan iterations (Phase 1 direction lock or autonomous execution through Workflow Close Out). It is **not** a separate execution identity.
 
 ### `pm+orche`
-A composite caller identity declared only in environments without a separate `orche` orchestrator session, explicitly authorizing `pm` to spawn `mgr`. It is a **caller identity only** — not a wire actor (wire actors remain `pm | mgr | orchestr`).
+A composite caller identity declared only in environments without a separate `orche` orchestrator session, explicitly authorizing `pm` to spawn `mgr`. It is a **caller identity only** — not a wire actor (wire actors remain `pm | mgr | orche`).
 
 ### `orchestrator`
 The OpenCode primary overlay alias (`packages/opencode-v2/agents/orchestrator.md`, `mode: primary`) that loads the `orche` skill. It is not a canonical role in `ALL_ROLES` and exists only as an OpenCode entry overlay.
@@ -100,7 +100,7 @@ Issues bound to a specific plan inside the repository-scoped collaboration lane.
 | --- | --- |
 | `LEAD_IDENTITIES` | `DELEGATING_IDENTITIES` (`orche`, `mgr`, `pm`) |
 | `Layer 2 issues` | `plan-scoped issues` |
-| `middle-layer lead` / `middle-lead` (for `mgr`) | non-delivery orchestration lead (persistent multi-`drt` non-delivery lead) |
+| `middle-layer lead` / `middle-layer` (for `mgr`) | non-delivery orchestration lead (persistent multi-`drt` non-delivery lead; note `middle-lead` remains the `## Entry` machine `Mode` enum token) |
 | `Closure: lead` (entry inventory) | `Closure: layer0` |
 | `pm-iteration` as a separate identity | `pm-iteration` entry selecting the `pm` identity |
 | hardcoded `Blocked` → `pm` / `mgr` | `Blocked` → `dispatcher` |
