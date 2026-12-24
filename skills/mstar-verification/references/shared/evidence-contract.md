@@ -13,7 +13,7 @@ Retain these facts for each scenario in the SDD or E2E report's existing fields:
 
 Count **owed**/**reached**/**compared** states separately; keep failures and blocked attempts. Exclude secrets, credentials and personal data at capture; if redaction hides the decisive fact, report the gap, not the secret.
 
-Reuse evidence only with its original input identity, provenance and current applicability. A changed build, input, revision or runtime invalidates the affected observation: recapture or re-judge that scope, never relabel an old artifact.
+Reuse evidence only with its original input identity, provenance and a reason it still applies. A changed build, input, revision or runtime invalidates the affected observation: recapture or re-judge that scope, never relabel an old artifact.
 
 ## Existing report mappings
 
