@@ -9,7 +9,7 @@
 | `orchestration` | `orche` | Cross-session control: faces Owner, launches/patrols `pm`/`mgr`/`drt`, pre-handoff `prototyper` Anchor Bundle in `{NOTES_DIR}` (`orche/references/anchor-prepare.md`, zero tracked edits). No product branches, `store.db` plan rows, Done or merge execution (opt-in Owner-delegated PR Merge Sign-Off only). |
 | `lead` | `pm` via `pm` / `pm-iteration` | Delivery lifecycle: Prepare, feature branches, SDD dispatch, QC, PM Acceptance, PR delivery, Workflow Close Out, Done |
 | `middle-lead` | `mgr` | Persistent multi-`drt` non-delivery orchestration; no product edits, development rows, Done or merge |
-| `direct` | one seat | One bounded unit without an orchestrator (`read-only` / `writable` / `verification`) |
+| `direct` | `drt` (one seat) | `drt` leaf runtime + direct single-seat unit entry, zero delegation, without an orchestrating lead (`read-only` / `writable` / `verification`) |
 
 `orche` never edits product branches, writes `store.db` plan rows, executes merges or approves Done (opt-in Owner-delegated PR Merge Sign-Off only, per **`mstar-dispatch-gates`** § Layer 0); it launches leads, co-launched `pm` + `mgr`, or at most three read-only `drt` seats without nested orchestration.
 

@@ -43,7 +43,7 @@ When writing tracked files. Where mounted, `hooks/git-guard.mjs` blocks default-
 - **Per-task commits**: commit each task ID on the authorized `Working branch` so review and revert stay scoped; batch into one closing commit only when PM explicitly allows it.
 - **Checkout verification**: when `Worktree path` is assigned, `cd` into it and confirm `git rev-parse --show-toplevel` matches before the first write or commit — avoid falling back to the repo root, delivery checkout, or primary checkout (`Write domain: control` names the control root itself). Report **`Worktree path used`** (absolute).
 - **Commit identity**: verify `git config --get user.name` and `git config --get user.email` are non-empty before committing so authorship reflects the operator's configured identity.
-  - Empty values or unknown-identity refusals are **Blocked** (report to PM; the operator sets identity via `git config`).
+  - Empty values or unknown-identity refusals are **Blocked** (report to the dispatcher; the operator sets identity via `git config`).
   - Do not fabricate identities (`mstar`, role/agent names, placeholders) or override per commit (`-c user.name=`, `-c user.email=`, `--author`, `GIT_AUTHOR_*`, `GIT_COMMITTER_*`).
   - Record real `git log -1 --format='%h %an <%ae>'` output in Completion Report **Git**; synthetic or overridden identities leave the task incomplete.
 

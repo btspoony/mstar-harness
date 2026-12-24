@@ -6,7 +6,7 @@
  * Source of truth (semantic SSOT \u2014 this module implements their deterministic
  * rules, it never redefines them):
  * - `mstar-harness-core/references/entry-inventory.md` \u00a7 Entry inventory \u2014 the
- *   registry. Its `Closure` column lists Layer 0 thin entries (`lead`:
+ *   registry. Its `Closure` column lists Layer 0 thin entries (`layer0`:
  *   `orche`, `mgr`, `pm`, `pm-iteration`), direct task packs (`pack`, closure
  *   declared in `commands/<name>.md` or `skills/<name>/SKILL.md`) and the one
  *   `tracked exception` (`drt`).
@@ -48,8 +48,8 @@ export const CLOSURE_LIMITS = {
 /** see docs/specs/architecture/task-pack-loading.md */
 const EXCLUDED_ORDER = ["mstar-harness-core", "mstar-roles", "mstar-host"] as const;
 
-/** `lead` = non-pack Layer 0 entry (no Closure line); `pack` = bounded direct pack; `tracked exception` = dynamic closure. `drt` stays only so the retired value reports untracked, not malformed; see skills/mstar-harness-core/references/entry-inventory.md. */
-const CLOSURE_VALUES: readonly string[] = ["lead", "pack", "tracked exception", "drt"];
+/** `layer0` = non-pack Layer 0 entry (no Closure line); `pack` = bounded direct pack; `tracked exception` = dynamic closure. `drt` stays only so the retired value reports untracked, not malformed; see skills/mstar-harness-core/references/entry-inventory.md. */
+const CLOSURE_VALUES: readonly string[] = ["layer0", "pack", "tracked exception", "drt"];
 
 const TOKEN_RE = /^[a-z0-9-]+$/;
 
@@ -99,7 +99,7 @@ function isDirectMode(mode: string): boolean {
  * Parse the entry inventory table: `Entry | Mode | View | Closure`. An entry
  * cell may name several entries (`/amazing-audit`, `pm-iteration skill`) and
  * may carry a parenthetical qualifier (`(standalone pack)` on `/amazing-wish`);
- * Layer 0 entries (`orche`, `mgr`, `pm`, `pm-iteration`) use `lead` and declare
+ * Layer 0 entries (`orche`, `mgr`, `pm`, `pm-iteration`) use `layer0` and declare
  * no Closure; `drt skill` is skill form.
  */
 export function parseEntryInventory(text: string): { rows: EntryInventoryRow[]; violations: ValidationResult[] } {
@@ -126,7 +126,7 @@ export function parseEntryInventory(text: string): { rows: EntryInventoryRow[]; 
         violation(
           "medium",
           "taskpack.inventory.malformed",
-          `entry inventory row "${plain(cells[0])}" declares Closure "${plain(cells[3])}" \u2014 expected lead, pack or tracked exception`,
+          `entry inventory row "${plain(cells[0])}" declares Closure "${plain(cells[3])}" \u2014 expected layer0, pack or tracked exception`,
           "use one of the Registry closure values in the Closure column",
         ),
       );
@@ -345,7 +345,7 @@ type Pack = {
 /**
  * Registry-driven task-pack gate (AC-1, AC-2, AC-5):
  * - `taskpack.inventory.missing|stale|duplicate|malformed|untracked` \u2014 the
- *   registry and the shipped closure declarations agree; `lead` rows are
+ *   registry and the shipped closure declarations agree; `layer0` rows are
  *   non-pack Layer 0 entries requiring no Closure, and every direct row is a
  *   `pack` or a `tracked exception`;
  * - `taskpack.closure.malformed|excluded-set|cross-skill` \u2014 the
@@ -750,7 +750,7 @@ export function lintShippedSkillGraph(skillTexts: Record<string, string>, comman
 /**
  * The registered pack set for `lintLoadOrder(skillTexts, registeredPacks)`:
  * each `pack` row's owning skill, read from its shipped closure declaration
- * (a command's router, or a skill's SKILL.md). `lead` rows (Layer 0 thin
+ * (a command's router, or a skill's SKILL.md). `layer0` rows (Layer 0 thin
  * entries including `orche`) and `tracked exception` rows register no pack.
  * Unreadable or absent files are skipped \u2014 the gate reports the missing
  * closure itself, and a validator must not crash on a partial corpus.
@@ -784,7 +784,7 @@ export function registeredPackSkills(skillsRoot: string): Set<string> {
     return registered;
   }
   for (const row of parseEntryInventory(text).rows) {
-    // Layer 0 entries (`lead`, e.g. `orche`) own no closure source; see docs/specs/architecture/task-pack-loading.md
+    // Layer 0 entries (`layer0`, e.g. `orche`) own no closure source; see docs/specs/architecture/task-pack-loading.md
     if (row.closure !== "pack") continue;
     const file =
       row.form === "command" ? join(commandsRoot, `${row.name}.md`) : join(skillsRoot, row.name, "SKILL.md");

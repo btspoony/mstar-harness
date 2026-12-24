@@ -10,7 +10,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { buildModelAssignments } from "../src/assignment";
-import { ALL_ROLES, ROLE_GROUPS } from "../src/constants";
+import { ALL_ROLES, ORCHESTRATOR_OVERLAY_KEY, ROLE_GROUPS } from "../src/constants";
 
 const CLI_DIST = resolve(import.meta.dir, "../dist/mstar-harness.js");
 
@@ -36,10 +36,19 @@ function withTempRoot(fn: (root: string) => void): void {
   }
 }
 
-const GROUPED = ["orchestrator", ...ROLE_GROUPS.strategic, ...ROLE_GROUPS.dev, ...ROLE_GROUPS.qc];
+const GROUPED = [ORCHESTRATOR_OVERLAY_KEY, ...ROLE_GROUPS.strategic, ...ROLE_GROUPS.dev, ...ROLE_GROUPS.qc];
 const UNGROUPED = ALL_ROLES.filter((role) => !(GROUPED as string[]).includes(role));
 
 describe("buildModelAssignments partial overrides", () => {
+  test("ALL_ROLES excludes the orchestrator overlay key", () => {
+    expect(ALL_ROLES as readonly string[]).not.toContain(ORCHESTRATOR_OVERLAY_KEY);
+  });
+
+  test("selections.orche assigns the orchestrator overlay key", () => {
+    const assignments = buildModelAssignments({ orche: ["om"], strategic: [], dev: [], qc: [], others: [] });
+    expect(assignments).toEqual({ [ORCHESTRATOR_OVERLAY_KEY]: "om" });
+  });
+
   test("others alone fills only the ungrouped roles", () => {
     const assignments = buildModelAssignments({ orche: [], strategic: [], dev: [], qc: [], others: ["m"] });
     expect(Object.keys(assignments).sort()).toEqual([...UNGROUPED].sort());
@@ -54,7 +63,7 @@ describe("buildModelAssignments partial overrides", () => {
     expect(assignments["frontend-dev"]).toBe("a");
     expect(Object.keys(assignments).sort()).toEqual([...ROLE_GROUPS.dev, ...UNGROUPED].sort());
     for (const role of UNGROUPED) expect(assignments[role]).toBe("m");
-    for (const role of ["orchestrator", ...ROLE_GROUPS.strategic, ...ROLE_GROUPS.qc]) expect(assignments[role]).toBeUndefined();
+    for (const role of [ORCHESTRATOR_OVERLAY_KEY, ...ROLE_GROUPS.strategic, ...ROLE_GROUPS.qc]) expect(assignments[role]).toBeUndefined();
   });
 });
 

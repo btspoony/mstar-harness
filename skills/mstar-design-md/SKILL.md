@@ -56,7 +56,7 @@ Converging an implementation onto that baseline — baseline kinds, parity layer
 
 `@prototyper` supplies the experience, component states, token proposals and derivation inputs; `@verifier` independently checks whether those rules preserve the user's task. Handoff → `mstar-design-system` § Scope; visual judgment → `mstar-verification` § Evaluation. Neither changes document ownership or approval.
 
-### Orchestrator: `@pm`
+### Coordinator: `pm`
 
 In Prepare phase, PM decides whether the project needs a DESIGN.md and states the design intent. If yes, PM dispatches to `@architect` with that intent, then checks DESIGN.md exists and meets the assigned completeness level before `plan(locked)`.
 

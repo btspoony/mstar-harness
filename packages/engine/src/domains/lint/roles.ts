@@ -437,11 +437,13 @@ export function extractLoadOrderSection(text: string): string | null {
  * single role-selection authority).
  *
  * Input: `skillTexts` maps skill name → full SKILL.md text. `mstar-harness-
- * core` itself and the non-`mstar-*` Layer 0 thin entries (`orche`, `mgr`,
- * `pm`, `pm-iteration`, `drt`) are exempt from core-first: they cold-start only
- * their own `SKILL.md` and load delivery core/roles/host on demand. A
- * non-`mstar-*` skill claiming the standalone marker or a self-naming closure
- * still requires a registered `pack` row.
+ * core` itself and the non-`mstar-*` Layer 0 entry skills (`orche`, `mgr`,
+ * `pm`, `pm-iteration` — the iteration entry selecting `pm`, and `drt` — the
+ * direct leaf entry that never dispatches) are exempt from core-first: each
+ * follows its boot chain in
+ * skills/mstar-harness-core/references/entry-contract.md. A non-`mstar-*` skill
+ * claiming the standalone marker or a self-naming closure still requires a
+ * registered `pack` row.
  *
  * - Every `mstar-*` topic skill declares a Load Order / First action section.
  * - Layer 3 pure domain methods declare `Lifecycle-independent (Layer 3 pure

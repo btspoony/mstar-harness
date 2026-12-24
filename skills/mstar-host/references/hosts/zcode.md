@@ -1,6 +1,6 @@
 # Host Quirks: zcode
 
-Per-host runtime traps, payloads, hooks, and delivery limits not inferable from live tool schemas; inspect live tools first via `mstar-host`.
+Per-host quirks not inferable from live tool schemas; inspect live tools via `mstar-host`.
 
-- **Role subagents (`subagent_type`):** `agents/*.md` register in bare (`fullstack-dev`) and qualified (`morning-star-harness:fullstack-dev`) forms — **prefer the bare role id** (qualified forms can fall back to the default prompt; fallback `general-purpose`/`Explore`) and keep C5b prompt binding (`execute_as` front matter + `Use the drt skill and act as <role-id>.`) on every invoke since shells are thin and ZCode's flat parser drops block scalars and nested permission maps.
-- **Hooks & entry:** `hooks/hooks.json` (`SessionStart`, `PreToolUse` Bash/Write|Edit; opt-outs `MSTAR_BRANCH_GUARD=off`/`MSTAR_WRITE_GATE=off`) runs in **CLI sessions only** (not desktop). No `sessionStart.skill`; enter via `/morning-star-harness:{orche,pm,pm-iteration,mgr}` or `/skill:drt`.
+- **Role subagents (`subagent_type`):** `agents/*.md` register bare (`fullstack-dev`) and qualified (`morning-star-harness:fullstack-dev`) — **prefer bare role id** (qualified may hit default prompt; fallback `general-purpose`/`Explore`); keep C5b (`execute_as` + `Use the drt skill and act as <role-id>.`), since shells are thin & flat parser drops block scalars/nested permissions.
+- **Hooks & entry:** `hooks/hooks.json` (`SessionStart`, `PreToolUse` Bash/Write|Edit; `MSTAR_BRANCH_GUARD=off`/`MSTAR_WRITE_GATE=off`) runs **CLI only** (not desktop). Default: none (no `sessionStart.skill`); `MSTAR_SESSION_IDENTITY`/`pm+orche` (`mstar-dispatch-gates`); enter `/morning-star-harness:{orche,pm,pm-iteration,mgr,drt}` (`/skill:drt` bare skill load).

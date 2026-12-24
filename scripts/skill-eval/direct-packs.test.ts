@@ -51,7 +51,7 @@ describe("shipped direct-entry registry", () => {
     const corpus = readShippedPackCorpus(SKILLS_ROOT);
     expect(lintTaskPacks(corpus)).toEqual({ ok: true, violations: [] });
     const inventoryRows = rows.map((row) => `${row.form}:${row.name}=${row.closure}`);
-    expect(inventoryRows).toEqual(expect.arrayContaining(["command:amazing-wish=pack", "skill:orche=lead"]));
+    expect(inventoryRows).toEqual(expect.arrayContaining(["command:amazing-wish=pack", "skill:orche=layer0"]));
   });
 
   test("the registered-pack table matches each pack's Closure references", () => {

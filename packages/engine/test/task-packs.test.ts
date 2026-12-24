@@ -32,8 +32,8 @@ const INVENTORY = [
   "",
   "| Entry | Mode | View | Closure |",
   "|-------|------|------|---------|",
-  "| `pm` skill | `lead` | `none` | `lead` |",
-  "| `pm-iteration` skill | `lead` | `none` | `lead` |",
+  "| `pm` skill | `lead` | `none` | `layer0` |",
+  "| `pm-iteration` skill | `lead` | `none` | `layer0` |",
   "| `/amazing-wish` (standalone pack) | `direct · read-only` | `none` | `pack` |",
   "",
 ].join("\n");
@@ -106,24 +106,24 @@ describe("entry inventory", () => {
     const { rows, violations } = parseEntryInventory(INVENTORY);
     expect(violations).toEqual([]);
     expect(rows.map((row) => `${row.form}:${row.name}=${row.closure}`)).toEqual([
-      "skill:pm=lead",
-      "skill:pm-iteration=lead",
+      "skill:pm=layer0",
+      "skill:pm-iteration=layer0",
       "command:amazing-wish=pack",
     ]);
-    const extras = `${INVENTORY}| \`orche\` skill | \`orchestration\` | \`none\` | \`lead\` |\n| \`drt\` skill | routed direct | bound View | \`tracked exception\` |\n`;
+    const extras = `${INVENTORY}| \`orche\` skill | \`orchestration\` | \`none\` | \`layer0\` |\n| \`drt\` skill | routed direct | bound View | \`tracked exception\` |\n`;
     expect(parseEntryInventory(extras).rows.map((row) => `${row.form}:${row.name}=${row.closure}`)).toEqual([
-      "skill:pm=lead",
-      "skill:pm-iteration=lead",
+      "skill:pm=layer0",
+      "skill:pm-iteration=layer0",
       "command:amazing-wish=pack",
-      "skill:orche=lead",
+      "skill:orche=layer0",
       "skill:drt=tracked exception",
     ]);
   });
 
   test("an unknown Closure value is malformed, a repeated entry is a duplicate", () => {
-    const unknown = INVENTORY.replace("| `pm` skill | `lead` | `none` | `lead` |", "| `pm` skill | `lead` | `none` | `sometimes` |");
+    const unknown = INVENTORY.replace("| `pm` skill | `lead` | `none` | `layer0` |", "| `pm` skill | `lead` | `none` | `sometimes` |");
     const malformed = parseEntryInventory(unknown).violations.find((v) => v.code === "taskpack.inventory.malformed");
-    expect(malformed?.message).toContain("expected lead, pack or tracked exception");
+    expect(malformed?.message).toContain("expected layer0, pack or tracked exception");
     expect(malformed?.message).not.toContain("or drt");
     const repeated = `${INVENTORY}| \`/amazing-wish\` | \`direct · read-only\` | \`none\` | \`pack\` |\n`;
     expect(parseEntryInventory(repeated).violations.map((v) => v.code)).toContain("taskpack.inventory.duplicate");
@@ -149,8 +149,8 @@ describe("registration gates", () => {
     expect(lintTaskPacks(input())).toEqual({ ok: true, violations: [] });
   });
 
-  test("orche is a non-pack Layer 0 lead entry requiring no Closure line", () => {
-    const inventory = `${INVENTORY}| \`orche\` skill | \`orchestration\` | \`none\` | \`lead\` |\n`;
+  test("orche is a non-pack Layer 0 entry requiring no Closure line", () => {
+    const inventory = `${INVENTORY}| \`orche\` skill | \`orchestration\` | \`none\` | \`layer0\` |\n`;
     const orche =
       "---\nname: orche\n---\n# Orche\n\n## Entry\n\n- Mode: `orchestration`; View: `none`.\n\n" +
       "## Load Order\n\nOn demand: `references/report.md`, `mstar-dispatch-gates`.\n";
@@ -174,7 +174,7 @@ describe("registration gates", () => {
   });
 
   test("a Closure-bearing router without a pack row is missing", () => {
-    const inventory = INVENTORY.replace("| `pack` |", "| `lead` |");
+    const inventory = INVENTORY.replace("| `pack` |", "| `layer0` |");
     expect(codes({ inventory })).toContain("taskpack.inventory.missing");
   });
 
@@ -265,8 +265,8 @@ describe("registration gates", () => {
     expect(found.filter((code) => code === "taskpack.inventory.duplicate")).toHaveLength(1);
   });
 
-  test("a routed direct row carrying lead is untracked", () => {
-    const inventory = `${INVENTORY}| \`drt\` skill | routed direct | bound View | \`lead\` |\n`;
+  test("a routed direct row carrying layer0 is untracked", () => {
+    const inventory = `${INVENTORY}| \`drt\` skill | routed direct | bound View | \`layer0\` |\n`;
     expect(codes({ inventory })).toContain("taskpack.inventory.untracked");
   });
 
@@ -280,9 +280,9 @@ describe("registration gates", () => {
   });
 
   // see docs/specs/architecture/task-pack-loading.md
-  test("a direct row registered as lead is untracked", () => {
-    const directLead = `${INVENTORY}| \`/codebase-arch-governance\` | \`direct · writable\` | \`fullstack-dev\` | \`lead\` |\n`;
-    expect(codes({ inventory: directLead })).toContain("taskpack.inventory.untracked");
+  test("a direct row registered as layer0 is untracked", () => {
+    const directLayer0 = `${INVENTORY}| \`/codebase-arch-governance\` | \`direct · writable\` | \`fullstack-dev\` | \`layer0\` |\n`;
+    expect(codes({ inventory: directLayer0 })).toContain("taskpack.inventory.untracked");
     const exceptionLead = `${INVENTORY}| \`/codebase-arch-governance\` | \`direct · writable\` | \`fullstack-dev\` | \`tracked exception\` |\n`;
     expect(codes({ inventory: exceptionLead })).not.toContain("taskpack.inventory.untracked");
   });

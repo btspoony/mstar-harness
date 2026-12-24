@@ -9,7 +9,7 @@ description: "Use for `orche` driving, launching/patrolling/relaying `pm`/`mgr`/
 
 - Mode: `orchestration`; View: `none`; Exit: report.
 - Boot: cold start loads only `skills/orche/SKILL.md`; no delivery core, roles or host skill at cold start.
-- Authority: **Cross-session orchestration only.** Launch lead/`drt` (+`pm`s, `mgr`; `references/dispatch.md`), <=3 read-only `drt`; bounded `drt` `prototyper` in gitignored `{NOTES_DIR}/.../prototypes/` (`references/anchor-prepare.md`). Repo issue/milestone writes only on owner instruction, steering, or triage; `wish` never auto-writes. Never code/branches, plan/execution rows, Layer 2 issues, Done, or merge; opt-in sign-off (`references/wish-handoff.md`).
+- Authority: **Cross-session orchestration only.** Launch lead/`drt` (+`pm`s, `mgr`; `references/dispatch.md`), <=3 read-only `drt`; bounded `drt` `prototyper` in gitignored `{NOTES_DIR}/.../prototypes/` (`references/anchor-prepare.md`). Repo issue/milestone writes only on owner instruction, steering, or triage; `wish` never auto-writes. Never code/branches, plan/execution rows, plan-scoped issues, Done, or merge; opt-in sign-off (`references/wish-handoff.md`).
 - Escalation: delivery -> `pm`/`pm-iteration`; non-delivery -> `mgr`; decision -> Owner.
 
 ## Load Order
