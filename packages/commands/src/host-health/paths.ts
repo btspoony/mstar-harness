@@ -50,7 +50,6 @@ function declaresWorkspaces(manifest: Record<string, unknown>): boolean {
   );
 }
 
-/** The project root discovered by walking up from one START directory. */
 function projectRootFrom(startDir: string): string {
   const monorepoRoot = findUpPackageRoot(startDir, declaresWorkspaces);
   if (monorepoRoot) return monorepoRoot;

@@ -5,7 +5,6 @@ import { fileURLToPath } from "node:url";
 /** The CLI package whose manifest owns the values these readers expose. */
 export const CLI_PACKAGE_NAME = "@mstar-harness/cli";
 
-/** The CLI manifest's own namespaced metadata map. */
 const CLI_METADATA_KEY = "mstar";
 
 /**
@@ -49,7 +48,7 @@ export function readCliManifestField(key: string): string | null {
       continue;
     }
     if (parsed === null || typeof parsed !== "object") continue;
-    const manifest = parsed as Record<string, unknown>; // parsed JSON; every read below is narrowed
+    const manifest = parsed as Record<string, unknown>;
     if (manifest["name"] !== CLI_PACKAGE_NAME) continue;
     const metadata = manifest[CLI_METADATA_KEY];
     if (metadata === null || typeof metadata !== "object" || !(key in metadata)) continue;
