@@ -12,7 +12,7 @@ type EnsureGlobalCliOpts = {
   /** Published `latest`, when it was probed: a newer published version is what
    * gets installed, so a stale npx resolution cannot leave the operator on an
    * older CLI. `undefined` (not probed) keeps `version`.
-   * see packages/cli/src/global-cli.test.ts */
+   * see packages/cli/test/global-cli.test.ts */
   latest?: string | null;
   detectVersion?: () => string | null;
   install?: (spec: string) => void;
@@ -27,13 +27,13 @@ export type EnsureGlobalCliResult =
 const CLI_NAME = "mstar-harness";
 const CLI_PACKAGE = "@mstar-harness/cli";
 /** Registry probe ceiling (ms): a slow or offline registry must not delay init.
- * see packages/cli/src/global-cli.test.ts */
+ * see packages/cli/test/global-cli.test.ts */
 const LATEST_PROBE_TIMEOUT_MS = 2_000;
 /** npm install timeout (ms): a stalled registry must surface as an error
  * instead of hanging init without output. Mirrors the dsh adapter's
  * DSH_ADD_TIMEOUT_MS convention; overridable via env so tests can shrink
  * it to exercise the kill path.
- * see packages/cli/src/global-cli.test.ts */
+ * see packages/cli/test/global-cli.test.ts */
 const NPM_INSTALL_TIMEOUT_MS = 300_000;
 const NPM_INSTALL_TIMEOUT_ENV = "MSTAR_CLI_INSTALL_TIMEOUT_MS";
 
@@ -56,7 +56,7 @@ export function defaultDetectVersion(): string | null {
     // a mid-process PATH change (tests) would be invisible. Explicit
     // inheritance is the documented execFileSync default; same pattern as
     // adapters/dsh.ts runDsh.
-    // see packages/cli/src/global-cli.test.ts
+    // see packages/cli/test/global-cli.test.ts
     const out = execFileSync(CLI_NAME, ["--version"], { encoding: "utf8", env: process.env });
     return out.trim();
   } catch {
@@ -68,7 +68,7 @@ export function defaultDetectVersion(): string | null {
  * Resolve `npm` outside the working tree. A checkout can prepend its own
  * `node_modules/.bin` to PATH, which would let that checkout choose the npm this
  * command runs; every PATH entry inside the working directory is skipped.
- * see packages/cli/src/global-cli.test.ts
+ * see packages/cli/test/global-cli.test.ts
  */
 function resolveTrustedNpm(): string {
   const executable = process.platform === "win32" ? "npm.cmd" : "npm";
@@ -76,7 +76,7 @@ function resolveTrustedNpm(): string {
   // only paths inside the checkout itself are untrusted — excluding every
   // ancestor would also drop a user-managed npm (nvm, volta) under the home
   // directory and then fall back to a name that PATH re-resolves unchecked.
-  // see packages/cli/src/global-cli.test.ts
+  // see packages/cli/test/global-cli.test.ts
   let checkout: string | null = null;
   let dir = process.cwd();
   for (;;) {
@@ -100,7 +100,7 @@ function resolveTrustedNpm(): string {
     // A dependency tree's shim directory is never a trusted npm, whether or not
     // the surrounding tree has a `.git` marker: `npx` puts those first, and an
     // archive can arrive without any repository metadata at all.
-    // see packages/cli/src/global-cli.test.ts
+    // see packages/cli/test/global-cli.test.ts
     if (candidate.split(path.sep).join("/").includes("node_modules/.bin")) return true;
     if (resolvedCheckout === null) return false;
     let resolved = candidate;
@@ -108,7 +108,7 @@ function resolveTrustedNpm(): string {
       resolved = fs.realpathSync(candidate);
     } catch {
       // a missing entry keeps its literal path
-      // see packages/cli/src/global-cli.test.ts
+      // see packages/cli/test/global-cli.test.ts
     }
     return resolved === resolvedCheckout || resolved.startsWith(resolvedCheckout + path.sep);
   };
@@ -121,7 +121,7 @@ function resolveTrustedNpm(): string {
   }
   // No validated npm: falling back to a bare name lets the shell resolve the
   // checkout's own npm again, which is the execution vector this avoids.
-  // see packages/cli/src/global-cli.test.ts
+  // see packages/cli/test/global-cli.test.ts
   throw new Error(
     "No npm outside the current checkout was found on PATH, so the version check and the global install cannot run safely.\n" +
       "Recovery: install npm outside the checkout, or re-run with --no-global-cli to skip both.",
@@ -131,7 +131,7 @@ function resolveTrustedNpm(): string {
 /** Empty, DISTINCT npm config files: pointing both options at one file makes npm
  *  refuse the config ("double-loading config ... previously loaded"), which would
  *  silently disable the version probe.
- *  see packages/cli/src/global-cli.test.ts */
+ *  see packages/cli/test/global-cli.test.ts */
 function neutralNpmConfigs(): { user: string; global: string } {
   if (neutralConfigs !== null) return neutralConfigs;
   const dir = fs.mkdtempSync(path.join(tmpdir(), "mstar-npm-config-"));
@@ -148,7 +148,7 @@ let neutralConfigs: { user: string; global: string } | null = null;
 /** npm install spawn, bounded by a timeout so a stalled registry surfaces
  * as `action: "failed"` instead of hanging init without output. Runs from a
  * neutral directory so the project's npm config cannot steer a global install.
- * see packages/cli/src/global-cli.test.ts */
+ * see packages/cli/test/global-cli.test.ts */
 function defaultInstall(spec: string): void {
   const configs = neutralNpmConfigs();
   runCliCommand(
@@ -172,7 +172,7 @@ export function detectPublishedLatest(): string | null {
     // with the very tag this check exists to catch. The user/global configs are
     // neutralized and the probe runs outside the working tree so neither the
     // checkout's npm config nor its PATH can steer the answer.
-    // see packages/cli/src/global-cli.test.ts
+    // see packages/cli/test/global-cli.test.ts
     const out = execFileSync(
       resolveTrustedNpm(),
       [
@@ -188,7 +188,7 @@ export function detectPublishedLatest(): string | null {
       {
         // An optional probe must not print: capture both streams so an offline
         // or misconfigured registry stays silent, as documented.
-        // see packages/cli/src/global-cli.test.ts
+        // see packages/cli/test/global-cli.test.ts
         stdio: ["ignore", "pipe", "pipe"],
         cwd: tmpdir(),
         encoding: "utf8",
@@ -222,7 +222,7 @@ export function chooseCliVersion(version: string, latest: string | null): string
 export function formatVersionSkewWarning(version: string, latest: string | null): string | null {
   // Only a version BEHIND the published latest is skew: a local (or prerelease)
   // build ahead of it must not be told to move backwards.
-  // see packages/cli/src/global-cli.test.ts
+  // see packages/cli/test/global-cli.test.ts
   if (latest === null || compareSemver(latest, version) <= 0) return null;
   return (
     `Warning: this CLI is ${CLI_PACKAGE}@${version}; the published latest is ${latest}. ` +
@@ -240,7 +240,7 @@ export function formatVersionSkewWarning(version: string, latest: string | null)
 export function ensureGlobalCli(opts: EnsureGlobalCliOpts): EnsureGlobalCliResult {
   // A published version newer than the one running is what the operator asked
   // for (an unpinned `npx` spec means latest), so it is what gets installed.
-  // see packages/cli/src/global-cli.test.ts
+  // see packages/cli/test/global-cli.test.ts
   const newer = chooseCliVersion(opts.version, opts.latest ?? null) === opts.version ? null : opts.latest!;
   const target = newer ?? opts.version;
   const spec = `@mstar-harness/cli@${target}`;

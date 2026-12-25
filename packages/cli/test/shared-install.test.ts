@@ -1,23 +1,21 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validateProjectCommandSkillLinks } from "@mstar-harness/commands";
 import { ensureSymlink } from "../src/adapters/shared-install";
+import { writeMarketplaceFiles } from "../src/adapters/zcode";
 
 const adapterUrl = new URL("../src/adapters/shared-install.ts", import.meta.url).href;
 
 /** shared-install captures the home path at module load, so each case runs in its own process.
  *  see packages/cli/src/adapters/shared-install.ts */
-function runInstallerStep(root: string, home: string, body: string) {
-  const script = `import os from "node:os";
-const home = ${JSON.stringify(home)};
-os.homedir = () => home;
-const m = await import(${JSON.stringify(adapterUrl)});
+function runInstallerStep(root: string, home: string, body: string, extraEnv?: Record<string, string>) {
+  const script = `const m = await import(${JSON.stringify(adapterUrl)});
 console.log(JSON.stringify(await (async () => { ${body} })()));`;
   const result = Bun.spawnSync([process.execPath, "-e", script], {
     cwd: root,
-    env: { ...process.env, MSTAR_CLI_PROJECT_ROOT: root },
+    env: { ...process.env, HOME: home, USERPROFILE: home, MSTAR_CLI_PROJECT_ROOT: root, ...extraEnv },
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -194,6 +192,59 @@ describe("ensureSymlink", () => {
       expect(ensureSymlink(target, link, false)).toStartWith("Replaced symlink");
       expect(readlinkSync(link)).toBe(target);
       expect(ensureSymlink(target, link, false)).toBe(`Symlink already exists: ${link} -> ${target}`);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("installer write safety", () => {
+  test("re-clones an incomplete shared harness checkout once and preserves it for diagnosis", () => {
+    const root = mkdtempSync(join(tmpdir(), "mstar-clone-repair-"));
+    const bin = join(root, "bin");
+    const home = join(root, "home");
+    mkdirSync(bin);
+    const log = join(root, "git.log");
+    writeFileSync(
+      join(bin, "git"),
+      `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\nif [ "$1" = "-C" ]; then exit 0; fi\nif [ "$1" = "clone" ]; then mkdir -p "$3/.git" "$3/.codex-plugin"; touch "$3/.codex-plugin/plugin.json"; exit 0; fi\nexit 1\n`,
+      { mode: 0o755 },
+    );
+    mkdirSync(join(home, ".mstar", "harness"), { recursive: true });
+    writeFileSync(join(home, ".mstar", "harness", "partial"), "failed clone");
+    try {
+      const notes = runInstallerStep(root, home, "return m.ensureLocalHarnessRepo(false);", {
+        PATH: `${bin}:${process.env.PATH ?? ""}`,
+      });
+      expect(notes.join("\n")).toContain("Moved invalid checkout");
+      const checkout = join(home, ".mstar", "harness");
+      expect(readFileSync(join(checkout, ".codex-plugin", "plugin.json"), "utf8")).toBe("");
+      expect(readdirSync(join(home, ".mstar")).some((name) => name.startsWith("harness.broken-"))).toBe(true);
+      expect(readFileSync(log, "utf8").split("\n").filter((line) => line.startsWith("clone "))).toHaveLength(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("restores the first ZCode file when writing the second file fails", () => {
+    const root = mkdtempSync(join(tmpdir(), "mstar-zcode-rollback-"));
+    const first = join(root, "marketplace.json");
+    const second = join(root, "known.json");
+    const firstBefore = '{"previous":"marketplace"}';
+    const secondBefore = '{"previous":"known"}';
+    writeFileSync(first, firstBefore);
+    writeFileSync(second, secondBefore);
+    let writes = 0;
+    const write = (filePath: string, value: Record<string, unknown>) => {
+      writes += 1;
+      if (writes === 2) throw new Error("second write denied");
+      writeFileSync(filePath, JSON.stringify(value));
+    };
+    try {
+      expect(() => writeMarketplaceFiles(first, second, { next: true }, { next: true }, write as never))
+        .toThrow(/second write denied.*Previously existing file contents were restored/);
+      expect(readFileSync(first, "utf8")).toBe(firstBefore);
+      expect(readFileSync(second, "utf8")).toBe(secondBefore);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

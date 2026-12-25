@@ -58,7 +58,7 @@ export type InstallInitFlags = {
   noFallbacks?: boolean;
   /** Version the host install must pin, resolved by the CLI before any
    *  host mutation (published latest when newer, else the running version).
-   *  see packages/cli/src/global-cli.test.ts */
+   *  see packages/cli/test/global-cli.test.ts */
   pluginVersion?: string;
 };
 

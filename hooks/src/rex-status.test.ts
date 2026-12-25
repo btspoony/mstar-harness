@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { emitHookStatus, encodeHookStatus } from "./rex-status.mjs";
 
 const OSC_PREFIX = "\x1b]7501;";
@@ -101,22 +101,29 @@ describe("Rex OSC 7501 hook encoder", () => {
 
 describe("Rex OSC 7501 hook emitter", () => {
   test("writes an enabled update to the injected sink without writing stdout", () => {
-    enableStatus();
-    const writes: string[] = [];
-    const stdout = spyOn(process.stdout, "write").mockImplementation(() => true);
-    const log = spyOn(console, "log").mockImplementation(() => {});
-    try {
-      emitHookStatus({ state: "working", title: "Working", msg: "hook admitted" }, {
-        write(chunk: string) { writes.push(chunk); },
-      });
-      expect(stdout).not.toHaveBeenCalled();
-      expect(log).not.toHaveBeenCalled();
-      expect(writes).toHaveLength(1);
-      expect(parseStatus(writes[0]!)).toMatchObject({ id: "mstar/hook", app: "mstar", state: "working" });
-    } finally {
-      stdout.mockRestore();
-      log.mockRestore();
-    }
+    const moduleUrl = new URL("./rex-status.mjs", import.meta.url).href;
+    const env: Record<string, string | undefined> = { ...process.env, REX_BLOCK: "block-test" };
+    delete env.MSTAR_REX_STATUS;
+    const probe = Bun.spawnSync(
+      [
+        process.execPath,
+        "-e",
+        [
+          `import { emitHookStatus } from ${JSON.stringify(moduleUrl)};`,
+          `const writes = [];`,
+          `emitHookStatus({ state: "working", title: "Working", msg: "hook admitted" }, {`,
+          `  write(chunk) { writes.push(chunk); },`,
+          `});`,
+          `process.stderr.write(JSON.stringify(writes));`,
+        ].join("\n"),
+      ],
+      { env, stdout: "pipe", stderr: "pipe" },
+    );
+    expect(probe.exitCode, probe.stderr.toString("utf8")).toBe(0);
+    expect(probe.stdout.toString("utf8")).toBe("");
+    const writes = JSON.parse(probe.stderr.toString("utf8")) as string[];
+    expect(writes).toHaveLength(1);
+    expect(parseStatus(writes[0]!)).toMatchObject({ id: "mstar/hook", app: "mstar", state: "working" });
   });
 
   test("uses the injected environment for gating without changing process.env", () => {
