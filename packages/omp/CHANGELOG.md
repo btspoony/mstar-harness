@@ -6,6 +6,16 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [6.5.0] - 2026-12-25
+
+### Changed
+
+- Raised the omp host baseline to @oh-my-pi/pi-coding-agent 19.8.14 in the root and @mstar-harness/omp devDependencies, and moved the optional omp peer to ^19.8.14. bun.lock re-resolves the @oh-my-pi/* stack to 19.8.14. No adapter change was required.
+
+- Version alignment with harness **6.5.0**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **6.5.0**.
+
 ## [6.4.0] - 2026-12-24
 
 ### Breaking

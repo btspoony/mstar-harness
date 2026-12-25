@@ -12,7 +12,7 @@ var __esm = (fn, res, err) => () => {
   return res;
 };
 
-// packages/engine/dist/chunks/index-m2zpds8f.js
+// packages/engine/dist/chunks/index-54t9bzdg.js
 import { existsSync, mkdirSync, readFileSync as readFileSync2, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve as resolve2 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -511,6 +511,26 @@ function parseDenyImportRule2(raw) {
 function stripInlineComment(value) {
   return value.replace(/\s+;.*$/, "").trim();
 }
+function parseTestingRatchetMode(key, value) {
+  if (!TESTING_RATCHET_MODES2.includes(value)) {
+    throw new TestingConfigError2("testing.invalid-value", `testing.invalid-value: [testing] ${key}="${value}" is invalid; allowed values are ${TESTING_RATCHET_MODES2.join(", ")} (example: ${key}=warn)`, `Set [testing] ${key} to one of: ${TESTING_RATCHET_MODES2.join(", ")} in .mstarc (for example: ${key}=warn).`);
+  }
+  return value;
+}
+function parseTestingPositiveInt(key, value) {
+  const parsed = /^[1-9]\d*$/.test(value) ? Number(value) : Number.NaN;
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+    throw new TestingConfigError2("testing.invalid-value", `testing.invalid-value: [testing] ${key}="${value}" is invalid; expected a positive integer (example: ${key}=1500)`, `Set [testing] ${key} to a positive integer in .mstarc (for example: ${key}=1500).`);
+  }
+  return parsed;
+}
+function parseTestingPositiveRatio(key, value) {
+  const parsed = /^(?:\d+(?:\.\d+)?|\.\d+)$/.test(value) ? Number(value) : Number.NaN;
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    throw new TestingConfigError2("testing.invalid-value", `testing.invalid-value: [testing] ${key}="${value}" is invalid; expected a positive finite decimal (example: ${key}=1.5)`, `Set [testing] ${key} to a positive finite decimal in .mstarc (for example: ${key}=1.5).`);
+  }
+  return parsed;
+}
 function parseMstarc2(text, options = {}) {
   let section = null;
   const out = {};
@@ -592,10 +612,7 @@ function parseMstarc2(text, options = {}) {
       if (key === "" || value === "")
         continue;
       if (key === MSTARC_TESTING_RATCHET_KEY2) {
-        if (!TESTING_RATCHET_MODES2.includes(value)) {
-          throw new TestingConfigError2("testing.invalid-value", `testing.invalid-value: [testing] ${MSTARC_TESTING_RATCHET_KEY2}="${value}" is invalid; allowed values are ${TESTING_RATCHET_MODES2.join(", ")} (example: ratchet=warn)`, `Set [testing] ${MSTARC_TESTING_RATCHET_KEY2} to one of: ${TESTING_RATCHET_MODES2.join(", ")} in .mstarc (for example: ratchet=warn).`);
-        }
-        testing.ratchet = value;
+        testing.ratchet = parseTestingRatchetMode(MSTARC_TESTING_RATCHET_KEY2, value);
         testingConfigured = true;
       } else if (key === MSTARC_TESTING_INVARIANT_PATHS_KEY2) {
         const paths = value.split(",").map((entry) => entry.trim().replace(/\\/g, "/")).filter((entry) => entry !== "");
@@ -603,6 +620,21 @@ function parseMstarc2(text, options = {}) {
           testing.invariantPaths = paths;
           testingConfigured = true;
         }
+      } else if (key === MSTARC_TESTING_TWIN_FILE_KEY2) {
+        testing.twinFile = parseTestingRatchetMode(MSTARC_TESTING_TWIN_FILE_KEY2, value);
+        testingConfigured = true;
+      } else if (key === MSTARC_TESTING_BLOATED_FILE_GROWTH_KEY2) {
+        testing.bloatedFileGrowth = parseTestingRatchetMode(MSTARC_TESTING_BLOATED_FILE_GROWTH_KEY2, value);
+        testingConfigured = true;
+      } else if (key === MSTARC_TESTING_MAX_TEST_FILE_LINES_KEY2) {
+        testing.maxTestFileLines = parseTestingPositiveInt(MSTARC_TESTING_MAX_TEST_FILE_LINES_KEY2, value);
+        testingConfigured = true;
+      } else if (key === MSTARC_TESTING_ACCRETION_RATIO_KEY2) {
+        testing.accretionRatio = parseTestingRatchetMode(MSTARC_TESTING_ACCRETION_RATIO_KEY2, value);
+        testingConfigured = true;
+      } else if (key === MSTARC_TESTING_MAX_TEST_TO_PROD_RATIO_KEY2) {
+        testing.maxTestToProdRatio = parseTestingPositiveRatio(MSTARC_TESTING_MAX_TEST_TO_PROD_RATIO_KEY2, value);
+        testingConfigured = true;
       }
       continue;
     }
@@ -3655,7 +3687,7 @@ function isDirectory2(dir) {
     return false;
   }
 }
-var CoordinationError2, writeAuthorizations, PLAN_PROGRESS_STATUSES2, SHA256_HEX, GIT_SHA, HASH_RE, DEFAULT_PROBE_TIMEOUT_MS = 1e4, GIT_OUTPUT_MAX_BYTES, MSTARC_FILE2 = ".mstarc", MSTARC_SECTION2 = "config", LINEAR_SECTION2 = "linear", LINEAR_MAPPING_SECTION2 = "linear.mapping", COLLABORATION_SECTION2 = "collaboration", LANGUAGE_SECTION2 = "language", MSTARC_TRACKED_LANG_KEY2 = "tracked", MSTARC_PROCESS_LANG_KEY2 = "process", TRACKED_LANGUAGES2, PROCESS_LANGUAGES2, LanguageConfigError2, TESTING_SECTION2 = "testing", MSTARC_TESTING_RATCHET_KEY2 = "ratchet", MSTARC_TESTING_INVARIANT_PATHS_KEY2 = "invariant_paths", TESTING_RATCHET_MODES2, TestingConfigError2, ARCHITECTURE_SECTION2 = "architecture", MSTARC_ARCHITECTURE_DENY_IMPORT_KEY2 = "deny_import", ArchitectureConfigError2, MSTARC_PLAN_DIR_KEY2 = "plan_dir", MSTARC_SDD_DIR_KEY2 = "sdd_dir", MSTARC_ITERATION_DIR_KEY2 = "iteration_dir", MSTARC_KNOWLEDGE_DIR_KEY2 = "knowledge_dir", MSTARC_SPECS_DIR_KEY2 = "specs_dir", MSTARC_ADR_DIR_KEY2 = "adr_dir", MSTARC_WORKFLOW_DIR_KEY2 = "workflow_dir", MSTARC_NOTES_DIR_KEY2 = "notes_dir", RETIRED_PROJECT_DIR_KEY = "project_dir", HarnessLayoutKeyRetiredError2, MSTARC_REVIEW_DIR_KEY2 = "review_dir", MSTARC_ENFORCEMENT_KEY2 = "enforcement", CONFIG_KEYS, captureStackTrace, allowsEval, propertyKeyTypes, NUMBER_FORMAT_RANGES, BIGINT_FORMAT_RANGES, highSurrogate, installing, broke = false, breaker, CONSTANT_CATCH = "~constantCatch", _a, _zodDesc, _E, $ZodAsyncError, $ZodEncodeError, globalConfig, _messageDesc, _issuesDesc, _installedToString, initializer = (inst, def) => {
+var CoordinationError2, writeAuthorizations, PLAN_PROGRESS_STATUSES2, SHA256_HEX, GIT_SHA, HASH_RE, DEFAULT_PROBE_TIMEOUT_MS = 1e4, GIT_OUTPUT_MAX_BYTES, MSTARC_FILE2 = ".mstarc", MSTARC_SECTION2 = "config", LINEAR_SECTION2 = "linear", LINEAR_MAPPING_SECTION2 = "linear.mapping", COLLABORATION_SECTION2 = "collaboration", LANGUAGE_SECTION2 = "language", MSTARC_TRACKED_LANG_KEY2 = "tracked", MSTARC_PROCESS_LANG_KEY2 = "process", TRACKED_LANGUAGES2, PROCESS_LANGUAGES2, LanguageConfigError2, TESTING_SECTION2 = "testing", MSTARC_TESTING_RATCHET_KEY2 = "ratchet", MSTARC_TESTING_INVARIANT_PATHS_KEY2 = "invariant_paths", MSTARC_TESTING_TWIN_FILE_KEY2 = "twin_file", MSTARC_TESTING_BLOATED_FILE_GROWTH_KEY2 = "bloated_file_growth", MSTARC_TESTING_MAX_TEST_FILE_LINES_KEY2 = "max_test_file_lines", MSTARC_TESTING_ACCRETION_RATIO_KEY2 = "accretion_ratio", MSTARC_TESTING_MAX_TEST_TO_PROD_RATIO_KEY2 = "max_test_to_prod_ratio", TESTING_RATCHET_MODES2, TestingConfigError2, ARCHITECTURE_SECTION2 = "architecture", MSTARC_ARCHITECTURE_DENY_IMPORT_KEY2 = "deny_import", ArchitectureConfigError2, MSTARC_PLAN_DIR_KEY2 = "plan_dir", MSTARC_SDD_DIR_KEY2 = "sdd_dir", MSTARC_ITERATION_DIR_KEY2 = "iteration_dir", MSTARC_KNOWLEDGE_DIR_KEY2 = "knowledge_dir", MSTARC_SPECS_DIR_KEY2 = "specs_dir", MSTARC_ADR_DIR_KEY2 = "adr_dir", MSTARC_WORKFLOW_DIR_KEY2 = "workflow_dir", MSTARC_NOTES_DIR_KEY2 = "notes_dir", RETIRED_PROJECT_DIR_KEY = "project_dir", HarnessLayoutKeyRetiredError2, MSTARC_REVIEW_DIR_KEY2 = "review_dir", MSTARC_ENFORCEMENT_KEY2 = "enforcement", CONFIG_KEYS, captureStackTrace, allowsEval, propertyKeyTypes, NUMBER_FORMAT_RANGES, BIGINT_FORMAT_RANGES, highSurrogate, installing, broke = false, breaker, CONSTANT_CATCH = "~constantCatch", _a, _zodDesc, _E, $ZodAsyncError, $ZodEncodeError, globalConfig, _messageDesc, _issuesDesc, _installedToString, initializer = (inst, def) => {
   inst.name = "$ZodError";
   _issuesDesc.value = def;
   Object.defineProperty(inst, "issues", _issuesDesc);
@@ -4229,7 +4261,7 @@ var CoordinationError2, writeAuthorizations, PLAN_PROGRESS_STATUSES2, SHA256_HEX
 # Tracked results live under .agents/ and .mstarc declares the layout.
 .mstar/
 `, GITIGNORE_PROCESS_ENTRIES;
-var init_index_m2zpds8f = __esm(() => {
+var init_index_54t9bzdg = __esm(() => {
   CoordinationError2 = class CoordinationError2 extends Error {
     code;
     details;
@@ -7235,7 +7267,7 @@ end;
 `).filter((line) => line.startsWith(".mstar/") || line.startsWith("!.mstar/")).map((line) => line.trim());
 });
 
-// packages/engine/dist/chunks/index-x714xgqx.js
+// packages/engine/dist/chunks/index-vexvgz21.js
 import { createRequire } from "node:module";
 import { createHash as createHash2, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -10013,8 +10045,8 @@ update remote_observations
       code = 'remote.reobserve-required', snapshot_json = null
   where snapshot_json is not null;
 `, COLLABORATION_CATALOG_FREE_SCHEMA, COLLABORATION_REPOSITORY_SCOPE_SCHEMA, COLLABORATION_GITHUB_PROVIDER_SCHEMA, COLLABORATION_MIGRATIONS2, COLLABORATION_REMOTE_TABLES, COLLABORATION_OUTBOX_TABLES, COLLABORATION_V7_TABLES, COLLABORATION_CATALOG_TABLES, COLLABORATION_V8_TABLES, COLLABORATION_V11_TABLES, COLLABORATION_DROPPED_TABLES, COLLABORATION_TABLES, COLLABORATION_V1_COLUMNS2, COLLABORATION_COLUMNS2, COLLABORATION_V2_COLUMNS, COLLABORATION_OUTBOX_COLUMNS, COLLABORATION_MOVE_COLUMNS, COLLABORATION_ROUTE_COLUMNS, COLLABORATION_V3_COLUMNS, COLLABORATION_V4_COLUMNS, COLLABORATION_V5_ROUTE_COLUMNS, COLLABORATION_V6_COLUMNS, COLLABORATION_V7_COLUMNS, COLLABORATION_V8_COLUMNS, COLLABORATION_V9_COLUMNS, COLLABORATION_V10_COLUMNS, COLLABORATION_V11_COLUMNS2, COLLABORATION_V12_COLUMNS2, COLLABORATION_CURRENT_COLUMNS2, COLLABORATION_KEY_LAYOUT_V2, COLLABORATION_KEY_LAYOUT_OUTBOX, COLLABORATION_KEY_LAYOUT, COLLABORATION_KEY_LAYOUT_MOVE, COLLABORATION_KEY_LAYOUT_ROUTE, COLLABORATION_KEY_LAYOUT_CURRENT, COLLABORATION_KEY_LAYOUT_PROJECTS, COLLABORATION_KEY_LAYOUT_PROJECT_BINDINGS, COLLABORATION_KEY_LAYOUT_CATALOG_HOME, COLLABORATION_KEY_LAYOUT_REPOSITORY_SCOPE, COLLABORATION_KEY_LAYOUT_V13, COLLABORATION_KEY_LAYOUT_REMOTE_BATCH, COLLABORATION_MOVE_TABLES, COLLABORATION_V6_TABLES, COLLABORATION_V3_TABLES, COLLABORATION_V2_TABLES, COLLABORATION_V1_TABLES, PASS_THROUGH_STORE_CODES, TRANSACTION_CONTROL_KEYWORDS, CARRIED_BINDING_COLUMNS, CARRIED_INTENT_COLUMNS, SELECTOR_COMMIT, REMOTE_CACHE_RECOVERY_TABLES, RECOVERY_FORBIDDEN_FORM, RECOVERY_FORBIDDEN_REPLACE;
-var init_index_x714xgqx = __esm(() => {
-  init_index_m2zpds8f();
+var init_index_vexvgz21 = __esm(() => {
+  init_index_54t9bzdg();
   RUNTIME_GLOBAL = globalThis;
   SCHEMA_VERSION_TABLE_SQL2 = "create table schema_version(" + "version integer primary key," + "name text not null unique," + "checksum text not null," + "applied_at text not null)";
   MIGRATIONS2 = [
@@ -11433,7 +11465,7 @@ end;
   RECOVERY_FORBIDDEN_REPLACE = /(?:^|;)\s*replace\s+into\b/;
 });
 
-// packages/engine/dist/chunks/index-tantmj5k.js
+// packages/engine/dist/chunks/index-57ybj0tk.js
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 function corruptExecution(detail) {
   return new StoreError2("store.corrupt", `${detail}; the execution authority cannot be verified`);
@@ -11535,9 +11567,9 @@ function createUnitOfWork2() {
   };
 }
 var ownedTransactions, unitOfWork2, STORED_COMPOSITE_KINDS;
-var init_index_tantmj5k = __esm(() => {
-  init_index_m2zpds8f();
-  init_index_x714xgqx();
+var init_index_57ybj0tk = __esm(() => {
+  init_index_54t9bzdg();
+  init_index_vexvgz21();
   ownedTransactions = new AsyncLocalStorage2;
   unitOfWork2 = createUnitOfWork2();
   STORED_COMPOSITE_KINDS = new Set([
@@ -11547,10 +11579,10 @@ var init_index_tantmj5k = __esm(() => {
   ]);
 });
 
-// packages/engine/dist/chunks/index-0b7ct2qv.js
+// packages/engine/dist/chunks/index-asvd6pp3.js
 var GOAL_CONTRACT_PARTS, GOAL_CONTRACT_PART_LIST, TRACE_COLUMNS, TRACE_COLUMN_LIST, TRACE_SEPARATOR_ROW, TRACE_SEPARATOR_REFUSAL;
-var init_index_0b7ct2qv = __esm(() => {
-  init_index_m2zpds8f();
+var init_index_asvd6pp3 = __esm(() => {
+  init_index_54t9bzdg();
   GOAL_CONTRACT_PARTS = ["Goal", "Target users", "Expected behavior change", "Non-goals", "Success signals", "Assumptions"];
   GOAL_CONTRACT_PART_LIST = GOAL_CONTRACT_PARTS.map((part) => `### ${part}`).join(", ");
   TRACE_COLUMNS = ["ID", "Contract revision", "Goal items", "Evidence type", "Prototype revision", "Definition"];
@@ -11572,12 +11604,12 @@ var init_index_0b7ct2qv = __esm(() => {
   };
 });
 
-// packages/engine/dist/chunks/index-gh8yhex9.js
-var init_index_gh8yhex9 = __esm(() => {
-  init_index_m2zpds8f();
+// packages/engine/dist/chunks/index-bq9twt04.js
+var init_index_bq9twt04 = __esm(() => {
+  init_index_54t9bzdg();
 });
 
-// packages/engine/dist/chunks/index-ybzvf95j.js
+// packages/engine/dist/chunks/index-yy6smqyr.js
 import { basename as basename6, isAbsolute as isAbsolute2, relative as relative3, resolve as resolve24, sep as sep3 } from "node:path";
 function violation2(severity, code, message, fix) {
   return { ok: false, severity, code, message, fix };
@@ -12236,12 +12268,12 @@ async function readExecutionAuthority2(context, selection = {}) {
   return { data: view, token, storeId: state.storeId, epoch: state.epoch };
 }
 var OPERATION_CHECKOUT_KEYS, DELIVERY_COMMIT_RE, GitInputPinError2, COMMIT_PATTERN, SHA256_PATTERN, MAX_STATUS_CONTENT_LENGTH2, STORE_AUTHORITY_FILES2, STORE_AUTHORITY_NAMES2, SESSION_DECODER, GIT_CAPTURE_MAX_BYTES2, RESERVED_PLAN_ID_SEGMENTS, LOCKED_PATHS_MANIFEST_REL2 = ".mstar/locked-paths.json", UNLOCK_USAGE_HINT = 'mstar verify unlock-tests --paths <path> --reason "<why>"', MANIFEST_REPAIR_HINT;
-var init_index_ybzvf95j = __esm(() => {
-  init_index_m2zpds8f();
-  init_index_x714xgqx();
-  init_index_tantmj5k();
-  init_index_0b7ct2qv();
-  init_index_gh8yhex9();
+var init_index_yy6smqyr = __esm(() => {
+  init_index_54t9bzdg();
+  init_index_vexvgz21();
+  init_index_57ybj0tk();
+  init_index_asvd6pp3();
+  init_index_bq9twt04();
   OPERATION_CHECKOUT_KEYS = [
     "path",
     "purpose",
@@ -12281,12 +12313,12 @@ var init_index_ybzvf95j = __esm(() => {
 import { AsyncLocalStorage as AsyncLocalStorage3 } from "node:async_hooks";
 var invocation, MAX_OUTPUT_BYTES, REFLOG_DISABLED, REFLOG_ENABLED, fsStoreInstances, NOTE_KEYS, NOTE_KEY_ORDER, MARKER_KEYS, MARKER_KEY_ORDER, DROPPED_KEYS, DROPPED_KEY_ORDER;
 var init_workflow = __esm(() => {
-  init_index_m2zpds8f();
-  init_index_x714xgqx();
-  init_index_ybzvf95j();
-  init_index_tantmj5k();
-  init_index_0b7ct2qv();
-  init_index_gh8yhex9();
+  init_index_54t9bzdg();
+  init_index_vexvgz21();
+  init_index_yy6smqyr();
+  init_index_57ybj0tk();
+  init_index_asvd6pp3();
+  init_index_bq9twt04();
   invocation = new AsyncLocalStorage3;
   MAX_OUTPUT_BYTES = 1024 * 1024;
   REFLOG_DISABLED = new Set(["false", "0", "no", "off"]);
