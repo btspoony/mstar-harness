@@ -54,21 +54,15 @@ const UPPER_WORD = /^[\p{Lu}][\p{Lu}\d'’.-]*$/u;
 export type RuleHit = { file: string; line: number };
 
 export type RuleDuplicateGroup = {
-  /** Normalized rule text shared by every hit. */
   normalized: string;
-  /** Sites that still duplicate: the group fails on these. */
   hits: RuleHit[];
-  /** Sites accepted by the allowlist; reported, never failing. */
   exempt: RuleHit[];
 };
 
 export type RuleDuplicationResult = {
   filesChecked: number;
-  /** Groups that still duplicate after allowlist exemptions. */
   duplicates: RuleDuplicateGroup[];
-  /** Groups every remaining site of which was allowlisted. */
   exemptGroups: RuleDuplicateGroup[];
-  /** Malformed allowlist entries; each one is a failure row. */
   allowlistFailures: string[];
 };
 
@@ -107,11 +101,7 @@ function isSubstantiveRuleLine(content: string): boolean {
   return (content.match(CJK_IDEOGRAPH)?.length ?? 0) >= LINE_MIN_CJK;
 }
 
-/**
- * The rule wording of a normalized line, excluding any pointer callout and
- * whatever follows it. Empty means the line is a pointer, not a rule site; a
- * line that leads with a callout but states a rule after it keeps that rule.
- */
+/** Rule wording of a normalized line, excluding any pointer callout and what follows. see scripts/rule-duplication.test.ts */
 function ruleContent(normalized: string): string {
   const at = normalized.search(POINTER_CALLOUT);
   if (at < 0) return normalized;
@@ -186,15 +176,8 @@ export function collectRuleCandidates(text: string): RuleCandidate[] {
   return candidates;
 }
 
-/** A `skills/...` path inside a reason: the owner an exception names. */
 const SKILL_PATH = /skills\/[\w./-]+/g;
 
-/**
- * Whether a reason identifies the owning rule site: a `skills/` path other
- * than the covered file, or the covered file together with the word `owner`.
- * A reason that only repeats the covered file parks a duplicate instead of
- * recording an accepted exception, so it fails.
- */
 function namesOwner(file: string, reason: string): boolean {
   const paths = (reason.match(SKILL_PATH) ?? []).map((path) => path.replace(/[.,;:]+$/, ""));
   if (paths.some((path) => path !== file)) return true;
@@ -252,8 +235,6 @@ export function checkRuleDuplication(root: string, files: string[]): RuleDuplica
     }
   }
 
-  // One pass: each group's fingerprint is hashed once and feeds both the
-  // stale-entry check and the exemption grouping.
   const liveSites = new Set<string>();
   const duplicates: RuleDuplicateGroup[] = [];
   const exemptGroups: RuleDuplicateGroup[] = [];
@@ -263,9 +244,8 @@ export function checkRuleDuplication(root: string, files: string[]): RuleDuplica
     if (new Set(allHits.map((hit) => hit.file)).size < 2) continue;
     const exempt = allHits.filter((hit) => allowed.has(`${hit.file}\u0000${hash}`));
     const hits = allHits.filter((hit) => !allowed.has(`${hit.file}\u0000${hash}`));
-    // One entry silences its whole group: exempting one site drops the group
-    // below two active files, so it leaves `duplicates` entirely and the
-    // remaining copies appear only in the exemptGroups advisory row.
+    // Exempting one site drops the group below two active files, so it moves to exemptGroups.
+    // see scripts/rule-duplication.test.ts
     if (new Set(hits.map((hit) => hit.file)).size < 2) {
       if (exempt.length > 0) exemptGroups.push({ normalized, hits, exempt });
       continue;
@@ -273,8 +253,7 @@ export function checkRuleDuplication(root: string, files: string[]): RuleDuplica
     duplicates.push({ normalized, hits, exempt });
   }
 
-  // An entry that no longer matches a scanned site hides a deletion or a
-  // wording change: name it, matching Guard 9's manifest-stale direction.
+  // A stale entry hides a deletion or wording change; name it. see scripts/rule-duplication.test.ts
   for (const entry of entries) {
     if (liveSites.has(`${entry.file}\u0000${entry.normalizedHash}`)) continue;
     allowlistFailures.push(

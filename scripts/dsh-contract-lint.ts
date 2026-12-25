@@ -78,9 +78,8 @@ export const SEAT_TEMPLATE_DOC = "packages/dsh/workflows/README.md";
 export const README_RECORDER = "packages/dsh/README.i18n.yaml";
 const README_PACKAGE_DIR = "packages/dsh";
 const BLANK = /^\s*$/;
-// The marker opens a prompt template literal (`agent(`## Assignment`), so it need not start the line.
+// The marker may sit inside a prompt template literal, so it need not start the line. see docs/knowledge/architecture-patterns/assignment-file-carrier.md
 const ASSIGNMENT_HEADING = /##\s+Assignment\s*$/;
-/** A fence line: three or more backticks or tildes, plus its info string. */
 const FENCE_OPEN = /^\s*(`{3,}|~{3,})(.*)$/;
 /**
  * The front matter seat declaration key (snake_case — the only field contract).
@@ -101,9 +100,8 @@ const FRONT_MATTER_FENCE = /^[ \t]*---[ \t]*$/;
 export type Doc = { rel: string; text: string };
 
 /**
- * The engine field codes carrying the bounding contract, mapped to the label
- * names (and their accepted forms) used in the failure row. The CODES are the
- * engine's; only the human-readable wording lives here.
+ * Engine field codes carrying the bounding contract, mapped to their label
+ * names and accepted forms. see packages/engine/src/domains/workflow/index.ts
  */
 const BOUNDING_CODES: Record<string, { label: string; labels: readonly string[] }> = {
   "assignment.field.budget-missing": { label: "Budget", labels: BUDGET_LABELS },
@@ -237,9 +235,8 @@ export function checkSeatBounding(docs: readonly Doc[]): { rows: string[]; block
       );
     }
   }
-  // The seat-template document is the canonical prompt corpus: losing its
-  // segments (a marker rename confined to that file) is invisible to the
-  // per-document marker comparison, because markers and segments drop together.
+  // A marker rename confined to the seat-template doc drops markers and segments
+  // together, so it needs its own floor. see scripts/dsh-contract-lint.test.ts
   const seenTemplate = docs.find((doc) => doc.rel === SEAT_TEMPLATE_DOC);
   if (seenTemplate !== undefined && (perDoc.get(SEAT_TEMPLATE_DOC) ?? 0) === 0) {
     rows.push(
@@ -248,8 +245,8 @@ export function checkSeatBounding(docs: readonly Doc[]): { rows: string[]; block
     );
   }
   if (blocks === 0) {
-    // Run-level: nothing at all was scanned, which is indistinguishable from a
-    // gate that has been switched off by its own inputs.
+    // Nothing scanned at all means the gate was switched off by its own inputs.
+    // see scripts/dsh-contract-lint.test.ts
     rows.push(
       "seat bounding: no fenced seat declaration (Assignment front matter, or the retired `## Assignment` header) was found in any gated document - "
         + "the seat-bounding gate scanned nothing (expected the host docs' Assignment prompt templates)",
@@ -282,10 +279,6 @@ function seatSegments(lines: readonly string[]): Array<{ start: number; lines: s
   }
   return starts.map((start, index) => ({ start, lines: lines.slice(start, starts[index + 1] ?? lines.length) }));
 }
-
-/* ------------------------------------------------------------------ */
-/* Carrier map (read structurally from its owning declaration)         */
-/* ------------------------------------------------------------------ */
 
 export type CarrierMap =
   | { error: string }
@@ -372,10 +365,6 @@ export function checkCarrierVocabulary(
   return { rows, citations, tools: tools.length };
 }
 
-/* ------------------------------------------------------------------ */
-/* Removed carriers (the vocabulary check's negative leg)              */
-/* ------------------------------------------------------------------ */
-
 /**
  * Carrier names rc.3 removed. The list is a literal on purpose: the tools it
  * names have no live authority left to read, and naming them here is what makes
@@ -408,26 +397,18 @@ export function checkRemovedCarriers(docs: readonly Doc[]): string[] {
   return rows;
 }
 
-/* ------------------------------------------------------------------ */
-/* README pin                                                          */
-/* ------------------------------------------------------------------ */
-
 export type ReadmePinInput = {
   recorderRel: string;
   recorderText: string;
-  /** Package dir holding the README pair, relative to the root. */
   packageDir: string;
-  /** Sibling README file NAMES of that package (`README.md`, `README.zh.md`). */
   siblings: readonly string[];
-  /** Blob hash (`git hash-object`) of a repo-relative file, or undefined when absent. */
   hashOf: (rel: string) => string | undefined;
 };
 
 /**
- * One recorder entry: `<file>.md: <40-hex blob hash>`, with an optional MATCHED
- * pair of quotes around either value (both are valid YAML). Strict on purpose —
- * a line this does not match is reported, never skipped, because an unread line
- * is exactly how a second record for the same file escapes the duplicate row.
+ * One recorder entry: `<file>.md: <40-hex blob hash>`, optionally quoted. An
+ * unmatched line is reported, never skipped, so a second record cannot hide.
+ * see scripts/dsh-contract-lint.test.ts
  */
 const README_RECORD = /^\s*(["']?)([A-Za-z0-9._-]+\.md)\1\s*:\s*(["']?)([0-9a-f]{40})\3\s*$/;
 
@@ -449,7 +430,7 @@ export function checkReadmePin(input: ReadmePinInput): { rows: string[]; recorde
     const name = match[2]!;
     const first = recordedAt.get(name);
     if (first !== undefined) {
-      // Last-record-wins would let a stale duplicate hide behind a fresh one.
+      // A stale duplicate must not hide behind a fresh one. see scripts/dsh-contract-lint.test.ts
       rows.push(
         `${input.recorderRel}:${index + 1} records "${name}" a second time (first record at line ${first.line}) - `
           + "one record per sibling; delete the duplicate",
@@ -490,10 +471,6 @@ export function checkReadmePin(input: ReadmePinInput): { rows: string[]; recorde
   return { rows, recorded: recordedAt.size };
 }
 
-/* ------------------------------------------------------------------ */
-/* Entry                                                              */
-/* ------------------------------------------------------------------ */
-
 function readDocs(root: string, rows: string[]): Doc[] {
   const docs: Doc[] = [];
   for (const rel of DOCS) {
@@ -506,7 +483,6 @@ function readDocs(root: string, rows: string[]): Doc[] {
   return docs;
 }
 
-/** `git hash-object` for a repo-relative file, or undefined when git cannot answer. */
 function blobHash(root: string, rel: string): string | undefined {
   try {
     return execFileSync("git", ["hash-object", "--", rel], { cwd: root, encoding: "utf8" }).trim();
@@ -515,7 +491,6 @@ function blobHash(root: string, rel: string): string | undefined {
   }
 }
 
-/** The package's README sibling NAMES (`README.md` / `README.<lang>.md`). */
 function readmeSiblings(root: string): string[] {
   return readdirSync(join(root, README_PACKAGE_DIR))
     .filter((name) => /^README(\.[A-Za-z0-9-]+)?\.md$/.test(name))
@@ -553,8 +528,8 @@ if (import.meta.main) {
         `${CARRIER_SOURCE_REL}:1 ${parsed.error} - the check has no authority to compare against and does not fall back to a literal copy`,
       );
     } else if (parsed.problems.length > 0) {
-      // A partially parsed map is not an authority: name every unreadable line
-      // and skip the vocabulary scan rather than compare against a short map.
+      // A partially parsed map is not an authority: report each unreadable line
+      // and skip the vocabulary scan. see scripts/dsh-contract-lint.test.ts
       for (const problem of parsed.problems) {
         rows.push(
           `${CARRIER_SOURCE_REL}:${problem.line} carrier map entry is not a complete \`name: 'field'\` line: `
