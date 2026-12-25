@@ -9,3 +9,21 @@ specs_dir=docs/specs
 ; and catalog identity. No provider mirror is declared.
 [collaboration]
 mode=local
+
+; Testing ratchet and pure-core invariant-unit mirror locations.
+[testing]
+ratchet=error
+invariant_paths=packages/engine/src/kernel/**
+
+; Import boundary rules verified clean across all tracked source and test files.
+; Intra-engine production layer rules (kernel->domains, kernel->application,
+; domains->application) remain enforced by `bun run lint:engine-deps` because
+; colocated engine `*.test.ts` suites import across layers.
+[architecture]
+deny_import=packages/engine/src/kernel/**->packages/cli/**
+deny_import=packages/engine/src/kernel/**->packages/commands/**
+deny_import=packages/engine/src/domains/**->packages/cli/**
+deny_import=packages/engine/src/domains/**->packages/commands/**
+deny_import=packages/engine/src/application/**->packages/cli/**
+deny_import=packages/engine/src/application/**->packages/commands/**
+deny_import=packages/commands/src/**->packages/cli/**

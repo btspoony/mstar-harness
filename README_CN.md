@@ -206,6 +206,8 @@ mstar-harness harness config --scope global --process-lang zh
 mstar-harness --help                        # 命令族
 mstar-harness issue close --help            # 单个动词的选项与 payload 字段
 mstar-harness schema --command issue.close  # 同一份契约的机器可读 JSON
+mstar-harness verify --help                 # verify、lock-tests、unlock-tests、bootstrap、doctor、journey
+mstar-harness lint --help                   # test-hygiene、locked-paths、arch-boundary（.mstarc 规则）
 mstar-harness harness report                # 脱敏问题报告草稿
 ```
 
