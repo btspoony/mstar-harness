@@ -7,106 +7,226 @@
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
-    <div id="stage" class="stage" data-device="desktop">
-      <div class="device-frame-bar">
-        <span id="device-frame-label" class="mono"></span>
-        <button type="button" class="btn btn-sm" id="device-reset-btn" data-set-device="desktop"></button>
-      </div>
-      <div id="workbench" class="workbench">
-        <header class="topbar" id="topbar">
-          <div class="topbar-left">
-            <button type="button" class="btn btn-icon mobile-menu-btn" id="mobile-nav-btn" aria-expanded="false">
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg>
-            </button>
-            <span class="app-title" id="app-title">mstar view</span>
-            <span class="pill pill-neutral pill-mono hide-tablet" id="mode-status-pill"></span>
-          </div>
-          <div class="topbar-center">
-            <div id="spotlight-bar" class="spotlight-group" role="status" aria-live="polite">
-              <span class="dot dot-warning" id="spotlight-dot"></span>
-              <span id="spotlight-text"></span>
-              <button type="button" class="spotlight-next-btn" id="next-pending-btn"></button>
-            </div>
-          </div>
-          <div class="topbar-right">
-            <div class="segmented device-switcher-desktop" role="group" id="device-switcher"></div>
-            <div class="segmented" role="group" id="locale-switcher">
-              <button type="button" data-set-locale="zh">中文</button>
-              <button type="button" data-set-locale="en">EN</button>
-            </div>
-            <button type="button" class="btn btn-icon" id="theme-toggle-btn">
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.2 9.9A5.6 5.6 0 0 1 6.1 2.8a5.6 5.6 0 1 0 7.1 7.1Z"/></svg>
-            </button>
-            <button type="button" class="btn" id="drawer-btn" aria-expanded="false" aria-controls="notes-drawer">
-              <span id="drawer-btn-label"></span>
-              <span class="btn-count" id="drawer-count-badge">0</span>
-            </button>
-          </div>
-        </header>
+    <div id="workbench" class="workbench" data-dock-mode="wide" data-ms-theme="light">
+      <header class="topbar" id="topbar">
+        <button type="button" class="btn btn-icon" id="sidebar-toggle" aria-expanded="true"></button>
+        <button type="button" class="btn btn-sm" id="back-all-btn"></button>
+        <nav class="crumbs" id="crumbs">
+          <span class="crumb-root mono hide-compact" id="crumb-root"></span>
+          <span class="crumb-sep hide-compact" aria-hidden="true">/</span>
+          <span class="crumb-file" id="crumb-file"></span>
+        </nav>
 
-        <div class="body">
-          <div class="sidebar-backdrop hidden" id="sidebar-backdrop"></div>
-          <aside class="sidebar" id="sidebar" aria-label="Packet navigation">
-            <div class="sidebar-head">
+        <div class="topbar-tools-slot" id="topbar-tools-slot">
+          <div class="stage-tools" id="stage-tools"></div>
+        </div>
+        <div class="topbar-spacer"></div>
+
+        <div class="tb-right">
+          <button type="button" class="sse-btn" id="sse-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="sse-popover">
+            <span class="sdot tone-success" id="sse-dot"></span>
+            <span class="hide-compact" id="sse-label"></span>
+          </button>
+          <button type="button" class="spotlight-btn" id="spotlight-btn" aria-live="polite">
+            <span class="sdot tone-neutral" id="spotlight-dot"></span>
+            <span id="spotlight-label"></span>
+            <span class="spotlight-short" id="spotlight-short"></span>
+          </button>
+          <button type="button" class="btn btn-icon" id="tools-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="tools-popover" hidden></button>
+          <div class="seg" role="group" id="locale-switcher">
+            <button type="button" class="seg-btn" data-set-locale="zh" aria-pressed="true">中文</button>
+            <button type="button" class="seg-btn" data-set-locale="en" aria-pressed="false">EN</button>
+          </div>
+          <button type="button" class="btn btn-icon" id="theme-toggle-btn"></button>
+          <button type="button" class="btn btn-icon" id="shortcuts-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="shortcuts-popover"></button>
+          <button type="button" class="btn btn-icon" id="dock-toggle-btn" aria-expanded="true"></button>
+          <button type="button" class="btn btn-sm" id="copy-link-btn"></button>
+          <button type="button" class="btn btn-sm" id="copy-orche-btn"></button>
+        </div>
+      </header>
+
+      <div class="event-banner" id="event-banner" data-tone="warning" role="status" aria-live="polite" hidden></div>
+
+      <div class="wb-body" id="wb-body">
+        <aside class="sidebar" id="sidebar">
+          <div class="sidebar-scroll" id="sidebar-scroll">
+            <div class="sb-packet-head" id="sb-packet-head">
+              <div class="sb-packet-title">
+                <span id="sb-packet-name"></span>
+                <span class="status tone-neutral" id="sb-packet-status"></span>
+              </div>
+              <div class="sb-packet-sub" id="sb-packet-sub"></div>
+            </div>
+
+            <section class="sb-inbox-section" id="sb-inbox-section">
               <div class="search-wrap">
                 <input type="search" id="search-input" class="search-input" />
               </div>
               <button type="button" class="needs-filter-btn" id="needs-decision-filter-btn" aria-pressed="false">
                 <span id="pending-only-label"></span>
-                <span class="mono" id="needs-decision-filter-count">0</span>
+                <span class="mono num" id="needs-decision-filter-count">0</span>
               </button>
               <div class="root-tabs" id="root-tabs" role="group"></div>
-            </div>
-            <div class="sidebar-list" id="sidebar-list"></div>
-            <div class="sidebar-foot" id="sidebar-foot"></div>
-          </aside>
+              <div class="inbox-list" id="inbox-list"></div>
+            </section>
 
-          <main class="main" id="main-content" aria-label="Packet review pane"></main>
-        </div>
+            <div class="file-tree-container" id="file-tree-container"></div>
 
-        <div id="backdrop" class="backdrop hidden" aria-hidden="true"></div>
-        <aside id="notes-drawer" class="notes-drawer hidden" role="dialog" aria-labelledby="notes-drawer-title">
-          <div class="drawer-head">
-            <div>
-              <div class="drawer-title" id="notes-drawer-title"></div>
-              <div class="drawer-sub" id="drawer-subtitle"></div>
+            <div class="sb-history-entry" id="sb-history-entry">
+              <div class="sb-sec-head"><span id="history-sec-label"></span></div>
+              <button type="button" class="tree-row" id="owner-decisions-btn">
+                <span class="tree-row-label mono">owner-decisions.md</span>
+                <span class="tree-badge num" id="history-count-badge">0</span>
+              </button>
+              <div class="sb-history-note" id="history-hidden-note"></div>
             </div>
-            <button type="button" class="btn btn-icon btn-sm" id="notes-close-btn">&#10005;</button>
           </div>
-          <div class="drawer-tabs" role="tablist" id="drawer-tabs">
-            <button type="button" role="tab" id="dtab-decisions" data-drawer-tab="decisions"></button>
-            <button type="button" role="tab" id="dtab-pins" data-drawer-tab="pins"></button>
-          </div>
-          <div class="drawer-body" id="drawer-body"></div>
-          <div class="drawer-foot">
-            <div id="copy-status" class="status-note" aria-live="polite"></div>
-            <div class="drawer-foot-btns">
-              <button type="button" class="btn btn-primary" id="copy-drawer-btn"></button>
-              <button type="button" class="btn" id="select-drawer-btn"></button>
-            </div>
+
+          <div class="sb-footer" id="sb-footer">
+            <span id="sb-footer-label"></span>
+            <button type="button" class="seg-btn" id="zen-btn" aria-pressed="false"></button>
           </div>
         </aside>
+        <button type="button" class="sidebar-backdrop" id="sidebar-backdrop" hidden></button>
 
-        <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-labelledby="lightbox-title">
-          <div class="lightbox-bar">
-            <div class="lightbox-meta-group">
-              <strong id="lightbox-title"></strong>
-              <span id="lightbox-meta" class="mono"></span>
-            </div>
-            <div class="lightbox-actions">
-              <div class="segmented lightbox-segmented" role="group" id="lightbox-zoom">
-                <button type="button" data-zoom="fit" aria-pressed="true">Fit</button>
-                <button type="button" data-zoom="full" aria-pressed="false">100%</button>
+        <main class="stage" id="stage">
+          <section class="proto-grid-surface" id="proto-grid-surface" data-layout="single-p2">
+            <div class="doc-split-cell" id="doc-split-cell">
+              <div class="hud-chip hud-tl">
+                <label class="hud-sub" for="split-doc-select" id="split-doc-label"></label>
+                <select class="doc-select" id="split-doc-select"></select>
               </div>
-              <button type="button" class="btn btn-sm lightbox-close" id="lightbox-close-btn"></button>
+              <div class="doc-wrap">
+                <div class="doc-main md" id="split-doc-main"></div>
+              </div>
             </div>
+
+            <div class="iframe-cell" id="host-p1">
+              <div class="hud-chip hud-tl">
+                <span class="sdot tone-success" id="hud-p1-dot"></span>
+                <span class="mount-badge" id="hud-p1-badge"></span>
+              </div>
+              <div class="scale-viewport" id="vp-p1">
+                <div class="scale-clip" id="clip-p1">
+                  <div class="proto-scale-box" id="box-p1">
+                    <div class="pin-layer" id="pins-p1"></div>
+                  </div>
+                </div>
+              </div>
+              <div class="hud-chip hud-br" id="scale-hud-p1"></div>
+            </div>
+
+            <div class="iframe-cell" id="host-p2">
+              <div class="hud-chip hud-tl">
+                <span class="sdot tone-success" id="hud-p2-dot"></span>
+                <span class="mount-badge" id="hud-p2-badge"></span>
+              </div>
+              <div class="scale-viewport" id="vp-p2">
+                <div class="scale-clip" id="clip-p2">
+                  <div class="proto-scale-box" id="box-p2">
+                    <div class="pin-layer" id="pins-p2"></div>
+                  </div>
+                </div>
+              </div>
+              <div class="hud-chip hud-br" id="scale-hud-p2"></div>
+            </div>
+          </section>
+
+          <section class="mode-pane doc-wrap" id="pane-markdown" hidden>
+            <div class="doc-main md" id="doc-main"></div>
+            <nav class="doc-toc" id="doc-toc"></nav>
+          </section>
+
+          <section class="mode-pane" id="pane-evidence" hidden>
+            <div class="ev-stage" id="evidence-content"></div>
+          </section>
+
+          <section class="mode-pane doc-wrap" id="pane-history" hidden>
+            <div class="doc-main md" id="history-main"></div>
+          </section>
+
+          <section class="mode-pane refusal-pane" id="pane-refusal" hidden>
+            <div class="refusal-main" id="refusal-main"></div>
+          </section>
+        </main>
+
+        <aside class="right-dock-slot" id="right-dock-slot"></aside>
+        <button type="button" class="dock-rail" id="dock-rail" hidden></button>
+      </div>
+
+      <div class="bottom-bar" id="bottom-bar" hidden>
+        <div class="bottom-status" id="bottom-status"></div>
+        <div class="bottom-actions">
+          <button type="button" class="btn btn-sm" id="bottom-copy-btn"></button>
+          <button type="button" class="btn btn-primary btn-sm" id="bottom-open-btn"></button>
+        </div>
+      </div>
+
+      <div class="sheet-layer" id="sheet-layer" hidden>
+        <button type="button" class="sheet-backdrop" id="sheet-backdrop"></button>
+        <div class="sheet-panel" role="dialog" aria-modal="true" id="sheet-panel">
+          <div class="sheet-handle"></div>
+          <div class="sheet-slot" id="sheet-slot"></div>
+        </div>
+      </div>
+
+      <div class="popover" id="sse-popover" role="dialog" hidden></div>
+      <div class="popover tools-popover" id="tools-popover" role="dialog" hidden></div>
+      <div class="popover shortcuts-popover" id="shortcuts-popover" role="dialog" hidden></div>
+
+      <div class="modal-layer" id="modal-layer" hidden>
+        <button type="button" class="modal-backdrop" id="modal-backdrop"></button>
+        <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+          <div class="modal-head">
+            <span id="modal-title"></span>
+            <button type="button" class="btn btn-icon" id="modal-close">&#10005;</button>
           </div>
-          <div class="lightbox-stage" id="lightbox-stage">
-            <div class="lightbox-img-wrap" id="lightbox-img-wrap"></div>
+          <div class="modal-body">
+            <p class="modal-desc" id="modal-desc"></p>
+            <textarea id="modal-text" readonly spellcheck="false"></textarea>
+          </div>
+          <div class="modal-foot">
+            <button type="button" class="btn" id="modal-close-2"></button>
+            <button type="button" class="btn btn-primary" id="modal-copy"></button>
           </div>
         </div>
+      </div>
 
-        <div id="toast-slot" aria-live="polite"></div>
+      <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-labelledby="lightbox-title" hidden>
+        <div class="lightbox-bar">
+          <div class="lightbox-meta-group">
+            <strong id="lightbox-title"></strong>
+            <span id="lightbox-meta" class="mono"></span>
+          </div>
+          <div class="lightbox-actions">
+            <div class="seg lightbox-segmented" role="group" id="lightbox-zoom">
+              <button type="button" class="seg-btn is-active" data-zoom="fit" aria-pressed="true"></button>
+              <button type="button" class="seg-btn" data-zoom="full" aria-pressed="false"></button>
+            </div>
+            <button type="button" class="btn btn-sm lightbox-close" id="lightbox-close-btn"></button>
+          </div>
+        </div>
+        <div class="lightbox-stage" id="lightbox-stage">
+          <div class="lightbox-img-wrap" id="lightbox-img-wrap" data-zoom="fit"></div>
+        </div>
+      </div>
+
+      <div class="toast-region" id="toast-region" aria-live="polite"></div>
+
+      <div id="dock-park" hidden>
+        <div class="dock-shell" id="dock-shell">
+          <div class="dock-head">
+            <span class="dock-title" id="dock-title"></span>
+            <button type="button" class="btn btn-icon" id="dock-collapse-btn">&#10005;</button>
+          </div>
+          <div class="dock-scroll" id="dock-scroll">
+            <div id="dock-cards"></div>
+            <div id="dock-readonly-panel" hidden></div>
+            <div id="dock-summary-panel"></div>
+            <div id="dock-pins-panel"></div>
+          </div>
+          <div class="dock-foot" id="dock-foot"></div>
+        </div>
       </div>
     </div>
     <script src="/app.js" defer></script>
