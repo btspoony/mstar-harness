@@ -1,0 +1,149 @@
+/**
+ * see packages/engine/src/domains/lint/test-hygiene.ts — unit tests for
+ * diff-scoped internal-mock, test-only-export, and src-mirror test ratchets.
+ */
+import { describe, expect, test } from "bun:test";
+import {
+  analyzeTestHygiene,
+  isContractOrE2ETestPath,
+  isSrcMirrorTestPath,
+  isTestFilePath,
+} from "./test-hygiene.js";
+
+describe("path classifiers", () => {
+  test("classifies test, src-mirror, and contract/e2e paths", () => {
+    expect(isTestFilePath("packages/a/src/foo.test.ts")).toBe(true);
+    expect(isTestFilePath("packages/a/__tests__/foo.js")).toBe(true);
+    expect(isTestFilePath("packages/a/src/foo.ts")).toBe(false);
+
+    expect(isSrcMirrorTestPath("packages/a/src/foo.test.ts")).toBe(true);
+    expect(isSrcMirrorTestPath("packages/a/test/foo.test.ts")).toBe(false);
+
+    expect(isContractOrE2ETestPath("packages/a/test/foo.test.ts")).toBe(true);
+    expect(isContractOrE2ETestPath("packages/a/e2e/login.spec.ts")).toBe(true);
+    expect(isContractOrE2ETestPath("packages/a/src/foo.contract.test.ts")).toBe(true);
+    expect(isContractOrE2ETestPath("packages/a/src/foo.test.ts")).toBe(false);
+  });
+});
+
+describe("analyzeTestHygiene", () => {
+  test("ratchet off returns empty pass without inspecting findings", () => {
+    const result = analyzeTestHygiene({
+      ratchet: "off",
+      invariantPaths: [],
+      allDiffPaths: ["packages/a/src/foo.test.ts"],
+      files: [
+        {
+          path: "packages/a/src/foo.test.ts",
+          text: 'vi.mock("./dep.js");',
+          added: true,
+          touchedRanges: [[1, 1]],
+        },
+      ],
+    });
+    expect(result).toEqual({ ok: true, ratchet: "off", findings: [], violations: [], markers: [] });
+  });
+
+  test("flags touched internal relative mocks and ignores external, commented, and untouched lines", () => {
+    const text = [
+      'vi.mock("./untouched.js");',
+      'vi.mock("node:fs");',
+      'mock.module("ioredis");',
+      '// jest.mock("./commented.js");',
+      'const sample = \'vi.mock("./literal.js")\';',
+      'vi.mock("./service.js");',
+      'mock.module("../repo.js");',
+    ].join("\n");
+
+    const result = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: ["packages/a/src/**"],
+      allDiffPaths: ["packages/a/src/foo.test.ts"],
+      files: [{ path: "packages/a/src/foo.test.ts", text, added: false, touchedRanges: [[2, 7]] }],
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.findings.map((f) => ({ kind: f.kind, line: f.line }))).toEqual([
+      { kind: "internal-mock", line: 6 },
+      { kind: "internal-mock", line: 7 },
+    ]);
+    expect(result.violations).toHaveLength(2);
+    expect(result.violations[0]?.code).toBe("lint.test-hygiene.internal-mock");
+    expect(result.markers).toHaveLength(2);
+  });
+
+  test("flags touched test-only exports and ignores normal exports, strings, and untouched lines", () => {
+    const text = [
+      "export function __testOnlyUntouched() {}",
+      "export function normalHelper() {}",
+      "export function __testOnlyReset() {}",
+      "export const fooForTesting = 1;",
+      "export { internal } /* for testing */",
+      'export { other }; const note = "for testing";',
+    ].join("\n");
+
+    const result = analyzeTestHygiene({
+      ratchet: "warn",
+      invariantPaths: [],
+      allDiffPaths: ["packages/a/src/service.ts"],
+      files: [{ path: "packages/a/src/service.ts", text, added: false, touchedRanges: [[2, 6]] }],
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.violations).toEqual([]);
+    expect(result.findings.map((f) => ({ kind: f.kind, line: f.line }))).toEqual([
+      { kind: "test-only-export", line: 3 },
+      { kind: "test-only-export", line: 4 },
+      { kind: "test-only-export", line: 5 },
+    ]);
+    expect(result.markers).toHaveLength(3);
+    expect(result.markers[0]).toContain("[test-only-export]");
+  });
+
+  test("flags added non-invariant src mirror unless paired with contract/e2e test, invariant glob, or modified", () => {
+    const baseFile = {
+      path: "packages/a/src/handler.test.ts",
+      text: "export const ok = true;",
+      added: true,
+      touchedRanges: [[1, 1]] as const,
+    };
+
+    const flagged = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: [],
+      allDiffPaths: ["packages/a/src/handler.ts", "packages/a/src/handler.test.ts"],
+      files: [baseFile],
+    });
+    expect(flagged.ok).toBe(false);
+    expect(flagged.findings).toHaveLength(1);
+    expect(flagged.findings[0]?.code).toBe("lint.test-hygiene.non-invariant-mirror");
+    expect(flagged.findings[0]?.fix).toContain("invariant_paths");
+
+    const paired = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: [],
+      allDiffPaths: ["packages/a/src/handler.test.ts", "packages/a/test/handler.test.ts"],
+      files: [baseFile],
+    });
+    expect(paired.ok).toBe(true);
+    expect(paired.findings).toEqual([]);
+
+    const invariant = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: ["packages/a/src/*.test.ts"],
+      allDiffPaths: ["packages/a/src/handler.test.ts"],
+      files: [baseFile],
+    });
+    expect(invariant.ok).toBe(true);
+    expect(invariant.findings).toEqual([]);
+
+    const modified = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: [],
+      allDiffPaths: ["packages/a/src/handler.test.ts"],
+      files: [{ ...baseFile, added: false }],
+    });
+    expect(modified.ok).toBe(true);
+    expect(modified.findings).toEqual([]);
+  });
+});

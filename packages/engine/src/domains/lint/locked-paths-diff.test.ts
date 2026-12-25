@@ -1,0 +1,170 @@
+/**
+ * see packages/engine/src/domains/lint/locked-paths-diff.ts — unit tests for
+ * locked-paths manifest validation and diff enforcement.
+ */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { describe, expect, test } from "bun:test";
+import { LOCKED_PATHS_FILE, checkLockedPathsDiff, parseLockedPathsManifest } from "./locked-paths-diff.js";
+
+function withTempRepo(fn: (root: string) => void): void {
+  const root = mkdtempSync(join(tmpdir(), "locked-paths-diff-"));
+  try {
+    fn(root);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+function writeManifest(root: string, content: string): void {
+  const file = join(root, LOCKED_PATHS_FILE);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, content, "utf8");
+}
+
+describe("parseLockedPathsManifest", () => {
+  test("accepts { paths, reason } without unlocked_records", () => {
+    const parsed = parseLockedPathsManifest(
+      JSON.stringify({ paths: ["test/contract.test.ts"], reason: "verification baseline" }),
+    );
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.manifest.paths).toEqual(["test/contract.test.ts"]);
+      expect(parsed.manifest.reason).toBe("verification baseline");
+      expect(parsed.manifest.unlocked_records).toBeUndefined();
+    }
+  });
+
+  test("rejects malformed JSON and invalid schemas", () => {
+    const badJson = parseLockedPathsManifest("{ not json");
+    expect(badJson.ok).toBe(false);
+    if (!badJson.ok) {
+      expect(badJson.violation.code).toBe("lint.locked-paths.invalid-schema");
+      expect(badJson.violation.fix).toContain("mstar verify lock-tests");
+    }
+
+    const badPaths = parseLockedPathsManifest(JSON.stringify({ paths: [""], reason: "x" }));
+    expect(badPaths.ok).toBe(false);
+
+    const badReason = parseLockedPathsManifest(JSON.stringify({ paths: ["a.test.ts"], reason: 123 }));
+    expect(badReason.ok).toBe(false);
+
+    const badUnlock = parseLockedPathsManifest(
+      JSON.stringify({
+        paths: ["a.test.ts"],
+        reason: "lock",
+        unlocked_records: [{ path: "a.test.ts", reason: "ok", actor: "dev" }],
+      }),
+    );
+    expect(badUnlock.ok).toBe(false);
+  });
+});
+
+describe("checkLockedPathsDiff", () => {
+  test("passes silently when manifest is absent", () => {
+    withTempRepo((root) => {
+      expect(checkLockedPathsDiff(root, ["test/a.test.ts"])).toEqual({
+        ok: true,
+        present: false,
+        violations: [],
+        markers: [],
+        unlocked: [],
+      });
+    });
+  });
+
+  test("fails closed when manifest JSON or schema is invalid", () => {
+    withTempRepo((root) => {
+      writeManifest(root, "[]");
+      const result = checkLockedPathsDiff(root, ["src/index.ts"]);
+      expect(result.ok).toBe(false);
+      expect(result.present).toBe(true);
+      expect(result.violations).toHaveLength(1);
+      expect(result.violations[0]?.code).toBe("lint.locked-paths.invalid-schema");
+    });
+  });
+
+  test("passes when changed paths do not intersect locked paths", () => {
+    withTempRepo((root) => {
+      writeManifest(root, JSON.stringify({ paths: ["test/locked.test.ts"], reason: "acceptance suite" }));
+      const result = checkLockedPathsDiff(root, ["src/app.ts", "test/other.test.ts"]);
+      expect(result).toEqual({ ok: true, present: true, violations: [], markers: [], unlocked: [] });
+    });
+  });
+
+  test("refuses modified locked file and directory prefix with exact recovery command", () => {
+    withTempRepo((root) => {
+      writeManifest(
+        root,
+        JSON.stringify({ paths: ["test/locked.test.ts", "e2e/"], reason: "release gate" }),
+      );
+      const result = checkLockedPathsDiff(root, [
+        "./test/locked.test.ts",
+        "e2e/login.spec.ts",
+        "e2e/login.spec.ts",
+      ]);
+      expect(result.ok).toBe(false);
+      expect(result.violations).toHaveLength(2);
+      expect(result.violations[0]).toMatchObject({
+        code: "lint.locked-paths.modified",
+        path: "test/locked.test.ts",
+        fix: 'mstar verify unlock-tests --paths test/locked.test.ts --reason "<why>"',
+      });
+      expect(result.violations[0]?.message).toContain("release gate");
+      expect(result.violations[1]).toMatchObject({
+        code: "lint.locked-paths.modified",
+        path: "e2e/login.spec.ts",
+        fix: 'mstar verify unlock-tests --paths e2e/login.spec.ts --reason "<why>"',
+      });
+    });
+  });
+
+  test("allows matching unlock record with non-empty reason and echoes marker", () => {
+    withTempRepo((root) => {
+      const record = {
+        path: "e2e",
+        reason: "selector updated after layout change",
+        actor: "alice",
+        timestamp: "2026-12-25T00:00:00Z",
+      };
+      writeManifest(
+        root,
+        JSON.stringify({ paths: ["e2e/"], reason: "release gate", unlocked_records: [record] }),
+      );
+      const result = checkLockedPathsDiff(root, ["e2e/login.spec.ts", "e2e/home.spec.ts"]);
+      expect(result.ok).toBe(true);
+      expect(result.violations).toEqual([]);
+      expect(result.unlocked).toEqual([record]);
+      expect(result.markers).toHaveLength(2);
+      expect(result.markers[0]).toContain("unlocked locked path: e2e/login.spec.ts");
+      expect(result.markers[0]).toContain(record.reason);
+      expect(result.markers[0]).toContain(record.actor);
+    });
+  });
+
+  test("refuses locked path when matching unlock record has an empty reason", () => {
+    withTempRepo((root) => {
+      writeManifest(
+        root,
+        JSON.stringify({
+          paths: ["test/locked.test.ts"],
+          reason: "release gate",
+          unlocked_records: [
+            {
+              path: "test/locked.test.ts",
+              reason: "   ",
+              actor: "alice",
+              timestamp: "2026-12-25T00:00:00Z",
+            },
+          ],
+        }),
+      );
+      const result = checkLockedPathsDiff(root, ["test/locked.test.ts"]);
+      expect(result.ok).toBe(false);
+      expect(result.violations).toHaveLength(1);
+      expect(result.violations[0]?.code).toBe("lint.locked-paths.modified");
+      expect(result.unlocked).toEqual([]);
+    });
+  });
+});
