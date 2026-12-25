@@ -46,9 +46,6 @@ export const inject = ['slots', 'sessions', 'locale', 'connection', 'sidebarRigh
 export function apply(ctx: ClientContext): void {
   const connection = (ctx as unknown as { connection?: MstarPanelSnapshotConnection }).connection
   const panelSnapshot = new MstarPanelSnapshotClient(connection)
-  // The host's colour SCHEME, never its palette (compass constraint 4): the
-  // product's own `--ms-*` values stay, and the scheme flips the shared
-  // `[data-ms-theme]` token block.
   const theme = createHostThemeFace(ctx.theme, (listener) => ctx.on('theme/change', listener))
   ctx.effect(() => () => theme.dispose(), 'ui-mstar-panel: theme bridge')
   const themeFace = theme.face
@@ -58,15 +55,8 @@ export function apply(ctx: ClientContext): void {
     () => ctx.sidebarRightTabs.register(mstarPanelDefinition(t)),
     'ui-mstar-panel: tab type',
   )
-  // ONE entry: the session's right-pane tab. The product is per-repository state,
-  // so the host's GLOBAL panel list gets no row from this plugin — and with no
-  // global row there is no keyed `main` seat to open, and no selection call.
-  // The body seat closes over the two clients exactly as the old view-tab
-  // registration did: the transport is a plugin-level concern, never a
-  // host-supplied prop. The `store` option hands the seat the panel's
-  // entry store (plan sidebar §L2.4): the framework caches one instance per
-  // (entry, session), so the selected section survives the body's unmount
-  // while another pane tab is active.
+  // ONE entry: the session's right-pane tab — no global panel row (per-repository state).
+  // see docs/knowledge/architecture-patterns/dsh-right-sidebar-seat-migration.md
   const panelStore = createPanelStore()
   ctx.effect(
     () => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
