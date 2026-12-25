@@ -1,32 +1,42 @@
-# Direct test rebalance
+# Direct test rebalance (V2)
 
-Detail for the `/codebase-test-rebalance` writable pack (loaded inside `Closure`).
+Detail for `/codebase-test-rebalance` (loaded inside `Closure`). `--domain <name>` enables vertical-domain mode, scanning both `test/` and `src/` across layers.
 
-## Keep/delete classification criteria
+## Keep/delete criteria
 
-- **Delete (zero unique contract):** tautological mocks, self-comparisons, identity copiers, copied fixtures/manifests/export lists, exact source/import greps, private predicates covered at a real boundary, duplicate contract invocations, test-only exports/wrappers/dead code, or negative controls failing on an unrelated guard.
-- **Retain or promote:** public API, CLI, protocol, config, migration, storage, security, platform, default, release, or architecture contracts, observable ordering, or credible regressions; never delete a baseline-failing test without reproducing and routing it as a suspected product bug.
+- **Delete (zero unique contract):** tautological mocks, self-comparisons, identity copiers, copied manifests/export lists, exact source/import greps, private predicates covered at a boundary, duplicate invocations, test-only seams, or negative controls failing on an unrelated guard.
+- **Retain/promote:** public API, CLI, protocol, config, migration, storage, security, platform, default, release, or architecture contracts, observable ordering, or regressions. Freeze baseline-failing tests as suspected bugs.
 
-## Five disposition paths
+## Single-Owner Layer Contract
 
-Every candidate test cluster in scope (from recon or `--from-audit <report>`) maps to exactly one disposition path:
-
-| Disposition | Target shape | Required execution sequence |
+| Layer | Owns | Must NOT duplicate |
 | --- | --- | --- |
-| `Delete` | Pure junk, tautological mock, or already covered by a stronger owner | Confirm zero unique contract, delete the legacy test, and remove unlocked test-only exports or dead code. |
-| `Promote -> Contract Integration` | White-box mock hiding real business rules | Write a black-box contract integration test at a clear I/O boundary, run Ability-to-Fail mutation proof, then delete the legacy test and test seams. |
-| `Promote -> Hermetic E2E` | Fragmented unit tests stitching a user, CLI, or API flow | Add a local isolated `verify-<app>` journey, pass and run Ability-to-Fail proof, then delete the legacy test cluster. |
-| `Consolidate -> Invariant Unit` | Pure core, security, parser, or state machine | Strip mocks and consolidate into zero-mock table-driven or property-based invariant unit tests. |
-| `Promote -> Static Check` | Micro-architecture, naming, or export discipline | Move the rule to the type system or a static lint, verify it rejects violations, then delete the legacy unit test. |
+| `engine` | Domain state transitions, storage/SQLite invariants, pure parsers/lints, concurrency/idempotency | CLI formatting or argv parsing |
+| `commands` | Verb schema admission, routing/family wiring, refusal envelope shaping | Engine edge matrices already proven in `engine` |
+| `cli` | Argv parsing, stdout/stderr formatting, exit codes, built-CLI `hermetic-e2e` journeys | Internal engine/command permutations |
+| `hosts` | Thin host adapter / hook integration | Core business rules or CLI dispatch matrices |
 
-## Five hard guardrails
+## Seven disposition paths
 
-1. **Home-First + Ability-to-Fail Gate.** Every `Promote` builds its new keeper home first, deliberately introduces a broken production variant that turns the keeper red, restores the production code cleanly so the keeper passes, and only then deletes the legacy test or its seams.
-2. **Chesterton's Fence red-baseline freeze.** Pre-existing failing legacy tests are treated as suspected product bugs; freeze and report them for owner repair rather than silently deleting or rewriting them to green.
-3. **Closed Batch.** Finish one coherent batch completely or abort without half-migrating. If a batch hits a missing global E2E harness, a cross-subsystem destructive refactor, or a product/architecture decision, stop immediately and escalate to the `pm` skill or `pm-iteration` skill.
-4. **Targeted verification boundary.** Run only the affected path, old and new keeper tests, affected package typecheck, and changed-line lint ratchet; never run a full-repo test suite inside a direct rebalance round.
-5. **Auditable exit bill.** Close every writable round with the `AC | Evidence | Result` table, a Contract Keeper mapping table (`Legacy test | Disposition | New keeper / static check | Ability-to-Fail proof`), and `git diff --numstat` splitting Test LOC net delta from Production LOC net delta.
+| Disposition | Target | Execution sequence |
+| --- | --- | --- |
+| `Delete` | Junk, tautological mock, redundant test | Confirm zero unique contract; delete test and unlocked seams. |
+| `Promote -> Contract Integration` | Mock hiding real rules | Add black-box boundary test, prove A2F, delete legacy test/seams. |
+| `Promote -> Hermetic E2E` | Fragmented flow tests | Add isolated journey, pass + prove A2F, delete cluster. |
+| `Consolidate -> Invariant Unit` | Pure core, parser, state machine | Strip mocks into zero-mock table/property invariants. |
+| `Promote -> Static Check` | Naming/export/shape rule | Enforce in types or lint, verify rejection, delete test. |
+| `Deduplicate -> Single Owner` | Cross-layer duplicate | **Cross-Layer A2F:** mutate prod -> surviving owner RED -> restore -> GREEN -> delete dupes. |
+| `Compress -> Table-Driven / Journey` | Repeated `mkdtemp`/`spawn` blocks | Fold cases into table-driven or multi-step journey suite. |
 
-## Dry-run and stop conditions
+## Six hard guardrails
 
-In `dry-run`, complete recon and output the candidate table with one of the five dispositions per cluster, zero file edits, and no LOC claim. Stop a writable round when recon is incomplete, no surviving candidate passes the guardrails, the `rounds` budget is spent, or an escalation trigger fires. No plan row, workflow row, merge, or issue store write occurs inside this pack; capture needs return to the caller.
+1. **Home-First + Ability-to-Fail (A2F).** `Promote` builds the new keeper first, breaks prod to turn it RED, restores prod to GREEN, then deletes legacy code/seams. `Deduplicate -> Single Owner` requires Cross-Layer A2F against the surviving owner before deleting layer copies.
+2. **Chesterton's Fence.** Pre-existing failing tests are suspected product bugs; freeze and report rather than deleting or rewriting to green.
+3. **Closed Batch.** Finish coherently or abort without half-migrating. Escalate missing global E2E harness, cross-subsystem destructive refactors, or product/architecture decisions to `pm` / `pm-iteration`.
+4. **Targeted verification.** Run affected path, old/new keepers, package typecheck, and changed-line lint ratchet only (no full-repo suite).
+5. **Auditable exit bill.** Close with `AC | Evidence | Result`, Contract Keeper map (`Legacy | Disposition | Owner / check | A2F proof`), and `git diff --numstat` split Test vs Prod LOC delta.
+6. **Anti-Relocation-Only Gate.** A round with `< 15%` net Test LOC reduction where `>= 80%` of file changes are pure `git mv` relocations, OR creating any same-package twin file (`*-family.test.*`, etc.), is classified **`Layout-Only (Rebalance Incomplete)`**.
+
+## Dry-run and stop
+
+In `dry-run`, output the seven-disposition plan with zero edits and no LOC claim. Stop when recon is incomplete, no candidate clears guardrails, `rounds` is spent, or escalation fires. No plan/workflow row, merge, or issue write occurs here.
