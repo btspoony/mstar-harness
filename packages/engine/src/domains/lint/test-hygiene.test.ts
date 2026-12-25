@@ -4,6 +4,9 @@
  */
 import { describe, expect, test } from "bun:test";
 import {
+  DEFAULT_MAX_TEST_FILE_LINES,
+  DEFAULT_MAX_TEST_TO_PROD_RATIO,
+  MIN_ACCRETION_NET_TEST_LINES,
   analyzeTestHygiene,
   isContractOrE2ETestPath,
   isSrcMirrorTestPath,
@@ -544,5 +547,467 @@ describe("analyzeTestHygiene", () => {
       expect.stringContaining("__testOnlyReset"),
       expect.stringContaining("__testOnlyDeep"),
     ]);
+  });
+
+  test("exports default thresholds for bloated-file-growth and accretion-ratio", () => {
+    expect(DEFAULT_MAX_TEST_FILE_LINES).toBe(1500);
+    expect(DEFAULT_MAX_TEST_TO_PROD_RATIO).toBe(1.5);
+    expect(MIN_ACCRETION_NET_TEST_LINES).toBe(80);
+  });
+
+  test("ratchet off master switch disables all new checks even when per-check modes are error", () => {
+    const oversized = "export const a = 1;\n".repeat(1600);
+    const result = analyzeTestHygiene({
+      ratchet: "off",
+      twinFileMode: "error",
+      bloatedFileGrowthMode: "error",
+      accretionRatioMode: "error",
+      invariantPaths: [],
+      existingTestPaths: ["packages/a/test/foo.test.ts"],
+      allDiffPaths: ["packages/a/test/foo-extra.test.ts"],
+      diffTotals: { testAdded: 200, testDeleted: 0, prodAdded: 10 },
+      files: [
+        {
+          path: "packages/a/test/foo-extra.test.ts",
+          text: oversized,
+          added: true,
+          touchedRanges: [[1, 1600]],
+          addedLines: 1600,
+          deletedLines: 0,
+        },
+      ],
+    });
+    expect(result).toEqual({ ok: true, ratchet: "off", findings: [], violations: [], markers: [] });
+  });
+
+  test("twin-file flags same-dir twins, cross-layer src/test twins, and same-diff twins, while skipping index, deleted move sources, and other packages", () => {
+    const sameDir = analyzeTestHygiene({
+      ratchet: "warn",
+      invariantPaths: [],
+      existingTestPaths: ["packages/a/test/foo.test.ts"],
+      allDiffPaths: ["packages/a/test/foo-extra.test.ts"],
+      files: [
+        {
+          path: "packages/a/test/foo-extra.test.ts",
+          text: "export const ok = true;\n",
+          added: true,
+          touchedRanges: [[1, 1]],
+        },
+      ],
+    });
+    expect(sameDir.ok).toBe(true);
+    expect(sameDir.findings).toHaveLength(1);
+    expect(sameDir.findings[0]).toMatchObject({
+      kind: "twin-file",
+      code: "lint.test-hygiene.twin-file",
+      file: "packages/a/test/foo-extra.test.ts",
+      line: 1,
+      enforcement: "warn",
+    });
+    expect(sameDir.markers).toHaveLength(1);
+    expect(sameDir.violations).toEqual([]);
+
+    const crossLayer = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: ["packages/a/src/**"],
+      existingTestPaths: ["packages/a/src/router.test.ts"],
+      allDiffPaths: ["packages/a/test/router.test.ts"],
+      files: [
+        {
+          path: "packages/a/test/router.test.ts",
+          text: "export const ok = true;\n",
+          added: true,
+          touchedRanges: [[1, 1]],
+        },
+      ],
+    });
+    expect(crossLayer.ok).toBe(false);
+    expect(crossLayer.findings[0]).toMatchObject({
+      kind: "twin-file",
+      code: "lint.test-hygiene.twin-file",
+      enforcement: "error",
+    });
+    expect(crossLayer.findings[0]?.message).toContain("packages/a/src/router.test.ts");
+
+    const rootCrossLayer = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: ["src/**"],
+      existingTestPaths: ["src/parser.test.ts"],
+      allDiffPaths: ["test/parser-v2.test.ts"],
+      files: [
+        {
+          path: "test/parser-v2.test.ts",
+          text: "export const ok = true;\n",
+          added: true,
+          touchedRanges: [[1, 1]],
+        },
+      ],
+    });
+    expect(rootCrossLayer.ok).toBe(false);
+    expect(rootCrossLayer.findings[0]).toMatchObject({ kind: "twin-file", enforcement: "error" });
+
+    const indexExcluded = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: [],
+      existingTestPaths: ["packages/a/src/index.test.ts"],
+      allDiffPaths: ["packages/a/test/index.test.ts"],
+      files: [
+        {
+          path: "packages/a/test/index.test.ts",
+          text: "export const ok = true;\n",
+          added: true,
+          touchedRanges: [[1, 1]],
+        },
+      ],
+    });
+    expect(indexExcluded.ok).toBe(true);
+    expect(indexExcluded.findings).toEqual([]);
+
+    const gitMove = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: [],
+      existingTestPaths: ["packages/a/src/widget.test.ts"],
+      deletedPaths: ["packages/a/src/widget.test.ts"],
+      allDiffPaths: ["packages/a/src/widget.test.ts", "packages/a/test/widget.test.ts"],
+      files: [
+        {
+          path: "packages/a/test/widget.test.ts",
+          text: "export const ok = true;\n",
+          added: true,
+          touchedRanges: [[1, 1]],
+        },
+      ],
+    });
+    expect(gitMove.ok).toBe(true);
+    expect(gitMove.findings).toEqual([]);
+
+    const twoAddedTwins = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: [],
+      allDiffPaths: ["packages/a/test/auth.test.ts", "packages/a/test/auth-commands.test.ts"],
+      files: [
+        {
+          path: "packages/a/test/auth.test.ts",
+          text: "export const a = 1;\n",
+          added: true,
+          touchedRanges: [[1, 1]],
+        },
+        {
+          path: "packages/a/test/auth-commands.test.ts",
+          text: "export const b = 2;\n",
+          added: true,
+          touchedRanges: [[1, 1]],
+        },
+      ],
+    });
+    expect(twoAddedTwins.ok).toBe(false);
+    expect(twoAddedTwins.findings).toHaveLength(2);
+    expect(twoAddedTwins.findings[0]?.message).toContain("packages/a/test/auth-commands.test.ts");
+    expect(twoAddedTwins.findings[1]?.message).toContain("packages/a/test/auth.test.ts");
+
+    const otherPackage = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: [],
+      existingTestPaths: ["packages/b/test/widget.test.ts"],
+      allDiffPaths: ["packages/a/test/widget.test.ts"],
+      files: [
+        {
+          path: "packages/a/test/widget.test.ts",
+          text: "export const ok = true;\n",
+          added: true,
+          touchedRanges: [[1, 1]],
+        },
+      ],
+    });
+    expect(otherPackage.ok).toBe(true);
+    expect(otherPackage.findings).toEqual([]);
+
+    const multiSuffix = analyzeTestHygiene({
+      ratchet: "error",
+      invariantPaths: [],
+      existingTestPaths: ["packages/a/test/widget.test.ts"],
+      allDiffPaths: ["packages/a/test/widget-extra-v2.test.ts"],
+      files: [
+        {
+          path: "packages/a/test/widget-extra-v2.test.ts",
+          text: "export const ok = true;\n",
+          added: true,
+          touchedRanges: [[1, 1]],
+        },
+      ],
+    });
+    expect(multiSuffix.ok).toBe(true);
+    expect(multiSuffix.findings).toEqual([]);
+  });
+
+  test("bloated-file-growth flags oversized added or growing test files and ignores exact-limit, shrinking, or net-zero", () => {
+    const exact1500 = "x\n".repeat(1500);
+    const over1501 = "x\n".repeat(1501);
+
+    const exact = analyzeTestHygiene({
+      ratchet: "warn",
+      bloatedFileGrowthMode: "error",
+      invariantPaths: [],
+      allDiffPaths: ["packages/a/test/big.test.ts"],
+      files: [
+        {
+          path: "packages/a/test/big.test.ts",
+          text: exact1500,
+          added: false,
+          touchedRanges: [[1, 1]],
+          addedLines: 10,
+          deletedLines: 0,
+        },
+      ],
+    });
+    expect(exact.ok).toBe(true);
+    expect(exact.findings).toEqual([]);
+
+    const growing = analyzeTestHygiene({
+      ratchet: "warn",
+      bloatedFileGrowthMode: "error",
+      invariantPaths: [],
+      allDiffPaths: ["packages/a/test/big.test.ts"],
+      files: [
+        {
+          path: "packages/a/test/big.test.ts",
+          text: over1501,
+          added: false,
+          touchedRanges: [[1, 1]],
+          addedLines: 5,
+          deletedLines: 2,
+        },
+      ],
+    });
+    expect(growing.ok).toBe(false);
+    expect(growing.findings).toHaveLength(1);
+    expect(growing.findings[0]).toMatchObject({
+      kind: "bloated-file-growth",
+      code: "lint.test-hygiene.bloated-file-growth",
+      file: "packages/a/test/big.test.ts",
+      line: 1,
+      enforcement: "error",
+    });
+
+    const shrinking = analyzeTestHygiene({
+      ratchet: "warn",
+      bloatedFileGrowthMode: "error",
+      invariantPaths: [],
+      allDiffPaths: ["packages/a/test/big.test.ts"],
+      files: [
+        {
+          path: "packages/a/test/big.test.ts",
+          text: over1501,
+          added: false,
+          touchedRanges: [[1, 1]],
+          addedLines: 2,
+          deletedLines: 10,
+        },
+      ],
+    });
+    expect(shrinking.ok).toBe(true);
+    expect(shrinking.findings).toEqual([]);
+
+    const netZero = analyzeTestHygiene({
+      ratchet: "warn",
+      bloatedFileGrowthMode: "error",
+      invariantPaths: [],
+      allDiffPaths: ["packages/a/test/big.test.ts"],
+      files: [
+        {
+          path: "packages/a/test/big.test.ts",
+          text: over1501,
+          added: false,
+          touchedRanges: [[1, 1]],
+          addedLines: 5,
+          deletedLines: 5,
+        },
+      ],
+    });
+    expect(netZero.ok).toBe(true);
+    expect(netZero.findings).toEqual([]);
+
+    const addedOver = analyzeTestHygiene({
+      ratchet: "warn",
+      invariantPaths: [],
+      allDiffPaths: ["packages/a/test/big.test.ts"],
+      files: [
+        {
+          path: "packages/a/test/big.test.ts",
+          text: over1501,
+          added: true,
+          touchedRanges: [[1, 1]],
+        },
+      ],
+    });
+    expect(addedOver.ok).toBe(true);
+    expect(addedOver.findings).toHaveLength(1);
+    expect(addedOver.findings[0]?.enforcement).toBe("warn");
+    expect(addedOver.markers).toHaveLength(1);
+    expect(addedOver.violations).toEqual([]);
+
+    const trailingNoNewline = "x\n".repeat(1499) + "x";
+    const noExtraLine = analyzeTestHygiene({
+      ratchet: "warn",
+      bloatedFileGrowthMode: "error",
+      invariantPaths: [],
+      allDiffPaths: ["packages/a/test/big.test.ts"],
+      files: [
+        {
+          path: "packages/a/test/big.test.ts",
+          text: trailingNoNewline,
+          added: true,
+          touchedRanges: [[1, 1]],
+        },
+      ],
+    });
+    expect(noExtraLine.ok).toBe(true);
+    expect(noExtraLine.findings).toEqual([]);
+  });
+
+  test("accretion-ratio respects 80-line floor, pure-test diffs, shrinking diffs, and threshold ratio", () => {
+    const exceeding = analyzeTestHygiene({
+      ratchet: "warn",
+      invariantPaths: [],
+      allDiffPaths: [],
+      files: [],
+      diffTotals: { testAdded: 120, testDeleted: 0, prodAdded: 40 },
+    });
+    expect(exceeding.ok).toBe(true);
+    expect(exceeding.findings).toHaveLength(1);
+    expect(exceeding.findings[0]).toMatchObject({
+      kind: "accretion-ratio",
+      code: "lint.test-hygiene.accretion-ratio",
+      file: ".",
+      enforcement: "warn",
+    });
+    expect(exceeding.findings[0]?.line).toBeUndefined();
+    expect(exceeding.markers[0]).toContain("[accretion-ratio] .:");
+    expect(exceeding.violations).toEqual([]);
+
+    const belowFloor = analyzeTestHygiene({
+      ratchet: "error",
+      accretionRatioMode: "error",
+      invariantPaths: [],
+      allDiffPaths: [],
+      files: [],
+      diffTotals: { testAdded: 79, testDeleted: 0, prodAdded: 10 },
+    });
+    expect(belowFloor.ok).toBe(true);
+    expect(belowFloor.findings).toEqual([]);
+
+    const pureTest = analyzeTestHygiene({
+      ratchet: "error",
+      accretionRatioMode: "error",
+      invariantPaths: [],
+      allDiffPaths: [],
+      files: [],
+      diffTotals: { testAdded: 200, testDeleted: 0, prodAdded: 0 },
+    });
+    expect(pureTest.ok).toBe(true);
+    expect(pureTest.findings).toEqual([]);
+
+    const shrinking = analyzeTestHygiene({
+      ratchet: "error",
+      accretionRatioMode: "error",
+      invariantPaths: [],
+      allDiffPaths: [],
+      files: [],
+      diffTotals: { testAdded: 20, testDeleted: 100, prodAdded: 10 },
+    });
+    expect(shrinking.ok).toBe(true);
+    expect(shrinking.findings).toEqual([]);
+
+    const smallFix = analyzeTestHygiene({
+      ratchet: "error",
+      accretionRatioMode: "error",
+      invariantPaths: [],
+      allDiffPaths: [],
+      files: [],
+      diffTotals: { testAdded: 30, testDeleted: 0, prodAdded: 5 },
+    });
+    expect(smallFix.ok).toBe(true);
+    expect(smallFix.findings).toEqual([]);
+
+    const exactRatio = analyzeTestHygiene({
+      ratchet: "error",
+      accretionRatioMode: "error",
+      invariantPaths: [],
+      allDiffPaths: [],
+      files: [],
+      diffTotals: { testAdded: 150, testDeleted: 0, prodAdded: 100 },
+    });
+    expect(exactRatio.ok).toBe(true);
+    expect(exactRatio.findings).toEqual([]);
+
+    const errorMode = analyzeTestHygiene({
+      ratchet: "warn",
+      accretionRatioMode: "error",
+      maxTestToProdRatio: 1.0,
+      invariantPaths: [],
+      allDiffPaths: [],
+      files: [],
+      diffTotals: { testAdded: 100, testDeleted: 10, prodAdded: 80 },
+    });
+    expect(errorMode.ok).toBe(false);
+    expect(errorMode.violations).toHaveLength(1);
+    expect(errorMode.violations[0]?.code).toBe("lint.test-hygiene.accretion-ratio");
+  });
+
+  test("mixed enforcement modes gate ok strictly on error findings while keeping all markers", () => {
+    const oversized = "x\n".repeat(1600);
+    const onlyWarnings = analyzeTestHygiene({
+      ratchet: "error",
+      twinFileMode: "warn",
+      bloatedFileGrowthMode: "warn",
+      accretionRatioMode: "warn",
+      invariantPaths: [],
+      existingTestPaths: ["packages/a/test/foo.test.ts"],
+      allDiffPaths: ["packages/a/test/foo-extra.test.ts"],
+      diffTotals: { testAdded: 200, testDeleted: 0, prodAdded: 20 },
+      files: [
+        {
+          path: "packages/a/test/foo-extra.test.ts",
+          text: oversized,
+          added: true,
+          touchedRanges: [[1, 1]],
+        },
+      ],
+    });
+    expect(onlyWarnings.ok).toBe(true);
+    expect(onlyWarnings.findings.map((f) => f.kind)).toEqual([
+      "twin-file",
+      "bloated-file-growth",
+      "accretion-ratio",
+    ]);
+    expect(onlyWarnings.markers).toHaveLength(3);
+    expect(onlyWarnings.violations).toEqual([]);
+
+    const mixedError = analyzeTestHygiene({
+      ratchet: "warn",
+      twinFileMode: "warn",
+      bloatedFileGrowthMode: "error",
+      accretionRatioMode: "off",
+      invariantPaths: [],
+      existingTestPaths: ["packages/a/test/foo.test.ts"],
+      allDiffPaths: ["packages/a/test/foo-extra.test.ts"],
+      diffTotals: { testAdded: 200, testDeleted: 0, prodAdded: 20 },
+      files: [
+        {
+          path: "packages/a/test/foo-extra.test.ts",
+          text: oversized,
+          added: true,
+          touchedRanges: [[1, 1]],
+        },
+      ],
+    });
+    expect(mixedError.ok).toBe(false);
+    expect(mixedError.findings.map((f) => ({ kind: f.kind, enforcement: f.enforcement }))).toEqual([
+      { kind: "twin-file", enforcement: "warn" },
+      { kind: "bloated-file-growth", enforcement: "error" },
+    ]);
+    expect(mixedError.markers).toHaveLength(2);
+    expect(mixedError.violations).toHaveLength(1);
+    expect(mixedError.violations[0]?.code).toBe("lint.test-hygiene.bloated-file-growth");
   });
 });
