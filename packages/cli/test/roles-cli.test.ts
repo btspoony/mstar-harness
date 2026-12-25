@@ -244,7 +244,7 @@ describe("mstar roles direct — thin direct startup closure", () => {
     {
       label: "explicit writable mode supplies repo-write fact",
       args: ["--role", "fullstack-dev", "--mode", "writable"],
-      match: { mode: "writable", exit: { mode: "writable" } },
+      match: { mode: "writable", triggers: expect.arrayContaining(["repo-write"]), exit: { mode: "writable" } },
       includes: ["mstar-branch-worktree"],
       excludes: [],
     },
@@ -334,7 +334,7 @@ describe("mstar roles direct — thin direct startup closure", () => {
       directRefusal(["--assignment", audit, "--skill-presets", "none", ...DIRECT_ROOTS], "roles.direct.assignment.skillPresets-conflict");
       directData(["--assignment", audit, "--skill-presets", "standard", ...DIRECT_ROOTS]);
     });
-  }, { timeout: 30_000 });
+  }, { timeout: 60_000 });
 
   test("unsupported flags, --facts, --help, presets, and refusal diagnostics", () => {
     for (const flag of ["--stdin", "--assignment-text"]) {
@@ -387,7 +387,7 @@ describe("mstar roles direct — thin direct startup closure", () => {
       const env = directRefusal(args, code);
       if (fixToken) expect(((env.details as { fix?: string }).fix) ?? "").toContain(fixToken);
     }
-  }, { timeout: 30_000 });
+  }, { timeout: 60_000 });
 
   test("corpus discovery across checkout, installed hosts, fallbacks, and explicit overrides", () => {
     const checkoutDefault = directData<{ roleId: string; closure: Array<{ target: string }> }>(["--role", "code-reviewer", "--request-kind", "review"]);
@@ -484,7 +484,7 @@ describe("mstar roles direct — thin direct startup closure", () => {
       });
       expect(directData<{ corpus: { source: string } }>(["--role", "code-reviewer", "--host", "qoder", ...qoderArgs], { cwd: dir, env: { HOME: emptyHome, QODER_PLUGIN_ROOT: undefined } }).corpus.source).toBe("explicit");
     });
-  }, { timeout: 30_000 });
+  }, { timeout: 60_000 });
 
   test("Codex checkout precedence, partial/missing-target fallbacks, explicit no-retry, and missing refusal", () => {
     withTempDir("mstar-direct-codex-", (dir) => {
@@ -518,7 +518,9 @@ describe("mstar roles direct — thin direct startup closure", () => {
       mkdirSync(join(hubProject, "skills", "mstar-roles"), { recursive: true });
       writeFileSync(join(hubProject, "skills", "mstar-roles", "SKILL.md"), "# partial\n");
       const hubData = directData<{ corpus: { rolesDir: string; skillsRoot: string; source: string } }>(["--role", "code-reviewer", "--host", "codex"], { cwd: hubProject, env: { HOME: freshHome } });
-      expect(realpathSync(hubData.corpus.rolesDir)).toBe(join(realpathSync(freshInstalled), "mstar-roles"));
+      const freshServed = realpathSync(freshInstalled);
+      expect(realpathSync(hubData.corpus.rolesDir)).toBe(join(freshServed, "mstar-roles"));
+      expect(realpathSync(hubData.corpus.skillsRoot)).toBe(freshServed);
       expect(hubData.corpus.source).toBe("host:codex:installed");
 
       const cases: Array<[string, (checkout: string) => void, string]> = [

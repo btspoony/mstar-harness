@@ -235,7 +235,9 @@ describe("mstar lint — content-type lints", () => {
 
       const block = runCli(["lint", join(dir, "block.ts"), "--diff-base", "HEAD"], { cwd: dir });
       expect(block.exitCode).toBe(1);
+      expect(lintViolationCodes(block)).toEqual(["lint.comment.unclassified"]);
       expect(lintResults(block)[0]?.markers).toEqual(["unclassified comment @5: /*"]);
+      expect(block.stderr.trim()).toBe("unclassified comments: 1");
 
       const plus = runCli(["lint", join(dir, "plus.ts"), "--diff-base", "HEAD"], { cwd: dir });
       expect(plus.exitCode).toBe(1);

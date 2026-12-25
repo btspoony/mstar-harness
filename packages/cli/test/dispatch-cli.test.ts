@@ -157,14 +157,20 @@ describe("mstar roles dispatch — CLI envelope, argv, and precedence", () => {
   });
 
   test("legacy body-label format refuses with front matter recovery while single prose label reports absent fence", () => {
-    const bodyLabel = "## Assignment\n\n**Execute as**: fullstack-dev\n**Delegation**: forbidden\n**Task category**: logic\n**Working branch**: feature/foo\n**Task budget**: S\n";
-    withAssignment(bodyLabel, (file) => {
-      const result = runCli(["roles", "dispatch", file]);
-      expect(result.exitCode).toBe(1);
-      const envelope = expectEnvelope(result, "refused", "dispatch.assignment.legacy-format");
-      expect(violationCodes(result)).toContain("dispatch.assignment.legacy-format");
-      expect(`${envelope.message} ${envelope.recovery}`).toContain("front matter");
-    });
+    const legacyVariants = [
+      "## Assignment\n\n**Execute as**: fullstack-dev\n**Delegation**: forbidden\n**Task category**: logic\n**Working branch**: feature/foo\n**Task budget (implement / ops rounds)**: S — one implementer round\n",
+      "Execute as: fullstack-dev\nDelegation: forbidden\nTask category: logic\nWorking branch: feature/foo\nTask budget (implement / ops rounds): S — one implementer round\n",
+      "- **Execute as**: fullstack-dev\n- **Delegation**: forbidden\n- **Task category**: logic\n- **Working branch**: feature/foo\n",
+    ];
+    for (const bodyLabel of legacyVariants) {
+      withAssignment(bodyLabel, (file) => {
+        const result = runCli(["roles", "dispatch", file]);
+        expect(result.exitCode).toBe(1);
+        const envelope = expectEnvelope(result, "refused", "dispatch.assignment.legacy-format");
+        expect(violationCodes(result)).toContain("dispatch.assignment.legacy-format");
+        expect(`${envelope.message} ${envelope.recovery}`).toContain("front matter");
+      });
+    }
 
     const prose = "Some notes on upcoming work.\n\n**Working branch**: feature/foo might work.\n";
     withAssignment(prose, (file) => {
@@ -396,6 +402,24 @@ describe("mstar roles dispatch — delegation & review-selection envelope wiring
       });
     });
 
+    withAssignment(assignment({
+      write_domain: "work",
+      working_branch: ["feature/a", "feature/b"],
+      delegation_reasons: ["parallel-work"],
+      delegation_reason: "two tracks write one package",
+      delegation_isolated: "true",
+    }), (file) => {
+      const envelope = expectEnvelope(runCli(["roles", "dispatch", file]), "ok", "roles.dispatch.ok");
+      expect(envelope.data).toMatchObject({
+        delegation: {
+          unit: "assignment.md",
+          execution: "child",
+          reasons: ["parallel-work"],
+          reason: "two tracks write one package",
+        },
+      });
+    });
+
     withAssignment(assignment({ execution_mode: "sdd", review_risks: "none" }), (file) => {
       const envelope = expectEnvelope(runCli(["roles", "dispatch", file]), "ok", "roles.dispatch.ok");
       expect(envelope.data).toMatchObject({ review: { taskReview: "none", seats: ["qc-specialist"] } });
@@ -406,7 +430,11 @@ describe("mstar roles dispatch — delegation & review-selection envelope wiring
     [{ write_domain: "work", delegation_reason: '"  "' }, "delegation.reason.missing"],
     [{ execute_as: "verifier", write_domain: "work", delegation_reasons: ["facts-in-context"], delegation_reason: "in context" }, "delegation.direct.not-allowed"],
     [{ write_domain: "work", working_branch: ["feature/a", "feature/b"], delegation_reasons: ["parallel-work"], delegation_reason: "two tracks" }, "delegation.isolation.missing"],
+    [{ delegation_reasons: ["facts-in-context", "parallel-work"], delegation_reason: "contradictory" }, "assignment.field.delegation-reasons-conflict"],
+    [{ delegation_reasons: ["made-up"], delegation_reason: "reason" }, "assignment.field.delegation-reason-unknown"],
+    [{ delegation_isolated: "yes", delegation_reason: "reason" }, "assignment.field.delegation-isolated-invalid"],
     [{ execution_mode: "sdd" }, "review-selection.risks.missing"],
+    [{ execution_mode: "sdd", review_risks: ["nonexistent"] }, "review-selection.risk.unknown"],
     [{ execution_mode: "inline", review_risks: ["security"] }, "review-selection.mode.not-sdd"],
     [{ execution_mode: "sdd", review_risks: "security" }, "document.frontmatter.invalid"],
   ])("surfaces %s refusal through the CLI envelope", (overrides, code) => {

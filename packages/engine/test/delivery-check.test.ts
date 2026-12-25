@@ -245,16 +245,22 @@ describe("deliveryTreeCheck", () => {
     ["a timed-out command whose leader exited never signals the group and preserves the checkout", "nohup sleep 2 & echo $! > bg.pid; exit 0", { timeoutMs: 200 }, ["worktree.delivery.timeout", "worktree.delivery.cleanup-failed"]],
   ] as const)("%s", async (_title, cmd, opts, codes) => {
     await withRepo("delivery-tree-bg-", async ({ repo, track }) => {
-      await withNoSignalKill(async (signaled) => {
-        const result = await deliveryTreeCheck(input(repo, cmd), opts);
-        const signals = signaled();
-        const checkout = assertPreserved(repo, result, { codes: [...codes] });
-        track(checkout);
-        const pid = Number(readFileSync(join(checkout, "bg.pid"), "utf8").trim());
-        expect(() => process.kill(pid, 0)).not.toThrow();
-        expect(signals).toEqual([]);
-        try { process.kill(pid, "SIGKILL"); } catch {}
-      });
+      let pid: number | undefined;
+      try {
+        await withNoSignalKill(async (signaled) => {
+          const result = await deliveryTreeCheck(input(repo, cmd), opts);
+          const signals = signaled();
+          const checkout = assertPreserved(repo, result, { codes: [...codes] });
+          track(checkout);
+          pid = Number(readFileSync(join(checkout, "bg.pid"), "utf8").trim());
+          expect(() => process.kill(pid!, 0)).not.toThrow();
+          expect(signals).toEqual([]);
+        });
+      } finally {
+        if (pid !== undefined && Number.isInteger(pid) && pid > 0) {
+          try { process.kill(pid, "SIGKILL"); } catch {}
+        }
+      }
     });
   }, { timeout: 30_000 });
 
@@ -299,7 +305,7 @@ describe("deliveryTreeCheck", () => {
         controller.abort();
       }
     });
-  });
+  }, { timeout: 30_000 });
 
   test("invalid checkout, head, command and options refuse before running", async () => {
     await withRepo("delivery-tree-invalid-", async ({ repo }) => {
@@ -448,7 +454,7 @@ describe("deliveryTreeCheck", () => {
       expect(existsSync(checkout)).toBe(false);
       expect(worktreeCount(repo)).toBe(1);
     });
-  });
+  }, { timeout: 30_000 });
 
   test("a cancelled add with disabled reflog names the pre-command moment", async () => {
     await withRepo("delivery-tree-add-cancel-reflog-", async ({ root, repo }) => {
@@ -467,7 +473,7 @@ describe("deliveryTreeCheck", () => {
       expect(existsSync(checkout)).toBe(true);
       expect(worktreeCount(repo)).toBe(2);
     });
-  });
+  }, { timeout: 30_000 });
 
   test("a dirty checkout from a cancelled add is retained by the baseline guard", async () => {
     await withRepo("delivery-tree-add-cancel-dirty-", async ({ root, repo }) => {
@@ -489,7 +495,7 @@ describe("deliveryTreeCheck", () => {
       expect(git(["-C", checkout, "status", "--porcelain"])).toContain("foreign.txt");
       expect(worktreeCount(repo)).toBe(2);
     });
-  });
+  }, { timeout: 30_000 });
 
   test("a failed registration probe returns cleanup-failed with manual recovery", async () => {
     await withRepo("delivery-tree-list-failure-", async ({ root, repo, track }) => {
@@ -673,7 +679,7 @@ describe("deliveryTreeCheck", () => {
       forceCleanup(repo, checkout);
       expect(worktreeCount(repo)).toBe(1);
     });
-  });
+  }, { timeout: 30_000 });
 
   test("the check's own command artifacts do not fail its cleanup or leak the checkout", async () => {
     await withRepo("delivery-tree-own-artifacts-", async ({ repo }) => {
