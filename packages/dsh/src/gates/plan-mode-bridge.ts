@@ -45,14 +45,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { parseCompassFrontmatter } from '@mstar-harness/engine/workflow'
 import { asRecord, sessionHintOf } from './_shared.ts'
 import type { HarnessResolver } from './_shared.ts'
-// The shared root discriminator and the `subagent/start` root walk (explicit
-// no-barrel imports — `gates/steering.ts` imports no bridge, so there is no
-// cycle).
 import { isRootLikeAgent, rootAgentOf } from './steering.ts'
-// v3 relocation : the Todo probe
-// reads the SELECTED workflow snapshot's plan rows — the root v1 `plans[]`
-// home is gone. The bridge is a READ-only mirror, so the read resolver
-// (active → terminal → error) applies.
 import { readExecutionWorkflowSource } from './workflow-selection.ts'
 import type { SessionHint } from './workflow-selection.ts'
 import { readWorkflowSessionBinding } from '../engine-status-store.ts'
@@ -60,10 +53,6 @@ import { readWorkflowSessionBinding } from '../engine-status-store.ts'
 /** Logger label for the planMode bridge (dsh logger naming: `<scope>/<subject>`). */
 export const PLAN_MODE_BRIDGE_LOGGER = 'mstar/plan-mode-bridge'
 
-/**
- * The Prepare-window plan status: `PLAN_STATUSES[0]` (engine
- * ACTIVE execution graph plan-row vocabulary; the engine validates rows against the full list).
- */
 const PLAN_STATUS_TODO = 'Todo'
 
 /** Consumer log levels the module sink understands. */
@@ -93,8 +82,6 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-/* ---------------------------------- structural views ---------------------------------- */
-
 /**
  * Minimal structural view of the planMode service the bridge consumes
  * (`@deepseek-ai/dsh-plan-mode` `PlanModeController` — every method is
@@ -107,38 +94,19 @@ export interface PlanModeServiceView {
   set(agent: unknown, active: boolean): unknown
 }
 
-/** The `agents` service surface the `subagent/start` root walk reads. */
 interface AgentsView {
   get(id: string): unknown
 }
 
-/* ---------------------------------- the policy ---------------------------------- */
-
-/** The SELECTED lifecycle's snapshot, or why there is none. */
 type SelectedLifecycle =
   | {
       readonly kind: 'selected'
-      /** The workflow id the snapshot belongs to (its registry/dir id — the compass attribution key). */
       readonly workflowId: string
-      /** The parsed snapshot document (the Todo probe AND the `compass_ref` source). */
       readonly doc: Record<string, unknown>
     }
-  /** No lifecycle is selected for this session (unbound multi-active) — the caller must NOT write a target. */
   | { readonly kind: 'unbound' }
-  /** No harness document / a selection failure / an unreadable snapshot — plan mode is simply OFF. */
   | { readonly kind: 'none' }
 
-/**
- * The lifecycle THIS session's plan mode mirrors: its ACTIVE execution-graph
- * selection and plan projection. A selection failure or unavailable ACTIVE
- * state degrades to `none` (advisory — a broken read must never force the
- * flag on). `unbound` is the ONE state that is not "off": this session has no
- * selected lifecycle, so mirroring `false` would flip plan mode on the strength
- * of a workflow the session never selected.
- *
- * @param harnessDir - the resolved `{HARNESS_DIR}`.
- * @param hint - the root session's carrying hint (lease / cwd / durable pick).
- */
 async function selectedLifecycle(harnessDir: string, hint?: SessionHint): Promise<SelectedLifecycle> {
   const source = await readExecutionWorkflowSource({ harnessDir }, hint)
   if (source.kind === 'error') {
@@ -150,16 +118,6 @@ async function selectedLifecycle(harnessDir: string, hint?: SessionHint): Promis
   return { kind: 'selected', workflowId: source.workflowId, doc: source.snapshot }
 }
 
-/**
- * Whether the SELECTED snapshot's own compass still steers: its `compass_ref`
- * (harness-relative) names a `delivery-compass.md` whose frontmatter
- * `iteration_id` equals the snapshot id and whose `status` is `active` or
- * `locked`. No directory enumeration — a session never borrows another
- * lifecycle's iteration gate, and a lifecycle whose compass has completed
- * stops steering.
- * @param harnessDir - the resolved `{HARNESS_DIR}`.
- * @param lifecycle - the selected lifecycle (its `compass_ref` is the only compass read).
- */
 function selectedCompassSteers(
   harnessDir: string,
   lifecycle: { readonly workflowId: string; readonly doc: Record<string, unknown> },
@@ -180,12 +138,6 @@ function selectedCompassSteers(
   return fields.iteration_id === lifecycle.workflowId
 }
 
-/**
- * Whether one already-parsed snapshot carries a Prepare window: ≥1 plan row
- * with `status: 'Todo'` (a plan registered, not yet started) — the engine
- * plan-status vocabulary. A missing `plans` array → `false`.
- * @param doc - the SELECTED lifecycle's snapshot document.
- */
 function hasPrepareWindow(doc: Record<string, unknown>): boolean {
   const plans = doc.plans
   if (!Array.isArray(plans)) return false
@@ -214,25 +166,12 @@ export async function planModeTarget(harnessDir: string, hint?: SessionHint): Pr
   return hasPrepareWindow(lifecycle.doc)
 }
 
-/* ---------------------------------- the sync ---------------------------------- */
-
 /** Inputs of the sync: the structural planMode view and the per-workspace resolver. */
 export interface PlanModeSyncInput {
   resolver: HarnessResolver
-  /** The structural planMode view (`ctx.get('planMode')`); absent → the sync is inert. */
   planMode?: PlanModeServiceView
 }
 
-/**
- * The root session's carrying hint: the structural identity off the agent
- * (cwd + `header.id`) folded with
- * the session's DURABLE pick when the binding record is readable. An
- * unreadable record keeps the structural hint only — the pick is unknown,
- * never invented, so the resolver falls back to row-scope/cwd/unique evidence (or
- * reports unbound) instead of this bridge guessing.
- * @param agent - the root agent.
- * @param harnessDir - the resolved `{HARNESS_DIR}` for its workspace.
- */
 function rootSessionHint(agent: unknown, harnessDir: string): SessionHint | undefined {
   const identity = sessionHintOf(agent)
   if (identity === undefined) return undefined
@@ -278,8 +217,6 @@ export async function syncPlanMode(agent: unknown, input: PlanModeSyncInput): Pr
   }
 }
 
-/* ---------------------------------- apply wiring ---------------------------------- */
-
 /**
  * Register the planMode bridge: an `agent/created` listener (root
  * filter inside — root and children alike fire, `runtime-types.ts:217`) plus
@@ -311,14 +248,10 @@ export function registerPlanModeBridge(ctx: Context, resolver: HarnessResolver):
   // `ctx.on` and the goal bridge): the event is declared by
   // `@deepseek-ai/dsh-agent`, which this plugin does not type-depend on —
   // the payload is consumed structurally.
+  // see packages/dsh/tests/plan-mode-bridge.spec.ts
   ctx.events.on('agent/created', (payload: { agent?: unknown }) => {
     if (payload.agent !== undefined) sync(payload.agent)
   })
-  // Decision-point re-evaluation (idempotent — no churn when already in
-  // target): autonomous Phase 2 drives by dispatching subagents, so each
-  // `subagent/start` re-checks the delegating ROOT's flag against the
-  // CURRENT harness state (a mid-session Prepare flip — a plan row entering
-  // or leaving `Todo` — flips the root's planMode).
   ctx.events.on('subagent/start', (info: { id?: unknown }) => {
     const agents = ctx.get('agents') as AgentsView | undefined
     if (agents === undefined || typeof info.id !== 'string') return
