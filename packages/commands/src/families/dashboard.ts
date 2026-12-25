@@ -14,13 +14,9 @@ const inputSchema = z.object({
 }).strict();
 type Input = z.infer<typeof inputSchema>;
 
-// The effects object is connection-scoped by the host. Keep one live handle per
-// root/port on that connection so repeated calls reuse the same listener.
-// Each slot tracks whether ANY call has already delivered its URL (a success
-// return hands the listener to the connection, so no later cancellation may
-// tear it down) and how many calls are still awaiting the shared startup —
-// the starter that gets cancelled must not close the listener out from under
-// a concurrent caller that is awaiting the same startup.
+// Connection-scoped listener slots keyed by root/port: repeated calls reuse the
+// listener, and a cancelled starter must not close a shared startup another
+// caller awaits. see packages/commands/test/dashboard-lifetime.test.ts
 type DashboardSlot = {
   server: Promise<RunningDashboard>;
   delivered: boolean;
@@ -65,7 +61,6 @@ function serviceFor(context: InvocationContext, harnessDir: string, port: number
   services.set(key, slot);
   return { slot, reused: false };
 }
-/** Drop one started handle from the connection cache by its own key. */
 function forget(context: InvocationContext, harnessDir: string, port: number): void {
   dashboards.get(context.effects)?.delete(JSON.stringify([harnessDir, port]));
 }
@@ -109,11 +104,8 @@ async function execute(input: Input, context: InvocationContext): Promise<Comman
     started.slot.waiters--;
   }
   if (context.signal.aborted) {
-    // Cancellation arrived while this call was starting a listener. Tear the
-    // handle down ONLY when this call is the sole owner of an undelivered
-    // startup: no concurrent caller is awaiting the same slot and no call has
-    // already handed the URL to the connection (lifetime "connection" outlives
-    // any single call). A shared or delivered listener is left running.
+    // Tear down only a sole undelivered startup; a shared or delivered listener
+    // stays running. see packages/commands/test/dashboard-lifetime.test.ts
     if (!reused && !started.slot.delivered && started.slot.waiters === 0) {
       forget(context, harnessDir, parsed.data.port);
       await server.close();
@@ -127,9 +119,8 @@ async function execute(input: Input, context: InvocationContext): Promise<Comman
       await context.effects.openBrowser(server.url);
     } catch (error) {
       if (error !== null && typeof error === "object" && "code" in error && error.code === "command.cancelled") {
-        // A cancelled invocation is not a capability failure, and the listener
-        // has already been handed to the connection: report the cancellation
-        // and leave the handle running, as the abort branch above does.
+        // A cancelled invocation is not a capability failure: report cancellation and
+        // leave the delivered listener running. see packages/commands/test/dashboard-lifetime.test.ts
         return { version: 1, command: id, status: "error", code: "command.cancelled", exitCode: 1, message: "cancelled" };
       }
       forget(context, harnessDir, parsed.data.port);

@@ -98,8 +98,8 @@ export const SESSION_SELECTOR_VERBS: Readonly<Record<string, true>> = {
 // see packages/cli/src/command-adapter.ts (resolveCliSessionIdentity): a flag-supplied identity does not survive into the next process.
 export function scopedArgv(argv: readonly string[], scope: NavigationScope): string[] {
   const args = [...argv];
-  // A recovery names its own replacement identity; the caller's flag-supplied id
-  // is never a second one.
+  // A recovery names its own replacement identity, not a second one.
+  // see packages/commands/test/navigation-coverage.test.ts
   const recovery = argv.includes("--prior-session") || argv.includes("--unowned");
   if (scope.sessionIdSource === "flag" && scope.sessionId !== undefined && !argv.includes("--session-id")
     && SESSION_SELECTOR_VERBS[argv.slice(1, 3).join(" ")] === true) {
