@@ -53,7 +53,7 @@ Plans may declare optional `rollout_safety` in front matter to tie verification 
 
 ### 6. `/codebase-test-rebalance` governance model
 
-Existing white-box mirror bloat is governed incrementally rather than via destructive rewrites. `/codebase-test-rebalance` pairs with read-only `/amazing-test-audit` and an incremental ratchet, classifying test suites into five dispositions (`keep-invariant`, `keep-contract`, `promote-to-contract`, `merge-redundant`, `delete-whitebox`) under five guardrails: never delete failing regressions without a stronger replacement, never lower cross-module contract coverage, verify each batch keeps affected checks green, keep one reversible concern per PR, and never widen test-budget or lint allowlists standalone.
+Existing white-box mirror bloat is governed incrementally rather than via destructive rewrites. `/codebase-test-rebalance` pairs with read-only `/amazing-test-audit` and an incremental ratchet, classifying test suites into five dispositions (`Delete`, `Promote -> Contract Integration`, `Promote -> Hermetic E2E`, `Consolidate -> Invariant Unit`, `Promote -> Static Check`) under five guardrails: Home-First + Ability-to-Fail proof before deleting promoted legacy tests, Chesterton's Fence red-baseline freeze for pre-existing failures, closed batches (escalating missing global E2E harnesses or cross-subsystem destructive refactors to `pm`/`pm-iteration`), targeted verification boundaries, and an auditable exit bill with a Contract Keeper map and split Test/Production LOC `git diff --numstat`.
 
 ## Alternatives considered
 
