@@ -17,10 +17,12 @@ import {
   supplyChainChecks,
   validateAuditFindingGates,
 } from "../src/domains/review-qc/audit.js";
+import { WHOLE_MATCH_PATTERNS } from "../src/kernel/redaction.js";
 import type { AuditFinding } from "../src/domains/review-qc/audit.js";
 
 const AWS_KEY = `AKIA${randomBytes(8).toString("hex").toUpperCase()}`;
 const GH_TOKEN = `ghp_${randomBytes(18).toString("hex")}`;
+const GITHUB_PAT = `github_${"pat_"}${randomBytes(22).toString("hex")}`;
 const SLACK_TOKEN = `xoxb-${randomBytes(24).toString("hex")}`;
 const JWT_TOKEN = createJwt();
 const OPENAI_KEY = `sk-proj-${randomBytes(16).toString("hex")}`;
@@ -28,7 +30,7 @@ const API_KEY = randomBytes(16).toString("hex");
 const PASSWORD = randomBytes(24).toString("hex");
 const RSA_PRIVATE_KEY = createRsaPrivateKey();
 const OPENSSH_PRIVATE_KEY = createOpenSshPrivateKey();
-const STRIPE_LIVE = `sk_live_${randomBytes(12).toString("hex")}`;
+const STRIPE_LIVE = `sk_${"live_"}${randomBytes(12).toString("hex")}`;
 
 const SECRETS_FIXTURE = `const awsKey = "${AWS_KEY}";
 const ghToken = "${GH_TOKEN}";
@@ -86,6 +88,8 @@ describe("redactSecrets non-leakage invariants", () => {
   const probes = [
     ["aws-access-key", AWS_KEY],
     ["github-token", GH_TOKEN],
+    ["github-pat", GITHUB_PAT],
+    ["stripe-live-key", STRIPE_LIVE],
     ["slack-token", SLACK_TOKEN],
     ["api-secret-key", OPENAI_KEY],
     ["private-key", RSA_PRIVATE_KEY],
@@ -101,7 +105,11 @@ describe("redactSecrets non-leakage invariants", () => {
   test("corpus covers every WHOLE_MATCH type, preserves newlines, and deduplicates by (line, type)", () => {
     const corpus = `${probes.map(([, value]) => value).join("\n")}\n`;
     const types = new Set(redactSecrets(corpus).findings.map((f) => f.type));
-    for (const [type] of probes) expect(types.has(type)).toBe(true);
+    const probeTypes = new Set<string>(probes.map(([type]) => type));
+    for (const { type } of WHOLE_MATCH_PATTERNS) {
+      expect(probeTypes.has(type)).toBe(true);
+      expect(types.has(type)).toBe(true);
+    }
 
     const single = `before\n${AWS_KEY}\nafter\n`;
     expect(redactSecrets(single).text.split(/\n/).length).toBe(single.split(/\n/).length);
@@ -559,11 +567,9 @@ describe("validateAuditFindingGates", () => {
 
   test.each([0, -3, 1.5, Number.MAX_SAFE_INTEGER + 1])("rejects invalid evidence line %s and blocks scaffold write", (line) => {
     expect(codesOf([enrichedFinding({ evidence: [{ file: "src/a.ts", line, description: "d" }] })])).toContain("audit.finding.evidence.line");
-    if (Number.isSafeInteger(line)) {
-      expect(() =>
-        scaffoldAuditReport([enrichedFinding({ evidence: [{ file: "src/a.ts", line, description: "d" }] })], { reviewsDir: join(tmp, "audit-evidence-line"), date: "2026-09-05" }),
-      ).toThrow(/audit\.finding\.evidence\.line/);
-    }
+    expect(() =>
+      scaffoldAuditReport([enrichedFinding({ evidence: [{ file: "src/a.ts", line, description: "d" }] })], { reviewsDir: join(tmp, "audit-evidence-line"), date: "2026-09-05" }),
+    ).toThrow(/audit\.finding\.evidence\.line/);
   });
 
   test("runtime shape guards emit stable codes with field paths and never leak submitted values", () => {

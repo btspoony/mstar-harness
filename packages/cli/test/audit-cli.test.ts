@@ -46,6 +46,7 @@ describe("mstar audit report — review run dir from findings JSON", () => {
       expect(cliEnvelope(runCli(base, { cwd: dir }), "ok", "audit.report.ok").data).toMatchObject({
         outDir: join(reviewsDir, "2026-08-08-codebase-standard-1"), level: "standard", round: 1,
       });
+      expect(readFileSync(join(reviewsDir, "2026-08-08-codebase-standard-1", "README.md"), "utf8")).toContain("@ deadbee (2026-08-08)");
       expect(cliEnvelope(runCli([...base, "--level", "deep"], { cwd: dir }), "ok", "audit.report.ok").data).toMatchObject({
         outDir: join(reviewsDir, "2026-08-08-codebase-deep-1"), level: "deep", round: 1,
       });
@@ -292,9 +293,11 @@ describe("mstar audit validate — review report credential validation", () => {
     withTempDir("mstar-audit-validate-refused-", (dir) => {
       const clean = join(dir, "README.md");
       writeFileSync(clean, "# Codebase audit\n\nClean.\n");
-      const invalid = runCli(["audit", "validate", clean, "--offset=-1"]);
-      expect(invalid.exitCode).toBe(2);
-      expect(cliEnvelope(invalid, "usage", "command.invalid-input").details?.diagnostics).toEqual(expect.arrayContaining([expect.objectContaining({ path: "offset" })]));
+      for (const args of [["--offset=-1"], ["--offset=1.5"]]) {
+        const invalid = runCli(["audit", "validate", clean, ...args]);
+        expect(invalid.exitCode).toBe(2);
+        expect(cliEnvelope(invalid, "usage", "command.invalid-input").details?.diagnostics).toEqual(expect.arrayContaining([expect.objectContaining({ path: "offset" })]));
+      }
     });
   });
 });

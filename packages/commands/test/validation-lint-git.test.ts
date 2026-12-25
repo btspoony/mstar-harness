@@ -337,7 +337,7 @@ describe("lint --type markdown", () => {
 
   test("a tracked non-Markdown target resolves, and a fragment on it is unsupported", async () => {
     await withRepo({
-      "docs/index.md": "[logo](assets/logo.svg) [shot](assets/shot.png) [src](../src/a.ts) [frag](assets/shot.png#id)\\n",
+      "docs/index.md": "[logo](assets/logo.svg) [shot](assets/shot.png) [src](../src/a.ts) [frag](assets/shot.png#id)\n",
       "docs/assets/logo.svg": "<svg></svg>\n",
       "docs/assets/shot.png": "not really a png\n",
       "src/a.ts": "const a = 1;\n",

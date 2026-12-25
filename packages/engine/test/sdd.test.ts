@@ -1059,7 +1059,10 @@ describe("runInSddContext — A3 bound argv launcher", () => {
       const resolved = await resolveSddExecutionContext(contextOf(f));
       const before = process.listenerCount(sig);
       const pending = runInSddContext(resolved, [process.execPath, "-e", "setInterval(() => {}, 1000)"]);
-      await new Promise((r) => setTimeout(r, 300));
+      const deadline = Date.now() + 2000;
+      while (process.listenerCount(sig) !== before + 1 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
       expect(process.listenerCount(sig)).toBe(before + 1);
       process.kill(process.pid, sig);
       expect(await pending).toBe(expectedExit);
